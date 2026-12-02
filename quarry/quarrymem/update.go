@@ -463,7 +463,7 @@ func (u *updater) target(where filter.CompiledFilter, key core.Key) (*record, er
 // it changes, all or none: the targets it wrote, as it left them, and
 // those it left, which are every target when it assigns no column. A
 // target the patch does not apply to is the patch's refusal (refuse), a
-// *core.ParseError; a stored value the patch cannot read fails the owner
+// *core.Error; a stored value the patch cannot read fails the owner
 // part.
 func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnchanged bool, row int) (changed, unchanged []*record, err error) {
 	if !update.Assigns() || len(targets) == 0 {
@@ -483,7 +483,7 @@ func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnch
 	for _, rec := range targets {
 		write, err := update.Apply(u.reader.bareOf(rec))
 		if err != nil {
-			_, refused := errors.AsType[*core.ParseError](err)
+			_, refused := errors.AsType[*core.Error](err)
 			if refused {
 				err = refuse(err)
 				return nil, nil, err

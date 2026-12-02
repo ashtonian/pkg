@@ -34,7 +34,7 @@ func TestApplyPolicy_RequestValidatorsCloseOverTheCaller(t *testing.T) {
 	err := patch.ApplyPolicy(parseWrites(t, false, body), nil, writer("viewer"))
 	requireCode(t, err, patch.ECodePatchValueInvalid.String())
 	require.ErrorIs(t, err, errReadOnly)
-	pe, _ := errors.AsType[*core.ParseError](err)
+	pe, _ := errors.AsType[*core.Error](err)
 	require.NotNil(t, pe.Index)
 	assert.Equal(t, 0, *pe.Index)
 	assert.Equal(t, "/tags", pe.Path)
@@ -74,7 +74,7 @@ func TestApplyPolicy_RefusesANilValidator(t *testing.T) {
 	}
 	err := patch.ApplyPolicy(parseWrites(t, false, `[{"op":"replace","path":"/tags","value":["a"]}]`), nil, first, nil)
 	require.ErrorContains(t, err, "request validator 1 is nil")
-	_, isParseError := errors.AsType[*core.ParseError](err)
-	assert.False(t, isParseError)
+	_, isCodedError := errors.AsType[*core.Error](err)
+	assert.False(t, isCodedError)
 	assert.False(t, called)
 }

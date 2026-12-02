@@ -36,7 +36,7 @@ func problemJSON(t *testing.T, err error) string {
 
 // A parse error anywhere in the chain is answered with its code's status
 // and its members, never its cause.
-func TestProblem_AnswersAParseError(t *testing.T) {
+func TestProblem_AnswersACodedError(t *testing.T) {
 	pe := core.NewError(filter.ECodeInvalidUUID, "invalid UUID", core.WithField("ref"), core.WithCause(errors.New("hidden")))
 	res, unanswered := Problem(fmt.Errorf("list devices: %w", pe))
 	require.NoError(t, unanswered)
@@ -68,9 +68,9 @@ func TestProblem_AnswersAPatchErrorsPathAndIndex(t *testing.T) {
 	assert.Contains(t, problemJSON(t, err), `"index":0`, "the first operation is named too")
 }
 
-// A server that marshals a ParseError itself writes the members a problem
+// A server that marshals an Error itself writes the members a problem
 // does: the module has one error body.
-func TestProblem_WritesWhatAParseErrorMarshals(t *testing.T) {
+func TestProblem_WritesWhatAnErrorMarshals(t *testing.T) {
 	pe := core.NewError(core.CodePatchValueInvalid, "m",
 		core.WithPath("/a/b"), core.WithIndex(2), core.WithCause(errors.New("hidden")))
 	marshalled, err := json.Marshal(pe)

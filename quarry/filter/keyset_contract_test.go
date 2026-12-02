@@ -31,9 +31,9 @@ func assertParseCode(t *testing.T, err error, code core.Code) {
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
-	var pe *core.ParseError
+	var pe *core.Error
 	if !errors.As(err, &pe) {
-		t.Fatalf("expected *core.ParseError, got %T: %v", err, err)
+		t.Fatalf("expected *core.Error, got %T: %v", err, err)
 	}
 	codeString := code.String()
 	if pe.Code != codeString {

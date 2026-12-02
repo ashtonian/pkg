@@ -22,7 +22,7 @@ func TestDecodeCursorRefusesRepeatedMember(t *testing.T) {
 	} {
 		var err error
 		require.NotPanics(t, func() { _, err = filter.DecodeCursor(tok) }, tok)
-		var pe *core.ParseError
+		var pe *core.Error
 		require.True(t, errors.As(err, &pe), "%s: %v", tok, err)
 		assert.Equal(t, core.CodeInvalidCursor.String(), pe.Code, tok)
 	}

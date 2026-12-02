@@ -16,15 +16,15 @@ import (
 // the schema does not have, an operator the field's type does not take, a
 // value that does not fit the field, a membership lookup that does not
 // apply, or a negated empty group. Policy is the server's, never the
-// request's, so it is a plain error and never a *core.ParseError.
+// request's, so it is a plain error and never a *core.Error.
 var ErrPolicyInvalid = errors.New("filter: invalid policy constraint")
 
 // policyFault is err, raised compiling the policy constraint on field, as
 // the server fault it is: wrapping ErrPolicyInvalid, and keeping a
-// ParseError's message and cause but not the ParseError, whose code would
+// Error's message and cause but not the Error, whose code would
 // answer the request as at fault.
 func policyFault(field string, err error) error {
-	pe, ok := errors.AsType[*core.ParseError](err)
+	pe, ok := errors.AsType[*core.Error](err)
 	switch {
 	case !ok && errors.Is(err, ErrPolicyInvalid):
 		err = fmt.Errorf("field %q: %w", field, err)
@@ -34,7 +34,7 @@ func policyFault(field string, err error) error {
 		return err
 	}
 	fault := &policyError{msg: fmt.Sprintf("%v: field %q: %s", ErrPolicyInvalid, field, pe.Message)}
-	_, nested := errors.AsType[*core.ParseError](pe.Cause)
+	_, nested := errors.AsType[*core.Error](pe.Cause)
 	if !nested {
 		fault.cause = pe.Cause
 	}
@@ -42,7 +42,7 @@ func policyFault(field string, err error) error {
 }
 
 // policyError is a policy fault whose message already states its cause, a
-// ParseError's text, so the cause stays in the chain without being written
+// Error's text, so the cause stays in the chain without being written
 // twice.
 type policyError struct {
 	msg   string

@@ -27,7 +27,7 @@ const (
 )
 
 // Coded returns err as the coded error a client is answered with, and
-// whether it has one: a *core.ParseError anywhere in its chain as it is;
+// whether it has one: a *core.Error anywhere in its chain as it is;
 // ErrNotFound and ErrNoSuchKey as E2101; a *ConstraintError as E2093 for
 // the key or a unique constraint, E2099 for a reference and E2100 for a
 // check; ErrTooManyRows as E2098. Every transport answers the same code
@@ -41,8 +41,8 @@ const (
 // constraint is left unnamed, since the database names it and the name
 // may describe the schema. The coded error wraps err, so errors.Is and
 // errors.As still find the store's error under it.
-func Coded(err error) (*core.ParseError, bool) {
-	pe, ok := errors.AsType[*core.ParseError](err)
+func Coded(err error) (*core.Error, bool) {
+	pe, ok := errors.AsType[*core.Error](err)
 	if ok {
 		return pe, true
 	}
@@ -64,7 +64,7 @@ func Coded(err error) (*core.ParseError, bool) {
 
 // constraintCoded is the coded error of ce, a violation err carries, and
 // whether ce is of a kind a code answers.
-func constraintCoded(ce *core.ConstraintError, err error) (*core.ParseError, bool) {
+func constraintCoded(ce *core.ConstraintError, err error) (*core.Error, bool) {
 	opts := []core.ErrorOption{core.WithCause(err)}
 	switch {
 	case ce.Key:

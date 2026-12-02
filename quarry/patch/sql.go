@@ -449,7 +449,7 @@ func dialectError(what, path string, err error) error {
 		return err
 	}
 	why := err.Error()
-	refusal, ok := errors.AsType[*core.ParseError](err)
+	refusal, ok := errors.AsType[*core.Error](err)
 	if ok {
 		why = refusal.Message
 	}
@@ -566,7 +566,7 @@ func checkSQLCompilable(op *PatchOperation) error {
 // one SetMember or RemoveMember returned for it.
 //
 // A method refuses what its database cannot write or test with a
-// *core.ParseError whose Code is core.CodeOpNotSQLCompilable and whose
+// *core.Error whose Code is core.CodeOpNotSQLCompilable and whose
 // Message says why: BuildPatchSQL reports it as the operation's E2070,
 // naming its path, so the patch can be applied with ApplyValidatedPatch
 // instead. Any other error is a failure to render the statement.

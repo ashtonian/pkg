@@ -102,7 +102,7 @@ type unsignedRow struct {
 // is the server's fault: a plain error matching its sentinel, which
 // exchange.Problem declines, so the application logs it and answers its
 // own 500 instead of telling the client its request was invalid.
-func TestBuildList_ServerFaultsAreNoParseError(t *testing.T) {
+func TestBuildList_ServerFaultsAreNoCodedError(t *testing.T) {
 	labels := quarry.MustNew[faultLabel](onPostgres, "labels", quarry.TenantColumn("tenant_id"))
 	devices := quarry.MustNew[faultDevice](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
 	devices.MustRelate("labels", quarry.HasMany(labels, "device_id", quarry.PolicyScoped(), quarry.Indexed()))
@@ -157,8 +157,8 @@ func TestBuildList_ServerFaultsAreNoParseError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.err(t)
 			require.ErrorIs(t, err, tt.sentinel)
-			_, isParseError := errors.AsType[*core.ParseError](err)
-			assert.False(t, isParseError, "%v", err)
+			_, isCodedError := errors.AsType[*core.Error](err)
+			assert.False(t, isCodedError, "%v", err)
 
 			problem, unanswered := exchange.Problem(err)
 			assert.Equal(t, err, unanswered, "the error is the server's to answer")
@@ -183,7 +183,7 @@ func TestBuildList_AnUnsignedOperandNoProviderStores(t *testing.T) {
 			_, err = rows.BuildList(req, quarry.Scope{})
 			require.ErrorIs(t, err, filter.ECodeValueTypeMismatch, f)
 			require.ErrorIs(t, err, core.ErrIntegerBeyondStorage, f)
-			pe, ok := errors.AsType[*core.ParseError](err)
+			pe, ok := errors.AsType[*core.Error](err)
 			require.True(t, ok, f)
 			assert.Equal(t, "n", pe.Details[core.DetailField], f)
 		}

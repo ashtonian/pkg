@@ -753,16 +753,16 @@ func TestSQLBuilder_NegativeStartParam(t *testing.T) {
 			for _, a := range []*filter.FilterAST{ast, nil} {
 				_, err := filter.NewSQLBuilder(testSchema(), d, filter.WithStartParam(-1)).Build(a)
 				require.ErrorContains(t, err, "start parameter -1 is negative")
-				_, isParseError := errors.AsType[*core.ParseError](err)
-				assert.False(t, isParseError)
+				_, isCodedError := errors.AsType[*core.Error](err)
+				assert.False(t, isCodedError)
 			}
 
 			lq, err := filter.NewListQuery(testSchema(), nil, d)
 			require.NoError(t, err)
 			_, err = lq.Build(filter.ListFilterAST(ast), filter.ListStartParam(-1))
 			require.ErrorContains(t, err, "start parameter -1 is negative")
-			_, isParseError := errors.AsType[*core.ParseError](err)
-			assert.False(t, isParseError)
+			_, isCodedError := errors.AsType[*core.Error](err)
+			assert.False(t, isCodedError)
 		})
 	}
 }
@@ -823,7 +823,7 @@ func TestQueryParamParser_RefusesUnknownParameters(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ast, err := queryParams(t, testSchema(), tc.opts...).Parse(tc.params)
 			if tc.code != "" {
-				var pe *core.ParseError
+				var pe *core.Error
 				require.ErrorAs(t, err, &pe)
 				assert.Equal(t, tc.code, pe.Code)
 				return

@@ -540,7 +540,7 @@ func TestUpdate_WritesAllOrNothing(t *testing.T) {
 	missing, err := r.ParsePatch([]byte(`[{"op":"replace","path":"/name","value":"lost"},{"op":"remove","path":"/attrs/k"}]`))
 	require.NoError(t, err)
 	_, err = r.Update(ctx, missing, quarry.ByIDs("a", "b"), quarry.Scope{})
-	pe, ok := errors.AsType[*core.ParseError](err)
+	pe, ok := errors.AsType[*core.Error](err)
 	require.True(t, ok, "the operation's own error: %v", err)
 	assert.Equal(t, "/attrs/k", pe.Path)
 	_, ran := errors.AsType[*quarry.StatementError](err)

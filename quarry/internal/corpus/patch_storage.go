@@ -801,20 +801,20 @@ func (f *storedPatchFixture) parse(t *testing.T, body string) *patch.ParsedPatch
 }
 
 // sameRefusal asserts that memory, Apply's error, is sql's, the update's:
-// one ParseError, code, message, path and index alike, or one text.
+// one Error, code, message, path and index alike, or one text.
 func sameRefusal(t *testing.T, sqlErr, memory error, code string) {
 	t.Helper()
 	require.Error(t, sqlErr, "the update")
 	require.Error(t, memory, "Apply")
-	pe, isParse := errors.AsType[*core.ParseError](sqlErr)
+	pe, isParse := errors.AsType[*core.Error](sqlErr)
 	if !isParse {
 		assert.Contains(t, sqlErr.Error(), code)
 		assert.Equal(t, sqlErr.Error(), memory.Error())
 		return
 	}
 	assert.Equal(t, code, pe.Code, "%v", sqlErr)
-	mpe, ok := errors.AsType[*core.ParseError](memory)
-	require.True(t, ok, "Apply: %v is no ParseError", memory)
+	mpe, ok := errors.AsType[*core.Error](memory)
+	require.True(t, ok, "Apply: %v is no Error", memory)
 	assert.Equal(t, pe.Code, mpe.Code)
 	assert.Equal(t, pe.Message, mpe.Message)
 	assert.Equal(t, pe.Path, mpe.Path)

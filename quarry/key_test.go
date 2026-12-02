@@ -187,7 +187,7 @@ func TestKeyField_RefusesAnUnorderedTypesRange(t *testing.T) {
 	r, err := quarry.New[inetKeyed](onSQLite, "inet_keyed")
 	require.NoError(t, err)
 	_, err = r.ParseListInput(quarry.ListInput{Filter: `{"id":{"$gt":"10.0.0.9"}}`})
-	var pe *core.ParseError
+	var pe *core.Error
 	require.ErrorAs(t, err, &pe)
 	assert.Equal(t, filter.ECodeInvalidOperator.String(), pe.Code)
 	_, err = r.ParseListInput(quarry.ListInput{FieldFilters: map[string][]string{"id_gt": {"10.0.0.9"}}})

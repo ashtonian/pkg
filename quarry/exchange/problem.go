@@ -28,14 +28,14 @@ var ErrPrecondition error = ECodePreconditionFailed
 
 // preconditionFailed is the E2094 of a request whose If-Match or
 // If-None-Match does not hold for the target's state.
-func preconditionFailed() *core.ParseError {
+func preconditionFailed() *core.Error {
 	err := core.NewError(ECodePreconditionFailed, "a precondition the request names does not hold for the target's state")
 	return err
 }
 
 // preconditionRequired is the E2095 of a one-row write without If-Match
 // on routes that require one.
-func preconditionRequired() *core.ParseError {
+func preconditionRequired() *core.Error {
 	err := core.NewError(ECodePreconditionRequired, "this write needs If-Match naming the row's ETag", core.WithDetail("header", "If-Match"))
 	return err
 }
@@ -69,7 +69,7 @@ func problemFor(h ResponseHeader, err error) (Response, error) {
 }
 
 // problemWith is pe's problem answer, sent with h.
-func problemWith(h ResponseHeader, pe *core.ParseError) Response {
+func problemWith(h ResponseHeader, pe *core.Error) Response {
 	status := Status(core.Code(pe.Code))
 	body := client.Error{
 		Code:    client.Code(pe.Code),

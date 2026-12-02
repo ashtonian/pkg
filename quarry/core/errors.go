@@ -4,7 +4,7 @@ import (
 	"fmt"
 )
 
-// The Details keys a ParseError carries: DetailField names the request
+// The Details keys an Error carries: DetailField names the request
 // field a refusal is about, DetailParameter the list parameter,
 // DetailRows the rows of a batch it is about, and DetailConstraint the
 // unique constraint they share values of.
@@ -15,10 +15,10 @@ const (
 	DetailConstraint = "constraint"
 )
 
-// ParseError is the error a request is refused with. Build one with
+// Error is the error a request is refused with. Build one with
 // NewError. Configuration errors are plain errors (see the package
 // documentation).
-type ParseError struct {
+type Error struct {
 	Code    string         `json:"code"`
 	Message string         `json:"message"`
 	Path    string         `json:"path,omitempty"`
@@ -27,14 +27,14 @@ type ParseError struct {
 	Cause   error          `json:"-"`
 }
 
-// ErrorOption sets what a ParseError carries beside its code and message.
-type ErrorOption func(*ParseError)
+// ErrorOption sets what an Error carries beside its code and message.
+type ErrorOption func(*Error)
 
-// NewError is the ParseError refusing a request with code and message, and
+// NewError is the Error refusing a request with code and message, and
 // what opts set: WithPath, WithIndex, WithField, WithParameter, WithDetail
 // and WithCause.
-func NewError(code Code, message string, opts ...ErrorOption) *ParseError {
-	e := &ParseError{Code: string(code), Message: message}
+func NewError(code Code, message string, opts ...ErrorOption) *Error {
+	e := &Error{Code: string(code), Message: message}
 	for _, opt := range opts {
 		opt(e)
 	}
@@ -47,7 +47,7 @@ func NewError(code Code, message string, opts ...ErrorOption) *ParseError {
 // whose first token is not valid text (CheckText), names no field; neither
 // does the whole document.
 func WithPath(pointer string) ErrorOption {
-	errorOption := func(e *ParseError) {
+	errorOption := func(e *Error) {
 		e.Path = pointer
 		tokens, err := ParsePointer(pointer)
 		failed := err != nil || len(tokens) == 0 || CheckText(tokens[0]) != nil
@@ -62,7 +62,7 @@ func WithPath(pointer string) ErrorOption {
 // WithIndex sets Index, the position of the JSON Patch operation the error
 // is about.
 func WithIndex(index int) ErrorOption {
-	errorOption := func(e *ParseError) { e.Index = &index }
+	errorOption := func(e *Error) { e.Index = &index }
 	return errorOption
 }
 
@@ -82,19 +82,19 @@ func WithParameter(name string) ErrorOption {
 
 // WithDetail sets Details[key].
 func WithDetail(key string, value any) ErrorOption {
-	errorOption := func(e *ParseError) { e.setDetail(key, value) }
+	errorOption := func(e *Error) { e.setDetail(key, value) }
 	return errorOption
 }
 
 // WithCause sets Cause, the error Unwrap returns.
 func WithCause(err error) ErrorOption {
-	errorOption := func(e *ParseError) { e.Cause = err }
+	errorOption := func(e *Error) { e.Cause = err }
 	return errorOption
 }
 
 // setDetail sets Details[key], allocating the map for the first entry so an
 // error without details carries none.
-func (e *ParseError) setDetail(key string, value any) {
+func (e *Error) setDetail(key string, value any) {
 	if e.Details == nil {
 		e.Details = make(map[string]any, 1)
 	}
@@ -102,37 +102,37 @@ func (e *ParseError) setDetail(key string, value any) {
 }
 
 // Error implements the error interface.
-func (e *ParseError) Error() string {
+func (e *Error) Error() string {
 	msg := fmt.Sprintf("[%s] %s", e.Code, e.Message)
 	return msg
 }
 
 // Unwrap returns the underlying cause for errors.Is/As compatibility.
-func (e *ParseError) Unwrap() error {
+func (e *Error) Unwrap() error {
 	return e.Cause
 }
 
 // Is reports whether target carries the same E-code — any error with an
-// ErrorCode() string method, including Code — so a ParseError matches its
+// ErrorCode() string method, including Code — so an Error matches its
 // code's sentinel across wrap chains. An empty code matches nothing; Cause
 // stays reachable through Unwrap.
-func (e *ParseError) Is(target error) bool {
+func (e *Error) Is(target error) bool {
 	c, ok := target.(interface{ ErrorCode() string })
 	matched := ok && e.Code != "" && c.ErrorCode() == e.Code
 	return matched
 }
 
 // ErrorCode returns the E-code string for middleware introspection.
-func (e *ParseError) ErrorCode() string { return e.Code }
+func (e *Error) ErrorCode() string { return e.Code }
 
 // ErrorMessage returns the human-readable message.
-func (e *ParseError) ErrorMessage() string { return e.Message }
+func (e *Error) ErrorMessage() string { return e.Message }
 
 // IsErrorUserFacing reports whether the message is safe to show the caller,
-// as its code's catalog row says: quarry raises a ParseError only for what
+// as its code's catalog row says: quarry raises an Error only for what
 // the request did, so its message describes the request, never the
 // database. A code outside the catalog vouches for nothing.
-func (e *ParseError) IsErrorUserFacing() bool {
+func (e *Error) IsErrorUserFacing() bool {
 	isErrorUserFacing := Code(e.Code).IsErrorUserFacing()
 	return isErrorUserFacing
 }

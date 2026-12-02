@@ -32,7 +32,7 @@
 //
 // # Error Types
 //
-// A request is refused with a [ParseError]: it carries an E-code, a message
+// A request is refused with a [Error]: it carries an E-code, a message
 // written for the client, and the offending path or operation index;
 // errors.Is matches it against a [Code] or any error with the same code.
 // Schema generation and [ParserConfig.Validate] return plain errors naming

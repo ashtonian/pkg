@@ -503,9 +503,9 @@ func runCase(t *testing.T, schema *filter.ResourceSchema, in caseInput) conforma
 	parser := filter.NewFilterParser(schema, confCfg)
 	ast, err := parser.Parse(string(body))
 	if err != nil {
-		pe, ok := errors.AsType[*core.ParseError](err)
+		pe, ok := errors.AsType[*core.Error](err)
 		if !ok {
-			t.Fatalf("case %q: refused with a server fault, not a ParseError: %v", in.name, err)
+			t.Fatalf("case %q: refused with a server fault, not an Error: %v", in.name, err)
 		}
 		c.ErrorCode = pe.Code
 		return c
@@ -521,7 +521,7 @@ func runCase(t *testing.T, schema *filter.ResourceSchema, in caseInput) conforma
 }
 
 // buildWhere generates the WHERE fragment for a dialect, "" for an empty
-// AST, or the code of the ParseError the dialect refuses the request's
+// AST, or the code of the Error the dialect refuses the request's
 // values with. Any other build error is a defect in the case or the builder:
 // a valid request never fails as the server's fault, and a valid filter
 // that filters something has SQL.
@@ -532,7 +532,7 @@ func buildWhere(t *testing.T, name string, schema *filter.ResourceSchema, ast *f
 	}
 	res, err := filter.NewSQLBuilder(schema, dialect).Build(ast)
 	if err != nil {
-		pe, ok := errors.AsType[*core.ParseError](err)
+		pe, ok := errors.AsType[*core.Error](err)
 		if !ok {
 			t.Fatalf("case %q: %s build: %v", name, dialect.Name(), err)
 		}
@@ -658,7 +658,7 @@ func listInputs() []listCase {
 	return inputs
 }
 
-// listVerdict is a list handler's verdict on q: nil, or the ParseError it
+// listVerdict is a list handler's verdict on q: nil, or the Error it
 // answers. Anything else fails the test: a request is never refused with a
 // server fault.
 func listVerdict[T any](t *testing.T, name string, res *quarry.Resource[T], q url.Values) (valid bool, code string) {
@@ -670,9 +670,9 @@ func listVerdict[T any](t *testing.T, name string, res *quarry.Resource[T], q ur
 	if err == nil {
 		return true, ""
 	}
-	pe, ok := errors.AsType[*core.ParseError](err)
+	pe, ok := errors.AsType[*core.Error](err)
 	if !ok {
-		t.Fatalf("case %q: refused with a server fault, not a ParseError: %v", name, err)
+		t.Fatalf("case %q: refused with a server fault, not an Error: %v", name, err)
 	}
 	return false, pe.Code
 }
@@ -942,7 +942,7 @@ func buildPatchCorpus(t *testing.T) []byte {
 		require.NoError(t, err)
 		_, err = res.ParseMergePatch(body)
 		c.Valid = err == nil
-		pe, ok := errors.AsType[*core.ParseError](err)
+		pe, ok := errors.AsType[*core.Error](err)
 		if ok {
 			c.ErrorCode = pe.Code
 		} else if err != nil {
@@ -968,7 +968,7 @@ func TestEmitPatchConformance(t *testing.T) {
 }
 
 func parseErrorCode(err error) string {
-	pe, ok := errors.AsType[*core.ParseError](err)
+	pe, ok := errors.AsType[*core.Error](err)
 	if ok {
 		return pe.Code
 	}
@@ -1172,8 +1172,8 @@ func TestClient_EveryOperationConstructorParses(t *testing.T) {
 				assert.NoError(t, err, "%s", body)
 				return
 			}
-			pe, ok := errors.AsType[*quarry.ParseError](err)
-			require.True(t, ok, "%s: want a ParseError, got %v", body, err)
+			pe, ok := errors.AsType[*quarry.Error](err)
+			require.True(t, ok, "%s: want an Error, got %v", body, err)
 			assert.Equal(t, tt.code, pe.Code, "%s", body)
 		})
 	}

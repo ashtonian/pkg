@@ -127,7 +127,7 @@ func (s schemaRoutes) documents(ctx context.Context, req Request, header Respons
 // the server's or the application's and may name what a client should not
 // learn. A 500 comes back with err, for the binding to report.
 func schemaFailed(header ResponseHeader, err error) (Response, error) {
-	pe, ok := errors.AsType[*core.ParseError](err)
+	pe, ok := errors.AsType[*core.Error](err)
 	if ok {
 		problem := problemWith(header, pe)
 		return problem, nil

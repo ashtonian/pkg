@@ -112,10 +112,10 @@ func (f replaceFixture) parseReplace(t *testing.T, body string) *quarry.ReplaceR
 	return req
 }
 
-// codeOf is err's ParseError code.
+// codeOf is err's Error code.
 func codeOf(t *testing.T, err error) string {
 	t.Helper()
-	pe, ok := errors.AsType[*core.ParseError](err)
+	pe, ok := errors.AsType[*core.Error](err)
 	require.True(t, ok, "%v", err)
 	return pe.Code
 }
@@ -235,7 +235,7 @@ func replaceHoldsWhatItDoesNotWrite(t *testing.T, engine Engine) {
 			t.Run(tc.name, func(t *testing.T) {
 				_, err := f.items.Replace(t.Context(), f.parseReplace(t, tc.body), quarry.Key{"i0"}, t1)
 				require.Error(t, err)
-				pe, ok := errors.AsType[*core.ParseError](err)
+				pe, ok := errors.AsType[*core.Error](err)
 				require.True(t, ok, "%v", err)
 				assert.Equal(t, quarry.ECodeStoredValueDiffers.String(), pe.Code, pe.Message)
 				assert.Equal(t, tc.path, pe.Path)

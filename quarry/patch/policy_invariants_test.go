@@ -43,7 +43,7 @@ func TestCopyFromForbiddenPath(t *testing.T) {
 	if err == nil {
 		t.Fatal("copy from forbidden path allowed; want policy rejection")
 	}
-	var pe *core.ParseError
+	var pe *core.Error
 	unexpected := !errors.As(err, &pe) || pe.Code != patch.ECodePatchPolicyForbidden.String()
 	if unexpected {
 		t.Errorf("err = %v; want %s", err, patch.ECodePatchPolicyForbidden.String())
@@ -74,7 +74,7 @@ func TestCopyIntoConstrainedPath(t *testing.T) {
 			if err == nil {
 				t.Fatalf("%s into value-constrained path allowed; want rejection", op)
 			}
-			var pe *core.ParseError
+			var pe *core.Error
 			unexpected := !errors.As(err, &pe) || pe.Code != patch.ECodePatchPolicyValue.String()
 			if unexpected {
 				t.Errorf("err = %v; want %s", err, patch.ECodePatchPolicyValue.String())
@@ -102,7 +102,7 @@ func TestDeepPathRejectedAtParse(t *testing.T) {
 	p := patch.NewParser(schema, cfg)
 
 	_, err := p.Parse([]byte(`[{"op":"add","path":"/a/b/c/d","value":1}]`))
-	var pe *core.ParseError
+	var pe *core.Error
 	unexpected := !errors.As(err, &pe) || pe.Code != patch.ECodePathTooDeep.String()
 	if unexpected {
 		t.Fatalf("4-segment path with MaxDepth 3: err = %v, want %s", err, patch.ECodePathTooDeep.String())

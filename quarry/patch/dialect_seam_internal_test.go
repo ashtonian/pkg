@@ -233,7 +233,7 @@ func TestBuildPatchSQL_ReportsTheDialectsRefusal(t *testing.T) {
 			require.NoError(t, err)
 			_, err = BuildPatchSQL(parsed, providerDialect{}, WithChangePredicate())
 			require.ErrorIs(t, err, core.CodeOpNotSQLCompilable)
-			var pe *core.ParseError
+			var pe *core.Error
 			require.ErrorAs(t, err, &pe)
 			assert.Equal(t, tc.path, pe.Path)
 			assert.Contains(t, pe.Message, "the provider cannot")

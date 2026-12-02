@@ -442,7 +442,7 @@ func TestEnum_ValuesRoundTrip(t *testing.T) {
 	}
 	for _, bad := range []string{`{"terms":"net 30"}`, `{"terms":"padded"}`, `{"settings.mode":"zzz"}`, `{"settings.kinds":{"$contains":["z"]}}`} {
 		_, err := accounts.ParseFilter(bad)
-		pe, ok := errors.AsType[*quarry.ParseError](err)
+		pe, ok := errors.AsType[*quarry.Error](err)
 		require.True(t, ok, "%s: %v", bad, err)
 		assert.Equal(t, filter.ECodeInvalidEnumValue.String(), pe.Code, bad)
 	}

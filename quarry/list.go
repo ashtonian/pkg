@@ -317,7 +317,7 @@ func (r *resourceCore) maskName(name string) error {
 	return err
 }
 
-func unknownListField(msg, name string) *core.ParseError {
+func unknownListField(msg, name string) *core.Error {
 	listField := core.NewError(filter.ECodeUnknownField, msg, core.WithField(name))
 	return listField
 }
@@ -623,7 +623,7 @@ func listNames(names []string, check func(name string) error) ([]string, error) 
 	return out, nil
 }
 
-func listParamError(param, msg string) *core.ParseError {
+func listParamError(param, msg string) *core.Error {
 	paramError := core.NewError(filter.ECodeInvalidListParam, msg, core.WithParameter(param))
 	return paramError
 }

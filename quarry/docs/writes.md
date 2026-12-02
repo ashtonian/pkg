@@ -14,7 +14,7 @@ if err != nil {
 }
 res, err := devices.Create(ctx, rows, quarry.Scope{Tenant: tenantID, Policy: policy})
 if err != nil {
-	/* a *core.ParseError (E2096, E2097, E2085) and ErrConflict (E2093, a key or unique value the
+	/* a *core.Error (E2096, E2097, E2085) and ErrConflict (E2093, a key or unique value the
 	   table holds) are the request's: exchange.Problem answers them; ErrTenantRequired, ErrTenantInvalid,
 	   ErrWriteScope and ErrForeign are the server's. Nothing was kept, unless ErrCommitUnknown */
 }

@@ -512,7 +512,7 @@ func TestDecimalRequestContract(t *testing.T) {
 		{"amount_gt": {"1e5000"}},
 	} {
 		_, err := resource.ParseList(bad)
-		var pe *core.ParseError
+		var pe *core.Error
 		require.ErrorAs(t, err, &pe, "%v: %v", bad, err)
 		assert.Equal(t, filter.ECodeValueTypeMismatch.String(), pe.Code, bad)
 	}
@@ -552,7 +552,7 @@ func TestDecimalMergePatch(t *testing.T) {
 
 	for _, body := range []string{`{"amount":"ten"}`, `{"amount":true}`, `{"amount":null}`, `{"fee":"1e5000"}`} {
 		_, err := resource.ParseMergePatch([]byte(body))
-		var pe *core.ParseError
+		var pe *core.Error
 		require.ErrorAs(t, err, &pe, "%s: %v", body, err)
 		assert.Equal(t, patch.ECodePatchValueInvalid.String(), pe.Code, body)
 	}
@@ -618,7 +618,7 @@ func TestSQLTextValueFilters(t *testing.T) {
 			_, err := resource.ParseList(url.Values{"filter": {tt.filter}})
 			require.Error(t, err)
 			if tt.code != "" {
-				var parseErr *core.ParseError
+				var parseErr *core.Error
 				require.ErrorAs(t, err, &parseErr, "%v", err)
 				assert.Equal(t, tt.code, parseErr.Code)
 			}

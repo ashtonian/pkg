@@ -135,7 +135,7 @@ func run(t *testing.T, parser *filter.FilterParser, cases []Case, backend Backen
 		t.Run(c.Name, func(t *testing.T) {
 			ast, err := parser.Parse(c.Filter)
 			if c.ParseErr != "" {
-				var pe *core.ParseError
+				var pe *core.Error
 				if !errors.As(err, &pe) || pe.Code != c.ParseErr {
 					t.Fatalf("parse %s: err = %v, want %s", c.Filter, err, c.ParseErr)
 				}

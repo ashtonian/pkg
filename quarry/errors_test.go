@@ -28,7 +28,7 @@ type isEntity struct {
 }
 
 // Code identity survives wrapping alongside cause, path and operation index.
-func TestParseError_IsByCode(t *testing.T) {
+func TestError_IsByCode(t *testing.T) {
 	p, err := quarry.New[isEntity](onSQLite, "is_entities")
 	require.NoError(t, err)
 
@@ -38,7 +38,7 @@ func TestParseError_IsByCode(t *testing.T) {
 	assert.NotErrorIs(t, wrapped, filter.ECodeInvalidOperator)
 
 	_, err = p.ParsePatch([]byte(`[{"op":"replace","path":"/nope","value":1}]`))
-	var pe *core.ParseError
+	var pe *core.Error
 	require.ErrorAs(t, fmt.Errorf("update: %w", err), &pe)
 	assert.ErrorIs(t, err, patch.ECodePatchFieldNotFound)
 	assert.Equal(t, "/nope", pe.Path)
@@ -114,8 +114,8 @@ func TestRootSentinels_OnePrefixShape(t *testing.T) {
 			assert.Equal(t, 1, strings.Count(msg, "quarry:"), msg)
 			assert.Equal(t, 1, strings.Count(msg, "devices"), msg)
 			assert.NotContains(t, tt.want.Error(), "quarry:")
-			_, isParseError := errors.AsType[*core.ParseError](tt.err)
-			assert.False(t, isParseError, "the server's mistake, never the request's")
+			_, isCodedError := errors.AsType[*core.Error](tt.err)
+			assert.False(t, isCodedError, "the server's mistake, never the request's")
 		})
 	}
 }

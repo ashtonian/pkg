@@ -123,7 +123,7 @@ func TestEveryCodeIsProvoked(t *testing.T) {
 		if !assert.True(t, ok, "%s has no case that provokes it", code) {
 			continue
 		}
-		var pe *core.ParseError
+		var pe *core.Error
 		err := provoke()
 		codeString := code.String()
 		if assert.ErrorAs(t, err, &pe, codeString) {
@@ -136,8 +136,8 @@ func TestEveryCodeIsProvoked(t *testing.T) {
 	err := compile(`[{"op":"replace","path":"/loose","value":"x"}]`)
 	assert.ErrorIs(t, err, patch.ErrSQLColumnMissing)
 	assert.ErrorContains(t, err, "path /loose")
-	_, isParseError := errors.AsType[*core.ParseError](err)
-	assert.False(t, isParseError)
+	_, isCodedError := errors.AsType[*core.Error](err)
+	assert.False(t, isCodedError)
 }
 
 // A document's operations are refused by index, as a client counts them;
@@ -192,8 +192,8 @@ func TestParseMembers_RefusesAMemberByItsPath(t *testing.T) {
 			var paths []string
 			var indexes []int
 			for _, refusal := range refusals {
-				pe, isParseError := errors.AsType[*core.ParseError](refusal)
-				require.True(t, isParseError, "%v", refusal)
+				pe, isCodedError := errors.AsType[*core.Error](refusal)
+				require.True(t, isCodedError, "%v", refusal)
 				paths = append(paths, pe.Path)
 				if pe.Index != nil {
 					indexes = append(indexes, *pe.Index)

@@ -326,7 +326,7 @@ func runRequestViewPaths(t *testing.T, b sqlBackend) {
 
 	q := url.Values{"filter": {`{"custom.tier":{"$ne":"bronze"}}`}, "sort": {"-custom.tier"}, "facets": {"custom.tier"}}
 	_, err = r.ParseList(q)
-	var pe *core.ParseError
+	var pe *core.Error
 	require.ErrorAs(t, err, &pe, "the shared resource does not know the path: %v", err)
 	assert.Equal(t, "E2071", pe.Code)
 

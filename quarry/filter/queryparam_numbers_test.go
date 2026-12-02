@@ -42,7 +42,7 @@ func TestQueryParamParser_NumbersTakeTheJSONGrammar(t *testing.T) {
 	} {
 		t.Run(tt.name+"="+tt.value, func(t *testing.T) {
 			_, err := qp.Parse(url.Values{tt.name: {tt.value}})
-			var perr *core.ParseError
+			var perr *core.Error
 			require.True(t, errors.As(err, &perr), "got %v", err)
 			assert.Equal(t, core.CodeValueTypeMismatch.String(), perr.Code, perr.Message)
 		})

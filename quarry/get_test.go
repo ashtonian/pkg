@@ -85,7 +85,7 @@ func TestParseGet_RefusesWhatShapesAPage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := r.Devices.ParseGet(tc.query)
-			pe, ok := errors.AsType[*core.ParseError](err)
+			pe, ok := errors.AsType[*core.Error](err)
 			require.True(t, ok, "%v", err)
 			assert.Equal(t, tc.code, pe.Code, pe.Message)
 		})

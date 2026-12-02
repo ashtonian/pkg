@@ -24,7 +24,7 @@ func TestSortSplit_RefusesABoundaryOfNoClass(t *testing.T) {
 	require.NotNil(t, split, "a float key reads its numbers and its NaNs as segments")
 
 	_, err := split.in([]string{"1=1"}, false, &seekBounds{values: []any{nil, int64(1)}, bounds: []string{"$1", "$2"}}, 11)
-	var pe *core.ParseError
+	var pe *core.Error
 	require.ErrorAs(t, err, &pe)
 	assert.Equal(t, ECodeInvalidCursor.String(), pe.Code)
 	assert.Equal(t, `invalid cursor value for field "score"`, pe.Message)

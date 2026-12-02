@@ -57,5 +57,5 @@ var ErrRemoveNeedsNull = errors.New("patch operation remove requires a type that
 // ErrSQLColumnMissing is a patch schema path, neither a relation nor a
 // column, that an operation names: BuildPatchSQL cannot compile it and never
 // uses the request's path as a SQL identifier. The schema is the server's,
-// so it is no ParseError; give the path its SQLColumn.
+// so it is no Error; give the path its SQLColumn.
 var ErrSQLColumnMissing = errors.New("patch: the schema path has no SQL column")

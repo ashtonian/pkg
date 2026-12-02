@@ -6,7 +6,7 @@
 //	import "github.com/ashtonian/pkg/quarry/filter"
 //	import "github.com/ashtonian/pkg/quarry/patch"
 //
-// Shared types (FieldType, ParseError, ParserConfig, SchemaGenerator) live in:
+// Shared types (FieldType, Error, ParserConfig, SchemaGenerator) live in:
 //
 //	import "github.com/ashtonian/pkg/quarry/core"
 //

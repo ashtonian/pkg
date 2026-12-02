@@ -26,11 +26,11 @@ func issues(t *testing.T, opts ...quarry.ResourceOption) *quarry.Resource[issue]
 	return r
 }
 
-// requireFieldCode requires err to be a *core.ParseError of code, naming field
+// requireFieldCode requires err to be a *core.Error of code, naming field
 // (none when field is empty).
 func requireFieldCode(t *testing.T, err error, code core.Code, field string) {
 	t.Helper()
-	pe, ok := errors.AsType[*core.ParseError](err)
+	pe, ok := errors.AsType[*core.Error](err)
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, code.String(), pe.Code, pe.Message)
 	if field != "" {
@@ -39,11 +39,11 @@ func requireFieldCode(t *testing.T, err error, code core.Code, field string) {
 }
 
 // codedError is err, which requireFieldCode holds to code and field, as
-// its *core.ParseError.
-func codedError(t *testing.T, err error, code core.Code, field string) *core.ParseError {
+// its *core.Error.
+func codedError(t *testing.T, err error, code core.Code, field string) *core.Error {
 	t.Helper()
 	requireFieldCode(t, err, code, field)
-	pe, _ := errors.AsType[*core.ParseError](err)
+	pe, _ := errors.AsType[*core.Error](err)
 	return pe
 }
 
@@ -240,7 +240,7 @@ func TestBuildCreate_RefusesBeforeAnyStatement(t *testing.T) {
 		generated := issues(t, quarry.GenerateKeys(issueKeys{}))
 		_, err := generated.BuildCreate(ctx, parse(t, generated, `[{"title":"one"},{"title":"two"}]`), t1)
 		require.ErrorContains(t, err, "KeyGenerator gave create rows 0 and 1 one key")
-		_, isParse := errors.AsType[*core.ParseError](err)
+		_, isParse := errors.AsType[*core.Error](err)
 		assert.False(t, isParse, "the server's error, not the request's")
 	})
 }

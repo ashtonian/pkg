@@ -43,7 +43,7 @@ func TestParse_BoundsAnOperationsFailures(t *testing.T) {
 			err := parse()
 			require.Error(t, err)
 			assert.Equal(t, 10, parseErrorCount(err))
-			pe, ok := errors.AsType[*core.ParseError](err)
+			pe, ok := errors.AsType[*core.Error](err)
 			require.True(t, ok)
 			assert.Equal(t, patch.ECodePatchValueInvalid.String(), pe.Code)
 			assert.Equal(t, elements, pe.Details[patch.DetailFailureCount])
@@ -52,11 +52,11 @@ func TestParse_BoundsAnOperationsFailures(t *testing.T) {
 	}
 }
 
-// parseErrorCount counts the ParseErrors err joins, at any depth.
+// parseErrorCount counts the Errors err joins, at any depth.
 func parseErrorCount(err error) int {
 	joined, ok := err.(interface{ Unwrap() []error })
 	if !ok {
-		_, parseError := errors.AsType[*core.ParseError](err)
+		_, parseError := errors.AsType[*core.Error](err)
 		if parseError {
 			return 1
 		}

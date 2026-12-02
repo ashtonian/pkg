@@ -99,7 +99,7 @@ func NewFacetCounts(schema *ResourceSchema, facets []FacetRequest) ([]*FacetCoun
 	for i, req := range facets {
 		f, cfg, err := facetField(schema, req)
 		if err != nil {
-			_, coded := errors.AsType[*core.ParseError](err)
+			_, coded := errors.AsType[*core.Error](err)
 			if coded {
 				return nil, err
 			}

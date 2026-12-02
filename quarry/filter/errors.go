@@ -67,7 +67,7 @@ var ErrUnsupportedDialect = errors.New("unsupported SQL dialect")
 // fieldError is a refusal about one field the request named: its message
 // opens with the field's name and Details[core.DetailField] holds it, so the
 // two cannot disagree.
-func fieldError(code core.Code, name, problem string, opts ...core.ErrorOption) *core.ParseError {
+func fieldError(code core.Code, name, problem string, opts ...core.ErrorOption) *core.Error {
 	all := append([]core.ErrorOption{core.WithField(name)}, opts...)
 	parseError := core.NewError(code, fmt.Sprintf("field '%s': %s", name, problem), all...)
 	return parseError
@@ -75,7 +75,7 @@ func fieldError(code core.Code, name, problem string, opts ...core.ErrorOption) 
 
 // valueMismatch is E2073 for a request value field cannot hold, naming the
 // field, caused by cause.
-func valueMismatch(field *FieldSchema, cause error) *core.ParseError {
+func valueMismatch(field *FieldSchema, cause error) *core.Error {
 	mismatch := fieldError(ECodeValueTypeMismatch, field.ExternalName, cause.Error(), core.WithCause(cause))
 	return mismatch
 }

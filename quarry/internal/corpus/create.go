@@ -373,7 +373,7 @@ func createRefusesBeforeAnyStatement(t *testing.T, engine Engine) {
 				_, err := f.items.Create(t.Context(), rows, tc.scope, tc.opts...)
 				require.Error(t, err)
 				if tc.code != "" {
-					pe, ok := errors.AsType[*core.ParseError](err)
+					pe, ok := errors.AsType[*core.Error](err)
 					require.True(t, ok, "%v", err)
 					assert.Equal(t, tc.code.String(), pe.Code, pe.Message)
 				}
@@ -494,7 +494,7 @@ func createHoldsThePolicy(t *testing.T, engine Engine) {
 		refused := func(t *testing.T, err error, index int) {
 			t.Helper()
 			requireParseCode(t, err, core.CodePatchPolicyValue)
-			pe, _ := errors.AsType[*core.ParseError](err)
+			pe, _ := errors.AsType[*core.Error](err)
 			require.NotNil(t, pe.Index)
 			assert.Equal(t, index, *pe.Index, "the first row the policy refuses")
 		}

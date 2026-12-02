@@ -12,8 +12,8 @@ import (
 // Code identifies a parse error without an application error catalog.
 type Code = core.Code
 
-// ParseError carries a code and the location and context of a refused request.
-type ParseError = core.ParseError
+// Error carries a code and the location and context of a refused request.
+type Error = core.Error
 
 // The schema discovery codes exchange.SchemaRoutes answer.
 const (
@@ -388,7 +388,7 @@ func StatementFailed(table string, name StageName, relation string, err error) e
 
 // BodyReadError is a request body that could not be read to its end,
 // usually a client that went away or sent less than it declared. It is no
-// *core.ParseError, since no body arrived to be judged, and no defect of the
+// *core.Error, since no body arrived to be judged, and no defect of the
 // server: a handler answers it as a bad request, or not at all when the
 // client is gone. Err is the reader's error.
 type BodyReadError struct {

@@ -61,7 +61,7 @@ flowchart LR
 1. The patch is composed (stamps and counters included) and refused if it assigns a key or the tenant, before the writer is waited for.
 2. The targets are found: each key by an O(log n) lookup, or, for a filter, by one scan with its relations and memberships resolved once under the update's scope.
 3. A batch finds every row's target, held to that row's filter, and refuses the batch unless every key found its row (`quarry.ErrUpdateBatchTargets`) before anything is written.
-4. The composed patch is applied to each target's stored values, in key order; the first target a member operation does not apply to fails the update with that operation's error (a `*core.ParseError`), before anything is written.
+4. The composed patch is applied to each target's stored values, in key order; the first target a member operation does not apply to fails the update with that operation's error (a `*core.Error`), before anything is written.
 5. Under `quarry.SkipUnchanged`, a target the patch's columns already describe is not written.
 6. The rows go to the sink as changed and unchanged, then the membership changes are made for the keys of both as `patch.RenderRelationOp`'s statements make them: a replace removes the owner's pairs to other targets and pairs it with each value, an add pairs it with each value, a remove removes its pairs to the values; a pair already held is kept, as `ON CONFLICT DO NOTHING` keeps it, every pair is the update's tenant's when the pair table holds one, and through a target table only targets the update may relate are paired and unpaired (`filter.VisibleTargets`).
 7. The write commits, publishing every change at once.

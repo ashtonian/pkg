@@ -176,8 +176,8 @@ func runMemberUpdates(t *testing.T, b sqlBackend) {
 			parsed, err := r.ParsePatch([]byte(tc.ops))
 			require.NoError(t, err)
 			_, err = applyUpdate(t, r, false, parsed, tc.target, quarry.Scope{})
-			pe, ok := errors.AsType[*core.ParseError](err)
-			require.True(t, ok, "%v is no ParseError", err)
+			pe, ok := errors.AsType[*core.Error](err)
+			require.True(t, ok, "%v is no Error", err)
 			assert.Equal(t, core.CodePatchValueInvalid.String(), pe.Code)
 			require.NotNil(t, pe.Index)
 			assert.Equal(t, tc.unmet, *pe.Index)
@@ -185,8 +185,8 @@ func runMemberUpdates(t *testing.T, b sqlBackend) {
 			assert.JSONEq(t, jsonOf(t, rows), jsonOf(t, stored(t, r)), "no row is written")
 
 			_, err = r.ApplyValidatedPatch(parsed, rows[tc.failing])
-			memory, ok := errors.AsType[*core.ParseError](err)
-			require.True(t, ok, "ApplyValidatedPatch: %v is no ParseError", err)
+			memory, ok := errors.AsType[*core.Error](err)
+			require.True(t, ok, "ApplyValidatedPatch: %v is no Error", err)
 			assert.Equal(t, pe.Code, memory.Code)
 			assert.Equal(t, *pe.Index, *memory.Index)
 		})
@@ -245,7 +245,7 @@ func runPathPatches(t *testing.T, b sqlBackend) {
 	assert.Equal(t, []string{"b"}, ids(`{"settings.level":5}`), "another row is untouched")
 
 	_, err = r.ParseMergePatch([]byte(`{"settings":{"bogus":1}}`))
-	var pe *core.ParseError
+	var pe *core.Error
 	require.ErrorAs(t, err, &pe, "a member the type does not declare is refused, not stored")
 }
 
@@ -327,8 +327,8 @@ func runTypedMergePatch(t *testing.T, b sqlBackend) {
 		t.Run(tc.name, func(t *testing.T) {
 			provider, _ := b.open(t)
 			_, err := parseSDKPatch(resource(t, provider), tc.body)
-			pe, ok := errors.AsType[*core.ParseError](err)
-			require.True(t, ok, "%v is no ParseError", err)
+			pe, ok := errors.AsType[*core.Error](err)
+			require.True(t, ok, "%v is no Error", err)
 			assert.Equal(t, core.CodePatchValueInvalid.String(), pe.Code)
 		})
 	}
@@ -1188,8 +1188,8 @@ func updateBatchMissingTargetNamesItsResourceOnce(t *testing.T, engine Engine) {
 		assert.Equal(t, 1, strings.Count(msg, "quarry:"), msg)
 		assert.Equal(t, 1, strings.Count(msg, "devices"), msg)
 		assert.NotContains(t, quarry.ErrUpdateBatchTargets.Error(), "quarry:")
-		_, isParseError := errors.AsType[*core.ParseError](err)
-		assert.False(t, isParseError, "the server's mistake, never the request's")
+		_, isCodedError := errors.AsType[*core.Error](err)
+		assert.False(t, isCodedError, "the server's mistake, never the request's")
 	})
 }
 

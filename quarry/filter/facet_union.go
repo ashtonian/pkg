@@ -163,7 +163,7 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 	for _, req := range facets {
 		f, fcfg, err := facetField(schema, req)
 		if err != nil {
-			_, coded := errors.AsType[*core.ParseError](err)
+			_, coded := errors.AsType[*core.Error](err)
 			if coded {
 				return FacetQuery{}, err
 			}

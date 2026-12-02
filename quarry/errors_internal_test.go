@@ -103,8 +103,8 @@ func TestErrorFields_EveryCodeIsDecided(t *testing.T) {
 			for _, req := range rule.requests {
 				t.Run(req.site, func(t *testing.T) {
 					err := req.raise(t)
-					pe, ok := errors.AsType[*core.ParseError](err)
-					require.True(t, ok, "%v is no ParseError", err)
+					pe, ok := errors.AsType[*core.Error](err)
+					require.True(t, ok, "%v is no Error", err)
 					assert.Equal(t, code.String(), pe.Code, pe.Message)
 					assert.Equal(t, req.field, pe.Details[core.DetailField], pe.Message)
 				})
@@ -407,7 +407,7 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 	return rules
 }
 
-// The import paths a ParseError is named through.
+// The import paths an Error is named through.
 const (
 	rootPackagePath = "github.com/ashtonian/pkg/quarry"
 	corePackagePath = rootPackagePath + "/core"
@@ -415,9 +415,9 @@ const (
 
 // Every request error is built by core.NewError, so none picks its own
 // shape: the module's Go files, tests and every build tag included, hold no
-// composite literal of core.ParseError outside core itself. Other modules
+// composite literal of core.Error outside core itself. Other modules
 // (client, the example server) are their own.
-func TestSource_BuildsParseErrorsThroughNewError(t *testing.T) {
+func TestSource_BuildsErrorsThroughNewError(t *testing.T) {
 	fset := token.NewFileSet()
 	var literals []string
 	err := filepath.WalkDir(".", func(path string, entry fs.DirEntry, err error) error {
@@ -442,7 +442,7 @@ func TestSource_BuildsParseErrorsThroughNewError(t *testing.T) {
 		return nil
 	})
 	require.NoError(t, err)
-	assert.Empty(t, literals, "build each ParseError with core.NewError")
+	assert.Empty(t, literals, "build each Error with core.NewError")
 }
 
 // moduleDir is the walk's decision on a directory: core, which defines the
@@ -467,8 +467,8 @@ func moduleDir(path string, entry fs.DirEntry) error {
 }
 
 // parseErrorLiterals are the positions of file's composite literals of
-// core.ParseError: through core's or the root package's name for it (the
-// root's ParseError is an alias), whatever the import is named, unqualified
+// core.Error: through core's or the root package's name for it (the
+// root's Error is an alias), whatever the import is named, unqualified
 // in the root package or under a dot import, and as the elided element of a
 // slice, array or map literal.
 func parseErrorLiterals(file *ast.File, rootPackage bool) []token.Pos {
@@ -488,7 +488,7 @@ func parseErrorLiterals(file *ast.File, rootPackage bool) []token.Pos {
 		}
 		qualifiers[name] = true
 	}
-	isParseError := func(t ast.Expr) bool {
+	isCodedError := func(t ast.Expr) bool {
 		star, ok := t.(*ast.StarExpr)
 		if ok {
 			t = star.X
@@ -496,11 +496,11 @@ func parseErrorLiterals(file *ast.File, rootPackage bool) []token.Pos {
 		switch t := t.(type) {
 		case *ast.SelectorExpr:
 			x, ok := t.X.(*ast.Ident)
-			isParseError := ok && qualifiers[x.Name] && t.Sel.Name == "ParseError"
-			return isParseError
+			isCodedError := ok && qualifiers[x.Name] && t.Sel.Name == "Error"
+			return isCodedError
 		case *ast.Ident:
-			isParseError := unqualified && t.Name == "ParseError"
-			return isParseError
+			isCodedError := unqualified && t.Name == "Error"
+			return isCodedError
 		}
 		return false
 	}
@@ -510,7 +510,7 @@ func parseErrorLiterals(file *ast.File, rootPackage bool) []token.Pos {
 		if !ok {
 			return true
 		}
-		if lit.Type != nil && isParseError(lit.Type) {
+		if lit.Type != nil && isCodedError(lit.Type) {
 			found = append(found, lit.Pos())
 			return true
 		}
@@ -521,7 +521,7 @@ func parseErrorLiterals(file *ast.File, rootPackage bool) []token.Pos {
 		case *ast.MapType:
 			elem = t.Value
 		}
-		if elem == nil || !isParseError(elem) {
+		if elem == nil || !isCodedError(elem) {
 			return true
 		}
 		for _, e := range lit.Elts {
@@ -545,25 +545,25 @@ func parseErrorLiterals(file *ast.File, rootPackage bool) []token.Pos {
 
 // The guard finds each spelling of a literal, so a passing walk means there
 // is none, and finds none in what builds or names the type.
-func TestParseErrorLiterals_FindsEverySpelling(t *testing.T) {
+func TestErrorLiterals_FindsEverySpelling(t *testing.T) {
 	tests := []struct {
 		name string
 		root bool
 		src  string
 		want int
 	}{
-		{"pointer", false, `import "github.com/ashtonian/pkg/quarry/core"; var _ = &core.ParseError{Code: "E2071"}`, 1},
-		{"value", false, `import "github.com/ashtonian/pkg/quarry/core"; var _ = core.ParseError{}`, 1},
-		{"renamed import", false, `import c "github.com/ashtonian/pkg/quarry/core"; var _ = &c.ParseError{}`, 1},
-		{"root alias", false, `import "github.com/ashtonian/pkg/quarry"; var _ = &quarry.ParseError{}`, 1},
-		{"unqualified in the root package", true, `var _ = &ParseError{}`, 1},
-		{"dot import", false, `import . "github.com/ashtonian/pkg/quarry/core"; var _ = ParseError{}`, 1},
-		{"elided slice elements", false, `import "github.com/ashtonian/pkg/quarry/core"; var _ = []*core.ParseError{{}, {Code: "E2071"}}`, 2},
-		{"elided map values", false, `import "github.com/ashtonian/pkg/quarry/core"; var _ = map[string]core.ParseError{"a": {}}`, 1},
+		{"pointer", false, `import "github.com/ashtonian/pkg/quarry/core"; var _ = &core.Error{Code: "E2071"}`, 1},
+		{"value", false, `import "github.com/ashtonian/pkg/quarry/core"; var _ = core.Error{}`, 1},
+		{"renamed import", false, `import c "github.com/ashtonian/pkg/quarry/core"; var _ = &c.Error{}`, 1},
+		{"root alias", false, `import "github.com/ashtonian/pkg/quarry"; var _ = &quarry.Error{}`, 1},
+		{"unqualified in the root package", true, `var _ = &Error{}`, 1},
+		{"dot import", false, `import . "github.com/ashtonian/pkg/quarry/core"; var _ = Error{}`, 1},
+		{"elided slice elements", false, `import "github.com/ashtonian/pkg/quarry/core"; var _ = []*core.Error{{}, {Code: "E2071"}}`, 2},
+		{"elided map values", false, `import "github.com/ashtonian/pkg/quarry/core"; var _ = map[string]core.Error{"a": {}}`, 1},
 		{"constructor", false, `import "github.com/ashtonian/pkg/quarry/core"; var _ = core.NewError(core.CodeUnknownField, "m")`, 0},
-		{"slice of errors", false, `import "github.com/ashtonian/pkg/quarry/core"; var pe *core.ParseError; var _ = []*core.ParseError{pe}`, 0},
-		{"another package's ParseError", false, `import "example.com/other"; var _ = &other.ParseError{}`, 0},
-		{"unqualified outside the root package", false, `var _ = &ParseError{}`, 0},
+		{"slice of errors", false, `import "github.com/ashtonian/pkg/quarry/core"; var pe *core.Error; var _ = []*core.Error{pe}`, 0},
+		{"another package's Error", false, `import "example.com/other"; var _ = &other.Error{}`, 0},
+		{"unqualified outside the root package", false, `var _ = &Error{}`, 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

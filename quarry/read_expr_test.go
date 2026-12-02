@@ -410,7 +410,7 @@ func TestReadExpr_PolicyFieldsCompileAgainstEachDialectsExpression(t *testing.T)
 		t.Run(tt.dialect.Name(), func(t *testing.T) {
 			_, accounts, tenants, _ := quarrytest.NewComputedResources(providertest.Compile(tt.dialect))
 			_, err := accounts.ParseList(url.Values{filter.ParamFilter: {`{"contact":"b"}`}})
-			var pe *core.ParseError
+			var pe *core.Error
 			require.ErrorAs(t, err, &pe, "requests cannot filter by it")
 			assert.Equal(t, filter.ECodeUnknownField.String(), pe.Code)
 

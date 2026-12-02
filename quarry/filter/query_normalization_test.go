@@ -82,7 +82,7 @@ func TestGeo_ProgrammaticInvalidBoxRejected(t *testing.T) {
 	}}
 	for _, d := range []filter.Dialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
 		_, err := filter.NewSQLBuilder(schema, d).Build(inverted)
-		var pe *core.ParseError
+		var pe *core.Error
 		unexpected := !errors.As(err, &pe) || pe.Code != filter.ECodeInvalidGeoCoords.String()
 		if unexpected {
 			t.Errorf("%s: err = %v, want %s", d.Name(), err, filter.ECodeInvalidGeoCoords.String())

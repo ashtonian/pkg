@@ -23,7 +23,7 @@ type faultWidget struct {
 // — no lookup outside SQL, a relation evaluated before it is resolved, a
 // comparison only SQL evaluates, a relation without its target, a
 // tenant-scoped relation table read without a tenant — is the server's
-// fault: an error matching its sentinel, never a *core.ParseError a client
+// fault: an error matching its sentinel, never a *core.Error a client
 // would be answered with. The request is valid in every case.
 func TestRelation_ServerFaultsAreSentinels(t *testing.T) {
 	schema, err := filter.GenerateFilterSchema[faultWidget](core.NewSchemaGenerator())
@@ -75,8 +75,8 @@ func TestRelation_ServerFaultsAreSentinels(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			err := tc.err(t)
 			require.ErrorIs(t, err, tc.sentinel)
-			_, isParseError := errors.AsType[*core.ParseError](err)
-			assert.False(t, isParseError, "%v", err)
+			_, isCodedError := errors.AsType[*core.Error](err)
+			assert.False(t, isCodedError, "%v", err)
 		})
 	}
 }

@@ -249,9 +249,9 @@ func (r *resourceCore) ParseCreateBatch(body []byte, opts ...PatchOption) ([]*Cr
 }
 
 // batchRowError is err, a batch row's, carrying the row's index i when it
-// is a *core.ParseError that names none.
+// is a *core.Error that names none.
 func batchRowError(err error, i int) error {
-	pe, ok := errors.AsType[*core.ParseError](err)
+	pe, ok := errors.AsType[*core.Error](err)
 	if !ok || pe.Index != nil {
 		return err
 	}

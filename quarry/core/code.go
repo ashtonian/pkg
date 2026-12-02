@@ -6,7 +6,7 @@ import (
 )
 
 // Code identifies a parse error independently of an application error catalog.
-// A Code is also an errors.Is target for ParseError.
+// A Code is also an errors.Is target for Error.
 type Code string
 
 // String returns the wire code.

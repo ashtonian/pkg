@@ -278,7 +278,7 @@ func TestRegisterResourceViews_ServesTheRequestsView(t *testing.T) {
 
 	_, err = reg.SchemaForContext(t.Context(), "nope")
 	require.ErrorIs(t, err, quarry.ECodeSchemaNotFound)
-	var pe *core.ParseError
+	var pe *core.Error
 	require.ErrorAs(t, err, &pe)
 	assert.Equal(t, map[string]any{"resource": "nope"}, pe.Details)
 
@@ -756,7 +756,7 @@ func filterCode(t *testing.T, parseFilter func(string) error, name string, op fi
 	if err == nil {
 		return ""
 	}
-	pe, ok := errors.AsType[*core.ParseError](err)
-	require.True(t, ok, "%s $%s: %v is no ParseError", name, op, err)
+	pe, ok := errors.AsType[*core.Error](err)
+	require.True(t, ok, "%s $%s: %v is no Error", name, op, err)
 	return pe.Code
 }

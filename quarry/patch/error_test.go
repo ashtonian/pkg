@@ -3,7 +3,6 @@
 package patch_test
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -12,10 +11,10 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 )
 
-// requireCode asserts err is a *core.ParseError carrying code.
+// requireCode asserts err is a *core.Error carrying code.
 func requireCode(t *testing.T, err error, code string) {
 	t.Helper()
-	var pe *core.ParseError
-	require.True(t, errors.As(err, &pe), "error %v is not a ParseError", err)
+	var pe *core.Error
+	require.ErrorAs(t, err, &pe)
 	assert.Equal(t, code, pe.Code, pe.Message)
 }

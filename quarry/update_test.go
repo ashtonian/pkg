@@ -288,8 +288,8 @@ func TestBuildUpdateBatch_MembersTheStoredRowDecides(t *testing.T) {
 	member, err := r.ParsePatch([]byte(`[{"op":"remove","path":"/attrs/old"}]`))
 	require.NoError(t, err)
 	_, err = r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: member}}, quarry.Scope{})
-	pe, ok := errors.AsType[*core.ParseError](err)
-	require.True(t, ok, "%v is no ParseError", err)
+	pe, ok := errors.AsType[*core.Error](err)
+	require.True(t, ok, "%v is no Error", err)
 	assert.Equal(t, patch.ECodeOpNotSQLCompilable.String(), pe.Code)
 
 	settled, err := r.ParsePatch([]byte(`[{"op":"replace","path":"/attrs","value":{}},{"op":"add","path":"/attrs/new","value":1}]`))
@@ -352,8 +352,8 @@ func TestParsePatch_TypedDocumentMembers(t *testing.T) {
 				require.NoError(t, err)
 				return
 			}
-			pe, ok := errors.AsType[*core.ParseError](err)
-			require.True(t, ok, "%v is no ParseError", err)
+			pe, ok := errors.AsType[*core.Error](err)
+			require.True(t, ok, "%v is no Error", err)
 			assert.Equal(t, core.CodePatchValueInvalid.String(), pe.Code)
 			require.NotNil(t, pe.Index)
 			assert.Zero(t, *pe.Index)

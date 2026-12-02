@@ -120,8 +120,8 @@ func TestMembership_InListOfOneScalarType(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			_, err := NewSQLBuilder(memberSchema(), PostgresDialect{}).Build(memberAST(t, "parent_id", &Lookup{Table: "t", Project: "p", Where: WhereIn("c", vs...)}, false))
 			require.ErrorIs(t, err, ErrPolicyInvalid)
-			_, isParseError := errors.AsType[*core.ParseError](err)
-			assert.False(t, isParseError)
+			_, isCodedError := errors.AsType[*core.Error](err)
+			assert.False(t, isCodedError)
 		})
 	}
 }
@@ -241,8 +241,8 @@ func TestMembership_RefusesMalformedLookups(t *testing.T) {
 			})
 			require.ErrorIs(t, err, ErrPolicyInvalid)
 			assert.ErrorContains(t, err, `field "`+tc.field+`": `, "the constraint is named")
-			_, isParseError := errors.AsType[*core.ParseError](err)
-			assert.False(t, isParseError, "a lookup is the server's, never the request's")
+			_, isCodedError := errors.AsType[*core.Error](err)
+			assert.False(t, isCodedError, "a lookup is the server's, never the request's")
 		})
 	}
 	_, err := ApplyPolicyConstraints(memberSchema(), nil, &PolicyConstraints{
@@ -362,7 +362,7 @@ func TestResolveMemberships_FailuresRefuseTheRequest(t *testing.T) {
 
 	intAST := memberAST(t, "count", &Lookup{Table: "t", Project: "p"}, false)
 	_, err = ResolveMemberships(context.Background(), NewParsedFilter(intAST), &recordingLookup{values: map[string][]any{"t": {"not a number"}}})
-	var pe *core.ParseError
+	var pe *core.Error
 	assert.ErrorAs(t, err, &pe, "a projected value the field cannot hold is a data error, not a non-member")
 }
 

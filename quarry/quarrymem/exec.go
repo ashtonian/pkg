@@ -194,7 +194,7 @@ func runStage(ctx context.Context, op backend.Request, name core.StageName, rela
 // refusal is the provider's refusal of a request, which it finds only as a
 // part of the request runs: a filter holding raw SQL (checkEvaluable), a
 // governed list's row tenant column no column of its table, a patch that
-// does not apply to a target's stored value (a *core.ParseError). The SQL
+// does not apply to a target's stored value (a *core.Error). The SQL
 // providers raise such a failure before any statement runs, or not at all,
 // so it names no stage (runStage).
 type refusal struct{ err error }

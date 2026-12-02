@@ -41,7 +41,7 @@ func TestParseList_Expand(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := r.Devices.ParseList(tc.query)
-			var pe *core.ParseError
+			var pe *core.Error
 			require.ErrorAs(t, err, &pe)
 			assert.Equal(t, tc.code, pe.Code, pe.Message)
 			assert.Equal(t, tc.value, pe.Details[tc.detail], pe.Message)
@@ -63,14 +63,14 @@ func TestParseList_Expand(t *testing.T) {
 		assert.Equal(t, []string{"commands", "tags"}, req.Expand())
 		assert.Equal(t, []string{"label"}, req.ExpandFields("tags"))
 		_, err = r.Devices.ParseListBody(strings.NewReader(`{"expand":"commands"}`))
-		var pe *core.ParseError
+		var pe *core.Error
 		require.ErrorAs(t, err, &pe)
 		assert.Equal(t, filter.ECodeInvalidListParam.String(), pe.Code)
 	})
 
 	t.Run("a facets request takes no expansion", func(t *testing.T) {
 		_, err := r.Devices.ParseFacets(url.Values{filter.ParamFacets: {"commands"}, filter.ParamExpand: {"commands"}})
-		var pe *core.ParseError
+		var pe *core.Error
 		require.ErrorAs(t, err, &pe)
 		assert.Equal(t, filter.ECodeInvalidListParam.String(), pe.Code)
 	})

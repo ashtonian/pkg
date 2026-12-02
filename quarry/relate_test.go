@@ -73,7 +73,7 @@ func TestDeclaredRelations_Refuse(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := r.Devices.ParseList(url.Values{filter.ParamFilter: {tc.filter}})
-			var pe *core.ParseError
+			var pe *core.Error
 			require.ErrorAs(t, err, &pe)
 			assert.Equal(t, tc.code, pe.Code, pe.Message)
 		})
