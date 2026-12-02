@@ -128,6 +128,22 @@ func (p *ListPlan) Describe() PlanDescription {
 	return d
 }
 
+// Describe describes the get's or the existence check's stages: page, the
+// statement Rows is, unless the get has no keys, then an include for each
+// relation the get includes, described without parameters as a list's
+// are.
+func (p *GetPlan) Describe() PlanDescription {
+	var stages []StageDescription
+	if p.Rows != nil {
+		stages = append(stages, core.DescribeStage(StagePage, "", p.Rows.Args))
+	}
+	for _, field := range p.Include {
+		stages = append(stages, core.DescribeStage(StageInclude, field, nil))
+	}
+	d := PlanDescription{Operation: p.operation, Table: p.table, Stages: stages}
+	return d
+}
+
 // Describe describes the update's stages in the order Update runs them:
 // current, conflict and lock when the plan has them, then owner; then,
 // for a patch that changes relations, relations, version for a resource

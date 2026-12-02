@@ -141,7 +141,7 @@ const (
 	// ConditionalWrites is a write held to the If-Match and If-None-Match
 	// its request names, against the state it replaces.
 	ConditionalWrites Capability = "Writes under `If-Match` and `If-None-Match` (`exchange.Conditional`)"
-	SQLBuilders       Capability = "SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildCreate`, `Resource.BuildUpdate`, `Resource.BuildUpdateBatch`, `Resource.BuildDelete`, `Resource.BuildRestore`)"
+	SQLBuilders       Capability = "SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildGet`, `Resource.BuildExists`, `Resource.BuildCount`, `Resource.BuildCreate`, `Resource.BuildUpdate`, `Resource.BuildReplace`, `Resource.BuildUpdateBatch`, `Resource.BuildDelete`, `Resource.BuildRestore`)"
 	Statements        Capability = "The application's own statements (`Resource.QueryStatement`)"
 	ComputedColumns   Capability = "Computed columns (`quarry.ReadExpr`)"
 	DatabaseFills     Capability = "Columns the database fills (`quarry.DatabaseKeys`, `quarry.DatabaseDefault`)"
@@ -468,10 +468,17 @@ func sqlBuilderCalls(t *testing.T, b sqlBackend) []call {
 	_, updateErr := gadgets.BuildUpdate(rename, quarry.ByID("g1"), scope)
 	_, batchErr := gadgets.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"g1"}, Patch: rename}}, scope)
 	_, createErr := gadgets.BuildCreate(t.Context(), batch(t, gadgets, `[{"id":"g9","name":"x"}]`), scope)
+	_, getErr := gadgets.BuildGet(nil, []quarry.Key{{"g1"}}, scope)
+	_, existsErr := gadgets.BuildExists(quarry.Key{"g1"}, scope)
+	_, countErr := gadgets.BuildCount(nil, scope)
+	renamed, err := gadgets.ParseReplace([]byte(`{"name":"x","rank":1}`))
+	require.NoError(t, err)
+	_, replaceErr := gadgets.BuildReplace(t.Context(), renamed, quarry.Key{"g1"}, scope)
 	calls := []call{
 		{"BuildList", listErr}, {"BuildFacets", facetsErr}, {"IncludeQueries", includesErr}, {"Page", pageErr},
 		{"PagePointers", pointersErr}, {"ListQuery", queryErr}, {"BuildCreate", createErr}, {"BuildUpdate", updateErr},
-		{"BuildUpdateBatch", batchErr},
+		{"BuildUpdateBatch", batchErr}, {"BuildGet", getErr}, {"BuildExists", existsErr}, {"BuildCount", countErr},
+		{"BuildReplace", replaceErr},
 	}
 	return calls
 }

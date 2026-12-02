@@ -936,24 +936,51 @@ func (r *Resource[T]) PagePointers(items []*T, plan *ListPlan) (*filter.Page[*T]
 	return pagePointers, err
 }
 
+// ReadPlan is a compiled read whose rows' related keys are read once the
+// rows are known (IncludeQueries): a list's (ListPlan) or a get's
+// (GetPlan).
+type ReadPlan interface {
+	read() plannedRead
+}
+
+// plannedRead is what a read plan compiled: the composed read, its
+// includes the plan's Include, and the table it reads. built is false for
+// a nil plan, of kind.
+type plannedRead struct {
+	kind    string
+	built   bool
+	table   string
+	request backend.ListRequest
+}
+
+func (p *ListPlan) read() plannedRead {
+	if p == nil {
+		unbuilt := plannedRead{kind: "list"}
+		return unbuilt
+	}
+	list := p.request
+	list.Include = p.Include
+	read := plannedRead{kind: "list", built: true, table: p.table, request: list}
+	return read
+}
+
 // IncludeQueries returns, for each relation field plan includes, the
-// statement reading its IDs for the page's owner keys (Key), scoped as the
-// list was. Read each one's rows with query.Scan, then attach the result
-// with page.SetInclude(query.Field, rows). No keys need no statements.
-func (r *resourceCore) IncludeQueries(plan *ListPlan, ownerKeys []Key) ([]filter.IncludeQuery, error) {
-	err := r.ownsPlan(plan)
+// statement reading its IDs for the owner keys (Key) of the rows plan
+// read, a list's page or a get's rows, scoped as the read was. Read each
+// one's rows with query.Scan, then attach the result with
+// page.SetInclude(query.Field, rows). No keys need no statements.
+func (r *resourceCore) IncludeQueries(plan ReadPlan, ownerKeys []Key) ([]filter.IncludeQuery, error) {
+	list, err := r.ownsRead(plan)
 	if err != nil {
 		return nil, err
 	}
-	if len(plan.Include) == 0 || len(ownerKeys) == 0 {
+	if len(list.Include) == 0 || len(ownerKeys) == 0 {
 		return nil, nil
 	}
 	owners, err := r.ownerKeys(ownerKeys)
 	if err != nil {
 		return nil, err
 	}
-	list := plan.request
-	list.Include = plan.Include
 	includeQueries, err := sqlplan.Includes(r.dialect, list, owners)
 	return includeQueries, err
 }

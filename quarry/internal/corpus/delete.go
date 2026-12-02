@@ -377,7 +377,10 @@ func buildDeleteAndRestoreDescribeWhatRuns(t *testing.T, engine Engine) {
 // describesWhatRan holds described to the stages a verb reported: its
 // operation, and its statements in the order they ran, each binding the
 // parameter types its plan describes; the provider's own stages, the wait
-// for a connection and the transaction's statements, are no plan's. The
+// for a connection and the transaction's statements, are no plan's. A
+// stage compiled once the rows before it are known (an include, an
+// update's relations, version and reread) is described once and without
+// parameters, and stands for every statement of it that ran in a row. The
 // description carries none of the request's values, the tenant's or the
 // key's.
 func describesWhatRan(t *testing.T, described quarry.PlanDescription, op quarry.Operation, stages []observedStage) {
@@ -391,13 +394,27 @@ func describesWhatRan(t *testing.T, described quarry.PlanDescription, op quarry.
 		providerOwn := slices.Contains(providers, s.Name)
 		return providerOwn
 	})
-	require.Len(t, described.Stages, len(statements), "the plan's stages %v, the verb's %v", described.Stages, stageNames(statements))
-	for i, s := range described.Stages {
-		assert.Equal(t, op, statements[i].Operation, "stage %q", s.Name)
-		assert.Equal(t, statements[i].Name, s.Name)
-		assert.Equal(t, statements[i].Relation, s.Relation, "stage %q", s.Name)
-		assert.Equal(t, statements[i].Params, s.Params, "stage %q binds what its plan describes", s.Name)
+	compiledLate := []quarry.StageName{quarry.StageInclude, quarry.StageRelations, quarry.StageVersion, quarry.StageReread}
+	ran := 0
+	for _, s := range described.Stages {
+		inPlan := assert.Less(t, ran, len(statements), "the plan's stages %v, the verb's %v", described.Stages, stageNames(statements))
+		if !inPlan {
+			return
+		}
+		observed := statements[ran]
+		assert.Equal(t, op, observed.Operation, "stage %q", s.Name)
+		assert.Equal(t, observed.Name, s.Name, "the plan's stages %v, the verb's %v", described.Stages, stageNames(statements))
+		assert.Equal(t, observed.Relation, s.Relation, "stage %q", s.Name)
+		ran++
+		if s.Params == nil && slices.Contains(compiledLate, s.Name) {
+			for ran < len(statements) && statements[ran].Name == s.Name && statements[ran].Relation == s.Relation {
+				ran++
+			}
+			continue
+		}
+		assert.Equal(t, observed.Params, s.Params, "stage %q binds what its plan describes", s.Name)
 	}
+	assert.Equal(t, len(statements), ran, "the plan's stages %v, the verb's %v", described.Stages, stageNames(statements))
 	raw, err := json.Marshal(described)
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "t1", "a parameter is described by its type, never its value")

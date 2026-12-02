@@ -358,6 +358,17 @@ A get reads rows by key in exactly the scope a list reads them in, and runs on t
 
 A get's keys reach the provider beside its filter: the memory provider reads each key's row from its tree in O(log n) and holds it to the filter a list would, rather than reading the table. A get takes `quarry.OneSnapshot()` as a list does, so its row, includes and expansions describe one state of the database ([Providers](integrations.md#providers)). On a provider opened with a reader, a get and a list outside a transaction read there, which on a replica may not hold the caller's last write yet; `quarry.Primary()` reads them on the writer ([reader handles](providers.md#reader-handles)). In a transaction (`Resource.In`) it reads the transaction's own writes. An observer sees the list's stages (`page`, `include <relation>`, `expand <relation>`) under `OperationGet` ([observing stages](operations.md#observing-stages)).
 
+### Building a get's statements
+
+`BuildGet(req, keys, scope, opts...)` composes a get or a get of many keys as `Get` and `GetMany` compose it and returns the `*quarry.GetPlan` they run, for an application that runs the statements itself:
+
+1. `Rows` selects the rows of `Keys` the scope reaches, each at most once, under the floor a list in the scope reads, as the resource's `Columns`; scan them with the resource's `RowScanner`. `Keys` are the distinct keys as the database holds them, in the order first named, so a key whose row `Rows` does not return is one the scope reaches no row of (`ErrNotFound`, `GetResult.Missing`). A get of no keys has no `Rows` and reads nothing.
+2. `IncludeQueries(plan, keys)`, for the keys (`Key`) of the rows `Rows` returned, reads the related keys of each relation in `Include`, the request's includes and `IncludeKeys'`, tenant-scoped as the get was. `IncludeQueries` takes a list's plan or a get's (`quarry.ReadPlan`).
+
+`Rows` reads every column whatever the request's mask names, as `Get` does. Under `quarry.ForUpdate()` it carries the dialect's row lock (`FOR UPDATE` on PostgreSQL and CockroachDB, none on SQLite, whose writer transaction holds other writers off), which holds the rows until the transaction the application runs it in ends. A request that expands relations is refused, as `BuildList` refuses one: `Get` reads an expansion's rows itself. The other refusals are `Get`'s, before anything is compiled: `ErrTooManyRows`, `ErrKeyInvalid`, `ErrTenantRequired`, `ErrForeign`. `BuildExists(key, scope)` compiles `Exists` the same way: a `GetPlan` whose `Rows` selects the key's columns alone and which includes nothing, described under `OperationExists`.
+
+`Describe` lists the stages in that order, `page` and then an `include` for each relation, under `OperationGet`. The builders compile SQL, so the memory provider refuses them (`ErrUnsupported`), and on CockroachDB they refuse a resource no catalog read has found yet (`ErrCatalogUnchecked`, [the catalog check](operations.md#the-catalog-check)).
+
 ## Counts and existence
 
 A caller that needs a number or a yes reads no row for it.

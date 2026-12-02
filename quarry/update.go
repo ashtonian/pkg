@@ -125,6 +125,11 @@ type UpdatePlan struct {
 	// assigns, or a relation membership. False for an empty patch, whose
 	// Owner is a scoped read.
 	Writes bool
+	// Assigns reports an Owner that is an UPDATE: the rows it returns are
+	// the ones the update wrote (UpdateResult.Changed). An Owner that is a
+	// SELECT, of a patch that changes relations alone or nothing, returns
+	// the targets as it leaves them (UpdateResult.Unchanged).
+	Assigns bool
 	// MaxRows is the most rows a ByFilter target may hold (Limits), zero
 	// for a target of keys, which BuildUpdate bounds itself. Current or
 	// Lock, whichever the plan has, and an Owner that is a SELECT read at
@@ -146,6 +151,12 @@ type UpdatePlan struct {
 	// versioned reports a resource with a version column, which an update
 	// of relations moves on the rows whose pairs it changed (Describe).
 	versioned bool
+	// req and dialect are what the statements rendered once Owner's rows
+	// are known (Relations, Bump, Reread) are compiled from, and
+	// ownerKeys normalizes their keys as the executor's sink does.
+	req       backend.UpdateRequest
+	dialect   filter.Dialect
+	ownerKeys func([]Key) ([]core.Key, error)
 }
 
 // conflictError is the failure of an update whose Conflict statement
@@ -157,10 +168,85 @@ func (p *UpdatePlan) conflictError(op int64) error {
 }
 
 // HasRelations reports whether the patch changes relation memberships,
-// which Update changes after Owner, in the same transaction.
+// which Update changes after Owner, in the same transaction (Relations).
 func (p *UpdatePlan) HasRelations() bool {
 	hasRelations := p.compiled != nil && p.compiled.HasRelations()
 	return hasRelations
+}
+
+// Relations are the statements that change the patch's relation
+// memberships of owners, run after Owner in its transaction. owners are
+// the keys (Key) of the rows Owner returned and, when the plan has
+// Current, of the rows Current returned that Owner did not, changed then
+// unchanged: never the requested keys, which may name a row the scope
+// does not admit. Each statement's affected rows are the junction rows it
+// deleted or inserted (UpdateResult.RelationRows). None when the patch
+// changes no relation (HasRelations) or there are no owners. On a resource
+// with a version column, render an unchanged row's statements apart from
+// the others': a row whose pairs they changed was changed after all, and
+// Bump moves its version.
+func (p *UpdatePlan) Relations(owners []Key) ([]Statement, error) {
+	if !p.HasRelations() || len(owners) == 0 {
+		return nil, nil
+	}
+	keys, err := p.ownerKeys(owners)
+	if err != nil {
+		return nil, err
+	}
+	rendered, err := sqlplan.Relations(p.dialect, p.req, p.compiled, keys)
+	if err != nil {
+		return nil, err
+	}
+	stmts := make([]Statement, len(rendered))
+	for i, st := range rendered {
+		stmts[i] = Statement{SQL: st.SQL, Args: st.Args}
+	}
+	return stmts, nil
+}
+
+// Bump is the statement that moves the version column (VersionColumn) of
+// owners one up, RETURNING Columns, run once Relations has: owners are the
+// keys of the unchanged rows whose pairs Relations changed, which the
+// update changed after all (UpdateResult.Changed). Nil without a version
+// column or owners.
+func (p *UpdatePlan) Bump(owners []Key) (*Statement, error) {
+	if len(owners) == 0 {
+		return nil, nil
+	}
+	keys, err := p.ownerKeys(owners)
+	if err != nil {
+		return nil, err
+	}
+	bump, err := sqlplan.Bump(p.dialect, p.req, keys)
+	if err != nil || bump == nil {
+		return nil, err
+	}
+	stmt := new(Statement(*bump))
+	return stmt, nil
+}
+
+// Reread is the statement that reads the rows of owners again once
+// Relations and Bump have run, as Columns, its rows replacing the ones
+// Owner, Current and Bump returned, in no particular order: a computed
+// column (ReadExpr) may read the pairs Relations changed, which Owner read
+// before. Read the changed rows and the unchanged apart, to keep them
+// apart. The rows are held to the update's tenant alone: Owner has
+// decided which rows the update writes. Nil when the patch changes no
+// relation, the resource computes no column, or there are no owners.
+func (p *UpdatePlan) Reread(owners []Key) (*Statement, error) {
+	if !p.HasRelations() || len(owners) == 0 {
+		return nil, nil
+	}
+	keys, err := p.ownerKeys(owners)
+	if err != nil {
+		return nil, err
+	}
+	reread, err := sqlplan.Reread(p.dialect, p.req, p.compiled, keys)
+	if err != nil || reread == nil {
+		return nil, err
+	}
+	stmt := new(Statement(*reread))
+	return stmt, nil
 }
 
 // BuildUpdate compiles a patch into the statement that applies it to target
@@ -208,12 +294,16 @@ func (r *resourceCore) updatePlan(compiled *sqlplan.Update, req backend.UpdateRe
 		Lock:      (*Statement)(compiled.Lock),
 		Conflict:  (*Statement)(compiled.Conflict),
 		Writes:    compiled.Writes,
+		Assigns:   compiled.Assigns,
 		MaxRows:   compiled.MaxRows,
 		compiled:  compiled,
 		table:     r.table,
 		operation: req.Op(),
 		computed:  req.Resource.Computed,
 		versioned: req.Resource.Version != "",
+		req:       req,
+		dialect:   r.dialect,
+		ownerKeys: r.ownerKeys,
 	}
 	return plan
 }

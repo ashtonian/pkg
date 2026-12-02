@@ -168,6 +168,30 @@ func (r *resourceCore) Exists(ctx context.Context, key Key, s Scope, opts ...Exi
 	return sink.found, nil
 }
 
+// BuildExists compiles Exists of key under s into the statement it runs,
+// composed as Exists composes it: a get plan whose Rows selects the key's
+// columns alone, at most one row, which the check counts and never decodes,
+// and which includes nothing, described under OperationExists. It takes no
+// lock. Its errors are BuildGet's for one key; a provider that compiles no
+// SQL refuses it (ErrUnsupported).
+func (r *resourceCore) BuildExists(key Key, s Scope, opts ...ExistsOption) (*GetPlan, error) {
+	err := r.provider.supports(r.table, backend.SQLBuilders)
+	if err != nil {
+		return nil, err
+	}
+	var cfg listConfig
+	for _, opt := range opts {
+		opt.applyExists(&cfg)
+	}
+	list, err := r.composeExists(key, s)
+	if err != nil {
+		return nil, err
+	}
+	r.listReads(&list, cfg)
+	plan, err := r.getPlan(list)
+	return plan, err
+}
+
 // composeExists composes the existence check of key under s (Exists): the
 // get of key (composeGet), reading the columns its keyset needs alone, the
 // key's.

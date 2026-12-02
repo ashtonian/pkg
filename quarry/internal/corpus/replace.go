@@ -139,15 +139,16 @@ func codeOf(t *testing.T, err error) string {
 // write stays as stored: the create-only and server members, the key, the
 // tenant and CreatedAt; UpdatedAt is stamped. Replace returns the row as a
 // get then reads it, its stages reported as OperationReplace.
-func replaceResetsWhatTheBodyLeavesOut(t *testing.T, engine Engine) {
+func replaceResetsWhatTheBodyLeavesOut(t *testing.T, engine Engine, by replaceBy) {
 	recorder := &stageRecorder{}
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		f := openReplaces(t, b)
+		items := replacing(by, f.db, f.items)
 		ctx := t.Context()
 		t1 := quarry.Scope{Tenant: "t1"}
 		later := createClock.Add(time.Hour)
 		recorder.take(t)
-		res, err := f.items.Replace(ctx, f.parseReplace(t, `{"name":"renamed","tags":["blue","gone","other"]}`), quarry.Key{"i0"}, t1, quarry.Stamp("updated_at", later))
+		res, err := items.Replace(ctx, f.parseReplace(t, `{"name":"renamed","tags":["blue","gone","other"]}`), quarry.Key{"i0"}, t1, quarry.Stamp("updated_at", later))
 		require.NoError(t, err)
 		for _, s := range recorder.take(t) {
 			assert.Equal(t, quarry.OperationReplace, s.Operation, "stage %q", s.Name)
@@ -168,12 +169,12 @@ func replaceResetsWhatTheBodyLeavesOut(t *testing.T, engine Engine) {
 		got := f.get(t, "i0")
 		assert.Equal(t, got, row, "Replace returns the row a get reads")
 
-		_, err = f.items.Replace(ctx, f.parseReplace(t, `{"name":"again","tags":null}`), quarry.Key{"i0"}, t1)
+		_, err = items.Replace(ctx, f.parseReplace(t, `{"name":"again","tags":null}`), quarry.Key{"i0"}, t1)
 		require.NoError(t, err)
 		assert.Empty(t, f.pairs(t, b), "null holds no keys")
-		_, err = f.items.Replace(ctx, f.parseReplace(t, `{"name":"tagged","tags":["red"]}`), quarry.Key{"i0"}, t1)
+		_, err = items.Replace(ctx, f.parseReplace(t, `{"name":"tagged","tags":["red"]}`), quarry.Key{"i0"}, t1)
 		require.NoError(t, err)
-		_, err = f.items.Replace(ctx, f.parseReplace(t, `{"name":"untagged"}`), quarry.Key{"i0"}, t1)
+		_, err = items.Replace(ctx, f.parseReplace(t, `{"name":"untagged"}`), quarry.Key{"i0"}, t1)
 		require.NoError(t, err)
 		assert.Empty(t, f.pairs(t, b), "a relation the body leaves out is emptied")
 	}, observing(recorder))
@@ -183,9 +184,10 @@ func replaceResetsWhatTheBodyLeavesOut(t *testing.T, engine Engine) {
 // response carries — a Writable relation the row type has no field of —
 // is not part of what the client read: a replace that leaves it out keeps
 // it as stored, and one that names it writes it.
-func replaceKeepsWhatNoResponseCarries(t *testing.T, engine Engine) {
+func replaceKeepsWhatNoResponseCarries(t *testing.T, engine Engine, by replaceBy) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		f := openCreates(t, b)
+		items := replacing(by, f.db, f.items)
 		ctx := t.Context()
 		t1 := quarry.Scope{Tenant: "t1"}
 		tag, err := f.items.ParseMergePatch([]byte(`{"tags":["red"]}`))
@@ -194,12 +196,12 @@ func replaceKeepsWhatNoResponseCarries(t *testing.T, engine Engine) {
 		require.NoError(t, err)
 		req, err := f.items.ParseReplace([]byte(`{"name":"renamed"}`))
 		require.NoError(t, err)
-		_, err = f.items.Replace(ctx, req, quarry.Key{"i0"}, t1)
+		_, err = items.Replace(ctx, req, quarry.Key{"i0"}, t1)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"i0:red@t1"}, f.pairs(t, b))
 		req, err = f.items.ParseReplace([]byte(`{"name":"renamed","tags":["blue"]}`))
 		require.NoError(t, err)
-		_, err = f.items.Replace(ctx, req, quarry.Key{"i0"}, t1)
+		_, err = items.Replace(ctx, req, quarry.Key{"i0"}, t1)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"i0:blue@t1"}, f.pairs(t, b))
 	})
@@ -214,9 +216,10 @@ func replaceKeepsWhatNoResponseCarries(t *testing.T, engine Engine) {
 // member no field has is E2076, a required member left out E2090, and a
 // member whose field holds no NULL and has no default left out E2090, each
 // as the body is parsed.
-func replaceHoldsWhatItDoesNotWrite(t *testing.T, engine Engine) {
+func replaceHoldsWhatItDoesNotWrite(t *testing.T, engine Engine, by replaceBy) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		f := openReplaces(t, b)
+		items := replacing(by, f.db, f.items)
 		ctx := t.Context()
 		t1 := quarry.Scope{Tenant: "t1"}
 		read := f.get(t, "i0")
@@ -224,14 +227,14 @@ func replaceHoldsWhatItDoesNotWrite(t *testing.T, engine Engine) {
 		read.Tags = []string{"blue"}
 		body, err := json.Marshal(read)
 		require.NoError(t, err)
-		res, err := f.items.Replace(ctx, f.parseReplace(t, string(body)), quarry.Key{"i0"}, t1)
+		res, err := items.Replace(ctx, f.parseReplace(t, string(body)), quarry.Key{"i0"}, t1)
 		require.NoError(t, err, "what a get answers, changed, goes back whole")
 		require.Len(t, res.Changed, 1)
 		assert.Equal(t, "renamed", res.Changed[0].Name)
 		assert.Equal(t, "held", *res.Changed[0].SKU)
 		assert.Equal(t, []string{"i0:blue@t1"}, f.pairs(t, b))
 
-		_, err = f.items.Replace(ctx, f.parseReplace(t, `{"name":"offset","created_at":"2026-11-20T10:00:00+01:00","id":"i0","deleted_at":null,"kind":"k0"}`), quarry.Key{"i0"}, t1)
+		_, err = items.Replace(ctx, f.parseReplace(t, `{"name":"offset","created_at":"2026-11-20T10:00:00+01:00","id":"i0","deleted_at":null,"kind":"k0"}`), quarry.Key{"i0"}, t1)
 		require.NoError(t, err, "the stored values, as their columns compare them")
 
 		stored := f.get(t, "i0")
@@ -245,7 +248,7 @@ func replaceHoldsWhatItDoesNotWrite(t *testing.T, engine Engine) {
 			{"a soft delete", `{"name":"x","deleted_at":"2026-11-20T09:00:00Z"}`, "/deleted_at"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				_, err := f.items.Replace(t.Context(), f.parseReplace(t, tc.body), quarry.Key{"i0"}, t1)
+				_, err := items.Replace(t.Context(), f.parseReplace(t, tc.body), quarry.Key{"i0"}, t1)
 				require.Error(t, err)
 				pe, ok := errors.AsType[*core.Error](err)
 				require.True(t, ok, "%v", err)
@@ -283,16 +286,17 @@ func replaceHoldsWhatItDoesNotWrite(t *testing.T, engine Engine) {
 // stored value passes and one that carries another is E2092, as for every
 // member a replace holds; the server's replace keeps it too, and a patch
 // still clears it.
-func replaceLeavesWhatOnlyItsPatchesWrite(t *testing.T, engine Engine) {
+func replaceLeavesWhatOnlyItsPatchesWrite(t *testing.T, engine Engine, by replaceBy) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		f := openReplaces(t, b)
 		items, err := quarry.New[clearOnlyItem](f.p, "cr_items", createdItemOptions()...)
 		require.NoError(t, err)
+		replaces := replacing(by, f.db, items)
 		ctx := t.Context()
 		t1 := quarry.Scope{Tenant: "t1"}
 		replace := func(t *testing.T, req *quarry.ReplaceRequest) clearOnlyItem {
 			t.Helper()
-			res, err := items.Replace(ctx, req, quarry.Key{"i0"}, t1)
+			res, err := replaces.Replace(ctx, req, quarry.Key{"i0"}, t1)
 			require.NoError(t, err)
 			require.Len(t, res.Changed, 1)
 			row := res.Changed[0]
@@ -309,7 +313,7 @@ func replaceLeavesWhatOnlyItsPatchesWrite(t *testing.T, engine Engine) {
 		assert.Equal(t, new("held"), row.SKU, "left out, it stays")
 		row = replace(t, parsed(t, `{"name":"carried","rank":1,"sku":"held"}`))
 		assert.Equal(t, new("held"), row.SKU, "carried as read, it stays")
-		_, err = items.Replace(ctx, parsed(t, `{"name":"changed","rank":1,"sku":"other"}`), quarry.Key{"i0"}, t1)
+		_, err = replaces.Replace(ctx, parsed(t, `{"name":"changed","rank":1,"sku":"other"}`), quarry.Key{"i0"}, t1)
 		assert.Equal(t, quarry.ECodeStoredValueDiffers.String(), codeOf(t, err))
 
 		server, err := items.ServerReplace(clearOnlyItem{Name: "server", State: "open", Rank: 2})
@@ -335,11 +339,12 @@ func replaceLeavesWhatOnlyItsPatchesWrite(t *testing.T, engine Engine) {
 // server's replace holds a nil SKU the same. A merge patch's null and a
 // JSON Patch replace of null are E2064 as they are parsed, and a create's
 // null clears nothing stored, so it passes.
-func replaceHoldsANullItCannotClear(t *testing.T, engine Engine) {
+func replaceHoldsANullItCannotClear(t *testing.T, engine Engine, by replaceBy) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		f := openReplaces(t, b)
 		items, err := quarry.New[setOnlyItem](f.p, "cr_items", createdItemOptions()...)
 		require.NoError(t, err)
+		replaces := replacing(by, f.db, items)
 		ctx := t.Context()
 		t1, t2 := quarry.Scope{Tenant: "t1"}, quarry.Scope{Tenant: "t2"}
 		parsed := func(t *testing.T, body string) *quarry.ReplaceRequest {
@@ -374,14 +379,14 @@ func replaceHoldsANullItCannotClear(t *testing.T, engine Engine) {
 		read.Name = "renamed"
 		body, err := json.Marshal(read)
 		require.NoError(t, err)
-		res, err := items.Replace(ctx, parsed(t, string(body)), quarry.Key{"o0"}, t2)
+		res, err := replaces.Replace(ctx, parsed(t, string(body)), quarry.Key{"o0"}, t2)
 		require.NoError(t, err, "the null a get answers goes back whole")
 		require.Len(t, res.Changed, 1)
 		assert.Equal(t, "renamed", res.Changed[0].Name)
 		assert.Nil(t, res.Changed[0].SKU)
 
 		stored := get(t, "i0", t1)
-		_, err = items.Replace(ctx, parsed(t, `{"name":"cleared","rank":1,"sku":null}`), quarry.Key{"i0"}, t1)
+		_, err = replaces.Replace(ctx, parsed(t, `{"name":"cleared","rank":1,"sku":null}`), quarry.Key{"i0"}, t1)
 		refusedClear(t, err)
 		assert.Equal(t, stored, get(t, "i0", t1), "nothing is written")
 		problem, err := exchange.Problem(err)
@@ -390,15 +395,15 @@ func replaceHoldsANullItCannotClear(t *testing.T, engine Engine) {
 
 		server, err := items.ServerReplace(setOnlyItem{Name: "server", State: "open", Rank: 2})
 		require.NoError(t, err)
-		_, err = items.Replace(ctx, server, quarry.Key{"i0"}, t1)
+		_, err = replaces.Replace(ctx, server, quarry.Key{"i0"}, t1)
 		refusedClear(t, err)
 		assert.Equal(t, stored, get(t, "i0", t1), "nothing is written")
-		res, err = items.Replace(ctx, server, quarry.Key{"o0"}, t2)
+		res, err = replaces.Replace(ctx, server, quarry.Key{"o0"}, t2)
 		require.NoError(t, err, "the server's nil SKU is the stored NULL")
 		require.Len(t, res.Changed, 1)
 		assert.Equal(t, "server", res.Changed[0].Name)
 
-		res, err = items.Replace(ctx, parsed(t, `{"name":"set","rank":1,"sku":"new"}`), quarry.Key{"i0"}, t1)
+		res, err = replaces.Replace(ctx, parsed(t, `{"name":"set","rank":1,"sku":"new"}`), quarry.Key{"i0"}, t1)
 		require.NoError(t, err)
 		require.Len(t, res.Changed, 1)
 		assert.Equal(t, new("new"), res.Changed[0].SKU, "a value is written")
@@ -423,13 +428,14 @@ func replaceHoldsANullItCannotClear(t *testing.T, engine Engine) {
 // T has a field of, a nil one emptied — none left to a default, and
 // neither writes nor compares the key, the tenant or the lifecycle
 // columns, so a row the server built replaces the stored one.
-func replaceByTheServer(t *testing.T, engine Engine) {
+func replaceByTheServer(t *testing.T, engine Engine, by replaceBy) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		f := openReplaces(t, b)
+		items := replacing(by, f.db, f.items)
 		t1 := quarry.Scope{Tenant: "t1"}
 		req, err := f.items.ServerReplace(replacedItem{ID: "ignored", Name: "server", State: "closed", Rank: 3, Kind: new("k1"), Secret: new("s1"), CreatedAt: time.Unix(0, 0)})
 		require.NoError(t, err)
-		res, err := f.items.Replace(t.Context(), req, quarry.Key{"i0"}, t1)
+		res, err := items.Replace(t.Context(), req, quarry.Key{"i0"}, t1)
 		require.NoError(t, err)
 		require.Len(t, res.Changed, 1)
 		row := res.Changed[0]
@@ -445,7 +451,7 @@ func replaceByTheServer(t *testing.T, engine Engine) {
 
 		tagged, err := f.items.ServerReplace(replacedItem{Name: "server", State: "open", Tags: []string{"red", "blue"}})
 		require.NoError(t, err)
-		_, err = f.items.Replace(t.Context(), tagged, quarry.Key{"i0"}, t1)
+		_, err = items.Replace(t.Context(), tagged, quarry.Key{"i0"}, t1)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"i0:blue@t1", "i0:red@t1"}, f.pairs(t, b))
 	})
@@ -455,9 +461,10 @@ func replaceByTheServer(t *testing.T, engine Engine) {
 // tenant's, a deleted one — is ErrNotFound, and nothing is written, even
 // for a body that names members the replace holds to the stored row. A
 // request another resource parsed is ErrForeign.
-func replaceNeverCreates(t *testing.T, engine Engine) {
+func replaceNeverCreates(t *testing.T, engine Engine, by replaceBy) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		f := openReplaces(t, b)
+		items := replacing(by, f.db, f.items)
 		t1 := quarry.Scope{Tenant: "t1"}
 		for _, tc := range []struct{ name, key, body string }{
 			{"no row", "nope", `{"name":"x"}`},
@@ -466,7 +473,7 @@ func replaceNeverCreates(t *testing.T, engine Engine) {
 			{"a held member", "nope", `{"name":"x","kind":"k0"}`},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				_, err := f.items.Replace(t.Context(), f.parseReplace(t, tc.body), quarry.Key{tc.key}, t1)
+				_, err := items.Replace(t.Context(), f.parseReplace(t, tc.body), quarry.Key{tc.key}, t1)
 				require.ErrorIs(t, err, quarry.ErrNotFound)
 			})
 		}
@@ -476,7 +483,7 @@ func replaceNeverCreates(t *testing.T, engine Engine) {
 		other := openCreates(t, b)
 		foreign, err := other.items.ParseReplace([]byte(`{"name":"x"}`))
 		require.NoError(t, err)
-		_, err = f.items.Replace(t.Context(), foreign, quarry.Key{"i0"}, t1)
+		_, err = items.Replace(t.Context(), foreign, quarry.Key{"i0"}, t1)
 		require.ErrorIs(t, err, quarry.ErrForeign)
 	})
 }
@@ -484,19 +491,20 @@ func replaceNeverCreates(t *testing.T, engine Engine) {
 // replaceSkipsWhatItLeaves: under SkipUnchanged a replace that writes the
 // stored values reports the row Unchanged and leaves its stamp, so its
 // ETag does not move; one that changes a column is Changed and stamped.
-func replaceSkipsWhatItLeaves(t *testing.T, engine Engine) {
+func replaceSkipsWhatItLeaves(t *testing.T, engine Engine, by replaceBy) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		f := openReplaces(t, b)
+		items := replacing(by, f.db, f.items)
 		t1 := quarry.Scope{Tenant: "t1"}
 		later := createClock.Add(time.Hour)
 		same := `{"name":"zero","sku":"held","state":"open","rank":1,"tags":["red"]}`
-		res, err := f.items.Replace(t.Context(), f.parseReplace(t, same), quarry.Key{"i0"}, t1, quarry.SkipUnchanged(), quarry.Stamp("updated_at", later))
+		res, err := items.Replace(t.Context(), f.parseReplace(t, same), quarry.Key{"i0"}, t1, quarry.SkipUnchanged(), quarry.Stamp("updated_at", later))
 		require.NoError(t, err)
 		assert.Empty(t, res.Changed)
 		require.Len(t, res.Unchanged, 1)
 		assert.True(t, createClock.Equal(res.Unchanged[0].UpdatedAt), "the stamp stays: %v", res.Unchanged[0].UpdatedAt)
 
-		res, err = f.items.Replace(t.Context(), f.parseReplace(t, `{"name":"zero","sku":"held","state":"open"}`), quarry.Key{"i0"}, t1, quarry.SkipUnchanged(), quarry.Stamp("updated_at", later))
+		res, err = items.Replace(t.Context(), f.parseReplace(t, `{"name":"zero","sku":"held","state":"open"}`), quarry.Key{"i0"}, t1, quarry.SkipUnchanged(), quarry.Stamp("updated_at", later))
 		require.NoError(t, err)
 		require.Len(t, res.Changed, 1, "rank resets to its default")
 		assert.Equal(t, int64(createRank), res.Changed[0].Rank)

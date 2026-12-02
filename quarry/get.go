@@ -6,10 +6,12 @@ import (
 	"maps"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/sqlplan"
 )
 
 // A get reads rows by key on the list executor: the list of a filter on
@@ -229,6 +231,102 @@ func (r *Resource[T]) GetMany(ctx context.Context, req *GetRequest, keys []Key, 
 		res.Missing = append(res.Missing, keys[read.target.named[i]])
 	}
 	return res, nil
+}
+
+// GetPlan is a get compiled for its resource's provider (BuildGet,
+// BuildExists): the statement Get, GetMany or Exists runs, and the
+// relations to read once its rows' keys are known.
+type GetPlan struct {
+	// Rows selects the rows of Keys the scope reaches, each at most once,
+	// under the floor a list in the scope reads: the resource's Columns, or
+	// an existence check's key columns alone. Under ForUpdate it carries
+	// the dialect's row lock (filter.Dialect.RowLock), which holds the rows
+	// until the transaction it runs in ends. Nil for a get of no keys,
+	// which reads nothing.
+	Rows *Statement
+	// Keys are the distinct keys the get reads, as the database holds
+	// them, in the order first named: a key whose row Rows does not return
+	// is one the scope reaches no row of (ErrNotFound, GetResult.Missing).
+	Keys []Key
+	// Include names the relation fields to read once the rows' keys are
+	// known (IncludeQueries): the request's includes and IncludeKeys'.
+	Include []string
+
+	table     string
+	operation Operation
+	// request is the composed get the plan compiled, which its includes
+	// read with (IncludeQueries).
+	request backend.ListRequest
+}
+
+func (p *GetPlan) read() plannedRead {
+	if p == nil {
+		unbuilt := plannedRead{kind: "get"}
+		return unbuilt
+	}
+	list := p.request
+	list.Include = p.Include
+	read := plannedRead{kind: "get", built: true, table: p.table, request: list}
+	return read
+}
+
+// BuildGet compiles a get of keys under scope s into the statements Get
+// and GetMany run, composed as they compose it, with opts: Rows, then
+// IncludeQueries for Include once Rows' keys are known. ForUpdate locks
+// the rows Rows returns until the transaction the caller runs it in ends.
+// Get reads every column whatever req's field mask names, as BuildList's
+// page does; a request that expands relations is refused, as BuildList
+// refuses one, since Get reads an expansion's rows itself. More distinct
+// keys than the resource's maximum page size is ErrTooManyRows, a key its
+// columns cannot hold ErrKeyInvalid, a request another resource parsed
+// ErrForeign. The SQL is the provider's dialect's, typed as BuildList's
+// is by the catalog the provider's checks have read; a provider that
+// compiles no SQL refuses it (ErrUnsupported).
+func (r *resourceCore) BuildGet(req *GetRequest, keys []Key, s Scope, opts ...GetOption) (*GetPlan, error) {
+	err := r.provider.supports(r.table, backend.SQLBuilders)
+	if err != nil {
+		return nil, err
+	}
+	var expanded []string
+	if req != nil {
+		expanded = req.Expand()
+	}
+	if len(expanded) > 0 {
+		err = fmt.Errorf("quarry: %s: BuildGet: the get request expands %s, whose rows Get and GetMany read", r.table, strings.Join(expanded, ", "))
+		return nil, err
+	}
+	get, target, err := r.composeGet(req, keys, s)
+	if err != nil {
+		return nil, err
+	}
+	if len(target.keys) == 0 {
+		empty := &GetPlan{table: r.table, operation: OperationGet}
+		return empty, nil
+	}
+	err = r.applyGetConfig(&get.composed, getConfigOf(opts))
+	if err != nil {
+		return nil, err
+	}
+	plan, err := r.getPlan(get.composed)
+	return plan, err
+}
+
+// getPlan compiles list, a composed get or existence check, into its plan.
+func (r *resourceCore) getPlan(list backend.ListRequest) (*GetPlan, error) {
+	compiled, err := sqlplan.CompileList(r.dialect, list)
+	if err != nil {
+		return nil, err
+	}
+	rows := Statement(compiled.Page)
+	plan := &GetPlan{
+		Rows:      &rows,
+		Keys:      list.Keys,
+		Include:   list.Include,
+		table:     r.table,
+		operation: list.Operation(),
+		request:   list,
+	}
+	return plan, nil
 }
 
 // getRead is a get's page, read for its target.

@@ -12,7 +12,9 @@ import (
 	"slices"
 
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/httpjson"
+	"github.com/ashtonian/pkg/quarry/internal/sqlplan"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -305,18 +307,12 @@ func (r *Resource[T]) Replace(ctx context.Context, req *ReplaceRequest, key Key,
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}
-	parsed, err := r.composeReplace(ctx, req)
+	update, err := r.composeReplaceUpdate(ctx, req, key, s, opts)
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}
-	update, err := r.composeUpdate(parsed, ByKey(key), s, opts)
-	if err != nil {
-		return UpdateResult[T]{}, err
-	}
-	update.Operation = OperationReplace
 	sink := &updateSink[T]{r: r, keys: 1}
-	if len(req.held) > 0 {
-		update.Judged = true
+	if update.Judged {
 		sink.judge = func(targets []T) error {
 			judged := r.judgeHeld(req.held, targets)
 			return judged
@@ -332,6 +328,84 @@ func (r *Resource[T]) Replace(ctx context.Context, req *ReplaceRequest, key Key,
 		return UpdateResult[T]{}, err
 	}
 	return result, nil
+}
+
+// ReplacePlan is a replace compiled for its resource's provider
+// (BuildReplace): the update Replace runs, described under
+// OperationReplace, and the judgment of the members its body named that
+// it does not write (Judge).
+type ReplacePlan[T any] struct {
+	*UpdatePlan
+	r    *Resource[T]
+	held []heldMember
+}
+
+// Judges reports whether the replace's body named members it does not
+// write, which Judge compares with the row as it stands: the plan then has
+// Current, unless Owner writes no column (Assigns), when Owner's SELECT
+// reads and locks the row Judge compares.
+func (p *ReplacePlan[T]) Judges() bool {
+	judges := len(p.held) > 0
+	return judges
+}
+
+// Judge refuses the replace when a member its body named that it does not
+// write differs from the stored value of targets, the row as it stands
+// under its lock: E2092, or E2064 for a null that would clear a value no
+// patch may clear, naming the first in member order, and nothing is to be
+// written. Call it with the rows Current returned, before Owner runs, or
+// for a plan without Current with the rows Owner returned, before
+// Relations; then roll back on its error. A plan that judges nothing
+// (Judges) passes every row.
+func (p *ReplacePlan[T]) Judge(targets []T) error {
+	err := p.r.judgeHeld(p.held, targets)
+	return err
+}
+
+// BuildReplace compiles a replace of req over the row of key under scope s
+// into the plan Replace runs, composed as Replace composes it, with opts
+// and ctx passed to the DefaultFuncs of the members it resets. Run it in
+// one transaction: Current, Lock and Conflict when the plan has them, then
+// Judge of the rows Current returned, then Owner, then, for the keys of the
+// rows Owner and Current returned, Relations, Bump and Reread (UpdatePlan);
+// a plan without Current judges Owner's rows before Relations. Neither
+// Current nor Owner returning a row is ErrNotFound: a replace never
+// creates one. The SQL is the provider's dialect's, typed as BuildList's
+// is by the catalog the provider's checks have read; a provider that
+// compiles no SQL refuses it (ErrUnsupported).
+func (r *Resource[T]) BuildReplace(ctx context.Context, req *ReplaceRequest, key Key, s Scope, opts ...UpdateOption) (*ReplacePlan[T], error) {
+	err := r.provider.supports(r.table, backend.SQLBuilders)
+	if err != nil {
+		return nil, err
+	}
+	update, err := r.composeReplaceUpdate(ctx, req, key, s, opts)
+	if err != nil {
+		return nil, err
+	}
+	compiled, err := sqlplan.CompileUpdate(r.dialect, update)
+	if err != nil {
+		return nil, err
+	}
+	plan := &ReplacePlan[T]{UpdatePlan: r.updatePlan(compiled, update), r: r, held: req.held}
+	return plan, nil
+}
+
+// composeReplaceUpdate composes req over the row of key under s as the
+// update Replace runs (composeReplace, composeUpdate), reported under
+// OperationReplace, and judged (backend.UpdateRequest.Judged) when the
+// body named members the replace does not write.
+func (r *resourceCore) composeReplaceUpdate(ctx context.Context, req *ReplaceRequest, key Key, s Scope, opts []UpdateOption) (backend.UpdateRequest, error) {
+	parsed, err := r.composeReplace(ctx, req)
+	if err != nil {
+		return backend.UpdateRequest{}, err
+	}
+	update, err := r.composeUpdate(parsed, ByKey(key), s, opts)
+	if err != nil {
+		return backend.UpdateRequest{}, err
+	}
+	update.Operation = OperationReplace
+	update.Judged = len(req.held) > 0
+	return update, nil
 }
 
 // composeReplace is req as the patch Update runs: its writes, then each

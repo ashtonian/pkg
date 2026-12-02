@@ -230,25 +230,38 @@ func (r *resourceCore) listReads(list *backend.ListRequest, cfg listConfig) back
 	return reads
 }
 
-// getOptions applies opts to the list a get composed, refusing a lock
-// (ForUpdate) outside a transaction, and returns the executor it reads
-// on.
+// getOptions applies opts to the list a get composed (applyGetConfig),
+// refusing a lock (ForUpdate) outside a transaction, and returns the
+// executor it reads on.
 func (r *resourceCore) getOptions(list *backend.ListRequest, opts []GetOption) (backend.Reader, error) {
-	var cfg getConfig
-	for _, opt := range opts {
-		opt.applyGet(&cfg)
-	}
+	cfg := getConfigOf(opts)
 	if cfg.lock && !r.inTx {
 		err := fmt.Errorf("quarry: %s: ForUpdate: %w", r.table, ErrNoTransaction)
 		return nil, err
 	}
-	list.Snapshot, list.Lock = cfg.snapshot, cfg.lock
-	err := r.includeKeys(list, cfg.keys)
+	err := r.applyGetConfig(list, cfg)
 	if err != nil {
 		return nil, err
 	}
 	reads := r.readsOn(cfg.listConfig)
 	return reads, nil
+}
+
+// getConfigOf is what opts, a get's options, set.
+func getConfigOf(opts []GetOption) getConfig {
+	var cfg getConfig
+	for _, opt := range opts {
+		opt.applyGet(&cfg)
+	}
+	return cfg
+}
+
+// applyGetConfig applies cfg to the list a get composed: its snapshot, its
+// lock (ForUpdate) and the relations IncludeKeys reads.
+func (r *resourceCore) applyGetConfig(list *backend.ListRequest, cfg getConfig) error {
+	list.Snapshot, list.Lock = cfg.snapshot, cfg.lock
+	err := r.includeKeys(list, cfg.keys)
+	return err
 }
 
 // CheckIncludeKeys reports whether IncludeKeys reads the related keys of
@@ -592,21 +605,33 @@ func (r *Resource[T]) keys(items []T) ([]Key, error) {
 	return keys, nil
 }
 
-// ownsPlan refuses a plan r did not build: its keyset and includes name
-// another table's columns. A provider that compiles no SQL builds none
-// (ErrUnsupported).
+// ownsPlan refuses a list plan r did not build (ownsRead).
 func (r *resourceCore) ownsPlan(plan *ListPlan) error {
+	_, err := r.ownsRead(plan)
+	return err
+}
+
+// ownsRead refuses a read plan r did not build: its keyset and includes
+// name another table's columns. A provider that compiles no SQL builds none
+// (ErrUnsupported). It returns the composed read the plan compiled, its
+// includes the plan's Include.
+func (r *resourceCore) ownsRead(plan ReadPlan) (backend.ListRequest, error) {
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
-		return err
+		return backend.ListRequest{}, err
 	}
 	if plan == nil {
-		err = fmt.Errorf("quarry: %s: nil list plan", r.table)
-		return err
+		err = fmt.Errorf("quarry: %s: nil plan", r.table)
+		return backend.ListRequest{}, err
 	}
-	if plan.table != r.table {
-		err = fmt.Errorf("quarry: %s: list plan built for %q", r.table, plan.table)
-		return err
+	read := plan.read()
+	if !read.built {
+		err = fmt.Errorf("quarry: %s: nil %s plan", r.table, read.kind)
+		return backend.ListRequest{}, err
 	}
-	return nil
+	if read.table != r.table {
+		err = fmt.Errorf("quarry: %s: %s plan built for %q", r.table, read.kind, read.table)
+		return backend.ListRequest{}, err
+	}
+	return read.request, nil
 }

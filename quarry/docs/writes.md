@@ -140,6 +140,16 @@ The parsers take `PatchOption`s, as `ParseMergePatch` does ([policy](patches.md#
 
 A conditional replace runs in the application's own `Provider.Transact`, after a get with `ForUpdate` that checks the row is as the client read it (below).
 
+### Building a replace's statements
+
+`BuildReplace(ctx, req, key, scope, opts...)` composes the replace as `Replace` does, `ctx` passed to the `DefaultFunc`s of the members it resets, and returns the `*quarry.ReplacePlan[T]` it runs, for an application that runs the statements itself. A `ReplacePlan` is the `UpdatePlan` of the patch the replace composed ([building an update](patches.md#resource-updates)), with the comparison of the members its body names that it does not write:
+
+1. `Current`, when the plan has it, reads the row as it stands and locks it. A plan that holds members (`Judges`) always has it, unless `Owner` writes no column (`Assigns`), when `Owner`'s locking `SELECT` reads the row instead.
+2. `Judge(rows)` compares the held members with `Current`'s rows, before `Owner` runs, or, for a plan without `Current`, with `Owner`'s rows before the relation statements. It returns E2092, or E2064 for a null that would clear a value no patch may clear, and the application rolls back: nothing is written. A plan that holds nothing passes every row.
+3. `Owner`, then `Relations`, `Bump` and `Reread` for the key of the row it returned, as an update's plan runs them.
+
+No row from `Current` or `Owner` is `ErrNotFound`: a replace never creates a row. `Describe` lists the stages under `OperationReplace`. `BuildReplace` compiles SQL, so the memory provider refuses it (`ErrUnsupported`), and on CockroachDB it refuses a resource no catalog read has found yet (`ErrCatalogUnchecked`). Its other refusals are `Replace`'s, before anything is compiled.
+
 ## Deletes
 
 A delete serves `DELETE` on an item or on a collection's keys. `Delete` removes the rows a target names under the server's scope: by key (`ByID`, `ByIDs`, `ByKey`, `ByKeys`) or by filter (`ByFilter`), as an update's target names them.
