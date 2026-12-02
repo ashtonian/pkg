@@ -17,8 +17,8 @@ import (
 // database (providertest.Compile), for a test of what a resource parses
 // and builds rather than of what its statements read.
 var (
-	onSQLite   = providertest.Compile(filter.SQLiteDialect{})   //nolint:gochecknoglobals // one provider per dialect: Relate joins resources of one provider only
-	onPostgres = providertest.Compile(filter.PostgresDialect{}) //nolint:gochecknoglobals // one provider per dialect: Relate joins resources of one provider only
+	onSQLite   = providertest.Compile(filter.SQLiteDialect{})   //nolint:gochecknoglobals // one compiling provider per dialect, which every test binds on
+	onPostgres = providertest.Compile(filter.PostgresDialect{}) //nolint:gochecknoglobals // one compiling provider per dialect, which every test binds on
 )
 
 // computedDialect is a dialect the computed columns compile for, with its

@@ -77,13 +77,7 @@ func openReplaces(t *testing.T, b sqlBackend, opts ...quarry.Option) replaceFixt
 	})
 	b.load(t, db, createdTagTable(), [][]any{{"red", "t1", nil}, {"blue", "t1", nil}, {"gone", "t1", at}, {"other", "t2", nil}})
 	b.load(t, db, createdItemTagTable(), [][]any{{"i0", "red", "t1"}})
-	items, err := quarry.New[replacedItem](p, "cr_items", createdItemOptions(opts...)...)
-	require.NoError(t, err)
-	tags, err := quarry.New[createdTag](p, "cr_tags", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
-	require.NoError(t, err)
-	require.NoError(t, items.Relate("tags", quarry.ManyToMany(tags,
-		quarry.Junction{Table: "cr_item_tags", Source: []string{"item_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"},
-		quarry.Writable())))
+	items := bindCreatedItems[replacedItem](t, p, opts, quarry.Writable())
 	require.NoError(t, p.Check(t.Context()))
 	f := replaceFixture{p: p, db: db, items: items}
 	return f

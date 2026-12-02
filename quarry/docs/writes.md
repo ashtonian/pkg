@@ -180,7 +180,7 @@ A has-many relation declares what a hard delete of its owner does to the related
 - **`quarry.Orphan`**: the related rows stay as they are, still naming the deleted owner: a relation the schema enforces no foreign key of, such as a history kept after its subject goes.
 
 ```go
-err := owners.Relate("devices", quarry.HasMany(devices, "owner_id", quarry.OnDelete(quarry.Cascade)))
+quarry.Related(owners, "devices", quarry.HasMany(devices, "owner_id", quarry.OnDelete(quarry.Cascade)))
 ```
 
 - The SQL providers leave each rule to the schema, which the [catalog check](operations.md#the-catalog-check) holds to it, the default as a declared rule. `Restrict`, `Cascade` and `SetNull` need a foreign key from the relation's columns to the owner's whose `ON DELETE` carries the rule out (`RESTRICT` or `NO ACTION`, `CASCADE`, `SET NULL`), on a connection that enforces it; `Orphan` needs none the connection enforces. A has-many over a table with no such foreign key is therefore refused until it declares `OnDelete(quarry.Orphan)` or the migration adds the key, so a delete does the same on every provider. `quarrysql.Open` has every SQLite connection enforce foreign keys (`PRAGMA foreign_keys`), which SQLite leaves off; a database the application opens for `quarrysql.New` sets `_pragma=foreign_keys(1)` itself.

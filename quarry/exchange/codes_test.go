@@ -21,12 +21,13 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/providertest"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
 // onSQLite is the provider the tests' resources compile for: the routes
 // under test refuse their requests before any statement runs.
-var onSQLite = providertest.Compile(filter.SQLiteDialect{}) //nolint:gochecknoglobals // one provider: Relate joins resources of one provider only
+var onSQLite = providertest.Compile(filter.SQLiteDialect{}) //nolint:gochecknoglobals // one provider every test's resources compile on
 
 type codeTag struct {
 	ID   int64  `json:"id"   db:"id"`
@@ -46,11 +47,14 @@ type codeItem struct {
 
 func codeItems(t *testing.T) *quarry.Resource[codeItem] {
 	t.Helper()
-	tags, err := quarry.New[codeTag](onSQLite, "tags")
+	tags, err := quarry.Define[codeTag]("tags")
 	require.NoError(t, err)
-	items, err := quarry.New[codeItem](onSQLite, "items")
+	itemsDef, err := quarry.Define[codeItem]("items")
 	require.NoError(t, err)
-	require.NoError(t, items.Relate("tags", quarry.ManyToMany(tags, quarry.Through("item_tags", "item_id", "tag_id"), quarry.Writable())))
+	model, err := quarry.NewModel(quarry.Related(itemsDef, "tags", quarry.ManyToMany(tags, quarry.Through("item_tags", "item_id", "tag_id"), quarry.Writable())))
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, onSQLite)
+	items := quarry.Of(bound, itemsDef)
 	return items
 }
 

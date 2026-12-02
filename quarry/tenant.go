@@ -125,12 +125,14 @@ func (k tenantKey) value(table, text string) (any, error) {
 	return bound, nil
 }
 
-// tenantNode is a resource in the graph its relations make. A relation
-// predicate nests the target's own filter, relations included, and binds
-// the request's one tenant at every depth; includes, facets and membership
-// writes bind it to a relation's target. So a resource's tenant key is read
-// from every tenant column it reaches, transitively, and changes when any
-// resource it reaches gains a relation.
+// tenantNode is a resource in the graph a model's relations make. A
+// relation predicate nests the target's own filter, relations included,
+// and binds the request's one tenant at every depth; includes, facets and
+// membership writes bind it to a relation's target. So a resource's tenant
+// key is read from every tenant column it reaches, transitively, and
+// changes as the model declares a relation of any resource it reaches. A
+// model's graph is complete once the model is, and every resource bound
+// from it shares it, read-only.
 type tenantNode struct {
 	table string
 	own   *tenantColumn
@@ -258,5 +260,3 @@ func (r *resourceCore) bindTenant(text string) (any, error) {
 	}
 	return v, nil
 }
-
-func (r *resourceCore) tenantGraph() *tenantNode { return r.tenantNode }

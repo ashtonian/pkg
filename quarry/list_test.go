@@ -699,14 +699,25 @@ type searchedPart struct {
 	PumpID string `json:"pump_id" db:"pump_id" quarry:"filter"`
 }
 
-// searchedPumps is the pumps resource on p advertising search as param,
-// the default when param is empty.
-func searchedPumps(t *testing.T, p *quarry.Provider, param string, opts ...quarry.Option) (*quarry.Resource[searchedPump], error) {
-	t.Helper()
+// searchedPumpDefinition declares pumps advertising search as param, the
+// default when param is empty.
+func searchedPumpDefinition(param string, opts ...quarry.ResourceOption) (*quarry.Definition[searchedPump], error) {
 	if param != "" {
 		opts = append(opts, quarry.ParserOptions(core.WithGeneratorOptions(core.WithSearchParam(param))))
 	}
-	pumps, err := quarry.New[searchedPump](p, "pumps", append(opts, atOneInstant())...)
+	pumps, err := quarry.Define[searchedPump]("pumps", opts...)
+	return pumps, err
+}
+
+// searchedPumps is the pumps resource on p advertising search as param,
+// the default when param is empty.
+func searchedPumps(t *testing.T, p *quarry.Provider, param string, opts ...quarry.ResourceOption) (*quarry.Resource[searchedPump], error) {
+	t.Helper()
+	def, err := searchedPumpDefinition(param, opts...)
+	if err != nil {
+		return nil, err
+	}
+	pumps, err := def.Bind(p, atOneInstant())
 	return pumps, err
 }
 
@@ -806,14 +817,14 @@ func TestSearchParam_GivenOnce(t *testing.T) {
 func TestSearchParam_CollisionsAreRefusedAtConstruction(t *testing.T) {
 	for _, tt := range []struct {
 		name, param string
-		opts        []quarry.Option
+		opts        []quarry.ResourceOption
 		want        string
 	}{
 		{"a list parameter", "sort", nil, `search parameter "sort" is the list parameter sort`},
 		{"a field", "name", nil, `search parameter "name" is a flat filter on field "name"`},
 		{"a field's operator", "name_like", nil, `search parameter "name_like" is a flat filter on field "name"`},
 		{"the key", "id", nil, `search parameter "id" is a flat filter on field "id"`},
-		{"an accepted parameter", "q", []quarry.Option{quarry.AcceptParams("q")}, `search parameter "q" is a parameter the endpoint reads itself (AcceptParams "q")`},
+		{"an accepted parameter", "q", []quarry.ResourceOption{quarry.AcceptParams("q")}, `search parameter "q" is a parameter the endpoint reads itself (AcceptParams "q")`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := searchedPumps(t, onSQLite, tt.param, tt.opts...)
@@ -821,13 +832,14 @@ func TestSearchParam_CollisionsAreRefusedAtConstruction(t *testing.T) {
 		})
 	}
 
-	res, err := searchedPumps(t, onSQLite, "q")
+	pumps, err := searchedPumpDefinition("q")
 	require.NoError(t, err)
-	parts, err := quarry.New[searchedPart](onSQLite, "pump_parts")
+	parts, err := quarry.Define[searchedPart]("pump_parts")
 	require.NoError(t, err)
-	err = res.Relate("q", quarry.HasMany(parts, "pump_id"))
+	_, err = quarry.NewModel(quarry.Related(pumps, "q", quarry.HasMany(parts, "pump_id")))
 	require.ErrorContains(t, err, `quarry: pumps: relation "q": search parameter "q" is a flat filter on field "q"`)
-	require.NoError(t, res.Relate("parts", quarry.HasMany(parts, "pump_id")), "another name relates")
+	_, err = quarry.NewModel(quarry.Related(pumps, "parts", quarry.HasMany(parts, "pump_id")))
+	require.NoError(t, err, "another name relates")
 
 	dotted, err := searchedPumps(t, onSQLite, "labels.env")
 	require.NoError(t, err)
@@ -854,17 +866,18 @@ func TestAcceptParams_CollisionsAreRefusedAtConstruction(t *testing.T) {
 		})
 	}
 
-	res, err := searchedPumps(t, onSQLite, "", quarry.AcceptParams("view"))
+	pumps, err := searchedPumpDefinition("", quarry.AcceptParams("view"))
 	require.NoError(t, err)
-	parts, err := quarry.New[searchedPart](onSQLite, "pump_parts")
+	parts, err := quarry.Define[searchedPart]("pump_parts")
 	require.NoError(t, err)
-	err = res.Relate("view", quarry.HasMany(parts, "pump_id"))
+	_, err = quarry.NewModel(quarry.Related(pumps, "view", quarry.HasMany(parts, "pump_id")))
 	require.ErrorContains(t, err, `quarry: pumps: relation "view": accepted parameter "view" (AcceptParams) is a flat filter on field "view"`)
-	require.NoError(t, res.Relate("parts", quarry.HasMany(parts, "pump_id")), "another name relates")
+	_, err = quarry.NewModel(quarry.Related(pumps, "parts", quarry.HasMany(parts, "pump_id")))
+	require.NoError(t, err, "another name relates")
 
-	suffixed, err := searchedPumps(t, onSQLite, "", quarry.AcceptParams("kits_in"))
+	suffixed, err := searchedPumpDefinition("", quarry.AcceptParams("kits_in"))
 	require.NoError(t, err)
-	err = suffixed.Relate("kits", quarry.HasMany(parts, "pump_id"))
+	_, err = quarry.NewModel(quarry.Related(suffixed, "kits", quarry.HasMany(parts, "pump_id")))
 	require.ErrorContains(t, err, `quarry: pumps: relation "kits": accepted parameter "kits_in" (AcceptParams) is a flat filter on field "kits"`)
 
 	dotted, err := searchedPumps(t, onSQLite, "", quarry.AcceptParams("labels.env"))
@@ -872,6 +885,8 @@ func TestAcceptParams_CollisionsAreRefusedAtConstruction(t *testing.T) {
 	_, err = dotted.WithPaths(filter.PathDecl{Path: "labels.env", Type: core.FieldTypeString})
 	require.ErrorContains(t, err, `accepted parameter "labels.env" (AcceptParams) is a flat filter on field "labels.env"`)
 
+	res, err := pumps.Bind(onSQLite, atOneInstant())
+	require.NoError(t, err)
 	req, err := res.ParseList(url.Values{"view": {"grid"}, "category": {"pump"}})
 	require.NoError(t, err)
 	assert.NotNil(t, req.Filter(), "a field beside an accepted parameter still filters")
@@ -1301,10 +1316,12 @@ func TestBuildList_GovernedRelationsFollowTheRow(t *testing.T) {
 	})
 
 	t.Run("a resource without a tenant column holds relations to Scope.Tenant", func(t *testing.T) {
-		labels := quarry.MustNew[quarrytest.GovLabel](onPostgres, "labels", quarry.TenantColumn("tenant_id"))
-		boards := quarry.MustNew[quarrytest.UntenantedDevice](onPostgres, "boards")
-		boards.MustRelate("labels", quarry.ManyToMany(labels,
-			quarry.Junction{Table: "board_labels", Source: []string{"device_id"}, Target: []string{"label_id"}, Tenant: "tenant_id"}, quarry.Indexed()))
+		labels := quarry.MustDefine[quarrytest.GovLabel]("labels", quarry.TenantColumn("tenant_id"))
+		boardsDef := quarry.MustDefine[quarrytest.UntenantedDevice]("boards")
+		model := quarry.MustModel(quarry.Related(boardsDef, "labels", quarry.ManyToMany(labels,
+			quarry.Junction{Table: "board_labels", Source: []string{"device_id"}, Target: []string{"label_id"}, Tenant: "tenant_id"}, quarry.Indexed())))
+		bound := quarrytest.BindModel(t, model, onPostgres)
+		boards := quarry.Of(bound, boardsDef)
 		req, err := boards.ParseListInput(quarry.ListInput{Filter: `{"labels":"la"}`})
 		require.NoError(t, err)
 		plan, err := boards.BuildList(req, quarry.Scope{Governance: quarrytest.GovEq("id", int64(1)), Tenant: "A"})
@@ -1545,13 +1562,15 @@ type serverFieldComment struct {
 
 // A relation may not take a name policies resolve: it would change what a
 // policy on that name constrains.
-func TestRelate_RefusesPolicyNames(t *testing.T) {
-	comments := quarry.MustNew[serverFieldComment](onPostgres, "comments")
+func TestRelated_RefusesPolicyNames(t *testing.T) {
+	comments := quarry.MustDefine[serverFieldComment]("comments")
+	documents := quarry.MustDefine[quarrytest.ServerFieldDocument]("documents")
 	for _, name := range []string{"owner_id", "region", "region_code", "folder_id"} {
 		t.Run(name, func(t *testing.T) {
-			docs := quarrytest.ServerFieldDocuments(t, onPostgres)
-			require.ErrorContains(t, docs.Relate(name, quarry.HasMany(comments, "document_id")), "server policies")
+			_, err := quarry.NewModel(quarry.Related(documents, name, quarry.HasMany(comments, "document_id")))
+			require.ErrorContains(t, err, "server policies")
 
+			docs := quarrytest.ServerFieldDocuments(t, onPostgres)
 			plan, err := docs.BuildList(nil, quarrytest.PolicyOn(&filter.PolicyConstraint{Field: name, Operator: filter.OpNotNull}))
 			require.NoError(t, err)
 			assert.NotContains(t, plan.Page.SQL, "EXISTS", "a policy on the name still constrains the column")
@@ -1559,13 +1578,15 @@ func TestRelate_RefusesPolicyNames(t *testing.T) {
 	}
 
 	t.Run("an ambiguous name", func(t *testing.T) {
-		r, err := quarry.New[regionHiddenFirst](onPostgres, "documents")
+		hidden, err := quarry.Define[regionHiddenFirst]("documents")
 		require.NoError(t, err)
-		assert.ErrorContains(t, r.Relate("region", quarry.HasMany(comments, "document_id")), "server policies")
+		_, err = quarry.NewModel(quarry.Related(hidden, "region", quarry.HasMany(comments, "document_id")))
+		assert.ErrorContains(t, err, "server policies")
 	})
 
 	t.Run("a name no field has", func(t *testing.T) {
-		assert.NoError(t, quarrytest.ServerFieldDocuments(t, onPostgres).Relate("comments", quarry.HasMany(comments, "document_id")))
+		_, err := quarry.NewModel(quarry.Related(documents, "comments", quarry.HasMany(comments, "document_id")))
+		assert.NoError(t, err)
 	})
 }
 

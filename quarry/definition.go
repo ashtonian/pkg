@@ -19,11 +19,11 @@ import (
 // the resource's package and be checked when the program starts, and a tool
 // that reads its schema document (Schema), such as a client generator,
 // opens none. Bind builds the resource on a provider, with the
-// dependencies the application chooses (BindOption). A definition is
-// immutable and safe for concurrent use: each resource bound from it, on
-// one provider or on several as tests bind them, holds schemas and
-// dependencies of its own, so a relation one declares (Relate) reaches no
-// other.
+// dependencies the application chooses (BindOption). A definition declares
+// no relation: a Model declares relations over definitions, and binds them
+// together. A definition is immutable and safe for concurrent use: each
+// resource bound from it, on one provider or on several as tests bind
+// them, holds schemas and dependencies of its own.
 type Definition[T any] struct {
 	decl *declaration
 	// applier applies either patch schema's patches to a T; it reads only
@@ -92,7 +92,7 @@ func (d *Definition[T]) Bind(p *Provider, opts ...BindOption) (*Resource[T], err
 		err = fmt.Errorf("quarry: %s: %w", d.decl.table, err)
 		return nil, err
 	}
-	c, err := d.decl.bind(p, given)
+	c, err := d.decl.bind(p, given, d.decl.filterSchema.Clone(), newTenantNode(d.decl.table, d.decl.tenantColumn))
 	if err != nil {
 		return nil, err
 	}
@@ -107,10 +107,36 @@ func (d *Definition[T]) Bind(p *Provider, opts ...BindOption) (*Resource[T], err
 // Table is the table the definition declares.
 func (d *Definition[T]) Table() string { return d.decl.table }
 
+// AnyDefinition is a *Definition[T] of any row type T: a relation's
+// target, a Model's member, and what For names. It is sealed: only a
+// Definition is one.
+type AnyDefinition interface {
+	// Table is the table the definition declares.
+	Table() string
+	definition() *declaration
+	// resourceOf is c, a core bound from the definition, as its
+	// *Resource[T].
+	resourceOf(c *resourceCore) boundResource
+}
+
+// definition is d's declaration, nil for a nil d, which a model refuses
+// as an owner or a target.
+func (d *Definition[T]) definition() *declaration {
+	if d == nil {
+		return nil
+	}
+	return d.decl
+}
+
+func (d *Definition[T]) resourceOf(c *resourceCore) boundResource {
+	r := &Resource[T]{resourceCore: *c, applier: d.applier}
+	return r
+}
+
 // Schema is the schema document of the resource d declares, as
-// RegisterResource serves it for a resource bound from d before Relate
-// declares any relation, its revision included. Changing it changes
-// nothing d declares.
+// RegisterResource serves it for a resource bound from d alone, its
+// revision included: it has no relation fields, which a Model declares
+// (Model.Schema). Changing it changes nothing d declares.
 func (d *Definition[T]) Schema() *SchemaResponse {
 	e := declarationEntry(d.decl, d.doc)
 	doc := e.document()
@@ -119,9 +145,10 @@ func (d *Definition[T]) Schema() *SchemaResponse {
 
 // declaration is everything of a resource that neither T nor a provider
 // decides at run time: the schemas, the columns and the options, checked by
-// define. A Definition holds one and never changes it; bind copies it into
-// each resource it builds, schemas cloned, so the resource's relations
-// (Relate) change its copy alone.
+// define. A Definition holds one and never changes it; a Model holds a copy
+// of each member's, its relations added; bind copies one into each
+// resource it builds, schemas cloned, so what binding resolves per
+// provider (computed columns) changes its copy alone.
 type declaration struct {
 	// cfg is shared by every parser, so limits, codec and clock apply
 	// consistently through the resource API; gen generated the schemas. A
@@ -460,11 +487,13 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 	return r, nil
 }
 
-// bind is the resource core of d on provider p (Definition.Bind): d copied
-// with schemas of its own, a tenant graph and an expansion set of its own,
-// the dependencies given checked against what d declares, and the checks
-// that need p.
-func (d *declaration) bind(p *Provider, given bindConfig) (*resourceCore, error) {
+// bind is the resource core of d on provider p (Definition.Bind,
+// Model.Bind): d copied with schemas of its own, filterSchema among them,
+// its node in the tenant graph, the dependencies given checked against
+// what d declares, and the checks that need p. A model's relations reach
+// across its members' filter schemas, so a model clones them together and
+// hands each member its own (filter.CloneSchemas).
+func (d *declaration) bind(p *Provider, given bindConfig, filterSchema *filter.ResourceSchema, node *tenantNode) (*resourceCore, error) {
 	if p == nil {
 		err := fmt.Errorf("quarry: %s: no provider", d.table)
 		return nil, err
@@ -473,7 +502,7 @@ func (d *declaration) bind(p *Provider, given bindConfig) (*resourceCore, error)
 	if err != nil {
 		return nil, err
 	}
-	decl := d.clone()
+	decl := d.clone(filterSchema)
 	if given.clock != nil {
 		cfg := *d.cfg
 		cfg.Clock = given.clock
@@ -483,8 +512,8 @@ func (d *declaration) bind(p *Provider, given bindConfig) (*resourceCore, error)
 		declaration: decl,
 		bindings:    bound,
 		expansions:  map[string]*expansion{},
-		children:    map[string]RelatedResource{},
-		tenantNode:  newTenantNode(d.table, d.tenantColumn),
+		children:    map[string]deleteTarget{},
+		tenantNode:  node,
 		doc:         newDocumentCache(),
 		provider:    p,
 		dialect:     p.dialect,
@@ -533,12 +562,13 @@ func (d *declaration) bind(p *Provider, given bindConfig) (*resourceCore, error)
 	return r, nil
 }
 
-// clone is a copy of d whose schemas are d's cloned: what a bound
-// resource changes (Relate, bind's computed columns) and d never does.
-// Everything else define fixed is shared, read-only.
-func (d *declaration) clone() declaration {
+// clone is a copy of d whose schemas are d's cloned, filterSchema the
+// filter schema's clone: what a model (its relations) or a bound resource
+// (bind's computed columns) changes and d never does. Everything else
+// define fixed is shared, read-only.
+func (d *declaration) clone(filterSchema *filter.ResourceSchema) declaration {
 	c := *d
-	c.filterSchema = d.filterSchema.Clone()
+	c.filterSchema = filterSchema
 	c.sortSchema = d.sortSchema.Clone()
 	c.searchSchema = d.searchSchema.Clone()
 	c.patchSchema = d.patchSchema.Clone()

@@ -7,7 +7,6 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/url"
 	"reflect"
 	"slices"
@@ -23,6 +22,7 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -1110,53 +1110,25 @@ func TestResource_WithPathsSortsAMappedDocument(t *testing.T) {
 	assert.Equal(t, "custom", plan.Keyset.Keys[0].Column)
 }
 
-// A view is a value for one request: it declares no relation and is no
-// relation's target, and the refusal leaves the resource it came from as it
-// was.
-func TestResource_WithPathsViewRelatesNothing(t *testing.T) {
+// A view of a resource a model bound filters and writes the model's
+// relations as the resource does, a writable relation's membership
+// included.
+func TestResource_WithPathsViewKeepsTheModelsRelations(t *testing.T) {
 	type tag struct {
 		ID string `json:"id" db:"id" quarry:"filter"`
 	}
-	tags := quarry.MustNew[tag](onSQLite, "tags")
-	items := quarry.MustNew[customItem](onSQLite, "custom_items")
-	itemView, err := items.WithPaths(filter.PathDecl{Path: "custom.tier", Type: core.FieldTypeString, Sort: true})
+	tags := quarry.MustDefine[tag]("tags")
+	itemsDef := quarry.MustDefine[customItem]("custom_items")
+	model := quarry.MustModel(quarry.Related(itemsDef, "tags", quarry.ManyToMany(tags, quarry.Through("item_tags", "item_id", "tag_id"), quarry.Indexed(), quarry.Writable())))
+	bound := quarrytest.BindModel(t, model, onSQLite)
+	items := quarry.Of(bound, itemsDef)
+	view, err := items.WithPaths(filter.PathDecl{Path: "custom.tier", Type: core.FieldTypeString, Sort: true})
 	require.NoError(t, err)
-	tagView, err := tags.WithPaths()
+
+	_, err = view.ParseFilter(`{"tags":{"$some":{"id":"t1"}}}`)
 	require.NoError(t, err)
-	through := quarry.Through("item_tags", "item_id", "tag_id")
-	shape := func() (filters, sorts, patches []string) {
-		filters = slices.Sorted(maps.Keys(items.FilterSchema().Fields))
-		sorts = slices.Sorted(maps.Keys(items.SortSchema().Fields))
-		patches = pathNames(items.PatchSchema())
-		return filters,
-			sorts,
-			patches
-	}
-	filters, sorts, patches := shape()
-
-	err = itemView.Relate("tags", quarry.ManyToMany(tags, through, quarry.Writable()))
-	require.ErrorContains(t, err, `quarry: custom_items: relation "tags": a view (WithPaths, In) declares no relations`)
-	err = items.Relate("tags", quarry.ManyToMany(tagView, through, quarry.Writable()))
-	require.ErrorContains(t, err, `quarry: custom_items: relation "tags": the target is a view (WithPaths, In)`)
-
-	gotFilters, gotSorts, gotPatches := shape()
-	assert.Equal(t, filters, gotFilters)
-	assert.Equal(t, sorts, gotSorts)
-	assert.Equal(t, patches, gotPatches)
-	_, err = items.ParseMergePatch([]byte(`{"tags":["t1"]}`))
-	require.Error(t, err)
-
-	require.NoError(t, items.Relate("tags", quarry.ManyToMany(tags, through, quarry.Writable())))
-	_, err = items.ParseMergePatch([]byte(`{"tags":["t1"]}`))
+	_, err = view.ParseMergePatch([]byte(`{"tags":["t1"]}`))
 	require.NoError(t, err)
-}
-
-func pathNames(s *patch.PatchSchema) []string {
-	var out []string
-	for path := range s.Paths() {
-		out = append(out, path)
-	}
-	return out
 }
 
 type pointerResourceRow struct {

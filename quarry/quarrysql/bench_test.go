@@ -48,10 +48,10 @@ func BenchmarkListExpand(b *testing.B) {
 // provider without an observer and on one observed by a counter
 // (quarrytest.BenchStages): what reporting the stages costs.
 func BenchmarkStages(b *testing.B) {
-	b.Run("unobserved", func(b *testing.B) { quarrytest.BenchStages(b, quarrytest.BenchStageOwners(benchProvider(b))) })
+	b.Run("unobserved", func(b *testing.B) { quarrytest.BenchStages(b, quarrytest.BenchStageOwners(b, benchProvider(b))) })
 	b.Run("observed", func(b *testing.B) {
 		counter := &quarrytest.StageCounter{}
-		quarrytest.BenchStages(b, quarrytest.BenchStageOwners(benchProvider(b, quarrysql.Observer(counter))))
+		quarrytest.BenchStages(b, quarrytest.BenchStageOwners(b, benchProvider(b, quarrysql.Observer(counter))))
 		ended := counter.Ended()
 		if ended == 0 {
 			b.Fatal("no stage was observed")

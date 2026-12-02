@@ -21,7 +21,7 @@ func ResourceRows[T any](t testing.TB, r *quarry.Resource[T], st quarry.Statemen
 }
 
 // Checked runs p's catalog check (Provider.Check), as main runs it once
-// every resource is built and related: the SQL builders type their
+// every resource is bound: the SQL builders type their
 // statements by what it reads, and on CockroachDB refuse a resource whose
 // tables it has not read (quarry.ErrCatalogUnchecked).
 func Checked(t testing.TB, p *quarry.Provider) {

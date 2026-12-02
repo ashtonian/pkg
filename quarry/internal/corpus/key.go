@@ -420,31 +420,41 @@ type ktGraph struct {
 	alerts   *quarry.Resource[ktAlert]
 }
 
-// ktResources declares the key-type resources on p and relates them.
+// ktResources binds the key-type resources, related, on p.
 func ktResources(t *testing.T, p *quarry.Provider) ktGraph {
 	t.Helper()
-	g := ktGraph{
-		prices:   quarry.MustNew[ktPrice](p, "kt_prices"),
-		notes:    quarry.MustNew[ktNote](p, "kt_notes"),
-		tags:     quarry.MustNew[ktTag](p, "kt_tags"),
-		ticks:    quarry.MustNew[ktTick](p, "kt_ticks", quarry.PrimaryKey("at")),
-		readings: quarry.MustNew[ktReading](p, "kt_readings", quarry.PrimaryKey("device_id", "at")),
-		alerts:   quarry.MustNew[ktAlert](p, "kt_alerts"),
-	}
+	prices := quarry.MustDefine[ktPrice]("kt_prices")
+	notes := quarry.MustDefine[ktNote]("kt_notes")
+	tags := quarry.MustDefine[ktTag]("kt_tags")
+	ticks := quarry.MustDefine[ktTick]("kt_ticks", quarry.PrimaryKey("at"))
+	readings := quarry.MustDefine[ktReading]("kt_readings", quarry.PrimaryKey("device_id", "at"))
+	alerts := quarry.MustDefine[ktAlert]("kt_alerts")
 	all := []quarry.RelationOption{quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Expandable()}
 	writable := slices.Concat(all, []quarry.RelationOption{quarry.Writable()})
 	orphans := slices.Concat(all, []quarry.RelationOption{quarry.OnDelete(quarry.Orphan)})
 	reading := []string{"device_id", "at"}
-	require.NoError(t, g.prices.Relate("notes", quarry.HasMany(g.notes, "price_id", orphans...)))
-	require.NoError(t, g.prices.Relate("tags", quarry.ManyToMany(g.tags, quarry.Through("kt_price_tags", "price_id", "tag_id"), writable...)))
-	require.NoError(t, g.notes.Relate("price", quarry.BelongsTo(g.prices, "price_id", quarry.Expandable())))
-	require.NoError(t, g.tags.Relate("prices", quarry.ManyToMany(g.prices, quarry.Through("kt_price_tags", "tag_id", "price_id"), writable...)))
-	require.NoError(t, g.ticks.Relate("tags", quarry.ManyToMany(g.tags, quarry.Through("kt_tick_tags", "tick_at", "tag_id"), writable...)))
-	require.NoError(t, g.tags.Relate("ticks", quarry.ManyToMany(g.ticks, quarry.Through("kt_tick_tags", "tag_id", "tick_at"), writable...)))
-	require.NoError(t, g.readings.Relate("alerts", quarry.HasMany(g.alerts, reading, orphans...)))
-	require.NoError(t, g.readings.Relate("tags", quarry.ManyToMany(g.tags, quarry.Through("kt_reading_tags", reading, "tag_id"), writable...)))
-	require.NoError(t, g.alerts.Relate("reading", quarry.BelongsTo(g.readings, reading, quarry.Expandable())))
-	require.NoError(t, g.tags.Relate("readings", quarry.ManyToMany(g.readings, quarry.Through("kt_reading_tags", "tag_id", reading), writable...)))
+	model, err := quarry.NewModel(
+		quarry.Related(prices, "notes", quarry.HasMany(notes, "price_id", orphans...)),
+		quarry.Related(prices, "tags", quarry.ManyToMany(tags, quarry.Through("kt_price_tags", "price_id", "tag_id"), writable...)),
+		quarry.Related(notes, "price", quarry.BelongsTo(prices, "price_id", quarry.Expandable())),
+		quarry.Related(tags, "prices", quarry.ManyToMany(prices, quarry.Through("kt_price_tags", "tag_id", "price_id"), writable...)),
+		quarry.Related(ticks, "tags", quarry.ManyToMany(tags, quarry.Through("kt_tick_tags", "tick_at", "tag_id"), writable...)),
+		quarry.Related(tags, "ticks", quarry.ManyToMany(ticks, quarry.Through("kt_tick_tags", "tag_id", "tick_at"), writable...)),
+		quarry.Related(readings, "alerts", quarry.HasMany(alerts, reading, orphans...)),
+		quarry.Related(readings, "tags", quarry.ManyToMany(tags, quarry.Through("kt_reading_tags", reading, "tag_id"), writable...)),
+		quarry.Related(alerts, "reading", quarry.BelongsTo(readings, reading, quarry.Expandable())),
+		quarry.Related(tags, "readings", quarry.ManyToMany(readings, quarry.Through("kt_reading_tags", "tag_id", reading), writable...)),
+	)
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, p)
+	g := ktGraph{
+		prices:   quarry.Of(bound, prices),
+		notes:    quarry.Of(bound, notes),
+		tags:     quarry.Of(bound, tags),
+		ticks:    quarry.Of(bound, ticks),
+		readings: quarry.Of(bound, readings),
+		alerts:   quarry.Of(bound, alerts),
+	}
 	return g
 }
 

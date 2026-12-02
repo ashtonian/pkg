@@ -46,18 +46,22 @@ type GovLabel struct {
 	Name     string `json:"name"      db:"name"      quarry:"filter"`
 }
 
-// GovernedDocuments builds the documents, with their relations, on p.
+// GovernedDocuments binds the documents, with their relations, on p.
 func GovernedDocuments(t *testing.T, p *quarry.Provider) *quarry.Resource[GovDocument] {
 	t.Helper()
-	documents := quarry.MustNew[GovDocument](p, "documents", quarry.TenantColumn("tenant_id"), quarry.ParserOptions(core.WithMaxCost(1<<10)))
-	notes := quarry.MustNew[govNote](p, "notes", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
-	reactions := quarry.MustNew[govReaction](p, "reactions", quarry.TenantColumn("tenant_id"))
-	labels := quarry.MustNew[GovLabel](p, "labels", quarry.TenantColumn("tenant_id"))
-	notes.MustRelate("reactions", quarry.HasMany(reactions, "note_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
-	documents.MustRelate("notes", quarry.HasMany(notes, "document_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.OnDelete(quarry.Orphan)))
-	documents.MustRelate("labels", quarry.ManyToMany(labels,
-		quarry.Junction{Table: "document_labels", Source: []string{"document_id"}, Target: []string{"label_id"}, Tenant: "tenant_id"},
-		quarry.Indexed(), quarry.Includable(), quarry.Facetable()))
+	documentsDef := quarry.MustDefine[GovDocument]("documents", quarry.TenantColumn("tenant_id"), quarry.ParserOptions(core.WithMaxCost(1<<10)))
+	notes := quarry.MustDefine[govNote]("notes", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+	reactions := quarry.MustDefine[govReaction]("reactions", quarry.TenantColumn("tenant_id"))
+	labels := quarry.MustDefine[GovLabel]("labels", quarry.TenantColumn("tenant_id"))
+	model := quarry.MustModel(
+		quarry.Related(notes, "reactions", quarry.HasMany(reactions, "note_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))),
+		quarry.Related(documentsDef, "notes", quarry.HasMany(notes, "document_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.OnDelete(quarry.Orphan))),
+		quarry.Related(documentsDef, "labels", quarry.ManyToMany(labels,
+			quarry.Junction{Table: "document_labels", Source: []string{"document_id"}, Target: []string{"label_id"}, Tenant: "tenant_id"},
+			quarry.Indexed(), quarry.Includable(), quarry.Facetable())),
+	)
+	bound := BindModel(t, model, p)
+	documents := quarry.Of(bound, documentsDef)
 	return documents
 }
 

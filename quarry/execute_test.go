@@ -58,8 +58,6 @@ func TestIn_RefusesATransactionOfAnotherKind(t *testing.T) {
 	scoped, err := r.In(quarry.NewTx(backend.Transaction{Provider: "sqlite"}))
 	require.NoError(t, err)
 	assert.Same(t, onSQLite, scoped.Provider())
-	err = scoped.Relate("again", quarry.HasMany(r, "id"))
-	require.ErrorContains(t, err, `quarry: exec_items: relation "again": a view (WithPaths, In) declares no relations`)
 
 	_, err = r.In(quarry.NewTx(backend.Transaction{Provider: "postgres"}))
 	require.ErrorIs(t, err, quarry.ErrProviderMismatch)
@@ -103,12 +101,17 @@ type unsignedRow struct {
 // exchange.Problem declines, so the application logs it and answers its
 // own 500 instead of telling the client its request was invalid.
 func TestBuildList_ServerFaultsAreNoCodedError(t *testing.T) {
-	labels := quarry.MustNew[faultLabel](onPostgres, "labels", quarry.TenantColumn("tenant_id"))
-	devices := quarry.MustNew[faultDevice](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
-	devices.MustRelate("labels", quarry.HasMany(labels, "device_id", quarry.PolicyScoped(), quarry.Indexed()))
-	boards := quarry.MustNew[faultBoard](onPostgres, "boards")
-	boards.MustRelate("labels", quarry.ManyToMany(labels,
-		quarry.Junction{Table: "board_labels", Source: []string{"board_id"}, Target: []string{"label_id"}, Tenant: "tenant_id"}, quarry.Indexed()))
+	labels := quarry.MustDefine[faultLabel]("labels", quarry.TenantColumn("tenant_id"))
+	devicesDef := quarry.MustDefine[faultDevice]("devices", quarry.TenantColumn("tenant_id"))
+	boardsDef := quarry.MustDefine[faultBoard]("boards")
+	model := quarry.MustModel(
+		quarry.Related(devicesDef, "labels", quarry.HasMany(labels, "device_id", quarry.PolicyScoped(), quarry.Indexed())),
+		quarry.Related(boardsDef, "labels", quarry.ManyToMany(labels,
+			quarry.Junction{Table: "board_labels", Source: []string{"board_id"}, Target: []string{"label_id"}, Tenant: "tenant_id"}, quarry.Indexed())),
+	)
+	bound := quarrytest.BindModel(t, model, onPostgres)
+	devices := quarry.Of(bound, devicesDef)
+	boards := quarry.Of(bound, boardsDef)
 
 	build := func(t *testing.T, r interface {
 		ParseListInput(quarry.ListInput) (*quarry.ListRequest, error)

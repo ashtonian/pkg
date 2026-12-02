@@ -16,6 +16,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
 // The cases of Resource.Delete and Resource.Restore: rows soft-deleted and
@@ -51,13 +52,7 @@ func openDeletes(t *testing.T, b sqlBackend) deleteFixture {
 	})
 	b.load(t, db, createdTagTable(), [][]any{{"red", "t1", nil}, {"blue", "t1", nil}, {"other", "t2", nil}})
 	b.load(t, db, createdItemTagTable(), [][]any{{"i0", "red", "t1"}, {"i0", "blue", "t1"}, {"i1", "red", "t1"}, {"d0", "red", "t1"}})
-	items, err := quarry.New[createdItem](p, "cr_items", createdItemOptions()...)
-	require.NoError(t, err)
-	tags, err := quarry.New[createdTag](p, "cr_tags", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
-	require.NoError(t, err)
-	require.NoError(t, items.Relate("tags", quarry.ManyToMany(tags,
-		quarry.Junction{Table: "cr_item_tags", Source: []string{"item_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"},
-		quarry.Writable())))
+	items := bindCreatedItems[createdItem](t, p, nil, quarry.Writable())
 	require.NoError(t, p.Check(t.Context()))
 	f := deleteFixture{p: p, db: db, items: items}
 	return f
@@ -481,21 +476,25 @@ func openDeleteRules(t *testing.T, b sqlBackend) deleteRules {
 	b.load(t, db, childTable("dl_nulled", "owner_id", true, "dl_owners", "SET NULL"), [][]any{{"n1", "b"}, {"n2", "c"}})
 	b.load(t, db, childTable("dl_orphaned", "owner_id", false, "", ""), [][]any{{"o1", "b"}})
 	b.load(t, db, childTable("dl_nodes", "parent_id", true, "dl_nodes", "CASCADE"), [][]any{{"root", nil}, {"mid", "root"}, {"leaf", "mid"}, {"other", nil}})
-	owners := quarry.MustNew[deleteOwner](p, "dl_owners")
-	restricted := quarry.MustNew[deleteChild](p, "dl_restricted")
-	cascaded := quarry.MustNew[deleteChild](p, "dl_cascaded")
-	grand := quarry.MustNew[deleteGrandchild](p, "dl_grand")
-	nulled := quarry.MustNew[deleteNullable](p, "dl_nulled")
-	orphaned := quarry.MustNew[deleteChild](p, "dl_orphaned")
-	nodes := quarry.MustNew[deleteNode](p, "dl_nodes")
-	require.NoError(t, owners.Relate("restricted", quarry.HasMany(restricted, "owner_id")))
-	require.NoError(t, owners.Relate("cascaded", quarry.HasMany(cascaded, "owner_id", quarry.OnDelete(quarry.Cascade))))
-	require.NoError(t, owners.Relate("nulled", quarry.HasMany(nulled, "owner_id", quarry.OnDelete(quarry.SetNull))))
-	require.NoError(t, owners.Relate("orphaned", quarry.HasMany(orphaned, "owner_id", quarry.OnDelete(quarry.Orphan))))
-	require.NoError(t, cascaded.Relate("grandchildren", quarry.HasMany(grand, "child_id", quarry.OnDelete(quarry.Cascade))))
-	require.NoError(t, nodes.Relate("children", quarry.HasMany(nodes, "parent_id", quarry.OnDelete(quarry.Cascade))))
+	owners := quarry.MustDefine[deleteOwner]("dl_owners")
+	restricted := quarry.MustDefine[deleteChild]("dl_restricted")
+	cascaded := quarry.MustDefine[deleteChild]("dl_cascaded")
+	grand := quarry.MustDefine[deleteGrandchild]("dl_grand")
+	nulled := quarry.MustDefine[deleteNullable]("dl_nulled")
+	orphaned := quarry.MustDefine[deleteChild]("dl_orphaned")
+	nodes := quarry.MustDefine[deleteNode]("dl_nodes")
+	model, err := quarry.NewModel(
+		quarry.Related(owners, "restricted", quarry.HasMany(restricted, "owner_id")),
+		quarry.Related(owners, "cascaded", quarry.HasMany(cascaded, "owner_id", quarry.OnDelete(quarry.Cascade))),
+		quarry.Related(owners, "nulled", quarry.HasMany(nulled, "owner_id", quarry.OnDelete(quarry.SetNull))),
+		quarry.Related(owners, "orphaned", quarry.HasMany(orphaned, "owner_id", quarry.OnDelete(quarry.Orphan))),
+		quarry.Related(cascaded, "grandchildren", quarry.HasMany(grand, "child_id", quarry.OnDelete(quarry.Cascade))),
+		quarry.Related(nodes, "children", quarry.HasMany(nodes, "parent_id", quarry.OnDelete(quarry.Cascade))),
+	)
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, p)
 	require.NoError(t, p.Check(t.Context()))
-	f := deleteRules{db: db, owners: owners, nodes: nodes}
+	f := deleteRules{db: db, owners: quarry.Of(bound, owners), nodes: quarry.Of(bound, nodes)}
 	return f
 }
 
@@ -589,10 +588,12 @@ func catalogHoldsTheDeleteRules(t *testing.T, engine Engine) {
 				p, db := b.open(t)
 				b.load(t, db, ownerTable("dl_parents"), nil)
 				b.load(t, db, childTable("dl_kids", "owner_id", true, "dl_parents", tc.onDelete), nil)
-				parents := quarry.MustNew[deleteOwner](p, "dl_parents")
-				kids := quarry.MustNew[deleteNullable](p, "dl_kids")
-				require.NoError(t, parents.Relate("kids", quarry.HasMany(kids, "owner_id", tc.rule...)))
-				err := p.Check(t.Context())
+				parents := quarry.MustDefine[deleteOwner]("dl_parents")
+				kids := quarry.MustDefine[deleteNullable]("dl_kids")
+				model, err := quarry.NewModel(quarry.Related(parents, "kids", quarry.HasMany(kids, "owner_id", tc.rule...)))
+				require.NoError(t, err)
+				quarrytest.BindModel(t, model, p)
+				err = p.Check(t.Context())
 				if tc.want == "" {
 					require.NoError(t, err)
 					return

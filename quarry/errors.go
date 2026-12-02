@@ -169,9 +169,7 @@ var ErrSnapshotIsolation = errors.New("the transaction takes a snapshot per stat
 var ErrNoTransaction = errors.New("a locking read needs a transaction")
 
 // ErrProviderMismatch is a resource given a transaction of another
-// provider (In), or a relation target built on another provider (Relate):
-// a transaction holds one database's statements, and a relation joins
-// tables of one database.
+// provider (In): a transaction holds one database's statements.
 var ErrProviderMismatch = errors.New("not the resource's provider")
 
 // ErrRegistered is a registration under a name the registry already holds.
@@ -235,7 +233,7 @@ var ErrColumnNotFound = errors.New("the table has no such column")
 // would type itself, which it refuses in some pgx execution mode for a
 // CITEXT or a domain-typed column, or compare a CITEXT key with a STRING
 // one, which it compares in no mode. Call Provider.Check once every
-// resource is built and related, naming the lookup tables no resource
+// resource is bound, naming the lookup tables no resource
 // names (filter.PolicyConstraints.LookupTables), then build. A request
 // reads both itself before it compiles, so it never returns this;
 // PostgreSQL and SQLite type every parameter themselves and never return

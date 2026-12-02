@@ -380,6 +380,13 @@ func (r *resourceCore) deletePairs() []*core.RelationSchema {
 	return pairs
 }
 
+// deleteTarget is a has-many's target as a hard delete of its owner reads
+// it: what deleting its rows removes and does in turn. Every bound
+// resource is one.
+type deleteTarget interface {
+	deletes(tables map[string]backend.TableDelete)
+}
+
 // deletes adds to tables what a hard delete of r's rows removes with them
 // and does to the rows that reference them (backend.TableDelete), then
 // the same of each table a has-many's Cascade carries the delete into,

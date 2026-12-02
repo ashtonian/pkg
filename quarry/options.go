@@ -83,7 +83,7 @@ func PrimaryKey(columns ...string) ResourceOption {
 // column's field is a string, a UUID or an integer, or a pointer to or
 // nullable wrapper (core.NullWrapperOf) of one; Scope.Tenant is
 // normalized to it, and to every tenant column the resource's relations
-// reach (Relate).
+// reach (Model).
 func TenantColumn(column string) ResourceOption {
 	resourceOption := func(c *resourceConfig) { c.tenant = column }
 	return resourceOption
@@ -155,7 +155,7 @@ func MaxExpandRows(n int) ResourceOption {
 // includes and facets pair. A filter, search or relation over an unread
 // column returns no values, but its matches disclose them by inference, so
 // it must be read too unless QueryOnlyColumns names it. A relation is held to
-// its target's read set as well as its owner's. New, Relate and
+// its target's read set as well as its owner's. Define, NewModel and
 // WithPaths refuse a declaration that needs another column.
 func ReadColumns(columns ...string) ResourceOption {
 	resourceOption := func(c *resourceConfig) { c.read = append(c.read, columns...) }
@@ -195,7 +195,7 @@ func ParserOptions(opts ...core.Option) ResourceOption {
 // leaves them alone; any other parameter that is neither a list parameter
 // (filter.Param*) nor a filterable field is an error (E2071). A name that is
 // a list parameter, the search parameter, or a flat filter on a request
-// field (filter.CheckAcceptedParam) is refused by New, and by Relate
+// field (filter.CheckAcceptedParam) is refused by Define, and by NewModel
 // and WithPaths for the fields they add: ParseList would skip that filter.
 func AcceptParams(names ...string) ResourceOption {
 	acceptParams := func(c *resourceConfig) { c.accepted = append(c.accepted, names...) }

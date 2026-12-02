@@ -737,7 +737,7 @@ type ListPlan struct {
 // takes them in every pgx execution mode: on CockroachDB, a resource whose
 // tables no check has read yet is ErrCatalogUnchecked, never a statement
 // binding parameters CockroachDB types itself, so call Provider.Check once
-// every resource is built and related, then build. A nil req is a first page
+// every resource is bound, then build. A nil req is a first page
 // with no filter; a request another resource parsed, a WithPaths view's or
 // its base's included, is ErrForeign. A provider that compiles no SQL
 // refuses it (ErrUnsupported). A request that expands relations (Expand)

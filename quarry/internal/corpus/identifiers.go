@@ -74,13 +74,17 @@ func loadReserved(t *testing.T, b sqlBackend, db *sql.DB) {
 
 func reservedUsers(t *testing.T, p *quarry.Provider) *quarry.Resource[reservedUser] {
 	t.Helper()
-	users := quarry.MustNew[reservedUser](p, "user", quarry.TenantColumn("tenant_id"))
-	checks := quarry.MustNew[reservedCheck](p, "check", quarry.TenantColumn("tenant_id"))
-	tables := quarry.MustNew[reservedTable](p, "table", quarry.TenantColumn("tenant_id"))
-	users.MustRelate("checks", quarry.HasMany(checks, "user", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
-	users.MustRelate("tables", quarry.ManyToMany(tables,
-		quarry.Junction{Table: "grant", Source: []string{"user"}, Target: []string{"table"}, Tenant: "tenant_id"},
-		quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Writable()))
+	usersDef := quarry.MustDefine[reservedUser]("user", quarry.TenantColumn("tenant_id"))
+	checks := quarry.MustDefine[reservedCheck]("check", quarry.TenantColumn("tenant_id"))
+	tables := quarry.MustDefine[reservedTable]("table", quarry.TenantColumn("tenant_id"))
+	model := quarry.MustModel(
+		quarry.Related(usersDef, "checks", quarry.HasMany(checks, "user", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))),
+		quarry.Related(usersDef, "tables", quarry.ManyToMany(tables,
+			quarry.Junction{Table: "grant", Source: []string{"user"}, Target: []string{"table"}, Tenant: "tenant_id"},
+			quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Writable())),
+	)
+	bound := quarrytest.BindModel(t, model, p)
+	users := quarry.Of(bound, usersDef)
 	return users
 }
 

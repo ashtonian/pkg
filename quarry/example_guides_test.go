@@ -123,8 +123,17 @@ type Note struct {
 	DeletedAt  *time.Time `json:"-"           db:"deleted_at"`
 }
 
+func noteDefinition() *quarry.Definition[Note] {
+	definition := quarry.MustDefine[Note]("notes", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+	return definition
+}
+
 func noteResource(p *quarry.Provider) *quarry.Resource[Note] {
-	resource := quarry.MustNew[Note](p, "notes", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+	definition := noteDefinition()
+	resource, err := definition.Bind(p)
+	if err != nil {
+		panic(err)
+	}
 	return resource
 }
 
@@ -132,8 +141,14 @@ func noteResource(p *quarry.Provider) *quarry.Resource[Note] {
 // here tenant A's documents and B's b1. A related row is compared with the
 // tenant of the listed row it hangs from, not bound to one tenant.
 func ExampleResource_BuildList_governed() {
-	documents := quarry.MustNew[Document](onPostgres, "documents", quarry.TenantColumn("tenant_id"))
-	documents.MustRelate("notes", quarry.HasMany(noteResource(onPostgres), "document_id", quarry.Indexed()))
+	documentDefinition := quarry.MustDefine[Document]("documents", quarry.TenantColumn("tenant_id"))
+	model := quarry.MustModel(quarry.Related(documentDefinition, "notes", quarry.HasMany(noteDefinition(), "document_id", quarry.Indexed())))
+	bound, err := model.Bind(onPostgres)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	documents := quarry.Of(bound, documentDefinition)
 	eq := func(field string, v any) *filter.PolicyConstraints {
 		policy := &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Field: field, Operator: filter.OpEq, Value: v}}}
 		return policy
@@ -202,10 +217,12 @@ type Member struct {
 
 // An include returns the related pairs outright, so an includable relation
 // needs its correlation column read; QueryOnlyColumns admits a filter only.
-func ExampleResource_Relate_readColumns() {
-	teams := quarry.MustNew[Team](onPostgres, "teams")
-	members := quarry.MustNew[Member](onPostgres, "members", quarry.ReadColumns("id"), quarry.QueryOnlyColumns("team_id"))
-	fmt.Println(teams.Relate("members", quarry.HasMany(members, "team_id", quarry.Includable())))
+// The model refuses the relation with no provider.
+func ExampleNewModel_readColumns() {
+	teams := quarry.MustDefine[Team]("teams")
+	members := quarry.MustDefine[Member]("members", quarry.ReadColumns("id"), quarry.QueryOnlyColumns("team_id"))
+	_, err := quarry.NewModel(quarry.Related(teams, "members", quarry.HasMany(members, "team_id", quarry.Includable())))
+	fmt.Println(err)
 	// Output:
 	// quarry: teams: relation "members": members does not read column "team_id"
 }

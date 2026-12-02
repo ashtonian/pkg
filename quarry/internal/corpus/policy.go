@@ -69,11 +69,14 @@ type rawPolicyLabel struct {
 
 func rawPolicyNotes(t *testing.T, p *quarry.Provider) *quarry.Resource[rawPolicyNote] {
 	t.Helper()
-	notes, err := quarry.New[rawPolicyNote](p, "notes", quarry.TenantColumn("tenant_id"))
+	notesDef, err := quarry.Define[rawPolicyNote]("notes", quarry.TenantColumn("tenant_id"))
 	require.NoError(t, err)
-	labels, err := quarry.New[rawPolicyLabel](p, "labels")
+	labels, err := quarry.Define[rawPolicyLabel]("labels")
 	require.NoError(t, err)
-	require.NoError(t, notes.Relate("labels", quarry.ManyToMany(labels, quarry.Through("note_labels", "note_id", "label_id"), quarry.PolicyScoped(), quarry.Indexed())))
+	model, err := quarry.NewModel(quarry.Related(notesDef, "labels", quarry.ManyToMany(labels, quarry.Through("note_labels", "note_id", "label_id"), quarry.PolicyScoped(), quarry.Indexed())))
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, p)
+	notes := quarry.Of(bound, notesDef)
 	return notes
 }
 

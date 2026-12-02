@@ -467,23 +467,24 @@ type member struct {
 // A relation pairs owner and target rows by a column on each side: a
 // belongs-to by the owner's foreign key, a has-many by the target's. Filtering
 // by the relation discloses that column as filtering by the column would, and
-// an include returns the pairs outright, so each side's read set holds.
+// an include returns the pairs outright, so each side's read set holds. The
+// model checks it with no provider.
 func TestReadColumns_RefusesARelationOverAnUnreadColumn(t *testing.T) {
-	teams := quarry.MustNew[team](onSQLite, "teams")
-	withheld := quarry.MustNew[member](onSQLite, "members", quarry.ReadColumns("id"))
-	queryOnly := quarry.MustNew[member](onSQLite, "members", quarry.ReadColumns("id"), quarry.QueryOnlyColumns("team_id"))
+	teams := quarry.MustDefine[team]("teams")
+	withheld := quarry.MustDefine[member]("members", quarry.ReadColumns("id"))
+	queryOnly := quarry.MustDefine[member]("members", quarry.ReadColumns("id"), quarry.QueryOnlyColumns("team_id"))
 
-	err := withheld.Relate("team", quarry.BelongsTo(teams, "team_id"))
+	_, err := quarry.NewModel(quarry.Related(withheld, "team", quarry.BelongsTo(teams, "team_id")))
 	require.ErrorContains(t, err, `relation "team": members does not read column "team_id"; QueryOnlyColumns admits`, "the owner's foreign key")
-	assert.NotContains(t, withheld.FilterSchema().Fields, "team", "a refused relation is not declared")
-	require.NoError(t, queryOnly.Relate("team", quarry.BelongsTo(teams, "team_id")))
+	_, err = quarry.NewModel(quarry.Related(queryOnly, "team", quarry.BelongsTo(teams, "team_id")))
+	require.NoError(t, err)
 
-	owners := quarry.MustNew[team](onSQLite, "teams")
-	err = owners.Relate("members", quarry.HasMany(withheld, "team_id"))
+	_, err = quarry.NewModel(quarry.Related(teams, "members", quarry.HasMany(withheld, "team_id")))
 	require.ErrorContains(t, err, `quarry: teams: relation "members": members does not read column "team_id"; QueryOnlyColumns admits`, "the target's foreign key")
-	err = owners.Relate("members", quarry.HasMany(queryOnly, "team_id", quarry.Includable()))
+	_, err = quarry.NewModel(quarry.Related(teams, "members", quarry.HasMany(queryOnly, "team_id", quarry.Includable())))
 	require.ErrorContains(t, err, `relation "members": members does not read column "team_id"`, "an include returns the pairs")
-	assert.NoError(t, owners.Relate("members", quarry.HasMany(queryOnly, "team_id")))
+	_, err = quarry.NewModel(quarry.Related(teams, "members", quarry.HasMany(queryOnly, "team_id")))
+	assert.NoError(t, err)
 }
 
 // A field whose SQL reads a column T does not declare cannot bypass the read

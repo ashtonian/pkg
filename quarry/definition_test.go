@@ -16,6 +16,7 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/providertest"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
 type issue struct {
@@ -51,28 +52,37 @@ func (issueKeys) NewKey(context.Context) (quarry.Key, error) {
 }
 
 // A definition needs no provider: its schema document is the one a
-// resource bound from it registers, and each resource bound from it holds
-// schemas of its own, so a relation one declares reaches neither the
-// definition nor another resource.
+// resource bound from it alone registers, and each resource bound from it
+// holds schemas of its own, so a relation a model declares reaches neither
+// the definition, nor a resource bound from the definition alone, nor the
+// resource another model binds from it.
 func TestDefinition_BindsResourcesOfTheirOwn(t *testing.T) {
 	def, err := quarry.Define[issue]("tickets", issueOptions()...)
 	require.NoError(t, err)
 	assert.Equal(t, "tickets", def.Table())
 	declared := def.Schema()
 
-	first, err := def.Bind(onPostgres)
-	require.NoError(t, err)
-	second, err := def.Bind(onPostgres)
+	alone, err := def.Bind(onPostgres)
 	require.NoError(t, err)
 	reg := quarry.NewSchemaRegistry()
-	require.NoError(t, quarry.RegisterResource(reg, second))
+	require.NoError(t, quarry.RegisterResource(reg, alone))
 	assert.Equal(t, declared, reg.SchemaFor("tickets"), "the definition's document is a bound resource's")
 
-	parts, err := quarry.New[schemaDocPart](onPostgres, "ticket_parts", quarry.TenantColumn("tenant_id"))
+	parts, err := quarry.Define[schemaDocPart]("ticket_parts", quarry.TenantColumn("tenant_id"))
 	require.NoError(t, err)
-	require.NoError(t, first.Relate("parts", quarry.HasMany(parts, "entity_id")))
-	assert.Contains(t, first.FilterSchema().Fields, "parts")
-	assert.NotContains(t, second.FilterSchema().Fields, "parts", "another resource bound from the definition")
+	related, err := quarry.NewModel(quarry.Related(def, "parts", quarry.HasMany(parts, "entity_id")))
+	require.NoError(t, err)
+	other, err := quarry.NewModel(quarry.Related(parts, "ticket", quarry.BelongsTo(def, "entity_id")))
+	require.NoError(t, err)
+	relatedBound := quarrytest.BindModel(t, related, onPostgres)
+	otherBound := quarrytest.BindModel(t, other, onPostgres)
+	withParts := quarry.Of(relatedBound, def)
+	withoutParts := quarry.Of(otherBound, def)
+	assert.Contains(t, withParts.FilterSchema().Fields, "parts")
+	assert.Contains(t, related.Schema(def).Filter.Fields, "parts", "the model's document")
+	assert.NotContains(t, alone.FilterSchema().Fields, "parts", "a resource bound from the definition alone")
+	assert.NotContains(t, withoutParts.FilterSchema().Fields, "parts", "the resource another model binds")
+	assert.NotContains(t, other.Schema(def).Filter.Fields, "parts", "another model's document")
 	assert.NotContains(t, def.Schema().Filter.Fields, "parts", "the definition")
 
 	_, err = def.Bind(nil)

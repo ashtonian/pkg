@@ -51,10 +51,12 @@ func relationCitextTargetOverATextJunction(t *testing.T, engine Engine) {
 		b.load(t, db, sqlTable{name: "ci_labels", key: []string{"id"}, columns: []sqlColumn{key}}, [][]any{{"abc"}, {"def"}, {"ghi"}})
 		b.load(t, db, sqlTable{name: "ci_owner_labels", key: []string{"owner_id", "label_id"}, columns: []sqlColumn{text("owner_id"), text("label_id")}},
 			[][]any{{"o1", "abc"}, {"o1", "DEF"}, {"o2", "ABC"}, {"o2", "ghi"}, {"o3", "xyz"}})
-		owners := quarry.MustNew[citextOwner](p, "ci_owners")
-		labels := quarry.MustNew[citextLabel](p, "ci_labels")
-		owners.MustRelate("labels", quarry.ManyToMany(labels, quarry.Through("ci_owner_labels", "owner_id", "label_id"),
-			quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Expandable(), quarry.Writable()))
+		ownersDef := quarry.MustDefine[citextOwner]("ci_owners")
+		labels := quarry.MustDefine[citextLabel]("ci_labels")
+		model := quarry.MustModel(quarry.Related(ownersDef, "labels", quarry.ManyToMany(labels, quarry.Through("ci_owner_labels", "owner_id", "label_id"),
+			quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Expandable(), quarry.Writable())))
+		bound := quarrytest.BindModel(t, model, p)
+		owners := quarry.Of(bound, ownersDef)
 
 		list := func(t *testing.T, values url.Values) *filter.Page[citextOwner] {
 			t.Helper()

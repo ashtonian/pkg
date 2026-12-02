@@ -3,6 +3,8 @@
 package quarrytest
 
 import (
+	"testing"
+
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/filter"
 )
@@ -101,48 +103,61 @@ func GroupIDsExpr(d filter.Dialect) (string, error) {
 	return "", filter.ErrUnsupportedDialect
 }
 
-// NewComputedResources declares the resources on p, so they read p's
-// dialect's expressions. It relates accounts and their groups both ways,
-// and tenants and memberships to accounts: filters reach computed columns
-// through has-many, many-to-many and belongs-to relations, at depth 2, and
-// around the accounts–groups cycle. A tenant's shared_accounts are any
-// tenant's the policy for accounts admits (Scope.Related).
-func NewComputedResources(p *quarry.Provider) (*quarry.Resource[AccessGroup], *quarry.Resource[ComputedAccount], *quarry.Resource[AccountTenant], *quarry.Resource[accountMembership]) {
-	groups := NewAccessGroups(p)
-	accounts := NewComputedAccounts(groups, GroupIDsExpr)
-	groups.MustRelate("accounts", quarry.ManyToMany(accounts, quarry.Through("account_groups", "group_id", "account_id"), quarry.Indexed()))
-	tenants := NewAccountTenants(accounts)
-	memberships := quarry.MustNew[accountMembership](p, "memberships")
-	memberships.MustRelate("account", quarry.BelongsTo(accounts, "account_id"))
+// ComputedDefinitions are the computed-column fixture: access groups, the
+// accounts in them, tenants of accounts and memberships of an account.
+type ComputedDefinitions struct {
+	Groups      *quarry.Definition[AccessGroup]
+	Accounts    *quarry.Definition[ComputedAccount]
+	Tenants     *quarry.Definition[AccountTenant]
+	Memberships *quarry.Definition[accountMembership]
+}
+
+// NewComputedDefinitions declares the fixture, accounts' group keys read
+// through groupIDs.
+func NewComputedDefinitions(groupIDs quarry.ColumnExpr) ComputedDefinitions {
+	defs := ComputedDefinitions{
+		Groups:      quarry.MustDefine[AccessGroup]("access_groups", quarry.TenantColumn("tenant_id"), quarry.ReadExpr("size", quarry.SQL(GroupSizeExpr))),
+		Accounts:    quarry.MustDefine[ComputedAccount]("accounts", ComputedAccountOptions(groupIDs)...),
+		Tenants:     quarry.MustDefine[AccountTenant]("tenants"),
+		Memberships: quarry.MustDefine[accountMembership]("memberships"),
+	}
+	return defs
+}
+
+// Relations relate accounts and their groups both ways, and tenants and
+// memberships to accounts: filters reach computed columns through
+// has-many, many-to-many and belongs-to relations, at depth 2, and around
+// the accounts–groups cycle. A tenant's shared_accounts are any tenant's
+// the policy for accounts admits (Scope.Related).
+func (d ComputedDefinitions) Relations() []quarry.ModelRelation {
+	relations := []quarry.ModelRelation{
+		quarry.Related(d.Accounts, "groups", quarry.ManyToMany(d.Groups, quarry.Through("account_groups", "account_id", "group_id"), quarry.Writable(), quarry.Includable(), quarry.Indexed())),
+		quarry.Related(d.Groups, "accounts", quarry.ManyToMany(d.Accounts, quarry.Through("account_groups", "group_id", "account_id"), quarry.Indexed())),
+		quarry.Related(d.Tenants, "accounts", quarry.HasMany(d.Accounts, "tenant_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.OnDelete(quarry.Orphan))),
+		quarry.Related(d.Tenants, "shared_accounts", quarry.HasMany(d.Accounts, "tenant_id", quarry.Indexed(), quarry.Includable(), quarry.PolicyScoped(), quarry.OnDelete(quarry.Orphan))),
+		quarry.Related(d.Memberships, "account", quarry.BelongsTo(d.Accounts, "account_id")),
+	}
+	return relations
+}
+
+// NewComputedResources binds the fixture's model on p, so its resources
+// read p's dialect's expressions.
+func NewComputedResources(tb testing.TB, p *quarry.Provider) (*quarry.Resource[AccessGroup], *quarry.Resource[ComputedAccount], *quarry.Resource[AccountTenant], *quarry.Resource[accountMembership]) {
+	tb.Helper()
+	defs := NewComputedDefinitions(GroupIDsExpr)
+	model := quarry.MustModel(defs.Relations()...)
+	bound := BindModel(tb, model, p)
+	groups := quarry.Of(bound, defs.Groups)
+	accounts := quarry.Of(bound, defs.Accounts)
+	tenants := quarry.Of(bound, defs.Tenants)
+	memberships := quarry.Of(bound, defs.Memberships)
 	return groups, accounts, tenants, memberships
-}
-
-// NewAccessGroups declares access_groups on p, without relations.
-func NewAccessGroups(p *quarry.Provider) *quarry.Resource[AccessGroup] {
-	accessGroups := quarry.MustNew[AccessGroup](p, "access_groups", quarry.TenantColumn("tenant_id"), quarry.ReadExpr("size", quarry.SQL(GroupSizeExpr)))
-	return accessGroups
-}
-
-// NewComputedAccounts declares accounts on its groups' provider, its group
-// keys read through groupIDs.
-func NewComputedAccounts(groups *quarry.Resource[AccessGroup], groupIDs quarry.ColumnExpr) *quarry.Resource[ComputedAccount] {
-	r := quarry.MustNew[ComputedAccount](groups.Provider(), "accounts", ComputedAccountOptions(groupIDs)...)
-	r.MustRelate("groups", quarry.ManyToMany(groups, quarry.Through("account_groups", "account_id", "group_id"), quarry.Writable(), quarry.Includable(), quarry.Indexed()))
-	return r
-}
-
-// NewAccountTenants declares tenants on its accounts' provider.
-func NewAccountTenants(accounts *quarry.Resource[ComputedAccount]) *quarry.Resource[AccountTenant] {
-	tenants := quarry.MustNew[AccountTenant](accounts.Provider(), "tenants")
-	tenants.MustRelate("accounts", quarry.HasMany(accounts, "tenant_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.OnDelete(quarry.Orphan)))
-	tenants.MustRelate("shared_accounts", quarry.HasMany(accounts, "tenant_id", quarry.Indexed(), quarry.Includable(), quarry.PolicyScoped(), quarry.OnDelete(quarry.Orphan)))
-	return tenants
 }
 
 // ComputedAccountOptions declares accounts and its computed columns, its
 // group keys read through groupIDs.
-func ComputedAccountOptions(groupIDs quarry.ColumnExpr, opts ...quarry.Option) []quarry.Option {
-	computedAccountOptions := append([]quarry.Option{
+func ComputedAccountOptions(groupIDs quarry.ColumnExpr, opts ...quarry.ResourceOption) []quarry.ResourceOption {
+	computedAccountOptions := append([]quarry.ResourceOption{
 		quarry.TenantColumn("tenant_id"), quarry.PageSize(2, 10),
 		quarry.ReadExpr("member_count", quarry.SQL(MemberCountExpr)),
 		quarry.ReadExpr("email", emailExpr),

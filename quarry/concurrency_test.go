@@ -99,7 +99,7 @@ func TestReadExpr_ConcurrentBuilds(t *testing.T) {
 	}
 	sets := make([]computedSet, len(computedDialects()))
 	for i, tt := range computedDialects() {
-		_, accounts, tenants, _ := quarrytest.NewComputedResources(providertest.Compile(tt.dialect))
+		_, accounts, tenants, _ := quarrytest.NewComputedResources(t, providertest.Compile(tt.dialect))
 		req, err := accounts.ParseList(url.Values{
 			filter.ParamFilter: {`{"email":{"$ne":""}}`},
 			filter.ParamSort:   {"-member_count"},

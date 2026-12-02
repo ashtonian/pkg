@@ -48,7 +48,7 @@ func TestDescribe(t *testing.T) {
 	}
 	for _, tt := range computedDialects() {
 		t.Run(tt.dialect.Name(), func(t *testing.T) {
-			_, accounts, _, _ := quarrytest.NewComputedResources(providertest.Compile(tt.dialect))
+			_, accounts, _, _ := quarrytest.NewComputedResources(t, providertest.Compile(tt.dialect))
 
 			t.Run("list", func(t *testing.T) {
 				req, err := accounts.ParseList(url.Values{

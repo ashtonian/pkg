@@ -265,9 +265,9 @@ func TestCheck_APanickingReadReachesEveryWaiter(t *testing.T) {
 	})
 }
 
-// A resource declared again while a read covers it, as Relate declares it,
-// is not answered by that read, which read its tables as they were: the
-// caller reads again.
+// A table declared again while a read covers it, as another binding over
+// it declares it, is not answered by that read, which read its tables as
+// they were: the caller reads again.
 func TestCheck_ADeclarationDuringAReadIsReadAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
@@ -519,11 +519,14 @@ func TestCheck_JudgesDeleteRules(t *testing.T) {
 				reader.unique = map[string]backend.TableConstraints{"kids": {Foreign: tt.foreign}}
 			}
 			p := NewProvider(backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Capabilities: backend.AllCapabilities, Catalog: reader})
-			owners, err := New[ruleOwner](p, "owners", PrimaryKey("region", "id"))
+			owners, err := Define[ruleOwner]("owners", PrimaryKey("region", "id"))
 			require.NoError(t, err)
-			kids, err := New[ruleKid](p, "kids")
+			kids, err := Define[ruleKid]("kids")
 			require.NoError(t, err)
-			require.NoError(t, owners.Relate("kids", HasMany(kids, []string{"owner_region", "owner_id"}, tt.rule...)))
+			model, err := NewModel(Related(owners, "kids", HasMany(kids, []string{"owner_region", "owner_id"}, tt.rule...)))
+			require.NoError(t, err)
+			_, err = model.Bind(p)
+			require.NoError(t, err)
 
 			err = p.Check(t.Context())
 			if tt.want == "" {

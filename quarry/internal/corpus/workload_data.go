@@ -14,6 +14,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
 // The workload's catalog: wlTenants tenants, each with its own suppliers,
@@ -79,14 +80,21 @@ type wlCatalog struct {
 
 func wlResources(t testing.TB, p *quarry.Provider) wlCatalog {
 	t.Helper()
-	c := wlCatalog{
-		products:  quarry.MustNew[wlProduct](p, "wl_products", quarry.TenantColumn("tenant_id"), quarry.PageSize(wlPageLen, 100)),
-		suppliers: quarry.MustNew[wlSupplier](p, "wl_suppliers", quarry.TenantColumn("tenant_id")),
-		tags:      quarry.MustNew[wlTag](p, "wl_tags", quarry.TenantColumn("tenant_id")),
-	}
-	require.NoError(t, c.products.Relate("supplier", quarry.BelongsTo(c.suppliers, "supplier_id")))
+	products := quarry.MustDefine[wlProduct]("wl_products", quarry.TenantColumn("tenant_id"), quarry.PageSize(wlPageLen, 100))
+	suppliers := quarry.MustDefine[wlSupplier]("wl_suppliers", quarry.TenantColumn("tenant_id"))
+	tags := quarry.MustDefine[wlTag]("wl_tags", quarry.TenantColumn("tenant_id"))
 	pairs := quarry.Junction{Table: "wl_product_tags", Source: []string{"product_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}
-	require.NoError(t, c.products.Relate("tags", quarry.ManyToMany(c.tags, pairs, quarry.Indexed(), quarry.Includable(), quarry.Facetable())))
+	model, err := quarry.NewModel(
+		quarry.Related(products, "supplier", quarry.BelongsTo(suppliers, "supplier_id")),
+		quarry.Related(products, "tags", quarry.ManyToMany(tags, pairs, quarry.Indexed(), quarry.Includable(), quarry.Facetable())),
+	)
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, p)
+	c := wlCatalog{
+		products:  quarry.Of(bound, products),
+		suppliers: quarry.Of(bound, suppliers),
+		tags:      quarry.Of(bound, tags),
+	}
 	return c
 }
 

@@ -382,11 +382,15 @@ func TestClock_OneInstantPerListRequest(t *testing.T) {
 		at = at.Add(time.Hour)
 		return at
 	}
-	types := quarry.MustNew[clockType](onPostgres, "clock_types")
-	devices, err := quarry.New[clockDevice](onPostgres, "clock_devices", quarry.ParserOptions(core.WithMaxCost(1<<10)), quarry.WithClock(stepping))
+	types := quarry.MustDefine[clockType]("clock_types")
+	devicesDef, err := quarry.Define[clockDevice]("clock_devices", quarry.ParserOptions(core.WithMaxCost(1<<10)))
 	require.NoError(t, err)
-	devices.MustRelate("type", quarry.BelongsTo(types, "type_id", quarry.PolicyScoped()))
-	devices.MustRelate("shared_types", quarry.ManyToMany(types, quarry.Through("clock_device_types", "device_id", "type_id"), quarry.PolicyScoped(), quarry.Includable()))
+	model := quarry.MustModel(
+		quarry.Related(devicesDef, "type", quarry.BelongsTo(types, "type_id", quarry.PolicyScoped())),
+		quarry.Related(devicesDef, "shared_types", quarry.ManyToMany(types, quarry.Through("clock_device_types", "device_id", "type_id"), quarry.PolicyScoped(), quarry.Includable())),
+	)
+	bound := quarrytest.BindModel(t, model, onPostgres, quarry.For(devicesDef, quarry.WithClock(stepping)))
+	devices := quarry.Of(bound, devicesDef)
 	q := url.Values{
 		filter.ParamFilter: {`{"created_at":{"$gt":"now-1h"}}`},
 		"created_at_lt":    {"now"},
@@ -470,10 +474,11 @@ func TestClock_OneInstantPerUpdatePlan(t *testing.T) {
 		at = at.Add(time.Hour)
 		return at
 	}
-	types := quarry.MustNew[clockType](onPostgres, "clock_types")
-	items, err := quarry.New[clockItem](onPostgres, "clock_items", quarry.WithClock(stepping))
-	require.NoError(t, err)
-	items.MustRelate("shared_types", quarry.ManyToMany(types, quarry.Through("clock_item_types", "item_id", "type_id"), quarry.PolicyScoped(), quarry.Writable()))
+	types := quarry.MustDefine[clockType]("clock_types")
+	itemsDef := quarry.MustDefine[clockItem]("clock_items")
+	model := quarry.MustModel(quarry.Related(itemsDef, "shared_types", quarry.ManyToMany(types, quarry.Through("clock_item_types", "item_id", "type_id"), quarry.PolicyScoped(), quarry.Writable())))
+	bound := quarrytest.BindModel(t, model, onPostgres, quarry.For(itemsDef, quarry.WithClock(stepping)))
+	items := quarry.Of(bound, itemsDef)
 	scope := quarry.Scope{
 		Policy: &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Field: "created_at", Operator: filter.OpLt, Value: "now+1h"}}},
 		Related: map[string]*filter.PolicyConstraints{

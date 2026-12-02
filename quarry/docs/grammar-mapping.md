@@ -129,7 +129,7 @@ quarry pages by keyset only. `page_size` sets the page (the resource's default, 
 
 ## Relations
 
-quarry filters by related rows through relations declared on the resource (`Resource.Relate` with `HasMany`, `BelongsTo` or `ManyToMany`), or pair tables a `relation:"…"` tag declares ([relations](relations.md), [pair tables](pair-tables.md)). Each predicate compiles to one correlated `EXISTS` / `NOT EXISTS`, so a row matches once however many related rows it has, and related rows are held to the request's tenant and live rows.
+quarry filters by related rows through relations a model declares over definitions (`quarry.Related` with `HasMany`, `BelongsTo` or `ManyToMany`), or pair tables a `relation:"…"` tag declares ([relations](relations.md), [pair tables](pair-tables.md)). Each predicate compiles to one correlated `EXISTS` / `NOT EXISTS`, so a row matches once however many related rows it has, and related rows are held to the request's tenant and live rows.
 
 | Request | quarry | PostgREST | django-filter | ent |
 |---|---|---|---|---|

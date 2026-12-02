@@ -129,9 +129,16 @@ func Example_updateMembership() {
 			return
 		}
 	}
-	devices := quarry.MustNew[Device](db.Provider(), "devices", quarry.TenantColumn("tenant_id"))
-	tags := quarry.MustNew[Tag](db.Provider(), "tags", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
-	devices.MustRelate("tags", quarry.ManyToMany(tags, quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, quarry.Writable()))
+	deviceDef := quarry.MustDefine[Device]("devices", quarry.TenantColumn("tenant_id"))
+	tagDef := quarry.MustDefine[Tag]("tags", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+	model := quarry.MustModel(quarry.Related(deviceDef, "tags",
+		quarry.ManyToMany(tagDef, quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, quarry.Writable())))
+	bound, err := model.Bind(db.Provider())
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	devices := quarry.Of(bound, deviceDef)
 
 	parsed, err := devices.ParsePatch([]byte(`[{"op":"add","path":"/tags","value":["red","blue","green"]}]`))
 	if err != nil {

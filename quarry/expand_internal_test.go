@@ -111,11 +111,17 @@ func expandInputs() []expandCase {
 func (c expandCase) verdict(t *testing.T) expandCase {
 	t.Helper()
 	p := compiling(filter.PostgresDialect{})
-	owners := MustNew[capOwner](p, "cap_owners", PageSize(c.List.DefaultPageSize, c.List.MaxPageSize), MaxExpandRows(c.List.MaxExpandRows))
-	items := MustNew[capItem](p, "cap_items")
+	ownersDef := MustDefine[capOwner]("cap_owners", PageSize(c.List.DefaultPageSize, c.List.MaxPageSize), MaxExpandRows(c.List.MaxExpandRows))
+	items := MustDefine[capItem]("cap_items")
+	var relations []ModelRelation
 	for _, name := range slices.Sorted(maps.Keys(c.Relations)) {
-		owners.MustRelate(name, HasMany(items, "owner_id", Expandable(), ExpandLimit(c.Relations[name])))
+		relations = append(relations, Related(ownersDef, name, HasMany(items, "owner_id", Expandable(), ExpandLimit(c.Relations[name]))))
 	}
+	model, err := NewModel(relations...)
+	require.NoError(t, err)
+	bound, err := model.Bind(p)
+	require.NoError(t, err)
+	owners := Of(bound, ownersDef)
 	req, err := owners.ParseListInput(ListInput{Expand: c.Expand, PageSize: c.PageSize})
 	if err != nil {
 		pe, ok := errors.AsType[*core.Error](err)

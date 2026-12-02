@@ -59,13 +59,17 @@ func runTenantKeyGraph(t *testing.T, b sqlBackend) {
 			fixtureTable{sqlTable{name: "device_tags", key: []string{"device_id", "tag_id"}, columns: []sqlColumn{id("device_id"), id("tag_id"), id("tenant_id")}},
 				[][]any{{1, 20, 1}, {2, 20, 2}}},
 		)
-		devices := quarry.MustNew[quarrytest.UntenantedDevice](p, "devices")
-		commands := quarry.MustNew[quarrytest.UntenantedCommand](p, "commands")
-		devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
-		devices.MustRelate("tags", quarry.ManyToMany(quarry.MustNew[quarrytest.UntenantedTag](p, "tags"),
-			quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, quarry.Indexed()))
-		// Declared last: devices learns its key from a relation of its target.
-		commands.MustRelate("logs", quarry.HasMany(quarrytest.Tenanted[quarrytest.GraphLog[int]](p, "logs"), "command_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
+		devicesDef := quarry.MustDefine[quarrytest.UntenantedDevice]("devices")
+		commands := quarry.MustDefine[quarrytest.UntenantedCommand]("commands")
+		model := quarry.MustModel(
+			quarry.Related(devicesDef, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))),
+			quarry.Related(devicesDef, "tags", quarry.ManyToMany(quarry.MustDefine[quarrytest.UntenantedTag]("tags"),
+				quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, quarry.Indexed())),
+			// Declared last: devices learns its key from a relation of its target.
+			quarry.Related(commands, "logs", quarry.HasMany(quarrytest.Tenanted[quarrytest.GraphLog[int]]("logs"), "command_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))),
+		)
+		bound := quarrytest.BindModel(t, model, p)
+		devices := quarry.Of(bound, devicesDef)
 
 		assert.Equal(t, []int{1}, tenantIDs(t, b, db, devices, quarrytest.DepthTwoFilter, "1", untenanted))
 		assert.Equal(t, []int{1, 2}, tenantIDs(t, b, db, devices, quarrytest.DepthTwoFilter, "2", untenanted), "tenant 2's error log on device 1's command is tenant 2's")
@@ -80,8 +84,10 @@ func runTenantKeyGraph(t *testing.T, b sqlBackend) {
 			fixtureTable{sqlTable{name: "commands", key: []string{"id"}, columns: []sqlColumn{id("id"), column[int32]("tenant_id").required().holding(Postgres, "INTEGER"), id("device_id"), text("status")}},
 				[][]any{{10, 1, 1, "sent"}, {11, 2, 2, "sent"}}},
 		)
-		devices := quarrytest.Tenanted[quarrytest.GraphDevice[int64]](p, "devices")
-		devices.MustRelate("commands", quarry.HasMany(quarrytest.Tenanted[quarrytest.GraphCommand[int32]](p, "commands"), "device_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
+		devicesDef := quarrytest.Tenanted[quarrytest.GraphDevice[int64]]("devices")
+		model := quarry.MustModel(quarry.Related(devicesDef, "commands", quarry.HasMany(quarrytest.Tenanted[quarrytest.GraphCommand[int32]]("commands"), "device_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))))
+		bound := quarrytest.BindModel(t, model, p)
+		devices := quarry.Of(bound, devicesDef)
 
 		graphID := func(d quarrytest.GraphDevice[int64]) int { return d.ID }
 		assert.Equal(t, []int{1}, tenantIDs(t, b, db, devices, `{"commands":{"$some":{"status":"sent"}}}`, "1", graphID))
@@ -105,8 +111,10 @@ func runTenantKeyGraph(t *testing.T, b sqlBackend) {
 			fixtureTable{sqlTable{name: "commands", key: []string{"id"}, columns: []sqlColumn{id("id"), text("tenant_id"), id("device_id"), text("status")}},
 				[][]any{{10, tenant1, 1, "sent"}, {11, tenant2, 2, "sent"}}},
 		)
-		devices := quarrytest.Tenanted[quarrytest.GraphDevice[uuid.UUID]](p, "devices")
-		devices.MustRelate("commands", quarry.HasMany(quarrytest.Tenanted[quarrytest.GraphCommand[string]](p, "commands"), "device_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
+		devicesDef := quarrytest.Tenanted[quarrytest.GraphDevice[uuid.UUID]]("devices")
+		model := quarry.MustModel(quarry.Related(devicesDef, "commands", quarry.HasMany(quarrytest.Tenanted[quarrytest.GraphCommand[string]]("commands"), "device_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))))
+		bound := quarrytest.BindModel(t, model, p)
+		devices := quarry.Of(bound, devicesDef)
 
 		upper := strings.ToUpper(tenant1)
 		graphID := func(d quarrytest.GraphDevice[uuid.UUID]) int { return d.ID }
@@ -195,16 +203,20 @@ func loadIntTenants(t *testing.T, b sqlBackend, db *sql.DB) {
 		[][]any{{1, 20, 1}, {1, 21, 2}, {3, 21, 2}})
 }
 
-// intTenantResources builds the devices, with their relations, on p.
+// intTenantResources binds the devices, with their relations, on p.
 func intTenantResources(t *testing.T, p *quarry.Provider) *quarry.Resource[intTenantDevice] {
 	t.Helper()
-	devices := quarry.MustNew[intTenantDevice](p, "devices", quarry.TenantColumn("tenant_id"))
-	commands := quarry.MustNew[quarrytest.TenantKeyCommand](p, "commands", quarry.TenantColumn("tenant_id"))
-	tags := quarry.MustNew[intTenantTag](p, "tags", quarry.TenantColumn("tenant_id"))
-	devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
-	devices.MustRelate("tags", quarry.ManyToMany(tags,
-		quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"},
-		quarry.Indexed(), quarry.Includable(), quarry.Writable()))
+	devicesDef := quarry.MustDefine[intTenantDevice]("devices", quarry.TenantColumn("tenant_id"))
+	commands := quarry.MustDefine[quarrytest.TenantKeyCommand]("commands", quarry.TenantColumn("tenant_id"))
+	tags := quarry.MustDefine[intTenantTag]("tags", quarry.TenantColumn("tenant_id"))
+	model := quarry.MustModel(
+		quarry.Related(devicesDef, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))),
+		quarry.Related(devicesDef, "tags", quarry.ManyToMany(tags,
+			quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"},
+			quarry.Indexed(), quarry.Includable(), quarry.Writable())),
+	)
+	bound := quarrytest.BindModel(t, model, p)
+	devices := quarry.Of(bound, devicesDef)
 	return devices
 }
 
@@ -315,9 +327,11 @@ func integerTenantKeysPairsHoldTheBoundKey(t *testing.T, engine Engine) {
 		b.load(t, db, sqlTable{name: "device_commands", key: []string{"device_id", "command_id", "tenant_id"}, columns: []sqlColumn{untyped("device_id"), untyped("command_id"), untyped("tenant_id")}},
 			[][]any{{1, 8, 44}})
 		junction := quarry.Junction{Table: "device_commands", Source: []string{"device_id"}, Target: []string{"command_id"}, Tenant: "tenant_id"}
-		devices := quarry.MustNew[int32TenantDevice](provider, "devices", quarry.TenantColumn("tenant_id"))
-		devices.MustRelate("commands", quarry.ManyToMany(quarry.MustNew[quarrytest.TenantKeyCommand](provider, "commands", quarry.TenantColumn("tenant_id")),
-			junction, quarry.Includable(), quarry.Writable()))
+		devicesDef := quarry.MustDefine[int32TenantDevice]("devices", quarry.TenantColumn("tenant_id"))
+		model := quarry.MustModel(quarry.Related(devicesDef, "commands", quarry.ManyToMany(quarry.MustDefine[quarrytest.TenantKeyCommand]("commands", quarry.TenantColumn("tenant_id")),
+			junction, quarry.Includable(), quarry.Writable())))
+		bound := quarrytest.BindModel(t, model, provider)
+		devices := quarry.Of(bound, devicesDef)
 		p, err := devices.ParseMergePatch([]byte(`{"commands":[7]}`))
 		require.NoError(t, err)
 		res, err := devices.Update(t.Context(), p, quarry.ByID(1), quarry.Scope{Tenant: "44"})

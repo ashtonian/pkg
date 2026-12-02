@@ -112,6 +112,40 @@ func createdItemOptions(opts ...quarry.Option) []quarry.Option {
 	return all
 }
 
+// splitOptions splits opts, a fixture's declarations and bindings, into
+// Define's and Bind's.
+func splitOptions(opts []quarry.Option) ([]quarry.ResourceOption, []quarry.BindOption) {
+	var declared []quarry.ResourceOption
+	var bindings []quarry.BindOption
+	for _, opt := range opts {
+		switch o := opt.(type) {
+		case quarry.ResourceOption:
+			declared = append(declared, o)
+		case quarry.BindOption:
+			bindings = append(bindings, o)
+		}
+	}
+	return declared, bindings
+}
+
+// bindCreatedItems binds cr_items on p, rows of T declared and bound with
+// createdItemOptions(opts...), related to cr_tags through cr_item_tags by
+// a many-to-many declared with tagOpts.
+func bindCreatedItems[T any](t *testing.T, p *quarry.Provider, opts []quarry.Option, tagOpts ...quarry.RelationOption) *quarry.Resource[T] {
+	t.Helper()
+	declared, bindings := splitOptions(createdItemOptions(opts...))
+	itemsDef, err := quarry.Define[T]("cr_items", declared...)
+	require.NoError(t, err)
+	tags, err := quarry.Define[createdTag]("cr_tags", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+	require.NoError(t, err)
+	junction := quarry.Junction{Table: "cr_item_tags", Source: []string{"item_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}
+	model, err := quarry.NewModel(quarry.Related(itemsDef, "tags", quarry.ManyToMany(tags, junction, tagOpts...)))
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, p, quarry.For(itemsDef, bindings...))
+	items := quarry.Of(bound, itemsDef)
+	return items
+}
+
 // openCreates opens a create fixture on b, cr_items declared with opts.
 func openCreates(t *testing.T, b sqlBackend, opts ...quarry.Option) createFixture {
 	t.Helper()
@@ -120,13 +154,7 @@ func openCreates(t *testing.T, b sqlBackend, opts ...quarry.Option) createFixtur
 	b.load(t, db, createdItemTable(), [][]any{{"i0", "t1", "zero", "held", "open", 1, nil, nil, at, at, nil}})
 	b.load(t, db, createdTagTable(), [][]any{{"red", "t1", nil}, {"blue", "t1", nil}, {"gone", "t1", at}, {"other", "t2", nil}})
 	b.create(t, db, createdItemTagTable())
-	items, err := quarry.New[createdItem](p, "cr_items", createdItemOptions(opts...)...)
-	require.NoError(t, err)
-	tags, err := quarry.New[createdTag](p, "cr_tags", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
-	require.NoError(t, err)
-	require.NoError(t, items.Relate("tags", quarry.ManyToMany(tags,
-		quarry.Junction{Table: "cr_item_tags", Source: []string{"item_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"},
-		quarry.Writable(), quarry.Includable())))
+	items := bindCreatedItems[createdItem](t, p, opts, quarry.Writable(), quarry.Includable())
 	require.NoError(t, p.Check(t.Context()))
 	f := createFixture{p: p, db: db, items: items}
 	return f
@@ -335,11 +363,14 @@ func createTakesTheDatabasesKeys(t *testing.T, engine Engine) {
 		b.create(t, db, sqlTable{name: "cr_serial_tags", key: []string{"serial_id", "tag_id"}, columns: []sqlColumn{
 			column[int64]("serial_id").required(), column[string]("tag_id").required(),
 		}})
-		serials, err := quarry.New[createdSerial](p, "cr_serials", quarry.TenantColumn("tenant_id"), quarry.DatabaseKeys())
+		serialsDef, err := quarry.Define[createdSerial]("cr_serials", quarry.TenantColumn("tenant_id"), quarry.DatabaseKeys())
 		require.NoError(t, err)
-		tags, err := quarry.New[createdTag](p, "cr_tags", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+		tags, err := quarry.Define[createdTag]("cr_tags", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
 		require.NoError(t, err)
-		require.NoError(t, serials.Relate("tags", quarry.ManyToMany(tags, quarry.Through("cr_serial_tags", "serial_id", "tag_id"), quarry.Writable())))
+		model, err := quarry.NewModel(quarry.Related(serialsDef, "tags", quarry.ManyToMany(tags, quarry.Through("cr_serial_tags", "serial_id", "tag_id"), quarry.Writable())))
+		require.NoError(t, err)
+		bound := quarrytest.BindModel(t, model, p)
+		serials := quarry.Of(bound, serialsDef)
 		require.NoError(t, p.Check(t.Context()))
 
 		res, err := serials.Create(t.Context(), batch(t, serials, `[{"name":"a","tags":["red"]},{"name":"b"},{"name":"c","tags":["blue","red"]}]`), quarry.Scope{Tenant: "t1"})
@@ -642,7 +673,7 @@ func createRereadsComputedColumns(t *testing.T, engine Engine) {
 		recorder := &stageRecorder{}
 		provider, db := b.with(observing(recorder)).open(t)
 		dbtest.Exec(t, db, quarrytest.ComputedAccountFixture()...)
-		_, accounts, _, _ := quarrytest.NewComputedResources(provider)
+		_, accounts, _, _ := quarrytest.NewComputedResources(t, provider)
 		require.NoError(t, provider.Check(t.Context()))
 		recorder.take(t)
 		t1 := quarry.Scope{Tenant: "t1"}

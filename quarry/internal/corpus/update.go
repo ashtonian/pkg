@@ -1340,10 +1340,11 @@ func updateClockMembershipAtThePlansInstant(t *testing.T, engine Engine) {
 			return at
 		}
 		p, db := b.open(t)
-		types := quarry.MustNew[clockType](p, "clock_types")
-		items, err := quarry.New[clockItem](p, "clock_items", quarry.WithClock(stepping))
-		require.NoError(t, err)
-		items.MustRelate("shared_types", quarry.ManyToMany(types, quarry.Through("clock_item_types", "item_id", "type_id"), quarry.PolicyScoped(), quarry.Writable()))
+		types := quarry.MustDefine[clockType]("clock_types")
+		itemsDef := quarry.MustDefine[clockItem]("clock_items")
+		model := quarry.MustModel(quarry.Related(itemsDef, "shared_types", quarry.ManyToMany(types, quarry.Through("clock_item_types", "item_id", "type_id"), quarry.PolicyScoped(), quarry.Writable())))
+		bound := quarrytest.BindModel(t, model, p, quarry.For(itemsDef, quarry.WithClock(stepping)))
+		items := quarry.Of(bound, itemsDef)
 		scope := quarry.Scope{
 			Policy: &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Field: "created_at", Operator: filter.OpLt, Value: "now+1h"}}},
 			Related: map[string]*filter.PolicyConstraints{

@@ -22,6 +22,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/quarrypgx/internal/pgtest"
 )
 
@@ -144,18 +145,22 @@ type ktResources[O, C, G any] struct {
 	grid     *quarry.Resource[G]
 }
 
-func newKeyTypeResources[O, C, T, G any](p *quarry.Provider) ktResources[O, C, G] {
+func newKeyTypeResources[O, C, T, G any](t *testing.T, p *quarry.Provider) ktResources[O, C, G] {
+	t.Helper()
 	tenant := quarry.TenantColumn("tenant_id")
-	owners := quarry.MustNew[O](p, "kt_owners", tenant)
-	children := quarry.MustNew[C](p, "kt_children", tenant)
-	targets := quarry.MustNew[T](p, "kt_targets", tenant)
+	owners := quarry.MustDefine[O]("kt_owners", tenant)
+	children := quarry.MustDefine[C]("kt_children", tenant)
+	targets := quarry.MustDefine[T]("kt_targets", tenant)
+	model := quarry.MustModel(
+		quarry.Related(owners, "children", quarry.HasMany(children, "owner_id", quarry.Indexed(), quarry.Includable(), quarry.Expandable(), quarry.OnDelete(quarry.Orphan))),
+		quarry.Related(owners, "targets", quarry.ManyToMany(targets,
+			quarry.Junction{Table: "kt_pairs", Source: []string{"owner_id"}, Target: []string{"target_id"}, Tenant: "tenant_id"},
+			quarry.Indexed(), quarry.Includable(), quarry.Writable(), quarry.Expandable())),
+		quarry.Related(children, "owner", quarry.BelongsTo(owners, "owner_id", quarry.Expandable())),
+	)
+	bound := quarrytest.BindModel(t, model, p)
 	grid := quarry.MustNew[G](p, "kt_grid", tenant, quarry.PrimaryKey("a", "b"))
-	owners.MustRelate("children", quarry.HasMany(children, "owner_id", quarry.Indexed(), quarry.Includable(), quarry.Expandable(), quarry.OnDelete(quarry.Orphan)))
-	owners.MustRelate("targets", quarry.ManyToMany(targets,
-		quarry.Junction{Table: "kt_pairs", Source: []string{"owner_id"}, Target: []string{"target_id"}, Tenant: "tenant_id"},
-		quarry.Indexed(), quarry.Includable(), quarry.Writable(), quarry.Expandable()))
-	children.MustRelate("owner", quarry.BelongsTo(owners, "owner_id", quarry.Expandable()))
-	resources := ktResources[O, C, G]{owners: owners, children: children, grid: grid}
+	resources := ktResources[O, C, G]{owners: quarry.Of(bound, owners), children: quarry.Of(bound, children), grid: grid}
 	return resources
 }
 
@@ -328,7 +333,7 @@ func keyTypeMatrixOf[K comparable, O, C, T any, G ktGridRow](t *testing.T, kt ke
 		t.Run(name, func(t *testing.T) {
 			var log statementLog
 			pool := openPool(t, ctx, config, mode, func(cfg *pgxpool.Config) { cfg.ConnConfig.Tracer = &log })
-			r := newKeyTypeResources[O, C, T, G](provider(t, ctx, pool))
+			r := newKeyTypeResources[O, C, T, G](t, provider(t, ctx, pool))
 
 			owners, err := r.owners.List(ctx, listRequest(t, r.owners, "sort=id&include=children,targets,labels&expand=children,targets"), scope)
 			require.NoError(t, err)

@@ -103,8 +103,8 @@ func (c *computedColumns) writeError(column, how string) error {
 	return err
 }
 
-// computedCorrelation refuses a relation, declared by Relate or a relation
-// tag, that correlates on a computed column: the related rows' subquery
+// computedCorrelation refuses a relation, declared by a model (Related) or
+// a relation tag, that correlates on a computed column: the related rows' subquery
 // compares a stored column with it.
 func computedCorrelation(table, relation, column string) error {
 	err := fmt.Errorf("quarry: %s: relation %q correlates on computed column %q", table, relation, column)

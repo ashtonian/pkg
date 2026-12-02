@@ -21,6 +21,7 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb/internal/crdbtest"
 )
@@ -171,10 +172,22 @@ func accounts(t *testing.T, pool *pgxpool.Pool, opts ...quarrycrdb.Option) *quar
 // relation over the account_labels pairs.
 func labelledAccounts(t *testing.T, pool *pgxpool.Pool, opts ...quarrycrdb.Option) *quarry.Resource[account] {
 	t.Helper()
-	r := uncheckedAccounts(t, pool, opts...)
-	labels := quarry.MustNew[label](r.Provider(), "labels")
-	r.MustRelate("labels", quarry.ManyToMany(labels, quarry.Junction{Table: "account_labels", Source: []string{"account_id"}, Target: []string{"label_id"}}, quarry.Writable(), quarry.Includable()))
+	p := accountsProvider(t, pool, opts...)
+	r := bindLabelledAccounts(t, p, nil, quarry.Writable(), quarry.Includable())
 	checked(t, r)
+	return r
+}
+
+// bindLabelledAccounts binds accounts, declared with opts, and their labels
+// over the account_labels pairs, related with relOpts, on p.
+func bindLabelledAccounts(t *testing.T, p *quarry.Provider, opts []quarry.ResourceOption, relOpts ...quarry.RelationOption) *quarry.Resource[account] {
+	t.Helper()
+	accountsDef := quarry.MustDefine[account]("accounts", opts...)
+	labels := quarry.MustDefine[label]("labels")
+	pairs := quarry.Junction{Table: "account_labels", Source: []string{"account_id"}, Target: []string{"label_id"}}
+	model := quarry.MustModel(quarry.Related(accountsDef, "labels", quarry.ManyToMany(labels, pairs, relOpts...)))
+	bound := quarrytest.BindModel(t, model, p)
+	r := quarry.Of(bound, accountsDef)
 	return r
 }
 
@@ -268,10 +281,17 @@ func (k *keptKeys) scan(rows backend.Rows) error {
 
 func uncheckedAccounts(t *testing.T, pool *pgxpool.Pool, opts ...quarrycrdb.Option) *quarry.Resource[account] {
 	t.Helper()
-	p, err := quarrycrdb.New(crdbtest.Context(t), pool, opts...)
-	require.NoError(t, err)
+	p := accountsProvider(t, pool, opts...)
 	accounts := quarry.MustNew[account](p, "accounts")
 	return accounts
+}
+
+// accountsProvider is a provider over pool configured by opts.
+func accountsProvider(t *testing.T, pool *pgxpool.Pool, opts ...quarrycrdb.Option) *quarry.Provider {
+	t.Helper()
+	p, err := quarrycrdb.New(crdbtest.Context(t), pool, opts...)
+	require.NoError(t, err)
+	return p
 }
 
 // checked checks the resources on r's provider against the catalog.
@@ -502,9 +522,7 @@ func TestCreate_RetriesSerializationFailuresToSuccess(t *testing.T) {
 			pool, injected := l.injecting(t, inj.setting)
 			p, err := quarrycrdb.New(crdbtest.Context(t), pool, retries(3))
 			require.NoError(t, err)
-			r := quarry.MustNew[account](p, "accounts", quarry.DatabaseDefault("version"))
-			labels := quarry.MustNew[label](p, "labels")
-			r.MustRelate("labels", quarry.ManyToMany(labels, quarry.Junction{Table: "account_labels", Source: []string{"account_id"}, Target: []string{"label_id"}}, quarry.Writable()))
+			r := bindLabelledAccounts(t, p, []quarry.ResourceOption{quarry.DatabaseDefault("version")}, quarry.Writable())
 			checked(t, r)
 			rows, err := r.ParseCreateBatch([]byte(`[{"id":"c","balance":30,"labels":["blue","red"]},{"id":"d","balance":40}]`))
 			require.NoError(t, err)

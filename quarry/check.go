@@ -31,11 +31,11 @@ import (
 
 // Check checks what the resources built on the provider declare of their
 // columns against the database's catalog, as database/sql's Ping checks a
-// connection: call it in main once every resource is built and related,
-// and before serving, so a declaration the schema contradicts fails
+// connection: call it in main once every resource is bound, and before
+// serving, so a declaration the schema contradicts fails
 // startup rather than a request. It reads the catalog for every resource
-// no read has answered yet — one built since the last Check, or given a
-// relation since (Resource.Relate) — in one statement, bounded by the
+// no read has answered yet — one built since the last Check — in one
+// statement, bounded by the
 // provider's catalog timeout, and returns nil when every resource built
 // on the provider agrees with it. It refuses, with an
 // *EnumMismatchError, a column of a resource's table or of a relation's

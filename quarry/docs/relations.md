@@ -2,23 +2,41 @@
 
 [Package overview](../README.md)
 
-A relation lets a request filter rows by the rows they are related to. Declare it on the owner resource with `Resource.Relate` — a has-many, a belongs-to or a many-to-many to another `Resource` — and requests filter by the related rows with the target's own filter. A `relation:"…"` struct tag declares a [pair table](pair-tables.md) instead: membership compared by the target's key alone, for a target that is not a `Resource` or a request that only matches related keys. Every relation predicate compiles to one correlated `EXISTS` / `NOT EXISTS`, so a row matches once however many related rows it has.
+A relation lets a request filter rows by the rows they are related to. Declare it in a model (`quarry.NewModel`) over definitions: `quarry.Related` names the owner's definition, the relation's name and a has-many, a belongs-to or a many-to-many to another definition, and requests filter by the related rows with the target's own filter. A `relation:"…"` struct tag declares a [pair table](pair-tables.md) instead: membership compared by the target's key alone, for a target the application declares no definition of or a request that only matches related keys. Every relation predicate compiles to one correlated `EXISTS` / `NOT EXISTS`, so a row matches once however many related rows it has.
 
 ## Declare relations
 
-Relate both resources after constructing them, so they can name each other, and before they serve requests:
+A model declares relations over definitions, with no provider, in the one place that names both sides: a package of the application that knows both, or `main`. Two packages whose resources relate therefore import neither each other. `Model.Bind` binds every member on a provider and returns resources that are complete: nothing changes them afterwards. A definition with no relations binds alone (`Definition.Bind`).
 
 ```go
-devices := quarry.MustNew[Device](provider, "devices", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
-commands := quarry.MustNew[Command](provider, "commands", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
-types := quarry.MustNew[DeviceType](provider, "device_types", quarry.TenantColumn("tenant_id"))
-tags := quarry.MustNew[Tag](provider, "tags", quarry.TenantColumn("tenant_id"))
+// Each resource's package declares its definition, with no provider.
+devices := quarry.MustDefine[Device]("devices", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+commands := quarry.MustDefine[Command]("commands", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+types := quarry.MustDefine[DeviceType]("device_types", quarry.TenantColumn("tenant_id"))
+tags := quarry.MustDefine[Tag]("tags", quarry.TenantColumn("tenant_id"))
 
-devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Indexed()))     // commands.device_id = devices.id
-devices.MustRelate("type", quarry.BelongsTo(types, "type_id", quarry.PolicyScoped()))      // device_types.id = devices.type_id
-devices.MustRelate("tags", quarry.ManyToMany(tags, quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, quarry.Indexed()))
-commands.MustRelate("device", quarry.BelongsTo(devices, "device_id"))
+// The model relates them.
+model := quarry.MustModel(
+	quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed())), // commands.device_id = devices.id
+	quarry.Related(devices, "type", quarry.BelongsTo(types, "type_id", quarry.PolicyScoped())),   // device_types.id = devices.type_id
+	quarry.Related(devices, "tags", quarry.ManyToMany(tags, quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, quarry.Indexed())),
+	quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id")),
+)
+
+// main binds every member on the provider.
+bound, err := model.Bind(provider)
+if err != nil {
+	return err
+}
+deviceResource := quarry.Of(bound, devices) // *quarry.Resource[Device], its relations declared
 ```
+
+The two stages check what each can:
+
+- **`NewModel`** runs every check of a relation that needs no provider: the names, the columns and their types on both sides, the options against the relation's kind, the read sets, and the tenant columns each resource then reaches ([Tenant key](#tenant-key)). It returns the first error; `MustModel` panics with it.
+- **`Model.Bind`** runs, for each member, what `Definition.Bind` runs, with the relation fields present: a key or facet the provider's dialect cannot compare, a computed column the dialect refuses, and a capability the provider lacks (`ErrUnsupported`). It gives every member the `BindOption`s among its options, such as `WithClock`, and gives one member those `For(def, opts...)` names, such as the key generator only that member declares (`WithKeyGenerator`). It refuses a member's options as `Definition.Bind` does, naming the member, and refuses `For` naming a definition the model does not hold. On the memory provider it declares each member's table, and its pair tables, there.
+
+`Model.Schema(def)` is a member's schema document as its bound resource serves it, relation fields and revision included, with no provider: what a generator or a document builder reads. `Model.Definitions` lists the members, in the order the relations first name them. `quarry.Of(bound, def)` is a member's `*Resource[T]`, and panics for a definition the model does not hold. `RegisterResources` registers every resource of a bound model with a schema registry, all or none. A definition can belong to several models, each with relations of its own, as a test that binds a subset of an application's resources does; each model's resources have that model's relations only, and the definition has none. A model is immutable and safe for concurrent use.
 
 | Declaration | Relates | Correlation |
 |---|---|---|
@@ -26,7 +44,7 @@ commands.MustRelate("device", quarry.BelongsTo(devices, "device_id"))
 | `BelongsTo(target, fk)` | an owner to the target row its `fk` names; `fk` is a column, or a `[]string` of one per target key column | `target.<key> = owner.fk`, column by column; `References(cols...)` names other target columns |
 | `ManyToMany(target, junction)` | owners and targets through a pair table, a `Junction` (`Through(table, source, target)` builds one without a tenant column, each side a column or a `[]string`) | `junction.Source = owner.<key>`, `target.<key> = junction.Target`, column by column |
 
-`Relate` checks every column against both resources' types and returns an error; `MustRelate` panics. The columns a relation correlates on, the owner's (its key or `References` columns) and the target's (its key and, for a has-many or belongs-to, the foreign key or `References` columns), are keys of any scalar type, each compared as a filter compares its type ([keys](schema-configuration.md#keys)): a decimal by value, so a foreign key stored as `1.50` joins the key `1.5`, a timestamp at its instant. A document, array or geometry column has no equality to join by and is refused, naming the column. A has-many's or belongs-to's paired columns are of one type, a string and a UUID alike, so the join compares them as that type. A relation's name must be a name no server policy already resolves on the owner: a request field, a system field, or any [policy field](queries.md#policy-fields), the owner's columns among them. Otherwise the relation would change what a policy on that name constrains. A relation may lead back to its own table (an asset's parent); the query aliases it so it does not shadow the owner.
+`NewModel` checks every column against both definitions' types. The columns a relation correlates on, the owner's (its key or `References` columns) and the target's (its key and, for a has-many or belongs-to, the foreign key or `References` columns), are keys of any scalar type, each compared as a filter compares its type ([keys](schema-configuration.md#keys)): a decimal by value, so a foreign key stored as `1.50` joins the key `1.5`, a timestamp at its instant. A document, array or geometry column has no equality to join by and is refused, naming the column. A has-many's or belongs-to's paired columns are of one type, a string and a UUID alike, so the join compares them as that type. A relation's name must be a name no server policy already resolves on the owner: a request field, a system field, or any [policy field](queries.md#policy-fields), the owner's columns among them. Otherwise the relation would change what a policy on that name constrains. A relation may lead back to its own table (an asset's parent); the query aliases it so it does not shadow the owner.
 
 | Option | Effect |
 |---|---|
@@ -53,9 +71,9 @@ One request has one tenant, and every statement binds it as one value: `Scope.Te
 | A UUID, alone or beside strings | The UUID's canonical text (lowercase, hyphenated) at every column, so a string column beside a UUID one holds that canonical text | Text that is not a UUID |
 | Integers of any widths and signedness | An `int64` (a `uint64` when every column is unsigned), the decimal digits with an optional minus sign | Text that is not decimal digits, or a value out of range of any reached column's Go kind (`3000000000` beside an `int32` column) |
 | None, or only pair tables | The text as given | Never |
-| A string or UUID beside an integer | — | `Relate` refuses the declaration |
+| A string or UUID beside an integer | — | `NewModel` refuses the declaration |
 
-`Relate` refuses a relation that would make any resource reach a string or UUID tenant column and an integer one, whichever declaration comes last: a relation on a target refuses itself when an owner already relating to that target would reach both. A refused relation is not declared, and the graph stays as it was. `Relate` therefore changes the tenant key of every resource that reaches its owner; declare the whole graph before serving. A `WithPaths` view is a value for one request that shares its resource's patch schemas and tenant graph, so `Relate` refuses one as the owner or the target; relate the resources it is derived from.
+`NewModel` refuses a relation that would make any resource reach a string or UUID tenant column and an integer one, whichever relation comes last in the model: a relation on a target refuses itself when an owner already relating to that target would reach both. A model's tenant graph is complete when `NewModel` returns, and every resource bound from the model shares it, read-only. A `WithPaths` view is a value for one request with its resource's relations; a model relates definitions, so a view is no relation's owner or target.
 
 A pair table's `Tenant` column has no Go type. It holds the request's one tenant in the one type: the type of the typed tenant columns the resource reaches, or the text when it reaches none. An owner without a tenant column whose relations reach an integer tenant column binds an integer to every one of its pair tables, so declare those pair tenant columns with the integer type in the database; to keep a pair table's tenant as text, keep integer tenant columns out of that resource's reach.
 
@@ -77,7 +95,7 @@ A resource without a tenant column has rows of no tenant: its governed lists hol
 
 ### Read columns
 
-A relation pairs owner and target rows by one column on each side, or by a column on each side per key column for a [key of several columns](#keys-of-several-columns): the owner's key or `References` column and a has-many's foreign key on the target, a belongs-to's foreign key on the owner and its target's key or `References` column. Filtering by the relation discloses both columns' values by which rows match, and an include or facet returns the pairs outright, so `Relate` holds each side to its own resource's `ReadColumns`:
+A relation pairs owner and target rows by one column on each side, or by a column on each side per key column for a [key of several columns](#keys-of-several-columns): the owner's key or `References` column and a has-many's foreign key on the target, a belongs-to's foreign key on the owner and its target's key or `References` column. Filtering by the relation discloses both columns' values by which rows match, and an include or facet returns the pairs outright, so `NewModel` holds each side to its own resource's `ReadColumns`:
 
 | Relation | Each correlation column must be |
 |---|---|
@@ -86,7 +104,7 @@ A relation pairs owner and target rows by one column on each side, or by a colum
 
 A many-to-many correlates on both resources' keys, which are always read; its pair table is no resource. A refused relation is not declared, and the error names the resource and the column to read, or to name in `QueryOnlyColumns`. An includable has-many whose foreign key the target only queries:
 
-<!-- output of ExampleResource_Relate_readColumns -->
+<!-- output of ExampleNewModel_readColumns -->
 ```text
 quarry: teams: relation "members": members does not read column "team_id"
 ```
@@ -96,16 +114,18 @@ quarry: teams: relation "members": members does not read column "team_id"
 A resource keyed by several columns (`quarry.PrimaryKey("warehouse_id", "sku")`, [keys](schema-configuration.md#keys)) relates as any other, the foreign key or each side of the pair table naming a column per key column, in key order:
 
 ```go
-stock := quarry.MustNew[Stock](provider, "stock", quarry.PrimaryKey("warehouse_id", "sku"))
+stock := quarry.MustDefine[Stock]("stock", quarry.PrimaryKey("warehouse_id", "sku"))
 key := []string{"warehouse_id", "sku"}
-stock.MustRelate("moves", quarry.HasMany(moves, key, quarry.Indexed(), quarry.Includable()))
-stock.MustRelate("tags", quarry.ManyToMany(tags, quarry.Through("stock_tags", key, "tag_id"), quarry.Writable()))
-moves.MustRelate("stock", quarry.BelongsTo(stock, key))
-tags.MustRelate("stock", quarry.ManyToMany(stock, quarry.Through("stock_tags", "tag_id", key), quarry.Writable()))
-bins.MustRelate("stock", quarry.HasMany(stock, "warehouse_id"))
+model := quarry.MustModel(
+	quarry.Related(stock, "moves", quarry.HasMany(moves, key, quarry.Indexed(), quarry.Includable())),
+	quarry.Related(stock, "tags", quarry.ManyToMany(tags, quarry.Through("stock_tags", key, "tag_id"), quarry.Writable())),
+	quarry.Related(moves, "stock", quarry.BelongsTo(stock, key)),
+	quarry.Related(tags, "stock", quarry.ManyToMany(stock, quarry.Through("stock_tags", "tag_id", key), quarry.Writable())),
+	quarry.Related(bins, "stock", quarry.HasMany(stock, "warehouse_id")),
+)
 ```
 
-`HasMany`, `BelongsTo` and `Through` take a column (`"warehouse_id"`) or a `[]string`; `References` and `Junction`'s `Source` and `Target` take lists. Each list pairs by position with the key it holds, and the correlation is the AND of the pairs' equalities: `"moves"."warehouse_id" = "stock"."warehouse_id" AND "moves"."sku" = "stock"."sku"`. A relation whose lists are one column each compiles exactly as before. `Relate` refuses a list of another length than its key, a column named twice, a column its table lacks, and a pair of columns of different key kinds (a string or UUID beside an integer), naming the relation and the columns: `HasMany(moves, "sku")` on stock is `relation "moves": foreign key (sku) pairs by position with stock's key (warehouse_id, sku), so it names as many columns`. A has-many need not hold the whole of the target's key: `bins` relates the stock rows whose `warehouse_id` is its key.
+`HasMany`, `BelongsTo` and `Through` take a column (`"warehouse_id"`) or a `[]string`; `References` and `Junction`'s `Source` and `Target` take lists. Each list pairs by position with the key it holds, and the correlation is the AND of the pairs' equalities: `"moves"."warehouse_id" = "stock"."warehouse_id" AND "moves"."sku" = "stock"."sku"`. A relation whose lists are one column each compiles exactly as before. `NewModel` refuses a list of another length than its key, a column named twice, a column its table lacks, and a pair of columns of different key kinds (a string or UUID beside an integer), naming the relation and the columns: `HasMany(moves, "sku")` on stock is `relation "moves": foreign key (sku) pairs by position with stock's key (warehouse_id, sku), so it names as many columns`. A has-many need not hold the whole of the target's key: `bins` relates the stock rows whose `warehouse_id` is its key.
 
 | Use | A relation whose owner key has several columns | A relation whose target key has several columns |
 |---|---|---|
@@ -129,7 +149,7 @@ A key of several columns is named in an include and a facet by its text, `core.K
 
 `$some` / `$none` apply to has-many and many-to-many relations, `$is` / `$is_not` to belongs-to. A NULL foreign key is tested with the foreign-key column's own `$null` (`{"type_id":{"$null":true}}`), which says nothing about whether the type is visible. The target's own relations may be used inside the target's filter, two levels deep (`devices → commands → receipts`, E2074 beyond), a key comparison on a relation (`{"receipts":"r1"}`, `$in`, `$ne`, `$nin`, `$null`) counting a level as the `$some` / `$none` it abbreviates does; a filter holds at most 8 relation predicates (E2089 beyond). A relation predicate costs the relation (8 indexed, 80 not) plus its nested filter's cost. Flat parameters (`?commands=c1`) and policy constraints that name a relation take the same path.
 
-<!-- output of ExampleResource_Relate -->
+<!-- output of ExampleModel -->
 ```text
 {"commands":{"$some":{"status":"pending","attempts":{"$gt":2}}}}
 WHERE (EXISTS (SELECT 1 FROM "commands" WHERE "commands"."device_id" = "devices"."id" AND "commands"."tenant_id" = $1 AND ("commands"."attempts" > $2 AND "commands"."status" = $3)) AND "devices"."tenant_id" = $4) … [t1 2 pending t1]
@@ -155,11 +175,11 @@ Declare `Includable()` on a has-many or many-to-many and a list may ask for its 
 
 ### Expand related rows
 
-Declare `Expandable()` on a relation and a list may ask for the related rows one hop away: `expand=commands,type` puts each page row's related keys in `_relations`, as an include does, and each related row once in the page's `_expanded`, under its relation and its key's text, however many page rows name it. The rows are the relation's target resource's rows as visible to the request: a has-many's live children in the tenant, a belongs-to's parent, a many-to-many's live targets in the tenant, and for a policy-scoped relation those `Scope.Related` admits. A governed list's rows expand their own tenant's related rows. A has-many or many-to-many expands on the owner's key and a belongs-to by the target's key, so neither takes `References` (`Relate` refuses it); a pair-table tag (`relation:"…"`) names no target resource and has no rows to expand. A relation of the target is not expanded: a second hop (`expand=commands.receipts`) is E2071.
+Declare `Expandable()` on a relation and a list may ask for the related rows one hop away: `expand=commands,type` puts each page row's related keys in `_relations`, as an include does, and each related row once in the page's `_expanded`, under its relation and its key's text, however many page rows name it. The rows are the relation's target resource's rows as visible to the request: a has-many's live children in the tenant, a belongs-to's parent, a many-to-many's live targets in the tenant, and for a policy-scoped relation those `Scope.Related` admits. A governed list's rows expand their own tenant's related rows. A has-many or many-to-many expands on the owner's key and a belongs-to by the target's key, so neither takes `References` (`NewModel` refuses it); a pair-table tag (`relation:"…"`) names no target resource and has no rows to expand. A relation of the target is not expanded: a second hop (`expand=commands.receipts`) is E2071.
 
 ```go
-devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Expandable(), quarry.ExpandLimit(10)))
-devices.MustRelate("type", quarry.BelongsTo(types, "type_id", quarry.PolicyScoped(), quarry.Expandable()))
+quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", quarry.Expandable(), quarry.ExpandLimit(10))),
+quarry.Related(devices, "type", quarry.BelongsTo(types, "type_id", quarry.PolicyScoped(), quarry.Expandable())),
 ```
 
 ```

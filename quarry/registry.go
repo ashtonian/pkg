@@ -153,9 +153,9 @@ func Register[T any](r *SchemaRegistry) error {
 }
 
 // RegisterResource registers res's schemas under its table: its filter
-// schema (declared relations included), patch, sort and search schemas, as
-// live as the resource — relations declared after registering are served
-// too. A table already registered, by another resource over it or by
+// schema (the relations its model declares included), patch, sort and
+// search schemas, the resource's own, not copies. A table already
+// registered, by another resource over it or by
 // Register, is ErrRegistered, and the registry is unchanged: register the
 // one resource whose grammar discovery describes. A view (WithPaths, In),
 // a value for one request, is not registered.
@@ -165,6 +165,23 @@ func RegisterResource[T any](r *SchemaRegistry, res *Resource[T]) error {
 		return err
 	}
 	err = r.add(resourceEntry(&res.resourceCore))
+	return err
+}
+
+// RegisterResources registers every resource of rs, the resources a Model
+// bound, as RegisterResource registers one, in the model's member order.
+// It registers all or none: a table already registered, or two members
+// over one table, is ErrRegistered, and the registry is unchanged.
+func RegisterResources(r *SchemaRegistry, rs *Resources) error {
+	if rs == nil {
+		err := errors.New("quarry: registering nil resources")
+		return err
+	}
+	entries := make([]registryEntry, len(rs.members))
+	for i, member := range rs.members {
+		entries[i] = resourceEntry(member.core())
+	}
+	err := r.add(entries...)
 	return err
 }
 
@@ -223,15 +240,23 @@ func registrable[T any](res *Resource[T]) error {
 	return nil
 }
 
-func (r *SchemaRegistry) add(e registryEntry) error {
+// add registers entries, all or none: a name already registered, or one
+// entries holds twice, is ErrRegistered and adds nothing.
+func (r *SchemaRegistry) add(entries ...registryEntry) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, taken := r.entries[e.name]
-	if taken {
-		err := fmt.Errorf("quarry: %s: %w", e.name, ErrRegistered)
-		return err
+	names := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		_, taken := r.entries[e.name]
+		if taken || names[e.name] {
+			err := fmt.Errorf("quarry: %s: %w", e.name, ErrRegistered)
+			return err
+		}
+		names[e.name] = true
 	}
-	r.entries[e.name] = e
+	for _, e := range entries {
+		r.entries[e.name] = e
+	}
 	return nil
 }
 
@@ -246,6 +271,15 @@ func MustRegister[T any](r *SchemaRegistry) {
 // MustRegisterResource is like RegisterResource but panics with its error.
 func MustRegisterResource[T any](r *SchemaRegistry, res *Resource[T]) {
 	err := RegisterResource(r, res)
+	if err != nil {
+		panic(err)
+	}
+}
+
+// MustRegisterResources is like RegisterResources but panics with its
+// error.
+func MustRegisterResources(r *SchemaRegistry, rs *Resources) {
+	err := RegisterResources(r, rs)
 	if err != nil {
 		panic(err)
 	}
@@ -644,8 +678,7 @@ type SearchSchemaResponse struct {
 // the registered resource's document, a resource registered with
 // RegisterResourceViews included; nil for a name not registered. Changing
 // the response does not change the registered schemas. Its revision is
-// computed once per resource and change of its schemas (Relate), not per
-// call.
+// computed once per resource, not per call.
 func (r *SchemaRegistry) SchemaFor(resource string) *SchemaResponse {
 	e, ok := r.entry(resource)
 	if !ok {
@@ -709,8 +742,8 @@ func (s EncodedSchema) MarshalJSON() ([]byte, error) {
 // handler that writes it without building or encoding it per request
 // (exchange.SchemaRoutes): the JSON json.Marshal gives for the document
 // SchemaForContext returns. A resource's document, and a view's, is built
-// and encoded on its first request and again only after Relate changes the
-// resource; a view function that builds a view per request
+// and encoded on its first request only; a view function that builds a
+// view per request
 // (Resource.WithPaths) builds its document per request, so hold one view
 // per set of declarations it returns. Its errors are SchemaForContext's,
 // and an error matching ECodeSchemaEncodingFailed for a document that does

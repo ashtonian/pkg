@@ -189,7 +189,7 @@ type Resource struct {
 	// write that Schema does not hold, by field name: a field patched but
 	// not filtered (`quarry:"patch"`), or a relation path a patch schema
 	// was customized with. Schema holds every other relation a patch
-	// writes, a declared one (quarry.Resource.Relate) included.
+	// writes, one a model declares (quarry.Related) included.
 	PatchRelations map[string]*core.RelationSchema
 	// Computed reports whether the resource reads a column through an
 	// expression (quarry.ReadExpr).
@@ -312,8 +312,9 @@ type Column struct {
 
 // Declarer is a provider's database that holds its tables itself rather
 // than reading a schema the application created: the root package declares
-// each resource's table to it as the resource is built (quarry.New)
-// and again when a relation adds a pair table (quarry.Resource.Relate).
+// each resource's table to it as the resource is bound (quarry.New,
+// quarry.Definition.Bind, quarry.Model.Bind), its relations' pair tables
+// included.
 // Declare declares res's table, with its key and every column of
 // TableColumns, and the pair table of each many-to-many relation its
 // Schema or PatchRelations hold, whose rows are keyed by every column.

@@ -45,7 +45,7 @@ type resourceCore struct {
 	expansions map[string]*expansion
 	// children are the targets of the has-many relations, by field name:
 	// what a hard delete carries its relation's OnDelete through.
-	children map[string]RelatedResource
+	children map[string]deleteTarget
 	// tenantNode holds the tenant key, read from every tenant column the
 	// resource's relations reach (bindTenant).
 	tenantNode *tenantNode
@@ -483,7 +483,7 @@ func (r *declaration) admits(column string, need columnAccess) error {
 // keys' values and a facet's buckets are keyed by its field's values, so
 // their columns must be read. A filter or search discloses its column's
 // values by inference, which a query-only column admits. Relations are
-// checked as Relate checks them.
+// checked as NewModel checks them (checkRelation).
 func (r *declaration) checkUnreadColumns(fields map[string]*filter.FieldSchema, keys map[string]*filter.SortFieldSchema, search []filter.SearchField) error {
 	for _, name := range slices.Sorted(maps.Keys(keys)) {
 		err := r.admits(keys[name].RowColumn(), columnRead)
@@ -531,7 +531,7 @@ func (r *declaration) checkUnreadColumns(fields map[string]*filter.FieldSchema, 
 // facets carry the correlation's values, so those columns must be read; a
 // filter by the relation discloses them by inference, which a query-only
 // column admits.
-func (r *declaration) checkRelation(name string, rs *core.RelationSchema, target RelatedResource, returnsValues bool) error {
+func (r *declaration) checkRelation(name string, rs *core.RelationSchema, target *declaration, returnsValues bool) error {
 	need := columnQueryOnly
 	if returnsValues {
 		need = columnRead
@@ -965,10 +965,9 @@ func resourceColumns(gen *core.SchemaGenerator, walk *core.StructFields) ([]stri
 // WithPaths returns a view of r for one request with decls declared as JSON
 // paths — filterable, and sortable or facetable as each declares — leaving
 // r and its other requests unchanged. A tenant's custom fields are declared
-// this way; the view parses, lists and updates like r, with the relations r
-// declared before it. A path into a computed column (ReadExpr) is refused:
-// it reads a stored document. A view declares no relations and is no
-// relation's target (Relate).
+// this way; the view parses, lists and updates like r, with r's relations.
+// A path into a computed column (ReadExpr) is refused: it reads a stored
+// document.
 func (r *Resource[T]) WithPaths(decls ...filter.PathDecl) (*Resource[T], error) {
 	fs, ss, err := r.pathSchemas(decls)
 	if err != nil {
@@ -976,7 +975,7 @@ func (r *Resource[T]) WithPaths(decls ...filter.PathDecl) (*Resource[T], error) 
 	}
 	view := *r
 	view.filterSchema, view.sortSchema, view.view = fs, ss, true
-	view.doc = r.doc.derive()
+	view.doc = newDocumentCache()
 	desc := *r.desc
 	desc.Schema = fs
 	view.desc = &desc

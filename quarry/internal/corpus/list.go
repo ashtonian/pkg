@@ -505,15 +505,20 @@ func mixRelations() []string {
 	return relations
 }
 
-// mixedDevices builds the graph under prefix on p.
-func mixedDevices[O, R any](p *quarry.Provider, prefix string) *quarry.Resource[mixDevice[O]] {
-	devices := quarry.MustNew[mixDevice[O]](p, prefix+"devices", quarry.TenantColumn("tenant_id"))
-	commands := quarry.MustNew[mixCommand[R]](p, prefix+"commands", quarry.TenantColumn("tenant_id"))
-	tags := quarry.MustNew[mixTag[R]](p, prefix+"tags", quarry.TenantColumn("tenant_id"))
-	devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.OnDelete(quarry.Orphan)))
-	devices.MustRelate("tags", quarry.ManyToMany(tags,
-		quarry.Junction{Table: prefix + "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"},
-		quarry.Indexed(), quarry.Includable(), quarry.Facetable()))
+// mixedDevices binds the graph under prefix on p.
+func mixedDevices[O, R any](t *testing.T, p *quarry.Provider, prefix string) *quarry.Resource[mixDevice[O]] {
+	t.Helper()
+	devicesDef := quarry.MustDefine[mixDevice[O]](prefix+"devices", quarry.TenantColumn("tenant_id"))
+	commands := quarry.MustDefine[mixCommand[R]](prefix+"commands", quarry.TenantColumn("tenant_id"))
+	tags := quarry.MustDefine[mixTag[R]](prefix+"tags", quarry.TenantColumn("tenant_id"))
+	model := quarry.MustModel(
+		quarry.Related(devicesDef, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.OnDelete(quarry.Orphan))),
+		quarry.Related(devicesDef, "tags", quarry.ManyToMany(tags,
+			quarry.Junction{Table: prefix + "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"},
+			quarry.Indexed(), quarry.Includable(), quarry.Facetable())),
+	)
+	bound := quarrytest.BindModel(t, model, p)
+	devices := quarry.Of(bound, devicesDef)
 	return devices
 }
 
@@ -568,7 +573,7 @@ func runGovernedMixedTypes(t *testing.T, b sqlBackend) {
 
 	t.Run("uuid owner, string related tables", func(t *testing.T) {
 		loadMixed[uuid.UUID, string](t, b, db, "u_")
-		r := mixedDevices[uuid.UUID, string](p, "u_")
+		r := mixedDevices[uuid.UUID, string](t, p, "u_")
 		check(t, func(f string) governedResult {
 			related := listRelated(t, b, r, f, quarry.Scope{Governance: governance}, mixRelations())
 			return related
@@ -576,7 +581,7 @@ func runGovernedMixedTypes(t *testing.T, b sqlBackend) {
 	})
 	t.Run("string owner, uuid related tables", func(t *testing.T) {
 		loadMixed[string, uuid.UUID](t, b, db, "s_")
-		r := mixedDevices[string, uuid.UUID](p, "s_")
+		r := mixedDevices[string, uuid.UUID](t, p, "s_")
 		check(t, func(f string) governedResult {
 			related := listRelated(t, b, r, f, quarry.Scope{Governance: governance}, mixRelations())
 			return related

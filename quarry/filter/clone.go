@@ -16,6 +16,19 @@ func (s *ResourceSchema) Clone() *ResourceSchema {
 	return schema
 }
 
+// CloneSchemas deep-copies schemas as one graph, as Clone copies one: a
+// schema one of them reaches through a relation (FieldSchema.Related) that
+// is among schemas, or that two of them reach, is one copy, so the copies
+// relate to each other as schemas do. The result is in schemas' order.
+func CloneSchemas(schemas ...*ResourceSchema) []*ResourceSchema {
+	cloner := newSchemaCloner()
+	out := make([]*ResourceSchema, len(schemas))
+	for i, s := range schemas {
+		out[i] = cloner.schema(s)
+	}
+	return out
+}
+
 // Clone returns a deep copy of the sort schema.
 func (s *SortSchema) Clone() *SortSchema {
 	if s == nil {

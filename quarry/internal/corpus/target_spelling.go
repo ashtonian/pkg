@@ -14,6 +14,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -143,12 +144,17 @@ func relationReadsTargetKeySpellings(t *testing.T, engine Engine) {
 					[][]any{{"o1", "ABC"}, {"o1", "Abc"}, {"o1", "def"}, {"o2", "GHI"}, {"o3", "abc"}, {"o3", "def"}, {"o3", "ghi"}})
 				b.load(t, db, sqlTable{name: "spelled_notes", key: []string{"id"}, columns: []sqlColumn{text("id"), text("tag_id").holding(b.engine, s.pair)}},
 					[][]any{{"n1", "ABC"}, {"n2", "def"}, {"n3", "XYZ"}})
-				owners := quarry.MustNew[spellingOwner](p, "spelled_owners")
-				tags := quarry.MustNew[spellingTag](p, "spelled_tags")
-				notes := quarry.MustNew[spellingNote](p, "spelled_notes")
-				owners.MustRelate("tags", quarry.ManyToMany(tags, quarry.Through("spelled_owner_tags", "owner_id", "tag_id"),
-					quarry.Includable(), quarry.Facetable(), quarry.Expandable(), quarry.ExpandLimit(2)))
-				notes.MustRelate("tag", quarry.BelongsTo(tags, "tag_id", quarry.Expandable()))
+				ownersDef := quarry.MustDefine[spellingOwner]("spelled_owners")
+				tags := quarry.MustDefine[spellingTag]("spelled_tags")
+				notesDef := quarry.MustDefine[spellingNote]("spelled_notes")
+				model := quarry.MustModel(
+					quarry.Related(ownersDef, "tags", quarry.ManyToMany(tags, quarry.Through("spelled_owner_tags", "owner_id", "tag_id"),
+						quarry.Includable(), quarry.Facetable(), quarry.Expandable(), quarry.ExpandLimit(2))),
+					quarry.Related(notesDef, "tag", quarry.BelongsTo(tags, "tag_id", quarry.Expandable())),
+				)
+				bound := quarrytest.BindModel(t, model, p)
+				owners := quarry.Of(bound, ownersDef)
+				notes := quarry.Of(bound, notesDef)
 
 				// Each owner's rows, uncapped and at a cap of two.
 				all := map[string][]string{"o1": {"abc", "def"}, "o2": {"ghi"}, "o3": {"abc", "def", "ghi"}}
@@ -230,10 +236,12 @@ func relationWritesTargetKeySpelling(t *testing.T, engine Engine) {
 				b.load(t, db, sqlTable{name: "spelled_tags", key: []string{"id"}, columns: []sqlColumn{text("id").holding(b.engine, s.key)}}, [][]any{{"abc"}, {"def"}, {"ghi"}})
 				b.load(t, db, sqlTable{name: "spelled_owner_tags", key: []string{"owner_id", "tag_id"},
 					columns: []sqlColumn{text("owner_id"), text("tag_id").holding(b.engine, s.pair), column[string]("mark")}}, [][]any{{"o1", "abc", "loaded"}})
-				owners := quarry.MustNew[spellingOwner](p, "spelled_owners")
-				tags := quarry.MustNew[spellingTag](p, "spelled_tags")
-				owners.MustRelate("tags", quarry.ManyToMany(tags, quarry.Through("spelled_owner_tags", "owner_id", "tag_id"),
-					quarry.Includable(), quarry.Facetable(), quarry.Writable()))
+				ownersDef := quarry.MustDefine[spellingOwner]("spelled_owners")
+				tags := quarry.MustDefine[spellingTag]("spelled_tags")
+				model := quarry.MustModel(quarry.Related(ownersDef, "tags", quarry.ManyToMany(tags, quarry.Through("spelled_owner_tags", "owner_id", "tag_id"),
+					quarry.Includable(), quarry.Facetable(), quarry.Writable())))
+				bound := quarrytest.BindModel(t, model, p)
+				owners := quarry.Of(bound, ownersDef)
 				update := func(id, body string, merge bool) error {
 					t.Helper()
 					var parsed *patch.ParsedPatch

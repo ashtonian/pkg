@@ -364,7 +364,7 @@ func (r *resourceCore) ServerCreateMap(values map[string]any) (*CreateRequest, e
 
 // memberValue is the value row, a reflect.Value of T, holds for member, a
 // create schema's path ps: its column's field, or a relation field's;
-// false for a relation T declares no field of (Relate).
+// false for a relation T declares no field of (Related).
 func (r *declaration) memberValue(rv reflect.Value, member string, ps *patch.PathSchema) (any, bool, error) {
 	if ps.SQLColumn != "" {
 		value, err := r.columnValue(rv, ps.SQLColumn)

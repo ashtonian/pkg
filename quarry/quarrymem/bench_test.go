@@ -289,7 +289,7 @@ func openStageOwners(b *testing.B, opts ...quarrymem.Option) *quarry.Resource[qu
 			b.Error(err)
 		}
 	})
-	owners := quarrytest.BenchStageOwners(db.Provider())
+	owners := quarrytest.BenchStageOwners(b, db.Provider())
 	for _, table := range quarrytest.ExpandBenchData() {
 		rows := make([]quarrymem.Row, len(table.Rows))
 		for i, values := range table.Rows {

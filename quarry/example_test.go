@@ -391,31 +391,40 @@ type Command struct {
 	Attempts int64  `json:"attempts"  db:"attempts"  quarry:"filter"`
 }
 
-// Devices have commands and tags: a request filters devices by their
-// commands with the commands' own filter, every predicate inside one $some
-// on one command, held to the tenant; a many-to-many's target filter joins
-// the target to the pair table inside the subquery.
-func ExampleResource_Relate() {
-	devices := quarry.MustNew[Device](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
-	commands := quarry.MustNew[Command](onPostgres, "commands", quarry.TenantColumn("tenant_id"))
-	tags := quarry.MustNew[Tag](onPostgres, "tags", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
-	devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Indexed()))
-	devices.MustRelate("tags", quarry.ManyToMany(tags, quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, quarry.Indexed()))
-	commands.MustRelate("device", quarry.BelongsTo(devices, "device_id"))
+// Devices have commands and tags, declared over definitions in a model and
+// bound together: a request filters devices by their commands with the
+// commands' own filter, every predicate inside one $some on one command,
+// held to the tenant; a many-to-many's target filter joins the target to
+// the pair table inside the subquery.
+func ExampleModel() {
+	deviceDefinition := quarry.MustDefine[Device]("devices", quarry.TenantColumn("tenant_id"))
+	commandDefinition := quarry.MustDefine[Command]("commands", quarry.TenantColumn("tenant_id"))
+	tagDefinition := quarry.MustDefine[Tag]("tags", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+	model := quarry.MustModel(
+		quarry.Related(deviceDefinition, "commands", quarry.HasMany(commandDefinition, "device_id", quarry.Indexed())),
+		quarry.Related(deviceDefinition, "tags", quarry.ManyToMany(tagDefinition, quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, quarry.Indexed())),
+		quarry.Related(commandDefinition, "device", quarry.BelongsTo(deviceDefinition, "device_id")),
+	)
+	bound, err := model.Bind(onPostgres)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	devices := quarry.Of(bound, deviceDefinition)
 
 	for _, f := range []string{
 		`{"commands":{"$some":{"status":"pending","attempts":{"$gt":2}}}}`,
 		`{"commands":{"$none":{"status":"failed"}}}`,
 		`{"tags":{"$some":{"label":"red"}}}`,
 	} {
-		req, err := devices.ParseList(url.Values{"filter": {f}})
-		if err != nil {
-			fmt.Println(err)
+		req, parseErr := devices.ParseList(url.Values{"filter": {f}})
+		if parseErr != nil {
+			fmt.Println(parseErr)
 			return
 		}
-		plan, err := devices.BuildList(req, quarry.Scope{Tenant: "t1"})
-		if err != nil {
-			fmt.Println(err)
+		plan, buildErr := devices.BuildList(req, quarry.Scope{Tenant: "t1"})
+		if buildErr != nil {
+			fmt.Println(buildErr)
 			return
 		}
 		fmt.Println(f)

@@ -52,7 +52,7 @@ func requireComputedRefused(t *testing.T, b sqlBackend) {
 // read them through their own expressions.
 func runReadExpr(t *testing.T, b sqlBackend) {
 	provider, db := b.open(t)
-	accessGroups, computedAccounts, accountTenants, accountMemberships := quarrytest.NewComputedResources(provider)
+	accessGroups, computedAccounts, accountTenants, accountMemberships := quarrytest.NewComputedResources(t, provider)
 	page := func(t *testing.T, req *quarry.ListRequest) *filter.Page[quarrytest.ComputedAccount] {
 		page := listPage(t, computedAccounts, req, quarry.Scope{Tenant: "t1"})
 		return page
@@ -260,7 +260,7 @@ func readExprRelationIncludesCompileTheTargetsPolicy(t *testing.T, engine Engine
 		}}
 		provider, db := b.open(t)
 		dbtest.Exec(t, db, quarrytest.ComputedAccountFixture()...)
-		_, accounts, tenants, _ := quarrytest.NewComputedResources(provider)
+		_, _, tenants, _ := quarrytest.NewComputedResources(t, provider)
 		req, err := tenants.ParseList(url.Values{filter.ParamInclude: {"shared_accounts"}})
 		require.NoError(t, err)
 		quarrytest.Checked(t, provider)
@@ -272,8 +272,10 @@ func readExprRelationIncludesCompileTheTargetsPolicy(t *testing.T, engine Engine
 		// A membership change holds its pairs to the targets the same policy
 		// admits, once the owner statement has returned the group, and so
 		// writes nothing.
-		groups := quarrytest.NewAccessGroups(provider)
-		groups.MustRelate("accounts", quarry.ManyToMany(accounts, quarry.Through("account_groups", "group_id", "account_id"), quarry.Writable(), quarry.PolicyScoped()))
+		defs := quarrytest.NewComputedDefinitions(quarrytest.GroupIDsExpr)
+		model := quarry.MustModel(quarry.Related(defs.Groups, "accounts", quarry.ManyToMany(defs.Accounts, quarry.Through("account_groups", "group_id", "account_id"), quarry.Writable(), quarry.PolicyScoped())))
+		bound := quarrytest.BindModel(t, model, provider)
+		groups := quarry.Of(bound, defs.Groups)
 		p, err := groups.ParseMergePatch([]byte(`{"accounts":[1]}`))
 		require.NoError(t, err)
 		_, err = groups.Update(t.Context(), p, quarry.ByID(20), scope)
@@ -294,7 +296,7 @@ func readExprUpdateRereadsAfterRelationChanges(t *testing.T, engine Engine) {
 		}
 		provider, db := b.open(t)
 		dbtest.Exec(t, db, quarrytest.ComputedAccountFixture()...)
-		_, accounts, _, _ := quarrytest.NewComputedResources(provider)
+		_, accounts, _, _ := quarrytest.NewComputedResources(t, provider)
 		scope := quarry.Scope{Tenant: "t1"}
 		var statements []string
 		record := func(_ context.Context, query string) {

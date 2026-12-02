@@ -23,6 +23,7 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -148,20 +149,23 @@ type confCorpusResources struct {
 // (buildWhere), so the resources' own provider is any.
 func confResources(t *testing.T) confCorpusResources {
 	t.Helper()
-	parts, err := quarry.New[confPart](onSQLite, "parts")
+	parts, err := quarry.Define[confPart]("parts")
 	require.NoError(t, err)
-	owners, err := quarry.New[confOwner](onSQLite, "owners")
+	owners, err := quarry.Define[confOwner]("owners")
 	require.NoError(t, err)
-	entities, err := quarry.New[confEntity](onSQLite, confEntities, quarry.ParserOptions(core.WithMaxCost(1<<20)), quarry.WithClock(confClock))
+	entitiesDef, err := quarry.Define[confEntity](confEntities, quarry.ParserOptions(core.WithMaxCost(1<<20)))
 	require.NoError(t, err)
-	require.NoError(t, entities.Relate("parts", quarry.HasMany(parts, "entity_id", quarry.Indexed(), quarry.Includable())))
-	require.NoError(t, entities.Relate("owner", quarry.BelongsTo(owners, "owner_id", quarry.Indexed())))
+	model, err := quarry.NewModel(
+		quarry.Related(entitiesDef, "parts", quarry.HasMany(parts, "entity_id", quarry.Indexed(), quarry.Includable())),
+		quarry.Related(entitiesDef, "owner", quarry.BelongsTo(owners, "owner_id", quarry.Indexed())),
+	)
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, onSQLite, quarry.For(entitiesDef, quarry.WithClock(confClock)))
+	entities := quarry.Of(bound, entitiesDef)
 	bare, err := quarry.New[confBareEntity](onSQLite, confBare)
 	require.NoError(t, err)
 	reg := quarry.NewSchemaRegistry()
-	require.NoError(t, quarry.RegisterResource(reg, entities))
-	require.NoError(t, quarry.RegisterResource(reg, parts))
-	require.NoError(t, quarry.RegisterResource(reg, owners))
+	require.NoError(t, quarry.RegisterResources(reg, bound))
 	require.NoError(t, quarry.RegisterResource(reg, bare))
 	resources := confCorpusResources{entities: entities, bare: bare, registry: reg}
 	return resources
@@ -931,9 +935,12 @@ func patchInputs() []patchCase {
 
 func buildPatchCorpus(t *testing.T) []byte {
 	t.Helper()
-	res := quarry.MustNew[confPatch](onSQLite, "conf_patches")
-	res.MustRelate("quoted_tags", quarry.ManyToMany(quarry.MustNew[confTag](onSQLite, "conf_tags"),
-		quarry.Through("conf_patch_tags", "patch_id", "tag_id"), quarry.Writable()))
+	patches := quarry.MustDefine[confPatch]("conf_patches")
+	tags := quarry.MustDefine[confTag]("conf_tags")
+	model := quarry.MustModel(quarry.Related(patches, "quoted_tags", quarry.ManyToMany(tags,
+		quarry.Through("conf_patch_tags", "patch_id", "tag_id"), quarry.Writable())))
+	bound := quarrytest.BindModel(t, model, onSQLite)
+	res := quarry.Of(bound, patches)
 	reg := quarry.NewSchemaRegistry()
 	require.NoError(t, quarry.RegisterResource(reg, res))
 	out := patchCorpus{Schema: reg.SchemaFor("conf_patches")}

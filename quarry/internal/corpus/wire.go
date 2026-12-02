@@ -232,9 +232,12 @@ func wireDB(t *testing.T, b sqlBackend) *quarry.Provider {
 // labels.env, in its lists, its facets and its schema document alike.
 func wireMounts(t *testing.T, p *quarry.Provider) []exchangetest.Mount {
 	t.Helper()
-	items := quarry.MustNew[wireItem](p, "wire_items")
-	parts := quarry.MustNew[wirePart](p, "wire_parts")
-	items.MustRelate("parts", quarry.HasMany(parts, "item_id", quarry.Indexed(), quarry.Expandable(), quarry.ExpandLimit(wirePartsPerOwner), quarry.OnDelete(quarry.Orphan)))
+	itemsDef := quarry.MustDefine[wireItem]("wire_items")
+	partsDef := quarry.MustDefine[wirePart]("wire_parts")
+	model := quarry.MustModel(quarry.Related(itemsDef, "parts", quarry.HasMany(partsDef, "item_id", quarry.Indexed(), quarry.Expandable(), quarry.ExpandLimit(wirePartsPerOwner), quarry.OnDelete(quarry.Orphan))))
+	bound := quarrytest.BindModel(t, model, p)
+	items := quarry.Of(bound, itemsDef)
+	parts := quarry.Of(bound, partsDef)
 	stock := quarry.MustNew[wireStock](p, "wire_stock", quarry.PrimaryKey("warehouse_id", "sku"), quarry.DeletedColumn("deleted_at"))
 	env := filter.PathDecl{Path: "labels.env", Type: core.FieldTypeString, Sort: true, Facet: &filter.FacetSchema{Type: filter.FacetTerms}}
 	envItems, err := items.WithPaths(env)
@@ -696,14 +699,19 @@ type wirePost struct {
 // writable, on p.
 func wirePosts(t *testing.T, p *quarry.Provider) *quarry.Resource[wirePost] {
 	t.Helper()
-	tags, err := quarry.New[wireTag](p, "tags")
+	tags, err := quarry.Define[wireTag]("tags")
 	require.NoError(t, err)
-	labels, err := quarry.New[wirePlainTag](p, "labels")
+	labels, err := quarry.Define[wirePlainTag]("labels")
 	require.NoError(t, err)
-	posts, err := quarry.New[wirePost](p, "posts")
+	postsDef, err := quarry.Define[wirePost]("posts")
 	require.NoError(t, err)
-	require.NoError(t, posts.Relate("tags", quarry.ManyToMany(tags, quarry.Through("post_tags", "post_id", "tag_id"), quarry.Writable())))
-	require.NoError(t, posts.Relate("labels", quarry.ManyToMany(labels, quarry.Through("post_labels", "post_id", "label_id"), quarry.Writable())))
+	model, err := quarry.NewModel(
+		quarry.Related(postsDef, "tags", quarry.ManyToMany(tags, quarry.Through("post_tags", "post_id", "tag_id"), quarry.Writable())),
+		quarry.Related(postsDef, "labels", quarry.ManyToMany(labels, quarry.Through("post_labels", "post_id", "label_id"), quarry.Writable())),
+	)
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, p)
+	posts := quarry.Of(bound, postsDef)
 	return posts
 }
 

@@ -56,9 +56,9 @@ type fieldRuleItem struct {
 func fieldRuleItems(t *testing.T) *Resource[fieldRuleItem] {
 	t.Helper()
 	p := compiling(filter.SQLiteDialect{})
-	tags, err := New[fieldRuleTag](p, "tags")
+	tags, err := Define[fieldRuleTag]("tags")
 	require.NoError(t, err)
-	items, err := New[fieldRuleItem](p, "items", CustomizeSchemas(func(s Schemas) error {
+	itemsDef, err := Define[fieldRuleItem]("items", CustomizeSchemas(func(s Schemas) error {
 		addPathErr := s.Patch.AddPath("/attrs/**", &patch.PathSchema{
 			AllowedOps: []patch.PatchOp{patch.PatchOpAdd, patch.PatchOpReplace, patch.PatchOpRemove},
 			DataType:   core.FieldTypeAny, SQLColumn: "attrs",
@@ -66,7 +66,11 @@ func fieldRuleItems(t *testing.T) *Resource[fieldRuleItem] {
 		return addPathErr
 	}))
 	require.NoError(t, err)
-	require.NoError(t, items.Relate("tags", ManyToMany(tags, Through("item_tags", "item_id", "tag_id"), Writable())))
+	model, err := NewModel(Related(itemsDef, "tags", ManyToMany(tags, Through("item_tags", "item_id", "tag_id"), Writable())))
+	require.NoError(t, err)
+	bound, err := model.Bind(p)
+	require.NoError(t, err)
+	items := Of(bound, itemsDef)
 	return items
 }
 

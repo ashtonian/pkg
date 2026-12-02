@@ -16,6 +16,7 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb/internal/crdbtest"
@@ -132,8 +133,8 @@ func mergePatch[T any](t *testing.T, r *quarry.Resource[T], body string) *quarry
 // building statements whose parameters CockroachDB would type itself. Once
 // Check has read the tables, the same call builds the typed statements,
 // which run under the simple protocol, where an untyped CITEXT array
-// compared or written fails. A relation to a table no check has read
-// refuses them again, until Check reads it.
+// compared or written fails. A resource a model binds since, related to a
+// table no check has read, is refused until Check reads it.
 func TestBuilders_RefuseTablesNoCheckHasRead(t *testing.T) {
 	config := people(t)
 	config.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
@@ -200,13 +201,17 @@ func TestBuilders_RefuseTablesNoCheckHasRead(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, list[0].SQL, "::CITEXT[]", "the $in is typed")
 
-	handles := quarry.MustNew[handle](p, "handles")
-	r.MustRelate("handles", quarry.HasMany(handles, "person_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
-	_, err = r.BuildList(req, quarry.Scope{})
+	peopleDef := quarry.MustDefine[person]("people")
+	model := quarry.MustModel(quarry.Related(peopleDef, "handles", quarry.HasMany(quarry.MustDefine[handle]("handles"), "person_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))))
+	bound := quarrytest.BindModel(t, model, p)
+	related := quarry.Of(bound, peopleDef)
+	relatedReq, err := related.ParseList(url.Values{filter.ParamFilter: {`{"name":{"$in":["bob","CAROL"]}}`}})
+	require.NoError(t, err)
+	_, err = related.BuildList(relatedReq, quarry.Scope{})
 	require.ErrorIs(t, err, quarry.ErrCatalogUnchecked)
 	require.ErrorContains(t, err, "quarry: people: table handles: not yet read by a catalog check")
 	require.NoError(t, p.Check(crdbtest.Context(t)))
-	_, err = r.BuildList(req, quarry.Scope{})
+	_, err = related.BuildList(relatedReq, quarry.Scope{})
 	require.NoError(t, err)
 }
 
@@ -357,10 +362,15 @@ func TestEveryExecMode_CitextAndDomainColumns(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(pool.Close)
 			p, _ := crdbtest.ProviderOn(t, pool)
-			r := quarry.MustNew[person](p, "people")
-			handles := quarry.MustNew[handle](p, "handles")
-			r.MustRelate("handles", quarry.HasMany(handles, "person_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan)))
-			r.MustRelate("mentor", quarry.BelongsTo(r, "mentor_id"))
+			people := quarry.MustDefine[person]("people")
+			handleDef := quarry.MustDefine[handle]("handles")
+			model := quarry.MustModel(
+				quarry.Related(people, "handles", quarry.HasMany(handleDef, "person_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))),
+				quarry.Related(people, "mentor", quarry.BelongsTo(people, "mentor_id")),
+			)
+			bound := quarrytest.BindModel(t, model, p)
+			r := quarry.Of(bound, people)
+			handles := quarry.Of(bound, handleDef)
 			for _, l := range lists {
 				t.Run(l.name, func(t *testing.T) {
 					assert.Equal(t, l.want, listIDs(t, r, l.values))
