@@ -399,7 +399,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
@@ -433,7 +433,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@2ee8735fdee91ff0ee16067a263da6c8a7770841 # v1.13.0
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
