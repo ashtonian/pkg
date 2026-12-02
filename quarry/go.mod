@@ -10,7 +10,7 @@ require (
 	github.com/ashtonian/pkg/jsonvalue v0.1.0
 	// quarry/client and this module release together at one version, which
 	// release-please writes here as it releases them.
-	github.com/ashtonian/pkg/quarry/client v0.22.0 // x-release-please-version
+	github.com/ashtonian/pkg/quarry/client v0.23.0 // x-release-please-version
 	github.com/evanphx/json-patch/v5 v5.9.11
 	github.com/google/uuid v1.6.0
 	github.com/shopspring/decimal v1.6.0

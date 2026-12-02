@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.23.0](https://github.com/ashtonian/pkg/compare/quarry/quarrypgx/v0.22.0...quarry/quarrypgx/v0.23.0) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** import github.com/ashtonian/pkg/quarry in place of github.com/ashtonian/pkg/parse. parsehttp is quarryhttp, parseprovider is quarryprovider, parsesql is quarrysql, parsepgx is quarrypgx, parsememory is quarrymem, parsecrdb is quarrycrdb, and parse/client/resource is quarry/client/quarryclient. parse.NewResource and parse.MustResource are quarry.New and quarry.MustNew. The struct tag key is quarry, the reserved column prefix quarry__, an error's text starts "quarry: ", and core.Tags.Parse is core.Tags.Quarry. The example server's environment variables start QUARRY_, and the TypeScript SDK is @ashtonian/quarry.
+
+### Features
+
+* **quarry:** rename parse to quarry ([#517](https://github.com/ashtonian/pkg/issues/517)) ([ecd6287](https://github.com/ashtonian/pkg/commit/ecd62876b0848795bc8e89ce8d4a4373bc9d4cd9)), refs [#496](https://github.com/ashtonian/pkg/issues/496)
+
 ## [0.22.0](https://github.com/ashtonian/pkg/compare/parse/parsepgx/v0.21.0...parse/parsepgx/v0.22.0) (2026-12-02)
 
 
