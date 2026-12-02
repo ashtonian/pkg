@@ -3,6 +3,7 @@ github.com/ashtonian/pkg/parse v0.18.0/go.mod h1:OOuQ07XPbs049L01jGEIoS0SYduHatv
 github.com/ashtonian/pkg/parse v0.19.0/go.mod h1:aZ74MWQXmzfBUn0fAR/AuSOz1eAG7799jlE8CMC4hFM=
 github.com/ashtonian/pkg/parse v0.20.0/go.mod h1:aZ74MWQXmzfBUn0fAR/AuSOz1eAG7799jlE8CMC4hFM=
 github.com/ashtonian/pkg/parse v0.21.0/go.mod h1:aZ74MWQXmzfBUn0fAR/AuSOz1eAG7799jlE8CMC4hFM=
+github.com/ashtonian/pkg/parse v0.22.0/go.mod h1:9lkV4w15A+1a/uvE85Y22qgZJAY/F0gudSEIx4yFqTM=
 github.com/go-viper/mapstructure/v2 v2.4.0/go.mod h1:oJDH3BJKyqBA2TXFhDsKDGDTlndYOZ6rGS0BRZIxGhM=
 github.com/golang/protobuf v1.5.0/go.mod h1:FsONVRAS9T7sI+LIUmWTfcYkHO4aIWwzhcaSAoJOfIk=
 github.com/google/go-cmp v0.6.0/go.mod h1:17dUlkBOakJ0+DkrSSNjCkIjxS6bF9zb3elmeNGIjoY=

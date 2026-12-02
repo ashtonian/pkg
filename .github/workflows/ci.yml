@@ -52,7 +52,9 @@ env:
   # The Makefile's unit targets replay a passing result from the build cache
   # while the test binary and what its tests read are unchanged; setup stamps
   # tracked files with content-derived mtimes so checkouts share results. The
-  # nightly reruns every one. go clean -testcache would not: it expires results
+  # cache sees no file outside a test's module, so the client modules' target,
+  # whose tests read parse/testdata, reruns every time. The nightly reruns
+  # every one. go clean -testcache would not: it expires results
   # by the time the cache reports for each, and the runners' remote cache
   # reports when it copied the result into the job.
   UNIT_TEST_COUNT: ${{ inputs.nightly && '-count=1' || '' }}

@@ -92,7 +92,8 @@ LINT_TAGS := unit,integration
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
-## the test cache cannot see: processes it starts, the installed git, servers.
+## the test cache cannot see: processes it starts, the installed git, servers,
+## files outside its module.
 test: test-native-unit test-native-integration test-gitx test-jsonvalue test-gowalker test-config test-httpx-unit test-httpx-integration test-parse-race-all test-parse-wasip1 test-parse-integration test-parse-client test-parse-sdk
 
 test-native-unit:
@@ -233,8 +234,11 @@ parse-cockroach-down:
 
 ## test-parse-client: parse/client's and parse/client/resource's unit tests,
 ## race detector on, against parse's recorded wire and corpora (parse/testdata).
+## Always -count=1: parse/testdata is outside both modules, and go test's cache
+## checks no file a test reads outside its module, so a changed corpus would
+## replay the last passing result.
 test-parse-client:
-	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),$(PARSE_CLIENT_MODULES),unit)
+	$(call scoped,go test $(RACE) -count=1,$(PARSE_CLIENT_MODULES),unit)
 
 parse-client-release-check:
 	bash tools/check-parse-client-release.sh
