@@ -62,14 +62,29 @@ type Database struct {
 	store    *store
 	// observing is told of every part a request runs; nil for none.
 	observing *backend.Observing
-	closed    atomic.Bool
+	// requireTenancy is RequireTenancy's.
+	requireTenancy bool
+	closed         atomic.Bool
 }
 
 // Option configures Open.
 type Option func(*options)
 
 type options struct {
-	observer quarry.Observer
+	observer       quarry.Observer
+	requireTenancy bool
+}
+
+// RequireTenancy holds every resource built on the provider to a tenancy
+// decision: quarry.Definition.Bind, quarry.Model.Bind and quarry.New
+// refuse one that declares neither quarry.TenantColumn nor quarry.Global
+// with quarry.ErrTenancyUndeclared, so a multi-tenant application fails
+// at startup rather than serve a table whose tenant column it forgot.
+// Without it a resource may declare neither, as a single-tenant
+// application's do.
+func RequireTenancy() Option {
+	option := func(opts *options) { opts.requireTenancy = true }
+	return option
 }
 
 // Observer reports every part the provider runs to o, as the SQL
@@ -100,14 +115,14 @@ func Open(_ context.Context, cfg Config, opts ...Option) (*Database, error) {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	db := &Database{catalog: newCatalog(), store: newStore(cfg.MaxRows), observing: backend.NewObserving(Name, o.observer)}
+	db := &Database{catalog: newCatalog(), store: newStore(cfg.MaxRows), observing: backend.NewObserving(Name, o.observer), requireTenancy: o.requireTenancy}
 	db.provider = quarry.NewProvider(db.backend())
 	return db, nil
 }
 
 // backend is the backend.Provider of the provider on d.
 func (d *Database) backend() backend.Provider {
-	p := backend.Provider{Name: Name, Storage: storage{}, DB: newDatabase(d)}
+	p := backend.Provider{Name: Name, Storage: storage{}, DB: newDatabase(d), RequireTenancy: d.requireTenancy}
 	return p
 }
 

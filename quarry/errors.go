@@ -63,6 +63,13 @@ var ErrTenantRequired = errors.New("a tenant-scoped resource needs Scope.Tenant"
 // with the catalog message alone.
 var ErrTenantUnbound = errors.New("a resource that declares neither TenantColumn nor Global serves no Scope.Tenant")
 
+// ErrTenancyUndeclared is a resource that declares neither TenantColumn
+// nor Global, bound on a provider opened to require tenancy (quarrysql,
+// quarrypgx, quarrycrdb and quarrymem's RequireTenancy): Bind,
+// Model.Bind and New refuse it, so a multi-tenant application fails at
+// startup rather than serve a table whose tenancy it never declared.
+var ErrTenancyUndeclared = errors.New("declares neither TenantColumn nor Global, and the provider requires tenancy")
+
 // ErrNoTarget is an update built without keys or a non-empty filter.
 var ErrNoTarget = errors.New("an update needs a key or a filter")
 

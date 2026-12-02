@@ -50,15 +50,7 @@ type tenancyFixture struct {
 func openTenancy(t *testing.T, b sqlBackend) tenancyFixture {
 	t.Helper()
 	p, db := b.open(t)
-	at := createClock
-	devices := sqlTable{name: "tn_devices", key: []string{"id"}, columns: []sqlColumn{
-		column[string]("id"), column[string]("tenant_id"), column[string]("name").required(), column[time.Time]("deleted_at"),
-	}}
-	b.load(t, db, devices, [][]any{{"d1", "a", "one", nil}, {"d2", "b", "two", nil}, {"d3", "a", "three", at}, {"d4", "b", "four", at}})
-	logs := sqlTable{name: "tn_logs", key: []string{"id"}, columns: []sqlColumn{
-		column[string]("id"), column[string]("tenant_id").required(), column[string]("device_id").required(), column[string]("level").required(),
-	}}
-	b.load(t, db, logs, [][]any{{"l1", "a", "d1", "error"}, {"l2", "b", "d1", "info"}, {"l3", "b", "d2", "error"}})
+	loadTenancy(t, b, db)
 
 	clock := quarry.WithClock(func() time.Time { return createClock })
 	deleted := quarry.DeletedColumn("deleted_at")
@@ -73,6 +65,20 @@ func openTenancy(t *testing.T, b sqlBackend) tenancyFixture {
 	require.NoError(t, p.Check(t.Context()))
 	f := tenancyFixture{db: db, tenanted: tenanted, global: quarry.Of(bound, globalDef), undeclared: undeclared}
 	return f
+}
+
+// loadTenancy creates and fills a tenancy fixture's tables in db.
+func loadTenancy(t *testing.T, b sqlBackend, db *sql.DB) {
+	t.Helper()
+	at := createClock
+	devices := sqlTable{name: "tn_devices", key: []string{"id"}, columns: []sqlColumn{
+		column[string]("id"), column[string]("tenant_id"), column[string]("name").required(), column[time.Time]("deleted_at"),
+	}}
+	b.load(t, db, devices, [][]any{{"d1", "a", "one", nil}, {"d2", "b", "two", nil}, {"d3", "a", "three", at}, {"d4", "b", "four", at}})
+	logs := sqlTable{name: "tn_logs", key: []string{"id"}, columns: []sqlColumn{
+		column[string]("id"), column[string]("tenant_id").required(), column[string]("device_id").required(), column[string]("level").required(),
+	}}
+	b.load(t, db, logs, [][]any{{"l1", "a", "d1", "error"}, {"l2", "b", "d1", "info"}, {"l3", "b", "d2", "error"}})
 }
 
 // states are tn_devices' rows, each its id, name and tenant, and
@@ -317,6 +323,68 @@ func tenancyUnboundIsTheServers(t *testing.T, engine Engine) {
 				assert.Equal(t, []string{"d2"}, reached, "governance admits tenant b's row")
 			})
 		}
+	})
+}
+
+// requiringTenancy opens a provider that refuses a resource declaring
+// neither TenantColumn nor Global (Variant.RequireTenancy).
+func requiringTenancy() sqlBackendOption {
+	option := func(b *sqlBackend) { b.variant.RequireTenancy = true }
+	return option
+}
+
+// tenancyRequiredRefusesTheUndeclared: a provider opened to require
+// tenancy refuses a resource that declares neither TenantColumn nor
+// Global at New, Definition.Bind and Model.Bind, naming its table, and
+// binds and serves the resources that declare either; a provider opened
+// without it binds the undeclared resource, which serves the scope with
+// no tenant.
+func tenancyRequiredRefusesTheUndeclared(t *testing.T, engine Engine) {
+	clock := quarry.WithClock(func() time.Time { return createClock })
+	deleted := quarry.DeletedColumn("deleted_at")
+	list := tenancyVerbs()[0]
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		t.Run("required", func(t *testing.T) {
+			p, db := b.with(requiringTenancy()).open(t)
+			loadTenancy(t, b, db)
+			refusal := "quarry: tn_devices: " + quarry.ErrTenancyUndeclared.Error()
+
+			_, err := quarry.New[tenancyDevice](p, "tn_devices", deleted, clock)
+			require.ErrorIs(t, err, quarry.ErrTenancyUndeclared)
+			require.EqualError(t, err, refusal, "New")
+			undeclaredDef := quarry.MustDefine[tenancyDevice]("tn_devices", deleted)
+			_, err = undeclaredDef.Bind(p, clock)
+			require.ErrorIs(t, err, quarry.ErrTenancyUndeclared)
+			require.EqualError(t, err, refusal, "Definition.Bind")
+			logsDef := quarrytest.Tenanted[tenancyLog]("tn_logs")
+			model := quarry.MustModel(quarry.Related(undeclaredDef, "logs", quarry.HasMany(logsDef, "device_id")))
+			_, err = model.Bind(p, clock)
+			require.ErrorIs(t, err, quarry.ErrTenancyUndeclared)
+			require.EqualError(t, err, refusal, "Model.Bind")
+
+			tenanted, err := quarry.New[tenancyDevice](p, "tn_devices", quarry.TenantColumn("tenant_id"), deleted, clock)
+			require.NoError(t, err)
+			globalDef := quarry.MustDefine[tenancyDevice]("tn_devices", quarry.Global(), deleted)
+			global, err := globalDef.Bind(p, clock)
+			require.NoError(t, err)
+			require.NoError(t, p.Check(t.Context()))
+			reached, err := list.run(t, tenanted, quarry.Scope{Tenant: "a"})
+			require.NoError(t, err)
+			assert.Equal(t, list.held, reached, "TenantColumn holds the tenant's rows")
+			reached, err = list.run(t, global, quarry.Scope{Tenant: "a"})
+			require.NoError(t, err)
+			assert.Equal(t, list.every, reached, "Global reaches every row")
+		})
+		t.Run("not required", func(t *testing.T) {
+			p, db := b.open(t)
+			loadTenancy(t, b, db)
+			undeclared, err := quarry.New[tenancyDevice](p, "tn_devices", deleted, clock)
+			require.NoError(t, err)
+			require.NoError(t, p.Check(t.Context()))
+			reached, err := list.run(t, undeclared, quarry.Scope{})
+			require.NoError(t, err)
+			assert.Equal(t, list.every, reached, "the undeclared resource serves the scope with no tenant")
+		})
 	})
 }
 

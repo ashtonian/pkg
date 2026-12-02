@@ -82,6 +82,9 @@ func openCorpusDB(t testing.TB, v corpus.Variant) (backend.Provider, *sql.DB) {
 	if v.SkipCatalogCheck {
 		opts = append(opts, quarrypgx.SkipCatalogCheck())
 	}
+	if v.RequireTenancy {
+		opts = append(opts, quarrypgx.RequireTenancy())
+	}
 	if v.Reader {
 		reader := readOnlyPool(t, config)
 		opts = append(opts, quarrypgx.Reader(reader))

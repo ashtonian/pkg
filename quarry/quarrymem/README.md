@@ -80,6 +80,7 @@ The provider has no other setting: no timeouts (nothing leaves the process; ever
 
 | Option | Type | Default | Description |
 |---|---|---|---|
+| `RequireTenancy()` | — | a resource may declare neither | Every resource bound on the provider declares `quarry.TenantColumn` or `quarry.Global`: `quarry.New`, `Definition.Bind` and `Model.Bind` refuse one that declares neither with `quarry.ErrTenancyUndeclared` naming its table, so a multi-tenant application fails at startup rather than at a scoped request (500 E2122). It is the application's declaration, so `Config` has no key for it. Leave it out in a single-tenant application, whose resources declare neither ([tenancy](../docs/schema-configuration.md#tenancy)). |
 | `Observer(o)` | `quarry.Observer` | none: nothing is reported | Reports each part of a request the provider runs, and each that begins or settles its write, savepoint or transaction, to `o` as a stage ([observing stages](../docs/operations.md#observing-stages)). The commit and rollback of a transaction the application began and wrapped (`Tx`) are the application's and are not reported; the requests run in it are. `o`'s methods must not panic; a typed nil pointer is an observer whose methods are called. |
 
 ## External Dependencies
@@ -94,7 +95,7 @@ The provider has no other setting: no timeouts (nothing leaves the process; ever
 - `Config{MaxRows int}`: the setting above.
 - `Open(ctx, cfg Config, opts ...Option) (*Database, error)`: an empty database and the provider on it, configured by `opts`; refuses `MaxRows` below 1.
 - `Choice(cfg Config, opts ...Option) quarryprovider.Choice`: this provider by its name, opened from `cfg` and `opts`, for `quarryprovider.Open` to choose among the providers a binary links.
-- `Option`, `Observer(o)`: the option above.
+- `Option`, `Observer(o)`, `RequireTenancy()`: the options above.
 - `Database`: safe for concurrent use.
   - `Provider() *quarry.Provider`: the provider to build resources on; each resource declares its tables as it is built.
   - `Ping(ctx) error`: nil while the database is open, `ErrClosed` after `Close`.

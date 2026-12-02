@@ -36,7 +36,11 @@ func corpusEngine() corpus.Engine {
 // the backend of the provider on it, reporting its stages to v's observer.
 func openCorpusStore(t testing.TB, v corpus.Variant) (backend.Provider, corpus.Store) {
 	t.Helper()
-	db, err := quarrymem.Open(t.Context(), quarrymem.Config{MaxRows: corpusMaxRows}, quarrymem.Observer(v.Observer))
+	opts := []quarrymem.Option{quarrymem.Observer(v.Observer)}
+	if v.RequireTenancy {
+		opts = append(opts, quarrymem.RequireTenancy())
+	}
+	db, err := quarrymem.Open(t.Context(), quarrymem.Config{MaxRows: corpusMaxRows}, opts...)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	store := &corpusStore{db: db, rowKeyed: map[string]int64{}}

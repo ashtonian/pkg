@@ -506,6 +506,11 @@ func (d *declaration) bind(p *Provider, given bindConfig, filterSchema *filter.R
 		err := fmt.Errorf("quarry: %s: no provider", d.table)
 		return nil, err
 	}
+	tenancy := d.tenancy()
+	if p.requireTenancy && tenancy == TenancyNone {
+		err := fmt.Errorf("quarry: %s: %w", d.table, ErrTenancyUndeclared)
+		return nil, err
+	}
 	bound, err := d.bindWith(given)
 	if err != nil {
 		return nil, err

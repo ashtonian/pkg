@@ -187,6 +187,13 @@ model := quarry.MustModel(quarry.Related(products, "stock", quarry.HasMany(stock
 // Under Scope{Tenant: "a"}, products lists every product, and {"stock":{"$some":{…}}} reads tenant a's stock alone.
 ```
 
+A multi-tenant application makes the declaration mandatory by opening its provider with `RequireTenancy()` (`quarrysql`, `quarrypgx`, `quarrycrdb` and `quarrymem` each have it). `Definition.Bind`, `Model.Bind` and `New` then refuse a resource that declares neither, with `quarry.ErrTenancyUndeclared` naming its table, so a resource that leaves out `TenantColumn` fails startup rather than its first scoped request. Without the option a resource may declare neither, as a single-tenant application's do, and a scope naming a tenant on one still meets `ErrTenantUnbound`. The option is the code's, not a `Config` key: whether the application holds several tenants' rows is the application's to declare, not a deployment's to turn off.
+
+```go
+p, err := quarrypgx.Open(ctx, cfg, quarrypgx.RequireTenancy())
+// quarry.New[Note](p, "notes") is refused: quarry: notes: declares neither TenantColumn nor Global, and the provider requires tenancy.
+```
+
 ### Keys of created rows
 
 One option says where a created row's key comes from, served as the document's `key_source`:

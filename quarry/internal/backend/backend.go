@@ -51,6 +51,11 @@ type Provider struct {
 	// Catalog reads the database's catalog; nil for a database quarry
 	// reads none of (CatalogReader).
 	Catalog CatalogReader
+	// RequireTenancy refuses every resource built on the provider that
+	// declares neither a tenant column nor rows of no tenant
+	// (quarry.ErrTenancyUndeclared), as each provider package's
+	// RequireTenancy option asks.
+	RequireTenancy bool
 }
 
 // Reader is the part of an Executor that reads: what a provider's reader

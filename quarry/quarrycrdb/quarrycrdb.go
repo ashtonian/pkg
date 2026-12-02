@@ -195,6 +195,7 @@ type config struct {
 	catalog time.Duration
 	// skipConstraints is SkipCatalogCheck's.
 	skipConstraints bool
+	requireTenancy  bool
 	retry           RetryPolicy
 	observer        quarry.Observer
 	// reader is Reader's pool, readerSet whether Reader was given.
@@ -255,6 +256,18 @@ func Retries(p RetryPolicy) Option {
 // columns, which type the parameters CockroachDB cannot type itself, and judges the enums resources declare.
 func SkipCatalogCheck() Option {
 	option := func(cfg *config) { cfg.skipConstraints = true }
+	return option
+}
+
+// RequireTenancy holds every resource built on the provider to a tenancy
+// decision: quarry.Definition.Bind, quarry.Model.Bind and quarry.New
+// refuse one that declares neither quarry.TenantColumn nor quarry.Global
+// with quarry.ErrTenancyUndeclared, so a multi-tenant application fails
+// at startup rather than serve a table whose tenant column it forgot.
+// Without it a resource may declare neither, as a single-tenant
+// application's do.
+func RequireTenancy() Option {
+	option := func(cfg *config) { cfg.requireTenancy = true }
 	return option
 }
 
@@ -361,6 +374,7 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 	}
 	p := sqlexec.Provider(sqlConfig)
 	p.DB = database{DB: p.DB}
+	p.RequireTenancy = cfg.requireTenancy
 	return p, nil
 }
 

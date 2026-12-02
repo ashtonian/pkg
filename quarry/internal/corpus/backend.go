@@ -128,6 +128,11 @@ type Variant struct {
 	// (quarrysql.SkipCatalogCheck, quarrypgx.SkipCatalogCheck,
 	// quarrycrdb.SkipCatalogCheck).
 	SkipCatalogCheck bool
+	// RequireTenancy opens a provider that refuses a resource declaring
+	// neither TenantColumn nor Global (quarrysql.RequireTenancy,
+	// quarrypgx.RequireTenancy, quarrycrdb.RequireTenancy,
+	// quarrymem.RequireTenancy).
+	RequireTenancy bool
 	// Reader opens a SQL provider with a reader handle on the same
 	// database, one that refuses every write (quarrysql.Reader on a
 	// query_only pool of a WAL file, quarrypgx.Reader and quarrycrdb.Reader

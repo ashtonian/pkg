@@ -159,7 +159,7 @@ On every engine, the corpus (`internal/corpus/conditional.go`) holds `Conditiona
 - **A list that names facets is 422 E2067 "serves no facets"**: the resource does not declare `quarry.OperationFacets`.
 - **A request is 400 E2102**: the client sent `Prefer: handling=strict` with a preference the route does not apply, named in `details.tokens`.
 - **A 500 E2120 or E2121 from a schema route**: a document that does not encode (a `CustomizeSchemas` hook or a custom type) or a view function that failed; the binding's reporter receives the cause.
-- **A 500 E2122 from a resource's route**: `scopeOf` named a tenant and the resource declares neither `quarry.TenantColumn` nor `quarry.Global`; nothing ran, and the binding's reporter receives `quarry.ErrTenantUnbound` naming the table. Declare the resource's tenancy, or leave `Scope.Tenant` empty in a single-tenant server ([tenancy](../docs/schema-configuration.md#tenancy)).
+- **A 500 E2122 from a resource's route**: `scopeOf` named a tenant and the resource declares neither `quarry.TenantColumn` nor `quarry.Global`; nothing ran, and the binding's reporter receives `quarry.ErrTenantUnbound` naming the table. Declare the resource's tenancy, or leave `Scope.Tenant` empty in a single-tenant server ([tenancy](../docs/schema-configuration.md#tenancy)). A provider opened with `RequireTenancy()` refuses such a resource at startup.
 
 ## Security
 

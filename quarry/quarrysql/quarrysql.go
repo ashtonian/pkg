@@ -130,10 +130,11 @@ const savepoint = "quarrysql_update"
 type Option func(*options)
 
 type options struct {
-	settle   time.Duration
-	catalog  time.Duration
-	skip     bool
-	observer quarry.Observer
+	settle         time.Duration
+	catalog        time.Duration
+	skip           bool
+	requireTenancy bool
+	observer       quarry.Observer
 	// reader is Reader's database, readerSet whether Reader was given.
 	reader    *sql.DB
 	readerSet bool
@@ -176,6 +177,18 @@ func CatalogTimeout(d time.Duration) Option {
 // the declared constraint or the key.
 func SkipCatalogCheck() Option {
 	option := func(o *options) { o.skip = true }
+	return option
+}
+
+// RequireTenancy holds every resource built on the provider to a tenancy
+// decision: quarry.Definition.Bind, quarry.Model.Bind and quarry.New
+// refuse one that declares neither quarry.TenantColumn nor quarry.Global
+// with quarry.ErrTenancyUndeclared, so a multi-tenant application fails
+// at startup rather than serve a table whose tenant column it forgot.
+// Without it a resource may declare neither, as a single-tenant
+// application's do.
+func RequireTenancy() Option {
+	option := func(o *options) { o.requireTenancy = true }
 	return option
 }
 
@@ -291,6 +304,7 @@ func newBackend(ctx context.Context, db *sql.DB, need string, opts []Option) (ba
 		}
 	}
 	p := sqlexec.Provider(cfg)
+	p.RequireTenancy = o.requireTenancy
 	return p, nil
 }
 

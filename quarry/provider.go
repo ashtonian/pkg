@@ -34,6 +34,9 @@ type Provider struct {
 	// capabilities are the operations the provider supports; the others
 	// are refused (supports).
 	capabilities backend.Capabilities
+	// requireTenancy refuses a resource that declares no tenancy at Bind
+	// (backend.Provider.RequireTenancy).
+	requireTenancy bool
 	// catalog checks the resources against the database's catalog
 	// (Check); nil for a database quarry reads no catalog of.
 	catalog *catalog
@@ -42,7 +45,7 @@ type Provider struct {
 // NewProvider is for quarry's provider packages, which open a provider for
 // an application (quarrysql.New, quarrypgx.New).
 func NewProvider(p backend.Provider) *Provider {
-	provider := &Provider{name: p.Name, dialect: p.Dialect, storage: p.Storage, db: p.DB, reads: p.Reader, capabilities: p.Capabilities}
+	provider := &Provider{name: p.Name, dialect: p.Dialect, storage: p.Storage, db: p.DB, reads: p.Reader, capabilities: p.Capabilities, requireTenancy: p.RequireTenancy}
 	if provider.reads == nil {
 		provider.reads = p.DB
 	}

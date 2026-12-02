@@ -339,6 +339,7 @@ func sqlCases() []sqlCase {
 		{name: "Tenancy_EachDeclarationAnswersEachScope", covers: []Capability{Tenants}, run: tenancyEachDeclarationAnswersEachScope},
 		{name: "Tenancy_GlobalHoldsItsRelationsToTheTenant", covers: []Capability{Tenants, Includes, RelationFilters}, run: tenancyGlobalHoldsItsRelationsToTheTenant},
 		{name: "Tenancy_UnboundIsTheServers", run: tenancyUnboundIsTheServers},
+		{name: "Tenancy_RequiredRefusesTheUndeclared", covers: []Capability{Tenants}, run: tenancyRequiredRefusesTheUndeclared},
 
 		{name: "In_TransactionsOfItsProvider", covers: []Capability{ProviderTx, ApplicationTx}, run: inTransactionsOfItsProvider},
 		{name: "OneSnapshot_ListsInTransactionsThatHoldOne", covers: []Capability{OneSnapshot}, run: oneSnapshotListsInTransactionsThatHoldOne},

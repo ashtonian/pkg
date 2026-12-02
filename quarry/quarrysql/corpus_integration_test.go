@@ -62,6 +62,9 @@ func openCorpusDB(t testing.TB, v corpus.Variant) (backend.Provider, *sql.DB) {
 	if v.SkipCatalogCheck {
 		opts = append(opts, quarrysql.SkipCatalogCheck())
 	}
+	if v.RequireTenancy {
+		opts = append(opts, quarrysql.RequireTenancy())
+	}
 	p, err := quarrysql.NewBackend(t.Context(), db, opts...)
 	require.NoError(t, err)
 	return p, db
