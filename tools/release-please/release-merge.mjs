@@ -142,7 +142,7 @@ async function main() {
     } catch (err) {
       console.log(`  (listing them failed: ${err.message.split('\n')[0]}; run git log --first-parent ${result.target}..${onto})`);
     }
-    console.log(`Add them to those versions' GitHub release notes and CHANGELOG.md sections in a docs pull request (CONTRIBUTING.md, Releases). If one is a feature or a breaking change a version's bump does not cover, retract that version in its module's go.mod (and for parse, npm deprecate @ashtonian/parse@<version> "<reason>") and release the next. The release-sums job of the merge's release-please run checks its go.work.sum before CI runs: gh run list -R ${args.repo} -w release-please.yml -c ${merge}`);
+    console.log(`Add them to those versions' GitHub release notes and CHANGELOG.md sections in a docs pull request (CONTRIBUTING.md, Releases). If one is a feature or a breaking change a version's bump does not cover, retract that version in its module's go.mod (and for quarry, npm deprecate @ashtonian/quarry@<version> "<reason>") and release the next. The release-sums job of the merge's release-please run checks its go.work.sum before CI runs: gh run list -R ${args.repo} -w release-please.yml -c ${merge}`);
     process.exitCode = 3;
     return;
   }

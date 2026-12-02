@@ -6,7 +6,7 @@ import { FileNotFoundError } from 'release-please/build/src/errors/index.js';
 import { mergeUpdates } from 'release-please/build/src/updaters/composite.js';
 import { TagName } from 'release-please/build/src/util/tag-name.js';
 import { Version } from 'release-please/build/src/version.js';
-import { goModSum, parseGoMod } from './gomod.mjs';
+import { parseGoMod, parseGoWork } from './gomod.mjs';
 import { runnerManifest } from './manifest.mjs';
 
 const quiet = { debug() {}, info() {}, warn() {}, error() {}, trace() {} };
@@ -73,25 +73,31 @@ async function load(commits = [], unreleased = []) {
   return { manifest: loaded, github, warned };
 }
 
-// A parse feature on the working tree, run through release-please's own
-// Manifest with the runner's plugins: the linked group releases at parse's
-// next minor version in one release PR, whose go.mod files pin parse and
-// the pgx transport at it, whose go.work replaces the transport at it with
-// the workspace's copy, and whose go.work.sum gains the one line the go
-// command will check. A module the manifest lists that has no release yet
-// (the transport and the CockroachDB provider before their first) releases
-// with the group: release-please takes its manifest version for its latest
-// release, and the group's next version for its first tag.
-for (const unreleased of [[], ['parse/internal/pgxconn', 'parse/parsecrdb']]) {
-  const name = unreleased.length === 0 ? 'every module released before' : `${unreleased.join(' and ')} released for the first time`;
-  test(`the runner builds one release PR whose go.work.sum holds the line its go.mod pins require, ${name}`, async () => {
+// A quarry feature on the working tree, run through release-please's own
+// Manifest with the runner's plugins: the linked group releases at quarry's
+// next minor version in one release PR, whose go.mod files pin quarry, its
+// Go client and the pgx transport at it, and whose go.work replaces each of
+// those at it with the workspace's copy, so the go command checks no go.mod
+// of theirs and go.work.sum gains no line. A module the manifest lists that
+// has no release yet releases with the group: release-please takes its
+// manifest version for its latest release, and the group's next version for
+// its first tag. That holds for a module joining a released group and for
+// the group's first release, when no module of it has a tag.
+const GROUP = ['quarry', 'quarry/client', 'quarry/client/quarryclient', 'quarry/internal/pgxconn', 'quarry/quarrycrdb', 'quarry/quarrymem', 'quarry/quarrypgx', 'quarry/quarrysql'];
+const firstReleases = [
+  { name: 'every module released before', unreleased: [] },
+  { name: 'quarry/quarrycrdb joining the group', unreleased: ['quarry/quarrycrdb'] },
+  { name: 'the group released for the first time', unreleased: GROUP },
+];
+for (const { name, unreleased } of firstReleases) {
+  test(`the runner builds one release PR that moves the group's pins and leaves go.work.sum alone, ${name}`, async () => {
     await releasesTheGroup(unreleased);
   });
 }
 
 async function releasesTheGroup(unreleased) {
   const { manifest, github, warned } = await load([
-    { sha: 'b'.repeat(40), message: 'feat(parse): a capability (#2)', files: ['parse/capability.go'] },
+    { sha: 'b'.repeat(40), message: 'feat(quarry): a capability (#2)', files: ['quarry/capability.go'] },
   ], unreleased);
   assert.deepEqual(warned, [], 'the config names every plugin');
 
@@ -100,31 +106,30 @@ async function releasesTheGroup(unreleased) {
   assert.equal(pullRequests.length, 1);
   const [pr] = pullRequests;
   assert.equal(pr.title.toString(), 'chore: release main');
-  const parse = Version.parse(released.parse);
-  const next = `${parse.major}.${parse.minor + 1}.0`;
-  const group = ['parse', 'parse/internal/pgxconn', 'parse/parsecrdb', 'parse/parsememory', 'parse/parsepgx', 'parse/parsesql'];
+  const quarry = Version.parse(released.quarry);
+  const next = `${quarry.major}.${quarry.minor + 1}.0`;
   // The release PR's releases are the tags release-please cuts once it
   // merges, each a component at its version.
   const releases = pr.body.releaseData.map(release => `${release.component} ${release.version}`).sort();
-  assert.deepEqual(releases, group.map(path => `${path} ${next}`));
+  assert.deepEqual(releases, GROUP.map(path => `${path} ${next}`));
   const changes = await github.buildChangeSet(mergeUpdates(pr.updates), 'main');
   const content = path => changes.get(path)?.content ?? tree(path);
 
   const manifestAfter = JSON.parse(content('.release-please-manifest.json'));
   const releasedNow = Object.keys(released).filter(path => manifestAfter[path] !== released[path]).sort();
-  assert.deepEqual(releasedNow, group);
+  assert.deepEqual(releasedNow, GROUP);
   for (const path of releasedNow) assert.equal(manifestAfter[path], next, path);
-  for (const path of ['parse/internal/pgxconn', 'parse/parsecrdb', 'parse/parsememory', 'parse/parsepgx', 'parse/parsesql']) {
-    assert.equal(parseGoMod(content(`${path}/go.mod`), `${path}/go.mod`).requires.get('github.com/ashtonian/pkg/parse'), `v${next}`, path);
+  for (const path of ['quarry/internal/pgxconn', 'quarry/quarrycrdb', 'quarry/quarrymem', 'quarry/quarrypgx', 'quarry/quarrysql']) {
+    assert.equal(parseGoMod(content(`${path}/go.mod`), `${path}/go.mod`).requires.get('github.com/ashtonian/pkg/quarry'), `v${next}`, path);
   }
-  for (const path of ['parse/parsecrdb', 'parse/parsepgx']) {
-    assert.equal(parseGoMod(content(`${path}/go.mod`), `${path}/go.mod`).requires.get('github.com/ashtonian/pkg/parse/internal/pgxconn'), `v${next}`, path);
+  for (const path of ['quarry/quarrycrdb', 'quarry/quarrypgx']) {
+    assert.equal(parseGoMod(content(`${path}/go.mod`), `${path}/go.mod`).requires.get('github.com/ashtonian/pkg/quarry/internal/pgxconn'), `v${next}`, path);
   }
-  assert.match(content('go.work'), new RegExp(`^replace github\\.com/ashtonian/pkg/parse/internal/pgxconn v${next.replaceAll('.', '\\.')} => \\./parse/internal/pgxconn `, 'm'));
-  const was = new Set(tree('go.work.sum').split('\n').filter(Boolean));
-  const now = content('go.work.sum').split('\n').filter(Boolean);
-  assert.deepEqual(now.filter(line => !was.has(line)), [`github.com/ashtonian/pkg/parse v${next}/go.mod ${goModSum(content('parse/go.mod'))}`]);
-  assert.deepEqual([...was].filter(line => !now.includes(line)), []);
+  assert.equal(parseGoMod(content('quarry/client/quarryclient/go.mod'), 'quarry/client/quarryclient/go.mod').requires.get('github.com/ashtonian/pkg/quarry/client'), `v${next}`);
+  const work = parseGoWork(content('go.work'), 'go.work');
+  const replaced = work.replaces.map(r => `${r.path} ${r.version} => ${r.dir}`).sort();
+  assert.deepEqual(replaced, ['quarry', 'quarry/client', 'quarry/internal/pgxconn'].map(path => `github.com/ashtonian/pkg/${path} v${next} => ./${path}`));
+  assert.equal(changes.get('go.work.sum'), undefined, 'the release PR leaves go.work.sum alone');
 }
 
 // A release PR's go.work.sum lines are computed from main's go.mod files as

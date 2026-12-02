@@ -28,9 +28,9 @@ CHECKS = {
     "jsonvalue-release-check": ("jsonvalue/", "tools/check-jsonvalue-release.sh"),
     "gowalker-release-check": ("gowalker/", "tools/check-gowalker-release.sh"),
     "httpx-release-check": ("httpx/", "tools/check-httpx-release.sh"),
-    "parse-release-check": ("parse/", "tools/check-parse-release.sh"),
-    "parse-client-release-check": ("parse/client/", "tools/check-parse-client-release.sh"),
-    "parse-client-resource-release-check": ("parse/client/resource/", "tools/check-parse-client-resource-release.sh"),
+    "quarry-release-check": ("quarry/", "tools/check-quarry-release.sh"),
+    "quarry-client-release-check": ("quarry/client/", "tools/check-quarry-client-release.sh"),
+    "quarryclient-release-check": ("quarry/client/quarryclient/", "tools/check-quarryclient-release.sh"),
     # The cookbook replaces both config modules with their working trees.
     "cookbook-check": ("config/",),
     "tool-check": (ARCHIVE_TOOLING,),
@@ -38,27 +38,27 @@ CHECKS = {
     "release-please-check": ("tools/release-please/", "tools/check-pnpm"),
     # The documentation check reads every module's Markdown, API and comments,
     # the workspace's and those kept out of it.
-    "docs-check": ("config/", "gitx/", "gowalker/", "httpx/", "jsonvalue/", "onepassword/", "parse/", "process/",
+    "docs-check": ("config/", "gitx/", "gowalker/", "httpx/", "jsonvalue/", "onepassword/", "quarry/", "process/",
                    "state/", "tools/doccheck/", "tools/modarchive/"),
 }
 # Modules nested in another module's directory are not part of its archive,
 # nor of a replacement by its directory.
 NESTED = {
     "config-release-check": ("config/kongprovider/", "config/examples/cookbook/"),
-    "parse-release-check": ("parse/examples/server/", "parse/client/"),
-    "parse-client-release-check": ("parse/client/resource/",),
+    "quarry-release-check": ("quarry/examples/server/", "quarry/client/"),
+    "quarry-client-release-check": ("quarry/client/quarryclient/",),
 }
 # Prose outside every module, and the scripts only their own job runs: the
-# parse benchmarks' and the SDK's.
-UNCHECKED = {"CONTRIBUTING.md", "README.md", "tools/bench-parse.sh"}
-SDK_TOOLING = "tools/check-parse-sdk-"
+# quarry benchmarks' and the SDK's.
+UNCHECKED = {"CONTRIBUTING.md", "README.md", "tools/bench-quarry.sh"}
+SDK_TOOLING = "tools/check-quarry-sdk-"
 # Each toolchain input selects all lint packages.
 LINT_CONFIG = {".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"}
-# Jobs that validate a change, as ci.yml names them. parse-benchmarks records
+# Jobs that validate a change, as ci.yml names them. quarry-benchmarks records
 # main's benchmarks and validates nothing, so acceptance does not require it.
-VALIDATION_JOBS = ("test", "test-darwin", "parse-postgres", "parse-cockroach", "parse-example", "cookbook-postgres", "parse-sdk",
+VALIDATION_JOBS = ("test", "test-darwin", "quarry-postgres", "quarry-cockroach", "quarry-example", "cookbook-postgres", "quarry-sdk",
                    "minimum-go", "modules", "lint")
-JOBS = VALIDATION_JOBS + ("parse-benchmarks",)
+JOBS = VALIDATION_JOBS + ("quarry-benchmarks",)
 
 
 def reads(check, path):

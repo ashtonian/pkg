@@ -15,7 +15,7 @@ import { FIRST_PARENT, FirstParentLinkedVersions, FirstParentPlugin, registerFir
 const github = { repository: { owner: 'o', repo: 'r', defaultBranch: 'main' } };
 const quiet = { debug() {}, info() {}, warn() {}, error() {}, trace() {} };
 
-function plugin(history, repositoryConfig = { parse: {} }) {
+function plugin(history, repositoryConfig = { quarry: {} }) {
   registerFirstParent(history);
   return buildPlugin({ type: FIRST_PARENT, github, targetBranch: 'main', repositoryConfig, manifestPath: '.release-please-manifest.json' });
 }
@@ -32,10 +32,10 @@ test('a config naming first-parent builds the plugin over the history', () => {
 });
 
 test('the commits it keeps carry breaking notes escaped for Markdown', () => {
-  const history = { mergeOf: new Map([['b1', 'm1']]), messageOf: new Map([['m1', 'feat(parse)!: keys (#361)']]) };
+  const history = { mergeOf: new Map([['b1', 'm1']]), messageOf: new Map([['m1', 'feat(quarry)!: keys (#361)']]) };
   const commits = parsed([
-    ['m1', 'feat(parse)!: keys (#361)'],
-    ['b1', 'feat(parse)!: list keys\n\nBREAKING CHANGE: include=<key> is E2083.'],
+    ['m1', 'feat(quarry)!: keys (#361)'],
+    ['b1', 'feat(quarry)!: list keys\n\nBREAKING CHANGE: include=<key> is E2083.'],
   ]);
 
   const kept = plugin(history).processCommits(commits);
@@ -44,12 +44,12 @@ test('the commits it keeps carry breaking notes escaped for Markdown', () => {
 });
 
 test("release-please's own parse of a merge with trailers folds the branch into its header", () => {
-  const subject = 'fix(parse): tidy reader (#260)';
+  const subject = 'fix(quarry): tidy reader (#260)';
   const message = `${subject}\n\nCo-authored-by: Pat <pat@example.com>`;
   const history = { mergeOf: new Map([['b1', 'm1']]), messageOf: new Map([['m1', message]]) };
   const commits = parsed([
     ['m1', message],
-    ['b1', 'feat(parse)!: add Stream\n\nBREAKING CHANGE: Reader is gone.\n\nCloses #5'],
+    ['b1', 'feat(quarry)!: add Stream\n\nBREAKING CHANGE: Reader is gone.\n\nCloses #5'],
   ]);
 
   const kept = plugin(history).processCommits(commits);
@@ -68,9 +68,9 @@ test("release-please's own parse of a merge with trailers folds the branch into 
 // The parser collapses the whitespace in a header, so the merge's entry is
 // found by the header it makes of the subject, not by the subject's text.
 test("a merge subject the parser respaces still finds its entry", () => {
-  const subject = 'fix(parse):  tidy reader (#260)';
+  const subject = 'fix(quarry):  tidy reader (#260)';
   const history = { mergeOf: new Map([['b1', 'm1']]), messageOf: new Map([['m1', subject]]) };
-  const commits = parsed([['m1', subject], ['b1', 'feat(parse): add Stream']]);
+  const commits = parsed([['m1', subject], ['b1', 'feat(quarry): add Stream']]);
 
   const kept = plugin(history).processCommits(commits);
 
@@ -80,33 +80,33 @@ test("a merge subject the parser respaces still finds its entry", () => {
 test('a raised type warns once a run, however many paths the merge reaches', async () => {
   const warnings = [];
   const logger = { ...quiet, warn: message => warnings.push(message) };
-  const subject = 'fix(parse): tidy reader (#260)';
+  const subject = 'fix(quarry): tidy reader (#260)';
   const history = { mergeOf: new Map([['b1', 'm1']]), messageOf: new Map([['m1', subject]]) };
-  const built = new FirstParentPlugin(github, 'main', { parse: {}, 'parse/sdk': {} }, history, logger);
-  const raw = [{ sha: 'm1', message: subject, files: [] }, { sha: 'b1', message: 'feat(parse): add Stream', files: [] }];
-  await built.preconfigure({}, { parse: raw, 'parse/sdk': raw }, {});
+  const built = new FirstParentPlugin(github, 'main', { quarry: {}, 'quarry/sdk': {} }, history, logger);
+  const raw = [{ sha: 'm1', message: subject, files: [] }, { sha: 'b1', message: 'feat(quarry): add Stream', files: [] }];
+  await built.preconfigure({}, { quarry: raw, 'quarry/sdk': raw }, {});
 
-  for (let path = 0; path < 2; path++) built.processCommits(parsed([['m1', subject], ['b1', 'feat(parse): add Stream']]));
+  for (let path = 0; path < 2; path++) built.processCommits(parsed([['m1', subject], ['b1', 'feat(quarry): add Stream']]));
 
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /counts as feat/);
 });
 
-// parse/client was split out of parse: what changed it before the split
-// shipped in parse's releases.
+// quarry/client was split out of quarry: what changed it before the split
+// shipped in quarry's releases.
 test('a release path lists nothing from before it joined the config', async () => {
   const history = {
     mergeOf: new Map([['b0', 'm0'], ['b2', 'm2']]),
-    messageOf: new Map([['m0', 'feat(parse)!: wire (#1)'], ['m2', 'feat(parse/client)!: its own module (#3)']]),
+    messageOf: new Map([['m0', 'feat(quarry)!: wire (#1)'], ['m2', 'feat(quarry/client)!: its own module (#3)']]),
     positionOf: new Map([['m0', 0], ['c1', 1], ['m2', 2]]),
-    startOf: new Map([['parse', 'm0'], ['parse/client', 'm2']]),
+    startOf: new Map([['quarry', 'm0'], ['quarry/client', 'm2']]),
   };
-  const built = new FirstParentPlugin(github, 'main', { parse: {}, 'parse/client': {} }, history, quiet);
-  const old = [['m0', 'feat(parse)!: wire (#1)'], ['b0', 'feat(parse)!: wire\n\nBREAKING CHANGE: the old wire.'], ['c1', 'fix(parse/client): direct push']];
-  const split = [['m2', 'feat(parse/client)!: its own module (#3)'], ['b2', 'feat(parse/client)!: split\n\nBREAKING CHANGE: a module now.']];
-  const newer = [['n1', 'fix(parse/client): after the history read']];
+  const built = new FirstParentPlugin(github, 'main', { quarry: {}, 'quarry/client': {} }, history, quiet);
+  const old = [['m0', 'feat(quarry)!: wire (#1)'], ['b0', 'feat(quarry)!: wire\n\nBREAKING CHANGE: the old wire.'], ['c1', 'fix(quarry/client): direct push']];
+  const split = [['m2', 'feat(quarry/client)!: its own module (#3)'], ['b2', 'feat(quarry/client)!: split\n\nBREAKING CHANGE: a module now.']];
+  const newer = [['n1', 'fix(quarry/client): after the history read']];
   const raw = list => list.map(([sha, message]) => ({ sha, message, files: [] }));
-  await built.preconfigure({}, { parse: raw(old), 'parse/client': raw([...newer, ...split, ...old]) }, {});
+  await built.preconfigure({}, { quarry: raw(old), 'quarry/client': raw([...newer, ...split, ...old]) }, {});
 
   const client = built.processCommits(parsed([...newer, ...split, ...old]));
   const parse = built.processCommits(parsed(old));
@@ -137,31 +137,31 @@ test('paths sharing a parse keep what the earliest start keeps, and a path with 
 // release-please keeps a header's trailing space when a body follows; the
 // subject parsed alone loses it.
 test('a merge subject with trailing space and a trailer finds its entry', () => {
-  const message = 'fix(parse): tidy reader (#260) \n\nCo-authored-by: P <p@example.com>';
+  const message = 'fix(quarry): tidy reader (#260) \n\nCo-authored-by: P <p@example.com>';
   const history = { mergeOf: new Map([['b1', 'm1']]), messageOf: new Map([['m1', message]]) };
 
-  const kept = plugin(history).processCommits(parsed([['m1', message], ['b1', 'feat(parse): add Stream']]));
+  const kept = plugin(history).processCommits(parsed([['m1', message], ['b1', 'feat(quarry): add Stream']]));
 
   assert.ok(kept.every(c => c.sha === 'm1'), 'the branch commit is gone');
-  assert.equal(kept.find(c => c.message.startsWith('fix(parse)')).type, 'feat');
+  assert.equal(kept.find(c => c.message.startsWith('fix(quarry)')).type, 'feat');
 });
 
 // The subject alone parses, but the whole message, which release-please
 // parses, does not: release-please lists no entry for the merge, which must
 // not read as its change missing this path.
 test("a merge whose whole message release-please can't parse keeps its branch commits", () => {
-  const message = 'fix(parse): tidy reader (#260)\n\nCloses #5\nfoo(';
+  const message = 'fix(quarry): tidy reader (#260)\n\nCloses #5\nfoo(';
   const history = { mergeOf: new Map([['b1', 'm1']]), messageOf: new Map([['m1', message]]) };
 
-  const kept = plugin(history).processCommits(parsed([['m1', message], ['b1', 'feat(parse): add Stream']]));
+  const kept = plugin(history).processCommits(parsed([['m1', message], ['b1', 'feat(quarry): add Stream']]));
 
   assert.deepEqual(kept.map(c => c.sha), ['b1']);
 });
 
 test('a merge subject the parser adds a space to still finds its entry', () => {
-  const subject = 'feat(parse):add Stream (#9)';
+  const subject = 'feat(quarry):add Stream (#9)';
   const history = { mergeOf: new Map([['b1', 'm1'], ['b2', 'm1']]), messageOf: new Map([['m1', subject]]) };
-  const commits = parsed([['m1', subject], ['b1', 'feat(parse): add Stream'], ['b2', 'fix(parse): tidy']]);
+  const commits = parsed([['m1', subject], ['b1', 'feat(quarry): add Stream'], ['b2', 'fix(quarry): tidy']]);
 
   assert.deepEqual(plugin(history).processCommits(commits).map(c => c.sha), ['m1']);
 });
@@ -169,9 +169,9 @@ test('a merge subject the parser adds a space to still finds its entry', () => {
 // GitHub's default merge message puts the pull request's title under its
 // first line; release-please lists that title as the merge's entry.
 test("GitHub's default merge message counts as the pull request's title", () => {
-  const message = 'Merge pull request #9 from a/b\n\nfeat(parse): add Stream\n\nCo-authored-by: P <p@example.com>';
+  const message = 'Merge pull request #9 from a/b\n\nfeat(quarry): add Stream\n\nCo-authored-by: P <p@example.com>';
   const history = { mergeOf: new Map([['b1', 'm1']]), messageOf: new Map([['m1', message]]) };
-  const commits = parsed([['m1', message], ['b1', 'fix(parse): add Stream']]);
+  const commits = parsed([['m1', message], ['b1', 'fix(quarry): add Stream']]);
 
   const kept = plugin(history).processCommits(commits);
 
@@ -181,21 +181,21 @@ test("GitHub's default merge message counts as the pull request's title", () => 
 // release-please lists nothing for a breaking title under GitHub's subject
 // (#381's merge, 55aac64, is one).
 test("a breaking title under GitHub's default merge subject is the merge's entry where its change reaches", async () => {
-  const message = 'Merge pull request #381 from a/b\n\nfeat(parse)!: parse/client becomes its own module';
+  const message = 'Merge pull request #381 from a/b\n\nfeat(quarry)!: quarry/client becomes its own module';
   assert.deepEqual(parseConventionalCommits([{ sha: 'm1', message, files: [] }], quiet), [], "release-please's own parse");
   const branch = [
-    ['b1', 'feat(parse)!: decode answers', ['parse/client/decode.go']],
-    ['b2', 'docs(httpx): link the parse client', ['httpx/README.md']],
+    ['b1', 'feat(quarry)!: decode answers', ['quarry/client/decode.go']],
+    ['b2', 'docs(httpx): link the quarry client', ['httpx/README.md']],
   ];
   const history = landedBatch(message, branch);
   const kept = await runPaths(history, {
-    parse: [{ sha: 'm1', message, files: ['parse/client/decode.go'] }, { sha: 'b1', message: branch[0][1], files: branch[0][2] }],
+    quarry: [{ sha: 'm1', message, files: ['quarry/client/decode.go'] }, { sha: 'b1', message: branch[0][1], files: branch[0][2] }],
     httpx: [{ sha: 'm1', message, files: ['httpx/README.md'] }, { sha: 'b2', message: branch[1][1], files: branch[1][2] }],
     gowalker: [],
   });
 
-  assert.deepEqual(kept.parse.map(c => [c.sha, c.type, c.breaking]), [['m1', 'feat', true]], 'the title, as the one entry');
-  assert.match(await notes(kept.parse), /BREAKING CHANGES[\s\S]*parse\/client becomes its own module/);
+  assert.deepEqual(kept.quarry.map(c => [c.sha, c.type, c.breaking]), [['m1', 'feat', true]], 'the title, as the one entry');
+  assert.match(await notes(kept.quarry), /BREAKING CHANGES[\s\S]*quarry\/client becomes its own module/);
   assert.deepEqual(kept.httpx.map(c => [c.sha, c.type, c.breaking]), [['m1', 'docs', false]], 'the branch decides a complete path');
   assert.deepEqual(kept.gowalker, [], 'a path the change misses lists nothing');
 });
@@ -204,14 +204,14 @@ test("a breaking title under GitHub's default merge subject is the merge's entry
 // the path's last release, parses to nothing before the title is read: as
 // does a path with no commits at all.
 test("a breaking title under GitHub's subject is the entry of a path that lists only the merge", async () => {
-  const message = 'Merge pull request #9 from a/b\n\nfeat(parse)!: stream rows';
-  const branch = [['b1', 'fix(parse): close the rows', ['parse/list.go']]];
+  const message = 'Merge pull request #9 from a/b\n\nfeat(quarry)!: stream rows';
+  const branch = [['b1', 'fix(quarry): close the rows', ['quarry/list.go']]];
   const kept = await runPaths(landedBatch(message, branch), {
-    parse: [{ sha: 'm1', message, files: ['parse/list.go'] }],
+    quarry: [{ sha: 'm1', message, files: ['quarry/list.go'] }],
     gowalker: [],
   });
 
-  assert.deepEqual(kept.parse.map(c => [c.sha, c.type, c.breaking]), [['m1', 'feat', true]]);
+  assert.deepEqual(kept.quarry.map(c => [c.sha, c.type, c.breaking]), [['m1', 'feat', true]]);
   assert.deepEqual(kept.gowalker, []);
 });
 
@@ -226,16 +226,16 @@ test("release-please parses each path's commits after preconfigure, from the obj
 });
 
 test("GitHub's default merge subject over a body that is no single conventional title keeps the branch commits", async () => {
-  const message = 'Merge pull request #9 from a/b\n\nfeat(parse)!: add Stream\nand a second line';
-  const branch = [['b1', 'feat(parse): add Stream', ['parse/stream.go']]];
-  const kept = await runPaths(landedBatch(message, branch), { parse: raw(message, branch, ['b1']) });
+  const message = 'Merge pull request #9 from a/b\n\nfeat(quarry)!: add Stream\nand a second line';
+  const branch = [['b1', 'feat(quarry): add Stream', ['quarry/stream.go']]];
+  const kept = await runPaths(landedBatch(message, branch), { quarry: raw(message, branch, ['b1']) });
 
-  assert.deepEqual(kept.parse.map(c => c.sha), ['b1']);
+  assert.deepEqual(kept.quarry.map(c => c.sha), ['b1']);
 });
 
 test("a merge whose subject release-please can't parse keeps its branch commits", () => {
   const history = { mergeOf: new Map([['b1', 'm1']]), messageOf: new Map([['m1', 'Merge pull request #1 from a/b']]) };
-  const commits = parsed([['b1', 'feat(parse): accept POST lists']]);
+  const commits = parsed([['b1', 'feat(quarry): accept POST lists']]);
 
   assert.deepEqual(plugin(history).processCommits(commits).map(c => c.sha), ['b1']);
 });
@@ -243,13 +243,13 @@ test("a merge whose subject release-please can't parse keeps its branch commits"
 test('release paths with different changelog-sections are refused', () => {
   const history = { mergeOf: new Map(), messageOf: new Map() };
   assert.throws(
-    () => plugin(history, { parse: {}, config: { changelogSections: [{ type: 'feat', section: 'Features' }] } }),
+    () => plugin(history, { quarry: {}, config: { changelogSections: [{ type: 'feat', section: 'Features' }] } }),
     /set different changelog-sections/,
   );
-  assert.ok(plugin(history, { parse: {}, config: {} }) instanceof FirstParentPlugin, 'paths that all use the defaults agree');
+  assert.ok(plugin(history, { quarry: {}, config: {} }) instanceof FirstParentPlugin, 'paths that all use the defaults agree');
   const same = [{ type: 'feat', section: 'Features' }];
   const reordered = [{ section: 'Features', type: 'feat', hidden: false }];
-  assert.ok(plugin(history, { parse: { changelogSections: same }, config: { changelogSections: reordered } }) instanceof FirstParentPlugin, 'the same sections written differently agree');
+  assert.ok(plugin(history, { quarry: { changelogSections: same }, config: { changelogSections: reordered } }) instanceof FirstParentPlugin, 'the same sections written differently agree');
 });
 
 // landedBatch is a history with one merge, m1, of subject over branch: each
@@ -332,17 +332,17 @@ test("a branch commit older than the path's last release is read from the histor
 // commits the plugin sees are not the whole change there and the subject stays
 // a floor.
 test('a branch commit release-please cannot parse keeps the merge subject a floor in its path', async () => {
-  const subject = 'feat(parse)!: stream rows (#9)';
+  const subject = 'feat(quarry)!: stream rows (#9)';
   const cases = [
-    { name: 'unparseable', missing: ['b0', 'wip', ['parse/stream.go']], floor: true },
-    { name: 'a fixup', missing: ['b0', 'fixup! test(parse): cover streaming', ['parse/stream.go']], floor: true },
+    { name: 'unparseable', missing: ['b0', 'wip', ['quarry/stream.go']], floor: true },
+    { name: 'a fixup', missing: ['b0', 'fixup! test(quarry): cover streaming', ['quarry/stream.go']], floor: true },
     { name: 'unparseable, in another path', missing: ['b0', 'wip', ['httpx/x.go']], floor: false },
   ];
   for (const tc of cases) {
-    const branch = [tc.missing, ['b1', 'test(parse): cover streaming', ['parse/stream_test.go']], ['b2', 'feat(httpx)!: x', ['httpx/x.go']]];
-    const kept = await runPaths(landedBatch(subject, branch), { parse: raw(subject, branch, ['b1']) });
+    const branch = [tc.missing, ['b1', 'test(quarry): cover streaming', ['quarry/stream_test.go']], ['b2', 'feat(httpx)!: x', ['httpx/x.go']]];
+    const kept = await runPaths(landedBatch(subject, branch), { quarry: raw(subject, branch, ['b1']) });
 
-    const [header] = kept.parse;
+    const [header] = kept.quarry;
     assert.deepEqual([header.type, header.breaking], tc.floor ? ['feat', true] : ['test', false], tc.name);
   }
 });
@@ -350,20 +350,20 @@ test('a branch commit release-please cannot parse keeps the merge subject a floo
 // #289: release-please could not parse a branch commit, so its merge's entry
 // lost the commit's BREAKING CHANGE while the job passed.
 test('a branch commit release-please cannot parse is named with its merge, unless reverted on the branch', async () => {
-  const subject = 'feat(parse)!: refuse repeated cursor members (#287)';
-  const blob = "fix(parse)!: read a BLOB as no decimal\n\nso\nparse_decimal(CAST('10.50' AS BLOB)) was '10.5'.\n\nBREAKING CHANGE: a BLOB is NULL.";
-  const branch = [['b1', 'feat(parse)!: refuse repeated members', ['parse/cursor.go']], ['b2', blob, ['parse/sqlite.go']]];
+  const subject = 'feat(quarry)!: refuse repeated cursor members (#287)';
+  const blob = "fix(quarry)!: read a BLOB as no decimal\n\nso\nparse_decimal(CAST('10.50' AS BLOB)) was '10.5'.\n\nBREAKING CHANGE: a BLOB is NULL.";
+  const branch = [['b1', 'feat(quarry)!: refuse repeated members', ['quarry/cursor.go']], ['b2', blob, ['quarry/sqlite.go']]];
   const run = async history => {
     const warnings = [];
-    const built = new FirstParentPlugin(github, 'main', { parse: {} }, history, { ...quiet, warn: m => warnings.push(m) });
+    const built = new FirstParentPlugin(github, 'main', { quarry: {} }, history, { ...quiet, warn: m => warnings.push(m) });
     const commits = raw(subject, branch, ['b1', 'b2']);
-    await built.preconfigure({}, { parse: commits }, {});
+    await built.preconfigure({}, { quarry: commits }, {});
     built.processCommits(parseConventionalCommits(commits, quiet));
     return warnings;
   };
 
   assert.deepEqual(await run(landedBatch(subject, branch)), [
-    `m1 (${subject}) is missing what release-please cannot read of its branch commit b2 (fix(parse)!: read a BLOB as no decimal): ` +
+    `m1 (${subject}) is missing what release-please cannot read of its branch commit b2 (fix(quarry)!: read a BLOB as no decimal): ` +
       "release-please cannot parse it (unexpected token '(' at 4:19, valid tokens [)]), so the release notes get none of its type, BREAKING CHANGE notes or issue references",
   ]);
   const reverted = { ...landedBatch(subject, branch), revertedWithin: new Set(['b2']) };
@@ -371,38 +371,38 @@ test('a branch commit release-please cannot parse is named with its merge, unles
 });
 
 test("a branch commit touching only a path's exclude-paths leaves it complete", async () => {
-  const subject = 'feat(parse)!: stream rows (#9)';
+  const subject = 'feat(quarry)!: stream rows (#9)';
   const branch = [
-    ['b0', 'wip', ['parse/testdata/rows.json']],
-    ['b1', 'test(parse): cover streaming', ['parse/stream_test.go']],
+    ['b0', 'wip', ['quarry/testdata/rows.json']],
+    ['b1', 'test(quarry): cover streaming', ['quarry/stream_test.go']],
     ['b2', 'feat(httpx)!: x', ['httpx/x.go']],
   ];
-  const config = { parse: { excludePaths: ['parse/testdata'] }, httpx: {} };
+  const config = { quarry: { excludePaths: ['quarry/testdata'] }, httpx: {} };
 
-  const kept = await runPaths(landedBatch(subject, branch), { parse: raw(subject, branch, ['b1']) }, config);
+  const kept = await runPaths(landedBatch(subject, branch), { quarry: raw(subject, branch, ['b1']) }, config);
 
-  assert.deepEqual([kept.parse[0].type, kept.parse[0].breaking], ['test', false]);
+  assert.deepEqual([kept.quarry[0].type, kept.quarry[0].breaking], ['test', false]);
 });
 
 // Two paths with the same commits share a parse, so the merge must be
 // complete in both, and an unlisted branch commit counts only when it touches
-// both: one touching only parse/sdk leaves parse/sdk incomplete.
+// both: one touching only quarry/sdk leaves quarry/sdk incomplete.
 test('paths with the same commits count a merge as complete only when it is in each', async () => {
-  const subject = 'feat(parse)!: stream rows (#9)';
+  const subject = 'feat(quarry)!: stream rows (#9)';
   const cases = [
-    { name: 'unparseable', other: ['b0', 'wip', ['parse/sdk/c.go']] },
-    { name: 'older than the release', other: ['b0', 'fix(parse/sdk): close streams\n\nBREAKING CHANGE: Close returns an error.', ['parse/sdk/c.go']] },
+    { name: 'unparseable', other: ['b0', 'wip', ['quarry/sdk/c.go']] },
+    { name: 'older than the release', other: ['b0', 'fix(quarry/sdk): close streams\n\nBREAKING CHANGE: Close returns an error.', ['quarry/sdk/c.go']] },
   ];
   for (const tc of cases) {
-    const branch = [['b1', 'test(parse): cover streaming', ['parse/a_test.go', 'parse/sdk/b_test.go']], tc.other, ['b2', 'feat!: x', ['x/y.go']]];
+    const branch = [['b1', 'test(quarry): cover streaming', ['quarry/a_test.go', 'quarry/sdk/b_test.go']], tc.other, ['b2', 'feat!: x', ['x/y.go']]];
     const listed = raw(subject, branch, ['b1']);
 
-    const kept = await runPaths(landedBatch(subject, branch), { parse: listed, 'parse/sdk': listed });
+    const kept = await runPaths(landedBatch(subject, branch), { quarry: listed, 'quarry/sdk': listed });
 
-    for (const path of ['parse', 'parse/sdk']) {
+    for (const path of ['quarry', 'quarry/sdk']) {
       const [header] = kept[path];
       assert.deepEqual([header.type, header.breaking], ['feat', true], `${tc.name}: ${path}`);
-      assert.deepEqual(header.notes.map(n => n.text), ['stream rows (#9)'], `${tc.name}: ${path} takes no note from parse/sdk alone`);
+      assert.deepEqual(header.notes.map(n => n.text), ['stream rows (#9)'], `${tc.name}: ${path} takes no note from quarry/sdk alone`);
     }
   }
 });
@@ -419,8 +419,8 @@ test('without preconfigure, each merge counts at least as its subject, with a wa
   assert.match(warnings.join('\n'), /no release path has these commits/);
 });
 
-// A pull request batching a breaking httpx change with a fix to parse, which
-// releases with parse/parsesql at one version; parse/parsesql gained only a
+// A pull request batching a breaking httpx change with a fix to quarry, which
+// releases with quarry/quarrysql at one version; quarry/quarrysql gained only a
 // test, which cuts no release of its own. Returns the version each path's
 // release pull request gets, and what the plugins warned.
 async function linkedRelease(linkedPlugin) {
@@ -429,20 +429,20 @@ async function linkedRelease(linkedPlugin) {
   const subject = 'feat(httpx)!: batch (#400)';
   const branch = [
     ['b1', 'feat(httpx)!: negotiate codecs', ['httpx/codec.go']],
-    ['b2', 'fix(parse): close the rows', ['parse/list.go']],
-    ['b3', 'test(parse/parsesql): check the README', ['parse/parsesql/readme_test.go']],
+    ['b2', 'fix(quarry): close the rows', ['quarry/list.go']],
+    ['b3', 'test(quarry/quarrysql): check the README', ['quarry/quarrysql/readme_test.go']],
   ];
   const history = landedBatch(subject, branch);
   const release = { releaseType: 'go', bumpMinorPreMajor: true, includeComponentInTag: true, tagSeparator: '/' };
   const config = {
     httpx: { ...release, component: 'httpx' },
-    parse: { ...release, component: 'parse', excludePaths: ['parse/parsesql'] },
-    'parse/parsesql': { ...release, component: 'parse/parsesql' },
+    quarry: { ...release, component: 'quarry', excludePaths: ['quarry/quarrysql'] },
+    'quarry/quarrysql': { ...release, component: 'quarry/quarrysql' },
   };
   const commitsByPath = {
     httpx: raw(subject, branch, ['b1']),
-    parse: raw(subject, branch, ['b2']),
-    'parse/parsesql': raw(subject, branch, ['b3']),
+    quarry: raw(subject, branch, ['b2']),
+    'quarry/quarrysql': raw(subject, branch, ['b3']),
   };
   const releasesByPath = Object.fromEntries(Object.keys(config).map(path => [path, {
     tag: new TagName(Version.parse('0.18.0'), config[path].component, '/', true), sha: 'r0', notes: '',
@@ -452,7 +452,7 @@ async function linkedRelease(linkedPlugin) {
     strategiesByPath[path] = await buildStrategy({ ...config[path], github, path, targetBranch: 'main' });
   }
   const firstParent = new FirstParentPlugin(github, 'main', config, history, logger);
-  const linked = new LinkedVersions(github, 'main', config, 'parse', ['parse', 'parse/parsesql'], { merge: false, logger: quiet });
+  const linked = new LinkedVersions(github, 'main', config, 'quarry', ['quarry', 'quarry/quarrysql'], { merge: false, logger: quiet });
   const strategies = await firstParent.preconfigure(strategiesByPath, commitsByPath, releasesByPath);
   const configured = await linkedPlugin(linked, firstParent).preconfigure(strategies, commitsByPath, releasesByPath);
   const versions = {};
@@ -464,34 +464,34 @@ async function linkedRelease(linkedPlugin) {
   return { versions, warned };
 }
 
-// first-parent releases httpx as the breaking change and parse as the fix
-// its branch holds there, and the linked group follows parse:
-// parse/parsesql's test cuts no release, so linked-versions appends the
+// first-parent releases httpx as the breaking change and quarry as the fix
+// its branch holds there, and the linked group follows quarry:
+// quarry/quarrysql's test cuts no release, so linked-versions appends the
 // commit that releases it at the group's version, which first-parent still
 // finds the path's commits beside. linked-versions alone reads the merge's
-// "!" among the raw commits: it releases parse as a breaking change, and
-// counts parse/parsesql as releasing, so it adds no commit there, and
+// "!" among the raw commits: it releases quarry as a breaking change, and
+// counts quarry/quarrysql as releasing, so it adds no commit there, and
 // first-parent's notes for it are empty: the group splits.
 test('a linked group takes the version first-parent gives its members', async () => {
   const followed = await linkedRelease((linked, firstParent) => new FirstParentLinkedVersions(linked, firstParent));
-  assert.deepEqual(followed.versions, { httpx: '0.19.0', parse: '0.18.1', 'parse/parsesql': '0.18.1' });
+  assert.deepEqual(followed.versions, { httpx: '0.19.0', quarry: '0.18.1', 'quarry/quarrysql': '0.18.1' });
   assert.deepEqual(followed.warned.filter(w => w.includes('no release path')), []);
   const unprocessed = await linkedRelease(linked => linked);
-  assert.deepEqual(unprocessed.versions, { httpx: '0.19.0', parse: '0.19.0', 'parse/parsesql': undefined }, 'linked-versions alone reads the raw commits');
+  assert.deepEqual(unprocessed.versions, { httpx: '0.19.0', quarry: '0.19.0', 'quarry/quarrysql': undefined }, 'linked-versions alone reads the raw commits');
 });
 
 test('the runner links versions through first-parent', () => {
-  const firstParent = new FirstParentPlugin(github, 'main', { parse: {} }, { mergeOf: new Map(), messageOf: new Map() }, quiet);
-  const linked = new LinkedVersions(github, 'main', { parse: {} }, 'g', ['parse'], { merge: false, logger: quiet });
+  const firstParent = new FirstParentPlugin(github, 'main', { quarry: {} }, { mergeOf: new Map(), messageOf: new Map() }, quiet);
+  const linked = new LinkedVersions(github, 'main', { quarry: {} }, 'g', ['quarry'], { merge: false, logger: quiet });
   const wrapped = new FirstParentLinkedVersions(linked, firstParent);
   assert.ok(wrapped instanceof LinkedVersions);
-  assert.deepEqual([wrapped.groupName, [...wrapped.components], wrapped.merge], ['g', ['parse'], false]);
+  assert.deepEqual([wrapped.groupName, [...wrapped.components], wrapped.merge], ['g', ['quarry'], false]);
 });
 
 test('the runner runs first-parent first and go-work-sum last, adding either the config does not name', () => {
-  const firstParent = new FirstParentPlugin(github, 'main', { parse: {} }, { mergeOf: new Map(), messageOf: new Map() }, quiet);
-  const goWorkSum = new GoWorkSumPlugin(github, 'main', { parse: {} }, quiet);
-  const linked = new LinkedVersions(github, 'main', { parse: {} }, 'g', ['parse'], { merge: false, logger: quiet });
+  const firstParent = new FirstParentPlugin(github, 'main', { quarry: {} }, { mergeOf: new Map(), messageOf: new Map() }, quiet);
+  const goWorkSum = new GoWorkSumPlugin(github, 'main', { quarry: {} }, quiet);
+  const linked = new LinkedVersions(github, 'main', { quarry: {} }, 'g', ['quarry'], { merge: false, logger: quiet });
   const other = { run: async candidates => candidates };
   const build = { [FIRST_PARENT]: () => firstParent, [GO_WORK_SUM]: () => goWorkSum };
 

@@ -41,18 +41,18 @@ function keep(commits, merges, extra = {}) {
 }
 
 test('a pull request counts once, as its merge', () => {
-  const merge = commit('m1', 'feat(parse): report schema errors (#255)');
-  const branch = [commit('b1', 'feat(parse): report schema errors'), commit('b2', 'docs(parse): describe the hook')];
-  const direct = commit('d1', 'fix(parse): a commit pushed to main');
+  const merge = commit('m1', 'feat(quarry): report schema errors (#255)');
+  const branch = [commit('b1', 'feat(quarry): report schema errors'), commit('b2', 'docs(quarry): describe the hook')];
+  const direct = commit('d1', 'fix(quarry): a commit pushed to main');
 
-  const kept = keep([merge, ...branch, direct], { m1: ['feat(parse): report schema errors (#255)', 'b1', 'b2'] });
+  const kept = keep([merge, ...branch, direct], { m1: ['feat(quarry): report schema errors (#255)', 'b1', 'b2'] });
 
   assert.deepEqual(kept.map(c => c.sha), ['m1', 'd1']);
 });
 
 test('a branch commit stays when release-please cannot parse its merge', () => {
   // A message of only GitHub's default first line parses to no entry.
-  const branch = commit('b1', 'feat(parse): accept POST lists');
+  const branch = commit('b1', 'feat(quarry): accept POST lists');
 
   const kept = keep([branch], { m1: ['Merge pull request #1 from a/b', 'b1'] }, { unparsed: ['m1'] });
 
@@ -64,13 +64,13 @@ test('a branch commit stays when release-please cannot parse its merge', () => {
 test("a branch commit goes when its merge's change does not reach this path", () => {
   const reverted = commit('b1', 'fix(httpx): temporary hack');
 
-  const kept = keep([reverted], { m1: ['feat(parse): x (#270)', 'b1'] });
+  const kept = keep([reverted], { m1: ['feat(quarry): x (#270)', 'b1'] });
 
   assert.deepEqual(kept, []);
 });
 
 test('a commit newer than the history stays', () => {
-  const unknown = commit('n1', 'fix(parse): merged after the history read');
+  const unknown = commit('n1', 'fix(quarry): merged after the history read');
   assert.deepEqual(keep([unknown], {}).map(c => c.sha), ['n1']);
 });
 
@@ -78,10 +78,10 @@ test('a commit newer than the history stays', () => {
 // commit of its own, with the merge's sha, ahead of the header.
 test("the merge's header takes the branch over, not a trailer release-please split off", () => {
   const trailer = commit('m1', 'Co-authored-by: Pat <pat@example.com>');
-  const header = commit('m1', 'fix(parse): tidy reader (#260)');
-  const branch = commit('b1', 'feat(parse)!: add Stream', { footer: 'Reader is gone.', references: [closes('5')] });
+  const header = commit('m1', 'fix(quarry): tidy reader (#260)');
+  const branch = commit('b1', 'feat(quarry)!: add Stream', { footer: 'Reader is gone.', references: [closes('5')] });
 
-  const kept = keep([trailer, header, branch], { m1: ['fix(parse): tidy reader (#260)', 'b1'] });
+  const kept = keep([trailer, header, branch], { m1: ['fix(quarry): tidy reader (#260)', 'b1'] });
 
   assert.deepEqual(kept, [trailer, header]);
   assert.equal(trailer.type, 'Co-authored-by');
@@ -93,10 +93,10 @@ test("the merge's header takes the branch over, not a trailer release-please spl
 });
 
 test("a pull request's BEGIN_COMMIT_OVERRIDE entries stand as the author wrote them", () => {
-  const pullRequest = { mergeCommitOid: 'm1', body: 'BEGIN_COMMIT_OVERRIDE\nfix(parse): only this\nEND_COMMIT_OVERRIDE' };
+  const pullRequest = { mergeCommitOid: 'm1', body: 'BEGIN_COMMIT_OVERRIDE\nfix(quarry): only this\nEND_COMMIT_OVERRIDE' };
   // release-please gives every commit of the pull request the override.
-  const merge = commit('m1', 'fix(parse): only this', { pullRequest });
-  const copy = commit('b1', 'fix(parse): only this', { pullRequest });
+  const merge = commit('m1', 'fix(quarry): only this', { pullRequest });
+  const copy = commit('b1', 'fix(quarry): only this', { pullRequest });
 
   const kept = keep([merge, copy], { m1: ['Merge pull request #9 from a/b', 'b1'] }, { unparsed: ['m1'] });
 
@@ -107,10 +107,10 @@ test("a pull request's BEGIN_COMMIT_OVERRIDE entries stand as the author wrote t
 // A pull request merged into another's branch, stacked, lands through the
 // outer merge; release-please gives its commits its override's text.
 test("a stacked pull request's override folds into the merge it landed through", () => {
-  const subject = 'fix(parse): tidy (#12)';
-  const stacked = { mergeCommitOid: 'mi', body: 'BEGIN_COMMIT_OVERRIDE\nfeat(parse)!: drop Reader\nEND_COMMIT_OVERRIDE' };
+  const subject = 'fix(quarry): tidy (#12)';
+  const stacked = { mergeCommitOid: 'mi', body: 'BEGIN_COMMIT_OVERRIDE\nfeat(quarry)!: drop Reader\nEND_COMMIT_OVERRIDE' };
   const header = commit('m2', subject);
-  const inner = commit('mi', 'feat(parse)!: drop Reader', { pullRequest: stacked });
+  const inner = commit('mi', 'feat(quarry)!: drop Reader', { pullRequest: stacked });
 
   const kept = keep([header, inner], { m2: [subject, 'mi'] });
 
@@ -123,11 +123,11 @@ test("a stacked pull request's override folds into the merge it landed through",
 // GitHub associates with some other pull request goes too, without a warning.
 test("a merge listed as its own pull request's override drops every branch commit", () => {
   const warnings = [];
-  const own = { mergeCommitOid: 'm1', body: 'BEGIN_COMMIT_OVERRIDE\nfix(parse): one line\nEND_COMMIT_OVERRIDE' };
-  const entry = commit('m1', 'fix(parse): one line', { pullRequest: own });
-  const elsewhere = commit('b1', 'feat(parse): add X', { pullRequest: { mergeCommitOid: undefined, body: '' } });
+  const own = { mergeCommitOid: 'm1', body: 'BEGIN_COMMIT_OVERRIDE\nfix(quarry): one line\nEND_COMMIT_OVERRIDE' };
+  const entry = commit('m1', 'fix(quarry): one line', { pullRequest: own });
+  const elsewhere = commit('b1', 'feat(quarry): add X', { pullRequest: { mergeCommitOid: undefined, body: '' } });
 
-  const kept = keep([entry, elsewhere], { m1: ['feat(parse): add X and Y (#20)', 'b1'] }, { options: { warn: m => warnings.push(m) } });
+  const kept = keep([entry, elsewhere], { m1: ['feat(quarry): add X and Y (#20)', 'b1'] }, { options: { warn: m => warnings.push(m) } });
 
   assert.deepEqual(kept, [entry]);
   assert.equal(entry.type, 'fix');
@@ -135,8 +135,8 @@ test("a merge listed as its own pull request's override drops every branch commi
 });
 
 test("another pull request's override stays listed when nothing carries its change", () => {
-  const other = { mergeCommitOid: 'm9', body: 'BEGIN_COMMIT_OVERRIDE\nfeat(parse)!: the other change\nEND_COMMIT_OVERRIDE' };
-  const foreign = commit('b1', 'feat(parse)!: the other change', { pullRequest: other });
+  const other = { mergeCommitOid: 'm9', body: 'BEGIN_COMMIT_OVERRIDE\nfeat(quarry)!: the other change\nEND_COMMIT_OVERRIDE' };
+  const foreign = commit('b1', 'feat(quarry)!: the other change', { pullRequest: other });
 
   const kept = keep([foreign], { m1: ['Merge pull request #10 from a/b', 'b1'] }, { unparsed: ['m1'] });
 
@@ -144,19 +144,19 @@ test("another pull request's override stays listed when nothing carries its chan
 });
 
 test("a branch commit's breaking description replaces the one the merge's ! repeats", () => {
-  const merge = commit('m1', 'fix(parse)!: refuse CockroachDB DSNs (#251)');
-  const branch = commit('b1', 'fix(parse)!: refuse CockroachDB DSNs', { footer: 'DialectFromDSN returns ErrUnknownDSN for cockroach://.' });
+  const merge = commit('m1', 'fix(quarry)!: refuse CockroachDB DSNs (#251)');
+  const branch = commit('b1', 'fix(quarry)!: refuse CockroachDB DSNs', { footer: 'DialectFromDSN returns ErrUnknownDSN for cockroach://.' });
 
-  const [kept] = keep([merge, branch], { m1: ['fix(parse)!: refuse CockroachDB DSNs (#251)', 'b1'] });
+  const [kept] = keep([merge, branch], { m1: ['fix(quarry)!: refuse CockroachDB DSNs (#251)', 'b1'] });
 
   assert.equal(kept.breaking, true);
   assert.deepEqual(kept.notes, [{ title: 'BREAKING CHANGE', text: 'DialectFromDSN returns ErrUnknownDSN for cockroach://.' }]);
 });
 
 test('a merge without ! still bumps for a breaking branch commit', () => {
-  const subject = 'feat(parse): canonical value types (#187)';
-  const marked = commit('b1', 'feat(parse)!: canonical value types');
-  const described = commit('b2', 'feat(parse)!: interval text', { footer: 'An interval reads as ISO 8601 text.' });
+  const subject = 'feat(quarry): canonical value types (#187)';
+  const marked = commit('b1', 'feat(quarry)!: canonical value types');
+  const described = commit('b2', 'feat(quarry)!: interval text', { footer: 'An interval reads as ISO 8601 text.' });
 
   const [onlyMarked] = keep([commit('m1', subject), marked], { m1: [subject, 'b1'] });
   assert.equal(onlyMarked.breaking, true);
@@ -181,10 +181,10 @@ test("branch commits' closed issues move to the merge, once each", () => {
 
 test("a merge takes its branch's highest type, so the release it calls for stays", () => {
   const cases = [
-    { name: 'a feature merged as a fix', merge: 'fix(parse): tidy reader (#260)', branch: 'feat(parse): add Stream', want: 'feat' },
-    { name: 'a fix merged as a chore', merge: 'chore(parse): sync (#261)', branch: 'fix(parse): close rows', want: 'fix' },
-    { name: 'a fix in a feature', merge: 'feat(parse): add Stream (#262)', branch: 'fix(parse): close rows', want: 'feat' },
-    { name: 'a test in a fix', merge: 'fix(parse): close rows (#263)', branch: 'test(parse): cover rows', want: 'fix' },
+    { name: 'a feature merged as a fix', merge: 'fix(quarry): tidy reader (#260)', branch: 'feat(quarry): add Stream', want: 'feat' },
+    { name: 'a fix merged as a chore', merge: 'chore(quarry): sync (#261)', branch: 'fix(quarry): close rows', want: 'fix' },
+    { name: 'a fix in a feature', merge: 'feat(quarry): add Stream (#262)', branch: 'fix(quarry): close rows', want: 'feat' },
+    { name: 'a test in a fix', merge: 'fix(quarry): close rows (#263)', branch: 'test(quarry): cover rows', want: 'fix' },
   ];
   for (const tc of cases) {
     const warnings = [];
@@ -222,8 +222,8 @@ test('in a path where its branch is complete, a merge counts as the change made 
 });
 
 test('an equal rank keeps the subject type, and its changelog section', () => {
-  const subject = 'fix(parse): faster rows (#264)';
-  const [kept] = keep([commit('m1', subject), commit('b1', 'perf(parse): reuse buffers')], { m1: [subject, 'b1'] }, {
+  const subject = 'fix(quarry): faster rows (#264)';
+  const [kept] = keep([commit('m1', subject), commit('b1', 'perf(quarry): reuse buffers')], { m1: [subject, 'b1'] }, {
     options: { complete: new Set(['m1']), branches: new Map([['m1', summary(['perf'])]]) },
   });
   assert.equal(kept.type, 'fix');
@@ -232,8 +232,8 @@ test('an equal rank keeps the subject type, and its changelog section', () => {
 // The subject claims more than any branch commit does, so the branch commits
 // are not the whole record: the subject stays a floor wherever it is listed.
 test('a subject its branch does not back stays a floor in a complete path', () => {
-  const subject = 'feat(parse)!: stream rows (#9)';
-  const tested = commit('b1', 'test(parse): cover streaming');
+  const subject = 'feat(quarry)!: stream rows (#9)';
+  const tested = commit('b1', 'test(quarry): cover streaming');
   const run = branches => keep([commit('m1', subject), tested], { m1: [subject, 'b1'] }, { options: { complete: new Set(['m1']), branches } })[0];
 
   const unmarked = run(new Map([['m1', summary(['feat', 'test'])]]));
@@ -250,24 +250,24 @@ test('a subject its branch does not back stays a floor in a complete path', () =
 // lacks that commit's type, notes and references; a merge whose own pull
 // request sets an override is read as the override instead.
 test('a merge missing what release-please cannot read of a branch commit is named', () => {
-  const subject = 'feat(parse)!: refuse repeated cursor members (#287)';
+  const subject = 'feat(quarry)!: refuse repeated cursor members (#287)';
   const problem = "release-please cannot parse it (unexpected token '(' at 4:19, valid tokens [)])";
-  const unreadable = [{ sha: 'b2', subject: 'fix(parse)!: read a BLOB as no decimal', problems: [problem] }];
+  const unreadable = [{ sha: 'b2', subject: 'fix(quarry)!: read a BLOB as no decimal', problems: [problem] }];
   const branches = new Map([['m1', { ...summary(['feat', 'fix'], true), unreadable }]]);
-  const own = { mergeCommitOid: 'm1', body: 'BEGIN_COMMIT_OVERRIDE\nfeat(parse)!: both\n\nBREAKING CHANGE: both breaks.\nEND_COMMIT_OVERRIDE' };
+  const own = { mergeCommitOid: 'm1', body: 'BEGIN_COMMIT_OVERRIDE\nfeat(quarry)!: both\n\nBREAKING CHANGE: both breaks.\nEND_COMMIT_OVERRIDE' };
   const cases = [
-    { name: 'the merge listed here', commits: [commit('m1', subject), commit('b1', 'feat(parse)!: refuse repeated members')], warned: 1 },
-    { name: 'only its branch commits listed here', commits: [commit('b1', 'feat(parse)!: refuse repeated members')], warned: 1 },
-    { name: "its own pull request's override", commits: [commit('m1', 'feat(parse)!: both', { pullRequest: own })], warned: 0 },
-    { name: 'another merge', commits: [commit('m2', 'fix(parse): close rows (#300)')], warned: 0 },
+    { name: 'the merge listed here', commits: [commit('m1', subject), commit('b1', 'feat(quarry)!: refuse repeated members')], warned: 1 },
+    { name: 'only its branch commits listed here', commits: [commit('b1', 'feat(quarry)!: refuse repeated members')], warned: 1 },
+    { name: "its own pull request's override", commits: [commit('m1', 'feat(quarry)!: both', { pullRequest: own })], warned: 0 },
+    { name: 'another merge', commits: [commit('m2', 'fix(quarry): close rows (#300)')], warned: 0 },
   ];
   for (const tc of cases) {
     const warnings = [];
-    keep(tc.commits, { m1: [subject, 'b1', 'b2'], m2: ['fix(parse): close rows (#300)'] }, { options: { branches, warn: m => warnings.push(m) } });
+    keep(tc.commits, { m1: [subject, 'b1', 'b2'], m2: ['fix(quarry): close rows (#300)'] }, { options: { branches, warn: m => warnings.push(m) } });
     const named = warnings.filter(m => m.includes('cannot read'));
     assert.equal(named.length, tc.warned, tc.name);
     if (tc.warned > 0) {
-      assert.equal(named[0], `m1 (${subject}) is missing what release-please cannot read of its branch commit b2 (fix(parse)!: read a BLOB as no decimal): ${problem}`, tc.name);
+      assert.equal(named[0], `m1 (${subject}) is missing what release-please cannot read of its branch commit b2 (fix(quarry)!: read a BLOB as no decimal): ${problem}`, tc.name);
     }
   }
 });
@@ -281,8 +281,8 @@ test('typeRanker follows changelog-sections', () => {
 });
 
 test("a branch commit's Release-As moves to the merge", () => {
-  const subject = 'feat(parse): stable API (#270)';
-  const branch = commit('b1', 'chore(parse): mark 1.0', { releaseAs: '1.0.0' });
+  const subject = 'feat(quarry): stable API (#270)';
+  const branch = commit('b1', 'chore(quarry): mark 1.0', { releaseAs: '1.0.0' });
 
   const [kept] = keep([commit('m1', subject), branch], { m1: [subject, 'b1'] });
 
@@ -292,13 +292,13 @@ test("a branch commit's Release-As moves to the merge", () => {
 test('a merge split into several conventional commits folds into its header', () => {
   // release-please splits a message whose paragraphs start feat:/fix: into one
   // commit each, all with the merge's sha.
-  const subject = 'feat(parse): first (#9)';
-  const parts = [commit('m1', subject), commit('m1', 'fix(parse): second')];
-  const branch = commit('b1', 'feat(parse): first', { footer: 'Breaks a thing.' });
+  const subject = 'feat(quarry): first (#9)';
+  const parts = [commit('m1', subject), commit('m1', 'fix(quarry): second')];
+  const branch = commit('b1', 'feat(quarry): first', { footer: 'Breaks a thing.' });
 
   const kept = keep([...parts, branch], { m1: [subject, 'b1'] });
 
-  assert.deepEqual(kept.map(c => c.message), [subject, 'fix(parse): second']);
+  assert.deepEqual(kept.map(c => c.message), [subject, 'fix(quarry): second']);
   assert.equal(kept[0].breaking, true);
   assert.equal(kept[1].breaking, false);
 });
@@ -394,8 +394,8 @@ test('readHistory gives a commit to the oldest merge that landed it', t => {
 
 test('a listed merge with no header keeps its branch commits, and warns once', () => {
   const warnings = [];
-  const entry = commit('m1', 'feat(parse): one of two entries');
-  const branch = [commit('b1', 'feat(parse): add Stream'), commit('b2', 'fix(parse): close rows')];
+  const entry = commit('m1', 'feat(quarry): one of two entries');
+  const branch = [commit('b1', 'feat(quarry): add Stream'), commit('b2', 'fix(quarry): close rows')];
 
   const kept = keep([entry, ...branch], { m1: ['Merge pull request #9 from a/b', 'b1', 'b2'] }, {
     unparsed: ['m1'],
@@ -409,11 +409,11 @@ test('a listed merge with no header keeps its branch commits, and warns once', (
 // A feature added and taken back on the branch, merged as the fix the branch
 // still holds: the net change is the fix.
 test('a branch commit reverted on the same branch takes nothing over', () => {
-  const subject = 'fix(parse): y (#300)';
+  const subject = 'fix(quarry): y (#300)';
   const header = commit('m1', subject);
-  const added = commit('b1', 'feat(parse)!: add X');
-  const revert = commit('b2', 'revert: feat(parse)!: add X');
-  const fix = commit('b3', 'fix(parse): y');
+  const added = commit('b1', 'feat(quarry)!: add X');
+  const revert = commit('b2', 'revert: feat(quarry)!: add X');
+  const fix = commit('b3', 'fix(quarry): y');
   const { history, options } = landed({ m1: [subject, 'b1', 'b2', 'b3'] });
   history.revertedWithin = new Set(['b1', 'b2']);
 
@@ -450,17 +450,17 @@ test('readHistory finds where each release path joined the config, at the merge 
   const { work, git, commitFile, merge } = scratchRepo(t);
   const before = commitFile('a', 'chore: root');
   const config = packages => JSON.stringify({ packages: Object.fromEntries(packages.map(p => [p, {}])) });
-  const scaffold = commitFile('release-please-config.json', config(['parse']));
-  const other = commitFile('b', 'fix(parse): unrelated');
+  const scaffold = commitFile('release-please-config.json', config(['quarry']));
+  const other = commitFile('b', 'fix(quarry): unrelated');
   git('switch', '-q', '-c', 'split');
-  const onBranch = commitFile('release-please-config.json', config(['parse', 'parse/client']));
+  const onBranch = commitFile('release-please-config.json', config(['quarry', 'quarry/client']));
   git('switch', '-q', 'main');
-  const split = merge('split', 'feat(parse/client)!: its own module (#9)');
-  commitFile('release-please-config.json', config(['parse/client']));
+  const split = merge('split', 'feat(quarry/client)!: its own module (#9)');
+  commitFile('release-please-config.json', config(['quarry/client']));
 
   const { startOf, positionOf } = readHistory(work, 'HEAD', { configFile: 'release-please-config.json' });
 
-  assert.deepEqual(Object.fromEntries(startOf), { parse: scaffold, 'parse/client': split }, 'a path dropped later keeps its start');
+  assert.deepEqual(Object.fromEntries(startOf), { quarry: scaffold, 'quarry/client': split }, 'a path dropped later keeps its start');
   assert.equal(positionOf.has(onBranch), false, 'only chain commits have a place');
   assert.deepEqual([before, scaffold, other, split].map(sha => positionOf.get(sha)), [0, 1, 2, 3]);
   assert.equal(readHistory(work, 'HEAD').startOf.size, 0, 'no config path, no starts');
@@ -503,10 +503,10 @@ test('fetchBranchHead returns the branch as the remote has it now', t => {
 // duplicated rather than lost.
 test('a listed merge without its header keeps its branch commits, and warns once', () => {
   const warnings = [];
-  const other = commit('m1', 'feat(parse): something else (#9)');
-  const branch = [commit('b1', 'feat(parse)!: add Stream'), commit('b2', 'fix(parse): close rows')];
+  const other = commit('m1', 'feat(quarry): something else (#9)');
+  const branch = [commit('b1', 'feat(quarry)!: add Stream'), commit('b2', 'fix(quarry): close rows')];
 
-  const kept = keep([other, ...branch], { m1: ['feat(parse): add Stream (#9)', 'b1', 'b2'] }, { options: { warn: m => warnings.push(m) } });
+  const kept = keep([other, ...branch], { m1: ['feat(quarry): add Stream (#9)', 'b1', 'b2'] }, { options: { warn: m => warnings.push(m) } });
 
   assert.deepEqual(kept.map(c => c.sha), ['m1', 'b1', 'b2']);
   assert.equal(warnings.length, 1);

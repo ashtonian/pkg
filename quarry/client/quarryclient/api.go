@@ -1,0 +1,370 @@
+package quarryclient
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/quarry/client"
+)
+
+// Config is where a quarry server's API is and how much of it a call reads.
+// Its tags are the ones github.com/ashtonian/pkg/config reads, so an
+// application loads it with the rest of its configuration (and Kong flags
+// through config/kongprovider). A zero member is its default, the value
+// its default tag gives the loader, so a Config built in code needs only
+// BaseURL.
+type Config struct {
+	BaseURL          string `koanf:"base_url" validate:"required,url" desc:"The quarry server's API: an http or https origin and path prefix (https://api.example.com/api), with no query, fragment or credentials; every collection's path is below it"`
+	SchemaPrefix     string `koanf:"schema_prefix" desc:"Path below base_url of the schema routes ({prefix}/{name}/schema, {prefix}/schemas); empty, they are beside the collections"`
+	MaxURLLength     int    `koanf:"max_url_length" default:"0" validate:"gte=0" desc:"Longest list URL, in bytes, sent as a GET; a longer list is sent as a JSON body in a POST to the collection, which the server must route (quarryhttp.ParseList). 0 sends every list as a GET"`
+	MaxResponseBytes int64  `koanf:"max_response_bytes" default:"10485760" validate:"gte=0" desc:"Largest answer body a call reads, error bodies included; 0 is httpx.DefaultMaxResponseBytes (10 MiB)"`
+}
+
+// API is a quarry server's API as a client reaches it: the base URL every
+// collection is below and the *http.Client every request goes through. It
+// is safe for concurrent use, as the *http.Client is.
+type API struct {
+	http *http.Client
+	// base is Config.BaseURL without a trailing slash, and schemaPrefix
+	// Config.SchemaPrefix without slashes at either end.
+	base         string
+	schemaPrefix string
+	maxURLLength int
+	maxBytes     int64
+}
+
+// NewAPI is the API cfg describes, reached through httpClient. Build the
+// client with httpx (httpx.NewClient: WithAuth, WithRetry, WithTimeout):
+// its transports carry authentication, token refresh, retries and
+// deadlines, and this package adds none of its own. A call's context
+// bounds the call as well.
+func NewAPI(cfg Config, httpClient *http.Client) (*API, error) {
+	if httpClient == nil {
+		err := errors.New("resource: an API needs the *http.Client its requests go through")
+		return nil, err
+	}
+	base, err := baseURL(cfg.BaseURL)
+	if err != nil {
+		return nil, err
+	}
+	prefix, err := pathBelow(cfg.SchemaPrefix)
+	if err != nil {
+		err = fmt.Errorf("resource: schema prefix %q: %w", cfg.SchemaPrefix, err)
+		return nil, err
+	}
+	if cfg.MaxURLLength < 0 {
+		err = fmt.Errorf("resource: max URL length %d is negative; 0 sends every list as a GET", cfg.MaxURLLength)
+		return nil, err
+	}
+	if cfg.MaxResponseBytes < 0 {
+		err = fmt.Errorf("resource: max response bytes %d is negative; 0 is the default", cfg.MaxResponseBytes)
+		return nil, err
+	}
+	maxBytes := cfg.MaxResponseBytes
+	if maxBytes == 0 {
+		maxBytes = httpx.DefaultMaxResponseBytes
+	}
+	api := &API{http: httpClient, base: base, schemaPrefix: prefix, maxURLLength: cfg.MaxURLLength, maxBytes: maxBytes}
+	return api, nil
+}
+
+// baseURL is text, an absolute http or https URL, without its trailing
+// slashes. Credentials in it would travel in every error message that names
+// a URL, so they go through the client's transport instead.
+func baseURL(text string) (string, error) {
+	u, err := url.Parse(text)
+	if err != nil {
+		err = fmt.Errorf("resource: base URL: %w", err)
+		return "", err
+	}
+	switch {
+	case u.Scheme != "http" && u.Scheme != "https":
+		err = fmt.Errorf("resource: base URL %q is not an http or https URL", text)
+		return "", err
+	case u.Host == "":
+		err = fmt.Errorf("resource: base URL %q names no host", text)
+		return "", err
+	case u.User != nil:
+		err = errors.New("resource: the base URL carries credentials; send them through the *http.Client's transport (httpx.WithAuth)")
+		return "", err
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(text, "#"):
+		err = fmt.Errorf("resource: base URL %q carries a query or fragment", text)
+		return "", err
+	}
+	trimRight := strings.TrimRight(text, "/")
+	return trimRight, nil
+}
+
+// pathBelow is a path below the base URL, as escaped path text, without the
+// slashes at either end. A query or fragment would change the URL's
+// structure, and a "." or ".." segment, which URL parsing drops, its target.
+// A control character, which URL parsing refuses, would fail every request
+// at the transport instead of here.
+func pathBelow(p string) (string, error) {
+	trimmed := strings.Trim(p, "/")
+	if trimmed == "" {
+		return "", nil
+	}
+	if strings.ContainsAny(trimmed, "?#") {
+		err := errors.New("a path holds no query or fragment")
+		return "", err
+	}
+	control := strings.IndexFunc(trimmed, isControl)
+	if control >= 0 {
+		err := fmt.Errorf("a path holds no control character, and byte %d is %q; escape it", control, trimmed[control])
+		return "", err
+	}
+	for segment := range strings.SplitSeq(trimmed, "/") {
+		switch segment {
+		case "":
+			err := errors.New("a path has no empty segment")
+			return "", err
+		case ".", "..":
+			err := fmt.Errorf("a path has no %q segment", segment)
+			return "", err
+		}
+		_, err := url.PathUnescape(segment)
+		if err != nil {
+			err = fmt.Errorf("segment %q: %w", segment, err)
+			return "", err
+		}
+	}
+	return trimmed, nil
+}
+
+// isControl reports the characters net/url refuses in a URL: the ASCII
+// control characters.
+func isControl(r rune) bool {
+	ok := r < 0x20 || r == 0x7f
+	return ok
+}
+
+// joinURL joins base and the paths below it with one slash each, leaving
+// out the empty ones.
+func joinURL(base string, paths ...string) string {
+	var b strings.Builder
+	b.WriteString(base)
+	for _, p := range paths {
+		if p != "" {
+			b.WriteByte('/')
+			b.WriteString(p)
+		}
+	}
+	bString := b.String()
+	return bString
+}
+
+// withQuery is target with q as its query string, if q has any parameter.
+func withQuery(target string, q url.Values) string {
+	encoded := q.Encode()
+	if encoded == "" {
+		return target
+	}
+	s := target + "?" + encoded
+	return s
+}
+
+const (
+	jsonMediaType      = "application/json"
+	jsonPatchMediaType = "application/json-patch+json"
+	// discardBytes bounds what a call that reads no answer drains before
+	// closing it: enough for the connection to be reused after a typical
+	// answer, too little for an unexpected stream to hold the call.
+	discardBytes = 64 << 10
+)
+
+// request is one request a call sends.
+type request struct {
+	method string
+	// url is the whole URL, its query included.
+	url         string
+	body        []byte
+	contentType string
+}
+
+// path is the request's URL without its query, as errors name it: a query
+// holds filter and search text.
+func (r request) path() string {
+	path, _, _ := strings.Cut(r.url, "?")
+	return path
+}
+
+// failed is err, which building or sending r returned, named by r's method
+// and path. A *url.Error repeats the whole URL, query and all, which holds
+// filter and search text, so the error it wraps stands in for it.
+func (r request) failed(err error) error {
+	urlErr, ok := errors.AsType[*url.Error](err)
+	if ok {
+		err = urlErr.Err
+	}
+	err = fmt.Errorf("resource: %s %s: %w", r.method, r.path(), err)
+	return err
+}
+
+// unread is a 2xx answer to r that the call cannot read.
+func (r request) unread(status int, reason string, err error) error {
+	unread := &ResponseError{Method: r.method, URL: r.path(), Status: status, Reason: reason, Err: err}
+	return unread
+}
+
+// call sends r and reads its answer. A 2xx body decodes into out once shape,
+// if any, accepts it; out nil reads no body. Any other status is the
+// *client.Error its body holds.
+func (a *API) call(ctx context.Context, r request, out any, shape shape) error {
+	var body io.Reader
+	if r.body != nil {
+		body = bytes.NewReader(r.body)
+	}
+	req, err := http.NewRequestWithContext(ctx, r.method, r.url, body)
+	if err != nil {
+		err = r.failed(err)
+		return err
+	}
+	req.Header.Set("Accept", jsonMediaType)
+	if r.body != nil {
+		req.Header.Set("Content-Type", r.contentType)
+	}
+	resp, err := a.http.Do(req)
+	if err != nil {
+		err = r.failed(err)
+		return err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		err = a.refused(r, resp)
+		return err
+	}
+	if out == nil {
+		httpx.DrainAndClose(ctx, resp.Body, discardBytes)
+		return nil
+	}
+	data, err := httpx.ReadAtMost(resp.Body, a.maxBytes)
+	err = errors.Join(err, resp.Body.Close())
+	if err != nil {
+		err = r.unread(resp.StatusCode, "reading the answer", err)
+		return err
+	}
+	err = decodeAnswer(r, resp, data, out, shape)
+	return err
+}
+
+// decodeAnswer decodes a 2xx answer's body into out.
+func decodeAnswer(r request, resp *http.Response, data []byte, out any, shape shape) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		err := r.unread(resp.StatusCode, "the answer has no body", nil)
+		return err
+	}
+	if shape != nil {
+		lacks, err := shape(data)
+		if err != nil {
+			err = r.unread(resp.StatusCode, notJSON(resp, err), err)
+			return err
+		}
+		if lacks != "" {
+			err = r.unread(resp.StatusCode, lacks, nil)
+			return err
+		}
+	}
+	err := json.Unmarshal(data, out)
+	if err != nil {
+		err = r.unread(resp.StatusCode, notJSON(resp, err), err)
+		return err
+	}
+	return nil
+}
+
+// notJSON is the reason a body failed to decode: no JSON at all, when the
+// error is a syntax error, else a JSON value of another shape.
+func notJSON(resp *http.Response, err error) string {
+	_, syntax := errors.AsType[*json.SyntaxError](err)
+	if syntax {
+		s := fmt.Sprintf("the body is not JSON (Content-Type %q)", resp.Header.Get("Content-Type"))
+		return s
+	}
+	return "decoding the answer"
+}
+
+// refused is the *client.Error a non-2xx answer's body holds. A body past
+// the bound, or one that fails to read, leaves the status alone.
+func (a *API) refused(r request, resp *http.Response) error {
+	data, readErr := httpx.ReadAtMost(resp.Body, a.maxBytes)
+	readErr = errors.Join(readErr, resp.Body.Close())
+	answer := client.DecodeError(resp.StatusCode, data)
+	if readErr != nil {
+		err := fmt.Errorf("resource: %s %s: %w (reading its body: %w)", r.method, r.path(), answer, readErr)
+		return err
+	}
+	err := fmt.Errorf("resource: %s %s: %w", r.method, r.path(), answer)
+	return err
+}
+
+// Schemas is the schema document of every resource the server registers,
+// from {BaseURL}/{SchemaPrefix}/schemas. A document in a format version
+// this module's client package does not read fails the call with a
+// *client.SchemaVersionError (errors.As).
+func (a *API) Schemas(ctx context.Context) (client.SchemaList, error) {
+	var list client.SchemaList
+	r := request{method: http.MethodGet, url: joinURL(a.base, a.schemaPrefix, "schemas")}
+	err := a.call(ctx, r, &list, schemaListShape)
+	if err != nil {
+		return client.SchemaList{}, err
+	}
+	return list, nil
+}
+
+// Call is a request to a route quarry does not serve: a create, a get, a
+// delete or an action the application serves beside quarry's.
+type Call struct {
+	// Path is below the call's target (the base URL, a collection or a row),
+	// sent as given: escape a dynamic segment of it with url.PathEscape.
+	// Slashes at either end are ignored; a query, a fragment and "." or
+	// ".." segments are refused.
+	Path string
+	// Query is the request's query string.
+	Query url.Values
+	// Body is encoded with encoding/json and sent as application/json; nil
+	// sends no body.
+	Body any
+}
+
+// Do sends method to call.Path below the base URL, through the client's
+// transport, and decodes a 2xx JSON answer into out, a pointer as
+// json.Unmarshal takes; out nil takes any 2xx and reads no body. A 2xx
+// without a JSON body, a 204 included, when out is not nil is a
+// *ResponseError, and any other status the *client.Error its body holds.
+func (a *API) Do(ctx context.Context, method string, call Call, out any) error {
+	err := a.do(ctx, method, a.base, call, out)
+	return err
+}
+
+// do is Do below target.
+func (a *API) do(ctx context.Context, method, target string, call Call, out any) error {
+	if method == "" {
+		err := errors.New("resource: a call names its HTTP method")
+		return err
+	}
+	below, err := pathBelow(call.Path)
+	if err != nil {
+		err = fmt.Errorf("resource: %s %s: path %q: %w", method, target, call.Path, err)
+		return err
+	}
+	r := request{method: method, url: withQuery(joinURL(target, below), call.Query)}
+	if call.Body != nil {
+		r.body, err = json.Marshal(call.Body)
+		if err != nil {
+			err = fmt.Errorf("resource: %s %s: encoding the body: %w", r.method, r.path(), err)
+			return err
+		}
+		r.contentType = jsonMediaType
+	}
+	err = a.call(ctx, r, out, nil)
+	return err
+}

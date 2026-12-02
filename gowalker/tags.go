@@ -250,7 +250,7 @@ func WithTaggedFields(key string, options ...TagOption) Option {
 }
 
 // WithJSONFields names fields as encoding/json names the members it writes,
-// reading the tag key instead of "json" when key is another: parse's API
+// reading the tag key instead of "json" when key is another: quarry's API
 // tags, say, that follow encoding/json's rules under their own key.
 //
 //   - A tag's name ends at the first comma. When a backslash, quote or

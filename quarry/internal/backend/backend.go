@@ -1,0 +1,559 @@
+// Package backend is the contract between quarry's root package and the
+// providers. The root package composes every request (filter.ComposedList
+// for a list; an update's filter, keys, patch and options), scans every row
+// into the resource's type and builds every page and result; it holds no
+// executor. Each provider runs composed requests through an executor of its
+// own (Executor), and hands every result's rows to a sink the root package
+// implements (ListSink, UpdateSink, BatchSink, QuerySink). The SQL providers
+// (quarrysql, quarrypgx) share one executor, internal/sqlexec, which compiles
+// the requests to SQL through internal/sqlplan; nothing here assumes SQL, so
+// a provider that evaluates requests in Go implements the same interfaces
+// over its own store. A provider runs each request as a Request whose
+// stages it reports to the observer it was opened with (Observing). The package
+// imports filter, patch and core alone, and is internal so that only
+// quarry's own packages open a provider.
+package backend
+
+import (
+	"context"
+	"fmt"
+	"iter"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/patch"
+)
+
+// Provider is what a provider package hands the root package
+// (quarry.NewProvider): the provider's name in configuration, the dialect its
+// SQL compiles for (nil for a provider that compiles none), its database,
+// and the operations it supports.
+type Provider struct {
+	Name    string
+	Dialect filter.Dialect
+	// Storage is how the provider's database stores the values a row scan
+	// reads back; nil is the Dialect's. A provider without a dialect whose
+	// rows hold values as text sets it.
+	Storage      Storage
+	DB           DB
+	Capabilities Capabilities
+	// Catalog reads the database's catalog; nil for a database quarry
+	// reads none of (CatalogReader).
+	Catalog CatalogReader
+}
+
+// Storage is how a provider's database stores column values, as a row scan
+// reads them back: StoresAsText reports the types it holds as text the
+// scan decodes, a timestamp's canonical text, a document's or an array's
+// JSON (filter.Dialect is one). Name names it in a scan's refusals.
+type Storage interface {
+	Name() string
+	StoresAsText(t core.FieldType) bool
+}
+
+// Capabilities is a set of the operations a provider may lack. The root
+// package refuses an operation its provider lacks (quarry.ErrUnsupported)
+// before the request reaches the provider's executor, and never
+// approximates it.
+type Capabilities uint8
+
+const (
+	// SQLBuilders compiles a resource's requests to SQL for the caller:
+	// quarry.Resource's BuildList, BuildFacets, IncludeQueries, BuildUpdate,
+	// BuildUpdateBatch, Page and PagePointers. It needs a Dialect.
+	SQLBuilders Capabilities = 1 << iota
+	// Query runs a statement of the application's own (quarry.Resource.Query).
+	Query
+	// Search narrows a list or a facets request by full-text search.
+	Search
+	// ComputedColumns reads a column through an expression (quarry.ReadExpr).
+	ComputedColumns
+	// StampSQL stamps an update with an expression the database evaluates
+	// (quarry.StampSQL).
+	StampSQL
+)
+
+// AllCapabilities is every capability, as the SQL providers declare.
+const AllCapabilities = SQLBuilders | Query | Search | ComputedColumns | StampSQL
+
+// Has reports whether c holds every capability in want.
+func (c Capabilities) Has(want Capabilities) bool {
+	ok := c&want == want
+	return ok
+}
+
+// String names c's capabilities, in declaration order: the name
+// quarry.UnsupportedError gives the one a provider lacks.
+func (c Capabilities) String() string {
+	names := []struct {
+		capability Capabilities
+		name       string
+	}{
+		{SQLBuilders, "SQL builders"},
+		{Query, "Query"},
+		{Search, "search"},
+		{ComputedColumns, "computed columns"},
+		{StampSQL, "StampSQL"},
+	}
+	var held []string
+	for _, n := range names {
+		if c.Has(n.capability) {
+			held = append(held, n.name)
+		}
+	}
+	if len(held) == 0 {
+		return "no capability"
+	}
+	joined := strings.Join(held, ", ")
+	return joined
+}
+
+// Transaction is a transaction a provider package wraps for the root
+// package (quarry.NewTx): the name of the provider it belongs to and the
+// transaction. A resource runs in it once its provider's database joins it
+// (DB.Join).
+type Transaction struct {
+	Provider string
+	Tx       Tx
+}
+
+// Rows are one result's rows as a provider reads them.
+type Rows interface {
+	filter.Rows
+	// Documents names the result's columns the database reports as JSON
+	// documents (PostgreSQL's json and jsonb), which a row scan decodes as
+	// documents whatever the resource declares. Nil from a database that
+	// reports no column types (SQLite).
+	Documents() []string
+}
+
+// Resource is a resource's descriptor: what an executor knows of the table
+// every request it runs reads. The root package builds it once, when the
+// resource is built (quarry.New, and quarry.Resource.WithPaths for a
+// view), and nothing writes it after.
+type Resource struct {
+	Table string
+	// Columns are the columns the resource reads, in scan order: every row
+	// handed to a sink holds these, in this order.
+	Columns []string
+	// Key are the key columns, in key order, and KeyTypes their types with
+	// the storage each declares.
+	Key      []string
+	KeyTypes []core.TypeInfo
+	// TableColumns are every column of the resource's type, in field
+	// order, each with its type and the storage it declares: the table a
+	// provider that holds its own rows declares (Declarer). Columns are
+	// among them.
+	TableColumns []Column
+	// Tenant and Deleted are the tenant and soft-delete columns, "" for
+	// none.
+	Tenant  string
+	Deleted string
+	// Schema is the filter schema: the fields, system fields and relations
+	// the composed filters name.
+	Schema *filter.ResourceSchema
+	// PatchRelations are the many-to-many relations the resource's patches
+	// write that Schema does not hold, by field name: a field patched but
+	// not filtered (`quarry:"patch"`), or a relation path a patch schema
+	// was customized with. Schema holds every other relation a patch
+	// writes, a declared one (quarry.Resource.Relate) included.
+	PatchRelations map[string]*core.RelationSchema
+	// Computed reports whether the resource reads a column through an
+	// expression (quarry.ReadExpr).
+	Computed bool
+	// SQL is the SQL text the resource's statements are compiled around;
+	// nil on a provider without a dialect.
+	SQL *SQLResource
+}
+
+// Relations yields the relations res's statements reach, by field name:
+// Schema's relation fields, then PatchRelations, in no order.
+func (r *Resource) Relations() iter.Seq2[string, *core.RelationSchema] {
+	relations := func(yield func(string, *core.RelationSchema) bool) {
+		if r.Schema != nil {
+			for name, f := range r.Schema.Fields {
+				if f.Relation != nil && !yield(name, f.Relation) {
+					return
+				}
+			}
+		}
+		for name, rel := range r.PatchRelations {
+			if !yield(name, rel) {
+				return
+			}
+		}
+	}
+	return relations
+}
+
+// Tables yields the tables res's statements name: its own, then each
+// relation's (Relations) join table and target table, a table several
+// relations name once for each.
+func (r *Resource) Tables() iter.Seq[string] {
+	tables := func(yield func(string) bool) {
+		if !yield(r.Table) {
+			return
+		}
+		for _, rel := range r.Relations() {
+			if !yield(rel.JoinTable) {
+				return
+			}
+			if rel.TargetTable != "" && !yield(rel.TargetTable) {
+				return
+			}
+		}
+	}
+	return tables
+}
+
+// Column is one column of a resource's table and the type its values hold.
+type Column struct {
+	Name string
+	Type core.TypeInfo
+}
+
+// Declarer is a provider's database that holds its tables itself rather
+// than reading a schema the application created: the root package declares
+// each resource's table to it as the resource is built (quarry.New)
+// and again when a relation adds a pair table (quarry.Resource.Relate).
+// Declare declares res's table, with its key and every column of
+// TableColumns, and the pair table of each many-to-many relation its
+// Schema or PatchRelations hold, whose rows are keyed by every column.
+// It is idempotent: a table already declared gains the columns it lacks.
+// Resources on one table must agree on its key and on every column's
+// type; a disagreement is refused and declares nothing.
+type Declarer interface {
+	Declare(res *Resource) error
+}
+
+// SQLResource is the SQL text a resource's descriptor carries for a
+// provider with a dialect, rendered once for that dialect.
+type SQLResource struct {
+	// Projection selects Columns, each table-qualified and quoted, a
+	// computed column through its expression, each under its own name.
+	Projection string
+	// Terms are Projection's terms, one per Columns entry in its order,
+	// for a list that reads some of the columns (ListRequest.Columns).
+	Terms []string
+}
+
+// ListRequest is a composed list or facets request.
+type ListRequest struct {
+	Resource *Resource
+	// List is the composed list: its filter with the floor and policy
+	// merged in, keyset, cursor, limit, search, count and facets, and the
+	// scope its relations are reached under.
+	List *filter.ComposedList
+	// Include names the relation fields whose related keys the page
+	// carries.
+	Include []string
+	// Snapshot asks for every part of a list (page, count, facets and
+	// includes) to read one snapshot of the database (quarry.OneSnapshot).
+	Snapshot bool
+	// Columns are the columns the page's rows hold, a subsequence of
+	// Resource.Columns, for a list read under a field mask
+	// (quarry.Resource.ListPartial): the mask's columns and the ones the
+	// page needs, its key and keyset columns. Nil holds every column.
+	Columns []string
+	// Expand are the relations whose related rows the page carries beside
+	// their keys; none of them is in Include.
+	Expand []Expansion
+	// Catalog is what the database's catalog declares of the tables the
+	// request's statements name, as the provider's check read it: a SQL
+	// executor compiles for its dialect typed by it
+	// (filter.Dialect.WithCatalog). Nil where the provider reads no
+	// catalog, or has read none yet.
+	Catalog core.Catalog
+}
+
+// Expansion is a relation a list expands (quarry.Expandable): the related
+// keys of the page's rows, read as an include of Relation is read and
+// capped at PerOwner keys an owner, and the rows of Target those keys
+// name. An executor reads both from the page's keys (ListSink.Keys) and
+// one snapshot, hands the rows, of Columns, to ListSink.Expanded and the
+// keys to ListSink.Include.
+type Expansion struct {
+	// Relation is the relation as an include reads it, its name the
+	// field's ExternalName: the resource's has-many or many-to-many field,
+	// or for a belongs-to a relation of the owner's key with the target's
+	// key its foreign key holds, through the owner's own table.
+	Relation *filter.FieldSchema
+	// Target is the related resource's descriptor.
+	Target *Resource
+	// Columns are the columns the related rows hold, a subsequence of
+	// Target.Columns holding its key; nil holds every column.
+	Columns []string
+	// PerOwner is the most related keys, and rows, an owner carries.
+	PerOwner int
+}
+
+// QueryRequest is a statement of the application's own over the resource's
+// table, selecting its Columns (quarry.Resource.Query).
+type QueryRequest struct {
+	Resource *Resource
+	SQL      string
+	Args     []any
+}
+
+// UpdateRequest is a composed update.
+type UpdateRequest struct {
+	Resource *Resource
+	// Where selects the target rows: the floor a list in the same scope
+	// reads (the tenant, live rows, the policy), ANDed with the target.
+	Where *filter.FilterAST
+	// Keys are the target's keys, each normalized to its key columns'
+	// types, when the target is keys; nil when it is a filter.
+	Keys []core.Key
+	// Relations is the scope Where's relation predicates and the patch's
+	// relation changes reach related rows under.
+	Relations filter.RelationScope
+	Patch     *patch.ParsedPatch
+	Options   UpdateOptions
+	// Catalog types the update's statements (ListRequest.Catalog).
+	Catalog core.Catalog
+}
+
+// UpdateOptions are what an update writes beyond its patch.
+type UpdateOptions struct {
+	// SkipUnchanged writes only the target rows the patch's columns change.
+	SkipUnchanged bool
+	// Stamp, when set, stamps a column on every update that writes one.
+	Stamp *Stamp
+	// Increments are integer columns moved one up on every update that
+	// writes a column, in the order they were named.
+	Increments []string
+}
+
+// Stamp is the column an update stamps and what it stamps it with: At, or
+// SQL, an expression the database evaluates (the server's, trusted) when
+// it is set.
+type Stamp struct {
+	Column string
+	At     time.Time
+	SQL    string
+}
+
+// UpdateBatchRequest is a composed update batch.
+type UpdateBatchRequest struct {
+	Resource *Resource
+	// Rows are the batch's rows in key order, their keys distinct as the
+	// provider's database holds them.
+	Rows []BatchRow
+	// Relations is the scope every row's Where reaches related rows under.
+	Relations filter.RelationScope
+	// MaxParameters bounds the parameters of each statement an executor
+	// that binds parameters sends; zero is its own default.
+	MaxParameters int
+	Options       UpdateOptions
+	// Catalog types the batch's statements (ListRequest.Catalog).
+	Catalog core.Catalog
+}
+
+// BatchRow is one row of an update batch: its key, its column patch, and
+// the filter selecting it, the batch's floor and policy and the row's own
+// policy ANDed with its key.
+type BatchRow struct {
+	Key   core.Key
+	Patch *patch.ParsedPatch
+	Where *filter.FilterAST
+}
+
+// ListSink keeps a list's results and builds its page.
+type ListSink interface {
+	// Page scans the page's rows: up to the list's limit plus one, in the
+	// keyset's order, or its reverse for a backward cursor.
+	Page(Rows) error
+	// Count keeps the size of the population the list matches without its
+	// cursor, when it counts.
+	Count(int64)
+	// Facets keeps the population's facet counts, when the list asks for
+	// them.
+	Facets([]filter.FacetResult)
+	// Keys builds the page from the rows Page scanned and returns its rows'
+	// keys, normalized to the key columns' types, for the list's includes
+	// and expansions: none when the list includes and expands nothing or
+	// the page holds no row. An executor that reads includes calls it once
+	// the page's rows are read.
+	Keys() ([]core.Key, error)
+	// Include keeps the related keys of one relation field the list
+	// includes or expands, by owner key.
+	Include(field string, rows filter.IncludeRows)
+	// Expanded scans the related rows of one relation field the list
+	// expands: the rows of its Expansion's target, of the expansion's
+	// columns, in any order.
+	Expanded(field string, rows Rows) error
+	// Reset discards everything the sink kept, for an executor that reads
+	// a one-snapshot list again from its start after the database aborted
+	// its transaction (quarry.ErrSerialization).
+	Reset()
+}
+
+// QuerySink keeps the rows of a statement of the application's own.
+type QuerySink interface {
+	Rows(Rows) error
+}
+
+// UpdateSink keeps an update's rows. Each scan replaces the rows the same
+// method scanned before it.
+type UpdateSink interface {
+	// Targets scans every target row the update's filter selects as it
+	// stands before the update writes, the rows it will leave among them:
+	// for an executor that reads the targets apart from the rows it writes.
+	Targets(Rows) error
+	// Changed scans the rows the update wrote, as it left them.
+	Changed(Rows) error
+	// Unchanged scans target rows the update left as they were.
+	Unchanged(Rows) error
+	// Split ends the reads that decide the update's targets, before its
+	// relation changes: the changed rows are Changed's, the unchanged ones
+	// Unchanged's, then Targets' whose keys none of Changed's rows hold.
+	Split() error
+	// Keys are the keys of the changed and the unchanged rows, once Split,
+	// normalized to the key columns' types: the owners of the update's
+	// relation changes.
+	Keys() (changed, unchanged []core.Key, err error)
+	// RelationRows counts junction rows the relation changes touched.
+	RelationRows(int64)
+	// Reset discards everything the sink kept, for an executor that runs
+	// the update again from its start after the database aborted its
+	// transaction (quarry.ErrSerialization).
+	Reset()
+}
+
+// BatchSink keeps an update batch's rows. An executor may run the batch in
+// parts, such as statements bounded by their parameters.
+type BatchSink interface {
+	// Targets scans the target rows of one part, the rows with keys keys
+	// the rows' filters select, as they stand before the batch writes. Each
+	// call is the next part, numbered from zero.
+	Targets(keys []core.Key, rows Rows) error
+	// Check refuses the targets when a part's rows are not exactly its
+	// keys, before the batch writes (quarry.ErrUpdateBatchTargets).
+	Check() error
+	// Changed scans the rows the batch wrote of part, as it left them.
+	Changed(part int, rows Rows) error
+	// Split ends the batch's reads: each part's unchanged rows are its
+	// targets whose keys none of its changed rows hold.
+	Split() error
+	// Reset discards every part the sink kept, for an executor that runs
+	// the batch again from its start (UpdateSink.Reset).
+	Reset()
+}
+
+// Executor runs composed requests. A list's or a facets request's reads
+// may run in whatever order and round trips the executor chooses, each in
+// its own snapshot unless it runs in a transaction that holds one. A list
+// that asks for one snapshot (ListRequest.Snapshot) reads every part from
+// one: outside a transaction, in a read of the executor's own that holds
+// one; in a transaction, there when the transaction holds one snapshot for
+// its life, and otherwise it is refused with quarry.ErrSnapshotIsolation
+// before any of its rows reach the sink. An update or a batch runs in one
+// transaction, or under a savepoint of the transaction the executor runs
+// in, settled only once every row has scanned: an error means nothing it
+// wrote is kept, unless errors.Is(err, quarry.ErrCommitUnknown). Under a
+// savepoint the transaction keeps what it wrote before, unless the
+// database aborted it whole, as CockroachDB's 40001 does once it has read
+// or written.
+type Executor interface {
+	List(ctx context.Context, req ListRequest, sink ListSink) error
+	// Facets counts the rows the request matches by each facet it names;
+	// nil when it names none.
+	Facets(ctx context.Context, req ListRequest) ([]filter.FacetResult, error)
+	Query(ctx context.Context, req QueryRequest, sink QuerySink) error
+	Update(ctx context.Context, req UpdateRequest, sink UpdateSink) error
+	UpdateBatch(ctx context.Context, req UpdateBatchRequest, sink BatchSink) error
+}
+
+// DB is a provider's database, which runs requests outside a transaction.
+type DB interface {
+	Executor
+	// Begin begins a transaction the caller settles (quarry.Provider.Begin).
+	// The transaction is not bound to ctx's cancellation: it lasts until
+	// Commit or Rollback. A failure names the stage it failed at
+	// (quarry.StatementFailed): the begin, or PostgreSQL's acquire.
+	Begin(ctx context.Context) (Tx, error)
+	// Join is the executor that runs requests in tx, a transaction Begin
+	// began or a provider package wrapped (Transaction), configured as the
+	// database is: a resource in a transaction (quarry.Resource.In) runs as
+	// its provider runs, whichever of the provider's transactions it is.
+	Join(tx Tx) (Executor, error)
+}
+
+// Tx is a transaction a caller holds and settles. Requests run in it
+// through the executor its provider's database joins to it (DB.Join),
+// configured as that database is. Rollback of a transaction already
+// settled does nothing and returns nil. Commit's and Rollback's errors are
+// the causes, the commit's or the rollback's stage's end, which quarry.Tx
+// names (quarry.StatementFailed): sqlexec, which reports those stages for
+// the SQL providers, cannot. A COMMIT whose outcome is unknown wraps
+// quarry.ErrCommitUnknown.
+type Tx interface {
+	Commit(ctx context.Context) error
+	Rollback(ctx context.Context) error
+}
+
+// Compose is p composed for any executor under o's writes beyond the
+// patch: the stamp and the increments, in the order they were named
+// (patch.ComposePatch). An executor renders it (patch.ComposedPatch.SQL),
+// or applies it to each target's stored values (patch.ComposedPatch.Apply).
+func (o UpdateOptions) Compose(p *patch.ParsedPatch) (*patch.ComposedPatch, error) {
+	var opts []patch.PatchSQLOption
+	if o.Stamp != nil {
+		if o.Stamp.SQL != "" {
+			opts = append(opts, patch.WithAutoTimestampSQL(o.Stamp.Column, o.Stamp.SQL))
+		} else {
+			at := o.Stamp.At
+			opts = append(opts, patch.WithAutoTimestamp(o.Stamp.Column), patch.WithTimeFunc(func() time.Time { return at }))
+		}
+	}
+	for _, column := range o.Increments {
+		opts = append(opts, patch.WithIncrement(column))
+	}
+	compose, err := patch.ComposePatch(p, opts...)
+	return compose, err
+}
+
+// CheckUpdate refuses an update that assigns a key column or the tenant
+// column. New refuses a patch path over either, so only a server
+// column (quarry.Stamp, quarry.Increment) can name one here; every executor
+// holds every update to the rule before it runs one, and an update that
+// assigns nothing is never refused.
+func (r *Resource) CheckUpdate(update *patch.ComposedPatch) error {
+	err := r.checkIdentity(update, "update")
+	return err
+}
+
+// CheckBatchRow refuses a row of an update batch that the batch cannot
+// write as one keyed row: one that changes relations, one that writes a
+// member of a JSON document the stored row must decide (a batch locks and
+// checks its rows by key alone; which operation a row's document fails is
+// a single update's to report), and one that assigns an identity column
+// (CheckUpdate).
+func (r *Resource) CheckBatchRow(key core.Key, update *patch.ComposedPatch) error {
+	relationOps := update.RelationOps()
+	if len(relationOps) != 0 {
+		err := fmt.Errorf("quarry: %s: update batch relation mutations are unsupported", r.Table)
+		return err
+	}
+	preconditions := update.Preconditions()
+	if len(preconditions) != 0 {
+		refused := core.NewError(patch.ECodeOpNotSQLCompilable, fmt.Sprintf("row %v: a batch update does not compile an operation below a JSON document field that the stored row must decide; update the row with BuildUpdate", key),
+			core.WithPath(preconditions[0].Path))
+		return refused
+	}
+	err := r.checkIdentity(update, "update batch")
+	return err
+}
+
+func (r *Resource) checkIdentity(update *patch.ComposedPatch, builder string) error {
+	for _, column := range update.Columns() {
+		if slices.Contains(r.Key, column) || (r.Tenant != "" && column == r.Tenant) {
+			err := fmt.Errorf("quarry: %s: %s cannot change identity column %s", r.Table, builder, column)
+			return err
+		}
+	}
+	return nil
+}

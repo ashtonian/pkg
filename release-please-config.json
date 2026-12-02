@@ -11,14 +11,16 @@
     "first-parent",
     {
       "type": "linked-versions",
-      "groupName": "parse",
+      "groupName": "quarry",
       "components": [
-        "parse",
-        "parse/internal/pgxconn",
-        "parse/parsepgx",
-        "parse/parsecrdb",
-        "parse/parsesql",
-        "parse/parsememory"
+        "quarry",
+        "quarry/internal/pgxconn",
+        "quarry/quarrypgx",
+        "quarry/quarrycrdb",
+        "quarry/quarrysql",
+        "quarry/quarrymem",
+        "quarry/client",
+        "quarry/client/quarryclient"
       ],
       "merge": false
     },
@@ -26,17 +28,17 @@
   ],
   "last-release-sha": "b98d84c5ce000b457cdec5086dd7897368a96c42",
   "packages": {
-    "parse": {
-      "component": "parse",
+    "quarry": {
+      "component": "quarry",
       "initial-version": "0.1.0",
       "exclude-paths": [
-        "parse/examples/server",
-        "parse/client",
-        "parse/internal/pgxconn",
-        "parse/parsepgx",
-        "parse/parsecrdb",
-        "parse/parsesql",
-        "parse/parsememory"
+        "quarry/examples/server",
+        "quarry/client",
+        "quarry/internal/pgxconn",
+        "quarry/quarrypgx",
+        "quarry/quarrycrdb",
+        "quarry/quarrysql",
+        "quarry/quarrymem"
       ],
       "extra-files": [
         {
@@ -51,19 +53,6 @@
         {
           "type": "generic",
           "path": "examples/server/go.mod"
-        }
-      ]
-    },
-    "parse/internal/pgxconn": {
-      "component": "parse/internal/pgxconn",
-      "extra-files": [
-        {
-          "type": "generic",
-          "path": "go.mod"
-        },
-        {
-          "type": "generic",
-          "path": "contract.go"
         },
         {
           "type": "generic",
@@ -71,8 +60,8 @@
         }
       ]
     },
-    "parse/parsepgx": {
-      "component": "parse/parsepgx",
+    "quarry/internal/pgxconn": {
+      "component": "quarry/internal/pgxconn",
       "extra-files": [
         {
           "type": "generic",
@@ -84,8 +73,8 @@
         }
       ]
     },
-    "parse/parsecrdb": {
-      "component": "parse/parsecrdb",
+    "quarry/quarrypgx": {
+      "component": "quarry/quarrypgx",
       "extra-files": [
         {
           "type": "generic",
@@ -97,8 +86,8 @@
         }
       ]
     },
-    "parse/parsesql": {
-      "component": "parse/parsesql",
+    "quarry/quarrycrdb": {
+      "component": "quarry/quarrycrdb",
       "extra-files": [
         {
           "type": "generic",
@@ -110,8 +99,8 @@
         }
       ]
     },
-    "parse/parsememory": {
-      "component": "parse/parsememory",
+    "quarry/quarrysql": {
+      "component": "quarry/quarrysql",
       "extra-files": [
         {
           "type": "generic",
@@ -123,16 +112,35 @@
         }
       ]
     },
-    "parse/client": {
-      "component": "parse/client",
+    "quarry/quarrymem": {
+      "component": "quarry/quarrymem",
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "go.mod"
+        },
+        {
+          "type": "generic",
+          "path": "contract.go"
+        }
+      ]
+    },
+    "quarry/client": {
+      "component": "quarry/client",
       "initial-version": "0.1.0",
       "exclude-paths": [
-        "parse/client/resource"
+        "quarry/client/quarryclient"
       ]
     },
-    "parse/client/resource": {
-      "component": "parse/client/resource",
-      "initial-version": "0.1.0"
+    "quarry/client/quarryclient": {
+      "component": "quarry/client/quarryclient",
+      "initial-version": "0.1.0",
+      "extra-files": [
+        {
+          "type": "generic",
+          "path": "go.mod"
+        }
+      ]
     },
     "config": {
       "component": "config",

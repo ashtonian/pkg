@@ -73,7 +73,7 @@ test('a merge onto a main that moved after the check fails, listing the commits 
   assert.ok(run.stdout.endsWith([
     `error: release PR #${PULL_NUMBER} merged as ${merged} onto ${onto}, not onto ${target}, the main its check read: a push to main landed between the check and the merge, so the release (core/v0.2.0, provider/v0.2.0) holds commits none of its release notes lists:`,
     `  ${onto.slice(0, 7)} feat(core): concurrent`,
-    `Add them to those versions' GitHub release notes and CHANGELOG.md sections in a docs pull request (CONTRIBUTING.md, Releases). If one is a feature or a breaking change a version's bump does not cover, retract that version in its module's go.mod (and for parse, npm deprecate @ashtonian/parse@<version> "<reason>") and release the next. The release-sums job of the merge's release-please run checks its go.work.sum before CI runs: gh run list -R ${REPOSITORY} -w release-please.yml -c ${merged}`,
+    `Add them to those versions' GitHub release notes and CHANGELOG.md sections in a docs pull request (CONTRIBUTING.md, Releases). If one is a feature or a breaking change a version's bump does not cover, retract that version in its module's go.mod (and for quarry, npm deprecate @ashtonian/quarry@<version> "<reason>") and release the next. The release-sums job of the merge's release-please run checks its go.work.sum before CI runs: gh run list -R ${REPOSITORY} -w release-please.yml -c ${merged}`,
     '',
   ].join('\n')), run.stdout);
   assert.deepEqual(calls(), [ghMerge(head)]);

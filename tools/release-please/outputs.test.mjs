@@ -17,20 +17,20 @@ test("a created release's fields are written under the action's names", () => {
   const { output, values } = collect();
   outputReleases(output, [
     undefined,
-    { path: 'parse', tagName: 'parse/v0.15.0', version: '0.15.0', sha: 'a'.repeat(40), notes: 'notes', url: 'https://example.com/r', uploadUrl: 'u', name: undefined, draft: false },
-    { path: 'parse/parsepgx', tagName: 'parse/parsepgx/v0.15.0', version: '0.15.0', sha: 'a'.repeat(40) },
+    { path: 'quarry', tagName: 'quarry/v0.15.0', version: '0.15.0', sha: 'a'.repeat(40), notes: 'notes', url: 'https://example.com/r', uploadUrl: 'u', name: undefined, draft: false },
+    { path: 'quarry/quarrypgx', tagName: 'quarry/quarrypgx/v0.15.0', version: '0.15.0', sha: 'a'.repeat(40) },
   ]);
 
   assert.equal(values.releases_created, 'true');
-  assert.equal(values.paths_released, '["parse","parse/parsepgx"]');
+  assert.equal(values.paths_released, '["quarry","quarry/quarrypgx"]');
   assert.equal(values.release_shas, JSON.stringify(['a'.repeat(40)]), 'each tagged commit once');
-  assert.equal(values['parse--sha'], 'a'.repeat(40));
-  assert.equal(values['parse--release_created'], 'true');
-  assert.equal(values['parse--tag_name'], 'parse/v0.15.0');
-  assert.equal(values['parse--body'], 'notes');
-  assert.equal(values['parse--html_url'], 'https://example.com/r');
-  assert.equal(values['parse--name'], '', 'an absent field is empty, as @actions/core writes it');
-  assert.equal(values['parse--draft'], 'false');
+  assert.equal(values['quarry--sha'], 'a'.repeat(40));
+  assert.equal(values['quarry--release_created'], 'true');
+  assert.equal(values['quarry--tag_name'], 'quarry/v0.15.0');
+  assert.equal(values['quarry--body'], 'notes');
+  assert.equal(values['quarry--html_url'], 'https://example.com/r');
+  assert.equal(values['quarry--name'], '', 'an absent field is empty, as @actions/core writes it');
+  assert.equal(values['quarry--draft'], 'false');
 });
 
 test('no release and no pull request', () => {

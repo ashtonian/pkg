@@ -1,4 +1,4 @@
-// Whether a push's run of the release-please workflow publishes the Parse
+// Whether a push's run of the release-please workflow publishes the Quarry
 // release tagged at its commit, read from GitHub's Actions API. A run's
 // sdk-release job selects the release from the tags, so a run whose
 // selection is still to come publishes a release another run tagged; one

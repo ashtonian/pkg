@@ -2,7 +2,7 @@ go 1.27.0
 
 // Every published module, so a change to one is tested against the others'
 // working trees. The config cookbook, httpx Gin example and benchmarks,
-// Parse server example, and release tooling have separate dependency graphs
+// Quarry server example, and release tooling have separate dependency graphs
 // and checks.
 use (
 	./onepassword
@@ -11,14 +11,14 @@ use (
 	./gowalker
 	./jsonvalue
 	./gitx
-	./parse
-	./parse/client
-	./parse/client/resource
-	./parse/internal/pgxconn
-	./parse/parsecrdb
-	./parse/parsememory
-	./parse/parsepgx
-	./parse/parsesql
+	./quarry
+	./quarry/client
+	./quarry/client/quarryclient
+	./quarry/internal/pgxconn
+	./quarry/quarrycrdb
+	./quarry/quarrymem
+	./quarry/quarrypgx
+	./quarry/quarrysql
 	./config
 	./config/kongprovider
 	./httpx
@@ -28,9 +28,15 @@ use (
 	./httpx/compress/brotli
 )
 
-// parse's provider modules require pgxconn, their shared internal module, at
-// the release they ship with. Before that release is tagged the go command
-// cannot read its go.mod from the proxy when it loads the workspace's whole
-// module graph, as go vet and go test do; the workspace's own copy answers
-// for it. release-please moves this pin with the provider modules'.
-replace github.com/ashtonian/pkg/parse/internal/pgxconn v0.22.0 => ./parse/internal/pgxconn // x-release-please-version
+// quarry's modules release together at one version, and each requires the
+// others it uses at that version: the providers require quarry and pgxconn,
+// their shared internal module, and quarryclient requires quarry/client.
+// Before a version is tagged the go command cannot read its go.mod from the
+// proxy when it loads the workspace's whole module graph, as go vet and go
+// test do; the workspace's own copies answer for them. release-please moves
+// these pins with the group's version.
+replace (
+	github.com/ashtonian/pkg/quarry v0.22.0 => ./quarry // x-release-please-version
+	github.com/ashtonian/pkg/quarry/client v0.22.0 => ./quarry/client // x-release-please-version
+	github.com/ashtonian/pkg/quarry/internal/pgxconn v0.22.0 => ./quarry/internal/pgxconn // x-release-please-version
+)

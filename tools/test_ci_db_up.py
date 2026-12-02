@@ -1,4 +1,4 @@
-"""tools/db-up.sh, which make parse-postgres-up, parse-cockroach-up and
+"""tools/db-up.sh, which make quarry-postgres-up, quarry-cockroach-up and
 cookbook-postgres-up run, against a fake docker, for each engine: a server
 that stops while starting, or is not ready in time, is reported with its log
 and removed; a container docker refused to create, such as another's of the
@@ -46,7 +46,7 @@ FAKE_DOCKER = textwrap.dedent("""\
 
 
 class DBUp(unittest.TestCase):
-    def run_script(self, engine="postgres", run="ok", status="running", ready="1", ready_seconds="30", user="parse",
+    def run_script(self, engine="postgres", run="ok", status="running", ready="1", ready_seconds="30", user="quarry",
                    extra=()):
         with tempfile.TemporaryDirectory() as tmp:
             bin_dir = Path(tmp, "bin")
@@ -97,14 +97,27 @@ class DBUp(unittest.TestCase):
 
     def test_runs_each_engine_on_the_port_with_its_settings(self):
         _, calls = self.run_script(engine="postgres", extra=("--platform", "linux/amd64"))
-        self.assertTrue(calls[0].endswith(" --platform linux/amd64 -e POSTGRES_USER=parse -e POSTGRES_PASSWORD=parse"
-                                          " -e POSTGRES_DB=parse -p 127.0.0.1:55499:5432 db:1"), calls[0])
-        self.assertIn("exec c0ffee pg_isready -q -t 1 -h 127.0.0.1 -U parse -d parse", calls)
+        self.assertTrue(calls[0].endswith(" --platform linux/amd64 -e POSTGRES_USER=quarry -e POSTGRES_PASSWORD=quarry"
+                                          " -e POSTGRES_DB=quarry -p 127.0.0.1:55499:5432 db:1"), calls[0])
+        self.assertIn("exec c0ffee pg_isready -q -t 1 -h 127.0.0.1 -U quarry -d quarry", calls)
         _, calls = self.run_script(engine="cockroachdb", extra=("--memory", "2g"))
         self.assertTrue(calls[0].endswith(" --memory 2g -p 127.0.0.1:55499:26257 db:1 start-single-node --insecure"
                                           " --cache=.25 --max-sql-memory=.25"), calls[0])
-        self.assertIn("exec c0ffee cockroach sql --insecure --host=127.0.0.1:26257 -e CREATE DATABASE IF NOT EXISTS parse",
+        self.assertIn("exec c0ffee cockroach sql --insecure --host=127.0.0.1:26257 -e CREATE DATABASE IF NOT EXISTS quarry",
                       calls)
+        self.assertIn("exec c0ffee cockroach sql --insecure --host=127.0.0.1:26257 -e ALTER DATABASE quarry CONFIGURE ZONE USING gc.ttlseconds = 600",
+                      calls)
+
+    def test_configures_cockroach_descriptor_retention(self):
+        result, calls = self.run_script(engine="cockroachdb", extra=("--gc-ttl-seconds", "300"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("exec c0ffee cockroach sql --insecure --host=127.0.0.1:26257 -e ALTER DATABASE quarry CONFIGURE ZONE USING gc.ttlseconds = 300",
+                      calls)
+        for seconds in ("0", "00", "-1", "ten", "", "2147483648", "999999999999999999999999"):
+            with self.subTest(seconds=seconds):
+                result, calls = self.run_script(engine="cockroachdb", extra=("--gc-ttl-seconds", seconds))
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(calls, [])
 
     def test_refuses_a_wait_that_is_no_positive_number_of_seconds(self):
         for seconds in ("0", "ten", "-1", ""):
@@ -114,12 +127,12 @@ class DBUp(unittest.TestCase):
                 self.assertEqual(calls, [])
 
     def test_refuses_another_engine_and_a_database_name_sql_would_quote(self):
-        for engine, user in (("mysql", "parse"), ("", "parse"), ("cockroachdb", "Parse"), ("cockroachdb", "a;b")):
+        for engine, user in (("mysql", "quarry"), ("", "quarry"), ("cockroachdb", "Quarry"), ("cockroachdb", "a;b")):
             with self.subTest(engine=engine, user=user):
                 result, calls = self.run_script(engine=engine, user=user)
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertEqual(calls, [])
-        result, _ = self.run_script(engine="postgres", user="Parse")
+        result, _ = self.run_script(engine="postgres", user="Quarry")
         self.assertEqual(result.returncode, 0, "PostgreSQL's user is passed through its environment")
 
 

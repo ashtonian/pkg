@@ -28,10 +28,10 @@ The allow list, `allow.json`, is keyed by module directory:
 
 ```json
 {
-  "parse": {
+  "quarry": {
     "reverse": true,
     "identifiers": {"pkg.Name": "why the prose may name what the module does not declare"},
-    "unlisted_files": {"parse/x/*.go": "why no code map lists these"},
+    "unlisted_files": {"quarry/x/*.go": "why no code map lists these"},
     "unnamed_exports": {"filter.Legacy*": "why no Markdown names these"},
     "untabled_options": {"filter.WithLegacy": "why no table row names it"}
   }
@@ -47,7 +47,7 @@ The Go toolchain, for `go work edit -json`. The tool itself uses the standard li
 ## Build, run and test
 
 ```bash
-make docs-check                                  # tidy, vet, race tests, staticcheck, the check, then parse's rendered tables
+make docs-check                                  # tidy, vet, race tests, staticcheck, the check, then quarry's rendered tables
 cd tools/doccheck && GOWORK=off go run . -root ../..
 cd tools/doccheck && GOWORK=off go test -race ./...
 ```

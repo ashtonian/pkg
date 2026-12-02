@@ -104,7 +104,7 @@ GOWORK=off go test -race ./...
 The tests are untagged and build fixture modules under `t.TempDir()`.
 Callers: `tools/check-httpx-release.sh`, `check-gowalker-release.sh`,
 `check-jsonvalue-release.sh`, `check-native-release.sh` and
-`check-parse-release.sh`.
+`check-quarry-release.sh`.
 
 ## Operations
 

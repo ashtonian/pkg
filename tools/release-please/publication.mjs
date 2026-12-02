@@ -1,5 +1,5 @@
 // Which release of a path a push's run of the release-please workflow
-// publishes to npm (CONTRIBUTING.md, "Parse SDK publication"). npm provenance
+// publishes to npm (CONTRIBUTING.md, "Quarry SDK publication"). npm provenance
 // attests the run's own commit, so a run publishes the release tagged at its
 // commit, whichever run's release-please job created the tag. A release
 // tagged at a commit the push brought before its head has no run of its own;
@@ -17,7 +17,7 @@ const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const gitIn = repoDir => (...args) => execFileSync('git', ['-C', repoDir, ...args], { encoding: 'utf8', maxBuffer: 64 << 20 });
 
 // The tags of path's releases, <path>/v<semver>: tags of other paths,
-// including those below path (parse/sdk/v1.0.0 for parse), are not.
+// including those below path (quarry/sdk/v1.0.0 for quarry), are not.
 const releaseTagPattern = path => new RegExp(`^${escapeRegExp(releaseTag({ path, version: '' }))}${VERSION}$`);
 const tagRefs = path => `refs/tags/${path === '.' ? '' : `${path}/`}`;
 

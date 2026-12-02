@@ -44,20 +44,20 @@ const override = text => `Summary.\n\nBEGIN_COMMIT_OVERRIDE\n${text}\nEND_COMMIT
 // Each case's problems as patterns, in order; none means release-please
 // reads every entry whole.
 const cases = [
-  { name: 'a subject alone', message: 'fix(parse): close rows', want: [] },
+  { name: 'a subject alone', message: 'fix(quarry): close rows', want: [] },
   {
     name: 'a breaking commit with one footer and references',
-    message: 'feat(parse)!: drop Reader\n\nReader is gone.\n\nBREAKING CHANGE: use Stream.\nCloses #5\nRefs #6',
+    message: 'feat(quarry)!: drop Reader\n\nReader is gone.\n\nBREAKING CHANGE: use Stream.\nCloses #5\nRefs #6',
     want: [],
   },
   { name: "Dependabot's grouped update", message: DEPENDABOT, want: [] },
   {
     name: "Dependabot's development update in a directory",
-    message: DEPENDABOT.replace(/^.*\n/, 'chore(deps-dev): bump typescript from 6.0.2 to 6.1.0 in /parse/sdk/ts\n'),
+    message: DEPENDABOT.replace(/^.*\n/, 'chore(deps-dev): bump typescript from 6.0.2 to 6.1.0 in /quarry/sdk/ts\n'),
     want: [],
   },
-  { name: 'a body line whose call closes on it', message: 'fix(parse): x\n\nScan(dst) was wrong.', want: [] },
-  { name: 'a call later in a body line', message: 'fix(parse): x\n\nso parse_decimal(CAST(x AS BLOB)) was wrong.', want: [] },
+  { name: 'a body line whose call closes on it', message: 'fix(quarry): x\n\nScan(dst) was wrong.', want: [] },
+  { name: 'a call later in a body line', message: 'fix(quarry): x\n\nso parse_decimal(CAST(x AS BLOB)) was wrong.', want: [] },
   {
     name: 'two entries, a footer each',
     message: 'feat(a)!: one\n\nBREAKING CHANGE: a breaks.\n\nfix(b): two\n\nBREAKING CHANGE: b breaks.',
@@ -150,13 +150,13 @@ test('entries split a message as release-please does', () => {
 
 test('checkPullRequest reads the override in place of the commits', () => {
   const commits = [
-    { sha: 'a'.repeat(40), message: 'fix(parse): close rows' },
+    { sha: 'a'.repeat(40), message: 'fix(quarry): close rows' },
     { sha: 'b'.repeat(40), message: BLOB },
   ];
   const plain = checkPullRequest(commits, 'No override here.');
   assert.deepEqual(plain.map(f => [f.source, f.replaced]), [[`bbbbbbb ${BLOB.split('\n')[0]}`, false]]);
 
-  const fixed = checkPullRequest(commits, override('fix(parse)!: read a BLOB as no decimal\n\nBREAKING CHANGE: a BLOB is NULL.'));
+  const fixed = checkPullRequest(commits, override('fix(quarry)!: read a BLOB as no decimal\n\nBREAKING CHANGE: a BLOB is NULL.'));
   assert.deepEqual(fixed.map(f => [f.source, f.replaced]), [[`bbbbbbb ${BLOB.split('\n')[0]}`, true]]);
 
   const broken = checkPullRequest(commits.slice(0, 1), override('fix(a): one\n\nfeat(b)!: two\n\nIts body.'));
@@ -238,7 +238,7 @@ test('check-commits fails naming each commit release-please cannot read', t => {
   assert.match(failed.stdout, new RegExp(`^::error title=Release notes::${bad.slice(0, 7)} fix\\(parse\\)!: read a BLOB .*unexpected token '\\(' at 4:19`, 'm'));
   assert.match(failed.stdout, /^2 commits in main\.\.feature read as release-please reads them; fix the errors above/m);
 
-  const replaced = run(override('fix(parse)!: read a BLOB as no decimal\n\nBREAKING CHANGE: a BLOB is NULL.'));
+  const replaced = run(override('fix(quarry)!: read a BLOB as no decimal\n\nBREAKING CHANGE: a BLOB is NULL.'));
   assert.equal(replaced.status, 0, replaced.stdout);
   assert.match(replaced.stdout, new RegExp(`^::warning title=Release notes::${bad.slice(0, 7)} .*release-please reads the commit override in its place$`, 'm'));
 

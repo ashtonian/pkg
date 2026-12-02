@@ -1,0 +1,376 @@
+package quarry
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+
+	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/patch"
+)
+
+// A resource awaits its check against the database's catalog the first
+// time it runs a request (checked), composes the request (composeList,
+// composeUpdate, composeBatch) with the catalog that check read, which
+// types its statements, hands it to its provider's executor with a sink
+// (sink.go), and builds the result from the rows the sink scanned into T.
+// Which statements run, in which order and round trips, is the
+// executor's: the SQL providers' is internal/sqlexec.
+
+// Provider is the provider the resource was built on (New).
+func (r *resourceCore) Provider() *Provider { return r.provider }
+
+// In is r scoped to tx: its List, Facets, Query, Update and UpdateBatch run
+// in tx, so several operations, on several resources, commit or roll back
+// together, with the application's own SQL in the same transaction
+// (quarrysql.Tx, quarrypgx.Tx). An update in tx runs under a savepoint: one
+// that fails leaves tx as it was and usable, but for an ErrSerialization on
+// CockroachDB once tx has read or written, when the database has aborted
+// tx whole and refused the rollback to the savepoint, which the error
+// joins: roll tx back (quarrycrdb). The scoped resource is a view
+// (as WithPaths is), a value for the transaction's life: it parses and
+// builds as r does, declares no relation and is no relation's target. A
+// transaction another provider began (Provider.Begin), or a wrapped one of
+// another kind of provider, is ErrProviderMismatch; a wrapped transaction
+// of the right kind must be on r's database, which its driver cannot tell.
+func (r *Resource[T]) In(tx *Tx) (*Resource[T], error) {
+	err := r.joins(tx)
+	if err != nil {
+		return nil, err
+	}
+	exec, err := r.provider.db.Join(tx.tx)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: %s transaction: %w", r.table, tx.provider, err)
+		return nil, err
+	}
+	scoped := *r
+	scoped.exec, scoped.view = exec, true
+	resource := &scoped
+	return resource, nil
+}
+
+// joins refuses a transaction the resource cannot run in (In).
+func (r *resourceCore) joins(tx *Tx) error {
+	if tx == nil {
+		err := fmt.Errorf("quarry: %s: nil transaction", r.table)
+		return err
+	}
+	if tx.provider != r.provider.name {
+		err := fmt.Errorf("quarry: %s: %s transaction for a resource on %s: %w", r.table, tx.provider, r.provider.name, ErrProviderMismatch)
+		return err
+	}
+	if tx.began != nil && tx.began != r.provider {
+		err := fmt.Errorf("quarry: %s: transaction another %s provider began: %w", r.table, tx.provider, ErrProviderMismatch)
+		return err
+	}
+	return nil
+}
+
+// ListOption configures List.
+type ListOption func(*listConfig)
+
+type listConfig struct {
+	snapshot bool
+}
+
+// OneSnapshot reads the page, its total, its facets and its includes from
+// one snapshot of the database, so they describe the same rows whatever
+// commits while the list reads. Outside a transaction a SQL provider reads
+// on one connection in a read-only transaction of its own: on PostgreSQL
+// REPEATABLE READ READ ONLY, its BEGIN and COMMIT sent in the round trips
+// the list takes anyway (an empty page that asks for includes takes one
+// more, for the COMMIT); on SQLite a deferred read transaction, which takes
+// no write lock. In a transaction the resource runs in (In) the list reads
+// there when the transaction holds one snapshot for its life — any SQLite
+// or memory transaction, a PostgreSQL one at REPEATABLE READ or
+// SERIALIZABLE — and is refused with ErrSnapshotIsolation otherwise. The
+// memory provider reads every list from one snapshot, asked or not.
+func OneSnapshot() ListOption {
+	oneSnapshot := func(c *listConfig) { c.snapshot = true }
+	return oneSnapshot
+}
+
+// listOptions applies opts to the composed list.
+func listOptions(list *backend.ListRequest, opts []ListOption) {
+	var cfg listConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	list.Snapshot = cfg.snapshot
+}
+
+// List composes req under scope s, as BuildList does, and reads the page on
+// the provider's database: its rows, its total when the request asks for
+// it, its facet counts, and the related keys of its rows for each relation
+// it includes. On a SQL provider the page, count and facet statements are
+// sent together, and the includes, which need the page's keys, after them.
+// Each statement runs in its own snapshot unless the list asks for one
+// (OneSnapshot) or the resource runs in a transaction that holds one (In,
+// on PostgreSQL at REPEATABLE READ or stricter): ask for one when the total,
+// facets and includes must describe exactly the page's rows under
+// concurrent writes.
+func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[T], error) {
+	err := r.ready(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	list, err := r.composeList(req, s)
+	if err != nil {
+		return nil, err
+	}
+	listOptions(&list, opts)
+	page, err := r.list(ctx, list, req.expansions())
+	return page, err
+}
+
+// ListPartial reads the page as List does under the request's field mask
+// (ListRequest.Fields), and selects only the columns its items need: the
+// columns of the fields the mask names, and the ones the page reads its
+// cursors and includes from, its key and its sort's columns. Each item
+// says which fields it carries (Partial) and encodes as those alone, as
+// quarryhttp.MaskPage narrows a List page. Without a mask it reads every
+// column, and each item carries every field.
+func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[Partial[T]], error) {
+	err := r.ready(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	list, err := r.composeList(req, s)
+	if err != nil {
+		return nil, err
+	}
+	listOptions(&list, opts)
+	var mask *fieldMask
+	if req != nil && len(req.fields) > 0 {
+		mask = newFieldMask(req.fields, req.members)
+		list.Columns = r.maskColumns(req.fields, list.List.Plan())
+	}
+	page, err := r.list(ctx, list, req.expansions())
+	if err != nil {
+		return nil, err
+	}
+	partial := partialPage(page, mask)
+	return partial, nil
+}
+
+// list runs the composed list, which expands expand, on the resource's
+// executor and builds its page, once each resource it expands is checked
+// (checked), as the resource itself is before it composes the list: an
+// expansion reads and orders the target's rows.
+func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest, expand []listExpansion) (*filter.Page[T], error) {
+	for _, e := range expand {
+		err := e.exp.target.checked(ctx)
+		if err != nil {
+			return nil, err
+		}
+	}
+	sink := &listSink[T]{r: r, list: list, expand: expand}
+	err := r.exec.List(ctx, list, sink)
+	if err != nil {
+		return nil, err
+	}
+	page, err := sink.result()
+	return page, err
+}
+
+// Facets composes a facets request (ParseFacets) under scope s, as
+// BuildFacets does, and counts the rows it matches by each facet it names;
+// nil when it names none.
+func (r *resourceCore) Facets(ctx context.Context, req *ListRequest, s Scope) (map[string][]filter.FacetBucket, error) {
+	err := r.ready(ctx, s)
+	if err != nil {
+		return nil, err
+	}
+	list, err := r.composeList(req, s)
+	if err != nil {
+		return nil, err
+	}
+	results, err := r.exec.Facets(ctx, list)
+	if err != nil {
+		return nil, err
+	}
+	facets := filter.FacetMap(results)
+	return facets, nil
+}
+
+// Query runs st, a statement of the application's own over the resource's
+// table that selects Columns, in the provider's dialect, and returns its
+// rows scanned through the row contract (RowScanner). A row that fails to
+// scan yields no rows at all. A provider that runs no SQL refuses it
+// (ErrUnsupported).
+func (r *Resource[T]) Query(ctx context.Context, st Statement) ([]T, error) {
+	err := r.provider.supports(r.table, backend.Query)
+	if err != nil {
+		return nil, err
+	}
+	err = r.checked(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sink := &querySink[T]{r: r}
+	err = r.exec.Query(ctx, backend.QueryRequest{Resource: r.desc, SQL: st.SQL, Args: st.Args}, sink)
+	if err != nil {
+		return nil, err
+	}
+	return sink.rows, nil
+}
+
+// Update composes p for target under scope s, as BuildUpdate does, applies
+// it, and reports the target rows as the update left them: split into the
+// rows whose columns it wrote and the rows it left, with how many junction
+// rows its membership changes touched. Neither split holding a row means
+// the target is not found.
+//
+// The update runs in one transaction, or under a savepoint of the one the
+// resource is scoped to (In), settled only once every row has scanned: an
+// error means nothing it wrote is kept, unless errors.Is(err,
+// ErrCommitUnknown). On a SQL provider its statements run in order.
+// Current goes first when the plan has it (SkipUnchanged, or a patch of
+// document members), locking every target; then Conflict, whose row fails
+// the update before anything is written (E2077); then Lock, which takes a
+// multi-row target's rows in key order; then Owner. A patch that changes
+// relation memberships changes them for the keys of the rows Owner returned
+// (changed, then unchanged), never the requested keys, then, for a resource
+// with computed columns (ReadExpr), reads those rows again, so a column
+// over a relation's pairs reads them as the update left them.
+func (r *Resource[T]) Update(ctx context.Context, p *patch.ParsedPatch, target Target, s Scope, opts ...UpdateOption) (UpdateResult[T], error) {
+	err := r.ready(ctx, s)
+	if err != nil {
+		return UpdateResult[T]{}, err
+	}
+	req, err := r.composeUpdate(p, target, s, opts)
+	if err != nil {
+		return UpdateResult[T]{}, err
+	}
+	sink := &updateSink[T]{r: r, keys: len(req.Keys)}
+	err = r.exec.Update(ctx, req, sink)
+	if err != nil {
+		return UpdateResult[T]{}, err
+	}
+	updateResult := sink.result()
+	return updateResult, nil
+}
+
+// UpdateBatch composes rows under scope s within limits, as
+// BuildUpdateBatch does, and applies them in one transaction, held as
+// Update holds its own. On a SQL provider every chunk's Current goes first,
+// locking its targets in key order, and each chunk's rows must be exactly
+// its keys (ErrUpdateBatchTargets otherwise, and nothing is written); every
+// Owner then goes. The result holds as Changed the rows the owners wrote,
+// chunk by chunk, and as Unchanged the locked rows a SkipUnchanged owner
+// left as they were.
+func (r *Resource[T]) UpdateBatch(ctx context.Context, rows []RowUpdate, s Scope, limits UpdateBatchLimits, opts ...UpdateOption) (UpdateResult[T], error) {
+	err := r.ready(ctx, s)
+	if err != nil {
+		return UpdateResult[T]{}, err
+	}
+	req, err := r.composeBatch(rows, s, limits, opts)
+	if err != nil {
+		return UpdateResult[T]{}, err
+	}
+	sink := &batchSink[T]{r: r}
+	err = r.exec.UpdateBatch(ctx, req, sink)
+	if err != nil {
+		return UpdateResult[T]{}, err
+	}
+	return sink.res, nil
+}
+
+// scanRows scans rows, a result's over Columns, through the row contract.
+func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
+	scanRows, err := r.scanRowsOver(rows, nil, 0)
+	return scanRows, err
+}
+
+// scanRowsOver scans rows, a result's over columns, a subsequence of the
+// columns the resource reads, or over every one when columns is nil. A
+// provider that reports which of the result's columns are documents
+// (backend.Rows.Documents) does so once the first row is read; they decode
+// as stored documents, so their rules, and the scan every row reuses, are
+// built then. Each row is scanned in place, into the result's next element.
+//
+// capacity is the rows the result is allocated for when its first row
+// arrives: no more than the caller knows the result can hold, so a result
+// that holds them never grows, and one that holds more grows as append
+// grows it. An empty result allocates nothing.
+func (r *Resource[T]) scanRowsOver(rows backend.Rows, columns []string, capacity int) ([]T, error) {
+	var (
+		out  []T
+		scan *rowScan
+	)
+	for rows.Next() {
+		if scan == nil {
+			rules, err := r.rulesFor(columns, rows.Documents())
+			if err != nil {
+				return nil, err
+			}
+			scan = newRowScan(rules)
+			out = make([]T, 0, capacity)
+		}
+		var zero T
+		out = append(out, zero)
+		item := reflect.ValueOf(&out[len(out)-1]).Elem()
+		err := scan.row(item, rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+	}
+	err := rows.Err()
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// rulesFor are the scan rules for a result over columns (every column the
+// resource reads when nil) whose documents columns the database reports as
+// JSON documents: the resource's own for every column and no such report.
+// Its errors, as a scan's, are a statement's, which name the table.
+func (r *resourceCore) rulesFor(columns, documents []string) (*rowRules, error) {
+	if columns == nil && len(documents) == 0 {
+		rulesFor := &r.scanRules
+		return rulesFor, nil
+	}
+	if columns == nil {
+		columns = r.read
+	}
+	rules, err := r.rowRulesOver(columns, ScanJSON(documents...))
+	if err != nil {
+		return nil, err
+	}
+	rulesFor := &rules
+	return rulesFor, nil
+}
+
+// keys are the rows' keys (Key), in the rows' order.
+func (r *Resource[T]) keys(items []T) ([]Key, error) {
+	keys := make([]Key, len(items))
+	for i, item := range items {
+		k, err := r.Key(item)
+		if err != nil {
+			return nil, err
+		}
+		keys[i] = k
+	}
+	return keys, nil
+}
+
+// ownsPlan refuses a plan r did not build: its keyset and includes name
+// another table's columns. A provider that compiles no SQL builds none
+// (ErrUnsupported).
+func (r *resourceCore) ownsPlan(plan *ListPlan) error {
+	err := r.provider.supports(r.table, backend.SQLBuilders)
+	if err != nil {
+		return err
+	}
+	if plan == nil {
+		err = fmt.Errorf("quarry: %s: nil list plan", r.table)
+		return err
+	}
+	if plan.table != r.table {
+		err = fmt.Errorf("quarry: %s: list plan built for %q", r.table, plan.table)
+		return err
+	}
+	return nil
+}

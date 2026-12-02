@@ -5,9 +5,9 @@
 // release-please workflow's published job runs it after everything else,
 // whatever ran.
 //
-//   node tools/release-please/check-published.mjs --path parse --package @ashtonian/parse --commit <sha> --publish-result <result>
+//   node tools/release-please/check-published.mjs --path quarry --package @ashtonian/quarry --commit <sha> --publish-result <result>
 import { parseArgs } from 'node:util';
-import { PUBLIC_REGISTRY, registryHasVersion } from '../check-parse-sdk-registry.mjs';
+import { PUBLIC_REGISTRY, registryHasVersion } from '../check-quarry-sdk-registry.mjs';
 import { annotation } from './outputs.mjs';
 import { checkPublished, remoteReleaseTags } from './publication.mjs';
 
@@ -51,7 +51,7 @@ async function main() {
     console.log(message);
     return;
   }
-  console.log(annotation('error', 'Parse release not published', message));
+  console.log(annotation('error', 'Quarry release not published', message));
   process.exitCode = 1;
 }
 

@@ -1,17 +1,17 @@
 {
-  "parse": {
+  "quarry": {
     "reverse": true
   },
-  "parse/client": {
+  "quarry/client": {
     "reverse": true
   },
-  "parse/client/resource": {
+  "quarry/client/quarryclient": {
     "reverse": true
   },
-  "parse/internal/pgxconn": {
+  "quarry/internal/pgxconn": {
     "reverse": true
   },
-  "parse/parsecrdb": {
+  "quarry/quarrycrdb": {
     "reverse": true
   }
 }

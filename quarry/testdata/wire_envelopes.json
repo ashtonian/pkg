@@ -1,0 +1,293 @@
+{
+  "error": {
+    "$": [
+      "object"
+    ],
+    "$.code": [
+      "string"
+    ],
+    "$.details": [
+      "object"
+    ],
+    "$.details.field": [
+      "string"
+    ],
+    "$.details.resource": [
+      "string"
+    ],
+    "$.message": [
+      "string"
+    ]
+  },
+  "facets": {
+    "$": [
+      "object"
+    ],
+    "$.facets": [
+      "object"
+    ],
+    "$.facets.*": [
+      "array"
+    ],
+    "$.facets.*[]": [
+      "object"
+    ],
+    "$.facets.*[].count": [
+      "number"
+    ],
+    "$.facets.*[].key": [
+      "string"
+    ]
+  },
+  "page": {
+    "$": [
+      "object"
+    ],
+    "$._expanded": [
+      "object"
+    ],
+    "$._expanded.*": [
+      "object"
+    ],
+    "$._expanded.*.*": [
+      "object"
+    ],
+    "$._relations": [
+      "object"
+    ],
+    "$._relations.*": [
+      "object"
+    ],
+    "$._relations.*.*": [
+      "array"
+    ],
+    "$._relations.*.*[]": [
+      "string"
+    ],
+    "$._truncated": [
+      "object"
+    ],
+    "$._truncated.*": [
+      "array"
+    ],
+    "$._truncated.*[]": [
+      "string"
+    ],
+    "$.facets": [
+      "object"
+    ],
+    "$.facets.*": [
+      "array"
+    ],
+    "$.facets.*[]": [
+      "object"
+    ],
+    "$.facets.*[].count": [
+      "number"
+    ],
+    "$.facets.*[].key": [
+      "string"
+    ],
+    "$.items": [
+      "array"
+    ],
+    "$.items[]": [
+      "object"
+    ],
+    "$.page_info": [
+      "object"
+    ],
+    "$.page_info.end_cursor": [
+      "string"
+    ],
+    "$.page_info.has_next_page": [
+      "boolean"
+    ],
+    "$.page_info.has_prev_page": [
+      "boolean"
+    ],
+    "$.page_info.start_cursor": [
+      "string"
+    ],
+    "$.page_info.total_count": [
+      "number"
+    ]
+  },
+  "schema": {
+    "$": [
+      "object"
+    ],
+    "$.filter": [
+      "object"
+    ],
+    "$.filter.fields": [
+      "object"
+    ],
+    "$.filter.fields.*": [
+      "object"
+    ],
+    "$.filter.fields.*.data_type": [
+      "string"
+    ],
+    "$.filter.fields.*.enum_values": [
+      "array"
+    ],
+    "$.filter.fields.*.enum_values[]": [
+      "string"
+    ],
+    "$.filter.fields.*.expand_limit": [
+      "number"
+    ],
+    "$.filter.fields.*.expandable": [
+      "boolean"
+    ],
+    "$.filter.fields.*.facetable": [
+      "boolean"
+    ],
+    "$.filter.fields.*.includable": [
+      "boolean"
+    ],
+    "$.filter.fields.*.indexed": [
+      "boolean"
+    ],
+    "$.filter.fields.*.name": [
+      "string"
+    ],
+    "$.filter.fields.*.operators": [
+      "array"
+    ],
+    "$.filter.fields.*.operators[]": [
+      "string"
+    ],
+    "$.filter.fields.*.relation": [
+      "object"
+    ],
+    "$.filter.fields.*.relation.kind": [
+      "string"
+    ],
+    "$.filter.fields.*.relation.target": [
+      "string"
+    ],
+    "$.key": [
+      "array"
+    ],
+    "$.key[]": [
+      "string"
+    ],
+    "$.list": [
+      "object"
+    ],
+    "$.list.default_page_size": [
+      "number"
+    ],
+    "$.list.max_expand_rows": [
+      "number"
+    ],
+    "$.list.max_page_size": [
+      "number"
+    ],
+    "$.mask": [
+      "object"
+    ],
+    "$.mask.fields": [
+      "array"
+    ],
+    "$.mask.fields[]": [
+      "string"
+    ],
+    "$.patch": [
+      "object"
+    ],
+    "$.patch.max_operations": [
+      "number"
+    ],
+    "$.patch.max_relation_values": [
+      "number"
+    ],
+    "$.patch.paths": [
+      "object"
+    ],
+    "$.patch.paths.*": [
+      "object"
+    ],
+    "$.patch.paths.*.allowed_ops": [
+      "array"
+    ],
+    "$.patch.paths.*.allowed_ops[]": [
+      "string"
+    ],
+    "$.patch.paths.*.data_type": [
+      "string"
+    ],
+    "$.patch.paths.*.enum_values": [
+      "array"
+    ],
+    "$.patch.paths.*.enum_values[]": [
+      "string"
+    ],
+    "$.patch.paths.*.nullable": [
+      "boolean"
+    ],
+    "$.patch.paths.*.number_kind": [
+      "string"
+    ],
+    "$.resource": [
+      "string"
+    ],
+    "$.revision": [
+      "string"
+    ],
+    "$.sort": [
+      "object"
+    ],
+    "$.sort.fields": [
+      "object"
+    ],
+    "$.sort.fields.*": [
+      "object"
+    ],
+    "$.sort.max_fields": [
+      "number"
+    ],
+    "$.version": [
+      "number"
+    ]
+  },
+  "schema_list": {
+    "$": [
+      "object"
+    ],
+    "$.schemas": [
+      "array"
+    ],
+    "$.schemas[]": [
+      "object"
+    ]
+  },
+  "update": {
+    "$": [
+      "object"
+    ],
+    "$.failed": [
+      "array"
+    ],
+    "$.failed[]": [
+      "object"
+    ],
+    "$.failed[].code": [
+      "string"
+    ],
+    "$.failed[].error": [
+      "string"
+    ],
+    "$.failed[].id": [
+      "string"
+    ],
+    "$.updated": [
+      "array"
+    ],
+    "$.updated[]": [
+      "object"
+    ]
+  }
+}
