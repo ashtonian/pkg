@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/ashtonian/pkg/quarry/core"
@@ -147,7 +146,6 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 			Enum:             info.Enum,
 			Label:            tags.Label,
 			Description:      tags.Description,
-			Group:            tags.Group,
 			Facetable:        tags.Quarry.Facet,
 			Searchable:       tags.Quarry.Search,
 			Includable:       tags.Quarry.Include,
@@ -159,15 +157,6 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 				err = fmt.Errorf("field %s: %w", field.GoName(), err)
 				return nil, err
 			}
-		}
-
-		if tags.Order != "" {
-			n, err := strconv.Atoi(tags.Order)
-			if err != nil {
-				err = fmt.Errorf("field %s: order:%q is not an integer", field.GoName(), tags.Order)
-				return nil, err
-			}
-			fs.Order = n
 		}
 
 		if tags.Facet != "" {

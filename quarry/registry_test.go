@@ -611,7 +611,7 @@ const schemaDocumentPath = "testdata/schema_document.json"
 type schemaDocEntity struct {
 	ID       string          `json:"id"        db:"id"        quarry:"filter,sort" indexed:"true"`
 	TenantID string          `json:"tenant_id" db:"tenant_id"`
-	Name     string          `json:"name"      db:"name"      quarry:"filter,sort,facet,search,patch" facet:"terms:10" label:"Name" description:"Display name" group:"general" order:"1" minlen:"1" maxlen:"64"`
+	Name     string          `json:"name"      db:"name"      quarry:"filter,sort,facet,search,patch" facet:"terms:10" label:"Name" description:"Display name" minlen:"1" maxlen:"64"`
 	Status   string          `json:"status"    db:"status"    quarry:"filter,patch" enum:"active,offline" patch_ops:"replace"`
 	Rank     int32           `json:"rank"      db:"rank"      quarry:"filter,sort,patch" min:"0" max:"100"`
 	Note     *string         `json:"note"      db:"note"      quarry:"patch"`

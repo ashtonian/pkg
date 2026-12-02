@@ -231,7 +231,7 @@ func ExampleNewPage() {
 func ExampleGenerateFilterSchema() {
 	type Product struct {
 		ID       string  `json:"id"       quarry:"filter"       filter_ops:"eq,in" indexed:"true"`
-		Name     string  `json:"name"     quarry:"filter,search" filter_ops:"eq,ilike" label:"Name" group:"basics" order:"1"`
+		Name     string  `json:"name"     quarry:"filter,search" filter_ops:"eq,ilike" label:"Name"`
 		Category string  `json:"category" quarry:"filter,facet"  filter_ops:"eq,in" facet:"terms" enum:"electronics,books"`
 		Price    float64 `json:"price"    quarry:"filter"        filter_ops:"gte,lte" db:"unit_price"`
 	}

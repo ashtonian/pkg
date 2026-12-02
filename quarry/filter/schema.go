@@ -214,8 +214,6 @@ type FieldSchema struct {
 	// UI metadata (populated from struct tags, used by SchemaResponse).
 	Label       string
 	Description string
-	Group       string
-	Order       int
 	Facetable   bool
 	Searchable  bool
 	// Includable opts a relation field into a request's include parameter

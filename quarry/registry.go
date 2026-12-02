@@ -505,8 +505,6 @@ type FilterFieldResponse struct {
 	// relation carries per item (ExpandLimit); fewer where the page's share
 	// of ListSchemaResponse.MaxExpandRows is smaller.
 	ExpandLimit int                     `json:"expand_limit,omitempty"`
-	Group       string                  `json:"group,omitempty"`
-	Order       int                     `json:"order,omitempty"`
 	GeoConfig   *GeoFieldConfigResponse `json:"geo_config,omitempty"`
 	// Relation describes a relation field: its kind and, for a declared
 	// relation, the target resource whose schema its `$some` / `$none` /
@@ -873,7 +871,6 @@ func filterFieldToResponse(f *filter.FieldSchema) *FilterFieldResponse {
 		DataType: f.DataType, Wire: f.Wire, Operators: f.EffectiveOperators(), Indexed: f.Indexed,
 		EnumValues: slices.Clone(f.EnumValues), Facetable: f.Facetable,
 		Searchable: f.Searchable, Includable: f.Includable, Expandable: f.Expandable, ExpandLimit: f.ExpandLimit,
-		Group: f.Group, Order: f.Order,
 	}
 	if f.GeoConfig != nil {
 		resp.GeoConfig = &GeoFieldConfigResponse{

@@ -1,7 +1,7 @@
 {
   "version": 2,
   "resource": "doc_entities",
-  "revision": "a216f0d8ca1c8e6c2e225f57729c6c29",
+  "revision": "d0eb7c3527ebf9e881459749a6329925",
   "key": [
     "id"
   ],
@@ -170,9 +170,7 @@
           "update"
         ],
         "facetable": true,
-        "searchable": true,
-        "group": "general",
-        "order": 1
+        "searchable": true
       },
       "parts": {
         "name": "parts",

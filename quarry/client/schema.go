@@ -268,8 +268,6 @@ type FilterFieldSchema struct {
 	// carries per item; fewer where the page's share is smaller
 	// (Schema.ExpandPerItem).
 	ExpandLimit int              `json:"expand_limit,omitempty"`
-	Group       string           `json:"group,omitempty"`
-	Order       int              `json:"order,omitempty"`
 	GeoConfig   *GeoConfigSchema `json:"geo_config,omitempty"`
 	// Relation is a relation field's kind and target resource.
 	Relation *RelationSchema `json:"relation,omitempty"`

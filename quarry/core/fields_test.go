@@ -468,6 +468,7 @@ type misspeltRow struct {
 	Secret string `json:"-" db:"secret" Patch_Ops:"replace"`
 	Route  string `json:"route" path:"route"`
 	Code   string `json:"code" immutable:"true"`
+	Rank   int    `json:"rank" group:"basics" order:"1"`
 }
 
 // Schema generation refuses each walked field's tag key that misspells one
@@ -485,6 +486,8 @@ func TestSchemaGenerator_RefusesMisspeltTagKeys(t *testing.T) {
 		`field Tags of core_test.misspeltSection has tag key "minItems"; did you mean "minitems"?`,
 		`field Route of core_test.misspeltRow has tag key "path"; did you mean "paths"?`,
 		`field Code of core_test.misspeltRow has tag key "immutable", which quarry no longer reads: the schema document's writable lists the verbs that write a field; tag a field only a create sets quarry:"create"`,
+		`field Rank of core_test.misspeltRow has tag key "group", which quarry no longer reads: nothing in quarry reads a layout hint; an application that lays out its fields reads a key of its own`,
+		`field Rank of core_test.misspeltRow has tag key "order", which quarry no longer reads: nothing in quarry reads a layout hint; an application that lays out its fields reads a key of its own`,
 	} {
 		assert.Contains(t, err.Error(), want)
 	}
@@ -492,9 +495,9 @@ func TestSchemaGenerator_RefusesMisspeltTagKeys(t *testing.T) {
 		assert.NotContains(t, err.Error(), foreign)
 	}
 
-	_, err = core.NewSchemaGenerator(core.WithForeignTagKeys("filter_op"), core.WithForeignTagKeys("Patch_Ops", "minItems", "path", "immutable")).StructFields(typ)
+	_, err = core.NewSchemaGenerator(core.WithForeignTagKeys("filter_op"), core.WithForeignTagKeys("Patch_Ops", "minItems", "path", "immutable", "group", "order")).StructFields(typ)
 	require.NoError(t, err)
-	_, err = core.NewSchemaGenerator(core.WithColumnTag("path"), core.WithForeignTagKeys("filter_op", "Patch_Ops", "minItems", "immutable")).StructFields(typ)
+	_, err = core.NewSchemaGenerator(core.WithColumnTag("path"), core.WithForeignTagKeys("filter_op", "Patch_Ops", "minItems", "immutable", "group", "order")).StructFields(typ)
 	require.NoError(t, err, "path is the column tag")
 
 	_, err = core.StructFieldsOf(typ, "json", "db")

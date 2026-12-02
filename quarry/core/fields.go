@@ -247,7 +247,6 @@ type Tags struct {
 	GeoLat, GeoLon         string
 	Indexed                bool
 	Label, Description     string
-	Group, Order           string
 	SortDefault            string
 }
 
@@ -578,8 +577,6 @@ func textTags(t *Tags) []taggedText {
 		{"geo_lon", &t.GeoLon},
 		{"label", &t.Label},
 		{"description", &t.Description},
-		{"group", &t.Group},
-		{"order", &t.Order},
 		{"sort_default", &t.SortDefault},
 	}
 	return tags

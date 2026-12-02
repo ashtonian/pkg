@@ -20,8 +20,6 @@
 //	db:"column_name"        — SQL column name (falls back to snake_case of json name)
 //	label:"Display Name"    — UI label for schema response
 //	description:"Help text" — UI description
-//	group:"section"         — UI sidebar section grouping
-//	order:"1"               — UI display order within group
 //	facet:"terms"           — facet type: "terms", "terms:20", "range:0-50,50-100,100+" (half-open, disjoint)
 //	quarry:"filter,include"  — relation field projectable with the include parameter
 //	geo:"jsonb"             — geo field (jsonb | geography | geometry); geo_srid, geo_lat, geo_lon refine it

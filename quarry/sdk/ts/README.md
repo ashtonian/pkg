@@ -389,7 +389,6 @@ const v = await products.validator();
 v.filterableFields();       // ["category", "id", "labels", "name", "price"]
 v.operatorsFor("price");    // ["eq", "ne", "gt", "gte", "lt", "lte", "in", "nin"]
 v.enumValuesFor("category");
-v.fieldsByGroup();          // Map of sidebar group → fields, ordered
 v.includableFields();       // relation fields a list can `include`
 v.expandableFields();       // relation fields a list can `expand`
 v.relationTarget("reviews"); // the resource whose rows an expansion of reviews returns

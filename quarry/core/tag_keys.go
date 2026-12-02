@@ -29,8 +29,11 @@ func quarryTagKeys() []string {
 // refused rather than ignored: a field that still carries one would
 // otherwise lose its meaning without a word. A retired key is never reused.
 func retiredTagKeys() map[string]string {
+	const layoutHint = "nothing in quarry reads a layout hint; an application that lays out its fields reads a key of its own"
 	retired := map[string]string{
 		"immutable": `the schema document's writable lists the verbs that write a field; tag a field only a create sets quarry:"create"`,
+		"group":     layoutHint,
+		"order":     layoutHint,
 	}
 	return retired
 }

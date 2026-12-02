@@ -7,7 +7,6 @@
  * const v = await products.validator();
  * v.filterableFields();   // ["id", "name", "category", "price"]
  * v.facetableFields();    // ["category", "price"]
- * v.fieldsByGroup();      // Map { "browse" => [category, price] }
  * ```
  * @module
  */
@@ -357,40 +356,12 @@ export class SchemaValidator {
   }
 
   /**
-   * Returns UI metadata for a filter field: label, group, order, description.
+   * Returns a filter field's documentation: its label and description.
    * Returns undefined if the field doesn't exist.
    */
-  fieldMeta(field: string): { label?: string | undefined; group?: string | undefined; order?: number | undefined; description?: string | undefined } | undefined {
+  fieldMeta(field: string): { label?: string | undefined; description?: string | undefined } | undefined {
     const f = this.filterField(field);
     if (!f) return undefined;
-    return { label: f.label, group: f.group, order: f.order, description: f.description };
-  }
-
-  /**
-   * Returns all filter fields grouped by their `group` tag, sorted by `order` within each group.
-   * Useful for rendering filter sidebar sections.
-   *
-   * @example
-   * ```ts
-   * const groups = v.fieldsByGroup();
-   * // Map { "browse" => [category, price], "details" => [condition, rating] }
-   * for (const [group, fields] of groups) {
-   *   renderSection(group, fields);
-   * }
-   * ```
-   */
-  fieldsByGroup(): Map<string, FilterFieldSchema[]> {
-    const groups = new Map<string, FilterFieldSchema[]>();
-    if (!this.schema.filter) return groups;
-    for (const f of Object.values(this.schema.filter.fields)) {
-      const group = f.group ?? "";
-      const arr = groups.get(group) ?? [];
-      arr.push(f);
-      groups.set(group, arr);
-    }
-    for (const arr of groups.values()) {
-      arr.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-    }
-    return groups;
+    return { label: f.label, description: f.description };
   }
 }

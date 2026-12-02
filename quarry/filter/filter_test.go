@@ -582,7 +582,7 @@ func TestNewPage_HasMore(t *testing.T) {
 func TestGenerateFilterSchema(t *testing.T) {
 	type Device struct {
 		ID     string `json:"id"     quarry:"filter" filter_ops:"eq,in" indexed:"true"`
-		Name   string `json:"name"   quarry:"filter" filter_ops:"eq,like" label:"Device Name" group:"basics" order:"1"`
+		Name   string `json:"name"   quarry:"filter" filter_ops:"eq,like" label:"Device Name"`
 		Status string `json:"status" quarry:"filter,facet" filter_ops:"eq" facet:"terms" enum:"active,offline"`
 	}
 	gen := core.NewSchemaGenerator()
@@ -600,9 +600,6 @@ func TestGenerateFilterSchema(t *testing.T) {
 	nameField := schema.Fields["name"]
 	if nameField.Label != "Device Name" {
 		t.Errorf("expected label 'Device Name', got %q", nameField.Label)
-	}
-	if nameField.Group != "basics" {
-		t.Errorf("expected group 'basics', got %q", nameField.Group)
 	}
 	statusField := schema.Fields["status"]
 	if !statusField.Facetable {

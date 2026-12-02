@@ -135,8 +135,6 @@ export interface FilterFieldSchema {
   expandable?: boolean;
   /** The most rows of an expandable relation an expansion carries per item (the relation's `ExpandLimit`); fewer where the page's share of `max_expand_rows` is smaller. */
   expand_limit?: number;
-  group?: string;
-  order?: number;
   geo_config?: { storage_type: string; srid: number };
   /** A relation field: its kind and, for a declared relation, the target resource whose filter `$some` / `$none` / `$is` / `$is_not` take. */
   relation?: { kind: "many_to_many" | "has_many" | "belongs_to"; target?: string };
