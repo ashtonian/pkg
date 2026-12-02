@@ -1,5 +1,7 @@
 # @ashtonian/parse
 
+> **Deprecated: this package is renamed `@ashtonian/quarry`**, with the same exports. Install it in place of `@ashtonian/parse`, which has no further release; [parse's notice](../../README.md) lists what moved on the server.
+
 TypeScript client for APIs built on the Go `parse` package: type-safe filter and sort builders, schema discovery, client-side validation for the shared schema contract, cursor pagination, facets, and JSON Merge Patch updates, plus one typed request method for the routes a server serves beside parse's (create, get, delete). Its request and response shapes are the server's wire format, verified against fixtures the Go package emits. A generated SDK keeps its types and a thin binding and takes the rest from here: [generated SDKs](docs/generated-sdks.md).
 
 Zero runtime dependencies. Runs wherever `fetch` and `AbortSignal.any` exist: Node.js 22.13 or later (the `engines` floor, which CI tests exactly), current browsers, Deno and edge runtimes. The package is an ES module; its exports' `default` condition also serves `require`, which loads ES modules on every Node.js the `engines` floor admits.
