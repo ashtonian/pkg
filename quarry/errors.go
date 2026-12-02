@@ -55,6 +55,14 @@ var ErrTenantInvalid = errors.New("Scope.Tenant is not a value of the tenant col
 // Scope.Tenant. It is the server's mistake, never the request's.
 var ErrTenantRequired = errors.New("a tenant-scoped resource needs Scope.Tenant")
 
+// ErrTenantUnbound is a scope that names a tenant, without governance, on
+// a resource that declares neither TenantColumn nor Global: its rows hold
+// no tenant, so serving it would drop the tenant and reach every tenant's
+// rows. It is refused before any statement is built, on every verb, and
+// is the server's mistake, never the request's: Coded answers it 500 E2122
+// with the catalog message alone.
+var ErrTenantUnbound = errors.New("a resource that declares neither TenantColumn nor Global serves no Scope.Tenant")
+
 // ErrNoTarget is an update built without keys or a non-empty filter.
 var ErrNoTarget = errors.New("an update needs a key or a filter")
 

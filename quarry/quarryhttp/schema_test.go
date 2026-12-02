@@ -364,3 +364,32 @@ func TestSchemaRoutes_AnswerAViewThatFails(t *testing.T) {
 		})
 	}
 }
+
+// A resource route whose scope names a tenant, on a resource that declares
+// neither TenantColumn nor Global, is 500 E2122 with the catalog message,
+// ErrTenantUnbound going to the reporter alone and nothing to the error
+// handler.
+func TestHandler_AnswersAnUnboundTenant(t *testing.T) {
+	widgets, err := quarry.New[widget](onSQLite, "widgets")
+	require.NoError(t, err)
+	tenanted := func(context.Context, exchange.Request) (quarry.Scope, error) {
+		scope := quarry.Scope{Tenant: "t-44"}
+		return scope, nil
+	}
+	routes, err := exchange.Routes(widgets, tenanted)
+	require.NoError(t, err)
+	var rec recorder
+	mux := http.NewServeMux()
+	require.NoError(t, newBinding(t, &rec).Mount(mux, "/api/widgets", routes))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	resp := fetch(t, srv, "/api/widgets", nil)
+	assert.Equal(t, http.StatusInternalServerError, resp.status)
+	assert.JSONEq(t, `{"code":"E2122","message":"tenant scope unbound"}`, string(resp.body))
+	errs := rec.reported()
+	require.Len(t, errs, 1)
+	require.ErrorIs(t, errs[0], quarry.ErrTenantUnbound)
+	require.ErrorContains(t, errs[0], "quarry: widgets: ")
+	assert.Empty(t, rec.handled())
+}

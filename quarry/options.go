@@ -12,8 +12,10 @@ import (
 type ResourceOption func(*resourceConfig)
 
 type resourceConfig struct {
-	pk                []string
-	tenant, deleted   string
+	pk              []string
+	tenant, deleted string
+	// global is Global: the rows belong to no tenant.
+	global            bool
 	pageSize, maxPage int
 	maxExpandRows     int
 	estimateThreshold int64
@@ -87,6 +89,17 @@ func PrimaryKey(columns ...string) ResourceOption {
 func TenantColumn(column string) ResourceOption {
 	resourceOption := func(c *resourceConfig) { c.tenant = column }
 	return resourceOption
+}
+
+// Global declares that the resource's rows belong to no tenant, such as a
+// shared catalog's: a scope's tenant reaches every row, and binds only
+// where the resource's relations reach tenant columns. A resource that
+// declares neither Global nor TenantColumn refuses a scope that names a
+// tenant (ErrTenantUnbound), so a TenantColumn left out never drops the
+// scope's tenant silently. Define refuses Global with TenantColumn.
+func Global() ResourceOption {
+	global := func(c *resourceConfig) { c.global = true }
+	return global
 }
 
 // DeletedColumn names the soft-delete timestamp: a row is live while it is

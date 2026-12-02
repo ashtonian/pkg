@@ -2,7 +2,7 @@
   "schema": {
     "version": 2,
     "resource": "conf_patches",
-    "revision": "fae06f3ea587418c062c4099b9c82a77",
+    "revision": "4ceba1527bec6c318dbf434541042f90",
     "key": [
       "id"
     ],
@@ -16,6 +16,7 @@
       "delete"
     ],
     "key_source": "client",
+    "tenancy": "none",
     "filter": {
       "fields": {
         "id": {

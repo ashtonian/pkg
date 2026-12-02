@@ -49,9 +49,14 @@ type Schema struct {
 	// KeySource is where a created row's key comes from: "client" (the
 	// create body names it), "generated" or "database". Absent for a
 	// schema the server registered without a resource.
-	KeySource string        `json:"key_source,omitempty"`
-	Filter    *FilterSchema `json:"filter,omitempty"`
-	Patch     *PatchSchema  `json:"patch,omitempty"`
+	KeySource string `json:"key_source,omitempty"`
+	// Tenancy is whose rows the resource holds: "tenant" (a request reaches
+	// its scope's tenant's rows alone), "global" (every row) or "none" (the
+	// server refuses a tenant-scoped request, E2122). Absent for a schema
+	// the server registered without a resource.
+	Tenancy string        `json:"tenancy,omitempty"`
+	Filter  *FilterSchema `json:"filter,omitempty"`
+	Patch   *PatchSchema  `json:"patch,omitempty"`
 	// Create is a create body's members, absent when it has none.
 	Create *BodySchema `json:"create,omitempty"`
 	// Replace is a replace body's members, absent when it has none.

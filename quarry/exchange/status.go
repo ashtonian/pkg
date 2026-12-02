@@ -55,6 +55,7 @@ var statuses = map[string]int{ //nolint:gochecknoglobals // the status table, re
 	"E2119": 422, // relation patch values exceed maximum
 	"E2120": 500, // schema encoding failed
 	"E2121": 500, // schema view failed
+	"E2122": 500, // tenant scope unbound
 }
 
 // statusUnprocessable is the status of a code the table does not hold.

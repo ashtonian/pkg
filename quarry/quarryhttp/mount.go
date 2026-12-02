@@ -63,12 +63,16 @@ func (b *Binding) Handler(route exchange.Route) http.Handler {
 }
 
 // refuse answers err, a request Read could not read: its problem when
-// quarry codes it, and otherwise the error handler's answer.
+// quarry codes it, the error going to the reporter beside a server
+// failure's answer, and otherwise the error handler's answer.
 func (b *Binding) refuse(w http.ResponseWriter, r *http.Request, err error) {
-	problem, err := exchange.Problem(err)
-	if err != nil {
-		b.onError(w, r, err)
+	problem, unanswered := exchange.Problem(err)
+	if problem.Status == 0 {
+		b.onError(w, r, unanswered)
 		return
+	}
+	if unanswered != nil {
+		b.reportError(r, unanswered)
 	}
 	b.Send(w, r, problem)
 }

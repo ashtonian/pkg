@@ -168,6 +168,25 @@ A field is written one way, named by one word of its `quarry` tag, and the schem
 
 Quarry writes some columns itself, and `Define` refuses a writability word on any of them, naming the column and what writes it: a key column (its key source, below), the tenant column (`Scope.Tenant`), the soft-delete column (`Delete` and `Restore`, [deletes](writes.md#deletes)) and the lifecycle columns. A patch path `CustomizeSchemas` adds over one of them is refused the same way.
 
+### Tenancy
+
+A resource declares whose rows it holds, and so what a scope's tenant (`Scope.Tenant`) does to them. The schema document names the declaration as `tenancy` (`quarry.Tenancy`), absent for a type registered without a resource:
+
+| Declaration | `tenancy` | A scope naming a tenant | A scope naming none |
+|---|---|---|---|
+| `quarry.TenantColumn(c)` | `tenant` (`quarry.TenancyTenant`) | Reaches the tenant's rows alone, and a create stamps the tenant | `ErrTenantRequired`, unless `Scope.Governance` (a list's) replaces the floor |
+| `quarry.Global()` | `global` (`quarry.TenancyGlobal`) | Reaches every row; the tenant binds where the resource's relations reach tenant columns ([Tenant key](relations.md#tenant-key)) | Reaches every row |
+| neither | `none` (`quarry.TenancyNone`) | `quarry.ErrTenantUnbound`, unless `Scope.Governance` (a list's) holds the rows | Reaches every row |
+
+`ErrTenantUnbound` refuses every verb and builder before any statement is built: a resource that leaves out `TenantColumn` would otherwise drop the tenant and reach every tenant's rows. It is the server's mistake, coded 500 E2122 with the catalog message alone ([HTTP and errors](http-errors.md#error-codes)). A single-tenant application passes no tenant and declares neither; a shared table in a multi-tenant one, such as a catalog every tenant reads, declares `Global()`, and its relations to tenant-scoped resources are held to the request's tenant. `Define` refuses `Global()` with `TenantColumn`.
+
+```go
+products := quarry.MustDefine[Product]("products", quarry.Global())
+stock := quarry.MustDefine[Stock]("stock", quarry.TenantColumn("tenant_id"))
+model := quarry.MustModel(quarry.Related(products, "stock", quarry.HasMany(stock, "product_id", quarry.Indexed())))
+// Under Scope{Tenant: "a"}, products lists every product, and {"stock":{"$some":{…}}} reads tenant a's stock alone.
+```
+
 ### Keys of created rows
 
 One option says where a created row's key comes from, served as the document's `key_source`:

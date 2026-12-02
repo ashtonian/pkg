@@ -52,6 +52,13 @@ func Tenanted[T any](table string) *quarry.Definition[T] {
 	return tenanted
 }
 
+// Global declares table global: its rows belong to no tenant, and a
+// scope's tenant binds where its relations reach tenant columns.
+func Global[T any](table string) *quarry.Definition[T] {
+	global := quarry.MustDefine[T](table, quarry.Global())
+	return global
+}
+
 // TenantKeyCommand is a device's command in a tenant keyed by an integer.
 type TenantKeyCommand struct {
 	ID       int    `json:"id"        db:"id"        quarry:"filter,sort"`

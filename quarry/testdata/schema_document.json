@@ -1,7 +1,7 @@
 {
   "version": 2,
   "resource": "doc_entities",
-  "revision": "1b6854ba4fdf4843d891c08837438dbd",
+  "revision": "a216f0d8ca1c8e6c2e225f57729c6c29",
   "key": [
     "id"
   ],
@@ -15,6 +15,7 @@
     "delete"
   ],
   "key_source": "client",
+  "tenancy": "tenant",
   "filter": {
     "fields": {
       "code": {

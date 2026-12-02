@@ -336,6 +336,9 @@ func sqlCases() []sqlCase {
 		{name: "IntegerTenantKeys", covers: []Capability{Tenants}, run: integerTenantKeys},
 		{name: "IntegerTenantKeys_PairsHoldTheBoundKey", run: integerTenantKeysPairsHoldTheBoundKey},
 		{name: "TenantKeyGraph", covers: []Capability{Tenants}, run: tenantKeyGraph},
+		{name: "Tenancy_EachDeclarationAnswersEachScope", covers: []Capability{Tenants}, run: tenancyEachDeclarationAnswersEachScope},
+		{name: "Tenancy_GlobalHoldsItsRelationsToTheTenant", covers: []Capability{Tenants, Includes, RelationFilters}, run: tenancyGlobalHoldsItsRelationsToTheTenant},
+		{name: "Tenancy_UnboundIsTheServers", run: tenancyUnboundIsTheServers},
 
 		{name: "In_TransactionsOfItsProvider", covers: []Capability{ProviderTx, ApplicationTx}, run: inTransactionsOfItsProvider},
 		{name: "OneSnapshot_ListsInTransactionsThatHoldOne", covers: []Capability{OneSnapshot}, run: oneSnapshotListsInTransactionsThatHoldOne},

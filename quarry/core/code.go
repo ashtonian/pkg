@@ -80,6 +80,7 @@ const (
 	CodeRelationPatchTooLarge  Code = "E2119"
 	CodeSchemaEncodingFailed   Code = "E2120"
 	CodeSchemaViewFailed       Code = "E2121"
+	CodeTenantUnbound          Code = "E2122"
 )
 
 // codeMessages is each code's default message: the catalog of codes.
@@ -134,6 +135,7 @@ var codeMessages = map[Code]string{ //nolint:gochecknoglobals // the catalog, re
 	CodeRelationPatchTooLarge:  "relation patch values exceed maximum",
 	CodeSchemaEncodingFailed:   "schema encoding failed",
 	CodeSchemaViewFailed:       "schema view failed",
+	CodeTenantUnbound:          "tenant scope unbound",
 }
 
 // Codes returns every code in order. The table is the catalog: a code

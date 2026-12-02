@@ -175,8 +175,11 @@ type declaration struct {
 	rowType reflect.Type
 	table   string
 	// pk are the key columns, in key order.
-	pk          []string
-	tenant      string
+	pk     []string
+	tenant string
+	// global is Global: a resource with no tenant column whose scope's
+	// tenant reaches every row (tenancy).
+	global      bool
 	deleted     string
 	pageSize    int
 	maxPageSize int
@@ -265,6 +268,10 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 		err := fmt.Errorf("quarry: %s: EstimateThreshold %d is negative", table, cfg.estimateThreshold)
 		return nil, err
 	}
+	if cfg.global && cfg.tenant != "" {
+		err := fmt.Errorf("quarry: %s: Global and TenantColumn(%q) exclude each other: a global resource's rows belong to no tenant", table, cfg.tenant)
+		return nil, err
+	}
 	tableOptions := func(pc *core.ParserConfig) {
 		types := make(map[string]core.SQLType, len(cfg.sqlTypes))
 		for _, declaration := range cfg.sqlTypes {
@@ -278,6 +285,7 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 		table:             table,
 		pk:                cfg.pk,
 		tenant:            cfg.tenant,
+		global:            cfg.global,
 		deleted:           cfg.deleted,
 		pageSize:          cfg.pageSize,
 		maxPageSize:       cfg.maxPage,

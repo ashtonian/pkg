@@ -24,15 +24,20 @@ const (
 	// ECodeNotFound is a key the scope reaches no row with (ErrNotFound),
 	// or text no key column holds (ErrNoSuchKey).
 	ECodeNotFound = core.CodeNotFound
+	// ECodeTenantUnbound is a scope naming a tenant on a resource that
+	// declares neither TenantColumn nor Global (ErrTenantUnbound): the
+	// server's mistake, answered 500.
+	ECodeTenantUnbound = core.CodeTenantUnbound
 )
 
 // Coded returns err as the coded error a client is answered with, and
 // whether it has one: a *core.Error anywhere in its chain as it is;
 // ErrNotFound and ErrNoSuchKey as E2101; a *ConstraintError as E2093 for
 // the key or a unique constraint, E2099 for a reference and E2100 for a
-// check; ErrTooManyRows as E2098. Every transport answers the same code
-// for the same refusal through it. Any other error, an application's own
-// among them, is not coded.
+// check; ErrTooManyRows as E2098; ErrTenantUnbound as E2122, the server's
+// failure, with the catalog message alone. Every transport answers the
+// same code for the same refusal through it. Any other error, an
+// application's own among them, is not coded.
 //
 // A coded error discloses no more than the request names. E2101 is the
 // same for a key no row has, a row outside the scope and text no key
@@ -57,6 +62,9 @@ func Coded(err error) (*core.Error, bool) {
 		return coded, true
 	case errors.Is(err, ErrTooManyRows):
 		coded := core.NewError(ECodeTooManyRows, "the request reaches more rows than one request may", core.WithCause(err))
+		return coded, true
+	case errors.Is(err, ErrTenantUnbound):
+		coded := core.NewError(ECodeTenantUnbound, ECodeTenantUnbound.ErrorMessage(), core.WithCause(err))
 		return coded, true
 	}
 	return nil, false

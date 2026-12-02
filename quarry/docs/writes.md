@@ -15,7 +15,7 @@ if err != nil {
 res, err := devices.Create(ctx, rows, quarry.Scope{Tenant: tenantID, Policy: policy})
 if err != nil {
 	/* a *core.Error (E2096, E2097, E2085) and ErrConflict (E2093, a key or unique value the
-	   table holds) are the request's: exchange.Problem answers them; ErrTenantRequired, ErrTenantInvalid,
+	   table holds) are the request's: exchange.Problem answers them; ErrTenantRequired, ErrTenantUnbound, ErrTenantInvalid,
 	   ErrWriteScope and ErrForeign are the server's. Nothing was kept, unless ErrCommitUnknown */
 }
 // res.Created: the rows as stored, in the request's order. res.RelationRows: the pairs written.
@@ -41,7 +41,7 @@ The body parsers take `PatchOption`s, as `ParseMergePatch` does: a policy (`With
 1. The members its request names.
 2. Each member it leaves out that has a default: `Default`'s value, or a `GeneratedDefault` column's `DefaultFunc` (`WithDefaultFunc`), called with `ctx`. A `DefaultFunc` error fails the create, naming the row (`quarry: devices: create row 3: …`).
 3. The key: the request's under `ClientKeys`, `KeyGenerator.NewKey(ctx)`'s under `GeneratedKeys` (the generator `WithKeyGenerator` gave `Bind`), the database's under `DatabaseKeys`, read back with the row. A generator that gives two rows one key is a server error, not the request's.
-4. The tenant, from `Scope.Tenant`. A tenant-scoped resource needs one (`ErrTenantRequired`) that its tenant column can hold (`ErrTenantInvalid`).
+4. The tenant, from `Scope.Tenant`. A tenant-scoped resource needs one (`ErrTenantRequired`) that its tenant column can hold (`ErrTenantInvalid`); a global resource's row takes none, and a resource that declares neither refuses one (`ErrTenantUnbound`, [tenancy](schema-configuration.md#tenancy)).
 5. The `CreatedAt` and `UpdatedAt` columns, at the resource clock's time read once for the create, or a call's `Stamp` or `StampSQL` of `UpdatedAt`'s column. The memory provider refuses `StampSQL` (`ErrUnsupported`).
 6. NULL for every other column, the soft-delete column included. A database `DEFAULT` applies only through `DatabaseDefault`, whose column the create never sends and reads back, so every provider stores the same row.
 

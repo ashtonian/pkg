@@ -3,7 +3,7 @@
     "conf_bare": {
       "version": 2,
       "resource": "conf_bare",
-      "revision": "73231a21f688d79e675717b26e13af9a",
+      "revision": "aac8a86293d8459395329e30c73a3c2d",
       "key": [
         "id"
       ],
@@ -17,6 +17,7 @@
         "delete"
       ],
       "key_source": "client",
+      "tenancy": "none",
       "filter": {
         "fields": {
           "id": {
@@ -68,7 +69,7 @@
     "conf_entities": {
       "version": 2,
       "resource": "conf_entities",
-      "revision": "a0ed4eaf70d6043fe2023691a78ac35a",
+      "revision": "6c156bfeafdce10b0b8ed6c38648bf09",
       "key": [
         "id"
       ],
@@ -82,6 +83,7 @@
         "delete"
       ],
       "key_source": "client",
+      "tenancy": "none",
       "filter": {
         "fields": {
           "active": {
@@ -604,7 +606,7 @@
     "owners": {
       "version": 2,
       "resource": "owners",
-      "revision": "3b9abbcdf5e0c720bc3aded3890b0ba4",
+      "revision": "7b0ef9dfbab3b4413b8bb9632e0e6f20",
       "key": [
         "id"
       ],
@@ -618,6 +620,7 @@
         "delete"
       ],
       "key_source": "client",
+      "tenancy": "none",
       "filter": {
         "fields": {
           "id": {
@@ -676,7 +679,7 @@
     "parts": {
       "version": 2,
       "resource": "parts",
-      "revision": "f2d9d72e34f0cc7219daf09c96f34ea5",
+      "revision": "795d6d11278450bca260935362709825",
       "key": [
         "id"
       ],
@@ -690,6 +693,7 @@
         "delete"
       ],
       "key_source": "client",
+      "tenancy": "none",
       "filter": {
         "fields": {
           "id": {

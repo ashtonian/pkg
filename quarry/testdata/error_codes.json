@@ -248,5 +248,10 @@
     "code": "E2121",
     "status": 500,
     "message": "schema view failed"
+  },
+  {
+    "code": "E2122",
+    "status": 500,
+    "message": "tenant scope unbound"
   }
 ]

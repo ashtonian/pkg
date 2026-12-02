@@ -1781,14 +1781,14 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"7dc9c84fd369ec9d760e68a6a30d877b\"",
+          "ETag": "\"ad5ed87e5868bc2a49d73b4f8536ca70\"",
           "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_items",
-          "revision": "7dc9c84fd369ec9d760e68a6a30d877b",
+          "revision": "ad5ed87e5868bc2a49d73b4f8536ca70",
           "key": [
             "id"
           ],
@@ -1802,6 +1802,7 @@
             "delete"
           ],
           "key_source": "client",
+          "tenancy": "none",
           "filter": {
             "fields": {
               "id": {
@@ -2043,13 +2044,13 @@
         "method": "GET",
         "path": "/schemas/wire_items",
         "header": {
-          "If-None-Match": "\"7dc9c84fd369ec9d760e68a6a30d877b\""
+          "If-None-Match": "\"ad5ed87e5868bc2a49d73b4f8536ca70\""
         }
       },
       "response": {
         "status": 304,
         "header": {
-          "ETag": "\"7dc9c84fd369ec9d760e68a6a30d877b\"",
+          "ETag": "\"ad5ed87e5868bc2a49d73b4f8536ca70\"",
           "Vary": "Prefer"
         }
       }
@@ -2065,14 +2066,14 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"974b2cb1f8b930ae233fd66adc8326c5\"",
+          "ETag": "\"be4660326d62a318b3774f408ec742f6\"",
           "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_items",
-          "revision": "974b2cb1f8b930ae233fd66adc8326c5",
+          "revision": "be4660326d62a318b3774f408ec742f6",
           "key": [
             "id"
           ],
@@ -2086,6 +2087,7 @@
             "delete"
           ],
           "key_source": "client",
+          "tenancy": "none",
           "filter": {
             "fields": {
               "id": {
@@ -2341,7 +2343,7 @@
             {
               "version": 2,
               "resource": "wire_items",
-              "revision": "7dc9c84fd369ec9d760e68a6a30d877b",
+              "revision": "ad5ed87e5868bc2a49d73b4f8536ca70",
               "key": [
                 "id"
               ],
@@ -2355,6 +2357,7 @@
                 "delete"
               ],
               "key_source": "client",
+              "tenancy": "none",
               "filter": {
                 "fields": {
                   "id": {
@@ -2572,7 +2575,7 @@
             {
               "version": 2,
               "resource": "wire_parts",
-              "revision": "397148ad3d417c5403b194f5a0a5d13a",
+              "revision": "5488b546a8ca5ffc250e9cf22ea277a9",
               "key": [
                 "id"
               ],
@@ -2586,6 +2589,7 @@
                 "delete"
               ],
               "key_source": "client",
+              "tenancy": "none",
               "filter": {
                 "fields": {
                   "id": {
@@ -2673,7 +2677,7 @@
             {
               "version": 2,
               "resource": "wire_stock",
-              "revision": "34949d884cb865893b1aa7ce67be97cb",
+              "revision": "db3aa6c184675af3aab4f473e887c00c",
               "key": [
                 "warehouse_id",
                 "sku"
@@ -2689,6 +2693,7 @@
                 "restore"
               ],
               "key_source": "client",
+              "tenancy": "none",
               "filter": {
                 "fields": {
                   "sku": {

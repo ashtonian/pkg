@@ -172,7 +172,7 @@ res, err := products.Update(ctx, parsed, quarry.ByID(id),
 	quarry.Scope{Tenant: tenantID, Policy: policy},
 	quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
 if err != nil {
-	/* ErrNoTarget, ErrKeyInvalid, ErrWriteScope, ErrTenantRequired, ErrTenantInvalid or a patch error,
+	/* ErrNoTarget, ErrKeyInvalid, ErrWriteScope, ErrTenantRequired, ErrTenantUnbound, ErrTenantInvalid or a patch error,
 	   built before any statement; or a *StatementError, the database's: the row and membership
 	   changes are rolled back together */
 }

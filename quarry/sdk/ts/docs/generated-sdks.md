@@ -53,7 +53,7 @@ export interface Devices extends ResourceCapabilities {
   facet: "name";
   mask: "id" | "name" | "labels";
   expand: never;
-  // The server generates the key (key_source "server"), so a create may not name it.
+  // The server generates the key (key_source "generated"), so a create may not name it.
   create: {
     fields: { name: WriteCapability<string, true>; labels: WriteCapability<Record<string, string>> };
     refused: "id";

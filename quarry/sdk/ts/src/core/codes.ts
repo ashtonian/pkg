@@ -108,6 +108,8 @@ export const Code = {
   SchemaEncodingFailed: "E2120",
   /** 500: schema view failed. */
   SchemaViewFailed: "E2121",
+  /** 500: tenant scope unbound. */
+  TenantUnbound: "E2122",
 } as const;
 
 /** A code quarry answers: one of {@link Code}'s values. */

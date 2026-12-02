@@ -15,6 +15,14 @@ export const SCHEMA_VERSION = 2;
  */
 export type KeySource = "client" | "generated" | "database";
 
+/**
+ * Whose rows a resource holds (mirrors Go `quarry.Tenancy`): each one
+ * tenant's, a request reaching its scope's tenant's rows alone (`tenant`);
+ * no tenant's, a request reaching every row (`global`); or undeclared, the
+ * server refusing a tenant-scoped request with E2122 (`none`).
+ */
+export type Tenancy = "tenant" | "global" | "none";
+
 /** Combined schema for a single resource: the server's schema document. */
 export interface ResourceSchema {
   /** The document's format version; the client refuses any but {@link SCHEMA_VERSION}. */
@@ -43,6 +51,8 @@ export interface ResourceSchema {
   operations?: ResourceOperation[];
   /** Where a created row's key comes from. Absent for a schema registered without a resource. */
   key_source?: KeySource;
+  /** Whose rows the resource holds. Absent for a schema registered without a resource. */
+  tenancy?: Tenancy;
   filter?: FilterSchema;
   patch?: PatchSchema;
   /**

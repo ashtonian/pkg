@@ -55,6 +55,34 @@ func VersionColumn(column string) ResourceOption {
 	return versionColumn
 }
 
+// Tenancy is whose rows a resource holds, as the schema document names it
+// (SchemaResponse.Tenancy), and so what a scope's tenant does to them.
+type Tenancy string
+
+const (
+	// TenancyTenant: each row is one tenant's, and a request reaches its
+	// scope's tenant's rows alone (TenantColumn).
+	TenancyTenant Tenancy = "tenant"
+	// TenancyGlobal: the rows belong to no tenant, and a request reaches
+	// every row; its scope's tenant binds where relations reach tenant
+	// columns (Global).
+	TenancyGlobal Tenancy = "global"
+	// TenancyNone: the resource declares neither, and refuses a scope that
+	// names a tenant (ErrTenantUnbound).
+	TenancyNone Tenancy = "none"
+)
+
+// tenancy is d's Tenancy.
+func (d *declaration) tenancy() Tenancy {
+	if d.tenant != "" {
+		return TenancyTenant
+	}
+	if d.global {
+		return TenancyGlobal
+	}
+	return TenancyNone
+}
+
 // KeySource is where a created row's key comes from, as the schema
 // document names it (SchemaResponse.KeySource).
 type KeySource string

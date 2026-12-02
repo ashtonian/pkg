@@ -42,11 +42,14 @@ func preconditionRequired() *core.Error {
 
 // Problem answers err when quarry codes it (quarry.Coded): every store
 // refusal, a parse error, a refused precondition or preference, as the
-// code's status (Status) and the problem body (client.Error), with nil.
-// Any other error, an application's own or a failure no request is to
+// code's status (Status) and the problem body (client.Error), with nil. A
+// coded server failure, whose status is 500 (E2122, a tenant on a
+// resource that declares no tenancy), is answered too, and err comes back
+// beside the answer for the caller to report, as a route's Serve returns
+// it. Any other error, an application's own or a failure no request is to
 // blame for, comes back as it is with an empty Response, for the
 // application to answer; a nil err is ErrNoError, since there is nothing
-// to answer.
+// to answer. A Response with a zero Status is no answer.
 func Problem(err error) (Response, error) {
 	res, err := problemFor(ResponseHeader{}, err)
 	return res, err
@@ -65,7 +68,10 @@ func problemFor(h ResponseHeader, err error) (Response, error) {
 		return Response{}, err
 	}
 	res := problemWith(h, pe)
-	return res, nil
+	if res.Status < statusServerError {
+		return res, nil
+	}
+	return res, err
 }
 
 // problemWith is pe's problem answer, sent with h.

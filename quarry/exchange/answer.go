@@ -13,6 +13,7 @@ const (
 	statusCreated     = 201
 	statusNoContent   = 204
 	statusNotModified = 304
+	statusServerError = 500
 )
 
 // answerHeader is a response's header fields with what req's preferences

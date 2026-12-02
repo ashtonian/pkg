@@ -131,3 +131,17 @@ func TestProblem_LeavesOtherErrorsToTheCaller(t *testing.T) {
 	require.ErrorIs(t, err, ErrNoError)
 	assert.Zero(t, res.Status)
 }
+
+// A coded server failure is answered with the catalog message alone, and
+// its error comes back beside the answer for the caller to report.
+func TestProblem_AnswersAServerFailureAndReturnsIt(t *testing.T) {
+	failure := fmt.Errorf("quarry: widgets: %w", quarry.ErrTenantUnbound)
+	res, err := Problem(failure)
+	require.ErrorIs(t, err, quarry.ErrTenantUnbound)
+	assert.Equal(t, 500, res.Status)
+	body, ok := res.Body.(client.Error)
+	require.True(t, ok, "%T", res.Body)
+	assert.Equal(t, client.CodeTenantUnbound, body.Code)
+	assert.Equal(t, "tenant scope unbound", body.Message, "nothing of the table or the cause")
+	assert.Empty(t, body.Details)
+}

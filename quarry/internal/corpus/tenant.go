@@ -59,11 +59,11 @@ func runTenantKeyGraph(t *testing.T, b sqlBackend) {
 			fixtureTable{sqlTable{name: "device_tags", key: []string{"device_id", "tag_id"}, columns: []sqlColumn{id("device_id"), id("tag_id"), id("tenant_id")}},
 				[][]any{{1, 20, 1}, {2, 20, 2}}},
 		)
-		devicesDef := quarry.MustDefine[quarrytest.UntenantedDevice]("devices")
-		commands := quarry.MustDefine[quarrytest.UntenantedCommand]("commands")
+		devicesDef := quarrytest.Global[quarrytest.UntenantedDevice]("devices")
+		commands := quarrytest.Global[quarrytest.UntenantedCommand]("commands")
 		model := quarry.MustModel(
 			quarry.Related(devicesDef, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))),
-			quarry.Related(devicesDef, "tags", quarry.ManyToMany(quarry.MustDefine[quarrytest.UntenantedTag]("tags"),
+			quarry.Related(devicesDef, "tags", quarry.ManyToMany(quarrytest.Global[quarrytest.UntenantedTag]("tags"),
 				quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, quarry.Indexed())),
 			// Declared last: devices learns its key from a relation of its target.
 			quarry.Related(commands, "logs", quarry.HasMany(quarrytest.Tenanted[quarrytest.GraphLog[int]]("logs"), "command_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))),

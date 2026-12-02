@@ -78,7 +78,7 @@ func TestTenantKey_EveryDepthBindsOneType(t *testing.T) {
 			relations func() []quarry.ModelRelation
 		}{
 			{"integer owner, string at depth two", func() []quarry.ModelRelation {
-				devices, commands, logs := quarrytest.Tenanted[quarrytest.GraphDevice[int]]("devices"), quarry.MustDefine[quarrytest.UntenantedCommand]("commands"), quarrytest.Tenanted[quarrytest.GraphLog[string]]("logs")
+				devices, commands, logs := quarrytest.Tenanted[quarrytest.GraphDevice[int]]("devices"), quarrytest.Global[quarrytest.UntenantedCommand]("commands"), quarrytest.Tenanted[quarrytest.GraphLog[string]]("logs")
 				rels := []quarry.ModelRelation{
 					quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed())),
 					quarry.Related(commands, "logs", quarry.HasMany(logs, "command_id", quarry.Indexed())),
@@ -86,7 +86,7 @@ func TestTenantKey_EveryDepthBindsOneType(t *testing.T) {
 				return rels
 			}},
 			{"string owner, integer at depth two", func() []quarry.ModelRelation {
-				devices, commands, logs := quarrytest.Tenanted[quarrytest.GraphDevice[string]]("devices"), quarry.MustDefine[quarrytest.UntenantedCommand]("commands"), quarrytest.Tenanted[quarrytest.GraphLog[int]]("logs")
+				devices, commands, logs := quarrytest.Tenanted[quarrytest.GraphDevice[string]]("devices"), quarrytest.Global[quarrytest.UntenantedCommand]("commands"), quarrytest.Tenanted[quarrytest.GraphLog[int]]("logs")
 				rels := []quarry.ModelRelation{
 					quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed())),
 					quarry.Related(commands, "logs", quarry.HasMany(logs, "command_id", quarry.Indexed())),
@@ -102,7 +102,7 @@ func TestTenantKey_EveryDepthBindsOneType(t *testing.T) {
 				return rels
 			}},
 			{"through a cycle", func() []quarry.ModelRelation {
-				devices, commands, logs := quarrytest.Tenanted[quarrytest.GraphDevice[int]]("devices"), quarry.MustDefine[quarrytest.UntenantedCommand]("commands"), quarrytest.Tenanted[quarrytest.GraphLog[string]]("logs")
+				devices, commands, logs := quarrytest.Tenanted[quarrytest.GraphDevice[int]]("devices"), quarrytest.Global[quarrytest.UntenantedCommand]("commands"), quarrytest.Tenanted[quarrytest.GraphLog[string]]("logs")
 				rels := []quarry.ModelRelation{
 					quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed())),
 					quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id")),
@@ -122,7 +122,7 @@ func TestTenantKey_EveryDepthBindsOneType(t *testing.T) {
 	})
 
 	t.Run("a refused model leaves its definitions as they were", func(t *testing.T) {
-		devices, commands := quarrytest.Tenanted[quarrytest.GraphDevice[int]]("devices"), quarry.MustDefine[quarrytest.UntenantedCommand]("commands")
+		devices, commands := quarrytest.Tenanted[quarrytest.GraphDevice[int]]("devices"), quarrytest.Global[quarrytest.UntenantedCommand]("commands")
 		uuidLogs, int32Logs := quarrytest.Tenanted[quarrytest.GraphLog[uuid.UUID]]("logs"), quarrytest.Tenanted[quarrytest.GraphLog[int32]]("logs")
 		toCommands := quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed()))
 		_, err := quarry.NewModel(toCommands, quarry.Related(commands, "logs", quarry.HasMany(uuidLogs, "command_id", quarry.Indexed())))
@@ -145,7 +145,7 @@ func TestTenantKey_EveryDepthBindsOneType(t *testing.T) {
 
 	t.Run("an owner without a tenant binds a depth-two column's type", func(t *testing.T) {
 		declarationOrders(t, func(t *testing.T, ownerFirst bool) {
-			devicesDef, commands, logs := quarry.MustDefine[quarrytest.UntenantedDevice]("devices"), quarry.MustDefine[quarrytest.UntenantedCommand]("commands"), quarrytest.Tenanted[quarrytest.GraphLog[int]]("logs")
+			devicesDef, commands, logs := quarrytest.Global[quarrytest.UntenantedDevice]("devices"), quarrytest.Global[quarrytest.UntenantedCommand]("commands"), quarrytest.Tenanted[quarrytest.GraphLog[int]]("logs")
 			model, err := modelInOrder(ownerFirst,
 				quarry.Related(devicesDef, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed())),
 				quarry.Related(commands, "logs", quarry.HasMany(logs, "command_id", quarry.Indexed())))
@@ -184,7 +184,7 @@ func TestTenantKey_IntegersAreRangeCheckedAgainstEveryColumn(t *testing.T) {
 		{
 			name: "an owner without a tenant, int32 and int64 targets",
 			declare: func(t *testing.T, ownerFirst bool) (func(*testing.T, string) ([]any, error), error) {
-				devices := quarry.MustDefine[quarrytest.UntenantedDevice]("devices")
+				devices := quarrytest.Global[quarrytest.UntenantedDevice]("devices")
 				narrow, wide := quarrytest.Tenanted[quarrytest.GraphCommand[int32]]("commands"), quarrytest.Tenanted[quarrytest.GraphCommand[int64]]("jobs")
 				list, err := listThrough(t, devices, `{"jobs":{"$some":{"status":"sent"}}}`, ownerFirst,
 					quarry.Related(devices, "commands", quarry.HasMany(narrow, "device_id", quarry.Indexed())),
@@ -196,7 +196,7 @@ func TestTenantKey_IntegersAreRangeCheckedAgainstEveryColumn(t *testing.T) {
 		{
 			name: "int64 owner, int32 at depth two",
 			declare: func(t *testing.T, ownerFirst bool) (func(*testing.T, string) ([]any, error), error) {
-				devices, commands, logs := quarrytest.Tenanted[quarrytest.GraphDevice[int64]]("devices"), quarry.MustDefine[quarrytest.UntenantedCommand]("commands"), quarrytest.Tenanted[quarrytest.GraphLog[int32]]("logs")
+				devices, commands, logs := quarrytest.Tenanted[quarrytest.GraphDevice[int64]]("devices"), quarrytest.Global[quarrytest.UntenantedCommand]("commands"), quarrytest.Tenanted[quarrytest.GraphLog[int32]]("logs")
 				list, err := listThrough(t, devices, quarrytest.DepthTwoFilter, ownerFirst,
 					quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed())),
 					quarry.Related(commands, "logs", quarry.HasMany(logs, "command_id", quarry.Indexed())))
@@ -252,7 +252,7 @@ func TestTenantKey_StringBesideUUIDBindsTheCanonicalUUID(t *testing.T) {
 			return list, err
 		}},
 		{"string owner, uuid at depth two", func(t *testing.T, ownerFirst bool) (func(*testing.T, string) ([]any, error), error) {
-			devices, commands, logs := quarrytest.Tenanted[quarrytest.GraphDevice[string]]("devices"), quarry.MustDefine[quarrytest.UntenantedCommand]("commands"), quarrytest.Tenanted[quarrytest.GraphLog[uuid.UUID]]("logs")
+			devices, commands, logs := quarrytest.Tenanted[quarrytest.GraphDevice[string]]("devices"), quarrytest.Global[quarrytest.UntenantedCommand]("commands"), quarrytest.Tenanted[quarrytest.GraphLog[uuid.UUID]]("logs")
 			list, err := listThrough(t, devices, quarrytest.DepthTwoFilter, ownerFirst,
 				quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed())),
 				quarry.Related(commands, "logs", quarry.HasMany(logs, "command_id", quarry.Indexed())))
@@ -295,7 +295,7 @@ func TestTenantKey_PairTablesBindTheResourceKey(t *testing.T) {
 				return rels
 			}},
 			{"a typed column at depth two", func(devices *quarry.Definition[quarrytest.UntenantedDevice]) []quarry.ModelRelation {
-				commands := quarry.MustDefine[quarrytest.UntenantedCommand]("commands")
+				commands := quarrytest.Global[quarrytest.UntenantedCommand]("commands")
 				logs := quarrytest.Tenanted[quarrytest.GraphLog[int]]("logs")
 				rels := []quarry.ModelRelation{
 					quarry.Related(commands, "logs", quarry.HasMany(logs, "command_id", quarry.Indexed())),
@@ -307,8 +307,8 @@ func TestTenantKey_PairTablesBindTheResourceKey(t *testing.T) {
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				declarationOrders(t, func(t *testing.T, ownerFirst bool) {
-					devices := quarry.MustDefine[quarrytest.UntenantedDevice]("devices")
-					tags := quarry.MustDefine[quarrytest.UntenantedTag]("tags")
+					devices := quarrytest.Global[quarrytest.UntenantedDevice]("devices")
+					tags := quarrytest.Global[quarrytest.UntenantedTag]("tags")
 					toTags := quarry.Related(devices, "tags", quarry.ManyToMany(tags, pairs, quarry.Indexed()))
 					rels := tt.typed(devices)
 					rels = append(rels, toTags)
@@ -326,8 +326,8 @@ func TestTenantKey_PairTablesBindTheResourceKey(t *testing.T) {
 	})
 
 	t.Run("a graph without a typed tenant column binds the text", func(t *testing.T) {
-		devices := quarry.MustDefine[quarrytest.UntenantedDevice]("devices")
-		tags := quarry.MustDefine[quarrytest.UntenantedTag]("tags")
+		devices := quarrytest.Global[quarrytest.UntenantedDevice]("devices")
+		tags := quarrytest.Global[quarrytest.UntenantedTag]("tags")
 		list, err := listThrough(t, devices, `{"tags":20}`, true, quarry.Related(devices, "tags", quarry.ManyToMany(tags, pairs, quarry.Indexed())))
 		require.NoError(t, err)
 		args, err := list(t, "t-44")
@@ -418,7 +418,7 @@ func TestTenantKey_ErrorsNameEachPartOnce(t *testing.T) {
 		{
 			name: "a dependant reaching another type",
 			err: func() error {
-				devices, commands, logs := quarrytest.Tenanted[quarrytest.GraphDevice[int]]("devices"), quarry.MustDefine[quarrytest.UntenantedCommand]("commands"), quarrytest.Tenanted[quarrytest.GraphLog[string]]("logs")
+				devices, commands, logs := quarrytest.Tenanted[quarrytest.GraphDevice[int]]("devices"), quarrytest.Global[quarrytest.UntenantedCommand]("commands"), quarrytest.Tenanted[quarrytest.GraphLog[string]]("logs")
 				_, err := quarry.NewModel(
 					quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed())),
 					quarry.Related(commands, "logs", quarry.HasMany(logs, "command_id", quarry.Indexed())))
@@ -585,7 +585,7 @@ func TestNewModel_TenantKeysAgree(t *testing.T) {
 	})
 
 	t.Run("an owner without a tenant takes its target's key type", func(t *testing.T) {
-		devicesDef := quarry.MustDefine[quarrytest.UntenantedDevice]("devices")
+		devicesDef := quarrytest.Global[quarrytest.UntenantedDevice]("devices")
 		model := quarry.MustModel(quarry.Related(devicesDef, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed())))
 		bound := quarrytest.BindModel(t, model, onPostgres)
 		devices := quarry.Of(bound, devicesDef)
@@ -617,4 +617,99 @@ func TestNewModel_TenantKeysAgree(t *testing.T) {
 		_, err = devices.BuildList(req, quarry.Scope{Tenant: "3000000000"})
 		assert.ErrorIs(t, err, quarry.ErrTenantInvalid, "the junction's tenant is read as the int32 column's")
 	})
+}
+
+func TestDefine_RefusesGlobalWithTenantColumn(t *testing.T) {
+	_, err := quarry.Define[quarrytest.GraphDevice[int]]("devices", quarry.Global(), quarry.TenantColumn("tenant_id"))
+	assert.ErrorContains(t, err, `quarry: devices: Global and TenantColumn("tenant_id") exclude each other`)
+}
+
+// The schema document says whose rows a resource holds; a type registered
+// without a resource says nothing of it.
+func TestSchema_StatesTheTenancy(t *testing.T) {
+	tests := []struct {
+		name string
+		doc  *quarry.SchemaResponse
+		want quarry.Tenancy
+	}{
+		{"TenantColumn", quarrytest.Tenanted[quarrytest.GraphDevice[int]]("devices").Schema(), quarry.TenancyTenant},
+		{"Global", quarrytest.Global[quarrytest.UntenantedDevice]("devices").Schema(), quarry.TenancyGlobal},
+		{"neither", quarry.MustDefine[quarrytest.UntenantedDevice]("devices").Schema(), quarry.TenancyNone},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, tt.doc.Tenancy)
+		})
+	}
+	reg := quarry.NewSchemaRegistry()
+	require.NoError(t, quarry.Register[quarrytest.UntenantedDevice](reg))
+	names := reg.ResourceNames()
+	require.Len(t, names, 1)
+	doc := reg.SchemaFor(names[0])
+	require.NotNil(t, doc)
+	assert.Empty(t, doc.Tenancy, "a type registered without a resource")
+}
+
+// unboundDevice is a device whose resource declares neither TenantColumn
+// nor Global.
+type unboundDevice struct {
+	ID        int        `json:"id"         db:"id"         quarry:"filter,sort"`
+	Name      string     `json:"name"       db:"name"       quarry:"filter,patch,facet" facet:"terms:10"`
+	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
+}
+
+// Every builder refuses a scope naming a tenant on a resource that
+// declares neither TenantColumn nor Global, as every verb does (the
+// corpus's Tenancy cases); without a tenant, each builds.
+func TestBuilders_RefuseAnUnboundTenant(t *testing.T) {
+	devices := quarry.MustNew[unboundDevice](onPostgres, "devices", quarry.DeletedColumn("deleted_at"))
+	list, err := devices.ParseListInput(quarry.ListInput{Facets: []string{"name"}})
+	require.NoError(t, err)
+	p, err := devices.ParseMergePatch([]byte(`{"name":"renamed"}`))
+	require.NoError(t, err)
+	row, err := devices.ParseCreate([]byte(`{"id":1,"name":"one"}`))
+	require.NoError(t, err)
+	target := quarry.ByID(1)
+	builders := []struct {
+		name  string
+		build func(s quarry.Scope) error
+	}{
+		{"list", func(s quarry.Scope) error {
+			_, buildErr := devices.BuildList(list, s)
+			return buildErr
+		}},
+		{"facets", func(s quarry.Scope) error {
+			_, buildErr := devices.BuildFacets(list, s)
+			return buildErr
+		}},
+		{"create", func(s quarry.Scope) error {
+			_, buildErr := devices.BuildCreate(t.Context(), []*quarry.CreateRequest{row}, s)
+			return buildErr
+		}},
+		{"update", func(s quarry.Scope) error {
+			_, buildErr := devices.BuildUpdate(p, target, s)
+			return buildErr
+		}},
+		{"update batch", func(s quarry.Scope) error {
+			_, buildErr := devices.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{1}, Patch: p}}, s)
+			return buildErr
+		}},
+		{"delete", func(s quarry.Scope) error {
+			_, buildErr := devices.BuildDelete(target, s)
+			return buildErr
+		}},
+		{"restore", func(s quarry.Scope) error {
+			_, buildErr := devices.BuildRestore(target, s)
+			return buildErr
+		}},
+	}
+	for _, b := range builders {
+		t.Run(b.name, func(t *testing.T) {
+			err := b.build(quarry.Scope{Tenant: "t-44"})
+			require.ErrorIs(t, err, quarry.ErrTenantUnbound)
+			require.ErrorContains(t, err, "quarry: devices: ")
+			err = b.build(quarry.Scope{})
+			assert.NoError(t, err, "no tenant")
+		})
+	}
 }

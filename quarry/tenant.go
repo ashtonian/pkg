@@ -241,17 +241,25 @@ func (n *tenantNode) reached() []*tenantColumn {
 	return cols
 }
 
-// bindTenant is text, a scope's tenant, as every statement of the request
-// binds it: checked and normalized once, here, against every tenant column
-// the resource reaches. Nil when the scope has none; ErrTenantRequired when
-// the resource has a tenant column.
-func (r *resourceCore) bindTenant(text string) (any, error) {
+// bindTenant is s's tenant as every statement of the request binds it:
+// checked and normalized once, here, against every tenant column the
+// resource reaches. Nil when the scope has none; ErrTenantRequired when
+// the resource has a tenant column. A tenant on a resource that declares
+// no tenancy is ErrTenantUnbound unless s is governed, since governance,
+// not the tenant, holds a governed request's rows.
+func (r *resourceCore) bindTenant(s Scope) (any, error) {
+	text := s.Tenant
+	tenancy := r.tenancy()
 	if text == "" {
-		if r.tenant != "" {
+		if tenancy == TenancyTenant {
 			err := fmt.Errorf("quarry: %s: %w", r.table, ErrTenantRequired)
 			return nil, err
 		}
 		return nil, nil
+	}
+	if tenancy == TenancyNone && !s.governed() {
+		err := fmt.Errorf("quarry: %s: %w", r.table, ErrTenantUnbound)
+		return nil, err
 	}
 	v, err := r.tenantNode.key.value(r.table, text)
 	if err != nil {

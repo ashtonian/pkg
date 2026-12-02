@@ -813,7 +813,7 @@ func (r *resourceCore) composeListOf(req *ListRequest, s Scope, target *filter.P
 	rowTenant := s.governed() && r.tenant != ""
 	var tenant any
 	if !rowTenant {
-		bound, err := r.bindTenant(s.Tenant)
+		bound, err := r.bindTenant(s)
 		if err != nil {
 			return backend.ListRequest{}, err
 		}

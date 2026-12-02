@@ -118,8 +118,8 @@ func NewComputedDefinitions(groupIDs quarry.ColumnExpr) ComputedDefinitions {
 	defs := ComputedDefinitions{
 		Groups:      quarry.MustDefine[AccessGroup]("access_groups", quarry.TenantColumn("tenant_id"), quarry.ReadExpr("size", quarry.SQL(GroupSizeExpr))),
 		Accounts:    quarry.MustDefine[ComputedAccount]("accounts", ComputedAccountOptions(groupIDs)...),
-		Tenants:     quarry.MustDefine[AccountTenant]("tenants"),
-		Memberships: quarry.MustDefine[accountMembership]("memberships"),
+		Tenants:     Global[AccountTenant]("tenants"),
+		Memberships: Global[accountMembership]("memberships"),
 	}
 	return defs
 }

@@ -105,6 +105,14 @@ func unscoped(context.Context, Request) (quarry.Scope, error) {
 // served is the answer the route of method and path in routes gives req.
 func served(t *testing.T, routes []Route, method, path string, req Request) Response {
 	t.Helper()
+	res, err := serve(t, routes, method, path, req)
+	require.NoError(t, err)
+	return res
+}
+
+// serve is what the route of method and path in routes returns for req.
+func serve(t *testing.T, routes []Route, method, path string, req Request) (Response, error) {
+	t.Helper()
 	at := slices.IndexFunc(routes, func(r Route) bool {
 		matched := r.Method == method && r.Path == path
 		return matched
@@ -112,8 +120,7 @@ func served(t *testing.T, routes []Route, method, path string, req Request) Resp
 	require.GreaterOrEqual(t, at, 0, "no route %s %q", method, path)
 	req.Method = method
 	res, err := routes[at].Serve(t.Context(), req)
-	require.NoError(t, err)
-	return res
+	return res, err
 }
 
 // Every code in the catalog is one a request can provoke, answered with its
@@ -405,6 +412,17 @@ func TestEveryCodeIsAnsweredWithItsStatus(t *testing.T) {
 			require.Error(t, err, "the failure comes back for the binding to report")
 			return res
 		},
+		quarry.ECodeTenantUnbound: func() Response {
+			// items declares no tenancy, and the scope names a tenant.
+			tenanted, err := Routes(items, func(context.Context, Request) (quarry.Scope, error) {
+				scope := quarry.Scope{Tenant: "a"}
+				return scope, nil
+			})
+			require.NoError(t, err)
+			res, failure := serve(t, tenanted, "GET", "", Request{})
+			require.ErrorIs(t, failure, quarry.ErrTenantUnbound, "the failure comes back for the binding to report")
+			return res
+		},
 		quarry.ECodeSchemaViewFailed: func() Response {
 			reg := quarry.NewSchemaRegistry()
 			require.NoError(t, quarry.RegisterResourceViews(reg, items, func(context.Context) (*quarry.Resource[codeItem], error) {
@@ -442,7 +460,7 @@ func TestCodes_TheGrammarsListTheCatalog(t *testing.T) {
 	discovery := []quarry.Code{quarry.ECodeSchemaNotFound, quarry.ECodeSchemaEncodingFailed, quarry.ECodeSchemaViewFailed}
 	create := []quarry.Code{quarry.ECodeRequiredMember, quarry.ECodeMemberNotWritable, quarry.ECodeTooManyCreateRows, quarry.ECodeDuplicateBatchRows}
 	replace := []quarry.Code{quarry.ECodeStoredValueDiffers}
-	store := []quarry.Code{quarry.ECodeConflict, quarry.ECodeTooManyRows, quarry.ECodeReferenceViolated, quarry.ECodeCheckViolated, quarry.ECodeNotFound}
+	store := []quarry.Code{quarry.ECodeConflict, quarry.ECodeTooManyRows, quarry.ECodeReferenceViolated, quarry.ECodeCheckViolated, quarry.ECodeNotFound, quarry.ECodeTenantUnbound}
 	protocol := []quarry.Code{ECodePreconditionFailed, ECodePreconditionRequired, ECodePreferenceRefused}
 	listed := slices.Concat(filter.Codes(), patch.Codes(), discovery, create, replace, store, protocol)
 	for _, code := range listed {

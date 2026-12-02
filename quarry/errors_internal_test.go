@@ -383,6 +383,7 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 		}},
 		core.CodeSchemaEncodingFailed: {noField: "a schema document the server could not encode"},
 		core.CodeSchemaViewFailed:     {noField: "a view function the server could not run"},
+		core.CodeTenantUnbound:        {noField: "a scope the server built for a resource that declares no tenancy"},
 		core.CodeRequiredMember: {requests: []fieldRequest{
 			{"create", create(`{"name":"a"}`), "id"},
 			{"batch row", createBatch(`[{"id":1},{"name":"a"}]`), "id"},

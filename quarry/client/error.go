@@ -72,6 +72,7 @@ const (
 	CodeRelationPatchTooLarge  Code = "E2119"
 	CodeSchemaEncodingFailed   Code = "E2120"
 	CodeSchemaViewFailed       Code = "E2121"
+	CodeTenantUnbound          Code = "E2122"
 )
 
 // Error is a refused request: the HTTP status and the error body a quarry

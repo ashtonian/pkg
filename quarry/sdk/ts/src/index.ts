@@ -109,7 +109,7 @@ export { createClient } from "./client.js";
 export type { Client, ClientConfig, Resource } from "./client.js";
 export type { CreateResult, DeleteResult, GetOptions, Row } from "./rows.js";
 export { SCHEMA_VERSION } from "./schema.js";
-export type { KeySource, ListSchema, MaskSchema, ResourceSchema, WriteSchema } from "./schema.js";
+export type { KeySource, ListSchema, MaskSchema, ResourceSchema, Tenancy, WriteSchema } from "./schema.js";
 export { SchemaValidator } from "./validate.js";
 
 export type { ConstraintName, ConstraintFailure } from "./core/errors.js";

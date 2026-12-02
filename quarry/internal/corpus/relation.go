@@ -100,8 +100,10 @@ func relWidgetTags() sqlTable {
 func relParser(t *testing.T, p *quarry.Provider) *quarry.Resource[relWidget] {
 	t.Helper()
 	// Unindexed relation predicates exceed the default cost ceiling; the
-	// cost gate is orthogonal to the semantics under test.
-	r, err := quarry.New[relWidget](p, "widgets", quarry.ParserOptions(core.WithMaxCost(1000)))
+	// cost gate is orthogonal to the semantics under test. The policy
+	// (tenantA), not a tenant column, holds the widgets to tenant A, so the
+	// resource is global: the scope's tenant binds the tag pairs alone.
+	r, err := quarry.New[relWidget](p, "widgets", quarry.Global(), quarry.ParserOptions(core.WithMaxCost(1000)))
 	require.NoError(t, err)
 	return r
 }

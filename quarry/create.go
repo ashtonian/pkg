@@ -37,7 +37,9 @@ type CreateResult[T any] struct {
 // time (or a call's Stamp), and NULL for every other column, the
 // soft-delete column included. A tenant-scoped resource needs s.Tenant
 // (ErrTenantRequired), which its tenant column must hold
-// (ErrTenantInvalid); Governance or IncludeDeleted is ErrWriteScope, since
+// (ErrTenantInvalid), and one that declares neither TenantColumn nor
+// Global refuses it (ErrTenantUnbound); Governance or IncludeDeleted is
+// ErrWriteScope, since
 // a create writes its tenant's live rows. A request another resource
 // parsed is ErrForeign.
 //

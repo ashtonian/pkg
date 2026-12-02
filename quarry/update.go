@@ -172,7 +172,9 @@ func (p *UpdatePlan) HasRelations() bool {
 // Current and Conflict, so a target row it does not apply to fails the
 // update, as ApplyValidatedPatch fails it, rather than being skipped. A
 // tenant-scoped resource needs s.Tenant (ErrTenantRequired), which
-// every tenant column it reaches must hold (ErrTenantInvalid); a patch or a
+// every tenant column it reaches must hold (ErrTenantInvalid), and one
+// that declares neither TenantColumn nor Global refuses it
+// (ErrTenantUnbound); a patch or a
 // ByFilter filter the resource did not parse is ErrForeign; a zero Target
 // is ErrNoTarget, and a key the key columns cannot hold ErrKeyInvalid;
 // Governance or IncludeDeleted is ErrWriteScope. Update runs the plan;
@@ -415,7 +417,8 @@ func (r *resourceCore) bindUpdateScope(s Scope) (updateScope, error) {
 
 // bindWriteScope is the updateScope of a write that reaches one tenant's
 // rows, live ones unless the caller sets includeDeleted: Governance is
-// ErrWriteScope; the tenant is bound as bindTenant binds it. The clock is
+// ErrWriteScope; the tenant is bound as bindTenant binds it, so a tenant
+// on a resource that declares no tenancy is ErrTenantUnbound. The clock is
 // read once: Owner and Current split one set of rows, so a policy token
 // (`now-1h`) must admit the same rows in each.
 func (r *resourceCore) bindWriteScope(s Scope) (updateScope, error) {
@@ -423,7 +426,7 @@ func (r *resourceCore) bindWriteScope(s Scope) (updateScope, error) {
 		err := fmt.Errorf("quarry: %s: %w", r.table, ErrWriteScope)
 		return updateScope{}, err
 	}
-	tenant, err := r.bindTenant(s.Tenant)
+	tenant, err := r.bindTenant(s)
 	if err != nil {
 		return updateScope{}, err
 	}

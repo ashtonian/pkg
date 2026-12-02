@@ -274,13 +274,13 @@ func (r *routes[T]) serve(write bool, h handler[T]) func(ctx context.Context, re
 		if err == nil {
 			return res, nil
 		}
-		problem, err := Problem(err)
-		if err != nil {
-			return Response{}, err
+		problem, unanswered := Problem(err)
+		if problem.Status == 0 {
+			return Response{}, unanswered
 		}
 		p.minimal, p.representation = false, false
 		p.apply(&problem.Header)
-		return problem, nil
+		return problem, unanswered
 	}
 	return serve
 }

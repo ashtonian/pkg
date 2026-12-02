@@ -52,6 +52,9 @@ type registryEntry struct {
 	// for a schema registered without one (Register). A value, so a view's
 	// entry, built per request, allocates nothing.
 	list ListSchemaResponse
+	// tenancy is a registered resource's Tenancy; empty for a schema
+	// registered without one (Register).
+	tenancy Tenancy
 }
 
 func newEntry(name string, fs *filter.ResourceSchema, ps *patch.PatchSchema, ss *filter.SortSchema, search *filter.SearchSchema, doc *documentCache) registryEntry {
@@ -78,6 +81,7 @@ func declarationEntry(d *declaration, doc *documentCache) registryEntry {
 	e.writes = d.writes.document
 	e.mask = d.maskable
 	e.list = ListSchemaResponse{DefaultPageSize: d.pageSize, MaxPageSize: d.maxPageSize, MaxExpandRows: d.maxExpand}
+	e.tenancy = d.tenancy()
 	return e
 }
 
@@ -393,9 +397,15 @@ type SchemaResponse struct {
 	// KeySource is where a created row's key comes from: "client" (the
 	// create body names it), "generated" or "database". Absent for a
 	// schema registered without a resource (Register).
-	KeySource KeySource             `json:"key_source,omitempty"`
-	Filter    *FilterSchemaResponse `json:"filter,omitempty"`
-	Patch     *PatchSchemaResponse  `json:"patch,omitempty"`
+	KeySource KeySource `json:"key_source,omitempty"`
+	// Tenancy is whose rows the resource holds: "tenant" (each row is one
+	// tenant's, and a request reaches its scope's tenant's rows alone),
+	// "global" (no tenant's: a request reaches every row) or "none" (it
+	// declares neither, and a scope naming a tenant is refused, E2122).
+	// Absent for a schema registered without a resource (Register).
+	Tenancy Tenancy               `json:"tenancy,omitempty"`
+	Filter  *FilterSchemaResponse `json:"filter,omitempty"`
+	Patch   *PatchSchemaResponse  `json:"patch,omitempty"`
 	// Create is a create body's members, absent when it has none.
 	Create *BodySchemaResponse `json:"create,omitempty"`
 	// Replace is a replace body's members: the patch paths' fields. Absent
@@ -810,6 +820,7 @@ func (e registryEntry) response() *SchemaResponse {
 		resp.Operations = slices.Clone(e.writes.operations)
 		resp.KeySource = e.writes.keySource
 	}
+	resp.Tenancy = e.tenancy
 	if e.filter != nil {
 		writes := newBodyWrites(e.patch, e.create)
 		resp.Filter = filterSchemaToResponse(e.filter, writes)

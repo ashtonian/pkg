@@ -439,6 +439,9 @@
     "$.sort.max_fields": [
       "number"
     ],
+    "$.tenancy": [
+      "string"
+    ],
     "$.version": [
       "number"
     ],
