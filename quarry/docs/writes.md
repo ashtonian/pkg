@@ -4,7 +4,7 @@ A resource's writes are declared once ([definitions and writes](schema-configura
 
 ## Creates
 
-A create serves `POST {collection}` in two calls: a parser validates the body into `*quarry.CreateRequest`s, and `Create` composes and inserts them under the server's scope. The create route `exchange.Routes` builds is these two calls, answered 201 with `{"created": [...]}` and, for one row, its `Location` and `ETag`; a handler of the application's own makes them so:
+A create serves `POST {collection}` in two calls: a parser validates the body into `*quarry.CreateRequest`s, and `Create` composes and inserts them under the server's scope. The create route `exchange.Routes` builds is these two calls, answered 201 with `{"created": [...]}` and, for one row, its `Location` and `ETag` (an empty array creates nothing and sends no statement: 200 with `{"created": []}`); a handler of the application's own makes them so:
 
 ```go
 rows, err := devices.ParseCreateRequest(r.Header.Get("Content-Type"), r.Body)

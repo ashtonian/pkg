@@ -53,7 +53,7 @@ The [server example](../examples/server) is a complete server built this way.
 | `GET` | `{collection}` | list | none | 200, a `filter.Page` |
 | `POST` | `{collection}/query` | list | the list as JSON (`Resource.ParseListPost`) | 200, a `filter.Page` |
 | `GET` | `{collection}/{item}` | get | none | 200, the row; 304 for an `If-None-Match` naming its tag |
-| `POST` | `{collection}` | create | an object, or an array of them | 201, `{"created": [...]}`; one row's `Location` and `ETag` |
+| `POST` | `{collection}` | create | an object, or an array of them | 201, `{"created": [...]}`; one row's `Location` and `ETag`; 200 for an empty array, which creates nothing |
 | `PUT` | `{collection}/{item}` | replace | the row whole | 200, `{"updated": [...]}`; its `ETag` |
 | `PATCH` | `{collection}/{item}` | update | a merge patch or a JSON Patch, by `Content-Type` | 200, `{"updated": [...]}`; its `ETag` |
 | `PATCH` | `{collection}?id[]=…` | update | one patch for every row named | 200, `{"updated": [...], "failed": [...]}` |
@@ -95,7 +95,7 @@ Preconditions are evaluated in RFC 9110 §13.2.2's order: `If-Match` by strong c
 
 Every route reads `Prefer` (RFC 7240 §2: several fields, comma lists, parameters, quoted strings) and answers `Vary: Prefer`.
 
-- `return=minimal` on a write: a create answers 201 with no body, a replace, patch, delete or restore 204, the `Location` and `ETag` still sent.
+- `return=minimal` on a write: a create answers 201 with no body (204 for an empty array, which creates nothing), a replace, patch, delete or restore 204, the `Location` and `ETag` still sent.
 - `return=representation` on a write: the default answer.
 - `handling=strict`: a preference the server does not recognise, or the route cannot apply (`return=` on a read; both `return=` values at once), is 400 E2102, `details.tokens` naming them, before anything runs. Without it they are ignored.
 - `Preference-Applied` names what the answer honoured, when the request sent any preference.
