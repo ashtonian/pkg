@@ -199,7 +199,7 @@ GOWORK=off go vet -tags=unit ./...
 GOWORK=off go mod tidy -diff
 ```
 
-From the repository root, `make test-quarry-client` runs the tests in the workspace. `make quarry-client-release-check` installs a candidate module ZIP into a fresh consumer, runs its tests, checks that its module graph holds this module alone, that it links only the standard library and no `net/http`, and runs the quick start above.
+From the repository root, `make test-quarry-client` runs the tests in the workspace, never from the test cache: they read `../testdata`, outside this module, and `go test` checks no file outside a test's module before it replays a passing result. A direct `go test` without `-count=1` can replay a pass after a corpus changes. `make quarry-client-release-check` installs a candidate module ZIP into a fresh consumer, runs its tests, checks that its module graph holds this module alone, that it links only the standard library and no `net/http`, and runs the quick start above.
 
 ## Testing
 

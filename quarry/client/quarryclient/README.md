@@ -204,7 +204,7 @@ GOWORK=off go vet -tags=unit ./...
 GOWORK=off go mod tidy -diff
 ```
 
-From the repository root, `make test-quarry-client` runs this module's tests with `quarry/client`'s in the workspace. `make quarryclient-release-check` installs a candidate module ZIP into a fresh consumer without the workspace, resolving `quarry/client` and `httpx` at the versions `go.mod` requires; it runs the tests, checks that no module beyond these and httpx's two dependencies supplies a package the client links and that the quarry server module is not in the module graph, builds the quick start above and checks `go.mod` is tidy. `make quarry-example-check` runs the example server's tests, this client's among them.
+From the repository root, `make test-quarry-client` runs this module's tests with `quarry/client`'s in the workspace, never from the test cache, which checks no file outside a test's module, such as the `../../testdata` these tests read. `make quarryclient-release-check` installs a candidate module ZIP into a fresh consumer without the workspace, resolving `quarry/client` and `httpx` at the versions `go.mod` requires; it runs the tests, checks that no module beyond these and httpx's two dependencies supplies a package the client links and that the quarry server module is not in the module graph, builds the quick start above and checks `go.mod` is tidy. `make quarry-example-check` runs the example server's tests, this client's among them.
 
 ## Testing
 

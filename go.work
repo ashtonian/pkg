@@ -36,7 +36,7 @@ use (
 // test do; the workspace's own copies answer for them. release-please moves
 // these pins with the group's version.
 replace (
-	github.com/ashtonian/pkg/quarry v0.21.0 => ./quarry // x-release-please-version
-	github.com/ashtonian/pkg/quarry/client v0.21.0 => ./quarry/client // x-release-please-version
-	github.com/ashtonian/pkg/quarry/internal/pgxconn v0.21.0 => ./quarry/internal/pgxconn // x-release-please-version
+	github.com/ashtonian/pkg/quarry v0.22.0 => ./quarry // x-release-please-version
+	github.com/ashtonian/pkg/quarry/client v0.22.0 => ./quarry/client // x-release-please-version
+	github.com/ashtonian/pkg/quarry/internal/pgxconn v0.22.0 => ./quarry/internal/pgxconn // x-release-please-version
 )

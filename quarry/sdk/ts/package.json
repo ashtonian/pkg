@@ -1,6 +1,6 @@
 {
   "name": "@ashtonian/quarry",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "TypeScript SDK for the quarry package — type-safe list, filter, sort, facet, search, and patch.",
   "type": "module",
   "main": "dist/index.js",

@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	// quarry and this module release together at one version, which
 	// release-please writes here as it releases them.
-	github.com/ashtonian/pkg/quarry v0.21.0 // x-release-please-version
+	github.com/ashtonian/pkg/quarry v0.22.0 // x-release-please-version
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/stretchr/testify v1.12.1
 )

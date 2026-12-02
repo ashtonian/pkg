@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.1](https://github.com/ashtonian/pkg/compare/httpx/v0.6.0...httpx/v0.6.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* adopt the pinned Go lint release and apply its statement rules ([#482](https://github.com/ashtonian/pkg/issues/482)) ([40358e5](https://github.com/ashtonian/pkg/commit/40358e57f80defa57627d77fa05a102fe56d6a42))
+
 ## [0.6.0](https://github.com/ashtonian/pkg/compare/httpx/v0.5.0...httpx/v0.6.0) (2026-11-28)
 
 
