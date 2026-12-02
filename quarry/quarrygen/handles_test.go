@@ -55,11 +55,12 @@ func TestGeneratedCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	corpus.Schemas["conf_patches"] = patchCorpus.Schema
+	corpus.Schemas["schema_only"] = json.RawMessage(`{"version":2,"resource":"schema_only"}`)
 	var list []json.RawMessage
-	rows := map[string]string{"conf_tags": "example.org/model.ConfTags"}
+	rows := map[string]string{"conf_tags": "example.org/f.ConfTags"}
 	for _, name := range slices.Sorted(maps.Keys(corpus.Schemas)) {
 		list = append(list, corpus.Schemas[name])
-		rows[name] = "example.org/model." + identifier(name)
+		rows[name] = "example.org/f." + identifier(name)
 	}
 	wire, err := json.Marshal(map[string]any{"schemas": list})
 	if err != nil {
@@ -96,7 +97,7 @@ func TestGeneratedCatalog(t *testing.T) {
 	}
 	lookup := func(path string) (io.ReadCloser, error) { f, openErr := os.Open(archives[path]); return f, openErr }
 	std := importer.ForCompiler(fset, "gc", lookup)
-	models := types.NewPackage("example.org/model", "model")
+	models := types.NewPackage("example.org/f", "model")
 	for name := range rows {
 		decl := types.NewTypeName(token.NoPos, models, identifier(name), nil)
 		types.NewNamed(decl, types.NewStruct(nil, nil), nil)
@@ -108,6 +109,7 @@ func TestGeneratedCatalog(t *testing.T) {
 		name, catalog, expr string
 		valid               bool
 	}{
+		{"schema without fields", "schema_onlyq", "_ = Patch{}", true},
 		{"declared operators", "conf_entitiesq", `Name.OptionalLike(nil); Count.Gte(0); Tags.Some(Tags.Element().Eq("x"))`, true},
 		{"declared relation target", "conf_entitiesq", `Parts.None(client.NewText[pkg0.Parts]("state").Eq("ok"))`, true},
 		{"wrong relation target", "conf_entitiesq", `Parts.None(Name.Eq("x"))`, false},
@@ -127,7 +129,7 @@ func TestGeneratedCatalog(t *testing.T) {
 			if readErr != nil {
 				t.Fatal(readErr)
 			}
-			src := "package " + tt.catalog + "\nimport client \"" + clientPath + "\"\nimport pkg0 \"example.org/model\"\nvar _ client.Cond[pkg0.Parts]\nfunc _(){" + tt.expr + "}"
+			src := "package " + tt.catalog + "\nimport client \"" + clientPath + "\"\nimport pkg0 \"example.org/f\"\nvar _ client.Cond[pkg0.Parts]\nfunc _(){" + tt.expr + "}"
 			snippet, parseErr := parser.ParseFile(fset, "snippet.go", src, 0)
 			if parseErr != nil {
 				t.Fatal(parseErr)

@@ -174,7 +174,7 @@ class ReleaseChecks(unittest.TestCase):
         for target, module, tags in (("lint-cookbook", "$(COOKBOOK)", ""), ("quarry-example-check", "$(QUARRY_EXAMPLE)", " --build-tags=unit,integration"),
                                      ("tool-check", "tools/modarchive", ""), ("docs-check", "tools/doccheck", "")):
             with self.subTest(target=target):
-                recipe = MAKEFILE.split(f"\n{target}:\n\t", 1)[1].split("\n", 1)[0]
+                recipe = re.split(rf"\n{target}:[^\n]*\n\t", MAKEFILE, maxsplit=1)[1].split("\n", 1)[0]
                 self.assertTrue(recipe.startswith(f"cd {module} && "), recipe)
                 self.assertIn(f" && GOWORK=off $(GOLANGCI_LINT_EVERY){tags} ./...", recipe)
         # Each job that runs them installs the pinned toolchain first, so a
