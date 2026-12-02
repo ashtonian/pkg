@@ -257,7 +257,9 @@ func TestBuildCreate_RefusesBeforeAnyStatement(t *testing.T) {
 
 // A request's validators hold a create body as they hold a patch, each
 // member an operation, and close over who is asking; the policy's paths
-// are judged before them.
+// are judged before them. A refusal names a JSON Patch operation by its
+// index, a batch create's row by its own, and a member of one body by its
+// path alone, as a parse error does.
 func TestPatchOptions_HoldCreatesAndPatchesToTheRequestsValidators(t *testing.T) {
 	r := issues(t)
 	errClosing := errors.New("only a maintainer closes an issue")
@@ -278,21 +280,33 @@ func TestPatchOptions_HoldCreatesAndPatchesToTheRequestsValidators(t *testing.T)
 	_, err := r.ParseCreate(created, closer("maintainer"))
 	require.NoError(t, err)
 	_, err = r.ParseCreate(created, closer("reporter"))
-	requireFieldCode(t, err, patch.ECodePatchValueInvalid, "")
-	require.ErrorIs(t, err, errClosing)
-	_, err = r.ParseCreateBatch([]byte(`[{"id":"i1","title":"one"},{"id":"i2","title":"two","state":"closed"}]`), closer("reporter"))
 	pe := codedError(t, err, patch.ECodePatchValueInvalid, "")
+	require.ErrorIs(t, err, errClosing)
+	assert.Equal(t, "/state", pe.Path)
+	assert.Nil(t, pe.Index, "a body's members are no operations a client counts")
+	// The refused member is the row's second operation (id, state, title)
+	// and the row the batch's first.
+	_, err = r.ParseCreateBatch([]byte(`[{"id":"i1","title":"one","state":"closed"},{"id":"i2","title":"two"}]`), closer("reporter"))
+	pe = codedError(t, err, patch.ECodePatchValueInvalid, "")
 	require.NotNil(t, pe.Index)
-	assert.Equal(t, 1, *pe.Index, "the batch row the validator refused")
+	assert.Equal(t, 0, *pe.Index, "the batch row the validator refused")
 
 	_, err = r.ParseMergePatch(closed, closer("maintainer"))
 	require.NoError(t, err)
-	_, err = r.ParseMergePatch(closed, closer("reporter"))
+	_, err = r.ParseMergePatch([]byte(`{"note":"n","state":"closed"}`), closer("reporter"))
 	require.ErrorIs(t, err, errClosing)
+	pe = codedError(t, err, patch.ECodePatchValueInvalid, "")
+	assert.Nil(t, pe.Index, "a merge patch names a member by its path alone")
+	assert.NotContains(t, pe.Message, "index")
+	_, err = r.ParsePatch([]byte(`[{"op":"replace","path":"/title","value":"t"},{"op":"replace","path":"/state","value":"closed"}]`), closer("reporter"))
+	pe = codedError(t, err, patch.ECodePatchValueInvalid, "")
+	require.NotNil(t, pe.Index)
+	assert.Equal(t, 1, *pe.Index, "the JSON Patch operation the validator refused")
 
 	forbidState := quarry.WithPatchConstraints(mustPolicy(t, patch.ForbidPaths("/state")))
 	_, err = r.ParseMergePatch(closed, forbidState, closer("maintainer"))
-	requireFieldCode(t, err, patch.ECodePatchPolicyForbidden, "")
+	pe = codedError(t, err, patch.ECodePatchPolicyForbidden, "")
+	assert.Nil(t, pe.Index, "the policy names a merge patch's member by its path alone")
 	_, err = r.ParseMergePatch([]byte(`{"title":"renamed"}`), forbidState, closer("reporter"))
 	require.NoError(t, err, "a path the policy admits and no validator refuses")
 

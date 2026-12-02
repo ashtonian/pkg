@@ -160,6 +160,7 @@ func (p *Parser) validateOps(ops []RawPatchOp, form opsForm) (*ParsedPatch, erro
 	result := &ParsedPatch{
 		Operations: make([]*PatchOperation, 0, len(ops)),
 		schema:     p.schema,
+		indexed:    form == patchOps,
 	}
 
 	var failures []error

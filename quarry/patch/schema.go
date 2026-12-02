@@ -524,6 +524,10 @@ type ParsedPatch struct {
 	schema *PatchSchema
 	// policy is the policy ApplyPolicy held the patch to.
 	policy *PatchPolicyConstraints
+	// indexed reports operations a JSON Patch document's client wrote, so a
+	// refusal of one names its index; a merge patch's and a document's
+	// members are named by their path alone.
+	indexed bool
 }
 
 // ParsedFor reports whether a parser validated the patch against schema: a
