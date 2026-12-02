@@ -138,3 +138,33 @@ func TestReadExpr_ConcurrentBuilds(t *testing.T) {
 		}
 	}
 }
+
+// A model is safe for concurrent use: one model binds, and serves its
+// documents, from several goroutines at once.
+func TestModel_BindsConcurrently(t *testing.T) {
+	tickets := modelTickets()
+	parts := modelParts("model_parts")
+	model := quarry.MustModel(
+		quarry.Related(tickets, "parts", quarry.HasMany(parts, "ticket_id", quarry.Includable())),
+		quarry.Related(parts, "ticket", quarry.BelongsTo(tickets, "ticket_id")),
+	)
+	errs := make([]error, 4)
+	docs := make([]*quarry.SchemaResponse, len(errs))
+	var wg sync.WaitGroup
+	for i := range errs {
+		wg.Go(func() {
+			docs[i] = model.Schema(parts)
+			bound, err := model.Bind(onPostgres)
+			if err != nil {
+				errs[i] = err
+				return
+			}
+			_, errs[i] = quarry.Of(bound, tickets).ParseList(url.Values{filter.ParamInclude: {"parts"}})
+		})
+	}
+	wg.Wait()
+	for i, err := range errs {
+		require.NoError(t, err)
+		assert.Equal(t, docs[0], docs[i])
+	}
+}

@@ -5,7 +5,6 @@ package quarry_test
 import (
 	"context"
 	"net/url"
-	"sync"
 	"testing"
 	"time"
 
@@ -19,34 +18,11 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
-type modelTicket struct {
-	ID       string `json:"id"        db:"id"        quarry:"filter,sort"`
-	TenantID string `json:"tenant_id" db:"tenant_id"`
-	Title    string `json:"title"     db:"title"     quarry:"filter"`
-}
-
-type modelPart struct {
-	ID       string `json:"id"        db:"id"        quarry:"filter,sort"`
-	TenantID string `json:"tenant_id" db:"tenant_id"`
-	TicketID string `json:"ticket_id" db:"ticket_id" quarry:"filter"`
-}
-
 type modelKeys struct{}
 
 func (modelKeys) NewKey(context.Context) (quarry.Key, error) {
 	key := quarry.Key{"k-1"}
 	return key, nil
-}
-
-func modelTickets(opts ...quarry.ResourceOption) *quarry.Definition[modelTicket] {
-	all := append([]quarry.ResourceOption{quarry.TenantColumn("tenant_id")}, opts...)
-	def := quarry.MustDefine[modelTicket]("model_tickets", all...)
-	return def
-}
-
-func modelParts(table string) *quarry.Definition[modelPart] {
-	def := quarry.MustDefine[modelPart](table, quarry.TenantColumn("tenant_id"))
-	return def
 }
 
 // Two packages declare devices and tags, and a model in a third relates
@@ -226,34 +202,4 @@ func TestModel_ADefinitionBelongsToSeveralModels(t *testing.T) {
 	args, err := listArgs(t, tagged, "", "3000000000")
 	require.NoError(t, err, "and not in this one")
 	assert.Contains(t, args, "3000000000")
-}
-
-// A model is safe for concurrent use: one model binds, and serves its
-// documents, from several goroutines at once.
-func TestModel_BindsConcurrently(t *testing.T) {
-	tickets := modelTickets()
-	parts := modelParts("model_parts")
-	model := quarry.MustModel(
-		quarry.Related(tickets, "parts", quarry.HasMany(parts, "ticket_id", quarry.Includable())),
-		quarry.Related(parts, "ticket", quarry.BelongsTo(tickets, "ticket_id")),
-	)
-	errs := make([]error, 4)
-	docs := make([]*quarry.SchemaResponse, len(errs))
-	var wg sync.WaitGroup
-	for i := range errs {
-		wg.Go(func() {
-			docs[i] = model.Schema(parts)
-			bound, err := model.Bind(onPostgres)
-			if err != nil {
-				errs[i] = err
-				return
-			}
-			_, errs[i] = quarry.Of(bound, tickets).ParseList(url.Values{filter.ParamInclude: {"parts"}})
-		})
-	}
-	wg.Wait()
-	for i, err := range errs {
-		require.NoError(t, err)
-		assert.Equal(t, docs[0], docs[i])
-	}
 }
