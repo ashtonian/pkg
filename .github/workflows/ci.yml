@@ -560,6 +560,27 @@ jobs:
       - name: Stop CockroachDB
         if: always()
         run: make quarry-cockroach-down
+  vulncheck:
+    name: govulncheck
+    # The nightly run's alone, and apart from the change scope, which runs
+    # nothing on a commit an earlier nightly passed: a vulnerability is
+    # published against code that has not moved.
+    if: github.actor_id == '4212452' && inputs.nightly
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: arc-pkg
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
+        with:
+          go-version: stable
+          cache-dependency-path: "**/go.sum"
+      - name: Known vulnerabilities the published modules and the programs outside the workspace call
+        run: make vulncheck
   minimum-go:
     needs: scope
     name: httpx and gitx (go 1.26)

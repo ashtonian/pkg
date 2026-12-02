@@ -4,7 +4,8 @@ name: nightly
 # (every suite and release check), every unit test rerun rather than replayed
 # from the test cache, every quarry unit test under the race detector, and the
 # quarry benchmarks, on main's current commit. ci.yml's scope runs nothing when
-# an earlier scheduled run already passed on that commit.
+# an earlier scheduled run already passed on that commit; its vulncheck job,
+# which the scope does not gate, runs govulncheck every night all the same.
 on:
   schedule:
     - cron: '41 8 * * *'

@@ -219,7 +219,8 @@ class CancelledJob(unittest.TestCase):
         # cancels a run whole; any of them can still end cancelled alone.
         every = {"scope": {"jobs": json.dumps(jobs(CI)), "selected": json.dumps(jobs(CI))}}
         owners = {"pull_request": {"user": {"id": int(OWNER)}, "head": {"repo": {"full_name": REPOSITORY}}}}
-        for event, idle in (("pull_request", {"quarry-benchmarks"}), ("workflow_dispatch", set())):
+        # vulncheck runs on the nightly run alone.
+        for event, idle in (("pull_request", {"quarry-benchmarks", "vulncheck"}), ("workflow_dispatch", {"vulncheck"})):
             ran = simulate(CI, event, outputs=every, payload=owners)
             self.assertEqual({job for job, result in ran.items() if result == "skipped"}, idle, event)
             for name in set(jobs(CI)) - idle - {"accepted"}:
