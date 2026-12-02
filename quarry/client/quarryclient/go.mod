@@ -6,7 +6,7 @@ require (
 	github.com/ashtonian/pkg/httpx v0.6.0
 	// quarry/client and this module release together at one version, which
 	// release-please writes here as it releases them.
-	github.com/ashtonian/pkg/quarry/client v0.21.0 // x-release-please-version
+	github.com/ashtonian/pkg/quarry/client v0.22.0 // x-release-please-version
 )
 
 require (

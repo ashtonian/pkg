@@ -709,7 +709,8 @@ func (b sqlBackend) placeholder(n int, c sqlColumn) string {
 }
 
 // create creates tables in db: on the Memory engine, declares each no
-// resource has declared to its store.
+// resource has declared to its store. A CockroachDB table gathers no
+// statistics of its own (cockroachManualStatistics).
 func (b sqlBackend) create(t testing.TB, db *sql.DB, tables ...sqlTable) {
 	t.Helper()
 	if b.engine == Memory {
@@ -737,9 +738,21 @@ func (b sqlBackend) create(t testing.TB, db *sql.DB, tables ...sqlTable) {
 			defs = append(defs, "CONSTRAINT "+b.dialect.QuoteIdent(fk.name)+" FOREIGN KEY ("+b.quoteIdents(fk.columns)+") REFERENCES "+
 				b.dialect.QuoteIdent(fk.references)+" ("+b.quoteIdents(fk.referenced)+") ON DELETE "+fk.onDelete)
 		}
-		dbtest.Exec(t, db, "CREATE TABLE "+b.dialect.QuoteIdent(table.name)+" ("+strings.Join(defs, ", ")+")")
+		stmt := "CREATE TABLE " + b.dialect.QuoteIdent(table.name) + " (" + strings.Join(defs, ", ") + ")"
+		if b.engine == Cockroach {
+			stmt += cockroachManualStatistics
+		}
+		dbtest.Exec(t, db, stmt)
 	}
 }
+
+// cockroachManualStatistics is the storage parameters of a CockroachDB
+// fixture table: no automatic statistics collection, full or partial, so
+// its statistics are those its fixture gathers with ANALYZE. CockroachDB
+// also collects them in the background, and the newest collection wins: one
+// that finishes after a fixture's ANALYZE can record the table as all but
+// empty, and the plans a fixture judges after it read 1-row estimates.
+const cockroachManualStatistics = " WITH (sql_stats_automatic_collection_enabled = false, sql_stats_automatic_partial_collection_enabled = false)"
 
 // quoteIdents is names, each quoted, separated by commas.
 func (b sqlBackend) quoteIdents(names []string) string {

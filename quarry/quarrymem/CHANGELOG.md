@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.22.0](https://github.com/ashtonian/pkg/compare/parse/parsememory/v0.21.0...parse/parsememory/v0.22.0) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **parse:** filter.KeyOperators takes the key column's core.TypeInfo instead of its core.FieldType, so an enum key's operators come from its labels: call filter.KeyOperators(core.TypeInfo{Type: ft}) where a FieldType was passed.
+* **parse:** filter.KeyValue is removed: read a key through filter.NewKeyValueOrder, which now returns an error for a key of no order, and KeyValueOrder.Read, Value and Compare; SortValue.Value is KeyValueOrder.Value. filter.CompileFilter returns (CompiledFilter, error), a value, refusing what the SQL builders refuse. filter.CompileLookupCond and CompiledLookupCond are replaced by CompileLookup and CompileLookupAt, which compile a Lookup into a CompiledFilter. filter.FacetKeys refuses a field whose values have no facet key every backend reads alike whatever the value, NULL included.
+* **parse:** filter.Document.Root is removed; decode the document's text (Document.Text) where a Go value tree is needed.
+
+### Features
+
+* **parse:** add the CockroachDB provider and hold every provider to a seeded workload ([#510](https://github.com/ashtonian/pkg/issues/510)) ([4ab633e](https://github.com/ashtonian/pkg/commit/4ab633e2e31139d3699188c5510fbc26699a4cb7))
+* **parse:** check key and enum columns against the catalog, and compare intervals by value ([#514](https://github.com/ashtonian/pkg/issues/514)) ([25f85e3](https://github.com/ashtonian/pkg/commit/25f85e30ed60bd3c404d5bb3130987de6db26784))
+
+
+### Bug Fixes
+
+* adopt the pinned Go lint release and apply its statement rules ([#482](https://github.com/ashtonian/pkg/issues/482)) ([40358e5](https://github.com/ashtonian/pkg/commit/40358e57f80defa57627d77fa05a102fe56d6a42))
+* **parse:** point the parse modules to quarry, their new name ([#516](https://github.com/ashtonian/pkg/issues/516)) ([acee5c6](https://github.com/ashtonian/pkg/commit/acee5c60a441d2a30dbaf7b02854b4f398574111)), refs [#493](https://github.com/ashtonian/pkg/issues/493)
+
 ## [0.21.0](https://github.com/ashtonian/pkg/compare/parse/parsememory/v0.20.0...parse/parsememory/v0.21.0) (2026-11-29)
 
 

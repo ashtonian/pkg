@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/ashtonian/pkg/compare/parse/client/resource/v0.2.0...parse/client/resource/v0.2.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* **parse:** point the parse modules to quarry, their new name ([#516](https://github.com/ashtonian/pkg/issues/516)) ([acee5c6](https://github.com/ashtonian/pkg/commit/acee5c60a441d2a30dbaf7b02854b4f398574111)), refs [#493](https://github.com/ashtonian/pkg/issues/493)
+
 ## [0.2.0](https://github.com/ashtonian/pkg/compare/parse/client/resource/v0.1.0...parse/client/resource/v0.2.0) (2026-11-29)
 
 
