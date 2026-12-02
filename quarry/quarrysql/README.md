@@ -194,7 +194,7 @@ The resource methods (`List`, `Facets`, `Get`, `QueryStatement`, `Create`, `Repl
 ## Functions
 
 **When a function fails**
-- A connection opened before `Register`, or a database whose driver never registered the functions: every statement on a decimal field or an int or float path, and every facet of a number, fails with SQLite's `no such function: parse_decimal` (or `parse_decimal_key`, `parse_decimal_float32`), every geo filter with `no such function: parse_geo_near` (or `parse_geo_in_box`, `parse_geo_covered_by`), every list of a resource keyed by an inet or cidr with `no such function: parse_network_key`, every interval filter with `no such function: parse_interval_key`, every search with `no such function: quarry_fold`, and an update that skips unchanged rows (`SkipUnchanged`) and writes a column [compared by value](#change-comparison) with `no such function: parse_canonical`. quarry never falls back to a rounded comparison or key, a spherical distance, or a comparison of stored text.
+- A connection opened before `Register`, or a database whose driver never registered the functions: every statement on a decimal field or an int or float path, and every facet of a number, fails with SQLite's `no such function: parse_decimal` (or `parse_decimal_key`, `parse_decimal_float32`), every geo filter with `no such function: parse_geo_near` (or `parse_geo_in_box`, `parse_geo_covered_by`), every list of a resource keyed by an inet or cidr with `no such function: parse_network_key`, every interval filter with `no such function: parse_interval_key`, every search with `no such function: quarry_fold`, every update of a resource that declares `UpdatedAt` with `no such function: quarry_stamp`, and an update that skips unchanged rows (`SkipUnchanged`) and writes a column [compared by value](#change-comparison) with `no such function: parse_canonical`. quarry never falls back to a rounded comparison or key, a spherical distance, or a comparison of stored text.
 - `Register` failing: `quarrysql: registering parse_decimal: a function named "parse_decimal" is already registered` means another package registered that name with modernc.org/sqlite first. The functions before the taken name in `Functions()` are registered and the rest are not, so fix the conflict rather than retrying: `Register` returns its first result on every call. `RegisterOn` fails the same way on a driver that already has a name, and is not memoized: call it once per driver.
 - A value that holds no decimal (a JSON boolean, a string with an exponent, text that is no number, a BLOB): NULL, so a filter treats it as missing, as `filter.PathValue` does.
 - An interval column's value that holds no interval's ISO 8601 text (PostgreSQL's `1 mon`, a number, a BLOB, `infinity`): `parse_interval_key` is NULL, so no interval filter matches the row, `$ne` and `$nin` included, as for a NULL. Find such rows with `SELECT … WHERE col IS NOT NULL AND parse_interval_key(col) IS NULL` and store each value's canonical text (`core.Interval`'s `String`).
@@ -265,7 +265,13 @@ A scalar `x` holds no value of its kind when it is a BLOB (as `parse_decimal` re
 |---|---|---|
 | `quarry_fold(x)` | `x`'s text, or a BLOB's bytes read as text, lower-cased by Unicode's simple mapping, one code point to one (`core.FoldText`; `İ` to `i`, `Σ` to `σ`), each byte that is not UTF-8 kept; NULL for NULL; an INTEGER or REAL as it is | Substring search: `instr(quarry_fold(<field>), ?) > 0` for each searched field, the query folded in Go by the same mapping, so a search finds on SQLite what it finds on the memory provider and CockroachDB, where SQLite's own `lower()` and `LIKE` fold ASCII letters alone ([search folds](../docs/capabilities.md#search-folds)) |
 
-The function's name takes quarry's prefix; the older functions keep `parse_`, the prefix expression indexes in existing databases name them by.
+### Update stamp
+
+| SQL | Returns | Used for |
+|---|---|---|
+| `quarry_stamp(at, stored, step)` | The later of `at`, the stamp's time, and `stored`, the stamp the row holds, plus `step` microseconds, as canonical text (`core.StampAfter`); `at` for a NULL `stored`. A `stored` or `at` that is not RFC 3339 text, or a BLOB of it, and a `step` that is not a positive INTEGER, is an error, which fails the statement | `quarry.UpdatedAt` on every update, batch row, replace, soft delete and restore: `"updated_at" = quarry_stamp(?n, "updated_at", 1)`, so each write of a row stamps it later than the last under SQLite's write lock ([update stamps](../docs/schema-configuration.md#update-stamps)) |
+
+The newer functions' names take quarry's prefix; the older functions keep `parse_`, the prefix expression indexes in existing databases name them by.
 
 ### Another SQLite driver
 
@@ -283,8 +289,9 @@ The function's name takes quarry's prefix; the older functions keep `parse_`, th
 | `parse_geo_covered_by` | 4 |
 | `parse_canonical` | 2 |
 | `quarry_fold` | 1 |
+| `quarry_stamp` | 3 |
 
-Every interval filter calls `parse_interval_key`, and every search `quarry_fold`. A program that registers each entry of `Functions()` gets them with the others; one that registers the functions by name must add them, or each interval filter fails with `no such function: parse_interval_key` and each search with `no such function: quarry_fold`.
+Every interval filter calls `parse_interval_key`, every search `quarry_fold`, and every update of a resource that declares `UpdatedAt` `quarry_stamp`. A program that registers each entry of `Functions()` gets them with the others; one that registers the functions by name must add them, or each interval filter fails with `no such function: parse_interval_key`, each search with `no such function: quarry_fold` and each such update with `no such function: quarry_stamp`.
 
 The functions need nothing from modernc.org/sqlite, but this package registers them with it and opens its databases through it, so a program on another driver that imports it links modernc.org/sqlite too.
 

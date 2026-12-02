@@ -85,6 +85,12 @@ const SQLiteNetworkKeyFunc = "parse_network_key"
 // value's text.
 const SQLiteFoldFunc = "quarry_fold"
 
+// SQLiteStampFunc is the SQLite function filter.SQLiteDialect stamps a
+// monotonic timestamp through (patch.WithMonotonicTimestamp) and
+// quarrysql registers: core.StampAfter of the stamp's time, the stored
+// stamp and a step in microseconds.
+const SQLiteStampFunc = "quarry_stamp"
+
 // SQLiteIntervalKeyFunc is the SQLite function filter.SQLiteDialect
 // compares an interval through and quarrysql registers: core.IntervalKey of
 // the value's ISO 8601 text, as a BLOB.

@@ -6,7 +6,9 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/canonical"
@@ -44,6 +46,24 @@ func pgChangedCondition(column, expr string, t core.TypeInfo) (string, error) {
 	// use as text would not.
 	changedCondition := column + " IS DISTINCT FROM " + expr + " OR " + column + `::text COLLATE "C" IS DISTINCT FROM (` + expr + ")::text"
 	return changedCondition, nil
+}
+
+// MonotonicStamp is the later of bound and the stored stamp plus step
+// (pgMonotonicStamp).
+func (PostgresDialect) MonotonicStamp(column, bound string, step time.Duration) (string, error) {
+	stamp := pgMonotonicStamp(column, bound, step)
+	return stamp, nil
+}
+
+// pgMonotonicStamp is GREATEST(bound, column + INTERVAL 'n microseconds'),
+// which PostgreSQL and CockroachDB read alike. GREATEST skips a NULL
+// stored stamp, and an UPDATE that waited for the row's lock evaluates it
+// on the version it locks, so the writer that locks the row second stamps
+// it later whichever read its clock first.
+func pgMonotonicStamp(column, bound string, step time.Duration) string {
+	micros := strconv.FormatInt(step.Microseconds(), 10)
+	stamp := "GREATEST(" + bound + ", " + column + " + INTERVAL '" + micros + " microseconds')"
+	return stamp
 }
 
 // ChangedDocumentCondition compares the column and the jsonb document the

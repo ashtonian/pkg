@@ -314,9 +314,12 @@ func TestSchema_StatesTheWrites(t *testing.T) {
 	assert.Equal(t, quarry.KeySourceDatabase, database.KeySource)
 }
 
-// A call's stamps go beside the declared UpdatedAt stamp, a later stamp of
-// a column replacing an earlier one; the columns quarry writes itself take
-// none, and a counter column moves only when a call increments it.
+// The declared UpdatedAt stamp is the later of the resource clock and a
+// step past the stored stamp, which the plan's statement shows. A call's
+// stamps go beside it, a call's stamp of the column replacing the rule and
+// a later stamp of a column an earlier one; the columns quarry writes
+// itself take none, and a counter column moves only when a call
+// increments it.
 func TestUpdateOptions_StampBesideTheLifecycleColumns(t *testing.T) {
 	at := time.Date(2026, 11, 2, 8, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return at }
@@ -328,7 +331,7 @@ func TestUpdateOptions_StampBesideTheLifecycleColumns(t *testing.T) {
 
 	plan, err := r.BuildUpdate(p, quarry.ByID("a"), scope)
 	require.NoError(t, err)
-	assert.Contains(t, plan.Owner.SQL, `SET "title" = $1, "updated_at" = $2 `)
+	assert.Contains(t, plan.Owner.SQL, `SET "title" = $1, "updated_at" = GREATEST($2, "updated_at" + INTERVAL '1 microseconds') `)
 	assert.Equal(t, core.FormatTimestamp(at), plan.Owner.Args[1], "the resource clock")
 
 	later := at.Add(time.Hour)
@@ -339,7 +342,7 @@ func TestUpdateOptions_StampBesideTheLifecycleColumns(t *testing.T) {
 
 	plan, err = r.BuildUpdate(p, quarry.ByID("a"), scope, quarry.Increment("version"))
 	require.NoError(t, err)
-	assert.Contains(t, plan.Owner.SQL, `SET "title" = $1, "updated_at" = $2, "version" = "version" + 1 `, "a version column is data, moved by the call")
+	assert.Contains(t, plan.Owner.SQL, `SET "title" = $1, "updated_at" = GREATEST($2, "updated_at" + INTERVAL '1 microseconds'), "version" = "version" + 1 `, "a version column is data, moved by the call")
 
 	for _, tc := range []struct {
 		name string
@@ -367,7 +370,7 @@ func TestBuildRestore_ClearsTheDeletedColumn(t *testing.T) {
 	plan, err := r.BuildRestore(quarry.ByID("a"), scope)
 	require.NoError(t, err)
 	assert.Contains(t, plan.Owner.SQL, `"deleted_at" = NULL`)
-	assert.Contains(t, plan.Owner.SQL, `"updated_at" = $`)
+	assert.Contains(t, plan.Owner.SQL, `"updated_at" = GREATEST($`)
 	assert.NotContains(t, plan.Owner.SQL, `"deleted_at" IS NULL`, "a restore reaches deleted rows")
 	assert.NotNil(t, plan.Current, "a restore reads its targets, so a live row is left unchanged")
 	assert.Equal(t, quarry.OperationRestore, plan.Describe().Operation)

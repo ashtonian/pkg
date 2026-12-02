@@ -290,8 +290,8 @@ type Dialect interface {
 	// written whole as its column takes it, a changed column's condition,
 	// written whole or by its members, an RFC 7396 merge, a native array
 	// append, a JSON document member's read, set, removal and
-	// preconditions, and the rows a pair table's insert reads when no
-	// target table holds its values.
+	// preconditions, a monotonic stamp, and the rows a pair table's
+	// insert reads when no target table holds its values.
 	AssignedParam(table, column, param string) (string, error)
 	ChangedCondition(column, expr string, t core.TypeInfo) (string, error)
 	ChangedDocumentCondition(column, doc string) (string, error)
@@ -302,6 +302,7 @@ type Dialect interface {
 	RemoveMember(doc string, member []string, bind func(any) string) (string, error)
 	HasMember(doc string, member []string, bind func(any) string) (string, error)
 	IsObject(doc string, member []string, bind func(any) string) (string, error)
+	MonotonicStamp(column, bound string, step time.Duration) (string, error)
 	RelationRows(rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error)
 	RelationPairRows(rel *core.RelationSchema, pairs []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error)
 

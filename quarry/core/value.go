@@ -432,6 +432,48 @@ func FormatTimestamp(t time.Time) string {
 	return timestamp
 }
 
+// StampAfter is the stamp a write at at leaves on a row whose timestamp
+// column holds stored: the later of at and stored plus step, in canonical
+// text (FormatTimestamp), so a row's stamps strictly increase however the
+// writers' clocks read; at's when stored is nil, NULL. at and stored are
+// each a time.Time or RFC 3339 text, stored as a row stores it, a BLOB's
+// bytes included; step is positive.
+func StampAfter(at, stored any, step time.Duration) (string, error) {
+	bound, err := stampTime(at)
+	if err != nil {
+		err = fmt.Errorf("stamp time: %w", err)
+		return "", err
+	}
+	if stored == nil {
+		stamp := FormatTimestamp(bound)
+		return stamp, nil
+	}
+	previous, err := stampTime(stored)
+	if err != nil {
+		err = fmt.Errorf("stored stamp: %w", err)
+		return "", err
+	}
+	next := previous.Add(step)
+	later := bound
+	if next.After(bound) {
+		later = next
+	}
+	stamp := FormatTimestamp(later)
+	return stamp, nil
+}
+
+// stampTime is v, a time.Time or RFC 3339 text, a BLOB's bytes included,
+// as a time.
+func stampTime(v any) (time.Time, error) {
+	text, isBytes := v.([]byte)
+	if isBytes {
+		at, err := toTime(string(text))
+		return at, err
+	}
+	at, err := toTime(v)
+	return at, err
+}
+
 // MicrosecondTimestamp is text, a timestamp's canonical text
 // (FormatTimestamp), as a PostgreSQL TIMESTAMPTZ column holds it: rounded
 // to the microsecond as PostgreSQL rounds the text it reads, the fraction

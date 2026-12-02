@@ -908,6 +908,13 @@ func (CockroachDialect) ChangedDocumentCondition(column, doc string) (string, er
 	return changedDocumentCondition, nil
 }
 
+// MonotonicStamp is PostgresDialect.MonotonicStamp: CockroachDB reads the
+// same SQL (pgMonotonicStamp).
+func (CockroachDialect) MonotonicStamp(column, bound string, step time.Duration) (string, error) {
+	stamp := pgMonotonicStamp(column, bound, step)
+	return stamp, nil
+}
+
 // MergePatch is PostgresDialect.MergePatch: CockroachDB reads the same SQL.
 func (d CockroachDialect) MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error) {
 	mergePatch, err := pgMergePatch(d, doc, patch, bind)

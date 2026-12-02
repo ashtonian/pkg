@@ -37,18 +37,20 @@ type ComposedPatch struct {
 	relations     []RelationPatchOp
 }
 
-// stampedColumn is a column an update stamps: at, or the SQL expression
-// sql when it is set.
+// stampedColumn is a column an update stamps: at, or the later of at and
+// the stored stamp plus step when step is positive
+// (WithMonotonicTimestamp), or the SQL expression sql when it is set.
 type stampedColumn struct {
 	column string
 	at     time.Time
+	step   time.Duration
 	sql    string
 }
 
 // ComposePatch composes p for any store, with the options that decide what
 // the update writes beyond the patch: WithSetTimestamp, WithSetNull,
-// WithAutoTimestamp, WithAutoTimestampAt, WithAutoTimestampSQL,
-// WithIncrement and WithTimeFunc. The rendering
+// WithAutoTimestamp, WithAutoTimestampAt, WithMonotonicTimestamp,
+// WithAutoTimestampSQL, WithIncrement and WithTimeFunc. The rendering
 // options, WithStartParam, WithTable and WithChangePredicate, are SQL's:
 // pass them to ComposedPatch.SQL. It refuses what BuildPatchSQL refuses,
 // with the same errors: test (E2068), move and copy, an array element
@@ -260,7 +262,7 @@ func composeStamps(cfg *patchSQLConfig) []stampedColumn {
 	}
 	stamps := make([]stampedColumn, len(cfg.stamps))
 	for i, s := range cfg.stamps {
-		stamped := stampedColumn{column: s.column, sql: s.sql}
+		stamped := stampedColumn{column: s.column, sql: s.sql, step: s.step}
 		switch {
 		case s.fixed:
 			stamped.at = s.at

@@ -224,6 +224,49 @@ func TestComposedPatch_StampsSeveralColumns(t *testing.T) {
 	require.ErrorContains(t, err, `patch: server column "updated_at" is named twice`)
 }
 
+// A monotonic stamp is the later of its time and a step past the stamp
+// the row holds, its time for a NULL one, as the SQL dialects render it;
+// a stored stamp that is no timestamp is refused, and so is a step that
+// is not a positive whole number of microseconds.
+func TestComposedPatch_StampsAfterTheStoredStamp(t *testing.T) {
+	at := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	parsed := composeParse(t, `[{"op":"replace","path":"/name","value":"x"}]`)
+	composed, err := patch.ComposePatch(parsed, patch.WithMonotonicTimestamp("updated_at", at, time.Millisecond))
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name   string
+		stored any
+		want   string
+	}{
+		{"a NULL stamp", nil, "2026-11-27T12:00:00.000000000Z"},
+		{"a stamp more than a step behind", "2026-11-27T11:59:59.000000000Z", "2026-11-27T12:00:00.000000000Z"},
+		{"a stamp less than a step behind", "2026-11-27T11:59:59.999500000Z", "2026-11-27T12:00:00.000500000Z"},
+		{"a stamp at the time", "2026-11-27T12:00:00.000000000Z", "2026-11-27T12:00:00.001000000Z"},
+		{"a stamp ahead of the time", "2026-11-27T12:00:05.000000000Z", "2026-11-27T12:00:05.001000000Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			write, err := composed.Apply(storedRow(map[string]any{"name": "n", "updated_at": tc.stored}))
+			require.NoError(t, err)
+			assert.Equal(t, []any{"x", tc.want}, write.Values)
+		})
+	}
+	_, err = composed.Apply(storedRow(map[string]any{"name": "n", "updated_at": "yesterday"}))
+	require.ErrorContains(t, err, "patch: column updated_at: stored stamp: invalid timestamp")
+
+	sqlite, err := composed.SQL(filter.SQLiteDialect{})
+	require.NoError(t, err)
+	assert.Equal(t, `"name" = ?1, "updated_at" = quarry_stamp(?2, "updated_at", 1000)`, sqlite.SetClause)
+	postgres, err := composed.SQL(filter.PostgresDialect{})
+	require.NoError(t, err)
+	assert.Equal(t, `"name" = $1, "updated_at" = GREATEST($2, "updated_at" + INTERVAL '1000 microseconds')`, postgres.SetClause)
+	assert.Equal(t, []any{"x", "2026-11-27T12:00:00.000000000Z"}, postgres.Args)
+
+	for _, step := range []time.Duration{0, -time.Microsecond, 1500 * time.Nanosecond} {
+		_, err := patch.ComposePatch(parsed, patch.WithMonotonicTimestamp("updated_at", at, step))
+		require.ErrorContains(t, err, "not a positive whole number of microseconds", step)
+	}
+}
+
 // Applying an update twice, or to two rows, writes each the same: a member
 // write into a value an earlier one set does not write into the composed
 // update's own.

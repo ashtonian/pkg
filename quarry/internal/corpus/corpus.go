@@ -345,6 +345,9 @@ func sqlCases() []sqlCase {
 
 		{name: "Definition_BindsEachProvider", run: definitionBindsEachProvider},
 		{name: "LifecycleColumns_OnUpdate", covers: []Capability{Lifecycle}, run: lifecycleColumnsOnUpdate},
+		{name: "UpdatedAt_StepsPastTheStoredStamp", covers: []Capability{Lifecycle, Stamps, Batches, Replaces}, run: updatedAtStepsPastTheStoredStamp},
+		{name: "UpdatedAt_OrdersWritersByTheRow", covers: []Capability{Lifecycle}, run: updatedAtOrdersWritersByTheRow},
+		{name: "UpdatedAt_StepsByTheColumnsResolution", only: []Kind{Postgres, Cockroach}, covers: []Capability{Lifecycle}, run: updatedAtStepsByTheColumnsResolution},
 		{name: "WriteLimits_BoundUpdates", covers: []Capability{WriteLimits}, run: writeLimitsBoundUpdates},
 
 		{name: "BuildUpdate_AnEmptyPatchIsAScopedRead", run: buildUpdateAnEmptyPatchIsAScopedRead},

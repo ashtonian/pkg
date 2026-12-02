@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"sync"
+	"time"
 
 	"modernc.org/sqlite"
 
@@ -29,6 +30,7 @@ const (
 	GeoCoveredByFunc   = geo.SQLiteCoveredByFunc
 	CanonicalFunc      = canonical.SQLiteFunc
 	FoldFunc           = dialect.SQLiteFoldFunc
+	StampFunc          = dialect.SQLiteStampFunc
 )
 
 // Function is one of the SQL functions filter.SQLiteDialect calls: the name
@@ -84,6 +86,10 @@ var functions = [...]Function{
 		folded := Fold(a[0])
 		return folded, nil
 	}},
+	{StampFunc, 3, func(a []driver.Value) (driver.Value, error) {
+		stamp, err := Stamp(a[0], a[1], a[2])
+		return stamp, err
+	}},
 }
 
 // Functions returns the table of functions Register installs, for a SQLite
@@ -96,8 +102,8 @@ func Functions() []Function {
 
 // Register registers parse_decimal, parse_decimal_key,
 // parse_decimal_float32, parse_network_key, parse_interval_key,
-// parse_geo_near, parse_geo_in_box, parse_geo_covered_by, parse_canonical
-// and quarry_fold with modernc.org/sqlite, for every connection the
+// parse_geo_near, parse_geo_in_box, parse_geo_covered_by, parse_canonical,
+// quarry_fold and quarry_stamp with modernc.org/sqlite, for every connection the
 // "sqlite" driver opens afterwards; connections already open lack them.
 // It registers once per process: later calls, from any goroutine or
 // package, return the first call's result. When a name is already taken,
@@ -157,6 +163,26 @@ func Fold(v driver.Value) driver.Value {
 	default:
 		return v
 	}
+}
+
+// Stamp is quarry_stamp for one SQLite row: the later of at, the stamp's
+// time, and stored, the stamp the row holds, plus stepMicros microseconds,
+// in canonical text (core.StampAfter); at's for a NULL stored stamp. It
+// is exported for a SQLite driver other than modernc.org/sqlite to
+// register under StampFunc.
+func Stamp(at, stored, stepMicros driver.Value) (driver.Value, error) {
+	micros, ok := stepMicros.(int64)
+	if !ok || micros <= 0 {
+		err := fmt.Errorf("%s: step %v is not a positive number of microseconds", StampFunc, stepMicros)
+		return nil, err
+	}
+	step := time.Duration(micros) * time.Microsecond
+	stamp, err := core.StampAfter(at, stored, step)
+	if err != nil {
+		err = fmt.Errorf("%s: %w", StampFunc, err)
+		return nil, err
+	}
+	return stamp, nil
 }
 
 // Decimal is parse_decimal for one SQLite value: its canonical decimal

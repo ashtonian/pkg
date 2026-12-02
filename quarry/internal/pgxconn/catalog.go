@@ -3,6 +3,7 @@ package pgxconn
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -19,26 +20,28 @@ import (
 // with no column for a table the search path finds none of. Each column's
 // type is resolved through any domains it is over (typbasetype,
 // recursively) to the base its values are, and an enum base's labels are
-// read in their sort order. PostgreSQL and CockroachDB answer it alike.
+// read in their sort order. A timestamp base's precision is the column's
+// type modifier (timestamptz(3)), else the first a domain over it
+// declares, -1 when none does. PostgreSQL and CockroachDB answer it alike.
 const catalogSQL = `WITH RECURSIVE
 named AS (
 	SELECT n.name, to_regclass(n.quoted) AS rel
 	FROM unnest($1::text[], $2::text[]) AS n (name, quoted)
 ),
 cols AS (
-	SELECT named.name, a.attname::text AS col, a.atttypid AS of_type
+	SELECT named.name, a.attname::text AS col, a.atttypid AS of_type, a.atttypmod AS typmod
 	FROM named JOIN pg_catalog.pg_attribute AS a ON a.attrelid = named.rel
 	WHERE a.attnum > 0 AND NOT a.attisdropped
 ),
-bases (of_type, base) AS (
-	SELECT DISTINCT of_type, of_type FROM cols
+bases (of_type, base, typmod) AS (
+	SELECT DISTINCT of_type, of_type, CAST(-1 AS int4) FROM cols
 	UNION ALL
-	SELECT bases.of_type, t.typbasetype
+	SELECT bases.of_type, t.typbasetype, CASE WHEN bases.typmod = -1 THEN t.typtypmod ELSE bases.typmod END
 	FROM bases JOIN pg_catalog.pg_type AS t ON t.oid = bases.base
 	WHERE t.typtype = 'd'
 ),
 resolved AS (
-	SELECT bases.of_type, bases.base, t.typtype = 'e' AS enum
+	SELECT bases.of_type, bases.base, bases.typmod, t.typtype = 'e' AS enum
 	FROM bases JOIN pg_catalog.pg_type AS t ON t.oid = bases.base
 	WHERE t.typtype <> 'd'
 )
@@ -48,7 +51,10 @@ SELECT named.name, named.rel IS NOT NULL,
 	COALESCE(resolved.base <> cols.of_type, false),
 	COALESCE(format_type(resolved.base, NULL), ''),
 	COALESCE(resolved.enum, false),
-	(SELECT array_agg(e.enumlabel::text ORDER BY e.enumsortorder) FROM pg_catalog.pg_enum AS e WHERE resolved.enum AND e.enumtypid = resolved.base)
+	(SELECT array_agg(e.enumlabel::text ORDER BY e.enumsortorder) FROM pg_catalog.pg_enum AS e WHERE resolved.enum AND e.enumtypid = resolved.base),
+	CASE WHEN resolved.base IN ('timestamp'::regtype::oid, 'timestamptz'::regtype::oid)
+		THEN CASE WHEN cols.typmod <> -1 THEN cols.typmod ELSE resolved.typmod END
+	END
 FROM named
 LEFT JOIN cols ON cols.name = named.name
 LEFT JOIN resolved ON resolved.of_type = cols.of_type`
@@ -232,14 +238,16 @@ func scanCatalog(rows filter.Rows, catalog core.Catalog) error {
 			table, column string
 			present       bool
 			c             core.CatalogColumn
+			precision     *int32
 		)
-		err := rows.Scan(&table, &present, &column, &c.Type, &c.Domain, &c.Base, &c.Enum, &c.Labels)
+		err := rows.Scan(&table, &present, &column, &c.Type, &c.Domain, &c.Base, &c.Enum, &c.Labels, &precision)
 		if err != nil {
 			return err
 		}
 		if !present {
 			continue
 		}
+		c.Resolution = timestampResolution(precision)
 		columns, ok := catalog[table]
 		if !ok {
 			columns = map[string]core.CatalogColumn{}
@@ -251,4 +259,26 @@ func scanCatalog(rows filter.Rows, catalog core.Catalog) error {
 	}
 	err := rows.Err()
 	return err
+}
+
+// microsecondDigits are the fractional digits of a second a timestamp
+// stores when its type declares no precision.
+const microsecondDigits = 6
+
+// timestampResolution is the step a timestamp column stores at precision,
+// its fractional digits of a second (-1 for the default, a microsecond),
+// and zero for nil, a column that is no timestamp.
+func timestampResolution(precision *int32) time.Duration {
+	if precision == nil {
+		return 0
+	}
+	digits := int(*precision)
+	if digits < 0 || digits > microsecondDigits {
+		digits = microsecondDigits
+	}
+	resolution := time.Microsecond
+	for range microsecondDigits - digits {
+		resolution *= 10
+	}
+	return resolution
 }

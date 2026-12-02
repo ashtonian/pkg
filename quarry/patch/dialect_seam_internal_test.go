@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -51,6 +52,11 @@ func (providerDialect) ChangedCondition(column, expr string, t core.TypeInfo) (s
 	}
 	changedCondition := "changed(" + column + ", " + expr + ", " + string(t.Type) + ")"
 	return changedCondition, nil
+}
+
+func (providerDialect) MonotonicStamp(column, bound string, step time.Duration) (string, error) {
+	stamp := "monotonic(" + column + ", " + bound + ", " + step.String() + ")"
+	return stamp, nil
 }
 
 func (providerDialect) ChangedDocumentCondition(column, doc string) (string, error) {
@@ -214,6 +220,19 @@ func TestBuildPatchSQL_WritesThroughTheDialect(t *testing.T) {
 			assert.Equal(t, tc.args, res.Args)
 		})
 	}
+}
+
+// TestBuildPatchSQL_StampsThroughTheDialect: a monotonic stamp is the
+// provider's expression over the column's quoted name and its time bound
+// as the column takes it.
+func TestBuildPatchSQL_StampsThroughTheDialect(t *testing.T) {
+	at := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	parsed, err := ParseMergePatch([]byte(`{"tags":["x"]}`), seamSchema(t), nil)
+	require.NoError(t, err)
+	res, err := BuildPatchSQL(parsed, providerDialect{}, WithTable("things"), WithMonotonicTimestamp("updated_at", at, time.Millisecond))
+	require.NoError(t, err)
+	assert.Equal(t, `"tags" = assigned(things.tags, ?1), "updated_at" = monotonic("updated_at", assigned(things.updated_at, ?2), 1ms)`, res.SetClause)
+	assert.Equal(t, []any{[]any{"x"}, "2026-11-27T12:00:00.000000000Z"}, res.Args)
 }
 
 // TestBuildPatchSQL_ReportsTheDialectsRefusal: what a provider refuses to

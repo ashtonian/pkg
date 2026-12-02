@@ -22,11 +22,12 @@ func gadgetDefinition(opts ...quarry.ResourceOption) *quarry.Definition[quarryte
 }
 
 // The lifecycle columns a resource declares are quarry's to write: an
-// update that writes a row's columns stamps UpdatedAt at the resource
-// clock, an update batch alike. A row a SkipUnchanged update leaves keeps
-// its stamp, and a call's Stamp of UpdatedAt stamps it instead of the
-// clock; no Increment of it is taken. A counter column is data: no update
-// moves it unless the call increments it.
+// update that writes a row's columns stamps UpdatedAt at the later of the
+// resource clock and a microsecond past the row's stamp, an update batch
+// alike (updatedAtStepsPastTheStoredStamp holds the rule). A row a
+// SkipUnchanged update leaves keeps its stamp, and a call's Stamp of
+// UpdatedAt stamps it instead; no Increment of it is taken. A counter
+// column is data: no update moves it unless the call increments it.
 func lifecycleColumnsOnUpdate(t *testing.T, engine Engine) {
 	at := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return at }
@@ -63,14 +64,15 @@ func lifecycleColumnsOnUpdate(t *testing.T, engine Engine) {
 		batch, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{"g1"}, Patch: seven}, {Key: quarry.Key{"g2"}, Patch: seven}}, scope)
 		require.NoError(t, err)
 		require.Len(t, batch.Changed, 2)
+		batched := map[string]time.Time{"g1": at.Add(time.Microsecond), "g2": later.Add(time.Microsecond)}
 		for _, g := range batch.Changed {
-			stamped(t, g, 1, at)
+			stamped(t, g, 1, batched[g.ID])
 		}
 
 		res, err = applyUpdate(t, r, false, rename, quarry.ByID("g1"), scope, quarry.Increment("version"))
 		require.NoError(t, err)
 		require.Len(t, res.Changed, 1)
-		stamped(t, res.Changed[0], 2, at)
+		stamped(t, res.Changed[0], 2, at.Add(2*time.Microsecond))
 		_, err = r.Update(t.Context(), rename, quarry.ByID("g1"), scope, quarry.Increment("updated_at"))
 		assert.ErrorContains(t, err, `writes the UpdatedAt column "updated_at", which quarry writes`)
 	})

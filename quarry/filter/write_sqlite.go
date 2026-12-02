@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/canonical"
@@ -29,6 +30,17 @@ func (SQLiteDialect) ChangedCondition(column, expr string, t core.TypeInfo) (str
 	}
 	changedCondition := "(" + stored + " AND " + sqliteCanonical(column, kind) + " IS NOT " + sqliteCanonical(expr, kind) + ")"
 	return changedCondition, nil
+}
+
+// MonotonicStamp is quarry_stamp(bound, column, n), which quarrysql
+// registers: the later of the stamp's time and the stored stamp plus n
+// microseconds, in canonical text (core.StampAfter). SQLite has no
+// arithmetic over its text timestamps; the UPDATE evaluates the function
+// on the row it writes, under the database's write lock.
+func (SQLiteDialect) MonotonicStamp(column, bound string, step time.Duration) (string, error) {
+	micros := strconv.FormatInt(step.Microseconds(), 10)
+	stamp := dialect.SQLiteStampFunc + "(" + bound + ", " + column + ", " + micros + ")"
+	return stamp, nil
 }
 
 // ChangedDocumentCondition compares the document the member methods built

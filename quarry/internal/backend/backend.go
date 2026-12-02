@@ -515,11 +515,14 @@ type Set struct {
 
 // Stamp is the column an update stamps and what it stamps it with: At, or
 // SQL, an expression the database evaluates (the server's, trusted) when
-// it is set.
+// it is set. A positive Step stamps the later of At and the stamp the row
+// holds plus Step (patch.WithMonotonicTimestamp), as the declared
+// UpdatedAt column is stamped on every update.
 type Stamp struct {
 	Column string
 	At     time.Time
 	SQL    string
+	Step   time.Duration
 }
 
 // UpdateBatchRequest is a composed update batch.
@@ -916,11 +919,14 @@ func (o UpdateOptions) Compose(p *patch.ParsedPatch) (*patch.ComposedPatch, erro
 		opts = append(opts, patch.WithSetTimestamp(set.Column, set.At))
 	}
 	for _, stamp := range o.Stamps {
-		if stamp.SQL != "" {
+		switch {
+		case stamp.SQL != "":
 			opts = append(opts, patch.WithAutoTimestampSQL(stamp.Column, stamp.SQL))
-			continue
+		case stamp.Step != 0:
+			opts = append(opts, patch.WithMonotonicTimestamp(stamp.Column, stamp.At, stamp.Step))
+		default:
+			opts = append(opts, patch.WithAutoTimestampAt(stamp.Column, stamp.At))
 		}
-		opts = append(opts, patch.WithAutoTimestampAt(stamp.Column, stamp.At))
 	}
 	for _, column := range o.Increments {
 		opts = append(opts, patch.WithIncrement(column))

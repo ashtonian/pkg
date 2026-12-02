@@ -144,15 +144,17 @@ func (r *resourceCore) limits(call Limits) (Limits, error) {
 	return limits, nil
 }
 
-// stamps are the stamps of a write at now: the declared UpdatedAt column
-// first, at now unless the call stamps it, then the call's other stamps,
+// stamps are the stamps of an update at now: the declared UpdatedAt column
+// first, at the later of now and one step past the stamp each row holds
+// (stampStep) unless the call stamps it, then the call's other stamps,
 // each checked against the resource. A StampSQL on a provider that
 // evaluates no SQL is ErrUnsupported.
 func (r *resourceCore) stamps(calls []callStamp, now time.Time) ([]backend.Stamp, error) {
 	var stamps []backend.Stamp
 	updatedAt := r.writes.updatedAt
 	if updatedAt != "" {
-		stamps = append(stamps, backend.Stamp{Column: updatedAt, At: now})
+		step := r.stampStep(updatedAt)
+		stamps = append(stamps, backend.Stamp{Column: updatedAt, At: now, Step: step})
 	}
 	for _, call := range calls {
 		err := r.checkStamp(call)
@@ -167,6 +169,18 @@ func (r *resourceCore) stamps(calls []callStamp, now time.Time) ([]backend.Stamp
 		stamps = append(stamps, stamp)
 	}
 	return stamps, nil
+}
+
+// stampStep is how far past the stamp a row holds an update stamps column,
+// the declared UpdatedAt: a microsecond on every provider, or the column's
+// resolution where the catalog check read a coarser one (timestamptz(3)
+// steps by a millisecond), since the database rounds a finer step back to
+// the stamp the row holds. A statement built before the check has read the
+// catalog (Provider.Check) steps by a microsecond.
+func (r *resourceCore) stampStep(column string) time.Duration {
+	declared, _ := r.provider.typing().Column(r.table, column)
+	step := max(declared.Resolution, time.Microsecond)
+	return step
 }
 
 // checkStamp refuses a stamp of a column that is not the resource's, is

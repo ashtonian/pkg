@@ -135,12 +135,16 @@ type patchSQLConfig struct {
 }
 
 // stampOption is a column a stamp option stamps: with at when fixed
-// (WithAutoTimestampAt), with sql when it is set (WithAutoTimestampSQL),
-// and otherwise with the configuration's clock (WithAutoTimestamp).
+// (WithAutoTimestampAt), with the later of at and the stored stamp plus
+// step when monotonic (WithMonotonicTimestamp), with sql when it is set
+// (WithAutoTimestampSQL), and otherwise with the configuration's clock
+// (WithAutoTimestamp).
 type stampOption struct {
 	column, sql string
 	at          time.Time
 	fixed       bool
+	monotonic   bool
+	step        time.Duration
 }
 
 // setOption is a column the update writes as its own change: to NULL
@@ -203,6 +207,23 @@ func WithAutoTimestamp(col string) PatchSQLOption {
 func WithAutoTimestampAt(col string, at time.Time) PatchSQLOption {
 	patchSQLOption := func(c *patchSQLConfig) {
 		c.stamps = append(c.stamps, stampOption{column: col, at: at, fixed: true})
+	}
+	return patchSQLOption
+}
+
+// WithMonotonicTimestamp is WithAutoTimestampAt with col set to the later
+// of at and one step past the stamp the row holds, at for a NULL one: each
+// write of a row stamps it later than the last, whatever order the
+// writers read their clocks in, evaluated on the row the update writes (an
+// UPDATE that waited for the row's lock, on the version it locks). step
+// is a positive whole number of microseconds; on a column coarser than
+// that (timestamptz(3)) it must be the column's resolution, or the
+// database rounds the stamp back to the one it holds. It renders as
+// SQLDialect.MonotonicStamp, and ComposedPatch.Apply computes it alike
+// (core.StampAfter).
+func WithMonotonicTimestamp(col string, at time.Time, step time.Duration) PatchSQLOption {
+	patchSQLOption := func(c *patchSQLConfig) {
+		c.stamps = append(c.stamps, stampOption{column: col, at: at, fixed: true, monotonic: true, step: step})
 	}
 	return patchSQLOption
 }
@@ -386,15 +407,11 @@ func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResu
 		return nil, err
 	}
 	for _, stamp := range c.stamps {
-		value := stamp.sql
-		if value == "" {
-			// Canonical text: SQLite compares it as text, pgx binds it to
-			// timestamptz.
-			value, err = b.assigned(stamp.column, core.FormatTimestamp(stamp.at))
-			if err != nil {
-				err = fmt.Errorf("auto timestamp %s: %w", stamp.column, err)
-				return nil, err
-			}
+		var value string
+		value, err = b.stamp(stamp)
+		if err != nil {
+			err = fmt.Errorf("auto timestamp %s: %w", stamp.column, err)
+			return nil, err
 		}
 		b.assignments = append(b.assignments, ColumnAssignment{Column: stamp.column, Expression: value})
 	}
@@ -509,6 +526,10 @@ func serverColumns(cfg *patchSQLConfig) (map[string]bool, error) {
 		if err != nil {
 			return nil, err
 		}
+		err = stamp.checkStep()
+		if err != nil {
+			return nil, err
+		}
 	}
 	for _, col := range cfg.increments {
 		err := add(col)
@@ -517,6 +538,20 @@ func serverColumns(cfg *patchSQLConfig) (map[string]bool, error) {
 		}
 	}
 	return cols, nil
+}
+
+// checkStep refuses a monotonic stamp (WithMonotonicTimestamp) whose step
+// is not a positive whole number of microseconds, the finest step the SQL
+// databases store and render.
+func (s stampOption) checkStep() error {
+	if !s.monotonic {
+		return nil
+	}
+	if s.step <= 0 || s.step%time.Microsecond != 0 {
+		err := fmt.Errorf("patch: monotonic timestamp %s steps by %v, not a positive whole number of microseconds", s.column, s.step)
+		return err
+	}
+	return nil
 }
 
 // checkSQLCompilable rejects operations a column SET clause cannot express.
@@ -632,6 +667,13 @@ type SQLDialect interface {
 	// IsObject is true of a row whose doc's member, or doc itself when
 	// member is empty, is an object, and never NULL.
 	IsObject(doc string, member []string, bind func(any) string) (string, error)
+
+	// MonotonicStamp is the expression that stamps column, a timestamp
+	// column's quoted name, with the later of bound, the stamp's time as
+	// the column takes it (AssignedParam), and the stamp the row holds
+	// plus step; bound for a row that holds NULL. step is a positive whole
+	// number of microseconds (WithMonotonicTimestamp).
+	MonotonicStamp(column, bound string, step time.Duration) (string, error)
 }
 
 // setBuilder accumulates SET clauses and their bound arguments. Placeholders
@@ -650,6 +692,30 @@ func (b *setBuilder) bind(v any) string {
 	b.next++
 	b.args = append(b.args, v)
 	return ph
+}
+
+// stamp is the expression s stamps its column with: its SQL; its time,
+// canonical text, which SQLite compares as text and pgx binds to
+// timestamptz, bound as the column takes it; or, for a monotonic stamp,
+// the later of that time and the stored stamp plus its step
+// (SQLDialect.MonotonicStamp).
+func (b *setBuilder) stamp(s stampedColumn) (string, error) {
+	if s.sql != "" {
+		return s.sql, nil
+	}
+	bound, err := b.assigned(s.column, core.FormatTimestamp(s.at))
+	if err != nil {
+		return "", err
+	}
+	if s.step == 0 {
+		return bound, nil
+	}
+	column := b.dialect.QuoteIdent(s.column)
+	stamped, err := b.dialect.MonotonicStamp(column, bound, s.step)
+	if err != nil {
+		return "", err
+	}
+	return stamped, nil
 }
 
 // assigned binds v, the value column is written whole, as the column takes
