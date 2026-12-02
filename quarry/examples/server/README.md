@@ -216,9 +216,8 @@ curl -sS -X PATCH -H "Authorization: Bearer $ACME_PRICING" -H 'Content-Type: app
 ```json
 {
   "code": "E2084",
-  "message": "path '/name' is forbidden by policy at index 0",
+  "message": "path '/name' is forbidden by policy",
   "path": "/name",
-  "index": 0,
   "details": {"field": "name"}
 }
 ```
