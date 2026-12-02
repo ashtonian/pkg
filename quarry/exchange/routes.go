@@ -767,8 +767,9 @@ func (r *routes[T]) restore(ctx context.Context, req Request, scope quarry.Scope
 	}
 	// A deleted row is outside every read, so none of its tags is one a
 	// client read: only If-Match: * passes.
-	err = collectionPrecondition(req)
-	if err != nil {
+	refused := collectionPrecondition(req)
+	if refused != nil {
+		err = r.unrestorable(ctx, key, scope, refused)
 		return Response{}, err
 	}
 	restoring := func(ctx context.Context, in *quarry.Resource[T]) (quarry.UpdateResult[T], error) {
@@ -781,6 +782,30 @@ func (r *routes[T]) restore(ctx context.Context, req Request, scope quarry.Scope
 	}
 	updated := Updated(req, written.result, nil, written.etag)
 	return updated, nil
+}
+
+// unrestorable is the answer to a restore of key whose preconditions
+// refused it: quarry.ErrNotFound, as the restore would answer without them,
+// when the scope reaches no row of key, deleted or live, since that answer
+// takes precedence over a precondition's (RFC 9110 §13.2.1); refused
+// otherwise. A malformed If-Match (E2067) is refused before any read.
+func (r *routes[T]) unrestorable(ctx context.Context, key quarry.Key, scope quarry.Scope, refused error) error {
+	if !errors.Is(refused, ErrPrecondition) {
+		return refused
+	}
+	// Restore reaches the key's row deleted or not, under the tenant and
+	// policy alone.
+	reaching := scope
+	reaching.IncludeDeleted = true
+	exists, err := r.res.Exists(ctx, key, reaching, quarry.Primary())
+	if err != nil {
+		return err
+	}
+	if exists {
+		return refused
+	}
+	err = fmt.Errorf("exchange: %s: %w", r.res.Table(), quarry.ErrNotFound)
+	return err
 }
 
 // batchKeys are the keys a batch route's id[] names: each text and its

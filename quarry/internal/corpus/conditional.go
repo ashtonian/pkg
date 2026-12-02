@@ -283,11 +283,13 @@ func tagChangedBack(t *testing.T, r *quarry.Resource[quarrytest.Gadget], tagger 
 // conditionalOnTheRoutes: the routes hold a write to the If-Match a client
 // sends with the tag a read gave it. A masked get's ETag is the row's, and
 // guards a write as the whole row's does. If-None-Match naming the row's
-// tag, or "*", refuses a write of a row that exists. An application's tagger names
-// the rows instead, the same way. Routes with no tagger send no ETag, and
-// a tag in If-Match never holds for them (E2094, nothing written) while
-// "*" does. A key the scope reaches no row of is E2101 under any
-// precondition.
+// tag, or "*", refuses a write of a row that exists. An application's
+// tagger names the rows instead, the same way. Routes with no tagger send
+// no ETag, and a tag in If-Match never holds for them (E2094, nothing
+// written) while "*" does. A key the scope reaches no row of is E2101
+// under any precondition, as without it, a restore's too: a restore under
+// a tag is E2094 for a row the scope reaches, deleted or live, and
+// restores nothing.
 func conditionalOnTheRoutes(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		r, _ := gadgetsOf(t, b)
@@ -349,6 +351,22 @@ func conditionalOnTheRoutes(t *testing.T, engine Engine) {
 
 		res = servePatch(t, digested, "zz", "*", `{"name":"none"}`)
 		requireProblem(t, res, http.StatusNotFound, client.CodeNotFound)
+
+		restore := func(id string, header textproto.MIMEHeader) exchange.Response {
+			req := exchange.Request{Method: http.MethodPost, Params: []string{id}, Header: header}
+			restored := serveRoute(t, digested, "{id}/restore", req)
+			return restored
+		}
+		tagged := textproto.MIMEHeader{"If-Match": {written}}
+		for _, id := range []string{"g1", "g3"} {
+			requireProblem(t, restore(id, tagged), http.StatusPreconditionFailed, client.CodePreconditionFailed)
+		}
+		_, err = r.Get(t.Context(), nil, quarry.Key{"g3"}, quarry.Scope{Tenant: "t1"})
+		require.ErrorIs(t, err, quarry.ErrNotFound, "the refused restore restored nothing")
+		for _, id := range []string{"zz", "h1"} {
+			requireProblem(t, restore(id, tagged), http.StatusNotFound, client.CodeNotFound)
+			requireProblem(t, restore(id, textproto.MIMEHeader{"If-None-Match": {"*"}}), http.StatusNotFound, client.CodeNotFound)
+		}
 	})
 }
 
