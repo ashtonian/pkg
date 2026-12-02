@@ -15,6 +15,7 @@ import (
 // Target names the rows an update changes: keys or a filter. The zero
 // Target names none, and an update refuses it rather than change every row.
 type Target struct {
+	err    error
 	keys   []Key
 	filter *filter.ParsedFilter
 }
@@ -329,7 +330,7 @@ func (p *UpdatePlan) Reread(owners []Key) (*Statement, error) {
 // with ErrCatalogUnchecked on CockroachDB before Provider.Check has read
 // the resource's tables; a provider that compiles no SQL refuses it
 // (ErrUnsupported).
-func (r *resourceCore) BuildUpdate(p *patch.ParsedPatch, target Target, s Scope, opts ...UpdateOption) (*UpdatePlan, error) {
+func (r *resourceCore) BuildUpdate(p patch.Input, target Target, s Scope, opts ...UpdateOption) (*UpdatePlan, error) {
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err
@@ -371,8 +372,12 @@ func (r *resourceCore) updatePlan(compiled *sqlplan.Update, req backend.UpdateRe
 // them, the WHERE's filter (updateFilter), the scope its relations are
 // reached under, the options, and the catalog its statements are typed by
 // (composeList).
-func (r *resourceCore) composeUpdate(p *patch.ParsedPatch, target Target, s Scope, opts []UpdateOption) (backend.UpdateRequest, error) {
-	err := r.ownsPatch(p, "patch")
+func (r *resourceCore) composeUpdate(body patch.Input, target Target, s Scope, opts []UpdateOption) (backend.UpdateRequest, error) {
+	p, err := patch.Prepare(body, r.patchSchema, r.cfg)
+	if err != nil {
+		return backend.UpdateRequest{}, err
+	}
+	err = r.ownsPatch(p, "patch")
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
@@ -403,6 +408,9 @@ func (r *resourceCore) composeUpdate(p *patch.ParsedPatch, target Target, s Scop
 // the resource did not parse (ErrForeign), the zero Target (ErrNoTarget)
 // and a target naming more keys than MaxRows (ErrTooManyRows).
 func (r *resourceCore) writeTarget(target Target, call Limits) (Limits, error) {
+	if target.err != nil {
+		return Limits{}, target.err
+	}
 	if target.filter != nil && !target.filter.ParsedFor(r.filterSchema) {
 		err := fmt.Errorf("quarry: %s: target filter: %w", r.table, ErrForeign)
 		return Limits{}, err

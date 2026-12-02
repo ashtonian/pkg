@@ -75,6 +75,9 @@ func patchOps(ops ...patch.PatchOp) []Capability {
 // and sorted by name within it.
 func sqlCases() []sqlCase {
 	cases := []sqlCase{
+		{name: "TypedQuery_Pages", run: typedQueryPages},
+		{name: "TypedQuery_Relations", run: typedQueryRelations},
+		{name: "TypedQuery_Matching", run: typedQueryMatching},
 		{name: "ProviderCapabilities", covers: []Capability{LanguageSearch, DatabaseStamps, SQLBuilders, Statements, ComputedColumns, DatabaseFills}, run: providerCapabilities},
 		{name: "SearchSubstring", covers: []Capability{Search}, run: searchSubstring},
 		{name: "SearchFolds", covers: []Capability{Search}, run: searchFolds},

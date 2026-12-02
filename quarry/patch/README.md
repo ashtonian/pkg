@@ -33,6 +33,7 @@ Start with the [runnable package example](../README.md#quick-start). The focused
 | File | Responsibility |
 |------|----------------|
 | `doc.go` | Package documentation |
+| `input.go` | `Input`, `Prepare` and `Merge` validate an encoded merge document at its destination |
 | `patch.go` | `Parser` — RFC 6902 validation and value normalization; an add at a native array's end (`/tags/-`) held to the array's element as its `array_append` (`arrayEnd`) |
 | `document.go` | The two forms an operation's value is held in (normalized to its Go type, or the decoded JSON document) and their ownership: a value is the operation's own, copied from the caller's and bounded at `maxDocumentDepth`; an untyped array path's elements |
 | `merge.go` | `ParseMergePatch` — RFC 7396 |
