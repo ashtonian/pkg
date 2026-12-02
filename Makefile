@@ -159,8 +159,11 @@ test-quarry-integration:
 ## test-quarry-cockroach: the CockroachDB provider's integration tests, its
 ## corpus run included, on the server QUARRY_COCKROACH_DSN names
 ## (quarry-cockroach-up). They skip without it, unless QUARRY_REQUIRE_COCKROACH=1.
+## Under the race detector they take about 25 minutes on the node
+## quarry-cockroach-up starts; the timeout stays under the CI job's 45 minutes,
+## so a hang still ends with go test's stacks.
 test-quarry-cockroach:
-	$(call scoped,go test $(RACE) -count=1 -timeout=20m,$(QUARRY_COCKROACH_MODULES),integration)
+	$(call scoped,go test $(RACE) -count=1 -timeout=40m,$(QUARRY_COCKROACH_MODULES),integration)
 
 ## test-quarry-cross-server: the pgx providers' tests that need both servers,
 ## each provider's New refusing the other's, on QUARRY_POSTGRES_DSN and
