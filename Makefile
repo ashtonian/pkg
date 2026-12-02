@@ -46,10 +46,12 @@ ACTIONLINT := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellch
 # base with origin/main (.lint-overlay.json). 1: every issue.
 LINT_ALL ?=
 GOLANGCI_LINT := GOTOOLCHAIN=go1.27.4 $(LINT_TOOLCHAIN) run$(if $(LINT_ALL), --new-from-merge-base=)
-# modernc.org/sqlite is C translated to Go. Race and checkptr instrumentation of
-# it made the SQLite-backed quarry suites about 30 times slower while checking
-# third-party code, so it builds uninstrumented; this repository's code keeps both.
-RACE := -race -gcflags='modernc.org/...=-race=false -d=checkptr=0'
+# The race build instruments every package, modernc.org/sqlite included, at
+# about five times the SQLite-backed suites' time. Excluding one package
+# (-gcflags=<pkg>=-race=false) leaves the linker its uninstrumented copies of
+# generic code every package shares, sync.Map's among them, so the detector
+# would report a correct publish through any sync.Map in the binary as a race.
+RACE := -race
 # Every published module's release check; CI passes only the changed ones.
 RELEASE_CHECKS := gitx-release-check config-release-check kongprovider-release-check native-release-check jsonvalue-release-check gowalker-release-check httpx-release-check quarry-release-check quarry-client-release-check quarryclient-release-check
 MODULE_PATH := github.com/ashtonian/pkg
