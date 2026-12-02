@@ -9,6 +9,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/require"
 
@@ -49,6 +50,11 @@ func openCorpusDB(t testing.TB, v corpus.Variant) (*quarry.Provider, *sql.DB) {
 		config = pgtest.PostGISPoolConfig(t)
 	} else {
 		config = pgtest.PostgresPoolConfig(t)
+	}
+	if v.QueryExecMode != "" {
+		modeConfig, err := pgx.ParseConfig("default_query_exec_mode=" + v.QueryExecMode)
+		require.NoError(t, err)
+		config.ConnConfig.DefaultQueryExecMode = modeConfig.DefaultQueryExecMode
 	}
 	maps.Copy(config.ConnConfig.RuntimeParams, v.SessionParams)
 	if v.MaxConns > 0 {

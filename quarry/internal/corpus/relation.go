@@ -822,12 +822,23 @@ func (l sqlMembershipLookup) LookupValues(ctx context.Context, lk *filter.Lookup
 	probe := &filter.FieldSchema{ExternalName: "probe", Column: "probe", DataType: core.FieldTypeString}
 	member, prefix, suffix := lk, `"probe" IN (`, ")"
 	if lk.ProjectKey != nil {
-		member = &filter.Lookup{Table: "probe", Project: "probe", Where: filter.WhereKeyMember(lk.ProjectKey, lk)}
+		// The wrapper is stripped before execution, but its columns still
+		// need their real catalog types while compiling the comparison.
+		member = &filter.Lookup{Table: lk.Table, Project: lk.ProjectKey[0], Where: filter.WhereKeyMember(lk.ProjectKey, lk)}
+		parts := strings.Split(lk.Table, ".")
+		for i, part := range parts {
+			parts[i] = l.d.QuoteIdent(part)
+		}
+		table := strings.Join(parts, ".")
 		columns := make([]string, len(lk.ProjectKey))
 		for i, c := range lk.ProjectKey {
-			columns[i] = `"probe".` + l.d.QuoteIdent(c)
+			columns[i] = table + "." + l.d.QuoteIdent(c)
 		}
-		prefix = `"probe" IN (SELECT "probe"."probe" FROM "probe" WHERE (` + strings.Join(columns, ", ") + `) IN (`
+		operand := columns[0]
+		if len(columns) > 1 {
+			operand = "(" + strings.Join(columns, ", ") + ")"
+		}
+		prefix = `"probe" IN (SELECT ` + columns[0] + " FROM " + table + " WHERE " + operand + ` IN (`
 		suffix = "))"
 	}
 	res, err := filter.NewSQLBuilder(&filter.ResourceSchema{Name: "probe"}, l.d).

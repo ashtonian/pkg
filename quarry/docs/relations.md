@@ -199,7 +199,7 @@ A target's key column may compare case-insensitively: citext or a nondeterminist
 | PostgreSQL citext, under a citext key | Yes | One place of the cap |
 | PostgreSQL text, under a citext key | No: PostgreSQL compares citext with text as text | No spelling but the row's joins |
 | PostgreSQL, the key's nondeterministic collation | Yes | A place of the cap each |
-| CockroachDB `CITEXT`, under a `CITEXT` key | Yes | A place of the cap each: an include reads the key as a plain `STRING` |
+| CockroachDB `CITEXT`, under a `CITEXT` key | Yes | One place of the cap |
 | CockroachDB, the key's collation (`STRING COLLATE "und-u-ks-level2"`) | Yes | A place of the cap each |
 | CockroachDB `STRING`, under a `CITEXT` key | No: quarry reads the `CITEXT` key as a `STRING` where it meets the pair table, as PostgreSQL compares citext with text | No spelling but the row's joins |
 

@@ -298,14 +298,16 @@ func pgRelationRows(d postgresFamily, rel *core.RelationSchema, owners, values [
 	if tenant != nil {
 		value := tenant.Value
 		if value != nil {
-			var err error
 			value, err = d.param(core.TypeOf(reflect.TypeOf(value)), value)
 			if err != nil {
 				err = fmt.Errorf("tenant: %w", err)
 				return core.PairRows{}, err
 			}
 		}
-		rows.Tenant = pgColumnTyped(d, rel.JoinTable, rel.TenantColumn, bind(value), false)
+		rows.Tenant, err = pgColumnTyped(d, rel.JoinTable, rel.TenantColumn, bind(value), false)
+		if err != nil {
+			return core.PairRows{}, err
+		}
 	}
 	return rows, nil
 }

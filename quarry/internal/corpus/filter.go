@@ -285,6 +285,7 @@ func runPolicyMatrix(t *testing.T, b sqlBackend) {
 	t.Helper()
 	db, schema := loadRecords(t, b)
 	loadLookupTables(t, b, db)
+	b = b.typed(t, db)
 	schema.PrimaryKey = []string{"id"}
 	if b.engine == Memory {
 		selected := b.filterIDs(t, db, schema)

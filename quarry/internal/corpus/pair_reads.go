@@ -580,14 +580,14 @@ func expandReadsTableColumnsOfComputedNames(t *testing.T, engine Engine) {
 // pgx binds by text. A key set of several columns binds the same way, and
 // a date or an integer key a text column holds binds as that text.
 func includeReadsKeyColumnsAlone(t *testing.T, engine Engine) {
-	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+	runInExecModes(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
 		dbtest.Exec(t, db, "CREATE DOMAIN key_code AS text NOT NULL", "CREATE DOMAIN key_note AS text NOT NULL")
 		code := func(name string) sqlColumn {
-			code := column[string](name).holding(Postgres, "key_code")
+			code := column[string](name).holding(Postgres, "key_code").holding(Cockroach, "key_code")
 			return code
 		}
-		note := column[string]("note").holding(Postgres, "key_note")
+		note := column[string]("note").holding(Postgres, "key_note").holding(Cockroach, "key_note")
 		text := func(name string) sqlColumn {
 			text := column[string](name).required()
 			return text
@@ -597,6 +597,7 @@ func includeReadsKeyColumnsAlone(t *testing.T, engine Engine) {
 		b.load(t, db, sqlTable{name: "key_targets", key: []string{"id"}, columns: []sqlColumn{text("id"), note}}, [][]any{{"k1", "n"}, {"k2", "n"}})
 		b.load(t, db, sqlTable{name: "key_pairs", columns: []sqlColumn{code("owner_id"), text("target_id"), note}},
 			[][]any{{"a", "k1", "n"}, {"b", "k1", "n"}, {"b", "k2", "n"}})
+		b = b.typed(t, db)
 		owners := []core.Key{{"a"}, {"b"}}
 		for _, tc := range []struct {
 			name    string
@@ -638,6 +639,7 @@ func includeReadsKeyColumnsAlone(t *testing.T, engine Engine) {
 		t.Run("keys a text column holds", func(t *testing.T) {
 			dbtest.Exec(t, db, "CREATE TABLE text_children (id text PRIMARY KEY, day text NOT NULL, num text NOT NULL)",
 				"INSERT INTO text_children VALUES ('c1', '2026-01-02', '7'), ('c2', '2026-01-02', '8'), ('c3', '2026-01-03', '7')")
+			b = b.typed(t, db)
 			for _, tc := range []struct {
 				column string
 				key    core.TypeInfo
@@ -716,6 +718,7 @@ func includeReadsOwnerTextOfDeclaredStorage(t *testing.T, engine Engine) {
 		addr := column[core.Inet]("owner_id").required()
 		b.load(t, db, sqlTable{name: "inet_children", key: []string{"id"}, columns: []sqlColumn{text("id"), addr}},
 			[][]any{{"c1", "10.0.0.1"}, {"c2", "10.0.0.1"}, {"c3", "192.168.0.0/16"}})
+		b = b.typed(t, db)
 		inet := core.TypeInfo{Type: core.FieldTypeInet, SQLType: core.SQLInet}
 		rel := &core.RelationSchema{
 			Kind: core.HasMany, JoinTable: "inet_children", SourceColumns: []string{"owner_id"}, TargetColumns: []string{"id"},

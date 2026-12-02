@@ -263,6 +263,8 @@ type Dialect interface {
 	// includeSQL renders an include's statement (BuildIncludeQuery): r's
 	// first pairs of each owner, each row an owner's text and a related
 	// key's, an owner's rows together and in key order.
+	// pairOrder preserves the equality a junction column applies before a cap.
+	pairOrder(column core.KeyColumn, order string, t core.TypeInfo) (string, error)
 	includeSQL(r *pairRead) (string, error)
 	// expandSQL renders an expansion's statement (BuildExpandQuery): r's
 	// first pairs of each owner, each with r's columns of the related row

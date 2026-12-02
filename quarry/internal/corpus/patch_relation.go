@@ -244,7 +244,7 @@ func renderRelationOpExecutes(t *testing.T, engine Engine) {
 // pairs leave out takes its default though its type is a NOT NULL domain,
 // and a date key the table stores as text is written as the date's text.
 func renderRelationOpWritesThePairColumnsAlone(t *testing.T, engine Engine) {
-	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+	runInExecModes(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
 		dbtest.Exec(t, db,
 			"CREATE DOMAIN pair_code AS text NOT NULL CHECK (VALUE <> '')",
@@ -252,6 +252,7 @@ func renderRelationOpWritesThePairColumnsAlone(t *testing.T, engine Engine) {
 			`CREATE TABLE dated_pairs (owner_id pair_code, day text NOT NULL, tenant_id pair_code, note pair_note DEFAULT 'kept',
 				PRIMARY KEY (owner_id, day, tenant_id))`,
 			`INSERT INTO dated_pairs (owner_id, day, tenant_id) VALUES ('o1', '2026-01-01', 't1')`)
+		b = b.typed(t, db)
 		d := patchDialectOf(t, b)
 		rel := &core.RelationSchema{
 			JoinTable: "dated_pairs", SourceColumns: []string{"owner_id"}, TargetColumns: []string{"day"}, TenantColumn: "tenant_id",
@@ -260,6 +261,7 @@ func renderRelationOpWritesThePairColumnsAlone(t *testing.T, engine Engine) {
 		for _, op := range []patch.RelationPatchOp{
 			{Field: "days", Schema: rel, Verb: patch.RelationVerbAdd, Values: []any{"2026-01-02", "2026-01-03"}},
 			{Field: "days", Schema: rel, Verb: patch.RelationVerbReplace, Values: []any{"2026-01-03", "2026-01-04"}},
+			{Field: "days", Schema: rel, Verb: patch.RelationVerbRemove, Values: []any{"2026-01-04"}},
 		} {
 			stmts, err := patch.RenderRelationOp(op, d, []core.Key{{"o1"}, {"o2"}}, patch.RenderRelationOpOptions{TenantValue: "t1"})
 			require.NoError(t, err)
@@ -268,8 +270,8 @@ func renderRelationOpWritesThePairColumnsAlone(t *testing.T, engine Engine) {
 		}
 		got := dbtest.QueryRows[[]any](t, db, `SELECT owner_id, day, tenant_id, note FROM dated_pairs ORDER BY owner_id, day`)
 		assert.Equal(t, [][]any{
-			{"o1", "2026-01-03", "t1", "kept"}, {"o1", "2026-01-04", "t1", "kept"},
-			{"o2", "2026-01-03", "t1", "kept"}, {"o2", "2026-01-04", "t1", "kept"},
+			{"o1", "2026-01-03", "t1", "kept"},
+			{"o2", "2026-01-03", "t1", "kept"},
 		}, got)
 	})
 }
@@ -284,6 +286,7 @@ func renderRelationOpFindsKeysByTheirColumnsText(t *testing.T, engine Engine) {
 		dbtest.Exec(t, db,
 			`CREATE TABLE dated_text_pairs (owner_id TEXT NOT NULL, day TEXT NOT NULL, note TEXT NOT NULL DEFAULT 'added', PRIMARY KEY (owner_id, day))`,
 			`INSERT INTO dated_text_pairs VALUES ('1', '2026-01-01', 'dropped'), ('1', '2026-01-02', 'kept')`)
+		b = b.typed(t, db)
 		d := patchDialectOf(t, b)
 		rel := &core.RelationSchema{
 			JoinTable: "dated_text_pairs", SourceColumns: []string{"owner_id"}, TargetColumns: []string{"day"},

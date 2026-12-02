@@ -125,6 +125,7 @@ func sqlCases() []sqlCase {
 		{name: "JSONIntegerEdges_SameRowsOnEveryBackend", run: jsonIntegerEdgesSameRowsOnEveryBackend},
 		{name: "LookupSets", run: lookupSets},
 		{name: "MembershipMatrix", covers: []Capability{Memberships}, run: membershipMatrix},
+		{name: "Membership_ColumnTypes", only: []Kind{Postgres, Cockroach}, run: membershipColumnTypes},
 		{name: "NullOperands", run: nullOperands},
 		{name: "PathMatrix", covers: []Capability{JSONPaths}, run: pathMatrix},
 		{name: "PolicyMatrix", covers: []Capability{FieldPolicies}, run: policyMatrix},
@@ -146,14 +147,11 @@ func sqlCases() []sqlCase {
 		{name: "ExpandReads_TermsReadTheTableAlone", sqlOnly: "runs an expansion's statement with computed columns of the related table", run: expandReadsTermsReadTheTableAlone},
 		{name: "IncludeReads_EachOwnerOnce", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsEachOwnerOnce},
 		{name: "IncludeReads_IntegerOwnersOfTextColumns", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsIntegerOwnersOfTextColumns},
-		// Not CockroachDB: its key columns are of a NOT NULL domain, and
-		// CockroachDB reads no text parameter as a domain (XX000,
-		// "unsupported OID … with format code FormatText"), so the
-		// fixture's own insert fails.
-		{name: "IncludeReads_KeyColumnsAlone", only: []Kind{Postgres}, run: includeReadsKeyColumnsAlone},
+		{name: "IncludeReads_KeyColumnsAlone", only: []Kind{Postgres, Cockroach}, run: includeReadsKeyColumnsAlone},
 		{name: "IncludeReads_OwnerTextOfDeclaredStorage", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsOwnerTextOfDeclaredStorage},
 		{name: "IncludeReads_SmallTablesByKey", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsSmallTablesByKey},
 		{name: "IncludeReads_StopAtTheCapPerOwner", sqlOnly: "reads the plans of the include's and the expansion's statements", run: includeReadsStopAtTheCapPerOwner},
+		{name: "IncludeReads_WorkBudget", only: []Kind{Postgres, Cockroach}, run: includeReadsWorkBudget},
 		{name: "RelationE2E_Facet_TenantScoped", covers: []Capability{RelationFacets}, run: relationE2EFacetTenantScoped},
 		{name: "RelationE2E_Filter_CrossTenantBlocked", covers: []Capability{Tenants}, run: relationE2EFilterCrossTenantBlocked},
 		{name: "RelationE2E_Filter_TenantScopedJunction", covers: []Capability{RelationFilters}, run: relationE2EFilterTenantScopedJunction},
@@ -161,6 +159,7 @@ func sqlCases() []sqlCase {
 		{name: "RelationE2E_Include_TenantScoped", covers: []Capability{Includes}, run: relationE2EIncludeTenantScoped},
 		{name: "RelationE2E_Patch_Replace_Add_Remove_Atomic", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: relationE2EPatchReplaceAddRemoveAtomic},
 		{name: "RelationReads_TargetKeySpellings", sqlOnly: "compares a target key case-insensitively, as a column's type or collation does", run: relationReadsTargetKeySpellings},
+		{name: "IncludeReads_CitextHasManyOrder", only: []Kind{Postgres, Cockroach}, run: includeReadsCitextHasManyOrder},
 		{name: "RelationWrites_TargetKeySpelling", sqlOnly: "compares a target key case-insensitively, as a column's type or collation does", run: relationWritesTargetKeySpelling},
 		{name: "Relation_TypedEdgesCountOnce", run: relationTypedEdgesCountOnce},
 
@@ -211,10 +210,7 @@ func sqlCases() []sqlCase {
 
 		{name: "RenderRelationOp_Executes", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: renderRelationOpExecutes},
 		{name: "RenderRelationOp_FindsKeysByTheirColumnsText", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: renderRelationOpFindsKeysByTheirColumnsText},
-		// Not CockroachDB: the junction's columns are of NOT NULL domains,
-		// and CockroachDB reads no text parameter as a domain (XX000), so
-		// the pair insert patch.RenderRelationOp writes fails there.
-		{name: "RenderRelationOp_WritesThePairColumnsAlone", only: []Kind{Postgres}, run: renderRelationOpWritesThePairColumnsAlone},
+		{name: "RenderRelationOp_WritesThePairColumnsAlone", only: []Kind{Postgres, Cockroach}, run: renderRelationOpWritesThePairColumnsAlone},
 
 		{name: "CanonicalOrder", run: canonicalOrder},
 		{name: "CanonicalOrder_SQLiteTimeColumns", only: []Kind{SQLite}, run: canonicalOrderSQLiteTimeColumns},
