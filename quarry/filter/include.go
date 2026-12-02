@@ -210,7 +210,11 @@ func BuildIncludeQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key
 	}
 
 	s := &buildState{args: make([]any, 0, 2)}
-	read := &pairRead{pairs: newOwnerPairs(field, dialect, cfg, s, false), owners: ownerKeys, limit: cfg.maxPerOwner + 1}
+	pairs, err := newOwnerPairs(field, dialect, cfg, s, false)
+	if err != nil {
+		return IncludeQuery{}, err
+	}
+	read := &pairRead{pairs: pairs, owners: ownerKeys, limit: cfg.maxPerOwner + 1}
 	if rel.TargetTable != "" {
 		read.table, read.keys = rel.TargetTable, rel.TargetKeys
 	}
@@ -347,7 +351,11 @@ func BuildExpandQuery(field *FieldSchema, dialect Dialect, ownerKeys []core.Key,
 		return q, nil
 	}
 	s := &buildState{args: make([]any, 0, 3)}
-	read := &pairRead{pairs: newOwnerPairs(field, dialect, cfg, s, true), owners: ownerKeys, limit: cfg.maxPerOwner, table: table, keys: keys, columns: columns}
+	pairs, err := newOwnerPairs(field, dialect, cfg, s, true)
+	if err != nil {
+		return ExpandQuery{}, err
+	}
+	read := &pairRead{pairs: pairs, owners: ownerKeys, limit: cfg.maxPerOwner, table: table, keys: keys, columns: columns}
 	q.SQL, err = dialect.expandSQL(read)
 	if err != nil {
 		err = fmt.Errorf("BuildExpandQuery: field %q: %w", field.ExternalName, err)
@@ -558,11 +566,16 @@ type ownerPairs struct {
 // by; either way it orders as an include orders it, by a column of its own
 // where its projection does not order as the key does (KeyOrder), so the
 // cap keeps the keys ResolveInclude keeps.
-func newOwnerPairs(field *FieldSchema, dialect Dialect, cfg *includeQueryConfig, s *buildState, operands bool) ownerPairs {
+func newOwnerPairs(field *FieldSchema, dialect Dialect, cfg *includeQueryConfig, s *buildState, operands bool) (ownerPairs, error) {
 	targets := includeColumns(targetColumn, len(field.Relation.TargetColumns))
 	p := ownerPairs{field: field, dialect: dialect, cfg: cfg, s: s, operands: operands,
 		targets: targets, orders: slices.Clone(targets), texts: slices.Clone(targets), passed: slices.Clone(targets)}
 	for i, k := range p.keys(junctionAlias) {
+		order, err := dialect.pairOrder(k.source, k.order, k.t)
+		if err != nil {
+			return ownerPairs{}, err
+		}
+		k.order = order
 		projected := p.projected(k)
 		if k.order != projected {
 			p.orders[i] = targets[i] + "_o"
@@ -575,17 +588,18 @@ func newOwnerPairs(field *FieldSchema, dialect Dialect, cfg *includeQueryConfig,
 			p.passed = append(p.passed, p.texts[i])
 		}
 	}
-	return p
+	return p, nil
 }
 
 // relatedKey is a related key column as the pairs read it, column typed t:
 // value is the column as an include projects it (includeKey, by code point
-// for a string: the projection's collation governs DISTINCT, the order and
-// the text, including a key stored under a different column collation),
+// for a string); source identifies the junction column whose equality
+// pairOrder preserves for DISTINCT, independently of the wire text.
 // order what orders it as an include orders it (KeyOrder, value itself
 // where value orders so), and operand the column as a relation join
 // compares it (keyOperand).
 type relatedKey struct {
+	source                core.KeyColumn
 	name                  string
 	t                     core.TypeInfo
 	value, order, operand string
@@ -650,11 +664,12 @@ func (p ownerPairs) pairKeys(junction []string, target string) []relatedKey {
 	named := rel.TargetTable != "" && p.dialect.pairSpelling() == spellingsNamed
 	out := make([]relatedKey, len(rel.TargetColumns))
 	for i, c := range rel.TargetColumns {
-		if !named {
+		if named {
+			out[i] = readPairKey(p.dialect, c, qualified(p.dialect, target, rel.TargetKeys[i]), junction[i], rel.TargetTypes[i])
+		} else {
 			out[i] = readRelatedKey(p.dialect, c, junction[i], rel.TargetTypes[i])
-			continue
 		}
-		out[i] = readPairKey(p.dialect, c, qualified(p.dialect, target, rel.TargetKeys[i]), junction[i], rel.TargetTypes[i])
+		out[i].source = core.KeyColumn{Table: rel.JoinTable, Column: c, Expr: junction[i]}
 	}
 	return out
 }
@@ -692,26 +707,30 @@ func (p ownerPairs) projected(k relatedKey) string {
 
 // columns are the pairs' columns over the junction under alias, each
 // "<expr> AS <alias>", in passed's order.
-func (p ownerPairs) columns(alias string) []string {
-	columns := p.columnsOf(p.keys(alias))
-	return columns
+func (p ownerPairs) columns(alias string) ([]string, error) {
+	columns, err := p.columnsOf(p.keys(alias))
+	return columns, err
 }
 
 // columnsOf are the pairs' columns over keys, as columns projects them.
-func (p ownerPairs) columnsOf(keys []relatedKey) []string {
+func (p ownerPairs) columnsOf(keys []relatedKey) ([]string, error) {
 	out := make([]string, 0, len(p.passed))
 	for i, k := range keys {
 		out = append(out, p.projected(k)+" AS "+p.targets[i])
 	}
 	for i, k := range keys {
 		if p.orders[i] != p.targets[i] {
-			out = append(out, k.order+" AS "+p.orders[i])
+			order, err := p.dialect.pairOrder(k.source, k.order, k.t)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, order+" AS "+p.orders[i])
 		}
 		if p.texts[i] != p.targets[i] {
 			out = append(out, k.value+" AS "+p.texts[i])
 		}
 	}
-	return out
+	return out, nil
 }
 
 // firstSpelling holds the pairs under alias, joined to their target rows

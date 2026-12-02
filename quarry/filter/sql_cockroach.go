@@ -1085,15 +1085,15 @@ func (CockroachDialect) rangeBound(bound float64, ph string) (any, string, error
 	return rangeBound, s, err
 }
 
-// includeSQL is PostgresDialect.includeSQL: CockroachDB reads the same SQL.
+// includeSQL reads a capped tuple array per owner.
 func (d CockroachDialect) includeSQL(r *pairRead) (string, error) {
-	includeSQL, err := pgInclude(d, r)
+	includeSQL, err := cockroachPairs(d, r, false)
 	return includeSQL, err
 }
 
-// expandSQL is PostgresDialect.expandSQL: CockroachDB reads the same SQL.
+// expandSQL reads the related rows in a capped tuple array per owner.
 func (d CockroachDialect) expandSQL(r *pairRead) (string, error) {
-	expandSQL, err := pgExpand(d, r)
+	expandSQL, err := cockroachPairs(d, r, true)
 	return expandSQL, err
 }
 

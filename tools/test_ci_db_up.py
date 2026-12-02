@@ -105,6 +105,19 @@ class DBUp(unittest.TestCase):
                                           " --cache=.25 --max-sql-memory=.25"), calls[0])
         self.assertIn("exec c0ffee cockroach sql --insecure --host=127.0.0.1:26257 -e CREATE DATABASE IF NOT EXISTS quarry",
                       calls)
+        self.assertIn("exec c0ffee cockroach sql --insecure --host=127.0.0.1:26257 -e ALTER DATABASE quarry CONFIGURE ZONE USING gc.ttlseconds = 600",
+                      calls)
+
+    def test_configures_cockroach_descriptor_retention(self):
+        result, calls = self.run_script(engine="cockroachdb", extra=("--gc-ttl-seconds", "300"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("exec c0ffee cockroach sql --insecure --host=127.0.0.1:26257 -e ALTER DATABASE quarry CONFIGURE ZONE USING gc.ttlseconds = 300",
+                      calls)
+        for seconds in ("0", "00", "-1", "ten", "", "2147483648", "999999999999999999999999"):
+            with self.subTest(seconds=seconds):
+                result, calls = self.run_script(engine="cockroachdb", extra=("--gc-ttl-seconds", seconds))
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertEqual(calls, [])
 
     def test_refuses_a_wait_that_is_no_positive_number_of_seconds(self):
         for seconds in ("0", "ten", "-1", ""):

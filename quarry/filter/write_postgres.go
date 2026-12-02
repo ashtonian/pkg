@@ -370,14 +370,17 @@ func pgPairTenant(d postgresFamily, rel *core.RelationSchema, tenant *core.PairT
 		return "", nil
 	}
 	value := tenant.Value
+	var err error
 	if value != nil {
-		var err error
 		value, err = d.param(core.TypeOf(reflect.TypeOf(value)), value)
 		if err != nil {
 			err = fmt.Errorf("tenant: %w", err)
 			return "", err
 		}
 	}
-	typed := pgColumnTyped(d, rel.JoinTable, rel.TenantColumn, bind(value), false)
+	typed, err := pgColumnTyped(d, rel.JoinTable, rel.TenantColumn, bind(value), false)
+	if err != nil {
+		return "", err
+	}
 	return typed, nil
 }

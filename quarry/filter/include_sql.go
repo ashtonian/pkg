@@ -100,20 +100,25 @@ func (SQLiteDialect) pairSpelling() pairSpelling { return spellingsFirst }
 // reaches the statement. The rows are not numbered: ordering by the
 // owners' values costs less (ownerRows.order).
 func pgOwners(d Dialect, r *pairRead) (ownerRows, error) {
+	owners, err := pgOwnersAlias(d, r, ownersAlias)
+	return owners, err
+}
+
+func pgOwnersAlias(d Dialect, r *pairRead, alias string) (ownerRows, error) {
 	set, err := r.sources()
 	if err != nil {
 		return ownerRows{}, err
 	}
 	rel := r.pairs.field.Relation
 	columns := includeColumns(ownerColumn, len(rel.SourceColumns))
-	from, err := set.pgRows(d, ownersAlias, columns, r.pairs.s.binder(d))
+	from, err := set.pgRows(d, alias, columns, r.pairs.s.binder(d))
 	if err != nil {
 		err = fmt.Errorf("owner keys: %w", err)
 		return ownerRows{}, err
 	}
 	rows := ownerRows{from: from, fields: set.fields, types: rel.SourceTypes}
 	for i, c := range columns {
-		value := qualified(d, ownersAlias, c)
+		value := qualified(d, alias, c)
 		rows.values = append(rows.values, value)
 		rows.operands = append(rows.operands, keyOperand(d, keyField(c, value, rel.SourceTypes[i])))
 	}
@@ -139,7 +144,11 @@ func pgInclude(d Dialect, r *pairRead) (string, error) {
 		return "", err
 	}
 	orders := strings.Join(p.orders, ", ")
-	first := "SELECT DISTINCT ON (" + orders + ") " + strings.Join(p.columns(junctionAlias), ", ") + body +
+	columns, err := p.columns(junctionAlias)
+	if err != nil {
+		return "", err
+	}
+	first := "SELECT DISTINCT ON (" + orders + ") " + strings.Join(columns, ", ") + body +
 		" ORDER BY " + orders + " LIMIT " + strconv.Itoa(r.limit)
 	order := append(owners.order(d, owners.values), prefixed("include__.", p.orders)...)
 	var b strings.Builder
@@ -179,7 +188,11 @@ func pgExpand(d Dialect, r *pairRead) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	read, projected := p.columnsOf(keys), make([]string, len(r.columns))
+	read, err := p.columnsOf(keys)
+	if err != nil {
+		return "", err
+	}
+	projected := make([]string, len(r.columns))
 	for i, c := range r.columns {
 		read = append(read, c.Term)
 		projected[i] = "include__." + d.QuoteIdent(c.Name)
@@ -429,7 +442,11 @@ func (d SQLiteDialect) includeSQL(r *pairRead) (string, error) {
 	for i, text := range owners.texts(d) {
 		selected = append(selected, text+" AS "+ownerColumns[i])
 	}
-	selected = append(selected, p.columns(pairAlias)...)
+	columns, err := p.columns(pairAlias)
+	if err != nil {
+		return "", err
+	}
+	selected = append(selected, columns...)
 	keys := p.keys(pairAlias)
 	listed := make([]string, len(keys))
 	for i, k := range keys {

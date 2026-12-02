@@ -48,7 +48,7 @@ type spellingNote struct {
 // whether a read's cap counts each row an owner pairs once however many
 // spellings the junction holds of it, as SQLite's reads and a PostgreSQL
 // citext junction's DISTINCT do; a DISTINCT by code point counts each
-// spelling, as CockroachDB's does, which reads a key as a STRING.
+// spelling where an explicit column collation keeps them apart.
 type spellingShape struct {
 	name, key, pair   string
 	joins, countsRows bool
@@ -68,7 +68,7 @@ func spellingShapes(engine Kind) []spellingShape {
 	}
 	if engine == Cockroach {
 		cockroach := []spellingShape{
-			{name: "a CITEXT key over a CITEXT junction", key: "CITEXT", pair: "CITEXT", joins: true},
+			{name: "a CITEXT key over a CITEXT junction", key: "CITEXT", pair: "CITEXT", joins: true, countsRows: true},
 			{name: "a CITEXT key over a STRING junction", key: "CITEXT", pair: "STRING"},
 			{name: "a key of no case over a junction of no case", key: `STRING COLLATE "und-u-ks-level2"`, pair: `STRING COLLATE "und-u-ks-level2"`, joins: true},
 		}
@@ -127,7 +127,7 @@ func spellingPairMark(t *testing.T, b sqlBackend, db *sql.DB, table, owner, key 
 // bucket the pairs by the junction's spelling. The memory provider
 // compares keys byte for byte, so no spelling names another row there.
 func relationReadsTargetKeySpellings(t *testing.T, engine Engine) {
-	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+	runInExecModes(t, engine, func(t *testing.T, b sqlBackend) {
 		for _, s := range spellingShapes(b.engine) {
 			t.Run(s.name, func(t *testing.T) {
 				p, db := b.open(t)
@@ -290,5 +290,38 @@ func relationWritesTargetKeySpelling(t *testing.T, engine Engine) {
 				assert.Equal(t, map[string]int64{"abc": 1, "def": 1}, counts, "the facet buckets the pairs as written")
 			})
 		}
+	})
+}
+
+// A has-many's expansion keeps the include's typed key order, including
+// CITEXT's order, rather than reordering the kept rows by their wire text.
+func includeReadsCitextHasManyOrder(t *testing.T, engine Engine) {
+	runInExecModes(t, engine, func(t *testing.T, b sqlBackend) {
+		db := b.db(t)
+		if b.engine == Postgres {
+			dbtest.Exec(t, db, "CREATE EXTENSION IF NOT EXISTS citext SCHEMA public")
+		}
+		text := func(name string) sqlColumn {
+			value := column[string](name).required()
+			return value
+		}
+		b.load(t, db, sqlTable{name: "ordered_children", key: []string{"id"}, columns: []sqlColumn{
+			text("id").holding(b.engine, "citext"), text("owner_id"),
+		}}, [][]any{{"a", "o"}, {"B", "o"}, {"z", "o"}})
+		b = b.typed(t, db)
+		field := pairField("ordered_owners", hasManyOf("ordered_children"))
+		owners := []core.Key{{"o"}}
+		capped := filter.WithMaxIncludePerRelation(2)
+		want := filter.IncludeRows{IDs: map[string][]string{"o": {"a", "B"}}, Truncated: []string{"o"}}
+		include, err := filter.BuildIncludeQuery(field, b.dialect, owners, capped)
+		require.NoError(t, err)
+		assert.Equal(t, want, includeRows(t, db, include))
+		expand, err := filter.BuildExpandQuery(field, b.dialect, owners,
+			[]filter.ExpandColumn{{Name: "id", Term: `"ordered_children"."id"`}}, capped)
+		require.NoError(t, err)
+		expanded, values, err := expandedPairs(t, db, expand, 1)
+		require.NoError(t, err)
+		assert.Equal(t, want, expanded)
+		assert.Equal(t, [][]string{{"a"}, {"B"}}, values)
 	})
 }
