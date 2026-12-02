@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
@@ -908,11 +909,20 @@ func sortedIDs[T any, K cmp.Ordered](items []T, id func(T) K) []K {
 	return out
 }
 
-// listPage lists req under s on r's provider (Resource.List).
+// listPage lists req under s on r's provider (Resource.List). A page that
+// carries its total is held to Count of the same request under the same
+// scope, which is the list's total alone.
 func listPage[T any](t testing.TB, r *quarry.Resource[T], req *quarry.ListRequest, s quarry.Scope) *filter.Page[T] {
 	t.Helper()
 	page, err := r.List(t.Context(), req, s)
 	require.NoError(t, err)
+	if page.PageInfo.TotalCount == nil {
+		return page
+	}
+	count, err := r.Count(t.Context(), req, s)
+	require.NoError(t, err)
+	total := quarry.RowCount{N: *page.PageInfo.TotalCount, Estimated: page.PageInfo.TotalCountEstimated}
+	assert.Equal(t, total, count, "Count of the list's request is its total")
 	return page
 }
 

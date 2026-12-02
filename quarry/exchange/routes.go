@@ -139,8 +139,9 @@ type routes[T any] struct {
 // names, each served under the scope scopeOf gives the request.
 //
 //   - list: GET {collection}, and POST {collection}/query with the list
-//     in the body. page_size=0 asks for the facets and the total alone; the
-//     facets parameter needs the facets operation.
+//     in the body. page_size=0 asks for the facets and the total alone,
+//     a total alone counted by quarry.Resource.Count; the facets
+//     parameter needs the facets operation.
 //   - get: GET {item}, one path segment per key column.
 //   - create: POST {collection}, an object or an array.
 //   - replace: PUT {item}.
@@ -365,8 +366,15 @@ func (r *routes[T]) list(ctx context.Context, req Request, scope quarry.Scope) (
 }
 
 // page is the page a list answers: read under the request's field mask,
-// its columns alone, when it has one.
+// its columns alone, when it has one. A request for no rows that asks for
+// its total alone is counted (counted); one that asks for facets reads
+// them and its total together, as a list for no rows does.
 func (r *routes[T]) page(ctx context.Context, lr *quarry.ListRequest, scope quarry.Scope) (any, error) {
+	facets := lr.Facets()
+	if lr.NoRows() && len(facets) == 0 {
+		counted, err := r.counted(ctx, lr, scope)
+		return counted, err
+	}
 	fields := lr.Fields()
 	if len(fields) > 0 {
 		partial, err := r.res.ListPartial(ctx, lr, scope)
@@ -374,6 +382,20 @@ func (r *routes[T]) page(ctx context.Context, lr *quarry.ListRequest, scope quar
 	}
 	page, err := r.res.List(ctx, lr, scope)
 	return page, err
+}
+
+// counted is the page of no rows a request for its total alone answers:
+// its total as quarry.Resource.Count counts it, as a list's would.
+func (r *routes[T]) counted(ctx context.Context, lr *quarry.ListRequest, scope quarry.Scope) (*filter.Page[T], error) {
+	count, err := r.res.Count(ctx, lr, scope)
+	if err != nil {
+		return nil, err
+	}
+	page := &filter.Page[T]{
+		Items:    []T{},
+		PageInfo: filter.PageInfo{TotalCount: &count.N, TotalCountEstimated: count.Estimated},
+	}
+	return page, nil
 }
 
 func (r *routes[T]) get(ctx context.Context, req Request, scope quarry.Scope) (Response, error) {

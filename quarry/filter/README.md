@@ -66,7 +66,7 @@ Start with the [runnable package example](../README.md#quick-start). The focused
 | `document_decode.go` | `DecodeDocument`, `DecodeDocumentString`: the parser, which accepts and reads what encoding/json's Decoder does; a pooled parser of bounded retention |
 | `document_eval.go` | jsonb's `=`, `@>` and `?` on a document, decoded or on a `Document`'s entries; which member types compare by their `core.Scalar` alone |
 | `path_declare.go` | Path declaration: `paths` / `storage` tags, struct members, `PathDecl`, `WithPaths` |
-| `list.go` | `ListQuery`, `ListOption`s, `Total` (`ListWithTotal`), `ComposedList` (`Compose`, `Compile`), `ListResult` |
+| `list.go` | `ListQuery`, `ListOption`s, `Total` (`ListWithTotal`, `ListCountUpTo`), `ComposedList` (`Compose`, `Compile`), `ListResult` |
 | `page.go` | Resource `Cursor` and `PageInfo` wire types |
 | `keyset.go` | Keyset plan, cursors, `NewPage`, `Page[T]` (items, page info, `Relations`, `Truncated`, `Expanded`, `Facets`), `KeyValueOrder` |
 | `sort_segments.go` | A page read as the segments a dialect's indexes order (CockroachDB's NULLs and NaNs apart from a key's values): the segments, each one's seek past the cursor, and the `IN` of their keys `ListResult.Fragment` holds |

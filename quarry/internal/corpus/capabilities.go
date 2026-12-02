@@ -58,21 +58,27 @@ const (
 	// EstimatedTotals is the planner's estimate on PostgreSQL, and the
 	// count on every other engine.
 	EstimatedTotals Capability = "Estimated totals (`include_total=estimated`)"
-	Search          Capability = "Substring search (`search`)"
-	LanguageSearch  Capability = "Stemmed full-text search (`SearchLanguage`)"
-	Facets          Capability = "Terms and range facets"
-	RelationFacets  Capability = "Relation facets"
-	PathFacets      Capability = "JSON path facets"
-	Includes        Capability = "Includes (`include`)"
-	Expansions      Capability = "Expansions (`expand`)"
-	FieldMasks      Capability = "Field masks (`fields`)"
-	ListBodies      Capability = "A list in a POST body"
-	OneSnapshot     Capability = "One snapshot per list (`quarry.OneSnapshot`)"
+	// Counts is a list's total alone, which equals the list's, and a
+	// count bounded at n rows.
+	Counts         Capability = "Counts alone, bounded or not (`Resource.Count`, `quarry.UpTo`)"
+	Search         Capability = "Substring search (`search`)"
+	LanguageSearch Capability = "Stemmed full-text search (`SearchLanguage`)"
+	Facets         Capability = "Terms and range facets"
+	RelationFacets Capability = "Relation facets"
+	PathFacets     Capability = "JSON path facets"
+	Includes       Capability = "Includes (`include`)"
+	Expansions     Capability = "Expansions (`expand`)"
+	FieldMasks     Capability = "Field masks (`fields`)"
+	ListBodies     Capability = "A list in a POST body"
+	OneSnapshot    Capability = "One snapshot per list (`quarry.OneSnapshot`)"
 	// Gets is a get's rows by key, reached as a list in its scope reaches
 	// them.
 	Gets         Capability = "Rows by key (`Resource.Get`, `Resource.GetMany`)"
 	GetRelations Capability = "Includes and expansions of a get's rows (`quarry.Row`)"
 	GetMasks     Capability = "Field masks of a get (`Resource.GetPartial`)"
+	// Existence is whether a get would find a key's row, read without
+	// the row.
+	Existence Capability = "Existence by key, as a get finds the row (`Resource.Exists`)"
 	// Creates is a created row's composition: its request's members, its
 	// defaults, its tenant and its stamps.
 	Creates         Capability = "Rows from a create body or the server's, with their defaults (`Resource.Create`)"
@@ -221,6 +227,7 @@ func capabilityTables() []capabilityTable {
 			{capability: EnumColumns},
 			{capability: Totals},
 			{capability: EstimatedTotals},
+			{capability: Counts},
 			{capability: Search},
 			{capability: LanguageSearch, needs: backend.LanguageSearch, support: refusedBy(SQLite, Memory)},
 			{capability: Facets},
@@ -236,6 +243,7 @@ func capabilityTables() []capabilityTable {
 			{capability: Gets},
 			{capability: GetRelations},
 			{capability: GetMasks},
+			{capability: Existence},
 		}},
 		{name: "capabilities-creates", header: "Create", rows: []capabilityRow{
 			{capability: Creates},

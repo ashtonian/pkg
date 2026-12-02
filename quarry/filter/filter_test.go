@@ -383,6 +383,38 @@ func TestListQuery_RefusesAnUnknownTotal(t *testing.T) {
 	assert.ErrorContains(t, err, `total "true" is none of "exact" and "estimated"`)
 }
 
+// A count bounded at n reads at most n rows of the population, under the
+// count's WHERE and arguments, and estimates nothing; the bound needs an
+// exact total and is at least 1.
+func TestListQuery_CountUpTo(t *testing.T) {
+	lq := mustListQuery(t, testSchema(), nil, filter.PostgresDialect{})
+	result, err := lq.Build(filter.ListFilter(`{"status":"active"}`), filter.ListWithTotal(filter.TotalExact), filter.ListCountUpTo(5))
+	require.NoError(t, err)
+	assert.Equal(t, `SELECT COUNT(*) FROM (SELECT 1 FROM "items" WHERE "items"."status" = $1 LIMIT 5) AS bounded`, result.CountSQL)
+	assert.Equal(t, []any{"active"}, result.CountArgs)
+	assert.Empty(t, result.EstimateSQL)
+
+	for _, tt := range []struct {
+		name  string
+		total filter.Total
+		upTo  int64
+	}{
+		{"no total", filter.TotalNone, 5},
+		{"an estimated total", filter.TotalEstimated, 5},
+		{"a bound of 0 is none", filter.TotalExact, 0},
+		{"a negative bound", filter.TotalExact, -1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := lq.Build(filter.ListWithTotal(tt.total), filter.ListCountUpTo(tt.upTo))
+			if tt.upTo == 0 {
+				require.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, "a count up to")
+		})
+	}
+}
+
 func testSearchSchema() *filter.SearchSchema {
 	searchSchema := &filter.SearchSchema{
 		Fields: []filter.SearchField{

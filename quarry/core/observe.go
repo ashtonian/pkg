@@ -55,7 +55,8 @@ type Observer interface {
 type Operation string
 
 // The operations. A provider reports stages of list, facets, query, get,
-// update, update batch, create, delete, transaction and check.
+// count, exists, update, update batch, create, delete, transaction and
+// check.
 const (
 	OperationList        Operation = "list"
 	OperationFacets      Operation = "facets"
@@ -65,6 +66,13 @@ const (
 	// OperationGet reads rows by their keys (quarry.Resource.Get,
 	// GetPartial, GetMany): a list's stages, reported under it.
 	OperationGet Operation = "get"
+	// OperationCount counts a list's population alone
+	// (quarry.Resource.Count): a list for no rows's count, or its estimate
+	// and the count that may follow it.
+	OperationCount Operation = "count"
+	// OperationExists reads whether a key's row exists
+	// (quarry.Resource.Exists): a get's page, of the key's columns alone.
+	OperationExists Operation = "exists"
 	// OperationCreate inserts rows (quarry.Resource.Create): their
 	// inserts, then their pairs and the reread.
 	OperationCreate Operation = "create"

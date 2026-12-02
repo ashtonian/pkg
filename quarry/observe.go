@@ -36,6 +36,8 @@ const (
 	OperationUpdate      = core.OperationUpdate
 	OperationUpdateBatch = core.OperationUpdateBatch
 	OperationGet         = core.OperationGet
+	OperationCount       = core.OperationCount
+	OperationExists      = core.OperationExists
 	OperationCreate      = core.OperationCreate
 	OperationReplace     = core.OperationReplace
 	OperationDelete      = core.OperationDelete
@@ -91,15 +93,16 @@ var ErrStagePanicked = core.ErrStagePanicked
 // it binds. It holds no bound value and no SQL, which inlines
 // request-derived numbers such as a page's LIMIT.
 type PlanDescription struct {
-	// Operation is OperationList, OperationUpdate or OperationUpdateBatch.
+	// Operation is the verb the plan runs, as its stages report it: a
+	// count's plan (BuildCount) is OperationCount, a list's OperationList.
 	Operation Operation `json:"operation"`
 	// Table is the resource's table, as a Stage names it.
 	Table  string             `json:"table"`
 	Stages []StageDescription `json:"stages"`
 }
 
-// Describe describes the list's stages: page, unless the list asks for no
-// rows (NoRows), then estimate, count and facets when asked for, then an
+// Describe describes the list's or the count's stages: page, unless the
+// list asks for no rows (NoRows), as a count never does, then estimate, count and facets when asked for, then an
 // include for each relation the list includes. An estimated total's count
 // runs only for an estimate below the threshold, and is described
 // whether it runs or not. An include is compiled once the page's keys are
@@ -121,7 +124,7 @@ func (p *ListPlan) Describe() PlanDescription {
 	for _, field := range p.Include {
 		stages = append(stages, core.DescribeStage(StageInclude, field, nil))
 	}
-	d := PlanDescription{Operation: OperationList, Table: p.table, Stages: stages}
+	d := PlanDescription{Operation: p.request.Operation(), Table: p.table, Stages: stages}
 	return d
 }
 

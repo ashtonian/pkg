@@ -172,6 +172,9 @@ func sqlCases() []sqlCase {
 		{name: "Get_CarriesIncludesAndExpansions", covers: []Capability{GetRelations, GetMasks, OneSnapshot}, run: getCarriesIncludesAndExpansions},
 		{name: "Get_CompositeKeys", covers: []Capability{Gets, CompositeKeys}, run: getCompositeKeys},
 		{name: "Get_ReachesWhatAListReaches", covers: []Capability{Gets, Tenants, SoftDeletes, FieldPolicies, ProviderTx}, run: getReachesWhatAListReaches},
+		{name: "Exists_AgreesWithGet", covers: []Capability{Existence, Tenants, SoftDeletes, FieldPolicies, ProviderTx}, run: existsAgreesWithGet},
+		{name: "Count_IsTheListsTotal", covers: []Capability{Counts, Totals, Tenants, SoftDeletes, FieldPolicies}, run: countIsTheListsTotal},
+		{name: "Count_UpToStopsAtItsBound", covers: []Capability{Counts}, run: countUpToStopsAtItsBound},
 		{name: "Get_ReportsTheGetOperation", covers: []Capability{Gets}, run: getReportsTheGetOperation},
 
 		{name: "ArrayMatrix", covers: []Capability{filterOn(core.FieldTypeArray)}, run: arrayMatrix},

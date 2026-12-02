@@ -30,8 +30,11 @@ type ListRequest struct {
 	pageSize int
 	// noRows is a request for no rows, only its facets and total
 	// (NoRows); pageSize stays the default the list composes with.
-	noRows         bool
-	total          filter.Total
+	noRows bool
+	total  filter.Total
+	// countUpTo is the most rows a count reads (UpTo), set by Count alone;
+	// 0 counts every row.
+	countUpTo      int64
 	includeDeleted bool
 	search         string
 	facets         []string
@@ -694,7 +697,7 @@ type Statement struct {
 }
 
 // ListPlan is a list request compiled for its resource's provider
-// (BuildList).
+// (BuildList), or a count (BuildCount).
 type ListPlan struct {
 	// Page selects Columns for the page: up to Limit+1 rows, in keyset order.
 	Page Statement
@@ -702,7 +705,8 @@ type ListPlan struct {
 	// for a caller that selects its own projection from the resource's table.
 	Fragment string
 	// Count is the matched population's size — filter, policy and search,
-	// no cursor — when the request asked for it.
+	// no cursor — when the request asked for it: a count's own statement,
+	// which reads at most UpTo's bound of rows when the count has one.
 	Count *Statement
 	// Estimate reads the planner's estimate of Count's population, when the
 	// request asks for an estimated total and the dialect estimates
@@ -715,8 +719,9 @@ type ListPlan struct {
 	// Include names the relation fields to read once the page's keys are
 	// known (IncludeQueries).
 	Include []string
-	// NoRows is a plan for no rows (ListRequest.NoRows): Page, Fragment
-	// and Include are empty, and only Count and Facets run.
+	// NoRows is a plan for no rows (ListRequest.NoRows), as a count's is:
+	// Page, Fragment and Include are empty, and only Count, Estimate and
+	// Facets run.
 	NoRows bool
 	// Keyset turns the fetched rows into a page (Page).
 	Keyset filter.CursorPlan
@@ -763,6 +768,12 @@ func (r *resourceCore) buildList(req *ListRequest, s Scope) (*ListPlan, error) {
 	if err != nil {
 		return nil, err
 	}
+	plan, err := r.listPlan(list)
+	return plan, err
+}
+
+// listPlan compiles list, a composed list or count, into its plan.
+func (r *resourceCore) listPlan(list backend.ListRequest) (*ListPlan, error) {
 	compiled, err := sqlplan.CompileList(r.dialect, list)
 	if err != nil {
 		return nil, err
@@ -851,6 +862,9 @@ func (r *resourceCore) composeListOf(req *ListRequest, s Scope, target *filter.P
 	}
 	if len(req.facets) > 0 {
 		opts = append(opts, filter.ListFacets(req.facets...))
+	}
+	if req.countUpTo > 0 {
+		opts = append(opts, filter.ListCountUpTo(req.countUpTo))
 	}
 	lq, err := newListQuery(r.filterSchema, r.sortSchema, r.searchSchema, r.dialect, r.cfg)
 	if err != nil {

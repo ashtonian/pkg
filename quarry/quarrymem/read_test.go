@@ -5,6 +5,7 @@ package quarrymem_test
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"sync/atomic"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/quarrymem"
 )
 
@@ -60,4 +62,40 @@ func TestGet_ReadsItsRowsByKey(t *testing.T) {
 	few := checks(t, 10)
 	many := checks(t, 10_000)
 	assert.Equal(t, few, many, "the checks of a get over 10 rows and over 10,000")
+}
+
+// A count reads no more rows than it must: one of no filter or search is
+// the table's size, read without a row, and one bounded by UpTo stops at
+// its bound, so the checks either makes do not grow with the rows the
+// table holds. A filter's unbounded count reads every row.
+func TestCount_ReadsNoMoreRowsThanItCounts(t *testing.T) {
+	checks := func(t *testing.T, n int) int64 {
+		t.Helper()
+		db := open(t, 100_000)
+		crates, err := quarry.New[crate](db.Provider(), "crates")
+		require.NoError(t, err)
+		rows := make([]quarrymem.Row, n)
+		for i := range rows {
+			rows[i] = quarrymem.Row{"id": fmt.Sprintf("c%05d", i)}
+		}
+		require.NoError(t, db.Put(t.Context(), "crates", rows...))
+		filtered, err := crates.ParseList(url.Values{filter.ParamFilter: {`{"id":{"$ne":"none"}}`}})
+		require.NoError(t, err)
+		whole, err := crates.Count(t.Context(), filtered, quarry.Scope{})
+		require.NoError(t, err)
+		assert.Equal(t, quarry.RowCount{N: int64(n)}, whole)
+
+		ctx := &countingContext{Context: t.Context()}
+		all, err := crates.Count(ctx, nil, quarry.Scope{})
+		require.NoError(t, err)
+		assert.Equal(t, quarry.RowCount{N: int64(n)}, all)
+		bounded, err := crates.Count(ctx, filtered, quarry.Scope{}, quarry.UpTo(5))
+		require.NoError(t, err)
+		assert.Equal(t, quarry.RowCount{N: 5}, bounded)
+		checked := ctx.checks.Load()
+		return checked
+	}
+	few := checks(t, 10)
+	many := checks(t, 10_000)
+	assert.Equal(t, few, many, "the checks of the counts over 10 rows and over 10,000")
 }

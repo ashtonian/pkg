@@ -78,10 +78,22 @@ type (
 	ListOption interface{ applyList(*listConfig) }
 	// GetOption configures a get: Get, GetPartial and GetMany.
 	GetOption interface{ applyGet(*getConfig) }
-	// ReadOption configures every read: a list and a get.
+	// CountOption configures a count: Count and BuildCount.
+	CountOption interface{ applyCount(*countConfig) }
+	// ExistsOption configures an existence check: Exists.
+	ExistsOption interface{ applyExists(*listConfig) }
+	// TotalOption configures a total: a list's and a count's.
+	TotalOption interface {
+		ListOption
+		CountOption
+	}
+	// ReadOption configures every read: a list, a get, a count and an
+	// existence check.
 	ReadOption interface {
 		ListOption
 		GetOption
+		CountOption
+		ExistsOption
 	}
 )
 
@@ -92,18 +104,19 @@ type listConfig struct {
 	exactBelow *int64
 }
 
-// listOption is an option of a list alone.
-type listOption func(*listConfig)
+// totalOption is an option of a total, a list's or a count's.
+type totalOption func(*listConfig)
 
-func (o listOption) applyList(c *listConfig) { o(c) }
+func (o totalOption) applyList(c *listConfig)   { o(c) }
+func (o totalOption) applyCount(c *countConfig) { o(&c.listConfig) }
 
-// ExactBelow counts this list's estimated total exactly below an estimate
-// of n, in place of the resource's EstimateThreshold: a server's own
-// choice for one list, such as a larger threshold for a report that must
-// be near the truth. It never comes from a request. An n of 0 or less
-// answers every estimated total with the estimate.
-func ExactBelow(n int64) ListOption {
-	exactBelow := listOption(func(c *listConfig) { c.exactBelow = &n })
+// ExactBelow counts this list's or count's estimated total exactly below
+// an estimate of n, in place of the resource's EstimateThreshold: a
+// server's own choice for one read, such as a larger threshold for a
+// report that must be near the truth. It never comes from a request. An n
+// of 0 or less answers every estimated total with the estimate.
+func ExactBelow(n int64) TotalOption {
+	exactBelow := totalOption(func(c *listConfig) { c.exactBelow = &n })
 	return exactBelow
 }
 
@@ -161,13 +174,15 @@ func IncludeKeys(limit int, relations ...string) GetOption {
 // readOption is an option of every read.
 type readOption func(*listConfig)
 
-func (o readOption) applyList(c *listConfig) { o(c) }
-func (o readOption) applyGet(c *getConfig)   { o(&c.listConfig) }
+func (o readOption) applyList(c *listConfig)   { o(c) }
+func (o readOption) applyGet(c *getConfig)     { o(&c.listConfig) }
+func (o readOption) applyCount(c *countConfig) { o(&c.listConfig) }
+func (o readOption) applyExists(c *listConfig) { o(c) }
 
 // OneSnapshot reads the page, its total, its facets and its includes from
 // one snapshot of the database, so they describe the same rows whatever
 // commits while the list reads; a get, its rows, their includes and their
-// expansions. Outside a transaction a SQL provider reads on one connection
+// expansions; a count, its estimate and the count that may follow it. Outside a transaction a SQL provider reads on one connection
 // in a read-only transaction of its own: on PostgreSQL REPEATABLE READ READ
 // ONLY, its BEGIN and COMMIT sent in the round trips the list takes anyway
 // (an empty page that asks for includes takes one more, for the COMMIT); on
@@ -182,11 +197,12 @@ func OneSnapshot() ReadOption {
 	return oneSnapshot
 }
 
-// Primary reads a list or a get on the provider's writer, not the reader
-// handle it was opened with (quarrysql.Reader, quarrypgx.Reader,
-// quarrycrdb.Reader): a read that must see the caller's own last write,
-// which a replica may not have applied yet. A read in a transaction (In),
-// or on a provider without a reader, is the writer's already.
+// Primary reads a list, a get, a count or an existence check on the
+// provider's writer, not the reader handle it was opened with
+// (quarrysql.Reader, quarrypgx.Reader, quarrycrdb.Reader): a read that
+// must see the caller's own last write, which a replica may not have
+// applied yet. A read in a transaction (In), or on a provider without a
+// reader, is the writer's already.
 func Primary() ReadOption {
 	primary := readOption(func(c *listConfig) { c.primary = true })
 	return primary
@@ -199,6 +215,13 @@ func (r *resourceCore) listOptions(list *backend.ListRequest, opts []ListOption)
 	for _, opt := range opts {
 		opt.applyList(&cfg)
 	}
+	reads := r.listReads(list, cfg)
+	return reads
+}
+
+// listReads applies cfg, a list's or a count's options, to the composed
+// list and returns the executor it reads on.
+func (r *resourceCore) listReads(list *backend.ListRequest, cfg listConfig) backend.Reader {
 	list.Snapshot = cfg.snapshot
 	if cfg.exactBelow != nil {
 		list.EstimateThreshold = *cfg.exactBelow

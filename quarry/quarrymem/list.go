@@ -24,7 +24,7 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 	defer e.hold()()
 	q := queryOf(req.List)
 	q.byKey = req.Keys
-	l, err := e.lister(req.Resource.Table, q, true)
+	l, err := e.lister(req.Resource.Table, q, !req.NoRows)
 	if err != nil {
 		return err
 	}
@@ -172,8 +172,11 @@ type query struct {
 	cursor       *filter.PageToken
 	limit        int
 	count        bool
-	facets       []filter.FacetRequest
-	scope        filter.RelationScope
+	// countUpTo is the most rows the count reads
+	// (filter.ComposedList.CountUpTo); 0 counts every row.
+	countUpTo int64
+	facets    []filter.FacetRequest
+	scope     filter.RelationScope
 	// byKey are the keys a keyed read names (backend.ListRequest.Keys): the
 	// pass reads each one's row by its key, not the table. Nil for a list.
 	byKey []core.Key
@@ -187,7 +190,7 @@ func queryOf(list *filter.ComposedList) query {
 	for i, name := range names {
 		facets[i] = filter.FacetRequest{Field: name}
 	}
-	q := query{schema: list.Schema(), filter: list.Filter(), keys: list.Keys(), cursor: list.Cursor(), limit: list.Limit(), count: list.Count(), facets: facets, scope: list.RelationScope()}
+	q := query{schema: list.Schema(), filter: list.Filter(), keys: list.Keys(), cursor: list.Cursor(), limit: list.Limit(), count: list.Count(), countUpTo: list.CountUpTo(), facets: facets, scope: list.RelationScope()}
 	searched := list.Search()
 	search := list.SearchSchema()
 	if searched != "" && search != nil && len(search.Fields) > 0 {
@@ -360,6 +363,11 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 	}
 	keyed := l.q.byKey != nil
 	ordered := !keyed && l.keyOrdered()
+	// A pass that only counts stops at its count's bound, and one of no
+	// filter or search reads no row: its count is the table's size.
+	countsOnly := !l.paged && len(l.facets) == 0
+	bounded := countsOnly && l.q.countUpTo > 0
+	sized := !keyed && countsOnly && l.q.filter == nil && l.searchAt == nil
 	var passErr error
 	n := 0
 	visit := func(rec *record) bool {
@@ -370,7 +378,8 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 			return false
 		}
 		passErr = l.offer(ctx, rec, &res, top)
-		visit := passErr == nil && (!ordered || len(top.rows) < top.limit)
+		full := bounded && res.count >= l.q.countUpTo
+		visit := passErr == nil && !full && (!ordered || len(top.rows) < top.limit)
 		return visit
 	}
 	switch {
@@ -379,6 +388,8 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 		if err != nil {
 			return passResult{}, err
 		}
+	case sized:
+		res.count = int64(t.Len())
 	case ordered:
 		l.walkKey(t, visit)
 		res.count = int64(t.Len())
@@ -387,6 +398,9 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 	}
 	if passErr != nil {
 		return passResult{}, passErr
+	}
+	if l.q.countUpTo > 0 {
+		res.count = min(res.count, l.q.countUpTo)
 	}
 	res.page = top.sorted()
 	if top.err != nil {
