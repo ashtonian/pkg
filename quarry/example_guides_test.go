@@ -316,7 +316,7 @@ func Example_filterOperators() {
 	// sqlite   WHERE ("products"."category" = ?1 OR NOT ("products"."price" > ?2)) ORDER BY "products"."created_at" DESC, "products"."id" DESC [books 50]
 	// {"name":{"$ilike":"%pro%"},"created_at":{"$gte":"now-7d"}}
 	// postgres WHERE ("products"."created_at" >= $1 AND "products"."name" ILIKE $2 ESCAPE '\') ORDER BY "products"."created_at" DESC, "products"."id" DESC [2026-10-07T12:00:00.000000000Z %pro%]
-	// sqlite   WHERE ("products"."created_at" >= ?1 AND "products"."name" LIKE ?2 ESCAPE '\') ORDER BY "products"."created_at" DESC, "products"."id" DESC [2026-10-07T12:00:00.000000000Z %pro%]
+	// sqlite   WHERE ("products"."created_at" >= ?1 AND quarry_fold("products"."name") LIKE ?2 ESCAPE '\') ORDER BY "products"."created_at" DESC, "products"."id" DESC [2026-10-07T12:00:00.000000000Z %pro%]
 }
 
 // Example_flatQueryParameters: field parameters (status=active,

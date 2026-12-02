@@ -121,7 +121,11 @@ func (d SQLiteDialect) Condition(field *FieldSchema, op FilterOperator, value an
 		if err != nil {
 			return "", err
 		}
-		condition := expr + " LIKE " + bind(s) + ` ESCAPE '\'`
+		// SQLite's LIKE folds ASCII letters alone; both sides folded by
+		// Unicode's simple mapping, as MatchLike compares them, leave it
+		// nothing to fold. Folding changes no %, _ or \.
+		folded := core.FoldText(s)
+		condition := d.fold(expr) + " LIKE " + bind(folded) + ` ESCAPE '\'`
 		return condition, nil
 	}
 	if op == OpIn || op == OpNin {
@@ -747,4 +751,12 @@ func (d SQLiteDialect) search(schema *SearchSchema, query string, startIdx int) 
 	}
 	search := buildFoldSearch(schema, d, query, startIdx)
 	return search, nil
+}
+
+// fold is expr lower-cased by Unicode's simple mapping (core.FoldText)
+// through quarry_fold, which a SQLite connection quarrysql opens registers;
+// SQLite's own lower() folds ASCII letters alone.
+func (SQLiteDialect) fold(expr string) string {
+	folded := dialect.SQLiteFoldFunc + "(" + expr + ")"
+	return folded
 }

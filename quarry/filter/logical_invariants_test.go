@@ -167,7 +167,7 @@ func TestParseThenBuild(t *testing.T) {
 			name:     "ilike of wildcards and an escaped backslash",
 			input:    `{"name":{"$ilike":"a%_\\\\b"}}`,
 			postgres: built{`"items"."name" ILIKE $1 ESCAPE '\'`, []any{`a%_\\b`}},
-			sqlite:   built{`"items"."name" LIKE ?1 ESCAPE '\'`, []any{`a%_\\b`}},
+			sqlite:   built{`quarry_fold("items"."name") LIKE ?1 ESCAPE '\'`, []any{`a%_\\b`}},
 		},
 		{
 			name:     "not under and",

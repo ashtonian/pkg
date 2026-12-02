@@ -1341,7 +1341,7 @@
         "value": "DEV%"
       },
       "sqlPostgres": "\"conf_entities\".\"name\" ILIKE $1 ESCAPE '\\'",
-      "sqlSqlite": "\"conf_entities\".\"name\" LIKE ?1 ESCAPE '\\'"
+      "sqlSqlite": "quarry_fold(\"conf_entities\".\"name\") LIKE ?1 ESCAPE '\\'"
     },
     {
       "name": "contains",

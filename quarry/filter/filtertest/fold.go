@@ -18,8 +18,9 @@ type FoldRecord struct {
 
 // FoldRecords is the fixture data: the long s, the final sigma and the
 // micro sign, which case folding equates with s, σ and μ and lower-casing
-// does not; the dotted capital I, which lower-cases to i; and an ASCII
-// name every backend folds.
+// does not; the dotted capital I, which lower-cases to i; an ASCII name
+// every backend folds; a name whose capital É lower-cases to é, and one
+// holding ß, which the capital sharp s ẞ lower-cases to.
 func FoldRecords() []FoldRecord {
 	foldRecords := []FoldRecord{
 		{ID: "a", Name: "ſ"},
@@ -27,6 +28,8 @@ func FoldRecords() []FoldRecord {
 		{ID: "c", Name: "µ"},
 		{ID: "d", Name: "İ"},
 		{ID: "e", Name: "Sigma"},
+		{ID: "f", Name: "ÉCLAIR"},
+		{ID: "g", Name: "straße"},
 	}
 	return foldRecords
 }
@@ -48,8 +51,9 @@ var foldCases = []Case{
 }
 
 // FoldUnicodeCases are `$ilike` filters on FoldRecords whose answer
-// lower-cases a non-ASCII letter: PostgreSQL under pg_c_utf8 and the
-// reference evaluator answer them; SQLite and the C collation lower-case
+// lower-cases a non-ASCII letter, of the value or of the pattern: the
+// reference evaluator, SQLite through quarry_fold, CockroachDB and
+// PostgreSQL under pg_c_utf8 answer them; the C collation lower-cases
 // ASCII only.
 func FoldUnicodeCases() []Case {
 	unicodeCases := slices.Clone(foldUnicodeCases)
@@ -58,6 +62,9 @@ func FoldUnicodeCases() []Case {
 
 var foldUnicodeCases = []Case{
 	{Name: "dotted capital I lower-cases to i", Filter: `{"name":{"$ilike":"i"}}`, Want: ids("d")},
+	{Name: "a stored capital lower-cases", Filter: `{"name":{"$ilike":"éclair"}}`, Want: ids("f")},
+	{Name: "a pattern's capital lower-cases", Filter: `{"name":{"$ilike":"STRAẞE"}}`, Want: ids("g")},
+	{Name: "one character is one character lower-cased", Filter: `{"name":{"$ilike":"_clair"}}`, Want: ids("f")},
 }
 
 // FoldSchema returns FoldRecord's generated filter schema.

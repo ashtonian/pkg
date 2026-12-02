@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/quarry/core"
-	"github.com/ashtonian/pkg/quarry/internal/dialect"
 )
 
 // SearchField describes a single field a search matches.
@@ -284,13 +283,13 @@ func buildFoldedLikeSearch(schema *SearchSchema, d postgresFamily, query string,
 // the same mapping, as MatchLike compares SubstringPattern; SQLite's lower()
 // and LIKE fold ASCII alone. instr takes the query as text, so it has no
 // metacharacters to escape.
-func buildFoldSearch(schema *SearchSchema, d Dialect, query string, startIdx int) *searchCondition {
+func buildFoldSearch(schema *SearchSchema, d SQLiteDialect, query string, startIdx int) *searchCondition {
 	folded := core.FoldText(query)
 	var parts []string
 	var args []any
 	for i, f := range schema.Fields {
 		ph := d.Placeholder(startIdx + i + 1)
-		parts = append(parts, fmt.Sprintf("instr(%s(%s), %s) > 0", dialect.SQLiteFoldFunc, f.sql(d), ph))
+		parts = append(parts, "instr("+d.fold(f.sql(d))+", "+ph+") > 0")
 		args = append(args, folded)
 	}
 	foldSearch := &searchCondition{
