@@ -1,5 +1,27 @@
 # Changelog
 
+## [0.22.0](https://github.com/ashtonian/pkg/compare/parse/parsepgx/v0.21.0...parse/parsepgx/v0.22.0) (2026-12-02)
+
+
+### ⚠ BREAKING CHANGES
+
+* **parse:** Provider.Check is Check(ctx, tables ...string), so a method value or an interface naming Check(context.Context) error no longer matches. ErrCatalogUnchecked's message reads "not yet read by a catalog check: call Provider.Check, naming any table no resource names, before building statements". parsecrdb.ReadCatalog reads a dotted name as schema.table.
+* **parse:** on PostgreSQL and CockroachDB a resource whose enum declaration the catalog contradicts is refused by its first request, and by Check, with *parse.EnumMismatchError, where its statements ran before; declare the type's labels in its order. Each resource's first request reads the catalog first, reported to an observer as acquire and catalog stages of the new operation check.
+* **parse:** filter.KeyOperators takes the key column's core.TypeInfo instead of its core.FieldType, so an enum key's operators come from its labels: call filter.KeyOperators(core.TypeInfo{Type: ft}) where a FieldType was passed.
+* **parse:** on SQLite and the memory provider a key of inet or cidr values pages, and CompareCanonical orders such values, in PostgreSQL's network order instead of by canonical text, so a walk in progress across the upgrade may skip or repeat rows. SQLite needs parse_network_key (parsesql.Register installs it; another driver registers it from parsesql.Functions()) on every connection that lists such a resource, and an index on parse_network_key(key) to serve its pages. On CockroachDB, NewResource and filter.NewListQuery refuse a resource keyed by an inet or cidr column.
+* **parse:** on PostgreSQL a plan's argument for a set, a key set column, an array column's value, a merge's deleted members or a document member's path is a string holding one PostgreSQL array literal (`{a,"b c"}`) where it was a []string. Code that reads, rewrites or logs a plan's Args sees the literal; binding the arguments as given is unchanged.
+
+### Features
+
+* **parse:** add the CockroachDB provider and hold every provider to a seeded workload ([#510](https://github.com/ashtonian/pkg/issues/510)) ([4ab633e](https://github.com/ashtonian/pkg/commit/4ab633e2e31139d3699188c5510fbc26699a4cb7))
+* **parse:** check key and enum columns against the catalog, and compare intervals by value ([#514](https://github.com/ashtonian/pkg/issues/514)) ([25f85e3](https://github.com/ashtonian/pkg/commit/25f85e30ed60bd3c404d5bb3130987de6db26784))
+
+
+### Bug Fixes
+
+* **parse:** bind every PostgreSQL array as one array literal ([#491](https://github.com/ashtonian/pkg/issues/491)) ([a16cc8c](https://github.com/ashtonian/pkg/commit/a16cc8c364648b7eae485bf2e72f117dfd007d6f))
+* **parse:** point the parse modules to quarry, their new name ([#516](https://github.com/ashtonian/pkg/issues/516)) ([acee5c6](https://github.com/ashtonian/pkg/commit/acee5c60a441d2a30dbaf7b02854b4f398574111)), refs [#493](https://github.com/ashtonian/pkg/issues/493)
+
 ## [0.21.0](https://github.com/ashtonian/pkg/compare/parse/parsepgx/v0.20.0...parse/parsepgx/v0.21.0) (2026-11-29)
 
 

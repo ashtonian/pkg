@@ -7,7 +7,7 @@ import "github.com/ashtonian/pkg/parse/internal/backend"
 
 const releaseMajor = 0 // x-release-please-major
 
-const releaseMinor = 21 // x-release-please-minor
+const releaseMinor = 22 // x-release-please-minor
 
 const releasePatch = 0 // x-release-please-patch
 
