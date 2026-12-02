@@ -414,9 +414,16 @@ type ListRequest struct {
 	// (filter.Dialect.WithCatalog). Nil where the provider reads no
 	// catalog, or has read none yet.
 	Catalog core.Catalog
-	// Get marks the list a get composed (quarry.Resource.Get), its keys
-	// the filter's and its limit their number (Operation).
-	Get bool
+	// Op is the operation the list's stages report under: the verb that
+	// composed it, quarry.Resource.Get's OperationGet for a get; empty for
+	// a list (Operation).
+	Op core.Operation
+	// Keys are the keys a keyed read names, each once and as the key
+	// columns hold them: a get's, whose filter holds the request's rows to
+	// them too. An executor may read each key's row by its key in place of
+	// reading the table, and must answer exactly the rows the filter
+	// selects among them. Nil for a list.
+	Keys []core.Key
 }
 
 // IncludeLimit is the per-owner cap of the included relation field:
@@ -429,13 +436,13 @@ func (r ListRequest) IncludeLimit(field string) int {
 	return limit
 }
 
-// Operation is the operation the list's stages report under:
-// OperationGet for a get's, OperationList otherwise.
+// Operation is the operation the list's stages report under: Op, or
+// OperationList for a list.
 func (r ListRequest) Operation() core.Operation {
-	if r.Get {
-		return core.OperationGet
+	if r.Op == "" {
+		return core.OperationList
 	}
-	return core.OperationList
+	return r.Op
 }
 
 // Expansion is a relation a list expands (quarry.Expandable): the related

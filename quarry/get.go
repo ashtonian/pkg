@@ -416,7 +416,7 @@ func (r *resourceCore) composeGet(req *GetRequest, keys []Key, s Scope) (compose
 	if err != nil {
 		return composedGet{}, keyTarget{}, err
 	}
-	composed.Get = true
+	composed.Op, composed.Keys = OperationGet, target.keys
 	get := composedGet{composed: composed, expand: list.expand}
 	return get, target, nil
 }

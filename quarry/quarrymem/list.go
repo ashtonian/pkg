@@ -22,7 +22,9 @@ import (
 // part is a stage of the list.
 func (e executor) List(ctx context.Context, req backend.ListRequest, sink backend.ListSink) error {
 	defer e.hold()()
-	l, err := e.lister(req.Resource.Table, queryOf(req.List), true)
+	q := queryOf(req.List)
+	q.byKey = req.Keys
+	l, err := e.lister(req.Resource.Table, q, true)
 	if err != nil {
 		return err
 	}
@@ -172,6 +174,9 @@ type query struct {
 	count        bool
 	facets       []filter.FacetRequest
 	scope        filter.RelationScope
+	// byKey are the keys a keyed read names (backend.ListRequest.Keys): the
+	// pass reads each one's row by its key, not the table. Nil for a list.
+	byKey []core.Key
 }
 
 // queryOf is list as the store reads it; each facet takes its schema's
@@ -353,7 +358,8 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 	if t == nil {
 		return res, nil
 	}
-	ordered := l.keyOrdered()
+	keyed := l.q.byKey != nil
+	ordered := !keyed && l.keyOrdered()
 	var passErr error
 	n := 0
 	visit := func(rec *record) bool {
@@ -367,10 +373,16 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 		visit := passErr == nil && (!ordered || len(top.rows) < top.limit)
 		return visit
 	}
-	if ordered {
+	switch {
+	case keyed:
+		err = l.eachKeyed(t, visit)
+		if err != nil {
+			return passResult{}, err
+		}
+	case ordered:
 		l.walkKey(t, visit)
 		res.count = int64(t.Len())
-	} else {
+	default:
 		t.Scan(visit)
 	}
 	if passErr != nil {
@@ -381,6 +393,28 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 		return passResult{}, top.err
 	}
 	return res, nil
+}
+
+// eachKeyed calls visit with the row of each key a keyed read names that t
+// holds, found in O(log n), until visit returns false: a get reads its
+// rows, not the table.
+func (l *lister) eachKeyed(t *tree, visit func(*record) bool) error {
+	for _, key := range l.q.byKey {
+		probe, err := l.def.probe(key)
+		if err != nil {
+			err = fmt.Errorf("quarrymem: table %q: key %s: %w", l.table, core.KeyText(key), err)
+			return err
+		}
+		rec, held := t.Get(probe)
+		if !held {
+			continue
+		}
+		more := visit(rec)
+		if !more {
+			return nil
+		}
+	}
+	return nil
 }
 
 // keyOrdered reports a page whose rows the table's tree holds in walk
