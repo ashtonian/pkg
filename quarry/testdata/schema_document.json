@@ -1,7 +1,7 @@
 {
   "version": 2,
   "resource": "doc_entities",
-  "revision": "d0eb7c3527ebf9e881459749a6329925",
+  "revision": "b67bd79ad3203c07eadebe70162fb3ce",
   "key": [
     "id"
   ],
@@ -71,6 +71,7 @@
           "replace",
           "update"
         ],
+        "number_kind": "int64",
         "relation": {
           "kind": "many_to_many",
           "target": "doc_labels"
@@ -97,7 +98,8 @@
             "operators": [
               "eq",
               "gt"
-            ]
+            ],
+            "number_kind": "int"
           },
           "sku": {
             "name": "sku",
@@ -214,7 +216,8 @@
           "create",
           "replace",
           "update"
-        ]
+        ],
+        "number_kind": "int32"
       },
       "serial": {
         "name": "serial",
@@ -234,7 +237,8 @@
           "create",
           "replace",
           "update"
-        ]
+        ],
+        "number_kind": "int64"
       },
       "status": {
         "name": "status",

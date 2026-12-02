@@ -104,6 +104,12 @@ func (d *Definition[T]) Bind(p *Provider, opts ...BindOption) (*Resource[T], err
 	return r, nil
 }
 
+// RowType identifies the Go row on handles generated from Schema.
+func (d *Definition[T]) RowType() reflect.Type {
+	row := reflect.TypeFor[T]()
+	return row
+}
+
 // Table is the table the definition declares.
 func (d *Definition[T]) Table() string { return d.decl.table }
 

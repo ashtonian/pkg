@@ -2,7 +2,7 @@
   "schema": {
     "version": 2,
     "resource": "conf_patches",
-    "revision": "6112eedef0f7bbbf9b0dad1f0a000021",
+    "revision": "bf65a37d20d48cc8a41f77299faa594c",
     "key": [
       "id"
     ],
@@ -55,6 +55,7 @@
             "replace",
             "update"
           ],
+          "number_kind": "int64",
           "relation": {
             "kind": "many_to_many",
             "target": "conf_tags"

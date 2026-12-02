@@ -69,7 +69,7 @@
     "conf_entities": {
       "version": 2,
       "resource": "conf_entities",
-      "revision": "6c156bfeafdce10b0b8ed6c38648bf09",
+      "revision": "eaf669fc8bcd83f8e41771e9b952f0c3",
       "key": [
         "id"
       ],
@@ -117,7 +117,8 @@
             "operators": [
               "eq",
               "gt"
-            ]
+            ],
+            "number_kind": "uint64"
           },
           "blob": {
             "name": "blob",
@@ -140,7 +141,8 @@
               "lte",
               "in",
               "nin"
-            ]
+            ],
+            "number_kind": "int"
           },
           "created": {
             "name": "created",
@@ -213,7 +215,8 @@
                   "eq",
                   "gt",
                   "lt"
-                ]
+                ],
+                "number_kind": "int"
               },
               "sku": {
                 "name": "sku",
@@ -312,6 +315,7 @@
               "not_null",
               "exists"
             ],
+            "number_kind": "int64",
             "elem": "int",
             "element": {
               "name": "meta.sizes",
@@ -325,7 +329,8 @@
                 "lte",
                 "in",
                 "nin"
-              ]
+              ],
+              "number_kind": "int64"
             }
           },
           "name": {
@@ -413,7 +418,8 @@
             "operators": [
               "eq",
               "lt"
-            ]
+            ],
+            "number_kind": "float64"
           },
           "score": {
             "name": "score",
@@ -421,7 +427,8 @@
             "operators": [
               "gt",
               "lte"
-            ]
+            ],
+            "number_kind": "float64"
           },
           "serial": {
             "name": "serial",
@@ -436,7 +443,8 @@
               "lte",
               "in",
               "nin"
-            ]
+            ],
+            "number_kind": "int64"
           },
           "span": {
             "name": "span",

@@ -170,6 +170,8 @@ The routes are those `quarry/exchange` builds ([routes](../exchange/README.md#ro
 
 The module releases with quarry, at quarry's version, as `quarry/client/quarryclient` does: a client and the server it was generated against share a release. What holds them together across releases is the wire, which both sides' tests pin to the exchanges quarry records, and the schema document's `version`: regenerate when it changes.
 
+The generator reads `RangeFacet` to distinguish range labels from terms, and `NumberKind` to preserve integer widths and unsigned values. Catalogs expose a `FacetField`, `IncludeField` or `ExpandField` only where the schema declares that capability.
+
 ## API reference
 
 - `NewField[T, V]`, `NewOrdered[T, V]`, `NewText[T]`, `NewTime[T]`, `NewArray[T, E]`, `NewOrderedArray[T, E]`, `NewTextArray[T]`, `NewDocument[T, V]`, `NewElements[T, E, V]`, `NewRelation[T, R, K]`, `NewReference[T, R, K]`, `NewGeo[T]`, `NewSortKey[T]`, `NewSortable*` — catalog fields of `T` by name
@@ -244,6 +246,7 @@ The client encodes values with encoding/json and query parameters with `net/url`
 |------|----------------|
 | `doc.go` | Package overview |
 | `filter.go` | `Cond`, `And`, `Or`, `Not`, encoding, `ErrEmptyOr`, `ErrNegatedEmpty`, `ErrOperand` |
+| `query_fields.go` | Typed facet and relation capabilities |
 | `field.go` | `Field`, `Ordered`, `Text`, `Time`, `SortKey` and the sortable variants |
 | `moment.go` | `Moment` (`At`, `Now`, `Ago`, `FromNow`), `ErrSubSecond` |
 | `quoted.go` | `Quoted[T]`, `Quote`, `QuotedScalar`: values of `json:",string"` fields |

@@ -127,6 +127,8 @@ export interface FilterFieldSchema {
   /** The verbs that take the field's value from a client; absent for a field no client writes. */
   writable?: WriteOperation[];
   enum_values?: string[];
+  range_facet?: boolean;
+  number_kind?: string;
   facetable?: boolean;
   searchable?: boolean;
   /** A relation field whose related IDs a list can project (`include`). */
