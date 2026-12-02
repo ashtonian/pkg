@@ -299,7 +299,10 @@ A new push to the branch, from a rebase or Dependabot's next update, needs a new
 CI and `make lint` use the native lint release pinned by version and manifest SHA-256 in
 `.lint-toolchain.lock.json`. The release includes stmtlint, ruleguard and the shared
 configuration. Repository options live in `.lint-overlay.json`. Inspect the composed
-policy with `tools/lint-toolchain effective-config`.
+policy with `tools/lint-toolchain effective-config`. CI installs it with the
+`ashtonian/golangci-lint` action pinned to the same release's tagged commit, so an upgrade
+changes the lock and the action's pin together. Dependabot leaves that action alone: it
+cannot read a `toolchain-v*` tag as a version and would pin the action's default branch.
 
 The filter conformance package keeps its assignable `Now` clock and memoizes its two
 100,000-operand test corpora. The overlay exempts those three declarations from
