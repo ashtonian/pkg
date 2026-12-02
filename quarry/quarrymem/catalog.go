@@ -174,30 +174,51 @@ func typeText(t core.TypeInfo) string {
 // publish a new set; reads load the published set without a lock. It is
 // apart from the rows (store), so a declaration never waits for a writer.
 type catalog struct {
-	mu     sync.Mutex
-	tables atomic.Pointer[map[string]*tableDef]
+	mu    sync.Mutex
+	state atomic.Pointer[catalogState]
+}
+
+// catalogState is one published set of declarations: every table's
+// definition, and the enforced references that name each table's rows.
+type catalogState struct {
+	tables map[string]*tableDef
+	// referencedBy are, by the table whose rows they name, the enforced
+	// belongs-to references the declared resources hold
+	// (backend.Reference.Enforced), each foreign key once, in the order
+	// first declared: as a database holds the migrations' foreign keys, a
+	// later declaration adds to them and removes none.
+	referencedBy map[string][]incomingReference
 }
 
 func newCatalog() *catalog {
 	c := &catalog{}
-	empty := map[string]*tableDef{}
-	c.tables.Store(&empty)
+	empty := &catalogState{tables: map[string]*tableDef{}, referencedBy: map[string][]incomingReference{}}
+	c.state.Store(empty)
 	return c
 }
 
 // table is the named table's definition.
 func (c *catalog) table(name string) (*tableDef, bool) {
-	def, ok := (*c.tables.Load())[name]
+	def, ok := c.state.Load().tables[name]
 	return def, ok
+}
+
+// referencedBy are the enforced references to the named table's rows
+// (catalogState.referencedBy).
+func (c *catalog) referencedBy(table string) []incomingReference {
+	incoming := c.state.Load().referencedBy[table]
+	return incoming
 }
 
 // declare declares res's table and the pair tables of its many-to-many
 // relations, those its filters read and those only its patches write
-// (backend.Declarer), all or none of them.
+// (backend.Declarer), and the enforced references its rows hold, all or
+// none of them.
 func (c *catalog) declare(res *backend.Resource) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	next := maps.Clone(*c.tables.Load())
+	published := c.state.Load()
+	next := maps.Clone(published.tables)
 	decl, err := resourceTable(res)
 	if err != nil {
 		return err
@@ -226,7 +247,20 @@ func (c *catalog) declare(res *backend.Resource) error {
 			next[rel.JoinTable] = merged
 		}
 	}
-	c.tables.Store(&next)
+	// Clip keeps an append from writing into the published set's arrays.
+	referencedBy := maps.Clone(published.referencedBy)
+	for _, ref := range res.References {
+		if !ref.Enforced {
+			continue
+		}
+		in := incomingReference{owner: res.Table, tenant: res.Tenant, ref: ref}
+		held := slices.ContainsFunc(referencedBy[ref.Table], in.same)
+		if held {
+			continue
+		}
+		referencedBy[ref.Table] = append(slices.Clip(referencedBy[ref.Table]), in)
+	}
+	c.state.Store(&catalogState{tables: next, referencedBy: referencedBy})
 	return nil
 }
 

@@ -156,7 +156,7 @@ func newKeyTypeResources[O, C, T, G any](t *testing.T, p *quarry.Provider) ktRes
 		quarry.Related(owners, "targets", quarry.ManyToMany(targets,
 			quarry.Junction{Table: "kt_pairs", Source: []string{"owner_id"}, Target: []string{"target_id"}, Tenant: "tenant_id"},
 			quarry.Indexed(), quarry.Includable(), quarry.Writable(), quarry.Expandable())),
-		quarry.Related(children, "owner", quarry.BelongsTo(owners, "owner_id", quarry.Expandable())),
+		quarry.Related(children, "owner", quarry.BelongsTo(owners, "owner_id", quarry.Expandable(), quarry.Unenforced())),
 	)
 	bound := quarrytest.BindModel(t, model, p)
 	grid := quarry.MustNew[G](p, "kt_grid", tenant, quarry.PrimaryKey("a", "b"))

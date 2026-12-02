@@ -83,7 +83,7 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 					return refused
 				}
 			}
-			changed, unchanged, err := u.apply(update, targets, req.Options.SkipUnchanged, -1)
+			changed, unchanged, err := u.apply(ctx, update, targets, req.Options.SkipUnchanged, -1)
 			if err != nil {
 				return err
 			}
@@ -311,13 +311,13 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 		if err != nil {
 			return err
 		}
-		err = runStage(ctx, op, core.StageOwner, "", func(_ context.Context, span backend.StageSpan) error {
+		err = runStage(ctx, op, core.StageOwner, "", func(ctx context.Context, span backend.StageSpan) error {
 			var changed []*record
 			for i, rec := range found {
 				if rec == nil {
 					continue
 				}
-				written, _, applyErr := u.apply(updates[i], []*record{rec}, req.Options.SkipUnchanged, i)
+				written, _, applyErr := u.apply(ctx, updates[i], []*record{rec}, req.Options.SkipUnchanged, i)
 				if applyErr != nil {
 					return applyErr
 				}
@@ -464,8 +464,11 @@ func (u *updater) target(where filter.CompiledFilter, key core.Key) (*record, er
 // those it left, which are every target when it assigns no column. A
 // target the patch does not apply to is the patch's refusal (refuse), a
 // *core.Error; a stored value the patch cannot read fails the owner
-// part.
-func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnchanged bool, row int) (changed, unchanged []*record, err error) {
+// part. Once every row is written, a row naming no row through an
+// enforced reference is refused (holdReferences), and so is a row others
+// name by unique columns the update rewrote (restrictRewritten), by row,
+// the write's index of the batch row, -1 for none.
+func (u *updater) apply(ctx context.Context, update *patch.ComposedPatch, targets []*record, skipUnchanged bool, row int) (changed, unchanged []*record, err error) {
 	if !update.Assigns() || len(targets) == 0 {
 		return nil, targets, nil
 	}
@@ -521,6 +524,14 @@ func (u *updater) apply(update *patch.ComposedPatch, targets []*record, skipUnch
 	t := u.w.mutable(u.def)
 	for _, rec := range changed {
 		t.Set(rec)
+	}
+	err = u.w.holdReferences(u.db.catalog, u.res, u.def, changed, replaced, func(int) int { return row })
+	if err != nil {
+		return nil, nil, err
+	}
+	err = u.restrictRewritten(ctx, replaced, changed)
+	if err != nil {
+		return nil, nil, err
 	}
 	return changed, unchanged, nil
 }

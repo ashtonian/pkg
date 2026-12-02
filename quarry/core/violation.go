@@ -61,6 +61,11 @@ type ConstraintError struct {
 	// and where the database reports none (SQLite's foreign keys and
 	// undeclared unique indexes).
 	Constraint string
+	// Relation is the belongs-to whose reference the write broke, where
+	// the provider holds references itself (the memory provider): a row
+	// naming no target row, or a delete or update of a row others name.
+	// Empty where the database's foreign key refused the write.
+	Relation string
 	// Columns are the constraint's columns: a declared unique
 	// constraint's or the key's, in their declared order; otherwise those
 	// the database reports, nil where it reports none.
@@ -94,11 +99,14 @@ func (e *ConstraintError) Error() string {
 	return msg
 }
 
-// described is the constraint's name and columns, as much of either as is
-// known.
+// described is the constraint's name, or its relation's, and its columns,
+// as much of either as is known.
 func (e *ConstraintError) described() string {
 	name := e.Constraint
-	if name == "" {
+	switch {
+	case name == "" && e.Relation != "":
+		name = "of relation " + strconv.Quote(e.Relation)
+	case name == "":
 		name = "(unnamed)"
 	}
 	if len(e.Columns) == 0 {

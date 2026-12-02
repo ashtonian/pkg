@@ -155,6 +155,16 @@ quarry: owners: declares OnDelete(Cascade) of relation "kids", which table kids 
 
 Declare the rule the foreign key carries out, change the key's `ON DELETE` in a migration, or, for rows meant to outlive their owner over a table with no foreign key, declare `quarry.OnDelete(quarry.Orphan)`. On SQLite open the database with foreign keys enforced (`quarrysql.Open` does; `_pragma=foreign_keys(1)` for `quarrysql.New`).
 
+It refuses a belongs-to the table's foreign keys contradict ([references](writes.md#references)). An enforced one needs a foreign key from its columns to the columns it references, paired in any order, with the tenant columns paired too when both tables are tenant-scoped and the relation is not `PolicyScoped`, on a connection that enforces it; its `ON DELETE` must restrict unless a has-many over the same columns declares the rule, which the has-many's own check then holds. An `Unenforced` one must have no foreign key covering its columns that the connection enforces. The refusal is a `*DeclarationError` whose `Table` is the belongs-to's table:
+
+```
+quarry: products: declares BelongsTo(suppliers, "supplier_id") of relation "supplier", which table products does not hold: no foreign key of it references suppliers (id, tenant_id) from (supplier_id, tenant_id); its foreign key products_supplier (supplier_id) REFERENCES suppliers (id) ON DELETE NO ACTION
+quarry: readings: declares BelongsTo(sensors, "sensor_id", Unenforced()) of relation "sensor", which table readings does not hold: its foreign key readings_sensor (sensor_id) REFERENCES sensors (id) ON DELETE NO ACTION; Unenforced declares a relation the schema enforces no foreign key of
+quarry: products: declares BelongsTo(suppliers, "supplier_id") of relation "supplier", which table products does not hold: its foreign key products_supplier (tenant_id, supplier_id) REFERENCES suppliers (tenant_id, id) ON DELETE CASCADE; a delete of a row it names is restricted unless a has-many over its columns declares the OnDelete the key carries out
+```
+
+Add the foreign key in a migration, pairing the tenant columns, which needs a unique constraint over the target's `(tenant_id, id)`; declare the has-many whose `OnDelete` the key's `ON DELETE` carries out; or, for a reference the schema does not hold, declare `quarry.Unenforced()`.
+
 | Outcome | Error | Cached | The next `Check` or request |
 |---|---|---|---|
 | The resource agrees | none | Yes | Reads nothing: a request's check is one atomic load |

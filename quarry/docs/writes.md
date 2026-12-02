@@ -1,6 +1,6 @@
 # Writes
 
-A resource's writes are declared once ([definitions and writes](schema-configuration.md#definitions-and-writes)): who writes each field, where a created row's key comes from, the lifecycle columns, the defaults, the unique constraints and the row bounds. Each write is held to the scope a list in the same scope reads: the tenant, live rows and the policy. This guide covers creates, replaces, deletes, restores and concurrency; updates are in [resource updates](patches.md#resource-updates).
+A resource's writes are declared once ([definitions and writes](schema-configuration.md#definitions-and-writes)): who writes each field, where a created row's key comes from, the lifecycle columns, the defaults, the unique constraints and the row bounds. Each write is held to the scope a list in the same scope reads: the tenant, live rows and the policy. This guide covers creates, replaces, deletes, restores, the rows a belongs-to names, and concurrency; updates are in [resource updates](patches.md#resource-updates).
 
 ## Creates
 
@@ -186,6 +186,7 @@ quarry.Related(owners, "devices", quarry.HasMany(devices, "owner_id", quarry.OnD
 - The SQL providers leave each rule to the schema, which the [catalog check](operations.md#the-catalog-check) holds to it, the default as a declared rule. `Restrict`, `Cascade` and `SetNull` need a foreign key from the relation's columns to the owner's whose `ON DELETE` carries the rule out (`RESTRICT` or `NO ACTION`, `CASCADE`, `SET NULL`), on a connection that enforces it; `Orphan` needs none the connection enforces. A has-many over a table with no such foreign key is therefore refused until it declares `OnDelete(quarry.Orphan)` or the migration adds the key, so a delete does the same on every provider. `quarrysql.Open` has every SQLite connection enforce foreign keys (`PRAGMA foreign_keys`), which SQLite leaves off; a database the application opens for `quarrysql.New` sets `_pragma=foreign_keys(1)` itself.
 - The memory provider enforces no foreign key of its own, so it carries out each has-many's rule itself, whatever the related row's tenant or deleted column, as a database's foreign key would; for `Orphan` it does nothing. A row it cascades into loses its `Writable` pairs as a hard delete of it would; on a SQL provider those pairs are the pair table's foreign key's. Its `ConstraintError` names the relation's columns, PostgreSQL's and CockroachDB's the foreign key, and SQLite's neither.
 - `OnDelete` is a has-many's alone: a belongs-to's owner is the row holding the foreign key, and a hard delete removes a `Writable` many-to-many's pairs itself. `SetNull` needs foreign key columns that hold NULL.
+- A belongs-to restricts a hard delete of the row it names on its own, as its foreign key does, unless a has-many over the same columns declares the rule ([references](#references)).
 - A soft delete applies no rule: the row is still there.
 
 ### Statements and transaction
@@ -224,6 +225,28 @@ res, err := devices.Restore(ctx, quarry.ByID(id), quarry.Scope{Tenant: tenantID}
 - It runs in one transaction, or under a savepoint of the one the resource runs in, as an update under `SkipUnchanged`: `current` reads the target's rows under their lock, and `owner` writes those it restores. Its stages run under `quarry.OperationRestore`, and it needs no executor operation of its own.
 
 `BuildRestore(target, scope, opts...)` composes the restore as `Restore` does and returns the `*quarry.UpdatePlan` it runs, for an application that runs the statements itself ([building an update](patches.md#resource-updates)): `Current`, then `Owner`, in one transaction. `Describe` lists its stages under `OperationRestore`. It compiles SQL, so the memory provider refuses it (`ErrUnsupported`), and on CockroachDB it refuses a resource no catalog read has found yet (`ErrCatalogUnchecked`). Its other refusals are `Restore`'s.
+
+## References
+
+A belongs-to names a row of its target: `quarry.BelongsTo(suppliers, "supplier_id")` declares that each product's `supplier_id` names a supplier, as the schema's foreign key holds it. Every write is held to it on every provider: a create, a replace, an update and each of their batches.
+
+```go
+quarry.Related(products, "supplier", quarry.BelongsTo(suppliers, "supplier_id"))
+quarry.Related(readings, "sensor", quarry.BelongsTo(sensors, "sensor_id", quarry.Unenforced())) // kept after the sensor goes
+```
+
+- A row whose columns name no row of the target is refused with a `*quarry.ConstraintError` of kind `ConstraintReference`, coded E2099 (`quarry.ECodeReferenceViolated`), which `exchange.Problem` answers 409, and nothing of its batch is written.
+- When both resources are tenant-scoped and the relation is not `PolicyScoped`, the row named must be the writer's tenant's: a product naming another tenant's supplier is refused as one naming none. Otherwise the row named need only exist: a `Global` resource's row, or a `PolicyScoped` relation's, whose rows the server's policy shares across tenants.
+- A NULL in any of the columns names no row and is written, as a foreign key's `MATCH SIMPLE` holds it. A soft-deleted target row still exists, so a row may name it.
+- An update or a replace that leaves the columns as they were does not look the row up again.
+- A hard delete of a row another row names is refused the same way, unless a has-many over the same columns, the belongs-to's inverse, declares the `OnDelete` that carries it out ([pairs and the rows that reference a row](#pairs-and-the-rows-that-reference-a-row)). So is an update that rewrites the columns a row names, where they are a `Unique`'s rather than the key, unless another row holds the old values.
+
+The columns a belongs-to references, the target's key or its `References` columns, must be the target's key or a `quarry.Unique` it declares, since a foreign key references a unique key; `NewModel` refuses any other.
+
+- The SQL providers leave the reference to the schema's foreign key, which the [catalog check](operations.md#the-catalog-check) holds to the declaration: one from the belongs-to's columns to the referenced ones, the tenant columns paired too where the tenant is held, on a connection that enforces it, whose `ON DELETE` restricts (`NO ACTION` or `RESTRICT`) unless the inverse has-many declares the rule it carries out.
+- The memory provider holds no foreign key, so it holds each reference itself, through the target's key or the declared `Unique`'s index, once the write's rows are stored, as a foreign key checks a statement once it ends. Its `ConstraintError` names the relation (`Relation`), its columns and the batch row (`Index`, -1 for a write by target); PostgreSQL's and CockroachDB's name the foreign key, and SQLite's neither. A hard delete scans the tables that reference the target, as a has-many's `OnDelete` does.
+
+`quarry.Unenforced()` declares a belongs-to the schema holds no foreign key of, such as a reading kept after its sensor goes, or a reference the application reconciles later: every provider writes whatever the row names, and deletes a row others name, and the catalog check refuses a foreign key that covers its columns. The has-many over the same columns, where the model declares one, must agree: an enforced belongs-to's declares a rule other than `Orphan`, and an `Unenforced` one's declares `OnDelete(quarry.Orphan)`. `NewModel` refuses a disagreement, so a model states each relation's enforcement once.
 
 ## Concurrency
 

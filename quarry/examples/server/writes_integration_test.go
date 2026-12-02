@@ -179,7 +179,9 @@ func TestServer_BatchCreateAndDelete(t *testing.T) {
 
 // A write reaches only the principal's tenant's products, as a read does,
 // and its body is held to the role's write policy and to what each member
-// lets a body write: the supplier is named once, at creation.
+// lets a body write: the supplier is named once, at creation, and must be
+// one of the tenant's, which the foreign key holds on a SQL provider and
+// the memory provider holds itself.
 func TestServer_WritesAreHeldToTheTenantRoleAndFields(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		srv := b.server(t)
@@ -209,5 +211,14 @@ func TestServer_WritesAreHeldToTheTenantRoleAndFields(t *testing.T) {
 		versioned := exchangeRow(t, srv, http.MethodPost, "/api/products", `{"id":"p18","supplier_id":"s01","name":"Lamp","category":"home","price":5,"version":7}`, nil)
 		assert.Equal(t, http.StatusUnprocessableEntity, versioned.status, "%s", versioned.body)
 		assert.Equal(t, client.CodeMemberNotWritable, errorCode(t, versioned), "quarry writes the version")
+
+		for _, supplier := range []string{"s04", "s99"} {
+			body := `{"id":"p19","supplier_id":"` + supplier + `","name":"Lamp","category":"home","price":5}`
+			unnamed := exchangeRow(t, srv, http.MethodPost, "/api/products", body, nil)
+			assert.Equal(t, http.StatusConflict, unnamed.status, "%s: %s", supplier, unnamed.body)
+			assert.Equal(t, client.CodeReferenceViolated, errorCode(t, unnamed), "%s is no supplier of acme's", supplier)
+		}
+		absent := exchangeRow(t, srv, http.MethodGet, "/api/products/p19", "", nil)
+		assert.Equal(t, http.StatusNotFound, absent.status, "nothing of a refused create is written")
 	})
 }

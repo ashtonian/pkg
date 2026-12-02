@@ -157,6 +157,73 @@ func TestNewModel_RefusesADeleteRuleItCannotCarryOut(t *testing.T) {
 	assert.False(t, restricted.OnDeleteDeclared)
 }
 
+// Unenforced is a belongs-to's, the counterpart of a has-many's
+// OnDelete(Orphan). An enforced belongs-to references a key a foreign key
+// can: the target's key or a unique constraint it declares. A has-many
+// over the same columns pairs with it, and the two agree on whether the
+// schema enforces their foreign key.
+func TestNewModel_HoldsABelongsToToItsForeignKey(t *testing.T) {
+	devices := quarry.MustDefine[quarrytest.RelDevice]("devices", quarry.TenantColumn("tenant_id"))
+	commands := quarry.MustDefine[quarrytest.RelCommand]("commands", quarry.TenantColumn("tenant_id"))
+	named := quarry.MustDefine[quarrytest.RelDevice]("devices", quarry.TenantColumn("tenant_id"), quarry.Unique("devices_name", "name"))
+	inverse := func(onDelete ...quarry.RelationOption) quarry.ModelRelation {
+		related := quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", onDelete...))
+		return related
+	}
+	for name, tc := range map[string]struct {
+		rels []quarry.ModelRelation
+		want string
+	}{
+		"Unenforced on a has-many": {
+			rels: []quarry.ModelRelation{inverse(quarry.Unenforced())},
+			want: `quarry: devices: relation "commands": Unenforced declares a belongs-to the schema holds no foreign key of; a has-many declares OnDelete(Orphan)`,
+		},
+		"Unenforced on a many-to-many": {
+			rels: []quarry.ModelRelation{quarry.Related(devices, "pairs", quarry.ManyToMany(commands, quarry.Through("device_commands", "device_id", "command_id"), quarry.Unenforced()))},
+			want: `quarry: devices: relation "pairs": Unenforced declares a belongs-to the schema holds no foreign key of; quarry writes a many-to-many's pairs`,
+		},
+		"an enforced belongs-to of a column no constraint holds unique": {
+			rels: []quarry.ModelRelation{quarry.Related(commands, "device", quarry.BelongsTo(devices, "status", quarry.References("name")))},
+			want: `quarry: commands: relation "device" references devices (name), which is neither its key nor a unique constraint it declares (Unique); a foreign key references a unique key: declare it, or declare the relation Unenforced`,
+		},
+		"an enforced belongs-to and an Orphan has-many": {
+			rels: []quarry.ModelRelation{quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id")), inverse(quarry.OnDelete(quarry.Orphan))},
+			want: `quarry: commands: relation "device" is enforced, and devices's has-many "commands" over its columns declares OnDelete(Orphan), a relation the schema enforces no foreign key of: declare the belongs-to Unenforced, or the has-many's OnDelete as the foreign key carries it out`,
+		},
+		"an Unenforced belongs-to and the default has-many": {
+			rels: []quarry.ModelRelation{inverse(), quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id", quarry.Unenforced()))},
+			want: `quarry: commands: relation "device" is Unenforced, and devices's has-many "commands" over its columns declares OnDelete(Restrict), which a foreign key carries out: declare the has-many OnDelete(Orphan), or the belongs-to enforced`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := quarry.NewModel(tc.rels...)
+			require.EqualError(t, err, tc.want)
+		})
+	}
+
+	for name, rels := range map[string][]quarry.ModelRelation{
+		"an Unenforced belongs-to of a column no constraint holds unique": {quarry.Related(commands, "device", quarry.BelongsTo(devices, "status", quarry.References("name"), quarry.Unenforced()))},
+		"an enforced belongs-to of a declared unique constraint":          {quarry.Related(commands, "device", quarry.BelongsTo(named, "status", quarry.References("name")))},
+		"an Unenforced belongs-to and an Orphan has-many":                 {quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id", quarry.Unenforced())), inverse(quarry.OnDelete(quarry.Orphan))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := quarry.NewModel(rels...)
+			require.NoError(t, err)
+		})
+	}
+
+	model, err := quarry.NewModel(quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id")), inverse(quarry.OnDelete(quarry.Cascade)))
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, onPostgres)
+	device := quarry.Of(bound, commands).FilterSchema().Fields["device"].Relation
+	assert.True(t, device.Inverse, "the has-many over its columns is its inverse")
+	assert.False(t, device.Unenforced)
+	alone, err := quarry.NewModel(quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id")))
+	require.NoError(t, err)
+	bound = quarrytest.BindModel(t, alone, onPostgres)
+	assert.False(t, quarry.Of(bound, commands).FilterSchema().Fields["device"].Relation.Inverse, "no has-many")
+}
+
 type hiddenRegionOwner struct {
 	ID       string `json:"id"       db:"id"       quarry:"filter,sort"`
 	Region   string `json:"-"        db:"region"`

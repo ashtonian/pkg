@@ -102,6 +102,28 @@ func (u uniqueDef) holder(index *tree, entry *record) bool {
 	return held
 }
 
+// rowKey is the key of the row whose values of u's columns are values, in
+// its order, found in index, u's index; false when no row holds them.
+func (u uniqueDef) rowKey(index *tree, values []core.Scalar) ([]core.Scalar, bool) {
+	probe := &record{keys: values}
+	var key []core.Scalar
+	index.Descend(probe, func(found *record) bool {
+		if len(found.keys) <= len(values) {
+			return false
+		}
+		for i, v := range values {
+			order := core.OrderScalars(found.keys[i], v)
+			if order != 0 {
+				return false
+			}
+		}
+		key = found.keys[len(values):]
+		return false
+	})
+	held := key != nil
+	return key, held
+}
+
 // violation is the *core.ConstraintError of a write to def's table that
 // u holds the values of already, by the write's row index, -1 when it
 // has none.

@@ -114,15 +114,21 @@ const (
 	// conflict with it, or with the key, reported alike by every provider,
 	// and its declaration checked against the catalog.
 	UniqueConstraints Capability = "Unique constraints and conflicts (`quarry.Unique`, `quarry.ErrConflict`)"
-	Tenants           Capability = "Tenants (`quarry.TenantColumn`)"
-	SoftDeletes       Capability = "Soft-deleted rows (`quarry.DeletedColumn`)"
-	FieldPolicies     Capability = "Field policies (`filter.PolicyConstraint`)"
-	Memberships       Capability = "Membership policies"
-	RawPolicies       Capability = "Raw SQL policies (`filter.PolicyConstraint.RawSQL`)"
-	ProviderTx        Capability = "The provider's (`Provider.Begin`, `Resource.In`)"
-	ApplicationTx     Capability = "The application's own (`quarrysql.Tx`, `quarrypgx.Tx`, `quarrycrdb.Tx`, `quarrymem.Tx`)"
-	LockingReads      Capability = "Locking reads (`quarry.ForUpdate`)"
-	Transact          Capability = "Transactions run again on a serialization failure (`Provider.Transact`)"
+	// References is a belongs-to's foreign key: a write naming no row of
+	// the target, or another tenant's, refused, and a hard delete of a row
+	// one names restricted, by the schema's foreign key on a SQL provider,
+	// held to the declaration by the catalog check, and by the provider
+	// itself on memory.
+	References    Capability = "The rows a belongs-to names held to exist, in the writer's tenant (`quarry.BelongsTo`, `quarry.Unenforced`)"
+	Tenants       Capability = "Tenants (`quarry.TenantColumn`)"
+	SoftDeletes   Capability = "Soft-deleted rows (`quarry.DeletedColumn`)"
+	FieldPolicies Capability = "Field policies (`filter.PolicyConstraint`)"
+	Memberships   Capability = "Membership policies"
+	RawPolicies   Capability = "Raw SQL policies (`filter.PolicyConstraint.RawSQL`)"
+	ProviderTx    Capability = "The provider's (`Provider.Begin`, `Resource.In`)"
+	ApplicationTx Capability = "The application's own (`quarrysql.Tx`, `quarrypgx.Tx`, `quarrycrdb.Tx`, `quarrymem.Tx`)"
+	LockingReads  Capability = "Locking reads (`quarry.ForUpdate`)"
+	Transact      Capability = "Transactions run again on a serialization failure (`Provider.Transact`)"
 	// RowTags is a row's state named for its ETag: alike for every read
 	// of one state on every provider, and by the keys the scope relates.
 	RowTags Capability = "Row tags (`rowtag.Version`, `rowtag.Digest`, an application's `exchange.Tagger`)"
@@ -263,6 +269,7 @@ func capabilityTables() []capabilityTable {
 			{capability: Versions},
 			{capability: WriteLimits},
 			{capability: UniqueConstraints},
+			{capability: References},
 		}...)},
 		{name: "capabilities-scopes", header: "Scope", rows: []capabilityRow{
 			{capability: Tenants},

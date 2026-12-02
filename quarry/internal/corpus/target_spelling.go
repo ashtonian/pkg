@@ -150,7 +150,7 @@ func relationReadsTargetKeySpellings(t *testing.T, engine Engine) {
 				model := quarry.MustModel(
 					quarry.Related(ownersDef, "tags", quarry.ManyToMany(tags, quarry.Through("spelled_owner_tags", "owner_id", "tag_id"),
 						quarry.Includable(), quarry.Facetable(), quarry.Expandable(), quarry.ExpandLimit(2))),
-					quarry.Related(notesDef, "tag", quarry.BelongsTo(tags, "tag_id", quarry.Expandable())),
+					quarry.Related(notesDef, "tag", quarry.BelongsTo(tags, "tag_id", quarry.Expandable(), quarry.Unenforced())),
 				)
 				bound := quarrytest.BindModel(t, model, p)
 				owners := quarry.Of(bound, ownersDef)

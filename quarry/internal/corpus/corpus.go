@@ -91,6 +91,7 @@ func sqlCases() []sqlCase {
 		{name: "CatalogCheck_ReadsOnlyWhatIsNew", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogIncremental},
 		{name: "CatalogCheck_RefusesWhatTheSchemaContradicts", only: []Kind{Postgres, Cockroach}, run: catalogRefusals},
 		{name: "CatalogCheck_RefusesAUniqueTheSchemaLacks", only: []Kind{SQLite, Postgres, Cockroach}, covers: []Capability{UniqueConstraints}, run: catalogUniqueRefusals},
+		{name: "CatalogCheck_HoldsTheReferences", only: []Kind{SQLite, Postgres, Cockroach}, covers: []Capability{References}, run: catalogHoldsTheReferences},
 		{name: "CatalogCheck_RetriesAFailedRead", only: []Kind{Postgres, Cockroach}, run: catalogRetry},
 
 		{name: "BuildBaseConstraints_FailClosedWithoutATenant", run: buildBaseConstraintsFailClosedWithoutATenant},
@@ -153,6 +154,10 @@ func sqlCases() []sqlCase {
 		{name: "Insert_ReturnsTheRows", run: insertReturnsTheRows},
 		{name: "Insert_StoresEveryKind", sqlOnly: "compares the stored row an insert writes with the fixture's own insert, read by SQL", run: insertStoresEveryKind},
 		{name: "Update_UniqueConflicts", covers: []Capability{UniqueConstraints}, run: updateUniqueConflicts},
+		{name: "References_HoldTheRowsTheyName", covers: []Capability{References, Tenants}, run: referencesHoldTheRowsTheyName},
+		{name: "References_RestrictTheRowsTheyName", covers: []Capability{References, DeleteRules}, run: referencesRestrictTheRowsTheyName},
+		{name: "References_PolicyScopedNamesAnyTenantsRow", covers: []Capability{References}, run: referencesPolicyScopedNamesAnyTenantsRow},
+		{name: "References_UnenforcedWritesAnyRow", covers: []Capability{References}, run: referencesUnenforcedWritesAnyRow},
 		{name: "WriteStages", run: writeStages},
 		{name: "Writes_InTheCallersTransaction", run: writesInTheCallersTransaction},
 

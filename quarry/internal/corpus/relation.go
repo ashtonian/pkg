@@ -250,10 +250,10 @@ func crxResources(t *testing.T, p *quarry.Provider) crxGraph {
 	writable := slices.Concat(all, []quarry.RelationOption{quarry.Writable()})
 	model, err := quarry.NewModel(
 		quarry.Related(bins, "stock", quarry.HasMany(stock, "warehouse_id", orphans...)),
-		quarry.Related(stock, "bin", quarry.BelongsTo(bins, "warehouse_id", quarry.Expandable())),
+		quarry.Related(stock, "bin", quarry.BelongsTo(bins, "warehouse_id", quarry.Expandable(), quarry.Unenforced())),
 		quarry.Related(stock, "moves", quarry.HasMany(moves, key, orphans...)),
 		quarry.Related(stock, "tags", quarry.ManyToMany(tags, quarry.Through("crx_stock_tags", key, "tag_id"), writable...)),
-		quarry.Related(moves, "stock", quarry.BelongsTo(stock, key, quarry.Expandable())),
+		quarry.Related(moves, "stock", quarry.BelongsTo(stock, key, quarry.Expandable(), quarry.Unenforced())),
 		quarry.Related(tags, "stock", quarry.ManyToMany(stock, quarry.Through("crx_stock_tags", "tag_id", key), writable...)),
 	)
 	require.NoError(t, err)
@@ -1092,7 +1092,7 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r quarrytest.RelResour
 	// A second resource over the assets table relates each asset to its
 	// parent through the policy, so the target is the owner's own table.
 	assetsDef := quarry.MustDefine[quarrytest.RelAsset]("assets", quarry.TenantColumn("tenant_id"))
-	assetsModel := quarry.MustModel(quarry.Related(assetsDef, "parent", quarry.BelongsTo(assetsDef, "parent_id", quarry.PolicyScoped())))
+	assetsModel := quarry.MustModel(quarry.Related(assetsDef, "parent", quarry.BelongsTo(assetsDef, "parent_id", quarry.PolicyScoped(), quarry.Unenforced())))
 	boundAssets := quarrytest.BindModel(t, assetsModel, r.Assets.Provider())
 	assets := quarry.Of(boundAssets, assetsDef)
 	t.Run("aliased relation filter", func(t *testing.T) {

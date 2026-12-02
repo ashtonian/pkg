@@ -366,7 +366,7 @@ func TestEveryExecMode_CitextAndDomainColumns(t *testing.T) {
 			handleDef := quarry.MustDefine[handle]("handles")
 			model := quarry.MustModel(
 				quarry.Related(people, "handles", quarry.HasMany(handleDef, "person_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))),
-				quarry.Related(people, "mentor", quarry.BelongsTo(people, "mentor_id")),
+				quarry.Related(people, "mentor", quarry.BelongsTo(people, "mentor_id", quarry.Unenforced())),
 			)
 			bound := quarrytest.BindModel(t, model, p)
 			r := quarry.Of(bound, people)

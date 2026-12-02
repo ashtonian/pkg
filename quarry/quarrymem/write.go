@@ -68,6 +68,10 @@ func (e executor) Insert(ctx context.Context, req backend.InsertRequest, sink ba
 					return err
 				}
 			}
+			err := w.holdReferences(e.db.catalog, res, def, records, nil, func(i int) int { return i })
+			if err != nil {
+				return err
+			}
 			span.SetRows(int64(len(records)))
 			r, err := newRows(def, res.Columns, records)
 			if err != nil {

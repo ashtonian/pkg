@@ -692,16 +692,21 @@ func (c *catalog) answer(claim catalogClaim) (again bool, err error) {
 
 // checkSubject is what a resource's check reads and judges: the tables its
 // statements name, the columns of them they name, the
-// unique constraints it declares of its own table, and what deleting its
-// rows does to its has-many relations' rows.
+// unique constraints it declares of its own table, what deleting its
+// rows does to its has-many relations' rows, and the rows its rows name.
 type checkSubject struct {
-	table   string
+	table string
+	// tenant is the table's tenant column, "" for none.
+	tenant  string
 	tables  []checkedTable
 	columns []checkedColumn
 	unique  []backend.Unique
 	// children are the resource's has-many relations, by field, whose
 	// OnDelete the foreign keys of their tables hold.
 	children map[string]*core.RelationSchema
+	// parents are its belongs-to relations, whose foreign keys its table
+	// holds, or holds none of when Unenforced.
+	parents []backend.Reference
 }
 
 // checkedTable is a table a resource's statements name: its own, or a
@@ -726,7 +731,7 @@ type checkedColumn struct {
 // an expression, and the key columns of each relation's pair or target
 // table, which its statements compare and order by.
 func checkSubjectOf(desc *backend.Resource) checkSubject {
-	s := checkSubject{table: desc.Table, unique: desc.Unique}
+	s := checkSubject{table: desc.Table, tenant: desc.Tenant, unique: desc.Unique, parents: desc.References}
 	computed := map[string]bool{}
 	if desc.Schema != nil {
 		for _, c := range desc.Schema.Computed {
@@ -826,7 +831,13 @@ func (s checkSubject) judge(resource string, read backend.CatalogRead) (*checkVe
 		}
 	}
 	for _, field := range slices.Sorted(maps.Keys(s.children)) {
-		refusal := onDeleteRefusal(resource, s.table, field, s.children[field], read)
+		refusal := onDeleteRefusal(resource, s.table, s.tenant, field, s.children[field], read)
+		if refusal != nil {
+			refusals = append(refusals, refusal)
+		}
+	}
+	for _, ref := range s.parents {
+		refusal := referenceRefusal(resource, s.table, s.tenant, ref, read)
 		if refusal != nil {
 			refusals = append(refusals, refusal)
 		}
@@ -840,19 +851,29 @@ func (s checkSubject) judge(resource string, read backend.CatalogRead) (*checkVe
 // the foreign keys read found of rel's JoinTable do not carry out; nil
 // when they do, or when read judged no constraint of the table. A foreign
 // key references the owner when it references owner's rel.OwnerColumns
-// from rel.SourceColumns, paired in any order. Restrict, Cascade and
-// SetNull need one, on a connection that enforces it, whose ON DELETE is
-// the rule's: NO ACTION or RESTRICT, CASCADE, SET NULL. Orphan needs none
-// the connection enforces, since any would act on the rows.
-func onDeleteRefusal(resource, owner, field string, rel *core.RelationSchema, read backend.CatalogRead) error {
+// from rel.SourceColumns, paired in any order, and, when both tables are
+// tenant-scoped, may pair the related table's tenant column with the
+// owner's (ownerTenant) beside them. Restrict, Cascade and SetNull need
+// one, on a connection that enforces it, whose ON DELETE is the rule's:
+// NO ACTION or RESTRICT, CASCADE, SET NULL. Orphan needs none the
+// connection enforces from the relation's columns, whatever else it
+// pairs, since any would act on the rows.
+func onDeleteRefusal(resource, owner, ownerTenant, field string, rel *core.RelationSchema, read backend.CatalogRead) error {
 	constraints, judged := read.Constraints[rel.JoinTable]
 	if !judged {
 		return nil
 	}
 	ownerColumns := rel.OwnerColumns()
-	var references []backend.ForeignKey
+	tenantColumns, tenantReferenced := withTenantPair(rel.SourceColumns, ownerColumns, rel.TenantColumn, ownerTenant)
+	var references, covering []backend.ForeignKey
 	for _, fk := range constraints.Foreign {
-		if fk.Referenced == owner && samePairs(fk.Columns, fk.ReferencedColumns, rel.SourceColumns, ownerColumns) {
+		if fk.Referenced != owner || !coversPairs(fk.Columns, fk.ReferencedColumns, rel.SourceColumns, ownerColumns) {
+			continue
+		}
+		covering = append(covering, fk)
+		declared := samePairs(fk.Columns, fk.ReferencedColumns, rel.SourceColumns, ownerColumns)
+		tenanted := samePairs(fk.Columns, fk.ReferencedColumns, tenantColumns, tenantReferenced)
+		if declared || tenanted {
 			references = append(references, fk)
 		}
 	}
@@ -863,8 +884,11 @@ func onDeleteRefusal(resource, owner, field string, rel *core.RelationSchema, re
 	refusal := &DeclarationError{Resource: resource, Table: rel.JoinTable, Declared: declared}
 	orphans := rel.OnDelete == core.DeleteOrphan
 	switch {
-	case orphans && (len(references) == 0 || read.ForeignKeysUnenforced):
+	case orphans && (len(covering) == 0 || read.ForeignKeysUnenforced):
 		return nil
+	case orphans:
+		refusal.Database = "its foreign key " + describeForeignKeys(covering)
+		return refusal
 	case len(references) == 0:
 		refusal.Database = fmt.Sprintf("no foreign key of its references %s (%s) from (%s); OnDelete(Orphan) declares a relation the schema enforces none of",
 			owner, strings.Join(ownerColumns, ", "), strings.Join(rel.SourceColumns, ", "))
@@ -873,15 +897,122 @@ func onDeleteRefusal(resource, owner, field string, rel *core.RelationSchema, re
 		refusal.Database = "the connection enforces no foreign key (PRAGMA foreign_keys is off)"
 		return refusal
 	}
-	described := make([]string, len(references))
-	for i, fk := range references {
+	for _, fk := range references {
 		if carriesOut(rel.OnDelete, fk.OnDelete) {
 			return nil
 		}
+	}
+	refusal.Database = "its foreign key " + describeForeignKeys(references)
+	return refusal
+}
+
+// referenceRefusal is the *DeclarationError of ref, a belongs-to of
+// resource's table owner, whose tenant column is ownerTenant, that the
+// foreign keys read found of owner do not hold; nil when they do, or when
+// read judged no constraint of the table. An enforced reference needs a
+// foreign key the connection enforces that references ref.Table's
+// Referenced columns from its Columns, paired in any order, and pairs the
+// tenant columns too when the reference holds the tenant (ref.Tenant),
+// so the schema refuses what the memory provider refuses; without the
+// inverse has-many, whose OnDelete judges its ON DELETE, it must restrict
+// a delete, as the memory provider does. An Unenforced reference needs
+// none the connection enforces from its columns, whatever else it pairs,
+// since any would refuse a write.
+func referenceRefusal(resource, owner, ownerTenant string, ref backend.Reference, read backend.CatalogRead) error {
+	constraints, judged := read.Constraints[owner]
+	if !judged {
+		return nil
+	}
+	columns, referenced := withTenantPair(ref.Columns, ref.Referenced, ownerTenant, ref.Tenant)
+	var references, covering, toTable []backend.ForeignKey
+	for _, fk := range constraints.Foreign {
+		if fk.Referenced != ref.Table {
+			continue
+		}
+		toTable = append(toTable, fk)
+		if !coversPairs(fk.Columns, fk.ReferencedColumns, ref.Columns, ref.Referenced) {
+			continue
+		}
+		covering = append(covering, fk)
+		if samePairs(fk.Columns, fk.ReferencedColumns, columns, referenced) {
+			references = append(references, fk)
+		}
+	}
+	declared := fmt.Sprintf("BelongsTo(%s, %s) of relation %q", ref.Table, quotedList(ref.Columns), ref.Relation)
+	if !ref.Enforced {
+		declared = fmt.Sprintf("BelongsTo(%s, %s, Unenforced()) of relation %q", ref.Table, quotedList(ref.Columns), ref.Relation)
+	}
+	refusal := &DeclarationError{Resource: resource, Table: owner, Declared: declared}
+	switch {
+	case !ref.Enforced && (len(covering) == 0 || read.ForeignKeysUnenforced):
+		return nil
+	case !ref.Enforced:
+		refusal.Database = "its foreign key " + describeForeignKeys(covering) + "; Unenforced declares a relation the schema enforces no foreign key of"
+		return refusal
+	case len(references) == 0:
+		refusal.Database = fmt.Sprintf("no foreign key of it references %s (%s) from (%s)", ref.Table, strings.Join(referenced, ", "), strings.Join(columns, ", "))
+		if len(toTable) > 0 {
+			refusal.Database += "; its foreign key " + describeForeignKeys(toTable)
+		}
+		return refusal
+	case read.ForeignKeysUnenforced:
+		refusal.Database = "the connection enforces no foreign key (PRAGMA foreign_keys is off)"
+		return refusal
+	case ref.Inverse:
+		return nil
+	}
+	for _, fk := range references {
+		if carriesOut(core.DeleteRestrict, fk.OnDelete) {
+			return nil
+		}
+	}
+	refusal.Database = "its foreign key " + describeForeignKeys(references) + "; a delete of a row it names is restricted unless a has-many over its columns declares the OnDelete the key carries out"
+	return refusal
+}
+
+// withTenantPair is columns paired with referenced, and tenant with
+// referencedTenant when both are set and not paired already: a foreign
+// key that holds a reference within one tenant.
+func withTenantPair(columns, referenced []string, tenant, referencedTenant string) ([]string, []string) {
+	if tenant == "" || referencedTenant == "" {
+		return columns, referenced
+	}
+	for i, c := range columns {
+		if c == tenant && referenced[i] == referencedTenant {
+			return columns, referenced
+		}
+	}
+	withColumns := append(slices.Clone(columns), tenant)
+	withReferenced := append(slices.Clone(referenced), referencedTenant)
+	return withColumns, withReferenced
+}
+
+// coversPairs reports whether columns paired with referenced, a foreign
+// key's, hold every pair of from and to, in any order, and perhaps others.
+func coversPairs(columns, referenced, from, to []string) bool {
+	if len(columns) != len(referenced) {
+		return false
+	}
+	pairs := make(map[[2]string]bool, len(columns))
+	for i, c := range columns {
+		pairs[[2]string{c, referenced[i]}] = true
+	}
+	for i, c := range from {
+		if !pairs[[2]string{c, to[i]}] {
+			return false
+		}
+	}
+	return true
+}
+
+// describeForeignKeys are fks as a DeclarationError names them, joined.
+func describeForeignKeys(fks []backend.ForeignKey) string {
+	described := make([]string, len(fks))
+	for i, fk := range fks {
 		described[i] = describeForeignKey(fk)
 	}
-	refusal.Database = "its foreign key " + strings.Join(described, ", its foreign key ")
-	return refusal
+	joined := strings.Join(described, ", its foreign key ")
+	return joined
 }
 
 // deleteRuleName is rule as OnDelete's argument is written.

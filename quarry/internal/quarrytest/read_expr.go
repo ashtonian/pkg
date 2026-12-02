@@ -135,7 +135,7 @@ func (d ComputedDefinitions) Relations() []quarry.ModelRelation {
 		quarry.Related(d.Groups, "accounts", quarry.ManyToMany(d.Accounts, quarry.Through("account_groups", "group_id", "account_id"), quarry.Indexed())),
 		quarry.Related(d.Tenants, "accounts", quarry.HasMany(d.Accounts, "tenant_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.OnDelete(quarry.Orphan))),
 		quarry.Related(d.Tenants, "shared_accounts", quarry.HasMany(d.Accounts, "tenant_id", quarry.Indexed(), quarry.Includable(), quarry.PolicyScoped(), quarry.OnDelete(quarry.Orphan))),
-		quarry.Related(d.Memberships, "account", quarry.BelongsTo(d.Accounts, "account_id")),
+		quarry.Related(d.Memberships, "account", quarry.BelongsTo(d.Accounts, "account_id", quarry.Unenforced())),
 	}
 	return relations
 }

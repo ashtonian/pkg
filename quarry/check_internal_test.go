@@ -541,6 +541,117 @@ func TestCheck_JudgesDeleteRules(t *testing.T) {
 	}
 }
 
+// refOwner is a row of the owners table of a tenant; refKid a row of kids
+// of a tenant, naming its owner, which it may leave NULL.
+type refOwner struct {
+	ID       string `json:"id"        db:"id"`
+	TenantID string `json:"tenant_id" db:"tenant_id"`
+}
+
+type refKid struct {
+	ID       string  `json:"id"        db:"id"`
+	TenantID string  `json:"tenant_id" db:"tenant_id"`
+	OwnerID  *string `json:"owner_id"  db:"owner_id"`
+}
+
+// A belongs-to is held by its table's foreign keys. An enforced one needs
+// a key the connection enforces from its columns to the target's, which
+// pairs the tenant columns too when both tables are tenant-scoped and the
+// relation is not policy-scoped, so the schema refuses a row naming
+// another tenant's row, as the memory provider does; without a has-many
+// over its columns, whose OnDelete then judges it, the key restricts a
+// delete. An Unenforced one needs none the connection enforces from its
+// columns. A has-many accepts a key that pairs the tenant columns beside
+// its own. A reader that reads no constraints judges none.
+func TestCheck_JudgesReferences(t *testing.T) {
+	tenanted := backend.ForeignKey{Name: "kids_owner", Columns: []string{"tenant_id", "owner_id"}, Referenced: "owners", ReferencedColumns: []string{"tenant_id", "id"}, OnDelete: "NO ACTION"}
+	reversed := backend.ForeignKey{Name: "kids_owner", Columns: []string{"owner_id", "tenant_id"}, Referenced: "owners", ReferencedColumns: []string{"id", "tenant_id"}, OnDelete: "RESTRICT"}
+	bare := backend.ForeignKey{Name: "kids_owner_id", Columns: []string{"owner_id"}, Referenced: "owners", ReferencedColumns: []string{"id"}, OnDelete: "NO ACTION"}
+	cascading := tenanted
+	cascading.OnDelete = "CASCADE"
+	refusal := func(declared, database string) string {
+		msg := "quarry: kids: declares " + declared + ", which table kids does not hold: " + database
+		return msg
+	}
+	enforced := `BelongsTo(owners, "owner_id") of relation "owner"`
+	unenforced := `BelongsTo(owners, "owner_id", Unenforced()) of relation "owner"`
+	for _, tt := range []struct {
+		name       string
+		rel        []RelationOption
+		inverse    []RelationOption
+		foreign    []backend.ForeignKey
+		unenforced bool
+		unread     bool
+		want       string
+	}{
+		{name: "enforced, the key of the tenant's rows", foreign: []backend.ForeignKey{tenanted}},
+		{name: "enforced, the key with its pairs in another order", foreign: []backend.ForeignKey{reversed}},
+		{
+			name: "enforced, a key that does not pair the tenants", foreign: []backend.ForeignKey{bare},
+			want: refusal(enforced, "no foreign key of it references owners (id, tenant_id) from (owner_id, tenant_id); its foreign key kids_owner_id (owner_id) REFERENCES owners (id) ON DELETE NO ACTION"),
+		},
+		{name: "enforced, no key", want: refusal(enforced, "no foreign key of it references owners (id, tenant_id) from (owner_id, tenant_id)")},
+		{
+			name: "enforced, a key that cascades with no has-many", foreign: []backend.ForeignKey{cascading},
+			want: refusal(enforced, "its foreign key kids_owner (tenant_id, owner_id) REFERENCES owners (tenant_id, id) ON DELETE CASCADE; a delete of a row it names is restricted unless a has-many over its columns declares the OnDelete the key carries out"),
+		},
+		{name: "enforced, a key that cascades with a has-many that cascades", inverse: []RelationOption{OnDelete(Cascade)}, foreign: []backend.ForeignKey{cascading}},
+		{name: "enforced, policy-scoped, a key of the column alone", rel: []RelationOption{PolicyScoped()}, foreign: []backend.ForeignKey{bare}},
+		{
+			name: "enforced, a connection that enforces no key", foreign: []backend.ForeignKey{tenanted}, unenforced: true,
+			want: refusal(enforced, "the connection enforces no foreign key (PRAGMA foreign_keys is off)"),
+		},
+		{name: "Unenforced, no key", rel: []RelationOption{Unenforced()}},
+		{name: "Unenforced, a key of another table", rel: []RelationOption{Unenforced()}, foreign: []backend.ForeignKey{{Name: "kids_region", Columns: []string{"owner_id"}, Referenced: "regions", ReferencedColumns: []string{"id"}}}},
+		{
+			name: "Unenforced, the key of the tenant's rows", rel: []RelationOption{Unenforced()}, foreign: []backend.ForeignKey{tenanted},
+			want: refusal(unenforced, "its foreign key kids_owner (tenant_id, owner_id) REFERENCES owners (tenant_id, id) ON DELETE NO ACTION; Unenforced declares a relation the schema enforces no foreign key of"),
+		},
+		{
+			name: "Unenforced, a key of the column alone", rel: []RelationOption{Unenforced()}, foreign: []backend.ForeignKey{bare},
+			want: refusal(unenforced, "its foreign key kids_owner_id (owner_id) REFERENCES owners (id) ON DELETE NO ACTION; Unenforced declares a relation the schema enforces no foreign key of"),
+		},
+		{name: "Unenforced, a key the connection does not enforce", rel: []RelationOption{Unenforced()}, foreign: []backend.ForeignKey{tenanted}, unenforced: true},
+		{name: "a reader that reads no constraints", unread: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			reader := &scriptedReader{unenforced: tt.unenforced, read: func(context.Context, int, []string) (core.Catalog, error) {
+				held := core.Catalog{
+					"owners": {"id": {Type: "text", Base: "text"}, "tenant_id": {Type: "text", Base: "text"}},
+					"kids":   {"id": {Type: "text", Base: "text"}, "tenant_id": {Type: "text", Base: "text"}, "owner_id": {Type: "text", Base: "text"}},
+				}
+				return held, nil
+			}}
+			if !tt.unread {
+				reader.unique = map[string]backend.TableConstraints{"kids": {Foreign: tt.foreign}}
+			}
+			p := NewProvider(backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Capabilities: backend.AllCapabilities, Catalog: reader})
+			owners, err := Define[refOwner]("owners", TenantColumn("tenant_id"))
+			require.NoError(t, err)
+			kids, err := Define[refKid]("kids", TenantColumn("tenant_id"))
+			require.NoError(t, err)
+			rels := []ModelRelation{Related(kids, "owner", BelongsTo(owners, "owner_id", tt.rel...))}
+			if tt.inverse != nil {
+				rels = append(rels, Related(owners, "kids", HasMany(kids, "owner_id", tt.inverse...)))
+			}
+			model, err := NewModel(rels...)
+			require.NoError(t, err)
+			_, err = model.Bind(p)
+			require.NoError(t, err)
+
+			err = p.Check(t.Context())
+			if tt.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, tt.want)
+			declaration, ok := errors.AsType[*DeclarationError](err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, "kids", declaration.Table)
+		})
+	}
+}
+
 // uniqueChecked is a row of the items table whose resource declares unique
 // constraints.
 type uniqueChecked struct {

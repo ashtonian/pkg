@@ -436,13 +436,13 @@ func ktResources(t *testing.T, p *quarry.Provider) ktGraph {
 	model, err := quarry.NewModel(
 		quarry.Related(prices, "notes", quarry.HasMany(notes, "price_id", orphans...)),
 		quarry.Related(prices, "tags", quarry.ManyToMany(tags, quarry.Through("kt_price_tags", "price_id", "tag_id"), writable...)),
-		quarry.Related(notes, "price", quarry.BelongsTo(prices, "price_id", quarry.Expandable())),
+		quarry.Related(notes, "price", quarry.BelongsTo(prices, "price_id", quarry.Expandable(), quarry.Unenforced())),
 		quarry.Related(tags, "prices", quarry.ManyToMany(prices, quarry.Through("kt_price_tags", "tag_id", "price_id"), writable...)),
 		quarry.Related(ticks, "tags", quarry.ManyToMany(tags, quarry.Through("kt_tick_tags", "tick_at", "tag_id"), writable...)),
 		quarry.Related(tags, "ticks", quarry.ManyToMany(ticks, quarry.Through("kt_tick_tags", "tag_id", "tick_at"), writable...)),
 		quarry.Related(readings, "alerts", quarry.HasMany(alerts, reading, orphans...)),
 		quarry.Related(readings, "tags", quarry.ManyToMany(tags, quarry.Through("kt_reading_tags", reading, "tag_id"), writable...)),
-		quarry.Related(alerts, "reading", quarry.BelongsTo(readings, reading, quarry.Expandable())),
+		quarry.Related(alerts, "reading", quarry.BelongsTo(readings, reading, quarry.Expandable(), quarry.Unenforced())),
 		quarry.Related(tags, "readings", quarry.ManyToMany(readings, quarry.Through("kt_reading_tags", "tag_id", reading), writable...)),
 	)
 	require.NoError(t, err)

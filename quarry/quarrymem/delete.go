@@ -46,7 +46,12 @@ func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink ba
 			if deleteErr != nil {
 				return deleteErr
 			}
-			deleteErr = u.references(ctx, u.def, targets, req.Tables)
+			removed := []removal{{def: u.def, rows: targets}}
+			deleteErr = u.references(ctx, u.def, targets, req.Tables, &removed)
+			if deleteErr != nil {
+				return deleteErr
+			}
+			deleteErr = u.restrictDeleted(ctx, removed, req.Tables)
 			if deleteErr != nil {
 				return deleteErr
 			}
@@ -85,8 +90,9 @@ func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink ba
 // Restrict fails the delete (core.ConstraintReference); Cascade deletes
 // them, their pairs with them, and does the same to the rows that
 // reference them in turn, until a cascade reaches no row; SetNull sets
-// their foreign key to NULL.
-func (u *updater) references(ctx context.Context, def *tableDef, rows []*record, tables map[string]backend.TableDelete) error {
+// their foreign key to NULL. Each table's rows a cascade removes join
+// removed, which restrictDeleted holds the enforced references to.
+func (u *updater) references(ctx context.Context, def *tableDef, rows []*record, tables map[string]backend.TableDelete, removed *[]removal) error {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -105,7 +111,8 @@ func (u *updater) references(ctx context.Context, def *tableDef, rows []*record,
 		}
 		switch rel.OnDelete {
 		case core.DeleteCascade:
-			err = u.cascade(ctx, child, referencing, tables)
+			*removed = append(*removed, removal{def: child, rows: referencing})
+			err = u.cascade(ctx, child, referencing, tables, removed)
 		case core.DeleteSetNull:
 			err = u.setNull(child, referencing, rel.SourceColumns)
 		default:
@@ -121,7 +128,7 @@ func (u *updater) references(ctx context.Context, def *tableDef, rows []*record,
 // cascade deletes rows of def's table a cascade reaches, then their pairs
 // of each relation of its backend.TableDelete.Pairs, then does to the rows
 // that reference them what the table declares (references).
-func (u *updater) cascade(ctx context.Context, def *tableDef, rows []*record, tables map[string]backend.TableDelete) error {
+func (u *updater) cascade(ctx context.Context, def *tableDef, rows []*record, tables map[string]backend.TableDelete, removed *[]removal) error {
 	err := u.w.removeAll(def, rows)
 	if err != nil {
 		return err
@@ -132,7 +139,7 @@ func (u *updater) cascade(ctx context.Context, def *tableDef, rows []*record, ta
 			return err
 		}
 	}
-	err = u.references(ctx, def, rows, tables)
+	err = u.references(ctx, def, rows, tables, removed)
 	return err
 }
 

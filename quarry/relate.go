@@ -10,6 +10,7 @@ import (
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -44,6 +45,8 @@ type Relation struct {
 	expandable bool
 	// onDelete is the declared OnDelete, zero for none.
 	onDelete core.DeleteRule
+	// unenforced is Unenforced's.
+	unenforced bool
 	// expandLimit is the most related rows an expansion carries per owner
 	// (ExpandLimit); nil is DefaultExpandLimit.
 	expandLimit *int
@@ -234,6 +237,23 @@ func OnDelete(rule DeleteRule) RelationOption {
 	return onDelete
 }
 
+// Unenforced declares a belongs-to whose schema holds no foreign key of
+// it, as OnDelete(Orphan) declares a has-many's: a row may name a target
+// row that does not exist, or one of another tenant, on every provider.
+// A belongs-to without it is enforced. The memory provider then refuses
+// a create, replace, update or batch whose row names no target row, or,
+// when both tables are tenant-scoped, a row of another tenant, as a
+// foreign key does (a *ConstraintError of kind ConstraintReference,
+// E2099), and restricts a delete of a target row others name; the
+// catalog check requires the foreign key of a SQL schema. NewModel
+// refuses it on a has-many or a many-to-many, and a has-many over the
+// same columns whose OnDelete disagrees: Orphan with an enforced
+// belongs-to, or another rule with an Unenforced one.
+func Unenforced() RelationOption {
+	unenforced := func(r *Relation) { r.unenforced = true }
+	return unenforced
+}
+
 // Describe gives the relation field the label and description schema
 // discovery serves for it, as the `label` and `description` tags do for a
 // column's field.
@@ -337,6 +357,12 @@ func (r *declaration) relation(name string, rel Relation, target *declaration, o
 	}
 	err = r.checkExpandable(name, rel, rs, target)
 	if err != nil {
+		return nil, err
+	}
+	enforced := rel.kind == core.BelongsTo && !rel.unenforced
+	if enforced && !target.holdsUnique(rs.SourceColumns) {
+		err = fmt.Errorf("quarry: %s: relation %q references %s (%s), which is neither its key nor a unique constraint it declares (Unique); a foreign key references a unique key: declare it, or declare the relation Unenforced",
+			r.table, name, target.table, strings.Join(rs.SourceColumns, ", "))
 		return nil, err
 	}
 	if rel.writable {
@@ -585,6 +611,10 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 
 	switch rel.kind {
 	case core.HasMany:
+		if rel.unenforced {
+			err := fail("Unenforced declares a belongs-to the schema holds no foreign key of; a has-many declares OnDelete(Orphan)")
+			return nil, err
+		}
 		local, held := rel.references, "references"
 		if len(local) == 0 {
 			local, held = slices.Clone(r.pk), r.table+"'s key"
@@ -659,12 +689,17 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 		relationSchema := &core.RelationSchema{
 			Kind: core.BelongsTo, JoinTable: t.table, SourceColumns: remote, TargetColumns: targetKey,
 			OwnerKey: slices.Clone(rel.foreignKey), TenantColumn: targetTenant, DeletedColumn: t.DeletedColumnName(), Policy: rel.policy,
+			Unenforced: rel.unenforced,
 		}
 		return relationSchema, nil
 	default:
 		j := rel.through
 		if rel.onDelete != 0 {
 			err := fail("OnDelete declares what deleting an owner does to a has-many's rows; a hard delete removes a Writable many-to-many's pairs")
+			return nil, err
+		}
+		if rel.unenforced {
+			err := fail("Unenforced declares a belongs-to the schema holds no foreign key of; quarry writes a many-to-many's pairs")
 			return nil, err
 		}
 		if len(rel.references) > 0 {
@@ -699,6 +734,21 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 		}
 		return relationSchema, nil
 	}
+}
+
+// holdsUnique reports whether columns, in any order, are r's key or a
+// unique constraint r declares (Unique): a key a foreign key can
+// reference, and the memory provider looks a row up by.
+func (r *declaration) holdsUnique(columns []string) bool {
+	if backend.SameColumns(columns, r.pk) {
+		return true
+	}
+	for _, u := range r.writes.uniques {
+		if backend.SameColumns(columns, u.columns) {
+			return true
+		}
+	}
+	return false
 }
 
 // pairColumns refuses columns that cannot pair by position with the key

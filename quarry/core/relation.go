@@ -133,6 +133,14 @@ type RelationSchema struct {
 	// rule; OnDeleteDeclared reports one the relation declares.
 	OnDelete         DeleteRule
 	OnDeleteDeclared bool
+
+	// Unenforced reports a belongs-to whose schema holds no foreign key of
+	// it (quarry.Unenforced), so a row may name no target row. Inverse
+	// reports a belongs-to whose model declares the has-many over the same
+	// columns, whose OnDelete decides what deleting a target row does to
+	// the rows naming it. Both are false for any other kind.
+	Unenforced bool
+	Inverse    bool
 }
 
 // DefaultPrimaryKey is the key column of a resource, or a relation's owner,

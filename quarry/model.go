@@ -93,7 +93,50 @@ func NewModel(rels ...ModelRelation) (*Model, error) {
 		}
 		owner.relations = append(owner.relations, memberRelation{name: r.name, rel: r.rel, target: target})
 	}
+	err := m.pairInverses()
+	if err != nil {
+		return nil, err
+	}
 	return m, nil
+}
+
+// pairInverses marks each belongs-to whose target declares the has-many
+// over the same columns, paired alike (core.RelationSchema.Inverse), and
+// refuses a pair that disagrees on whether the schema enforces their
+// foreign key: an enforced belongs-to with an OnDelete(Orphan) has-many,
+// or an Unenforced one with any other rule, the default Restrict included.
+func (m *Model) pairInverses() error {
+	for _, owner := range m.members {
+		for _, belongs := range owner.relations {
+			if belongs.rel.kind != core.BelongsTo {
+				continue
+			}
+			belongsTo := owner.decl.filterSchema.Fields[belongs.name].Relation
+			for _, has := range belongs.target.relations {
+				if has.rel.kind != core.HasMany || has.target != owner {
+					continue
+				}
+				hasMany := belongs.target.decl.filterSchema.Fields[has.name].Relation
+				inverse := samePairs(hasMany.SourceColumns, hasMany.OwnerColumns(), belongsTo.OwnerKey, belongsTo.SourceColumns)
+				if !inverse {
+					continue
+				}
+				orphans := hasMany.OnDelete == core.DeleteOrphan
+				switch {
+				case orphans && !belongsTo.Unenforced:
+					err := fmt.Errorf("quarry: %s: relation %q is enforced, and %s's has-many %q over its columns declares OnDelete(Orphan), a relation the schema enforces no foreign key of: declare the belongs-to Unenforced, or the has-many's OnDelete as the foreign key carries it out",
+						owner.decl.table, belongs.name, belongs.target.decl.table, has.name)
+					return err
+				case !orphans && belongsTo.Unenforced:
+					err := fmt.Errorf("quarry: %s: relation %q is Unenforced, and %s's has-many %q over its columns declares OnDelete(%s), which a foreign key carries out: declare the has-many OnDelete(Orphan), or the belongs-to enforced",
+						owner.decl.table, belongs.name, belongs.target.decl.table, has.name, deleteRuleName(hasMany.OnDelete))
+					return err
+				}
+				belongsTo.Inverse = true
+			}
+		}
+	}
+	return nil
 }
 
 // declarationOf is def's declaration, nil for a nil def or a nil

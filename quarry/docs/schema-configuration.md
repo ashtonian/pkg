@@ -260,7 +260,7 @@ if ok && errors.Is(err, quarry.ErrConflict) {
 }
 ```
 
-A foreign key or a check constraint the database enforces is a `*ConstraintError` too, of kind `ConstraintReference` or `ConstraintCheck`, naming what the database reports, and is no `ErrConflict`; so is a unique index no declaration names, named as the database names it.
+A foreign key or a check constraint the database enforces is a `*ConstraintError` too, of kind `ConstraintReference` or `ConstraintCheck`, naming what the database reports (the memory provider's reference names its relation, `Relation`; [references](writes.md#references)), and is no `ErrConflict`; so is a unique index no declaration names, named as the database names it.
 
 A constraint is checked row by row as each row is written, as SQLite, PostgreSQL and CockroachDB check one that is not deferred: an update that moves a unique value to a row another target holds until its own turn is refused, so a shift of every row's rank by one fails at its first row. The memory provider holds a unique index for each declaration itself, built from the table's rows the first time a write needs it, and checks the rows of an update in key order. NULLs are distinct there, as in SQL: rows whose constrained columns hold a NULL never conflict.
 

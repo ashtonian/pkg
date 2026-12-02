@@ -98,12 +98,12 @@ func relationModel() (*quarry.Model, *quarry.Definition[RelDevice], *quarry.Defi
 	assets := quarry.MustDefine[RelAsset]("assets", quarry.TenantColumn("tenant_id"))
 	model := quarry.MustModel(
 		quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Expandable(), quarry.OnDelete(quarry.Orphan))),
-		quarry.Related(devices, "type", quarry.BelongsTo(types, "type_id", quarry.PolicyScoped(), quarry.Expandable())),
+		quarry.Related(devices, "type", quarry.BelongsTo(types, "type_id", quarry.PolicyScoped(), quarry.Expandable(), quarry.Unenforced())),
 		quarry.Related(devices, "tags", quarry.ManyToMany(tags, quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Writable(), quarry.Expandable())),
 		quarry.Related(devices, "shared_types", quarry.ManyToMany(types, quarry.Through("device_shared_types", "device_id", "type_id"), quarry.PolicyScoped(), quarry.Includable(), quarry.Facetable(), quarry.Writable(), quarry.Expandable())),
-		quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id")),
+		quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id", quarry.Unenforced())),
 		quarry.Related(commands, "receipts", quarry.HasMany(receipts, "command_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))),
-		quarry.Related(assets, "parent", quarry.BelongsTo(assets, "parent_id", quarry.Expandable())),
+		quarry.Related(assets, "parent", quarry.BelongsTo(assets, "parent_id", quarry.Expandable(), quarry.Unenforced())),
 		quarry.Related(assets, "children", quarry.HasMany(assets, "parent_id", quarry.Indexed(), quarry.Expandable(), quarry.ExpandLimit(1), quarry.OnDelete(quarry.Orphan))),
 	)
 	return model, devices, assets

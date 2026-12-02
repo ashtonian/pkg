@@ -204,9 +204,39 @@ type Resource struct {
 	// memory provider keeps an index for each, and every provider names a
 	// violation by them (ConstraintError).
 	Unique []Unique
+	// References are the belongs-to relations the resource declares, by
+	// field name: the rows its rows name, which an enforced reference's
+	// foreign key holds.
+	References []Reference
 	// SQL is the SQL text the resource's statements are compiled around;
 	// nil on a provider without a dialect.
 	SQL *SQLResource
+}
+
+// Reference is a belongs-to a resource declares (quarry.BelongsTo): each
+// of its rows names the row of Table whose Referenced columns hold what
+// its Columns hold, paired by position.
+type Reference struct {
+	// Relation is the relation's field name.
+	Relation   string
+	Columns    []string
+	Table      string
+	Referenced []string
+	// Tenant is Table's tenant column, which holds the naming row's tenant
+	// (Resource.Tenant) when the reference holds the tenant: both tables
+	// are tenant-scoped and the relation is not policy-scoped. "" when it
+	// holds none.
+	Tenant string
+	// Enforced reports a reference the schema's foreign key holds, one
+	// that is not quarry.Unenforced: the memory provider refuses a write
+	// naming no row, or a row of another tenant, and the catalog check
+	// requires the foreign key.
+	Enforced bool
+	// Inverse reports that the model declares the has-many over the same
+	// columns (core.RelationSchema.Inverse), whose OnDelete decides what
+	// deleting a row of Table does to the rows naming it. Without one,
+	// such a delete is restricted, as a foreign key's default restricts it.
+	Inverse bool
 }
 
 // Unique is a unique constraint a resource declares: its name, as the

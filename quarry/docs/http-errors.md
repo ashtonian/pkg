@@ -168,7 +168,7 @@ All known codes describe permanent failures and are listed below; retry and cata
 | E2096 | 422 | A create batch of more rows than its `MaxRows` (`WriteLimits`); also matches `quarry.ErrTooManyRows` |
 | E2097 | 422 | Two rows of a create batch share a key, or the values of a declared `Unique` (NULLs distinct); `details.rows` names both |
 | E2098 | 422 | An update, delete or restore that reaches more rows than its `MaxRows` (`WriteLimits`), refused before anything is written; also matches `quarry.ErrTooManyRows` |
-| E2099 | 409 | A foreign key refuses the write: a delete a relation's `Restrict` refuses, or a row naming a related row that does not exist; the constraint is not named |
+| E2099 | 409 | A reference refuses the write, the schema's foreign key's on a SQL provider and the memory provider's own: a delete a has-many's `Restrict` or a belongs-to refuses, or a row naming a related row that does not exist or is another tenant's ([references](writes.md#references)); the constraint is not named |
 | E2100 | 422 | A check constraint refuses the row; the constraint is not named |
 | E2101 | 404 | The scope reaches no row with this key: none is stored, it is outside the scope, or no key column holds the text; in a batch, a `failed` entry |
 | E2102 | 400 | `Prefer: handling=strict` with a preference the route does not apply; `details.tokens` names them ([preferences](../exchange/README.md#preferences)) |

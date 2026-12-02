@@ -700,12 +700,37 @@ func (r *resourceCore) descriptor() *backend.Resource {
 		PatchRelations: r.patchRelations(),
 		Computed:       r.readExprs != nil,
 		Unique:         r.writes.uniqueConstraints(),
+		References:     r.references(),
 	}
 	if r.dialect != nil {
 		terms := r.Columns()
 		desc.SQL = &backend.SQLResource{Projection: strings.Join(terms, ", "), Terms: terms}
 	}
 	return desc
+}
+
+// references are the resource's belongs-to relations, by field name, as
+// its descriptor declares them (backend.Reference). A reference holds the
+// tenant when both tables are tenant-scoped and the relation's target
+// rows are the tenant's (TenantColumn, empty where the server's policy
+// decides them).
+func (r *resourceCore) references() []backend.Reference {
+	var references []backend.Reference
+	for _, name := range slices.Sorted(maps.Keys(r.filterSchema.Fields)) {
+		rel := r.filterSchema.Fields[name].Relation
+		if rel == nil || rel.Kind != core.BelongsTo {
+			continue
+		}
+		reference := backend.Reference{
+			Relation: name, Columns: slices.Clone(rel.OwnerKey), Table: rel.JoinTable, Referenced: slices.Clone(rel.SourceColumns),
+			Enforced: !rel.Unenforced, Inverse: rel.Inverse,
+		}
+		if r.tenant != "" {
+			reference.Tenant = rel.TenantColumn
+		}
+		references = append(references, reference)
+	}
+	return references
 }
 
 // patchRelations are the many-to-many relations the resource's patch
