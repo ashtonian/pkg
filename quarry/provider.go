@@ -101,9 +101,10 @@ func (p *Provider) begin(ctx context.Context, attempt int) (*Tx, error) {
 // a failed commit. When the database aborts the transaction to keep
 // transactions serializable (ErrSerialization), at any statement or at the
 // commit, Transact runs fn again from its start, in a transaction of its
-// own, as the provider runs its own transactions again (CockroachDB's
-// retry policy: quarrycrdb.RetryPolicy): fn must do nothing outside the
-// transaction that another run would repeat. A commit whose outcome is
+// own, as far as the provider's RetryPolicy allows (quarrycrdb.Retries,
+// up to quarrycrdb.DefaultMaxAttempts runs by default; quarrypgx.Retries,
+// one run unless the application allows more): fn must do nothing outside
+// the transaction that another run would repeat. A commit whose outcome is
 // unknown (ErrCommitUnknown) is never run again. Each run's stages,
 // those of the requests fn makes in tx included, report its number
 // (Stage.Attempt). SQLite and memory run fn once: their writer holds every

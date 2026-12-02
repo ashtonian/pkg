@@ -27,7 +27,7 @@ None of its own to load. The settle and catalog timeouts, the savepoint's name a
 |---|---|---|---|
 | `Config.Provider` (`NewDB`) | string | the provider | The provider's name, which a capability the database refuses names (`quarry.UnsupportedError`): `postgres`, `cockroachdb` |
 | `Config.Savepoint` (`NewDB`), `savepoint` (`NewTx`) | string | the provider | The savepoint a write takes in a caller's transaction: `quarrypgx_update`, `quarrycrdb_update` |
-| `Config.Retry` (`NewDB`) | `Retry` | `quarrycrdb`'s `RetryPolicy` | Runs each transaction of the database's own, a write's or a one-snapshot list's, and each application transaction `DB.Attempts` runs (`quarry.Provider.Transact`), until an attempt succeeds, fails in a way the transport says may not run again, or the policy decides to stop; nil (`quarrypgx`) runs each once |
+| `Config.Retry` (`NewDB`) | `Retry` | each provider's `quarry.RetryPolicy` (`Retrying`): `quarrycrdb`'s `max_attempts` (5), `quarrypgx`'s (1) | Runs each transaction of the database's own, a write's or a one-snapshot list's, and each application transaction `DB.Attempts` runs (`quarry.Provider.Transact`), until an attempt succeeds, fails in a way the transport says may not run again, or the policy's attempts run out; nil runs each once |
 | `settle` (`Transact`, `Snapshot`) | `time.Duration` | the provider's `settle_timeout` | Bound on each `COMMIT`, `ROLLBACK`, `RELEASE SAVEPOINT` and `ROLLBACK TO SAVEPOINT`, and on a failed one-snapshot list's `ROLLBACK` |
 | `Config.CatalogTimeout` (`NewDB`) | `time.Duration` | the provider's `catalog_timeout` | Bound on each `ReadCatalog`, its wait for a connection included, and its only bound: its context carries no cancellation; positive |
 | `Config.SkipConstraints` (`NewDB`) | bool | the provider's `skip_catalog_check` | Read the columns alone and no unique index or foreign key, so the check judges no declared constraint or has-many rule and the key's constraint is not known |
@@ -42,6 +42,7 @@ None of its own to load. The settle and catalog timeouts, the savepoint's name a
 ## API
 
 - `NewDB(pool, Config) DB` — the pool as a SQL provider's database (`sqlexec.DB`): `Send`, `Transact`, `Snapshot`, `Begin`, `BeginTx` (with `pgx.TxOptions`, such as a follower read's `BeginQuery`; an unobserved request for a transaction the application begins without the provider), and `ReadCatalog(ctx, op, tables) (backend.CatalogRead, error)`, the executor's catalog reader (`sqlexec.Catalog`): the columns of each table found, and its unique indexes (`backend.TableConstraints`) unless `SkipConstraints`.
+- `Retrying(prefix, quarry.RetryPolicy) Retry` — the retry both providers run their own transactions under: attempts while the transport says each may run again (`Attempt`), up to `MaxAttempts`, each numbered on its request, with a jittered wait between them that doubles from `Backoff` up to `MaxBackoff`; no attempt or wait once the context ends. Its refusals start with `prefix`, the provider's package (`quarrypgx: 3 attempts: …`, `quarrycrdb: waiting to retry after attempt 2: …`). The provider checks the policy first (`quarry.RetryPolicy.Check`).
 - `Config{Provider, Savepoint, Retry, CatalogTimeout, SkipConstraints}` — how the provider runs its database; `Retry func(ctx, op, attempt Attempt) error` runs an attempt again with `op.Attempt` numbering each, while `Attempt func(op) (again bool, err error)` reports that its failure may run again.
 - `NewTx(tx pgx.Tx, savepoint) sqlexec.Tx` — the application's transaction on the pool as the executor's transaction: `Send`, `Transact` under the savepoint, `Snapshot` after its isolation check, `Commit`, `Rollback`; its connection stays the application's.
 - `PoolConfig(dsn, PoolSettings, prefix) (*pgxpool.Config, error)` — the pool configuration for a DSN with the providers' settings, each refusal naming its key under `prefix` (`""` for the writer's, `ReaderPrefix`, `reader.`, for a reader's).
@@ -57,7 +58,7 @@ None of its own to load. The settle and catalog timeouts, the savepoint's name a
 From this module's directory:
 
 ```bash
-go test -tags=unit ./...                                                       # classification of failed statements and commits; the product check
+go test -tags=unit ./...                                                       # classification of failed statements and commits; the retry; the product check
 QUARRY_POSTGRES_DSN=postgres://… go test -tags=integration -count=1 ./...       # pgxtest's fixture against PostgreSQL
 ```
 
@@ -79,11 +80,13 @@ No error quotes a DSN or a password. Statement text comes only from the executor
 |------|----------------|
 | `pgxconn.go` | `DB`, `NewDB`, `Config`, `Retry`, `Attempt`, `NewTx`: the acquire stage, batches and their stages (`send`, `batchRead`, `failedAt`, `mark`), the transaction-or-savepoint and its settle, the one-snapshot read and its isolation check, `classify` and `commitOutcome`, a violation's kind and constraint (`violation`), which failures run again (`writeAgain`, `snapshotAgain`), the json/jsonb columns a result reports |
 | `catalog.go` | `DB.ReadCatalog` and its statements (`catalogSQL`, `constraintsSQL`): the tables' columns, a domain's base type and an enum's labels, scanned into a `core.Catalog`, and their unique indexes and foreign keys; `QueryCatalog`, the columns' read on a `Querier` |
+| `retry.go` | `Retrying`: the policy's run, its jittered waits (`pause`, `bound`) and the timer they sleep on |
 | `pool.go` | `PoolSettings`, its checks, `ReaderSettings`, `ReaderPrefix`, `PoolConfig` |
 | `database.go` | `Open`, `Database`: the pool, and the reader's when one is opened |
 | `server.go` | `ServerProduct`, `CheckServer`, `ReaderPool`, `ProductPostgreSQL`, `ProductCockroachDB` |
 | `contract.go` | The compile-time check that the quarry it builds against is its own release |
 | `commit_test.go` | Which failed statements are `quarry.ErrSerialization`, and which failed `COMMIT`s `quarry.ErrCommitUnknown` |
 | `again_test.go` | Which failures a write and a one-snapshot list run again, that the retry hears so from a failed attempt alone, and a batch's `COMMIT` marked by its outcome, a hand-rolled batch standing in for a connection lost while it is in flight |
+| `retry_test.go` | The retry's attempts while the transport says each may run again, one attempt retrying nothing, the jitter's waits within each bound, no attempt or wait under a done context, and the bound's doubling to its maximum |
 | `server_test.go` | Each provider refusing the other's product, and leaving an unknown one to its provider |
 | `pgxtest/` | The test servers' fresh schemas and databases, their deadline and their refusals (`pgxtest_test.go`), the pool's close and the corpus's caller transaction |

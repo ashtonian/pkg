@@ -17,7 +17,7 @@
 // 40001, quarry.ErrSerialization), which READ COMMITTED makes rare by
 // retrying the statement itself. A write in a transaction of its own runs
 // again from its start on 40001 alone, under a bounded, jittered backoff
-// (RetryPolicy), until it commits, fails otherwise or runs out of attempts;
+// (quarry.RetryPolicy, Retries), until it commits, fails otherwise or runs out of attempts;
 // a COMMIT whose outcome is unknown (quarry.ErrCommitUnknown) is never run
 // again, as the write may have been applied. A list that reads one
 // snapshot in a transaction of its own (quarry.OneSnapshot) runs again under
@@ -35,7 +35,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -54,137 +53,13 @@ const Name = "cockroachdb"
 // savepoint names the savepoint a write takes in a caller's transaction.
 const savepoint = "quarrycrdb_update"
 
-// The default retry policy (RetryPolicy).
-const (
-	DefaultMaxAttempts     = 5
-	DefaultRetryBackoff    = 10 * time.Millisecond
-	DefaultRetryBackoffMax = time.Second
-)
-
-// RetryPolicy bounds how a transaction of the provider's own, a write's
-// or a one-snapshot list's, or an application's run by
-// quarry.Provider.Transact, runs again after CockroachDB aborted it to keep
-// transactions serializable (quarry.ErrSerialization), or, for a list, after
-// a COMMIT whose outcome is unknown. Before the second attempt it waits a
-// random time from zero to Backoff, and each later bound doubles up to
-// MaxBackoff (full jitter), so transactions that conflicted spread out
-// instead of meeting again. A request whose context has ended runs no
-// further attempt, and a wait ends early when the context does.
-type RetryPolicy struct {
-	// MaxAttempts is the most times a transaction runs, its first included:
-	// 1 never runs it again.
-	MaxAttempts int
-	// Backoff bounds the first wait and MaxBackoff every wait; both
-	// positive, MaxBackoff at least Backoff.
-	Backoff    time.Duration
-	MaxBackoff time.Duration
-	// Jitter picks each wait from zero to the bound it is given; nil is
-	// math/rand/v2's N, uniform. A wait outside that range is held to it.
-	// Concurrent updates call it at once.
-	Jitter func(bound time.Duration) time.Duration
-	// Sleep waits d, positive, or until ctx ends, returning ctx's cause; nil
-	// waits on a timer. A wait of zero sleeps not at all.
-	Sleep func(ctx context.Context, d time.Duration) error
-}
-
-// check refuses a policy out of range, naming the field.
-func (p RetryPolicy) check() error {
-	switch {
-	case p.MaxAttempts < 1:
-		err := fmt.Errorf("quarrycrdb: retry max attempts %d: must be at least 1", p.MaxAttempts)
-		return err
-	case p.Backoff <= 0:
-		err := fmt.Errorf("quarrycrdb: retry backoff %s: must be positive", p.Backoff)
-		return err
-	case p.MaxBackoff < p.Backoff:
-		err := fmt.Errorf("quarrycrdb: retry backoff max %s: must be at least the backoff (%s)", p.MaxBackoff, p.Backoff)
-		return err
-	}
-	return nil
-}
-
-// run runs attempt, a transaction of the provider's own, until it
-// succeeds, fails in a way the transport says another attempt cannot mend
-// (pgxconn.Attempt), or has run MaxAttempts times, waiting out the backoff
-// between attempts (pause) (pgxconn.Retry). Each attempt is op's copy with
-// its number as Attempt, so its stages report it and the executor discards
-// what the aborted one kept. A run that ran out of attempts, or whose
-// context ended before another, says how many attempts ran.
-func (p RetryPolicy) run(ctx context.Context, op backend.Request, attempt pgxconn.Attempt) error {
-	for n := 1; ; n++ {
-		op.Attempt = n
-		again, err := attempt(op)
-		if !again {
-			return err
-		}
-		if n >= p.MaxAttempts {
-			if n == 1 {
-				return err
-			}
-			err = fmt.Errorf("quarrycrdb: %d attempts: %w", n, err)
-			return err
-		}
-		paused := p.pause(ctx, n)
-		if paused != nil {
-			err = fmt.Errorf("quarrycrdb: waiting to retry after attempt %d: %w: %w", n, paused, err)
-			return err
-		}
-	}
-}
-
-// pause waits after attempt n for a time Jitter picks within its bound
-// (bound), and refuses to wait, with ctx's cause, once ctx has ended, so no
-// attempt starts on an ended context.
-func (p RetryPolicy) pause(ctx context.Context, n int) error {
-	err := ctx.Err()
-	if err != nil {
-		err = context.Cause(ctx)
-		return err
-	}
-	limit := p.bound(n)
-	jitter := p.Jitter
-	if jitter == nil {
-		jitter = rand.N[time.Duration]
-	}
-	d := min(max(jitter(limit), 0), limit)
-	if d == 0 {
-		return nil
-	}
-	sleep := p.Sleep
-	if sleep == nil {
-		sleep = sleepOnTimer
-	}
-	err = sleep(ctx, d)
-	return err
-}
-
-// sleepOnTimer waits d, or until ctx ends, returning ctx's cause.
-func sleepOnTimer(ctx context.Context, d time.Duration) error {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		err := context.Cause(ctx)
-		return err
-	case <-timer.C:
-		return nil
-	}
-}
-
-// bound bounds the random wait after attempt n: Backoff after the first,
-// doubled after each one since, at most MaxBackoff. The doubling stops at
-// MaxBackoff, so no bound overflows.
-func (p RetryPolicy) bound(n int) time.Duration {
-	bound := p.Backoff
-	for range n - 1 {
-		if bound >= p.MaxBackoff/2 {
-			return p.MaxBackoff
-		}
-		bound *= 2
-	}
-	duration := min(bound, p.MaxBackoff)
-	return duration
-}
+// DefaultMaxAttempts is the most times the provider runs a transaction of
+// its own when it is given no retry policy (Retries): CockroachDB aborts a
+// SERIALIZABLE transaction that conflicts with another as a matter of
+// course, so the provider runs it again by default, waiting from
+// quarry.DefaultRetryBackoff to quarry.DefaultRetryBackoffMax between
+// attempts.
+const DefaultMaxAttempts = 5
 
 // Option configures New.
 type Option func(*config)
@@ -196,7 +71,7 @@ type config struct {
 	// skipConstraints is SkipCatalogCheck's.
 	skipConstraints bool
 	requireTenancy  bool
-	retry           RetryPolicy
+	retry           quarry.RetryPolicy
 	observer        quarry.Observer
 	// reader is Reader's pool, readerSet whether Reader was given.
 	reader    *pgxpool.Pool
@@ -236,10 +111,10 @@ func CatalogTimeout(d time.Duration) Option {
 // Retries sets how a write, or a one-snapshot list, in a transaction of
 // its own, and a quarry.Provider.Transact function, runs again after a
 // serialization failure, and a list after a COMMIT whose outcome is unknown
-// too (RetryPolicy). The default is
-// DefaultMaxAttempts attempts, backing off from DefaultRetryBackoff to
-// DefaultRetryBackoffMax.
-func Retries(p RetryPolicy) Option {
+// too (quarry.RetryPolicy). The default is DefaultMaxAttempts attempts,
+// backing off from quarry.DefaultRetryBackoff to
+// quarry.DefaultRetryBackoffMax.
+func Retries(p quarry.RetryPolicy) Option {
 	retries := func(cfg *config) { cfg.retry = p }
 	return retries
 }
@@ -329,7 +204,7 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 	cfg := config{
 		settle:  quarry.DefaultSettleTimeout,
 		catalog: quarry.DefaultCatalogTimeout,
-		retry:   RetryPolicy{MaxAttempts: DefaultMaxAttempts, Backoff: DefaultRetryBackoff, MaxBackoff: DefaultRetryBackoffMax},
+		retry:   quarry.RetryPolicy{MaxAttempts: DefaultMaxAttempts, Backoff: quarry.DefaultRetryBackoff, MaxBackoff: quarry.DefaultRetryBackoffMax},
 	}
 	for _, opt := range opts {
 		opt(&cfg)
@@ -342,8 +217,9 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 		err := fmt.Errorf("quarrycrdb: catalog timeout %s: must be positive", cfg.catalog)
 		return backend.Provider{}, err
 	}
-	err := cfg.retry.check()
+	err := cfg.retry.Check()
 	if err != nil {
+		err = fmt.Errorf("quarrycrdb: %w", err)
 		return backend.Provider{}, err
 	}
 	if cfg.readerSet {
@@ -360,7 +236,7 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 	if err != nil {
 		return backend.Provider{}, err
 	}
-	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: cfg.retry.run, CatalogTimeout: cfg.catalog, SkipConstraints: cfg.skipConstraints})
+	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: pgxconn.Retrying("quarrycrdb", cfg.retry), CatalogTimeout: cfg.catalog, SkipConstraints: cfg.skipConstraints})
 	sqlConfig := sqlexec.Config{
 		Name: Name, Dialect: cfg.dialect, DB: db, Settle: cfg.settle, Observer: cfg.observer, Catalog: db,
 	}
@@ -390,7 +266,7 @@ func openReader(ctx context.Context, cfg config) (pgxconn.DB, error) {
 	if err != nil {
 		return pgxconn.DB{}, err
 	}
-	reader := pgxconn.NewDB(cfg.reader, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: cfg.retry.run})
+	reader := pgxconn.NewDB(cfg.reader, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: pgxconn.Retrying("quarrycrdb", cfg.retry)})
 	return reader, nil
 }
 

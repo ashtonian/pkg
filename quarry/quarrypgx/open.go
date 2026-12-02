@@ -34,6 +34,9 @@ type Config struct {
 	SkipCatalogCheck     bool          `koanf:"skip_catalog_check" default:"false" desc:"Read no constraint from the catalog, for a role that cannot inspect the schema's indexes: no declared unique constraint or has-many rule is checked, and a violation of the key is not told from one of another unique constraint (SkipCatalogCheck)"`
 	Collation            string        `koanf:"collation" default:"pg_c_utf8" validate:"oneof=pg_c_utf8 C" desc:"Code-point collation string sorts and ranges compile under: pg_c_utf8 (PostgreSQL 17+) or C (PostgreSQL 14 to 16)"`
 	ContainmentMaxValues int           `koanf:"containment_max_values" default:"0" desc:"Largest $in set a jsonb path compares by containment; 0 is filter.DefaultContainmentMaxValues, negative compares none"`
+	MaxAttempts          int           `koanf:"max_attempts" default:"1" validate:"min=1" desc:"Most times a write or a one-snapshot list in a transaction of its own, or a Provider.Transact function, runs, its first attempt included: again after a serialization failure (40001) or a deadlock (40P01), and a list after a COMMIT whose outcome is unknown too; 1 never retries"`
+	RetryBackoff         time.Duration `koanf:"retry_backoff" default:"10ms" validate:"gt=0" desc:"Bound on the random wait before a retried write's or one-snapshot list's second attempt; each later bound doubles"`
+	RetryBackoffMax      time.Duration `koanf:"retry_backoff_max" default:"1s" validate:"gt=0" desc:"Largest bound on the wait between a retried write's or one-snapshot list's attempts; at least retry_backoff"`
 	pgxconn.PoolSettings `koanf:",squash"`
 	// Reader is the pool of a read replica the reads outside a transaction
 	// run on (Reader): reader.dsn, and its own limits, reader.max_conns
@@ -88,11 +91,13 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 			return nil, err
 		}
 	}
+	retry := quarry.RetryPolicy{MaxAttempts: cfg.MaxAttempts, Backoff: cfg.RetryBackoff, MaxBackoff: cfg.RetryBackoffMax}
 	configured := []Option{
 		Collation(collation),
 		ContainmentMaxValues(cfg.ContainmentMaxValues),
 		SettleTimeout(cfg.SettleTimeout),
 		CatalogTimeout(cfg.CatalogTimeout),
+		Retries(retry),
 	}
 	if cfg.SkipCatalogCheck {
 		configured = append(configured, SkipCatalogCheck())
@@ -137,6 +142,15 @@ func (cfg Config) pool() (*pgxpool.Config, error) {
 		return nil, err
 	case cfg.CatalogTimeout <= 0:
 		err := fmt.Errorf("quarrypgx: catalog_timeout: %s: must be positive", cfg.CatalogTimeout)
+		return nil, err
+	case cfg.MaxAttempts < 1:
+		err := fmt.Errorf("quarrypgx: max_attempts: %d: must be at least 1", cfg.MaxAttempts)
+		return nil, err
+	case cfg.RetryBackoff <= 0:
+		err := fmt.Errorf("quarrypgx: retry_backoff: %s: must be positive", cfg.RetryBackoff)
+		return nil, err
+	case cfg.RetryBackoffMax < cfg.RetryBackoff:
+		err := fmt.Errorf("quarrypgx: retry_backoff_max: %s: must be at least retry_backoff (%s)", cfg.RetryBackoffMax, cfg.RetryBackoff)
 		return nil, err
 	}
 	poolConfig, err := poolFor(cfg.DSN, cfg.PoolSettings, "")

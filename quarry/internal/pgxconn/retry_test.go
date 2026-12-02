@@ -1,6 +1,6 @@
 //go:build unit
 
-package quarrycrdb
+package pgxconn
 
 import (
 	"context"
@@ -17,18 +17,18 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/backend"
 )
 
-// clock is a RetryPolicy's jitter and sleep under a test's control: the
+// clock is a retry policy's jitter and sleep under a test's control: the
 // jitter answers pick of each bound it is given, and the sleep records the
 // waits without waiting.
 type clock struct {
-	pick   func(bound time.Duration) time.Duration
+	pick   func(limit time.Duration) time.Duration
 	bounds []time.Duration
 	slept  []time.Duration
 }
 
-func (c *clock) jitter(bound time.Duration) time.Duration {
-	c.bounds = append(c.bounds, bound)
-	jitter := c.pick(bound)
+func (c *clock) jitter(limit time.Duration) time.Duration {
+	c.bounds = append(c.bounds, limit)
+	jitter := c.pick(limit)
 	return jitter
 }
 
@@ -38,14 +38,15 @@ func (c *clock) sleep(_ context.Context, d time.Duration) error {
 }
 
 // on is p waiting on c.
-func (c *clock) on(p RetryPolicy) RetryPolicy {
+func (c *clock) on(p quarry.RetryPolicy) Retry {
 	p.Jitter, p.Sleep = c.jitter, c.sleep
-	return p
+	retry := Retrying("quarrytest", p)
+	return retry
 }
 
-func longest(bound time.Duration) time.Duration { return bound }
+func longest(limit time.Duration) time.Duration { return limit }
 
-func serializationFailure() error {
+func abortedAttempt() error {
 	err := fmt.Errorf("quarry: accounts: owner: %w: restart transaction", quarry.ErrSerialization)
 	return err
 }
@@ -57,8 +58,7 @@ func firstAttempt() backend.Request {
 	return attempt
 }
 
-// outcome is an attempt's result as the transport reports it
-// (pgxconn.Attempt).
+// outcome is an attempt's result as the transport reports it (Attempt).
 type outcome struct {
 	again bool
 	err   error
@@ -68,8 +68,8 @@ type outcome struct {
 // again, up to its attempts, each retry the request with its attempt's
 // number; never after one it says may not, a serialization failure
 // included, as an update's commit whose outcome is unknown carries.
-func TestRetryPolicy_RunsAgainWhileTheTransportSaysItMay(t *testing.T) {
-	serialization := serializationFailure()
+func TestRetrying_RunsAgainWhileTheTransportSaysItMay(t *testing.T) {
+	serialization := abortedAttempt()
 	refused := errors.New("quarry: accounts: owner: check violation")
 	unknownSerialization := fmt.Errorf("quarry: accounts: commit: %w: %w", quarry.ErrCommitUnknown, serialization)
 	for _, tc := range []struct {
@@ -82,14 +82,14 @@ func TestRetryPolicy_RunsAgainWhileTheTransportSaysItMay(t *testing.T) {
 		{"an attempt after two failures succeeding", []outcome{{true, serialization}, {true, serialization}, {false, nil}}, nil, ""},
 		{"a failure that may not run again", []outcome{{true, serialization}, {false, refused}}, refused, refused.Error()},
 		{"a serialization failure that may not run again", []outcome{{false, unknownSerialization}}, unknownSerialization, unknownSerialization.Error()},
-		{"every attempt failing", []outcome{{true, serialization}, {true, serialization}, {true, serialization}}, serialization, "quarrycrdb: 3 attempts: " + serialization.Error()},
+		{"every attempt failing", []outcome{{true, serialization}, {true, serialization}, {true, serialization}}, serialization, "quarrytest: 3 attempts: " + serialization.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &clock{pick: longest}
-			policy := c.on(RetryPolicy{MaxAttempts: 3, Backoff: time.Millisecond, MaxBackoff: time.Millisecond})
+			retry := c.on(quarry.RetryPolicy{MaxAttempts: 3, Backoff: time.Millisecond, MaxBackoff: time.Millisecond})
 			attempts := 0
 			op := firstAttempt()
-			err := policy.run(t.Context(), op, func(attempt backend.Request) (bool, error) {
+			err := retry(t.Context(), op, func(attempt backend.Request) (bool, error) {
 				attempts++
 				want := op
 				want.Attempt = attempts
@@ -110,11 +110,12 @@ func TestRetryPolicy_RunsAgainWhileTheTransportSaysItMay(t *testing.T) {
 }
 
 // A single attempt is never run again: its failure is returned as it is.
-func TestRetryPolicy_OneAttemptRetriesNothing(t *testing.T) {
-	serialization := serializationFailure()
+func TestRetrying_OneAttemptRetriesNothing(t *testing.T) {
+	serialization := abortedAttempt()
 	c := &clock{pick: longest}
+	retry := c.on(quarry.RetryPolicy{MaxAttempts: 1, Backoff: time.Hour, MaxBackoff: time.Hour})
 	attempts := 0
-	err := c.on(RetryPolicy{MaxAttempts: 1, Backoff: time.Hour, MaxBackoff: time.Hour}).run(t.Context(), firstAttempt(), func(backend.Request) (bool, error) {
+	err := retry(t.Context(), firstAttempt(), func(backend.Request) (bool, error) {
 		attempts++
 		return true, serialization
 	})
@@ -127,7 +128,7 @@ func TestRetryPolicy_OneAttemptRetriesNothing(t *testing.T) {
 // at Backoff and doubles up to MaxBackoff: a pick of the bound waits exactly
 // the bound, a pick of zero waits not at all, and a pick outside the range
 // is held to it.
-func TestRetryPolicy_WaitsTheJittersPickWithinEachBound(t *testing.T) {
+func TestRetrying_WaitsTheJittersPickWithinEachBound(t *testing.T) {
 	bounds := []time.Duration{10 * time.Millisecond, 20 * time.Millisecond, 40 * time.Millisecond, 50 * time.Millisecond, 50 * time.Millisecond}
 	for _, tc := range []struct {
 		name  string
@@ -148,11 +149,11 @@ func TestRetryPolicy_WaitsTheJittersPickWithinEachBound(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := &clock{pick: tc.pick}
-			policy := c.on(RetryPolicy{MaxAttempts: 6, Backoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond})
+			retry := c.on(quarry.RetryPolicy{MaxAttempts: 6, Backoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond})
 			attempts := 0
-			err := policy.run(t.Context(), firstAttempt(), func(backend.Request) (bool, error) {
+			err := retry(t.Context(), firstAttempt(), func(backend.Request) (bool, error) {
 				attempts++
-				err := serializationFailure()
+				err := abortedAttempt()
 				return true, err
 			})
 			require.ErrorIs(t, err, quarry.ErrSerialization)
@@ -166,18 +167,19 @@ func TestRetryPolicy_WaitsTheJittersPickWithinEachBound(t *testing.T) {
 // An update whose context has ended runs no further attempt: the run
 // refuses to wait, saying why, with the failure it was to retry under it,
 // and neither picks nor sleeps a wait.
-func TestRetryPolicy_AnEndedContextStartsNoAttempt(t *testing.T) {
-	serialization := serializationFailure()
+func TestRetrying_AnEndedContextStartsNoAttempt(t *testing.T) {
+	serialization := abortedAttempt()
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(errors.New("shutting down"))
 	c := &clock{pick: func(time.Duration) time.Duration { return 0 }}
+	retry := c.on(quarry.RetryPolicy{MaxAttempts: 5, Backoff: time.Millisecond, MaxBackoff: time.Millisecond})
 	attempts := 0
-	err := c.on(RetryPolicy{MaxAttempts: 5, Backoff: time.Millisecond, MaxBackoff: time.Millisecond}).run(ctx, firstAttempt(), func(backend.Request) (bool, error) {
+	err := retry(ctx, firstAttempt(), func(backend.Request) (bool, error) {
 		attempts++
 		return true, serialization
 	})
 	require.ErrorIs(t, err, quarry.ErrSerialization)
-	require.EqualError(t, err, "quarrycrdb: waiting to retry after attempt 1: shutting down: "+serialization.Error())
+	require.EqualError(t, err, "quarrytest: waiting to retry after attempt 1: shutting down: "+serialization.Error())
 	assert.Equal(t, 1, attempts)
 	assert.Empty(t, c.bounds, "no wait is picked")
 	assert.Empty(t, c.slept)
@@ -185,12 +187,12 @@ func TestRetryPolicy_AnEndedContextStartsNoAttempt(t *testing.T) {
 
 // A context that ends during a wait ends the update there: the sleep's
 // error is the run's, after the attempts that ran.
-func TestRetryPolicy_WaitEndsWithTheContext(t *testing.T) {
-	serialization := serializationFailure()
+func TestRetrying_WaitEndsWithTheContext(t *testing.T) {
+	serialization := abortedAttempt()
 	ctx, cancel := context.WithCancelCause(t.Context())
 	sleeps := 0
-	policy := RetryPolicy{MaxAttempts: 5, Backoff: time.Millisecond, MaxBackoff: time.Millisecond,
-		Jitter: func(bound time.Duration) time.Duration { return bound },
+	policy := quarry.RetryPolicy{MaxAttempts: 5, Backoff: time.Millisecond, MaxBackoff: time.Millisecond,
+		Jitter: func(limit time.Duration) time.Duration { return limit },
 		Sleep: func(ctx context.Context, _ time.Duration) error {
 			sleeps++
 			if sleeps < 2 {
@@ -201,12 +203,13 @@ func TestRetryPolicy_WaitEndsWithTheContext(t *testing.T) {
 			return err
 		},
 	}
+	retry := Retrying("quarrytest", policy)
 	attempts := 0
-	err := policy.run(ctx, firstAttempt(), func(backend.Request) (bool, error) {
+	err := retry(ctx, firstAttempt(), func(backend.Request) (bool, error) {
 		attempts++
 		return true, serialization
 	})
-	require.EqualError(t, err, "quarrycrdb: waiting to retry after attempt 2: shutting down: "+serialization.Error())
+	require.EqualError(t, err, "quarrytest: waiting to retry after attempt 2: shutting down: "+serialization.Error())
 	assert.Equal(t, 2, attempts)
 }
 
@@ -221,26 +224,11 @@ func TestSleepOnTimer_EndsWithTheContext(t *testing.T) {
 
 // The bound on each wait starts at Backoff and doubles up to MaxBackoff,
 // however many attempts the policy allows.
-func TestRetryPolicy_BoundDoublesToItsMaximum(t *testing.T) {
-	policy := RetryPolicy{MaxAttempts: 1000, Backoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond}
+func TestRetrying_BoundDoublesToItsMaximum(t *testing.T) {
+	policy := quarry.RetryPolicy{MaxAttempts: 1000, Backoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond}
 	for attempt, want := range map[int]time.Duration{1: 10 * time.Millisecond, 2: 20 * time.Millisecond, 3: 40 * time.Millisecond, 4: 50 * time.Millisecond, 999: 50 * time.Millisecond} {
-		assert.Equal(t, want, policy.bound(attempt), "after attempt %d", attempt)
+		assert.Equal(t, want, bound(policy, attempt), "after attempt %d", attempt)
 	}
-	widest := RetryPolicy{MaxAttempts: 100, Backoff: time.Nanosecond, MaxBackoff: time.Duration(1<<63 - 1)}
-	assert.Equal(t, widest.MaxBackoff, widest.bound(99), "no bound overflows")
-}
-
-// A policy out of range is refused, naming its field.
-func TestRetryPolicy_RefusesOutOfRange(t *testing.T) {
-	for _, tc := range []struct {
-		policy RetryPolicy
-		want   string
-	}{
-		{RetryPolicy{MaxAttempts: 0, Backoff: time.Millisecond, MaxBackoff: time.Second}, "quarrycrdb: retry max attempts 0: must be at least 1"},
-		{RetryPolicy{MaxAttempts: 1, Backoff: 0, MaxBackoff: time.Second}, "quarrycrdb: retry backoff 0s: must be positive"},
-		{RetryPolicy{MaxAttempts: 1, Backoff: time.Second, MaxBackoff: time.Millisecond}, "quarrycrdb: retry backoff max 1ms: must be at least the backoff (1s)"},
-	} {
-		require.EqualError(t, tc.policy.check(), tc.want)
-	}
-	require.NoError(t, RetryPolicy{MaxAttempts: DefaultMaxAttempts, Backoff: DefaultRetryBackoff, MaxBackoff: DefaultRetryBackoffMax}.check())
+	widest := quarry.RetryPolicy{MaxAttempts: 100, Backoff: time.Nanosecond, MaxBackoff: time.Duration(1<<63 - 1)}
+	assert.Equal(t, widest.MaxBackoff, bound(widest, 99), "no bound overflows")
 }

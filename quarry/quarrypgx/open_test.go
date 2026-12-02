@@ -15,13 +15,18 @@ import (
 	"github.com/ashtonian/pkg/quarry/quarryprovider"
 )
 
-// The settle and catalog timeouts' default tags are quarry's defaults, so
-// configuration and New agree.
+// The default tags are the provider's defaults, so configuration and New
+// agree: one attempt, so a serialization failure reaches the caller unless
+// the application asks for more.
 func TestConfig_DefaultsMatchTheProvider(t *testing.T) {
 	defaults := providertest.Defaults[quarrypgx.Config](t)
 	assert.Equal(t, quarry.DefaultSettleTimeout, defaults.SettleTimeout)
 	assert.Equal(t, quarry.DefaultCatalogTimeout, defaults.CatalogTimeout)
 	assert.False(t, defaults.SkipCatalogCheck)
+	assert.Equal(t, quarrypgx.DefaultMaxAttempts, defaults.MaxAttempts)
+	assert.Equal(t, 1, defaults.MaxAttempts, "never run again by default")
+	assert.Equal(t, quarry.DefaultRetryBackoff, defaults.RetryBackoff)
+	assert.Equal(t, quarry.DefaultRetryBackoffMax, defaults.RetryBackoffMax)
 	assert.Empty(t, defaults.Reader.DSN, "no reader by default")
 	assert.Equal(t, defaults.PoolSettings, defaults.Reader.PoolSettings, "a reader's limits default to the writer's")
 }
@@ -37,6 +42,9 @@ func TestOpen_RefusesNamingTheSetting(t *testing.T) {
 		{"no DSN", func(c *quarrypgx.Config) { c.DSN = "" }, "quarrypgx: dsn: empty"},
 		{"no settle timeout", func(c *quarrypgx.Config) { c.SettleTimeout = 0 }, "quarrypgx: settle_timeout: 0s: must be positive"},
 		{"no catalog timeout", func(c *quarrypgx.Config) { c.CatalogTimeout = 0 }, "quarrypgx: catalog_timeout: 0s: must be positive"},
+		{"no attempt", func(c *quarrypgx.Config) { c.MaxAttempts = 0 }, "quarrypgx: max_attempts: 0: must be at least 1"},
+		{"no backoff", func(c *quarrypgx.Config) { c.RetryBackoff = 0 }, "quarrypgx: retry_backoff: 0s: must be positive"},
+		{"a backoff bound below the backoff", func(c *quarrypgx.Config) { c.RetryBackoffMax = c.RetryBackoff / 2 }, "quarrypgx: retry_backoff_max: 5ms: must be at least retry_backoff (10ms)"},
 		{"a SQLite DSN", func(c *quarrypgx.Config) { c.DSN = "./app.db" }, "quarrypgx: dsn: a sqlite connection string"},
 		{"CockroachDB", func(c *quarrypgx.Config) { c.DSN = "cockroach://root:" + secret + "@db:26257/app" }, "quarrypgx: dsn: a cockroachdb connection string; open CockroachDB with quarrycrdb"},
 		{"no PostgreSQL connection string", func(c *quarrypgx.Config) { c.DSN = "host=db port=notaport password=" + secret }, "quarrypgx: dsn: not a PostgreSQL connection string pgx reads"},

@@ -31,8 +31,8 @@ func TestConfig_DefaultsMatchTheProvider(t *testing.T) {
 	assert.Equal(t, quarry.DefaultCatalogTimeout, cfg.CatalogTimeout)
 	assert.False(t, cfg.SkipCatalogCheck)
 	assert.Equal(t, DefaultMaxAttempts, cfg.MaxAttempts)
-	assert.Equal(t, DefaultRetryBackoff, cfg.RetryBackoff)
-	assert.Equal(t, DefaultRetryBackoffMax, cfg.RetryBackoffMax)
+	assert.Equal(t, quarry.DefaultRetryBackoff, cfg.RetryBackoff)
+	assert.Equal(t, quarry.DefaultRetryBackoffMax, cfg.RetryBackoffMax)
 	assert.Zero(t, cfg.FollowerReadStaleness, "follower_read_timestamp()")
 }
 
@@ -123,7 +123,7 @@ func TestNew_RefusesBeforeAnyStatement(t *testing.T) {
 	require.EqualError(t, err, "quarrycrdb: settle timeout 0s: must be positive")
 	_, err = New(t.Context(), pool, CatalogTimeout(0))
 	require.EqualError(t, err, "quarrycrdb: catalog timeout 0s: must be positive")
-	_, err = New(t.Context(), pool, Retries(RetryPolicy{MaxAttempts: 0, Backoff: time.Millisecond, MaxBackoff: time.Second}))
+	_, err = New(t.Context(), pool, Retries(quarry.RetryPolicy{MaxAttempts: 0, Backoff: time.Millisecond, MaxBackoff: time.Second}))
 	require.EqualError(t, err, "quarrycrdb: retry max attempts 0: must be at least 1")
 	_, err = New(t.Context(), pool, Reader(nil))
 	require.EqualError(t, err, "quarrycrdb: reader: nil pool")

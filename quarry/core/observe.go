@@ -166,7 +166,8 @@ type Stage struct {
 	Table     string    `json:"table,omitempty"`
 	Operation Operation `json:"operation"`
 	// Attempt is the attempt of the transaction the stage runs in: 1, and
-	// 2 on for each retry of it by a provider that retries transactions.
+	// 2 on for each retry of it by a provider that retries transactions
+	// (quarry.RetryPolicy).
 	Attempt int `json:"attempt"`
 	// Reader reports that the stage ran on the provider's reader handle
 	// (quarrysql.Reader, quarrypgx.Reader, quarrycrdb.Reader), not its

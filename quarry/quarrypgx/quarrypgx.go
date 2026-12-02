@@ -10,6 +10,17 @@
 // (quarry.RowScanner), and a column PostgreSQL reports as json or jsonb is
 // decoded as a stored document whether or not the resource declares its
 // type.
+//
+// A transaction PostgreSQL aborts to keep transactions serializable
+// (SQLSTATE 40001, under REPEATABLE READ or SERIALIZABLE) or to break a
+// deadlock (40P01) is quarry.ErrSerialization, and kept nothing. By default
+// the provider returns it at once (DefaultMaxAttempts), so the caller
+// decides whether to run the request again. Given a retry policy (Retries,
+// Config.MaxAttempts) it runs a write or a one-snapshot list in a
+// transaction of its own, and a quarry.Provider.Transact function, again
+// from its start, as quarrycrdb does by default; a write whose COMMIT went
+// unanswered (quarry.ErrCommitUnknown) is never run again, nor is one in a
+// transaction the application holds (Tx).
 package quarrypgx
 
 import (
@@ -35,6 +46,13 @@ const Name = "postgres"
 // savepoint names the savepoint a write takes in a caller's transaction.
 const savepoint = "quarrypgx_update"
 
+// DefaultMaxAttempts is the most times the provider runs a transaction of
+// its own when it is given no retry policy (Retries): once, returning a
+// serialization failure or a deadlock to the caller. Under READ COMMITTED,
+// PostgreSQL's default, quarry's own writes lock their rows in key order
+// and abort only beside a writer that locks in its own order.
+const DefaultMaxAttempts = 1
+
 // Option configures New.
 type Option func(*config)
 
@@ -45,6 +63,7 @@ type config struct {
 	// skipConstraints is SkipCatalogCheck's.
 	skipConstraints bool
 	requireTenancy  bool
+	retry           quarry.RetryPolicy
 	observer        quarry.Observer
 	// reader is Reader's pool, readerSet whether Reader was given.
 	reader    *pgxpool.Pool
@@ -104,6 +123,21 @@ func SkipCatalogCheck() Option {
 	return option
 }
 
+// Retries sets how a write, or a one-snapshot list, in a transaction of
+// its own, and a quarry.Provider.Transact function, runs again after
+// PostgreSQL aborts it with a serialization failure (40001) or a deadlock
+// (40P01), and a list after a COMMIT whose outcome is unknown too
+// (quarry.RetryPolicy). A database whose transactions run at REPEATABLE
+// READ or SERIALIZABLE (default_transaction_isolation) meets 40001 as a
+// matter of course, and wants more than one attempt. The default,
+// DefaultMaxAttempts, runs each once, backing off from
+// quarry.DefaultRetryBackoff to quarry.DefaultRetryBackoffMax when the
+// policy allows more.
+func Retries(p quarry.RetryPolicy) Option {
+	retries := func(cfg *config) { cfg.retry = p }
+	return retries
+}
+
 // RequireTenancy holds every resource built on the provider to a tenancy
 // decision: quarry.Definition.Bind, quarry.Model.Bind and quarry.New
 // refuse one that declares neither quarry.TenantColumn nor quarry.Global
@@ -120,9 +154,11 @@ func RequireTenancy() Option {
 // a resource's requests, each that begins or settles a transaction or
 // savepoint, and each wait for a pool's connection (quarry.StageAcquire)
 // (quarry.Observer). The statements of one batch are sent together, so
-// their stages start together and each ends as its result is read. The
-// commit and rollback of a transaction the application began and wrapped
-// (Tx) are its own, and not reported. Without it nothing is reported, at
+// their stages start together and each ends as its result is read. Each
+// attempt of a transaction the provider runs again (Retries) reports its
+// stages anew, its number as quarry.Stage.Attempt. The commit and rollback
+// of a transaction the application began and wrapped (Tx) are its own, and
+// not reported. Without it nothing is reported, at
 // the cost of one check a stage. A typed nil pointer is an observer, not
 // none (quarry.Observer).
 func Observer(o quarry.Observer) Option {
@@ -167,7 +203,11 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 		err := errors.New("quarrypgx: nil pool")
 		return backend.Provider{}, err
 	}
-	cfg := config{settle: quarry.DefaultSettleTimeout, catalog: quarry.DefaultCatalogTimeout}
+	cfg := config{
+		settle:  quarry.DefaultSettleTimeout,
+		catalog: quarry.DefaultCatalogTimeout,
+		retry:   quarry.RetryPolicy{MaxAttempts: DefaultMaxAttempts, Backoff: quarry.DefaultRetryBackoff, MaxBackoff: quarry.DefaultRetryBackoffMax},
+	}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -180,6 +220,11 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 		return backend.Provider{}, err
 	case cfg.dialect.Collation != filter.CollationPgCUTF8 && cfg.dialect.Collation != filter.CollationC:
 		err := fmt.Errorf("quarrypgx: collation %d: no such collation", cfg.dialect.Collation)
+		return backend.Provider{}, err
+	}
+	retryErr := cfg.retry.Check()
+	if retryErr != nil {
+		err := fmt.Errorf("quarrypgx: %w", retryErr)
 		return backend.Provider{}, err
 	}
 	if cfg.readerSet {
@@ -197,7 +242,7 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 	if err != nil {
 		return backend.Provider{}, err
 	}
-	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, CatalogTimeout: cfg.catalog, SkipConstraints: cfg.skipConstraints})
+	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: pgxconn.Retrying("quarrypgx", cfg.retry), CatalogTimeout: cfg.catalog, SkipConstraints: cfg.skipConstraints})
 	sqlConfig := sqlexec.Config{
 		Name: Name, Dialect: cfg.dialect, DB: db, Settle: cfg.settle, Observer: cfg.observer, Catalog: db,
 	}
@@ -215,7 +260,8 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 }
 
 // openReader checks the server of cfg's reader handle, as New checks its
-// own, and returns it as the database reads run on.
+// own, and returns it as the database reads run on, under cfg's retry
+// policy.
 func openReader(ctx context.Context, cfg config) (pgxconn.DB, error) {
 	_, err := pgxconn.CheckServer(ctx, cfg.reader, "quarrypgx: reader", pgxconn.ProductPostgreSQL)
 	if err != nil {
@@ -225,7 +271,7 @@ func openReader(ctx context.Context, cfg config) (pgxconn.DB, error) {
 	if err != nil {
 		return pgxconn.DB{}, err
 	}
-	reader := pgxconn.NewDB(cfg.reader, pgxconn.Config{Provider: Name, Savepoint: savepoint})
+	reader := pgxconn.NewDB(cfg.reader, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: pgxconn.Retrying("quarrypgx", cfg.retry)})
 	return reader, nil
 }
 
@@ -252,7 +298,9 @@ func checkCollation(ctx context.Context, name string, pool *pgxpool.Pool, c filt
 // Tx is tx, a transaction the application began on the provider's pool, as
 // one a resource runs in (quarry.Resource.In), so that the application's
 // statements and quarry's commit together. An update in it runs under a
-// savepoint. Commit or roll back tx itself, or through the returned Tx.
+// savepoint and is never run again (Retries): its quarry.ErrSerialization
+// reaches the application, whose transaction is the unit to run again.
+// Commit or roll back tx itself, or through the returned Tx.
 func Tx(tx pgx.Tx) *quarry.Tx {
 	joinable := sqlexec.NewTx(pgxconn.NewTx(tx, savepoint))
 	wrapped := quarry.NewTx(backend.Transaction{Provider: Name, Tx: joinable})

@@ -430,7 +430,7 @@ func balancePatch(t *testing.T, r *quarry.Resource[account], balance int64) quar
 
 // retries is a policy of attempts attempts that waits a millisecond at most.
 func retries(attempts int) quarrycrdb.Option {
-	option := quarrycrdb.Retries(quarrycrdb.RetryPolicy{MaxAttempts: attempts, Backoff: time.Millisecond, MaxBackoff: time.Millisecond})
+	option := quarrycrdb.Retries(quarry.RetryPolicy{MaxAttempts: attempts, Backoff: time.Millisecond, MaxBackoff: time.Millisecond})
 	return option
 }
 

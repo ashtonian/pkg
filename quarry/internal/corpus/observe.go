@@ -491,7 +491,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 	// its attempts run out, each having ended at its own failure.
 	t.Run("a transaction the database aborts runs again, each attempt's stages under its number", func(t *testing.T) {
 		if b.engine != Cockroach {
-			t.Skip("CockroachDB alone runs a transaction of the provider's own again, and injects the failures that make it")
+			t.Skip("CockroachDB's sessions inject the aborts at a read and at COMMIT; quarrypgx's retries are held by its retry_integration_test.go")
 		}
 		listed := []string{"acquire", "begin", "page", "count", "include tags", "commit"}
 		updated := []string{"acquire", "begin", "owner", "commit"}

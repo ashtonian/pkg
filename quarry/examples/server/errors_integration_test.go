@@ -35,7 +35,8 @@ func backendNamed(t *testing.T, name string) backend {
 // A transaction the database aborts to keep transactions serializable
 // kept nothing and may succeed if sent again: 503 E5005 with Retry-After,
 // logged at WARN, no server fault. A trigger raises the abort (SQLSTATE
-// 40001) on PostgreSQL, whose provider never runs a write again itself.
+// 40001) on PostgreSQL, whose provider runs a write once by default
+// (db.postgres.max_attempts).
 func TestServer_ASerializationFailureMaySendAgain(t *testing.T) {
 	cfg := backendNamed(t, "postgres").config(t)
 	db := openAt(t, cfg)

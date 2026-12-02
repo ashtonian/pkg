@@ -83,7 +83,7 @@ func Choice(cfg Config, opts ...Option) quarryprovider.Choice {
 // database or one pgx does not read, a DSN that sets the pool's limits,
 // and a setting out of its range. Errors never quote a DSN.
 func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
-	retry := RetryPolicy{MaxAttempts: cfg.MaxAttempts, Backoff: cfg.RetryBackoff, MaxBackoff: cfg.RetryBackoffMax}
+	retry := quarry.RetryPolicy{MaxAttempts: cfg.MaxAttempts, Backoff: cfg.RetryBackoff, MaxBackoff: cfg.RetryBackoffMax}
 	poolConfig, err := cfg.pool()
 	if err != nil {
 		return nil, err

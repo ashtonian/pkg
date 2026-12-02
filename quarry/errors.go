@@ -156,7 +156,8 @@ var ErrCommitUnknown = errors.New("commit outcome unknown")
 // abort to break a deadlock (40P01). An update, or a one-snapshot list
 // (OneSnapshot), in a transaction of its own keeps nothing, and running it
 // again may succeed: a provider that retries does so within its bound
-// before it returns this (quarrycrdb). A one-snapshot list's reads hold only
+// before it returns this (RetryPolicy: quarrycrdb by default, quarrypgx when
+// given a policy of more than one attempt). A one-snapshot list's reads hold only
 // once its COMMIT succeeds, so this at its COMMIT discards them too. In a
 // caller's transaction (Resource.In) it is returned at once, never
 // retried. The update's savepoint undoes its own writes and the
