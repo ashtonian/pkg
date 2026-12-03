@@ -26,7 +26,8 @@ func settingsFrom(t *testing.T, args ...string) (*serverSettings, error) {
 		return nil, err
 	}
 	require.NoError(t, r.Stop(t.Context()))
-	return r.Config(), nil
+	settings := r.Config()
+	return settings, nil
 }
 
 // reloaderFrom loads the settings the serve command args name.
@@ -37,7 +38,8 @@ func reloaderFrom(t *testing.T, args []string, opts ...config.ReloadOption) (*co
 		return nil, err
 	}
 	require.Equal(t, "serve", parsed.Command(), "the serve command runs when none is named")
-	return loadSettings(t.Context(), parsed, &c.Serve, opts...)
+	settings, err := loadSettings(t.Context(), parsed, &c.Serve, opts...)
+	return settings, err
 }
 
 func TestSettings_ExplicitFlagsOverrideEnvironmentWithoutMaskingIt(t *testing.T) {

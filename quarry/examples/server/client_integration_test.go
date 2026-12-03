@@ -40,7 +40,11 @@ type newProduct struct {
 	Labels     client.Nullable[map[string]any] `json:"labels,omitzero"`
 }
 
-var linenShirt = newProduct{ID: "p14", SupplierID: "s02", Name: "Linen Shirt", Category: "clothing", Price: 35}
+// linenShirt is a product no seed holds.
+func linenShirt() newProduct {
+	shirt := newProduct{ID: "p14", SupplierID: "s02", Name: "Linen Shirt", Category: "clothing", Price: 35}
+	return shirt
+}
 
 // productFields is the products' catalog, as a generator emits it.
 type productFields struct {
@@ -51,12 +55,13 @@ type productFields struct {
 }
 
 func productCatalog() productFields {
-	return productFields{
+	fields := productFields{
 		Name:      client.NewSortableText[Product]("name"),
 		Category:  client.NewField[Product, string]("category"),
 		Price:     client.NewSortableOrdered[Product, float64]("price"),
 		CreatedAt: client.NewSortableTime[Product]("created_at"),
 	}
+	return fields
 }
 
 // apiAt is the API of the example at srv below path, with cfg's other
@@ -83,7 +88,7 @@ func productsAt(t *testing.T, srv *apiServer, cfg quarryclient.Config) *quarrycl
 // An application loads the client's settings with its own, through
 // pkg/config: the defaults fill what the source leaves out.
 func TestClient_ConfigLoadsThroughPkgConfig(t *testing.T) {
-	srv := backends[0].server(t)
+	srv := sqliteBackend().server(t)
 	cfg, err := config.Decode[quarryclient.Config](t.Context(), map[string]any{"base_url": srv.URL + "/api", "max_url_length": 2048})
 	require.NoError(t, err)
 	assert.Equal(t, quarryclient.Config{BaseURL: srv.URL + "/api", MaxURLLength: 2048, MaxResponseBytes: 10 << 20}, *cfg)
@@ -186,9 +191,9 @@ func TestClient_ReadsSchemasAndCodedErrors(t *testing.T) {
 		assert.Contains(t, doc.Filter.Fields["name"].Operators, "ilike")
 
 		_, err = products.List(ctx, client.ListParams[Product]{Filter: client.NewField[Product, string]("colour").Eq("red")})
-		assert.ErrorIs(t, err, client.CodeUnknownField)
+		require.ErrorIs(t, err, client.CodeUnknownField)
 		_, err = products.List(ctx, client.ListParams[Product]{Filter: productCatalog().Name.Gt("a")})
-		assert.ErrorIs(t, err, client.CodeInvalidOperator)
+		require.ErrorIs(t, err, client.CodeInvalidOperator)
 
 		list, err := apiAt(t, srv, "/api", quarryclient.Config{}).Schemas(ctx)
 		require.NoError(t, err)
@@ -200,7 +205,7 @@ func TestClient_ReadsSchemasAndCodedErrors(t *testing.T) {
 		gadgets, err := quarryclient.NewClient[Product, newProduct, productPatch](apiAt(t, srv, "/api", quarryclient.Config{}), "products", quarryclient.WithSchemaName("gadgets"))
 		require.NoError(t, err)
 		_, err = gadgets.Schema(ctx)
-		assert.ErrorIs(t, err, client.CodeSchemaNotFound, "no resource is registered as gadgets")
+		require.ErrorIs(t, err, client.CodeSchemaNotFound, "no resource is registered as gadgets")
 
 		// The application's own routes go through Do: the readiness probe,
 		// and a route the example does not serve.
@@ -223,7 +228,7 @@ func TestClient_ReadsAndWritesRows(t *testing.T) {
 		products := productsAt(t, b.server(t), quarryclient.Config{})
 		key := quarryclient.Key{"p14"}
 
-		made, err := products.Create(ctx, linenShirt)
+		made, err := products.Create(ctx, linenShirt())
 		require.NoError(t, err)
 		assert.Equal(t, `"1"`, made.ETag)
 		assert.Equal(t, "/api/products/p14", made.Location)
@@ -252,16 +257,16 @@ func TestClient_ReadsAndWritesRows(t *testing.T) {
 		moved := replaced.Updated[0]
 		moved.SupplierID = "s01"
 		_, err = products.Replace(ctx, key, moved)
-		assert.ErrorIs(t, err, client.CodeStoredValueDiffers, "the supplier is named once, at creation")
-		_, err = products.Create(ctx, linenShirt)
-		assert.ErrorIs(t, err, client.CodeConflict)
+		require.ErrorIs(t, err, client.CodeStoredValueDiffers, "the supplier is named once, at creation")
+		_, err = products.Create(ctx, linenShirt())
+		require.ErrorIs(t, err, client.CodeConflict)
 
 		gone, err := products.Delete(ctx, key, quarryclient.IfMatch(replaced.ETag))
 		require.NoError(t, err)
 		require.Len(t, gone.Deleted, 1)
 		assert.NotNil(t, gone.Deleted[0].DeletedAt)
 		_, err = products.Get(ctx, key, client.GetParams{})
-		assert.ErrorIs(t, err, client.CodeNotFound)
+		require.ErrorIs(t, err, client.CodeNotFound)
 
 		back, err := products.Restore(ctx, key)
 		require.NoError(t, err)
@@ -294,7 +299,7 @@ func TestClient_WritesBatches(t *testing.T) {
 		})
 		require.ErrorIs(t, err, client.CodeConflict)
 		_, err = products.Get(ctx, quarryclient.Key{"p17"}, client.GetParams{})
-		assert.ErrorIs(t, err, client.CodeNotFound, "a refused batch writes none of its rows")
+		require.ErrorIs(t, err, client.CodeNotFound, "a refused batch writes none of its rows")
 
 		deleted, err := products.DeleteMany(ctx, []any{"p15", "zz"})
 		require.NoError(t, err)

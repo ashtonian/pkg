@@ -47,12 +47,12 @@ The Go toolchain, for `go work edit -json`. The tool itself uses the standard li
 ## Build, run and test
 
 ```bash
-make docs-check                                  # tidy, vet, race tests, staticcheck, the check, then quarry's rendered tables
+make docs-check                                  # tidy, vet, go fix -diff, race tests, staticcheck, golangci-lint (every issue), the check, then quarry's rendered tables
 cd tools/doccheck && GOWORK=off go run . -root ../..
 cd tools/doccheck && GOWORK=off go test -race ./...
 ```
 
-It runs outside the workspace (`GOWORK=off`) and reads the root's `go.work` explicitly. CI runs it in the modules job whenever a change touches any module's tree or the tool (`tools/ci_release_checks.py`).
+It runs outside the workspace (`GOWORK=off`) and reads the root's `go.work` explicitly. CI runs it in the modules job whenever a change touches any module's tree, the tool or the lint toolchain's configuration (`tools/ci_release_checks.py`).
 
 ## Operations
 

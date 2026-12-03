@@ -27,7 +27,8 @@ func (f *fakeVault) set(data map[string]any) {
 }
 
 func (f *fakeVault) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/v1/secret/data/app" || r.Header.Get("X-Vault-Token") != "t0ken" {
+	token := r.Header.Get("X-Vault-Token")
+	if r.URL.Path != "/v1/secret/data/app" || token != "t0ken" {
 		http.Error(w, `{"errors":["permission denied"]}`, http.StatusForbidden)
 		return
 	}

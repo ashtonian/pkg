@@ -121,7 +121,7 @@ jobs:
               "test-darwin": {"go": ["./process/...", "./state/...", "./onepassword/...", "./config/...", "./config/kongprovider/..."]},
               "quarry-postgres": {"go": ["./quarry/...", "./quarry/internal/pgxconn/...", "./quarry/quarrypgx/...", "./quarry/quarrysql/...", "./quarry/quarrymem/..."]},
               "quarry-cockroach": {"go": ["./quarry/quarrycrdb/..."]},
-              "quarry-example": ["quarry/**"],
+              "quarry-example": ["quarry/**", ".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"],
               "cookbook-postgres": {"paths": ["config/examples/cookbook/go.mod", "config/examples/cookbook/go.sum", "config/examples/cookbook/internal/pgtest/**", "config/examples/cookbook/settingsstore/**"], "go": ["./config"]},
               "quarry-sdk": ["quarry/sdk/**", "quarry/testdata/**", "quarry/examples/server/README.md", "tools/check-quarry-sdk-*", "tools/check-pnpm.mjs"],
               "quarry-benchmarks": {"paths": ["tools/bench-quarry.sh"], "go": ["./quarry", "./quarry/core", "./quarry/filter", "./quarry/internal/jsonkeys", "./quarry/quarrycrdb", "./quarry/quarryhttp", "./quarry/quarrymem", "./quarry/quarrypgx", "./quarry/quarrysql"]},
@@ -439,6 +439,8 @@ jobs:
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
+      - name: Install pinned lint toolchain
+        uses: ashtonian/golangci-lint@cf175b4e17a8ce5a7b8ddf6b94db3e75a321dec6 # toolchain-v0.1.3
       - name: Quarry server example checks on every provider, and the cross-server checks, with race detection
         env:
           # A missing DSN fails the PostgreSQL and CockroachDB legs here instead of skipping them.
@@ -639,6 +641,10 @@ jobs:
       # The release-please runner's check needs Node.js and pnpm.
       - if: contains(needs.scope.outputs.checks, 'release-please-check')
         uses: ./.github/actions/release-please-tool
+      # tool-check and docs-check lint their tools with it.
+      - name: Install pinned lint toolchain
+        if: contains(needs.scope.outputs.checks, 'tool-check') || contains(needs.scope.outputs.checks, 'docs-check')
+        uses: ashtonian/golangci-lint@cf175b4e17a8ce5a7b8ddf6b94db3e75a321dec6 # toolchain-v0.1.3
       - name: Release, cookbook and release-tool checks for the changed modules
         env:
           CHECKS: ${{ needs.scope.outputs.checks }}

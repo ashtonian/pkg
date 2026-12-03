@@ -85,7 +85,8 @@ func requestLogged(t *testing.T, level slog.Level, req *http.Request) (*httptest
 	l := requestLog{log: log, newID: func() string { return "minted" }, routes: mux, traceRoutes: map[string]bool{schemasRoute: true}}
 	rec := httptest.NewRecorder()
 	l.wrap(mux).ServeHTTP(rec, req)
-	return rec, logEntries(t, &logs)
+	entries := logEntries(t, &logs)
+	return rec, entries
 }
 
 // Each request has an ID, in its answer and on every entry logged under
@@ -174,9 +175,10 @@ func TestServe_ListensThenShutsDown(t *testing.T) {
 	defer cancel()
 	stopped := make(chan struct{})
 	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	settings := testSettings(t, "127.0.0.1:0")
 	served := make(chan error, 1)
 	go func() {
-		served <- serve(ctx, func() { close(stopped) }, testSettings(t, "127.0.0.1:0"), handler, log)
+		served <- serve(ctx, func() { close(stopped) }, settings, handler, log)
 		assert.NoError(t, in.Close())
 	}()
 	lines := bufio.NewScanner(out)

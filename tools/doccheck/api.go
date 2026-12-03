@@ -59,7 +59,15 @@ type moduleAPI struct {
 func (m *moduleAPI) shadowed(name string) bool {
 	for _, pkgs := range m.packages {
 		for _, p := range pkgs {
-			if path, ok := p.imports[name]; ok && !slices.ContainsFunc(m.packages[name], func(q *packageAPI) bool { return strings.HasSuffix(path, "/"+q.dir) }) {
+			path, imported := p.imports[name]
+			if !imported {
+				continue
+			}
+			local := func(q *packageAPI) bool {
+				inModule := strings.HasSuffix(path, "/"+q.dir)
+				return inModule
+			}
+			if !slices.ContainsFunc(m.packages[name], local) {
 				return true
 			}
 		}
@@ -72,7 +80,10 @@ func (m *moduleAPI) all() []*packageAPI {
 	for _, pkgs := range m.packages {
 		out = append(out, pkgs...)
 	}
-	slices.SortFunc(out, func(a, b *packageAPI) int { return strings.Compare(a.dir, b.dir) })
+	slices.SortFunc(out, func(a, b *packageAPI) int {
+		order := strings.Compare(a.dir, b.dir)
+		return order
+	})
 	return out
 }
 
@@ -85,7 +96,8 @@ func loadAPI(root, modDir, modPath string, dirs []string) (*moduleAPI, error) {
 	for _, dir := range dirs {
 		entries, err := os.ReadDir(filepath.Join(root, dir))
 		if err != nil {
-			return nil, fmt.Errorf("reading %s: %w", dir, err)
+			err = fmt.Errorf("reading %s: %w", dir, err)
+			return nil, err
 		}
 		var pkg *packageAPI
 		for _, e := range entries {
@@ -96,7 +108,8 @@ func loadAPI(root, modDir, modPath string, dirs []string) (*moduleAPI, error) {
 			rel := pathJoin(dir, name)
 			file, err := parser.ParseFile(fset, filepath.Join(root, rel), nil, parser.SkipObjectResolution)
 			if err != nil {
-				return nil, fmt.Errorf("parsing %s: %w", rel, err)
+				err = fmt.Errorf("parsing %s: %w", rel, err)
+				return nil, err
 			}
 			if pkg == nil {
 				pkg = &packageAPI{
@@ -125,7 +138,8 @@ func loadAPI(root, modDir, modPath string, dirs []string) (*moduleAPI, error) {
 }
 
 func isInternal(dir string) bool {
-	return slices.Contains(strings.Split(dir, "/"), "internal")
+	contains := slices.Contains(strings.Split(dir, "/"), "internal")
+	return contains
 }
 
 // importPath is the import path of the package in dir of the module in
@@ -136,9 +150,11 @@ func importPath(modPath, modDir, dir string) string {
 	case dir == modDir:
 		return modPath
 	case modDir == ".":
-		return modPath + "/" + dir
+		path := modPath + "/" + dir
+		return path
 	}
-	return modPath + "/" + strings.TrimPrefix(dir, modDir+"/")
+	path := modPath + "/" + strings.TrimPrefix(dir, modDir+"/")
+	return path
 }
 
 // modulePath is the path go.mod's module directive declares.
@@ -146,7 +162,8 @@ func modulePath(gomod string) (string, bool) {
 	for line := range strings.Lines(gomod) {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && fields[0] == "module" {
-			return strings.Trim(fields[1], `"`), true
+			trimmed := strings.Trim(fields[1], `"`)
+			return trimmed, true
 		}
 	}
 	return "", false
@@ -183,13 +200,15 @@ func (p *packageAPI) add(file *ast.File) {
 			if d.Recv == nil {
 				if d.Name.IsExported() {
 					p.decls[d.Name.Name] = true
-					if r := d.Type.Results; r != nil && len(r.List) == 1 && len(r.List[0].Names) <= 1 && isOptionType(r.List[0].Type) {
+					r := d.Type.Results
+					if r != nil && len(r.List) == 1 && len(r.List[0].Names) <= 1 && isOptionType(r.List[0].Type) {
 						p.options[d.Name.Name] = true
 					}
 				}
 				continue
 			}
-			if recv := receiverName(d.Recv.List[0].Type); recv != "" && d.Name.IsExported() {
+			recv := receiverName(d.Recv.List[0].Type)
+			if recv != "" && d.Name.IsExported() {
 				p.typ(recv).members[d.Name.Name] = true
 			}
 		case *ast.GenDecl:
@@ -218,7 +237,8 @@ func (p *packageAPI) add(file *ast.File) {
 func (p *packageAPI) addType(t *typeAPI, s *ast.TypeSpec) {
 	if s.Assign.IsValid() {
 		// An alias has the members of the type it names.
-		if ref, ok := refOf(s.Type); ok {
+		ref, ok := refOf(s.Type)
+		if ok {
 			t.embedded = append(t.embedded, ref)
 		}
 		return
@@ -227,7 +247,8 @@ func (p *packageAPI) addType(t *typeAPI, s *ast.TypeSpec) {
 	case *ast.StructType:
 		for _, f := range typ.Fields.List {
 			if len(f.Names) == 0 {
-				if ref, ok := refOf(f.Type); ok {
+				ref, ok := refOf(f.Type)
+				if ok {
 					t.embedded = append(t.embedded, ref)
 					t.members[ref.name] = ast.IsExported(ref.name)
 				}
@@ -242,7 +263,8 @@ func (p *packageAPI) addType(t *typeAPI, s *ast.TypeSpec) {
 	case *ast.InterfaceType:
 		for _, m := range typ.Methods.List {
 			if len(m.Names) == 0 {
-				if ref, ok := refOf(m.Type); ok {
+				ref, ok := refOf(m.Type)
+				if ok {
 					t.embedded = append(t.embedded, ref)
 				}
 				continue
@@ -259,11 +281,13 @@ func (p *packageAPI) addType(t *typeAPI, s *ast.TypeSpec) {
 // isOptionType reports whether a type expression names an option type: one
 // whose name ends in Option, in this package or another.
 func isOptionType(expr ast.Expr) bool {
-	if _, ok := expr.(*ast.StarExpr); ok {
+	_, ok := expr.(*ast.StarExpr)
+	if ok {
 		return false
 	}
 	ref, ok := refOf(expr)
-	return ok && strings.HasSuffix(ref.name, "Option")
+	option := ok && strings.HasSuffix(ref.name, "Option")
+	return option
 }
 
 // receiverName is the type a method's receiver names, without pointer or
@@ -279,16 +303,22 @@ func receiverName(expr ast.Expr) string {
 func refOf(expr ast.Expr) (typeRef, bool) {
 	switch e := expr.(type) {
 	case *ast.StarExpr:
-		return refOf(e.X)
+		ref, ok := refOf(e.X)
+		return ref, ok
 	case *ast.IndexExpr:
-		return refOf(e.X)
+		ref, ok := refOf(e.X)
+		return ref, ok
 	case *ast.IndexListExpr:
-		return refOf(e.X)
+		ref, ok := refOf(e.X)
+		return ref, ok
 	case *ast.Ident:
-		return typeRef{name: e.Name}, true
+		ref := typeRef{name: e.Name}
+		return ref, true
 	case *ast.SelectorExpr:
-		if x, ok := e.X.(*ast.Ident); ok {
-			return typeRef{pkg: x.Name, name: e.Sel.Name}, true
+		x, ok := e.X.(*ast.Ident)
+		if ok {
+			ref := typeRef{pkg: x.Name, name: e.Sel.Name}
+			return ref, true
 		}
 	}
 	return typeRef{}, false
@@ -314,7 +344,8 @@ func (m *moduleAPI) hasDecl(pkg, name string, prefix bool) bool {
 func (m *moduleAPI) typeNamed(name string) bool {
 	for _, pkgs := range m.packages {
 		for _, p := range pkgs {
-			if t := p.types[name]; t != nil && p.decls[name] {
+			t := p.types[name]
+			if t != nil && p.decls[name] {
 				return true
 			}
 		}
@@ -373,10 +404,12 @@ func (m *moduleAPI) qualified(p *packageAPI, qualifier string) []*packageAPI {
 	if ok {
 		q := m.repo[path]
 		if q != nil {
-			return []*packageAPI{q}
+			qualified := []*packageAPI{q}
+			return qualified
 		}
 	}
-	return m.packages[qualifier]
+	qualified := m.packages[qualifier]
+	return qualified
 }
 
 // declaredAnywhere reports whether any package declares name at top level
@@ -401,5 +434,6 @@ func pathJoin(dir, name string) string {
 	if dir == "" || dir == "." {
 		return name
 	}
-	return dir + "/" + name
+	joined := dir + "/" + name
+	return joined
 }

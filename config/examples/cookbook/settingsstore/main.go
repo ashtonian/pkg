@@ -103,11 +103,14 @@ type AppConfig struct {
 // limits is judged with both moved.
 func (c *AppConfig) Validate() error {
 	if c.Limits.Min > c.Limits.Max {
-		return errors.New("limits.min exceeds limits.max")
+		err := errors.New("limits.min exceeds limits.max")
+		return err
 	}
 	for i, r := range c.Routes {
-		if _, ok := c.Upstreams[r.Upstream]; !ok {
-			return fmt.Errorf("routes[%d] names no upstream", i)
+		_, ok := c.Upstreams[r.Upstream]
+		if !ok {
+			err := fmt.Errorf("routes[%d] names no upstream", i)
+			return err
 		}
 	}
 	return nil
@@ -127,17 +130,19 @@ type Sources struct {
 
 // appSources layers the table over the file and APP_* variables.
 func appSources(file string, logger *slog.Logger) Sources {
-	return Sources{
+	sources := Sources{
 		Options: func(entries Entries, table ...config.SourceOption) []config.Option {
-			return []config.Option{
+			options := []config.Option{
 				config.WithFile(file),
 				config.WithEnvPrefix("APP"),
 				config.WithOverrideEntries(entries, table...),
 				config.WithLogger(logger),
 			}
+			return options
 		},
 		Beneath: file + " and the APP_* variables",
 	}
+	return sources
 }
 
 // Reasons a write is refused.
@@ -171,7 +176,8 @@ type RefusedError struct {
 }
 
 func (e *RefusedError) Error() string {
-	return fmt.Sprintf("settings write refused (%s): %s", e.Reason, strings.Join(e.Keys, ", "))
+	msg := fmt.Sprintf("settings write refused (%s): %s", e.Reason, strings.Join(e.Keys, ", "))
+	return msg
 }
 
 func (e *RefusedError) Unwrap() error { return e.Err }
@@ -202,11 +208,13 @@ type TableLimits struct {
 }
 
 func (l TableLimits) read() TableLimits {
-	return TableLimits{Rows: readSlack * l.Rows, Bytes: readSlack * l.Bytes}
+	readLimits := TableLimits{Rows: readSlack * l.Rows, Bytes: readSlack * l.Bytes}
+	return readLimits
 }
 
 func (l TableLimits) over(size tableSize) bool {
-	return size.rows > l.Rows || size.bytes > l.Bytes
+	over := size.rows > l.Rows || size.bytes > l.Bytes
+	return over
 }
 
 // refuses reports whether a write that takes the table from before to after
@@ -214,8 +222,9 @@ func (l TableLimits) over(size tableSize) bool {
 // lowered beneath it, takes the writes that do not grow it, so the API can
 // bring it back under.
 func (l TableLimits) refuses(before, after tableSize) bool {
-	return after.rows > l.Rows && after.rows > before.rows ||
+	refuses := after.rows > l.Rows && after.rows > before.rows ||
 		after.bytes > l.Bytes && after.bytes > before.bytes
+	return refuses
 }
 
 // WriteLimits bound what one write names. They are checked before the
@@ -236,7 +245,8 @@ type tableSize struct {
 // read, and each write with its wait for its turn, takes at most timeout;
 // limits cap the table and writeLimits each write.
 func NewSettings(db *sql.DB, sources Sources, timeout time.Duration, limits TableLimits, writeLimits WriteLimits, logger *slog.Logger) *Settings {
-	return &Settings{db: db, sources: sources, timeout: timeout, limits: limits, writeLimits: writeLimits, logger: logger, writing: make(chan struct{}, 1)}
+	settings := &Settings{db: db, sources: sources, timeout: timeout, limits: limits, writeLimits: writeLimits, logger: logger, writing: make(chan struct{}, 1)}
+	return settings
 }
 
 // Options are the options the service loads AppConfig with, the table read
@@ -247,7 +257,8 @@ func NewSettings(db *sql.DB, sources Sources, timeout time.Duration, limits Tabl
 // keys no field reads. The table's source claims them, so they stop no
 // load; each load that finds any logs them, with the remedy.
 func (s *Settings) Options() []config.Option {
-	return s.sources.Options(s.read, config.WithUnknownEntries(s.reportUnknown))
+	options := s.sources.Options(s.read, config.WithUnknownEntries(s.reportUnknown))
+	return options
 }
 
 func (s *Settings) reportUnknown(ctx context.Context, unknown []config.UnknownKey) error {
@@ -267,7 +278,8 @@ func (s *Settings) read(ctx context.Context) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if size := stored.size(); s.limits.over(size) {
+	size := stored.size()
+	if s.limits.over(size) {
 		s.logger.WarnContext(ctx, "settings table over its cap",
 			slog.Int("rows", size.rows), slog.Int("max_rows", s.limits.Rows),
 			slog.Int64("bytes", size.bytes), slog.Int64("max_table_bytes", s.limits.Bytes),
@@ -289,7 +301,8 @@ func (s *Settings) read(ctx context.Context) (map[string]any, error) {
 // for its turn or once it has it, is ErrBusy.
 func (s *Settings) Write(ctx context.Context, edits map[string]any) ([]string, error) {
 	if len(edits) > s.writeLimits.Keys {
-		return nil, &RefusedError{Reason: ReasonTooMany, Keys: []string{}}
+		err := &RefusedError{Reason: ReasonTooMany, Keys: []string{}}
+		return nil, err
 	}
 	writes, unread, err := canonical[AppConfig](edits, s.writeLimits.KeyBytes)
 	if err != nil || len(writes) == 0 && len(unread) == 0 {
@@ -300,8 +313,11 @@ func (s *Settings) Write(ctx context.Context, edits map[string]any) ([]string, e
 	keys, err := s.store(ctx, writes, unread)
 	// Whichever step the deadline cut short, the client retries the write,
 	// so every one is ErrBusy; a refusal stands, as no retry changes it.
-	if _, refused := errors.AsType[*RefusedError](err); err != nil && !refused && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return nil, fmt.Errorf("%w: %w", ErrBusy, err)
+	_, refused := errors.AsType[*RefusedError](err)
+	timedOut := err != nil && !refused && errors.Is(ctx.Err(), context.DeadlineExceeded)
+	if timedOut {
+		err = fmt.Errorf("%w: %w", ErrBusy, err)
+		return nil, err
 	}
 	return keys, err
 }
@@ -314,7 +330,8 @@ func (s *Settings) store(ctx context.Context, writes map[string]any, unread []st
 	case s.writing <- struct{}{}:
 		defer func() { <-s.writing }()
 	case <-ctx.Done():
-		return nil, fmt.Errorf("waiting for this replica's other settings write: %w", context.Cause(ctx))
+		err := fmt.Errorf("waiting for this replica's other settings write: %w", context.Cause(ctx))
+		return nil, err
 	}
 	// At READ COMMITTED each statement reads what committed before it, so a
 	// write that waited for the lock row reads the table the write before it
@@ -324,7 +341,8 @@ func (s *Settings) store(ctx context.Context, writes map[string]any, unread []st
 	// and updating the lock row takes the database's write lock.
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return nil, fmt.Errorf("beginning a settings write: %w", err)
+		err = fmt.Errorf("beginning a settings write: %w", err)
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }() // after Commit, a no-op
 	// Updating the lock row is the write's first statement: the database
@@ -332,14 +350,17 @@ func (s *Settings) store(ctx context.Context, writes map[string]any, unread []st
 	// turns, and each reads the table the one before it left.
 	locked, err := tx.ExecContext(ctx, "UPDATE settings_lock SET writes = writes + 1 WHERE id = 1")
 	if err != nil {
-		return nil, fmt.Errorf("taking the settings lock: %w", err)
+		err = fmt.Errorf("taking the settings lock: %w", err)
+		return nil, err
 	}
 	n, err := locked.RowsAffected()
 	if err != nil {
-		return nil, fmt.Errorf("taking the settings lock: %w", err)
+		err = fmt.Errorf("taking the settings lock: %w", err)
+		return nil, err
 	}
 	if n != 1 {
-		return nil, errors.New("taking the settings lock: settings_lock has no row 1; run `settingsstore migrate`")
+		err = errors.New("taking the settings lock: settings_lock has no row 1; run `settingsstore migrate`")
+		return nil, err
 	}
 	stored, err := readRows(ctx, tx, s.limits.read())
 	if err != nil {
@@ -357,32 +378,42 @@ func (s *Settings) store(ctx context.Context, writes map[string]any, unread []st
 	}
 	after := tableSize{rows: len(c.table)}
 	for key := range c.table {
-		if text, ok := texts[key]; ok {
+		text, ok := texts[key]
+		if ok {
 			after.bytes += int64(len(key) + len(text))
 		} else {
 			after.bytes += stored.sizes[key]
 		}
 	}
-	if s.limits.refuses(stored.size(), after) {
-		return nil, &RefusedError{Reason: ReasonFull, Keys: keys}
+	size := stored.size()
+	if s.limits.refuses(size, after) {
+		err = &RefusedError{Reason: ReasonFull, Keys: keys}
+		return nil, err
 	}
-	if err := s.check(ctx, stored.values, c.table, writes, keys); err != nil {
+	err = s.check(ctx, stored.values, c.table, writes, keys)
+	if err != nil {
 		return nil, err
 	}
 	for _, key := range c.deleted {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM settings WHERE key = $1", key); err != nil {
-			return nil, fmt.Errorf("deleting %s: %w", key, err)
+		_, err = tx.ExecContext(ctx, "DELETE FROM settings WHERE key = $1", key)
+		if err != nil {
+			err = fmt.Errorf("deleting %s: %w", key, err)
+			return nil, err
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(texts)) {
-		if _, err := tx.ExecContext(ctx,
+		_, err = tx.ExecContext(ctx,
 			"INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-			key, texts[key]); err != nil {
-			return nil, fmt.Errorf("storing %s: %w", key, err)
+			key, texts[key])
+		if err != nil {
+			err = fmt.Errorf("storing %s: %w", key, err)
+			return nil, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("committing a settings write: %w", err)
+	err = tx.Commit()
+	if err != nil {
+		err = fmt.Errorf("committing a settings write: %w", err)
+		return nil, err
 	}
 	return keys, nil
 }
@@ -398,7 +429,8 @@ func encode(writes, rewritten map[string]any) (map[string]string, error) {
 			}
 			text, err := json.Marshal(value)
 			if err != nil {
-				return nil, fmt.Errorf("encoding the value of %s: %w", key, err)
+				err = fmt.Errorf("encoding the value of %s: %w", key, err)
+				return nil, err
 			}
 			texts[key] = string(text)
 		}
@@ -424,14 +456,18 @@ func (s *Settings) check(ctx context.Context, before, after, writes map[string]a
 	if err == nil || !errors.Is(err, config.ErrValidation) && !errors.Is(err, config.ErrKey) {
 		return err
 	}
-	if _, storedErr := config.Load[AppConfig](ctx, s.sources.Options(fixed(before), config.WithUnknownEntries(nil))...); storedErr != nil {
-		return fmt.Errorf("the settings fail to load without this write; check %s and the settings table: %w", s.sources.Beneath, storedErr)
+	_, storedErr := config.Load[AppConfig](ctx, s.sources.Options(fixed(before), config.WithUnknownEntries(nil))...)
+	if storedErr != nil {
+		err = fmt.Errorf("the settings fail to load without this write; check %s and the settings table: %w", s.sources.Beneath, storedErr)
+		return err
 	}
 	reason := ReasonInvalid
-	if _, ok := errors.AsType[*writtenUnknownError](err); ok {
+	_, ok := errors.AsType[*writtenUnknownError](err)
+	if ok {
 		reason = ReasonUnknown
 	}
-	return &RefusedError{Reason: reason, Keys: keys, Err: err}
+	err = &RefusedError{Reason: reason, Keys: keys, Err: err}
+	return err
 }
 
 // writtenUnknownError is the keys no field reads inside the values a write
@@ -445,7 +481,8 @@ func (e *writtenUnknownError) Error() string {
 	for i, k := range e.keys {
 		names[i] = k.Key
 	}
-	return "keys no field reads in the values written: " + strings.Join(names, ", ")
+	msg := "keys no field reads in the values written: " + strings.Join(names, ", ")
+	return msg
 }
 
 // unknownInWrites is the table's report for a write's check: it fails the
@@ -454,26 +491,35 @@ func (e *writtenUnknownError) Error() string {
 func unknownInWrites(writes map[string]any) func(context.Context, []config.UnknownKey) error {
 	set := &keyTree{}
 	for key, value := range writes {
-		if k, err := config.ParseKey(key); err == nil && value != nil {
+		k, err := config.ParseKey(key)
+		if err == nil && value != nil {
 			set.add(k, key)
 		}
 	}
-	return func(_ context.Context, unknown []config.UnknownKey) error {
+	inWrites := func(_ context.Context, unknown []config.UnknownKey) error {
 		var written []config.UnknownKey
 		for _, u := range unknown {
-			if k, err := config.ParseKey(u.Key); err == nil && len(set.within(k)) > 0 {
+			k, err := config.ParseKey(u.Key)
+			if err != nil {
+				continue // names nothing the write sets
+			}
+			within := set.within(k)
+			if len(within) > 0 {
 				written = append(written, u)
 			}
 		}
 		if len(written) > 0 {
-			return &writtenUnknownError{keys: written}
+			err := &writtenUnknownError{keys: written}
+			return err
 		}
 		return nil
 	}
+	return inWrites
 }
 
 func fixed(table map[string]any) Entries {
-	return func(context.Context) (map[string]any, error) { return table, nil }
+	entries := func(context.Context) (map[string]any, error) { return table, nil }
+	return entries
 }
 
 // schemaKey is key parsed as CanonicalKey spells it, or false when the
@@ -484,7 +530,8 @@ func schemaKey[T any](key string) (config.Key, bool) {
 		return nil, false
 	}
 	k, err := config.ParseKey(c)
-	return k, err == nil
+	parsed := err == nil
+	return k, parsed
 }
 
 // childKey is the key the schema reads the entry name of a value stored at
@@ -495,7 +542,8 @@ func childKey[T any](at config.Key, name string) (config.Key, bool) {
 		if !parses {
 			continue
 		}
-		if k, ok := schemaKey[T](text); ok {
+		k, ok := schemaKey[T](text)
+		if ok {
 			return k, true
 		}
 	}
@@ -508,7 +556,8 @@ func childKey[T any](at config.Key, name string) (config.Key, bool) {
 func childText(at config.Key, kind config.SegmentKind, name string) (string, bool) {
 	text := append(slices.Clip(at), config.Segment{Kind: kind, Name: name}).String()
 	k, err := config.ParseKey(text)
-	return text, err == nil && len(k) == len(at)+1
+	roundTrips := err == nil && len(k) == len(at)+1
+	return text, roundTrips
 }
 
 // canonical is edits keyed as CanonicalKey spells their keys, and unread,
@@ -540,7 +589,8 @@ func canonical[T any](edits map[string]any, maxKeyBytes int) (writes map[string]
 			long = append(long, c)
 			continue
 		}
-		if _, ok := writes[c]; ok {
+		_, ok := writes[c]
+		if ok {
 			repeated = append(repeated, c)
 		}
 		writes[c] = value
@@ -548,18 +598,23 @@ func canonical[T any](edits map[string]any, maxKeyBytes int) (writes map[string]
 	switch {
 	case len(unknown) > 0:
 		slices.Sort(unknown)
-		return nil, nil, &RefusedError{Reason: ReasonUnknown, Keys: unknown}
+		refusedErr := &RefusedError{Reason: ReasonUnknown, Keys: unknown}
+		return nil, nil, refusedErr
 	case len(long) > 0:
 		slices.Sort(long)
-		return nil, nil, &RefusedError{Reason: ReasonTooLong, Keys: long}
+		refusedErr := &RefusedError{Reason: ReasonTooLong, Keys: long}
+		return nil, nil, refusedErr
 	case len(repeated) > 0:
 		slices.Sort(repeated)
-		return nil, nil, &RefusedError{Reason: ReasonRepeated, Keys: slices.Compact(repeated)}
+		refusedErr := &RefusedError{Reason: ReasonRepeated, Keys: slices.Compact(repeated)}
+		return nil, nil, refusedErr
 	}
 	// Refused rather than folded together: which wins is the load's merge
 	// to decide, and the client can send the parent with the child in it.
-	if overlap := overlapping(writes); len(overlap) > 0 {
-		return nil, nil, &RefusedError{Reason: ReasonOverlap, Keys: overlap}
+	overlap := overlapping(writes)
+	if len(overlap) > 0 {
+		refusedErr := &RefusedError{Reason: ReasonOverlap, Keys: overlap}
+		return nil, nil, refusedErr
 	}
 	slices.Sort(unread)
 	return writes, unread, nil
@@ -569,7 +624,15 @@ func canonical[T any](edits map[string]any, maxKeyBytes int) (writes map[string]
 // to delete by their key, and [*] names no one key.
 func wildcard(key string) bool {
 	k, err := config.ParseKey(key)
-	return err == nil && slices.ContainsFunc(k, func(s config.Segment) bool { return s.Kind == config.SegmentAny })
+	if err != nil {
+		return false
+	}
+	anySegment := func(s config.Segment) bool {
+		matchesAny := s.Kind == config.SegmentAny
+		return matchesAny
+	}
+	pattern := slices.ContainsFunc(k, anySegment)
+	return pattern
 }
 
 // overlapping is the keys of writes within another of them, and the keys
@@ -578,7 +641,8 @@ func overlapping(writes map[string]any) []string {
 	tree := &keyTree{}
 	parsed := make(map[string]config.Key, len(writes))
 	for key := range writes {
-		if k, err := config.ParseKey(key); err == nil {
+		k, err := config.ParseKey(key)
+		if err == nil {
 			tree.add(k, key)
 			parsed[key] = k
 		}
@@ -590,7 +654,8 @@ func overlapping(writes map[string]any) []string {
 		}
 	}
 	slices.Sort(overlap)
-	return slices.Compact(overlap)
+	unique := slices.Compact(overlap)
+	return unique
 }
 
 // keyTree holds keys by their segments, so the keys a key is within, and
@@ -632,7 +697,8 @@ func (t *keyTree) within(k config.Key) []treeKey {
 	var keys []treeKey
 	n := t
 	for _, s := range k {
-		if n = n.children[branch(s)]; n == nil {
+		n = n.children[branch(s)]
+		if n == nil {
 			break
 		}
 		keys = append(keys, n.keys...)
@@ -645,12 +711,16 @@ func (t *keyTree) within(k config.Key) []treeKey {
 func (t *keyTree) beneath(k config.Key) []treeKey {
 	n := t
 	for _, s := range k {
-		if n = n.children[branch(s)]; n == nil {
+		n = n.children[branch(s)]
+		if n == nil {
 			return nil
 		}
 	}
 	keys := n.below(nil)
-	slices.SortFunc(keys, func(a, b treeKey) int { return strings.Compare(a.text, b.text) })
+	slices.SortFunc(keys, func(a, b treeKey) int {
+		order := strings.Compare(a.text, b.text)
+		return order
+	})
 	return keys
 }
 
@@ -682,10 +752,12 @@ func readStoredKey[T any](stored string) storedKey {
 	c, err := config.CanonicalKey[T](stored)
 	if err != nil {
 		k, _ := config.ParseKey(stored)
-		return storedKey{key: k}
+		key := storedKey{key: k}
+		return key
 	}
 	k, _ := config.ParseKey(c)
-	return storedKey{key: k, read: true}
+	key := storedKey{key: k, read: true}
+	return key
 }
 
 // change is what a write does to the stored rows.
@@ -711,14 +783,16 @@ type change struct {
 func apply[T any](stored, writes map[string]any, unread []string) (change, error) {
 	written := &keyTree{}
 	for key := range writes {
-		if k, err := config.ParseKey(key); err == nil {
+		k, err := config.ParseKey(key)
+		if err == nil {
 			written.add(k, key)
 		}
 	}
 	deleting := &keyTree{}
 	unparsed := map[string]bool{} // matched by the row stored at the same text
 	for _, key := range unread {
-		if k, err := config.ParseKey(key); err == nil {
+		k, err := config.ParseKey(key)
+		if err == nil {
 			deleting.add(k, key)
 		} else {
 			unparsed[key] = true
@@ -743,7 +817,8 @@ func apply[T any](stored, writes map[string]any, unread []string) (change, error
 				continue
 			}
 		}
-		if len(written.within(row.key)) > 0 {
+		within := written.within(row.key)
+		if len(within) > 0 {
 			if writes[key] == nil { // not set again under this spelling, where the upsert replaces it
 				c.deleted = append(c.deleted, key)
 			}
@@ -757,7 +832,8 @@ func apply[T any](stored, writes map[string]any, unread []string) (change, error
 				errs = append(errs, refused.Err)
 				continue
 			}
-			if object, ok := cut.(map[string]any); changed && ok && len(object) == 0 {
+			object, ok := cut.(map[string]any)
+			if changed && ok && len(object) == 0 {
 				c.deleted = append(c.deleted, key)
 				continue
 			}
@@ -776,10 +852,12 @@ func apply[T any](stored, writes map[string]any, unread []string) (change, error
 	}
 	switch {
 	case len(missing) > 0:
-		return change{}, &RefusedError{Reason: ReasonUnknown, Keys: missing}
+		err := &RefusedError{Reason: ReasonUnknown, Keys: missing}
+		return change{}, err
 	case len(enclosed) > 0:
 		slices.Sort(enclosed)
-		return change{}, &RefusedError{Reason: ReasonEnclosed, Keys: slices.Compact(enclosed), Err: errors.Join(errs...)}
+		err := &RefusedError{Reason: ReasonEnclosed, Keys: slices.Compact(enclosed), Err: errors.Join(errs...)}
+		return change{}, err
 	}
 	for key, value := range writes {
 		if value != nil {
@@ -822,10 +900,12 @@ func cutAt[T any](at config.Key, value any, target config.Key) (any, bool, error
 	object, ok := value.(map[string]any)
 	if !ok {
 		kind := "a scalar"
-		if _, isList := value.([]any); isList {
+		_, isList := value.([]any)
+		if isList {
 			kind = "a list"
 		}
-		return nil, false, fmt.Errorf("%s holds %s, which %s cannot be cut out of", at, kind, target)
+		err := fmt.Errorf("%s holds %s, which %s cannot be cut out of", at, kind, target)
+		return nil, false, err
 	}
 	next := target[:len(at)+1]
 	out := maps.Clone(object)
@@ -877,7 +957,7 @@ func (t storedTable) size() tableSize {
 // read holds at most that many bytes of keys and values whatever another
 // writer stored. Values decode with UseNumber, so an integer keeps every
 // digit.
-func readRows(ctx context.Context, q querier, limit TableLimits) (storedTable, error) {
+func readRows(ctx context.Context, q querier, limit TableLimits) (_ storedTable, err error) {
 	rows, err := q.QueryContext(ctx, `
 SELECT CASE WHEN total <= $2 THEN key END, total, CASE WHEN total <= $2 THEN value END
 FROM (
@@ -886,33 +966,42 @@ FROM (
 ) AS sized
 ORDER BY sized.key LIMIT $1`, limit.Rows+1, limit.Bytes)
 	if err != nil {
-		return storedTable{}, fmt.Errorf("reading settings: %w", err)
+		err = fmt.Errorf("reading settings: %w", err)
+		return storedTable{}, err
 	}
-	defer rows.Close()
+	defer func() { err = errors.Join(err, rows.Close()) }()
 	table := storedTable{values: map[string]any{}, sizes: map[string]int64{}}
 	var before int64
 	for rows.Next() {
 		if len(table.values) == limit.Rows {
-			return storedTable{}, fmt.Errorf("reading settings: the table holds more than %d rows, %d times SETTINGS_MAX_ROWS; raise it to at least half the rows, delete rows through the API, then lower it", limit.Rows, readSlack)
+			err = fmt.Errorf("reading settings: the table holds more than %d rows, %d times SETTINGS_MAX_ROWS; raise it to at least half the rows, delete rows through the API, then lower it", limit.Rows, readSlack)
+			return storedTable{}, err
 		}
 		var key, text sql.NullString
 		var total int64
-		if err := rows.Scan(&key, &total, &text); err != nil {
-			return storedTable{}, fmt.Errorf("reading settings: %w", err)
+		err = rows.Scan(&key, &total, &text)
+		if err != nil {
+			err = fmt.Errorf("reading settings: %w", err)
+			return storedTable{}, err
 		}
 		if total > limit.Bytes { // the key and the value were not sent
-			return storedTable{}, fmt.Errorf("reading settings: the table holds more than %d bytes, %d times SETTINGS_MAX_TABLE_BYTES; raise it to at least half the table's bytes, delete rows through the API, then lower it", limit.Bytes, readSlack)
+			err = fmt.Errorf("reading settings: the table holds more than %d bytes, %d times SETTINGS_MAX_TABLE_BYTES; raise it to at least half the table's bytes, delete rows through the API, then lower it", limit.Bytes, readSlack)
+			return storedTable{}, err
 		}
-		value, err := decodeJSON(strings.NewReader(text.String))
+		var value any
+		value, err = decodeJSON(strings.NewReader(text.String))
 		if err != nil {
-			return storedTable{}, fmt.Errorf("reading the value of %s: %w", key.String, err)
+			err = fmt.Errorf("reading the value of %s: %w", key.String, err)
+			return storedTable{}, err
 		}
 		table.values[key.String] = value
 		table.sizes[key.String] = total - before
 		before = total
 	}
-	if err := rows.Err(); err != nil {
-		return storedTable{}, fmt.Errorf("reading settings: %w", err)
+	err = rows.Err()
+	if err != nil {
+		err = fmt.Errorf("reading settings: %w", err)
+		return storedTable{}, err
 	}
 	return table, nil
 }
@@ -922,11 +1011,14 @@ func decodeJSON(r io.Reader) (any, error) {
 	dec := json.NewDecoder(r)
 	dec.UseNumber()
 	var v any
-	if err := dec.Decode(&v); err != nil {
+	err := dec.Decode(&v)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-		return nil, errors.New("more than one JSON value")
+	_, err = dec.Token()
+	if !errors.Is(err, io.EOF) {
+		err = errors.New("more than one JSON value")
+		return nil, err
 	}
 	return v, nil
 }
@@ -936,9 +1028,10 @@ func decodeJSON(r io.Reader) (any, error) {
 // service's admin authentication. changed tells the reloader the table
 // changed.
 func settingsHandler(s *Settings, changed func(), maxBody int64, logger *slog.Logger) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+	handler := func(w http.ResponseWriter, r *http.Request) {
 		body, err := decodeJSON(http.MaxBytesReader(w, r.Body, maxBody))
-		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
+		_, tooLarge := errors.AsType[*http.MaxBytesError](err)
+		if tooLarge {
 			reply(w, http.StatusRequestEntityTooLarge, map[string]string{"reason": "too large"})
 			return
 		}
@@ -972,6 +1065,7 @@ func settingsHandler(s *Settings, changed func(), maxBody int64, logger *slog.Lo
 			reply(w, http.StatusServiceUnavailable, map[string]string{"reason": "unavailable"})
 		}
 	}
+	return handler
 }
 
 // keysLogged is a write's keys as its log entry carries them: their count,
@@ -996,7 +1090,8 @@ func keysLogged(ctx context.Context, logger *slog.Logger, keys []string) []slog.
 func shownKey[T any](key string) string {
 	canonical, err := config.CanonicalKey[T](key)
 	if err != nil {
-		if ke, ok := errors.AsType[*config.KeyError](err); ok {
+		ke, ok := errors.AsType[*config.KeyError](err)
+		if ok {
 			return ke.Key
 		}
 		return withheld
@@ -1025,7 +1120,10 @@ func main() {
 	level := new(slog.LevelVar)
 	level.Set(slog.LevelWarn)
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
-	open := func(url string) (*sql.DB, error) { return sql.Open("pgx", url) }
+	open := func(url string) (*sql.DB, error) {
+		db, err := sql.Open("pgx", url)
+		return db, err
+	}
 	err := run(ctx, os.Args[1:], os.Environ, open, logger, level)
 	stop()
 	if err != nil {
@@ -1037,7 +1135,7 @@ func main() {
 // run runs the command args name: none serves the admin API, and migrate
 // applies Schema and exits. Serving runs no DDL, so replicas need no
 // privilege to create tables and never race one another creating them.
-func run(ctx context.Context, args []string, environ func() []string, open func(url string) (*sql.DB, error), logger *slog.Logger, level *slog.LevelVar) error {
+func run(ctx context.Context, args []string, environ func() []string, open func(url string) (*sql.DB, error), logger *slog.Logger, level *slog.LevelVar) (err error) {
 	var command string
 	switch {
 	case len(args) == 0:
@@ -1045,16 +1143,19 @@ func run(ctx context.Context, args []string, environ func() []string, open func(
 	case len(args) == 1 && args[0] == "migrate":
 		command = "migrate"
 	default:
-		return fmt.Errorf("usage: settingsstore [migrate], not %q", args)
+		err = fmt.Errorf("usage: settingsstore [migrate], not %q", args)
+		return err
 	}
 	boot, err := loadBoot(ctx, environ, logger)
 	if err != nil {
 		return err
 	}
-	if err := level.UnmarshalText([]byte(boot.LogLevel)); err != nil {
+	err = level.UnmarshalText([]byte(boot.LogLevel))
+	if err != nil {
 		return err
 	}
-	if err := logStarting(ctx, logger, level, command, boot); err != nil {
+	err = logStarting(ctx, logger, level, command, boot)
+	if err != nil {
 		return err
 	}
 
@@ -1062,35 +1163,39 @@ func run(ctx context.Context, args []string, environ func() []string, open func(
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { err = errors.Join(err, db.Close()) }()
 	db.SetMaxOpenConns(boot.MaxOpenConns)
 	db.SetMaxIdleConns(boot.MaxIdleConns)
 	db.SetConnMaxIdleTime(boot.ConnMaxIdleTime)
 	db.SetConnMaxLifetime(boot.ConnMaxLifetime)
 	if command == "migrate" {
-		if err := migrate(ctx, db, boot.QueryTimeout); err != nil {
+		err = migrate(ctx, db, boot.QueryTimeout)
+		if err != nil {
 			return err
 		}
 		logger.InfoContext(ctx, "settings schema applied")
 		return nil
 	}
-	if err := checkSchema(ctx, db, boot.QueryTimeout); err != nil {
+	err = checkSchema(ctx, db, boot.QueryTimeout)
+	if err != nil {
 		return err
 	}
-	return serve(ctx, db, boot, logger)
+	err = serve(ctx, db, boot, logger)
+	return err
 }
 
 // loadBoot loads BootConfig from the SETTINGS_* variables. A write's key cap
 // left unset is the row cap: a write naming more keys than the table may
 // hold rows is refused before it waits for its turn.
 func loadBoot(ctx context.Context, environ func() []string, logger *slog.Logger) (*BootConfig, error) {
-	return config.Load[BootConfig](ctx, config.WithEnvPrefix("SETTINGS"), config.WithEnviron(environ), config.WithLogger(logger),
+	boot, err := config.Load[BootConfig](ctx, config.WithEnvPrefix("SETTINGS"), config.WithEnviron(environ), config.WithLogger(logger),
 		config.WithPostLoad(func(_ context.Context, b *BootConfig) error {
 			if b.MaxWriteKeys == 0 {
 				b.MaxWriteKeys = b.MaxRows
 			}
 			return nil
 		}))
+	return boot, err
 }
 
 // migrate applies Schema, which creates only what is missing. Run it once
@@ -1099,8 +1204,10 @@ func loadBoot(ctx context.Context, environ func() []string, logger *slog.Logger)
 func migrate(ctx context.Context, db *sql.DB, timeout time.Duration) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	if _, err := db.ExecContext(ctx, Schema); err != nil {
-		return fmt.Errorf("applying the settings schema: %w", err)
+	_, err := db.ExecContext(ctx, Schema)
+	if err != nil {
+		err = fmt.Errorf("applying the settings schema: %w", err)
+		return err
 	}
 	return nil
 }
@@ -1116,7 +1223,8 @@ func checkSchema(ctx context.Context, db *sql.DB, timeout time.Duration) error {
 		_, err = db.ExecContext(ctx, "SELECT 1 FROM settings WHERE 1 = 0")
 	}
 	if err != nil {
-		return fmt.Errorf("checking the settings schema; run `settingsstore migrate` with a role that may create tables: %w", err)
+		err = fmt.Errorf("checking the settings schema; run `settingsstore migrate` with a role that may create tables: %w", err)
+		return err
 	}
 	return nil
 }
@@ -1131,8 +1239,9 @@ func serve(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog.Logge
 		return err
 	}
 	go func() {
-		if err := reloader.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			logger.ErrorContext(ctx, "config reloader ended", slog.Any("error", err))
+		runErr := reloader.Run(ctx)
+		if runErr != nil && !errors.Is(runErr, context.Canceled) {
+			logger.ErrorContext(ctx, "config reloader ended", slog.Any("error", runErr))
 		}
 	}()
 
@@ -1156,7 +1265,8 @@ func serve(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog.Logge
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), boot.ShutdownTimeout)
 	defer cancel()
-	return errors.Join(err, server.Shutdown(shutdownCtx), reloader.Stop(shutdownCtx))
+	err = errors.Join(err, server.Shutdown(shutdownCtx), reloader.Stop(shutdownCtx))
+	return err
 }
 
 // logStarting writes the one startup entry straight to the handler, so no
@@ -1168,7 +1278,8 @@ func logStarting(ctx context.Context, logger *slog.Logger, level *slog.LevelVar,
 		return err
 	}
 	version := "unknown"
-	if info, ok := debug.ReadBuildInfo(); ok {
+	info, ok := debug.ReadBuildInfo()
+	if ok {
 		version = info.Main.Version
 	}
 	record := slog.NewRecord(time.Now(), slog.LevelInfo, "starting", 0)
@@ -1179,5 +1290,6 @@ func logStarting(ctx context.Context, logger *slog.Logger, level *slog.LevelVar,
 		slog.String("log_level", level.Level().String()),
 		slog.Any("config", shown),
 	)
-	return logger.Handler().Handle(ctx, record)
+	err = logger.Handler().Handle(ctx, record)
+	return err
 }

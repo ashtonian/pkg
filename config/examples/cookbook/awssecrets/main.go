@@ -50,23 +50,26 @@ type secretValues interface {
 // config.ErrSecretNotFound, so an ,optional tag leaves its field as the
 // sources set it.
 func fetchSecret(sm secretValues, prefix string) func(ctx context.Context, ref string) (string, error) {
-	return func(ctx context.Context, ref string) (string, error) {
+	secret := func(ctx context.Context, ref string) (string, error) {
 		out, err := sm.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(prefix + ref)})
 		var missing *types.ResourceNotFoundException
 		switch {
 		case errors.As(err, &missing):
-			return "", fmt.Errorf("%w: %s%s", config.ErrSecretNotFound, prefix, ref)
+			err = fmt.Errorf("%w: %s%s", config.ErrSecretNotFound, prefix, ref)
+			return "", err
 		case err != nil:
 			return "", err
 		case out.SecretString == nil:
-			return "", fmt.Errorf("secret %s%s is binary; store it as a string", prefix, ref)
+			err = fmt.Errorf("secret %s%s is binary; store it as a string", prefix, ref)
+			return "", err
 		}
 		return *out.SecretString, nil
 	}
+	return secret
 }
 
 func newReloader(ctx context.Context, sm secretValues, boot *BootConfig) (*config.Reloader[AppConfig], error) {
-	return config.NewReloader[AppConfig](ctx,
+	reloader, err := config.NewReloader[AppConfig](ctx,
 		[]config.Option{
 			config.WithFile("config.yaml"),
 			config.WithEnvPrefix("APP"),
@@ -74,14 +77,16 @@ func newReloader(ctx context.Context, sm secretValues, boot *BootConfig) (*confi
 		},
 		config.WithPollInterval(boot.RotationCheck),
 	)
+	return reloader, err
 }
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(ctx, logger); err != nil {
-		logger.Error("aws secrets", "error", err) // names the key and ref, never a value
+	err := run(ctx, logger)
+	stop()
+	if err != nil {
+		logger.Error("aws secrets", slog.Any("error", err)) // names the key and ref, never a value
 		os.Exit(1)
 	}
 }
@@ -102,15 +107,17 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	done := make(chan error, 1)
 	go func() { done <- reloader.Run(ctx) }()
-	logger.Info("running", "db_user", reloader.Config().DB.User)
+	logger.InfoContext(ctx, "running", slog.String("db_user", reloader.Config().DB.User))
 
 	<-ctx.Done()
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if err := reloader.Stop(stopCtx); err != nil {
+	err = reloader.Stop(stopCtx)
+	if err != nil {
 		return err
 	}
-	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+	err = <-done
+	if err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	return nil

@@ -17,7 +17,8 @@ import (
 // written, so a test can sign what mint never would.
 func signedClaims(tok *tokens, claims string) string {
 	signed := tokenVersion + "." + base64.RawURLEncoding.EncodeToString([]byte(claims))
-	return signed + "." + base64.RawURLEncoding.EncodeToString(tok.mac(signed))
+	token := signed + "." + base64.RawURLEncoding.EncodeToString(tok.mac(signed))
+	return token
 }
 
 // A minted token verifies to its principal until it expires.
@@ -31,11 +32,17 @@ func TestTokens_VerifyWhatTheyMint(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, p, got)
 
-	later, err := newTokens(testSigningKey, func() time.Time { return testClock().Add(time.Hour - time.Second) })
+	later, err := newTokens(testSigningKey, func() time.Time {
+		now := testClock().Add(time.Hour - time.Second)
+		return now
+	})
 	require.NoError(t, err)
 	_, err = later.verify(token)
 	require.NoError(t, err, "valid until its expiry")
-	expired, err := newTokens(testSigningKey, func() time.Time { return testClock().Add(time.Hour) })
+	expired, err := newTokens(testSigningKey, func() time.Time {
+		now := testClock().Add(time.Hour)
+		return now
+	})
 	require.NoError(t, err)
 	_, err = expired.verify(token)
 	require.ErrorIs(t, err, errExpiredCredential, "refused from its expiry on")
@@ -53,7 +60,10 @@ func TestTokens_RefuseWhatTheyDidNotSign(t *testing.T) {
 	foreign, err := otherKey.mint(principal{Tenant: "acme", User: "ana", Role: roleEditor}, time.Hour)
 	require.NoError(t, err)
 	exp := testClock().Add(time.Hour).Unix()
-	claims := func(body string) string { return strings.ReplaceAll(body, "EXP", strconv.FormatInt(exp, 10)) }
+	claims := func(body string) string {
+		filled := strings.ReplaceAll(body, "EXP", strconv.FormatInt(exp, 10))
+		return filled
+	}
 
 	for _, tt := range []struct {
 		name  string

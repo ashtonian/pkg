@@ -52,6 +52,10 @@ VULNCHECK_PROGRAMS := $(COOKBOOK) $(QUARRY_EXAMPLE) httpx/examples/gin tools/doc
 # base with origin/main (.lint-overlay.json). 1: every issue.
 LINT_ALL ?=
 GOLANGCI_LINT := GOTOOLCHAIN=go1.27.4 $(LINT_TOOLCHAIN) run$(if $(LINT_ALL), --new-from-merge-base=)
+# The cookbook, the Quarry server example and the doccheck and modarchive
+# tools, kept out of the workspace, are held to every issue whatever LINT_ALL
+# says: each conforms in full, and the jobs that check them fetch no merge base.
+GOLANGCI_LINT_EVERY := GOTOOLCHAIN=go1.27.4 $(LINT_TOOLCHAIN) run --new-from-merge-base=
 # The race build instruments every package, modernc.org/sqlite included, at
 # about five times the SQLite-backed suites' time. Excluding one package
 # (-gcflags=<pkg>=-race=false) leaves the linker its uninstrumented copies of
@@ -293,9 +297,10 @@ fix:
 	$(call scoped,$(GOFIX),$(UNTAGGED_MODULES))
 	$(call scoped,$(GOFIX),$(TAGGED_MODULES),$(LINT_TAGS))
 
-## lint-cookbook: go vet, go fix -diff and staticcheck over the cookbook, outside the workspace.
+## lint-cookbook: go vet, go fix -diff, staticcheck and golangci-lint (every issue) over the
+## cookbook, outside the workspace.
 lint-cookbook:
-	cd $(COOKBOOK) && GOWORK=off go vet ./... && GOWORK=off $(GOFIX) -diff ./... && GOWORK=off $(STATICCHECK) ./...
+	cd $(COOKBOOK) && GOWORK=off go vet ./... && GOWORK=off $(GOFIX) -diff ./... && GOWORK=off $(STATICCHECK) ./... && GOWORK=off $(GOLANGCI_LINT_EVERY) ./...
 
 ## release-check: each published module as a consumer gets it — outside the
 ## workspace, its dependencies at the versions its go.mod requires. The test
@@ -357,23 +362,25 @@ cookbook-postgres-up:
 cookbook-postgres-down:
 	docker rm -f $(COOKBOOK_PG_NAME)
 
-## quarry-example-check: vet, staticcheck and test the Quarry server example, a
-## module outside the workspace, against the Quarry working tree. Its tests, the
+## quarry-example-check: vet, go fix -diff, staticcheck, golangci-lint (every issue)
+## and test the Quarry server example, a module outside the workspace, against
+## the Quarry working tree. Its tests, the
 ## README's walkthrough among them, run on SQLite and the memory provider, and
 ## on the servers QUARRY_POSTGRES_DSN and QUARRY_COCKROACH_DSN name
 ## (quarry-postgres-up, quarry-cockroach-up); those legs skip without them,
 ## unless QUARRY_REQUIRE_PG=1 and QUARRY_REQUIRE_COCKROACH=1, as CI's
 ## quarry-example job runs it.
 quarry-example-check:
-	cd $(QUARRY_EXAMPLE) && GOWORK=off go mod tidy -diff && GOWORK=off go vet -tags=unit,integration ./... && GOWORK=off $(GOFIX) -diff -tags=unit,integration ./... && GOWORK=off $(STATICCHECK) -tags=unit,integration ./... && GOWORK=off go test $(RACE) -tags=unit,integration -count=1 ./...
+	cd $(QUARRY_EXAMPLE) && GOWORK=off go mod tidy -diff && GOWORK=off go vet -tags=unit,integration ./... && GOWORK=off $(GOFIX) -diff -tags=unit,integration ./... && GOWORK=off $(STATICCHECK) -tags=unit,integration ./... && GOWORK=off $(GOLANGCI_LINT_EVERY) --build-tags=unit,integration ./... && GOWORK=off go test $(RACE) -tags=unit,integration -count=1 ./...
 
 ## quarry-sdk-registry-check: bounded registry availability and integrity checks
 quarry-sdk-registry-check:
 	node --test tools/check-quarry-sdk-registry.test.mjs
 
-## tool-check: release tooling is a development module, never published
+## tool-check: release tooling is a development module, never published: tidy,
+## vet, go fix -diff, test, staticcheck and golangci-lint (every issue)
 tool-check:
-	cd tools/modarchive && GOWORK=off go mod tidy -diff && GOWORK=off go vet ./... && GOWORK=off $(GOFIX) -diff ./... && GOWORK=off go test $(RACE) -count=1 ./... && GOWORK=off $(STATICCHECK) ./...
+	cd tools/modarchive && GOWORK=off go mod tidy -diff && GOWORK=off go vet ./... && GOWORK=off $(GOFIX) -diff ./... && GOWORK=off go test $(RACE) -count=1 ./... && GOWORK=off $(STATICCHECK) ./... && GOWORK=off $(GOLANGCI_LINT_EVERY) ./...
 
 ## vulncheck: govulncheck over every published module, in the workspace, and over each
 ## program kept out of it on its own go.mod, against the vulnerability database as it
@@ -388,9 +395,10 @@ vulncheck:
 ## docs-check: every module's Markdown, in the workspace or not, against its code: Go identifiers,
 ## relative links and anchors, code maps (tools/doccheck); and quarry's guide tables against the
 ## code they render from: its operator, option and error tables (TestDocTables) and its capability
-## matrix (TestCapabilityMatrix), which needs no database
+## matrix (TestCapabilityMatrix), which needs no database. tools/doccheck is first tidied, vetted,
+## tested and held to staticcheck and golangci-lint (every issue).
 docs-check:
-	cd tools/doccheck && GOWORK=off go mod tidy -diff && GOWORK=off go vet ./... && GOWORK=off $(GOFIX) -diff ./... && GOWORK=off go test $(RACE) -count=1 ./... && GOWORK=off $(STATICCHECK) ./... && GOWORK=off go run . -root ../..
+	cd tools/doccheck && GOWORK=off go mod tidy -diff && GOWORK=off go vet ./... && GOWORK=off $(GOFIX) -diff ./... && GOWORK=off go test $(RACE) -count=1 ./... && GOWORK=off $(STATICCHECK) ./... && GOWORK=off $(GOLANGCI_LINT_EVERY) ./... && GOWORK=off go run . -root ../..
 	cd quarry && go test -tags=unit -count=1 -run '^TestDocTables$$' . && go test -tags=integration -count=1 -run '^TestCapabilityMatrix$$' ./internal/corpus/
 
 ## release-please-check: the release workflow's runner (first-parent notes and their release-please wiring),
@@ -411,9 +419,10 @@ release-pr-check:
 		GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node check-release-sums.mjs --pull-request --repo $(GITHUB_REPO)
 
 ## release-merge: merge the open release PR (tools/release-please/release-merge.mjs): release-pr-check's check, then
-## gh pr merge --merge --match-head-commit at the head it passed, with the subject "<title> (#N)" and an empty body.
-## It merges nothing the check refuses, or when GitHub shows the release PR at another head.
-## RELEASE_MERGE_DRY_RUN=1 prints the gh command instead of running it.
+## a signed merge commit "<title> (#N)" of the head it passed onto the main it read, pushed in one atomic push that
+## moves main to it and deletes the release branch, each under a lease on the commit the check read. It merges
+## nothing the check refuses, when GitHub shows the release PR at another head, or when either ref has moved.
+## RELEASE_MERGE_DRY_RUN=1 prints the commit and push commands instead of running them.
 release-merge:
 	node tools/check-pnpm.mjs
 	cd tools/release-please && pnpm install --frozen-lockfile && \

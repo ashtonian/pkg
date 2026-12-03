@@ -66,23 +66,27 @@ func parseMarkdown(path, text string) *mdDoc {
 	for i, line := range strings.Split(text, "\n") {
 		n := i + 1
 		if fence != "" {
-			if m := fenceLine.FindStringSubmatch(line); m != nil && m[1][0] == fence[0] && len(m[1]) >= len(fence) && strings.TrimSpace(line[strings.Index(line, m[1])+len(m[1]):]) == "" {
+			closing := fenceLine.FindStringSubmatch(line)
+			if closing != nil && closesFence(line, closing[1], fence) {
 				fence = ""
 				continue
 			}
 			doc.fenced = append(doc.fenced, line)
 			continue
 		}
-		if m := fenceLine.FindStringSubmatch(line); m != nil {
-			fence = m[1]
+		opening := fenceLine.FindStringSubmatch(line)
+		if opening != nil {
+			fence = opening[1]
 			inTable = false
 			continue
 		}
-		if m := headingLine.FindStringSubmatch(line); m != nil {
-			h := mdHeading{level: len(m[1]), text: m[2], line: n}
+		heading := headingLine.FindStringSubmatch(line)
+		if heading != nil {
+			h := mdHeading{level: len(heading[1]), text: heading[2], line: n}
 			doc.headings = append(doc.headings, h)
 			s := slug(h.text)
-			if c := slugs[s]; c > 0 {
+			c := slugs[s]
+			if c > 0 {
 				doc.anchors[s+"-"+strconv.Itoa(c)] = true
 			} else {
 				doc.anchors[s] = true
@@ -102,8 +106,9 @@ func parseMarkdown(path, text string) *mdDoc {
 		for _, m := range inlineLink.FindAllStringSubmatch(rest, -1) {
 			doc.links = append(doc.links, mdLink{target: strings.Trim(m[1], "<>"), line: n})
 		}
-		if m := refDef.FindStringSubmatch(rest); m != nil {
-			doc.links = append(doc.links, mdLink{target: strings.Trim(m[1], "<>"), line: n})
+		ref := refDef.FindStringSubmatch(rest)
+		if ref != nil {
+			doc.links = append(doc.links, mdLink{target: strings.Trim(ref[1], "<>"), line: n})
 		}
 		trimmed := strings.TrimSpace(line)
 		switch {
@@ -160,7 +165,20 @@ func codeSpans(line string) ([]string, string) {
 		}
 		i = end + run
 	}
-	return spans, string(out)
+	rest := string(out)
+	return spans, rest
+}
+
+// closesFence reports whether line, whose fence marker is marker, closes the
+// fenced block fence opened: a marker of the same character, at least as
+// long, with nothing after it.
+func closesFence(line, marker, fence string) bool {
+	if marker[0] != fence[0] || len(marker) < len(fence) {
+		return false
+	}
+	after := line[strings.Index(line, marker)+len(marker):]
+	closes := strings.TrimSpace(after) == ""
+	return closes
 }
 
 // rowCells splits a table row into cells and returns each cell's code spans.
@@ -188,9 +206,10 @@ func splitCells(row string) []string {
 			for i+run < len(row) && row[i+run] == '`' {
 				run++
 			}
-			if inCode == 0 {
+			switch inCode {
+			case 0:
 				inCode = run
-			} else if inCode == run {
+			case run:
 				inCode = 0
 			}
 			i += run - 1
@@ -199,7 +218,8 @@ func splitCells(row string) []string {
 			start = i + 1
 		}
 	}
-	return append(cells, row[start:])
+	cells = append(cells, row[start:])
+	return cells
 }
 
 // slug is the anchor GitHub gives a heading: its text as rendered,
@@ -218,7 +238,8 @@ func slug(heading string) string {
 			b.WriteRune(r)
 		}
 	}
-	return b.String()
+	anchor := b.String()
+	return anchor
 }
 
 // splitTarget separates a link target into its path and its fragment, both
@@ -226,10 +247,12 @@ func slug(heading string) string {
 func splitTarget(target string) (string, string) {
 	path, fragment, _ := strings.Cut(target, "#")
 	path, _, _ = strings.Cut(path, "?")
-	if p, err := url.PathUnescape(path); err == nil {
+	p, err := url.PathUnescape(path)
+	if err == nil {
 		path = p
 	}
-	if f, err := url.PathUnescape(fragment); err == nil {
+	f, err := url.PathUnescape(fragment)
+	if err == nil {
 		fragment = f
 	}
 	return path, fragment

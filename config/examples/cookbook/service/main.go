@@ -52,8 +52,10 @@ type AppConfig struct {
 // Validate holds the rule no tag states. It runs on the loaded config, on
 // every load and reload.
 func (c *AppConfig) Validate() error {
-	if strings.TrimSpace(c.Greeting) == "" {
-		return errors.New("greeting must not be blank")
+	trimmed := strings.TrimSpace(c.Greeting)
+	if trimmed == "" {
+		err := errors.New("greeting must not be blank")
+		return err
 	}
 	return nil
 }
@@ -91,9 +93,10 @@ func loading(ctx context.Context, cli *CLI, logger *slog.Logger, level *slog.Lev
 		return nil, err
 	}
 	sources := func(*kong.Context) ([]config.Option, error) {
-		return []config.Option{config.WithFile(cli.Config), config.WithLogger(logger)}, nil
+		sources := []config.Option{config.WithFile(cli.Config), config.WithLogger(logger)}
+		return sources, nil
 	}
-	return []kong.Option{
+	options := []kong.Option{
 		kongprovider.LoadReloader(ctx, &cli.Serve.AppConfig, []string{"APP"}, sources,
 			config.WithFileWatch(0),
 			config.WithSignalReload(syscall.SIGHUP),
@@ -102,7 +105,8 @@ func loading(ctx context.Context, cli *CLI, logger *slog.Logger, level *slog.Lev
 				Prefixes:     []string{levelKey},
 				ApplyInitial: true,
 				Apply: func(_ context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
-					return config.ApplyResult{}, level.UnmarshalText([]byte(ev.Desired.Log.Level))
+					err := level.UnmarshalText([]byte(ev.Desired.Log.Level))
+					return config.ApplyResult{}, err
 				},
 			}),
 			config.WithApplier(config.Applier[AppConfig]{
@@ -116,7 +120,8 @@ func loading(ctx context.Context, cli *CLI, logger *slog.Logger, level *slog.Lev
 		kongprovider.Load(ctx, &cli.Print.AppConfig, []string{"APP"}, sources),
 		kong.BindTo(ctx, (*context.Context)(nil)),
 		kong.Bind(logger),
-	}, nil
+	}
+	return options, nil
 }
 
 // ServeCmd's fields are the startup config: the listener's settings for the
@@ -127,28 +132,30 @@ type ServeCmd struct {
 
 // Run serves until ctx ends, reloading the config as its sources change.
 func (c *ServeCmd) Run(ctx context.Context, reloader *config.Reloader[AppConfig], logger *slog.Logger) error {
-	if err := reloader.Arm(ctx); err != nil {
+	err := reloader.Arm(ctx)
+	if err != nil {
 		return err
 	}
 	go func() {
-		if err := reloader.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			logger.ErrorContext(ctx, "config reloader ended", "error", err)
+		runErr := reloader.Run(ctx)
+		if runErr != nil && !errors.Is(runErr, context.Canceled) {
+			logger.ErrorContext(ctx, "config reloader ended", slog.Any("error", runErr))
 		}
 	}()
 
 	server := &http.Server{Addr: c.HTTP.Addr, Handler: routes(reloader), ReadHeaderTimeout: c.HTTP.ReadHeaderTimeout}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.ListenAndServe() }()
-	logger.InfoContext(ctx, "serving", "addr", c.HTTP.Addr)
+	logger.InfoContext(ctx, "serving", slog.String("addr", c.HTTP.Addr))
 
-	var err error
 	select {
 	case err = <-serveErr:
 	case <-ctx.Done():
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.HTTP.ShutdownTimeout)
 	defer cancel()
-	return errors.Join(err, server.Shutdown(shutdownCtx), reloader.Stop(shutdownCtx))
+	err = errors.Join(err, server.Shutdown(shutdownCtx), reloader.Stop(shutdownCtx))
+	return err
 }
 
 type PrintCmd struct {
@@ -156,12 +163,16 @@ type PrintCmd struct {
 }
 
 func (c *PrintCmd) Run() error {
-	return config.PrintRedacted(&c.AppConfig, config.WithFormat(config.FormatYAML), config.WithWriter(os.Stdout))
+	err := config.PrintRedacted(&c.AppConfig, config.WithFormat(config.FormatYAML), config.WithWriter(os.Stdout))
+	return err
 }
 
 type TemplateCmd struct{}
 
-func (TemplateCmd) Run() error { return config.PrintTemplate[AppConfig]("APP") }
+func (TemplateCmd) Run() error {
+	err := config.PrintTemplate[AppConfig]("APP")
+	return err
+}
 
 type SchemaCmd struct{}
 
@@ -178,18 +189,20 @@ func (SchemaCmd) Run() error {
 // the admin token.
 func routes(reloader *config.Reloader[AppConfig]) http.Handler {
 	admin := func(next http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
+		guarded := func(w http.ResponseWriter, r *http.Request) {
 			token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if subtle.ConstantTimeCompare([]byte(token), []byte(reloader.Config().AdminToken)) != 1 {
+			match := subtle.ConstantTimeCompare([]byte(token), []byte(reloader.Config().AdminToken))
+			if match != 1 {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
 			next(w, r)
 		}
+		return guarded
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
-		fmt.Fprintln(w, reloader.Config().Greeting)
+		_, _ = fmt.Fprintln(w, reloader.Config().Greeting) // the client went away; nothing to do
 	})
 	mux.HandleFunc("GET /admin/config", admin(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, reloader.Snapshot()) // generation, stats, appliers, pending restarts
@@ -217,7 +230,8 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func main() {
-	if err := run(); err != nil {
+	err := run()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err) // names the failing key, never a secret's value
 		os.Exit(1)
 	}
@@ -240,5 +254,6 @@ func run() error {
 	}
 	kctx, err := parser.Parse(os.Args[1:])
 	parser.FatalIfErrorf(err) // Kong's message and exit status: 80 for a usage error, 1 for a failed load
-	return kctx.Run()
+	err = kctx.Run()
+	return err
 }

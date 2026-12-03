@@ -9,6 +9,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -40,19 +41,24 @@ const statementTimeout = 30 * time.Second
 
 // ready reaches the server once per process; every later call answers with
 // the first call's result.
-var ready = sync.OnceValue(func() error {
+var ready = sync.OnceValue(reach) //nolint:gochecknoglobals // one reach of the server per test process, which its tests share
+
+// reach opens a pool on the server and pings it.
+func reach() (err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), statementTimeout)
 	defer cancel()
 	db, err := sql.Open(Driver, os.Getenv(DSNEnv))
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-	if err := db.PingContext(ctx); err != nil {
-		return fmt.Errorf("reaching the server: %w", err)
+	defer func() { err = errors.Join(err, db.Close()) }()
+	err = db.PingContext(ctx)
+	if err != nil {
+		err = fmt.Errorf("reaching the server: %w", err)
+		return err
 	}
 	return nil
-})
+}
 
 // DSN is the server's DSN with a fresh schema first on the search path, for
 // the test to open as many pools on as it needs. The schema is dropped when
@@ -61,7 +67,8 @@ func DSN(t testing.TB) string {
 	t.Helper()
 	dsn := os.Getenv(DSNEnv)
 	if dsn == "" {
-		if os.Getenv(RequireEnv) == "1" {
+		required := os.Getenv(RequireEnv)
+		if required == "1" {
 			t.Fatalf("pgtest: %s is unset and %s=1 requires PostgreSQL", DSNEnv, RequireEnv)
 		}
 		t.Skipf("pgtest: set %s to run PostgreSQL tests", DSNEnv)
@@ -70,7 +77,8 @@ func DSN(t testing.TB) string {
 	if err != nil {
 		t.Fatalf("pgtest: parse %s: %v", DSNEnv, err)
 	}
-	if err := ready(); err != nil {
+	err = ready()
+	if err != nil {
 		t.Fatalf("pgtest: %s server: %v", DSNEnv, err)
 	}
 
@@ -79,15 +87,17 @@ func DSN(t testing.TB) string {
 	schema := "t_" + strings.ToLower(rand.Text())
 	ctx, cancel := context.WithTimeout(t.Context(), statementTimeout)
 	defer cancel()
-	if err := exec(ctx, dsn, "CREATE SCHEMA "+schema); err != nil {
+	err = exec(ctx, dsn, "CREATE SCHEMA "+schema)
+	if err != nil {
 		t.Fatalf("pgtest: create schema: %v", err)
 	}
 	t.Cleanup(func() {
 		// The test's context is already cancelled when cleanups run.
 		ctx, cancel := context.WithTimeout(context.Background(), statementTimeout)
 		defer cancel()
-		if err := exec(ctx, dsn, "DROP SCHEMA "+schema+" CASCADE"); err != nil {
-			t.Logf("pgtest: drop schema %s: %v", schema, err)
+		execErr := exec(ctx, dsn, "DROP SCHEMA "+schema+" CASCADE")
+		if execErr != nil {
+			t.Logf("pgtest: drop schema %s: %v", schema, execErr)
 		}
 	})
 
@@ -97,15 +107,16 @@ func DSN(t testing.TB) string {
 	// one the test has not created.
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
-	return u.String()
+	scoped := u.String()
+	return scoped
 }
 
-func exec(ctx context.Context, dsn, stmt string) error {
+func exec(ctx context.Context, dsn, stmt string) (err error) {
 	db, err := sql.Open(Driver, dsn)
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { err = errors.Join(err, db.Close()) }()
 	_, err = db.ExecContext(ctx, stmt)
 	return err
 }

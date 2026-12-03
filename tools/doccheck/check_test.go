@@ -205,14 +205,38 @@ func TestCheck_AnAllowListForNoModuleIsAFinding(t *testing.T) {
 	assert.Equal(t, []string{"allow.json: allow list names gone, which is no module of the repository"}, run(t, root, `{"gone": {}}`))
 }
 
+// An allow list the check cannot read whole stops it, rather than allowing
+// less than it says.
+func TestCheck_AnAllowListItCannotReadFails(t *testing.T) {
+	tests := []struct{ name, allow, want string }{
+		{name: "malformed", allow: `{"mod": `, want: "unexpected EOF"},
+		{name: "unknown field", allow: `{"mod": {"identifierz": {}}}`, want: `unknown field "identifierz"`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			root := workspace(t, []string{"mod"}, map[string]string{"mod/a.go": "package mod\n"})
+			allowPath := filepath.Join(root, "allow.json")
+			require.NoError(t, os.WriteFile(allowPath, []byte(tt.allow), 0o644))
+			_, err := check(t.Context(), root, allowPath)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "reading allow list "+allowPath+": ")
+			assert.Contains(t, err.Error(), tt.want)
+		})
+	}
+}
+
 // A module go.work leaves out is checked as its own module; a test
 // fixture's, a vendored or a hidden directory's module is no module of the
 // repository.
 func TestCheck_ModulesOutsideTheWorkspaceAreChecked(t *testing.T) {
 	missing := func(name string) string {
-		return "package " + name + "\n\nfunc A() {}\n"
+		missing := "package " + name + "\n\nfunc A() {}\n"
+		return missing
 	}
-	readme := func(pkg string) string { return "# " + pkg + "\n\n`" + pkg + ".Missing`\n" }
+	readme := func(pkg string) string {
+		readme := "# " + pkg + "\n\n`" + pkg + ".Missing`\n"
+		return readme
+	}
 	root := workspace(t, []string{"mod"}, map[string]string{
 		"mod/a.go":                       missing("mod"),
 		"example/go.mod":                 "module example.com/example\n\ngo 1.27.0\n",
@@ -278,6 +302,30 @@ func TestSlug(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.heading, func(t *testing.T) {
 			assert.Equal(t, tt.want, slug(tt.heading))
+		})
+	}
+}
+
+// A fenced block closes at a fence of its own character at least as long,
+// with nothing after it, as CommonMark closes one.
+func TestParseMarkdown_FencedBlocks(t *testing.T) {
+	tests := []struct {
+		name   string
+		text   string
+		fenced []string
+	}{
+		{name: "closed by its own fence", text: "```\nin\n```\nout", fenced: []string{"in"}},
+		{name: "closed by a longer fence", text: "```go\nin\n`````\nout", fenced: []string{"in"}},
+		{name: "a shorter fence inside a longer one", text: "````\nin\n```\nstill\n````\nout", fenced: []string{"in", "```", "still"}},
+		{name: "the other character inside", text: "~~~\nin\n```\nstill\n~~~\nout", fenced: []string{"in", "```", "still"}},
+		{name: "text after a fence opens no close", text: "```\nin\n``` go\nstill\n```\nout", fenced: []string{"in", "``` go", "still"}},
+		{name: "indented and trailing space", text: "```\nin\n   ```  \nout", fenced: []string{"in"}},
+		{name: "never closed", text: "```\nin\nstill", fenced: []string{"in", "still"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := parseMarkdown("doc.md", tt.text)
+			assert.Equal(t, tt.fenced, doc.fenced)
 		})
 	}
 }

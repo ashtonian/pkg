@@ -48,7 +48,10 @@ func authenticatedRoutes() []struct{ method, path, body string } {
 func TestAuth_EveryAPIRouteNeedsAToken(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		srv := b.server(t)
-		expired, err := newTokens(testSigningKey, func() time.Time { return testClock().Add(-2 * time.Hour) })
+		expired, err := newTokens(testSigningKey, func() time.Time {
+			now := testClock().Add(-2 * time.Hour)
+			return now
+		})
 		require.NoError(t, err)
 		stale, err := expired.mint(acmeEditor(), time.Hour)
 		require.NoError(t, err)
@@ -133,7 +136,7 @@ func TestAuth_ATenantReachesItsOwnProductsAlone(t *testing.T) {
 		var p01 page
 		require.Equal(t, http.StatusOK, call(t, acme, http.MethodGet, "/api/products?id=p01", "", &p01))
 		require.Len(t, p01.Items, 1)
-		assert.InDelta(t, seedProducts[0].price, p01.Items[0].Price, 0, "globex wrote nothing of acme's")
+		assert.InDelta(t, seedProducts()[0].price, p01.Items[0].Price, 0, "globex wrote nothing of acme's")
 	})
 }
 
@@ -163,7 +166,7 @@ func TestAuth_PricingWritesThePriceAlone(t *testing.T) {
 		var p page
 		require.Equal(t, http.StatusOK, call(t, editor, http.MethodGet, "/api/products?id=p02", "", &p))
 		require.Len(t, p.Items, 1)
-		assert.Equal(t, seedProducts[1].name, p.Items[0].Name, "a refused patch writes nothing")
+		assert.Equal(t, seedProducts()[1].name, p.Items[0].Name, "a refused patch writes nothing")
 		assert.InDelta(t, 24.0, p.Items[0].Price, 0)
 
 		require.Equal(t, http.StatusOK, call(t, editor, http.MethodPatch, "/api/products/p02", `{"name":"Mouse","category":"home"}`, &res))

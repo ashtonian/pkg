@@ -5,128 +5,281 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BY_HAND, PULL_NUMBER, RELEASE_BRANCH, RELEASE_LABEL, REPOSITORY, TITLE, pullRequest, scratch } from './release-fixture.mjs';
+import { BY_HAND, PULL_NUMBER, RELEASE_BRANCH, RELEASE_LABEL, REPOSITORY, TITLE, env, pullRequest, scratch } from './release-fixture.mjs';
 
 const MERGE = fileURLToPath(new URL('release-merge.mjs', import.meta.url));
-const gitAt = dir => (...args) => execFileSync('git', ['--git-dir', dir, ...args], { encoding: 'utf8' }).trim();
+const RELEASE_REF = `refs/heads/${RELEASE_BRANCH}`;
+const MERGER = { name: 'merger', email: 'merger@example.com' };
 
-// make release-merge from a clone, with a gh on PATH that records each call
-// and exits with status, merging as GitHub does when status is 0 or merges is
-// true: onto the remote's main as it is then, after a push to main of its own
-// when moved. The fixture's runs plus gh's calls.
-function merging(t, { status = 0, moved = false, merges = status === 0 } = {}) {
+// make release-merge from a clone that makes commits as MERGER (identity
+// false: as no one) and signs them with an SSH key of its own (signing
+// false: one that names a key it lacks), with a gh on PATH that records
+// each call and reopens the release PR as GitHub does. The fixture's runs
+// plus the clone, gh's calls, and the moves of another push at either
+// point of the merge's push.
+function merging(t, { signing = true, identity = true } = {}) {
   const fixture = scratch(t);
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'release-merge-gh-'));
   t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
   const log = path.join(bin, 'calls.jsonl');
   fs.writeFileSync(path.join(bin, 'gh'), `#!/usr/bin/env node
-const { execFileSync } = require('node:child_process');
 const args = process.argv.slice(2);
-require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
-if (!${merges}) process.exit(${status});
-const git = (...a) => execFileSync('git', ['--git-dir', ${JSON.stringify(fixture.remote)}, '-c', 'user.name=GitHub', '-c', 'user.email=noreply@github.com', ...a], { encoding: 'utf8' }).trim();
-if (${moved}) git('update-ref', 'refs/heads/main', git('commit-tree', 'main^{tree}', '-p', 'main', '-m', 'feat(core): concurrent'));
-const head = args[args.indexOf('--match-head-commit') + 1];
-git('update-ref', 'refs/heads/main', git('commit-tree', head + '^{tree}', '-p', 'main', '-p', head, '-m', args[args.indexOf('--subject') + 1]));
-process.exit(${status});
+const fs = require('node:fs');
+fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(args) + '\\n');
+if (args[0] === 'pr' && args[1] === 'reopen') fs.rmSync(${JSON.stringify(fixture.closedMarker)}, { force: true });
 `, { mode: 0o755 });
-  const merge = (args = []) => fixture.run(MERGE, ['--checkout', fixture.clone(), ...args], { PATH: `${bin}${path.delimiter}${process.env.PATH}` });
+  const key = path.join(bin, 'signing-key');
+  execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'release-merge test', '-f', key]);
+  const checkout = fixture.clone();
+  const config = (...args) => execFileSync('git', ['-C', checkout, 'config', ...args], { env });
+  // With useConfigOnly git never makes up an identity from the host's name,
+  // which one machine's name allows and another's does not.
+  config('user.useConfigOnly', 'true');
+  if (identity) {
+    config('user.name', MERGER.name);
+    config('user.email', MERGER.email);
+  }
+  config('gpg.format', 'ssh');
+  config('user.signingkey', signing ? key : path.join(bin, 'no-such-key'));
+  const merge = (args = []) => fixture.run(MERGE, ['--checkout', checkout, ...args], { PATH: `${bin}${path.delimiter}${process.env.PATH}` });
   const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : []);
-  return { ...fixture, merge, calls };
+  // Runs script on the remote as another push between the check's read
+  // and the merge's push would: before the remote advertises its refs to
+  // the push, which the push's leases then compare (remote.origin.receivepack
+  // runs it ahead of git receive-pack); or after, as the push lands, which
+  // the remote's own update of each ref from the commit advertised then
+  // refuses (a pre-push hook runs it).
+  const anotherPush = (when, script) => {
+    if (when === 'after the check') {
+      const wrapper = path.join(bin, 'receive-pack');
+      fs.writeFileSync(wrapper, `#!/bin/sh\nset -e\n${script}\nexec git receive-pack "$@"\n`, { mode: 0o755 });
+      config('remote.origin.receivepack', wrapper);
+      return;
+    }
+    const hook = path.join(checkout, '.git', 'hooks', 'pre-push');
+    fs.writeFileSync(hook, `#!/bin/sh\nset -e\n${script}\n`, { mode: 0o755 });
+  };
+  const remoteRef = ref => fixture.remoteGit('for-each-ref', '--format=%(objectname)', ref);
+  return { ...fixture, checkout, merge, calls, anotherPush, remoteRef };
 }
 
-const ghMerge = head => ['pr', 'merge', String(PULL_NUMBER), '-R', REPOSITORY, '--merge', '--match-head-commit', head, '--subject', `${TITLE} (#${PULL_NUMBER})`, '--body', ''];
 const okLine = (head, target) =>
   `go.work.sum: ${RELEASE_BRANCH} at ${head}, merged into origin/main at ${target}, holds the 1 go.mod checksum its release of 2 modules requires; merge it with --match-head-commit ${head}`;
+const pushCommand = (checkout, target, head, merge) =>
+  `git -C ${checkout} push --atomic --force-with-lease=refs/heads/main:${target} --force-with-lease=${RELEASE_REF}:${head} origin ${merge}:refs/heads/main :${RELEASE_REF}`;
 
-test('a release PR the check passes is merged at the head it checked, as a merge commit of its title and number', async t => {
-  const { git, releasePullRequest, merge, calls, remote } = merging(t);
+test('a release PR the check passes is merged as a signed merge of its head onto the main the check read, and its branch deleted', async t => {
+  const { git, releasePullRequest, merge, calls, checkout, remoteGit, remoteRef } = merging(t);
   const head = releasePullRequest();
-
   const target = git('rev-parse', 'main');
 
   const run = await merge();
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  const merged = gitAt(remote)('rev-parse', 'main');
-  assert.deepEqual(gitAt(remote)('log', '-1', '--format=%P', merged).split(' '), [target, head]);
+  const merged = remoteRef('refs/heads/main');
+  assert.deepEqual(remoteGit('log', '-1', '--format=%P', merged).split(' '), [target, head]);
+  assert.equal(remoteGit('log', '-1', '--format=%T', merged), remoteGit('rev-parse', `${head}^{tree}`));
+  assert.equal(remoteGit('log', '-1', '--format=%B', merged), `${TITLE} (#${PULL_NUMBER})`);
+  const merger = `${MERGER.name} <${MERGER.email}>`;
+  assert.equal(remoteGit('log', '-1', '--format=%an <%ae>|%cn <%ce>', merged), `${merger}|${merger}`);
+  assert.match(remoteGit('cat-file', 'commit', merged), /^gpgsig -----BEGIN SSH SIGNATURE-----$/m);
+  assert.equal(remoteRef(RELEASE_REF), '');
   assert.equal(run.stdout, [
     okLine(head, target),
-    `merging: gh pr merge ${PULL_NUMBER} -R ${REPOSITORY} --merge --match-head-commit ${head} --subject 'chore: release main (#${PULL_NUMBER})' --body ''`,
+    `merging: ${pushCommand(checkout, target, head, merged)}`,
     `merged release PR #${PULL_NUMBER} as ${merged} onto ${target}`,
-    '',
-  ].join('\n'));
-  assert.deepEqual(calls(), [ghMerge(head)]);
-});
-
-// GitHub's merge takes a precondition on the head alone: a push to main
-// between the check and the merge is merged under the release PR.
-test('a merge onto a main that moved after the check fails, listing the commits released unlisted', async t => {
-  const { git, releasePullRequest, merge, calls, remote } = merging(t, { moved: true });
-  const head = releasePullRequest();
-  const target = git('rev-parse', 'main');
-
-  const run = await merge();
-  assert.equal(run.status, 3, run.stdout + run.stderr);
-  const merged = gitAt(remote)('rev-parse', 'main');
-  const onto = gitAt(remote)('rev-parse', `${merged}^1`);
-  assert.notEqual(onto, target);
-  assert.ok(run.stdout.endsWith([
-    `error: release PR #${PULL_NUMBER} merged as ${merged} onto ${onto}, not onto ${target}, the main its check read: a push to main landed between the check and the merge, so the release (core/v0.2.0, provider/v0.2.0) holds commits none of its release notes lists:`,
-    `  ${onto.slice(0, 7)} feat(core): concurrent`,
-    `Add them to those versions' GitHub release notes and CHANGELOG.md sections in a docs pull request (CONTRIBUTING.md, Releases). If one is a feature or a breaking change a version's bump does not cover, retract that version in its module's go.mod (and for quarry, npm deprecate @ashtonian/quarry@<version> "<reason>") and release the next. The release-sums job of the merge's release-please run checks its go.work.sum before CI runs: gh run list -R ${REPOSITORY} -w release-please.yml -c ${merged}`,
-    '',
-  ].join('\n')), run.stdout);
-  assert.deepEqual(calls(), [ghMerge(head)]);
-});
-
-// gh can fail after GitHub has merged; GitHub's answer decides.
-test('a gh that fails after the merge is read back, and the merge checked', async t => {
-  const { git, releasePullRequest, merge, calls, remote } = merging(t, { status: 1, merges: true });
-  const head = releasePullRequest();
-  const target = git('rev-parse', 'main');
-
-  const run = await merge();
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-  const merged = gitAt(remote)('rev-parse', 'main');
-  assert.ok(run.stdout.endsWith(`warning: gh pr merge exited 1, but GitHub shows release PR #${PULL_NUMBER} merged as ${merged}\nmerged release PR #${PULL_NUMBER} as ${merged} onto ${target}\n`), run.stdout);
-  assert.deepEqual(calls(), [ghMerge(head)]);
-});
-
-// The read-back trusts only an answer about the merge it asked for, and a
-// merge of the head the check passed.
-test("the merge's read-back refuses an answer about another commit or another head", async t => {
-  let fixture = merging(t);
-  fixture.releasePullRequest();
-  fixture.github.rewrite = (url, answer) => (/\/commits\/[0-9a-f]{40}$/.test(url.pathname) && answer.body?.parents?.length === 2 ? { ...answer, body: { ...answer.body, sha: 'e'.repeat(40) } } : answer);
-  let run = await fixture.merge();
-  assert.equal(run.status, 2, run.stdout + run.stderr);
-  assert.match(run.stderr, new RegExp(`^release-merge failed: reading release PR #${PULL_NUMBER} back: GET http://127\\.0\\.0\\.1:\\d+/repos/${REPOSITORY}/commits/[0-9a-f]{40}: the answer is not that commit\\. The check passed main at [0-9a-f]{40} and head [0-9a-f]{40}; if gh pr view ${PULL_NUMBER} -R ${REPOSITORY} shows it merged, its merge's parents must be those two: gh api repos/${REPOSITORY}/commits/\\$\\(gh pr view ${PULL_NUMBER} -R ${REPOSITORY} --json mergeCommit -q \\.mergeCommit\\.oid\\) -q '\\[\\.parents\\[\\]\\.sha\\]'\n$`));
-
-  fixture = merging(t);
-  const head = fixture.releasePullRequest();
-  const other = 'e'.repeat(40);
-  fixture.github.rewrite = (url, answer) => (/\/commits\/[0-9a-f]{40}$/.test(url.pathname) && answer.body?.parents?.length === 2 ? { ...answer, body: { ...answer.body, parents: [answer.body.parents[0], { sha: other }] } } : answer);
-  run = await fixture.merge();
-  assert.equal(run.status, 3, run.stdout + run.stderr);
-  const merged = gitAt(fixture.remote)('rev-parse', 'main');
-  assert.ok(run.stdout.endsWith(`error: GitHub merged release PR #${PULL_NUMBER} as ${merged} with head ${other}, not ${head}, the head its check passed. Treat the release as unchecked before anything else merges: git fetch origin main, then node tools/release-please/check-release-sums.mjs --release-commit ${merged}, and read who made each commit of ${fixture.git('rev-parse', 'main')}..${other} (gh api repos/${REPOSITORY}/commits/<sha> -q '[.author.login, .committer.login, .commit.verification.verified]')\n`), run.stdout);
-});
-
-test('a dry run prints the merge and runs nothing', async t => {
-  const { git, releasePullRequest, merge, calls } = merging(t);
-  const head = releasePullRequest();
-
-  const run = await merge(['--dry-run']);
-  assert.equal(run.status, 0, run.stdout + run.stderr);
-  assert.equal(run.stdout, [
-    okLine(head, git('rev-parse', 'main')),
-    `dry run, not merging: gh pr merge ${PULL_NUMBER} -R ${REPOSITORY} --merge --match-head-commit ${head} --subject 'chore: release main (#${PULL_NUMBER})' --body ''`,
     '',
   ].join('\n'));
   assert.deepEqual(calls(), []);
 });
 
-// Each refusal runs no gh at all, dry run or not.
+// Another push between the check's read and the merge's push merges
+// nothing: the leases refuse one that lands before the remote advertises
+// its refs to the push, the remote one that lands as the push does, and
+// either refusal is the whole push's (--atomic). A release PR GitHub closed
+// on the refused deletion of its branch (#478, as a push to main during the
+// merge's push measured) is reopened.
+test('another push to main or to the release branch during the merge merges nothing', async t => {
+  const cases = [
+    {
+      name: 'main moved after the check',
+      when: 'after the check',
+      move: ({ remote, remoteGit }) => {
+        const moved = remoteGit('commit-tree', 'main^{tree}', '-p', 'main', '-m', 'feat(core): concurrent');
+        return { ref: 'refs/heads/main', to: moved, script: `git --git-dir ${remote} update-ref refs/heads/main ${moved}` };
+      },
+    },
+    // A main moved back is one the merge would fast-forward: only the lease
+    // on main refuses it.
+    {
+      name: 'main moved back after the check',
+      when: 'after the check',
+      earlier: ({ push }) => push({ 'NOTES.md': 'notes\n' }, 'docs: notes'),
+      move: ({ remote, remoteGit }) => {
+        const moved = remoteGit('rev-parse', 'main~1');
+        return { ref: 'refs/heads/main', to: moved, script: `git --git-dir ${remote} update-ref refs/heads/main ${moved}` };
+      },
+    },
+    {
+      name: 'release PR rebuilt after the check',
+      when: 'after the check',
+      move: ({ remote, remoteGit }) => {
+        const moved = remoteGit('commit-tree', `${RELEASE_BRANCH}^{tree}`, '-p', 'main', '-m', TITLE);
+        return { ref: RELEASE_REF, to: moved, script: `git --git-dir ${remote} update-ref ${RELEASE_REF} ${moved}` };
+      },
+    },
+    {
+      name: 'main moved during the push',
+      when: 'during the push',
+      closes: true,
+      move: ({ remote, remoteGit }) => {
+        const moved = remoteGit('commit-tree', 'main^{tree}', '-p', 'main', '-m', 'feat(core): concurrent');
+        return { ref: 'refs/heads/main', to: moved, script: `git --git-dir ${remote} update-ref refs/heads/main ${moved}` };
+      },
+    },
+    {
+      name: 'release PR rebuilt during the push',
+      when: 'during the push',
+      move: ({ remote, remoteGit }) => {
+        const moved = remoteGit('commit-tree', `${RELEASE_BRANCH}^{tree}`, '-p', 'main', '-m', TITLE);
+        return { ref: RELEASE_REF, to: moved, script: `git --git-dir ${remote} update-ref ${RELEASE_REF} ${moved}` };
+      },
+    },
+  ];
+  for (const { name, when, closes, earlier, move } of cases) {
+    await t.test(name, async t => {
+      const fixture = merging(t);
+      earlier?.(fixture);
+      const head = fixture.releasePullRequest();
+      const target = fixture.git('rev-parse', 'main');
+      const moved = move(fixture);
+      // GitHub's closing of the release PR on the refused push.
+      const script = closes ? `${moved.script}\ntouch ${fixture.closedMarker}` : moved.script;
+      fixture.anotherPush(when, script);
+      const want = { 'refs/heads/main': target, [RELEASE_REF]: head, [moved.ref]: moved.to };
+
+      const run = await fixture.merge();
+      assert.equal(run.status, 1, run.stdout + run.stderr);
+      assert.equal(fixture.remoteRef('refs/heads/main'), want['refs/heads/main']);
+      assert.equal(fixture.remoteRef(RELEASE_REF), want[RELEASE_REF]);
+      const why = moved.ref === RELEASE_REF
+        ? `${RELEASE_BRANCH} is at ${moved.to}, not ${head}, the head the check passed`
+        : `main is at ${moved.to}, not ${target}, the main the check read`;
+      const lines = run.stdout.split('\n');
+      assert.equal(lines[0], okLine(head, target));
+      assert.match(lines[1], new RegExp(`^merging: ${pushCommand(fixture.checkout, target, head, '[0-9a-f]{40}')}$`));
+      assert.deepEqual(lines.slice(2), [
+        ...(closes ? [`GitHub closed release PR #${PULL_NUMBER} on the refused push; reopened it`] : []),
+        `error: GitHub refused the merge's push: ${why}. Wait for release-pr to rebuild the release PR on main's head, then run it again`,
+        `release PR #${PULL_NUMBER} not merged`,
+        '',
+      ]);
+      assert.deepEqual(fixture.calls(), closes ? [['pr', 'reopen', String(PULL_NUMBER), '-R', REPOSITORY]] : []);
+      assert.equal(fs.existsSync(fixture.closedMarker), false);
+    });
+  }
+});
+
+// A push the remote refuses with neither ref moved (credentials, a hook)
+// merges nothing and says so.
+test('a push the remote refuses for another reason merges nothing', async t => {
+  const fixture = merging(t);
+  const head = fixture.releasePullRequest();
+  const target = fixture.git('rev-parse', 'main');
+  fs.writeFileSync(path.join(fixture.remote, 'hooks', 'pre-receive'), '#!/bin/sh\necho "pushes refused" >&2\nexit 1\n', { mode: 0o755 });
+
+  const run = await fixture.merge();
+  assert.equal(run.status, 1, run.stdout + run.stderr);
+  assert.equal(fixture.remoteRef('refs/heads/main'), target);
+  assert.equal(fixture.remoteRef(RELEASE_REF), head);
+  assert.match(run.stderr, /pushes refused/);
+  assert.ok(run.stdout.endsWith([
+    "error: GitHub refused the merge's push: git push exited 1, and both refs are where the check read them. Read git's message above, then run it again",
+    `release PR #${PULL_NUMBER} not merged`,
+    '',
+  ].join('\n')), run.stdout);
+  assert.deepEqual(fixture.calls(), []);
+});
+
+// GitHub marks a pull request merged by a push seconds after the push.
+test('the merge waits for GitHub to show the release PR merged', async t => {
+  const fixture = merging(t);
+  const head = fixture.releasePullRequest();
+  const target = fixture.git('rev-parse', 'main');
+  let reads = 0;
+  fixture.github.rewrite = (url, answer) => {
+    if (url.pathname !== `/repos/${REPOSITORY}/pulls/${PULL_NUMBER}`) return answer;
+    reads++;
+    return reads <= 2 ? { ...answer, body: { ...answer.body, state: 'open', merged: false, merge_commit_sha: 'f'.repeat(40) } } : answer;
+  };
+
+  const run = await fixture.merge();
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(reads, 3);
+  assert.ok(run.stdout.endsWith(`merged release PR #${PULL_NUMBER} as ${fixture.remoteRef('refs/heads/main')} onto ${target}\n`), run.stdout);
+  assert.deepEqual(fixture.remoteGit('log', '-1', '--format=%P', 'main').split(' '), [target, head]);
+});
+
+test('a pushed merge GitHub does not show as the release PR\'s merge fails', async t => {
+  const unmerged = (url, answer) => (url.pathname === `/repos/${REPOSITORY}/pulls/${PULL_NUMBER}` ? { ...answer, body: { ...answer.body, state: 'open', merged: false } } : answer);
+  const other = 'e'.repeat(40);
+  const mergedAsOther = (url, answer) => (url.pathname === `/repos/${REPOSITORY}/pulls/${PULL_NUMBER}` ? { ...answer, body: { ...answer.body, merge_commit_sha: other } } : answer);
+  for (const [name, rewrite, why] of [
+    ['never shown merged', unmerged, `GitHub does not show pull request #${PULL_NUMBER} merged after 1 s`],
+    ['shown merged as another commit', mergedAsOther, `GitHub shows it merged as ${other}`],
+  ]) {
+    await t.test(name, async t => {
+      const fixture = merging(t);
+      fixture.releasePullRequest();
+      const target = fixture.git('rev-parse', 'main');
+      fixture.github.rewrite = rewrite;
+
+      const run = await fixture.merge(['--merged-wait', '1']);
+      assert.equal(run.status, 2, run.stdout + run.stderr);
+      const merged = fixture.remoteRef('refs/heads/main');
+      assert.ok(run.stderr.endsWith(`release-merge failed: pushed release PR #${PULL_NUMBER}'s merge ${merged} onto ${target}, but ${why}. release-please tags it only once GitHub shows it merged as ${merged}: read gh pr view ${PULL_NUMBER} -R ${REPOSITORY} --json state,mergeCommit\n`), run.stderr);
+    });
+  }
+});
+
+test('a merger who cannot make the merge commit merges nothing', async t => {
+  const cases = [
+    { name: 'no git identity', merger: { identity: false }, made: 'making the merge commit of HEAD onto MAIN as you', fix: 'Set user\\.name and user\\.email \\(git config\\)' },
+    { name: 'no key to sign with', merger: { signing: false }, made: 'making the signed merge commit of HEAD onto MAIN', fix: 'Set up commit signing \\(git config user\\.signingkey\\)' },
+  ];
+  for (const tt of cases) {
+    await t.test(tt.name, async t => {
+      const { releasePullRequest, merge, calls, git, remoteRef } = merging(t, tt.merger);
+      const head = releasePullRequest();
+      const target = git('rev-parse', 'main');
+
+      const run = await merge();
+      assert.equal(run.status, 2, run.stdout + run.stderr);
+      const made = tt.made.replace('HEAD', head).replace('MAIN', target);
+      assert.match(run.stderr, new RegExp(`^release-merge failed: ${made}: .+\\. ${tt.fix} and run it again; nothing merged\\n$`, 's'));
+      assert.equal(remoteRef('refs/heads/main'), target);
+      assert.equal(remoteRef(RELEASE_REF), head);
+      assert.deepEqual(calls(), []);
+    });
+  }
+});
+
+test('a dry run prints the merge and runs nothing', async t => {
+  const { git, releasePullRequest, merge, calls, checkout, remoteRef } = merging(t);
+  const head = releasePullRequest();
+  const target = git('rev-parse', 'main');
+
+  const run = await merge(['--dry-run']);
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+  assert.equal(run.stdout, [
+    okLine(head, target),
+    `dry run, not merging: git -C ${checkout} commit-tree -S -p ${target} -p ${head} -m 'chore: release main (#${PULL_NUMBER})' '${head}^{tree}', then git -C ${checkout} push --atomic --force-with-lease=refs/heads/main:${target} --force-with-lease=${RELEASE_REF}:${head} origin '<merge>:refs/heads/main' :${RELEASE_REF}`,
+    '',
+  ].join('\n'));
+  assert.equal(remoteRef('refs/heads/main'), target);
+  assert.deepEqual(calls(), []);
+});
+
+// Each refusal pushes nothing and runs no gh, dry run or not.
 test('a release PR the check refuses, or one GitHub shows at another head, is not merged', async t => {
   const cases = [
     ['stale', ({ releasePullRequest, push }) => {
@@ -180,18 +333,20 @@ test('a release PR the check refuses, or one GitHub shows at another head, is no
       await t.test(`${name} ${args.join(' ')}`, async t => {
         const fixture = merging(t);
         const want = arrange(fixture);
+        const main = fixture.remoteRef('refs/heads/main');
         const run = await fixture.merge(args);
         assert.equal(run.status, 1, run.stdout + run.stderr);
         for (const part of want) assert.ok(run.stdout.includes(part), `${JSON.stringify(part)} in ${run.stdout}`);
         assert.match(run.stdout, /\n(release PR #7 not merged|nothing merged)\n$/);
+        assert.equal(fixture.remoteRef('refs/heads/main'), main);
         assert.deepEqual(fixture.calls(), []);
       });
     }
   }
 });
 
-test('the merge fails closed on what it cannot read or do', async t => {
-  let fixture = merging(t);
+test('the merge fails closed on what it cannot read', async t => {
+  const fixture = merging(t);
   fixture.releasePullRequest();
   fixture.github.status = 500;
   let run = await fixture.merge();
@@ -199,28 +354,16 @@ test('the merge fails closed on what it cannot read or do', async t => {
   assert.match(run.stderr, /^release-merge failed: reading the RELEASE_PLEASE_AUTHOR repository variable: GET http:\/\/127\.0\.0\.1:\d+\/.+: HTTP 500\n$/);
   assert.deepEqual(fixture.calls(), []);
   // The variable as a workflow passes it: the release PR's listing fails.
-  run = await fixture.run(MERGE, ['--checkout', fixture.clone()], { RELEASE_PLEASE_AUTHOR: '' });
+  run = await fixture.run(MERGE, ['--checkout', fixture.checkout], { RELEASE_PLEASE_AUTHOR: '' });
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.match(run.stderr, new RegExp(`^release-merge failed: GET http://127\\.0\\.0\\.1:\\d+/repos/${REPOSITORY}/pulls\\?state=open&head=owner%3A${RELEASE_BRANCH}&base=main: HTTP 500\n$`));
   assert.deepEqual(fixture.calls(), []);
 
-  run = await fixture.run(MERGE, ['--checkout', fixture.clone()], { GITHUB_REPOSITORY: '' });
+  run = await fixture.run(MERGE, ['--checkout', fixture.checkout], { GITHUB_REPOSITORY: '' });
   assert.equal(run.status, 2, run.stdout + run.stderr);
   assert.match(run.stderr, /^release-merge failed: give --repo owner\/name, or set GITHUB_REPOSITORY/);
 
-  // gh succeeding without GitHub showing the release PR merged.
-  fixture = merging(t, { merges: false });
-  let head = fixture.releasePullRequest();
-  run = await fixture.merge();
+  run = await fixture.run(MERGE, ['--checkout', fixture.checkout, '--merged-wait', '0']);
   assert.equal(run.status, 2, run.stdout + run.stderr);
-  assert.equal(run.stderr, `release-merge failed: release PR #${PULL_NUMBER} is not shown merged, though gh pr merge succeeded\n`);
-  assert.deepEqual(fixture.calls(), [ghMerge(head)]);
-
-  // gh refusing the merge, as it does when the head moved since the check.
-  fixture = merging(t, { status: 1 });
-  head = fixture.releasePullRequest();
-  run = await fixture.merge();
-  assert.equal(run.status, 2, run.stdout + run.stderr);
-  assert.equal(run.stderr, `release-merge failed: gh pr merge exited 1, and GitHub shows release PR #${PULL_NUMBER} unmerged\n`);
-  assert.deepEqual(fixture.calls(), [ghMerge(head)]);
+  assert.match(run.stderr, /^release-merge failed: --merged-wait must be a whole number of seconds from 1, got "0"\n$/);
 });

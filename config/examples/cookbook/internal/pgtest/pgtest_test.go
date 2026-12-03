@@ -47,8 +47,10 @@ func TestMissingDSN(t *testing.T) {
 			r := &recordingTB{TB: t}
 			func() {
 				defer func() {
-					if p := recover(); p != nil {
-						if _, ok := p.(stopped); !ok {
+					p := recover()
+					if p != nil {
+						_, ok := p.(stopped)
+						if !ok {
 							panic(p)
 						}
 					}

@@ -28,7 +28,8 @@ func writeVolume(t *testing.T, dir string, files map[string]string) {
 	require.NoError(t, os.Rename(tmp, filepath.Join(dir, "..data")))
 	for name := range files {
 		link := filepath.Join(dir, name)
-		if _, err := os.Lstat(link); os.IsNotExist(err) {
+		_, err := os.Lstat(link)
+		if os.IsNotExist(err) {
 			require.NoError(t, os.Symlink(filepath.Join("..data", name), link))
 		}
 	}
@@ -53,10 +54,16 @@ func TestNewReloader_FollowsVolumeUpdates(t *testing.T) {
 	go func() { _ = r.Run(t.Context()) }()
 
 	writeVolume(t, secretDir, map[string]string{"db.password": "second\n"})
-	assert.Eventually(t, func() bool { return r.Config().DB.Password == "second" }, 10*time.Second, 20*time.Millisecond,
+	assert.Eventually(t, func() bool {
+		rotated := r.Config().DB.Password == "second"
+		return rotated
+	}, 10*time.Second, 20*time.Millisecond,
 		"a rotated Secret reloads")
 
 	writeVolume(t, configDir, map[string]string{"config.yaml": "db:\n  host: db.internal\n  max_conns: 0\n"})
-	assert.Eventually(t, func() bool { return r.Stats().Failures > 0 }, 10*time.Second, 20*time.Millisecond)
+	assert.Eventually(t, func() bool {
+		failed := r.Stats().Failures > 0
+		return failed
+	}, 10*time.Second, 20*time.Millisecond)
 	assert.Equal(t, 10, r.Config().DB.MaxConns, "an invalid ConfigMap keeps the last valid config")
 }

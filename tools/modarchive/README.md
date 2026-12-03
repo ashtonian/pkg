@@ -101,8 +101,9 @@ the file-based module proxy protocol (`go help goproxy`).
 ## Build / Run / Test
 
 From the repository root, `make tool-check` runs, with `GOWORK=off`,
-`go mod tidy -diff`, `go vet`, the race-enabled tests and staticcheck. From
-this directory:
+`go mod tidy -diff`, `go vet`, `go fix -diff`, the race-enabled tests,
+staticcheck and golangci-lint with the repository's configuration over every
+issue. From this directory:
 
 ```sh
 GOWORK=off go test -race ./...

@@ -34,30 +34,44 @@ type backend struct {
 	config func(t *testing.T) dbSettings
 }
 
-// The backends: SQLite in memory, PostgreSQL on a fresh schema of the
-// server QUARRY_POSTGRES_DSN names, CockroachDB on a fresh database of the
-// cluster QUARRY_COCKROACH_DSN names, and the memory provider. Without its
-// variable a server's subtests skip, unless QUARRY_REQUIRE_PG=1 or
+// backends are SQLite in memory, PostgreSQL on a fresh schema of the server
+// QUARRY_POSTGRES_DSN names, CockroachDB on a fresh database of the cluster
+// QUARRY_COCKROACH_DSN names, and the memory provider. Without its variable
+// a server's subtests skip, unless QUARRY_REQUIRE_PG=1 or
 // QUARRY_REQUIRE_COCKROACH=1 fails them instead.
-var backends = []backend{
-	{name: "sqlite", config: func(t *testing.T) dbSettings {
-		return dbSettingsOf(t, map[string]any{})
-	}},
-	{name: "postgres", config: func(t *testing.T) dbSettings {
-		return dbSettingsOf(t, map[string]any{"provider": "postgres", "postgres": map[string]any{"dsn": freshSchema(t)}})
-	}},
-	{name: "cockroachdb", config: func(t *testing.T) dbSettings {
-		return dbSettingsOf(t, map[string]any{"provider": "cockroachdb", "cockroachdb": map[string]any{"dsn": freshDatabase(t)}})
-	}},
-	{name: "memory", config: func(t *testing.T) dbSettings {
-		return dbSettingsOf(t, map[string]any{"provider": "memory"})
-	}},
+func backends() []backend {
+	all := []backend{
+		sqliteBackend(),
+		{name: "postgres", config: func(t *testing.T) dbSettings {
+			settings := dbSettingsOf(t, map[string]any{"provider": "postgres", "postgres": map[string]any{"dsn": freshSchema(t)}})
+			return settings
+		}},
+		{name: "cockroachdb", config: func(t *testing.T) dbSettings {
+			settings := dbSettingsOf(t, map[string]any{"provider": "cockroachdb", "cockroachdb": map[string]any{"dsn": freshDatabase(t)}})
+			return settings
+		}},
+		{name: "memory", config: func(t *testing.T) dbSettings {
+			settings := dbSettingsOf(t, map[string]any{"provider": "memory"})
+			return settings
+		}},
+	}
+	return all
+}
+
+// sqliteBackend is the backend on SQLite in memory, the one that needs no
+// server.
+func sqliteBackend() backend {
+	sqlite := backend{name: "sqlite", config: func(t *testing.T) dbSettings {
+		settings := dbSettingsOf(t, map[string]any{})
+		return settings
+	}}
+	return sqlite
 }
 
 // eachBackend runs test as a subtest on each backend.
 func eachBackend(t *testing.T, test func(t *testing.T, b backend)) {
 	t.Helper()
-	for _, b := range backends {
+	for _, b := range backends() {
 		t.Run(b.name, func(t *testing.T) { test(t, b) })
 	}
 }
@@ -77,7 +91,8 @@ func freshSchema(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv("QUARRY_POSTGRES_DSN")
 	if dsn == "" {
-		if os.Getenv("QUARRY_REQUIRE_PG") == "1" {
+		required := os.Getenv("QUARRY_REQUIRE_PG")
+		if required == "1" {
 			t.Fatal("QUARRY_REQUIRE_PG=1 and QUARRY_POSTGRES_DSN is unset")
 		}
 		t.Skip("QUARRY_POSTGRES_DSN is unset")
@@ -99,12 +114,14 @@ func freshSchema(t *testing.T) string {
 	// a keyword/value string takes one more pair.
 	u, err := url.Parse(dsn)
 	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
-		return dsn + " search_path=" + schema
+		scoped := dsn + " search_path=" + schema
+		return scoped
 	}
 	q := u.Query()
 	q.Set("search_path", schema)
 	u.RawQuery = q.Encode()
-	return u.String()
+	scoped := u.String()
+	return scoped
 }
 
 // freshDatabase is QUARRY_COCKROACH_DSN on a database created for the test
@@ -113,7 +130,8 @@ func freshDatabase(t *testing.T) string {
 	t.Helper()
 	dsn := os.Getenv("QUARRY_COCKROACH_DSN")
 	if dsn == "" {
-		if os.Getenv("QUARRY_REQUIRE_COCKROACH") == "1" {
+		required := os.Getenv("QUARRY_REQUIRE_COCKROACH")
+		if required == "1" {
 			t.Fatal("QUARRY_REQUIRE_COCKROACH=1 and QUARRY_COCKROACH_DSN is unset")
 		}
 		t.Skip("QUARRY_COCKROACH_DSN is unset")
@@ -134,20 +152,23 @@ func freshDatabase(t *testing.T) string {
 		assert.NoError(t, conn.Close(ctx))
 	})
 	u.Path = "/" + database
-	return u.String()
+	fresh := u.String()
+	return fresh
 }
 
 // open opens a fresh, seeded database, closed once the test ends.
 func (b backend) open(t *testing.T) *store {
 	t.Helper()
-	return openAt(t, b.config(t))
+	db := openAt(t, b.config(t))
+	return db
 }
 
 // server serves the routes on a fresh, seeded database, to requests that
 // carry acme's editor's credential unless they name another.
 func (b backend) server(t *testing.T) *apiServer {
 	t.Helper()
-	return serverOn(t, b.open(t))
+	srv := serverOn(t, b.open(t))
+	return srv
 }
 
 // openAt opens the database cfg names, seeded, and closes it once the test
@@ -169,7 +190,8 @@ func serverOn(t *testing.T, db *store) *apiServer {
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
 	api := &apiServer{Server: srv}
-	return api.as(t, acmeEditor())
+	editor := api.as(t, acmeEditor())
+	return editor
 }
 
 // apiServer is a server under test and the bearer token its requests
@@ -201,7 +223,8 @@ func (srv *apiServer) anonymous() *apiServer {
 func (srv *apiServer) httpClient() *http.Client {
 	c := *srv.Client()
 	c.Transport = bearer{token: srv.token, next: c.Transport}
-	return &c
+	authorized := &c
+	return authorized
 }
 
 // bearer sends each request with token as its bearer credential; none when
@@ -213,11 +236,13 @@ type bearer struct {
 
 func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
 	if b.token == "" {
-		return b.next.RoundTrip(req)
+		resp, err := b.next.RoundTrip(req)
+		return resp, err
 	}
 	req = req.Clone(req.Context())
 	req.Header.Set("Authorization", "Bearer "+b.token)
-	return b.next.RoundTrip(req)
+	resp, err := b.next.RoundTrip(req)
+	return resp, err
 }
 
 func acmeEditor() principal {
@@ -229,7 +254,7 @@ func acmeEditor() principal {
 // a test sends as acme sees these alone.
 func acmeProducts() int {
 	n := 0
-	for _, p := range seedProducts {
+	for _, p := range seedProducts() {
 		if p.tenant == tenantAcme {
 			n++
 		}
@@ -248,7 +273,7 @@ func TestOpenDB_SeedKeepsWhatTheDatabaseHolds(t *testing.T) {
 		}
 		price := 1.0
 		if cfg.Provider == quarrymem.Name {
-			price = seedProducts[0].price
+			price = seedProducts()[0].price
 		}
 		db := openAt(t, cfg)
 		srv := serverOn(t, db)

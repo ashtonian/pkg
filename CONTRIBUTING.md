@@ -23,19 +23,19 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make quarryclient-release-check` | Fresh module-archive consumer of quarry/client/quarryclient against quarry/client archived beside it at their shared version, and the released httpx it requires: tests, no module beyond those and httpx's dependencies linked, no quarry server module in the graph, and the README program |
 | `make quarry-sdk-release-check` | Packed SDK consumer, TypeScript declarations, runtime subpaths and sourcemaps |
 | `make quarry-sdk-registry-check` | Registry readiness and retries: a version that appears late, never appears, or fails otherwise, through scripted pnpm and through the real pnpm against a loopback registry; integrity checks and the bounds' configuration |
-| `make lint` / `make lint-cookbook` | actionlint over every workflow (`make lint-workflows` alone), gofmt over every tracked Go file, then `go vet`, [`go fix -diff`](#gofmt-and-go-fix), staticcheck and golangci-lint ([new issues only](#lint-baseline)) over the published modules, tagged ones in one pass with both tags / `go vet`, `go fix -diff` and staticcheck over the cookbook |
+| `make lint` / `make lint-cookbook` | actionlint over every workflow (`make lint-workflows` alone), gofmt over every tracked Go file, then `go vet`, [`go fix -diff`](#gofmt-and-go-fix), staticcheck and golangci-lint ([new issues only](#lint-baseline)) over the published modules, tagged ones in one pass with both tags / `go vet`, `go fix -diff`, staticcheck and golangci-lint ([every issue](#lint-baseline)) over the cookbook |
 | `make fix` | Applies what `make lint`'s gofmt and `go fix -diff` report |
 | `make release-check` | Every module as a consumer gets it, without the race detector: gitx and config standalone builds plus the module archive checks below. `RELEASE_CHECKS='quarry-release-check'` runs a subset |
 | `make gowalker-release-check` | Gowalker archive downloaded into a fresh consumer, its tests, the README quick start and complete usage examples |
 | `make httpx-release-check` | Five module ZIPs downloaded by fresh consumers, both tagged lanes, Gin integration and benchmark smoke tests |
-| `make tool-check` | Module archive tooling tests and static analysis |
-| `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries; for a module that opts in, every Go file in a code map, every export named and every option in a table row ([tools/doccheck](tools/doccheck/README.md)); and quarry's guide tables rendered from its code, its capability matrix included, against the code (`TestDocTables`, `TestCapabilityMatrix`) |
+| `make tool-check` | The module archive tooling: tidy, vet, `go fix -diff`, its tests under race, staticcheck and golangci-lint ([every issue](#lint-baseline)) |
+| `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries; for a module that opts in, every Go file in a code map, every export named and every option in a table row ([tools/doccheck](tools/doccheck/README.md)); and quarry's guide tables rendered from its code, its capability matrix included, against the code (`TestDocTables`, `TestCapabilityMatrix`). First tools/doccheck's own tidy, vet, `go fix -diff`, tests under race, staticcheck and golangci-lint ([every issue](#lint-baseline)) |
 | `make release-please-check` | The release workflow's release-please runner: first-parent release notes and their release-please wiring, the [release-notes check](#releases) of a pull request's commits ([tools/release-please](tools/release-please/README.md)), and the repository's pnpm contract |
 | `make release-pr-check` | The open release PR's merge into main, as `origin` has both now: release-please's build on main's head, its commits made by GitHub for release-please's account, releasing something, and holding the `go.work.sum` lines its release requires. It changes nothing: `make release-merge` runs the same check ([Releases](#releases)); it reads GitHub's API with `GITHUB_TOKEN`, else `gh auth token`'s |
-| `make release-merge` | Merges the open release PR: `make release-pr-check`'s check, then `gh pr merge --merge --match-head-commit` at the head it passed, once GitHub shows the release PR at that head ([Releases](#releases)) |
+| `make release-merge` | Merges the open release PR: `make release-pr-check`'s check, then a signed merge commit of the head it passed onto the main it read, pushed atomically under a lease on each, once GitHub shows the release PR at that head ([Releases](#releases)) |
 | `make cookbook-check` | The [config cookbook](config/examples/cookbook), a module of runnable recipes |
 | `make cookbook-integration` | The cookbook's database tests: the settings-store recipe on SQLite, and on PostgreSQL through `COOKBOOK_POSTGRES_DSN` (`make cookbook-postgres-up` starts a server; see the [cookbook's README](config/examples/cookbook/README.md#build-run-and-test)) |
-| `make quarry-example-check` | The [Quarry server example](quarry/examples/server), a module of its own, against the quarry working tree: tidy, vet, staticcheck and its tagged tests under race, the README's walkthrough among them, on SQLite and the memory provider, and on PostgreSQL and CockroachDB through `QUARRY_POSTGRES_DSN` and `QUARRY_COCKROACH_DSN` (`make quarry-postgres-up` and `make quarry-cockroach-up` start the servers) |
+| `make quarry-example-check` | The [Quarry server example](quarry/examples/server), a module of its own, against the quarry working tree: tidy, vet, `go fix -diff`, staticcheck, golangci-lint ([every issue](#lint-baseline)) and its tagged tests under race, the README's walkthrough among them, on SQLite and the memory provider, and on PostgreSQL and CockroachDB through `QUARRY_POSTGRES_DSN` and `QUARRY_COCKROACH_DSN` (`make quarry-postgres-up` and `make quarry-cockroach-up` start the servers) |
 | `make vulncheck` | [govulncheck](https://go.dev/doc/security/vuln/) over every published module, in the workspace, and over each program kept out of it (the cookbook, the Quarry server and Gin examples, the release tooling) on its own `go.mod`, against the vulnerability database as it stands: it fails on a vulnerability the code calls, in a dependency or in the pinned toolchain's standard library, not on one in a package the code never reaches. The nightly workflow runs it |
 | `make ci` | All of the above |
 
@@ -44,8 +44,8 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `PACKAGES` | `all` | The packages the `test-*` and `lint` targets cover: `all`, or space-separated import paths, as CI passes the packages a change reaches. `make test-quarry-unit PACKAGES='github.com/ashtonian/pkg/quarry github.com/ashtonian/pkg/quarry/filter'` tests those two packages; each target takes its own modules' paths, and one with none runs nothing |
 | `RELEASE_CHECKS` | every module's release check | The checks `make release-check` runs |
 | `LINT_TOOLCHAIN` | `$(CURDIR)/tools/lint-toolchain` | Path to the launcher that verifies the pinned release and composes the lint configuration |
-| `LINT_ALL` | empty | Empty: golangci-lint in `make lint` reports only the issues on lines changed since the merge base with `origin/main`. `1`: every issue |
-| `RELEASE_MERGE_DRY_RUN` | empty | Empty: `make release-merge` merges the release PR its check passes. `1`: it prints the `gh pr merge` command instead |
+| `LINT_ALL` | empty | Empty: golangci-lint in `make lint` reports only the issues on lines changed since the merge base with `origin/main`. `1`: every issue. The modules kept out of the workspace are held to every issue either way |
+| `RELEASE_MERGE_DRY_RUN` | empty | Empty: `make release-merge` merges the release PR its check passes. `1`: it prints the `git commit-tree` and `git push` commands instead |
 | `UNIT_TEST_COUNT` | empty | `go test`'s count flag for the unit targets: `test-native-unit`, `test-jsonvalue`, `test-gowalker`, `test-config`, `test-httpx-unit`, `test-quarry-unit`, `test-quarry-race` and `test-quarry-race-all`. Empty: a package replays its last passing result, shown `(cached)`, while its test binary and what its tests read are unchanged ([test cache](#test-cache)). `-count=1` reruns every test, as the nightly run does. Every other target passes `-count=1` itself |
 
 GitHub Actions runs workflows here only for the repository owner. The repository's Actions policy "Owner-only workflow execution" (Settings, Actions, Policies; `gh api repos/ashtonian/pkg/actions/policies`) enforces it: its only allowed actor is the owner, and its allowed events are `push`, `pull_request`, `workflow_dispatch`, `schedule`, `release`, `workflow_call` and `workflow_run`. A run another actor starts ends in `startup_failure` with `Actor is not allowed to trigger Actions workflows`; a workflow on any other event ends in `startup_failure` with `Event '<event>' is not allowed to trigger Actions workflows`, so a workflow change that adds an event adds it to the policy first. Pull requests opened by a bot, such as Dependabot updates or a release PR opened without the `RELEASE_PLEASE_TOKEN` secret, therefore get no checks: run CI on the branch with `gh workflow run ci.yml -R ashtonian/pkg --ref <branch>`, and the pull request shows the results. [Dependency updates](#dependency-updates) gives the procedure for Dependabot's.
@@ -303,9 +303,11 @@ A new push to the branch, from a rebase or Dependabot's next update, needs a new
 CI and `make lint` use the native lint release pinned by version and manifest SHA-256 in
 `.lint-toolchain.lock.json`. The release includes stmtlint, ruleguard and the shared
 configuration. Repository options live in `.lint-overlay.json`. Inspect the composed
-policy with `tools/lint-toolchain effective-config`. CI installs it with the
-`ashtonian/golangci-lint` action pinned to the same release's tagged commit, so an upgrade
-changes the lock and the action's pin together. Dependabot leaves that action alone: it
+policy with `tools/lint-toolchain effective-config`. CI's lint, modules and quarry-example
+jobs install it with the `ashtonian/golangci-lint` action pinned to the same release's
+tagged commit, so an upgrade changes the lock and the three pins together;
+`tools/test_ci_release_checks.py` fails while the pins differ from one another or name
+another release than the lock. Dependabot leaves that action alone: it
 cannot read a `toolchain-v*` tag as a version and would pin the action's default branch.
 
 The filter conformance package keeps its assignable `Now` clock and memoizes its two
@@ -319,6 +321,18 @@ The overlay exempts its self-comparison from go-critic’s duplicate-operand che
 The lint target uses the same packages and build tags as vet and staticcheck. It reports
 findings introduced since the merge base with `origin/main`. Run `make lint LINT_ALL=1`
 to include existing findings. CI fetches full history for this comparison.
+
+The modules kept out of the workspace have no baseline. `make lint-cookbook`,
+`make quarry-example-check` (both build tags), `make tool-check` and `make docs-check` run
+golangci-lint over every issue in the cookbook, the Quarry server example, tools/modarchive
+and tools/doccheck (`GOLANGCI_LINT_EVERY`), so the jobs that run them fetch no history. A
+change to `.lint-overlay.json`, `.lint-toolchain.lock.json` or `tools/lint-toolchain` runs
+all four, as it runs `make lint` over every package. To reproduce or fix one of their
+findings, run the launcher from that module's directory outside the workspace:
+`GOWORK=off GOTOOLCHAIN=go1.27.4 <repository>/tools/lint-toolchain run --new-from-merge-base= ./...`,
+adding `--build-tags=unit,integration` for the server example and `--fix` to apply
+stmtlint's rewrites. Read each rewrite before keeping it: `--fix` names a value it extracts
+after the call that made it (`getenv`, `uString`), so rename it to say what the value is.
 
 ### gofmt and go fix
 
@@ -409,22 +423,38 @@ On a current build the merge commit gets the
 branch's tree, so that tree is what the check reads. `make release-merge` then
 lists the open release PR through GitHub's API, refuses unless GitHub shows it
 at the head the check read and it has the `autorelease: pending` label
-release-please finds a merged release PR by to tag it, and merges that head and no other, as a merge
-commit GitHub makes and signs: `gh pr merge <N> --merge --match-head-commit
-<head> --subject "<title> (#<N>)" --body ""`, the title being the one
-release-please gave the build. `RELEASE_MERGE_DRY_RUN=1` prints that command
-instead, and `make release-pr-check` runs the check alone. A push to main
-after the check makes the release PR stale, and the rebuild it gets then
-(`always-update`) moves its head, so `--match-head-commit` refuses the merge;
-one merged before that rebuild starts is caught after tagging by
-`release-sums` (below). GitHub's merge takes no precondition on main, so a
-push to main in the seconds between the check's fetch and the merge is merged
-under the release PR, and the versions it releases then hold those commits
-without a release note naming them. `make release-merge` reads the merge
-back and fails (make's `Error 3`) listing them; the [release-please
-README](tools/release-please/README.md#operations) says how to add them to
-the release notes, or retract a version they don't fit. Merge nothing else to
-main while it runs.
+release-please finds a merged release PR by to tag it, and merges that head
+onto the main the check read, and nothing else. It makes the merge commit
+itself, signed with your commit-signing key: `git commit-tree -S -p <main>
+-p <head> -m "<title> (#<N>)" <head>^{tree}`, the title being the one
+release-please gave the build. It pushes that commit in one atomic push that
+moves main to it and deletes the release branch, each under a lease on the
+commit the check read: `git push --atomic
+--force-with-lease=refs/heads/main:<main>
+--force-with-lease=refs/heads/release-please--branches--main:<head> origin
+<merge>:refs/heads/main :refs/heads/release-please--branches--main`. GitHub
+refuses the whole push if either ref has moved since the check, so a push to
+main, or a rebuild of the release PR, in the seconds between merges nothing,
+and the release is never merged with commits its notes do not name; run it
+again once `release-pr` has rebuilt the release PR. GitHub marks the release
+PR merged by the push, as that merge commit, a few seconds after it lands
+(the push must delete the branch: one that moves the branch to the merge
+closes the release PR unmerged). `make release-merge` waits for that, up to
+two minutes, and the `release-please` run the push starts waits for it too
+before it creates releases, since release-please tags only a release PR GitHub
+shows merged. GitHub can close the release PR on a push it then refuses,
+having seen its branch's deletion; `make release-merge` reopens it. GitHub's
+own merge (`gh pr merge`, the web interface) can do none of this: it takes a
+precondition on the release PR's head alone, none on main, so it can merge
+the release PR onto a push that landed after the check. Merging needs push
+access to main, a git identity (`user.name`, `user.email`) and a
+commit-signing key (`user.signingkey`, and `gpg.format ssh` for an SSH key); GitHub shows the merge Verified once that key is
+registered with your account as a signing key. `RELEASE_MERGE_DRY_RUN=1`
+prints the two commands instead, and `make release-pr-check` runs the check
+alone. A release PR merged by hand behind a push to main is caught after
+tagging by `release-sums` (below). The [release-please
+README](tools/release-please/README.md#operations) lists what each of
+`make release-merge`'s errors means and what to do.
 
 The check leaves one gap: a commit made through GitHub's API or web
 interface by the account `RELEASE_PLEASE_AUTHOR` names is committed and signed

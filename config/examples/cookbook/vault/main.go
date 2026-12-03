@@ -45,7 +45,7 @@ type BootConfig struct {
 // vaultSource reads the KV v2 secret at boot.Vault.Path on every load: its
 // data, not its metadata, each key split on "." into the config's tree.
 func vaultSource(boot *BootConfig) (*vault.Vault, error) {
-	return vault.Provider(vault.Config{
+	source, err := vault.Provider(vault.Config{
 		Address:     boot.Vault.Address,
 		Token:       boot.Vault.Token,
 		Path:        boot.Vault.Path,
@@ -53,12 +53,13 @@ func vaultSource(boot *BootConfig) (*vault.Vault, error) {
 		Timeout:     boot.Vault.Timeout,
 		ExcludeMeta: true,
 	})
+	return source, err
 }
 
 // newReloader layers the secret over config.yaml and the environment, and
 // reads it again every poll.
 func newReloader(ctx context.Context, secrets koanf.Provider, poll time.Duration) (*config.Reloader[AppConfig], error) {
-	return config.NewReloader[AppConfig](ctx,
+	reloader, err := config.NewReloader[AppConfig](ctx,
 		[]config.Option{
 			config.WithFile("config.yaml"),
 			config.WithEnvPrefix("APP"),
@@ -66,14 +67,16 @@ func newReloader(ctx context.Context, secrets koanf.Provider, poll time.Duration
 		},
 		config.WithPollInterval(poll),
 	)
+	return reloader, err
 }
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(ctx, logger); err != nil {
-		logger.Error("vault config", "error", err)
+	err := run(ctx, logger)
+	stop()
+	if err != nil {
+		logger.Error("vault config", slog.Any("error", err))
 		os.Exit(1)
 	}
 }
@@ -93,15 +96,17 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	done := make(chan error, 1)
 	go func() { done <- reloader.Run(ctx) }()
-	logger.Info("running", "db_host", reloader.Config().DB.Host)
+	logger.InfoContext(ctx, "running", slog.String("db_host", reloader.Config().DB.Host))
 
 	<-ctx.Done()
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if err := reloader.Stop(stopCtx); err != nil {
+	err = reloader.Stop(stopCtx)
+	if err != nil {
 		return err
 	}
-	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+	err = <-done
+	if err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	return nil

@@ -38,7 +38,8 @@ func call(t *testing.T, srv *apiServer, method, path string, body string, out an
 	if body != "" {
 		contentType = "application/json"
 	}
-	return send(t, srv, method, path, contentType, body, out)
+	status := send(t, srv, method, path, contentType, body, out)
+	return status
 }
 
 // send is call with a Content-Type; empty sends none. The request carries
@@ -209,7 +210,8 @@ func TestServer_ListAnswersItsFieldMask(t *testing.T) {
 			if cursor != "" {
 				q.Set(filter.ParamCursor, cursor)
 			}
-			return call(t, srv, http.MethodGet, "/api/products?"+q.Encode(), "", out)
+			status := call(t, srv, http.MethodGet, "/api/products?"+q.Encode(), "", out)
+			return status
 		}
 		byPOST := func(t *testing.T, doc string, fields []string, cursor string, out any) int {
 			t.Helper()
@@ -222,7 +224,8 @@ func TestServer_ListAnswersItsFieldMask(t *testing.T) {
 			}
 			body, err := json.Marshal(members)
 			require.NoError(t, err)
-			return call(t, srv, http.MethodPost, "/api/products/query", string(body), out)
+			status := call(t, srv, http.MethodPost, "/api/products/query", string(body), out)
+			return status
 		}
 		const cheap = `{"price":{"$lte":50}}`
 		mask := []string{"price", "name"}

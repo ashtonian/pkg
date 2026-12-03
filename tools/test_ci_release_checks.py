@@ -136,6 +136,8 @@ class ReleaseChecks(unittest.TestCase):
             with self.subTest(module=module):
                 self.assertTrue(ci.reads("docs-check", f"{module}/README.md"))
         for tree in ci.CHECKS["docs-check"]:
+            if tree in ci.LINT_CONFIG:
+                continue
             with self.subTest(tree=tree):
                 self.assertTrue(any(f"{m}/".startswith(tree) for m in modules), f"{tree} holds no module")
 
@@ -148,15 +150,41 @@ class ReleaseChecks(unittest.TestCase):
         self.assertEqual(ci.release_checks(None), every)
 
 
-    def test_lint_configuration_runs_the_lint_job(self):
+    def test_lint_configuration_runs_every_lint(self):
+        # Every package's lint, the cookbook's with it (the scope selects lint
+        # by its own paths, so "all"), and the checks that lint the modules
+        # kept out of the workspace: tool-check, docs-check and quarry-example.
         paths = [".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"]
+        self.assertCountEqual(ci.LINT_CONFIG, paths)
         self.assertCountEqual(SCOPE_JOBS["lint"]["paths"], paths)
         for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(ignored(path))
-                self.assertEqual(ci.plan(["modules", "lint"], [path]), (["lint"], []))
+                self.assertTrue(selects(SCOPE_JOBS["quarry-example"], path))
+                jobs, checks = ci.plan(["modules", "lint", "quarry-example"], [path])
+                self.assertEqual((jobs, checks), (["quarry-example", "modules", "lint"], ["tool-check", "docs-check"]))
+                self.assertTrue(ci.lints_cookbook(checks, {"lint": "all"}))
         # new-from-merge-base needs main's history in the lint job's checkout.
         self.assertIn("fetch-depth: 0", job("lint"))
+
+    def test_the_modules_kept_out_of_the_workspace_lint_every_issue(self):
+        # Their jobs fetch no merge base, so each target reports every issue.
+        every = "GOLANGCI_LINT_EVERY := GOTOOLCHAIN=go1.27.4 $(LINT_TOOLCHAIN) run --new-from-merge-base=\n"
+        self.assertIn(every, MAKEFILE)
+        for target, module, tags in (("lint-cookbook", "$(COOKBOOK)", ""), ("quarry-example-check", "$(QUARRY_EXAMPLE)", " --build-tags=unit,integration"),
+                                     ("tool-check", "tools/modarchive", ""), ("docs-check", "tools/doccheck", "")):
+            with self.subTest(target=target):
+                recipe = MAKEFILE.split(f"\n{target}:\n\t", 1)[1].split("\n", 1)[0]
+                self.assertTrue(recipe.startswith(f"cd {module} && "), recipe)
+                self.assertIn(f" && GOWORK=off $(GOLANGCI_LINT_EVERY){tags} ./...", recipe)
+        # Each job that runs them installs the pinned toolchain first, so a
+        # failed download fails a step of its own, from the lock's release.
+        lock = json.loads((ROOT / ".lint-toolchain.lock.json").read_text())
+        pin = job("lint").split("uses: ashtonian/golangci-lint@", 1)[1].split("\n", 1)[0]
+        self.assertTrue(pin.endswith(f" # {lock['version']}"), pin)
+        for name in ("modules", "quarry-example"):
+            with self.subTest(job=name):
+                self.assertIn(f"uses: ashtonian/golangci-lint@{pin}\n", job(name))
 
 
 class Plan(unittest.TestCase):

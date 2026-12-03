@@ -15,7 +15,8 @@ const testSigningKey = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b
 
 // testClock is the time every test token is minted and verified at.
 func testClock() time.Time {
-	return time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	minted := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	return minted
 }
 
 // testTokens signs and verifies with the test key on the test clock.

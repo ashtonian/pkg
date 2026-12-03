@@ -20,7 +20,7 @@ Run it from this directory with `GOWORK=off go test ./...`, or from the reposito
 | Command | Runs |
 |---|---|
 | `make cookbook-check` | `go mod tidy -diff`, `go vet` and every recipe's race tests. The PostgreSQL legs skip unless `COOKBOOK_POSTGRES_DSN` is set |
-| `make lint-cookbook` | `go vet` on the declared Go floor, and staticcheck |
+| `make lint-cookbook` | `go vet` on the declared Go floor, `go fix -diff`, staticcheck, and golangci-lint with the repository's configuration over every issue |
 | `make cookbook-integration` | The database tests: the settings-store recipe's, each on SQLite and on the PostgreSQL server `COOKBOOK_POSTGRES_DSN` names, and its fixture's own |
 | `eval "$(make -s cookbook-postgres-up)"` | Starts PostgreSQL 19 in Docker, the server CI's `cookbook-postgres` job provisions, and exports `COOKBOOK_POSTGRES_DSN`. `make cookbook-postgres-down` removes it |
 
@@ -43,15 +43,19 @@ Mount the ConfigMap that holds `config.yaml` and the Secret that holds the crede
 // secretVolume reads every key of a mounted Secret as a key of the config:
 // the Secret key db.password sets db.password.
 func secretVolume(dir string) *k8smount.K8SMount {
-	return k8smount.Provider(dir, ".", k8smount.Opt{
-		TransformFunc: func(key, value string) (string, any) { return key, strings.TrimSpace(value) },
+	volume := k8smount.Provider(dir, ".", k8smount.Opt{
+		TransformFunc: func(key, value string) (string, any) {
+			trimmed := strings.TrimSpace(value)
+			return key, trimmed
+		},
 	})
+	return volume
 }
 
 // newReloader layers the Secret over config.yaml from the ConfigMap volume
 // and the environment, and watches config.yaml.
 func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMount) (*config.Reloader[AppConfig], error) {
-	return config.NewReloader[AppConfig](ctx,
+	reloader, err := config.NewReloader[AppConfig](ctx,
 		[]config.Option{
 			config.WithRequiredFile(filepath.Join(configDir, "config.yaml")),
 			config.WithEnvPrefix("APP"),
@@ -59,6 +63,7 @@ func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMou
 		},
 		config.WithFileWatch(0),
 	)
+	return reloader, err
 }
 
 // watchSecrets reloads on any change to the Secret volume — a rotated value,
@@ -66,13 +71,14 @@ func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMou
 // provider with a Watch method (Consul, etcd, NATS, AppConfig) bridges the
 // same way; SourceChanged coalesces a burst into one reload.
 func watchSecrets(secrets *k8smount.K8SMount, reloader *config.Reloader[AppConfig], logger *slog.Logger) error {
-	return secrets.Watch(func(_ any, err error) {
+	err := secrets.Watch(func(_ any, err error) {
 		if err != nil {
-			logger.Error("secret volume watch stopped; rotations need a restart", "error", err)
+			logger.Error("secret volume watch stopped; rotations need a restart", slog.Any("error", err))
 			return
 		}
 		reloader.SourceChanged()
 	})
+	return err
 }
 ```
 
@@ -87,24 +93,30 @@ func watchSecrets(secrets *k8smount.K8SMount, reloader *config.Reloader[AppConfi
 // package's dotted grammar, each value text that decodes as an environment
 // variable's would.
 func settings(db *sql.DB, timeout time.Duration) (config.ContextProvider, error) {
-	return config.NewMapProvider(func(ctx context.Context) (map[string]any, error) {
+	mapProvider, err := config.NewMapProvider(func(ctx context.Context) (_ map[string]any, err error) {
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		rows, err := db.QueryContext(ctx, "SELECT key, value FROM settings")
 		if err != nil {
 			return nil, err
 		}
-		defer rows.Close()
+		defer func() { err = errors.Join(err, rows.Close()) }()
 		out := map[string]any{}
 		for rows.Next() {
 			var key, value string
-			if err := rows.Scan(&key, &value); err != nil {
+			err = rows.Scan(&key, &value)
+			if err != nil {
 				return nil, err
 			}
 			out[key] = value
 		}
-		return out, rows.Err()
+		err = rows.Err()
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
 	}, ".")
+	return mapProvider, err
 }
 
 // newReloader layers the table over config.yaml and the environment and
@@ -115,7 +127,7 @@ func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig) (*config.Rel
 	if err != nil {
 		return nil, err
 	}
-	return config.NewReloader[AppConfig](ctx,
+	reloader, err := config.NewReloader[AppConfig](ctx,
 		[]config.Option{
 			config.WithFile("config.yaml"),
 			config.WithEnvPrefix("APP"),
@@ -123,6 +135,7 @@ func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig) (*config.Rel
 		},
 		config.WithPollInterval(boot.PollInterval),
 	)
+	return reloader, err
 }
 ```
 
@@ -179,17 +192,19 @@ type Sources struct {
 
 // appSources layers the table over the file and APP_* variables.
 func appSources(file string, logger *slog.Logger) Sources {
-	return Sources{
+	sources := Sources{
 		Options: func(entries Entries, table ...config.SourceOption) []config.Option {
-			return []config.Option{
+			options := []config.Option{
 				config.WithFile(file),
 				config.WithEnvPrefix("APP"),
 				config.WithOverrideEntries(entries, table...),
 				config.WithLogger(logger),
 			}
+			return options
 		},
 		Beneath: file + " and the APP_* variables",
 	}
+	return sources
 }
 ```
 
@@ -209,7 +224,8 @@ func appSources(file string, logger *slog.Logger) Sources {
 // for its turn or once it has it, is ErrBusy.
 func (s *Settings) Write(ctx context.Context, edits map[string]any) ([]string, error) {
 	if len(edits) > s.writeLimits.Keys {
-		return nil, &RefusedError{Reason: ReasonTooMany, Keys: []string{}}
+		err := &RefusedError{Reason: ReasonTooMany, Keys: []string{}}
+		return nil, err
 	}
 	writes, unread, err := canonical[AppConfig](edits, s.writeLimits.KeyBytes)
 	if err != nil || len(writes) == 0 && len(unread) == 0 {
@@ -220,8 +236,11 @@ func (s *Settings) Write(ctx context.Context, edits map[string]any) ([]string, e
 	keys, err := s.store(ctx, writes, unread)
 	// Whichever step the deadline cut short, the client retries the write,
 	// so every one is ErrBusy; a refusal stands, as no retry changes it.
-	if _, refused := errors.AsType[*RefusedError](err); err != nil && !refused && errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return nil, fmt.Errorf("%w: %w", ErrBusy, err)
+	_, refused := errors.AsType[*RefusedError](err)
+	timedOut := err != nil && !refused && errors.Is(ctx.Err(), context.DeadlineExceeded)
+	if timedOut {
+		err = fmt.Errorf("%w: %w", ErrBusy, err)
+		return nil, err
 	}
 	return keys, err
 }
@@ -234,7 +253,8 @@ func (s *Settings) store(ctx context.Context, writes map[string]any, unread []st
 	case s.writing <- struct{}{}:
 		defer func() { <-s.writing }()
 	case <-ctx.Done():
-		return nil, fmt.Errorf("waiting for this replica's other settings write: %w", context.Cause(ctx))
+		err := fmt.Errorf("waiting for this replica's other settings write: %w", context.Cause(ctx))
+		return nil, err
 	}
 	// At READ COMMITTED each statement reads what committed before it, so a
 	// write that waited for the lock row reads the table the write before it
@@ -244,7 +264,8 @@ func (s *Settings) store(ctx context.Context, writes map[string]any, unread []st
 	// and updating the lock row takes the database's write lock.
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
-		return nil, fmt.Errorf("beginning a settings write: %w", err)
+		err = fmt.Errorf("beginning a settings write: %w", err)
+		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }() // after Commit, a no-op
 	// Updating the lock row is the write's first statement: the database
@@ -252,14 +273,17 @@ func (s *Settings) store(ctx context.Context, writes map[string]any, unread []st
 	// turns, and each reads the table the one before it left.
 	locked, err := tx.ExecContext(ctx, "UPDATE settings_lock SET writes = writes + 1 WHERE id = 1")
 	if err != nil {
-		return nil, fmt.Errorf("taking the settings lock: %w", err)
+		err = fmt.Errorf("taking the settings lock: %w", err)
+		return nil, err
 	}
 	n, err := locked.RowsAffected()
 	if err != nil {
-		return nil, fmt.Errorf("taking the settings lock: %w", err)
+		err = fmt.Errorf("taking the settings lock: %w", err)
+		return nil, err
 	}
 	if n != 1 {
-		return nil, errors.New("taking the settings lock: settings_lock has no row 1; run `settingsstore migrate`")
+		err = errors.New("taking the settings lock: settings_lock has no row 1; run `settingsstore migrate`")
+		return nil, err
 	}
 	stored, err := readRows(ctx, tx, s.limits.read())
 	if err != nil {
@@ -277,32 +301,42 @@ func (s *Settings) store(ctx context.Context, writes map[string]any, unread []st
 	}
 	after := tableSize{rows: len(c.table)}
 	for key := range c.table {
-		if text, ok := texts[key]; ok {
+		text, ok := texts[key]
+		if ok {
 			after.bytes += int64(len(key) + len(text))
 		} else {
 			after.bytes += stored.sizes[key]
 		}
 	}
-	if s.limits.refuses(stored.size(), after) {
-		return nil, &RefusedError{Reason: ReasonFull, Keys: keys}
+	size := stored.size()
+	if s.limits.refuses(size, after) {
+		err = &RefusedError{Reason: ReasonFull, Keys: keys}
+		return nil, err
 	}
-	if err := s.check(ctx, stored.values, c.table, writes, keys); err != nil {
+	err = s.check(ctx, stored.values, c.table, writes, keys)
+	if err != nil {
 		return nil, err
 	}
 	for _, key := range c.deleted {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM settings WHERE key = $1", key); err != nil {
-			return nil, fmt.Errorf("deleting %s: %w", key, err)
+		_, err = tx.ExecContext(ctx, "DELETE FROM settings WHERE key = $1", key)
+		if err != nil {
+			err = fmt.Errorf("deleting %s: %w", key, err)
+			return nil, err
 		}
 	}
 	for _, key := range slices.Sorted(maps.Keys(texts)) {
-		if _, err := tx.ExecContext(ctx,
+		_, err = tx.ExecContext(ctx,
 			"INSERT INTO settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-			key, texts[key]); err != nil {
-			return nil, fmt.Errorf("storing %s: %w", key, err)
+			key, texts[key])
+		if err != nil {
+			err = fmt.Errorf("storing %s: %w", key, err)
+			return nil, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, fmt.Errorf("committing a settings write: %w", err)
+	err = tx.Commit()
+	if err != nil {
+		err = fmt.Errorf("committing a settings write: %w", err)
+		return nil, err
 	}
 	return keys, nil
 }
@@ -323,14 +357,18 @@ func (s *Settings) check(ctx context.Context, before, after, writes map[string]a
 	if err == nil || !errors.Is(err, config.ErrValidation) && !errors.Is(err, config.ErrKey) {
 		return err
 	}
-	if _, storedErr := config.Load[AppConfig](ctx, s.sources.Options(fixed(before), config.WithUnknownEntries(nil))...); storedErr != nil {
-		return fmt.Errorf("the settings fail to load without this write; check %s and the settings table: %w", s.sources.Beneath, storedErr)
+	_, storedErr := config.Load[AppConfig](ctx, s.sources.Options(fixed(before), config.WithUnknownEntries(nil))...)
+	if storedErr != nil {
+		err = fmt.Errorf("the settings fail to load without this write; check %s and the settings table: %w", s.sources.Beneath, storedErr)
+		return err
 	}
 	reason := ReasonInvalid
-	if _, ok := errors.AsType[*writtenUnknownError](err); ok {
+	_, ok := errors.AsType[*writtenUnknownError](err)
+	if ok {
 		reason = ReasonUnknown
 	}
-	return &RefusedError{Reason: reason, Keys: keys, Err: err}
+	err = &RefusedError{Reason: reason, Keys: keys, Err: err}
+	return err
 }
 ```
 
@@ -360,23 +398,26 @@ type AppConfig struct {
 // config.ErrSecretNotFound, so an ,optional tag leaves its field as the
 // sources set it.
 func fetchSecret(sm secretValues, prefix string) func(ctx context.Context, ref string) (string, error) {
-	return func(ctx context.Context, ref string) (string, error) {
+	secret := func(ctx context.Context, ref string) (string, error) {
 		out, err := sm.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String(prefix + ref)})
 		var missing *types.ResourceNotFoundException
 		switch {
 		case errors.As(err, &missing):
-			return "", fmt.Errorf("%w: %s%s", config.ErrSecretNotFound, prefix, ref)
+			err = fmt.Errorf("%w: %s%s", config.ErrSecretNotFound, prefix, ref)
+			return "", err
 		case err != nil:
 			return "", err
 		case out.SecretString == nil:
-			return "", fmt.Errorf("secret %s%s is binary; store it as a string", prefix, ref)
+			err = fmt.Errorf("secret %s%s is binary; store it as a string", prefix, ref)
+			return "", err
 		}
 		return *out.SecretString, nil
 	}
+	return secret
 }
 
 func newReloader(ctx context.Context, sm secretValues, boot *BootConfig) (*config.Reloader[AppConfig], error) {
-	return config.NewReloader[AppConfig](ctx,
+	reloader, err := config.NewReloader[AppConfig](ctx,
 		[]config.Option{
 			config.WithFile("config.yaml"),
 			config.WithEnvPrefix("APP"),
@@ -384,6 +425,7 @@ func newReloader(ctx context.Context, sm secretValues, boot *BootConfig) (*confi
 		},
 		config.WithPollInterval(boot.RotationCheck),
 	)
+	return reloader, err
 }
 ```
 
@@ -399,7 +441,7 @@ koanf's Vault provider reads a KV v2 secret as config keys — `db.password` set
 // vaultSource reads the KV v2 secret at boot.Vault.Path on every load: its
 // data, not its metadata, each key split on "." into the config's tree.
 func vaultSource(boot *BootConfig) (*vault.Vault, error) {
-	return vault.Provider(vault.Config{
+	source, err := vault.Provider(vault.Config{
 		Address:     boot.Vault.Address,
 		Token:       boot.Vault.Token,
 		Path:        boot.Vault.Path,
@@ -407,12 +449,13 @@ func vaultSource(boot *BootConfig) (*vault.Vault, error) {
 		Timeout:     boot.Vault.Timeout,
 		ExcludeMeta: true,
 	})
+	return source, err
 }
 
 // newReloader layers the secret over config.yaml and the environment, and
 // reads it again every poll.
 func newReloader(ctx context.Context, secrets koanf.Provider, poll time.Duration) (*config.Reloader[AppConfig], error) {
-	return config.NewReloader[AppConfig](ctx,
+	reloader, err := config.NewReloader[AppConfig](ctx,
 		[]config.Option{
 			config.WithFile("config.yaml"),
 			config.WithEnvPrefix("APP"),
@@ -420,6 +463,7 @@ func newReloader(ctx context.Context, secrets koanf.Provider, poll time.Duration
 		},
 		config.WithPollInterval(poll),
 	)
+	return reloader, err
 }
 ```
 
@@ -451,8 +495,10 @@ type AppConfig struct {
 // Validate holds the rule no tag states. It runs on the loaded config, on
 // every load and reload.
 func (c *AppConfig) Validate() error {
-	if strings.TrimSpace(c.Greeting) == "" {
-		return errors.New("greeting must not be blank")
+	trimmed := strings.TrimSpace(c.Greeting)
+	if trimmed == "" {
+		err := errors.New("greeting must not be blank")
+		return err
 	}
 	return nil
 }
@@ -494,9 +540,10 @@ func loading(ctx context.Context, cli *CLI, logger *slog.Logger, level *slog.Lev
 		return nil, err
 	}
 	sources := func(*kong.Context) ([]config.Option, error) {
-		return []config.Option{config.WithFile(cli.Config), config.WithLogger(logger)}, nil
+		sources := []config.Option{config.WithFile(cli.Config), config.WithLogger(logger)}
+		return sources, nil
 	}
-	return []kong.Option{
+	options := []kong.Option{
 		kongprovider.LoadReloader(ctx, &cli.Serve.AppConfig, []string{"APP"}, sources,
 			config.WithFileWatch(0),
 			config.WithSignalReload(syscall.SIGHUP),
@@ -505,7 +552,8 @@ func loading(ctx context.Context, cli *CLI, logger *slog.Logger, level *slog.Lev
 				Prefixes:     []string{levelKey},
 				ApplyInitial: true,
 				Apply: func(_ context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
-					return config.ApplyResult{}, level.UnmarshalText([]byte(ev.Desired.Log.Level))
+					err := level.UnmarshalText([]byte(ev.Desired.Log.Level))
+					return config.ApplyResult{}, err
 				},
 			}),
 			config.WithApplier(config.Applier[AppConfig]{
@@ -519,7 +567,8 @@ func loading(ctx context.Context, cli *CLI, logger *slog.Logger, level *slog.Lev
 		kongprovider.Load(ctx, &cli.Print.AppConfig, []string{"APP"}, sources),
 		kong.BindTo(ctx, (*context.Context)(nil)),
 		kong.Bind(logger),
-	}, nil
+	}
+	return options, nil
 }
 ```
 
@@ -534,27 +583,29 @@ type ServeCmd struct {
 
 // Run serves until ctx ends, reloading the config as its sources change.
 func (c *ServeCmd) Run(ctx context.Context, reloader *config.Reloader[AppConfig], logger *slog.Logger) error {
-	if err := reloader.Arm(ctx); err != nil {
+	err := reloader.Arm(ctx)
+	if err != nil {
 		return err
 	}
 	go func() {
-		if err := reloader.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
-			logger.ErrorContext(ctx, "config reloader ended", "error", err)
+		runErr := reloader.Run(ctx)
+		if runErr != nil && !errors.Is(runErr, context.Canceled) {
+			logger.ErrorContext(ctx, "config reloader ended", slog.Any("error", runErr))
 		}
 	}()
 
 	server := &http.Server{Addr: c.HTTP.Addr, Handler: routes(reloader), ReadHeaderTimeout: c.HTTP.ReadHeaderTimeout}
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- server.ListenAndServe() }()
-	logger.InfoContext(ctx, "serving", "addr", c.HTTP.Addr)
+	logger.InfoContext(ctx, "serving", slog.String("addr", c.HTTP.Addr))
 
-	var err error
 	select {
 	case err = <-serveErr:
 	case <-ctx.Done():
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.HTTP.ShutdownTimeout)
 	defer cancel()
-	return errors.Join(err, server.Shutdown(shutdownCtx), reloader.Stop(shutdownCtx))
+	err = errors.Join(err, server.Shutdown(shutdownCtx), reloader.Stop(shutdownCtx))
+	return err
 }
 ```

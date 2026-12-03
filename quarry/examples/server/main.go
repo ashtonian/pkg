@@ -121,8 +121,8 @@ func main() {
 	level.Set(slog.LevelWarn)
 	log := newLogger(os.Stderr, level)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 	err := run(ctx, stop, os.Args[1:], os.Stdout, level, log, time.Now)
+	stop()
 	if err != nil {
 		log.ErrorContext(ctx, "server exited", slog.Any("error", err))
 		os.Exit(1)
@@ -132,16 +132,18 @@ func main() {
 
 // parseCommandLine reads args: the command they name, and its flags.
 func parseCommandLine(args []string) (*cli, *kong.Context, error) {
-	var c cli
-	parser, err := kong.New(&c, kong.Name(serviceName), kongprovider.HelpFromConfig(&c.Serve.Settings, envPrefix))
+	c := &cli{}
+	parser, err := kong.New(c, kong.Name(serviceName), kongprovider.HelpFromConfig(&c.Serve.Settings, envPrefix))
 	if err != nil {
-		return nil, nil, fmt.Errorf("configuring CLI: %w", err)
+		err = fmt.Errorf("configuring CLI: %w", err)
+		return nil, nil, err
 	}
 	parsed, err := parser.Parse(args)
 	if err != nil {
-		return nil, nil, fmt.Errorf("parsing CLI: %w", err)
+		err = fmt.Errorf("parsing CLI: %w", err)
+		return nil, nil, err
 	}
-	return &c, parsed, nil
+	return c, parsed, nil
 }
 
 // loadSettings loads the serve command's settings from the environment, the
@@ -154,7 +156,8 @@ func loadSettings(ctx context.Context, parsed *kong.Context, serve *serveCommand
 		sources = append(sources, config.WithRequiredFile(serve.ConfigFile))
 		opts = append(opts, config.WithFileWatch(0))
 	}
-	return config.NewReloader[serverSettings](ctx, sources, opts...)
+	settings, err := config.NewReloader[serverSettings](ctx, sources, opts...)
+	return settings, err
 }
 
 // levelApplier applies a reloaded log_level to level. The other settings
@@ -174,7 +177,8 @@ func levelApplier(level *slog.LevelVar, log *slog.Logger) config.ReloadOption {
 			return config.ApplyResult{}, nil
 		},
 	}
-	return config.WithApplier(applier)
+	option := config.WithApplier(applier)
+	return option
 }
 
 // logStart writes the startup entry at any level: what started and how it
@@ -205,13 +209,17 @@ func run(ctx context.Context, stop context.CancelFunc, args []string, stdout io.
 	if err != nil {
 		return err
 	}
-	switch parsed.Command() {
+	command := parsed.Command()
+	switch command {
 	case "token":
-		return c.Token.run(ctx, stdout, now)
+		err = c.Token.run(ctx, stdout, now)
+		return err
 	case "serve":
-		return c.Serve.run(ctx, stop, parsed, level, log, now)
+		err = c.Serve.run(ctx, stop, parsed, level, log, now)
+		return err
 	}
-	return fmt.Errorf("parsing CLI: no command %q", parsed.Command())
+	err = fmt.Errorf("parsing CLI: no command %q", command)
+	return err
 }
 
 // run prints a token naming the command's tenant, user and role, signed
@@ -235,7 +243,8 @@ func (c *tokenCommand) run(ctx context.Context, stdout io.Writer, now func() tim
 	}
 	_, err = fmt.Fprintln(stdout, token)
 	if err != nil {
-		return fmt.Errorf("writing token: %w", err)
+		err = fmt.Errorf("writing token: %w", err)
+		return err
 	}
 	return nil
 }
@@ -258,7 +267,8 @@ func (c *serveCommand) run(ctx context.Context, stop context.CancelFunc, parsed 
 	logStart(ctx, log, initial, startup)
 	err = settings.Arm(ctx)
 	if err != nil {
-		return fmt.Errorf("arming settings reload: %w", err)
+		err = fmt.Errorf("arming settings reload: %w", err)
+		return err
 	}
 	reloading := make(chan struct{})
 	go func() {
@@ -294,7 +304,8 @@ func (c *serveCommand) run(ctx context.Context, stop context.CancelFunc, parsed 
 	if err != nil {
 		return err
 	}
-	return serve(ctx, stop, startup, handler, log)
+	err = serve(ctx, stop, startup, handler, log)
+	return err
 }
 
 // serve listens on settings.Addr and serves handler until ctx ends, then
@@ -303,7 +314,8 @@ func serve(ctx context.Context, stop context.CancelFunc, settings *serverSetting
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", settings.Addr)
 	if err != nil {
-		return fmt.Errorf("listening on %s: %w", settings.Addr, err)
+		err = fmt.Errorf("listening on %s: %w", settings.Addr, err)
+		return err
 	}
 	srv := &http.Server{
 		Handler:           handler,
@@ -329,7 +341,8 @@ func serve(ctx context.Context, stop context.CancelFunc, settings *serverSetting
 	defer cancel()
 	err = srv.Shutdown(shutdownCtx)
 	if err != nil {
-		return fmt.Errorf("shutting down: %w", err)
+		err = fmt.Errorf("shutting down: %w", err)
+		return err
 	}
 	err = <-serveErr
 	if !errors.Is(err, http.ErrServerClosed) {
@@ -373,7 +386,8 @@ func openDB(ctx context.Context, cfg dbSettings, now func() time.Time) (*store, 
 		err = seeds.insertRows(ctx)
 	}
 	if err != nil {
-		return nil, errors.Join(err, db.Close())
+		err = errors.Join(err, db.Close())
+		return nil, err
 	}
 	opened := &store{Database: db, catalog: cat}
 	return opened, nil
@@ -386,57 +400,72 @@ const (
 	tenantGlobex = "globex"
 )
 
-// seedSuppliers are the demonstration suppliers, each of one tenant.
-var seedSuppliers = []struct{ id, tenant, name, country string }{
-	{"s01", tenantAcme, "Hansa Werke", "DE"},
-	{"s02", tenantAcme, "Atelier Lyon", "FR"},
-	{"s03", tenantAcme, "Lone Star Goods", "US"},
-	{"s04", tenantGlobex, "Rhein Logistik", "DE"},
-	{"s05", tenantGlobex, "Osaka Trading", "JP"},
+// seedSupplier is a demonstration supplier, of one tenant.
+type seedSupplier struct{ id, tenant, name, country string }
+
+// seedSuppliers are the demonstration suppliers.
+func seedSuppliers() []seedSupplier {
+	suppliers := []seedSupplier{
+		{"s01", tenantAcme, "Hansa Werke", "DE"},
+		{"s02", tenantAcme, "Atelier Lyon", "FR"},
+		{"s03", tenantAcme, "Lone Star Goods", "US"},
+		{"s04", tenantGlobex, "Rhein Logistik", "DE"},
+		{"s05", tenantGlobex, "Osaka Trading", "JP"},
+	}
+	return suppliers
+}
+
+// seedProduct is a demonstration product, supplied by one of its tenant's
+// suppliers.
+type seedProduct struct {
+	tenant, supplier, name, category, labels string
+	price                                    float64
 }
 
 // seedProducts are the demonstration products, p01 onwards, each created
-// an hour after the one before it from seedEpoch, and supplied by one of
-// its tenant's suppliers.
-var seedProducts = []struct {
-	tenant, supplier, name, category, labels string
-	price                                    float64
-}{
-	{tenantAcme, "s01", "Gaming Laptop", "electronics", `{"brand":"zephyr","refurb":false}`, 1299.99},
-	{tenantAcme, "s03", "Wireless Mouse", "electronics", `{"brand":"zephyr"}`, 29.99},
-	{tenantAcme, "s01", "USB-C Hub", "electronics", `{"brand":"volt"}`, 45},
-	{tenantAcme, "s02", "Cotton T-Shirt", "clothing", `{}`, 19.99},
-	{tenantAcme, "s01", "Running Shoes", "clothing", `{"sizes":[40,41,42]}`, 120},
-	{tenantAcme, "s03", "Go Programming", "books", `{"format":"paperback"}`, 39.99},
-	{tenantAcme, "s03", "Clean Code", "books", `{"format":"hardcover"}`, 32},
-	{tenantAcme, "s02", "Design Patterns", "books", `{"format":"paperback"}`, 15},
-	{tenantAcme, "s01", "Desk Lamp", "home", `{}`, 55},
-	{tenantAcme, "s02", "Coffee Maker", "home", `{"brand":"volt"}`, 79.99},
-	{tenantGlobex, "s04", "Cordless Drill", "home", `{"brand":"volt"}`, 89},
-	{tenantGlobex, "s04", "Work Gloves", "clothing", `{}`, 12.5},
-	{tenantGlobex, "s05", "Field Guide", "books", `{"format":"paperback"}`, 24},
+// an hour after the one before it from seedEpoch.
+func seedProducts() []seedProduct {
+	products := []seedProduct{
+		{tenantAcme, "s01", "Gaming Laptop", "electronics", `{"brand":"zephyr","refurb":false}`, 1299.99},
+		{tenantAcme, "s03", "Wireless Mouse", "electronics", `{"brand":"zephyr"}`, 29.99},
+		{tenantAcme, "s01", "USB-C Hub", "electronics", `{"brand":"volt"}`, 45},
+		{tenantAcme, "s02", "Cotton T-Shirt", "clothing", `{}`, 19.99},
+		{tenantAcme, "s01", "Running Shoes", "clothing", `{"sizes":[40,41,42]}`, 120},
+		{tenantAcme, "s03", "Go Programming", "books", `{"format":"paperback"}`, 39.99},
+		{tenantAcme, "s03", "Clean Code", "books", `{"format":"hardcover"}`, 32},
+		{tenantAcme, "s02", "Design Patterns", "books", `{"format":"paperback"}`, 15},
+		{tenantAcme, "s01", "Desk Lamp", "home", `{}`, 55},
+		{tenantAcme, "s02", "Coffee Maker", "home", `{"brand":"volt"}`, 79.99},
+		{tenantGlobex, "s04", "Cordless Drill", "home", `{"brand":"volt"}`, 89},
+		{tenantGlobex, "s04", "Work Gloves", "clothing", `{}`, 12.5},
+		{tenantGlobex, "s05", "Field Guide", "books", `{"format":"paperback"}`, 24},
+	}
+	return products
 }
 
-var seedEpoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+// seedEpoch is when the first seed product was created.
+func seedEpoch() time.Time {
+	epoch := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	return epoch
+}
 
 // seedID is the id of the i-th seed product, and seedCreatedAt its
 // creation time.
-func seedID(i int) string { return fmt.Sprintf("p%02d", i+1) }
+func seedID(i int) string {
+	id := fmt.Sprintf("p%02d", i+1)
+	return id
+}
 
-func seedCreatedAt(i int) time.Time { return seedEpoch.Add(time.Duration(i) * time.Hour) }
+func seedCreatedAt(i int) time.Time {
+	createdAt := seedEpoch().Add(time.Duration(i) * time.Hour)
+	return createdAt
+}
 
 // seedSchema is one provider's statements for the tables, run in order,
 // and the inserts of one supplier (its id, tenant, name and country) and of
 // one product (its id, tenant, supplier, name, category, price, labels and
 // creation time).
-type seedSchema struct {
-	tables   []string
-	supplier string
-	product  string
-	// createdAt is a creation time as the provider's column holds it.
-	createdAt func(time.Time) any
-}
-
+//
 // The tables hold what the resources' types read: on SQLite the labels as
 // JSON text and the creation and deletion times as quarry's timestamp text
 // (core.FormatTimestamp), on PostgreSQL and CockroachDB jsonb and
@@ -447,8 +476,17 @@ type seedSchema struct {
 // supplier's, which the relation filter and its facet read; the labels'
 // index is the one their indexed tag declares, PostgreSQL's GIN and
 // CockroachDB's inverted index, which the containment filter uses.
-var (
-	sqliteSeed = seedSchema{
+type seedSchema struct {
+	tables   []string
+	supplier string
+	product  string
+	// createdAt is a creation time as the provider's column holds it.
+	createdAt func(time.Time) any
+}
+
+// sqliteSeed is the SQLite provider's seed schema.
+func sqliteSeed() seedSchema {
+	schema := seedSchema{
 		tables: []string{`CREATE TABLE IF NOT EXISTS suppliers (
 			id        TEXT PRIMARY KEY,
 			tenant_id TEXT NOT NULL,
@@ -471,23 +509,37 @@ var (
 			`CREATE INDEX IF NOT EXISTS products_tenant_created ON products (tenant_id, created_at)`,
 			`CREATE INDEX IF NOT EXISTS products_tenant_supplier ON products (tenant_id, supplier_id)`,
 		},
-		supplier:  `INSERT INTO suppliers (id, tenant_id, name, country) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (id) DO NOTHING`,
-		product:   `INSERT INTO products (id, tenant_id, supplier_id, name, category, price, labels, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT (id) DO NOTHING`,
-		createdAt: func(t time.Time) any { return core.FormatTimestamp(t) },
+		supplier: `INSERT INTO suppliers (id, tenant_id, name, country) VALUES (?1, ?2, ?3, ?4) ON CONFLICT (id) DO NOTHING`,
+		product:  `INSERT INTO products (id, tenant_id, supplier_id, name, category, price, labels, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) ON CONFLICT (id) DO NOTHING`,
+		createdAt: func(t time.Time) any {
+			text := core.FormatTimestamp(t)
+			return text
+		},
 	}
-	postgresSeed = seedSchema{
+	return schema
+}
+
+// postgresSeed is the PostgreSQL provider's seed schema.
+func postgresSeed() seedSchema {
+	schema := seedSchema{
 		tables:    append(pgxTables(), `CREATE INDEX IF NOT EXISTS products_labels ON products USING gin (labels)`),
 		supplier:  pgxSupplierInsert,
 		product:   pgxProductInsert,
 		createdAt: func(t time.Time) any { return t },
 	}
-	cockroachSeed = seedSchema{
+	return schema
+}
+
+// cockroachSeed is the CockroachDB provider's seed schema.
+func cockroachSeed() seedSchema {
+	schema := seedSchema{
 		tables:    append(pgxTables(), `CREATE INVERTED INDEX IF NOT EXISTS products_labels ON products (labels)`),
 		supplier:  pgxSupplierInsert,
 		product:   pgxProductInsert,
 		createdAt: func(t time.Time) any { return t },
 	}
-)
+	return schema
+}
 
 // pgxTables are the tables and indexes PostgreSQL and CockroachDB share;
 // they index the labels each its own way.
@@ -536,13 +588,13 @@ type seeder interface {
 func seederOf(db quarryprovider.Database) (seeder, error) {
 	switch opened := db.(type) {
 	case *quarrysql.Database:
-		s := sqlSeeder{schema: sqliteSeed, exec: sqliteExec(opened.DB())}
+		s := sqlSeeder{schema: sqliteSeed(), exec: sqliteExec(opened.DB())}
 		return s, nil
 	case *quarrypgx.Database:
-		s := sqlSeeder{schema: postgresSeed, exec: poolExec(opened.Pool())}
+		s := sqlSeeder{schema: postgresSeed(), exec: poolExec(opened.Pool())}
 		return s, nil
 	case *quarrycrdb.Database:
-		s := sqlSeeder{schema: cockroachSeed, exec: poolExec(opened.Pool())}
+		s := sqlSeeder{schema: cockroachSeed(), exec: poolExec(opened.Pool())}
 		return s, nil
 	case *quarrymem.Database:
 		s := memorySeeder{db: opened}
@@ -569,16 +621,19 @@ func (m memorySeeder) insertRows(ctx context.Context) error {
 // as their JSON text, the creation time as a time.Time, each product at its
 // first version and live.
 func memorySeed(ctx context.Context, db *quarrymem.Database) error {
-	suppliers := make([]quarrymem.Row, len(seedSuppliers))
-	for i, s := range seedSuppliers {
+	seededSuppliers := seedSuppliers()
+	suppliers := make([]quarrymem.Row, len(seededSuppliers))
+	for i, s := range seededSuppliers {
 		suppliers[i] = quarrymem.Row{"id": s.id, "tenant_id": s.tenant, "name": s.name, "country": s.country}
 	}
 	err := db.Put(ctx, "suppliers", suppliers...)
 	if err != nil {
-		return fmt.Errorf("seeding suppliers: %w", err)
+		err = fmt.Errorf("seeding suppliers: %w", err)
+		return err
 	}
-	products := make([]quarrymem.Row, len(seedProducts))
-	for i, p := range seedProducts {
+	seededProducts := seedProducts()
+	products := make([]quarrymem.Row, len(seededProducts))
+	for i, p := range seededProducts {
 		products[i] = quarrymem.Row{
 			"id": seedID(i), "tenant_id": p.tenant, "supplier_id": p.supplier, "name": p.name, "category": p.category,
 			"price": p.price, "labels": json.RawMessage(p.labels), "created_at": seedCreatedAt(i),
@@ -587,7 +642,8 @@ func memorySeed(ctx context.Context, db *quarrymem.Database) error {
 	}
 	err = db.Put(ctx, "products", products...)
 	if err != nil {
-		return fmt.Errorf("seeding products: %w", err)
+		err = fmt.Errorf("seeding products: %w", err)
+		return err
 	}
 	return nil
 }
@@ -596,17 +652,19 @@ func memorySeed(ctx context.Context, db *quarrymem.Database) error {
 type execFunc func(ctx context.Context, stmt string, args ...any) error
 
 func sqliteExec(db *sql.DB) execFunc {
-	return func(ctx context.Context, stmt string, args ...any) error {
+	execute := func(ctx context.Context, stmt string, args ...any) error {
 		_, err := db.ExecContext(ctx, stmt, args...)
 		return err
 	}
+	return execute
 }
 
 func poolExec(pool *pgxpool.Pool) execFunc {
-	return func(ctx context.Context, stmt string, args ...any) error {
+	execute := func(ctx context.Context, stmt string, args ...any) error {
 		_, err := pool.Exec(ctx, stmt, args...)
 		return err
 	}
+	return execute
 }
 
 // sqlSeeder runs schema's statements through exec.
@@ -620,7 +678,8 @@ func (s sqlSeeder) createTables(ctx context.Context) error {
 	for _, stmt := range s.schema.tables {
 		err := s.exec(ctx, stmt)
 		if err != nil {
-			return fmt.Errorf("creating tables: %w", err)
+			err = fmt.Errorf("creating tables: %w", err)
+			return err
 		}
 	}
 	return nil
@@ -629,17 +688,19 @@ func (s sqlSeeder) createTables(ctx context.Context) error {
 // insertRows inserts the suppliers, then the products, that the tables
 // do not hold.
 func (s sqlSeeder) insertRows(ctx context.Context) error {
-	for _, sup := range seedSuppliers {
+	for _, sup := range seedSuppliers() {
 		err := s.exec(ctx, s.schema.supplier, sup.id, sup.tenant, sup.name, sup.country)
 		if err != nil {
-			return fmt.Errorf("seeding supplier %s: %w", sup.id, err)
+			err = fmt.Errorf("seeding supplier %s: %w", sup.id, err)
+			return err
 		}
 	}
-	for i, p := range seedProducts {
+	for i, p := range seedProducts() {
 		id := seedID(i)
 		err := s.exec(ctx, s.schema.product, id, p.tenant, p.supplier, p.name, p.category, p.price, p.labels, s.schema.createdAt(seedCreatedAt(i)))
 		if err != nil {
-			return fmt.Errorf("seeding product %s: %w", id, err)
+			err = fmt.Errorf("seeding product %s: %w", id, err)
+			return err
 		}
 	}
 	return nil
