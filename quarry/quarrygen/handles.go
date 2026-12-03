@@ -45,7 +45,8 @@ func (c *catalog) fields(m model, row string, targets map[string]model) ([]handl
 		}
 	}
 	var handles []handle
-	for _, name := range slices.Sorted(maps.Keys(fields)) {
+	fieldNames := maps.Keys(fields)
+	for _, name := range slices.Sorted(fieldNames) {
 		f := fields[name]
 		goName := identifier(name)
 		if !token.IsExported(goName) || c.names[goName] {
@@ -143,7 +144,8 @@ func (c *catalog) goType(t reflect.Type) (string, error) {
 	kind := t.Kind()
 	if typeName != "" {
 		if pkgPath != "" && pkgPath != c.local && !token.IsExported(typeName) {
-			err := fmt.Errorf("type %s is private to its package", gowalker.TypeText(t))
+			text := gowalker.TypeText(t)
+			err := fmt.Errorf("type %s is private to its package", text)
 			return "", err
 		}
 		name := c.qualify(pkgPath, typeName)
@@ -151,11 +153,13 @@ func (c *catalog) goType(t reflect.Type) (string, error) {
 	}
 	switch kind {
 	case reflect.Map:
-		k, err := c.goType(t.Key())
+		key := t.Key()
+		k, err := c.goType(key)
 		if err != nil {
 			return "", err
 		}
-		v, err := c.goType(t.Elem())
+		elem := t.Elem()
+		v, err := c.goType(elem)
 		name := "map[" + k + "]" + v
 		return name, err
 	case reflect.Slice, reflect.Pointer, reflect.Array:
@@ -164,9 +168,11 @@ func (c *catalog) goType(t reflect.Type) (string, error) {
 			prefix = "*"
 		}
 		if kind == reflect.Array {
-			prefix = fmt.Sprintf("[%d]", t.Len())
+			size := t.Len()
+			prefix = fmt.Sprintf("[%d]", size)
 		}
-		v, err := c.goType(t.Elem())
+		elem := t.Elem()
+		v, err := c.goType(elem)
 		name := prefix + v
 		return name, err
 	case reflect.Interface:
@@ -175,7 +181,8 @@ func (c *catalog) goType(t reflect.Type) (string, error) {
 			return "any", nil
 		}
 	}
-	err := fmt.Errorf("field type %s needs a named Go type", gowalker.TypeText(t))
+	text := gowalker.TypeText(t)
+	err := fmt.Errorf("field type %s needs a named Go type", text)
 	return "", err
 }
 
@@ -243,7 +250,10 @@ func (c *catalog) field(receiver, row, name string, f client.FilterFieldSchema, 
 				err = fmt.Errorf("%s: missing row for relation target %s", name, f.Relation.Target)
 				return err
 			}
-			nested = c.qualify(target.path, target.name)
+			nested, err = c.rowName(target)
+			if err != nil {
+				return err
+			}
 			args = row + "," + nested + "," + v
 			kind = "Relation"
 			if f.Relation.Kind == "belongs_to" {
@@ -288,9 +298,11 @@ func (c *catalog) field(receiver, row, name string, f client.FilterFieldSchema, 
 		fmt.Fprintf(&c.Buffer, "type %s struct{}\n", nested)
 		kind = "Elements"
 		args += "," + nested + "," + v
-		for _, member := range slices.Sorted(maps.Keys(f.Elements)) {
+		members := maps.Keys(f.Elements)
+		for _, member := range slices.Sorted(members) {
 			child := receiver + "Member" + identifier(member)
-			err = c.field(child, nested, member, f.Elements[member], memberType(t, member), targets)
+			elemType := memberType(t, member)
+			err = c.field(child, nested, member, f.Elements[member], elemType, targets)
 			if err != nil {
 				return err
 			}
@@ -434,7 +446,8 @@ func (c *catalog) memberships(receiver, row, name string, p client.PatchPathSche
 		fmt.Fprintln(&c.Buffer, "}")
 		var values []string
 		for i := range p.Key {
-			values = append(values, fmt.Sprintf("k.Part%d", i+1))
+			part := fmt.Sprintf("k.Part%d", i+1)
+			values = append(values, part)
 		}
 		marshal := c.qualify("encoding/json", "Marshal")
 		fmt.Fprintf(&c.Buffer, "func(k %s) MarshalJSON()([]byte,error){data,err:=%s([...]any{%s});return data,err}\n", key, marshal, strings.Join(values, ","))
@@ -449,7 +462,9 @@ func (c *catalog) memberships(receiver, row, name string, p client.PatchPathSche
 	source := fmt.Sprintf("client.NewRelation[%s,struct{},%s](%q)", row, key, name)
 	for _, op := range p.AllowedOps {
 		if op == "add" || op == "replace" || op == "remove" {
-			c.writeMethod(receiver, source, method{identifier(op), "keys ..." + key, "keys...", "client.Operation"})
+			methodName := identifier(op)
+			membership := method{methodName, "keys ..." + key, "keys...", "client.Operation"}
+			c.writeMethod(receiver, source, membership)
 		}
 	}
 	return nil

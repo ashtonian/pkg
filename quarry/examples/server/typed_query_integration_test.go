@@ -11,6 +11,7 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/examples/server/internal/catalog/productsq"
+	"github.com/ashtonian/pkg/quarry/examples/server/internal/catalog/suppliersq"
 )
 
 func TestCatalog_TypedQueries(t *testing.T) {
@@ -19,6 +20,19 @@ func TestCatalog_TypedQueries(t *testing.T) {
 		products := db.products
 		ctx := t.Context()
 		scope := quarry.Scope{Tenant: tenantAcme}
+		laptop := products.Query().Where(productsq.Name.Eq("Gaming Laptop"))
+		for _, tt := range []struct {
+			country string
+			matches bool
+		}{{"DE", true}, {"FR", false}} {
+			t.Run(tt.country, func(t *testing.T) {
+				country := suppliersq.Country.Eq(tt.country)
+				predicate := productsq.Supplier.Is(country)
+				_, found, readErr := laptop.Where(predicate).First(ctx, scope)
+				require.NoError(t, readErr)
+				assert.Equal(t, tt.matches, found)
+			})
+		}
 		books := products.Query().Where(productsq.Category.Eq("books")).OrderBy(productsq.Price.Desc())
 		type summary struct {
 			Name string `json:"name"`

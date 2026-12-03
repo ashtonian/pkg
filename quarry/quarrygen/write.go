@@ -53,31 +53,82 @@ func (o Options) Write(dir string, defs ...Definition) error {
 			return err
 		}
 		doc := d.Schema()
-		if doc == nil {
-			err := fmt.Errorf("quarrygen: definition has no schema")
-			return err
-		}
-		data, err := json.Marshal(doc)
-		if err != nil {
-			return err
-		}
-		var schema client.Schema
-		err = json.Unmarshal(data, &schema)
-		if err != nil {
-			return err
-		}
 		row := d.RowType()
-		if !namedRow(row) {
-			err = fmt.Errorf("quarrygen: %s needs a named struct row, got %s", schema.Resource, gowalker.TypeText(row))
+		m, err := schemaModel(doc, row)
+		if err != nil {
 			return err
 		}
-		pkg, _, _ := strings.Cut(gowalker.TypeText(row), ".")
-		m := model{schema: schema, pkg: pkg, path: row.PkgPath(), name: row.Name(), typ: row}
 		models = append(models, m)
-		targets[schema.Resource] = m
+		targets[m.schema.Resource] = m
 	}
 	err := o.writeModels(dir, models, targets)
 	return err
+}
+
+// WriteModel emits sibling catalogs for every definition in a related model.
+func WriteModel(dir string, graph *quarry.Model) error {
+	err := (Options{}).WriteModel(dir, graph)
+	return err
+}
+
+// WriteModel emits the selected definitions, or the whole model when none are
+// selected. Every model member remains available to resolve a relation target.
+func (o Options) WriteModel(dir string, graph *quarry.Model, selected ...quarry.AnyDefinition) error {
+	if graph == nil {
+		err := fmt.Errorf("quarrygen: nil model")
+		return err
+	}
+	definitions := graph.Definitions()
+	members := make(map[quarry.AnyDefinition]model, len(definitions))
+	targets := make(map[string]model, len(definitions))
+	for _, def := range definitions {
+		doc := graph.Schema(def)
+		row := def.RowType()
+		m, err := schemaModel(doc, row)
+		if err != nil {
+			return err
+		}
+		members[def] = m
+		targets[m.schema.Resource] = m
+	}
+	if len(selected) == 0 {
+		selected = definitions
+	}
+	models := make([]model, 0, len(selected))
+	for _, def := range selected {
+		m, ok := members[def]
+		if !ok {
+			err := fmt.Errorf("quarrygen: selected definition does not belong to the model")
+			return err
+		}
+		models = append(models, m)
+	}
+	err := o.writeModels(dir, models, targets)
+	return err
+}
+
+func schemaModel(doc *quarry.SchemaResponse, row reflect.Type) (model, error) {
+	if doc == nil {
+		err := fmt.Errorf("quarrygen: definition has no schema")
+		return model{}, err
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return model{}, err
+	}
+	var schema client.Schema
+	err = json.Unmarshal(data, &schema)
+	if err != nil {
+		return model{}, err
+	}
+	text := gowalker.TypeText(row)
+	if !namedRow(row) {
+		err = fmt.Errorf("quarrygen: %s needs a named struct row, got %s", schema.Resource, text)
+		return model{}, err
+	}
+	pkg, _, _ := strings.Cut(text, ".")
+	m := model{schema: schema, pkg: pkg, path: row.PkgPath(), name: row.Name(), typ: row}
+	return m, nil
 }
 
 func namedRow(row reflect.Type) bool {
@@ -121,7 +172,8 @@ func (o Options) writeModels(dir string, models []model, targets map[string]mode
 		}
 		files[dest] = src
 	}
-	for _, dest := range slices.Sorted(maps.Keys(files)) {
+	paths := maps.Keys(files)
+	for _, dest := range slices.Sorted(paths) {
 		err := replaceFile(dest, files[dest])
 		if err != nil {
 			return err
@@ -152,7 +204,8 @@ func replaceFile(dest string, src []byte) error {
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
+	tmpPath := tmp.Name()
+	defer func() { _ = os.Remove(tmpPath) }()
 	_, err = tmp.Write(src)
 	closeErr := tmp.Close()
 	if err != nil {
@@ -161,11 +214,11 @@ func replaceFile(dest string, src []byte) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	err = os.Chmod(tmp.Name(), 0644)
+	err = os.Chmod(tmpPath, 0644)
 	if err != nil {
 		return err
 	}
-	err = os.Rename(tmp.Name(), dest)
+	err = os.Rename(tmpPath, dest)
 	return err
 }
 
@@ -204,15 +257,24 @@ func (c *catalog) qualify(path, name string) string {
 	return qualified
 }
 
+func (c *catalog) rowName(m model) (string, error) {
+	if m.path != c.local && (m.pkg == "main" || !token.IsExported(m.name)) {
+		err := fmt.Errorf("row %s.%s is accessible only from its own package", m.pkg, m.name)
+		return "", err
+	}
+	name := c.qualify(m.path, m.name)
+	return name, nil
+}
+
 func render(m model, pkg string, own bool, targets map[string]model) ([]byte, error) {
 	c := &catalog{modelPath: m.path, imports: map[string]string{}, names: map[string]bool{"Fields": true, "Patch": true}}
 	if own {
 		c.local = m.path
-	} else if m.pkg == "main" || !token.IsExported(m.name) {
-		err := fmt.Errorf("row %s.%s needs OwnPackage", m.pkg, m.name)
+	}
+	row, err := c.rowName(m)
+	if err != nil {
 		return nil, err
 	}
-	row := c.qualify(m.path, m.name)
 	handles, err := c.fields(m, row, targets)
 	if err != nil {
 		return nil, err
@@ -239,8 +301,10 @@ func render(m model, pkg string, own bool, targets map[string]model) ([]byte, er
 	for _, path := range c.usedImports() {
 		fmt.Fprintf(&src, "import %s %q\n", c.imports[path], path)
 	}
-	src.Write(c.Bytes())
-	formatted, err := format.Source(src.Bytes())
+	body := c.Bytes()
+	src.Write(body)
+	source := src.Bytes()
+	formatted, err := format.Source(source)
 	return formatted, err
 }
 
@@ -281,7 +345,8 @@ func identifier(s string) string {
 	var out strings.Builder
 	for _, part := range strings.FieldsFunc(s, func(r rune) bool { separator := !unicode.IsLetter(r) && !unicode.IsDigit(r); return separator }) {
 		if part == "id" || part == "url" || part == "uuid" {
-			out.WriteString(strings.ToUpper(part))
+			upper := strings.ToUpper(part)
+			out.WriteString(upper)
 			continue
 		}
 		runes := []rune(part)

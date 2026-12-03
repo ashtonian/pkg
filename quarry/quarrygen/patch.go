@@ -17,7 +17,8 @@ func (c *catalog) patch(m model) error {
 	fmt.Fprintln(&c.Buffer, "type Patch struct {")
 	if m.schema.Patch != nil {
 		used := map[string]bool{}
-		for _, path := range slices.Sorted(maps.Keys(m.schema.Patch.Paths)) {
+		paths := maps.Keys(m.schema.Patch.Paths)
+		for _, path := range slices.Sorted(paths) {
 			p := m.schema.Patch.Paths[path]
 			name, top := patchMember(path)
 			if !top || p.Relation {
@@ -32,7 +33,8 @@ func (c *catalog) patch(m model) error {
 				return err
 			}
 			used[id] = true
-			v, err := c.patchType(p, memberType(m.typ, name))
+			typ := memberType(m.typ, name)
+			v, err := c.patchType(p, typ)
 			if err != nil {
 				return err
 			}

@@ -143,8 +143,9 @@ func TestGeneratedCatalog(t *testing.T) {
 }
 
 type localRow struct {
-	ID   string `json:"id" db:"id" quarry:"filter"`
-	Name string `json:"name" db:"name" quarry:"filter,patch"`
+	OwnerID string `json:"owner_id" db:"owner_id"`
+	ID      string `json:"id" db:"id" quarry:"filter"`
+	Name    string `json:"name" db:"name" quarry:"filter,patch"`
 }
 
 func TestOwnPackage(t *testing.T) {
@@ -184,5 +185,49 @@ func TestOwnPackage(t *testing.T) {
 				t.Errorf("generated contains %q: %t", tt.fragment, got)
 			}
 		})
+	}
+}
+
+type localOwner struct {
+	ID string `json:"id" db:"id" quarry:"filter"`
+}
+
+func TestModelOwnPackageSelection(t *testing.T) {
+	rows, err := quarry.Define[localRow]("local_rows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owners, err := quarry.Define[localOwner]("local_owners")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reference := quarry.BelongsTo(owners, "owner_id")
+	relation := quarry.Related(rows, "owner", reference)
+	graph, err := quarry.NewModel(relation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	opts := Options{OwnPackage: true}
+	err = opts.WriteModel(dir, graph, rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "catalog_gen.go")
+	src, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(src)
+	if !strings.Contains(got, "Is(v client.Cond[localOwner]) client.Cond[localRow]") {
+		t.Fatal("selected catalog does not take its related model row")
+	}
+	outside, err := quarry.Define[localRow]("unrelated_rows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = opts.WriteModel(dir, graph, outside)
+	if err == nil {
+		t.Fatal("accepted a definition outside the model")
 	}
 }

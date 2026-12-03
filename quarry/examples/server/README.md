@@ -33,7 +33,7 @@ type Summary struct {
 page, err := books.Take(2).Into[Summary]().Page(ctx, scope)
 ```
 
-The integration test runs this projection, exact count, terms and range facets, and an update using the generated patch on each provider.
+The integration test runs this projection, exact count, terms and range facets, and an update using the generated patch on each provider. Its supplier predicate uses the generated relation from the same model, for example `productsq.Supplier.Is(suppliersq.Country.Eq("DE"))`.
 
 ## Quick Start
 
@@ -541,7 +541,7 @@ QUARRY_COCKROACH_DSN='postgresql://root@127.0.0.1:26257/defaultdb?sslmode=disabl
 |---|---|
 | `go.mod` | The example's own module: Kong, the released config modules, `httpx/codec/msgpack` and pgx, quarry, its provider modules and its Go client modules replaced by this working tree |
 | `main.go` | The command line (`serve`, the default, and `token`), configuration and its reloads (the `db` settings name the provider and hold `quarrysql.Config`, `quarrypgx.Config`, `quarrycrdb.Config` and `quarrymem.Config`; the `auth` settings hold the signing key), the live log level, HTTP lifecycle, and the database: `openDB` opens it through `quarryprovider.Open`, builds the resources on it, has the seeder create the missing tables in the opened provider's SQL, checks the resources against them (`Provider.Check`), and only then has the seeder insert the rows, or put them through `quarrymem.Database.Put` |
-| `cmd/generate/main.go` | The application-owned generator: writes the query catalogs under `internal/catalog` (or `-dir`) from the definitions the server binds; `make quarry-catalog-check` regenerates them into a temporary directory and fails on any added, missing or changed file |
+| `cmd/generate/main.go` | The application-owned generator: writes the query catalogs under `internal/catalog` (or `-dir`) from the model the server binds (`quarrygen.WriteModel`), each relation's handle among them; `make quarry-catalog-check` regenerates them into a temporary directory and fails on any added, missing or changed file |
 | `internal/catalogmodel/definition.go` | The resources, declared once with no database (`Define`, returning `Definitions`): `Product` and `Supplier`, both tenant-scoped, who writes each product field, the products' lifecycle columns (creation time, version, soft delete), the labels' default, the batch bound (`MaxBatchRows`), and the model relating products to their `supplier`; the server binds them and the generator reads them |
 | `internal/catalog/productsq/catalog_gen.go`, `internal/catalog/suppliersq/catalog_gen.go` | Generated, not edited: each resource's typed field handles and its `Patch` struct |
 | `catalog.go` | `newCatalog`, which binds the model `catalogmodel.Define` declares on a provider with the clock it is given; `Product` and `Supplier` as the server names them, and the batch bound |

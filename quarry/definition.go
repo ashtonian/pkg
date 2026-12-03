@@ -117,6 +117,8 @@ func (d *Definition[T]) Table() string { return d.decl.table }
 // target, a Model's member, and what For names. It is sealed: only a
 // Definition is one.
 type AnyDefinition interface {
+	// RowType identifies the row a model member describes.
+	RowType() reflect.Type
 	// Table is the table the definition declares.
 	Table() string
 	definition() *declaration

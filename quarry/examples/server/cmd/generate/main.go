@@ -26,6 +26,6 @@ func generate(dir string) error {
 	if err != nil {
 		return err
 	}
-	err = quarrygen.Write(dir, defs.Products, defs.Suppliers)
+	err = quarrygen.WriteModel(dir, defs.Model)
 	return err
 }

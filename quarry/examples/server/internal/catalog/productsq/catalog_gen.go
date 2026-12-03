@@ -298,6 +298,65 @@ func (fieldPrice) Desc() client.Order[model.Product] {
 	return order
 }
 
+type fieldSupplier struct{}
+
+func (fieldSupplier) Eq(v string) client.Cond[model.Product] {
+	field := client.NewReference[model.Product, model.Supplier, string]("supplier")
+	result := field.Eq(v)
+	return result
+}
+func (f fieldSupplier) OptionalEq(v *string) client.Cond[model.Product] {
+	if v == nil {
+		return client.Cond[model.Product]{}
+	}
+	result := f.Eq(*v)
+	return result
+}
+func (fieldSupplier) Ne(v string) client.Cond[model.Product] {
+	field := client.NewReference[model.Product, model.Supplier, string]("supplier")
+	result := field.Ne(v)
+	return result
+}
+func (fieldSupplier) In(v ...string) client.Cond[model.Product] {
+	field := client.NewReference[model.Product, model.Supplier, string]("supplier")
+	result := field.In(v...)
+	return result
+}
+func (fieldSupplier) Nin(v ...string) client.Cond[model.Product] {
+	field := client.NewReference[model.Product, model.Supplier, string]("supplier")
+	result := field.Nin(v...)
+	return result
+}
+func (fieldSupplier) Null() client.Cond[model.Product] {
+	field := client.NewReference[model.Product, model.Supplier, string]("supplier")
+	result := field.Null()
+	return result
+}
+func (fieldSupplier) NotNull() client.Cond[model.Product] {
+	field := client.NewReference[model.Product, model.Supplier, string]("supplier")
+	result := field.NotNull()
+	return result
+}
+func (fieldSupplier) Is(v client.Cond[model.Supplier]) client.Cond[model.Product] {
+	field := client.NewReference[model.Product, model.Supplier, string]("supplier")
+	result := field.Is(v)
+	return result
+}
+func (fieldSupplier) IsNot(v client.Cond[model.Supplier]) client.Cond[model.Product] {
+	field := client.NewReference[model.Product, model.Supplier, string]("supplier")
+	result := field.IsNot(v)
+	return result
+}
+func (fieldSupplier) Exists(v bool) client.Cond[model.Product] {
+	field := client.NewReference[model.Product, model.Supplier, string]("supplier")
+	if v {
+		result := field.NotNull()
+		return result
+	}
+	result := field.Null()
+	return result
+}
+
 type fieldSupplierID struct{}
 
 func (fieldSupplierID) Eq(v string) client.Cond[model.Product] {
@@ -365,6 +424,7 @@ var (
 	Labels     fieldLabels
 	Name       fieldName
 	Price      fieldPrice
+	Supplier   fieldSupplier
 	SupplierID fieldSupplierID
 )
 
