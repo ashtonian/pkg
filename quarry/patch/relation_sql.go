@@ -212,9 +212,20 @@ func (op RelationPatchOp) TargetKeys() ([]core.Key, error) {
 }
 
 // relationValueKeys are a membership op's values as target keys of the
-// columns: a one-column key's value is the scalar itself, a longer key's a
-// core.Key (or []any) of a value per column.
+// columns (valueKeys), each in its columns' canonical form (relationKeys).
 func relationValueKeys(values []any, columns []string, types []core.TypeInfo) ([]core.Key, error) {
+	keys, err := valueKeys(values, columns)
+	if err != nil {
+		return nil, err
+	}
+	normalized, err := relationKeys(keys, columns, types)
+	return normalized, err
+}
+
+// valueKeys are a membership op's values as keys of the columns, as given:
+// a one-column key's value is the scalar itself, a longer key's a core.Key
+// (or []any) of a value per column.
+func valueKeys(values []any, columns []string) ([]core.Key, error) {
 	keys := make([]core.Key, len(values))
 	for i, v := range values {
 		switch k := v.(type) {
@@ -230,14 +241,14 @@ func relationValueKeys(values []any, columns []string, types []core.TypeInfo) ([
 			keys[i] = core.Key{v}
 		}
 	}
-	valueKeys, err := relationKeys(keys, columns, types)
-	return valueKeys, err
+	return keys, nil
 }
 
 // relationKeys are keys as one parameter binds them: each in its columns'
 // canonical form by the one key rule (core.NormalizeKey), which the root
 // package's targets and owners are normalized by too, so a key binds alike
-// as a target and as a relation's member.
+// as a target and as a relation's member, and within what every store
+// holds (storedKeys).
 func relationKeys(keys []core.Key, columns []string, types []core.TypeInfo) ([]core.Key, error) {
 	out := make([]core.Key, len(keys))
 	for i, k := range keys {
@@ -257,7 +268,51 @@ func relationKeys(keys []core.Key, columns []string, types []core.TypeInfo) ([]c
 		}
 		out[i] = normalized
 	}
+	err := storedKeys(out, columns, types)
+	if err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// storedKeys refuses a key of keys holding, in a column of an integer
+// type, an integer beyond the 64-bit signed range every store holds
+// (core.ErrIntegerBeyondStorage): no row has that key, and a store that
+// looked it up would find none and change the pairs as if it named no
+// row. The error names the key and, of several, its column.
+func storedKeys(keys []core.Key, columns []string, types []core.TypeInfo) error {
+	for i, k := range keys {
+		for c, t := range types {
+			if t.Type != core.FieldTypeInt || c >= len(k) {
+				continue
+			}
+			err := core.StoredInteger(k[c])
+			if err == nil {
+				continue
+			}
+			if len(columns) == 1 {
+				err = fmt.Errorf("key %d: %w", i, err)
+				return err
+			}
+			err = fmt.Errorf("key %d: column %s: %w", i, columns[c], err)
+			return err
+		}
+	}
+	return nil
+}
+
+// checkStored refuses op's values naming a target by an integer no store
+// holds (storedKeys), as the values are given, before any store reads
+// them.
+func (op RelationPatchOp) checkStored() error {
+	rel := op.Schema
+	keys, err := valueKeys(op.Values, rel.TargetColumns)
+	if err != nil {
+		err = fmt.Errorf("relation %s: values: %w", op.Field, err)
+		return err
+	}
+	err = storedKeys(keys, rel.TargetColumns, rel.TargetTypes)
+	return err
 }
 
 // RelationDialect is the dialect a relation patch's statements are written

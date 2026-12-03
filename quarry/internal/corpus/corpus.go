@@ -247,6 +247,7 @@ func sqlCases() []sqlCase {
 		{name: "RelationE2E_Patch_Replace_Add_Remove_Atomic", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: relationE2EPatchReplaceAddRemoveAtomic},
 		{name: "RelationReads_TargetKeySpellings", sqlOnly: "compares a target key case-insensitively, as a column's type or collation does", run: relationReadsTargetKeySpellings},
 		{name: "IncludeReads_CitextHasManyOrder", only: []Kind{Postgres, Cockroach}, run: includeReadsCitextHasManyOrder},
+		{name: "RelationWrites_KeysBeyondStorage", covers: []Capability{RelationWrites}, run: relationWritesKeysBeyondStorage},
 		{name: "RelationWrites_TablesNamedAsAliases", covers: []Capability{RelationWrites}, run: relationWritesTablesNamedAsAliases},
 		{name: "RelationWrites_TargetKeySpelling", sqlOnly: "compares a target key case-insensitively, as a column's type or collation does", run: relationWritesTargetKeySpelling},
 		{name: "Relation_TypedEdgesCountOnce", run: relationTypedEdgesCountOnce},

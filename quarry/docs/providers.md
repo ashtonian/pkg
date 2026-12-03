@@ -96,7 +96,7 @@ Every provider stores an integer within the 64-bit signed range, int64: SQLite's
 | Where the value comes from | Refusal |
 |---|---|
 | A filter operand, alone or in a set | E2073 naming the field, the request's; an integer array's `$contains` operand is E2073 when the filter is parsed, since an array's elements read as JSON's portable integers |
-| A patch value, an array element or an appended one included | E2077 naming the path, the request's |
+| A patch value, an array element or an appended one included, and a key a membership change names | E2077 naming the path, the request's, before any pair changes |
 | A cursor's bound | E2082, the invalid cursor: every bound is a stored value, so quarry minted no cursor holding it |
 | A target key (`ByID`, `ByKeys`, a batch row's key) | `quarry.ErrKeyInvalid`, the caller's |
 | An item route's key text (`ParseKey`) | `quarry.ErrNoSuchKey`: no row has that key |
