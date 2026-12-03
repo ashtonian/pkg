@@ -574,7 +574,7 @@ type ownerPairs struct {
 // cap keeps the keys ResolveInclude keeps.
 func newOwnerPairs(field *FieldSchema, dialect Dialect, cfg *includeQueryConfig, s *buildState, operands bool) (ownerPairs, error) {
 	targets := includeColumns(targetColumn, len(field.Relation.TargetColumns))
-	names := newPairAliases(dialect, field.Relation, cfg.owner)
+	names := newPairAliases(dialect, field, cfg.owner)
 	p := ownerPairs{field: field, dialect: dialect, cfg: cfg, s: s, operands: operands, names: names,
 		targets: targets, orders: slices.Clone(targets), texts: slices.Clone(targets), passed: slices.Clone(targets)}
 	for i, k := range p.keys(names.junction) {
@@ -1216,9 +1216,8 @@ func VisibleRelated(field *FieldSchema, dialect Dialect, alias string, scope Rel
 	return visibleRelated, nil
 }
 
-// Aliases a relation facet's statement reads the junction table and the
-// related target rows by. An include's and an expansion's statement
-// chooses its own (pairAliases) from these bases.
+// The bases of the names a statement reads a relation's pair table and its
+// target rows by (pairAliases, facetNames).
 const (
 	junctionAlias = "j"
 	targetAlias   = "target__"
@@ -1248,10 +1247,12 @@ type pairAliases struct {
 	pairs, first, kept, include string
 }
 
-// newPairAliases chooses a statement's aliases apart from the relation's
-// junction and target tables and, for a row tenant, the owner's table.
-func newPairAliases(d Dialect, rel *core.RelationSchema, owner *ResourceSchema) pairAliases {
-	tables := []string{rel.JoinTable, rel.TargetTable}
+// newPairAliases chooses a statement's aliases apart from field's junction
+// and target tables, those a policy on its target may read
+// (readableTables) and, for a row tenant, the owner's table.
+func newPairAliases(d Dialect, field *FieldSchema, owner *ResourceSchema) pairAliases {
+	tables := []string{field.Relation.JoinTable, field.Relation.TargetTable}
+	tables = append(tables, readableTables(field.Related)...)
 	if owner != nil {
 		tables = append(tables, owner.Name)
 	}

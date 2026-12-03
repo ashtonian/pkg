@@ -176,6 +176,8 @@ func sqlCases() []sqlCase {
 		{name: "Expand_Masks", covers: []Capability{Expansions, FieldMasks}, run: expandMasks},
 		{name: "Expand_Relations", covers: []Capability{Expansions}, run: expandRelations},
 		{name: "Expand_TablesNamedAsAliases", covers: []Capability{Expansions, Includes}, run: expandTablesNamedAsAliases},
+		{name: "Expand_PolicyTablesNamedAsAliases", covers: []Capability{Expansions, Includes}, run: expandPolicyTablesNamedAsAliases},
+		{name: "Facet_TablesNamedAsAliases", covers: []Capability{RelationFacets}, run: facetTablesNamedAsAliases},
 		{name: "Expand_SelfRelations", covers: []Capability{Expansions}, run: expandSelfRelations},
 
 		{name: "BuildGet_DescribesWhatRuns", covers: []Capability{SQLBuilders, Gets, GetRelations, Existence, LockingReads}, run: buildGetDescribesWhatRuns},

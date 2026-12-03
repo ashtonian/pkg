@@ -55,9 +55,9 @@ func TestBuildFacetQuery_RelationFacet_PostgresJoin(t *testing.T) {
 		t.Fatalf("BuildFacetQuery: %v", err)
 	}
 	wants := []string{
-		"WITH base AS",
+		"WITH quarry__base AS",
 		`"items"."id" AS __owner_pk`,
-		`INNER JOIN "item_tags" j ON "j"."item_id" = base.__owner_pk`,
+		`INNER JOIN "item_tags" j ON "j"."item_id" = quarry__base.__owner_pk`,
 		`AND "j"."tenant_id" = `,
 		`GROUP BY ("j"."tag_id"::text COLLATE pg_c_utf8)`,
 		`ORDER BY c DESC, ("j"."tag_id"::text COLLATE pg_c_utf8)::text COLLATE pg_c_utf8 LIMIT 5`,

@@ -129,3 +129,67 @@ func expandTablesNamedAsAliases(t *testing.T, engine Engine) {
 		}
 	})
 }
+
+// itemMark is a row an item is marked with.
+type itemMark struct {
+	ID string `json:"id" db:"id" quarry:"filter,sort"`
+}
+
+// A policy on a relation's target reads the target's own relations within
+// an include's or an expansion's statement, so their tables, too, may take
+// any name the statement gives its own rows, a CTE's among them. The
+// targets' policy admits the items marked x, through a pair table taking
+// each such name in turn, and the list includes and expands exactly those
+// targets, as it does through a pair table of a name no statement uses.
+func expandPolicyTablesNamedAsAliases(t *testing.T, engine Engine) {
+	names := []string{
+		"item_marks", "j", "target__", "owner__", "quarry__owners", "Quarry__Owners", "keys__", "pair__",
+		"listed__", "each__", "pairs__", "include__", "quarry__first", "quarry__kept",
+	}
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		for _, marked := range names {
+			t.Run("marks named "+marked, func(t *testing.T) {
+				p, db := b.open(t)
+				text := func(name string) sqlColumn {
+					c := column[string](name).required()
+					return c
+				}
+				b.load(t, db, sqlTable{name: "owners", key: []string{"id"}, columns: []sqlColumn{text("id"), text("tenant_id")}},
+					[][]any{{"p", "t1"}})
+				b.load(t, db, sqlTable{name: "items", key: []string{"id"}, columns: []sqlColumn{text("id"), text("tenant_id"), text("owner_id"), text("name"), text("shout")}},
+					[][]any{{"k", "t1", "p", "kay", "KAY"}, {"m", "t1", "p", "em", "EM"}})
+				b.load(t, db, sqlTable{name: "marks", key: []string{"id"}, columns: []sqlColumn{text("id")}}, [][]any{{"x"}, {"z"}})
+				b.load(t, db, sqlTable{name: marked, key: []string{"item_id", "mark_id"}, columns: []sqlColumn{text("item_id"), text("mark_id")}},
+					[][]any{{"k", "x"}, {"m", "z"}})
+				b.load(t, db, sqlTable{name: "owner_items", key: []string{"owner_id", "item_id"}, columns: []sqlColumn{text("owner_id"), text("item_id")}},
+					[][]any{{"p", "k"}, {"p", "m"}})
+				ownersDef := quarry.MustDefine[tenantOwner]("owners")
+				itemsDef := quarry.MustDefine[tenantItem]("items")
+				marksDef := quarry.MustDefine[itemMark]("marks")
+				model := quarry.MustModel(
+					quarry.Related(ownersDef, "targets", quarry.ManyToMany(itemsDef, quarry.Through("owner_items", "owner_id", "item_id"), quarry.PolicyScoped(), quarry.Includable(), quarry.Expandable())),
+					quarry.Related(itemsDef, "marks", quarry.ManyToMany(marksDef, quarry.Through(marked, "item_id", "mark_id"), quarry.Indexed())),
+				)
+				owners := quarry.Of(quarrytest.BindModel(t, model, p), ownersDef)
+				// The policy reads marks' key, which CockroachDB types from its
+				// catalog.
+				quarrytest.Checked(t, p)
+				scope := quarry.Scope{Related: map[string]*filter.PolicyConstraints{
+					"items": {Constraints: []*filter.PolicyConstraint{{Field: "marks", Operator: filter.OpEq, Value: "x"}}},
+				}}
+				want := map[string]map[string][]string{"targets": {"p": {"k"}}}
+
+				included, err := owners.ParseList(url.Values{filter.ParamInclude: {"targets"}})
+				require.NoError(t, err)
+				got := encodedExpansion(t, listPage(t, owners, included, scope))
+				assert.Equal(t, want, got.Relations, "included")
+
+				expanded, err := owners.ParseList(url.Values{filter.ParamExpand: {"targets"}})
+				require.NoError(t, err)
+				got = encodedExpansion(t, listPage(t, owners, expanded, scope))
+				assert.Equal(t, want, got.Relations, "expanded")
+				assertExpanded(t, map[string]string{"targets": `{"k":{"id":"k","tenant_id":"t1","owner_id":"p","name":"kay","shout":"KAY"}}`}, got)
+			})
+		}
+	})
+}

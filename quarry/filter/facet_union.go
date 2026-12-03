@@ -91,10 +91,11 @@ func WithFacetFrom(from string) BuildFacetQueryOption {
 // Relation-typed facet fields JOIN the junction inside
 // their own UNION ALL branch. The base CTE projects the owner's
 // PK under the alias `__owner_pk`; the relation branch joins on
-// `j.<source> = base.__owner_pk` and aggregates over `j.<target>`. A key
-// of several columns is projected, joined and grouped column by column,
-// and its bucket key is its text (core.KeyText). Range facets on a
-// relation field are rejected here.
+// `j.<source> = quarry__base.__owner_pk` and aggregates over
+// `j.<target>`, the CTE and the aliases named apart from the tables the
+// statement reads (facetNames). A key of several columns is projected,
+// joined and grouped column by column, and its bucket key is its text
+// (core.KeyText). Range facets on a relation field are rejected here.
 //
 // Errors when the schema is nil, no facets are requested, or any requested
 // field is missing or not [FieldSchema.Facetable].
@@ -139,6 +140,7 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 		return FacetQuery{}, err
 	}
 	exprs := schema.ComputedSQL()
+	names := newFacetNames(dialect, schema)
 
 	type meta struct {
 		req       FacetRequest
@@ -267,10 +269,10 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 		}
 	}
 	if len(ownerKeys) > 0 && scope.row.column != "" {
-		// The relation branches read base, not the owner's table.
+		// The relation branches read the base rows, not the owner's table.
 		scope = scope.over(dialect, schema)
 		proj.WriteString(", " + scope.row.expr + " AS __owner_tenant")
-		scope.row.expr = "base.__owner_tenant"
+		scope.row.expr = names.base + ".__owner_tenant"
 	}
 
 	// The tenant is bound once, after the range args, and its placeholder
@@ -285,7 +287,7 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 	}
 
 	var b strings.Builder
-	b.WriteString("WITH base AS")
+	b.WriteString("WITH " + names.base + " AS")
 	b.WriteString(dialect.CTEMaterializeHint())
 	b.WriteString(" (SELECT ")
 	b.WriteString(proj.String())
@@ -324,7 +326,7 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 			// tie-break names the key's expression.
 			key := m.bucketCol
 			if m.list {
-				source := listSource(m.field, "base."+m.bucketCol)
+				source := listSource(m.field, names.base+"."+m.bucketCol)
 				elem := dialect.scalarElement(source, facetElementAlias)
 				order := facetValueOrder(elem, dialect)
 				ordered = order != ""
@@ -335,7 +337,7 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 				} else {
 					in.WriteString("COUNT(*) AS c")
 				}
-				in.WriteString(" FROM (SELECT DISTINCT base.__row, ")
+				in.WriteString(" FROM (SELECT DISTINCT " + names.base + ".__row, ")
 				in.WriteString(termsKeyExpr(elem, dialect))
 				in.WriteString(" AS k")
 				if ordered {
@@ -343,7 +345,7 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 					in.WriteString(order)
 					in.WriteString(" AS v")
 				}
-				in.WriteString(" FROM base, ")
+				in.WriteString(" FROM " + names.base + ", ")
 				in.WriteString(dialect.elementRows(source, facetElementAlias))
 				in.WriteString(" WHERE ")
 				in.WriteString(FieldExpr(dialect, elem))
@@ -356,27 +358,27 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 				if rel != nil {
 					// Cast to TEXT so UNION ALL key columns line up with
 					// scalar terms facets that already cast.
-					key = relationKeyExpr(rel, dialect)
+					key = relationKeyExpr(rel, dialect, names.junction)
 					in.WriteString(key)
 					// Owners, not junction rows: two rows pairing one owner with
 					// one target (typed edges) count the owner once.
-					in.WriteString(" AS k, COUNT(DISTINCT " + facetOwnerCount(m.owner, dialect) + ") AS c")
-					order := relationValueOrder(rel, dialect)
+					in.WriteString(" AS k, COUNT(DISTINCT " + facetOwnerCount(m.owner, dialect, names.base) + ") AS c")
+					order := relationValueOrder(rel, dialect, names.junction)
 					ordered = order != ""
 					if ordered {
 						in.WriteString(", MIN(" + order + ") AS o")
 					}
-					in.WriteString(" FROM base INNER JOIN ")
+					in.WriteString(" FROM " + names.base + " INNER JOIN ")
 					in.WriteString(dialect.QuoteIdent(rel.JoinTable))
-					in.WriteString(" " + junctionAlias + " ON ")
+					in.WriteString(" " + names.junction + " ON ")
 					ownerColumns := rel.OwnerColumns()
 					for j, alias := range m.owner {
 						if j > 0 {
 							in.WriteString(" AND ")
 						}
-						// base projects the owner's key column under alias.
-						source := core.KeyColumn{Table: rel.JoinTable, Column: rel.SourceColumns[j], Expr: qualified(dialect, junctionAlias, rel.SourceColumns[j])}
-						owner := core.KeyColumn{Table: schema.Name, Column: ownerColumns[j], Expr: "base." + alias}
+						// The base rows project the owner's key column under alias.
+						source := core.KeyColumn{Table: rel.JoinTable, Column: rel.SourceColumns[j], Expr: qualified(dialect, names.junction, rel.SourceColumns[j])}
+						owner := core.KeyColumn{Table: schema.Name, Column: ownerColumns[j], Expr: names.base + "." + alias}
 						term, err := equated(dialect, source, owner, rel.SourceTypes[j])
 						if err != nil {
 							err = fmt.Errorf("BuildFacetQuery: field %q: %w", m.req.Field, err)
@@ -384,19 +386,19 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 						}
 						in.WriteString(term)
 					}
-					joined, err := relatedJoin(dialect, rel, junctionAlias, targetAlias)
+					joined, err := relatedJoin(dialect, rel, names.junction, names.target)
 					if err != nil {
 						err = fmt.Errorf("BuildFacetQuery: field %q: %w", m.req.Field, err)
 						return FacetQuery{}, err
 					}
 					in.WriteString(joined)
-					clause, err := relatedScope(m.field, dialect, scope, cfg.related, st, bindTenant, junctionAlias, targetAlias)
+					clause, err := relatedScope(m.field, dialect, scope, cfg.related, st, bindTenant, names.junction, names.target, names.base)
 					if err != nil {
 						err = fmt.Errorf("BuildFacetQuery: field %q: %w", m.req.Field, err)
 						return FacetQuery{}, err
 					}
 					in.WriteString(clause)
-					in.WriteString(" GROUP BY " + strings.Join(relationKeyColumns(rel, dialect), ", "))
+					in.WriteString(" GROUP BY " + strings.Join(relationKeyColumns(rel, dialect, names.junction), ", "))
 				} else {
 					ordered = m.order != ""
 					in.WriteString(m.bucketCol)
@@ -406,7 +408,7 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 						in.WriteString(m.bucketCol)
 						in.WriteString("_o) AS o")
 					}
-					in.WriteString(" FROM base WHERE ")
+					in.WriteString(" FROM " + names.base + " WHERE ")
 					in.WriteString(m.bucketCol)
 					in.WriteString(" IS NOT NULL GROUP BY ")
 					in.WriteString(m.bucketCol)
@@ -444,7 +446,7 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 			b.WriteString("' THEN ")
 			b.WriteString(strconv.Itoa(r))
 		}
-		b.WriteString(" END AS facet_rank FROM base WHERE ")
+		b.WriteString(" END AS facet_rank FROM " + names.base + " WHERE ")
 		b.WriteString(m.bucketCol)
 		b.WriteString(" IS NOT NULL GROUP BY ")
 		b.WriteString(m.bucketCol)
@@ -453,6 +455,29 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 
 	facetQuery := FacetQuery{SQL: b.String(), Args: st.args}
 	return facetQuery, nil
+}
+
+// facetNames are the names a facet statement reads its own rows by: the
+// base CTE of the filtered owners, and a relation facet's pair table and
+// target rows. Each is chosen apart from the tables the statement reads,
+// the owner's and those its filter and its relation facets' policies may
+// read (readableTables); the CTE hides a table of its name from all of
+// the statement, raw SQL in a WithFacetFrom or a policy included, so its
+// name begins with ComputedColumnPrefix.
+type facetNames struct {
+	base, junction, target string
+}
+
+func newFacetNames(d Dialect, schema *ResourceSchema) facetNames {
+	tables := []string{schema.Name}
+	tables = append(tables, readableTables(schema)...)
+	n := newStatementNames(d, tables...)
+	names := facetNames{
+		base:     n.name(ComputedColumnPrefix + "base"),
+		junction: n.name(junctionAlias),
+		target:   n.name(targetAlias),
+	}
+	return names
 }
 
 // facetValueOrder renders what orders f's values as their type does
@@ -517,11 +542,11 @@ func facetOwnerAliases(i, n int) []string {
 }
 
 // facetOwnerCount is what a relation facet counts distinct to count owners
-// once: the base's owner key column, or a longer key's text (keyText).
-func facetOwnerCount(owner []string, dialect Dialect) string {
+// once: the base rows' owner key column, or a longer key's text (keyText).
+func facetOwnerCount(owner []string, dialect Dialect, base string) string {
 	columns := make([]string, len(owner))
 	for i, alias := range owner {
-		columns[i] = "base." + alias
+		columns[i] = base + "." + alias
 	}
 	if len(columns) == 1 {
 		ownerCount := columns[0]
@@ -531,14 +556,14 @@ func facetOwnerCount(owner []string, dialect Dialect) string {
 	return ownerCount
 }
 
-// relationKeyColumns are the junction's target key columns as a relation
-// facet groups them: a UUID or integer column itself, a string column by
-// code point, any other type's its canonical text (keyValueText), so
-// equal values, and only those, make one bucket.
-func relationKeyColumns(rel *core.RelationSchema, dialect Dialect) []string {
+// relationKeyColumns are the target key columns of the junction, read as
+// junction, as a relation facet groups them: a UUID or integer column
+// itself, a string column by code point, any other type's its canonical
+// text (keyValueText), so equal values, and only those, make one bucket.
+func relationKeyColumns(rel *core.RelationSchema, dialect Dialect, junction string) []string {
 	out := make([]string, len(rel.TargetColumns))
 	for i, c := range rel.TargetColumns {
-		key := includeKey(dialect, qualified(dialect, junctionAlias, c), rel.TargetTypes[i])
+		key := includeKey(dialect, qualified(dialect, junction, c), rel.TargetTypes[i])
 		if rel.TargetTypes[i].Type == core.FieldTypeString {
 			// Grouped by code point, as an include names the keys: a column
 			// collation that equates two texts must not merge their buckets.
@@ -557,23 +582,23 @@ func relationKeyColumns(rel *core.RelationSchema, dialect Dialect) []string {
 
 // relationValueOrder is the order of a relation facet's keys where their
 // text is not it: a target key of one numeric column, read on the
-// junction as facetValueOrder reads a column. A key of several columns is
-// its text (core.KeyText), and so is ordered by it, as FacetBuckets orders
-// it.
-func relationValueOrder(rel *core.RelationSchema, dialect Dialect) string {
+// junction, aliased junction, as facetValueOrder reads a column. A key of
+// several columns is its text (core.KeyText), and so is ordered by it, as
+// FacetBuckets orders it.
+func relationValueOrder(rel *core.RelationSchema, dialect Dialect, junction string) string {
 	if len(rel.TargetColumns) != 1 {
 		return ""
 	}
 	column, t := rel.TargetColumns[0], rel.TargetTypes[0]
-	valueOrder := facetValueOrder(keyField(column, qualified(dialect, junctionAlias, column), t), dialect)
+	valueOrder := facetValueOrder(keyField(column, qualified(dialect, junction, column), t), dialect)
 	return valueOrder
 }
 
 // relationKeyExpr renders the junction's target key as TEXT so the UNION
 // ALL key column lines up with scalar terms facets: one column's text, a
 // longer key's (keyText), the text includes name the key by.
-func relationKeyExpr(rel *core.RelationSchema, dialect Dialect) string {
-	columns := relationKeyColumns(rel, dialect)
+func relationKeyExpr(rel *core.RelationSchema, dialect Dialect, junction string) string {
+	columns := relationKeyColumns(rel, dialect, junction)
 	if len(columns) == 1 {
 		expr := dialect.textKey(columns[0])
 		return expr

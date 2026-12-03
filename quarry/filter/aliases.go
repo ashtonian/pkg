@@ -49,6 +49,34 @@ func (n *statementNames) held(name string) bool {
 	return held
 }
 
+// readableTables are the tables a filter or a policy on s may read through
+// its relations, at any depth: each relation's pair and target tables and
+// those its target's relations read in turn.
+func readableTables(s *ResourceSchema) []string {
+	var tables []string
+	walked := map[*ResourceSchema]bool{}
+	pending := []*ResourceSchema{s}
+	for len(pending) > 0 {
+		next := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if next == nil || walked[next] {
+			continue
+		}
+		walked[next] = true
+		for _, f := range next.Fields {
+			if f.Relation == nil {
+				continue
+			}
+			tables = append(tables, f.Relation.JoinTable, f.Relation.TargetTable)
+			if f.Related != nil {
+				tables = append(tables, f.Related.Name)
+				pending = append(pending, f.Related)
+			}
+		}
+	}
+	return tables
+}
+
 // tableCatalog is a dialect that knows the database's tables, beyond those
 // a statement names.
 type tableCatalog interface {
