@@ -62,6 +62,10 @@ func (noDatabase) Begin(context.Context, backend.Request) (sqlexec.Tx, error) {
 	return nil, ErrNoDatabase
 }
 
+func (noDatabase) Attempts(context.Context, backend.Request, func(backend.Request) (bool, error)) error {
+	return ErrNoDatabase
+}
+
 // Bare is a provider named name that compiles no SQL (a nil dialect) and
 // supports none of the operations a provider may lack
 // (backend.Capabilities), with no database: a test of what the root
@@ -97,6 +101,16 @@ func (bareDatabase) UpdateBatch(context.Context, backend.UpdateBatchRequest, bac
 	return ErrNoDatabase
 }
 
-func (bareDatabase) Begin(context.Context) (backend.Tx, error) { return nil, ErrNoDatabase }
+func (bareDatabase) Insert(context.Context, backend.InsertRequest, backend.InsertSink) error {
+	return ErrNoDatabase
+}
+
+func (bareDatabase) Delete(context.Context, backend.DeleteRequest, backend.DeleteSink) error {
+	return ErrNoDatabase
+}
+
+func (bareDatabase) Begin(context.Context, int) (backend.Tx, error) { return nil, ErrNoDatabase }
+
+func (bareDatabase) Attempts(context.Context, func(int) (bool, error)) error { return ErrNoDatabase }
 
 func (b bareDatabase) Join(backend.Tx) (backend.Executor, error) { return b, nil }

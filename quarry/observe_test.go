@@ -48,14 +48,14 @@ func TestDescribe(t *testing.T) {
 	}
 	for _, tt := range computedDialects() {
 		t.Run(tt.dialect.Name(), func(t *testing.T) {
-			_, accounts, _, _ := quarrytest.NewComputedResources(providertest.Compile(tt.dialect))
+			_, accounts, _, _ := quarrytest.NewComputedResources(t, providertest.Compile(tt.dialect))
 
 			t.Run("list", func(t *testing.T) {
 				req, err := accounts.ParseList(url.Values{
 					filter.ParamFilter:       {`{"name":{"$eq":"` + name + `"}}`},
 					filter.ParamSort:         {"-member_count"},
 					filter.ParamFacets:       {"member_count"},
-					filter.ParamIncludeTotal: {"true"},
+					filter.ParamIncludeTotal: {"exact"},
 					filter.ParamInclude:      {"groups"},
 				})
 				require.NoError(t, err)
@@ -70,6 +70,30 @@ func TestDescribe(t *testing.T) {
 				redacted(t, d)
 			})
 
+			// PostgreSQL estimates, ahead of the count it runs below the
+			// threshold; SQLite counts an estimated total.
+			t.Run("estimated list", func(t *testing.T) {
+				req, err := accounts.ParseList(url.Values{
+					filter.ParamFilter:       {`{"name":{"$eq":"` + name + `"}}`},
+					filter.ParamIncludeTotal: {"estimated"},
+				})
+				require.NoError(t, err)
+				plan, err := accounts.BuildList(req, scope)
+				require.NoError(t, err)
+				assert.Equal(t, int64(quarry.DefaultEstimateThreshold), plan.EstimateThreshold)
+				d := plan.Describe()
+				dialect := tt.dialect.Name()
+				if dialect != "postgres" {
+					assert.Nil(t, plan.Estimate)
+					stages(t, d, []stage{{"page", plan.Page.Args}, {"count", plan.Count.Args}})
+					return
+				}
+				require.NotNil(t, plan.Estimate)
+				assert.Equal(t, plan.Count.Args, plan.Estimate.Args, "the estimate plans the count's rows")
+				stages(t, d, []stage{{"page", plan.Page.Args}, {"estimate", plan.Estimate.Args}, {"count", plan.Count.Args}})
+				redacted(t, d)
+			})
+
 			t.Run("update", func(t *testing.T) {
 				p, err := accounts.ParseMergePatch([]byte(`{"name":"` + name + `","groups":[8812,5531]}`))
 				require.NoError(t, err)
@@ -81,10 +105,16 @@ func TestDescribe(t *testing.T) {
 				require.NotNil(t, guarded.Current)
 				unguarded, err := accounts.BuildUpdate(p, quarry.ByIDs(77001, 77002), scope)
 				require.NoError(t, err)
-				// relations and reread are compiled once the owner's rows
-				// are known.
+				// The owner is compiled once the rows the first statement
+				// locked are known, and relations and reread once the
+				// owner's are; a plan without a first statement compiles
+				// its owner as built.
 				rest := func(plan *quarry.UpdatePlan) []stage {
-					want := []stage{{"owner", plan.Owner.Args}, {"relations", nil}, {"reread", nil}}
+					var params []any
+					if plan.Current == nil && plan.Lock == nil {
+						params = ownerOf(t, plan).Args
+					}
+					want := []stage{{"owner", params}, {"relations", nil}, {"reread", nil}}
 					return want
 				}
 				var lock []stage
@@ -110,11 +140,41 @@ func TestDescribe(t *testing.T) {
 				}
 			})
 
+			t.Run("create", func(t *testing.T) {
+				rows, err := accounts.ParseCreateBatch([]byte(`[{"id":77003,"name":"` + name + `","groups":[8812,5531]},{"id":77004,"name":"` + name + `"}]`))
+				require.NoError(t, err)
+				plan, err := accounts.BuildCreate(t.Context(), rows, scope)
+				require.NoError(t, err)
+				require.Len(t, plan.Inserts, 1)
+				assert.Equal(t, 2, plan.Inserts[0].Rows)
+				d := plan.Describe()
+				assert.Equal(t, quarry.OperationCreate, d.Operation)
+				assert.Equal(t, "accounts", d.Table)
+				// The pairs and the reread are compiled once the inserted
+				// rows' keys are known.
+				stages(t, d, []stage{{"insert", plan.Inserts[0].Args}, {"relations", nil}, {"reread", nil}})
+				redacted(t, d)
+
+				owners := []quarry.Key{{77003}, {77004}}
+				relations, err := plan.Relations(owners)
+				require.NoError(t, err)
+				assert.Len(t, relations, 1, "one statement of every row's pairs")
+				reread, err := plan.Reread(owners)
+				require.NoError(t, err)
+				assert.NotNil(t, reread, "the computed columns read the pairs")
+
+				plain, err := accounts.ParseCreate([]byte(`{"id":77005,"name":"` + name + `"}`))
+				require.NoError(t, err)
+				unpaired, err := accounts.BuildCreate(t.Context(), []*quarry.CreateRequest{plain}, scope)
+				require.NoError(t, err)
+				stages(t, unpaired.Describe(), []stage{{"insert", unpaired.Inserts[0].Args}})
+			})
+
 			t.Run("update batch", func(t *testing.T) {
 				p, err := accounts.ParseMergePatch([]byte(`{"name":"` + name + `"}`))
 				require.NoError(t, err)
 				rows := []quarry.RowUpdate{{Key: quarry.Key{77001}, Patch: p}, {Key: quarry.Key{77002}, Patch: p}}
-				plan, err := accounts.BuildUpdateBatch(rows, scope, quarry.UpdateBatchLimits{})
+				plan, err := accounts.BuildUpdateBatch(rows, scope)
 				require.NoError(t, err)
 				d := plan.Describe()
 				assert.Equal(t, quarry.OperationUpdateBatch, d.Operation)

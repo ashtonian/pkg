@@ -26,9 +26,9 @@ const (
 )
 
 // ParsePatchRequest validates a patch request: the value of its
-// Content-Type header and its body, for a transport that hands a handler
-// those parts rather than an *http.Request (quarryhttp.ParsePatch is this
-// over one). The media type names the grammar: MediaTypeMergePatch, or
+// Content-Type header and its body, as a transport hands them over
+// (exchange's update routes read a patch with it). The media type names
+// the grammar: MediaTypeMergePatch, or
 // application/json as clients send by default, is a JSON Merge Patch
 // (ParseMergePatch), and MediaTypeJSONPatch a JSON Patch (ParsePatch). Any
 // other media type, or none, is E2086, so a body is never read in a grammar
@@ -87,7 +87,8 @@ func (r *resourceCore) readBody(body io.Reader, limit int, request string) ([]by
 // body beside the query string ParseList reads. Its members are the list
 // parameters (filter.Param*): filter is the filter document itself, an
 // object; sort, cursor and search are strings in their grammars; page_size
-// is a positive integer; include_total and include_deleted are booleans;
+// is a positive integer; include_total is "exact" or "estimated";
+// include_deleted is a boolean;
 // facets, include, fields, expand and each expanded relation's
 // fields[relation] are arrays of names. It is validated as
 // ParseListInput validates, with the same limits and error codes. The
@@ -166,18 +167,19 @@ func (r *resourceCore) listMember(in *ListInput, name string, raw json.RawMessag
 		return err
 	case filter.ParamPageSize:
 		var size int64
-		err := decode(&size, "a positive integer")
+		err := decode(&size, "a positive integer, or 0 for no rows")
 		if err != nil {
 			return err
 		}
-		if size <= 0 || int64(int(size)) != size {
-			err = listParamError(name, fmt.Sprintf("page_size must be a positive integer, got %d", size))
+		if size < 0 || int64(int(size)) != size {
+			err = listParamError(name, fmt.Sprintf("page_size must be a positive integer, or 0 for no rows, got %d", size))
 			return err
 		}
 		in.PageSize = int(size)
+		in.NoRows = size == 0
 		return nil
 	case filter.ParamIncludeTotal:
-		err := decode(&in.IncludeTotal, "a boolean")
+		err := decode(&in.IncludeTotal, `"exact" or "estimated"`)
 		return err
 	case filter.ParamIncludeDeleted:
 		err := decode(&in.IncludeDeleted, "a boolean")
@@ -211,9 +213,9 @@ func (r *resourceCore) listMember(in *ListInput, name string, raw json.RawMessag
 }
 
 // ParseListPost validates a list request a POST sends: its query string,
-// the value of its Content-Type header and its body, for a transport that
-// hands a handler those parts rather than an *http.Request
-// (quarryhttp.ParseList is this over one). The body is read with
+// the value of its Content-Type header and its body, as a transport hands
+// them over (exchange's POST {collection}/query reads one with it). The
+// body is read with
 // ParseListBody. The query string carries only the parameters the endpoint
 // reads itself (AcceptParams), so one request cannot carry two filters, and
 // the body is application/json; anything else is E2067.

@@ -130,7 +130,9 @@ func ExampleGeneratePatchSchema() {
 	// has /id: false
 }
 
-func ExampleApplyPatchPolicyConstraints() {
+// ExampleApplyPolicy holds patches to a policy, and to a request's
+// validator that closes over who is asking.
+func ExampleApplyPolicy() {
 	schema, err := patch.NewPatchSchema("devices", map[string]*patch.PathSchema{
 		"/status":    {AllowedOps: []patch.PatchOp{patch.PatchOpReplace}, DataType: core.FieldTypeString, SQLColumn: "status"},
 		"/tenant_id": {AllowedOps: []patch.PatchOp{patch.PatchOpReplace}, DataType: core.FieldTypeString, SQLColumn: "tenant_id"},
@@ -155,7 +157,7 @@ func ExampleApplyPatchPolicyConstraints() {
 		return
 	}
 
-	err = patch.ApplyPatchPolicyConstraints(parsed, pc, nil)
+	err = patch.ApplyPolicy(parsed, pc)
 	fmt.Println("allowed:", err == nil)
 
 	forbidden, err := parser.Parse([]byte(`[{"op":"replace","path":"/tenant_id","value":"hack"}]`))
@@ -163,9 +165,21 @@ func ExampleApplyPatchPolicyConstraints() {
 		fmt.Println("error:", err)
 		return
 	}
-	err = patch.ApplyPatchPolicyConstraints(forbidden, pc, nil)
+	err = patch.ApplyPolicy(forbidden, pc)
 	fmt.Println("forbidden:", strings.Contains(err.Error(), "forbidden"))
+
+	role := "viewer" // the application's own identity of the caller
+	readOnly := func(op *patch.PatchOperation) error {
+		if role == "viewer" {
+			err := fmt.Errorf("a viewer cannot write %s", op.Path)
+			return err
+		}
+		return nil
+	}
+	err = patch.ApplyPolicy(parsed, pc, readOnly)
+	fmt.Println("viewer:", err)
 	// Output:
 	// allowed: true
 	// forbidden: true
+	// viewer: [E2077] policy validator failed for path '/status' at index 0: a viewer cannot write /status
 }

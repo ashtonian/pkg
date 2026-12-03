@@ -512,7 +512,7 @@ func TestDecimalRequestContract(t *testing.T) {
 		{"amount_gt": {"1e5000"}},
 	} {
 		_, err := resource.ParseList(bad)
-		var pe *core.ParseError
+		var pe *core.Error
 		require.ErrorAs(t, err, &pe, "%v: %v", bad, err)
 		assert.Equal(t, filter.ECodeValueTypeMismatch.String(), pe.Code, bad)
 	}
@@ -546,13 +546,13 @@ func TestDecimalMergePatch(t *testing.T) {
 
 			update, err := resource.BuildUpdate(p, quarry.ByID("one"), quarry.Scope{})
 			require.NoError(t, err)
-			assert.Contains(t, update.Owner.Args, tt.wantAmount, "SET binds the canonical text")
+			assert.Contains(t, ownerOf(t, update).Args, tt.wantAmount, "SET binds the canonical text")
 		})
 	}
 
 	for _, body := range []string{`{"amount":"ten"}`, `{"amount":true}`, `{"amount":null}`, `{"fee":"1e5000"}`} {
 		_, err := resource.ParseMergePatch([]byte(body))
-		var pe *core.ParseError
+		var pe *core.Error
 		require.ErrorAs(t, err, &pe, "%s: %v", body, err)
 		assert.Equal(t, patch.ECodePatchValueInvalid.String(), pe.Code, body)
 	}
@@ -618,7 +618,7 @@ func TestSQLTextValueFilters(t *testing.T) {
 			_, err := resource.ParseList(url.Values{"filter": {tt.filter}})
 			require.Error(t, err)
 			if tt.code != "" {
-				var parseErr *core.ParseError
+				var parseErr *core.Error
 				require.ErrorAs(t, err, &parseErr, "%v", err)
 				assert.Equal(t, tt.code, parseErr.Code)
 			}
@@ -670,7 +670,7 @@ func TestSQLTextValuePatch(t *testing.T) {
 		require.NoError(t, err)
 		plan, err := events.BuildUpdate(patch, quarry.ByID("one"), quarry.Scope{})
 		require.NoError(t, err)
-		args := boundText(plan.Owner.Args)
+		args := boundText(ownerOf(t, plan).Args)
 		for _, canonical := range []string{"10:30:00.5", "PT1H30M", "192.168.0.5", "10.0.0.0/8", "08:00:2b:01:02:03", "P1Y2M"} {
 			assert.Contains(t, args, canonical, "%s writes the canonical text", provider.Name())
 		}

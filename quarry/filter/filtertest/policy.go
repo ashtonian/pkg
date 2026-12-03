@@ -22,7 +22,7 @@ type PolicyCase struct {
 	Want   []string
 	// Err is the error the policy is refused with, matched by errors.Is; Want
 	// is unused. A refused policy is the server's fault, never a
-	// *core.ParseError.
+	// *core.Error.
 	Err error
 	// SQLOnly marks a case a memory backend cannot evaluate: raw SQL or a
 	// search. Memory backends skip it.
@@ -153,9 +153,9 @@ func RunPolicy(t *testing.T, sql bool, backend PolicyBackend) {
 				if !errors.Is(err, c.Err) {
 					t.Fatalf("err = %v (ids %v), want %v", err, got, c.Err)
 				}
-				_, ok := errors.AsType[*core.ParseError](err)
+				_, ok := errors.AsType[*core.Error](err)
 				if ok {
-					t.Fatalf("err = %v is a ParseError; a policy is the server's, not the request's", err)
+					t.Fatalf("err = %v is an Error; a policy is the server's, not the request's", err)
 				}
 				return
 			}

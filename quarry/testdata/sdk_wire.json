@@ -12,6 +12,18 @@
     "ParamSearch": "search",
     "ParamSort": "sort"
   },
+  "totals": [
+    "exact",
+    "estimated"
+  ],
+  "page_info": [
+    "has_next_page",
+    "has_prev_page",
+    "start_cursor",
+    "end_cursor",
+    "total_count",
+    "total_count_estimated"
+  ],
   "page_size": 2,
   "sort": "name",
   "list": [
@@ -36,6 +48,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -223,6 +238,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -296,6 +314,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -340,6 +361,189 @@
     }
   ],
   "exchanges": {
+    "create": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_items",
+        "content_type": "application/json",
+        "body": {
+          "id": "f",
+          "name": "alpha",
+          "labels": {}
+        }
+      },
+      "response": {
+        "status": 201,
+        "header": {
+          "ETag": "\"aQMSKIlD9OCI_86n4ZmCVA\"",
+          "Location": "/wire_items/f",
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "created": [
+            {
+              "id": "f",
+              "name": "alpha",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ]
+        }
+      }
+    },
+    "create_conflict": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_items",
+        "content_type": "application/json",
+        "body": {
+          "id": "f",
+          "name": "delta",
+          "labels": {}
+        }
+      },
+      "response": {
+        "status": 409,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "code": "E2093",
+          "message": "a row with this key exists already",
+          "index": 0,
+          "details": {
+            "key": true
+          }
+        }
+      }
+    },
+    "create_many": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_items",
+        "content_type": "application/json",
+        "body": [
+          {
+            "id": "g",
+            "name": "bravo",
+            "labels": {}
+          },
+          {
+            "id": "h",
+            "name": "charlie",
+            "labels": {}
+          }
+        ]
+      },
+      "response": {
+        "status": 201,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "created": [
+            {
+              "id": "g",
+              "name": "bravo",
+              "labels": {},
+              "unit/si~v": null
+            },
+            {
+              "id": "h",
+              "name": "charlie",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ]
+        }
+      }
+    },
+    "delete": {
+      "request": {
+        "method": "DELETE",
+        "path": "/wire_items/f"
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "deleted": [
+            {
+              "id": "f",
+              "name": "delta",
+              "labels": {
+                "env": "dev"
+              },
+              "unit/si~v": "kg"
+            }
+          ]
+        }
+      }
+    },
+    "delete_composite_key": {
+      "request": {
+        "method": "DELETE",
+        "path": "/wire_stock/w2/a%2Fb"
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "deleted": [
+            {
+              "warehouse_id": "w2",
+              "sku": "a/b",
+              "qty": 0
+            }
+          ]
+        }
+      }
+    },
+    "delete_many": {
+      "request": {
+        "method": "DELETE",
+        "path": "/wire_items",
+        "query": {
+          "id[]": [
+            "g",
+            "zz"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "deleted": [
+            {
+              "id": "g",
+              "name": "bravo",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ],
+          "failed": [
+            {
+              "id": "zz",
+              "code": "E2101",
+              "error": "the scope reaches no row with key zz"
+            }
+          ]
+        }
+      }
+    },
     "error": {
       "request": {
         "method": "GET",
@@ -352,6 +556,9 @@
       },
       "response": {
         "status": 422,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "code": "E2071",
@@ -364,7 +571,7 @@
     },
     "facets": {
       "request": {
-        "method": "OPTIONS",
+        "method": "GET",
         "path": "/wire_items",
         "query": {
           "facets": [
@@ -372,13 +579,24 @@
           ],
           "filter": [
             "{\"name\":{\"$ne\":\"echo\"}}"
+          ],
+          "page_size": [
+            "0"
           ]
         }
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
+          "items": [],
+          "page_info": {
+            "has_next_page": false,
+            "has_prev_page": false
+          },
           "facets": {
             "name": [
               {
@@ -399,6 +617,290 @@
               }
             ]
           }
+        }
+      }
+    },
+    "facets_post": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_items/query",
+        "content_type": "application/json",
+        "body": {
+          "filter": {
+            "name": {
+              "$ne": "echo"
+            }
+          },
+          "facets": [
+            "name"
+          ],
+          "page_size": 0
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "items": [],
+          "page_info": {
+            "has_next_page": false,
+            "has_prev_page": false
+          },
+          "facets": {
+            "name": [
+              {
+                "key": "alpha",
+                "count": 1
+              },
+              {
+                "key": "bravo",
+                "count": 1
+              },
+              {
+                "key": "charlie",
+                "count": 1
+              },
+              {
+                "key": "delta",
+                "count": 1
+              }
+            ]
+          }
+        }
+      }
+    },
+    "get": {
+      "request": {
+        "method": "GET",
+        "path": "/wire_items/b"
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "ETag": "\"ICBnLxjSMNOGMwkYA_rWcQ\"",
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "id": "b",
+          "name": "alpha",
+          "labels": {
+            "env": "prod"
+          },
+          "unit/si~v": null
+        }
+      }
+    },
+    "get_expanded": {
+      "request": {
+        "method": "GET",
+        "path": "/wire_items/b",
+        "query": {
+          "expand": [
+            "parts"
+          ],
+          "fields[parts]": [
+            "state"
+          ],
+          "include": [
+            "tags"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "ETag": "\"ICBnLxjSMNOGMwkYA_rWcQ\"",
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "id": "b",
+          "name": "alpha",
+          "labels": {
+            "env": "prod"
+          },
+          "unit/si~v": null,
+          "_relations": {
+            "parts": [
+              "p1",
+              "p2"
+            ],
+            "tags": [
+              "t001",
+              "t002",
+              "t003",
+              "t004",
+              "t005",
+              "t006",
+              "t007",
+              "t008",
+              "t009",
+              "t010",
+              "t011",
+              "t012",
+              "t013",
+              "t014",
+              "t015",
+              "t016",
+              "t017",
+              "t018",
+              "t019",
+              "t020",
+              "t021",
+              "t022",
+              "t023",
+              "t024",
+              "t025",
+              "t026",
+              "t027",
+              "t028",
+              "t029",
+              "t030",
+              "t031",
+              "t032",
+              "t033",
+              "t034",
+              "t035",
+              "t036",
+              "t037",
+              "t038",
+              "t039",
+              "t040",
+              "t041",
+              "t042",
+              "t043",
+              "t044",
+              "t045",
+              "t046",
+              "t047",
+              "t048",
+              "t049",
+              "t050",
+              "t051",
+              "t052",
+              "t053",
+              "t054",
+              "t055",
+              "t056",
+              "t057",
+              "t058",
+              "t059",
+              "t060",
+              "t061",
+              "t062",
+              "t063",
+              "t064",
+              "t065",
+              "t066",
+              "t067",
+              "t068",
+              "t069",
+              "t070",
+              "t071",
+              "t072",
+              "t073",
+              "t074",
+              "t075",
+              "t076",
+              "t077",
+              "t078",
+              "t079",
+              "t080",
+              "t081",
+              "t082",
+              "t083",
+              "t084",
+              "t085",
+              "t086",
+              "t087",
+              "t088",
+              "t089",
+              "t090",
+              "t091",
+              "t092",
+              "t093",
+              "t094",
+              "t095",
+              "t096",
+              "t097",
+              "t098",
+              "t099",
+              "t100"
+            ]
+          },
+          "_truncated": [
+            "parts",
+            "tags"
+          ],
+          "_expanded": {
+            "parts": {
+              "p1": {
+                "state": "ok"
+              },
+              "p2": {
+                "state": "worn"
+              }
+            }
+          }
+        }
+      }
+    },
+    "get_masked": {
+      "request": {
+        "method": "GET",
+        "path": "/wire_items/b",
+        "query": {
+          "fields": [
+            "name"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "ETag": "\"ICBnLxjSMNOGMwkYA_rWcQ\"",
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "name": "alpha"
+        }
+      }
+    },
+    "get_not_found": {
+      "request": {
+        "method": "GET",
+        "path": "/wire_items/f"
+      },
+      "response": {
+        "status": 404,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "code": "E2101",
+          "message": "the scope reaches no row with this key"
+        }
+      }
+    },
+    "get_not_modified": {
+      "request": {
+        "method": "GET",
+        "path": "/wire_items/b",
+        "header": {
+          "If-None-Match": "\"ICBnLxjSMNOGMwkYA_rWcQ\""
+        }
+      },
+      "response": {
+        "status": 304,
+        "header": {
+          "ETag": "\"ICBnLxjSMNOGMwkYA_rWcQ\"",
+          "Vary": "Prefer"
         }
       }
     },
@@ -426,6 +928,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -604,12 +1109,15 @@
             "tags"
           ],
           "include_total": [
-            "true"
+            "exact"
           ]
         }
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [],
@@ -617,6 +1125,55 @@
             "has_next_page": false,
             "has_prev_page": false,
             "total_count": 0
+          }
+        }
+      }
+    },
+    "list_estimated": {
+      "request": {
+        "method": "GET",
+        "path": "/wire_items",
+        "query": {
+          "filter": [
+            "{\"name\":{\"$ne\":\"echo\"}}"
+          ],
+          "include_total": [
+            "estimated"
+          ],
+          "page_size": [
+            "2"
+          ],
+          "sort": [
+            "-name"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "items": [
+            {
+              "id": "c",
+              "name": "delta",
+              "labels": {},
+              "unit/si~v": null
+            },
+            {
+              "id": "e",
+              "name": "charlie",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ],
+          "page_info": {
+            "has_next_page": true,
+            "has_prev_page": false,
+            "end_cursor": "gqFnzgAAAAOhcIGhZpKDoW6kbmFtZaF2p2NoYXJsaWWhZKRkZXNjg6FuomlkoXahZaFkpGRlc2M",
+            "total_count": 4
           }
         }
       }
@@ -642,6 +1199,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -698,7 +1258,7 @@
     "list_expanded_post": {
       "request": {
         "method": "POST",
-        "path": "/wire_items",
+        "path": "/wire_items/query",
         "content_type": "application/json",
         "body": {
           "sort": "name",
@@ -713,6 +1273,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -778,7 +1341,7 @@
             "{\"name\":{\"$ne\":\"echo\"}}"
           ],
           "include_total": [
-            "true"
+            "exact"
           ],
           "page_size": [
             "2"
@@ -790,6 +1353,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -812,7 +1378,7 @@
     "list_post": {
       "request": {
         "method": "POST",
-        "path": "/wire_items",
+        "path": "/wire_items/query",
         "content_type": "application/json",
         "body": {
           "filter": {
@@ -822,11 +1388,14 @@
           },
           "sort": "-name",
           "page_size": 2,
-          "include_total": true
+          "include_total": "exact"
         }
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -861,7 +1430,7 @@
             "{\"name\":{\"$ne\":\"echo\"}}"
           ],
           "include_total": [
-            "true"
+            "exact"
           ],
           "page_size": [
             "2"
@@ -873,6 +1442,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -919,6 +1491,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "items": [
@@ -971,6 +1546,10 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "ETag": "\"ICBnLxjSMNOGMwkYA_rWcQ\"",
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "updated": [
@@ -997,6 +1576,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "updated": [
@@ -1028,6 +1610,9 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "updated": [
@@ -1043,8 +1628,146 @@
           "failed": [
             {
               "id": "zz",
-              "code": "E4004",
-              "error": "wire item zz not found"
+              "code": "E2101",
+              "error": "the scope reaches no row with key zz"
+            }
+          ]
+        }
+      }
+    },
+    "patch_minimal": {
+      "request": {
+        "method": "PATCH",
+        "path": "/wire_items/f",
+        "header": {
+          "Prefer": "return=minimal"
+        },
+        "content_type": "application/json",
+        "body": {
+          "name": "delta"
+        }
+      },
+      "response": {
+        "status": 204,
+        "header": {
+          "ETag": "\"sJFaHKvby-shuXBscmmNBA\"",
+          "Preference-Applied": "return=minimal",
+          "Vary": "Prefer"
+        }
+      }
+    },
+    "preference_refused": {
+      "request": {
+        "method": "PATCH",
+        "path": "/wire_items/f",
+        "header": {
+          "Prefer": "handling=strict, respond-async"
+        },
+        "content_type": "application/json",
+        "body": {
+          "name": "echo"
+        }
+      },
+      "response": {
+        "status": 400,
+        "header": {
+          "Preference-Applied": "handling=strict",
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "code": "E2102",
+          "message": "handling=strict, and the route does not apply respond-async",
+          "details": {
+            "tokens": [
+              "respond-async"
+            ]
+          }
+        }
+      }
+    },
+    "replace": {
+      "request": {
+        "method": "PUT",
+        "path": "/wire_items/f",
+        "header": {
+          "If-Match": "\"aQMSKIlD9OCI_86n4ZmCVA\""
+        },
+        "content_type": "application/json",
+        "body": {
+          "id": "f",
+          "name": "bravo",
+          "labels": {
+            "env": "dev"
+          },
+          "unit/si~v": "kg"
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "ETag": "\"5wsNJvTbZinruuL5K9nWRg\"",
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "updated": [
+            {
+              "id": "f",
+              "name": "bravo",
+              "labels": {
+                "env": "dev"
+              },
+              "unit/si~v": "kg"
+            }
+          ]
+        }
+      }
+    },
+    "replace_stale": {
+      "request": {
+        "method": "PUT",
+        "path": "/wire_items/f",
+        "header": {
+          "If-Match": "\"aQMSKIlD9OCI_86n4ZmCVA\""
+        },
+        "content_type": "application/json",
+        "body": {
+          "id": "f",
+          "name": "charlie",
+          "labels": {},
+          "unit/si~v": null
+        }
+      },
+      "response": {
+        "status": 412,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "code": "E2094",
+          "message": "a precondition the request names does not hold for the target's state"
+        }
+      }
+    },
+    "restore_composite_key": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_stock/w2/a%2Fb/restore"
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "updated": [
+            {
+              "warehouse_id": "w2",
+              "sku": "a/b",
+              "qty": 0
             }
           ]
         }
@@ -1053,21 +1776,33 @@
     "schema": {
       "request": {
         "method": "GET",
-        "path": "/wire_items/schema"
+        "path": "/schemas/wire_items"
       },
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"e50486d588b0eea2ae33aaed2e05b2c6\""
+          "ETag": "\"ad5ed87e5868bc2a49d73b4f8536ca70\"",
+          "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
-          "version": 1,
+          "version": 2,
           "resource": "wire_items",
-          "revision": "e50486d588b0eea2ae33aaed2e05b2c6",
+          "revision": "ad5ed87e5868bc2a49d73b4f8536ca70",
           "key": [
             "id"
           ],
+          "operations": [
+            "list",
+            "facets",
+            "get",
+            "create",
+            "replace",
+            "update",
+            "delete"
+          ],
+          "key_source": "client",
+          "tenancy": "none",
           "filter": {
             "fields": {
               "id": {
@@ -1081,6 +1816,9 @@
                   "ilike",
                   "in",
                   "nin"
+                ],
+                "writable": [
+                  "create"
                 ]
               },
               "labels": {
@@ -1094,6 +1832,11 @@
                   "exists",
                   "null",
                   "not_null"
+                ],
+                "writable": [
+                  "create",
+                  "replace",
+                  "update"
                 ]
               },
               "name": {
@@ -1104,6 +1847,11 @@
                   "ne",
                   "like",
                   "in"
+                ],
+                "writable": [
+                  "create",
+                  "replace",
+                  "update"
                 ],
                 "enum_values": [
                   "alpha",
@@ -1190,6 +1938,60 @@
             },
             "max_operations": 50,
             "max_relation_values": 1000
+          },
+          "create": {
+            "fields": {
+              "id": {
+                "data_type": "string",
+                "required": true
+              },
+              "labels": {
+                "data_type": "json",
+                "nullable": true
+              },
+              "name": {
+                "data_type": "string",
+                "enum_values": [
+                  "alpha",
+                  "bravo",
+                  "charlie",
+                  "delta",
+                  "echo"
+                ]
+              },
+              "unit/si~v": {
+                "data_type": "string",
+                "nullable": true
+              }
+            },
+            "max_relation_values": 1000
+          },
+          "replace": {
+            "fields": {
+              "labels": {
+                "data_type": "json",
+                "nullable": true
+              },
+              "name": {
+                "data_type": "string",
+                "enum_values": [
+                  "alpha",
+                  "bravo",
+                  "charlie",
+                  "delta",
+                  "echo"
+                ],
+                "required": true
+              },
+              "unit/si~v": {
+                "data_type": "string",
+                "nullable": true
+              }
+            },
+            "max_relation_values": 1000,
+            "held": [
+              "id"
+            ]
           },
           "sort": {
             "fields": {
@@ -1210,6 +2012,9 @@
             "default_page_size": 50,
             "max_page_size": 1000,
             "max_expand_rows": 500
+          },
+          "write": {
+            "max_rows": 500
           }
         }
       }
@@ -1217,10 +2022,13 @@
     "schema_not_found": {
       "request": {
         "method": "GET",
-        "path": "/gadgets/schema"
+        "path": "/schemas/gadgets"
       },
       "response": {
         "status": 404,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "code": "E2078",
@@ -1234,22 +2042,23 @@
     "schema_not_modified": {
       "request": {
         "method": "GET",
-        "path": "/wire_items/schema",
+        "path": "/schemas/wire_items",
         "header": {
-          "If-None-Match": "\"e50486d588b0eea2ae33aaed2e05b2c6\""
+          "If-None-Match": "\"ad5ed87e5868bc2a49d73b4f8536ca70\""
         }
       },
       "response": {
         "status": 304,
         "header": {
-          "ETag": "\"e50486d588b0eea2ae33aaed2e05b2c6\""
+          "ETag": "\"ad5ed87e5868bc2a49d73b4f8536ca70\"",
+          "Vary": "Prefer"
         }
       }
     },
     "schema_view": {
       "request": {
         "method": "GET",
-        "path": "/wire_items/schema",
+        "path": "/schemas/wire_items",
         "header": {
           "X-Wire-View": "env"
         }
@@ -1257,16 +2066,28 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"1d4f75c7693f543f1a20f1b96c13ef8c\""
+          "ETag": "\"be4660326d62a318b3774f408ec742f6\"",
+          "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
-          "version": 1,
+          "version": 2,
           "resource": "wire_items",
-          "revision": "1d4f75c7693f543f1a20f1b96c13ef8c",
+          "revision": "be4660326d62a318b3774f408ec742f6",
           "key": [
             "id"
           ],
+          "operations": [
+            "list",
+            "facets",
+            "get",
+            "create",
+            "replace",
+            "update",
+            "delete"
+          ],
+          "key_source": "client",
+          "tenancy": "none",
           "filter": {
             "fields": {
               "id": {
@@ -1280,6 +2101,9 @@
                   "ilike",
                   "in",
                   "nin"
+                ],
+                "writable": [
+                  "create"
                 ]
               },
               "labels": {
@@ -1293,6 +2117,11 @@
                   "exists",
                   "null",
                   "not_null"
+                ],
+                "writable": [
+                  "create",
+                  "replace",
+                  "update"
                 ]
               },
               "labels.env": {
@@ -1310,6 +2139,11 @@
                   "not_null",
                   "exists"
                 ],
+                "writable": [
+                  "create",
+                  "replace",
+                  "update"
+                ],
                 "facetable": true
               },
               "name": {
@@ -1320,6 +2154,11 @@
                   "ne",
                   "like",
                   "in"
+                ],
+                "writable": [
+                  "create",
+                  "replace",
+                  "update"
                 ],
                 "enum_values": [
                   "alpha",
@@ -1406,6 +2245,60 @@
             },
             "max_operations": 50,
             "max_relation_values": 1000
+          },
+          "create": {
+            "fields": {
+              "id": {
+                "data_type": "string",
+                "required": true
+              },
+              "labels": {
+                "data_type": "json",
+                "nullable": true
+              },
+              "name": {
+                "data_type": "string",
+                "enum_values": [
+                  "alpha",
+                  "bravo",
+                  "charlie",
+                  "delta",
+                  "echo"
+                ]
+              },
+              "unit/si~v": {
+                "data_type": "string",
+                "nullable": true
+              }
+            },
+            "max_relation_values": 1000
+          },
+          "replace": {
+            "fields": {
+              "labels": {
+                "data_type": "json",
+                "nullable": true
+              },
+              "name": {
+                "data_type": "string",
+                "enum_values": [
+                  "alpha",
+                  "bravo",
+                  "charlie",
+                  "delta",
+                  "echo"
+                ],
+                "required": true
+              },
+              "unit/si~v": {
+                "data_type": "string",
+                "nullable": true
+              }
+            },
+            "max_relation_values": 1000,
+            "held": [
+              "id"
+            ]
           },
           "sort": {
             "fields": {
@@ -1427,6 +2320,9 @@
             "default_page_size": 50,
             "max_page_size": 1000,
             "max_expand_rows": 500
+          },
+          "write": {
+            "max_rows": 500
           }
         }
       }
@@ -1438,16 +2334,30 @@
       },
       "response": {
         "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
         "content_type": "application/json",
         "body": {
           "schemas": [
             {
-              "version": 1,
+              "version": 2,
               "resource": "wire_items",
-              "revision": "e50486d588b0eea2ae33aaed2e05b2c6",
+              "revision": "ad5ed87e5868bc2a49d73b4f8536ca70",
               "key": [
                 "id"
               ],
+              "operations": [
+                "list",
+                "facets",
+                "get",
+                "create",
+                "replace",
+                "update",
+                "delete"
+              ],
+              "key_source": "client",
+              "tenancy": "none",
               "filter": {
                 "fields": {
                   "id": {
@@ -1461,6 +2371,9 @@
                       "ilike",
                       "in",
                       "nin"
+                    ],
+                    "writable": [
+                      "create"
                     ]
                   },
                   "labels": {
@@ -1474,6 +2387,11 @@
                       "exists",
                       "null",
                       "not_null"
+                    ],
+                    "writable": [
+                      "create",
+                      "replace",
+                      "update"
                     ]
                   },
                   "name": {
@@ -1484,6 +2402,11 @@
                       "ne",
                       "like",
                       "in"
+                    ],
+                    "writable": [
+                      "create",
+                      "replace",
+                      "update"
                     ],
                     "enum_values": [
                       "alpha",
@@ -1571,6 +2494,60 @@
                 "max_operations": 50,
                 "max_relation_values": 1000
               },
+              "create": {
+                "fields": {
+                  "id": {
+                    "data_type": "string",
+                    "required": true
+                  },
+                  "labels": {
+                    "data_type": "json",
+                    "nullable": true
+                  },
+                  "name": {
+                    "data_type": "string",
+                    "enum_values": [
+                      "alpha",
+                      "bravo",
+                      "charlie",
+                      "delta",
+                      "echo"
+                    ]
+                  },
+                  "unit/si~v": {
+                    "data_type": "string",
+                    "nullable": true
+                  }
+                },
+                "max_relation_values": 1000
+              },
+              "replace": {
+                "fields": {
+                  "labels": {
+                    "data_type": "json",
+                    "nullable": true
+                  },
+                  "name": {
+                    "data_type": "string",
+                    "enum_values": [
+                      "alpha",
+                      "bravo",
+                      "charlie",
+                      "delta",
+                      "echo"
+                    ],
+                    "required": true
+                  },
+                  "unit/si~v": {
+                    "data_type": "string",
+                    "nullable": true
+                  }
+                },
+                "max_relation_values": 1000,
+                "held": [
+                  "id"
+                ]
+              },
               "sort": {
                 "fields": {
                   "id": {},
@@ -1590,15 +2567,29 @@
                 "default_page_size": 50,
                 "max_page_size": 1000,
                 "max_expand_rows": 500
+              },
+              "write": {
+                "max_rows": 500
               }
             },
             {
-              "version": 1,
+              "version": 2,
               "resource": "wire_parts",
-              "revision": "632af38920996b45d923a08c8c18079e",
+              "revision": "5488b546a8ca5ffc250e9cf22ea277a9",
               "key": [
                 "id"
               ],
+              "operations": [
+                "list",
+                "facets",
+                "get",
+                "create",
+                "replace",
+                "update",
+                "delete"
+              ],
+              "key_source": "client",
+              "tenancy": "none",
               "filter": {
                 "fields": {
                   "id": {
@@ -1612,6 +2603,9 @@
                       "ilike",
                       "in",
                       "nin"
+                    ],
+                    "writable": [
+                      "create"
                     ]
                   },
                   "item_id": {
@@ -1651,6 +2645,19 @@
                 "max_operations": 50,
                 "max_relation_values": 1000
               },
+              "create": {
+                "fields": {
+                  "id": {
+                    "data_type": "string",
+                    "required": true
+                  }
+                },
+                "refused": [
+                  "item_id",
+                  "state"
+                ],
+                "max_relation_values": 1000
+              },
               "mask": {
                 "fields": [
                   "id",
@@ -1662,16 +2669,31 @@
                 "default_page_size": 50,
                 "max_page_size": 1000,
                 "max_expand_rows": 500
+              },
+              "write": {
+                "max_rows": 500
               }
             },
             {
-              "version": 1,
+              "version": 2,
               "resource": "wire_stock",
-              "revision": "78b226b3d203d34feceb93f60ab21f47",
+              "revision": "db3aa6c184675af3aab4f473e887c00c",
               "key": [
                 "warehouse_id",
                 "sku"
               ],
+              "operations": [
+                "list",
+                "facets",
+                "get",
+                "create",
+                "replace",
+                "update",
+                "delete",
+                "restore"
+              ],
+              "key_source": "client",
+              "tenancy": "none",
               "filter": {
                 "fields": {
                   "sku": {
@@ -1685,7 +2707,10 @@
                       "lte",
                       "in"
                     ],
-                    "indexed": true
+                    "indexed": true,
+                    "writable": [
+                      "create"
+                    ]
                   },
                   "warehouse_id": {
                     "name": "warehouse_id",
@@ -1698,7 +2723,10 @@
                       "lte",
                       "in"
                     ],
-                    "indexed": true
+                    "indexed": true,
+                    "writable": [
+                      "create"
+                    ]
                   }
                 }
               },
@@ -1715,6 +2743,37 @@
                 "max_operations": 50,
                 "max_relation_values": 1000
               },
+              "create": {
+                "fields": {
+                  "qty": {
+                    "data_type": "int",
+                    "number_kind": "int"
+                  },
+                  "sku": {
+                    "data_type": "string",
+                    "required": true
+                  },
+                  "warehouse_id": {
+                    "data_type": "string",
+                    "required": true
+                  }
+                },
+                "max_relation_values": 1000
+              },
+              "replace": {
+                "fields": {
+                  "qty": {
+                    "data_type": "int",
+                    "number_kind": "int",
+                    "required": true
+                  }
+                },
+                "max_relation_values": 1000,
+                "held": [
+                  "sku",
+                  "warehouse_id"
+                ]
+              },
               "mask": {
                 "fields": [
                   "qty",
@@ -1726,6 +2785,9 @@
                 "default_page_size": 50,
                 "max_page_size": 1000,
                 "max_expand_rows": 500
+              },
+              "write": {
+                "max_rows": 500
               }
             }
           ]

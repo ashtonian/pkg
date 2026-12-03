@@ -3,6 +3,7 @@
 package quarry_test
 
 import (
+	"errors"
 	"net/url"
 	"strings"
 	"testing"
@@ -73,7 +74,7 @@ func TestDeclaredRelations_Refuse(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := r.Devices.ParseList(url.Values{filter.ParamFilter: {tc.filter}})
-			var pe *core.ParseError
+			var pe *core.Error
 			require.ErrorAs(t, err, &pe)
 			assert.Equal(t, tc.code, pe.Code, pe.Message)
 		})
@@ -88,26 +89,216 @@ func TestDeclaredRelations_Refuse(t *testing.T) {
 	assert.ErrorIs(t, err, filter.ErrRelatedPolicyRequired, "a policy-scoped relation needs the target's policy")
 }
 
-func TestRelate_RefusesBadDeclarations(t *testing.T) {
-	commands := quarry.MustNew[quarrytest.RelCommand](onPostgres, "commands", quarry.TenantColumn("tenant_id"))
+// NewModel checks a relation's names and columns against both definitions,
+// with no provider.
+func TestNewModel_RefusesBadRelations(t *testing.T) {
+	commands := quarry.MustDefine[quarrytest.RelCommand]("commands", quarry.TenantColumn("tenant_id"))
+	devices := quarry.MustDefine[quarrytest.RelDevice]("devices", quarry.TenantColumn("tenant_id"))
 	for name, tc := range map[string]struct {
 		relName string
 		rel     quarry.Relation
+		want    string
 	}{
-		"unknown foreign key":     {"commands", quarry.HasMany(commands, "devise_id")},
-		"unknown owner column":    {"commands", quarry.HasMany(commands, "device_id", quarry.References("nope"))},
-		"unknown belongs-to key":  {"command", quarry.BelongsTo(commands, "type_id", quarry.References("nope"))},
-		"existing field":          {"name", quarry.HasMany(commands, "device_id")},
-		"system field":            {"tenant_id", quarry.HasMany(commands, "device_id")},
-		"not an identifier":       {"my commands", quarry.HasMany(commands, "device_id")},
-		"pair table identifiers":  {"tags", quarry.ManyToMany(commands, quarry.Through("pairs", "device id", "tag_id"))},
-		"references on a pairing": {"tags", quarry.ManyToMany(commands, quarry.Through("pairs", "device_id", "tag_id"), quarry.References("id"))},
+		"unknown foreign key":     {"commands", quarry.HasMany(commands, "devise_id"), `foreign key "devise_id" is not a column of commands`},
+		"unknown owner column":    {"commands", quarry.HasMany(commands, "device_id", quarry.References("nope")), `references "nope", which is not a column of devices`},
+		"unknown belongs-to key":  {"command", quarry.BelongsTo(commands, "type_id", quarry.References("nope")), `references "nope", which is not a column of commands`},
+		"existing field":          {"name", quarry.HasMany(commands, "device_id"), `relation "name" names an existing field`},
+		"system field":            {"tenant_id", quarry.HasMany(commands, "device_id"), `relation "tenant_id" names a system field`},
+		"not an identifier":       {"my commands", quarry.HasMany(commands, "device_id"), `relation name "my commands" is not an identifier`},
+		"pair table identifiers":  {"tags", quarry.ManyToMany(commands, quarry.Through("pairs", "device id", "tag_id")), `pair table "pairs", (device id), (tag_id) must be identifiers`},
+		"references on a pairing": {"tags", quarry.ManyToMany(commands, quarry.Through("pairs", "device_id", "tag_id"), quarry.References("id")), "a many-to-many references both keys; References does not apply"},
+		"no target":               {"commands", quarry.HasMany(nil, "device_id"), `relation "commands" has no target`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			devices := quarry.MustNew[quarrytest.RelDevice](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
-			assert.Error(t, devices.Relate(tc.relName, tc.rel))
+			_, err := quarry.NewModel(quarry.Related(devices, tc.relName, tc.rel))
+			require.ErrorContains(t, err, "quarry: devices: ")
+			assert.ErrorContains(t, err, tc.want)
 		})
 	}
+	_, err := quarry.NewModel(quarry.Related(nil, "commands", quarry.HasMany(commands, "device_id")))
+	assert.EqualError(t, err, `quarry: relation "commands" has no owner`)
+}
+
+// OnDelete is a has-many's: a belongs-to's owner holds the foreign key,
+// and a hard delete removes a many-to-many's pairs. SetNull needs a
+// foreign key that holds NULL, and a rule is one of the four.
+func TestNewModel_RefusesADeleteRuleItCannotCarryOut(t *testing.T) {
+	commands := quarry.MustDefine[quarrytest.RelCommand]("commands", quarry.TenantColumn("tenant_id"))
+	devices := quarry.MustDefine[quarrytest.RelDevice]("devices", quarry.TenantColumn("tenant_id"))
+	for name, tc := range map[string]struct {
+		relName string
+		rel     quarry.Relation
+		want    string
+	}{
+		"a rule of a belongs-to": {"command", quarry.BelongsTo(commands, "type_id", quarry.OnDelete(quarry.Cascade)), "a belongs-to's owner is the row holding the foreign key"},
+		"a rule of a many-to-many": {"pairs", quarry.ManyToMany(commands, quarry.Through("device_commands", "device_id", "command_id"), quarry.OnDelete(quarry.Cascade)),
+			"a hard delete removes a Writable many-to-many's pairs"},
+		"set null over a foreign key that holds none": {"commands", quarry.HasMany(commands, "device_id", quarry.OnDelete(quarry.SetNull)),
+			`OnDelete(SetNull) sets foreign key "device_id" of commands to NULL, which string cannot hold`},
+		"no rule": {"commands", quarry.HasMany(commands, "device_id", quarry.OnDelete(quarry.DeleteRule(9))), "is no rule: Restrict, Cascade, SetNull or Orphan"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := quarry.NewModel(quarry.Related(devices, tc.relName, tc.rel))
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+	typesDef := quarry.MustDefine[quarrytest.RelDevice]("device_types", quarry.TenantColumn("tenant_id"))
+	model, err := quarry.NewModel(
+		quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", quarry.OnDelete(quarry.Cascade))),
+		quarry.Related(devices, "history", quarry.HasMany(commands, "device_id", quarry.OnDelete(quarry.Orphan))),
+		quarry.Related(typesDef, "devices", quarry.HasMany(devices, "type_id", quarry.OnDelete(quarry.SetNull))),
+		quarry.Related(typesDef, "restricted", quarry.HasMany(devices, "type_id")),
+	)
+	require.NoError(t, err, "Orphan over a foreign key that holds no NULL, SetNull over one that holds NULL")
+	bound := quarrytest.BindModel(t, model, onPostgres)
+	assert.Equal(t, core.DeleteCascade, quarry.Of(bound, devices).FilterSchema().Fields["commands"].Relation.OnDelete)
+	restricted := quarry.Of(bound, typesDef).FilterSchema().Fields["restricted"].Relation
+	assert.Equal(t, core.DeleteRestrict, restricted.OnDelete, "the default")
+	assert.False(t, restricted.OnDeleteDeclared)
+}
+
+// Unenforced is a belongs-to's, the counterpart of a has-many's
+// OnDelete(Orphan). An enforced belongs-to references a key a foreign key
+// can: the target's key or a unique constraint it declares. A has-many
+// over the same columns pairs with it, and the two agree on whether the
+// schema enforces their foreign key.
+func TestNewModel_HoldsABelongsToToItsForeignKey(t *testing.T) {
+	devices := quarry.MustDefine[quarrytest.RelDevice]("devices", quarry.TenantColumn("tenant_id"))
+	commands := quarry.MustDefine[quarrytest.RelCommand]("commands", quarry.TenantColumn("tenant_id"))
+	named := quarry.MustDefine[quarrytest.RelDevice]("devices", quarry.TenantColumn("tenant_id"), quarry.Unique("devices_name", "name"))
+	inverse := func(onDelete ...quarry.RelationOption) quarry.ModelRelation {
+		related := quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", onDelete...))
+		return related
+	}
+	for name, tc := range map[string]struct {
+		rels []quarry.ModelRelation
+		want string
+	}{
+		"Unenforced on a has-many": {
+			rels: []quarry.ModelRelation{inverse(quarry.Unenforced())},
+			want: `quarry: devices: relation "commands": Unenforced declares a belongs-to the schema holds no foreign key of; a has-many declares OnDelete(Orphan)`,
+		},
+		"Unenforced on a many-to-many": {
+			rels: []quarry.ModelRelation{quarry.Related(devices, "pairs", quarry.ManyToMany(commands, quarry.Through("device_commands", "device_id", "command_id"), quarry.Unenforced()))},
+			want: `quarry: devices: relation "pairs": Unenforced declares a belongs-to the schema holds no foreign key of; quarry writes a many-to-many's pairs`,
+		},
+		"an enforced belongs-to of a column no constraint holds unique": {
+			rels: []quarry.ModelRelation{quarry.Related(commands, "device", quarry.BelongsTo(devices, "status", quarry.References("name")))},
+			want: `quarry: commands: relation "device" references devices (name), which is neither its key nor a unique constraint it declares (Unique); a foreign key references a unique key: declare it, or declare the relation Unenforced`,
+		},
+		"an enforced belongs-to and an Orphan has-many": {
+			rels: []quarry.ModelRelation{quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id")), inverse(quarry.OnDelete(quarry.Orphan))},
+			want: `quarry: commands: relation "device" is enforced, and devices's has-many "commands" over its columns declares OnDelete(Orphan), a relation the schema enforces no foreign key of: declare the belongs-to Unenforced, or the has-many's OnDelete as the foreign key carries it out`,
+		},
+		"an Unenforced belongs-to and the default has-many": {
+			rels: []quarry.ModelRelation{inverse(), quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id", quarry.Unenforced()))},
+			want: `quarry: commands: relation "device" is Unenforced, and devices's has-many "commands" over its columns declares OnDelete(Restrict), which a foreign key carries out: declare the has-many OnDelete(Orphan), or the belongs-to enforced`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := quarry.NewModel(tc.rels...)
+			require.EqualError(t, err, tc.want)
+		})
+	}
+
+	for name, rels := range map[string][]quarry.ModelRelation{
+		"an Unenforced belongs-to of a column no constraint holds unique": {quarry.Related(commands, "device", quarry.BelongsTo(devices, "status", quarry.References("name"), quarry.Unenforced()))},
+		"an enforced belongs-to of a declared unique constraint":          {quarry.Related(commands, "device", quarry.BelongsTo(named, "status", quarry.References("name")))},
+		"an Unenforced belongs-to and an Orphan has-many":                 {quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id", quarry.Unenforced())), inverse(quarry.OnDelete(quarry.Orphan))},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := quarry.NewModel(rels...)
+			require.NoError(t, err)
+		})
+	}
+
+	model, err := quarry.NewModel(quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id")), inverse(quarry.OnDelete(quarry.Cascade)))
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, onPostgres)
+	device := quarry.Of(bound, commands).FilterSchema().Fields["device"].Relation
+	assert.True(t, device.Inverse, "the has-many over its columns is its inverse")
+	assert.False(t, device.Unenforced)
+	alone, err := quarry.NewModel(quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id")))
+	require.NoError(t, err)
+	bound = quarrytest.BindModel(t, alone, onPostgres)
+	assert.False(t, quarry.Of(bound, commands).FilterSchema().Fields["device"].Relation.Inverse, "no has-many")
+}
+
+type hiddenRegionOwner struct {
+	ID       string `json:"id"       db:"id"       quarry:"filter,sort"`
+	Region   string `json:"-"        db:"region"`
+	Notes    string `json:"notes"    db:"notes"    quarry:"patch"`
+	DeviceID string `json:"device_id" db:"device_id" quarry:"filter"`
+}
+
+// NewModel refuses an option the relation's kind or keys cannot honour,
+// and a name or a membership that would change what the owner already
+// declares.
+func TestNewModel_RefusesWhatTheRelationCannotCarry(t *testing.T) {
+	devices := quarry.MustDefine[quarrytest.RelDevice]("devices", quarry.TenantColumn("tenant_id"))
+	commands := quarry.MustDefine[quarrytest.RelCommand]("commands", quarry.TenantColumn("tenant_id"))
+	untenanted := quarry.MustDefine[quarrytest.UntenantedDevice]("devices")
+	tags := quarry.MustDefine[quarrytest.UntenantedTag]("tags")
+	owners := quarry.MustDefine[hiddenRegionOwner]("owners")
+	addExtra := func(s quarry.Schemas) error {
+		err := s.Patch.AddPath("/extra", &patch.PathSchema{AllowedOps: []patch.PatchOp{patch.PatchOpReplace}, DataType: core.FieldTypeString, SQLColumn: "notes"})
+		return err
+	}
+	extended := quarry.MustDefine[hiddenRegionOwner]("owners", quarry.CustomizeSchemas(addExtra))
+	tenantPairs := quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}
+	for _, tt := range []struct {
+		name string
+		rel  quarry.ModelRelation
+		want string
+	}{
+		{"a name server policies resolve", quarry.Related(owners, "region", quarry.HasMany(commands, "device_id")),
+			`quarry: owners: relation "region" is a name server policies resolve`},
+		{"an include of a belongs-to", quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id", quarry.Includable())),
+			`quarry: commands: relation "device": a belongs-to's key is the owner's foreign key; it is not included`},
+		{"a facet of a belongs-to", quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id", quarry.Facetable())),
+			`quarry: commands: relation "device": a facet counts owners per key of a relation on the owner's key`},
+		{"a facet on another owner column", quarry.Related(devices, "named", quarry.HasMany(commands, "device_id", quarry.References("name"), quarry.Facetable())),
+			`quarry: devices: relation "named": a facet counts owners per key of a relation on the owner's key`},
+		{"a written has-many", quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", quarry.Writable())),
+			`quarry: devices: relation "commands": only a many-to-many's membership is written through its owner`},
+		{"a pair tenant column that is no identifier", quarry.Related(untenanted, "tags", quarry.ManyToMany(tags, quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant id"})),
+			`quarry: devices: relation "tags": pair tenant column "tenant id" is not an identifier`},
+		{"a written pair tenant neither side holds", quarry.Related(untenanted, "tags", quarry.ManyToMany(tags, tenantPairs, quarry.Writable())),
+			`quarry: devices: relation "tags": the pair table's tenant cannot be taken from the owner or the target`},
+		{"a name a patchable column's policies resolve", quarry.Related(owners, "notes", quarry.ManyToMany(tags, quarry.Through("owner_notes", "owner_id", "tag_id"), quarry.Writable())),
+			`quarry: owners: relation "notes" is a name server policies resolve`},
+		{"a membership over a patch path", quarry.Related(extended, "extra", quarry.ManyToMany(tags, quarry.Through("owner_extras", "owner_id", "tag_id"), quarry.Writable())),
+			`quarry: owners: relation "extra" names an existing patch path`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := quarry.NewModel(tt.rel)
+			assert.ErrorContains(t, err, tt.want)
+		})
+	}
+}
+
+type floatKeyedReading struct {
+	ID       float32 `json:"id"        db:"id"        quarry:"filter,sort"`
+	DeviceID int     `json:"device_id" db:"device_id" quarry:"filter"`
+}
+
+// What the provider's dialect decides is Bind's: a relation facet keyed by
+// a type the dialect renders no key for builds a model and is refused where
+// the model is bound, naming the relation.
+func TestModelBind_RefusesARelationFacetTheDialectCannotKey(t *testing.T) {
+	devices := quarry.MustDefine[quarrytest.UntenantedDevice]("devices")
+	readings := quarry.MustDefine[floatKeyedReading]("readings")
+	model, err := quarry.NewModel(quarry.Related(devices, "readings", quarry.HasMany(readings, "device_id", quarry.Facetable())))
+	require.NoError(t, err)
+
+	cockroach := providertest.Compile(filter.CockroachDialect{})
+	_, err = model.Bind(cockroach)
+	require.ErrorIs(t, err, quarry.ErrUnsupported)
+	unsupported, ok := errors.AsType[*quarry.UnsupportedError](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, "the facets the schema declares", unsupported.Capability)
+	require.ErrorContains(t, err, "quarry: devices: the cockroachdb provider does not support the facets the schema declares: facet readings: float32 values")
+	quarrytest.BindModel(t, model, onPostgres)
 }
 
 type keyedLine struct {
@@ -147,9 +338,10 @@ type taggedDocs struct {
 // A relation correlates on scalar keys of any type, each column compared
 // as a filter compares its type. A document has no equality to join by,
 // and paired columns of two types no comparison.
-func TestRelate_CorrelatesOnScalarKeys(t *testing.T) {
-	tiers := quarry.MustNew[keyedTier](onPostgres, "tiers")
-	notes := quarry.MustNew[keyedNote](onPostgres, "notes")
+func TestNewModel_CorrelatesOnScalarKeys(t *testing.T) {
+	tiers := quarry.MustDefine[keyedTier]("tiers")
+	notes := quarry.MustDefine[keyedNote]("notes")
+	lines := quarry.MustDefine[keyedLine]("lines")
 	for name, tc := range map[string]struct {
 		relName string
 		rel     quarry.Relation
@@ -169,10 +361,10 @@ func TestRelate_CorrelatesOnScalarKeys(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			lines := quarry.MustNew[keyedLine](onPostgres, "lines")
-			err := lines.Relate(tc.relName, tc.rel)
+			model, err := quarry.NewModel(quarry.Related(lines, tc.relName, tc.rel))
 			if tc.want == "" {
-				assert.NoError(t, err)
+				require.NoError(t, err)
+				quarrytest.BindModel(t, model, onPostgres)
 				return
 			}
 			assert.ErrorContains(t, err, tc.want)
@@ -207,12 +399,13 @@ func TestDeclaredRelations_EveryEntryReachesOnlyVisibleRows(t *testing.T) {
 
 // A relation's label and description reach schema discovery as a column's
 // tags do.
-func TestRelate_DescribeReachesDiscovery(t *testing.T) {
-	commands := quarry.MustNew[quarrytest.RelCommand](onPostgres, "commands", quarry.TenantColumn("tenant_id"))
-	devices := quarry.MustNew[quarrytest.RelDevice](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
-	devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Describe("Commands", "Commands sent to the device")))
+func TestRelated_DescribeReachesDiscovery(t *testing.T) {
+	commands := quarry.MustDefine[quarrytest.RelCommand]("commands", quarry.TenantColumn("tenant_id"))
+	devices := quarry.MustDefine[quarrytest.RelDevice]("devices", quarry.TenantColumn("tenant_id"))
+	model := quarry.MustModel(quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", quarry.Describe("Commands", "Commands sent to the device"))))
+	bound := quarrytest.BindModel(t, model, onPostgres)
 	reg := quarry.NewSchemaRegistry()
-	require.NoError(t, quarry.RegisterResource(reg, devices))
+	require.NoError(t, quarry.RegisterResource(reg, quarry.Of(bound, devices)))
 
 	f := reg.SchemaFor("devices").Filter.Fields["commands"]
 	require.NotNil(t, f)
@@ -220,13 +413,13 @@ func TestRelate_DescribeReachesDiscovery(t *testing.T) {
 	assert.Equal(t, "Commands sent to the device", f.Description)
 }
 
-func crResources(t *testing.T) (*quarry.Resource[quarrytest.CrStock], *quarry.Resource[quarrytest.CrMove], *quarry.Resource[quarrytest.CrTag]) {
+func crDefinitions(t *testing.T) (*quarry.Definition[quarrytest.CrStock], *quarry.Definition[quarrytest.CrMove], *quarry.Definition[quarrytest.CrTag]) {
 	t.Helper()
-	stock, err := quarry.New[quarrytest.CrStock](onSQLite, "cr_stock", quarry.PrimaryKey("warehouse_id", "sku"))
+	stock, err := quarry.Define[quarrytest.CrStock]("cr_stock", quarry.PrimaryKey("warehouse_id", "sku"))
 	require.NoError(t, err)
-	moves, err := quarry.New[quarrytest.CrMove](onSQLite, "cr_moves")
+	moves, err := quarry.Define[quarrytest.CrMove]("cr_moves")
 	require.NoError(t, err)
-	tags, err := quarry.New[quarrytest.CrTag](onSQLite, "cr_tags")
+	tags, err := quarry.Define[quarrytest.CrTag]("cr_tags")
 	require.NoError(t, err)
 	return stock, moves, tags
 }
@@ -234,18 +427,18 @@ func crResources(t *testing.T) (*quarry.Resource[quarrytest.CrStock], *quarry.Re
 // A relation's columns pair by position with the key they hold: as many,
 // each named once, each a column of its table holding the same kind of key
 // as its pair. Errors name the relation and the columns.
-func TestRelate_CompositeKeyDeclarations(t *testing.T) {
+func TestNewModel_CompositeKeyDeclarations(t *testing.T) {
 	key := []string{"warehouse_id", "sku"}
 	for _, tt := range []struct {
 		name    string
 		owner   string
-		rel     func(stock *quarry.Resource[quarrytest.CrStock], moves *quarry.Resource[quarrytest.CrMove], tags *quarry.Resource[quarrytest.CrTag]) quarry.Relation
+		rel     func(stock *quarry.Definition[quarrytest.CrStock], moves *quarry.Definition[quarrytest.CrMove], tags *quarry.Definition[quarrytest.CrTag]) quarry.Relation
 		wantErr string
 	}{
 		{
 			name:  "has-many on the owner's key",
 			owner: "stock",
-			rel: func(_ *quarry.Resource[quarrytest.CrStock], moves *quarry.Resource[quarrytest.CrMove], _ *quarry.Resource[quarrytest.CrTag]) quarry.Relation {
+			rel: func(_ *quarry.Definition[quarrytest.CrStock], moves *quarry.Definition[quarrytest.CrMove], _ *quarry.Definition[quarrytest.CrTag]) quarry.Relation {
 				rel := quarry.HasMany(moves, key, quarry.Includable(), quarry.Facetable())
 				return rel
 			},
@@ -253,7 +446,7 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 		{
 			name:  "belongs-to the target's key",
 			owner: "moves",
-			rel: func(stock *quarry.Resource[quarrytest.CrStock], _ *quarry.Resource[quarrytest.CrMove], _ *quarry.Resource[quarrytest.CrTag]) quarry.Relation {
+			rel: func(stock *quarry.Definition[quarrytest.CrStock], _ *quarry.Definition[quarrytest.CrMove], _ *quarry.Definition[quarrytest.CrTag]) quarry.Relation {
 				rel := quarry.BelongsTo(stock, key)
 				return rel
 			},
@@ -261,7 +454,7 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 		{
 			name:  "many-to-many from the key",
 			owner: "stock",
-			rel: func(_ *quarry.Resource[quarrytest.CrStock], _ *quarry.Resource[quarrytest.CrMove], tags *quarry.Resource[quarrytest.CrTag]) quarry.Relation {
+			rel: func(_ *quarry.Definition[quarrytest.CrStock], _ *quarry.Definition[quarrytest.CrMove], tags *quarry.Definition[quarrytest.CrTag]) quarry.Relation {
 				rel := quarry.ManyToMany(tags, quarry.Through("cr_stock_tags", key, "tag_id"), quarry.Includable(), quarry.Facetable(), quarry.Writable())
 				return rel
 			},
@@ -269,7 +462,7 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 		{
 			name:  "many-to-many to the key",
 			owner: "tags",
-			rel: func(stock *quarry.Resource[quarrytest.CrStock], _ *quarry.Resource[quarrytest.CrMove], _ *quarry.Resource[quarrytest.CrTag]) quarry.Relation {
+			rel: func(stock *quarry.Definition[quarrytest.CrStock], _ *quarry.Definition[quarrytest.CrMove], _ *quarry.Definition[quarrytest.CrTag]) quarry.Relation {
 				rel := quarry.ManyToMany(stock, quarry.Through("cr_stock_tags", "tag_id", key), quarry.Includable(), quarry.Facetable(), quarry.Writable())
 				return rel
 			},
@@ -277,16 +470,34 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 		{
 			name:  "has-many foreign key shorter than the key",
 			owner: "stock",
-			rel: func(_ *quarry.Resource[quarrytest.CrStock], moves *quarry.Resource[quarrytest.CrMove], _ *quarry.Resource[quarrytest.CrTag]) quarry.Relation {
+			rel: func(_ *quarry.Definition[quarrytest.CrStock], moves *quarry.Definition[quarrytest.CrMove], _ *quarry.Definition[quarrytest.CrTag]) quarry.Relation {
 				rel := quarry.HasMany(moves, "sku")
 				return rel
 			},
 			wantErr: `relation "rel": foreign key (sku) pairs by position with cr_stock's key (warehouse_id, sku), so it names as many columns`,
 		},
 		{
+			name:  "foreign key naming no column",
+			owner: "moves",
+			rel: func(stock *quarry.Definition[quarrytest.CrStock], _ *quarry.Definition[quarrytest.CrMove], _ *quarry.Definition[quarrytest.CrTag]) quarry.Relation {
+				rel := quarry.BelongsTo(stock, []string{})
+				return rel
+			},
+			wantErr: `relation "rel": foreign key names no column`,
+		},
+		{
+			name:  "pair table target naming no column",
+			owner: "stock",
+			rel: func(_ *quarry.Definition[quarrytest.CrStock], _ *quarry.Definition[quarrytest.CrMove], tags *quarry.Definition[quarrytest.CrTag]) quarry.Relation {
+				rel := quarry.ManyToMany(tags, quarry.Through("cr_stock_tags", key, []string{}))
+				return rel
+			},
+			wantErr: "pair table cr_stock_tags's target names no column",
+		},
+		{
 			name:  "belongs-to foreign key naming a column twice",
 			owner: "moves",
-			rel: func(stock *quarry.Resource[quarrytest.CrStock], _ *quarry.Resource[quarrytest.CrMove], _ *quarry.Resource[quarrytest.CrTag]) quarry.Relation {
+			rel: func(stock *quarry.Definition[quarrytest.CrStock], _ *quarry.Definition[quarrytest.CrMove], _ *quarry.Definition[quarrytest.CrTag]) quarry.Relation {
 				rel := quarry.BelongsTo(stock, []string{"sku", "sku"})
 				return rel
 			},
@@ -295,7 +506,7 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 		{
 			name:  "paired columns of different key kinds",
 			owner: "moves",
-			rel: func(stock *quarry.Resource[quarrytest.CrStock], _ *quarry.Resource[quarrytest.CrMove], _ *quarry.Resource[quarrytest.CrTag]) quarry.Relation {
+			rel: func(stock *quarry.Definition[quarrytest.CrStock], _ *quarry.Definition[quarrytest.CrMove], _ *quarry.Definition[quarrytest.CrTag]) quarry.Relation {
 				rel := quarry.BelongsTo(stock, []string{"code", "sku"})
 				return rel
 			},
@@ -304,7 +515,7 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 		{
 			name:  "unknown foreign key column",
 			owner: "stock",
-			rel: func(_ *quarry.Resource[quarrytest.CrStock], moves *quarry.Resource[quarrytest.CrMove], _ *quarry.Resource[quarrytest.CrTag]) quarry.Relation {
+			rel: func(_ *quarry.Definition[quarrytest.CrStock], moves *quarry.Definition[quarrytest.CrMove], _ *quarry.Definition[quarrytest.CrTag]) quarry.Relation {
 				rel := quarry.HasMany(moves, []string{"warehouse_id", "skew"})
 				return rel
 			},
@@ -313,7 +524,7 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 		{
 			name:  "pair table source shorter than the owner's key",
 			owner: "stock",
-			rel: func(_ *quarry.Resource[quarrytest.CrStock], _ *quarry.Resource[quarrytest.CrMove], tags *quarry.Resource[quarrytest.CrTag]) quarry.Relation {
+			rel: func(_ *quarry.Definition[quarrytest.CrStock], _ *quarry.Definition[quarrytest.CrMove], tags *quarry.Definition[quarrytest.CrTag]) quarry.Relation {
 				rel := quarry.ManyToMany(tags, quarry.Through("cr_stock_tags", "stock_id", "tag_id"))
 				return rel
 			},
@@ -322,7 +533,7 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 		{
 			name:  "pair table target longer than the target's key",
 			owner: "stock",
-			rel: func(_ *quarry.Resource[quarrytest.CrStock], _ *quarry.Resource[quarrytest.CrMove], tags *quarry.Resource[quarrytest.CrTag]) quarry.Relation {
+			rel: func(_ *quarry.Definition[quarrytest.CrStock], _ *quarry.Definition[quarrytest.CrMove], tags *quarry.Definition[quarrytest.CrTag]) quarry.Relation {
 				rel := quarry.ManyToMany(tags, quarry.Through("cr_stock_tags", key, []string{"tag_id", "kind"}))
 				return rel
 			},
@@ -331,7 +542,7 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 		{
 			name:  "include on another owner column",
 			owner: "stock",
-			rel: func(_ *quarry.Resource[quarrytest.CrStock], moves *quarry.Resource[quarrytest.CrMove], _ *quarry.Resource[quarrytest.CrTag]) quarry.Relation {
+			rel: func(_ *quarry.Definition[quarrytest.CrStock], moves *quarry.Definition[quarrytest.CrMove], _ *quarry.Definition[quarrytest.CrTag]) quarry.Relation {
 				rel := quarry.HasMany(moves, "sku", quarry.References("sku"), quarry.Includable())
 				return rel
 			},
@@ -339,13 +550,13 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			stock, moves, tags := crResources(t)
-			owners := map[string]interface {
-				Relate(string, quarry.Relation) error
-			}{"stock": stock, "moves": moves, "tags": tags}
-			err := owners[tt.owner].Relate("rel", tt.rel(stock, moves, tags))
+			stock, moves, tags := crDefinitions(t)
+			owners := map[string]quarry.AnyDefinition{"stock": stock, "moves": moves, "tags": tags}
+			rel := tt.rel(stock, moves, tags)
+			model, err := quarry.NewModel(quarry.Related(owners[tt.owner], "rel", rel))
 			if tt.wantErr == "" {
-				assert.NoError(t, err)
+				require.NoError(t, err)
+				quarrytest.BindModel(t, model, onSQLite)
 				return
 			}
 			assert.ErrorContains(t, err, tt.wantErr)
@@ -356,10 +567,15 @@ func TestRelate_CompositeKeyDeclarations(t *testing.T) {
 // A relation to a key of several columns names no one value: its field
 // takes the NULL tests and the relation predicates, not a key comparison,
 // and the schema document lists its operators so.
-func TestRelate_CompositeTargetField(t *testing.T) {
-	stock, moves, tags := crResources(t)
-	require.NoError(t, moves.Relate("stock", quarry.BelongsTo(stock, []string{"warehouse_id", "sku"})))
-	require.NoError(t, tags.Relate("stock", quarry.ManyToMany(stock, quarry.Through("cr_stock_tags", "tag_id", []string{"warehouse_id", "sku"}), quarry.Indexed())))
+func TestRelated_CompositeTargetField(t *testing.T) {
+	stock, movesDef, tagsDef := crDefinitions(t)
+	model := quarry.MustModel(
+		quarry.Related(movesDef, "stock", quarry.BelongsTo(stock, []string{"warehouse_id", "sku"})),
+		quarry.Related(tagsDef, "stock", quarry.ManyToMany(stock, quarry.Through("cr_stock_tags", "tag_id", []string{"warehouse_id", "sku"}), quarry.Indexed())),
+	)
+	bound := quarrytest.BindModel(t, model, onSQLite)
+	moves := quarry.Of(bound, movesDef)
+	tags := quarry.Of(bound, tagsDef)
 
 	for _, doc := range []string{
 		`{"stock":{"$is":{"name":"bolt"}}}`,
@@ -391,9 +607,11 @@ func TestRelate_CompositeTargetField(t *testing.T) {
 // A membership whose target key has several columns takes each key as an
 // array of a value per column, each normalized as its column, and a repeat
 // once; the schema document describes each column.
-func TestRelate_CompositeMembership(t *testing.T) {
-	stock, _, tags := crResources(t)
-	require.NoError(t, tags.Relate("stock", quarry.ManyToMany(stock, quarry.Through("cr_stock_tags", "tag_id", []string{"warehouse_id", "sku"}), quarry.Writable())))
+func TestRelated_CompositeMembership(t *testing.T) {
+	stock, _, tagsDef := crDefinitions(t)
+	model := quarry.MustModel(quarry.Related(tagsDef, "stock", quarry.ManyToMany(stock, quarry.Through("cr_stock_tags", "tag_id", []string{"warehouse_id", "sku"}), quarry.Writable())))
+	bound := quarrytest.BindModel(t, model, onSQLite)
+	tags := quarry.Of(bound, tagsDef)
 
 	parsed, err := tags.ParseMergePatch([]byte(`{"stock":[[1,"a"],[1,"a"],[2,"b"]]}`))
 	require.NoError(t, err)
@@ -491,36 +709,38 @@ func TestRelationTag_CompositeTargetRefusals(t *testing.T) {
 	assert.NoError(t, err, "every NULL test asks whether the owner has pairs")
 }
 
-// A relation joins tables of one database: its target is built on the
-// owner's provider, not on another of any kind, and a refused relation
-// leaves the owner as it was.
-func TestRelate_RefusesATargetOnAnotherProvider(t *testing.T) {
-	for name, target := range map[string]*quarry.Provider{
-		"another kind of provider":   onSQLite,
-		"another database of a kind": providertest.Compile(filter.PostgresDialect{}),
-	} {
-		t.Run(name, func(t *testing.T) {
-			devices := quarry.MustNew[quarrytest.UntenantedDevice](onPostgres, "devices")
-			commands := quarry.MustNew[quarrytest.UntenantedCommand](target, "commands")
-			err := devices.Relate("commands", quarry.HasMany(commands, "device_id"))
-			require.ErrorIs(t, err, quarry.ErrProviderMismatch)
-			require.ErrorContains(t, err, `quarry: devices: relation "commands": target commands`)
-			assert.NotContains(t, devices.FilterSchema().Fields, "commands")
-
-			own := quarry.MustNew[quarrytest.UntenantedCommand](onPostgres, "commands")
-			require.NoError(t, devices.Relate("commands", quarry.HasMany(own, "device_id")))
-		})
-	}
-}
-
 // A belongs-to resolves its foreign key as the owner's own filter on that
 // column does, column mapper included.
-func TestRelate_CorrelatesThroughTheOwnersMappedField(t *testing.T) {
+func TestRelated_CorrelatesThroughTheOwnersMappedField(t *testing.T) {
 	type mappedMember struct {
 		ID     string `json:"id"      db:"id"      quarry:"filter,sort"`
 		TeamID string `json:"team_id" db:"team_id" quarry:"filter"`
 	}
-	members := quarry.MustNew[mappedMember](onSQLite, "members", mappedColumns())
-	members.MustRelate("team", quarry.BelongsTo(quarry.MustNew[team](onSQLite, "teams"), "team_id"))
+	membersDef := quarry.MustDefine[mappedMember]("members", mappedColumns())
+	teams := quarry.MustDefine[team]("teams")
+	model := quarry.MustModel(quarry.Related(membersDef, "team", quarry.BelongsTo(teams, "team_id")))
+	bound := quarrytest.BindModel(t, model, onSQLite)
+	members := quarry.Of(bound, membersDef)
 	assert.Equal(t, "(members.team_id)", members.FilterSchema().Fields["team"].RelatedBy[0].Expr)
+}
+
+// A server reads the related keys of a has-many or many-to-many on the
+// owner's key whether or not clients may include it; a relation on another
+// owner column, a belongs-to and a name that is no relation are refused
+// before anything is read.
+func TestCheckIncludeKeys_ReadsWhatAnIncludeGroups(t *testing.T) {
+	stockDef, movesDef, _ := crDefinitions(t)
+	model := quarry.MustModel(
+		quarry.Related(stockDef, "moves", quarry.HasMany(movesDef, []string{"warehouse_id", "sku"})),
+		quarry.Related(stockDef, "by_sku", quarry.HasMany(movesDef, "sku", quarry.References("sku"))),
+		quarry.Related(movesDef, "stock", quarry.BelongsTo(stockDef, []string{"warehouse_id", "sku"})),
+	)
+	bound := quarrytest.BindModel(t, model, onSQLite)
+	stock := quarry.Of(bound, stockDef)
+	moves := quarry.Of(bound, movesDef)
+
+	require.NoError(t, stock.CheckIncludeKeys("moves"), "a relation clients may not include")
+	require.ErrorContains(t, stock.CheckIncludeKeys("by_sku"), `"by_sku" correlates on sku, and an include groups related keys by the owner's key (warehouse_id, sku)`)
+	require.ErrorContains(t, moves.CheckIncludeKeys("stock"), `"stock" is a belongs-to`)
+	assert.ErrorContains(t, stock.CheckIncludeKeys("moves", "nope"), `"nope" is no relation of the resource`)
 }

@@ -12,10 +12,12 @@ import (
 
 // Step is one statement a provider sends, a stage of the request Send
 // was given (backend.Request.Start): page, count, facets, include,
-// expand, query, current, conflict, lock, owner, relations or reread, or a
-// snapshot's begin, snapshot (its transaction's check) or commit. The
-// provider reports a failed step as quarry.StatementFailed(op.Table,
-// step.Name, step.Relation, err).
+// expand, query, current, conflict, lock, owner, relations, reread, insert
+// or delete, or a snapshot's begin, snapshot (its transaction's check) or
+// commit. The provider reports a failed step as
+// quarry.StatementFailed(op.Table, step.Name, step.Relation, err), err
+// reported as step's Violation reports it where the provider finds a
+// constraint violation in it (Violated).
 type Step struct {
 	Name core.StageName
 	// Relation is the relation an include or an expansion reads; empty for
@@ -29,6 +31,27 @@ type Step struct {
 	// Changed, when set, is given the number of rows a statement without
 	// Read changed.
 	Changed func(int64)
+	// Violation, set on a statement that writes, is the error a violation
+	// of a constraint the statement raises is reported as: the resource's
+	// (backend.Resource.ConstraintError).
+	Violation func(backend.Violation) error
+}
+
+// Violated is err, a step's failure, as the provider reports it: the
+// error report, the step's Violation, gives the constraint violation
+// classify, the provider's reading of its driver's errors, finds in err,
+// or err as it is when it finds none or the step writes nothing (report
+// nil).
+func Violated(report func(backend.Violation) error, err error, classify func(error) (backend.Violation, bool)) error {
+	if err == nil || report == nil {
+		return err
+	}
+	v, ok := classify(err)
+	if !ok {
+		return err
+	}
+	violated := report(v)
+	return violated
 }
 
 // Sender sends statements: a Conn, or the read a Conn holds one snapshot
@@ -156,6 +179,12 @@ type DB interface {
 	// (quarry.StatementFailed), and leaves nothing held, as does a panic of
 	// op's observer.
 	Begin(ctx context.Context, op backend.Request) (Tx, error)
+	// Attempts runs attempt, an application's transaction from its begin to
+	// its end (backend.DB.Attempts), under the policy the database runs its
+	// own transactions again by: again while attempt says another run may
+	// pass and the policy allows one, each run op's copy with its number as
+	// Attempt. A database without a policy runs it once.
+	Attempts(ctx context.Context, op backend.Request, attempt func(op backend.Request) (again bool, err error)) error
 }
 
 // Tx is a transaction a caller holds and settles. Rollback of a

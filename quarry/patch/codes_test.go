@@ -49,7 +49,7 @@ func TestEveryCodeIsProvoked(t *testing.T) {
 	policy := func(body string, opt patch.PolicyOption) error {
 		parsed, err := patch.NewParser(catalogSchema(), nil).Parse([]byte(body))
 		require.NoError(t, err, body)
-		err = patch.ApplyPatchPolicyConstraints(parsed, mustPolicy(t, opt), nil)
+		err = patch.ApplyPolicy(parsed, mustPolicy(t, opt))
 		return err
 	}
 	cases := map[core.Code]func() error{
@@ -123,7 +123,7 @@ func TestEveryCodeIsProvoked(t *testing.T) {
 		if !assert.True(t, ok, "%s has no case that provokes it", code) {
 			continue
 		}
-		var pe *core.ParseError
+		var pe *core.Error
 		err := provoke()
 		codeString := code.String()
 		if assert.ErrorAs(t, err, &pe, codeString) {
@@ -136,6 +136,74 @@ func TestEveryCodeIsProvoked(t *testing.T) {
 	err := compile(`[{"op":"replace","path":"/loose","value":"x"}]`)
 	assert.ErrorIs(t, err, patch.ErrSQLColumnMissing)
 	assert.ErrorContains(t, err, "path /loose")
-	_, isParseError := errors.AsType[*core.ParseError](err)
-	assert.False(t, isParseError)
+	_, isCodedError := errors.AsType[*core.Error](err)
+	assert.False(t, isCodedError)
+}
+
+// A document's operations are refused by index, as a client counts them;
+// a replace body's members, which it does not count, by path alone.
+// MaxOperations bounds the operations a patch counts, never the members of
+// a document written whole: a create or a replace body names each member
+// of its schema once, however many there are.
+func TestMaxOperations_BoundsPatchesAlone(t *testing.T) {
+	schema := catalogSchema()
+	require.Equal(t, 2, schema.MaxOperations)
+	members := map[string]any{"name": "a", "note": "n", "loose": "l"}
+	var ops []patch.RawPatchOp
+	for _, name := range []string{"loose", "name", "note"} {
+		ops = append(ops, patch.RawPatchOp{Op: "replace", Path: "/" + name, Value: members[name], HasValue: true})
+	}
+	parser := patch.NewParser(schema, nil)
+
+	_, err := parser.ParseOps(ops)
+	requireCode(t, err, patch.ECodeTooManyOps.String())
+	_, err = patch.ParseMergePatchMap(members, schema, nil)
+	requireCode(t, err, patch.ECodeTooManyOps.String())
+
+	replaced, err := parser.ParseMembers(ops)
+	require.NoError(t, err)
+	assert.Len(t, replaced.Operations, 3)
+	created, err := patch.ParseMergeMembers(members, schema, nil)
+	require.NoError(t, err)
+	assert.Len(t, created.Operations, 3)
+}
+
+func TestParseMembers_RefusesAMemberByItsPath(t *testing.T) {
+	parser := patch.NewParser(catalogSchema(), nil)
+	ops := []patch.RawPatchOp{
+		{Op: "replace", Path: "/colour", Value: "red", HasValue: true},
+		{Op: "replace", Path: "/name", Value: 7, HasValue: true},
+	}
+	for _, tt := range []struct {
+		name  string
+		parse func([]patch.RawPatchOp) (*patch.ParsedPatch, error)
+		index []int
+	}{
+		{"a document's operations", parser.ParseOps, []int{0, 1}},
+		{"a replace body's members", parser.ParseMembers, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := tt.parse(ops)
+			require.Error(t, err)
+			joined, ok := err.(interface{ Unwrap() []error })
+			require.True(t, ok, "every refusal is reported: %v", err)
+			refusals := joined.Unwrap()
+			require.Len(t, refusals, 2)
+			var paths []string
+			var indexes []int
+			for _, refusal := range refusals {
+				pe, isCodedError := errors.AsType[*core.Error](refusal)
+				require.True(t, isCodedError, "%v", refusal)
+				paths = append(paths, pe.Path)
+				if pe.Index != nil {
+					indexes = append(indexes, *pe.Index)
+				}
+				if tt.index == nil {
+					assert.NotContains(t, pe.Message, "index", "a member's refusal names no operation")
+				}
+			}
+			assert.Equal(t, []string{"/colour", "/name"}, paths)
+			assert.Equal(t, tt.index, indexes)
+		})
+	}
 }

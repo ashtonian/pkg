@@ -49,6 +49,16 @@ func TestPgBouncer_StatementModeRefusesTransactions(t *testing.T) {
 				assert.Nil(t, page)
 			}
 
+			// An estimated total takes no transaction: its count, below the
+			// threshold, is a batch of its own.
+			estimated := strings.Replace(walkQuery, "include_total=exact", "include_total=estimated", 1)
+			counted, err := listProducts(t, ctx, products, estimated, c.scopeA)
+			require.NoError(t, err)
+			assert.Equal(t, want, counted)
+			planned, err := products.List(ctx, listRequest(t, products, estimated), c.scopeA, quarry.ExactBelow(0))
+			require.NoError(t, err)
+			assert.True(t, planned.PageInfo.TotalCountEstimated)
+
 			_, err = products.Update(ctx, mergePatch(t, products, `{"name":"renamed"}`), quarry.ByID(c.ids["a"]), c.scopeA)
 			failed, ok := errors.AsType[*quarry.StatementError](err)
 			require.True(t, ok, "%v", err)

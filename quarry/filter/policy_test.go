@@ -83,7 +83,7 @@ func TestPolicyConstraints_ListsAreUnbounded(t *testing.T) {
 }
 
 // A policy the schema cannot compile is the server's fault: ErrPolicyInvalid,
-// never a ParseError, whose code would answer the request as at fault. The
+// never an Error, whose code would answer the request as at fault. The
 // message names the field and what is wrong with it.
 func TestPolicyConstraints_Rejects(t *testing.T) {
 	tests := []struct {
@@ -101,8 +101,8 @@ func TestPolicyConstraints_Rejects(t *testing.T) {
 			_, err := ApplyPolicyConstraints(policySchema(), nil, &PolicyConstraints{Constraints: []*PolicyConstraint{tt.c}})
 			require.ErrorIs(t, err, ErrPolicyInvalid)
 			assert.ErrorContains(t, err, tt.want)
-			_, isParseError := errors.AsType[*core.ParseError](err)
-			assert.False(t, isParseError, "%v", err)
+			_, isCodedError := errors.AsType[*core.Error](err)
+			assert.False(t, isCodedError, "%v", err)
 		})
 	}
 }
@@ -163,8 +163,8 @@ func TestPolicyConstraints_NegatedEmptyGroupIsRefused(t *testing.T) {
 			assert.False(t, pc.IsEmpty())
 			_, err := ApplyPolicyConstraints(policySchema(), nil, pc)
 			require.ErrorIs(t, err, ErrPolicyInvalid)
-			_, isParseError := errors.AsType[*core.ParseError](err)
-			assert.False(t, isParseError)
+			_, isCodedError := errors.AsType[*core.Error](err)
+			assert.False(t, isCodedError)
 		})
 	}
 }
@@ -210,21 +210,21 @@ func TestPolicyConstraints_EmptyTreesAreEmpty(t *testing.T) {
 	}
 }
 
-// A policy fault carries a ParseError's message and cause, never the
-// ParseError itself, even when the cause holds one.
-func TestPolicyFault_HoldsNoParseError(t *testing.T) {
+// A policy fault carries an Error's message and cause, never the
+// Error itself, even when the cause holds one.
+func TestPolicyFault_HoldsNoCodedError(t *testing.T) {
 	cause := errors.New("bad value")
 	for name, err := range map[string]error{
-		"plain cause":      core.NewError(ECodeValueTypeMismatch, "m", core.WithCause(cause)),
-		"ParseError cause": core.NewError(ECodeValueTypeMismatch, "m", core.WithCause(core.NewError(ECodeInvalidUUID, "inner"))),
-		"wrapped":          fmt.Errorf("context: %w", core.NewError(ECodeInvalidOperator, "m")),
+		"plain cause": core.NewError(ECodeValueTypeMismatch, "m", core.WithCause(cause)),
+		"Error cause": core.NewError(ECodeValueTypeMismatch, "m", core.WithCause(core.NewError(ECodeInvalidUUID, "inner"))),
+		"wrapped":     fmt.Errorf("context: %w", core.NewError(ECodeInvalidOperator, "m")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			fault := policyFault("owner", err)
 			assert.ErrorIs(t, fault, ErrPolicyInvalid)
 			assert.Equal(t, `filter: invalid policy constraint: field "owner": m`, fault.Error())
-			_, isParseError := errors.AsType[*core.ParseError](fault)
-			assert.False(t, isParseError)
+			_, isCodedError := errors.AsType[*core.Error](fault)
+			assert.False(t, isCodedError)
 		})
 	}
 	assert.ErrorIs(t, policyFault("owner", core.NewError(ECodeValueTypeMismatch, "m", core.WithCause(cause))), cause, "a plain cause stays in the chain")

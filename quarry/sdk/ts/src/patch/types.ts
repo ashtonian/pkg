@@ -13,9 +13,64 @@ export interface PatchSchema {
   max_relation_values?: number;
 }
 
-/** A single patchable path (mirrors Go quarry.PatchPathResponse). */
-export interface PatchPathSchema {
+/** A single patchable path (mirrors Go quarry.PatchPathResponse): the operations it takes and what its value must be. */
+export interface PatchPathSchema extends ValueSchema {
   allowed_ops: PatchOp[];
+}
+
+/**
+ * A create or a replace body (mirrors Go quarry.BodySchemaResponse): the
+ * members it writes, and those it does not take.
+ * A member it names that is neither, and no member a replace holds
+ * ({@link ReplaceBodySchema.held}), is no field of the resource (E2076).
+ */
+export interface BodySchema {
+  /** The members the body writes, by JSON name. */
+  fields: Record<string, BodyFieldSchema>;
+  /**
+   * The members the body may not name, sorted: E2091, judged before any
+   * member's value. A create refuses each a response carries that it does
+   * not write (a server, read-only or computed field, the tenant, a
+   * lifecycle column, a key it does not take); a replace, each the
+   * resource stores no column of, a field the service fills. Either
+   * refuses a field whose operations allow no replace that the replace
+   * does not hold.
+   */
+  refused?: string[];
+  /** The most keys one relation member names, repeats counted once (E2119); 0 is unlimited. */
+  max_relation_values: number;
+}
+
+/** A replace body (mirrors Go quarry.ReplaceSchemaResponse): a body's members, and those it holds rather than writes. */
+export interface ReplaceBodySchema extends BodySchema {
+  /**
+   * The members a response carries from a column that a replace does not
+   * write, sorted: the key, the tenant, a lifecycle column, a create,
+   * server or read-only field, one whose operations allow no replace. A
+   * body may leave each out or carry its stored value, which the replace
+   * compares under the row's lock (E2092 otherwise).
+   */
+  held?: string[];
+}
+
+/** A member of a create or a replace body (mirrors Go quarry.BodyFieldResponse). */
+export interface BodyFieldSchema extends ValueSchema {
+  /**
+   * The body must name the member (E2090): a field tagged required; in a
+   * create body a key the client names; in a replace body a member a
+   * response carries that declares no default and whose field holds no
+   * NULL or allows no `remove`, which the replace could not reset to NULL.
+   */
+  required?: boolean;
+  /**
+   * The constant an absent member takes. Absent when the member has none,
+   * or when the server computes its default per row.
+   */
+  default?: unknown;
+}
+
+/** What a value of a patch path or a body member must be (mirrors Go quarry.ValueSchemaResponse). */
+export interface ValueSchema {
   data_type: FieldType;
   /**
    * "string" for a path whose value is a JSON string holding a bool,
@@ -110,13 +165,19 @@ export type MergeValue<T> =
       : T extends object ? MergeDocument<T>
         : T;
 
-/** Result of a patch, as quarry's `quarryhttp.PatchAnswer` writes it. */
+/** Result of a patch, a replace or a restore, as quarry's routes answer it (Go `client.PatchAnswer`). */
 export interface PatchResult<T> {
   updated: T[];
   failed?: BatchItemError[];
+  /** The answer's ETag field, which the body does not carry: the row's
+   *  state after a write of one row, from routes that tag rows. A batch's
+   *  answer sends none. */
+  etag?: string;
 }
 
-/** One entity a batch patch could not update. */
+/** One key of a batch write that matched no row: the key's text as the
+ *  request named it, and its code and message (E2101 from quarry's routes,
+ *  a key the scope reaches no row with). */
 export interface BatchItemError {
   id: string;
   code: string;

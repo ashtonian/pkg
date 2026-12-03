@@ -21,8 +21,7 @@ var ErrKeyValue = errors.New("client: a key value no path segment carries")
 // segment per key value, in key order, each escaped on its own
 // (url.PathEscape), so ItemPath("w1", "a/b") is "w1/a%2Fb" and a slash in a
 // value stays in its segment. A request to the collection's path, a slash
-// and ItemPath reaches the item route the server registers with
-// quarryhttp.ItemPattern.
+// and ItemPath reaches the item route exchange.Routes serve.
 //
 // Each value is written as the server reads its column's text
 // (quarry.Resource.ParseKey): a string as itself, an integer in decimal, a

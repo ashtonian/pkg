@@ -1,6 +1,6 @@
 # @ashtonian/quarry
 
-TypeScript client for APIs built on the Go `quarry` package: type-safe filter and sort builders, schema discovery, client-side validation for the shared schema contract, cursor pagination, facets, and JSON Merge Patch updates, plus one typed request method for the routes a server serves beside quarry's (create, get, delete). Its request and response shapes are the server's wire format, verified against fixtures the Go package emits. A generated SDK keeps its types and a thin binding and takes the rest from here: [generated SDKs](docs/generated-sdks.md).
+TypeScript client for APIs built on the Go `quarry` package: type-safe filter and sort builders, schema discovery, client-side validation for the shared schema contract, cursor pagination, facets, the reads and writes of a row (get, create, replace, JSON Merge Patch updates, delete, restore) with the `ETag` that holds a write to the state it read, plus one typed request method for the routes a server serves beside quarry's. Its request and response shapes are the server's wire format, verified against fixtures the Go package emits. A generated SDK keeps its types and a thin binding and takes the rest from here: [generated SDKs](docs/generated-sdks.md).
 
 Zero runtime dependencies. Runs wherever `fetch` and `AbortSignal.any` exist: Node.js 22.13 or later (the `engines` floor, which CI tests exactly), current browsers, Deno and edge runtimes. The package is an ES module; its exports' `default` condition also serves `require`, which loads ES modules on every Node.js the `engines` floor admits.
 
@@ -42,7 +42,7 @@ const page = await products.list({
   filter: filter<Product>().where("category", "books").where("price", { $lt: 20 }).build(),
   sort: "-price,name",
   pageSize: 25,
-  includeTotal: true,
+  includeTotal: "exact",
 });
 console.log(page.items, page.page_info.total_count, page.page_info.end_cursor);
 ```
@@ -56,39 +56,48 @@ console.log(page.items, page.page_info.total_count, page.page_info.end_cursor);
 | `baseURL` | string | — (required) | API origin and prefix (`https://api.example.com/api`); a resource's path and its schema are below it. A trailing slash is ignored |
 | `headers` | `Record<string, string>` | none | Headers sent with every request (e.g. `Authorization`). Names are case-insensitive: a request's own `headers` replace them, and a `content-type` replaces the default rather than joining it |
 | `fetch` | `typeof fetch` | `globalThis.fetch` | Fetch implementation every request goes through: the place for an authentication or retry wrapper ([generated SDKs](docs/generated-sdks.md#authentication-and-retry)) |
-| `schemaPrefix` | string | none: schemas beside the collections | Path below `baseURL` of the schema endpoints, for a server that serves them elsewhere: `{schemaPrefix}/{name}/schema`, `{schemaPrefix}/schemas`. Slashes at either end are ignored |
-| `validateBeforeSend` | boolean | `false` | Validate filters, sorts, includes, expansions and their masks, facets, field masks, search and patches against the server schema before sending |
+| `schemaPrefix` | string | none: schemas beside the collections | Path below `baseURL` of the schema endpoints, for a server that mounts them elsewhere: `{schemaPrefix}/schemas/{name}`, `{schemaPrefix}/schemas`. Slashes at either end are ignored |
+| `validateBeforeSend` | boolean | `false` | Validate filters, sorts, includes, expansions and their masks, facets, field masks, search, patches, create and replace bodies and the number of a key's values against the server schema before sending |
 | `timeout` | positive integer (ms), at most 2^32 - 1 | `30000` | Per-request deadline, combined with any caller `AbortSignal`. `createClient` throws `RangeError` for any other value, `0` included |
-| `maxURLLength` | positive integer | none: every list is a GET | Opts `list` and `listAll` into the [POST body transport](#large-filters): the longest list URL sent as a GET, past which the same request is sent as a JSON body in a POST to the same path. Set it only once the server routes POST lists, through Go `quarryhttp.ParseList` or `Resource.ParseListPost`. `createClient` throws `RangeError` for any other value |
+| `maxURLLength` | positive integer | none: every list is a GET | Opts `list`, `listAll` and `facets` into the [POST body transport](#large-filters): the longest list URL sent as a GET, past which the same request is sent as a JSON body in a POST to the collection's `/query`. Set it only once the server routes `POST /{resource}/query`, as Go `exchange.Routes` does. `createClient` throws `RangeError` for any other value |
 | `schemaMaxAge` | non-negative integer (ms), or `Infinity` | `60000` | How long a cached schema document is fresh ([the schema cache](#the-schema-cache)): past it, `schema()` and `validator()` fetch it again and wait, and a validating call validates against it while it is fetched again in the background; `0` fetches it again on every use, `Infinity` keeps it until `invalidateSchemas`. `createClient` throws `RangeError` for any other value |
 
 ## Server Contract
 
-`client.resource<T>(path, { schema? })` is a collection at `{baseURL}/{path}`. Its schema document is `{baseURL}/{schemaPrefix}/{name}/schema`, where `name` is the resource's registry name (Go: its table, the document's `resource`): `schema` when given, else the path's last segment. Relation targets are fetched by registry name too, and the [schema cache](#the-schema-cache) is keyed by it, so `schemas()` followed by any handle's `schema()` sends nothing while the documents are fresh. A collection served under another name than its table, `/api/work-orders` over `work_orders`, is `client.resource("work-orders", { schema: "work_orders" })`. A schema document for another resource than the one requested is `SchemaResourceError`. An empty path throws `RangeError`.
+`client.resource<T>(path, { schema? })` is a collection at `{baseURL}/{path}`. Its schema document is `{baseURL}/{schemaPrefix}/schemas/{name}`, where `name` is the resource's registry name (Go: its table, the document's `resource`): `schema` when given, else the path's last segment. Relation targets are fetched by registry name too, and the [schema cache](#the-schema-cache) is keyed by it, so `schemas()` followed by any handle's `schema()` sends nothing while the documents are fresh. A collection served under another name than its table, `/api/work-orders` over `work_orders`, is `client.resource("work-orders", { schema: "work_orders" })`. A schema document for another resource than the one requested is `SchemaResourceError`. An empty path throws `RangeError`.
 
-The client calls the routes a server built on the Go module serves; the [example server](../../examples/server/) serves every one, with `baseURL` set to its origin and `/api`. `request` alone sends to routes quarry does not define, the server's own beside quarry's ([other routes](#other-routes)). Every public method has a row:
+The client calls the routes Go `exchange.Routes` and `exchange.SchemaRoutes` build, which `quarryhttp` mounts on a `net/http` router; the [example server](../../examples/server/) serves every one, with `baseURL` set to its origin and `/api`. `request` sends to the server's own routes, and to quarry's with a header field the typed methods do not send ([other routes](#other-routes)). Every public method has a row:
 
 | Client call | Request | Served in Go by |
 |---|---|---|
-| `list(opts)` | `GET /{resource}?filter=&sort=&cursor=&page_size=&include_total=&include_deleted=&search=&include=&facets=&fields=&expand=&fields[<relation>]=` | `quarryhttp.ParseList` (or `Resource.ParseList` over `quarryhttp.Query`), `Resource.BuildList`, `Resource.Page` |
-| `list(opts, { method: "POST" })`, or a list URL past `maxURLLength` | `POST /{resource}` with `{"filter": {…}, "sort", "cursor", "page_size", "include_total", "include_deleted", "search", "include": […], "facets": […], "fields": […], "expand": […], "fields[<relation>]": […]}` as `application/json` ([HTTP contract](../../docs/http-errors.md#the-same-request-as-a-post-body)) | The same handler: `quarryhttp.ParseList` reads either transport |
+| `list(opts)` | `GET /{resource}?filter=&sort=&cursor=&page_size=&include_total=&include_deleted=&search=&include=&facets=&fields=&expand=&fields[<relation>]=` | The list route: `Resource.ParseList`, then `Resource.List` (`Resource.ListPartial` under a `fields` mask) |
+| `list(opts, { method: "POST" })`, or a list URL past `maxURLLength` | `POST /{resource}/query` with `{"filter": {…}, "sort", "cursor", "page_size", "include_total", "include_deleted", "search", "include": […], "facets": […], "fields": […], "expand": […], "fields[<relation>]": […]}` as `application/json` ([HTTP contract](../../docs/http-errors.md#the-same-request-as-a-post-body)) | The query route: `Resource.ParseListPost`, then as the GET; each transport's cursors continue the other's |
 | `listAll(opts)` | `list` repeated with `cursor = page_info.end_cursor` while `page_info.has_next_page`, each page on the transport `list` would take; a next page without an `end_cursor`, or with the cursor just sent, is a `ResponseError` | The list route |
-| `patch(key, input)` | `PATCH /{resource}/{value}/…` with a JSON Merge Patch body (`application/json`): a path segment per key column, in key order, each escaped on its own with `encodeURIComponent`, so the key `["w1", "a/b"]` is `/stock/w1/a%2Fb` and a one-column key one segment (`/products/p01`) | The route `"PATCH /{resource}/" + quarryhttp.ItemPattern(res)`, `quarryhttp.ItemKey` (the key, each segment read as its column's text by `Resource.ParseKey`), `quarryhttp.ParsePatch` (or `Resource.ParsePatchRequest`), `Resource.BuildUpdate(…, quarry.ByKey(key), …)` |
-| `patchMany(ids, input)` | `PATCH /{resource}?id[]=…&id[]=…` with a JSON Merge Patch body (`application/json`), each `id[]` the one value of a key of one column | `quarryhttp.Query`, `quarryhttp.ParsePatch`, `Resource.BuildUpdate(…, quarry.ByIDs(ids…), …)`; a key that updated no row is an item of `failed` |
-| `facets(fields, opts)` | `OPTIONS /{resource}?facets=a,b&filter=` → `facets` | `quarryhttp.ParseFacets` (or `Resource.ParseFacets`), `Resource.BuildFacets`; `cursor`, `sort`, `page_size`, `include_total`, `include`, `expand`, `fields` or `fields[<relation>]` is E2067 |
-| `schema()` | `GET /{schemaPrefix}/{name}/schema` | `quarryhttp.SchemaHandler` |
-| `schemas()` | `GET /{schemaPrefix}/schemas` → `{ schemas: […] }` | `quarryhttp.SchemaListHandler` |
+| `get(key, opts)` | `GET /{resource}/{value}/…?include=&fields=&expand=&fields[<relation>]=`, the key as `patch` sends it → the row, its `_relations`, `_truncated` and `_expanded` split off into `Row<T>`, and the answer's `ETag` | The item route: `Resource.ParseKey`, `Resource.ParseGet`, then `Resource.Get` (`GetPartial` under a mask); 304 for an `If-None-Match` naming the tag, a key that names no row 404 E2101, any other parameter E2067 |
+| `create(body)` | `POST /{resource}` with one row's body (`application/json`) → `{ created }`, with the answer's `ETag` and `Location` | The collection's create route: `Resource.ParseCreateRequest`, then `Resource.Create`, answered 201; a key or unique value another row holds is 409 E2093, a reference that names no row 409 E2099 |
+| `createMany(bodies)` | `POST /{resource}` with an array of row bodies → `{ created }` in the array's order, with no `ETag` or `Location` | The same route, all rows or none; past `write.max_rows` E2096, rows sharing a key E2097, a refusal naming its row by `index` |
+| `replace(key, row, { ifMatch })` | `PUT /{resource}/{value}/…` with the row whole (`application/json`), under `If-Match` when given → `{ updated }` and the answer's `ETag` | The item route: `Resource.ParseReplaceRequest`, then `Resource.Replace` under the row's lock; a held member of another value 409 E2092, a stale `If-Match` 412 E2094, a server that requires preconditions 428 E2095 without one |
+| `patch(key, input, { ifMatch })` | `PATCH /{resource}/{value}/…` with a JSON Merge Patch body (`application/json`), under `If-Match` when given: a path segment per key column, in key order, each escaped on its own with `encodeURIComponent`, so the key `["w1", "a/b"]` is `/stock/w1/a%2Fb` and a one-column key one segment (`/products/p01`) → `{ updated }` and the answer's `ETag` | The item route, a path parameter per key column: `Resource.ParseKey` reads each segment as its column's text, `Resource.ParsePatchRequest` the patch, then `Resource.Update(…, quarry.ByKey(key), …)`; a key that names no row is 404 E2101, a stale `If-Match` 412 E2094 |
+| `patchMany(ids, input)` | `PATCH /{resource}?id[]=…&id[]=…` with a JSON Merge Patch body (`application/json`), each `id[]` the one value of a key of one column | The batch route: `Resource.ParseKey` per `id[]`, `Resource.ParsePatchRequest`, `Resource.Update(…, quarry.ByKeys(…), …)`; a key that updated no row is an item of `failed` (E2101) |
+| `delete(key, { ifMatch })` | `DELETE /{resource}/{value}/…`, under `If-Match` when given → `{ deleted }`, the row as it stood | The item route: `Resource.Delete(…, quarry.ByKey(key), …)`, a soft delete on a resource with a deleted column; a key that names no row 404 E2101, a stale `If-Match` 412 E2094 |
+| `deleteMany(ids)` | `DELETE /{resource}?id[]=…&id[]=…`, each `id[]` the one value of a key of one column → `{ deleted, failed? }` | The batch route: `Resource.ParseKey` per `id[]`, `Resource.Delete(…, quarry.ByKeys(…), …)`; a key that deleted no row is an item of `failed` (E2101) |
+| `restore(key)` | `POST /{resource}/{value}/…/restore`, no body → `{ updated }` and the answer's `ETag` | The restore route of a resource with a deleted column: `Resource.Restore(…, quarry.ByKey(key), …)`; a key that names no row, deleted or not, 404 E2101 |
+| `facets(fields, opts)` | `GET /{resource}?page_size=0&facets=a,b&filter=`, a list for no rows, or past `maxURLLength` `POST /{resource}/query` with `"page_size": 0` → the page's `facets` | The list route, the page empty: `cursor`, `sort`, `include`, `expand`, `fields` or `fields[<relation>]` beside `page_size=0` is E2067 |
+| `schema()` | `GET /{schemaPrefix}/schemas/{name}` | `exchange.SchemaRoutes`'s document route: the document with its `ETag`, or 404 E2078 |
+| `schemas()` | `GET /{schemaPrefix}/schemas` → `{ schemas: […] }` | `exchange.SchemaRoutes`'s list route |
 | `validator()` | `schema()`'s request; one validator per cached document | The schema route |
 | `invalidateSchemas(name?)` on the client | Nothing: the next use of the document, or of every document, sends `schema()`'s request | — |
 | `resource(path, opts)` | Nothing: a handle whose calls send the requests above | — |
-| `request(method, path, opts)` on the client | `{method} /{path}?{query}`, below `baseURL`, with `opts.body` as `application/json` when set | The server's own handler: quarry serves no create, get or delete |
-| `request(method, { key, path, query, body })` on a handle | `{method} /{resource}/{value}/…/{path}?{query}`: the collection, or the row `key` names with a path segment per key value as `patch` sends it, then `path` below either | The server's own handler |
+| `request(method, path, opts)` on the client | `{method} /{path}?{query}`, below `baseURL`, with `opts.body` as `application/json` when set | The route it names: one of `exchange.Routes`'s, or the server's own |
+| `request(method, { key, path, query, body })` on a handle | `{method} /{resource}/{value}/…/{path}?{query}`: the collection, or the row `key` names with a path segment per key value as `patch` sends it, then `path` below either | The route it names: the server's own (an action on a row), or one of `exchange.Routes`'s sent with header fields of the caller's (`Prefer: return=minimal`) |
 
 A handle's methods close over the handle, and the client's over the client, so none reads its receiver (each is declared `this: void`, which typescript-eslint's `unbound-method` accepts). A method destructured from its handle (`const { list, patch } = products`) or passed to a query library, iterator consumer or retry wrapper sends the requests and gives the answers and errors a call through the handle does, with `validateBeforeSend` on or off, sharing the handle's schema fetch. `listAll` sends nothing until its first page is asked for.
 
 Members a list leaves zero (an empty `sort`, `include`, `facets`, `fields`, `expand` or `expandFields` mask, `pageSize: 0`) are not sent, so the server applies its defaults. `fields` is the response field mask, the members each item carries; the schema document lists the names it may hold (`mask.fields`), and `validateBeforeSend` refuses any other with E2071, as the server does. A server that reads the list with `Resource.ListPartial` selects only the columns the mask and the page need. `patch` throws `RangeError` before sending for a key of no value, and for a value no path segment carries: `""` is no segment, and URL parsing drops `"."` and `".."` from a path, escaped or not, so each would `PATCH` another path than the row's. `patchMany([])` throws `RangeError` too: it would `PATCH` the collection itself. A request carries `Content-Type: application/json` only when it has a body. `expand` names relations whose schema field is `expandable`: the page carries their keys in `_relations` and their rows, one hop away, in `_expanded`. `expandFields` is each expanded relation's own mask, sent as `fields[<relation>]`, names of the target resource's `mask.fields`; `validateBeforeSend` fetches the target's schema to check them, and refuses an unknown relation (E2071), one that is not expandable (E2083) and a mask of a relation the list does not expand (E2067). The server caps the rows per item and per page, and the schema states both: each expandable field's `expand_limit` (the relation's `ExpandLimit`) and the document's `list` bounds (`default_page_size`, `max_page_size`, and `max_expand_rows`, shared evenly among a page's expansions). `validateBeforeSend` reads the page size as the server does (0 is the default, a larger one is clamped to the maximum) and refuses a page too large to carry one row of each expansion per item with the server's E2067 on `page_size`; `v.expandPerItem(relation, expand, pageSize)` is the most rows each item then carries, and throws the server's refusal of `expand` as `validateExpand` does, in the server's order: a name of no field (E2071) or of no expandable relation (E2083), then a page too large (E2067). More than three relations included and expanded together (E2083) is the server's to refuse, and it refuses them before a page too large. A document whose `list` bounds no page, a page size or `max_expand_rows` that is not a positive integer or a default page size past the maximum, is refused with a `RangeError` as it is fetched and by `new SchemaValidator`.
 
-A list page is `{ items, page_info: { has_next_page, has_prev_page, start_cursor?, end_cursor?, total_count? }, _relations?, _truncated?, _expanded?, facets? }` — Go `filter.Page`. `_relations` carries `include` and `expand` projections: relation field → owner key → related keys (at most 100 per owner by default), each key its text: a one-column key's value, a key of several columns the compact JSON array of its columns' texts (`["1","a"]`); `_truncated` lists, per relation field, the owners whose ids were cut at that cap (an expansion's cap is the relation's `ExpandLimit`, 20 by default, and the owner's share of the page's `MaxExpandRows`). `_expanded` carries, per `expand` relation, each related row once by the key `_relations` names it by, under the relation's mask. `facets` carries the counts a list's `facets` option asked for, over the matched rows: field → buckets, a terms facet's by count with ties in the field's type order (numbers by value), a range facet's as declared. A server answers them when it reads the list through `Resource.List`, which runs the list plan's facet statement, as the example server does; one that does not serves facets through `facets(fields, opts)` only. A patch returns `{ updated, failed? }`: `failed` lists the keys of a `patchMany` that updated no row, each with the server's `code` and `error`.
+`search` is matched in the resource's search mode, which its schema document states (`search.mode`, typed `SearchMode`): `"substring"`, a row one of whose searched fields holds the query as one string, each character compared lower-cased, so `CORDLESS` and `rill` find "cordless drill" and `drills` does not; or `"language"`, stemmed words under the text search configuration `search.language`, every query word required in any order, so `drills` and `drill cordless` find it and `rill` does not. The client sends the query as written and matches nothing itself.
+
+A list page is `{ items, page_info: { has_next_page, has_prev_page, start_cursor?, end_cursor?, total_count?, total_count_estimated? }, _relations?, _truncated?, _expanded?, facets? }` — Go `filter.Page`. `_relations` carries `include` and `expand` projections: relation field → owner key → related keys (at most 100 per owner by default), each key its text: a one-column key's value, a key of several columns the compact JSON array of its columns' texts (`["1","a"]`); `_truncated` lists, per relation field, the owners whose ids were cut at that cap (an expansion's cap is the relation's `ExpandLimit`, 20 by default, and the owner's share of the page's `MaxExpandRows`). `_expanded` carries, per `expand` relation, each related row once by the key `_relations` names it by, under the relation's mask. `facets` carries the counts a list's `facets` option asked for, over the matched rows: field → buckets, a terms facet's by count with ties in the field's type order (numbers by value), a range facet's as declared. The list route answers them through `Resource.List`, which runs the list plan's facet statement; `facets(fields, opts)` asks the same route for a list for no rows. A patch returns `{ updated, failed? }`: `failed` lists the keys of a `patchMany` that updated no row, each with the server's `code` (E2101) and `error`.
 
 ## Filtering
 
@@ -116,10 +125,10 @@ With a row type, `filter<T>()` takes any member with any operator, and a list so
 
 ## Typed resources
 
-A resource's schema document says what the server takes: each filter field's `operators`, the sortable fields, the includable and facetable relations and fields, the field mask's names. A generated SDK declares that per resource as a type extending `ResourceCapabilities`, and the same builders, combinators and list options, given the declaration where they take the row type, compile only what it declares:
+A resource's schema document says what the server takes: each filter field's `operators`, the sortable fields, the includable and facetable relations and fields, the field mask's names, and the members a create and a replace body write. A generated SDK declares that per resource as a type extending `ResourceCapabilities`, and the same builders, combinators, list options and write bodies, given the declaration where they take the row type, compile only what it declares:
 
 ```typescript
-import { createClient, type FieldCapability, filter, type ResourceCapabilities, sort } from "@ashtonian/quarry";
+import { createClient, type FieldCapability, filter, type ResourceCapabilities, sort, type WriteCapability } from "@ashtonian/quarry";
 
 interface Reviews extends ResourceCapabilities {
   filter: {
@@ -146,6 +155,28 @@ interface Products extends ResourceCapabilities {
   facet: "category";
   mask: "id" | "name" | "price" | "category" | "labels";
   expand: "reviews";
+  create: {
+    fields: {
+      id: WriteCapability<string, true>;
+      name: WriteCapability<string, true>;
+      category: WriteCapability<"books" | "games", true>;
+      price: WriteCapability<number, true>;
+      labels: WriteCapability<Record<string, string>>;
+      reviews: WriteCapability<string[]>;
+    };
+    refused: never;
+  };
+  replace: {
+    fields: {
+      name: WriteCapability<string, true>;
+      category: WriteCapability<"books" | "games", true>;
+      price: WriteCapability<number, true>;
+      labels: WriteCapability<Record<string, string>>;
+      reviews: WriteCapability<string[]>;
+    };
+    refused: never;
+    held: "id";
+  };
 }
 
 const products = client.resource<Product, string, Products>("products");
@@ -163,6 +194,8 @@ const page = await products.list({
   expandFields: { reviews: ["id", "stars"] },
 });
 
+await products.create({ id: "p20", name: "Atlas", category: "books", price: 12, reviews: ["r1"] });
+
 // None of these compiles:
 products.list({ filter: { price: 10 } });                 // price declares no eq, so no bare value
 products.list({ filter: { name: { $gt: "m" } } });        // name declares no gt
@@ -172,9 +205,12 @@ products.list({ include: ["category"] });                 // category is no incl
 products.list({ expand: ["category"] });                  // category is no expandable relation
 products.list({ expand: ["reviews"], expandFields: { reviews: ["name"] } }); // name is no field Reviews masks
 products.facets(["name"]);                                 // name is not facetable
+products.create({ name: "Atlas", category: "books", price: 12 }); // id is required
+products.create({ id: "p20", name: "Atlas", category: "toys", price: 12 }); // toys is no category
+products.replace("p20", { id: "p20", name: "Atlas", category: "books" }); // price is required
 ```
 
-`client.resource<T, K, C>(path)` takes the declaration as `C`: it types the options of `list` and `listAll` and the fields and options of `facets`, while `T` still types the items a page carries and the patches. Without `C` a handle is its row type's, and every untyped call compiles as it does without declarations. The type parameter `X` of `filter`, `sort`, `and`, `or`, `not`, `Filterable`, `FilterExpression`, `ListOptions`, `FacetOptions` and `SortField` is a row type or a declaration: a type that extends `ResourceCapabilities` is a declaration, any other type (`any` included) a row type.
+`client.resource<T, K, C>(path)` takes the declaration as `C`: it types the options of `list`, `listAll` and `get`, the fields and options of `facets`, and the bodies of `create`, `createMany` and `replace` (`CreateInput<C, T>`, `ReplaceInput<C, T>`), while `T` still types the items a page carries, the rows and the patches. Without `C` a handle is its row type's, and every untyped call compiles as it does without declarations. The type parameter `X` of `filter`, `sort`, `and`, `or`, `not`, `Filterable`, `FilterExpression`, `ListOptions`, `FacetOptions` and `SortField` is a row type or a declaration: a type that extends `ResourceCapabilities` is a declaration, any other type (`any` included) a row type.
 
 | Declaration member | Schema document | What it types |
 |---|---|---|
@@ -184,8 +220,12 @@ products.facets(["name"]);                                 // name is not faceta
 | `facet` | the `facetable` fields | `ListOptions.facets`, `facets(fields)` |
 | `mask` | `mask.fields` | `ListOptions.fields`, and on the target's declaration the names of an expanded relation's `ListOptions.expandFields` |
 | `expand` | the `expandable` relations | `ListOptions.expand` and the relations of `ListOptions.expandFields` (`ExpandableField<X>`, `ExpandFields<X>`) |
+| `create` | the `create` section: its `fields`, each with `required`, and `refused` | The body of `create` and `createMany` (`CreateInput<X, T>`) |
+| `replace` | the `replace` section: its `fields`, `refused` and `held` | The body of `replace` (`ReplaceInput<X, T>`) |
 
-Each of `sort`, `include`, `facet`, `mask` and `expand` is a union of names, `never` for none; a member a declaration leaves out keeps the base's `string`, which takes any name, so a declaration states all six. `filter` is a type literal (`{ … }`, not an interface, which has no index signature to extend the base's with) of `FieldCapability<V, Op, N>` by field name: `V` the value its operands take, `Op` the union of its operators, and `N` what its `$some`, `$none`, `$is` and `$is_not` filter. A relation's `N` is its target's declaration, a JSON array of documents' a type literal of `FieldCapability` by element path (the document's `elements`); without `N` those operators take what they take on a row type's member (`ElementCondition<E>` on a scalar array).
+Each of `sort`, `include`, `facet`, `mask` and `expand` is a union of names, `never` for none; a member a declaration leaves out keeps the base's `string`, which takes any name, and a declaration without `create` or `replace` creates any part of a row (`Partial<T>`) and replaces with the row type, so a declaration states all eight. `filter` is a type literal (`{ … }`, not an interface, which has no index signature to extend the base's with) of `FieldCapability<V, Op, N>` by field name: `V` the value its operands take, `Op` the union of its operators, and `N` what its `$some`, `$none`, `$is` and `$is_not` filter. A relation's `N` is its target's declaration, a JSON array of documents' a type literal of `FieldCapability` by element path (the document's `elements`); without `N` those operators take what they take on a row type's member (`ElementCondition<E>` on a scalar array).
+
+`create` and `replace` are the document's sections of the same names. `fields` is a type literal of `WriteCapability<V, R>` by member: `V` the value the body gives it (with `null` for a `nullable` member, a relation's keys for a relation), and `R` `true` when the body must name it (`required`), `false` by default. `refused` is the union of the members a response carries that the body may not name (E2091), `never` for none, and the replace section's `held` those it compares with the stored value (E2092 for another), typed as `T` carries them. A create body then takes each required member, each other member of `fields` optionally (left out, it takes its default or NULL) and no refused one; a replace body the same, each held member optionally, so the row a get read replaces it when its members agree with the declaration. An object literal naming a member the section does not list does not compile, as it would be E2076.
 
 A typed filter takes:
 
@@ -219,13 +259,13 @@ const page = await products.list({ filter: { price: { $lt: 20 } }, facets: ["cat
 // page.facets: the same counts beside every page of the list
 ```
 
-`facets` sends `OPTIONS`, the method of a CORS preflight too: the server's handler must receive an `OPTIONS` that is not a preflight (one without `Access-Control-Request-Method`), so a layer in front of the application that answers every `OPTIONS` itself breaks `facets`. A facets request has no body form, so `maxURLLength` does not apply to it; counts under a filter too large for a URL come from `list` over `POST` with `facets`.
+`facets` sends a list for no rows (`page_size=0`): the list route counts the whole match and reads no page. Past `maxURLLength` it is sent as a POST to the collection's `/query`, as `list` is.
 
 ## Large filters
 
-A filter travels in the list URL, and the proxies, CDNs and load balancers in front of a server cap URL length, commonly at 8 or 16 KB. A filter by a large set of keys passes that cap long before the server's own limits. The same list request can instead travel as a JSON body in a `POST` to the collection path, which the Go server reads with `quarryhttp.ParseList` (one handler for both transports) or `Resource.ParseListPost`.
+A filter travels in the list URL, and the proxies, CDNs and load balancers in front of a server cap URL length, commonly at 8 or 16 KB. A filter by a large set of keys passes that cap long before the server's own limits. The same list request can instead travel as a JSON body in a `POST` to the collection's `/query`, which Go `exchange.Routes` serves beside the list route (`Resource.ParseListPost`); `POST /{resource}` is the create route.
 
-The client sends every list as a `GET` until you opt in, because a server that does not route `POST /{resource}` to its list handler answers 405, or hands the list to its create handler. Once the server routes it:
+The client sends every list as a `GET` until you opt in, because a server that does not route `POST /{resource}/query` answers 404 or 405. Once the server routes it:
 
 ```typescript
 // Every list whose URL would pass 2000 characters is sent as a POST body.
@@ -238,7 +278,53 @@ const page = await products.list({ filter: { id: { $in: ids } }, pageSize: 100 }
 const viaPost = await products.list({ filter: { id: { $in: ids } } }, { method: "POST" });
 ```
 
-`listAll` takes the same option and follows cursors on either transport: a cursor from one continues on the other. Only `list` and `listAll` have the body transport. `facets` always sends its filter in the `OPTIONS` URL and `patchMany` its ids in the `PATCH` URL, past `maxURLLength` or not; the server contract has no body form for either. For facet counts under a filter too large for a URL, ask `list` for `facets` over `POST`: every page carries the counts of the whole matched population.
+`listAll` takes the same option and follows cursors on either transport: a cursor from one continues on the other. `facets` follows `maxURLLength` too. `patchMany` always sends its ids in the `PATCH` URL, past `maxURLLength` or not: the batch route has no body form for its keys.
+
+## Reads and writes of a row
+
+A handle reads and writes one row by its key, as `patch` names it, and creates and deletes rows in batches. Each one-row answer of routes that tag rows (Go `exchange.WithTagger`) carries the row's state in its `ETag` field, and the client returns it as `etag`; a write names the state it was decided on with `ifMatch`, and the server writes it only while the row is still in that state, under the row's lock.
+
+```typescript
+// POST /api/products: one row; members it leaves out take their default, or NULL.
+const made = await products.create({ id: "p14", name: "Linen Shirt", category: "clothing", price: 35 });
+console.log(made.created[0], made.location); // the row as created, "/api/products/p14"
+
+// GET /api/products/p14?fields=id,name,price: the members in item, the row's state in etag.
+const { item, etag } = await products.get("p14", { fields: ["id", "name", "price"] });
+
+// PUT /api/products/p14 under If-Match: the row whole, as a get read it (no mask), changed.
+const whole = await products.get("p14");
+if (whole.etag === undefined) throw new Error("the products routes tag no rows");
+const replaced = await products.replace("p14", { ...whole.item, price: 32 }, { ifMatch: whole.etag });
+
+// The tag the replace moved past is 412 E2094, and nothing is written.
+try {
+  await products.patch("p14", { price: 30 }, { ifMatch: whole.etag });
+} catch (err) {
+  if (!(err instanceof ApiError) || err.code !== Code.PreconditionFailed) throw err;
+}
+
+// DELETE /api/products/p14, then POST /api/products/p14/restore, on a resource with a deleted column.
+await products.delete("p14", replaced.etag === undefined ? undefined : { ifMatch: replaced.etag });
+await products.restore("p14");
+
+// Batches: a POST of an array, all rows or none; DELETE ?id[]=p15&id[]=p99, a key that reached no row in failed.
+await products.createMany([{ id: "p15", name: "Kettle", category: "home", price: 25 }]);
+const { deleted, failed } = await products.deleteMany(["p15", "p99"]);
+console.log(item, etag, deleted, failed);
+```
+
+`get(key, opts)` takes the projection a list takes of its items, `include`, `fields`, `expand` and `expandFields`, typed by the handle's declaration ([typed resources](#typed-resources)) and, under `validateBeforeSend`, validated as a list's of one row. It resolves a `Row<T>`: the row's members in `item`, and `_relations`, `_truncated` and `_expanded` beside it, as a page carries them of its items. A row the caller's scope does not reach, deleted or never written, is an `ApiError` of 404 (E2101).
+
+`create(body)` sends one row. Its body type is `CreateInput<C, T>`: on a handle whose declaration states its `create` section ([typed resources](#typed-resources)) the members that section writes, each required one required, and `Partial<T>` otherwise. It resolves `{ created }` with the answer's `etag` and `location`, the created row's URL as the server sent it. An array is `RangeError` before sending; `createMany(bodies)` sends one, written all or none, and its answer carries no `etag` or `location`, since no one row is its subject. An empty batch is `RangeError` too. A key or unique value another row holds is 409 E2093, two rows of the batch sharing one 422 E2097, a batch past the document's `write.max_rows` 422 E2096; a refusal of one row names it by `index`.
+
+`replace(key, row)` writes the row whole: each member the replace writes takes `row`'s value, and one `row` leaves out its default, or NULL. Its body type is `ReplaceInput<C, T>`, the declaration's `replace` section, or the row type `T` without one. Send the row as a get read it, changed. A member the replace does not write, the key or a create-only, server or read-only field (the document's `replace.held`), is compared with the stored value, and another value is 409 E2092; a row read under a `fields` mask would reset every member the mask left out, so read it whole. `delete(key)` resolves `{ deleted }`, the row as it stood; on a resource with a deleted column it is a soft delete, which `restore(key)` reverses. `deleteMany(ids)` names each row by one `id[]` value and refuses a tuple as `patchMany` does; each key that deleted no row is an item of `failed`, with its code (E2101). A restore takes no precondition: a deleted row is outside every read, so no tag a client holds names its state.
+
+`ifMatch` is the tag a get or a write of the row answered, or an array of them, any of which may hold: `replace`, `patch` and `delete` send it as `If-Match`, the tags joined by `", "` as the server sent each. A tag the row no longer has is an `ApiError` of 412 (E2094) with nothing written, so read the row again, reapply the change and send the new tag; on routes built with `exchange.RequirePreconditions` a write without one is 428 (E2095). An empty tag, an empty array, or `ifMatch` together with an `If-Match` in the call's `headers` is `RangeError` before sending. Each `etag` is absent from routes that tag no rows.
+
+Under `validateBeforeSend`, `create` and `createMany` validate each body against the document's `create` section and `replace` against its `replace` section, as the server parses them (`validateCreate`, `validateCreateMany`, `validateReplace` on `SchemaValidator`): a member the body must name and leaves out is E2090, one the body does not write E2091, one no field has E2076, and each value is held to its field's type, enum and bounds (E2077). A key of another number of values than the document's `key` columns is `RangeError`, as for `patch`.
+
+In a browser, `ETag` and `Location` are not CORS-safelisted response headers: a cross-origin page reads them, and so `etag` and `location`, only when the server lists them in `Access-Control-Expose-Headers`. A write with `ifMatch` sends a header that is not safelisted either, so the preflight's `Access-Control-Allow-Headers` must name `If-Match`.
 
 ## Patching
 
@@ -268,22 +354,19 @@ The input type, `PatchInput<T>` (shared by `patch` and `patchMany`), takes any s
 
 ## Other routes
 
-quarry's operations are lists, facets, patches and schemas. A server serves its other routes beside them (create, get, replace, delete, an action on a row), and `request` sends to them with the client's own transport: its base URL, headers, timeout and `fetch`, the payload encoder, and the error decoding of the resource methods. It is how a generated SDK binds those routes without a second HTTP client.
+quarry's routes are the handle's methods. A server serves its own routes beside them (an action on a row, a report), and `request` sends to them with the client's own transport: its base URL, headers, timeout and `fetch`, the payload encoder, and the error decoding of the resource methods. It is how a generated SDK binds those routes without a second HTTP client. It also sends to quarry's routes with a header field the methods do not set, such as `Prefer: return=minimal`.
 
 ```typescript
-interface NewProduct {
-  name: string;
-  price: number;
+interface Archive {
+  reason: string;
 }
 
-// POST /api/products
-const created = await products.request<Product, NewProduct>("POST", { body: { name: "Lamp", price: 30 } });
-// GET /api/products/prod-123?expand=labels
-const one = await products.request<Product>("GET", { key: "prod-123", query: { expand: "labels" } });
-// POST /api/products/prod-123/archive, answered 204
-await products.request<undefined>("POST", { key: "prod-123", path: "archive", response: "none" });
-// DELETE /api/stock/w1/a%2Fb, answered 204
-await stock.request<undefined>("DELETE", { key: ["w1", "a/b"], response: "none" });
+// POST /api/products/prod-123/archive with a body
+const archived = await products.request<Product, Archive>("POST", { key: "prod-123", path: "archive", body: { reason: "discontinued" } });
+// POST /api/stock/w1/a%2Fb/recount, answered 204
+await stock.request<undefined>("POST", { key: ["w1", "a/b"], path: "recount", response: "none" });
+// PATCH /api/products/prod-123 with Prefer: return=minimal, answered 204
+await products.request<undefined>("PATCH", { key: "prod-123", body: { price: 30 }, response: "none" }, { headers: { Prefer: "return=minimal" } });
 // Any path below baseURL
 const status = await client.request<{ status: string }>("GET", "status");
 ```
@@ -306,7 +389,6 @@ const v = await products.validator();
 v.filterableFields();       // ["category", "id", "labels", "name", "price"]
 v.operatorsFor("price");    // ["eq", "ne", "gt", "gte", "lt", "lte", "in", "nin"]
 v.enumValuesFor("category");
-v.fieldsByGroup();          // Map of sidebar group → fields, ordered
 v.includableFields();       // relation fields a list can `include`
 v.expandableFields();       // relation fields a list can `expand`
 v.relationTarget("reviews"); // the resource whose rows an expansion of reviews returns
@@ -316,6 +398,8 @@ v.keyColumns();             // ["id"]: the key columns, in key order
 ```
 
 The document lists every name the server's filter accepts, the resource's key included whether or not it is tagged, and for each the operators the server takes on it: a field that declares one NULL test (`null`, `not_null`, `exists`) lists all three. `filterableFields()` and `operatorsFor()` read them as listed.
+
+The document also says how the resource's rows are written: `operations`, the verbs the server serves (`ResourceOperation`), so a UI offers only those; `key_source` (`KeySource`: `client`, `generated` or `database`), where a created row's key comes from; `tenancy` (`Tenancy`: `tenant`, `global` or `none`), whose rows the resource holds, the server refusing a tenant-scoped request to a `none` resource with E2122; `create` and `replace` (`BodySchema`), the members of each body, each a `BodyFieldSchema` with its value's `ValueSchema`, `required` and constant `default`; and each filter field's `writable`, the verbs (`WriteOperation`) that take it from a client.
 
 The schema document carries its format version; the client reads version `SCHEMA_VERSION` and refuses any other with `SchemaVersionError`, so a document whose members changed meaning never validates a request. With `validateBeforeSend: true` the schema is fetched from the [cache](#the-schema-cache) and every filter, sort, include, expansion, facet, field mask, search and patch is validated first, by `list` and `facets` alike. Validation reads the JSON the request sends, encoded once and read by the transport too: a `Date` is checked as the RFC 3339 text it travels as, and an `undefined` member, which the wire never carries, is neither refused nor counted against `max_operations`; a search on a resource whose schema has no search enabled is E2067, as the server answers. A patch path is looked up as the server looks it up: its exact key, else the most specific `*` / `**` pattern that matches it. A filter's relation predicates (`$some`, `$none`, `$is`, `$is_not` on a field whose `relation.target` names another resource) validate against that resource's schema, which the client fetches the same way, two levels deep; a JSON array of objects' element filters validate against its `elements`, and a scalar array's element conditions (`{"$some": {"$gte": 5, "$lt": 10}}`, typed by `ElementCondition<E>`) against its `element`, as do its `$contains` members. A membership patch path whose relation targets a key of several columns lists them in `key` (`RelationKeyColumn`: `data_type`, `wire`, `number_kind`), and each of its values is an array of a value per column, in key order, validated as that column, repeats counted once. `validateFilter` (with an optional `RelatedSchemas` lookup), `relatedTargets`, `validateSort` and `validatePatch` are also exported for direct use.
 
@@ -331,21 +415,22 @@ A cached document can be out of date: for up to `schemaMaxAge`, and past it unti
 
 The client sends no `If-None-Match` of its own: in a browser that header would make a cross-origin schema request a preflighted one, which a server's CORS policy may refuse. A browser's HTTP cache that has stored the document revalidates it with the server's `ETag` itself, without a preflight, so a 304 saves the body there; elsewhere each fetch reads the whole document, a few kilobytes once per `schemaMaxAge`.
 
-Two Go-emitted corpora pin client to server: `testdata/filter_conformance.json` records the server's verdict and error code on filters, sort strings and list requests, and `testdata/patch_conformance.json` on merge patches, each with the schema documents the registry serves; the client validates every input against those documents and must give the same answer. A schema document without a filter, patch or sort section validates as one with no fields, as the server answers: each name is E2071, E2076 or E2079 (E2078 is the schema route's 404 for a resource the server does not register, read as an `ApiError`). Patch validation checks what the server checks per path — patchable, null only where `nullable`, the value's type, an integer within its Go kind (`number_kind`, exactly for kinds of 32 bits or fewer, and for every kind when the path's `wire` is `"string"`), the enum, the bounds (`min_length` / `max_length` in code points; `minimum` / `maximum`, exact decimal text compared exactly with an integer or decimal and at the kind's precision with a float), an array's element type and element counts (`min_items` / `max_items`) with each element's enum and bounds, a relation's list of keys and their count once repeats are removed (`max_relation_values`, E2119), and the operation count. A field or path whose schema `wire` is `"string"` (Go `json:",string"`) takes its value as a JSON string holding it (`"9007199254740993"`, never a bare number), which the client checks as the server reads it; a 64-bit integer is then compared exactly, so declare such fields `string` in generated types. Left to the server: timestamp and UUID spellings, 64-bit integer ranges of filter operands, values inside JSON documents, the `$contains` members of an array whose schema names no `element`, geo operand shapes in filters, nesting and cost bounds, and server-specific policy.
+Go-emitted corpora pin client to server: `testdata/filter_conformance.json` records the server's verdict and error code on filters, sort strings and list requests, `testdata/patch_conformance.json` on merge patches, and `testdata/create_conformance.json` and `testdata/replace_conformance.json` on create bodies, create batches and replace bodies (with the batch row a refusal names), each with the schema documents the registry serves; the client validates every input against those documents and must give the same answer. A schema document without a filter, patch or sort section validates as one with no fields, as the server answers: each name is E2071, E2076 or E2079 (E2078 is the schema route's 404 for a resource the server does not register, read as an `ApiError`). Patch validation checks what the server checks per path — patchable, null only where `nullable`, the value's type, an integer within its Go kind (`number_kind`, exactly for kinds of 32 bits or fewer, and for every kind when the path's `wire` is `"string"`), the enum, the bounds (`min_length` / `max_length` in code points; `minimum` / `maximum`, exact decimal text compared exactly with an integer or decimal and at the kind's precision with a float), an array's element type and element counts (`min_items` / `max_items`) with each element's enum and bounds, a relation's list of keys and their count once repeats are removed (`max_relation_values`, E2119), and the operation count. A field or path whose schema `wire` is `"string"` (Go `json:",string"`) takes its value as a JSON string holding it (`"9007199254740993"`, never a bare number), which the client checks as the server reads it; a 64-bit integer is then compared exactly, so declare such fields `string` in generated types. Left to the server: timestamp and UUID spellings, 64-bit integer ranges of filter operands, values inside JSON documents, the `$contains` members of an array whose schema names no `element`, geo operand shapes in filters, nesting and cost bounds, and server-specific policy.
 
 ## Errors
 
 | Error | When | Fields |
 |---|---|---|
-| `ApiError` | Non-2xx response | `status` (the response's), `code`, `message`, `body` (`{code, message, path?, index?, details?}`: `path` is the JSON Pointer of the patch member and `index` the JSON Patch operation a patch error is about), `problem` (the RFC 9457 document, or `undefined`), `errors` (its field errors, or `[]`) |
-| `ResponseError` (an `ApiError`) | A 2xx without the JSON body the call reads: a 204, an empty 200, a proxy's HTML 200 (a `request` with `response: "none"` reads none); a body without the members the call reads (a page's `items` array and `page_info.has_next_page`, a patch answer's `updated`, a schema's `resource`, a schema list's `schemas`); and from `listAll`, a page that says it has a next page without an `end_cursor`, or repeats the cursor it was asked with | `status`, `url`, `code` `""`, `message` naming the status, URL and reason |
-| `UnencodableValueError` (a `RangeError`) | A payload holds a value `JSON.stringify` would write as `null` though it is not `null` ([above](#patching)); nothing was sent | `payload` (`"patch"`, `"filter"`, `"list body"`, `"request body"`), `pointer` (the member's JSON Pointer within it, `""` for the payload itself), `value` |
+| `ApiError` | Non-2xx response | `status` (the response's), `code` (matched against `Code`), `message`, `body` (`{code, message, path?, index?, details?}`: `path` is the JSON Pointer of the patch member and `index` the JSON Patch operation a patch error is about), `problem` (the RFC 9457 document, or `undefined`), `errors` (its field errors, or `[]`) |
+| `ResponseError` (an `ApiError`) | A 2xx without the JSON body the call reads: a 204, an empty 200, a proxy's HTML 200 (a `request` with `response: "none"` reads none); a body without the members the call reads (a page's `items` array and `page_info.has_next_page`, a get's row object, a create answer's `created`, a patch, replace or restore answer's `updated`, a delete answer's `deleted`, a schema's `resource`, a schema list's `schemas`); and from `listAll`, a page that says it has a next page without an `end_cursor`, or repeats the cursor it was asked with | `status`, `url`, `code` `""`, `message` naming the status, URL and reason |
+| `UnencodableValueError` (a `RangeError`) | A payload holds a value `JSON.stringify` would write as `null` though it is not `null` ([above](#patching)); nothing was sent | `payload` (`"patch"`, `"filter"`, `"list body"`, `"create body"`, `"replace body"`, `"request body"`), `pointer` (the member's JSON Pointer within it, `""` for the payload itself), `value` |
 | `NonFiniteNumberError` (an `UnencodableValueError`) | The value is `NaN`, `Infinity` or `-Infinity` | as `UnencodableValueError`, `value` a number |
 | `SchemaResourceError` | The schema endpoint answered another resource's document than the registry name requested | `requested`, `resource` |
-| `SchemaValidationError` | Client-side validation failed | `code` (the E-code the server would return), `field`, `detail`, optional `constraint` / `limit` |
+| `SchemaValidationError` | Client-side validation failed | `code` (the E-code the server would return), `field`, `detail`, optional `constraint` / `limit`, and `index`, the create batch row it is about, as the server's error names it |
 | `SchemaValidationErrors` | Multiple merge-patch members or values failed | `errors` (ordered individual failures); inherited `code`, `field`, `detail` and constraint metadata identify the first |
 | `SchemaVersionError` | The server's schema document is in a format version this client does not read | `resource`, `version` (as served), `supported` (`SCHEMA_VERSION`) |
 | `RangeError` | A schema document, fetched or passed to `new SchemaValidator`, whose `list` bounds no page: a page size or `max_expand_rows` that is not a positive integer, or a default page size past the maximum | `message` naming the resource and the three bounds |
+| `RangeError` | Before sending: a key no path segment carries, or under `validateBeforeSend` of another number of values than the schema's `key`; an `ifMatch` naming no tag, or beside an `If-Match` header; a batch of no row; an array passed to `create`; a tuple in a batch's `id[]` | `message` naming the call and the reason |
 
 `validatePatch` reports every independent member/value failure in sorted member order. Declared rules set `constraint` to `enum`, `minlen`, `maxlen`, `min`, `max`, `minitems` or `maxitems`, and `limit` to the schema bound text (comma-separated enum allowlist). Type failures leave both undefined. Single failures remain `SchemaValidationError`; the aggregate extends that class, so `instanceof SchemaValidationError` and its first field/code remain useful. [Go error contract](../../docs/patches.md#validation).
 
@@ -363,7 +448,19 @@ try {
 
 All of it is server-supplied text; treat it as untrusted.
 
-Validation codes match the Go parser: E2071 unknown field, E2072 operator not allowed, E2073 value type mismatch, E2062 non-array membership value, E2086 malformed `$and` / `$or` / `$not`, E2087 value outside the enum, E2116 non-string UUID, E2079 / E2081 sort field (unknown, or named twice) / count (blank items count toward none), E2064 / E2066 / E2076 patch operation / size / path, E2118 / E2119 a null relation key / too many relation keys, E2067 a search on a resource without one, a mask of a relation the list does not expand, or a page too large for its expansions (`page_size`).
+A condition is matched by its code, not by an error class per condition: `Code` names every code quarry answers, as Go's `client.Code` constants do, without their prefix (its `NotFound` is E2101, `Conflict` E2093, `PreconditionFailed` E2094, `ReferenceViolated` E2099), and its tests hold it to the server's catalog (`testdata/error_codes.json`). `ApiError.code` stays a `string`, since an application may answer codes of its own, and is `""` for an answer that carries none.
+
+```typescript
+try {
+  await products.create({ id: "p01", name: "Atlas", category: "books", price: 12 });
+} catch (err) {
+  if (!(err instanceof ApiError)) throw err;
+  if (err.code === Code.Conflict) console.warn("p01 exists");
+  else throw err;
+}
+```
+
+Validation codes match the Go parser: E2071 unknown field, E2072 operator not allowed, E2073 value type mismatch, E2062 non-array membership value, E2086 malformed `$and` / `$or` / `$not`, E2087 value outside the enum, E2116 non-string UUID, E2079 / E2081 sort field (unknown, or named twice) / count (blank items count toward none), E2064 / E2066 / E2076 patch operation / size / path, E2086 a create or replace body that is not a JSON object, E2090 / E2091 a body that leaves out a member it must name / names one it does not write, E2077 a body member's value, E2096 a create batch past `write.max_rows`, E2118 / E2119 a null relation key / too many relation keys, E2067 a search on a resource without one, a mask of a relation the list does not expand, or a page too large for its expansions (`page_size`).
 
 ## Testing
 
@@ -380,55 +477,59 @@ Development requires Node.js 22.13 or later and pnpm 12 at the version `packageM
 
 From the repository root, `make quarry-sdk-release-check` installs the built tarball in a fresh consumer and verifies both TypeScript compilers, runtime subpath imports and packaged sourcemaps. To verify an existing public release, run `bash tools/check-quarry-sdk-release.sh --registry X.Y.Z`; it requires the SDK's development dependencies and installs that exact version from the public npm registry with a fresh pnpm store and cache, retrying for up to `QUARRY_SDK_REGISTRY_RETRY_SECONDS` (300) while the registry does not show the version yet, then checks that the integrity pnpm locked matches the registry's own version document. Its consumer program exercises this SDK's API, so an older release is checked with its tag's own script. `QUARRY_SDK_DIR` selects an alternate SDK source directory, including its compiler dependencies. See [the release procedure](../../../CONTRIBUTING.md#quarry-sdk-publication) for publication and authentication setup.
 
-Four Go-emitted fixtures keep the client on the server's contract; each fails its Go test when stale:
+Five Go-emitted fixtures keep the client on the server's contract; each fails its Go test when stale:
 
 | Fixture | Consumed by | Regenerate |
 |---|---|---|
 | `testdata/filter_conformance.json` — `{schemas, cases, sort, list}`: the schema documents of the corpus's resources, and filters, sort strings and list query strings with the server's verdict and E-code | `src/filter/conformance.test.ts`; `src/filter/capabilities.test.ts`, whose declarations must equal its schema documents' operators, sort fields, includable, facetable and expandable fields, `mask.fields` and relation targets | `go test -tags=unit -run TestEmitFilterConformance ./quarry/ -update` |
 | `testdata/patch_conformance.json` — merge patches with the Go parser's verdict and E-code, and the schema document they are checked against | `src/patch/conformance.test.ts` | `go test -tags=unit -run TestEmitPatchConformance ./quarry/ -update` |
+| `testdata/create_conformance.json` and `testdata/replace_conformance.json` — create bodies and batches, and replace bodies, with the Go parsers' verdict, E-code and refused batch row (`errorIndex`), and the schema document whose `create`, `replace` and `write` sections they are checked against | `src/patch/body.conformance.test.ts` (`validateCreate`, `validateCreateMany`, `validateReplace`); quarry/client's `write_conformance_test.go` reads them too | `go test -tags=unit -run TestEmitWriteConformance ./quarry/ -update` |
 | `testdata/expand_conformance.json` — `{cases}`: a resource's list bounds and expandable relations, a list's expansions and page size, and the server's verdict: the rows each expanded relation's items carry, or the refusal with its E-code, message and field or parameter | `src/validation.test.ts` (`expandPerItem`, `validateExpand`); quarry/client's `TestSchema_ExpandPerItem` reads it too | `go test -tags=unit -run TestEmitExpandConformance ./quarry/ -update` |
-| `testdata/sdk_wire.json` — requests as quarry's Go client builds them (`quarry/client`'s tests hold each one equal, and `quarry/client/quarryclient`'s send each one) and the answers `quarryhttp`'s handlers gave them: a keyset walk, a backward page, a total, a list that matches nothing (`items` `[]`), a POST list, facets, patches (one of a row keyed by two columns, `/wire_stock/w1/a%2Fb`, routed by `quarryhttp.ItemPattern` and read by `quarryhttp.ItemKey`), the schema routes and their 404, a 422 parse error | `src/client.test.ts`, which sends each request and must equal the recorded one; it also sends the composite-key patch, a list, the 422 and the schema 404 through `request`, which holds its key segments, body and answers to the same records (quarry serves no create, get or delete, so none is recorded). `src/filter/capabilities.test.ts` sends the lists, expansions and facets through a typed handle and holds its declarations to the recorded documents. Both replay through `src/wire.testing.ts`, test code the build leaves out | `go test -tags=integration -run 'TestCorpus/SDKWire' ./quarry/quarrysql -update` |
+| `testdata/sdk_wire.json` — requests as quarry's Go client builds them (`quarry/client`'s tests hold each one equal, and `quarry/client/quarryclient`'s send each one) and the answers `exchange.Routes` and `exchange.SchemaRoutes` gave them through `quarryhttp`: a keyset walk, a backward page, a total, a list that matches nothing (`items` `[]`), a POST list to `/query`, facets as a list for no rows over GET and POST, creates, gets (masked, missing, not modified), replaces (one stale), patches (one of a row keyed by two columns, `/wire_stock/w1/a%2Fb`), deletes, a restore, a refused preference, the schema routes and their 404 and 304, a 422 parse error | `src/client.test.ts`, which sends each request and must equal the recorded one: the typed gets, creates, replaces, patches, deletes and restore, their `If-Match` and the `etag` and `location` read from the recorded answers, and the same reads and writes through `request`, which holds its key segments, body and answers to the same records. `src/filter/capabilities.test.ts` sends the lists, expansions and facets through a typed handle and holds its declarations to the recorded documents. Both replay through `src/wire.testing.ts`, test code the build leaves out | `go test -tags=integration -run 'TestCorpus/SDKWire' ./quarry/quarrysql -update` |
 
 ## Operations
 
-- *Deadlines*: every request runs under `timeout` (30 s by default), combined with the call's `AbortSignal`. The client does not retry; a caller that retries decides which failures are safe to repeat (a list is, a patch is not unless the server makes it so, and a `request` as its method and route are), in a wrapper passed as `fetch`.
+- *Deadlines*: every request runs under `timeout` (30 s by default), combined with the call's `AbortSignal`. The client does not retry; a caller that retries decides which failures are safe to repeat (a list and a get are; a write under `ifMatch` never lands twice, since a repeat after it landed is 412 E2094; a create of a key the client gives is 409 E2093 once it landed, while one of a key the server generates creates a second row; a patch without `ifMatch` is not, unless the server makes it so; a `request` as its method and route are), in a wrapper passed as `fetch`.
 - *Connections*: a `request` with `response: "none"` cancels the body of a 2xx it does not read, so the connection is released at once rather than when the response is collected.
 - *Encoding*: a JSON payload without `null` is written by `JSON.stringify` alone. One holding `null` (a removal, a NULL filter) may hide a value written as `null`, so it is written again with a replacer that checks every member, several times `JSON.stringify`'s cost on that payload: microseconds for a patch, tens of microseconds for a 1000-element document.
 - *Schema cache*: a resource's document is fetched on first use and cached by registry name for `schemaMaxAge` ([the schema cache](#the-schema-cache)); concurrent calls share one request, and a failed fetch is not cached. Each fetch after the first is one schema request per resource per `schemaMaxAge` in use, plus one per request a cached document refuses under `validateBeforeSend`; while the schema route fails, one per validating call past `schemaMaxAge`, each in the background and at most one in flight per resource. A document fetched again with its revision unchanged keeps its object and validator. A server whose schemas change is read within `schemaMaxAge`, at once by `invalidateSchemas()` or `schemas()`. A cached document is frozen (`Object.freeze`, all the way down): `schema()` and `schemas()` hand out the document validation reads, so changing it throws `TypeError` rather than changing what later requests are validated against.
-- *Troubleshooting*: a `ResponseError` is a 2xx without the JSON the call reads, usually a proxy or a route that is not quarry's. A `SchemaResourceError` means `schemaPrefix` or the resource's registry name points at another resource's document. A 414 from a proxy on a long filter means the list needs `maxURLLength` set, so it goes as a POST body. An `UnencodableValueError` names the member (`err.pointer`): for a `NonFiniteNumberError`, find the arithmetic that produced `NaN` or an infinity; for an invalid `Date`, the text it was parsed from; send `null` where a removal is meant. A `ResponseError` from `listAll` naming `end_cursor` is a server whose cursors do not advance. A validating call refused for a field the server has just added to the view: check that the server's schema route serves the view the list route parses with (one view function for both), and that the client's requests carry what picks it; a client whose user or tenant changed needs `invalidateSchemas()`. A `ResponseError` with status 204 from `request` means the route answers no body: pass `response: "none"` and type the call `request<undefined>`. A `request` that reaches the wrong URL: compare `ResponseError.url` or the 404's route with the binding's `path` and `key`; a dynamic segment of `path` needs `encodeURIComponent`, which the `key` segments already have.
+- *Troubleshooting*: a `ResponseError` is a 2xx without the JSON the call reads, usually a proxy or a route that is not quarry's. A `SchemaResourceError` means `schemaPrefix` or the resource's registry name points at another resource's document. A 414 from a proxy on a long filter means the list needs `maxURLLength` set, so it goes as a POST body. An `UnencodableValueError` names the member (`err.pointer`): for a `NonFiniteNumberError`, find the arithmetic that produced `NaN` or an infinity; for an invalid `Date`, the text it was parsed from; send `null` where a removal is meant. A `ResponseError` from `listAll` naming `end_cursor` is a server whose cursors do not advance. A validating call refused for a field the server has just added to the view: check that the server's schema route serves the view the list route parses with (one view function for both), and that the client's requests carry what picks it; a client whose user or tenant changed needs `invalidateSchemas()`. A 412 E2094 is a row another write moved since its tag was read: get it again, reapply the change and send the new `etag`; a 428 E2095 is a server that requires `ifMatch` on every one-row write. An `etag` or `location` absent in a browser though the server sends it: the server's CORS policy does not list `ETag` and `Location` in `Access-Control-Expose-Headers`; a write with `ifMatch` refused at its preflight: `Access-Control-Allow-Headers` does not name `If-Match`. A `ResponseError` with status 204 from `request` means the route answers no body: pass `response: "none"` and type the call `request<undefined>`. A `request` that reaches the wrong URL: compare `ResponseError.url` or the 404's route with the binding's `path` and `key`; a dynamic segment of `path` needs `encodeURIComponent`, which the `key` segments already have.
 
 ## Security
 
-Credentials go in `headers` (`Authorization`), sent with every request to `baseURL` and nowhere else. Filters, sorts, patch values and `request` bodies and queries are encoded as JSON and query parameters with `URLSearchParams`, and each key value is escaped into its own path segment, so a value never changes a request's structure; a number JSON cannot carry is refused rather than sent as `null`, so it never changes a request's meaning. A `request` path is sent as given: a binding that builds one from caller text escapes it. `validateBeforeSend` checks a request against the server's schema before it leaves; the server validates it again whatever the client does, so client-side validation is a convenience, not a control. `ApiError.message` is the server's text: whether to show it to a user is the application's decision.
+Credentials go in `headers` (`Authorization`), sent with every request to `baseURL` and nowhere else. Filters, sorts, patch values, create and replace bodies and `request` bodies and queries are encoded as JSON and query parameters with `URLSearchParams`, and each key value is escaped into its own path segment, so a value never changes a request's structure; a number JSON cannot carry is refused rather than sent as `null`, so it never changes a request's meaning. A `request` path is sent as given: a binding that builds one from caller text escapes it. `validateBeforeSend` checks a request against the server's schema before it leaves; the server validates it again whatever the client does, so client-side validation is a convenience, not a control. `ApiError.message` is the server's text: whether to show it to a user is the application's decision. An `etag` and a `location` are the server's text too, sent back as given: `ifMatch` puts a tag in `If-Match` and nowhere else, and the client never follows a `location`.
 
 ## Package Structure
 
 | Import | Contents |
 |---|---|
-| `@ashtonian/quarry` | `createClient`, `SchemaValidator`, `SCHEMA_VERSION`, builders and combinators, validators, all types |
-| `@ashtonian/quarry/core` | `ApiError`, `ResponseError`, `UnencodableValueError`, `NonFiniteNumberError`, `SchemaResourceError`, `SchemaValidationError`, `SchemaValidationErrors`, `SchemaVersionError`, `ConstraintName`, `ConstraintFailure`, `ErrorBody`, `Payload`, `Problem`, `FieldError`, `FieldType`, `KeyValue`, `ResourceKey`, `RequestOptions`, `ListRequestOptions`, `SendOptions`, `ResourceSendOptions` |
-| `@ashtonian/quarry/filter` | `filter`, `and`, `or`, `not`, `sort`, `validateFilter`, `validateSort`, list / facet / schema types, `ResourceCapabilities`, `FieldCapability` and the types they derive |
-| `@ashtonian/quarry/patch` | `validatePatch`, patch schema and result types, `PatchInput`, `MergeDocument`, `MergeValue` |
+| `@ashtonian/quarry` | `createClient`, `SchemaValidator`, `SCHEMA_VERSION`, builders and combinators, validators, all types, the row types (`GetOptions`, `Row`, `CreateResult`, `DeleteResult`) among them |
+| `@ashtonian/quarry/core` | `Code`, `ApiError`, `ResponseError`, `UnencodableValueError`, `NonFiniteNumberError`, `SchemaResourceError`, `SchemaValidationError`, `SchemaValidationErrors`, `SchemaVersionError`, `ConstraintName`, `ConstraintFailure`, `ErrorBody`, `Payload`, `Problem`, `FieldError`, `FieldType`, `KeyValue`, `ResourceKey`, `RequestOptions`, `ListRequestOptions`, `WriteRequestOptions`, `SendOptions`, `ResourceSendOptions`, `ResourceOperation`, `WriteOperation` |
+| `@ashtonian/quarry/filter` | `filter`, `and`, `or`, `not`, `sort`, `validateFilter`, `validateSort`, list / facet / schema types, `ResourceCapabilities`, `FieldCapability`, `WriteCapability`, `BodyCapabilities`, `ReplaceCapabilities` and the types they derive, `CreateInput` and `ReplaceInput` among them |
+| `@ashtonian/quarry/patch` | `validatePatch`, `validateCreateBody`, `validateReplaceBody`, patch schema and result types, `PatchInput`, `MergeDocument`, `MergeValue`, `ValueSchema`, `BodySchema`, `BodyFieldSchema` |
 
 ## Key Files
 
 | File | Responsibility |
 |---|---|
-| `src/client.ts` | `createClient` — requests, schema cache, pagination, patch, facets, and `request` for the server's other routes |
+| `src/client.ts` | `createClient` — requests, schema cache, pagination, the reads and writes of a row with their `etag` and `ifMatch`, facets, and `request` for the server's own routes |
+| `src/rows.ts` | The row types: `GetOptions`, `Row`, `CreateResult`, `DeleteResult` |
 | `src/validate.ts` | `SchemaValidator` — validation + schema introspection per resource |
 | `src/filter/builder.ts` | `FilterBuilder` (immutable field conjunctions), `and` / `or` / `not`, `SortBuilder` |
 | `src/filter/validate.ts` | `validateFilter` / `validateSort`, mirroring the Go parser |
-| `src/filter/types.ts` | Filter, list, page and facet wire types |
-| `src/filter/capabilities.ts` | `ResourceCapabilities` and `FieldCapability`, the declarations of [typed resources](#typed-resources), and the filter, sort, include, facet, mask and expand types each `X` derives, row type or declaration |
+| `src/filter/types.ts` | Filter, list, page, facet and search schema wire types (`SearchSchema`, `SearchMode`) |
+| `src/filter/capabilities.ts` | `ResourceCapabilities`, `FieldCapability` and `WriteCapability`, the declarations of [typed resources](#typed-resources), and the filter, sort, include, facet, mask and expand types and the create and replace bodies (`CreateInput`, `ReplaceInput`) each `X` derives, row type or declaration |
 | `src/patch/validate.ts` | `validatePatch` — merge-patch semantics (null = remove) |
+| `src/patch/body.ts` | `validateCreateBody` / `validateReplaceBody`, a create or replace body judged as the Go parser judges it |
 | `src/patch/pattern.ts` | Patch path lookup: exact key, else the most specific `*` / `**` pattern, as `quarry/patch` resolves it |
-| `src/patch/types.ts` | Patch schema, result and input types: `PatchInput`, and the merge documents of JSON object fields (`MergeDocument`, `MergeValue`) |
-| `src/schema.ts` | `ResourceSchema` (the schema document), `SCHEMA_VERSION` |
+| `src/patch/types.ts` | Patch schema, result and input types: `PatchInput`, and the merge documents of JSON object fields (`MergeDocument`, `MergeValue`); `ValueSchema`, what a patch path's or a body member's value must be, and the create and replace bodies (`BodySchema`, `BodyFieldSchema`) |
+| `src/schema.ts` | `ResourceSchema` (the schema document), `SCHEMA_VERSION`, `KeySource` |
+| `src/core/codes.ts` | `Code`, the codes quarry answers by name, held to the server's catalog (`testdata/error_codes.json`) |
 | `src/core/errors.ts` | `ApiError`, `ResponseError`, `UnencodableValueError`, `NonFiniteNumberError`, `SchemaResourceError`, `SchemaValidationError`, `SchemaValidationErrors`, `SchemaVersionError` |
 | `src/core/json.ts` | `encodeJSON`, the one encoder of every JSON payload the client sends, refusing every value it would write as `null` that is not `null`; RFC 6901 pointer tokens |
 | `src/core/problem.ts` | RFC 9457 `Problem` and `FieldError`: recognition and normalization |
 | `src/core/wire.ts` | `Wire` and `fromWire`, a string-wire operand's value as Go's `core.FromWire` reads it; `trimSpace`, text trimmed as the server's `strings.TrimSpace` trims an include, expand or fields name and a search (U+0085 trimmed, U+FEFF kept, unlike `String.prototype.trim`) |
-| `src/core/types.ts` | Shared types: `ErrorBody`, `FieldType`, `KeyValue`, `ResourceKey`, `RequestOptions`, `ListRequestOptions`, `SendOptions` and `ResourceSendOptions` (a `request`'s query, body and response) |
+| `src/core/types.ts` | Shared types: `ErrorBody`, `FieldType`, `KeyValue`, `ResourceKey`, `RequestOptions`, `ListRequestOptions`, `WriteRequestOptions` (a write's `ifMatch`), `SendOptions` and `ResourceSendOptions` (a `request`'s query, body and response), `ResourceOperation` and `WriteOperation` (the verbs a schema document names) |
 | `docs/generated-sdks.md` | What a generated SDK keeps and what it takes from this package |
 
 ## References

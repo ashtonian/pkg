@@ -7,11 +7,11 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { type Client, createClient } from "./client.js";
 // ApiError and the problem types come through the package's public entry points.
 import { ApiError, NonFiniteNumberError, ResponseError, SchemaResourceError, SchemaValidationError, SchemaVersionError, UnencodableValueError } from "./core/index.js";
-import type { FacetResult, ListResult } from "./filter/types.js";
+import type { FacetResult, IncludeTotal, ListResult, PageInfo } from "./filter/types.js";
 import type { FieldError, Problem } from "./index.js";
 import type { PatchInput, PatchResult } from "./patch/types.js";
 import { type ResourceSchema, SCHEMA_VERSION } from "./schema.js";
-import { type Call, exchange, fakeServer, json, page, related, replay, schema, wire, type WireCall, type WireItem, type WireStock } from "./wire.testing.js";
+import { type Call, exchange, fakeServer, isNoRows, json, noRows, page, related, replay, schema, wire, type WireCall, type WireItem, type WireStock } from "./wire.testing.js";
 
 interface Held {
   signal: AbortSignal;
@@ -80,7 +80,7 @@ describe("listAll", () => {
 });
 
 describe("list", () => {
-  const filtered = { filter: { name: { $ne: "echo" } }, sort: [{ field: "name" as const, order: "desc" as const }], pageSize: 2, includeTotal: true };
+  const filtered = { filter: { name: { $ne: "echo" } }, sort: [{ field: "name" as const, order: "desc" as const }], pageSize: 2, includeTotal: "exact" as const };
 
   it("reads total_count over GET", async () => {
     const items = client(replay(exchange("list_total")).fetch).resource<WireItem>("wire_items");
@@ -89,10 +89,32 @@ describe("list", () => {
     expect(res.page_info.total_count).toBe(4);
   });
 
+  it("asks for an estimated total, which a population this small answers with its count", async () => {
+    const items = client(replay(exchange("list_estimated")).fetch).resource<WireItem>("wire_items");
+    const res = await items.list({ ...filtered, includeTotal: "estimated" });
+    expect(res).toEqual(exchange("list_estimated").response.body);
+    expect(res.page_info.total_count).toBe(4);
+    expect(res.page_info.total_count_estimated).toBeUndefined();
+  });
+
+  it("holds its totals and page info to the server's", () => {
+    const totals: Record<IncludeTotal, true> = { exact: true, estimated: true };
+    expect(Object.keys(totals).toSorted()).toEqual(wire.totals.toSorted());
+    const members: Record<keyof PageInfo, true> = {
+      has_next_page: true,
+      has_prev_page: true,
+      start_cursor: true,
+      end_cursor: true,
+      total_count: true,
+      total_count_estimated: true,
+    };
+    expect(Object.keys(members).toSorted()).toEqual(wire.page_info.toSorted());
+  });
+
   it("reads a list that matches nothing as an empty items array", async () => {
     const recorded = exchange<ListResult<WireItem>>("list_empty");
     const items = client(replay(recorded).fetch).resource<WireItem>("wire_items");
-    const res = await items.list({ filter: { id: { $eq: "zz" } }, includeTotal: true, include: ["tags"], facets: ["name"] });
+    const res = await items.list({ filter: { id: { $eq: "zz" } }, includeTotal: "exact", include: ["tags"], facets: ["name"] });
     expect(res).toEqual(recorded.response.body);
     expect(res.items.map((i) => i.name)).toEqual([]);
     expect(res.page_info).toEqual({ has_next_page: false, has_prev_page: false, total_count: 0 });
@@ -140,7 +162,7 @@ describe("list", () => {
       sort: [{ field: "name", order: "desc" }],
       cursor: "c1",
       pageSize: 10,
-      includeTotal: true,
+      includeTotal: "exact",
       includeDeleted: true,
       search: "al",
       include: ["tags"],
@@ -154,7 +176,7 @@ describe("list", () => {
       [p("ParamSort")]: "-name",
       [p("ParamCursor")]: "c1",
       [p("ParamPageSize")]: "10",
-      [p("ParamIncludeTotal")]: "true",
+      [p("ParamIncludeTotal")]: "exact",
       [p("ParamIncludeDeleted")]: "true",
       [p("ParamSearch")]: "al",
       [p("ParamInclude")]: "tags",
@@ -163,7 +185,7 @@ describe("list", () => {
   });
 
   it("validates against the Go-emitted schema before sending", async () => {
-    const server = fakeServer(({ url }) => (url.pathname.endsWith("/schema") ? json(schema) : json(page(0))));
+    const server = fakeServer(({ url }) => (url.pathname.includes("/schemas/") ? json(schema) : json(page(0))));
     const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
 
     await expect(items.list({ filter: { name: "zulu" } })).rejects.toMatchObject({ code: "E2087" });
@@ -208,7 +230,7 @@ describe("list transport", () => {
       sort: "-name",
       cursor: "c1",
       pageSize: 10,
-      includeTotal: true,
+      includeTotal: "exact",
       includeDeleted: true,
       search: "al",
       include: ["tags"],
@@ -216,7 +238,7 @@ describe("list transport", () => {
     });
     const call = server.calls[0];
     expect(call?.method).toBe("POST");
-    expect(call?.url.pathname).toBe("/items");
+    expect(call?.url.pathname).toBe("/items/query");
     expect(call?.url.search).toBe("");
     // Member names come from the Go filter.Param* constants.
     expect(call?.body).toEqual({
@@ -224,7 +246,7 @@ describe("list transport", () => {
       [p("ParamSort")]: "-name",
       [p("ParamCursor")]: "c1",
       [p("ParamPageSize")]: 10,
-      [p("ParamIncludeTotal")]: true,
+      [p("ParamIncludeTotal")]: "exact",
       [p("ParamIncludeDeleted")]: true,
       [p("ParamSearch")]: "al",
       [p("ParamInclude")]: ["tags"],
@@ -273,16 +295,24 @@ describe("list transport", () => {
     expect(server.calls.every((c) => c.method === "POST")).toBe(true);
   });
 
-  // The body transport is list's alone: the server contract has no body form
-  // for a facet request or a patch's ids.
-  it("sends facets and patchMany in the URL whatever maxURLLength", async () => {
-    const server = fakeServer(() => json({ facets: {}, updated: [] }));
+  // Facets are a list for no rows, so they take the list's body form; a
+  // patch's ids have none in the server contract.
+  it("sends facets past maxURLLength as a POST of a list for no rows, and patchMany in the URL", async () => {
+    const server = fakeServer(() => json({ ...noRows(), updated: [] }));
     const items = withMaxURLLength(server.fetch, 30).resource<WireItem>("items", { schema: "wire_items" });
-    await items.facets(["name"], { filter: big });
+    await items.facets(["name"], { filter: big, includeDeleted: true });
     await items.patchMany(["a", "b"], { name: "bravo" });
-    expect(server.calls.map((c) => c.method)).toEqual(["OPTIONS", "PATCH"]);
-    expect(server.calls[0]?.url.searchParams.get(p("ParamFilter"))).toBe(JSON.stringify(big));
+    expect(server.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual(["POST /items/query", "PATCH /items"]);
+    expect(server.calls[0]?.body).toEqual({ [p("ParamFilter")]: big, [p("ParamFacets")]: ["name"], [p("ParamIncludeDeleted")]: true, [p("ParamPageSize")]: 0 });
     expect(server.calls[1]?.url.searchParams.getAll("id[]")).toEqual(["a", "b"]);
+  });
+
+  it("refuses a list for no rows with a page size before sending", async () => {
+    const server = fakeServer(() => json(noRows()));
+    const items = client(server.fetch).resource<WireItem>("items", { schema: "wire_items" });
+    await expect(items.list({ noRows: true, pageSize: 5, includeTotal: "exact" })).rejects.toBeInstanceOf(RangeError);
+    await items.list({ noRows: true, includeTotal: "exact" });
+    expect(server.calls.map((c) => c.url.searchParams.get(p("ParamPageSize")))).toEqual(["0"]);
   });
 
   // The Go side (TestFilterConformance_ThroughBothListTransports) holds that
@@ -317,8 +347,8 @@ describe("list transport", () => {
 describe("relation filters", () => {
   it("validates a nested filter against the target's Go-emitted schema", async () => {
     const server = fakeServer(({ url }) => {
-      if (url.pathname.endsWith("/wire_parts/schema")) return json(related["wire_parts"]);
-      if (url.pathname.endsWith("/schema")) return json(schema);
+      if (url.pathname.endsWith("/schemas/wire_parts")) return json(related["wire_parts"]);
+      if (url.pathname.includes("/schemas/")) return json(schema);
       return json(page(0));
     });
     const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
@@ -330,7 +360,7 @@ describe("relation filters", () => {
     await expect(items.list({ filter: { parts: "p1" } as never })).resolves.toBeDefined();
     // Fetched once, and again for each of the three refusals the cached
     // document gave: the target may have gained what the filter names.
-    const schemaCalls = server.calls.filter((c) => c.url.pathname.endsWith("/wire_parts/schema"));
+    const schemaCalls = server.calls.filter((c) => c.url.pathname.endsWith("/schemas/wire_parts"));
     expect(schemaCalls).toHaveLength(4);
   });
 });
@@ -567,6 +597,15 @@ describe("schema", () => {
     expect(schema.version).toBe(SCHEMA_VERSION);
   });
 
+  it("reads how the Go package says a resource's rows are written", () => {
+    expect(schema.operations).toEqual(["list", "facets", "get", "create", "replace", "update", "delete"]);
+    expect(schema.key_source).toBe("client");
+    expect(schema.filter?.fields["id"]?.writable).toEqual(["create"]);
+    expect(schema.filter?.fields["name"]?.writable).toEqual(["create", "replace", "update"]);
+    expect(schema.create?.fields["id"]).toMatchObject({ data_type: "string", required: true });
+    expect(Object.keys(schema.replace?.fields ?? {})).not.toContain("id");
+  });
+
   it("sends the recorded schema requests and reads their answers", async () => {
     const server = replay(exchange("schema"), exchange("schemas"), exchange("schema_not_found"));
     const c = client(server.fetch);
@@ -624,9 +663,11 @@ describe("schema", () => {
 describe("patch", () => {
   const updated = exchange<PatchResult<WireItem>>("patch").response.body;
 
-  it("sends the recorded merge patch and reads the rows it updated", async () => {
+  it("sends the recorded merge patch and reads the rows it updated, with the row's ETag", async () => {
     const items = client(replay(exchange("patch")).fetch).resource<WireItem>("wire_items");
-    await expect(items.patch("b", { labels: { env: "prod" } })).resolves.toEqual(updated);
+    const etag = exchange("patch").response.header?.["ETag"];
+    expect(etag).toBeDefined();
+    await expect(items.patch("b", { labels: { env: "prod" } })).resolves.toStrictEqual({ ...updated, etag });
   });
 
   it("sends the recorded batch patch and reads the keys it could not update", async () => {
@@ -673,8 +714,8 @@ describe("patch", () => {
 
   it("refuses a key of another arity than the schema's key before sending", async () => {
     const server = fakeServer(({ url }) => {
-      if (url.pathname.endsWith("/wire_stock/schema")) return json(related["wire_stock"]);
-      if (url.pathname.endsWith("/schema")) return json(schema);
+      if (url.pathname.endsWith("/schemas/wire_stock")) return json(related["wire_stock"]);
+      if (url.pathname.includes("/schemas/")) return json(schema);
       return json({ updated: [] });
     });
     const stock = client(server.fetch, true).resource<WireStock, [string, string]>("wire_stock");
@@ -694,7 +735,7 @@ describe("patch", () => {
   // id[] holds one value per row, so a key of several columns has no form in
   // it; such rows are patched one by one.
   it("refuses patchMany on a key of several columns before sending", async () => {
-    const server = fakeServer(({ url }) => (url.pathname.endsWith("/schema") ? json(related["wire_stock"]) : json({ updated: [] })));
+    const server = fakeServer(({ url }) => (url.pathname.includes("/schemas/") ? json(related["wire_stock"]) : json({ updated: [] })));
     const typed = client(server.fetch).resource<WireStock, [string, string]>("wire_stock");
     // @ts-expect-error patchMany takes no tuple key
     await expect(typed.patchMany([["w1", "a"]], { qty: 3 })).rejects.toBeInstanceOf(RangeError);
@@ -704,7 +745,7 @@ describe("patch", () => {
   });
 
   it("validates null against the Go-emitted schema", async () => {
-    const server = fakeServer(({ url }) => (url.pathname.endsWith("/schema") ? json(schema) : json(updated)));
+    const server = fakeServer(({ url }) => (url.pathname.includes("/schemas/") ? json(schema) : json(updated)));
     const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
     // name is a non-nullable string: null is not one of its values, as the server answers.
     await expect(items.patch("a", { name: null })).rejects.toMatchObject({ code: "E2077" });
@@ -713,7 +754,7 @@ describe("patch", () => {
   });
 
   it("looks up field names as escaped JSON Pointer tokens", async () => {
-    const server = fakeServer(({ url }) => (url.pathname.endsWith("/schema") ? json(schema) : json(updated)));
+    const server = fakeServer(({ url }) => (url.pathname.includes("/schemas/") ? json(schema) : json(updated)));
     const items = client(server.fetch, true).resource<Record<string, unknown>>("items", { schema: "wire_items" });
     // The Go schema holds "/unit~1si~0v" for the field named "unit/si~v".
     await expect(items.patch("a", { "unit/si~v": "kg" })).resolves.toBeDefined();
@@ -722,16 +763,22 @@ describe("patch", () => {
 });
 
 describe("facets", () => {
-  it("sends the recorded OPTIONS ?facets= and reads its counts", async () => {
+  it("sends the recorded list for no rows, by GET and past maxURLLength by POST, and reads its counts", async () => {
     const recorded = exchange<{ facets: FacetResult }>("facets").response.body;
-    const items = client(replay(exchange("facets")).fetch).resource<WireItem>("wire_items");
-    const res = await items.facets(["name"], { filter: { name: { $ne: "echo" } } });
+    const server = replay(exchange("facets"), exchange("facets_post"));
+    const filter = { name: { $ne: "echo" } };
+    const res = await client(server.fetch).resource<WireItem>("wire_items").facets(["name"], { filter });
     expect(res).toEqual(recorded.facets);
     expect(res["name"]?.map((b) => b.key)).toEqual(["alpha", "bravo", "charlie", "delta"]);
+    const bound = (server.calls[0]?.url.href.length ?? 0) - 1;
+    const bounded = createClient({ baseURL: "https://api.test", fetch: server.fetch, maxURLLength: bound });
+    const posted = await bounded.resource<WireItem>("wire_items").facets(["name"], { filter });
+    expect(posted).toEqual(exchange<{ facets: FacetResult }>("facets_post").response.body.facets);
+    expect(server.calls.map((c) => c.method)).toEqual(["GET", "POST"]);
   });
 
   it("sends the search the counts describe", async () => {
-    const server = fakeServer(() => json({ facets: {} }));
+    const server = fakeServer(() => json(noRows()));
     await client(server.fetch).resource<WireItem>("items", { schema: "wire_items" }).facets(["name"], { search: "cordless drill" });
     expect(server.calls[0]?.url.searchParams.get(wire.params["ParamSearch"] ?? "")).toBe("cordless drill");
   });
@@ -809,10 +856,9 @@ describe("request", () => {
     expect(server.calls[0]?.headers.get("Idempotency-Key")).toBe("k1");
   });
 
-  // quarry serves no create, get or delete, so the corpus has no exchange of
-  // one; replaying quarry's recorded exchanges through request holds its path,
+  // Replaying quarry's recorded exchanges through request holds its path,
   // key segments, body and answers to the requests the Go client builds and
-  // the answers the Go handlers gave.
+  // the answers quarry's routes gave.
   it("sends the recorded requests and reads the recorded answers as patch, list and schema read them", async () => {
     const recordedQuery = (call: WireCall) =>
       new URLSearchParams(Object.entries(call.request.query ?? {}).flatMap(([name, values]) => values.map((v) => [name, v])));
@@ -829,9 +875,53 @@ describe("request", () => {
     await expect(c.request("GET", "wire_items", { query: recordedQuery(refused) })).rejects.toMatchObject({
       status: 422, code: "E2071", body: refused.response.body, problem: undefined,
     });
-    const err = await c.resource<WireItem>("gadgets").request("GET", { path: "schema" }).catch((e: unknown) => e);
+    const err = await c.request("GET", "schemas/gadgets").catch((e: unknown) => e);
     expect(err).toBeInstanceOf(ApiError);
     expect(err).toMatchObject({ status: 404, code: "E2078", body: missing.response.body });
+  });
+
+  // The reads and writes of a row reach quarry's routes through request
+  // too, with header fields the typed methods do not send (a Prefer): each
+  // request, headers and all, is the recorded one, and each answer or
+  // refusal the recorded one.
+  it("sends the recorded reads and writes of a row through request", async () => {
+    const names = [
+      "get", "get_masked", "get_not_found", "create", "create_many", "create_conflict", "replace", "replace_stale",
+      "patch_minimal", "preference_refused", "delete", "delete_many", "delete_composite_key", "restore_composite_key",
+    ];
+    const c = client(replay(...names.map((name) => exchange(name))).fetch);
+    const items = c.resource<WireItem>("wire_items");
+    const stock = c.resource<WireStock, [string, string]>("wire_stock");
+    const answer = (name: string) => exchange(name).response.body;
+    const refusal = (name: string) => {
+      const { status, body } = exchange<{ code: string }>(name).response;
+      return { status, code: body.code, body };
+    };
+
+    await expect(items.request("GET", { key: "b" })).resolves.toEqual(answer("get"));
+    await expect(items.request("GET", { key: "b", query: { fields: "name" } })).resolves.toEqual(answer("get_masked"));
+    await expect(items.request("GET", { key: "f" })).rejects.toMatchObject(refusal("get_not_found"));
+
+    await expect(items.request("POST", { body: { id: "f", name: "alpha", labels: {} } })).resolves.toEqual(answer("create"));
+    const two = [{ id: "g", name: "bravo", labels: {} }, { id: "h", name: "charlie", labels: {} }];
+    await expect(items.request("POST", { body: two })).resolves.toEqual(answer("create_many"));
+    await expect(items.request("POST", { body: { id: "f", name: "delta", labels: {} } })).rejects.toMatchObject(refusal("create_conflict"));
+
+    const tag = exchange("create").response.header?.["ETag"] ?? "";
+    expect(tag).not.toBe("");
+    const put = { id: "f", name: "bravo", labels: { env: "dev" }, "unit/si~v": "kg" };
+    await expect(items.request("PUT", { key: "f", body: put }, { headers: { "If-Match": tag } })).resolves.toEqual(answer("replace"));
+    const stale = { id: "f", name: "charlie", labels: {}, "unit/si~v": null };
+    await expect(items.request("PUT", { key: "f", body: stale }, { headers: { "If-Match": tag } })).rejects.toMatchObject(refusal("replace_stale"));
+
+    await expect(items.request<undefined>("PATCH", { key: "f", body: { name: "delta" }, response: "none" }, { headers: { Prefer: "return=minimal" } })).resolves.toBeUndefined();
+    const strict = { headers: { Prefer: "handling=strict, respond-async" } };
+    await expect(items.request("PATCH", { key: "f", body: { name: "echo" } }, strict)).rejects.toMatchObject(refusal("preference_refused"));
+
+    await expect(items.request("DELETE", { key: "f" })).resolves.toEqual(answer("delete"));
+    await expect(items.request("DELETE", { query: new URLSearchParams([["id[]", "g"], ["id[]", "zz"]]) })).resolves.toEqual(answer("delete_many"));
+    await expect(stock.request("DELETE", { key: ["w2", "a/b"] })).resolves.toEqual(answer("delete_composite_key"));
+    await expect(stock.request("POST", { key: ["w2", "a/b"], path: "restore" })).resolves.toEqual(answer("restore_composite_key"));
   });
 
   const updated = exchange<PatchResult<WireItem>>("patch").response.body;
@@ -851,7 +941,7 @@ describe("request", () => {
   ];
 
   describe.each([false, true])("with validateBeforeSend %s", (validate) => {
-    const answering = (response: () => Response) => fakeServer(({ url }) => (url.pathname.endsWith("/schema") ? json(schema) : response()));
+    const answering = (response: () => Response) => fakeServer(({ url }) => (url.pathname.includes("/schemas/") ? json(schema) : response()));
 
     it.each(answers)("reads $name as patch reads it, sending nothing else", async ({ response }) => {
       const patchServer = answering(response);
@@ -951,7 +1041,7 @@ function exampleServer(schemas: Record<string, ResourceSchema>) {
   return fakeServer(({ method, url }) => {
     const path = url.pathname;
     if (path.includes("//")) return new Response(null, { status: 307, headers: { Location: path.replace(/\/{2,}/g, "/") } });
-    const schemaRoute = /^\/api\/([^/]+)\/schema$/.exec(path);
+    const schemaRoute = /^\/api\/schemas\/([^/]+)$/.exec(path);
     if (method === "GET" && schemaRoute) {
       const doc = schemas[decodeURIComponent(schemaRoute[1] ?? "")];
       return doc ? json(doc) : json({ code: "E2078", message: "no schema registered" }, 404);
@@ -976,14 +1066,14 @@ describe("routes", () => {
     const res = atAPI(server.fetch).resource<WireItem>("products");
     await expect(res.list({ filter: { name: "alpha" } })).resolves.toBeDefined();
     await expect(res.schema()).resolves.toEqual(products);
-    expect(server.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual(["GET /api/products/schema", "GET /api/products"]);
+    expect(server.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual(["GET /api/schemas/products", "GET /api/products"]);
   });
 
   it("fetches a collection's schema under its registry name", async () => {
     const server = exampleServer({ work_orders: workOrders });
     const res = atAPI(server.fetch).resource<WireItem>("work-orders", { schema: "work_orders" });
     await expect(res.list({ filter: { name: "alpha" } })).resolves.toBeDefined();
-    expect(server.calls.map((c) => c.url.pathname)).toEqual(["/api/work_orders/schema", "/api/work-orders"]);
+    expect(server.calls.map((c) => c.url.pathname)).toEqual(["/api/schemas/work_orders", "/api/work-orders"]);
   });
 
   it("caches schemas() by registry name, so a handle's schema() sends nothing", async () => {
@@ -1004,17 +1094,17 @@ describe("routes", () => {
   });
 
   it("joins segments with one slash and puts schemas under schemaPrefix", async () => {
-    const server = fakeServer(({ url }) => (url.pathname.endsWith("/schema") ? json(schema) : json(page(0))));
+    const server = fakeServer(({ url }) => (url.pathname.includes("/schemas/") ? json(schema) : json(page(0))));
     const c = createClient({ baseURL: "https://api.test/v1/", fetch: server.fetch, schemaPrefix: "/meta/", validateBeforeSend: true });
     await c.resource<WireItem>("/items/", { schema: "wire_items" }).list();
     await c.resource<WireItem>("shop/items", { schema: "wire_items" }).list();
-    expect(server.calls.map((call) => call.url.pathname)).toEqual(["/v1/meta/wire_items/schema", "/v1/items", "/v1/shop/items"]);
+    expect(server.calls.map((call) => call.url.pathname)).toEqual(["/v1/meta/schemas/wire_items", "/v1/items", "/v1/shop/items"]);
   });
 
   it("defaults a nested path's registry name to its last segment", async () => {
     const server = fakeServer(() => json(schema));
     await client(server.fetch).resource<WireItem>("shop/wire_items").schema();
-    expect(server.calls[0]?.url.pathname).toBe("/wire_items/schema");
+    expect(server.calls[0]?.url.pathname).toBe("/schemas/wire_items");
   });
 
   it("refuses an empty path or schema name", () => {
@@ -1038,7 +1128,7 @@ describe("headers", () => {
   });
 
   it("sends Content-Type only with a body", async () => {
-    const server = fakeServer(({ method }) => (method === "OPTIONS" ? json({ facets: {} }) : json(empty)));
+    const server = fakeServer((call) => (isNoRows(call) ? json(noRows()) : json(empty)));
     const items = client(server.fetch).resource<WireItem>("items");
     await items.list();
     await items.facets(["name"]);
@@ -1124,10 +1214,10 @@ describe("requests the server would misroute", () => {
 });
 
 describe("validation before sending", () => {
-  const facetServer = () => fakeServer(({ method, url }) => {
-    if (url.pathname.endsWith("/wire_parts/schema")) return json(related["wire_parts"]);
-    if (url.pathname.endsWith("/schema")) return json(schema);
-    return json(method === "OPTIONS" ? { facets: {} } : page(0));
+  const facetServer = () => fakeServer((call) => {
+    if (call.url.pathname.endsWith("/schemas/wire_parts")) return json(related["wire_parts"]);
+    if (call.url.pathname.includes("/schemas/")) return json(schema);
+    return json(isNoRows(call) ? noRows() : page(0));
   });
 
   it("validates facets' fields and their filter's relation predicates as list does", async () => {
@@ -1137,7 +1227,7 @@ describe("validation before sending", () => {
     await expect(items.facets(["labels"])).rejects.toMatchObject({ code: "E2071" });
     await expect(items.facets(["name"], { filter: { parts: { $some: { nope: 1 } } } as never })).rejects.toBeInstanceOf(SchemaValidationError);
     await expect(items.facets(["name"])).resolves.toEqual({});
-    expect(server.calls.filter((c) => c.method === "OPTIONS")).toHaveLength(1);
+    expect(server.calls.filter(isNoRows)).toHaveLength(1);
   });
 
   it("validates an expansion and each mask against its target's schema", async () => {
@@ -1150,7 +1240,7 @@ describe("validation before sending", () => {
     await expect(items.list({ expandFields: { parts: ["state"] } })).rejects.toMatchObject({ code: "E2067", field: "fields[parts]" });
     await expect(items.list({ expand: ["parts"], expandFields: { parts: ["name"] } })).rejects.toMatchObject({ code: "E2071", field: "name" });
     await expect(items.list({ expand: ["parts"], expandFields: { parts: [] } })).resolves.toBeDefined();
-    expect(server.calls.filter((c) => c.url.pathname.endsWith("/wire_parts/schema"))).toHaveLength(1);
+    expect(server.calls.filter((c) => c.url.pathname.endsWith("/schemas/wire_parts"))).toHaveLength(1);
   });
 
   it("refuses a search on a resource whose schema has no search", async () => {
@@ -1171,11 +1261,12 @@ describe("methods detached from their handle", () => {
 
   // walkServer answers the schema, the recorded keyset walk by cursor,
   // patches and facets.
-  const walkServer = () => fakeServer(({ method, url }) => {
-    if (url.pathname.endsWith("/schema")) return json(schema);
+  const walkServer = () => fakeServer((call) => {
+    const { method, url } = call;
+    if (url.pathname.includes("/schemas/")) return json(schema);
     if (url.pathname.endsWith("/schemas")) return json(exchange("schemas").response.body);
     if (method === "PATCH") return json(updated);
-    if (method === "OPTIONS") return json({ facets: {} });
+    if (isNoRows(call)) return json(noRows());
     const cursor = url.searchParams.get(p("ParamCursor")) ?? "";
     const recorded = wire.list.find((c) => (c.request.query?.[p("ParamCursor")]?.[0] ?? "") === cursor);
     return recorded ? json(recorded.response.body) : json({ code: "E2082", message: "invalid cursor" }, 422);
@@ -1234,7 +1325,7 @@ describe("methods detached from their handle", () => {
     await expect(wrapped(resource<WireItem>)("items", { schema: "wire_items" }).list({ sort: "name" })).resolves.toEqual(page(0));
     await expect(wrapped(schemas)()).resolves.toEqual(Object.values(related));
     await expect(wrapped(request)<ListResult<WireItem>>("GET", "items")).resolves.toEqual(page(0));
-    expect(server.calls.map((c) => c.url.pathname)).toEqual(["/wire_items/schema", "/items", "/schemas", "/items"]);
+    expect(server.calls.map((c) => c.url.pathname)).toEqual(["/schemas/wire_items", "/items", "/schemas", "/items"]);
   });
 
   it.each([false, true])("refuse what calls through the handle refuse (validateBeforeSend %s)", async (validate) => {
@@ -1250,7 +1341,7 @@ describe("methods detached from their handle", () => {
       await expect(patch("a", { name: null })).rejects.toMatchObject({ code: "E2077" });
       await expect(patchMany(["a"], { name: null })).rejects.toMatchObject({ code: "E2077" });
     }
-    expect(server.calls.filter((c) => !c.url.pathname.endsWith("/schema"))).toHaveLength(0);
+    expect(server.calls.filter((c) => !c.url.pathname.includes("/schemas/"))).toHaveLength(0);
   });
 
   it("iterate lazily: listAll sends nothing until a page is asked for", async () => {
@@ -1262,14 +1353,14 @@ describe("methods detached from their handle", () => {
     if (first.done) throw new Error("listAll yielded no page");
     expect(first.value).toEqual(page(0));
     expect(first.value.page_info.has_next_page).toBe(true);
-    expect(server.calls.map((c) => c.url.pathname)).toEqual(["/wire_items/schema", "/items"]);
+    expect(server.calls.map((c) => c.url.pathname)).toEqual(["/schemas/wire_items", "/items"]);
   });
 
   it("share one schema fetch between concurrent validating calls", async () => {
     const server = walkServer();
     const { list, patch, patchMany, facets, validator } = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
     await Promise.all([list({ sort: "name" }), patch("b", { name: "bravo" }), patchMany(["b"], { name: "bravo" }), facets(["name"]), validator()]);
-    expect(server.calls.filter((c) => c.url.pathname.endsWith("/schema"))).toHaveLength(1);
+    expect(server.calls.filter((c) => c.url.pathname.includes("/schemas/"))).toHaveLength(1);
   });
 
   it("end a validating list's wait on its abort, sending nothing", async () => {
@@ -1295,10 +1386,10 @@ describe("non-finite numbers", () => {
     patch: { ...recordedPatch, paths: { ...recordedPatch.paths, "/score": { allowed_ops: ["replace", "remove"], data_type: "float", nullable: true, number_kind: "float64" } } },
   };
   const empty = { items: [], page_info: { has_next_page: false, has_prev_page: false } };
-  const scoreServer = () => fakeServer(({ method, url }) => {
-    if (url.pathname.endsWith("/schema")) return json(scored);
-    if (method === "PATCH") return json({ updated: [] });
-    if (method === "OPTIONS") return json({ facets: {} });
+  const scoreServer = () => fakeServer((call) => {
+    if (call.url.pathname.includes("/schemas/")) return json(scored);
+    if (call.method === "PATCH") return json({ updated: [] });
+    if (isNoRows(call)) return json(noRows());
     return json(empty);
   });
   const scores = (fetchFn: typeof globalThis.fetch, validate: boolean) =>
@@ -1363,10 +1454,10 @@ describe("what validation and the transports read", () => {
     patch: { ...recordedPatch, paths: { ...recordedPatch.paths, "/seen": { allowed_ops: ["replace", "remove"], data_type: "timestamp", nullable: true } } },
   };
   const empty = { items: [], page_info: { has_next_page: false, has_prev_page: false } };
-  const seenServer = () => fakeServer(({ method, url }) => {
-    if (url.pathname.endsWith("/schema")) return json(seenSchema);
-    if (method === "PATCH") return json({ updated: [] });
-    if (method === "OPTIONS") return json({ facets: {} });
+  const seenServer = () => fakeServer((call) => {
+    if (call.url.pathname.includes("/schemas/")) return json(seenSchema);
+    if (call.method === "PATCH") return json({ updated: [] });
+    if (isNoRows(call)) return json(noRows());
     return json(empty);
   });
   const items = (fetchFn: typeof globalThis.fetch, validate: boolean) =>
@@ -1393,7 +1484,7 @@ describe("what validation and the transports read", () => {
       await r.patch("one", loose({ seen: at, name: undefined }));
       await r.list({ filter: loose({ seen: { $gte: at }, name: undefined }) }, { method: "POST" });
       await r.list({ filter: loose({ name: undefined }) });
-      const sent = server.calls.filter((c) => !c.url.pathname.endsWith("/schema"));
+      const sent = server.calls.filter((c) => !c.url.pathname.includes("/schemas/"));
       expect(sent[0]?.body).toEqual({ seen: "2026-01-02T03:04:05.000Z" });
       expect(sent[1]?.body).toEqual({ filter: { seen: { $gte: "2026-01-02T03:04:05.000Z" } } });
       expect(sent[2]?.url.searchParams.has("filter")).toBe(false);
@@ -1437,17 +1528,18 @@ describe("the schema cache", () => {
   // 422 with refuse's code when it is set.
   function schemaServer() {
     const state: { served: ResourceSchema; down: boolean; refuse?: string } = { served: schema, down: false };
-    const server = fakeServer(({ url }) => {
+    const server = fakeServer((call) => {
+      const { url } = call;
       if (url.pathname.endsWith("/schemas")) return json({ schemas: [state.served, ...Object.values(related).filter((s) => s.resource !== "wire_items")] });
-      if (url.pathname.endsWith("/schema")) {
+      if (url.pathname.includes("/schemas/")) {
         if (state.down) return json({ code: "E5030", message: "unavailable" }, 503);
-        const name = url.pathname.split("/").at(-2) ?? "";
+        const name = url.pathname.split("/").at(-1) ?? "";
         return json(name === "wire_items" ? state.served : related[name]);
       }
       if (state.refuse !== undefined) return json({ code: state.refuse, message: "refused by the server" }, 422);
-      return json(empty);
+      return json(isNoRows(call) ? noRows() : empty);
     });
-    const fetches = () => server.calls.filter((c) => c.url.pathname.endsWith("/schema")).length;
+    const fetches = () => server.calls.filter((c) => c.url.pathname.includes("/schemas/")).length;
     return { state, server, fetches };
   }
 
@@ -1499,7 +1591,7 @@ describe("the schema cache", () => {
     let holding = false;
     const fetchFn: typeof globalThis.fetch = (input, init) => {
       const answer = server.fetch(input, init);
-      if (!holding || server.calls.at(-1)?.url.pathname.endsWith("/schema") !== true) return answer;
+      if (!holding || server.calls.at(-1)?.url.pathname.includes("/schemas/") !== true) return answer;
       return new Promise((resolve) => held.push(() => { resolve(answer); }));
     };
     const r = caching(fetchFn, 1000).resource<Colored>("items", { schema: "wire_items" });
@@ -1581,7 +1673,7 @@ describe("the schema cache", () => {
     expect(fetches()).toBe(3);
     // A related document is fetched again with the resource's.
     await expect(r.list({ filter: { parts: { $some: { colour: "red" } } } as never })).rejects.toMatchObject({ code: "E2071" });
-    expect(server.calls.filter((call) => call.url.pathname.endsWith("/wire_parts/schema"))).toHaveLength(2);
+    expect(server.calls.filter((call) => call.url.pathname.endsWith("/schemas/wire_parts"))).toHaveLength(2);
 
     // A call that fetched the document itself sends nothing more.
     const first = caching(server.fetch, Infinity).resource<Colored>("items", { schema: "wire_items" });
@@ -1595,7 +1687,7 @@ describe("the schema cache", () => {
     const r = caching(server.fetch, Infinity).resource<Colored>("items", { schema: "wire_items" });
     await r.schema();
     state.down = true;
-    const sent = () => server.calls.filter((c) => !c.url.pathname.endsWith("/schema")).length;
+    const sent = () => server.calls.filter((c) => !c.url.pathname.includes("/schemas/")).length;
 
     await expect(r.list({ filter: { color: "red" } }), "the server admits what the cached document refused").resolves.toEqual(empty);
     expect(fetches()).toBe(2);
@@ -1615,7 +1707,7 @@ describe("the schema cache", () => {
     let held = 0;
     const fetchFn: typeof globalThis.fetch = (input, init) => {
       const url = input instanceof Request ? input.url : input instanceof URL ? input.href : input;
-      if (!holding || !url.endsWith("/schema")) return server.fetch(input, init);
+      if (!holding || !url.includes("/schemas/")) return server.fetch(input, init);
       held++;
       return new Promise((_, reject) => {
         init?.signal?.addEventListener("abort", () => { reject(init.signal?.reason as Error); }, { once: true });
@@ -1631,7 +1723,7 @@ describe("the schema cache", () => {
     });
     caller.abort(new Error("left"));
     await expect(call).rejects.toThrow("left");
-    expect(server.calls.filter((c) => !c.url.pathname.endsWith("/schema"))).toHaveLength(0);
+    expect(server.calls.filter((c) => !c.url.pathname.includes("/schemas/"))).toHaveLength(0);
   });
 
   it("drops one document or every one on invalidateSchemas", async () => {
@@ -1691,7 +1783,7 @@ describe("the schema cache", () => {
     let served = schema;
     const server = fakeServer(({ url }) => {
       if (url.pathname.endsWith("/schemas")) return json({ schemas: [served] });
-      if (url.pathname.endsWith("/schema")) return json(served);
+      if (url.pathname.includes("/schemas/")) return json(served);
       return json(empty);
     });
     const c = client(server.fetch, true);
@@ -1704,7 +1796,7 @@ describe("the schema cache", () => {
   });
 
   it("hands out a frozen document, so no caller changes what validation reads", async () => {
-    const server = fakeServer(({ url }) => (url.pathname.endsWith("/schema") ? json(schema) : json(empty)));
+    const server = fakeServer(({ url }) => (url.pathname.includes("/schemas/") ? json(schema) : json(empty)));
     const r = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
     const doc = await r.schema();
     expect(Object.isFrozen(doc)).toBe(true);
@@ -1725,7 +1817,8 @@ describe("2xx answers of another shape", () => {
     { name: "a page whose items are no array", call: (c) => c.resource<WireItem>("items").list(), answer: { items: {}, page_info: { has_next_page: false } }, reason: "no items array" },
     { name: "a page with a numeric cursor", call: (c) => c.resource<WireItem>("items").list(), answer: { items: [], page_info: { has_next_page: true, end_cursor: 5 } }, reason: "end_cursor is not a string" },
     { name: "a patch answer without updated", call: (c) => c.resource<WireItem>("items").patch("a", { name: "b" }), answer: { ok: true }, reason: "no updated array" },
-    { name: "a facets answer of facets that are no object", call: (c) => c.resource<WireItem>("items").facets(["name"]), answer: { facets: [] }, reason: "not an object of facets" },
+    { name: "a facets answer of facets that are no object", call: (c) => c.resource<WireItem>("items").facets(["name"]), answer: { ...noRows(), facets: [] }, reason: "no facets object" },
+    { name: "a facets answer that is no page", call: (c) => c.resource<WireItem>("items").facets(["name"]), answer: { facets: {} }, reason: "no items array" },
   ];
 
   it.each(cases)("reject $name with a ResponseError", async ({ call, answer, reason }) => {
@@ -1753,5 +1846,116 @@ describe("listAll over cursors that do not advance", () => {
     const pages = client(server.fetch).resource<WireItem>("items").listAll();
     await pages.next();
     await expect(pages.next()).rejects.toThrow("has_next_page is true without an end_cursor");
+  });
+});
+
+describe("the reads and writes of a row", () => {
+  const answer = (name: string) => exchange(name).response.body;
+  const header = (name: string, field: string): string => exchange(name).response.header?.[field] ?? "";
+  const refusal = (name: string) => {
+    const { status, body } = exchange<{ code: string }>(name).response;
+    return { status, code: body.code, body };
+  };
+  const tag = header("create", "ETag");
+  const put = { id: "f", name: "bravo", labels: { env: "dev" }, "unit/si~v": "kg" };
+
+  // silent fails a request sent at all: each refusal here is the client's.
+  const silent = () => fakeServer(() => {
+    throw new Error("nothing is sent");
+  });
+
+  it("reads the recorded row with its ETag, its projections split off the row's members", async () => {
+    const items = client(replay(exchange("get"), exchange("get_masked"), exchange("get_expanded"), exchange("get_not_found")).fetch).resource<WireItem>("wire_items");
+    await expect(items.get("b")).resolves.toStrictEqual({ item: answer("get"), etag: header("get", "ETag") });
+    await expect(items.get("b", { fields: ["name"] })).resolves.toStrictEqual({ item: { name: "alpha" }, etag: header("get_masked", "ETag") });
+
+    const { _relations: relations, _truncated: truncated, _expanded: expanded, ...members } = exchange<Record<string, unknown>>("get_expanded").response.body;
+    const row = await items.get("b", { include: ["tags"], expand: ["parts"], expandFields: { parts: ["state"] } });
+    expect(row).toStrictEqual({ item: members, _relations: relations, _truncated: truncated, _expanded: expanded, etag: header("get_expanded", "ETag") });
+    expect(Object.keys(row.item)).toEqual(["id", "name", "labels", "unit/si~v"]);
+
+    await expect(items.get("f")).rejects.toMatchObject(refusal("get_not_found"));
+  });
+
+  it("creates one row with its ETag and Location, and a batch with neither", async () => {
+    const items = client(replay(exchange("create"), exchange("create_many"), exchange("create_conflict")).fetch).resource<WireItem>("wire_items");
+    expect(tag).not.toBe("");
+    const created = exchange<{ created: WireItem[] }>("create").response.body;
+    await expect(items.create({ id: "f", name: "alpha", labels: {} })).resolves.toStrictEqual({ ...created, etag: tag, location: header("create", "Location") });
+    const two = [{ id: "g", name: "bravo", labels: {} }, { id: "h", name: "charlie", labels: {} }];
+    await expect(items.createMany(two)).resolves.toStrictEqual(answer("create_many"));
+    await expect(items.create({ id: "f", name: "delta", labels: {} })).rejects.toMatchObject(refusal("create_conflict"));
+  });
+
+  it("replaces the row under the If-Match its create answered, and refuses a stale one", async () => {
+    const items = client(replay(exchange("replace"), exchange("replace_stale")).fetch).resource<WireItem>("wire_items");
+    const replaced = exchange<PatchResult<WireItem>>("replace").response.body;
+    await expect(items.replace("f", put, { ifMatch: tag })).resolves.toStrictEqual({ ...replaced, etag: header("replace", "ETag") });
+    const stale = { id: "f", name: "charlie", labels: {}, "unit/si~v": null };
+    await expect(items.replace("f", stale, { ifMatch: [tag] })).rejects.toMatchObject(refusal("replace_stale"));
+  });
+
+  it("deletes a row and a batch, and restores a row of a key of several columns", async () => {
+    const c = client(replay(...["delete", "delete_many", "delete_composite_key", "restore_composite_key"].map((name) => exchange(name))).fetch);
+    const items = c.resource<WireItem>("wire_items");
+    const stock = c.resource<WireStock, [string, string]>("wire_stock");
+    await expect(items.delete("f")).resolves.toStrictEqual(answer("delete"));
+    const many = await items.deleteMany(["g", "zz"]);
+    expect(many).toStrictEqual(answer("delete_many"));
+    expect(many.failed?.map((f) => f.code)).toEqual(["E2101"]);
+    await expect(stock.delete(["w2", "a/b"])).resolves.toStrictEqual(answer("delete_composite_key"));
+    await expect(stock.restore(["w2", "a/b"])).resolves.toStrictEqual(answer("restore_composite_key"));
+  });
+
+  it("sends each tag ifMatch names as the server sent it, in one If-Match field", async () => {
+    const server = fakeServer((call) => json(answer(call.method === "DELETE" ? "delete" : "patch")));
+    const items = client(server.fetch).resource<WireItem>("wire_items");
+    await items.patch("b", { name: "alpha" }, { ifMatch: ['"a"', 'W/"b"'], headers: { "X-Trace": "t1" } });
+    await items.delete("b", { ifMatch: "*" });
+    expect(server.calls.map((call) => call.headers.get("If-Match"))).toEqual(['"a", W/"b"', "*"]);
+    expect(server.calls[0]?.headers.get("X-Trace")).toBe("t1");
+  });
+
+  it("refuses before sending an If-Match that names no state, or one named twice", async () => {
+    const server = silent();
+    const items = client(server.fetch).resource<WireItem>("wire_items");
+    await expect(items.replace("f", put, { ifMatch: "" })).rejects.toThrow(RangeError);
+    await expect(items.patch("f", { name: "alpha" }, { ifMatch: [] })).rejects.toThrow(RangeError);
+    await expect(items.delete("f", { ifMatch: [tag, ""] })).rejects.toThrow(RangeError);
+    await expect(items.delete("f", { ifMatch: tag, headers: { "if-match": tag } })).rejects.toThrow("ifMatch and an If-Match header both name the row's state");
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it("refuses before sending a batch of no row, an array to create one, and an id[] of a tuple", async () => {
+    const server = silent();
+    const c = client(server.fetch);
+    const items = c.resource<WireItem>("wire_items");
+    await expect(items.createMany([])).rejects.toThrow("createMany needs at least one row");
+    await expect(items.create([] as unknown as Partial<WireItem>)).rejects.toThrow("send a batch with createMany");
+    await expect(items.deleteMany([])).rejects.toThrow("deleteMany needs at least one id");
+    const untyped = c.resource<WireStock>("wire_stock") as unknown as { deleteMany: (ids: unknown[]) => Promise<unknown> };
+    await expect(untyped.deleteMany([["w1", "a/b"]])).rejects.toThrow("deleteMany names each row by one id[] value");
+    await expect(items.get("")).rejects.toThrow(RangeError);
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it("validates each body and key against the schema document before sending", async () => {
+    const server = fakeServer((call) => {
+      if (call.url.pathname.includes("/schemas/")) return json(call.url.pathname.endsWith("/wire_stock") ? related["wire_stock"] : schema);
+      throw new Error(`nothing but the schema is sent: ${call.method} ${call.url.pathname}`);
+    });
+    const c = client(server.fetch, true);
+    const items = c.resource<WireItem>("wire_items");
+    const stock = c.resource<WireStock, [string, string]>("wire_stock");
+    await expect(items.create({ name: "alpha" })).rejects.toMatchObject({ code: "E2090", field: "id" });
+    await expect(items.create({ id: "f", name: "zulu" })).rejects.toMatchObject({ code: "E2077", field: "name" });
+    await expect(items.createMany([{ id: "f", name: "alpha" }, { name: "bravo" }])).rejects.toMatchObject({ code: "E2090", field: "id", index: 1 });
+    await expect(items.replace("f", { ...put, name: "zulu" })).rejects.toMatchObject({ code: "E2077", field: "name" });
+    await expect(items.replace("f", { labels: {} } as unknown as WireItem)).rejects.toMatchObject({ code: "E2090", field: "name" });
+    await expect(items.get("b", { fields: ["colour"] })).rejects.toMatchObject({ code: "E2071" });
+    await expect(stock.get(["w1"] as unknown as [string, string])).rejects.toThrow(RangeError);
+    await expect(stock.restore(["w1", "a/b", "x"] as unknown as [string, string])).rejects.toThrow(RangeError);
+    await expect(stock.deleteMany(["w1"] as never[])).rejects.toThrow("deleteMany cannot address wire_stock: its key is (warehouse_id, sku)");
+    expect(server.calls.every((call) => call.url.pathname.includes("/schemas/"))).toBe(true);
   });
 });

@@ -10,7 +10,7 @@ import (
 // SchemaVersion is the schema document format this client reads
 // (quarry.SchemaVersion). The server raises it when a member is removed,
 // renamed or redefined; adding a member keeps it.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // SchemaVersionError is a schema document in a format version this client
 // does not read. Decoding a Schema, alone or in a SchemaList, refuses it.
@@ -40,11 +40,29 @@ type Schema struct {
 	Revision string `json:"revision"`
 	// Key are the key columns, in key order: an item path has a segment per
 	// column (ItemPath). Absent for a schema registered without a key.
-	Key    []string      `json:"key,omitempty"`
-	Filter *FilterSchema `json:"filter,omitempty"`
-	Patch  *PatchSchema  `json:"patch,omitempty"`
-	Sort   *SortSchema   `json:"sort,omitempty"`
-	Search *SearchSchema `json:"search,omitempty"`
+	Key []string `json:"key,omitempty"`
+	// Operations are the verbs the server serves for the resource ("list",
+	// "facets", "get", "create", "replace", "update", "delete",
+	// "restore"): offer only those. Absent for a schema the server
+	// registered without a resource, and for a resource that serves none.
+	Operations []string `json:"operations,omitempty"`
+	// KeySource is where a created row's key comes from: "client" (the
+	// create body names it), "generated" or "database". Absent for a
+	// schema the server registered without a resource.
+	KeySource string `json:"key_source,omitempty"`
+	// Tenancy is whose rows the resource holds: "tenant" (a request reaches
+	// its scope's tenant's rows alone), "global" (every row) or "none" (the
+	// server refuses a tenant-scoped request, E2122). Absent for a schema
+	// the server registered without a resource.
+	Tenancy string        `json:"tenancy,omitempty"`
+	Filter  *FilterSchema `json:"filter,omitempty"`
+	Patch   *PatchSchema  `json:"patch,omitempty"`
+	// Create is a create body's members, absent when it has none.
+	Create *BodySchema `json:"create,omitempty"`
+	// Replace is a replace body's members, absent when it has none.
+	Replace *ReplaceSchema `json:"replace,omitempty"`
+	Sort    *SortSchema    `json:"sort,omitempty"`
+	Search  *SearchSchema  `json:"search,omitempty"`
 	// Mask is what a list's field mask (ListParams.Fields) may name.
 	// Absent for a schema the server registered without a resource, whose
 	// mask it does not know.
@@ -52,6 +70,18 @@ type Schema struct {
 	// List is a list's page bounds. Absent for a schema the server
 	// registered without a resource, whose lists it does not bound.
 	List *ListSchema `json:"list,omitempty"`
+	// Write is the bounds of a multi-row write. Absent for a schema the
+	// server registered without a resource, whose writes it does not
+	// bound.
+	Write *WriteSchema `json:"write,omitempty"`
+}
+
+// WriteSchema is a resource's multi-row write bounds.
+type WriteSchema struct {
+	// MaxRows is the most rows one write names: a create batch's rows
+	// (CodeTooManyCreateRows, naming the row past it), and the keys a batch
+	// patch or delete names (CodeTooManyRows).
+	MaxRows int `json:"max_rows"`
 }
 
 // ExpandPerItem is the most rows of relation each item of p's page carries
@@ -71,7 +101,7 @@ type Schema struct {
 // bound, a schema without List, or a negative page size, which the server
 // refuses on its own. A Schema built by hand whose List no quarry server
 // sends (ListSchema) is an error.
-func (s *Schema) ExpandPerItem(relation string, p ListParams) (int, error) {
+func (s *Schema) ExpandPerItem[T any](relation string, p ListParams[T]) (int, error) {
 	if s.List == nil {
 		return 0, nil
 	}
@@ -223,9 +253,12 @@ type FilterFieldSchema struct {
 	Wire string `json:"wire,omitempty"`
 	// Operators are the operators the server takes on the field, without
 	// their $.
-	Operators  []string `json:"operators"`
-	Indexed    bool     `json:"indexed,omitempty"`
-	Immutable  bool     `json:"immutable,omitempty"`
+	Operators []string `json:"operators"`
+	Indexed   bool     `json:"indexed,omitempty"`
+	// Writable are the verbs that take the field from a client ("create",
+	// "replace", "update"); empty for a field no client writes, and on an
+	// element's fields, which are written with their field.
+	Writable   []string `json:"writable,omitempty"`
 	EnumValues []string `json:"enum_values,omitempty"`
 	Facetable  bool     `json:"facetable,omitempty"`
 	Searchable bool     `json:"searchable,omitempty"`
@@ -235,8 +268,6 @@ type FilterFieldSchema struct {
 	// carries per item; fewer where the page's share is smaller
 	// (Schema.ExpandPerItem).
 	ExpandLimit int              `json:"expand_limit,omitempty"`
-	Group       string           `json:"group,omitempty"`
-	Order       int              `json:"order,omitempty"`
 	GeoConfig   *GeoConfigSchema `json:"geo_config,omitempty"`
 	// Relation is a relation field's kind and target resource.
 	Relation *RelationSchema `json:"relation,omitempty"`
@@ -274,11 +305,62 @@ type PatchSchema struct {
 	MaxRelationValues int `json:"max_relation_values"`
 }
 
-// PatchPathSchema is one patchable path: what the server checks a value
-// against.
+// PatchPathSchema is one patchable path: the operations it takes and what
+// the server checks a value against.
 type PatchPathSchema struct {
 	AllowedOps []string `json:"allowed_ops"`
-	DataType   string   `json:"data_type"`
+	ValueSchema
+}
+
+// BodySchema is a create or a replace body: the members it writes, and
+// those it does not take. A member it names that
+// is neither, and no member a replace holds (ReplaceSchema.Held), is no
+// field of the resource (CodePatchFieldNotFound).
+type BodySchema struct {
+	// Fields are the members the body writes, by JSON name.
+	Fields map[string]BodyFieldSchema `json:"fields"`
+	// Refused are the members the body may not name, sorted
+	// (CodeMemberNotWritable): a create's, each a response carries that it
+	// does not write; a replace's, each the resource stores no column of;
+	// either's, a field whose operations allow no replace that the replace
+	// does not hold.
+	Refused []string `json:"refused,omitempty"`
+	// MaxRelationValues is the most keys one relation member names,
+	// repeats counted once (CodeRelationPatchTooLarge); 0 is unlimited.
+	MaxRelationValues int `json:"max_relation_values"`
+}
+
+// ReplaceSchema is a replace body: a body's members, and those it holds
+// rather than writes.
+type ReplaceSchema struct {
+	BodySchema
+	// Held are the members a response carries from a column that a replace
+	// does not write, sorted (the key, a create, server or read-only
+	// field, one whose operations allow no replace): a body may leave each
+	// out or carry its stored value, which
+	// the replace compares (CodeStoredValueDiffers otherwise).
+	Held []string `json:"held,omitempty"`
+}
+
+// BodyFieldSchema is one member of a create or a replace body: what the
+// server checks its value against, whether the body must name it, and the
+// value it takes when absent.
+type BodyFieldSchema struct {
+	ValueSchema
+	// Required reports a member the body must name
+	// (CodeRequiredMember): in a replace body, one tagged required or one
+	// the replace could not reset, whose field holds no NULL and declares
+	// no default.
+	Required bool `json:"required,omitempty"`
+	// Default is the value an absent member takes when the resource
+	// declares a constant one; empty otherwise.
+	Default json.RawMessage `json:"default,omitempty"`
+}
+
+// ValueSchema is what the server checks a patch path's or a body member's
+// value against.
+type ValueSchema struct {
+	DataType string `json:"data_type"`
 	// Wire is "string" for a path whose value is a JSON string holding a
 	// bool, integer or float (Quoted).
 	Wire string `json:"wire,omitempty"`
@@ -341,6 +423,15 @@ type SearchSchema struct {
 	Param string `json:"param"`
 	// Member is the list body member a POST list takes the search in.
 	Member string `json:"member"`
+	// Mode is how the server matches a search: "substring", a row whose
+	// field holds the search as one string, case folded, so "rill" finds
+	// "cordless drill" and "drill cordless" does not; or "language",
+	// stemmed words under Language, every word required, in any order, so
+	// "drills" finds "drill" and "rill" does not.
+	Mode string `json:"mode"`
+	// Language is a "language" search's text search configuration, such
+	// as "english"; empty for "substring".
+	Language string `json:"language,omitempty"`
 }
 
 // MaskSchema is a resource's field mask.

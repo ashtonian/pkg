@@ -82,19 +82,20 @@ func TestUpdate_RunsInItsOwnOrTheScopedTransaction(t *testing.T) {
 
 func TestUpdateBatch_EmptyRunsNothing(t *testing.T) {
 	items, _ := taggedItems(t)
+	require.NoError(t, items.Provider().Check(t.Context()), "checked, as main checks before serving, so the batch's own statements alone are sent")
 	ctx := dbtest.OnStatement(t.Context(), func(_ context.Context, query string) {
 		t.Errorf("an empty batch sent %s", query)
 	})
-	res, err := items.UpdateBatch(ctx, nil, quarry.Scope{}, quarry.UpdateBatchLimits{})
+	res, err := items.UpdateBatch(ctx, nil, quarry.Scope{})
 	require.NoError(t, err)
 	assert.Zero(t, res)
 }
 
 // A statement the database refuses fails as the statement the resource
 // named, for a log attribute or a metric label.
-func TestQuery_NamesTheFailedStatement(t *testing.T) {
+func TestQueryStatement_NamesTheFailedStatement(t *testing.T) {
 	items, _ := taggedItems(t)
-	_, err := items.Query(t.Context(), quarry.Statement{SQL: "SELECT id, name FROM missing"})
+	_, err := items.QueryStatement(t.Context(), quarry.Statement{SQL: "SELECT id, name FROM missing"})
 	failed, ok := errors.AsType[*quarry.StatementError](err)
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, "query", failed.Statement)

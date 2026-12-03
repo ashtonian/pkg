@@ -49,6 +49,19 @@ const (
 	CodeInvalidEnumValue       Code = "E2087"
 	CodeArrayTooLarge          Code = "E2088"
 	CodeMaxConditions          Code = "E2089"
+	CodeRequiredMember         Code = "E2090"
+	CodeMemberNotWritable      Code = "E2091"
+	CodeStoredValueDiffers     Code = "E2092"
+	CodeConflict               Code = "E2093"
+	CodePreconditionFailed     Code = "E2094"
+	CodePreconditionRequired   Code = "E2095"
+	CodeTooManyCreateRows      Code = "E2096"
+	CodeDuplicateBatchRows     Code = "E2097"
+	CodeTooManyRows            Code = "E2098"
+	CodeReferenceViolated      Code = "E2099"
+	CodeCheckViolated          Code = "E2100"
+	CodeNotFound               Code = "E2101"
+	CodePreferenceRefused      Code = "E2102"
 	CodeInvalidGeoCoords       Code = "E2112"
 	CodeInvalidDistance        Code = "E2113"
 	CodeInvalidGeoPolygon      Code = "E2114"
@@ -59,6 +72,7 @@ const (
 	CodeRelationPatchTooLarge  Code = "E2119"
 	CodeSchemaEncodingFailed   Code = "E2120"
 	CodeSchemaViewFailed       Code = "E2121"
+	CodeTenantUnbound          Code = "E2122"
 )
 
 // Error is a refused request: the HTTP status and the error body a quarry

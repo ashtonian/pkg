@@ -117,7 +117,7 @@ func TestEvaluateRefusals(t *testing.T) {
 		name string
 		node *FilterNode
 		row  Row
-		code core.Code // the ParseError code, when coded
+		code core.Code // the Error code, when coded
 	}{
 		{"an undefined operator fails on a NULL row too", &FilterNode{Field: countField, Op: OpLike, Value: "a%"}, valueRow(nil), ""},
 		{"unresolved $exists", &FilterNode{Field: countField, Op: OpExists, Value: true}, valueRow(nil), ""},
@@ -144,7 +144,7 @@ func TestEvaluateRefusals(t *testing.T) {
 			_, err := Evaluate(tt.node, tt.row)
 			require.Error(t, err)
 			if tt.code != "" {
-				pe, ok := errors.AsType[*core.ParseError](err)
+				pe, ok := errors.AsType[*core.Error](err)
 				require.True(t, ok, "%v", err)
 				assert.Equal(t, tt.code.String(), pe.Code)
 			}

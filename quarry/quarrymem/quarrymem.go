@@ -17,9 +17,10 @@
 // fails publishes nothing. A table holds at most Config.MaxRows rows
 // (ErrRowLimit).
 //
-// The provider compiles no SQL: SQL builders, Query, search, computed
-// columns and StampSQL are refused with quarry.ErrUnsupported before
-// anything runs.
+// The provider compiles no SQL: SQL builders, Query, stemmed full-text
+// search (quarry.SearchLanguage), computed columns and StampSQL are
+// refused with quarry.ErrUnsupported before anything runs. Substring
+// search scans the rows the list's filter reads.
 package quarrymem
 
 import (
@@ -61,22 +62,38 @@ type Database struct {
 	store    *store
 	// observing is told of every part a request runs; nil for none.
 	observing *backend.Observing
-	closed    atomic.Bool
+	// requireTenancy is RequireTenancy's.
+	requireTenancy bool
+	closed         atomic.Bool
 }
 
 // Option configures Open.
 type Option func(*options)
 
 type options struct {
-	observer quarry.Observer
+	observer       quarry.Observer
+	requireTenancy bool
+}
+
+// RequireTenancy holds every resource built on the provider to a tenancy
+// decision: quarry.Definition.Bind, quarry.Model.Bind and quarry.New
+// refuse one that declares neither quarry.TenantColumn nor quarry.Global
+// with quarry.ErrTenancyUndeclared, so a multi-tenant application fails
+// at startup rather than serve a table whose tenant column it forgot.
+// Without it a resource may declare neither, as a single-tenant
+// application's do.
+func RequireTenancy() Option {
+	option := func(opts *options) { opts.requireTenancy = true }
+	return option
 }
 
 // Observer reports every part the provider runs to o, as the SQL
 // providers report their statements (quarry.Observer): a list's page (its
 // one pass, which counts too), facets, include and expand; an update's
-// current, owner and relations; the begin, commit and rollback of the
-// write an update runs in, or the savepoint and rollback to savepoint of
-// the transaction it runs in; and the begin, commit and rollback of a
+// current, owner and relations; a create's insert; a hard delete's delete
+// and relations; the begin, commit and rollback of the write each runs
+// in, or the savepoint and rollback to savepoint of the transaction it
+// runs in; and the begin, commit and rollback of a
 // transaction the provider began (quarry.Provider.Begin). The commit and
 // rollback of a transaction the application began and wrapped (Tx) are
 // its own, and not reported. Without it nothing is reported, at the cost
@@ -98,9 +115,15 @@ func Open(_ context.Context, cfg Config, opts ...Option) (*Database, error) {
 	for _, opt := range opts {
 		opt(&o)
 	}
-	db := &Database{catalog: newCatalog(), store: newStore(cfg.MaxRows), observing: backend.NewObserving(Name, o.observer)}
-	db.provider = quarry.NewProvider(backend.Provider{Name: Name, Storage: storage{}, DB: newDatabase(db)})
+	db := &Database{catalog: newCatalog(), store: newStore(cfg.MaxRows), observing: backend.NewObserving(Name, o.observer), requireTenancy: o.requireTenancy}
+	db.provider = quarry.NewProvider(db.backend())
 	return db, nil
+}
+
+// backend is the backend.Provider of the provider on d.
+func (d *Database) backend() backend.Provider {
+	p := backend.Provider{Name: Name, Storage: storage{}, DB: newDatabase(d), RequireTenancy: d.requireTenancy}
+	return p
 }
 
 // Choice is the memory provider opened from cfg and opts (Open), for
@@ -144,7 +167,10 @@ func (d *Database) open() error {
 // Put writes rows to table, each replacing the row of its key, in one
 // write: all of them or, on an error, none. It waits for the writer under
 // ctx. A table or column no resource declared, a row without a value for
-// a key column, and a value its column cannot hold are errors.
+// a key column, and a value its column cannot hold are errors, as is a
+// row whose values a unique constraint of the table's resources
+// (quarry.Unique) holds for another row: a *quarry.ConstraintError, its
+// Index the row's.
 func (d *Database) Put(ctx context.Context, table string, rows ...Row) error {
 	err := d.writeAlone(ctx, func(w *write) error {
 		err := d.put(w, table, rows)
@@ -201,8 +227,9 @@ func (d *Database) put(w *write, table string, rows []Row) error {
 		}
 	}
 	t := w.mutable(def)
-	for _, rec := range records {
-		err = w.put(def, t, rec)
+	for i, rec := range records {
+		// Each error names the table, and a *core.ConstraintError the row.
+		err = w.replace(def, t, rec, i)
 		if err != nil {
 			return err
 		}
@@ -230,8 +257,12 @@ func (d *Database) delete(w *write, table string, keys []quarry.Key) error {
 		return nil
 	}
 	t := w.mutable(def)
-	for _, p := range probes {
-		t.Delete(p)
+	for i, p := range probes {
+		_, err = w.remove(def, t, p)
+		if err != nil {
+			err = fmt.Errorf("quarrymem: deleting from %q: key %d: %w", table, i, err)
+			return err
+		}
 	}
 	return nil
 }
@@ -268,16 +299,64 @@ func (def *tableDef) record(row Row) (*record, error) {
 		if !ok {
 			continue
 		}
-		stored, err := core.StorageValue(c.typ, v)
-		if err == nil {
-			err = checkHolds(c.typ, stored)
+		held, err := c.held(v)
+		if err != nil {
+			return nil, err
 		}
+		values[i] = held
+	}
+	rec, err := def.keyed(values)
+	return rec, err
+}
+
+// recordOf is the row an insert writes, values by columns, each in its
+// column's storage form as a create composes it
+// (backend.InsertRequest.Rows), as def's table holds it (record); a column
+// the table lacks, or a value its column cannot hold (checkHolds), is an
+// error.
+func (def *tableDef) recordOf(columns []string, values []any) (*record, error) {
+	if len(values) != len(columns) {
+		err := fmt.Errorf("%d values for %d columns", len(values), len(columns))
+		return nil, err
+	}
+	held := make([]any, len(def.columns))
+	for i, name := range columns {
+		at, ok := def.index[name]
+		if !ok {
+			err := fmt.Errorf("no resource declares the column %s", name)
+			return nil, err
+		}
+		c := def.columns[at]
+		err := checkHolds(c.typ, values[i])
 		if err != nil {
 			err = fmt.Errorf("column %s: %w", c.name, err)
 			return nil, err
 		}
-		values[i] = holding(c.typ, stored)
+		held[at] = holding(c.typ, values[i])
 	}
+	rec, err := def.keyed(held)
+	return rec, err
+}
+
+// held is v, a Go value of c's type as the application binds it, as a
+// record holds it: in its storage form (core.StorageValue), which c's type
+// can hold (checkHolds), with its reading (holding).
+func (c column) held(v any) (any, error) {
+	stored, err := core.StorageValue(c.typ, v)
+	if err == nil {
+		err = checkHolds(c.typ, stored)
+	}
+	if err != nil {
+		err = fmt.Errorf("column %s: %w", c.name, err)
+		return nil, err
+	}
+	held := holding(c.typ, stored)
+	return held, nil
+}
+
+// keyed is the record of values, a value per column of def's table as a
+// record holds it, with its key read (keyOf).
+func (def *tableDef) keyed(values []any) (*record, error) {
 	rec := &record{values: values}
 	keys, err := def.keyOf(rec)
 	if err != nil {
@@ -535,6 +614,6 @@ func (t *Txn) Rollback(context.Context) error {
 // in it that fails leaves the transaction as it was. Commit or roll back
 // txn itself, or through the returned Tx.
 func Tx(txn *Txn) *quarry.Tx {
-	wrapped := quarry.NewTx(backend.Transaction{Provider: Name, Tx: transaction{executor: executor{db: txn.db, txn: txn}}})
+	wrapped := quarry.NewTx(backend.Transaction{Provider: Name, Tx: transaction{executor: executor{db: txn.db, txn: txn, attempt: 1}}})
 	return wrapped
 }

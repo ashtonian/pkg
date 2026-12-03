@@ -7,48 +7,20 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
-// RelatedResource is a resource a relation leads to. Every *Resource[U] is
-// one; the interface is sealed so a relation's target always owns its key,
-// tenancy, soft deletion and filter schema.
-type RelatedResource interface {
-	Table() string
-	Provider() *Provider
-	PrimaryKeyColumns() []string
-	TenantColumnName() string
-	DeletedColumnName() string
-	FilterSchema() *filter.ResourceSchema
-	// liveFilterSchema is the target's own filter schema, not a copy: a
-	// relation filters its target with the schema the target parses with,
-	// relations the target declares later included.
-	liveFilterSchema() *filter.ResourceSchema
-	columnType(name string) (reflect.Type, bool)
-	columnTypeInfo(name string) core.TypeInfo
-	columnWire(name string) core.Wire
-	computed(column string) bool
-	isView() bool
-	tenantGraph() *tenantNode
-	admits(column string, need columnAccess) error
-	// relatedRows is the target as an expansion reads its rows
-	// (Expandable).
-	relatedRows() expandTarget
-}
-
-func (r *resourceCore) liveFilterSchema() *filter.ResourceSchema { return r.filterSchema }
-
-func (r *resourceCore) isView() bool { return r.view }
-
-func (r *resourceCore) columnType(name string) (reflect.Type, bool) {
+func (r *declaration) columnType(name string) (reflect.Type, bool) {
 	t, ok := r.tableColumns[name]
 	return t, ok
 }
 
 // columnWire is the wire form of the field holding column (core.Field.Wire).
-func (r *resourceCore) columnWire(name string) core.Wire {
+func (r *declaration) columnWire(name string) core.Wire {
 	f, ok := r.columnFields[name]
 	if ok {
 		columnWire := f.Wire()
@@ -57,11 +29,11 @@ func (r *resourceCore) columnWire(name string) core.Wire {
 	return ""
 }
 
-// Relation is a declared relation: HasMany, BelongsTo or
-// ManyToMany, then Resource.Relate.
+// Relation is a relation to declare: HasMany, BelongsTo or ManyToMany,
+// named on its owner in a Model (Related).
 type Relation struct {
 	kind       core.RelationKind
-	target     RelatedResource
+	target     AnyDefinition
 	foreignKey []string
 	references []string
 	through    Junction
@@ -71,6 +43,10 @@ type Relation struct {
 	facetable  bool
 	writable   bool
 	expandable bool
+	// onDelete is the declared OnDelete, zero for none.
+	onDelete core.DeleteRule
+	// unenforced is Unenforced's.
+	unenforced bool
 	// expandLimit is the most related rows an expansion carries per owner
 	// (ExpandLimit); nil is DefaultExpandLimit.
 	expandLimit *int
@@ -121,7 +97,7 @@ func Through[S, T KeyColumns](table string, source S, target T) Junction {
 // HasMany relates each owner to the target rows whose foreignKey holds the
 // owner's key (devices have commands: commands.device_id); a key of
 // several columns takes a foreign key of as many, paired in key order.
-func HasMany[K KeyColumns](target RelatedResource, foreignKey K, opts ...RelationOption) Relation {
+func HasMany[K KeyColumns](target AnyDefinition, foreignKey K, opts ...RelationOption) Relation {
 	hasMany := newRelation(core.HasMany, target, columnNames(foreignKey), opts)
 	return hasMany
 }
@@ -129,19 +105,19 @@ func HasMany[K KeyColumns](target RelatedResource, foreignKey K, opts ...Relatio
 // BelongsTo relates each owner to the target row its foreignKey columns
 // name (a command belongs to a device: commands.device_id); a target key
 // of several columns takes a foreign key of as many, paired in key order.
-func BelongsTo[K KeyColumns](target RelatedResource, foreignKey K, opts ...RelationOption) Relation {
+func BelongsTo[K KeyColumns](target AnyDefinition, foreignKey K, opts ...RelationOption) Relation {
 	belongsTo := newRelation(core.BelongsTo, target, columnNames(foreignKey), opts)
 	return belongsTo
 }
 
 // ManyToMany relates owners and targets through a pair table.
-func ManyToMany(target RelatedResource, through Junction, opts ...RelationOption) Relation {
+func ManyToMany(target AnyDefinition, through Junction, opts ...RelationOption) Relation {
 	r := newRelation(core.ManyToMany, target, nil, opts)
 	r.through = through
 	return r
 }
 
-func newRelation(kind core.RelationKind, target RelatedResource, fk []string, opts []RelationOption) Relation {
+func newRelation(kind core.RelationKind, target AnyDefinition, fk []string, opts []RelationOption) Relation {
 	r := Relation{kind: kind, target: target, foreignKey: fk}
 	for _, opt := range opts {
 		opt(&r)
@@ -227,6 +203,57 @@ func Writable() RelationOption {
 	return writable
 }
 
+// DeleteRule is what deleting an owner does to the rows of its has-many
+// relation (OnDelete).
+type DeleteRule = core.DeleteRule
+
+// The rules OnDelete declares.
+const (
+	// Restrict refuses to delete an owner while a row of the relation holds
+	// its key: the default, as a foreign key's NO ACTION is.
+	Restrict = core.DeleteRestrict
+	// Cascade deletes the rows that hold a deleted owner's key, and does
+	// to their own relations' rows what deleting them does.
+	Cascade = core.DeleteCascade
+	// SetNull sets the foreign key of the rows that hold a deleted owner's
+	// key to NULL; its columns must hold NULL.
+	SetNull = core.DeleteSetNull
+	// Orphan leaves the rows that hold a deleted owner's key as they are:
+	// a relation the schema enforces no foreign key of.
+	Orphan = core.DeleteOrphan
+)
+
+// OnDelete declares what a hard delete of an owner does to the rows of
+// its has-many relation: Restrict (the default), Cascade, SetNull or
+// Orphan. A soft delete changes no related row, as an update does not.
+// The memory provider carries the rule out; the SQL providers leave it to
+// the schema, which the catalog check holds to the rule, the default
+// included: Restrict, Cascade and SetNull need an enforced foreign key
+// from the relation's columns to the owner's whose ON DELETE carries it
+// out, and Orphan none. A foreign key that restricts the delete fails it
+// with a *ConstraintError of kind ConstraintReference.
+func OnDelete(rule DeleteRule) RelationOption {
+	onDelete := func(r *Relation) { r.onDelete = rule }
+	return onDelete
+}
+
+// Unenforced declares a belongs-to whose schema holds no foreign key of
+// it, as OnDelete(Orphan) declares a has-many's: a row may name a target
+// row that does not exist, or one of another tenant, on every provider.
+// A belongs-to without it is enforced. The memory provider then refuses
+// a create, replace, update or batch whose row names no target row, or,
+// when both tables are tenant-scoped, a row of another tenant, as a
+// foreign key does (a *ConstraintError of kind ConstraintReference,
+// E2099), and restricts a delete of a target row others name; the
+// catalog check requires the foreign key of a SQL schema. NewModel
+// refuses it on a has-many or a many-to-many, and a has-many over the
+// same columns whose OnDelete disagrees: Orphan with an enforced
+// belongs-to, or another rule with an Unenforced one.
+func Unenforced() RelationOption {
+	unenforced := func(r *Relation) { r.unenforced = true }
+	return unenforced
+}
+
 // Describe gives the relation field the label and description schema
 // discovery serves for it, as the `label` and `description` tags do for a
 // column's field.
@@ -235,66 +262,54 @@ func Describe(label, description string) RelationOption {
 	return describe
 }
 
-// Relate declares a relation named name on r: requests filter by it with
-// the target's own filter (`$some`, `$none`, `$is`, `$is_not`) or by the
+// relatedField is a relation a model declares on an owner, checked: its
+// filter field, its membership path when Writable, and what adds its edge
+// to the tenant graph.
+type relatedField struct {
+	field      *filter.FieldSchema
+	membership *patch.PathSchema
+	addEdge    func()
+}
+
+// relation checks rel, named name, as a relation of r to target (both a
+// model's declarations, Related) and returns what declares it; nothing
+// changes until the model adds it. Requests filter by it with the
+// target's own filter (`$some`, `$none`, `$is`, `$is_not`) or by the
 // target's key; the target's computed columns (ReadExpr) compile there as
-// the target's expressions. The target must be built on r's provider
-// (ErrProviderMismatch): a relation joins tables of one database. Columns are checked
-// against both resources' types, and the tenant columns r and every
-// resource relating to it then reach, at any depth, against each other:
-// one request binds one tenant to all of them. Declare every relation
-// before the resources serve requests; Relate changes the tenant key of
-// every resource that reaches r, so it is not safe for concurrent use with
-// any of them. A view (WithPaths, In), a value for one request, neither
-// declares a relation nor is one's target: relate the resources it is
-// derived from.
-func (r *resourceCore) Relate(name string, rel Relation) error {
-	if r.view {
-		err := fmt.Errorf("quarry: %s: relation %q: a view (WithPaths, In) declares no relations; relate the resource it is derived from", r.table, name)
-		return err
-	}
+// the target's expressions. Columns are checked against both
+// declarations' types, and the tenant columns r and every resource
+// relating to it then reach, at any depth, against each other (owner and
+// to are their tenant nodes): one request binds one tenant to all of them.
+func (r *declaration) relation(name string, rel Relation, target *declaration, owner, to *tenantNode) (*relatedField, error) {
 	if !core.IsIdentifier(name) {
 		err := fmt.Errorf("quarry: %s: relation name %q is not an identifier", r.table, name)
-		return err
+		return nil, err
 	}
 	fs := r.filterSchema
 	_, ok := fs.Fields[name]
 	if ok {
 		err := fmt.Errorf("quarry: %s: relation %q names an existing field", r.table, name)
-		return err
+		return nil, err
 	}
 	_, ok = fs.SystemFields[name]
 	if ok {
 		err := fmt.Errorf("quarry: %s: relation %q names a system field", r.table, name)
-		return err
+		return nil, err
 	}
 	// Refused here rather than as ambiguous later: a relation under a name
 	// policies already resolve would change what those policies constrain.
 	_, ok, _ = fs.PolicyField(name)
 	if ok {
 		err := fmt.Errorf("quarry: %s: relation %q is a name server policies resolve (filter.ResourceSchema.PolicyField)", r.table, name)
-		return err
+		return nil, err
 	}
-	if rel.target == nil {
-		err := fmt.Errorf("quarry: %s: relation %q has no target", r.table, name)
-		return err
-	}
-	if rel.target.isView() {
-		err := fmt.Errorf("quarry: %s: relation %q: the target is a view (WithPaths, In), a value for one request; relate the resource it is derived from", r.table, name)
-		return err
-	}
-	provider := rel.target.Provider()
-	if provider != r.provider {
-		err := fmt.Errorf("quarry: %s: relation %q: target %s: %w", r.table, name, rel.target.Table(), ErrProviderMismatch)
-		return err
-	}
-	rs, err := r.relationSchema(name, rel)
+	rs, err := r.relationSchema(name, rel, target)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	err = r.checkRelationKeys(name, rs, rel.target)
+	err = r.checkRelationKeys(name, rs, target)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	// The source columns hold the owner's columns, the target columns the
 	// target's key, each in its column's type.
@@ -303,86 +318,91 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 		rs.SourceTypes[i] = r.columnTypeInfo(c)
 	}
 	rs.TargetTypes = make([]core.TypeInfo, len(rs.TargetColumns))
-	for i, c := range rel.target.PrimaryKeyColumns() {
-		rs.TargetTypes[i] = rel.target.columnTypeInfo(c)
+	for i, c := range target.PrimaryKeyColumns() {
+		rs.TargetTypes[i] = target.columnTypeInfo(c)
 	}
 	err = rs.Check()
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: relation %q: %w", r.table, name, err)
-		return err
+		return nil, err
 	}
 	for _, c := range rs.OwnerColumns() {
 		if r.computed(c) {
 			err = computedCorrelation(r.table, name, c)
-			return err
+			return nil, err
 		}
 	}
 	if rel.kind != core.ManyToMany {
 		for _, c := range rs.SourceColumns {
-			if rel.target.computed(c) {
-				err = fmt.Errorf("quarry: %s: relation %q correlates on %s's computed column %q", r.table, name, rel.target.Table(), c)
-				return err
+			if target.computed(c) {
+				err = fmt.Errorf("quarry: %s: relation %q correlates on %s's computed column %q", r.table, name, target.table, c)
+				return nil, err
 			}
 		}
 	}
 	if rel.includable && rel.kind == core.BelongsTo {
 		err = fmt.Errorf("quarry: %s: relation %q: a belongs-to's key is the owner's foreign key; it is not included", r.table, name)
-		return err
+		return nil, err
 	}
 	matched := rel.includable && !slices.Equal(rs.OwnerColumns(), r.pk)
 	if matched {
 		err = fmt.Errorf("quarry: %s: relation %q: an include groups related keys by the owner's key (%s), and the relation correlates on %s",
 			r.table, name, strings.Join(r.pk, ", "), strings.Join(rs.OwnerColumns(), ", "))
-		return err
+		return nil, err
 	}
 	matched = rel.facetable && (rel.kind == core.BelongsTo || !slices.Equal(rs.OwnerColumns(), r.pk))
 	if matched {
 		err = fmt.Errorf("quarry: %s: relation %q: a facet counts owners per key of a relation on the owner's key; facet a belongs-to by its foreign-key column", r.table, name)
-		return err
+		return nil, err
 	}
-	err = r.checkExpandable(name, rel, rs)
+	err = r.checkExpandable(name, rel, rs, target)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	enforced := rel.kind == core.BelongsTo && !rel.unenforced
+	if enforced && !target.holdsUnique(rs.SourceColumns) {
+		err = fmt.Errorf("quarry: %s: relation %q references %s (%s), which is neither its key nor a unique constraint it declares (Unique); a foreign key references a unique key: declare it, or declare the relation Unenforced",
+			r.table, name, target.table, strings.Join(rs.SourceColumns, ", "))
+		return nil, err
 	}
 	if rel.writable {
 		if rel.kind != core.ManyToMany {
 			err = fmt.Errorf("quarry: %s: relation %q: only a many-to-many's membership is written through its owner; a belongs-to writes its foreign-key column", r.table, name)
-			return err
+			return nil, err
 		}
 		if rs.TenantColumn != "" && r.tenant == "" && rs.TargetTenant == "" {
 			err = fmt.Errorf("quarry: %s: relation %q: the pair table's tenant cannot be taken from the owner or the target", r.table, name)
-			return err
+			return nil, err
 		}
-		for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema} {
+		for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema, r.createSchema} {
 			_, taken := schema.Path(core.FormatPointer(name))
 			if taken {
 				err = fmt.Errorf("quarry: %s: relation %q names an existing patch path", r.table, name)
-				return err
+				return nil, err
 			}
 		}
 	}
 	// The relation's keys are the target's key, in its columns' types and
 	// wire forms: the filter shorthands and the membership patch both take
 	// them so.
-	targetKey := rel.target.PrimaryKeyColumns()
+	targetKey := target.PrimaryKeyColumns()
 	keys := make([]patch.RelationKey, len(targetKey))
 	for i, c := range targetKey {
-		typ, _ := rel.target.columnType(c)
-		keys[i] = patch.RelationKey{Type: typ, Wire: rel.target.columnWire(c)}
+		typ, _ := target.columnType(c)
+		keys[i] = patch.RelationKey{Type: typ, Wire: target.columnWire(c)}
 	}
-	var membership *patch.PathSchema
+	declared := &relatedField{}
 	if rel.writable {
-		membership, err = patch.RelationPath(rs, keys...)
+		declared.membership, err = patch.RelationPath(rs, keys...)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: relation %q: %w", r.table, name, err)
-			return err
+			return nil, err
 		}
 	}
-	err = r.checkRelation(name, rs, rel.target, rel.includable || rel.facetable || rel.expandable)
+	err = r.checkRelation(name, rs, target, rel.includable || rel.facetable || rel.expandable)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	t := rel.target
 	field := &filter.FieldSchema{
 		ExternalName:     name,
 		AllowedOperators: relationOperators(rel.kind, len(keys)),
@@ -394,8 +414,11 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 		Label:            rel.label,
 		Description:      rel.description,
 		Relation:         rs,
-		Related:          t.liveFilterSchema(),
-		RelatedBy:        r.correlationFields(rs.OwnerColumns()),
+		// The target's own filter schema, not a copy: a relation filters
+		// its target with the schema the target parses with, the
+		// relations the model declares on it included.
+		Related:   target.filterSchema,
+		RelatedBy: r.correlationFields(rs.OwnerColumns()),
 	}
 	if len(keys) == 1 {
 		key := core.TypeOf(keys[0].Type)
@@ -419,40 +442,32 @@ func (r *resourceCore) Relate(name string, rel Relation) error {
 	err = r.checkQueryParams(&related)
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: relation %q: %w", r.table, name, err)
-		return err
+		return nil, err
 	}
-	addEdge, err := r.tenantNode.relate(t.tenantGraph(), rel.policy)
+	declared.addEdge, err = owner.relate(to, rel.policy)
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: relation %q: %w", r.table, name, err)
-		return err
+		return nil, err
 	}
-	// The last check: past it nothing fails, so neither the graph nor the
-	// provider's tables hold a relation the resource does not declare.
-	desc := *r.desc
-	desc.Schema = &related
-	err = r.declare(&desc)
-	if err != nil {
-		return err
-	}
-	addEdge()
-	fs.Fields[name] = field
-	if rel.expandable {
-		r.expansions[name] = r.newExpansion(field, rel)
-	}
-	// Deferred past the membership paths, so a document built at the new
-	// count holds them too.
-	defer r.doc.changed()
-	if membership != nil {
-		// The name is an identifier the schemas do not hold (checked above),
-		// so adding its path cannot fail.
-		for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema} {
-			err = schema.AddPath(core.FormatPointer(name), membership)
+	declared.field = field
+	return declared, nil
+}
+
+// addRelation declares d, a relation checked by relation, named name on r:
+// its membership paths, its field and its tenant edge, each added only
+// once the paths are.
+func (r *declaration) addRelation(name string, d *relatedField) error {
+	if d.membership != nil {
+		for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema, r.createSchema} {
+			err := schema.AddPath(core.FormatPointer(name), d.membership)
 			if err != nil {
 				err = fmt.Errorf("quarry: %s: relation %q: %w", r.table, name, err)
 				return err
 			}
 		}
 	}
+	r.filterSchema.Fields[name] = d.field
+	d.addEdge()
 	return nil
 }
 
@@ -475,7 +490,7 @@ func relationOperators(kind core.RelationKind, width int) []filter.FilterOperato
 
 // correlationFields are the owner's fields for columns, in order
 // (correlationField).
-func (r *resourceCore) correlationFields(columns []string) []*filter.FieldSchema {
+func (r *declaration) correlationFields(columns []string) []*filter.FieldSchema {
 	out := make([]*filter.FieldSchema, len(columns))
 	for i, c := range columns {
 		out[i] = r.correlationField(c)
@@ -485,7 +500,7 @@ func (r *resourceCore) correlationFields(columns []string) []*filter.FieldSchema
 
 // correlationField is the owner's field for column: its system field, a
 // filter field over the column, or one typed from T.
-func (r *resourceCore) correlationField(column string) *filter.FieldSchema {
+func (r *declaration) correlationField(column string) *filter.FieldSchema {
 	fs := r.filterSchema
 	systemField, ok := fs.SystemFields[column]
 	if ok {
@@ -511,7 +526,7 @@ func (r *resourceCore) correlationField(column string) *filter.FieldSchema {
 // the type compares. target is nil for a pair table declared by tag, whose
 // target keys the field's element type declares (filter.GenerateSchema
 // refuses one that is no scalar).
-func (r *resourceCore) checkRelationKeys(name string, rs *core.RelationSchema, target RelatedResource) error {
+func (r *declaration) checkRelationKeys(name string, rs *core.RelationSchema, target *declaration) error {
 	type column struct {
 		table, name string
 		typ         reflect.Type
@@ -529,7 +544,7 @@ func (r *resourceCore) checkRelationKeys(name string, rs *core.RelationSchema, t
 		}
 		for _, c := range targetColumns {
 			typ, ok := target.columnType(c)
-			columns = append(columns, column{target.Table(), c, typ, ok})
+			columns = append(columns, column{target.table, c, typ, ok})
 		}
 	}
 	for _, c := range columns {
@@ -555,7 +570,7 @@ func (r *resourceCore) checkRelationKeys(name string, rs *core.RelationSchema, t
 		fieldType := keyKind(s)
 		if kind != fieldType {
 			err := fmt.Errorf("quarry: %s: relation %q: %s.%s is %s and %s.%s, its pair, is %s; paired columns hold one kind of key",
-				r.table, name, r.table, owner, o, target.Table(), source, s)
+				r.table, name, r.table, owner, o, target.table, source, s)
 			return err
 		}
 	}
@@ -571,19 +586,9 @@ func keyKind(t core.FieldType) core.FieldType {
 	return t
 }
 
-// MustRelate is Relate for startup declarations; it panics on a
-// declaration error.
-func (r *resourceCore) MustRelate(name string, rel Relation) {
-	err := r.Relate(name, rel)
-	if err != nil {
-		panic(err)
-	}
-}
-
-// relationSchema checks rel's columns against r and its target and
+// relationSchema checks rel's columns against r and its target t and
 // describes the correlation.
-func (r *resourceCore) relationSchema(name string, rel Relation) (*core.RelationSchema, error) {
-	t := rel.target
+func (r *declaration) relationSchema(name string, rel Relation, t *declaration) (*core.RelationSchema, error) {
 	fail := func(format string, args ...any) error {
 		err := fmt.Errorf("quarry: %s: relation %q: %s", r.table, name, fmt.Sprintf(format, args...))
 		return err
@@ -606,6 +611,10 @@ func (r *resourceCore) relationSchema(name string, rel Relation) (*core.Relation
 
 	switch rel.kind {
 	case core.HasMany:
+		if rel.unenforced {
+			err := fail("Unenforced declares a belongs-to the schema holds no foreign key of; a has-many declares OnDelete(Orphan)")
+			return nil, err
+		}
 		local, held := rel.references, "references"
 		if len(local) == 0 {
 			local, held = slices.Clone(r.pk), r.table+"'s key"
@@ -623,19 +632,42 @@ func (r *resourceCore) relationSchema(name string, rel Relation) (*core.Relation
 		}
 		for _, c := range rel.foreignKey {
 			if !targetHas(c) {
-				err = fail("foreign key %q is not a column of %s", c, t.Table())
+				err = fail("foreign key %q is not a column of %s", c, t.table)
 				return nil, err
 			}
 		}
+		onDelete, declared := rel.onDelete, rel.onDelete != 0
+		if !declared {
+			onDelete = core.DeleteRestrict
+		}
+		switch onDelete {
+		case core.DeleteRestrict, core.DeleteCascade, core.DeleteOrphan:
+		case core.DeleteSetNull:
+			for _, c := range rel.foreignKey {
+				typ, _ := t.columnType(c)
+				if !core.IsNullableType(typ) {
+					err = fail("OnDelete(SetNull) sets foreign key %q of %s to NULL, which %s cannot hold", c, t.table, gowalker.TypeText(typ))
+					return nil, err
+				}
+			}
+		default:
+			err = fail("OnDelete(%s) is no rule: Restrict, Cascade, SetNull or Orphan", onDelete)
+			return nil, err
+		}
 		relationSchema := &core.RelationSchema{
-			Kind: core.HasMany, JoinTable: t.Table(), SourceColumns: slices.Clone(rel.foreignKey), TargetColumns: targetKey,
+			Kind: core.HasMany, JoinTable: t.table, SourceColumns: slices.Clone(rel.foreignKey), TargetColumns: targetKey,
 			OwnerKey: local, TenantColumn: targetTenant, DeletedColumn: t.DeletedColumnName(), Policy: rel.policy,
+			OnDelete: onDelete, OnDeleteDeclared: declared,
 		}
 		return relationSchema, nil
 	case core.BelongsTo:
+		if rel.onDelete != 0 {
+			err := fail("OnDelete declares what deleting an owner does to a has-many's rows; a belongs-to's owner is the row holding the foreign key")
+			return nil, err
+		}
 		remote, held := rel.references, "references"
 		if len(remote) == 0 {
-			remote, held = slices.Clone(targetKey), t.Table()+"'s key"
+			remote, held = slices.Clone(targetKey), t.table+"'s key"
 		}
 		err := pairColumns("foreign key", rel.foreignKey, held, remote)
 		if err != nil {
@@ -650,17 +682,26 @@ func (r *resourceCore) relationSchema(name string, rel Relation) (*core.Relation
 		}
 		for _, c := range remote {
 			if !targetHas(c) {
-				err = fail("references %q, which is not a column of %s", c, t.Table())
+				err = fail("references %q, which is not a column of %s", c, t.table)
 				return nil, err
 			}
 		}
 		relationSchema := &core.RelationSchema{
-			Kind: core.BelongsTo, JoinTable: t.Table(), SourceColumns: remote, TargetColumns: targetKey,
+			Kind: core.BelongsTo, JoinTable: t.table, SourceColumns: remote, TargetColumns: targetKey,
 			OwnerKey: slices.Clone(rel.foreignKey), TenantColumn: targetTenant, DeletedColumn: t.DeletedColumnName(), Policy: rel.policy,
+			Unenforced: rel.unenforced,
 		}
 		return relationSchema, nil
 	default:
 		j := rel.through
+		if rel.onDelete != 0 {
+			err := fail("OnDelete declares what deleting an owner does to a has-many's rows; a hard delete removes a Writable many-to-many's pairs")
+			return nil, err
+		}
+		if rel.unenforced {
+			err := fail("Unenforced declares a belongs-to the schema holds no foreign key of; quarry writes a many-to-many's pairs")
+			return nil, err
+		}
 		if len(rel.references) > 0 {
 			err := fail("a many-to-many references both keys; References does not apply")
 			return nil, err
@@ -680,7 +721,7 @@ func (r *resourceCore) relationSchema(name string, rel Relation) (*core.Relation
 			err = fail("%v", err)
 			return nil, err
 		}
-		err = pairColumns("pair table "+j.Table+"'s target", j.Target, t.Table()+"'s key", targetKey)
+		err = pairColumns("pair table "+j.Table+"'s target", j.Target, t.table+"'s key", targetKey)
 		if err != nil {
 			err = fail("%v", err)
 			return nil, err
@@ -688,11 +729,26 @@ func (r *resourceCore) relationSchema(name string, rel Relation) (*core.Relation
 		relationSchema := &core.RelationSchema{
 			Kind: core.ManyToMany, JoinTable: j.Table, SourceColumns: slices.Clone(j.Source), TargetColumns: slices.Clone(j.Target),
 			OwnerKey: slices.Clone(r.pk), TenantColumn: j.Tenant,
-			TargetTable: t.Table(), TargetKeys: targetKey, TargetTenant: targetTenant, TargetDeleted: t.DeletedColumnName(),
+			TargetTable: t.table, TargetKeys: targetKey, TargetTenant: targetTenant, TargetDeleted: t.DeletedColumnName(),
 			Policy: rel.policy,
 		}
 		return relationSchema, nil
 	}
+}
+
+// holdsUnique reports whether columns, in any order, are r's key or a
+// unique constraint r declares (Unique): a key a foreign key can
+// reference, and the memory provider looks a row up by.
+func (r *declaration) holdsUnique(columns []string) bool {
+	if backend.SameColumns(columns, r.pk) {
+		return true
+	}
+	for _, u := range r.writes.uniques {
+		if backend.SameColumns(columns, u.columns) {
+			return true
+		}
+	}
+	return false
 }
 
 // pairColumns refuses columns that cannot pair by position with the key

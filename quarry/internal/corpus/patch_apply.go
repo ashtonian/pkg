@@ -144,8 +144,8 @@ func applierFailingMemberOperationAgreesWithTheDatabase(t *testing.T, engine Eng
 		require.NoError(t, err)
 
 		_, err = applier.Apply(parsed, seed)
-		pe, ok := errors.AsType[*core.ParseError](err)
-		require.True(t, ok, "%v is no ParseError", err)
+		pe, ok := errors.AsType[*core.Error](err)
+		require.True(t, ok, "%v is no Error", err)
 		assert.Equal(t, patch.ECodePatchValueInvalid.String(), pe.Code)
 		require.NotNil(t, pe.Index)
 		assert.Equal(t, 2, *pe.Index)

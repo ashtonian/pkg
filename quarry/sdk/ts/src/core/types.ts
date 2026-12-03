@@ -22,7 +22,16 @@ export type FieldType =
   | "geo";
 
 /**
- * Error body a quarry-backed server returns (Go `quarryhttp.Body`): an E-code, a
+ * A verb the server serves a client for a resource (mirrors Go
+ * `quarry.Operation`), as a schema document's `operations` lists them.
+ */
+export type ResourceOperation = "list" | "facets" | "get" | "create" | "replace" | "update" | "delete" | "restore";
+
+/** A verb that takes a field's value from a client, as a filter field's `writable` lists them. */
+export type WriteOperation = "create" | "replace" | "update";
+
+/**
+ * Error body a quarry-backed server returns (Go `client.Error`): an E-code, a
  * message, the JSON Pointer of the patch member (`path`) and the position of
  * the JSON Patch operation (`index`) a patch error is about, and optional
  * structured details.
@@ -50,6 +59,20 @@ export type ResourceKey = KeyValue | readonly [KeyValue, ...KeyValue[]];
 export interface RequestOptions {
   headers?: Record<string, string>;
   signal?: AbortSignal;
+}
+
+/** Options for a write of one row: a request's, and the state of the row
+ *  it is held to. */
+export interface WriteRequestOptions extends RequestOptions {
+  /**
+   * `If-Match`: the ETag a get or a write of the row answered (`Row.etag`,
+   * `CreateResult.etag`, `PatchResult.etag`), sent as the server sent it;
+   * several name several states, one field listing them all. The server
+   * writes nothing unless the row is in one of them (412, E2094). An empty
+   * tag, or a list of none, throws `RangeError` before sending, as does an
+   * `If-Match` in `headers` beside it.
+   */
+  ifMatch?: string | readonly string[];
 }
 
 /**
@@ -90,10 +113,10 @@ export interface ResourceSendOptions<K extends ResourceKey = KeyValue, B = unkno
 /** Options for one list request. */
 export interface ListRequestOptions extends RequestOptions {
   /** The list's transport: `"GET"` sends its parameters in the query
-   *  string, `"POST"` the same request as a JSON body to the same path,
-   *  which the server must route to its list handler (Go
-   *  `quarryhttp.ParseList` or `Resource.ParseListPost`). Unset, a list is a
-   *  GET unless `ClientConfig.maxURLLength` is set and its URL would be
-   *  longer. */
+   *  string, `"POST"` the same request as a JSON body to
+   *  `{collection}/query`, which quarry's routes serve (Go
+   *  `exchange.Routes`; a server of its own reads it with
+   *  `Resource.ParseListPost`). Unset, a list is a GET unless
+   *  `ClientConfig.maxURLLength` is set and its URL would be longer. */
   method?: "GET" | "POST";
 }

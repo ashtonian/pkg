@@ -97,7 +97,7 @@ func BenchmarkParseList(b *testing.B) {
 		"name_ilike":    {"%pump%"},
 		"sort":          {"-rank,name"},
 		"page_size":     {"25"},
-		"include_total": {"true"},
+		"include_total": {"exact"},
 	}
 	req, err := r.ParseList(q)
 	unexpected := err != nil || req.Filter() == nil

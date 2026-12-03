@@ -15,6 +15,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/pgxconn"
 	"github.com/ashtonian/pkg/quarry/internal/pgxconn/pgxtest"
 	"github.com/ashtonian/pkg/quarry/internal/providertest"
@@ -79,6 +81,43 @@ func TestOpen_PoolRunsResources(t *testing.T) {
 	assert.Equal(t, []account{{ID: "a", Balance: 11, Version: 1}, {ID: "b", Balance: 20, Version: 1}}, page.Items)
 }
 
+// Open opens the reader's pool beside the writer's, with limits of its own:
+// the provider writes on the writer, and reads on a reader whose sessions
+// refuse every write; Ping covers both pools, and Close closes both.
+func TestOpen_OpensTheReadersPool(t *testing.T) {
+	ctx := crdbtest.Context(t)
+	l := newLedger(t)
+	dsn := l.cockroachDSN(t)
+	cfg := configOn(t, dsn)
+	cfg.Reader.DSN = dsn + "&default_transaction_read_only=on"
+	cfg.Reader.MaxConns = 2
+	opened, err := quarrycrdb.Open(ctx, cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, opened.Close()) })
+	reader := opened.Reader()
+	require.NotNil(t, reader)
+	assert.NotSame(t, opened.Pool(), reader)
+	assert.Equal(t, int32(2), reader.Config().MaxConns, "the reader's limits are its own")
+	assert.Equal(t, int32(10), opened.Pool().Config().MaxConns)
+	require.NoError(t, opened.Ping(ctx))
+
+	r := quarry.MustNew[account](opened.Provider(), "accounts")
+	p, err := r.ParseMergePatch([]byte(`{"balance":11}`))
+	require.NoError(t, err)
+	_, err = r.Update(ctx, p, quarry.ByID("a"), quarry.Scope{})
+	require.NoError(t, err, "the update runs on the writer")
+	page, err := r.List(ctx, nil, quarry.Scope{}, quarry.Primary())
+	require.NoError(t, err)
+	assert.Equal(t, []account{{ID: "a", Balance: 11, Version: 1}, {ID: "b", Balance: 20, Version: 1}}, page.Items)
+	_, err = r.List(ctx, nil, quarry.Scope{})
+	require.NoError(t, err, "the reader reads")
+	_, err = reader.Exec(ctx, `UPDATE accounts SET balance = 0`)
+	require.ErrorContains(t, err, "read-only", "the reader's sessions write nothing")
+
+	require.NoError(t, opened.Close())
+	require.Error(t, reader.Ping(ctx), "Close closed the reader's pool")
+}
+
 // The server's version() names CockroachDB first, the product the provider
 // checks for (pgxconn.ServerProduct).
 func TestServerProduct_IsCockroachDB(t *testing.T) {
@@ -92,7 +131,7 @@ var postgres = pgxtest.NewServer(pgxtest.PostgresDSNEnv, pgxtest.RequirePostgres
 
 // New, and Open through it, refuse a PostgreSQL server, which answers the
 // same protocol and would run the provider's SQL with other results,
-// naming the provider that opens it. The test runs where both servers are
+// naming the provider that opens it, as a writer or a reader. The test runs where both servers are
 // set (make test-quarry-cross-server).
 func TestNew_RefusesAPostgreSQLServer(t *testing.T) {
 	const refusal = "quarrycrdb: the server is PostgreSQL, not CockroachDB; open it with quarrypgx"
@@ -100,6 +139,15 @@ func TestNew_RefusesAPostgreSQLServer(t *testing.T) {
 	require.EqualError(t, err, refusal)
 	opened, err := quarrycrdb.Open(crdbtest.Context(t), configOn(t, os.Getenv(pgxtest.PostgresDSNEnv)))
 	require.EqualError(t, err, refusal)
+	assert.Nil(t, opened)
+
+	const readerRefusal = "quarrycrdb: reader: the server is PostgreSQL, not CockroachDB; open it with quarrypgx"
+	_, err = quarrycrdb.New(crdbtest.Context(t), crdbtest.Pool(t), quarrycrdb.Reader(postgres.Pool(t)))
+	require.EqualError(t, err, readerRefusal)
+	cfg := configOn(t, newLedger(t).cockroachDSN(t))
+	cfg.Reader.DSN = os.Getenv(pgxtest.PostgresDSNEnv)
+	opened, err = quarrycrdb.Open(crdbtest.Context(t), cfg)
+	require.EqualError(t, err, readerRefusal)
 	assert.Nil(t, opened)
 }
 
@@ -155,7 +203,7 @@ func TestDatabase_FollowerReadReadsAtTheConfiguredStaleness(t *testing.T) {
 // An update and an update batch in a follower read, at either staleness,
 // are refused before anything is sent, as the capability the read lacks;
 // the transaction stays usable for reads.
-func TestFollowerRead_RefusesUpdates(t *testing.T) {
+func TestFollowerRead_RefusesWrites(t *testing.T) {
 	for _, staleness := range []time.Duration{0, time.Microsecond} {
 		t.Run(staleness.String(), func(t *testing.T) {
 			l := newLedger(t)
@@ -171,7 +219,7 @@ func TestFollowerRead_RefusesUpdates(t *testing.T) {
 
 			_, err = scoped.Update(ctx, update.Patch, quarry.ByID("a"), quarry.Scope{})
 			requireFollowerRefusal(t, err)
-			_, err = scoped.UpdateBatch(ctx, []quarry.RowUpdate{update}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+			_, err = scoped.UpdateBatch(ctx, []quarry.RowUpdate{update}, quarry.Scope{})
 			requireFollowerRefusal(t, err)
 			balance, version := l.balance(t, "a")
 			assert.Equal(t, int64(10), balance)
@@ -181,13 +229,40 @@ func TestFollowerRead_RefusesUpdates(t *testing.T) {
 	}
 }
 
+// No resource sends an insert or a delete yet, so the follower read's
+// executor is asked for them directly: each is refused before anything
+// reaches the database.
+func TestFollowerRead_RefusesInsertsAndDeletes(t *testing.T) {
+	l := newLedger(t)
+	ctx := crdbtest.Context(t)
+	p, err := quarrycrdb.NewBackend(ctx, l.pool)
+	require.NoError(t, err)
+	tx, err := quarrycrdb.BeginFollowerRead(ctx, l.pool, 0)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = tx.Rollback(ctx) })
+	exec, err := p.DB.Join(tx)
+	require.NoError(t, err)
+	res := &backend.Resource{Table: "accounts", Key: []string{"id"}}
+
+	insert := backend.InsertRequest{Resource: res, Columns: []string{"id", "balance"}, Rows: [][]any{{"c", int64(30)}}}
+	err = exec.Insert(ctx, insert, nil)
+	requireFollowerRefusal(t, err)
+	remove := backend.DeleteRequest{Resource: res, Keys: []core.Key{{"a"}}}
+	err = exec.Delete(ctx, remove, nil)
+	requireFollowerRefusal(t, err)
+	var held int64
+	require.NoError(t, l.pool.QueryRow(ctx, `SELECT count(*) FROM accounts`).Scan(&held))
+	assert.Equal(t, int64(2), held, "nothing was inserted or deleted")
+	require.NoError(t, tx.Commit(ctx), "a read-only transaction commits")
+}
+
 func requireFollowerRefusal(t *testing.T, err error) {
 	t.Helper()
 	require.ErrorIs(t, err, quarry.ErrUnsupported)
 	unsupported, ok := errors.AsType[*quarry.UnsupportedError](err)
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, quarrycrdb.Name, unsupported.Provider)
-	assert.Equal(t, "updates in a follower read", unsupported.Capability)
+	assert.Equal(t, "writes in a follower read", unsupported.Capability)
 	assert.EqualError(t, err, "quarry: accounts: "+unsupported.Error())
 }
 

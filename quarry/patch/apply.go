@@ -598,7 +598,7 @@ func (a *applier) applyDirect(parsed *ParsedPatch, target reflect.Value) error {
 // ready to set. The schema validated the path, so a field that is missing or
 // cannot be set is drift between the schema's field tags and T: an error,
 // never a skipped operation. A field the copy cannot write is no
-// core.ParseError: construction refuses its path (GeneratePatchSchema,
+// core.Error: construction refuses its path (GeneratePatchSchema,
 // CheckSchema), so only a schema completed by hand and never checked
 // reaches it, the server's fault and not the request's.
 func (a *applier) writable(w *workingCopy, name, path string) (reflect.Value, error) {

@@ -4,7 +4,6 @@ package filter_test
 
 import (
 	"encoding/json"
-	"errors"
 	"net/url"
 	"testing"
 	"time"
@@ -102,8 +101,8 @@ func TestRequestFields_JSONAndFlatAgree(t *testing.T) {
 
 func errorCode(t *testing.T, err error) string {
 	t.Helper()
-	var pe *core.ParseError
-	require.True(t, errors.As(err, &pe), "%v is no *core.ParseError", err)
+	var pe *core.Error
+	require.ErrorAs(t, err, &pe)
 	return pe.Code
 }
 

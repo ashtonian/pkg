@@ -173,7 +173,7 @@ func TestApplyPatch_DirectPathCoercesRFC3339Timestamps(t *testing.T) {
 	// A non-timestamp string is rejected when the patch is parsed, before
 	// any backend sees it.
 	_, err = tp.ParseMergePatch([]byte(`{"revoked_at":"not-a-time"}`))
-	var pe *core.ParseError
+	var pe *core.Error
 	unexpected = !errors.As(err, &pe) || pe.Code != patch.ECodePatchValueInvalid.String()
 	if unexpected {
 		t.Errorf("non-RFC3339 string: err = %v, want %s", err, patch.ECodePatchValueInvalid.String())
@@ -220,7 +220,7 @@ func TestMergePatchMap_IsTheBodysPatch(t *testing.T) {
 		"a server field":        {"rotated": at},
 	} {
 		_, mergeErr := p.MergePatchMap(m)
-		var pe *core.ParseError
+		var pe *core.Error
 		require.ErrorAs(t, mergeErr, &pe, name)
 	}
 	server, err := p.ServerMergePatchMap(map[string]any{"rotated": at, "name": "s2"})
@@ -775,9 +775,9 @@ func TestPatchPolicy_JudgesWhatIsWritten(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var err error
 			if tc.merge {
-				_, err = docs.ParseMergePatch([]byte(tc.body), quarry.WithPatchPolicy(tc.policy, nil))
+				_, err = docs.ParseMergePatch([]byte(tc.body), quarry.WithPatchConstraints(tc.policy))
 			} else {
-				_, err = docs.ParsePatch([]byte(tc.body), quarry.WithPatchPolicy(tc.policy, nil))
+				_, err = docs.ParsePatch([]byte(tc.body), quarry.WithPatchConstraints(tc.policy))
 			}
 			requireCode(t, err, tc.code)
 		})
@@ -801,7 +801,7 @@ func TestPatch_RemoveCarriesNoValue(t *testing.T) {
 
 	plan, err := docs.BuildUpdate(parsed, quarry.ByID("1"), quarry.Scope{})
 	require.NoError(t, err)
-	assert.Contains(t, plan.Owner.SQL, `SET "status" = NULL`)
+	assert.Contains(t, ownerOf(t, plan).SQL, `SET "status" = NULL`)
 }
 
 type transferRow struct {
@@ -827,7 +827,7 @@ func TestPatchTransferDestinationValidation(t *testing.T) {
 				require.NoError(t, err)
 				got, err := p.ApplyValidatedPatch(parsed, target)
 				if tc.wantError {
-					var pe *core.ParseError
+					var pe *core.Error
 					require.ErrorAs(t, err, &pe)
 					require.Equal(t, patch.ECodePatchValueInvalid.String(), pe.Code)
 					require.Equal(t, "/status", pe.Path)
@@ -878,7 +878,7 @@ func TestPatchTransferUsesCurrentValueAndCustomValidator(t *testing.T) {
 		require.Equal(t, "invalid", *target.Source)
 	}
 	// A policy-constrained destination remains rejected before document execution.
-	_, err = p.ParsePatch([]byte(`[{"op":"copy","from":"/source","path":"/status"}]`), quarry.WithPatchPolicy(mustPolicy(t, patch.ConstrainValues("/status", patch.ValueConstraint{AllowedValues: []any{"active"}})), nil))
+	_, err = p.ParsePatch([]byte(`[{"op":"copy","from":"/source","path":"/status"}]`), quarry.WithPatchConstraints(mustPolicy(t, patch.ConstrainValues("/status", patch.ValueConstraint{AllowedValues: []any{"active"}}))))
 	require.Error(t, err)
 }
 
@@ -938,7 +938,7 @@ func TestPatchCopyBudgetCountsOverwritesAcrossRuns(t *testing.T) {
 			// Each copy costs six encoded bytes even when replacing a longer value.
 			body := fmt.Sprintf(`[{"op":"copy","from":%q,"path":"/meta/dest"},{"op":"test","path":"/meta/dest","value":"abcd"},{"op":"copy","from":%q,"path":"/meta/dest"}]`, source, source)
 			_, err := p.ApplyPatch([]byte(body), target)
-			var pe *core.ParseError
+			var pe *core.Error
 			require.ErrorAs(t, err, &pe)
 			require.Equal(t, 2, *pe.Index)
 			oneCopy := []byte(fmt.Sprintf(`[{"op":"copy","from":%q,"path":"/meta/dest"}]`, source))
@@ -1001,7 +1001,7 @@ func TestValidateOperations_TypedNilTimestamp(t *testing.T) {
 	assert.Equal(t, at, *got.At)
 
 	_, err = p.ValidateOperations([]patch.RawPatchOp{{Op: "replace", Path: "/required", Value: absent}})
-	var pe *core.ParseError
+	var pe *core.Error
 	require.ErrorAs(t, err, &pe)
 	assert.Equal(t, patch.ECodePatchValueInvalid.String(), pe.Code)
 	assert.Contains(t, pe.Message, "not nullable")
@@ -1041,7 +1041,7 @@ func TestValidateOperations_CyclicPointerIsNotNull(t *testing.T) {
 	var cycle any
 	cycle = &cycle
 	_, err = p.ValidateOperations([]patch.RawPatchOp{{Op: "replace", Path: "/at", Value: cycle}})
-	var pe *core.ParseError
+	var pe *core.Error
 	require.ErrorAs(t, err, &pe)
 	assert.Equal(t, patch.ECodePatchValueInvalid.String(), pe.Code)
 }
@@ -1057,7 +1057,7 @@ func TestValidateOperations_TypedNilValidatorValue(t *testing.T) {
 			calls := 0
 			p := patch.NewParser(newSchema("", 0, map[string]*patch.PathSchema{
 				"/value": {
-					AllowedOps: []patch.PatchOp{patch.PatchOpReplace}, GoType: goType,
+					AllowedOps: []patch.PatchOp{patch.PatchOpReplace, patch.PatchOpRemove}, GoType: goType,
 					Validators: []patch.Validator{func(value any) error {
 						calls++
 						assert.Nil(t, value, "validators receive canonical null")
@@ -1134,8 +1134,8 @@ func numericParser(t *testing.T) *quarry.Resource[numericEntity] {
 
 func requireCode(t *testing.T, err error, want string) {
 	t.Helper()
-	var pe *core.ParseError
-	require.ErrorAs(t, err, &pe, "want *core.ParseError, got %v", err)
+	var pe *core.Error
+	require.ErrorAs(t, err, &pe, "want *core.Error, got %v", err)
 	assert.Equal(t, want, pe.Code, pe.Message)
 }
 

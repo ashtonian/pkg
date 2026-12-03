@@ -62,7 +62,7 @@ func TestApplier_RefusesUnparsedPatches(t *testing.T) {
 		require.ErrorIs(t, err, patch.ErrUnparsed, "Apply: %v", err)
 		_, err = patch.BuildPatchSQL(p, filter.SQLiteDialect{})
 		require.ErrorIs(t, err, patch.ErrUnparsed, "BuildPatchSQL: %v", err)
-		err = patch.ApplyPatchPolicyConstraints(p, nil, nil)
-		require.ErrorIs(t, err, patch.ErrUnparsed, "ApplyPatchPolicyConstraints: %v", err)
+		err = patch.ApplyPolicy(p, nil)
+		require.ErrorIs(t, err, patch.ErrUnparsed, "ApplyPolicy: %v", err)
 	}
 }

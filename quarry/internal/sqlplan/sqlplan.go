@@ -1,8 +1,9 @@
 // Package sqlplan compiles quarry's composed requests (internal/backend) to
 // SQL for a dialect: a list's page, fragment, count, facet and include
 // statements; an update's Current, Conflict, Lock and Owner, then its
-// relation statements and rereads once its owners' keys are known; and an
-// update batch's chunks. Each statement is compiled here and nowhere else:
+// relation statements and rereads once its owners' keys are known; an
+// update batch's chunks; an insert's chunks; and a delete's Lock and
+// Owner. Each statement is compiled here and nowhere else:
 // the SQL executor (internal/sqlexec) runs what it compiles, and the root
 // package's SQL builders (quarry.Resource.BuildList, BuildFacets,
 // IncludeQueries, BuildUpdate, BuildUpdateBatch) return it. It reads a

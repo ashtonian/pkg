@@ -24,10 +24,11 @@ type RowWrite struct {
 	// (ComposedPatch.Columns), in that order: each in the form a row
 	// stores it, nil for NULL.
 	Values []any
-	// Changed reports whether a patch column reads back other than the row
-	// held it: the rows WithChangePredicate's condition holds for. The
-	// stamp and the increments are left out, so an update that skips
-	// unchanged rows writes none of Values to a row it does not change.
+	// Changed reports whether a patch column or a set (WithSetTimestamp,
+	// WithSetNull) reads back other than the row held it: the rows
+	// WithChangePredicate's condition holds for. The stamps and the
+	// increments are left out, so an update that skips unchanged rows
+	// writes none of Values to a row it does not change.
 	Changed bool
 }
 
@@ -51,8 +52,10 @@ type RowWrite struct {
 //     non-object one as {};
 //   - appends onto the stored array, a NULL one as [];
 //   - member writes over the stored document, in patch order;
-//   - the stamp as its canonical timestamp text (core.FormatTimestamp), and
-//     each counter one more than it holds, a NULL one left NULL.
+//   - each stamp as its canonical timestamp text (core.FormatTimestamp), a
+//     monotonic one (WithMonotonicTimestamp) at the later of its time and
+//     the stored stamp plus its step, and each counter one more than it
+//     holds, a NULL one left NULL.
 //
 // Changed compares each patch column's stored and written values null-safe:
 // a document as PostgreSQL's jsonb text compares it (member order aside, a
@@ -79,7 +82,7 @@ func (c *ComposedPatch) Apply(row StoredRow) (RowWrite, error) {
 			return RowWrite{}, err
 		}
 	}
-	write := RowWrite{Values: make([]any, 0, len(c.columns)+1+len(c.increments))}
+	write := RowWrite{Values: make([]any, 0, len(c.columns)+len(c.sets)+len(c.stamps)+len(c.increments))}
 	for _, ch := range c.columns {
 		before, err := r.value(ch.column)
 		if err != nil {
@@ -97,12 +100,26 @@ func (c *ComposedPatch) Apply(row StoredRow) (RowWrite, error) {
 		write.Changed = write.Changed || !same
 		write.Values = append(write.Values, after)
 	}
-	if c.stamp != "" {
-		if c.stampSQL != "" {
-			err := fmt.Errorf("patch: column %s is stamped by the SQL expression %s, which only a database evaluates", c.stamp, c.stampSQL)
+	for _, set := range c.sets {
+		before, err := r.value(set.column)
+		if err != nil {
 			return RowWrite{}, err
 		}
-		write.Values = append(write.Values, core.FormatTimestamp(c.stampAt))
+		after := set.stored()
+		same, err := storedEqual(core.TypeInfo{Type: core.FieldTypeTimestamp}, before, after)
+		if err != nil {
+			err = fmt.Errorf("patch: comparing column %s: %w", set.column, err)
+			return RowWrite{}, err
+		}
+		write.Changed = write.Changed || !same
+		write.Values = append(write.Values, after)
+	}
+	for _, stamp := range c.stamps {
+		stamped, err := r.stamp(stamp)
+		if err != nil {
+			return RowWrite{}, err
+		}
+		write.Values = append(write.Values, stamped)
 	}
 	for _, col := range c.increments {
 		counted, err := r.increment(col)
@@ -163,6 +180,31 @@ func (r *storedRow) document(column string) (any, error) {
 	}
 	r.documents[column] = doc
 	return doc, nil
+}
+
+// stamp is the stored value s stamps its column with: its time's
+// canonical text, or for a monotonic stamp (WithMonotonicTimestamp) the
+// later of it and the stored stamp plus its step (core.StampAfter), as
+// SQLDialect.MonotonicStamp renders it.
+func (r *storedRow) stamp(s stampedColumn) (string, error) {
+	if s.sql != "" {
+		err := fmt.Errorf("patch: column %s is stamped by the SQL expression %s, which only a database evaluates", s.column, s.sql)
+		return "", err
+	}
+	if s.step == 0 {
+		stamp := core.FormatTimestamp(s.at)
+		return stamp, nil
+	}
+	stored, err := r.value(s.column)
+	if err != nil {
+		return "", err
+	}
+	stamp, err := core.StampAfter(s.at, stored, s.step)
+	if err != nil {
+		err = fmt.Errorf("patch: column %s: %w", s.column, err)
+		return "", err
+	}
+	return stamp, nil
 }
 
 // increment is one more than the counter column holds, NULL for NULL, as

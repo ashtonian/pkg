@@ -27,20 +27,35 @@ type productPatch struct {
 	Labels   client.Nullable[map[string]any] `json:"labels,omitzero"`
 }
 
+// newProduct is the products' create body, as a generator emits it from the
+// schema document's create section: each member a create requires as its
+// value, and the labels, which a create may leave to their default, a
+// Nullable left out while unset.
+type newProduct struct {
+	ID         string                          `json:"id"`
+	SupplierID string                          `json:"supplier_id"`
+	Name       string                          `json:"name"`
+	Category   string                          `json:"category"`
+	Price      float64                         `json:"price"`
+	Labels     client.Nullable[map[string]any] `json:"labels,omitzero"`
+}
+
+var linenShirt = newProduct{ID: "p14", SupplierID: "s02", Name: "Linen Shirt", Category: "clothing", Price: 35}
+
 // productFields is the products' catalog, as a generator emits it.
 type productFields struct {
-	Name      client.SortableText
-	Category  client.Field[string]
-	Price     client.SortableOrdered[float64]
-	CreatedAt client.SortableTime
+	Name      client.SortableText[Product]
+	Category  client.Field[Product, string]
+	Price     client.SortableOrdered[Product, float64]
+	CreatedAt client.SortableTime[Product]
 }
 
 func productCatalog() productFields {
 	return productFields{
-		Name:      client.NewSortableText("name"),
-		Category:  client.NewField[string]("category"),
-		Price:     client.NewSortableOrdered[float64]("price"),
-		CreatedAt: client.NewSortableTime("created_at"),
+		Name:      client.NewSortableText[Product]("name"),
+		Category:  client.NewField[Product, string]("category"),
+		Price:     client.NewSortableOrdered[Product, float64]("price"),
+		CreatedAt: client.NewSortableTime[Product]("created_at"),
 	}
 }
 
@@ -58,9 +73,9 @@ func apiAt(t *testing.T, srv *apiServer, path string, cfg quarryclient.Config) *
 
 // productsAt is the products collection of the example at srv, the API at
 // its /api with cfg's other settings.
-func productsAt(t *testing.T, srv *apiServer, cfg quarryclient.Config) *quarryclient.Client[Product, productPatch] {
+func productsAt(t *testing.T, srv *apiServer, cfg quarryclient.Config) *quarryclient.Client[Product, newProduct, productPatch] {
 	t.Helper()
-	products, err := quarryclient.NewClient[Product, productPatch](apiAt(t, srv, "/api", cfg), "products")
+	products, err := quarryclient.NewClient[Product, newProduct, productPatch](apiAt(t, srv, "/api", cfg), "products")
 	require.NoError(t, err)
 	return products
 }
@@ -74,9 +89,9 @@ func TestClient_ConfigLoadsThroughPkgConfig(t *testing.T) {
 	assert.Equal(t, quarryclient.Config{BaseURL: srv.URL + "/api", MaxURLLength: 2048, MaxResponseBytes: 10 << 20}, *cfg)
 	api, err := quarryclient.NewAPI(*cfg, srv.httpClient())
 	require.NoError(t, err)
-	products, err := quarryclient.NewClient[Product, productPatch](api, "products")
+	products, err := quarryclient.NewClient[Product, newProduct, productPatch](api, "products")
 	require.NoError(t, err)
-	page, err := products.List(t.Context(), client.ListParams{PageSize: 1})
+	page, err := products.List(t.Context(), client.ListParams[Product]{PageSize: 1})
 	require.NoError(t, err)
 	assert.Len(t, page.Items, 1)
 
@@ -94,7 +109,7 @@ func TestClient_WalksThePagesOnEitherTransport(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		srv := b.server(t)
 		f := productCatalog()
-		params := client.ListParams{Filter: f.Category.Eq("books"), Sort: client.Sort{f.Price.Desc()}, PageSize: 2, IncludeTotal: true}
+		params := client.ListParams[Product]{Filter: f.Category.Eq("books"), Sort: client.Sort[Product]{f.Price.Desc()}, PageSize: 2, IncludeTotal: client.TotalExact}
 		for _, bound := range []int{0, 1} {
 			var names []string
 			for page, err := range productsAt(t, srv, quarryclient.Config{MaxURLLength: bound}).Pages(t.Context(), params) {
@@ -114,11 +129,11 @@ func TestClient_CountsFacets(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		products := productsAt(t, b.server(t), quarryclient.Config{})
 		f := productCatalog()
-		counts, err := products.Facets(t.Context(), quarryclient.FacetParams{Facets: []string{"category"}, Filter: f.Price.Lte(50)})
+		counts, err := products.Facets(t.Context(), quarryclient.FacetParams[Product]{Facets: []string{"category"}, Filter: f.Price.Lte(50)})
 		require.NoError(t, err)
 		assert.Equal(t, []client.FacetBucket{{Key: "books", Count: 3}, {Key: "electronics", Count: 2}, {Key: "clothing", Count: 1}}, counts.Facets["category"])
 
-		page, err := products.List(t.Context(), client.ListParams{Filter: f.Price.Lte(50), Facets: []string{"category"}, PageSize: 1})
+		page, err := products.List(t.Context(), client.ListParams[Product]{Filter: f.Price.Lte(50), Facets: []string{"category"}, PageSize: 1})
 		require.NoError(t, err)
 		assert.Equal(t, counts.Facets, page.Facets, "a page carries the counts of the whole matched population")
 	})
@@ -145,13 +160,13 @@ func TestClient_PatchesProducts(t *testing.T) {
 		require.Len(t, many.Updated, 1)
 		assert.Equal(t, "home", many.Updated[0].Category)
 		require.Len(t, many.Failed, 1)
-		assert.Equal(t, client.PatchFailure{ID: "nope", Code: codeNotFound, Error: "product nope not found"}, many.Failed[0])
+		assert.Equal(t, client.Failure{ID: "nope", Code: string(client.CodeNotFound), Error: "the scope reaches no row with key nope"}, many.Failed[0])
 
 		_, err = products.Patch(ctx, quarryclient.Key{"nope"}, productPatch{Price: client.Set(1.0)})
 		refused, ok := errors.AsType[*client.Error](err)
 		require.True(t, ok, "%v is a *client.Error", err)
 		assert.Equal(t, http.StatusNotFound, refused.Status)
-		assert.Equal(t, client.Code(codeNotFound), refused.Code, "a missing row is the application's code")
+		assert.Equal(t, client.CodeNotFound, refused.Code)
 
 		_, err = products.Patch(ctx, quarryclient.Key{"p01"}, productPatch{Category: client.Set("toys")})
 		assert.ErrorIs(t, err, client.CodePatchValueInvalid)
@@ -170,9 +185,9 @@ func TestClient_ReadsSchemasAndCodedErrors(t *testing.T) {
 		assert.Equal(t, []string{"id"}, doc.Key)
 		assert.Contains(t, doc.Filter.Fields["name"].Operators, "ilike")
 
-		_, err = products.List(ctx, client.ListParams{Filter: client.NewField[string]("colour").Eq("red")})
+		_, err = products.List(ctx, client.ListParams[Product]{Filter: client.NewField[Product, string]("colour").Eq("red")})
 		assert.ErrorIs(t, err, client.CodeUnknownField)
-		_, err = products.List(ctx, client.ListParams{Filter: productCatalog().Name.Gt("a")})
+		_, err = products.List(ctx, client.ListParams[Product]{Filter: productCatalog().Name.Gt("a")})
 		assert.ErrorIs(t, err, client.CodeInvalidOperator)
 
 		list, err := apiAt(t, srv, "/api", quarryclient.Config{}).Schemas(ctx)
@@ -180,7 +195,9 @@ func TestClient_ReadsSchemasAndCodedErrors(t *testing.T) {
 		require.Len(t, list.Schemas, 2, "the products and the suppliers")
 		assert.Equal(t, doc, list.Schemas[0])
 		assert.Equal(t, "suppliers", list.Schemas[1].Resource)
-		gadgets, err := quarryclient.NewClient[Product, productPatch](apiAt(t, srv, "/api", quarryclient.Config{}), "products", quarryclient.WithSchemaName("gadgets"))
+		assert.Equal(t, []string{"list", "facets", "get", "create", "replace", "update", "delete", "restore"}, doc.Operations)
+		assert.Empty(t, list.Schemas[1].Operations, "no route serves the suppliers")
+		gadgets, err := quarryclient.NewClient[Product, newProduct, productPatch](apiAt(t, srv, "/api", quarryclient.Config{}), "products", quarryclient.WithSchemaName("gadgets"))
 		require.NoError(t, err)
 		_, err = gadgets.Schema(ctx)
 		assert.ErrorIs(t, err, client.CodeSchemaNotFound, "no resource is registered as gadgets")
@@ -190,9 +207,101 @@ func TestClient_ReadsSchemasAndCodedErrors(t *testing.T) {
 		var ready readyAnswer
 		require.NoError(t, apiAt(t, srv, "", quarryclient.Config{}).Do(ctx, http.MethodGet, quarryclient.Call{Path: "readyz"}, &ready))
 		assert.Equal(t, "ready", ready.Status)
-		err = products.Do(ctx, http.MethodDelete, quarryclient.Key{"p01"}, quarryclient.Call{}, nil)
+		err = products.Do(ctx, http.MethodPut, nil, quarryclient.Call{}, nil)
 		refused, ok := errors.AsType[*client.Error](err)
 		require.True(t, ok, "%v is a *client.Error", err)
 		assert.Equal(t, http.StatusMethodNotAllowed, refused.Status)
+	})
+}
+
+// The typed methods read and write one row as the routes serve it: the
+// product's version as each answer's ETag, a write held to the tag it
+// names, and a refusal the *client.Error of its code.
+func TestClient_ReadsAndWritesRows(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		ctx := t.Context()
+		products := productsAt(t, b.server(t), quarryclient.Config{})
+		key := quarryclient.Key{"p14"}
+
+		made, err := products.Create(ctx, linenShirt)
+		require.NoError(t, err)
+		assert.Equal(t, `"1"`, made.ETag)
+		assert.Equal(t, "/api/products/p14", made.Location)
+		require.Len(t, made.Created, 1)
+		assert.Equal(t, map[string]any{}, made.Created[0].Labels, "labels left out take their default")
+
+		row, err := products.Get(ctx, key, client.GetParams{})
+		require.NoError(t, err)
+		assert.Equal(t, made.ETag, row.ETag)
+		assert.Equal(t, "Linen Shirt", row.Item.Name)
+
+		changed := row.Item
+		changed.Price = 32
+		replaced, err := products.Replace(ctx, key, changed, quarryclient.IfMatch(row.ETag))
+		require.NoError(t, err)
+		assert.Equal(t, `"2"`, replaced.ETag)
+		require.Len(t, replaced.Updated, 1)
+		assert.InDelta(t, 32.0, replaced.Updated[0].Price, 0)
+
+		_, err = products.Patch(ctx, key, productPatch{Price: client.Set(1.0)}, quarryclient.IfMatch(row.ETag))
+		require.ErrorIs(t, err, client.CodePreconditionFailed)
+		var stale *client.Error
+		require.ErrorAs(t, err, &stale)
+		assert.Equal(t, http.StatusPreconditionFailed, stale.Status)
+
+		moved := replaced.Updated[0]
+		moved.SupplierID = "s01"
+		_, err = products.Replace(ctx, key, moved)
+		assert.ErrorIs(t, err, client.CodeStoredValueDiffers, "the supplier is named once, at creation")
+		_, err = products.Create(ctx, linenShirt)
+		assert.ErrorIs(t, err, client.CodeConflict)
+
+		gone, err := products.Delete(ctx, key, quarryclient.IfMatch(replaced.ETag))
+		require.NoError(t, err)
+		require.Len(t, gone.Deleted, 1)
+		assert.NotNil(t, gone.Deleted[0].DeletedAt)
+		_, err = products.Get(ctx, key, client.GetParams{})
+		assert.ErrorIs(t, err, client.CodeNotFound)
+
+		back, err := products.Restore(ctx, key)
+		require.NoError(t, err)
+		require.Len(t, back.Updated, 1)
+		assert.Nil(t, back.Updated[0].DeletedAt)
+		assert.InDelta(t, 32.0, back.Updated[0].Price, 0, "the row comes back as the delete left it")
+	})
+}
+
+// A batch create writes every row or none, and its answer names no one
+// row's state; a batch delete reports each key that reached no row.
+func TestClient_WritesBatches(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		ctx := t.Context()
+		products := productsAt(t, b.server(t), quarryclient.Config{})
+
+		made, err := products.CreateMany(ctx, []newProduct{
+			{ID: "p15", SupplierID: "s01", Name: "Kettle", Category: "home", Price: 25},
+			{ID: "p16", SupplierID: "s03", Name: "Notebook", Category: "books", Price: 4.5, Labels: client.Set(map[string]any{"paper": "recycled"})},
+		})
+		require.NoError(t, err)
+		assert.Empty(t, made.ETag)
+		assert.Empty(t, made.Location)
+		require.Len(t, made.Created, 2)
+		assert.Equal(t, map[string]any{"paper": "recycled"}, made.Created[1].Labels)
+
+		_, err = products.CreateMany(ctx, []newProduct{
+			{ID: "p17", SupplierID: "s01", Name: "Mug", Category: "home", Price: 9},
+			{ID: "p15", SupplierID: "s01", Name: "Kettle", Category: "home", Price: 25},
+		})
+		require.ErrorIs(t, err, client.CodeConflict)
+		_, err = products.Get(ctx, quarryclient.Key{"p17"}, client.GetParams{})
+		assert.ErrorIs(t, err, client.CodeNotFound, "a refused batch writes none of its rows")
+
+		deleted, err := products.DeleteMany(ctx, []any{"p15", "zz"})
+		require.NoError(t, err)
+		require.Len(t, deleted.Deleted, 1)
+		assert.Equal(t, "p15", deleted.Deleted[0].ID)
+		require.Len(t, deleted.Failed, 1)
+		assert.Equal(t, "zz", deleted.Failed[0].ID)
+		assert.Equal(t, string(client.CodeNotFound), deleted.Failed[0].Code)
 	})
 }

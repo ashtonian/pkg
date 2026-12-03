@@ -173,7 +173,7 @@ func TestCountStarWithoutJoin(t *testing.T) {
 	lq := mustListQuery(t, facetSchemaWithRelation(), nil, filter.PostgresDialect{})
 	result, err := lq.Build(
 		filter.ListFilter(`{"status":"active"}`),
-		filter.ListWithCount(true),
+		filter.ListWithTotal(filter.TotalExact),
 	)
 	if err != nil {
 		t.Fatalf("Build: %v", err)

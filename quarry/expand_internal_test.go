@@ -44,7 +44,7 @@ type expandList struct {
 	MaxExpandRows   int `json:"max_expand_rows"`
 }
 
-// expandRefusal is the ParseError a list's expansions are refused with,
+// expandRefusal is the Error a list's expansions are refused with,
 // and the field or the parameter it names.
 type expandRefusal struct {
 	Code      string `json:"code"`
@@ -104,22 +104,28 @@ func expandInputs() []expandCase {
 }
 
 // verdict is the server's answer to c's list: the rows each expanded
-// relation's items carry, or the ParseError its expansions are refused
+// relation's items carry, or the Error its expansions are refused
 // with. Each item carries at most its relation's ExpandLimit, and the
 // page's items together at most MaxExpandRows over every relation it
 // expands.
 func (c expandCase) verdict(t *testing.T) expandCase {
 	t.Helper()
 	p := compiling(filter.PostgresDialect{})
-	owners := MustNew[capOwner](p, "cap_owners", PageSize(c.List.DefaultPageSize, c.List.MaxPageSize), MaxExpandRows(c.List.MaxExpandRows))
-	items := MustNew[capItem](p, "cap_items")
+	ownersDef := MustDefine[capOwner]("cap_owners", PageSize(c.List.DefaultPageSize, c.List.MaxPageSize), MaxExpandRows(c.List.MaxExpandRows))
+	items := MustDefine[capItem]("cap_items")
+	var relations []ModelRelation
 	for _, name := range slices.Sorted(maps.Keys(c.Relations)) {
-		owners.MustRelate(name, HasMany(items, "owner_id", Expandable(), ExpandLimit(c.Relations[name])))
+		relations = append(relations, Related(ownersDef, name, HasMany(items, "owner_id", Expandable(), ExpandLimit(c.Relations[name]))))
 	}
+	model, err := NewModel(relations...)
+	require.NoError(t, err)
+	bound, err := model.Bind(p)
+	require.NoError(t, err)
+	owners := Of(bound, ownersDef)
 	req, err := owners.ParseListInput(ListInput{Expand: c.Expand, PageSize: c.PageSize})
 	if err != nil {
-		pe, ok := errors.AsType[*core.ParseError](err)
-		require.True(t, ok, "%s: refused with a server fault, not a ParseError: %v", c.Name, err)
+		pe, ok := errors.AsType[*core.Error](err)
+		require.True(t, ok, "%s: refused with a server fault, not an Error: %v", c.Name, err)
 		field, _ := pe.Details[core.DetailField].(string)
 		parameter, _ := pe.Details[core.DetailParameter].(string)
 		c.Error = &expandRefusal{Code: pe.Code, Message: pe.Message, Field: field, Parameter: parameter}

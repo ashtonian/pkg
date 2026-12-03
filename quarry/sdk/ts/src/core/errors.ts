@@ -75,8 +75,8 @@ export class SchemaVersionError extends Error {
   }
 }
 
-/** A JSON payload the client sends: a patch body, a list's or a facet request's filter, a POST list body, a request method's body. */
-export type Payload = "patch" | "filter" | "list body" | "request body";
+/** A JSON payload the client sends: a patch body, a list's or a facet request's filter, a POST list body, a create or a replace body, a request method's body. */
+export type Payload = "patch" | "filter" | "list body" | "create body" | "replace body" | "request body";
 
 /**
  * A value in a request payload that JSON.stringify would write as null
@@ -134,15 +134,21 @@ export class SchemaValidationError extends Error {
   readonly detail: string;
   readonly constraint: ConstraintName | undefined;
   readonly limit: string | undefined;
+  /** The row of a create batch the failure is about, by its position, as
+   *  the server's error names it (`index`); for E2096 the first row past
+   *  the bound. Undefined for a failure of no batch row. */
+  readonly index: number | undefined;
 
-  constructor(field: string, code: string, detail: string, constraint?: ConstraintFailure) {
-    super(`${code}: ${detail} (field: ${field})`);
+  constructor(field: string, code: string, detail: string, constraint?: ConstraintFailure, index?: number) {
+    const at = index === undefined ? "" : `, index: ${String(index)}`;
+    super(`${code}: ${detail} (field: ${field}${at})`);
     this.name = "SchemaValidationError";
     this.field = field;
     this.code = code;
     this.detail = detail;
     this.constraint = constraint?.constraint;
     this.limit = constraint?.limit;
+    this.index = index;
   }
 }
 
@@ -156,7 +162,7 @@ export class SchemaValidationErrors extends SchemaValidationError {
     const constraint = first.constraint !== undefined && first.limit !== undefined
       ? { constraint: first.constraint, limit: first.limit }
       : undefined;
-    super(first.field, first.code, first.detail, constraint);
+    super(first.field, first.code, first.detail, constraint, first.index);
     this.name = "SchemaValidationErrors";
     this.errors = errors.slice();
     this.message = errors.map(error => error.message).join("\n");

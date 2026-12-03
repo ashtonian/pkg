@@ -23,10 +23,10 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/exchange"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
-	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
 
 // governedTables are the fixture's tables, each with its rows: the memory
@@ -171,7 +171,7 @@ func listGoverned(t *testing.T, b sqlBackend, r *quarry.Resource[quarrytest.GovD
 func listRelated[T any](t *testing.T, b sqlBackend, r *quarry.Resource[T], filterJSON string, scope quarry.Scope, relations []string) governedResult {
 	t.Helper()
 	q := url.Values{
-		filter.ParamPageSize: {"50"}, filter.ParamIncludeTotal: {"true"},
+		filter.ParamPageSize: {"50"}, filter.ParamIncludeTotal: {"exact"},
 		filter.ParamInclude: {strings.Join(relations, ",")}, filter.ParamFacets: {strings.Join(relations, ",")},
 	}
 	if filterJSON != "" {
@@ -505,15 +505,20 @@ func mixRelations() []string {
 	return relations
 }
 
-// mixedDevices builds the graph under prefix on p.
-func mixedDevices[O, R any](p *quarry.Provider, prefix string) *quarry.Resource[mixDevice[O]] {
-	devices := quarry.MustNew[mixDevice[O]](p, prefix+"devices", quarry.TenantColumn("tenant_id"))
-	commands := quarry.MustNew[mixCommand[R]](p, prefix+"commands", quarry.TenantColumn("tenant_id"))
-	tags := quarry.MustNew[mixTag[R]](p, prefix+"tags", quarry.TenantColumn("tenant_id"))
-	devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable()))
-	devices.MustRelate("tags", quarry.ManyToMany(tags,
-		quarry.Junction{Table: prefix + "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"},
-		quarry.Indexed(), quarry.Includable(), quarry.Facetable()))
+// mixedDevices binds the graph under prefix on p.
+func mixedDevices[O, R any](t *testing.T, p *quarry.Provider, prefix string) *quarry.Resource[mixDevice[O]] {
+	t.Helper()
+	devicesDef := quarry.MustDefine[mixDevice[O]](prefix+"devices", quarry.TenantColumn("tenant_id"))
+	commands := quarry.MustDefine[mixCommand[R]](prefix+"commands", quarry.TenantColumn("tenant_id"))
+	tags := quarry.MustDefine[mixTag[R]](prefix+"tags", quarry.TenantColumn("tenant_id"))
+	model := quarry.MustModel(
+		quarry.Related(devicesDef, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.OnDelete(quarry.Orphan))),
+		quarry.Related(devicesDef, "tags", quarry.ManyToMany(tags,
+			quarry.Junction{Table: prefix + "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"},
+			quarry.Indexed(), quarry.Includable(), quarry.Facetable())),
+	)
+	bound := quarrytest.BindModel(t, model, p)
+	devices := quarry.Of(bound, devicesDef)
 	return devices
 }
 
@@ -568,7 +573,7 @@ func runGovernedMixedTypes(t *testing.T, b sqlBackend) {
 
 	t.Run("uuid owner, string related tables", func(t *testing.T) {
 		loadMixed[uuid.UUID, string](t, b, db, "u_")
-		r := mixedDevices[uuid.UUID, string](p, "u_")
+		r := mixedDevices[uuid.UUID, string](t, p, "u_")
 		check(t, func(f string) governedResult {
 			related := listRelated(t, b, r, f, quarry.Scope{Governance: governance}, mixRelations())
 			return related
@@ -576,7 +581,7 @@ func runGovernedMixedTypes(t *testing.T, b sqlBackend) {
 	})
 	t.Run("string owner, uuid related tables", func(t *testing.T) {
 		loadMixed[string, uuid.UUID](t, b, db, "s_")
-		r := mixedDevices[string, uuid.UUID](p, "s_")
+		r := mixedDevices[string, uuid.UUID](t, p, "s_")
 		check(t, func(f string) governedResult {
 			related := listRelated(t, b, r, f, quarry.Scope{Governance: governance}, mixRelations())
 			return related
@@ -612,7 +617,14 @@ func runListBodyTransport(t *testing.T, b sqlBackend) {
 
 	page := func(r *http.Request) *filter.Page[gizmo] {
 		t.Helper()
-		req, err := quarryhttp.ParseList(r, gizmos)
+		q, err := exchange.ParseQuery(r.URL.RawQuery)
+		require.NoError(t, err)
+		var req *quarry.ListRequest
+		if r.Method == http.MethodPost {
+			req, err = gizmos.ParseListPost(q, r.Header.Get("Content-Type"), r.Body)
+		} else {
+			req, err = gizmos.ParseList(q)
+		}
 		require.NoError(t, err)
 		page := listPage(t, gizmos, req, quarry.Scope{})
 		return page
@@ -682,10 +694,10 @@ func listOffsetDoesNotOffsetStandaloneQueries(t *testing.T, engine Engine) {
 				Type: filter.FacetTypeRange, Ranges: []filter.FacetRange{{Key: "low", Max: &bound}, {Key: "high", Min: &bound}},
 			}},
 		}}
-		search := &filter.SearchSchema{Language: "english", Fields: []filter.SearchField{{Name: "status", Table: "items", Column: "status"}}}
+		search := &filter.SearchSchema{Fields: []filter.SearchField{{Name: "status", Table: "items", Column: "status"}}}
 		result, err := mustListQuery(t, schema, nil, b.dialect).WithSearchSchema(search).Build(
 			filter.ListFilter(`{"status":"active"}`), filter.ListSearch("active"),
-			filter.ListStartParam(3), filter.ListWithCount(true), filter.ListFacets("status", "price"),
+			filter.ListStartParam(3), filter.ListWithTotal(filter.TotalExact), filter.ListFacets("status", "price"),
 		)
 		require.NoError(t, err)
 		require.Contains(t, result.Where, b.dialect.Placeholder(4), "main fragment preserves the requested offset")

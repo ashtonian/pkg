@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -25,6 +26,21 @@ const (
 	paramExpand         = "expand"
 )
 
+// Total is how a list asks for the number of rows it matches
+// (ListParams.IncludeTotal), the include_total parameter's value.
+type Total string
+
+// The totals a list asks for.
+const (
+	// TotalExact counts every matching row.
+	TotalExact Total = "exact"
+	// TotalEstimated answers the database planner's estimate where the
+	// server estimates (PostgreSQL) and the estimate is at or above the
+	// resource's threshold, flagged PageInfo.TotalCountEstimated, and the
+	// count otherwise.
+	TotalEstimated Total = "estimated"
+)
+
 // expandFieldsParam is the parameter naming the field mask of an expanded
 // relation's rows (quarry/filter's ExpandFieldsParam).
 func expandFieldsParam(relation string) string {
@@ -32,20 +48,27 @@ func expandFieldsParam(relation string) string {
 	return fieldsParam
 }
 
-// ListParams is one list request: what quarry's Resource.ParseList reads from
-// a query string. Zero members are left out, so the server applies its
-// defaults.
-type ListParams struct {
-	Filter Filter
-	Sort   Sort
+// ListParams is one list request of T's rows: what quarry's
+// Resource.ParseList reads from a query string. Zero members are left out,
+// so the server applies its defaults.
+type ListParams[T any] struct {
+	Filter Cond[T]
+	Sort   Sort[T]
 	// Cursor is a cursor from an earlier page's page_info: its end_cursor
 	// fetches the page after it, its start_cursor the page before it.
 	// Empty fetches the first page.
 	Cursor string
 	// PageSize is the number of rows per page; 0 is the server's default.
 	PageSize int
-	// IncludeTotal asks for the number of matching rows.
-	IncludeTotal bool
+	// NoRows asks for no rows, only the facets and the total
+	// (page_size=0), so the server reads no page. It needs Facets or
+	// IncludeTotal, and a PageSize, Cursor, Sort, Include, Fields or Expand
+	// beside it is E2067, since each shapes rows.
+	NoRows bool
+	// IncludeTotal asks for the number of matching rows, counted
+	// (TotalExact) or, on a large population, the database's estimate
+	// (TotalEstimated); the zero value asks for none.
+	IncludeTotal Total
 	// IncludeDeleted lists soft-deleted rows too.
 	IncludeDeleted bool
 	// Search is free text matched against the resource's search fields.
@@ -75,9 +98,16 @@ type ListParams struct {
 	ExpandFields map[string][]string
 }
 
-// Values encodes p as query parameters. It fails only with the filter's
-// error (Filter.Err).
-func (p ListParams) Values() (url.Values, error) {
+// ErrRowsAndNoRows is a ListParams that sets NoRows beside a PageSize: it
+// asks for rows and for none.
+var ErrRowsAndNoRows = errors.New("client: a list for no rows has no page size")
+
+// Values encodes p as query parameters. It fails with the filter's error
+// (Cond.Err), and with ErrRowsAndNoRows.
+func (p ListParams[T]) Values() (url.Values, error) {
+	if p.NoRows && p.PageSize != 0 {
+		return nil, ErrRowsAndNoRows
+	}
 	q := url.Values{}
 	if !p.Filter.IsZero() {
 		doc, err := json.Marshal(p.Filter)
@@ -92,20 +122,17 @@ func (p ListParams) Values() (url.Values, error) {
 	if p.PageSize != 0 {
 		q.Set(paramPageSize, strconv.Itoa(p.PageSize))
 	}
-	if p.IncludeTotal {
-		q.Set(paramIncludeTotal, "true")
+	if p.NoRows {
+		q.Set(paramPageSize, "0")
 	}
+	setNonEmpty(q, paramIncludeTotal, string(p.IncludeTotal))
 	if p.IncludeDeleted {
 		q.Set(paramIncludeDeleted, "true")
 	}
 	setNonEmpty(q, paramSearch, p.Search)
 	setNonEmpty(q, paramFacets, strings.Join(p.Facets, ","))
-	setNonEmpty(q, paramInclude, strings.Join(p.Include, ","))
-	setNonEmpty(q, paramFields, strings.Join(p.Fields, ","))
-	setNonEmpty(q, paramExpand, strings.Join(p.Expand, ","))
-	for relation, fields := range p.ExpandFields {
-		setNonEmpty(q, expandFieldsParam(relation), strings.Join(fields, ","))
-	}
+	rows := GetParams{Include: p.Include, Fields: p.Fields, Expand: p.Expand, ExpandFields: p.ExpandFields}
+	rows.setOn(q)
 	return q, nil
 }
 
@@ -113,15 +140,18 @@ func (p ListParams) Values() (url.Values, error) {
 // POST (quarry's Resource.ParseListBody), for a request too large for a URL.
 // Its members are the query parameters Values sets, with the filter as a
 // document and the name lists as arrays, each of ExpandFields under its
-// parameter's name (fields[relation]); zero members are left out. It fails
-// only with the filter's error (Filter.Err).
-func (p ListParams) Body() ([]byte, error) {
+// parameter's name (fields[relation]); zero members are left out, and
+// NoRows is page_size 0. It fails as Values does.
+func (p ListParams[T]) Body() ([]byte, error) {
+	if p.NoRows && p.PageSize != 0 {
+		return nil, ErrRowsAndNoRows
+	}
 	var b struct {
 		Filter         json.RawMessage `json:"filter,omitempty"`
 		Sort           string          `json:"sort,omitempty"`
 		Cursor         string          `json:"cursor,omitempty"`
-		PageSize       int             `json:"page_size,omitempty"`
-		IncludeTotal   bool            `json:"include_total,omitempty"`
+		PageSize       *int            `json:"page_size,omitempty"`
+		IncludeTotal   Total           `json:"include_total,omitempty"`
 		IncludeDeleted bool            `json:"include_deleted,omitempty"`
 		Search         string          `json:"search,omitempty"`
 		Facets         []string        `json:"facets,omitempty"`
@@ -137,7 +167,11 @@ func (p ListParams) Body() ([]byte, error) {
 		}
 		b.Filter = doc
 	}
-	b.Sort, b.Cursor, b.PageSize = p.Sort.String(), p.Cursor, p.PageSize
+	b.Sort, b.Cursor = p.Sort.String(), p.Cursor
+	if p.PageSize != 0 || p.NoRows {
+		size := p.PageSize
+		b.PageSize = &size
+	}
 	b.IncludeTotal, b.IncludeDeleted, b.Search = p.IncludeTotal, p.IncludeDeleted, p.Search
 	b.Facets, b.Include, b.Fields, b.Expand = p.Facets, p.Include, p.Fields, p.Expand
 	doc, err := json.Marshal(b)

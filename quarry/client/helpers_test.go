@@ -43,6 +43,10 @@ const (
 	patchConformancePath  = "../testdata/patch_conformance.json"
 	clientRequestsPath    = "../testdata/client_requests.json"
 	expandConformancePath = "../testdata/expand_conformance.json"
+	// createConformancePath and replaceConformancePath are quarry's write
+	// corpora (write_conformance_test.go).
+	createConformancePath  = "../testdata/create_conformance.json"
+	replaceConformancePath = "../testdata/replace_conformance.json"
 )
 
 // readCorpus reads one of quarry's corpora. Outside the repository, where a

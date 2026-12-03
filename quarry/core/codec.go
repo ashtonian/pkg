@@ -7,9 +7,11 @@ import (
 	"errors"
 )
 
-// Codec serializes request documents and typed patch round trips.
-// StdlibJSON is the default; WithCodec selects another Encode/Decode
-// implementation. Cursors use an independent, fixed wire format.
+// Codec is a JSON implementation: it decodes request documents, JSON text,
+// and serializes typed patch round trips. StdlibJSON is the default;
+// WithCodec selects another implementation of the same data model, not
+// another encoding, which is a binding's (quarryhttp.WithCodec). Cursors
+// use an independent, fixed wire format.
 type Codec interface {
 	Encode(v any) ([]byte, error)
 	Decode(data []byte, v any) error

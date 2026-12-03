@@ -3,6 +3,7 @@ package sqlplan
 import (
 	"fmt"
 	"slices"
+	"strconv"
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
@@ -14,17 +15,33 @@ import (
 // read, judge, lock and write its targets (quarry.UpdatePlan describes
 // each), and what decides the statements that follow once its owners' keys
 // are known (Relations, Reread).
+//
+// Current or Lock, whichever the plan has, is its first statement and
+// decides its targets: it locks them in key order, and Conflict and Owner
+// are Keyed to the rows it locked (Bound), so a row that comes to match
+// after it ran is not the update's.
 type Update struct {
-	Owner    Statement
+	Owner    Bound
 	Current  *Statement
 	Lock     *Statement
-	Conflict *Statement
+	Conflict *Bound
 	// Writes reports whether the update changes anything: a column Owner
 	// assigns, or a relation membership.
 	Writes bool
 	// Assigns reports whether Owner is an UPDATE: the patch assigns a
 	// column, so the rows it returns are the ones it wrote.
 	Assigns bool
+	// Judged reports an update whose sink judges its targets before it
+	// writes (backend.UpdateRequest.Judged): Current, which an Owner that
+	// assigns always has then, or else Owner, reads them.
+	Judged bool
+	// MaxRows is the most rows a filter target may hold
+	// (backend.UpdateRequest.MaxRows), zero for a key target: Current or
+	// Lock, whichever the plan has, reads at most one more, and so does an
+	// Owner that is a SELECT, so an executor that reads more refuses the
+	// update before Owner writes. An UPDATE Owner writes no row its first
+	// statement did not lock, so it returns no more.
+	MaxRows int
 
 	// preconditions are the operations Conflict judges (ConflictError).
 	preconditions []patch.Precondition
@@ -94,11 +111,19 @@ func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, 
 	// overlapping rows lock in one order and neither holds a row the other
 	// waits for while it waits for one the other holds. A dialect without
 	// row locks serializes writers in their transaction instead.
-	locked := d.RowLock()
-	if locked != "" && len(req.Keys) != 1 {
-		locked = " ORDER BY " + keyOrder(d, res) + locked
+	lock := d.RowLock()
+	var order string
+	if lock != "" && len(req.Keys) != 1 {
+		order = " ORDER BY " + keyOrder(d, res)
 	}
-	plan := &Update{relations: set.RelationOps, table: res.Table}
+	// A filter target's reads stop one row past its bound: that row tells
+	// the executor the filter matches too many.
+	var bound string
+	if req.MaxRows > 0 {
+		bound = " LIMIT " + strconv.Itoa(req.MaxRows+1)
+	}
+	locked := order + bound + lock
+	plan := &Update{relations: set.RelationOps, table: res.Table, MaxRows: req.MaxRows, Judged: req.Judged}
 	switch {
 	case set.SetClause != "":
 		// where's root is a group, which renders parenthesized, or one
@@ -110,11 +135,12 @@ func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, 
 		if req.Options.SkipUnchanged {
 			guarded += " AND " + set.ChangePredicate
 		}
-		guardedByCurrent := req.Options.SkipUnchanged || set.Precondition != ""
+		guardedByCurrent := req.Options.SkipUnchanged || set.Precondition != "" || req.Judged
 		// Without Current, the UPDATE would take its own locks in the order
-		// its plan reads the rows, so Lock takes them in key order first.
-		ordersLocks := d.RowLock() != "" && len(req.Keys) != 1
-		if guardedByCurrent || ordersLocks {
+		// its plan reads the rows, so Lock takes them in key order first,
+		// and counts a filter target's rows before the UPDATE writes them.
+		ordersLocks := lock != "" && len(req.Keys) != 1
+		if guardedByCurrent || ordersLocks || req.MaxRows > 0 {
 			bare, bareArgs, err := compileWhere(d, res, req.Where, req.Relations, 0)
 			if err != nil {
 				return nil, err
@@ -122,35 +148,41 @@ func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, 
 			if guardedByCurrent {
 				plan.Current = &Statement{SQL: "SELECT " + columns + " FROM " + table + " WHERE " + bare + locked, Args: bareArgs}
 			} else {
-				plan.Lock = &Statement{SQL: "SELECT 1 FROM " + table + " WHERE " + bare + locked, Args: bareArgs}
+				var keys string
+				keys, err = keyProjection(res, sql)
+				if err != nil {
+					return nil, err
+				}
+				plan.Lock = &Statement{SQL: "SELECT " + keys + " FROM " + table + " WHERE " + bare + locked, Args: bareArgs}
 			}
 		}
+		// The first statement decides the targets; what follows it reaches
+		// the rows it locked and no other.
+		first := plan.Current != nil || plan.Lock != nil
 		if set.Precondition != "" {
-			plan.Conflict, err = conflictStatement(d, req, set.Preconditions)
+			plan.Conflict, err = conflictStatement(d, req, set.Preconditions, first)
 			if err != nil {
 				return nil, err
 			}
 			plan.preconditions = set.Preconditions
 		}
-		plan.Owner = Statement{
-			SQL:  "UPDATE " + table + " SET " + set.SetClause + " WHERE " + guarded + " RETURNING " + columns,
-			Args: append(set.Args, args...),
-		}
+		plan.Owner = keyedTo(d, res, first, "UPDATE "+table+" SET "+set.SetClause+" WHERE "+guarded, " RETURNING "+columns, append(set.Args, args...))
 		plan.Writes, plan.Assigns = true, true
 	case len(set.RelationOps) > 0:
 		// No column changes: lock the owners so concurrent replacements of
 		// one relation cannot interleave their DELETE and INSERT.
-		plan.Owner = Statement{SQL: "SELECT " + columns + " FROM " + table + " WHERE " + where + locked, Args: args}
+		plan.Owner = unbound(res.Table, "SELECT "+columns+" FROM "+table+" WHERE "+where+locked, "", args)
 		plan.Writes = true
 	default:
-		plan.Owner = Statement{SQL: "SELECT " + columns + " FROM " + table + " WHERE " + where, Args: args}
+		plan.Owner = unbound(res.Table, "SELECT "+columns+" FROM "+table+" WHERE "+where+bound, "", args)
 	}
 	return plan, nil
 }
 
 // conflictStatement selects, from one target row the patch's preconditions
-// do not all hold for, the index of the first operation that fails there.
-func conflictStatement(d filter.Dialect, req backend.UpdateRequest, pre []patch.Precondition) (*Statement, error) {
+// do not all hold for, the index of the first operation that fails there:
+// a row of those the update's first statement locked when first holds.
+func conflictStatement(d filter.Dialect, req backend.UpdateRequest, pre []patch.Precondition, first bool) (*Bound, error) {
 	where, args, err := compileWhere(d, req.Resource, req.Where, req.Relations, 0)
 	if err != nil {
 		return nil, err
@@ -164,8 +196,8 @@ func conflictStatement(d filter.Dialect, req backend.UpdateRequest, pre []patch.
 	if err != nil {
 		return nil, err
 	}
-	stmt := &Statement{SQL: "SELECT " + firstUnmet + " FROM " + d.QuoteIdent(req.Resource.Table) + " WHERE " + where + " AND NOT " + all + " LIMIT 1", Args: args}
-	return stmt, nil
+	conflict := new(keyedTo(d, req.Resource, first, "SELECT "+firstUnmet+" FROM "+d.QuoteIdent(req.Resource.Table)+" WHERE "+where+" AND NOT "+all, " LIMIT 1", args))
+	return conflict, nil
 }
 
 // compileWhere is the WHERE an update statement carries: where, the floor a
@@ -200,15 +232,7 @@ func Relations(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, 
 	}
 	var out []patch.RenderedRelationStatement
 	for _, op := range plan.relations {
-		opts := patch.RenderRelationOpOptions{Owner: patch.RelationOwner{Table: res.Table, Key: slices.Clone(res.Key), Tenant: res.Tenant}}
-		opts.TenantValue = req.Relations.Tenant
-		if op.Schema.TargetTable != "" {
-			field := res.Schema.Fields[op.Field]
-			opts.TargetVisible = func(alias string, bind func(any) string) (string, error) {
-				visibleRelated, err := filter.VisibleRelated(field, d, alias, req.Relations, bind)
-				return visibleRelated, err
-			}
-		}
+		opts := relationOptions(d, res, req.Relations, op.Field, op.Schema)
 		var stmts []patch.RenderedRelationStatement
 		stmts, err = patch.RenderRelationOp(op, d, owners, opts)
 		if err != nil {
@@ -218,6 +242,23 @@ func Relations(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, 
 		out = append(out, stmts...)
 	}
 	return out, nil
+}
+
+// relationOptions are what the pair statements of res's relation field,
+// of schema rel, are rendered with under scope: res's rows as the owners,
+// scope's tenant, and, through a target table, the targets scope may
+// relate (filter.VisibleRelated).
+func relationOptions(d filter.Dialect, res *backend.Resource, scope filter.RelationScope, field string, rel *core.RelationSchema) patch.RenderRelationOpOptions {
+	opts := patch.RenderRelationOpOptions{Owner: patch.RelationOwner{Table: res.Table, Key: slices.Clone(res.Key), Tenant: res.Tenant}}
+	opts.TenantValue = scope.Tenant
+	if rel.TargetTable != "" {
+		schema := res.Schema.Fields[field]
+		opts.TargetVisible = func(alias string, bind func(any) string) (string, error) {
+			visibleRelated, err := filter.VisibleRelated(schema, d, alias, scope, bind)
+			return visibleRelated, err
+		}
+	}
+	return opts
 }
 
 // Reread is the statement that reads the rows with keys owners, keys
@@ -233,8 +274,49 @@ func Relations(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, 
 // the rows the update wrote, which RETURNING reports whatever their deleted
 // column or the policy now say.
 func Reread(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, owners []core.Key) (*Statement, error) {
+	if len(plan.relations) == 0 {
+		return nil, nil
+	}
+	stmt, err := reread(untyped, req.Resource, req.Catalog, req.Relations.Tenant, owners)
+	return stmt, err
+}
+
+// reread is the statement that reads res's rows of tenant with keys owners
+// as its Columns, for a write whose relation statements a computed column
+// may read; nil without computed columns or keys.
+func reread(untyped filter.Dialect, res *backend.Resource, catalog core.Catalog, tenant any, owners []core.Key) (*Statement, error) {
+	if !res.Computed || len(owners) == 0 {
+		return nil, nil
+	}
+	d, err := Typed(untyped, catalog, res)
+	if err != nil {
+		return nil, err
+	}
+	sql, err := sqlOf(res)
+	if err != nil {
+		return nil, err
+	}
+	where, args, err := ownersWhere(d, res, tenant, owners)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: reread: %w", res.Table, err)
+		return nil, err
+	}
+	stmt := &Statement{
+		SQL:  "SELECT " + sql.Projection + " FROM " + d.QuoteIdent(res.Table) + " WHERE " + where,
+		Args: args,
+	}
+	return stmt, nil
+}
+
+// Bump is the statement that moves the version column
+// (backend.Resource.Version) of the rows of the update's tenant with keys
+// owners one up, RETURNING the resource's Columns: an update runs it once
+// its relation statements have changed the pairs of owners whose columns
+// it did not write, which its own increment moved. Nil without a version
+// column or owners.
+func Bump(untyped filter.Dialect, req backend.UpdateRequest, owners []core.Key) (*Statement, error) {
 	res := req.Resource
-	if len(plan.relations) == 0 || !res.Computed || len(owners) == 0 {
+	if res.Version == "" || len(owners) == 0 {
 		return nil, nil
 	}
 	d, err := Typed(untyped, req.Catalog, res)
@@ -245,23 +327,26 @@ func Reread(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, own
 	if err != nil {
 		return nil, err
 	}
-	pc := filter.BuildBaseConstraints(res.Tenant, req.Relations.Tenant, "", false)
-	pc.Constraints = append(pc.Constraints, &filter.PolicyConstraint{Fields: res.Key, Operator: filter.OpIn, Value: owners})
-	ast, err := filter.ApplyPolicyConstraints(res.Schema, nil, pc)
+	where, args, err := ownersWhere(d, res, req.Relations.Tenant, owners)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: reread: %w", res.Table, err)
+		err = fmt.Errorf("quarry: %s: version: %w", res.Table, err)
 		return nil, err
 	}
-	where, err := filter.NewSQLBuilder(res.Schema, d).Build(ast)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: reread: %w", res.Table, err)
-		return nil, err
-	}
+	version := d.QuoteIdent(res.Version)
 	stmt := &Statement{
-		SQL:  "SELECT " + sql.Projection + " FROM " + d.QuoteIdent(res.Table) + " WHERE " + where.Where,
-		Args: where.Args,
+		SQL:  "UPDATE " + d.QuoteIdent(res.Table) + " SET " + version + " = " + version + " + 1 WHERE " + where + " RETURNING " + sql.Projection,
+		Args: args,
 	}
 	return stmt, nil
+}
+
+// ownersWhere is the WHERE that holds res's rows to tenant's with keys
+// owners, compiled for d. It reads no deleted column or policy: the owners
+// are rows the write already reached.
+func ownersWhere(d filter.Dialect, res *backend.Resource, tenant any, owners []core.Key) (string, []any, error) {
+	base := filter.BuildBaseConstraints(res.Tenant, tenant, "", false)
+	where, args, err := keysWhere(d, res, base, owners, 0)
+	return where, args, err
 }
 
 // renderOptions are the options an update of res's SQL is rendered with

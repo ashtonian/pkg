@@ -1,3 +1,4 @@
+export { validateCreateBody, validateReplaceBody } from "./body.js";
 export { validatePatch } from "./validate.js";
 export type {
   BatchItemError,
@@ -5,8 +6,12 @@ export type {
   MergeValue,
   PatchInput,
   PatchOp,
+  BodyFieldSchema,
+  BodySchema,
   PatchPathSchema,
   PatchResult,
   PatchSchema,
   RelationKeyColumn,
+  ReplaceBodySchema,
+  ValueSchema,
 } from "./types.js";

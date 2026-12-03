@@ -53,98 +53,108 @@ type confDims struct {
 	H int `json:"h"`
 }
 
+// confEntity is the row of the filter corpus's resource, conf_entities, as a
+// generated SDK declares it, and confPart and confOwner the rows of its
+// relations' targets. The catalogs' handles carry them; the tests read no
+// row, so they declare no members.
+type (
+	confEntity struct{}
+	confPart   struct{}
+	confOwner  struct{}
+)
+
 // confCatalog is the catalog a generated SDK would declare for the filter
 // corpus's resource, conf_entities.
 type confCatalog struct {
-	ID      Field[string]
-	Name    Text
-	Status  Field[string]
-	Count   Ordered[int]
-	Price   Ordered[decimalText]
-	Active  Field[bool]
-	Created Time
-	Meta    Document[map[string]any]
-	Region  Text
-	Note    Field[string]
-	Lines   Elements[[]confLine]
-	Tags    TextArray
-	Labels  TextArray
-	Sizes   OrderedArray[int]
-	Parts   Relation[string]
-	Serial  Ordered[Quoted[int64]]
-	Live    Field[Quoted[bool]]
-	Big     Ordered[Quoted[uint64]]
-	Ratio   Ordered[Quoted[float64]]
-	Score   Ordered[float64]
-	Day     Ordered[string]
-	At      Ordered[string]
-	Span    Field[string]
-	Addr    Field[netip.Addr]
-	Subnet  Field[netip.Prefix]
-	Mac     Field[string]
-	Key     Field[string]
-	Spot    Geo
-	Dims    Document[confDims]
-	Blob    Field[[]byte]
-	Owner   Reference[string]
+	ID      Field[confEntity, string]
+	Name    Text[confEntity]
+	Status  Field[confEntity, string]
+	Count   Ordered[confEntity, int]
+	Price   Ordered[confEntity, decimalText]
+	Active  Field[confEntity, bool]
+	Created Time[confEntity]
+	Meta    Document[confEntity, map[string]any]
+	Region  Text[confEntity]
+	Note    Field[confEntity, string]
+	Lines   Elements[confEntity, confLine, []confLine]
+	Tags    TextArray[confEntity]
+	Labels  TextArray[confEntity]
+	Sizes   OrderedArray[confEntity, int]
+	Parts   Relation[confEntity, confPart, string]
+	Serial  Ordered[confEntity, Quoted[int64]]
+	Live    Field[confEntity, Quoted[bool]]
+	Big     Ordered[confEntity, Quoted[uint64]]
+	Ratio   Ordered[confEntity, Quoted[float64]]
+	Score   Ordered[confEntity, float64]
+	Day     Ordered[confEntity, string]
+	At      Ordered[confEntity, string]
+	Span    Field[confEntity, string]
+	Addr    Field[confEntity, netip.Addr]
+	Subnet  Field[confEntity, netip.Prefix]
+	Mac     Field[confEntity, string]
+	Key     Field[confEntity, string]
+	Spot    Geo[confEntity]
+	Dims    Document[confEntity, confDims]
+	Blob    Field[confEntity, []byte]
+	Owner   Reference[confEntity, confOwner, string]
 
 	// The element catalog of lines, and the target catalogs of parts and
 	// owner.
-	LineSKU   Field[string]
-	LineQty   Ordered[int]
-	PartState Field[string]
-	OwnerName Text
+	LineSKU   Field[confLine, string]
+	LineQty   Ordered[confLine, int]
+	PartState Field[confPart, string]
+	OwnerName Text[confOwner]
 }
 
 func newConfCatalog() confCatalog {
 	catalog := confCatalog{
-		ID:      NewField[string]("id"),
-		Name:    NewText("name"),
-		Status:  NewField[string]("status"),
-		Count:   NewOrdered[int]("count"),
-		Price:   NewOrdered[decimalText]("price"),
-		Active:  NewField[bool]("active"),
-		Created: NewTime("created"),
-		Meta:    NewDocument[map[string]any]("meta"),
-		Region:  NewText("meta.region"),
-		Note:    NewField[string]("note"),
-		Lines:   NewElements[[]confLine]("lines"),
-		Tags:    NewTextArray("tags"),
-		Labels:  NewTextArray("meta.labels"),
-		Sizes:   NewOrderedArray[int]("meta.sizes"),
-		Parts:   NewRelation[string]("parts"),
-		Serial:  NewOrdered[Quoted[int64]]("serial"),
-		Live:    NewField[Quoted[bool]]("live"),
-		Big:     NewOrdered[Quoted[uint64]]("big"),
-		Ratio:   NewOrdered[Quoted[float64]]("ratio"),
-		Score:   NewOrdered[float64]("score"),
-		Day:     NewOrdered[string]("day"),
-		At:      NewOrdered[string]("at"),
-		Span:    NewField[string]("span"),
-		Addr:    NewField[netip.Addr]("addr"),
-		Subnet:  NewField[netip.Prefix]("subnet"),
-		Mac:     NewField[string]("mac"),
-		Key:     NewField[string]("key"),
-		Spot:    NewGeo("spot"),
-		Dims:    NewDocument[confDims]("dims"),
-		Blob:    NewField[[]byte]("blob"),
-		Owner:   NewReference[string]("owner"),
+		ID:      NewField[confEntity, string]("id"),
+		Name:    NewText[confEntity]("name"),
+		Status:  NewField[confEntity, string]("status"),
+		Count:   NewOrdered[confEntity, int]("count"),
+		Price:   NewOrdered[confEntity, decimalText]("price"),
+		Active:  NewField[confEntity, bool]("active"),
+		Created: NewTime[confEntity]("created"),
+		Meta:    NewDocument[confEntity, map[string]any]("meta"),
+		Region:  NewText[confEntity]("meta.region"),
+		Note:    NewField[confEntity, string]("note"),
+		Lines:   NewElements[confEntity, confLine, []confLine]("lines"),
+		Tags:    NewTextArray[confEntity]("tags"),
+		Labels:  NewTextArray[confEntity]("meta.labels"),
+		Sizes:   NewOrderedArray[confEntity, int]("meta.sizes"),
+		Parts:   NewRelation[confEntity, confPart, string]("parts"),
+		Serial:  NewOrdered[confEntity, Quoted[int64]]("serial"),
+		Live:    NewField[confEntity, Quoted[bool]]("live"),
+		Big:     NewOrdered[confEntity, Quoted[uint64]]("big"),
+		Ratio:   NewOrdered[confEntity, Quoted[float64]]("ratio"),
+		Score:   NewOrdered[confEntity, float64]("score"),
+		Day:     NewOrdered[confEntity, string]("day"),
+		At:      NewOrdered[confEntity, string]("at"),
+		Span:    NewField[confEntity, string]("span"),
+		Addr:    NewField[confEntity, netip.Addr]("addr"),
+		Subnet:  NewField[confEntity, netip.Prefix]("subnet"),
+		Mac:     NewField[confEntity, string]("mac"),
+		Key:     NewField[confEntity, string]("key"),
+		Spot:    NewGeo[confEntity]("spot"),
+		Dims:    NewDocument[confEntity, confDims]("dims"),
+		Blob:    NewField[confEntity, []byte]("blob"),
+		Owner:   NewReference[confEntity, confOwner, string]("owner"),
 
-		LineSKU:   NewField[string]("sku"),
-		LineQty:   NewOrdered[int]("qty"),
-		PartState: NewField[string]("state"),
-		OwnerName: NewText("name"),
+		LineSKU:   NewField[confLine, string]("sku"),
+		LineQty:   NewOrdered[confLine, int]("qty"),
+		PartState: NewField[confPart, string]("state"),
+		OwnerName: NewText[confOwner]("name"),
 	}
 	return catalog
 }
 
 // filterBuilt are the corpus cases the client builds; the server reads each
 // as the corpus records, valid or refused with its code.
-func filterBuilt() map[string]Filter {
+func filterBuilt() map[string]Cond[confEntity] {
 	f := newConfCatalog()
 	tag, label, size := f.Tags.Element(), f.Labels.Element(), f.Sizes.Element()
 	statusActive := f.Status.Eq("active")
-	built := map[string]Filter{
+	built := map[string]Cond[confEntity]{
 		"eq_string":                         statusActive,
 		"eq_number":                         f.Count.Eq(5),
 		"eq_bool":                           f.Active.Eq(true),
@@ -203,13 +213,13 @@ func filterBuilt() map[string]Filter {
 		"array_some_and":                    f.Sizes.Some(And(size.Gte(1), size.Lt(5))),
 		"array_some_or":                     f.Labels.Some(Or(label.Like("a%"), label.Eq("b"))),
 		"array_none_not":                    f.Tags.None(Not(tag.In("a", "b"))),
-		"array_some_any":                    f.Labels.Some(Filter{}),
+		"array_some_any":                    f.Labels.Some(Cond[ArrayElement[string]]{}),
 		"array_path_contains":               f.Labels.Contains("a", "b"),
 		"array_contains_scalar":             f.Tags.Contains("a"),
 		"array_path_null":                   f.Sizes.Null(),
 		"err_array_element_null_test":       f.Tags.Some(tag.Null()),
 		"relation_some":                     f.Parts.Some(f.PartState.Eq("worn")),
-		"relation_none_any":                 f.Parts.None(Filter{}),
+		"relation_none_any":                 f.Parts.None(Cond[confPart]{}),
 		"relation_key_shorthand":            f.Parts.Eq("p1"),
 		"relation_key_list":                 f.Parts.In("p1", "p2"),
 		"err_relation_target_enum":          f.Parts.Some(f.PartState.Eq("new")),
@@ -254,19 +264,18 @@ func filterBuilt() map[string]Filter {
 // filterRefused are the corpus cases the client refuses to encode, with the
 // filter it refuses and its error.
 func filterRefused() map[string]struct {
-	filter Filter
+	filter Cond[confEntity]
 	err    error
 } {
 	f := newConfCatalog()
 	refused := map[string]struct {
-		filter Filter
+		filter Cond[confEntity]
 		err    error
 	}{
-		"err_or_empty":                {Or(), ErrEmptyOr},
-		"err_not_empty":               {Not(Filter{}), ErrNegatedEmpty},
-		"err_array_element_member":    {f.Tags.Some(f.LineSKU.Eq("a")), ErrElementCondition},
-		"err_array_element_empty_or":  {f.Tags.Some(Or()), ErrEmptyOr},
-		"err_array_element_empty_not": {f.Tags.Some(Not(Filter{})), ErrNegatedEmpty},
+		"err_or_empty":                {Or[confEntity](), ErrEmptyOr},
+		"err_not_empty":               {Not(Cond[confEntity]{}), ErrNegatedEmpty},
+		"err_array_element_empty_or":  {f.Tags.Some(Or[ArrayElement[string]]()), ErrEmptyOr},
+		"err_array_element_empty_not": {f.Tags.Some(Not(Cond[ArrayElement[string]]{})), ErrNegatedEmpty},
 	}
 	return refused
 }
@@ -317,6 +326,7 @@ func filterInexpressible() map[string]string {
 		"err_array_element_operator":             "Sizes' element is an Ordered[int]",
 		"err_array_element_type":                 "Sizes' element is an Ordered[int]",
 		"err_array_element_not_object":           "Some takes a condition",
+		"err_array_element_member":               "Some takes conditions on the element (ArrayElement), not a field's",
 		"err_array_contains_member_type":         "Sizes' Contains takes ints",
 		"err_relation_none_unknown_target_field": "the target catalog names declared fields only",
 		"err_relation_is_not_on_collection":      "a to-many Relation has no IsNot",
@@ -631,6 +641,14 @@ func marshal(t *testing.T, v any) json.RawMessage {
 	return b
 }
 
+// The rows of the quarry test resources the recorded requests name.
+type (
+	place     struct{}
+	widget    struct{}
+	tag       struct{}
+	docEntity struct{}
+)
+
 func buildClientRequests(t *testing.T) clientRequests {
 	t.Helper()
 	var r clientRequests
@@ -641,7 +659,7 @@ func buildClientRequests(t *testing.T) clientRequests {
 	}
 
 	// Geo filters on quarry's tests' place resource: a jsonb location.
-	location := NewGeo("location")
+	location := NewGeo[place]("location")
 	nyc := Point{Lat: 40.7128, Lon: -74.006}
 	box := Box(Point{Lat: 40.8, Lon: -74.1}, Point{Lat: 40.65, Lon: -73.7})
 	triangle := Polygon(Point{}, Point{Lat: 1, Lon: 1}, Point{Lon: 1})
@@ -653,13 +671,13 @@ func buildClientRequests(t *testing.T) clientRequests {
 	}
 
 	// Every list parameter, on quarry's tests' widgets resource.
-	name, rank := NewSortableText("name"), NewSortableOrdered[int64]("rank")
-	params := ListParams{
+	name, rank := NewSortableText[widget]("name"), NewSortableOrdered[widget, int64]("rank")
+	params := ListParams[widget]{
 		Filter:         And(name.Eq("beta"), rank.Gte(1)),
-		Sort:           Sort{rank.Desc(), name.Asc()},
+		Sort:           Sort[widget]{rank.Desc(), name.Asc()},
 		Cursor:         "abc",
 		PageSize:       3,
-		IncludeTotal:   true,
+		IncludeTotal:   TotalExact,
 		IncludeDeleted: true,
 		Search:         "b",
 		Facets:         []string{"name"},
@@ -674,7 +692,7 @@ func buildClientRequests(t *testing.T) clientRequests {
 
 	// Each Operation constructor, on quarry's tests' doc_entities (the array
 	// and relation) and op_entities (every RFC 6902 operation).
-	tags, scores := NewRelation[string]("tags"), NewOrderedArray[int16]("scores")
+	tags, scores := NewRelation[docEntity, tag, string]("tags"), NewOrderedArray[docEntity, int16]("scores")
 	pname, note := Pointer("name"), Pointer("note")
 	r.Operations = map[string]json.RawMessage{}
 	for constructor, op := range map[string]Operation{
@@ -701,7 +719,7 @@ func buildClientRequests(t *testing.T) clientRequests {
 		tags.Replace("t4"),
 	})
 
-	quotedTags := NewRelation[Quoted[int64]]("tags")
+	quotedTags := NewRelation[docEntity, tag, Quoted[int64]]("tags")
 	r.QuotedRelation.JSONPatch = marshal(t, []Operation{
 		quotedTags.Add(Quote(int64(5)), Quote(int64(9007199254740993))),
 		quotedTags.Remove(Quote(int64(6))),

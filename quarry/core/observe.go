@@ -50,16 +50,40 @@ type Observer interface {
 	StageEnd(ctx context.Context, s Stage, end StageEnd)
 }
 
-// Operation is the request a stage is part of.
+// Operation is a request: the verb a resource serves a client, as a schema
+// document lists it, and the request a stage is part of.
 type Operation string
 
-// The operations a provider reports stages of.
+// The operations. A provider reports stages of list, facets, query, get,
+// count, exists, update, update batch, create, delete, transaction and
+// check.
 const (
 	OperationList        Operation = "list"
 	OperationFacets      Operation = "facets"
 	OperationQuery       Operation = "query"
 	OperationUpdate      Operation = "update"
 	OperationUpdateBatch Operation = "update batch"
+	// OperationGet reads rows by their keys (quarry.Resource.Get,
+	// GetPartial, GetMany): a list's stages, reported under it.
+	OperationGet Operation = "get"
+	// OperationCount counts a list's population alone
+	// (quarry.Resource.Count): a list for no rows's count, or its estimate
+	// and the count that may follow it.
+	OperationCount Operation = "count"
+	// OperationExists reads whether a key's row exists
+	// (quarry.Resource.Exists): a get's page, of the key's columns alone.
+	OperationExists Operation = "exists"
+	// OperationCreate inserts rows (quarry.Resource.Create): their
+	// inserts, then their pairs and the reread.
+	OperationCreate Operation = "create"
+	// OperationReplace sets every replaceable field of a row from a
+	// replace body.
+	OperationReplace Operation = "replace"
+	// OperationDelete deletes a row, or soft-deletes it under a deleted
+	// column.
+	OperationDelete Operation = "delete"
+	// OperationRestore brings a soft-deleted row back.
+	OperationRestore Operation = "restore"
 	// OperationTransaction is the begin, commit and rollback of a
 	// transaction a provider began (quarry.Provider.Begin).
 	OperationTransaction Operation = "transaction"
@@ -76,9 +100,13 @@ type StageName string
 
 // The stages a provider runs.
 const (
-	StagePage   StageName = "page"
-	StageCount  StageName = "count"
-	StageFacets StageName = "facets"
+	StagePage  StageName = "page"
+	StageCount StageName = "count"
+	// StageEstimate reads the planner's estimate of the rows a list
+	// matches, for an estimated total (filter.TotalEstimated); a count
+	// follows it when the estimate falls below the resource's threshold.
+	StageEstimate StageName = "estimate"
+	StageFacets   StageName = "facets"
 	// StageInclude reads an included relation's related keys; the stage's
 	// Relation names the relation.
 	StageInclude StageName = "include"
@@ -91,7 +119,15 @@ const (
 	StageLock      StageName = "lock"
 	StageOwner     StageName = "owner"
 	StageRelations StageName = "relations"
-	StageReread    StageName = "reread"
+	// StageVersion moves the version column of the rows whose memberships
+	// an update changed and whose columns it did not write.
+	StageVersion StageName = "version"
+	StageReread  StageName = "reread"
+	// StageInsert inserts a create's rows: one statement per chunk of rows
+	// on a SQL provider, one stage for all of them on the memory provider.
+	StageInsert StageName = "insert"
+	// StageDelete deletes a delete's target rows.
+	StageDelete StageName = "delete"
 	// StageAcquire is the wait for a pool's connection on PostgreSQL,
 	// which every request outside a transaction takes for each batch it
 	// sends, and an update or a transaction for its life: pool saturation
@@ -106,9 +142,16 @@ const (
 	StageRollbackToSavepoint StageName = "rollback to savepoint"
 	StageRollback            StageName = "rollback"
 	StageCommit              StageName = "commit"
-	// StageCatalog reads the database's catalog of the columns of the
-	// tables a check covers (OperationCheck).
+	// StageCatalog reads the database's catalog of the tables a check
+	// covers (OperationCheck): their columns on PostgreSQL and
+	// CockroachDB, their presence and unique indexes on SQLite.
 	StageCatalog StageName = "catalog"
+	// StageConstraints reads the constraints of the tables a check covers
+	// after its StageCatalog: their unique indexes and foreign keys on
+	// PostgreSQL and CockroachDB, in the same round trip, unless the
+	// provider skips the constraint check; their foreign keys and whether
+	// the connection enforces them on SQLite.
+	StageConstraints StageName = "constraints"
 )
 
 // Stage is one stage a provider runs. Every field is the provider's,
@@ -123,8 +166,13 @@ type Stage struct {
 	Table     string    `json:"table,omitempty"`
 	Operation Operation `json:"operation"`
 	// Attempt is the attempt of the transaction the stage runs in: 1, and
-	// 2 on for each retry of it by a provider that retries transactions.
+	// 2 on for each retry of it by a provider that retries transactions
+	// (quarry.RetryPolicy).
 	Attempt int `json:"attempt"`
+	// Reader reports that the stage ran on the provider's reader handle
+	// (quarrysql.Reader, quarrypgx.Reader, quarrycrdb.Reader), not its
+	// writer: a read outside a transaction on a provider opened with one.
+	Reader bool `json:"reader,omitempty"`
 	StageDescription
 }
 

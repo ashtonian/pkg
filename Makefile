@@ -42,6 +42,12 @@ WAZERO := env -u GOOS -u GOARCH go run github.com/tetratelabs/wazero/cmd/wazero@
 # pyflakes passes are off: each runs whichever shellcheck or pyflakes the host
 # installed, or none, so a run's result would depend on the host.
 ACTIONLINT := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
+# govulncheck reports the known vulnerabilities (vuln.go.dev) a module's code
+# calls, in its dependencies and in the pinned toolchain's standard library.
+GOVULNCHECK := GOTOOLCHAIN=go1.27.4 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
+# The programs kept out of the workspace, each with a dependency graph of its
+# own: the examples a consumer copies and the release tooling CI runs.
+VULNCHECK_PROGRAMS := $(COOKBOOK) $(QUARRY_EXAMPLE) httpx/examples/gin tools/doccheck tools/modarchive
 # Empty: golangci-lint reports only the issues on lines changed since the merge
 # base with origin/main (.lint-overlay.json). 1: every issue.
 LINT_ALL ?=
@@ -89,7 +95,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-quarry-unit test-quarry-integration quarry-postgres-up quarry-postgres-down test-quarry-cockroach test-quarry-cross-server quarry-cockroach-up quarry-cockroach-down test-quarry-sdk quarry-sdk-release-check quarry-sdk-registry-check quarry-release-check test-quarry-client quarry-client-release-check quarryclient-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check quarry-example-check cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check release-pr-check release-merge ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-quarry-unit test-quarry-integration quarry-postgres-up quarry-postgres-down test-quarry-cockroach test-quarry-cross-server quarry-cockroach-up quarry-cockroach-down test-quarry-sdk quarry-sdk-release-check quarry-sdk-registry-check quarry-release-check test-quarry-client quarry-client-release-check quarryclient-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check quarry-example-check vulncheck cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check release-pr-check release-merge ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -162,8 +168,11 @@ test-quarry-integration:
 ## test-quarry-cockroach: the CockroachDB provider's integration tests, its
 ## corpus run included, on the server QUARRY_COCKROACH_DSN names
 ## (quarry-cockroach-up). They skip without it, unless QUARRY_REQUIRE_COCKROACH=1.
+## Under the race detector they take about 25 minutes on the node
+## quarry-cockroach-up starts; the timeout stays under the CI job's 45 minutes,
+## so a hang still ends with go test's stacks.
 test-quarry-cockroach:
-	$(call scoped,go test $(RACE) -count=1 -timeout=20m,$(QUARRY_COCKROACH_MODULES),integration)
+	$(call scoped,go test $(RACE) -count=1 -timeout=40m,$(QUARRY_COCKROACH_MODULES),integration)
 
 ## test-quarry-cross-server: the pgx providers' tests that need both servers,
 ## each provider's New refusing the other's, on QUARRY_POSTGRES_DSN and
@@ -366,6 +375,16 @@ quarry-sdk-registry-check:
 tool-check:
 	cd tools/modarchive && GOWORK=off go mod tidy -diff && GOWORK=off go vet ./... && GOWORK=off $(GOFIX) -diff ./... && GOWORK=off go test $(RACE) -count=1 ./... && GOWORK=off $(STATICCHECK) ./...
 
+## vulncheck: govulncheck over every published module, in the workspace, and over each
+## program kept out of it on its own go.mod, against the vulnerability database as it
+## stands: it fails on a vulnerability the code calls, not on one in a package it never
+## reaches. The nightly workflow runs it whether main moved or not.
+# govulncheck loads a workspace only from inside one of its modules, so it runs
+# from the first and names every module by its import path.
+vulncheck:
+	cd $(firstword $(MODULES)) && $(GOVULNCHECK) $(foreach m,$(MODULES),$(MODULE_PATH)/$(m)/...)
+	set -e; for m in $(VULNCHECK_PROGRAMS); do echo "vulncheck: $$m"; (cd $$m && GOWORK=off $(GOVULNCHECK) ./...); done
+
 ## docs-check: every module's Markdown, in the workspace or not, against its code: Go identifiers,
 ## relative links and anchors, code maps (tools/doccheck); and quarry's guide tables against the
 ## code they render from: its operator, option and error tables (TestDocTables) and its capability
@@ -401,4 +420,4 @@ release-merge:
 		GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node release-merge.mjs --repo $(GITHUB_REPO) $(if $(RELEASE_MERGE_DRY_RUN),--dry-run)
 
 ## ci: everything CI runs
-ci: lint lint-cookbook test release-check quarry-sdk-release-check quarry-sdk-registry-check cookbook-check quarry-example-check tool-check release-please-check docs-check
+ci: lint lint-cookbook test release-check quarry-sdk-release-check quarry-sdk-registry-check cookbook-check quarry-example-check tool-check release-please-check docs-check vulncheck

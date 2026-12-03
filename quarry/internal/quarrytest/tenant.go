@@ -1,4 +1,4 @@
-//go:build unit || integration
+//go:build unit || integration || concurrency
 
 package quarrytest
 
@@ -46,9 +46,17 @@ type UntenantedTag struct {
 
 const DepthTwoFilter = `{"commands":{"$some":{"logs":{"$some":{"level":"error"}}}}}`
 
-func Tenanted[T any](p *quarry.Provider, table string) *quarry.Resource[T] {
-	tenanted := quarry.MustNew[T](p, table, quarry.TenantColumn("tenant_id"))
+// Tenanted declares table, its tenant column tenant_id.
+func Tenanted[T any](table string) *quarry.Definition[T] {
+	tenanted := quarry.MustDefine[T](table, quarry.TenantColumn("tenant_id"))
 	return tenanted
+}
+
+// Global declares table global: its rows belong to no tenant, and a
+// scope's tenant binds where its relations reach tenant columns.
+func Global[T any](table string) *quarry.Definition[T] {
+	global := quarry.MustDefine[T](table, quarry.Global())
+	return global
 }
 
 // TenantKeyCommand is a device's command in a tenant keyed by an integer.

@@ -16,8 +16,8 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 
-	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/corpus"
 	"github.com/ashtonian/pkg/quarry/internal/pgxconn/pgxtest"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb"
@@ -98,11 +98,25 @@ func corpusTables(ctx context.Context, conn *sql.Conn) ([]string, error) {
 	return tables, nil
 }
 
+// readOnlyPool is a pool on the cluster and database config names whose
+// sessions refuse every write (default_transaction_read_only), as a
+// standby's do, closed at test cleanup.
+func readOnlyPool(t testing.TB, config *pgxpool.Config) *pgxpool.Pool {
+	t.Helper()
+	readOnly := config.Copy()
+	readOnly.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	pool, err := pgxpool.NewWithConfig(crdbtest.Context(t), readOnly)
+	require.NoError(t, err)
+	t.Cleanup(func() { pgxtest.ClosePool(t, pool) })
+	return pool
+}
+
 // openCorpusDB opens a fresh schema of the CockroachDB test server, on a
 // pool of up to v's connections, each starting with v's session parameters,
-// and the provider on it with v's settings. CockroachDB's spatial functions
-// are built in, so a PostGIS case runs on the same server.
-func openCorpusDB(t testing.TB, v corpus.Variant) (*quarry.Provider, *sql.DB) {
+// and the backend of the provider on it with v's settings. CockroachDB's
+// spatial functions are built in, so a PostGIS case runs on the same
+// server.
+func openCorpusDB(t testing.TB, v corpus.Variant) (backend.Provider, *sql.DB) {
 	t.Helper()
 	config := crdbtest.PoolConfig(t)
 	if v.QueryExecMode != "" {
@@ -124,6 +138,19 @@ func openCorpusDB(t testing.TB, v corpus.Variant) (*quarry.Provider, *sql.DB) {
 	if v.CatalogTimeout > 0 {
 		opts = append(opts, quarrycrdb.CatalogTimeout(v.CatalogTimeout))
 	}
-	providerOn, db := crdbtest.ProviderOn(t, pool, opts...)
-	return providerOn, db
+	if v.SkipCatalogCheck {
+		opts = append(opts, quarrycrdb.SkipCatalogCheck())
+	}
+	if v.RequireTenancy {
+		opts = append(opts, quarrycrdb.RequireTenancy())
+	}
+	if v.Reader {
+		reader := readOnlyPool(t, config)
+		opts = append(opts, quarrycrdb.Reader(reader))
+	}
+	p, err := quarrycrdb.NewBackend(crdbtest.Context(t), pool, opts...)
+	require.NoError(t, err)
+	db := stdlib.OpenDBFromPool(pool)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	return p, db
 }

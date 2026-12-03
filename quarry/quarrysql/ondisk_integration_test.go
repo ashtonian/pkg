@@ -57,7 +57,7 @@ func databaseFile(t *testing.T) string {
 // closed it.
 func openFile(t *testing.T, dsn string, busy time.Duration) *quarrysql.Database {
 	t.Helper()
-	db, err := quarrysql.Open(t.Context(), quarrysql.Config{DSN: dsn, MaxOpenConns: 1, BusyTimeout: busy, SettleTimeout: quarry.DefaultSettleTimeout})
+	db, err := quarrysql.Open(t.Context(), quarrysql.Config{DSN: dsn, MaxOpenConns: 1, BusyTimeout: busy, SettleTimeout: quarry.DefaultSettleTimeout, CatalogTimeout: quarry.DefaultCatalogTimeout})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	return db
@@ -322,7 +322,7 @@ func TestOnDisk_UpdatesHoldTheWriteLockFromTheirReadToTheirWrite(t *testing.T) {
 			return err
 		}},
 		{"a batch", "", func(ctx context.Context, t *testing.T, f lockFixture) error {
-			_, err := f.entries.UpdateBatch(ctx, []quarry.RowUpdate{*writeNote(t, f.entries, "mine")}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+			_, err := f.entries.UpdateBatch(ctx, []quarry.RowUpdate{*writeNote(t, f.entries, "mine")}, quarry.Scope{})
 			return err
 		}},
 		{"an update in a transaction the provider began", "", func(ctx context.Context, t *testing.T, f lockFixture) error {
@@ -455,7 +455,7 @@ func TestOnDisk_OneSnapshot(t *testing.T) {
 					otherErr = errors.Join(otherErr, err)
 				}
 			})
-			req, err := shelf.ParseList(url.Values{filter.ParamSort: {"id"}, filter.ParamIncludeTotal: {"true"}, filter.ParamFacets: {"kind"}, filter.ParamInclude: {"tags"}})
+			req, err := shelf.ParseList(url.Values{filter.ParamSort: {"id"}, filter.ParamIncludeTotal: {"exact"}, filter.ParamFacets: {"kind"}, filter.ParamInclude: {"tags"}})
 			require.NoError(t, err)
 			page, err := shelf.List(ctx, req, quarry.Scope{}, tc.opts...)
 			require.NoError(t, err)

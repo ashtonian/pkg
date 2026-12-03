@@ -1,4 +1,41 @@
 {
+  "created": {
+    "$": [
+      "object"
+    ],
+    "$.created": [
+      "array"
+    ],
+    "$.created[]": [
+      "object"
+    ]
+  },
+  "deleted": {
+    "$": [
+      "object"
+    ],
+    "$.deleted": [
+      "array"
+    ],
+    "$.deleted[]": [
+      "object"
+    ],
+    "$.failed": [
+      "array"
+    ],
+    "$.failed[]": [
+      "object"
+    ],
+    "$.failed[].code": [
+      "string"
+    ],
+    "$.failed[].error": [
+      "string"
+    ],
+    "$.failed[].id": [
+      "string"
+    ]
+  },
   "error": {
     "$": [
       "object"
@@ -12,30 +49,22 @@
     "$.details.field": [
       "string"
     ],
+    "$.details.key": [
+      "boolean"
+    ],
     "$.details.resource": [
       "string"
     ],
-    "$.message": [
-      "string"
-    ]
-  },
-  "facets": {
-    "$": [
-      "object"
-    ],
-    "$.facets": [
-      "object"
-    ],
-    "$.facets.*": [
+    "$.details.tokens": [
       "array"
     ],
-    "$.facets.*[]": [
-      "object"
+    "$.details.tokens[]": [
+      "string"
     ],
-    "$.facets.*[].count": [
+    "$.index": [
       "number"
     ],
-    "$.facets.*[].key": [
+    "$.message": [
       "string"
     ]
   },
@@ -113,9 +142,95 @@
       "number"
     ]
   },
+  "row": {
+    "$": [
+      "object"
+    ]
+  },
   "schema": {
     "$": [
       "object"
+    ],
+    "$.create": [
+      "object"
+    ],
+    "$.create.fields": [
+      "object"
+    ],
+    "$.create.fields.id": [
+      "object"
+    ],
+    "$.create.fields.id.data_type": [
+      "string"
+    ],
+    "$.create.fields.id.required": [
+      "boolean"
+    ],
+    "$.create.fields.labels": [
+      "object"
+    ],
+    "$.create.fields.labels.data_type": [
+      "string"
+    ],
+    "$.create.fields.labels.nullable": [
+      "boolean"
+    ],
+    "$.create.fields.name": [
+      "object"
+    ],
+    "$.create.fields.name.data_type": [
+      "string"
+    ],
+    "$.create.fields.name.enum_values": [
+      "array"
+    ],
+    "$.create.fields.name.enum_values[]": [
+      "string"
+    ],
+    "$.create.fields.qty": [
+      "object"
+    ],
+    "$.create.fields.qty.data_type": [
+      "string"
+    ],
+    "$.create.fields.qty.number_kind": [
+      "string"
+    ],
+    "$.create.fields.sku": [
+      "object"
+    ],
+    "$.create.fields.sku.data_type": [
+      "string"
+    ],
+    "$.create.fields.sku.required": [
+      "boolean"
+    ],
+    "$.create.fields.unit/si~v": [
+      "object"
+    ],
+    "$.create.fields.unit/si~v.data_type": [
+      "string"
+    ],
+    "$.create.fields.unit/si~v.nullable": [
+      "boolean"
+    ],
+    "$.create.fields.warehouse_id": [
+      "object"
+    ],
+    "$.create.fields.warehouse_id.data_type": [
+      "string"
+    ],
+    "$.create.fields.warehouse_id.required": [
+      "boolean"
+    ],
+    "$.create.max_relation_values": [
+      "number"
+    ],
+    "$.create.refused": [
+      "array"
+    ],
+    "$.create.refused[]": [
+      "string"
     ],
     "$.filter": [
       "object"
@@ -168,10 +283,19 @@
     "$.filter.fields.*.relation.target": [
       "string"
     ],
+    "$.filter.fields.*.writable": [
+      "array"
+    ],
+    "$.filter.fields.*.writable[]": [
+      "string"
+    ],
     "$.key": [
       "array"
     ],
     "$.key[]": [
+      "string"
+    ],
+    "$.key_source": [
       "string"
     ],
     "$.list": [
@@ -193,6 +317,12 @@
       "array"
     ],
     "$.mask.fields[]": [
+      "string"
+    ],
+    "$.operations": [
+      "array"
+    ],
+    "$.operations[]": [
       "string"
     ],
     "$.patch": [
@@ -231,6 +361,66 @@
     "$.patch.paths.*.number_kind": [
       "string"
     ],
+    "$.replace": [
+      "object"
+    ],
+    "$.replace.fields": [
+      "object"
+    ],
+    "$.replace.fields.labels": [
+      "object"
+    ],
+    "$.replace.fields.labels.data_type": [
+      "string"
+    ],
+    "$.replace.fields.labels.nullable": [
+      "boolean"
+    ],
+    "$.replace.fields.name": [
+      "object"
+    ],
+    "$.replace.fields.name.data_type": [
+      "string"
+    ],
+    "$.replace.fields.name.enum_values": [
+      "array"
+    ],
+    "$.replace.fields.name.enum_values[]": [
+      "string"
+    ],
+    "$.replace.fields.name.required": [
+      "boolean"
+    ],
+    "$.replace.fields.qty": [
+      "object"
+    ],
+    "$.replace.fields.qty.data_type": [
+      "string"
+    ],
+    "$.replace.fields.qty.number_kind": [
+      "string"
+    ],
+    "$.replace.fields.qty.required": [
+      "boolean"
+    ],
+    "$.replace.fields.unit/si~v": [
+      "object"
+    ],
+    "$.replace.fields.unit/si~v.data_type": [
+      "string"
+    ],
+    "$.replace.fields.unit/si~v.nullable": [
+      "boolean"
+    ],
+    "$.replace.held": [
+      "array"
+    ],
+    "$.replace.held[]": [
+      "string"
+    ],
+    "$.replace.max_relation_values": [
+      "number"
+    ],
     "$.resource": [
       "string"
     ],
@@ -249,7 +439,16 @@
     "$.sort.max_fields": [
       "number"
     ],
+    "$.tenancy": [
+      "string"
+    ],
     "$.version": [
+      "number"
+    ],
+    "$.write": [
+      "object"
+    ],
+    "$.write.max_rows": [
       "number"
     ]
   },

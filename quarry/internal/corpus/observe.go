@@ -5,8 +5,10 @@ package corpus
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
@@ -18,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/exchange"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
@@ -314,13 +317,14 @@ func runObserver(t *testing.T, b sqlBackend) {
 		require.NoError(t, err)
 		return res
 	}
-	listing := url.Values{filter.ParamIncludeTotal: {"true"}, filter.ParamInclude: {"tags"}, filter.ParamSort: {"id"}}
+	listing := url.Values{filter.ParamIncludeTotal: {"exact"}, filter.ParamInclude: {"tags"}, filter.ParamSort: {"id"}}
 
 	t.Run("a list reports each statement, as its plan describes it, and the rows it read", func(t *testing.T) {
 		r, _, rec := open(t)
 		req, err := r.ParseList(listing)
 		require.NoError(t, err)
-		page := listPage(t, r, req, execScope())
+		page, err := r.List(t.Context(), req, execScope())
+		require.NoError(t, err)
 		stages := rec.take(t)
 		// The memory provider counts in the page's one pass.
 		assert.Equal(t, on(
@@ -383,6 +387,62 @@ func runObserver(t *testing.T, b sqlBackend) {
 		succeeded(t, stages)
 	})
 
+	t.Run("a count reports its count alone, and an existence check its key's page", func(t *testing.T) {
+		r, _, rec := open(t)
+		req, err := r.ParseList(listing)
+		require.NoError(t, err)
+		count, err := r.Count(t.Context(), req, execScope())
+		require.NoError(t, err)
+		assert.Equal(t, quarry.RowCount{N: 2}, count)
+		stages := rec.take(t)
+		assert.Equal(t, on([]string{"count"}, []string{"acquire", "count"}, []string{"count"}), stageNames(stages), "no page, include or facets")
+		of(t, r, stages, "exec_items", quarry.OperationCount)
+		succeeded(t, stages)
+
+		bounded, err := r.Count(t.Context(), req, execScope(), quarry.UpTo(1))
+		require.NoError(t, err)
+		assert.Equal(t, quarry.RowCount{N: 1}, bounded)
+		stages = rec.take(t)
+		assert.Equal(t, on([]string{"count"}, []string{"acquire", "count"}, []string{"count"}), stageNames(stages))
+		of(t, r, stages, "exec_items", quarry.OperationCount)
+
+		found, err := r.Exists(t.Context(), quarry.Key{"e1"}, execScope())
+		require.NoError(t, err)
+		assert.True(t, found)
+		stages = rec.take(t)
+		assert.Equal(t, on([]string{"page"}, []string{"acquire", "page"}, []string{"page"}), stageNames(stages), "no include, count or lock")
+		of(t, r, stages, "exec_items", quarry.OperationExists)
+		succeeded(t, stages)
+		assert.Equal(t, int64(1), stageNamed(t, stages, "page").Rows, "the key's row alone")
+		if b.engine == Memory {
+			return
+		}
+		plan, err := r.BuildCount(req, execScope(), quarry.UpTo(1))
+		require.NoError(t, err)
+		described := plan.Describe()
+		assert.Equal(t, quarry.OperationCount, described.Operation)
+		require.Len(t, described.Stages, 1)
+		assert.Equal(t, quarry.StageCount, described.Stages[0].Name)
+	})
+
+	t.Run("the list route counts a total of no rows", func(t *testing.T) {
+		r, _, rec := open(t)
+		routes, err := exchange.Routes(r, func(context.Context, exchange.Request) (quarry.Scope, error) {
+			scope := execScope()
+			return scope, nil
+		})
+		require.NoError(t, err)
+		query := url.Values{filter.ParamPageSize: {"0"}, filter.ParamIncludeTotal: {"exact"}, "name": {"one"}}
+		res := serveRoute(t, routes, "", exchange.Request{Method: http.MethodGet, Query: query})
+		require.Equal(t, http.StatusOK, res.Status)
+		body, err := json.Marshal(res.Body)
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"items":[],"page_info":{"has_next_page":false,"has_prev_page":false,"total_count":1}}`, string(body))
+		stages := rec.take(t)
+		assert.Equal(t, on([]string{"count"}, []string{"acquire", "count"}, []string{"count"}), stageNames(stages))
+		of(t, r, stages, "exec_items", quarry.OperationCount)
+	})
+
 	t.Run("an update reports its statements and the transaction of its own they run in", func(t *testing.T) {
 		r, _, rec := open(t)
 		res := rename(t, r, "e1", `{"name":"renamed","tags":["blue"]}`)
@@ -406,7 +466,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 			require.NoError(t, err)
 			rows = append(rows, quarry.RowUpdate{Key: quarry.Key{id}, Patch: p})
 		}
-		_, err := r.UpdateBatch(t.Context(), rows, execScope(), quarry.UpdateBatchLimits{})
+		_, err := r.UpdateBatch(t.Context(), rows, execScope())
 		require.NoError(t, err)
 		stages := rec.take(t)
 		assert.Equal(t, on(
@@ -431,7 +491,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 	// its attempts run out, each having ended at its own failure.
 	t.Run("a transaction the database aborts runs again, each attempt's stages under its number", func(t *testing.T) {
 		if b.engine != Cockroach {
-			t.Skip("CockroachDB alone runs a transaction of the provider's own again, and injects the failures that make it")
+			t.Skip("CockroachDB's sessions inject the aborts at a read and at COMMIT; quarrypgx's retries are held by its retry_integration_test.go")
 		}
 		listed := []string{"acquire", "begin", "page", "count", "include tags", "commit"}
 		updated := []string{"acquire", "begin", "owner", "commit"}
@@ -609,7 +669,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 		b.sqlOnly(t, "lists a table dropped after the check")
 		r, db, rec := open(t)
 		missing := quarry.MustNew[execMissing](r.Provider(), "exec_missing", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
-		req, err := missing.ParseList(url.Values{filter.ParamIncludeTotal: {"true"}})
+		req, err := missing.ParseList(url.Values{filter.ParamIncludeTotal: {"exact"}})
 		require.NoError(t, err)
 		droppedAfterCheck(t, b, r.Provider(), db)
 		rec.take(t)
@@ -643,7 +703,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 		{
 			name: "a list with its total",
 			run: func(t *testing.T, panics *quarry.Resource[execPanicItem]) {
-				req, err := panics.ParseList(url.Values{filter.ParamIncludeTotal: {"true"}})
+				req, err := panics.ParseList(url.Values{filter.ParamIncludeTotal: {"exact"}})
 				require.NoError(t, err)
 				_, _ = panics.List(t.Context(), req, quarry.Scope{})
 			},
@@ -653,7 +713,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 		{
 			name: "a list in one snapshot",
 			run: func(t *testing.T, panics *quarry.Resource[execPanicItem]) {
-				req, err := panics.ParseList(url.Values{filter.ParamIncludeTotal: {"true"}})
+				req, err := panics.ParseList(url.Values{filter.ParamIncludeTotal: {"exact"}})
 				require.NoError(t, err)
 				_, _ = panics.List(t.Context(), req, quarry.Scope{}, quarry.OneSnapshot())
 			},
@@ -684,9 +744,11 @@ func runObserver(t *testing.T, b sqlBackend) {
 				require.NoError(t, err)
 				_, _ = panics.Update(t.Context(), renaming, quarry.ByID("p1"), quarry.Scope{}, quarry.SkipUnchanged())
 			},
+			// Current is sent alone, its rows' keys binding Owner, so the
+			// panic ends the update before Owner starts.
 			want: on(
 				[]string{"begin", "current", "rollback"},
-				[]string{"acquire", "begin", "current", "owner", "rollback"},
+				[]string{"acquire", "begin", "current", "rollback"},
 				[]string{"begin", "owner", "rollback"},
 			),
 			// The memory provider reads its targets in the owner part.

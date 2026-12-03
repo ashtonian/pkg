@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -18,6 +20,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
 
 // Every request is served under the configured request timeout.
@@ -212,4 +217,43 @@ func TestServe_AnAddressInUseIsNoListening(t *testing.T) {
 	err = serve(t.Context(), func() {}, testSettings(t, taken.Addr().String()), http.NotFoundHandler(), newLogger(&logs, slog.LevelInfo))
 	require.ErrorContains(t, err, "listening on "+taken.Addr().String())
 	assert.Empty(t, logs.String())
+}
+
+// A failure no route codes is answered by what the database said of the
+// request's transaction: an abort to keep transactions serializable kept
+// nothing, so it may be sent again (503 with Retry-After, WARN); an
+// unanswered COMMIT may have been applied (500 of its own code, ERROR);
+// anything else is a server fault. No answer carries the cause's text.
+func TestServer_FailAnswersTheDatabasesVerdict(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		status     int
+		code       string
+		retryAfter string
+		level      string
+	}{
+		{"serialization", fmt.Errorf("quarry: products: owner: %w: ERROR: could not serialize access (SQLSTATE 40001)", quarry.ErrSerialization), http.StatusServiceUnavailable, codeSerialization, serializationRetryAfter, "WARN"},
+		{"commit unknown", fmt.Errorf("quarry: products: commit: %w: unexpected EOF", quarry.ErrCommitUnknown), http.StatusInternalServerError, codeCommitUnknown, "", "ERROR"},
+		{"server fault", errors.New("quarry: products: owner: SQLSTATE XX000"), http.StatusInternalServerError, codeInternal, "", "ERROR"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			s := &server{log: newLogger(&logs, slog.LevelDebug)}
+			binding, err := quarryhttp.New(quarryhttp.WithErrorHandler(s.fail))
+			require.NoError(t, err)
+			s.binding = binding
+			rec := httptest.NewRecorder()
+			s.fail(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/api/products/p03", nil), tc.err)
+			assert.Equal(t, tc.status, rec.Code)
+			assert.Equal(t, tc.retryAfter, rec.Header().Get("Retry-After"))
+			var answer map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &answer), rec.Body.String())
+			assert.Equal(t, tc.code, answer["code"])
+			assert.NotContains(t, rec.Body.String(), "SQLSTATE", "no internals")
+			entries := logEntries(t, &logs)
+			require.Len(t, entries, 1)
+			assert.Equal(t, tc.level, entries[0]["level"])
+		})
+	}
 }

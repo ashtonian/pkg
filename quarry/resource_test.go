@@ -7,7 +7,6 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
-	"maps"
 	"net/url"
 	"reflect"
 	"slices"
@@ -23,6 +22,7 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -37,11 +37,11 @@ type widget struct {
 
 // atOneInstant pins a resource's clock: a list request holds the instant
 // it was parsed at, so two parses of one request are equal only at one.
-func atOneInstant() quarry.ResourceOption {
-	oneInstant := quarry.ParserOptions(core.WithClock(func() time.Time {
+func atOneInstant() quarry.BindOption {
+	oneInstant := quarry.WithClock(func() time.Time {
 		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 		return now
-	}))
+	})
 	return oneInstant
 }
 
@@ -80,6 +80,10 @@ func TestNew_RefusesBadDeclarations(t *testing.T) {
 		},
 		"max below def": func() error {
 			_, err := quarry.New[widget](onSQLite, "widgets", quarry.PageSize(20, 10))
+			return err
+		},
+		"negative estimate threshold": func() error {
+			_, err := quarry.New[widget](onSQLite, "widgets", quarry.EstimateThreshold(-1))
 			return err
 		},
 		"relation column": func() error {
@@ -438,7 +442,7 @@ func TestEnum_ValuesRoundTrip(t *testing.T) {
 	}
 	for _, bad := range []string{`{"terms":"net 30"}`, `{"terms":"padded"}`, `{"settings.mode":"zzz"}`, `{"settings.kinds":{"$contains":["z"]}}`} {
 		_, err := accounts.ParseFilter(bad)
-		pe, ok := errors.AsType[*quarry.ParseError](err)
+		pe, ok := errors.AsType[*quarry.Error](err)
 		require.True(t, ok, "%s: %v", bad, err)
 		assert.Equal(t, filter.ECodeInvalidEnumValue.String(), pe.Code, bad)
 	}
@@ -677,10 +681,15 @@ func TestNew_RefusesIdentityDeclarations(t *testing.T) {
 		Amount    decimal.Decimal `json:"amount"     db:"amount"`
 		Scanned   scanOnly        `json:"scanned"    db:"scanned"`
 		Marked    markedNull      `json:"marked"     db:"marked"`
+		Note      *string         `json:"note"       db:"note"`
 	}
-	type immutablePatch struct {
-		ID   string `json:"id"   db:"id"`
-		Slug string `json:"slug" db:"slug" quarry:"filter,patch" immutable:"true"`
+	type createdKey struct {
+		ID   string `json:"id"   db:"id"   quarry:"create"`
+		Name string `json:"name" db:"name" quarry:"patch"`
+	}
+	type patchedDeleted struct {
+		ID        string     `json:"id"         db:"id"`
+		DeletedAt *time.Time `json:"deleted_at" db:"deleted_at" quarry:"patch"`
 	}
 	for _, tc := range []struct {
 		name  string
@@ -688,13 +697,19 @@ func TestNew_RefusesIdentityDeclarations(t *testing.T) {
 		want  string
 	}{
 		{"a patched key", func() error { _, err := quarry.New[patchedKey](onPostgres, "docs"); return err },
-			`quarry: docs: patch path /id: writes the key column "id"`},
+			`quarry: docs: key column "id" is tagged patch: its key source writes it`},
 		{"a patched tenant column", func() error {
 			_, err := quarry.New[patchedTenant](onPostgres, "docs", quarry.TenantColumn("tenant_id"))
 			return err
-		}, `quarry: docs: patch path /tenant_id: writes the tenant column "tenant_id"`},
+		}, `quarry: docs: tenant column "tenant_id" is tagged patch: Scope.Tenant writes it`},
 		{"a server-patched key", func() error { _, err := quarry.New[serverKey](onPostgres, "docs"); return err },
-			`quarry: docs: patch path /id: writes the key column "id"`},
+			`quarry: docs: key column "id" is tagged server: its key source writes it`},
+		{"a key a create writes", func() error { _, err := quarry.New[createdKey](onPostgres, "docs"); return err },
+			`quarry: docs: key column "id" is tagged create: its key source writes it`},
+		{"a patched deleted column", func() error {
+			_, err := quarry.New[patchedDeleted](onPostgres, "docs", quarry.DeletedColumn("deleted_at"))
+			return err
+		}, `quarry: docs: deleted column "deleted_at" is tagged patch: quarry writes it`},
 		{"the key as the deleted column", func() error {
 			_, err := quarry.New[softDeleted](onPostgres, "odds", quarry.DeletedColumn("id"))
 			return err
@@ -729,8 +744,10 @@ func TestNew_RefusesIdentityDeclarations(t *testing.T) {
 			_, err := quarry.New[softDeleted](onPostgres, "odds", quarry.DeletedColumn("marked"))
 			return err
 		}, `quarry: odds: deleted column "marked" is quarry_test.markedNull, which cannot hold NULL`},
-		{"an immutable patched field", func() error { _, err := quarry.New[immutablePatch](onPostgres, "imms"); return err },
-			`field Slug: an immutable field cannot have the patch capability`},
+		{"a nullable deleted column that is no timestamp", func() error {
+			_, err := quarry.New[softDeleted](onPostgres, "odds", quarry.DeletedColumn("note"))
+			return err
+		}, `quarry: odds: deleted column "note" is *string, not a timestamp: a delete stamps it`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.ErrorContains(t, tc.build(), tc.want)
@@ -745,8 +762,8 @@ func TestNew_AcceptsWhatARowCanBeServedBy(t *testing.T) {
 		At        *time.Time          `json:"at"         db:"at"`
 		NullTime  sql.NullTime        `json:"null_time"  db:"null_time"`
 		Generic   sql.Null[time.Time] `json:"generic"    db:"generic"`
-		Slug      string              `json:"slug"       db:"slug" quarry:"filter,server" immutable:"true"`
-		DeletedAt *time.Time          `json:"deleted_at" db:"deleted_at" quarry:"patch"`
+		Slug      string              `json:"slug"       db:"slug" quarry:"filter,server"`
+		DeletedAt *time.Time          `json:"deleted_at" db:"deleted_at"`
 	}
 	for _, deleted := range []string{"at", "null_time", "generic"} {
 		_, err := quarry.New[nullable](onPostgres, "rows", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn(deleted))
@@ -781,10 +798,9 @@ func TestNew_AcceptsWhatARowCanBeServedBy(t *testing.T) {
 	require.NoError(t, quarry.RegisterResource(reg, r))
 	doc := reg.SchemaFor("rows")
 	require.NotNil(t, doc.Patch)
-	assert.NotContains(t, doc.Patch.Paths, "/slug", "an immutable field is never a request patch path")
-	assert.Contains(t, doc.Patch.Paths, "/deleted_at", "a request may soft-delete a row the patch schema lists")
+	assert.NotContains(t, doc.Patch.Paths, "/slug", "a server field is never a request patch path")
 	_, err = r.ParseServerMergePatch([]byte(`{"slug":"rotated"}`))
-	assert.NoError(t, err, "the server may write an immutable field")
+	assert.NoError(t, err, "the server writes a server field")
 }
 
 // A soft-delete column of a nullable wrapper holds the wrapper's value: its
@@ -821,8 +837,8 @@ func TestDeletedColumn_AWrapperRowIsLiveWhileNull(t *testing.T) {
 }
 
 // Both update builders hold a write to the key or the tenant column to one
-// rule: a patch never names one (New refuses the path), and a server
-// column that does is refused by both alike.
+// rule: a patch never names one (New refuses the path), and a stamp or a
+// counter that does is refused by both alike.
 func TestUpdateBuilders_RefuseIdentityWritesAlike(t *testing.T) {
 	type versioned struct {
 		ID       int64  `json:"id"        db:"id"        quarry:"filter"`
@@ -853,7 +869,7 @@ func TestUpdateBuilders_RefuseIdentityWritesAlike(t *testing.T) {
 			}
 			require.NoError(t, err)
 			_, single := r.BuildUpdate(parsed, quarry.ByID(int64(1)), scope, tc.opts...)
-			_, batch := r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: parsed}}, scope, quarry.UpdateBatchLimits{}, tc.opts...)
+			_, batch := r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: parsed}}, scope, tc.opts...)
 			if tc.refuse == "" {
 				assert.NoError(t, single)
 				assert.NoError(t, batch)
@@ -881,11 +897,11 @@ type narrowUser struct {
 	Secret   string `json:"-"         db:"secret"`
 }
 
-func ownershipResources(t *testing.T, opts ...quarry.ResourceOption) (*quarry.Resource[wideUser], *quarry.Resource[narrowUser]) {
+func ownershipResources(t *testing.T, opts ...quarry.Option) (*quarry.Resource[wideUser], *quarry.Resource[narrowUser]) {
 	t.Helper()
 	wide, err := quarry.New[wideUser](onPostgres, "users", quarry.TenantColumn("tenant_id"))
 	require.NoError(t, err)
-	narrow, err := quarry.New[narrowUser](onPostgres, "users", append([]quarry.ResourceOption{
+	narrow, err := quarry.New[narrowUser](onPostgres, "users", append([]quarry.Option{
 		quarry.TenantColumn("tenant_id"), quarry.ReadColumns("id", "tenant_id", "name"),
 	}, opts...)...)
 	require.NoError(t, err)
@@ -986,7 +1002,7 @@ func TestBuildUpdate_RefusesAFilterOrPatchItDidNotParse(t *testing.T) {
 
 	_, err = narrow.ApplyValidatedPatch(widePatch, narrowUser{})
 	require.ErrorIs(t, err, quarry.ErrForeign)
-	_, err = narrow.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"u1"}, Patch: ownPatch}, {Key: quarry.Key{"u2"}, Patch: widePatch}}, scope, quarry.UpdateBatchLimits{})
+	_, err = narrow.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"u1"}, Patch: ownPatch}, {Key: quarry.Key{"u2"}, Patch: widePatch}}, scope)
 	require.ErrorIs(t, err, quarry.ErrForeign)
 	require.ErrorContains(t, err, "update batch row 1 patch")
 
@@ -1094,53 +1110,25 @@ func TestResource_WithPathsSortsAMappedDocument(t *testing.T) {
 	assert.Equal(t, "custom", plan.Keyset.Keys[0].Column)
 }
 
-// A view is a value for one request: it declares no relation and is no
-// relation's target, and the refusal leaves the resource it came from as it
-// was.
-func TestResource_WithPathsViewRelatesNothing(t *testing.T) {
+// A view of a resource a model bound filters and writes the model's
+// relations as the resource does, a writable relation's membership
+// included.
+func TestResource_WithPathsViewKeepsTheModelsRelations(t *testing.T) {
 	type tag struct {
 		ID string `json:"id" db:"id" quarry:"filter"`
 	}
-	tags := quarry.MustNew[tag](onSQLite, "tags")
-	items := quarry.MustNew[customItem](onSQLite, "custom_items")
-	itemView, err := items.WithPaths(filter.PathDecl{Path: "custom.tier", Type: core.FieldTypeString, Sort: true})
+	tags := quarry.MustDefine[tag]("tags")
+	itemsDef := quarry.MustDefine[customItem]("custom_items")
+	model := quarry.MustModel(quarry.Related(itemsDef, "tags", quarry.ManyToMany(tags, quarry.Through("item_tags", "item_id", "tag_id"), quarry.Indexed(), quarry.Writable())))
+	bound := quarrytest.BindModel(t, model, onSQLite)
+	items := quarry.Of(bound, itemsDef)
+	view, err := items.WithPaths(filter.PathDecl{Path: "custom.tier", Type: core.FieldTypeString, Sort: true})
 	require.NoError(t, err)
-	tagView, err := tags.WithPaths()
+
+	_, err = view.ParseFilter(`{"tags":{"$some":{"id":"t1"}}}`)
 	require.NoError(t, err)
-	through := quarry.Through("item_tags", "item_id", "tag_id")
-	shape := func() (filters, sorts, patches []string) {
-		filters = slices.Sorted(maps.Keys(items.FilterSchema().Fields))
-		sorts = slices.Sorted(maps.Keys(items.SortSchema().Fields))
-		patches = pathNames(items.PatchSchema())
-		return filters,
-			sorts,
-			patches
-	}
-	filters, sorts, patches := shape()
-
-	err = itemView.Relate("tags", quarry.ManyToMany(tags, through, quarry.Writable()))
-	require.ErrorContains(t, err, `quarry: custom_items: relation "tags": a view (WithPaths, In) declares no relations`)
-	err = items.Relate("tags", quarry.ManyToMany(tagView, through, quarry.Writable()))
-	require.ErrorContains(t, err, `quarry: custom_items: relation "tags": the target is a view (WithPaths, In)`)
-
-	gotFilters, gotSorts, gotPatches := shape()
-	assert.Equal(t, filters, gotFilters)
-	assert.Equal(t, sorts, gotSorts)
-	assert.Equal(t, patches, gotPatches)
-	_, err = items.ParseMergePatch([]byte(`{"tags":["t1"]}`))
-	require.Error(t, err)
-
-	require.NoError(t, items.Relate("tags", quarry.ManyToMany(tags, through, quarry.Writable())))
-	_, err = items.ParseMergePatch([]byte(`{"tags":["t1"]}`))
+	_, err = view.ParseMergePatch([]byte(`{"tags":["t1"]}`))
 	require.NoError(t, err)
-}
-
-func pathNames(s *patch.PatchSchema) []string {
-	var out []string
-	for path := range s.Paths() {
-		out = append(out, path)
-	}
-	return out
 }
 
 type pointerResourceRow struct {

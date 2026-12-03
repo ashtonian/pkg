@@ -27,7 +27,7 @@ func TestUpdateBatchChunk_CheckCurrentComparesWholeKeys(t *testing.T) {
 	require.NoError(t, err)
 	qty, err := r.ParseMergePatch([]byte(`{"qty":1}`))
 	require.NoError(t, err)
-	batch, err := r.BuildUpdateBatch([]RowUpdate{{Key: Key{"w2", "a"}, Patch: qty}, {Key: Key{"w1", "b"}, Patch: qty}}, Scope{}, UpdateBatchLimits{})
+	batch, err := r.BuildUpdateBatch([]RowUpdate{{Key: Key{"w2", "a"}, Patch: qty}, {Key: Key{"w1", "b"}, Patch: qty}}, Scope{})
 	require.NoError(t, err)
 	require.Len(t, batch.Chunks, 1)
 	chunk := batch.Chunks[0]

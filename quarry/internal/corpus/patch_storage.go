@@ -533,6 +533,14 @@ func storedPatchTable(columns map[string]core.TypeInfo, order []string) sqlTable
 func newStoredPatchFixture(t *testing.T, b sqlBackend) *storedPatchFixture {
 	t.Helper()
 	provider, db := b.open(t)
+	f := storedPatchFixtureOn(t, b, provider, db)
+	return f
+}
+
+// storedPatchFixtureOn is the fixture on provider's database, which db
+// reaches.
+func storedPatchFixtureOn(t *testing.T, b sqlBackend, provider *quarry.Provider, db *sql.DB) *storedPatchFixture {
+	t.Helper()
 	for _, stmt := range patchTypesOn(b.engine) {
 		_, err := db.ExecContext(t.Context(), stmt)
 		require.NoError(t, err, stmt)
@@ -731,7 +739,7 @@ func (f *storedPatchFixture) apply(t *testing.T, tc storedPatchCase, parsed *pat
 // applyStored composes tc's update and applies it to stored, the row's
 // values as a store holds them.
 func (f *storedPatchFixture) applyStored(tc storedPatchCase, parsed *patch.ParsedPatch, stored map[string]any) (*patch.ComposedPatch, patch.RowWrite, error) {
-	options := backend.UpdateOptions{Stamp: &backend.Stamp{Column: "updated_at", At: f.at}, Increments: append([]string{"version"}, tc.increments...)}
+	options := backend.UpdateOptions{Stamps: []backend.Stamp{{Column: "updated_at", At: f.at}}, Increments: append([]string{"version"}, tc.increments...)}
 	update, err := options.Compose(parsed)
 	if err != nil {
 		return nil, patch.RowWrite{}, err
@@ -793,20 +801,20 @@ func (f *storedPatchFixture) parse(t *testing.T, body string) *patch.ParsedPatch
 }
 
 // sameRefusal asserts that memory, Apply's error, is sql's, the update's:
-// one ParseError, code, message, path and index alike, or one text.
+// one Error, code, message, path and index alike, or one text.
 func sameRefusal(t *testing.T, sqlErr, memory error, code string) {
 	t.Helper()
 	require.Error(t, sqlErr, "the update")
 	require.Error(t, memory, "Apply")
-	pe, isParse := errors.AsType[*core.ParseError](sqlErr)
+	pe, isParse := errors.AsType[*core.Error](sqlErr)
 	if !isParse {
 		assert.Contains(t, sqlErr.Error(), code)
 		assert.Equal(t, sqlErr.Error(), memory.Error())
 		return
 	}
 	assert.Equal(t, code, pe.Code, "%v", sqlErr)
-	mpe, ok := errors.AsType[*core.ParseError](memory)
-	require.True(t, ok, "Apply: %v is no ParseError", memory)
+	mpe, ok := errors.AsType[*core.Error](memory)
+	require.True(t, ok, "Apply: %v is no Error", memory)
 	assert.Equal(t, pe.Code, mpe.Code)
 	assert.Equal(t, pe.Message, mpe.Message)
 	assert.Equal(t, pe.Path, mpe.Path)

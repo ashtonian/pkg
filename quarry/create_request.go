@@ -1,0 +1,440 @@
+package quarry
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"mime"
+	"reflect"
+	"slices"
+
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/httpjson"
+	"github.com/ashtonian/pkg/quarry/patch"
+)
+
+// The codes a create body and a create batch are refused with.
+const (
+	// ECodeRequiredMember is a create body without a member it must name: a
+	// `quarry:"required"` field, or a key column under ClientKeys.
+	ECodeRequiredMember = core.CodeRequiredMember
+	// ECodeMemberNotWritable is a create body naming a member the client
+	// does not write on a create: a `quarry:"server"` or read-only field,
+	// the tenant, soft-delete or a lifecycle column, a computed column, the
+	// key under GeneratedKeys or DatabaseKeys, or a field whose operations
+	// allow no replace.
+	ECodeMemberNotWritable = core.CodeMemberNotWritable
+	// ECodeTooManyCreateRows is a create batch of more rows than its
+	// MaxRows (Limits).
+	ECodeTooManyCreateRows = core.CodeTooManyCreateRows
+	// ECodeDuplicateBatchRows is a create batch two of whose rows share a
+	// key or the values of a declared unique constraint.
+	ECodeDuplicateBatchRows = core.CodeDuplicateBatchRows
+)
+
+// CreateRequest is one row a create writes, validated against its
+// resource: the members its body names, each held to what a merge patch of
+// its field takes (type, enum, bounds, document schema, PatchPolicy). Only
+// a resource's parsers make one (ParseCreate, ParseCreateBatch,
+// ParseCreateRequest, ServerCreate, ServerCreateMap), and only that
+// resource's creates write it (ErrForeign).
+type CreateRequest struct {
+	// body is the members a create schema validated: a client's, or the
+	// key and create members of a server's.
+	body *patch.ParsedPatch
+	// server is the members only the server writes (`quarry:"server"`),
+	// validated by the server patch schema; nil for a client's request.
+	server *patch.ParsedPatch
+}
+
+// ParseCreate validates body, one JSON object, as a create of one row: its
+// members by their JSON names, as a merge patch names them, each held to
+// what a merge patch of its field takes, the memberships of Writable
+// relations included. A member the client does not write on a create is
+// E2091 naming it; a member no field has is E2076, as in a patch; a
+// required member, or a key column under ClientKeys, that the body leaves
+// out is E2090. A key value whose text (KeyTexts) is "", "." or ".." is
+// E2077 naming its member: URL parsing drops such a segment from a path,
+// so no item route would reach the row, and client.ItemPath refuses the
+// value alike. A `null` member clears a nullable field. A member left out
+// takes its default at the create (Default, GeneratedDefault), or NULL.
+func (r *resourceCore) ParseCreate(body []byte, opts ...PatchOption) (*CreateRequest, error) {
+	members, err := r.decodeMembers(body, "create")
+	if err != nil {
+		return nil, err
+	}
+	req, err := r.clientCreate(members, opts)
+	return req, err
+}
+
+// decodeMembers is body, a request's JSON object, decoded by the codec
+// (core.ParserConfig.GetCodec) into its members: a body over MaxInputSize
+// is E2063, and one that is not a JSON object E2086, naming request.
+func (r *resourceCore) decodeMembers(body []byte, request string) (map[string]any, error) {
+	cfg := r.cfg.Effective()
+	if cfg.MaxInputSize > 0 && len(body) > cfg.MaxInputSize {
+		err := core.NewError(patch.ECodeInputTooLarge, fmt.Sprintf("input size %d exceeds maximum %d bytes", len(body), cfg.MaxInputSize))
+		return nil, err
+	}
+	var members map[string]any
+	codec := cfg.GetCodec()
+	err := codec.Decode(body, &members)
+	if err != nil || members == nil {
+		err = core.NewError(patch.ECodeInvalidJSON, "a "+request+" body is a JSON object", core.WithCause(err))
+		return nil, err
+	}
+	return members, nil
+}
+
+// clientCreate validates members, a client's create body decoded, as
+// ParseCreate does.
+func (r *resourceCore) clientCreate(members map[string]any, opts []PatchOption) (*CreateRequest, error) {
+	err := r.checkCreateMembers(members, r.createSchema)
+	if err != nil {
+		return nil, err
+	}
+	body, err := patch.ParseMergeMembers(members, r.createSchema, r.cfg)
+	if err != nil {
+		return nil, err
+	}
+	body, err = applyPatchOptions(body, opts)
+	if err != nil {
+		return nil, err
+	}
+	err = r.checkRequired(members)
+	if err != nil {
+		return nil, err
+	}
+	err = r.checkKeyPath(body)
+	if err != nil {
+		return nil, err
+	}
+	req := &CreateRequest{body: body}
+	return req, nil
+}
+
+// checkKeyPath refuses body, a client's create under ClientKeys, naming a
+// key value no item path carries: one whose text is "", "." or "..", which
+// URL parsing drops from a path (E2077 on its member). A value its column
+// cannot hold is left to the create's own refusal (ErrKeyInvalid).
+func (r *resourceCore) checkKeyPath(body *patch.ParsedPatch) error {
+	source := r.writes.keys.kind()
+	if source != KeySourceClient {
+		return nil
+	}
+	kc := r.keyColumns()
+	for _, op := range body.Operations {
+		column := slices.Index(kc.names, op.Schema.SQLColumn)
+		if column < 0 {
+			continue
+		}
+		types := kc.types[column : column+1]
+		normalized, err := core.NormalizeKey(types, core.Key{op.Value})
+		if err != nil {
+			continue
+		}
+		text, err := core.CanonicalText(types[0], normalized[0])
+		if err != nil {
+			continue
+		}
+		switch text {
+		case "", ".", "..":
+		default:
+			continue
+		}
+		name, err := core.ParsePointer(op.Path)
+		if err != nil {
+			return err
+		}
+		refused := core.NewError(patch.ECodePatchValueInvalid,
+			fmt.Sprintf("invalid value for path '%s': key value %q has no item path, since URL parsing drops it from a path", op.Path, text),
+			core.WithPath(op.Path), core.WithField(name[0]))
+		return refused
+	}
+	return nil
+}
+
+// checkCreateMembers refuses a member of members, a create body's, that
+// schema does not write (writesWhole) and that names a response field or
+// a path of schema: E2091, naming the first in member order. A member no
+// field has is left to the merge patch's validation (E2076).
+func (r *resourceCore) checkCreateMembers(members map[string]any, schema *patch.PatchSchema) error {
+	responseColumns := r.responseColumns()
+	for _, name := range slices.Sorted(maps.Keys(members)) {
+		pointer := core.FormatPointer(name)
+		ps, inSchema := schema.Path(pointer)
+		_, responds := responseColumns[name]
+		if inSchema && writesWhole(ps) {
+			continue
+		}
+		if !inSchema && !responds {
+			continue
+		}
+		err := core.NewError(ECodeMemberNotWritable, fmt.Sprintf("member %q is not written by a create", name),
+			core.WithPath(pointer), core.WithField(name))
+		return err
+	}
+	return nil
+}
+
+// writesWhole reports whether a create or a replace writes the member of
+// path p: one its operations (patch_ops) let a patch replace, since either
+// writes the member whole. A member they leave unwritable, an append-only
+// array's, is written by the patches that may, never by a body.
+func writesWhole(p *patch.PathSchema) bool {
+	writes := p.AllowsOp(patch.PatchOpReplace)
+	return writes
+}
+
+// responseColumns are the JSON members of the fields a response carries
+// (maskable), each with its column: "" for a field the resource fills
+// from no column of its own.
+func (r *resourceCore) responseColumns() map[string]string {
+	columns := memberColumns(r.maskable)
+	return columns
+}
+
+// memberColumns are the JSON members of maskable's fields, each with its
+// column ("" for none); nil for no fields.
+func memberColumns(maskable map[string]maskField) map[string]string {
+	if maskable == nil {
+		return nil
+	}
+	columns := make(map[string]string, len(maskable))
+	for _, f := range maskable {
+		if f.member != "" {
+			columns[f.member] = f.column
+		}
+	}
+	return columns
+}
+
+// checkRequired refuses members, a create body's, that leave out a member
+// the create schema requires (patch.PathSchema.Required): E2090, naming
+// the first such member in member order.
+func (r *resourceCore) checkRequired(members map[string]any) error {
+	var missing []string
+	for key, ps := range r.createSchema.Paths() {
+		if !ps.Required {
+			continue
+		}
+		name, err := core.ParsePointer(key)
+		if err != nil || len(name) != 1 {
+			continue
+		}
+		_, present := members[name[0]]
+		if !present {
+			missing = append(missing, name[0])
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	slices.Sort(missing)
+	err := core.NewError(ECodeRequiredMember, fmt.Sprintf("a create body must name member %q", missing[0]),
+		core.WithPath(core.FormatPointer(missing[0])), core.WithField(missing[0]))
+	return err
+}
+
+// ParseCreateBatch validates body, a JSON array of objects, as a create of
+// a row an element, each validated as ParseCreate validates one, an
+// element's error carrying its index. An array of more elements than the
+// resource's MaxRows (WriteLimits) is E2096, refused as the element past
+// the bound is read.
+func (r *resourceCore) ParseCreateBatch(body []byte, opts ...PatchOption) ([]*CreateRequest, error) {
+	cfg := r.cfg.Effective()
+	if cfg.MaxInputSize > 0 && len(body) > cfg.MaxInputSize {
+		err := core.NewError(patch.ECodeInputTooLarge, fmt.Sprintf("input size %d exceeds maximum %d bytes", len(body), cfg.MaxInputSize))
+		return nil, err
+	}
+	limits, err := r.limits(Limits{})
+	if err != nil {
+		return nil, err
+	}
+	dec := jsontext.NewDecoder(bytes.NewReader(body))
+	start, err := dec.ReadToken()
+	kind := start.Kind()
+	if err != nil || kind != '[' {
+		err = core.NewError(patch.ECodeInvalidJSON, "a create batch is a JSON array of objects", core.WithCause(err))
+		return nil, err
+	}
+	var (
+		reqs    []*CreateRequest
+		element jsontext.Value
+		req     *CreateRequest
+	)
+	for dec.PeekKind() != ']' {
+		i := len(reqs)
+		if i == limits.MaxRows {
+			err = core.NewError(ECodeTooManyCreateRows, fmt.Sprintf("a create batch holds at most %d rows", limits.MaxRows),
+				core.WithIndex(i), core.WithCause(ErrTooManyRows))
+			return nil, err
+		}
+		element, err = dec.ReadValue()
+		if err != nil {
+			err = core.NewError(patch.ECodeInvalidJSON, "a create batch is a JSON array of objects", core.WithIndex(i), core.WithCause(err))
+			return nil, err
+		}
+		req, err = r.ParseCreate(element, opts...)
+		if err != nil {
+			err = batchRowError(err, i)
+			return nil, err
+		}
+		reqs = append(reqs, req)
+	}
+	_, err = dec.ReadToken()
+	if err == nil {
+		_, err = dec.ReadToken()
+	}
+	if !errors.Is(err, io.EOF) {
+		err = core.NewError(patch.ECodeInvalidJSON, "a create batch is one JSON array", core.WithCause(err))
+		return nil, err
+	}
+	return reqs, nil
+}
+
+// batchRowError is err, a batch row's, carrying the row's index i when it
+// is a *core.Error that names none.
+func batchRowError(err error, i int) error {
+	pe, ok := errors.AsType[*core.Error](err)
+	if !ok || pe.Index != nil {
+		return err
+	}
+	indexed := new(*pe)
+	indexed.Index = &i
+	return indexed
+}
+
+// ParseCreateRequest reads a create from an HTTP request body of
+// contentType, application/json: one JSON object is a create of one row
+// (ParseCreate), and a JSON array a batch (ParseCreateBatch). The body is
+// read no further than its limit (core.ParserConfig's PatchBodyLimit), and
+// a longer one is E2063; another media type is E2086. A read that fails is
+// a *BodyReadError.
+func (r *resourceCore) ParseCreateRequest(contentType string, body io.Reader, opts ...PatchOption) ([]*CreateRequest, error) {
+	media, _, err := mime.ParseMediaType(contentType)
+	if err != nil || media != httpjson.MediaType {
+		err = core.NewError(patch.ECodeInvalidJSON, "a create body is "+httpjson.MediaType, core.WithParameter("content-type"))
+		return nil, err
+	}
+	data, err := r.readBody(body, r.cfg.PatchBodyLimit(), "create")
+	if err != nil {
+		return nil, err
+	}
+	trimmed := bytes.TrimLeft(data, " \t\r\n")
+	if len(trimmed) > 0 && trimmed[0] == '[' {
+		var reqs []*CreateRequest
+		reqs, err = r.ParseCreateBatch(data, opts...)
+		return reqs, err
+	}
+	req, err := r.ParseCreate(data, opts...)
+	if err != nil {
+		return nil, err
+	}
+	reqs := []*CreateRequest{req}
+	return reqs, nil
+}
+
+// ServerCreate is a create of row the server makes: every field a create
+// body or the server writes (`quarry:"patch"`, `"create"`, `"server"`, the
+// memberships of Writable relations T has a field of) and the key under
+// ClientKeys, each taken from row as it is, none left to a default. A
+// value its field does not take is refused as a body's would be.
+func (r *Resource[T]) ServerCreate(row T) (*CreateRequest, error) {
+	rv := reflect.ValueOf(row)
+	members := map[string]any{}
+	for _, schema := range []*patch.PatchSchema{r.createSchema, r.serverPatchSchema} {
+		for key, ps := range schema.Paths() {
+			name, err := core.ParsePointer(key)
+			if err != nil || len(name) != 1 {
+				continue
+			}
+			_, done := members[name[0]]
+			if done || !writesWhole(ps) {
+				continue
+			}
+			value, held, err := r.memberValue(rv, name[0], ps)
+			if err != nil {
+				return nil, err
+			}
+			if held {
+				members[name[0]] = value
+			}
+		}
+	}
+	req, err := r.ServerCreateMap(members)
+	return req, err
+}
+
+// ServerCreateMap is a create the server makes of values, a body's members
+// by their JSON names: those a create body takes, and those only the server
+// writes (`quarry:"server"`), each held to what a merge patch of its field
+// takes. A member left out takes its default at the create, or NULL; a
+// required member or a key column under ClientKeys left out is E2090, and
+// a member no write sets E2091.
+func (r *resourceCore) ServerCreateMap(values map[string]any) (*CreateRequest, error) {
+	bodyMembers := map[string]any{}
+	serverMembers := map[string]any{}
+	for name, value := range values {
+		pointer := core.FormatPointer(name)
+		ps, created := r.createSchema.Path(pointer)
+		if created && writesWhole(ps) {
+			bodyMembers[name] = value
+			continue
+		}
+		serverMembers[name] = value
+	}
+	err := r.checkCreateMembers(serverMembers, r.serverPatchSchema)
+	if err != nil {
+		return nil, err
+	}
+	body, err := patch.ParseMergeMembers(bodyMembers, r.createSchema, r.cfg)
+	if err != nil {
+		return nil, err
+	}
+	err = r.checkRequired(values)
+	if err != nil {
+		return nil, err
+	}
+	req := &CreateRequest{body: body}
+	if len(serverMembers) == 0 {
+		return req, nil
+	}
+	req.server, err = patch.ParseMergeMembers(serverMembers, r.serverPatchSchema, r.cfg)
+	if err != nil {
+		return nil, err
+	}
+	return req, nil
+}
+
+// memberValue is the value row, a reflect.Value of T, holds for member, a
+// create schema's path ps: its column's field, or a relation field's;
+// false for a relation T declares no field of (Related).
+func (r *declaration) memberValue(rv reflect.Value, member string, ps *patch.PathSchema) (any, bool, error) {
+	if ps.SQLColumn != "" {
+		value, err := r.columnValue(rv, ps.SQLColumn)
+		held := err == nil
+		return value, held, err
+	}
+	fields, err := core.JSONFieldsOf(r.rowType)
+	if err != nil {
+		return nil, false, err
+	}
+	f, ok := fields.External(member)
+	if !ok {
+		return nil, false, nil
+	}
+	for rv.Kind() == reflect.Pointer && !rv.IsNil() {
+		rv = rv.Elem()
+	}
+	fv, err := f.Value(rv)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: member %s: %w", r.table, member, err)
+		return nil, false, err
+	}
+	value := fv.Interface()
+	return value, true, nil
+}

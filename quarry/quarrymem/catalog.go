@@ -16,8 +16,9 @@ import (
 )
 
 // ErrTableMismatch is a resource whose table disagrees with what another
-// resource on the same table declared: its key, or the type of a column
-// both declare. The resource is refused and declares nothing.
+// resource on the same table declared: its key, the type of a column both
+// declare, or the columns of a unique constraint both name. The resource
+// is refused and declares nothing.
 var ErrTableMismatch = errors.New("quarrymem: resources disagree on a table")
 
 // column is one column of a table and the type its values hold.
@@ -26,17 +27,31 @@ type column struct {
 	typ  core.TypeInfo
 }
 
-// tableDef is a table's shape: its columns, the key among them, and
-// whether it is a relation's pair table. A published definition never
-// changes; a declaration that adds a column publishes a new one, and a row
-// written before it holds the column as NULL. The key is fixed by the
-// first declaration, so a table's rows keep their order.
+// tableDef is a table's shape: its columns, the key among them, its
+// unique constraints, and whether it is a relation's pair table. A
+// published definition never changes; a declaration that adds a column or
+// a constraint publishes a new one, and a row written before it holds the
+// column as NULL. The key is fixed by the first declaration, so a table's
+// rows keep their order.
 type tableDef struct {
 	name    string
 	columns []column
 	index   map[string]int
 	// key are the key columns' positions in columns, in key order.
 	key []int
+	// uniques are the unique constraints the table's resources declare,
+	// in the order they were first declared (quarry.Unique): the table
+	// holds each, as a database holds the migrations' constraints, so a
+	// later declaration adds to them and removes none.
+	uniques []indexDef
+	// foreignKeys are the indexes of the foreign keys other tables' rows
+	// are found by, each set of columns once: a has-many's into the table,
+	// whose OnDelete a delete of its owner carries out, and an enforced
+	// belongs-to's of the table's own rows, which a delete of the row they
+	// name restricts (catalogState.foreignKeys). A delete finds the rows
+	// that name the rows it removes through them, in O(log n) a row,
+	// rather than by a scan of the table.
+	foreignKeys []indexDef
 	// pair reports a pair table no resource declares, whose key is every
 	// column its relations declare.
 	pair bool
@@ -167,30 +182,58 @@ func typeText(t core.TypeInfo) string {
 // publish a new set; reads load the published set without a lock. It is
 // apart from the rows (store), so a declaration never waits for a writer.
 type catalog struct {
-	mu     sync.Mutex
-	tables atomic.Pointer[map[string]*tableDef]
+	mu    sync.Mutex
+	state atomic.Pointer[catalogState]
+}
+
+// catalogState is one published set of declarations: every table's
+// definition, and the enforced references that name each table's rows.
+type catalogState struct {
+	tables map[string]*tableDef
+	// referencedBy are, by the table whose rows they name, the enforced
+	// belongs-to references the declared resources hold
+	// (backend.Reference.Enforced), each foreign key once, in the order
+	// first declared: as a database holds the migrations' foreign keys, a
+	// later declaration adds to them and removes none.
+	referencedBy map[string][]incomingReference
+	// foreignKeys are, by table, the columns of each foreign key the
+	// declared relations find its rows by (tableDef.foreignKeys), each set
+	// of columns once, in the order first declared, whether or not the
+	// table is declared yet: a table declared later indexes them, and a
+	// table that lacks one's columns indexes it once a declaration adds
+	// them.
+	foreignKeys map[string][][]string
 }
 
 func newCatalog() *catalog {
 	c := &catalog{}
-	empty := map[string]*tableDef{}
-	c.tables.Store(&empty)
+	empty := &catalogState{tables: map[string]*tableDef{}, referencedBy: map[string][]incomingReference{}, foreignKeys: map[string][][]string{}}
+	c.state.Store(empty)
 	return c
 }
 
 // table is the named table's definition.
 func (c *catalog) table(name string) (*tableDef, bool) {
-	def, ok := (*c.tables.Load())[name]
+	def, ok := c.state.Load().tables[name]
 	return def, ok
+}
+
+// referencedBy are the enforced references to the named table's rows
+// (catalogState.referencedBy).
+func (c *catalog) referencedBy(table string) []incomingReference {
+	incoming := c.state.Load().referencedBy[table]
+	return incoming
 }
 
 // declare declares res's table and the pair tables of its many-to-many
 // relations, those its filters read and those only its patches write
-// (backend.Declarer), all or none of them.
+// (backend.Declarer), the enforced references its rows hold, and the
+// foreign keys its relations find rows by, all or none of them.
 func (c *catalog) declare(res *backend.Resource) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	next := maps.Clone(*c.tables.Load())
+	published := c.state.Load()
+	next := maps.Clone(published.tables)
 	decl, err := resourceTable(res)
 	if err != nil {
 		return err
@@ -219,8 +262,92 @@ func (c *catalog) declare(res *backend.Resource) error {
 			next[rel.JoinTable] = merged
 		}
 	}
-	c.tables.Store(&next)
+	// Clip keeps an append from writing into the published set's arrays.
+	referencedBy := maps.Clone(published.referencedBy)
+	for _, ref := range res.References {
+		if !ref.Enforced {
+			continue
+		}
+		in := incomingReference{owner: res.Table, tenant: res.Tenant, ref: ref}
+		held := slices.ContainsFunc(referencedBy[ref.Table], in.same)
+		if held {
+			continue
+		}
+		referencedBy[ref.Table] = append(slices.Clip(referencedBy[ref.Table]), in)
+	}
+	foreignKeys := maps.Clone(published.foreignKeys)
+	for _, fk := range declaredForeignKeys(res) {
+		held := slices.ContainsFunc(foreignKeys[fk.table], func(columns []string) bool {
+			same := backend.SameColumns(columns, fk.columns)
+			return same
+		})
+		if held {
+			continue
+		}
+		foreignKeys[fk.table] = append(slices.Clip(foreignKeys[fk.table]), fk.columns)
+	}
+	for _, table := range slices.Sorted(maps.Keys(foreignKeys)) {
+		def, declared := next[table]
+		if declared {
+			next[table] = def.withForeignKeys(foreignKeys[table])
+		}
+	}
+	c.state.Store(&catalogState{tables: next, referencedBy: referencedBy, foreignKeys: foreignKeys})
 	return nil
+}
+
+// foreignKeyColumns are the columns of table a foreign key holds.
+type foreignKeyColumns struct {
+	table   string
+	columns []string
+}
+
+// declaredForeignKeys are the foreign keys res's relations find rows by:
+// each enforced belongs-to's, of res's own rows, whose delete of the row
+// it names restricts, and each has-many's whose OnDelete acts on its
+// related rows (every one but an Orphan, as backend.TableDelete.Children
+// holds them), of the related table's.
+func declaredForeignKeys(res *backend.Resource) []foreignKeyColumns {
+	var fks []foreignKeyColumns
+	for _, ref := range res.References {
+		if ref.Enforced {
+			fks = append(fks, foreignKeyColumns{table: res.Table, columns: ref.Columns})
+		}
+	}
+	relations := filterRelations(res.Schema)
+	for _, name := range slices.Sorted(maps.Keys(relations)) {
+		rel := relations[name]
+		if rel.Kind == core.HasMany && rel.OnDelete != core.DeleteOrphan {
+			fks = append(fks, foreignKeyColumns{table: rel.JoinTable, columns: rel.SourceColumns})
+		}
+	}
+	return fks
+}
+
+// withForeignKeys is d indexing each of fks, a table's foreign keys' columns
+// (catalogState.foreignKeys), whose columns it holds; d itself when it
+// indexes every one of those already, since a published definition never
+// changes.
+func (d *tableDef) withForeignKeys(fks [][]string) *tableDef {
+	var added []indexDef
+	for _, columns := range fks {
+		_, indexed := d.foreignKey(columns)
+		if indexed {
+			continue
+		}
+		ix, held := d.foreignKeyOf(columns)
+		if held {
+			added = append(added, ix)
+		}
+	}
+	if len(added) == 0 {
+		return d
+	}
+	with := *d
+	with.foreignKeys = append(slices.Clip(d.foreignKeys), added...)
+	indexed := &with
+	indexed.filterAt, indexed.typeOf = indexed.position, indexed.columnType
+	return indexed
 }
 
 // filterRelations are the relations of schema's fields, by field name.
@@ -238,14 +365,25 @@ func filterRelations(schema *filter.ResourceSchema) map[string]*core.RelationSch
 }
 
 // resourceTable is the table res reads: every column of its type, keyed by
-// its key.
+// its key, holding the unique constraints it declares.
 func resourceTable(res *backend.Resource) (*tableDef, error) {
 	columns := make([]column, len(res.TableColumns))
 	for i, c := range res.TableColumns {
 		columns[i] = column{name: c.Name, typ: c.Type}
 	}
 	table, err := newTableDef(res.Table, columns, res.Key, false)
-	return table, err
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range res.Unique {
+		var def indexDef
+		def, err = table.uniqueOf(u)
+		if err != nil {
+			return nil, err
+		}
+		table.uniques = append(table.uniques, def)
+	}
+	return table, nil
 }
 
 // pairTable is the pair table of rel, a many-to-many of res: its source,
@@ -336,6 +474,10 @@ func mergeTable(existing, decl *tableDef) (*tableDef, error) {
 			return nil, err
 		}
 		table := withColumns(existing, decl, existing.key, false)
+		err := table.addUniques(decl, mismatch)
+		if err != nil {
+			return nil, err
+		}
 		return table, nil
 	}
 	keyNames := existing.keyNames()
@@ -345,13 +487,43 @@ func mergeTable(existing, decl *tableDef) (*tableDef, error) {
 		return nil, err
 	}
 	table := withColumns(existing, decl, existing.key, false)
+	err := table.addUniques(decl, mismatch)
+	if err != nil {
+		return nil, err
+	}
 	return table, nil
+}
+
+// addUniques adds decl's unique constraints d lacks to d, a table being
+// merged; a constraint both name must be over the same columns, or it is
+// mismatch's error.
+func (d *tableDef) addUniques(decl *tableDef, mismatch func(format string, args ...any) error) error {
+	for _, u := range decl.uniques {
+		held, declared := d.unique(u.name)
+		if declared {
+			if !slices.Equal(held.names, u.names) {
+				err := mismatch("its unique constraint %q is over (%s), declared before over (%s)", u.name, strings.Join(u.names, ", "), strings.Join(held.names, ", "))
+				return err
+			}
+			continue
+		}
+		// decl's positions are its own; d's may differ.
+		merged, err := d.uniqueOf(backend.Unique{Name: u.name, Columns: u.names})
+		if err != nil {
+			return err
+		}
+		d.uniques = append(d.uniques, merged)
+	}
+	return nil
 }
 
 // withColumns is existing with decl's columns it lacks appended, after its
 // own, so every row written before keeps its columns' positions.
 func withColumns(existing, decl *tableDef, key []int, pair bool) *tableDef {
-	merged := &tableDef{name: existing.name, columns: slices.Clone(existing.columns), index: maps.Clone(existing.index), key: slices.Clone(key), pair: pair}
+	merged := &tableDef{
+		name: existing.name, columns: slices.Clone(existing.columns), index: maps.Clone(existing.index), key: slices.Clone(key),
+		uniques: slices.Clone(existing.uniques), foreignKeys: slices.Clone(existing.foreignKeys), pair: pair,
+	}
 	merged.filterAt, merged.typeOf = merged.position, merged.columnType
 	for _, c := range decl.columns {
 		_, ok := merged.index[c.name]

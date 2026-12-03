@@ -3,8 +3,12 @@ package quarry
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
+	"slices"
+	"strings"
 
+	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/patch"
@@ -45,7 +49,7 @@ func (r *Resource[T]) In(tx *Tx) (*Resource[T], error) {
 		return nil, err
 	}
 	scoped := *r
-	scoped.exec, scoped.view = exec, true
+	scoped.exec, scoped.reads, scoped.view, scoped.inTx = exec, exec, true, true
 	resource := &scoped
 	return resource, nil
 }
@@ -67,49 +71,289 @@ func (r *resourceCore) joins(tx *Tx) error {
 	return nil
 }
 
-// ListOption configures List.
-type ListOption func(*listConfig)
+// An option names the reads it applies to by the interfaces it
+// implements, as a write's does (WriteOption).
+type (
+	// ListOption configures a list: List and ListPartial.
+	ListOption interface{ applyList(*listConfig) }
+	// GetOption configures a get: Get, GetPartial and GetMany.
+	GetOption interface{ applyGet(*getConfig) }
+	// CountOption configures a count: Count and BuildCount.
+	CountOption interface{ applyCount(*countConfig) }
+	// ExistsOption configures an existence check: Exists.
+	ExistsOption interface{ applyExists(*listConfig) }
+	// TotalOption configures a total: a list's and a count's.
+	TotalOption interface {
+		ListOption
+		CountOption
+	}
+	// ReadOption configures every read: a list, a get, a count and an
+	// existence check.
+	ReadOption interface {
+		ListOption
+		GetOption
+		CountOption
+		ExistsOption
+	}
+)
 
 type listConfig struct {
 	snapshot bool
+	primary  bool
+	// exactBelow is ExactBelow's threshold, nil for the resource's.
+	exactBelow *int64
 }
+
+// totalOption is an option of a total, a list's or a count's.
+type totalOption func(*listConfig)
+
+func (o totalOption) applyList(c *listConfig)   { o(c) }
+func (o totalOption) applyCount(c *countConfig) { o(&c.listConfig) }
+
+// ExactBelow counts this list's or count's estimated total exactly below
+// an estimate of n, in place of the resource's EstimateThreshold: a
+// server's own choice for one read, such as a larger threshold for a
+// report that must be near the truth. It never comes from a request. An n
+// of 0 or less answers every estimated total with the estimate.
+func ExactBelow(n int64) TotalOption {
+	exactBelow := totalOption(func(c *listConfig) { c.exactBelow = &n })
+	return exactBelow
+}
+
+// getConfig is what a get's options set: a get reads as a list does,
+// and may lock the rows it reads (ForUpdate).
+type getConfig struct {
+	listConfig
+	lock bool
+	// keys are the relations IncludeKeys names, each with its per-row cap.
+	keys map[string]int
+}
+
+// getOption is an option of a get alone.
+type getOption func(*getConfig)
+
+func (o getOption) applyGet(c *getConfig) { o(c) }
+
+// ForUpdate locks the rows a get reads until the transaction the resource
+// runs in ends (In), so no other transaction writes them before this one
+// does: a read-modify-write reads the row with ForUpdate, decides, and
+// writes in the same transaction (Provider.Transact). PostgreSQL and
+// CockroachDB take the lock with SELECT … FOR UPDATE on the resource's rows
+// alone, not its includes' or expansions'; SQLite's writer transaction and
+// the memory provider's already hold every other writer off. A get outside
+// a transaction, whose lock would end with its statement, is
+// ErrNoTransaction before anything runs.
+func ForUpdate() GetOption {
+	forUpdate := getOption(func(c *getConfig) { c.lock = true })
+	return forUpdate
+}
+
+// IncludeKeys reads, beside what the request includes, the related keys
+// of each named relation the scope may relate, at most limit a row, as an
+// include reads them: Row.Relations holds them and Row.Truncated names a
+// relation cut at limit. A relation the request includes too is read once,
+// at the larger cap; one it expands is read as the expansion reads it, at
+// its ExpandLimit. It is for the server's own reads of a row's state, such
+// as an ETag a tagger names from its memberships (quarry/exchange/rowtag),
+// and reads past the request's include caps, so limit bounds what one row
+// costs. It reads a relation clients may not include (Includable) as well.
+// A limit below 1, or a relation CheckIncludeKeys refuses, is an error
+// before anything is read.
+func IncludeKeys(limit int, relations ...string) GetOption {
+	includeKeys := getOption(func(c *getConfig) {
+		if c.keys == nil {
+			c.keys = make(map[string]int, len(relations))
+		}
+		for _, name := range relations {
+			c.keys[name] = limit
+		}
+	})
+	return includeKeys
+}
+
+// readOption is an option of every read.
+type readOption func(*listConfig)
+
+func (o readOption) applyList(c *listConfig)   { o(c) }
+func (o readOption) applyGet(c *getConfig)     { o(&c.listConfig) }
+func (o readOption) applyCount(c *countConfig) { o(&c.listConfig) }
+func (o readOption) applyExists(c *listConfig) { o(c) }
 
 // OneSnapshot reads the page, its total, its facets and its includes from
 // one snapshot of the database, so they describe the same rows whatever
-// commits while the list reads. Outside a transaction a SQL provider reads
-// on one connection in a read-only transaction of its own: on PostgreSQL
-// REPEATABLE READ READ ONLY, its BEGIN and COMMIT sent in the round trips
-// the list takes anyway (an empty page that asks for includes takes one
-// more, for the COMMIT); on SQLite a deferred read transaction, which takes
-// no write lock. In a transaction the resource runs in (In) the list reads
-// there when the transaction holds one snapshot for its life — any SQLite
-// or memory transaction, a PostgreSQL one at REPEATABLE READ or
-// SERIALIZABLE — and is refused with ErrSnapshotIsolation otherwise. The
-// memory provider reads every list from one snapshot, asked or not.
-func OneSnapshot() ListOption {
-	oneSnapshot := func(c *listConfig) { c.snapshot = true }
+// commits while the list reads; a get, its rows, their includes and their
+// expansions; a count, its estimate and the count that may follow it. Outside a transaction a SQL provider reads on one connection
+// in a read-only transaction of its own: on PostgreSQL REPEATABLE READ READ
+// ONLY, its BEGIN and COMMIT sent in the round trips the list takes anyway
+// (an empty page that asks for includes takes one more, for the COMMIT); on
+// SQLite a deferred read transaction, which takes no write lock. In a
+// transaction the resource runs in (In) the read is there when the
+// transaction holds one snapshot for its life — any SQLite or memory
+// transaction, a PostgreSQL one at REPEATABLE READ or SERIALIZABLE — and is
+// refused with ErrSnapshotIsolation otherwise. The memory provider reads
+// every list and get from one snapshot, asked or not.
+func OneSnapshot() ReadOption {
+	oneSnapshot := readOption(func(c *listConfig) { c.snapshot = true })
 	return oneSnapshot
 }
 
-// listOptions applies opts to the composed list.
-func listOptions(list *backend.ListRequest, opts []ListOption) {
+// Primary reads a list, a get, a count or an existence check on the
+// provider's writer, not the reader handle it was opened with
+// (quarrysql.Reader, quarrypgx.Reader, quarrycrdb.Reader): a read that
+// must see the caller's own last write, which a replica may not have
+// applied yet. A read in a transaction (In), or on a provider without a
+// reader, is the writer's already.
+func Primary() ReadOption {
+	primary := readOption(func(c *listConfig) { c.primary = true })
+	return primary
+}
+
+// listOptions applies opts to the composed list and returns the executor
+// it reads on.
+func (r *resourceCore) listOptions(list *backend.ListRequest, opts []ListOption) backend.Reader {
 	var cfg listConfig
 	for _, opt := range opts {
-		opt(&cfg)
+		opt.applyList(&cfg)
 	}
+	reads := r.listReads(list, cfg)
+	return reads
+}
+
+// listReads applies cfg, a list's or a count's options, to the composed
+// list and returns the executor it reads on.
+func (r *resourceCore) listReads(list *backend.ListRequest, cfg listConfig) backend.Reader {
 	list.Snapshot = cfg.snapshot
+	if cfg.exactBelow != nil {
+		list.EstimateThreshold = *cfg.exactBelow
+	}
+	reads := r.readsOn(cfg)
+	return reads
+}
+
+// getOptions applies opts to the list a get composed (applyGetConfig),
+// refusing a lock (ForUpdate) outside a transaction, and returns the
+// executor it reads on.
+func (r *resourceCore) getOptions(list *backend.ListRequest, opts []GetOption) (backend.Reader, error) {
+	cfg := getConfigOf(opts)
+	if cfg.lock && !r.inTx {
+		err := fmt.Errorf("quarry: %s: ForUpdate: %w", r.table, ErrNoTransaction)
+		return nil, err
+	}
+	err := r.applyGetConfig(list, cfg)
+	if err != nil {
+		return nil, err
+	}
+	reads := r.readsOn(cfg.listConfig)
+	return reads, nil
+}
+
+// getConfigOf is what opts, a get's options, set.
+func getConfigOf(opts []GetOption) getConfig {
+	var cfg getConfig
+	for _, opt := range opts {
+		opt.applyGet(&cfg)
+	}
+	return cfg
+}
+
+// applyGetConfig applies cfg to the list a get composed: its snapshot, its
+// lock (ForUpdate) and the relations IncludeKeys reads.
+func (r *resourceCore) applyGetConfig(list *backend.ListRequest, cfg getConfig) error {
+	list.Snapshot, list.Lock = cfg.snapshot, cfg.lock
+	err := r.includeKeys(list, cfg.keys)
+	return err
+}
+
+// CheckIncludeKeys reports whether IncludeKeys reads the related keys of
+// each of relations: a has-many or many-to-many of the resource whose
+// rows it correlates on its key, the key an include groups related keys
+// by. A belongs-to has no include: its related key is the row's own
+// foreign key.
+func (r *resourceCore) CheckIncludeKeys(relations ...string) error {
+	for _, name := range relations {
+		field, ok := r.filterSchema.Fields[name]
+		if !ok || field.Relation == nil {
+			err := fmt.Errorf("quarry: %s: IncludeKeys: %q is no relation of the resource", r.table, name)
+			return err
+		}
+		if field.Relation.Kind == core.BelongsTo {
+			err := fmt.Errorf("quarry: %s: IncludeKeys: %q is a belongs-to, whose related key is the row's own foreign key", r.table, name)
+			return err
+		}
+		owner := field.Relation.OwnerColumns()
+		if !slices.Equal(owner, r.pk) {
+			err := fmt.Errorf("quarry: %s: IncludeKeys: %q correlates on %s, and an include groups related keys by the owner's key (%s)",
+				r.table, name, strings.Join(owner, ", "), strings.Join(r.pk, ", "))
+			return err
+		}
+	}
+	return nil
+}
+
+// includeKeys adds the relations IncludeKeys named to list's includes,
+// each at its cap or the include's own, whichever is larger; a relation
+// list expands keeps the expansion's keys.
+func (r *resourceCore) includeKeys(list *backend.ListRequest, keys map[string]int) error {
+	for _, name := range slices.Sorted(maps.Keys(keys)) {
+		limit := keys[name]
+		err := r.CheckIncludeKeys(name)
+		if err != nil {
+			return err
+		}
+		if limit < 1 {
+			err = fmt.Errorf("quarry: %s: IncludeKeys: %q: limit %d: must be at least 1", r.table, name, limit)
+			return err
+		}
+		expanded := slices.ContainsFunc(list.Expand, func(e backend.Expansion) bool {
+			ok := e.Relation.ExternalName == name
+			return ok
+		})
+		if expanded {
+			continue
+		}
+		// A relation the request includes too is read once, at the larger
+		// of the two caps; any other at IncludeKeys' own.
+		capped := limit
+		if slices.Contains(list.Include, name) {
+			capped = max(limit, list.IncludeLimit(name))
+		} else {
+			list.Include = append(list.Include, name)
+		}
+		if capped == filter.DefaultMaxIncludePerRelation {
+			continue
+		}
+		if list.IncludeLimits == nil {
+			list.IncludeLimits = make(map[string]int)
+		}
+		list.IncludeLimits[name] = capped
+	}
+	return nil
+}
+
+// readsOn is the executor a read cfg configures runs on: the writer's
+// when it asks for it (Primary), the resource's reads otherwise.
+func (r *resourceCore) readsOn(cfg listConfig) backend.Reader {
+	if cfg.primary {
+		return r.exec
+	}
+	return r.reads
 }
 
 // List composes req under scope s, as BuildList does, and reads the page on
 // the provider's database: its rows, its total when the request asks for
 // it, its facet counts, and the related keys of its rows for each relation
-// it includes. On a SQL provider the page, count and facet statements are
+// it includes. An estimated total is the planner's estimate, flagged
+// PageInfo.TotalCountEstimated, on PostgreSQL at or above the resource's
+// EstimateThreshold (ExactBelow), and a count otherwise. On a SQL
+// provider the page, count and facet statements are
 // sent together, and the includes, which need the page's keys, after them.
 // Each statement runs in its own snapshot unless the list asks for one
 // (OneSnapshot) or the resource runs in a transaction that holds one (In,
 // on PostgreSQL at REPEATABLE READ or stricter): ask for one when the total,
 // facets and includes must describe exactly the page's rows under
-// concurrent writes.
+// concurrent writes. Outside a transaction it reads on the provider's
+// reader when it was opened with one, unless the list asks for the writer
+// (Primary).
 func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[T], error) {
 	err := r.ready(ctx, s)
 	if err != nil {
@@ -119,8 +363,8 @@ func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts 
 	if err != nil {
 		return nil, err
 	}
-	listOptions(&list, opts)
-	page, err := r.list(ctx, list, req.expansions())
+	reads := r.listOptions(&list, opts)
+	page, err := r.list(ctx, reads, list, req.expansions())
 	return page, err
 }
 
@@ -128,8 +372,9 @@ func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts 
 // (ListRequest.Fields), and selects only the columns its items need: the
 // columns of the fields the mask names, and the ones the page reads its
 // cursors and includes from, its key and its sort's columns. Each item
-// says which fields it carries (Partial) and encodes as those alone, as
-// quarryhttp.MaskPage narrows a List page. Without a mask it reads every
+// says which fields it carries (Partial) and encodes as those alone: its
+// item's JSON narrowed to the mask's members (ListRequest.FieldMembers).
+// Without a mask it reads every
 // column, and each item carries every field.
 func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[Partial[T]], error) {
 	err := r.ready(ctx, s)
@@ -140,13 +385,13 @@ func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope
 	if err != nil {
 		return nil, err
 	}
-	listOptions(&list, opts)
+	reads := r.listOptions(&list, opts)
 	var mask *fieldMask
 	if req != nil && len(req.fields) > 0 {
 		mask = newFieldMask(req.fields, req.members)
 		list.Columns = r.maskColumns(req.fields, list.List.Plan())
 	}
-	page, err := r.list(ctx, list, req.expansions())
+	page, err := r.list(ctx, reads, list, req.expansions())
 	if err != nil {
 		return nil, err
 	}
@@ -154,19 +399,19 @@ func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope
 	return partial, nil
 }
 
-// list runs the composed list, which expands expand, on the resource's
-// executor and builds its page, once each resource it expands is checked
-// (checked), as the resource itself is before it composes the list: an
-// expansion reads and orders the target's rows.
-func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest, expand []listExpansion) (*filter.Page[T], error) {
+// list runs the composed list, which expands expand, on reads and builds
+// its page, once each resource it expands is checked (checked), as the
+// resource itself is before it composes the list: an expansion reads and
+// orders the target's rows.
+func (r *Resource[T]) list(ctx context.Context, reads backend.Reader, list backend.ListRequest, expand []listExpansion) (*filter.Page[T], error) {
 	for _, e := range expand {
-		err := e.exp.target.checked(ctx)
+		err := e.exp.target.checkedOn(ctx, r.exec)
 		if err != nil {
 			return nil, err
 		}
 	}
 	sink := &listSink[T]{r: r, list: list, expand: expand}
-	err := r.exec.List(ctx, list, sink)
+	err := reads.List(ctx, list, sink)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +421,8 @@ func (r *Resource[T]) list(ctx context.Context, list backend.ListRequest, expand
 
 // Facets composes a facets request (ParseFacets) under scope s, as
 // BuildFacets does, and counts the rows it matches by each facet it names;
-// nil when it names none.
+// nil when it names none. It reads on the provider's reader when it was
+// opened with one.
 func (r *resourceCore) Facets(ctx context.Context, req *ListRequest, s Scope) (map[string][]filter.FacetBucket, error) {
 	err := r.ready(ctx, s)
 	if err != nil {
@@ -186,7 +432,7 @@ func (r *resourceCore) Facets(ctx context.Context, req *ListRequest, s Scope) (m
 	if err != nil {
 		return nil, err
 	}
-	results, err := r.exec.Facets(ctx, list)
+	results, err := r.reads.Facets(ctx, list)
 	if err != nil {
 		return nil, err
 	}
@@ -194,12 +440,12 @@ func (r *resourceCore) Facets(ctx context.Context, req *ListRequest, s Scope) (m
 	return facets, nil
 }
 
-// Query runs st, a statement of the application's own over the resource's
-// table that selects Columns, in the provider's dialect, and returns its
-// rows scanned through the row contract (RowScanner). A row that fails to
-// scan yields no rows at all. A provider that runs no SQL refuses it
-// (ErrUnsupported).
-func (r *Resource[T]) Query(ctx context.Context, st Statement) ([]T, error) {
+// QueryStatement runs st, a statement of the application's own over the
+// resource's table that selects Columns, in the provider's dialect, and
+// returns its rows scanned through the row contract (RowScanner). A row
+// that fails to scan yields no rows at all. A provider that runs no SQL
+// refuses it (ErrUnsupported).
+func (r *Resource[T]) QueryStatement(ctx context.Context, st Statement) ([]T, error) {
 	err := r.provider.supports(r.table, backend.Query)
 	if err != nil {
 		return nil, err
@@ -229,8 +475,11 @@ func (r *Resource[T]) Query(ctx context.Context, st Statement) ([]T, error) {
 // Current goes first when the plan has it (SkipUnchanged, or a patch of
 // document members), locking every target; then Conflict, whose row fails
 // the update before anything is written (E2077); then Lock, which takes a
-// multi-row target's rows in key order; then Owner. A patch that changes
-// relation memberships changes them for the keys of the rows Owner returned
+// multi-row target's rows in key order; then Owner. A ByFilter target
+// that matches more rows than its MaxRows (Limits) fails the update with
+// ErrTooManyRows, and nothing is written; a target naming more keys than
+// MaxRows is refused before anything runs. A patch that changes relation
+// memberships changes them for the keys of the rows Owner returned
 // (changed, then unchanged), never the requested keys, then, for a resource
 // with computed columns (ReadExpr), reads those rows again, so a column
 // over a relation's pairs reads them as the update left them.
@@ -252,20 +501,20 @@ func (r *Resource[T]) Update(ctx context.Context, p *patch.ParsedPatch, target T
 	return updateResult, nil
 }
 
-// UpdateBatch composes rows under scope s within limits, as
-// BuildUpdateBatch does, and applies them in one transaction, held as
-// Update holds its own. On a SQL provider every chunk's Current goes first,
+// UpdateBatch composes rows under scope s within the call's limits
+// (WithLimits, over the resource's WriteLimits), as BuildUpdateBatch does,
+// and applies them in one transaction, held as Update holds its own. On a SQL provider every chunk's Current goes first,
 // locking its targets in key order, and each chunk's rows must be exactly
 // its keys (ErrUpdateBatchTargets otherwise, and nothing is written); every
 // Owner then goes. The result holds as Changed the rows the owners wrote,
 // chunk by chunk, and as Unchanged the locked rows a SkipUnchanged owner
 // left as they were.
-func (r *Resource[T]) UpdateBatch(ctx context.Context, rows []RowUpdate, s Scope, limits UpdateBatchLimits, opts ...UpdateOption) (UpdateResult[T], error) {
+func (r *Resource[T]) UpdateBatch(ctx context.Context, rows []RowUpdate, s Scope, opts ...UpdateOption) (UpdateResult[T], error) {
 	err := r.ready(ctx, s)
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}
-	req, err := r.composeBatch(rows, s, limits, opts)
+	req, err := r.composeBatch(rows, s, opts)
 	if err != nil {
 		return UpdateResult[T]{}, err
 	}
@@ -343,6 +592,34 @@ func (r *resourceCore) rulesFor(columns, documents []string) (*rowRules, error) 
 	return rulesFor, nil
 }
 
+// lockedKeys scans rows, a write's Lock's, which hold the key columns
+// alone in key order, as the keys of the rows it locked, normalized as the
+// statements bound to them bind them (normalizedKeys).
+func (r *Resource[T]) lockedKeys(rows backend.Rows) ([]core.Key, error) {
+	items, err := r.scanRowsOver(rows, r.pk, 0)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := r.normalizedKeys(items)
+	return keys, err
+}
+
+// normalizedKeys are the rows' keys, in the rows' order, normalized
+// (ownerKeys) as statements over the rows bind them; a row without a key
+// is refused (storedKey).
+func (r *Resource[T]) normalizedKeys(items []T) ([]core.Key, error) {
+	keys := make([]Key, len(items))
+	for i, item := range items {
+		k, err := r.storedKey(item)
+		if err != nil {
+			return nil, err
+		}
+		keys[i] = k
+	}
+	normalized, err := r.ownerKeys(keys)
+	return normalized, err
+}
+
 // keys are the rows' keys (Key), in the rows' order.
 func (r *Resource[T]) keys(items []T) ([]Key, error) {
 	keys := make([]Key, len(items))
@@ -356,21 +633,33 @@ func (r *Resource[T]) keys(items []T) ([]Key, error) {
 	return keys, nil
 }
 
-// ownsPlan refuses a plan r did not build: its keyset and includes name
-// another table's columns. A provider that compiles no SQL builds none
-// (ErrUnsupported).
+// ownsPlan refuses a list plan r did not build (ownsRead).
 func (r *resourceCore) ownsPlan(plan *ListPlan) error {
+	_, err := r.ownsRead(plan)
+	return err
+}
+
+// ownsRead refuses a read plan r did not build: its keyset and includes
+// name another table's columns. A provider that compiles no SQL builds none
+// (ErrUnsupported). It returns the composed read the plan compiled, its
+// includes the plan's Include.
+func (r *resourceCore) ownsRead(plan ReadPlan) (backend.ListRequest, error) {
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
-		return err
+		return backend.ListRequest{}, err
 	}
 	if plan == nil {
-		err = fmt.Errorf("quarry: %s: nil list plan", r.table)
-		return err
+		err = fmt.Errorf("quarry: %s: nil plan", r.table)
+		return backend.ListRequest{}, err
 	}
-	if plan.table != r.table {
-		err = fmt.Errorf("quarry: %s: list plan built for %q", r.table, plan.table)
-		return err
+	read := plan.read()
+	if !read.built {
+		err = fmt.Errorf("quarry: %s: nil %s plan", r.table, read.kind)
+		return backend.ListRequest{}, err
 	}
-	return nil
+	if read.table != r.table {
+		err = fmt.Errorf("quarry: %s: %s plan built for %q", r.table, read.kind, read.table)
+		return backend.ListRequest{}, err
+	}
+	return read.request, nil
 }

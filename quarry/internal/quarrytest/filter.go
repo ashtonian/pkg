@@ -53,8 +53,10 @@ func OrderRows() [][5]any {
 // self-relation, whose predicates read the orders table under an alias.
 func OrderResource(t *testing.T, p *quarry.Provider) *quarry.Resource[Order] {
 	t.Helper()
-	orders := quarry.MustNew[Order](p, "orders")
-	orders.MustRelate("children", quarry.HasMany(orders, "parent_id", quarry.Indexed()))
+	def := quarry.MustDefine[Order]("orders")
+	model := quarry.MustModel(quarry.Related(def, "children", quarry.HasMany(def, "parent_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))))
+	bound := BindModel(t, model, p)
+	orders := quarry.Of(bound, def)
 	return orders
 }
 

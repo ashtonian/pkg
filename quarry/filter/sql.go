@@ -35,7 +35,7 @@ type Dialect interface {
 	// argument and returns its placeholder, so SQL text and arguments are
 	// built together and cannot disagree in count or order. value is the
 	// parser's normalized value (see FilterParser.normalizeValue); a shape
-	// the dialect cannot evaluate is a *core.ParseError (E2115 for geo).
+	// the dialect cannot evaluate is a *core.Error (E2115 for geo).
 	// Every predicate is NULL when the field is NULL, except the NULL tests
 	// and an empty `$in` / `$nin`, so negation keeps SQL's three-valued
 	// meaning.
@@ -59,6 +59,13 @@ type Dialect interface {
 	// transaction ends — " FOR UPDATE" — or "" where the database locks
 	// writers as a whole (SQLite).
 	RowLock() string
+
+	// EstimateRows renders the statement that reads the planner's estimate
+	// of the rows query selects: one row of one column, the plan as a JSON
+	// array whose first element's "Plan" node holds the estimate as "Plan
+	// Rows" (PostgreSQL's EXPLAIN (FORMAT JSON)). False where the database
+	// has no estimate in a form it promises to keep (SQLite, CockroachDB).
+	EstimateRows(query string) (string, bool)
 
 	// PathExpr renders a JSON path's typed value: the member when it has
 	// type t's JSON kind (and shape), else NULL.
@@ -277,14 +284,16 @@ type Dialect interface {
 	// search renders a free-text search of schema's fields for query, its
 	// parameters numbered after startIdx.
 	search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error)
+	// languageSearch reports whether search renders SearchModeLanguage.
+	languageSearch() bool
 
 	// The SQL a patch writes, documented method by method where patch
 	// consumes it (patch.SQLDialect, patch.RelationDialect): a value
 	// written whole as its column takes it, a changed column's condition,
 	// written whole or by its members, an RFC 7396 merge, a native array
 	// append, a JSON document member's read, set, removal and
-	// preconditions, and the rows a pair table's insert reads when no
-	// target table holds its values.
+	// preconditions, a monotonic stamp, and the rows a pair table's
+	// insert reads when no target table holds its values.
 	AssignedParam(table, column, param string) (string, error)
 	ChangedCondition(column, expr string, t core.TypeInfo) (string, error)
 	ChangedDocumentCondition(column, doc string) (string, error)
@@ -295,7 +304,25 @@ type Dialect interface {
 	RemoveMember(doc string, member []string, bind func(any) string) (string, error)
 	HasMember(doc string, member []string, bind func(any) string) (string, error)
 	IsObject(doc string, member []string, bind func(any) string) (string, error)
+	MonotonicStamp(column, bound string, step time.Duration) (string, error)
 	RelationRows(rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error)
+	RelationPairRows(rel *core.RelationSchema, pairs []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error)
+
+	// InsertRows renders what an INSERT INTO table (columns, then a
+	// column per exprs) writes: rows, each a value per column of the type
+	// types names, in its storage form (core.StorageValue, as a patch
+	// writes it), then exprs, expressions the database evaluates for every row
+	// alike (the server's trusted SQL, such as NOW()), as a SELECT reading
+	// one bound document (PostgreSQL, CockroachDB), whose text names the
+	// columns alone, or a VALUES list of a parameter per value (SQLite).
+	// InsertParams is how many parameters it binds for rows rows of
+	// columns columns, and ReturnsInsertOrder whether the database's
+	// RETURNING reports the rows in the order InsertRows lists them, which
+	// an insert whose keys the database fills relies on to tell its rows
+	// apart.
+	InsertRows(table string, columns []string, types []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error)
+	InsertParams(columns, rows int) int
+	ReturnsInsertOrder() bool
 
 	// StoresAsText reports whether the database stores a value of type t,
 	// in a column declared no JSON type, as text a row scan decodes rather
@@ -881,7 +908,7 @@ func targetTable(rel *core.RelationSchema) string {
 }
 
 // Build walks the AST and generates a parameterized SQL WHERE clause. A
-// *core.ParseError means the request is at fault; anything the server
+// *core.Error means the request is at fault; anything the server
 // supplied that cannot be built — scope, policy, a relation's declaration,
 // a programmatic AST, the dialect — is a plain error wrapping its cause,
 // such as ErrRelatedPolicyRequired or ErrPolicyInvalid.
@@ -912,7 +939,7 @@ func (b *SQLBuilder) build(ast *FilterAST, exprs columnExprs) (*SQLResult, error
 
 	where, err := root.buildNode(s, ast.Root)
 	if err != nil {
-		pe, ok := errors.AsType[*core.ParseError](err)
+		pe, ok := errors.AsType[*core.Error](err)
 		if ok {
 			return nil, pe
 		}

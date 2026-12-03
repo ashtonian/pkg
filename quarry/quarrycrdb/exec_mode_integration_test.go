@@ -16,6 +16,7 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb/internal/crdbtest"
@@ -132,8 +133,8 @@ func mergePatch[T any](t *testing.T, r *quarry.Resource[T], body string) *quarry
 // building statements whose parameters CockroachDB would type itself. Once
 // Check has read the tables, the same call builds the typed statements,
 // which run under the simple protocol, where an untyped CITEXT array
-// compared or written fails. A relation to a table no check has read
-// refuses them again, until Check reads it.
+// compared or written fails. A resource a model binds since, related to a
+// table no check has read, is refused until Check reads it.
 func TestBuilders_RefuseTablesNoCheckHasRead(t *testing.T) {
 	config := people(t)
 	config.ConnConfig.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
@@ -164,11 +165,18 @@ func TestBuilders_RefuseTablesNoCheckHasRead(t *testing.T) {
 			if err != nil {
 				return nil, err
 			}
-			statements := []quarry.Statement{plan.Owner}
+			// One key's update locks no row first, so its owner statement
+			// binds no locked keys.
+			owner, err := plan.Owner(nil)
+			if err != nil {
+				return nil, err
+			}
+			require.NotNil(t, owner)
+			statements := []quarry.Statement{*owner}
 			return statements, nil
 		}, 1},
 		"BuildUpdateBatch": {func() ([]quarry.Statement, error) {
-			plan, err := r.BuildUpdateBatch([]quarry.RowUpdate{*tags}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+			plan, err := r.BuildUpdateBatch([]quarry.RowUpdate{*tags}, quarry.Scope{})
 			if err != nil {
 				return nil, err
 			}
@@ -200,13 +208,17 @@ func TestBuilders_RefuseTablesNoCheckHasRead(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, list[0].SQL, "::CITEXT[]", "the $in is typed")
 
-	handles := quarry.MustNew[handle](p, "handles")
-	r.MustRelate("handles", quarry.HasMany(handles, "person_id", quarry.Indexed()))
-	_, err = r.BuildList(req, quarry.Scope{})
+	peopleDef := quarry.MustDefine[person]("people")
+	model := quarry.MustModel(quarry.Related(peopleDef, "handles", quarry.HasMany(quarry.MustDefine[handle]("handles"), "person_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))))
+	bound := quarrytest.BindModel(t, model, p)
+	related := quarry.Of(bound, peopleDef)
+	relatedReq, err := related.ParseList(url.Values{filter.ParamFilter: {`{"name":{"$in":["bob","CAROL"]}}`}})
+	require.NoError(t, err)
+	_, err = related.BuildList(relatedReq, quarry.Scope{})
 	require.ErrorIs(t, err, quarry.ErrCatalogUnchecked)
 	require.ErrorContains(t, err, "quarry: people: table handles: not yet read by a catalog check")
 	require.NoError(t, p.Check(crdbtest.Context(t)))
-	_, err = r.BuildList(req, quarry.Scope{})
+	_, err = related.BuildList(relatedReq, quarry.Scope{})
 	require.NoError(t, err)
 }
 
@@ -357,10 +369,15 @@ func TestEveryExecMode_CitextAndDomainColumns(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(pool.Close)
 			p, _ := crdbtest.ProviderOn(t, pool)
-			r := quarry.MustNew[person](p, "people")
-			handles := quarry.MustNew[handle](p, "handles")
-			r.MustRelate("handles", quarry.HasMany(handles, "person_id", quarry.Indexed()))
-			r.MustRelate("mentor", quarry.BelongsTo(r, "mentor_id"))
+			people := quarry.MustDefine[person]("people")
+			handleDef := quarry.MustDefine[handle]("handles")
+			model := quarry.MustModel(
+				quarry.Related(people, "handles", quarry.HasMany(handleDef, "person_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))),
+				quarry.Related(people, "mentor", quarry.BelongsTo(people, "mentor_id", quarry.Unenforced())),
+			)
+			bound := quarrytest.BindModel(t, model, p)
+			r := quarry.Of(bound, people)
+			handles := quarry.Of(bound, handleDef)
 			for _, l := range lists {
 				t.Run(l.name, func(t *testing.T) {
 					assert.Equal(t, l.want, listIDs(t, r, l.values))
@@ -381,7 +398,7 @@ func TestEveryExecMode_CitextAndDomainColumns(t *testing.T) {
 				second := mergePatch(t, r, `{"code":"x2"}`)
 				second.Key = quarry.Key{"b"}
 				rows := []quarry.RowUpdate{*first, *second}
-				res, err := r.UpdateBatch(crdbtest.Context(t), rows, quarry.Scope{}, quarry.UpdateBatchLimits{})
+				res, err := r.UpdateBatch(crdbtest.Context(t), rows, quarry.Scope{})
 				require.NoError(t, err)
 				assert.Len(t, res.Changed, 2)
 			})
@@ -416,7 +433,10 @@ func TestEveryExecMode_CitextAndDomainColumns(t *testing.T) {
 				update := mergePatch(t, b, `{"code":"x1"}`)
 				plan, err := b.BuildUpdate(update.Patch, quarry.ByID("a"), quarry.Scope{})
 				require.NoError(t, err)
-				assert.Equal(t, 1, countRows(t, pool, plan.Owner), "a domain update")
+				owner, err := plan.Owner(nil)
+				require.NoError(t, err)
+				require.NotNil(t, owner)
+				assert.Equal(t, 1, countRows(t, pool, *owner), "a domain update")
 			})
 		})
 	}

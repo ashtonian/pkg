@@ -344,6 +344,11 @@ type PathSchema struct {
 	// an array set whole, and by Nullable), for schema discovery.
 	Bounds    core.Bounds
 	SQLColumn string
+	// Required reports a member a create or a replace body must name: a
+	// field tagged `quarry:"required"`, and in a create schema a key
+	// column the body carries (GenerateCreateSchema). A patch need not
+	// name it.
+	Required bool
 
 	// Relation is non-nil when the path patches an M2M relation rather
 	// than a scalar column. When set, BuildPatchSQL emits
@@ -430,6 +435,17 @@ func (p *PathSchema) AllowsOp(op PatchOp) bool {
 	return allowsOp
 }
 
+// RefusesClear reports whether a replace of the field p with value, written
+// whole, clears it where its operations allow no remove: value is null (a
+// typed nil pointer included), p is no relation's, and p.AllowedOps lacks
+// remove. A parser refuses such a replace (E2064); a body written whole
+// over a stored row holds it to the stored NULL instead.
+func (p *PathSchema) RefusesClear(value any) bool {
+	null := normalizeNilPointer(value) == nil
+	refuses := null && clearsStored(p, PatchOpReplace, nil, 1) && !p.AllowsOp(PatchOpRemove)
+	return refuses
+}
+
 // PatchOperation represents a validated patch operation.
 type PatchOperation struct {
 	Op   PatchOp
@@ -506,8 +522,12 @@ type ParsedPatch struct {
 	// schema is the schema the parser validated the patch against; a patch
 	// without one was not produced by a parser (ErrUnparsed).
 	schema *PatchSchema
-	// policy is the policy ApplyPatchPolicyConstraints held the patch to.
+	// policy is the policy ApplyPolicy held the patch to.
 	policy *PatchPolicyConstraints
+	// indexed reports operations a JSON Patch document's client wrote, so a
+	// refusal of one names its index; a merge patch's and a document's
+	// members are named by their path alone.
+	indexed bool
 }
 
 // ParsedFor reports whether a parser validated the patch against schema: a

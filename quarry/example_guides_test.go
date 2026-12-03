@@ -123,8 +123,17 @@ type Note struct {
 	DeletedAt  *time.Time `json:"-"           db:"deleted_at"`
 }
 
+func noteDefinition() *quarry.Definition[Note] {
+	definition := quarry.MustDefine[Note]("notes", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+	return definition
+}
+
 func noteResource(p *quarry.Provider) *quarry.Resource[Note] {
-	resource := quarry.MustNew[Note](p, "notes", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+	definition := noteDefinition()
+	resource, err := definition.Bind(p)
+	if err != nil {
+		panic(err)
+	}
 	return resource
 }
 
@@ -132,8 +141,14 @@ func noteResource(p *quarry.Provider) *quarry.Resource[Note] {
 // here tenant A's documents and B's b1. A related row is compared with the
 // tenant of the listed row it hangs from, not bound to one tenant.
 func ExampleResource_BuildList_governed() {
-	documents := quarry.MustNew[Document](onPostgres, "documents", quarry.TenantColumn("tenant_id"))
-	documents.MustRelate("notes", quarry.HasMany(noteResource(onPostgres), "document_id", quarry.Indexed()))
+	documentDefinition := quarry.MustDefine[Document]("documents", quarry.TenantColumn("tenant_id"))
+	model := quarry.MustModel(quarry.Related(documentDefinition, "notes", quarry.HasMany(noteDefinition(), "document_id", quarry.Indexed())))
+	bound, err := model.Bind(onPostgres)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	documents := quarry.Of(bound, documentDefinition)
 	eq := func(field string, v any) *filter.PolicyConstraints {
 		policy := &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Field: field, Operator: filter.OpEq, Value: v}}}
 		return policy
@@ -173,15 +188,20 @@ func ExampleSkipUnchanged_stamped() {
 		fmt.Println(err)
 		return
 	}
-	fmt.Println(plan.Owner.SQL)
-	fmt.Println(plan.Owner.Args)
 	fmt.Println(plan.Current.SQL)
 	fmt.Println(plan.Current.Args)
+	owner, err := plan.Owner([]quarry.Key{{"n1"}})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(owner.SQL)
+	fmt.Println(owner.Args)
 	// Output:
-	// UPDATE "notes" SET "rank" = $1, "title" = $2, "updated_at" = NOW(), "version" = "version" + 1 WHERE (("notes"."tenant_id" = $3 AND "notes"."deleted_at" IS NULL) AND "notes"."id" = $4) AND ("rank" IS DISTINCT FROM $1 OR "rank"::text COLLATE "C" IS DISTINCT FROM ($1)::text OR "title" IS DISTINCT FROM $2 OR "title"::text COLLATE "C" IS DISTINCT FROM ($2)::text) RETURNING "notes"."id", "notes"."tenant_id", "notes"."document_id", "notes"."title", "notes"."body", "notes"."rank", "notes"."version", "notes"."updated_at", "notes"."deleted_at"
-	// [2 Agenda t1 n1]
 	// SELECT "notes"."id", "notes"."tenant_id", "notes"."document_id", "notes"."title", "notes"."body", "notes"."rank", "notes"."version", "notes"."updated_at", "notes"."deleted_at" FROM "notes" WHERE (("notes"."tenant_id" = $1 AND "notes"."deleted_at" IS NULL) AND "notes"."id" = $2) FOR UPDATE
 	// [t1 n1]
+	// UPDATE "notes" SET "rank" = $1, "title" = $2, "updated_at" = NOW(), "version" = "version" + 1 WHERE (("notes"."tenant_id" = $3 AND "notes"."deleted_at" IS NULL) AND "notes"."id" = $4) AND ("rank" IS DISTINCT FROM $1 OR "rank"::text COLLATE "C" IS DISTINCT FROM ($1)::text OR "title" IS DISTINCT FROM $2 OR "title"::text COLLATE "C" IS DISTINCT FROM ($2)::text) AND "notes"."id" = ANY($5) RETURNING "notes"."id", "notes"."tenant_id", "notes"."document_id", "notes"."title", "notes"."body", "notes"."rank", "notes"."version", "notes"."updated_at", "notes"."deleted_at"
+	// [2 Agenda t1 n1 {n1}]
 }
 
 type Tag struct {
@@ -202,10 +222,12 @@ type Member struct {
 
 // An include returns the related pairs outright, so an includable relation
 // needs its correlation column read; QueryOnlyColumns admits a filter only.
-func ExampleResource_Relate_readColumns() {
-	teams := quarry.MustNew[Team](onPostgres, "teams")
-	members := quarry.MustNew[Member](onPostgres, "members", quarry.ReadColumns("id"), quarry.QueryOnlyColumns("team_id"))
-	fmt.Println(teams.Relate("members", quarry.HasMany(members, "team_id", quarry.Includable())))
+// The model refuses the relation with no provider.
+func ExampleNewModel_readColumns() {
+	teams := quarry.MustDefine[Team]("teams")
+	members := quarry.MustDefine[Member]("members", quarry.ReadColumns("id"), quarry.QueryOnlyColumns("team_id"))
+	_, err := quarry.NewModel(quarry.Related(teams, "members", quarry.HasMany(members, "team_id", quarry.Includable())))
+	fmt.Println(err)
 	// Output:
 	// quarry: teams: relation "members": members does not read column "team_id"
 }
@@ -262,7 +284,7 @@ func products(p *quarry.Provider) *quarry.Resource[Product] {
 		clock := time.Date(2026, 10, 14, 12, 0, 0, 0, time.UTC)
 		return clock
 	}
-	tp, err := quarry.New[Product](p, "products", quarry.ParserOptions(core.WithClock(clock)))
+	tp, err := quarry.New[Product](p, "products", quarry.WithClock(clock))
 	if err != nil {
 		panic(err)
 	}
@@ -299,7 +321,7 @@ func Example_filterOperators() {
 	// sqlite   WHERE ("products"."category" = ?1 OR NOT ("products"."price" > ?2)) ORDER BY "products"."created_at" DESC, "products"."id" DESC [books 50]
 	// {"name":{"$ilike":"%pro%"},"created_at":{"$gte":"now-7d"}}
 	// postgres WHERE ("products"."created_at" >= $1 AND "products"."name" ILIKE $2 ESCAPE '\') ORDER BY "products"."created_at" DESC, "products"."id" DESC [2026-10-07T12:00:00.000000000Z %pro%]
-	// sqlite   WHERE ("products"."created_at" >= ?1 AND "products"."name" LIKE ?2 ESCAPE '\') ORDER BY "products"."created_at" DESC, "products"."id" DESC [2026-10-07T12:00:00.000000000Z %pro%]
+	// sqlite   WHERE ("products"."created_at" >= ?1 AND quarry_fold("products"."name") LIKE ?2 ESCAPE '\') ORDER BY "products"."created_at" DESC, "products"."id" DESC [2026-10-07T12:00:00.000000000Z %pro%]
 }
 
 // Example_flatQueryParameters: field parameters (status=active,
@@ -364,7 +386,8 @@ func Example_keysetPages() {
 }
 
 // Example_countFacetsSearch: one request can also produce its total, its
-// facet counts and a full-text predicate, all over the same filter.
+// facet counts and a search predicate, all over the same filter. The search
+// matches by substring: each field ILIKE the escaped query on PostgreSQL.
 func Example_countFacetsSearch() {
 	lq, err := products(onPostgres).ListQuery()
 	if err != nil {
@@ -373,7 +396,7 @@ func Example_countFacetsSearch() {
 	res, err := lq.Build(
 		filter.ListFilter(`{"price":{"$lt":200}}`),
 		filter.ListSearch("cordless drill"),
-		filter.ListWithCount(true),
+		filter.ListWithTotal(filter.TotalExact),
 		filter.ListFacets("category"),
 	)
 	if err != nil {
@@ -383,9 +406,9 @@ func Example_countFacetsSearch() {
 	fmt.Println("count:", res.CountSQL, res.CountArgs)
 	fmt.Println("facets:", res.Facets.SQL, res.Facets.Args)
 	// Output:
-	// where: ("products"."price" < $1 AND to_tsvector('english', coalesce("products"."name", '')) @@ plainto_tsquery('english', $2)) [200 cordless drill]
-	// count: SELECT COUNT(*) FROM "products" WHERE (("products"."price" < $1) AND to_tsvector('english', coalesce("products"."name", '')) @@ plainto_tsquery('english', $2)) [200 cordless drill]
-	// facets: WITH base AS MATERIALIZED (SELECT "products"."category" AS facet__0 FROM "products" WHERE (("products"."price" < $1) AND to_tsvector('english', coalesce("products"."name", '')) @@ plainto_tsquery('english', $2))) SELECT facet_field, facet_key, facet_count FROM (SELECT 'category' AS facet_field, k AS facet_key, c AS facet_count, 0 AS facet_ord, ROW_NUMBER() OVER (ORDER BY c DESC, k COLLATE pg_c_utf8) AS facet_rank FROM (SELECT facet__0 AS k, COUNT(*) AS c FROM base WHERE facet__0 IS NOT NULL GROUP BY facet__0 ORDER BY c DESC, facet__0 COLLATE pg_c_utf8 LIMIT 10) s0) facets__ ORDER BY facet_ord, facet_rank [200 cordless drill]
+	// where: ("products"."price" < $1 AND ("products"."name" ILIKE $2 ESCAPE '\')) [200 %cordless drill%]
+	// count: SELECT COUNT(*) FROM "products" WHERE (("products"."price" < $1) AND ("products"."name" ILIKE $2 ESCAPE '\')) [200 %cordless drill%]
+	// facets: WITH base AS MATERIALIZED (SELECT "products"."category" AS facet__0 FROM "products" WHERE (("products"."price" < $1) AND ("products"."name" ILIKE $2 ESCAPE '\'))) SELECT facet_field, facet_key, facet_count FROM (SELECT 'category' AS facet_field, k AS facet_key, c AS facet_count, 0 AS facet_ord, ROW_NUMBER() OVER (ORDER BY c DESC, k COLLATE pg_c_utf8) AS facet_rank FROM (SELECT facet__0 AS k, COUNT(*) AS c FROM base WHERE facet__0 IS NOT NULL GROUP BY facet__0 ORDER BY c DESC, facet__0 COLLATE pg_c_utf8 LIMIT 10) s0) facets__ ORDER BY facet_ord, facet_rank [200 %cordless drill%]
 }
 
 // Example_relations: a many-to-many filter, a one-to-many filter through

@@ -1,11 +1,27 @@
 // Combined schema response (mirrors Go quarry.SchemaResponse).
 // This file imports from sub-packages to compose the full resource schema.
 
+import type { ResourceOperation } from "./core/types.js";
 import type { FilterSchema, SearchSchema, SortSchema } from "./filter/types.js";
-import type { PatchSchema } from "./patch/types.js";
+import type { BodySchema, PatchSchema, ReplaceBodySchema } from "./patch/types.js";
 
 /** The schema document format this client reads (Go `quarry.SchemaVersion`). */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
+
+/**
+ * Where a created row's key comes from (mirrors Go `quarry.KeySource`):
+ * the create body (`client`), the server's key generator (`generated`) or
+ * the database's defaults (`database`).
+ */
+export type KeySource = "client" | "generated" | "database";
+
+/**
+ * Whose rows a resource holds (mirrors Go `quarry.Tenancy`): each one
+ * tenant's, a request reaching its scope's tenant's rows alone (`tenant`);
+ * no tenant's, a request reaching every row (`global`); or undeclared, the
+ * server refusing a tenant-scoped request with E2122 (`none`).
+ */
+export type Tenancy = "tenant" | "global" | "none";
 
 /** Combined schema for a single resource: the server's schema document. */
 export interface ResourceSchema {
@@ -27,8 +43,25 @@ export interface ResourceSchema {
    * list ends its keyset with them. Absent for a schema registered without a key.
    */
   key?: string[];
+  /**
+   * The verbs the server serves a client for the resource, so a client or
+   * admin interface offers only those. Absent for a schema registered
+   * without a resource, and for a resource that serves none.
+   */
+  operations?: ResourceOperation[];
+  /** Where a created row's key comes from. Absent for a schema registered without a resource. */
+  key_source?: KeySource;
+  /** Whose rows the resource holds. Absent for a schema registered without a resource. */
+  tenancy?: Tenancy;
   filter?: FilterSchema;
   patch?: PatchSchema;
+  /**
+   * A create body's members. It describes the declaration whichever verbs
+   * `operations` serves; absent when the body has none.
+   */
+  create?: BodySchema;
+  /** A replace body's members: the patch paths' fields. Absent when it has none. */
+  replace?: ReplaceBodySchema;
   sort?: SortSchema;
   search?: SearchSchema;
   /**
@@ -41,6 +74,20 @@ export interface ResourceSchema {
    * without a resource, whose lists the client does not bound.
    */
   list?: ListSchema;
+  /**
+   * A multi-row write's bounds. Absent for a schema the server registered
+   * without a resource, whose writes the client does not bound.
+   */
+  write?: WriteSchema;
+}
+
+/** A resource's multi-row write bounds (mirrors Go quarry.WriteSchemaResponse). */
+export interface WriteSchema {
+  /**
+   * The most rows one write names: a create batch's rows (E2096, naming
+   * the row past it), and the keys a batch patch or delete names (E2098).
+   */
+  max_rows: number;
 }
 
 /** A resource's list bounds (mirrors Go quarry.ListSchemaResponse). A quarry

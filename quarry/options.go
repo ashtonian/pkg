@@ -12,10 +12,13 @@ import (
 type ResourceOption func(*resourceConfig)
 
 type resourceConfig struct {
-	pk                []string
-	tenant, deleted   string
+	pk              []string
+	tenant, deleted string
+	// global is Global: the rows belong to no tenant.
+	global            bool
 	pageSize, maxPage int
 	maxExpandRows     int
+	estimateThreshold int64
 	parserOpts        []core.Option
 	accepted          []string
 	read              []string
@@ -23,6 +26,24 @@ type resourceConfig struct {
 	sqlTypes          []columnType
 	readExprs         []columnExpr
 	customize         []func(Schemas) error
+	// search is the search mode SearchSubstring or SearchLanguage chose;
+	// nil keeps the generated schema's.
+	search *searchMode
+	// createdAt, updatedAt and version are the lifecycle columns.
+	createdAt, updatedAt, version string
+	keys                          keySource
+	defaults                      []columnDefault
+	uniques                       []uniqueConstraint
+	limits                        Limits
+	// operations are the verbs Operations named, and operationsNamed
+	// whether it was given: a resource without it serves every verb.
+	operations      []Operation
+	operationsNamed bool
+}
+
+// searchMode is a search's Language: empty for substring search.
+type searchMode struct {
+	language string
 }
 
 type columnType struct {
@@ -64,19 +85,33 @@ func PrimaryKey(columns ...string) ResourceOption {
 // column's field is a string, a UUID or an integer, or a pointer to or
 // nullable wrapper (core.NullWrapperOf) of one; Scope.Tenant is
 // normalized to it, and to every tenant column the resource's relations
-// reach (Relate).
+// reach (Model).
 func TenantColumn(column string) ResourceOption {
 	resourceOption := func(c *resourceConfig) { c.tenant = column }
 	return resourceOption
+}
+
+// Global declares that the resource's rows belong to no tenant, such as a
+// shared catalog's: a scope's tenant reaches every row, and binds only
+// where the resource's relations reach tenant columns. A resource that
+// declares neither Global nor TenantColumn refuses a scope that names a
+// tenant (ErrTenantUnbound), so a TenantColumn left out never drops the
+// scope's tenant silently. Define refuses Global with TenantColumn.
+func Global() ResourceOption {
+	global := func(c *resourceConfig) { c.global = true }
+	return global
 }
 
 // DeletedColumn names the soft-delete timestamp: a row is live while it is
 // NULL, so its field must hold NULL (core.IsNullableType: a pointer, slice,
 // map or interface, or a type such as sql.NullTime whose zero value writes
 // NULL and scans NULL back; an sql.Scanner with no Value, or whose zero
-// value writes a value, does not), and it is neither the key nor the tenant
-// column. Lists exclude deleted rows unless Scope.IncludeDeleted; updates
-// never reach them.
+// value writes a value, does not), it must be a timestamp, which Delete
+// stamps with the instant it deletes the row at (*time.Time,
+// sql.NullTime), and it is neither the key nor the tenant column. Lists
+// exclude deleted rows unless Scope.IncludeDeleted; updates never reach
+// them; Delete soft-deletes rows unless Hard, and Restore brings them
+// back.
 func DeletedColumn(column string) ResourceOption {
 	deletedColumn := func(c *resourceConfig) { c.deleted = column }
 	return deletedColumn
@@ -87,6 +122,23 @@ func DeletedColumn(column string) ResourceOption {
 func PageSize(def, max int) ResourceOption {
 	pageSize := func(c *resourceConfig) { c.pageSize, c.maxPage = def, max }
 	return pageSize
+}
+
+// DefaultEstimateThreshold is the estimate below which an estimated
+// total is counted exactly (EstimateThreshold).
+const DefaultEstimateThreshold = 10_000
+
+// EstimateThreshold sets the estimate below which a list asking for an
+// estimated total (include_total=estimated) is counted exactly: a small
+// population is where the planner's estimate errs most against the truth,
+// and where a count costs least. n is not negative; 0 answers every
+// estimated total with the estimate. The default is
+// DefaultEstimateThreshold. Only PostgreSQL estimates (Dialect.EstimateRows):
+// every other provider counts an estimated total exactly. ExactBelow
+// overrides it for one list.
+func EstimateThreshold(n int64) ResourceOption {
+	estimateThreshold := func(c *resourceConfig) { c.estimateThreshold = n }
+	return estimateThreshold
 }
 
 // DefaultMaxExpandRows is the most related rows one page of a list
@@ -116,7 +168,7 @@ func MaxExpandRows(n int) ResourceOption {
 // includes and facets pair. A filter, search or relation over an unread
 // column returns no values, but its matches disclose them by inference, so
 // it must be read too unless QueryOnlyColumns names it. A relation is held to
-// its target's read set as well as its owner's. New, Relate and
+// its target's read set as well as its owner's. Define, NewModel and
 // WithPaths refuse a declaration that needs another column.
 func ReadColumns(columns ...string) ResourceOption {
 	resourceOption := func(c *resourceConfig) { c.read = append(c.read, columns...) }
@@ -156,22 +208,53 @@ func ParserOptions(opts ...core.Option) ResourceOption {
 // leaves them alone; any other parameter that is neither a list parameter
 // (filter.Param*) nor a filterable field is an error (E2071). A name that is
 // a list parameter, the search parameter, or a flat filter on a request
-// field (filter.CheckAcceptedParam) is refused by New, and by Relate
+// field (filter.CheckAcceptedParam) is refused by Define, and by NewModel
 // and WithPaths for the fields they add: ParseList would skip that filter.
 func AcceptParams(names ...string) ResourceOption {
 	acceptParams := func(c *resourceConfig) { c.accepted = append(c.accepted, names...) }
 	return acceptParams
 }
 
-// Schemas are the schemas New generates from T's struct tags, as
+// SearchSubstring searches by substring, the default: a row matches when
+// one of its search fields holds the query as one string, both lowercased
+// by Unicode's simple mapping, with LIKE's metacharacters matching
+// themselves, on every provider. It has no index on SQLite or memory, which
+// scan the rows a list's filter leaves; PostgreSQL's and CockroachDB's
+// trigram index (`USING gin (<column> gin_trgm_ops)`) serves it. New
+// refuses it on a resource with no search fields.
+func SearchSubstring() ResourceOption {
+	searchSubstring := func(c *resourceConfig) { c.search = &searchMode{} }
+	return searchSubstring
+}
+
+// SearchLanguage searches by stemmed full text under the text search
+// configuration lang ("english", or schema-qualified as
+// "pg_catalog.simple"): to_tsvector @@ plainto_tsquery, every query word
+// required, on PostgreSQL and CockroachDB. New refuses it on SQLite and
+// memory (ErrUnsupported), on a resource with no search fields, and for a
+// lang that is no (schema-qualified) identifier.
+func SearchLanguage(lang string) ResourceOption {
+	searchLanguage := func(c *resourceConfig) { c.search = &searchMode{language: lang} }
+	return searchLanguage
+}
+
+// Schemas are the schemas Define generates from T's struct tags, as
 // CustomizeSchemas hands them over.
 type Schemas struct {
 	Filter *filter.ResourceSchema
 	Sort   *filter.SortSchema
 	// Search is nil when T has no search fields.
-	Search      *filter.SearchSchema
-	Patch       *patch.PatchSchema
+	Search *filter.SearchSchema
+	// Patch holds the `quarry:"patch"` fields: an update's and a replace's
+	// body.
+	Patch *patch.PatchSchema
+	// ServerPatch holds the fields a client or the server writes: Patch's,
+	// the `quarry:"create"` fields and the `quarry:"server"` fields
+	// (ParseServerMergePatch).
 	ServerPatch *patch.PatchSchema
+	// Create holds a create body's members: the `quarry:"patch"` and
+	// `quarry:"create"` fields, and the key columns under ClientKeys.
+	Create *patch.PatchSchema
 }
 
 // CustomizeSchemas changes the generated schemas while the resource is

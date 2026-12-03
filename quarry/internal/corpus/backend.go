@@ -16,12 +16,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/filter/filtertest"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
@@ -54,13 +56,18 @@ func kinds() []Kind {
 // Engine is a database a provider package runs the corpus on: what kind of
 // database it is, and how a case opens one. The corpus imports no provider
 // and no driver; the provider's TestCorpus supplies the functions, Open and
-// CallerTx on a SQL engine, OpenStore on Memory.
+// CallerTx on a SQL engine, OpenStore on Memory. A provider is opened as
+// its backend (backend.Provider), which the corpus builds the provider its
+// resources run on from (quarry.NewProvider), as the provider package's
+// own constructor does, so a case can run a request through the executor
+// itself (seam).
 type Engine struct {
 	Kind Kind
-	// Open opens a fresh database for one case, as v asks: the provider
-	// resources run on there, and a handle on the same database for the
-	// case's own statements. A variant the engine cannot honor fails t.
-	Open func(t testing.TB, v Variant) (*quarry.Provider, *sql.DB)
+	// Open opens a fresh database for one case, as v asks: the backend of
+	// the provider resources run on there, and a handle on the same
+	// database for the case's own statements. A variant the engine cannot
+	// honor fails t.
+	Open func(t testing.TB, v Variant) (backend.Provider, *sql.DB)
 	// CallerTx runs fn in a transaction of the application's own begun on
 	// conn, as the provider takes one (quarrysql.Tx, quarrypgx.Tx), whose
 	// statements are reported to dbtest.OnStatement's hook. query reads the
@@ -69,9 +76,9 @@ type Engine struct {
 	// error is returned.
 	CallerTx func(ctx context.Context, conn *sql.Conn, fn func(tx *quarry.Tx, query func(stmt string) ([]string, error)) error) error
 	// OpenStore opens a fresh Memory database for one case, as v asks: the
-	// provider resources run on there, and the database's own tables, which
-	// the case's fixtures are written to.
-	OpenStore func(t testing.TB, v Variant) (*quarry.Provider, Store)
+	// backend of the provider resources run on there, and the database's
+	// own tables, which the case's fixtures are written to.
+	OpenStore func(t testing.TB, v Variant) (backend.Provider, Store)
 	// SimpleQuery runs query over PostgreSQL's simple protocol on conn and
 	// returns the first column of each row as text: args written into the
 	// text as literals by the driver, or, with none, the text as written,
@@ -116,10 +123,24 @@ type Variant struct {
 	// connections; 0 for the pool's default. SQLite's in-memory database
 	// is one connection whatever it says.
 	MaxConns int32
-	// CatalogTimeout bounds each read of the catalog by the PostgreSQL
-	// and CockroachDB providers (quarrypgx.CatalogTimeout,
+	// CatalogTimeout bounds each read of the catalog by the SQL providers
+	// (quarrysql.CatalogTimeout, quarrypgx.CatalogTimeout,
 	// quarrycrdb.CatalogTimeout); 0 for their default.
 	CatalogTimeout time.Duration
+	// SkipCatalogCheck opens a SQL provider that reads no constraint
+	// (quarrysql.SkipCatalogCheck, quarrypgx.SkipCatalogCheck,
+	// quarrycrdb.SkipCatalogCheck).
+	SkipCatalogCheck bool
+	// RequireTenancy opens a provider that refuses a resource declaring
+	// neither TenantColumn nor Global (quarrysql.RequireTenancy,
+	// quarrypgx.RequireTenancy, quarrycrdb.RequireTenancy,
+	// quarrymem.RequireTenancy).
+	RequireTenancy bool
+	// Reader opens a SQL provider with a reader handle on the same
+	// database, one that refuses every write (quarrysql.Reader on a
+	// query_only pool of a WAL file, quarrypgx.Reader and quarrycrdb.Reader
+	// on a pool of default_transaction_read_only sessions).
+	Reader bool
 }
 
 // sqlStateError is a database error that carries its SQLSTATE code, as
@@ -206,22 +227,36 @@ func (b sqlBackend) open(t testing.TB) (*quarry.Provider, *sql.DB) {
 // by settle (quarrysql.SettleTimeout, quarrypgx.SettleTimeout).
 func (b sqlBackend) openSettling(t testing.TB, settle time.Duration) (*quarry.Provider, *sql.DB) {
 	t.Helper()
+	s := b.openSeam(t, settle)
+	return s.p, s.db
+}
+
+// openSeam opens a fresh database on b, each statement that settles an
+// update bounded by settle: the provider resources run on there, built
+// from the engine's backend, the executor under it, and a handle for the
+// test's own statements.
+func (b sqlBackend) openSeam(t testing.TB, settle time.Duration) *seam {
+	t.Helper()
+	var p backend.Provider
+	var db *sql.DB
 	if b.engine == Memory {
-		require.False(t, b.variant.PostGIS || len(b.variant.SessionParams) > 0, "the memory engine has no PostGIS server or session parameters")
-		p, store := b.opener.OpenStore(t, b.variant)
-		db := storeDB(t, store)
-		return p, db
+		require.False(t, b.variant.PostGIS || len(b.variant.SessionParams) > 0 || b.variant.Reader, "the memory engine has no PostGIS server, session parameters or reader")
+		var store Store
+		p, store = b.opener.OpenStore(t, b.variant)
+		db = storeDB(t, store)
+	} else {
+		v := b.variant
+		v.Settle = settle
+		switch d := b.dialect.(type) {
+		case filter.PostgresDialect:
+			v.Collation, v.ContainmentMaxValues = d.Collation, d.ContainmentMaxValues
+		case filter.CockroachDialect:
+			v.ContainmentMaxValues = d.ContainmentMaxValues
+		}
+		p, db = b.opener.Open(t, v)
 	}
-	v := b.variant
-	v.Settle = settle
-	switch d := b.dialect.(type) {
-	case filter.PostgresDialect:
-		v.Collation, v.ContainmentMaxValues = d.Collation, d.ContainmentMaxValues
-	case filter.CockroachDialect:
-		v.ContainmentMaxValues = d.ContainmentMaxValues
-	}
-	provider, db := b.opener.Open(t, v)
-	return provider, db
+	s := newSeam(p, db)
+	return s
 }
 
 // typed is b compiling for its dialect typed by the catalog of every table
@@ -234,16 +269,29 @@ func (b sqlBackend) typed(t testing.TB, db *sql.DB) sqlBackend {
 	if b.opener.ReadCatalog == nil {
 		return b
 	}
+	catalog := b.catalog(t, db)
+	d, ok := b.dialect.WithCatalog(catalog).(sqlDialect)
+	require.True(t, ok, "%T typed by a catalog marshals values", b.dialect)
+	b.dialect = d
+	return b
+}
+
+// catalog is the catalog of every table in db, as the engine reads it
+// (Engine.ReadCatalog), which types a request a case hands an executor
+// itself (backend.ListRequest.Catalog); nil for an engine whose dialect
+// needs none.
+func (b sqlBackend) catalog(t testing.TB, db *sql.DB) core.Catalog {
+	t.Helper()
+	if b.opener.ReadCatalog == nil {
+		return nil
+	}
 	ctx := t.Context()
 	conn, err := db.Conn(ctx)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, conn.Close()) }()
 	catalog, err := b.opener.ReadCatalog(ctx, conn)
 	require.NoError(t, err)
-	d, ok := b.dialect.WithCatalog(catalog).(sqlDialect)
-	require.True(t, ok, "%T typed by a catalog marshals values", b.dialect)
-	b.dialect = d
-	return b
+	return catalog
 }
 
 // postgresFamily reports whether b reads PostgreSQL's SQL and holds each
@@ -327,6 +375,12 @@ func sessionParams(engine Kind, params map[string]string) sqlBackendOption {
 // observing reports every stage of the provider b opens to o.
 func observing(o quarry.Observer) sqlBackendOption {
 	backendOption := func(b *sqlBackend) { b.variant.Observer = o }
+	return backendOption
+}
+
+// reading opens a SQL provider with a read-only reader handle (Variant.Reader).
+func reading() sqlBackendOption {
+	backendOption := func(b *sqlBackend) { b.variant.Reader = true }
 	return backendOption
 }
 
@@ -525,6 +579,32 @@ type sqlTable struct {
 	name    string
 	columns []sqlColumn
 	key     []string
+	// unique are the table's unique constraints, created on a SQL engine
+	// (CONSTRAINT name UNIQUE), held on Memory by the resources that
+	// declare them (quarry.Unique).
+	unique []sqlUnique
+	// foreign are the table's foreign keys, created on a SQL engine
+	// (CONSTRAINT name FOREIGN KEY), whose ON DELETE the has-many
+	// relations that reach the table carry out on Memory
+	// (quarry.OnDelete).
+	foreign []sqlForeign
+}
+
+// sqlUnique is a unique constraint of a fixture table.
+type sqlUnique struct {
+	name    string
+	columns []string
+}
+
+// sqlForeign is a foreign key of a fixture table: its columns reference
+// the referenced columns of references, paired in order, and onDelete is
+// its ON DELETE action, the SQL words.
+type sqlForeign struct {
+	name       string
+	columns    []string
+	references string
+	referenced []string
+	onDelete   string
 }
 
 // holding is table with its column name declared as columnType on engine.
@@ -650,6 +730,13 @@ func (b sqlBackend) create(t testing.TB, db *sql.DB, tables ...sqlTable) {
 		}
 		if len(table.key) > 0 {
 			defs = append(defs, "PRIMARY KEY ("+b.quoteIdents(table.key)+")")
+		}
+		for _, u := range table.unique {
+			defs = append(defs, "CONSTRAINT "+b.dialect.QuoteIdent(u.name)+" UNIQUE ("+b.quoteIdents(u.columns)+")")
+		}
+		for _, fk := range table.foreign {
+			defs = append(defs, "CONSTRAINT "+b.dialect.QuoteIdent(fk.name)+" FOREIGN KEY ("+b.quoteIdents(fk.columns)+") REFERENCES "+
+				b.dialect.QuoteIdent(fk.references)+" ("+b.quoteIdents(fk.referenced)+") ON DELETE "+fk.onDelete)
 		}
 		stmt := "CREATE TABLE " + b.dialect.QuoteIdent(table.name) + " (" + strings.Join(defs, ", ") + ")"
 		if b.engine == Cockroach {
@@ -855,11 +942,20 @@ func sortedIDs[T any, K cmp.Ordered](items []T, id func(T) K) []K {
 	return out
 }
 
-// listPage lists req under s on r's provider (Resource.List).
+// listPage lists req under s on r's provider (Resource.List). A page that
+// carries its total is held to Count of the same request under the same
+// scope, which is the list's total alone.
 func listPage[T any](t testing.TB, r *quarry.Resource[T], req *quarry.ListRequest, s quarry.Scope) *filter.Page[T] {
 	t.Helper()
 	page, err := r.List(t.Context(), req, s)
 	require.NoError(t, err)
+	if page.PageInfo.TotalCount == nil {
+		return page
+	}
+	count, err := r.Count(t.Context(), req, s)
+	require.NoError(t, err)
+	total := quarry.RowCount{N: *page.PageInfo.TotalCount, Estimated: page.PageInfo.TotalCountEstimated}
+	assert.Equal(t, total, count, "Count of the list's request is its total")
 	return page
 }
 

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"runtime/debug"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,35 +17,43 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/backend"
 )
 
-// A resource declares its columns' types in its struct tags, and a database
-// with a catalog (PostgreSQL, CockroachDB) declares them in the schema the
-// application created. Where the two disagree a statement can run and
-// answer wrongly: a database enum orders its values by its labels, so a
-// resource that does not declare the enum, or declares other labels,
-// orders, seeks and compares cursors by an order the database does not
-// keep. The provider checks each resource against the catalog once
-// (Provider.Check, or the resource's first request) and caches the verdict
-// for the resource's life.
+// A resource declares its columns' types in its struct tags and its unique
+// constraints in its options, and a SQL database declares both in the
+// schema the application's migrations created. Where the two disagree a
+// statement can run and answer wrongly: a database enum orders its values
+// by its labels, so a resource that does not declare the enum, or declares
+// other labels, orders, seeks and compares cursors by an order the
+// database does not keep; and a write's violation of a unique constraint
+// is named by the declared constraint, which the database must hold. The
+// provider checks each resource against the catalog once (Provider.Check,
+// or the resource's first request) and caches the verdict for the
+// resource's life.
 
 // Check checks what the resources built on the provider declare of their
 // columns against the database's catalog, as database/sql's Ping checks a
-// connection: call it in main once every resource is built and related,
-// and before serving, so a declaration the schema contradicts fails
+// connection: call it in main once every resource is bound, and before
+// serving, so a declaration the schema contradicts fails
 // startup rather than a request. It reads the catalog for every resource
-// no read has answered yet — one built since the last Check, or given a
-// relation since (Resource.Relate) — in one statement, bounded by the
+// no read has answered yet — one built since the last Check — in one
+// statement, bounded by the
 // provider's catalog timeout, and returns nil when every resource built
 // on the provider agrees with it. It refuses, with an
 // *EnumMismatchError, a column of a resource's table or of a relation's
 // whose values the database declares an enum, directly or through a
 // domain, and the resource declares no enum (storage:"enum"); one the
 // resource declares an enum the database's column is not; and one whose
-// labels differ from the database's in members or order. A refusal is
-// cached: the resource is refused for its life, by every Check and every
-// request of it, and the catalog is not read again for it.
+// labels differ from the database's in members or order. It refuses, with
+// a *DeclarationError, a unique constraint the resource declares (Unique)
+// that no unique index of its table holds under its name and over its
+// columns; a provider opened with SkipCatalogCheck (quarrysql, quarrypgx,
+// quarrycrdb) reads no constraint and judges none. A refusal is cached:
+// the resource is refused for its life, by every Check and every request
+// of it, and the catalog is not read again for it.
 //
 // What is not a verdict is not cached, and the next Check or request
-// reads again: a table the catalog lacks (ErrTableNotFound), and a read
+// reads again: a table the catalog lacks (ErrTableNotFound), a column a
+// table lacks that the resource's statements name (ErrColumnNotFound),
+// which would fail each statement naming it, and a read
 // that fails, a timeout, a lost connection or a catalog the database's
 // role may not read, which is a *StatementError of the catalog stage
 // (StageCatalog), reported to the provider's observer as a stage of
@@ -62,9 +71,12 @@ import (
 // the read goes on for the others. The read keeps the starting ctx's
 // values, so the observer sees its ids and trace. The verdict is
 // the catalog's when it was read, so a schema change the resources must
-// see takes a restart, as a change of provider does. A provider whose
-// database quarry reads no catalog of (SQLite, memory) checks nothing, and
-// Check returns nil.
+// see takes a restart, as a change of provider does. SQLite declares no
+// column type a resource could contradict, so its check finds the tables
+// and their columns, comparing names as SQLite does, ignoring ASCII case,
+// and judges the unique constraints and foreign keys alone. The memory
+// provider holds its tables itself, checks nothing, and Check returns
+// nil; so does a SQLite provider opened with quarrysql.SkipCatalogCheck.
 //
 // tables are tables no resource names whose columns statements compare,
 // a policy's membership lookup tables (filter.PolicyConstraints.LookupTables):
@@ -86,16 +98,31 @@ func (p *Provider) Check(ctx context.Context, tables ...string) error {
 	return checked
 }
 
-// checked is the resource's verdict (Provider.Check): nil once the catalog
-// agrees with it, which is one atomic load on every request after the
-// first; on a request before it, the resource's check, read or awaited.
+// checked is the resource's verdict (Provider.Check) for a request on its
+// executor (checkedOn).
 func (r *resourceCore) checked(ctx context.Context) error {
+	err := r.checkedOn(ctx, r.exec)
+	return err
+}
+
+// checkedOn is the resource's verdict for a request on exec: nil once the
+// catalog agrees with it, which is one atomic load on every request after
+// the first; on a request before it, the resource's check, read in the
+// transaction exec runs in when the provider reads it there
+// (backend.CatalogReader, awaitIn), or read on the database and awaited
+// otherwise (await).
+func (r *resourceCore) checkedOn(ctx context.Context, exec backend.Executor) error {
 	if r.check == nil {
 		return nil
 	}
 	v := r.check.verdict.Load()
 	if v != nil {
 		return v.refusal
+	}
+	reader, inTx := exec.(backend.CatalogReader)
+	if inTx {
+		err := r.check.catalog.awaitIn(ctx, r.check, reader)
+		return err
 	}
 	err := r.check.catalog.await(ctx, r.check)
 	return err
@@ -189,7 +216,7 @@ func (c *catalog) awaitTables(ctx context.Context, subject string, tables []stri
 	claim, flights := c.claimTables(tables)
 	if claim.started != nil {
 		readCtx := context.WithoutCancel(ctx)
-		go c.read(readCtx, claim.started)
+		go c.read(readCtx, claim.started, c.reader)
 	}
 	err := c.wait(ctx, claim)
 	if err != nil {
@@ -366,7 +393,7 @@ func (c *catalog) await(ctx context.Context, rc *resourceCheck) error {
 		claim := c.claim(rc)
 		if claim.started != nil {
 			readCtx := context.WithoutCancel(ctx)
-			go c.read(readCtx, claim.started)
+			go c.read(readCtx, claim.started, c.reader)
 		}
 		err := c.wait(ctx, claim)
 		if err != nil {
@@ -383,6 +410,52 @@ func (c *catalog) await(ctx context.Context, rc *resourceCheck) error {
 			return failed
 		}
 	}
+}
+
+// awaitIn answers rc's check for a request in a transaction whose provider
+// reads the catalog there (backend.CatalogReader): reader reads it in the
+// transaction, under ctx, for this caller alone. The read neither waits
+// for a read on the database nor is waited for by another caller, so a
+// transaction holding the connection a read on the database waits for
+// (SQLite's one) never waits for that read; and the transaction is the
+// caller's, so the read ends with its ctx. Its verdict is cached as any
+// read's is.
+func (c *catalog) awaitIn(ctx context.Context, rc *resourceCheck, reader backend.CatalogReader) error {
+	for {
+		f := c.claimOwn(rc)
+		if f == nil {
+			v := rc.verdict.Load()
+			return v.refusal
+		}
+		c.read(ctx, f, reader)
+		if f.panicked != nil {
+			panic(f.panicked)
+		}
+		claim := catalogClaim{checks: []*resourceCheck{rc}, flights: map[*resourceCheck]*catalogFlight{rc: f}}
+		again, err := c.answer(claim)
+		if !again {
+			return err
+		}
+		ended := ctx.Err()
+		if ended != nil {
+			failed := c.awaitFailed(rc, ended)
+			return failed
+		}
+	}
+}
+
+// claimOwn is a read answering rc's check that no other caller waits for
+// (awaitIn); nil once a verdict answers it.
+func (c *catalog) claimOwn(rc *resourceCheck) *catalogFlight {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	verdict := rc.verdict.Load()
+	if verdict != nil {
+		return nil
+	}
+	f := &catalogFlight{covers: map[*resourceCheck]uint64{rc: rc.declared}, done: make(chan struct{}), pending: map[*resourceCheck]error{}}
+	f.name()
+	return f
 }
 
 // wait waits for the reads claim is answered by, the one it started
@@ -498,15 +571,16 @@ func (f *catalogFlight) name() {
 	f.tables = slices.Compact(f.tables)
 }
 
-// read reads the catalog of the tables f names, in one statement under
-// ctx, and answers each check f covers from it (settle). A panic in the
+// read reads the catalog of the tables f names through reader, in one
+// round trip under ctx, and answers each check f covers from it (settle).
+// A panic in the
 // read, an observer's, settles f as it unwinds with a *CatalogPanicError
 // holding the panic's value and this goroutine's stack, so every caller
 // waiting on f returns it at once, and the caller that started f panics
 // with it while it waits (wait), or, once that caller has left, this
 // goroutine does: no caller remains to receive it, and a panic is never
 // swallowed.
-func (c *catalog) read(ctx context.Context, f *catalogFlight) {
+func (c *catalog) read(ctx context.Context, f *catalogFlight, reader backend.CatalogReader) {
 	settled := false
 	defer func() {
 		if settled {
@@ -517,16 +591,16 @@ func (c *catalog) read(ctx context.Context, f *catalogFlight) {
 			// runtime.Goexit, which no recover stops: nothing to raise, but
 			// no caller may wait on f for an answer it will never get.
 			ended := fmt.Errorf("quarry: %s: reading the catalog: %w", c.provider, ErrStagePanicked)
-			c.settle(f, nil, ended, nil)
+			c.settle(f, backend.CatalogRead{}, ended, nil)
 			return
 		}
 		panicked := &CatalogPanicError{Provider: c.provider, Value: value, Stack: debug.Stack()}
-		raise := c.settle(f, nil, panicked, panicked)
+		raise := c.settle(f, backend.CatalogRead{}, panicked, panicked)
 		if raise {
 			panic(panicked)
 		}
 	}()
-	read, err := c.reader.ReadCatalog(ctx, f.table, f.tables)
+	read, err := reader.ReadCatalog(ctx, f.table, f.tables)
 	if err != nil && f.table == "" {
 		// The stage's failure names no table: name the provider.
 		err = fmt.Errorf("quarry: %s: %w", c.provider, err)
@@ -545,11 +619,11 @@ func (c *catalog) read(ctx context.Context, f *catalogFlight) {
 // panicked is the read's panic, nil for none, and err then; raise reports
 // that the caller that started f has left, so the read's goroutine must
 // raise it.
-func (c *catalog) settle(f *catalogFlight, read core.Catalog, err error, panicked *CatalogPanicError) (raise bool) {
+func (c *catalog) settle(f *catalogFlight, read backend.CatalogRead, err error, panicked *CatalogPanicError) (raise bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err == nil {
-		merged := c.columns.Load().Merged(read)
+		merged := c.columns.Load().Merged(read.Columns)
 		c.columns.Store(&merged)
 	}
 	for _, table := range f.tables {
@@ -558,7 +632,9 @@ func (c *catalog) settle(f *catalogFlight, read core.Catalog, err error, panicke
 		}
 	}
 	for check, declared := range f.covers {
-		check.flight = nil
+		if check.flight == f {
+			check.flight = nil
+		}
 		if err != nil || check.declared != declared {
 			continue
 		}
@@ -615,10 +691,22 @@ func (c *catalog) answer(claim catalogClaim) (again bool, err error) {
 }
 
 // checkSubject is what a resource's check reads and judges: the tables its
-// statements name, and the columns among them whose types it declares.
+// statements name, the columns of them they name, the
+// unique constraints it declares of its own table, what deleting its
+// rows does to its has-many relations' rows, and the rows its rows name.
 type checkSubject struct {
+	table string
+	// tenant is the table's tenant column, "" for none.
+	tenant  string
 	tables  []checkedTable
 	columns []checkedColumn
+	unique  []backend.Unique
+	// children are the resource's has-many relations, by field, whose
+	// OnDelete the foreign keys of their tables hold.
+	children map[string]*core.RelationSchema
+	// parents are its belongs-to relations, whose foreign keys its table
+	// holds, or holds none of when Unenforced.
+	parents []backend.Reference
 }
 
 // checkedTable is a table a resource's statements name: its own, or a
@@ -628,9 +716,9 @@ type checkedTable struct {
 	relation string
 }
 
-// checkedColumn is a column a resource's check judges: one of its table's,
-// or of the table of the relation field relation, and the enum the
-// resource declares of it, nil for none.
+// checkedColumn is a column a resource's statements name, which its check
+// finds and judges: one of its table's, or of the table of the relation
+// field relation, and the enum the resource declares of it, nil for none.
 type checkedColumn struct {
 	relation string
 	table    string
@@ -643,7 +731,7 @@ type checkedColumn struct {
 // an expression, and the key columns of each relation's pair or target
 // table, which its statements compare and order by.
 func checkSubjectOf(desc *backend.Resource) checkSubject {
-	var s checkSubject
+	s := checkSubject{table: desc.Table, tenant: desc.Tenant, unique: desc.Unique, parents: desc.References}
 	computed := map[string]bool{}
 	if desc.Schema != nil {
 		for _, c := range desc.Schema.Computed {
@@ -658,7 +746,14 @@ func checkSubjectOf(desc *backend.Resource) checkSubject {
 	}
 	relations := maps.Collect(desc.Relations())
 	for _, name := range slices.Sorted(maps.Keys(relations)) {
-		s.addRelation(name, relations[name])
+		rel := relations[name]
+		s.addRelation(name, rel)
+		if rel.Kind == core.HasMany {
+			if s.children == nil {
+				s.children = map[string]*core.RelationSchema{}
+			}
+			s.children[name] = rel
+		}
 	}
 	return s
 }
@@ -695,11 +790,12 @@ func (s *checkSubject) addTable(table, relation string) {
 }
 
 // judge is the verdict read, the catalog, gives the check of resource's
-// subject s; or, when the catalog lacks a table s names, why it gives none.
-func (s checkSubject) judge(resource string, read core.Catalog) (*checkVerdict, error) {
+// subject s; or, when the catalog lacks a table or a column s names, why
+// it gives none: a migration may yet create it.
+func (s checkSubject) judge(resource string, read backend.CatalogRead) (*checkVerdict, error) {
 	var missing []error
 	for _, t := range s.tables {
-		_, ok := read[t.name]
+		_, ok := read.Columns[t.name]
 		if ok {
 			continue
 		}
@@ -711,9 +807,9 @@ func (s checkSubject) judge(resource string, read core.Catalog) (*checkVerdict, 
 	}
 	var refusals []error
 	for _, c := range s.columns {
-		declared, ok := read[c.table][c.column]
+		declared, ok := read.Column(c.table, c.column)
 		if !ok {
-			// A column the table lacks fails the statements that name it.
+			missing = append(missing, c.notFound(resource))
 			continue
 		}
 		mismatch := c.mismatch(resource, declared)
@@ -721,8 +817,320 @@ func (s checkSubject) judge(resource string, read core.Catalog) (*checkVerdict, 
 			refusals = append(refusals, mismatch)
 		}
 	}
+	if len(missing) > 0 {
+		notFound := errors.Join(missing...)
+		return nil, notFound
+	}
+	constraints, judged := read.Constraints[s.table]
+	if judged {
+		for _, u := range s.unique {
+			refusal := uniqueRefusal(resource, s.table, u, constraints.Unique)
+			if refusal != nil {
+				refusals = append(refusals, refusal)
+			}
+		}
+	}
+	for _, field := range slices.Sorted(maps.Keys(s.children)) {
+		refusal := onDeleteRefusal(resource, s.table, s.tenant, field, s.children[field], read)
+		if refusal != nil {
+			refusals = append(refusals, refusal)
+		}
+	}
+	for _, ref := range s.parents {
+		refusal := referenceRefusal(resource, s.table, s.tenant, ref, read)
+		if refusal != nil {
+			refusals = append(refusals, refusal)
+		}
+	}
 	verdict := &checkVerdict{refusal: errors.Join(refusals...)}
 	return verdict, nil
+}
+
+// onDeleteRefusal is the *DeclarationError of rel's OnDelete, the rule of
+// resource's has-many field on table owner, declared or the default, that
+// the foreign keys read found of rel's JoinTable do not carry out; nil
+// when they do, or when read judged no constraint of the table. A foreign
+// key references the owner when it references owner's rel.OwnerColumns
+// from rel.SourceColumns, paired in any order, and, when both tables are
+// tenant-scoped, may pair the related table's tenant column with the
+// owner's (ownerTenant) beside them. Restrict, Cascade and SetNull need
+// one, on a connection that enforces it, whose ON DELETE is the rule's:
+// NO ACTION or RESTRICT, CASCADE, SET NULL. Orphan needs none the
+// connection enforces from the relation's columns, whatever else it
+// pairs, since any would act on the rows.
+func onDeleteRefusal(resource, owner, ownerTenant, field string, rel *core.RelationSchema, read backend.CatalogRead) error {
+	constraints, judged := read.Constraints[rel.JoinTable]
+	if !judged {
+		return nil
+	}
+	ownerColumns := rel.OwnerColumns()
+	tenantColumns, tenantReferenced := withTenantPair(rel.SourceColumns, ownerColumns, rel.TenantColumn, ownerTenant)
+	var references, covering []backend.ForeignKey
+	for _, fk := range constraints.Foreign {
+		if fk.Referenced != owner || !coversPairs(fk.Columns, fk.ReferencedColumns, rel.SourceColumns, ownerColumns) {
+			continue
+		}
+		covering = append(covering, fk)
+		declared := samePairs(fk.Columns, fk.ReferencedColumns, rel.SourceColumns, ownerColumns)
+		tenanted := samePairs(fk.Columns, fk.ReferencedColumns, tenantColumns, tenantReferenced)
+		if declared || tenanted {
+			references = append(references, fk)
+		}
+	}
+	declared := fmt.Sprintf("OnDelete(%s) of relation %q", deleteRuleName(rel.OnDelete), field)
+	if !rel.OnDeleteDeclared {
+		declared += " (the default)"
+	}
+	refusal := &DeclarationError{Resource: resource, Table: rel.JoinTable, Declared: declared}
+	orphans := rel.OnDelete == core.DeleteOrphan
+	switch {
+	case orphans && (len(covering) == 0 || read.ForeignKeysUnenforced):
+		return nil
+	case orphans:
+		refusal.Database = "its foreign key " + describeForeignKeys(covering)
+		return refusal
+	case len(references) == 0:
+		refusal.Database = fmt.Sprintf("no foreign key of its references %s (%s) from (%s); OnDelete(Orphan) declares a relation the schema enforces none of",
+			owner, strings.Join(ownerColumns, ", "), strings.Join(rel.SourceColumns, ", "))
+		return refusal
+	case read.ForeignKeysUnenforced:
+		refusal.Database = "the connection enforces no foreign key (PRAGMA foreign_keys is off)"
+		return refusal
+	}
+	for _, fk := range references {
+		if carriesOut(rel.OnDelete, fk.OnDelete) {
+			return nil
+		}
+	}
+	refusal.Database = "its foreign key " + describeForeignKeys(references)
+	return refusal
+}
+
+// referenceRefusal is the *DeclarationError of ref, a belongs-to of
+// resource's table owner, whose tenant column is ownerTenant, that the
+// foreign keys read found of owner do not hold; nil when they do, or when
+// read judged no constraint of the table. An enforced reference needs a
+// foreign key the connection enforces that references ref.Table's
+// Referenced columns from its Columns, paired in any order, and pairs the
+// tenant columns too when the reference holds the tenant (ref.Tenant),
+// so the schema refuses what the memory provider refuses; without the
+// inverse has-many, whose OnDelete judges its ON DELETE, it must restrict
+// a delete, as the memory provider does. An Unenforced reference needs
+// none the connection enforces from its columns, whatever else it pairs,
+// since any would refuse a write.
+func referenceRefusal(resource, owner, ownerTenant string, ref backend.Reference, read backend.CatalogRead) error {
+	constraints, judged := read.Constraints[owner]
+	if !judged {
+		return nil
+	}
+	columns, referenced := withTenantPair(ref.Columns, ref.Referenced, ownerTenant, ref.Tenant)
+	var references, covering, toTable []backend.ForeignKey
+	for _, fk := range constraints.Foreign {
+		if fk.Referenced != ref.Table {
+			continue
+		}
+		toTable = append(toTable, fk)
+		if !coversPairs(fk.Columns, fk.ReferencedColumns, ref.Columns, ref.Referenced) {
+			continue
+		}
+		covering = append(covering, fk)
+		if samePairs(fk.Columns, fk.ReferencedColumns, columns, referenced) {
+			references = append(references, fk)
+		}
+	}
+	declared := fmt.Sprintf("BelongsTo(%s, %s) of relation %q", ref.Table, quotedList(ref.Columns), ref.Relation)
+	if !ref.Enforced {
+		declared = fmt.Sprintf("BelongsTo(%s, %s, Unenforced()) of relation %q", ref.Table, quotedList(ref.Columns), ref.Relation)
+	}
+	refusal := &DeclarationError{Resource: resource, Table: owner, Declared: declared}
+	switch {
+	case !ref.Enforced && (len(covering) == 0 || read.ForeignKeysUnenforced):
+		return nil
+	case !ref.Enforced:
+		refusal.Database = "its foreign key " + describeForeignKeys(covering) + "; Unenforced declares a relation the schema enforces no foreign key of"
+		return refusal
+	case len(references) == 0:
+		refusal.Database = fmt.Sprintf("no foreign key of it references %s (%s) from (%s)", ref.Table, strings.Join(referenced, ", "), strings.Join(columns, ", "))
+		if len(toTable) > 0 {
+			refusal.Database += "; its foreign key " + describeForeignKeys(toTable)
+		}
+		return refusal
+	case read.ForeignKeysUnenforced:
+		refusal.Database = "the connection enforces no foreign key (PRAGMA foreign_keys is off)"
+		return refusal
+	case ref.Inverse:
+		return nil
+	}
+	for _, fk := range references {
+		if carriesOut(core.DeleteRestrict, fk.OnDelete) {
+			return nil
+		}
+	}
+	refusal.Database = "its foreign key " + describeForeignKeys(references) + "; a delete of a row it names is restricted unless a has-many over its columns declares the OnDelete the key carries out"
+	return refusal
+}
+
+// withTenantPair is columns paired with referenced, and tenant with
+// referencedTenant when both are set and not paired already: a foreign
+// key that holds a reference within one tenant.
+func withTenantPair(columns, referenced []string, tenant, referencedTenant string) ([]string, []string) {
+	if tenant == "" || referencedTenant == "" {
+		return columns, referenced
+	}
+	for i, c := range columns {
+		if c == tenant && referenced[i] == referencedTenant {
+			return columns, referenced
+		}
+	}
+	withColumns := append(slices.Clone(columns), tenant)
+	withReferenced := append(slices.Clone(referenced), referencedTenant)
+	return withColumns, withReferenced
+}
+
+// coversPairs reports whether columns paired with referenced, a foreign
+// key's, hold every pair of from and to, in any order, and perhaps others.
+func coversPairs(columns, referenced, from, to []string) bool {
+	if len(columns) != len(referenced) {
+		return false
+	}
+	pairs := make(map[[2]string]bool, len(columns))
+	for i, c := range columns {
+		pairs[[2]string{c, referenced[i]}] = true
+	}
+	for i, c := range from {
+		if !pairs[[2]string{c, to[i]}] {
+			return false
+		}
+	}
+	return true
+}
+
+// describeForeignKeys are fks as a DeclarationError names them, joined.
+func describeForeignKeys(fks []backend.ForeignKey) string {
+	described := make([]string, len(fks))
+	for i, fk := range fks {
+		described[i] = describeForeignKey(fk)
+	}
+	joined := strings.Join(described, ", its foreign key ")
+	return joined
+}
+
+// deleteRuleName is rule as OnDelete's argument is written.
+func deleteRuleName(rule core.DeleteRule) string {
+	switch rule {
+	case core.DeleteRestrict:
+		return "Restrict"
+	case core.DeleteCascade:
+		return "Cascade"
+	case core.DeleteSetNull:
+		return "SetNull"
+	case core.DeleteOrphan:
+		return "Orphan"
+	}
+	name := rule.String()
+	return name
+}
+
+// carriesOut reports whether a foreign key ON DELETE action, its SQL
+// words, does what rule declares. No action leaves the rows as Orphan
+// does.
+func carriesOut(rule core.DeleteRule, action string) bool {
+	switch rule {
+	case core.DeleteRestrict:
+		restricts := action == "NO ACTION" || action == "RESTRICT"
+		return restricts
+	case core.DeleteCascade:
+		cascades := action == "CASCADE"
+		return cascades
+	case core.DeleteSetNull:
+		setsNull := action == "SET NULL"
+		return setsNull
+	}
+	return false
+}
+
+// samePairs reports whether columns paired with referenced, a foreign
+// key's, are the pairs of from and to, in any order.
+func samePairs(columns, referenced, from, to []string) bool {
+	if len(columns) != len(from) || len(referenced) != len(to) || len(columns) != len(referenced) {
+		return false
+	}
+	pairs := make(map[[2]string]bool, len(columns))
+	for i, c := range columns {
+		pairs[[2]string{c, referenced[i]}] = true
+	}
+	for i, c := range from {
+		if !pairs[[2]string{c, to[i]}] {
+			return false
+		}
+	}
+	same := len(pairs) == len(from)
+	return same
+}
+
+// describeForeignKey is a foreign key as a DeclarationError names it: its
+// name, when it has one, its columns, what it references and its ON
+// DELETE action.
+func describeForeignKey(fk backend.ForeignKey) string {
+	described := "(" + strings.Join(fk.Columns, ", ") + ") REFERENCES " + fk.Referenced + " (" + strings.Join(fk.ReferencedColumns, ", ") + ") ON DELETE " + fk.OnDelete
+	if fk.Name != "" {
+		described = fk.Name + " " + described
+	}
+	return described
+}
+
+// uniqueRefusal is the *DeclarationError of u, a unique constraint
+// resource declares of table, when no index of indexes, table's unique
+// indexes, holds it: one over its columns, in any order, named as it is or
+// unnamed (UniqueIndex.Name); nil when one does.
+func uniqueRefusal(resource, table string, u backend.Unique, indexes []backend.UniqueIndex) error {
+	for _, index := range indexes {
+		named := index.Name == "" || index.Name == u.Name
+		if named && backend.SameColumns(index.Columns, u.Columns) {
+			return nil
+		}
+	}
+	declared := fmt.Sprintf("Unique(%q, %s)", u.Name, quotedList(u.Columns))
+	held := make([]string, len(indexes))
+	var database string
+	for i, index := range indexes {
+		held[i] = describeIndex(index)
+		if index.Name != "" && index.Name == u.Name {
+			database = "its unique index " + u.Name + " is over (" + strings.Join(index.Columns, ", ") + ")"
+		}
+	}
+	if database == "" && len(held) == 0 {
+		database = "it holds no unique index"
+	}
+	if database == "" {
+		database = "no unique index of its holds it; it holds " + strings.Join(held, ", ")
+	}
+	err := &DeclarationError{Resource: resource, Table: table, Declared: declared, Database: database}
+	return err
+}
+
+// describeIndex is a unique index as a DeclarationError names it: its
+// name, when it has one, and its columns, the key's marked.
+func describeIndex(index backend.UniqueIndex) string {
+	columns := "(" + strings.Join(index.Columns, ", ") + ")"
+	described := columns
+	if index.Name != "" {
+		described = index.Name + " " + columns
+	}
+	if index.Primary {
+		described += ", the key"
+	}
+	return described
+}
+
+// quotedList is names as Go writes them in a call's arguments.
+func quotedList(names []string) string {
+	quoted := make([]string, len(names))
+	for i, name := range names {
+		quoted[i] = strconv.Quote(name)
+	}
+	joined := strings.Join(quoted, ", ")
+	return joined
 }
 
 // tableNotFound is ErrTableNotFound for t, a table resource's statements
@@ -736,10 +1144,25 @@ func tableNotFound(resource string, t checkedTable) error {
 	return err
 }
 
+// notFound is ErrColumnNotFound for c, a column resource's statements
+// name.
+func (c checkedColumn) notFound(resource string) error {
+	if c.relation == "" {
+		err := fmt.Errorf("quarry: %s: table %s: column %s: %w", resource, c.table, c.column, ErrColumnNotFound)
+		return err
+	}
+	err := fmt.Errorf("quarry: %s: relation %s: table %s: column %s: %w", resource, c.relation, c.table, c.column, ErrColumnNotFound)
+	return err
+}
+
 // mismatch is the *EnumMismatchError of c, a column of resource's, when
 // what the resource declares of it disagrees with declared, the catalog's
-// type of it; nil when they agree.
+// type of it; nil when they agree, or when the catalog declares no type
+// a resource could contradict (SQLite's).
 func (c checkedColumn) mismatch(resource string, declared core.CatalogColumn) error {
+	if declared.Type == "" {
+		return nil
+	}
 	if c.enum == nil && !declared.Enum {
 		return nil
 	}

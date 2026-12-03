@@ -70,7 +70,7 @@ func applyPatchOptions(parsed *patch.ParsedPatch, opts []PatchOption) (*patch.Pa
 	for _, o := range opts {
 		o(&cfg)
 	}
-	err := patch.ApplyPatchPolicyConstraints(parsed, cfg.policy, cfg.subject)
+	err := patch.ApplyPolicy(parsed, cfg.policy, cfg.validators...)
 	if err != nil {
 		return nil, err
 	}
@@ -122,16 +122,29 @@ func (r *Resource[T]) ApplyPatch(body []byte, target T, opts ...PatchOption) (T,
 	return applyPatch, err
 }
 
-// PatchOption configures optional behavior for patch parsing.
+// PatchOption configures a patch or create body's parse: the policy and
+// the request's validators it is held to (patch.ApplyPolicy).
 type PatchOption func(*patchOptConfig)
 
 type patchOptConfig struct {
-	policy  *patch.PatchPolicyConstraints
-	subject *patch.PolicySubject
+	policy     *patch.PatchPolicyConstraints
+	validators []patch.PatchValidator
 }
 
-// WithPatchPolicy sets policy constraints for patch validation.
-func WithPatchPolicy(pc *patch.PatchPolicyConstraints, subject *patch.PolicySubject) PatchOption {
-	patchOption := func(c *patchOptConfig) { c.policy = pc; c.subject = subject }
+// WithPatchConstraints holds the parsed operations to pc: its forbidden
+// paths, value constraints and validators. A later WithPatchConstraints
+// replaces an earlier one.
+func WithPatchConstraints(pc *patch.PatchPolicyConstraints) PatchOption {
+	patchOption := func(c *patchOptConfig) { c.policy = pc }
+	return patchOption
+}
+
+// WithPatchValidators holds every parsed operation to validators, after
+// the policy's own (WithPatchConstraints): a request's checks, each
+// closing over the application's identity of the caller. Repeated, it
+// adds to the validators in order. A nil validator fails the parse as a
+// server error.
+func WithPatchValidators(validators ...patch.PatchValidator) PatchOption {
+	patchOption := func(c *patchOptConfig) { c.validators = append(c.validators, validators...) }
 	return patchOption
 }

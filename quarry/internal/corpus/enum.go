@@ -16,6 +16,7 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
 // levelKeyed is a row keyed by a level, a label of a database enum
@@ -137,7 +138,7 @@ func enumKeys(t *testing.T, engine Engine) {
 				require.NoError(t, err)
 				rows = append(rows, quarry.RowUpdate{Key: quarry.Key{key}, Patch: patched})
 			}
-			result, err := res.UpdateBatch(t.Context(), rows, quarry.Scope{}, quarry.UpdateBatchLimits{}, quarry.SkipUnchanged())
+			result, err := res.UpdateBatch(t.Context(), rows, quarry.Scope{}, quarry.SkipUnchanged())
 			require.NoError(t, err)
 			written := map[string]int64{}
 			for _, r := range result.Changed {
@@ -158,9 +159,12 @@ func enumKeys(t *testing.T, engine Engine) {
 		}
 		t.Run("relations", func(t *testing.T) {
 			tickets(t, "kw_tickets", "kw_ticket_levels")
-			owners := quarry.MustNew[levelTicket](p, "kw_tickets")
-			levels := quarry.ManyToMany(res, quarry.Through("kw_ticket_levels", "ticket_id", "level"), quarry.Indexed(), quarry.Includable(), quarry.Facetable())
-			require.NoError(t, owners.Relate("levels", levels))
+			ownersDef := quarry.MustDefine[levelTicket]("kw_tickets")
+			levelsDef := quarry.MustDefine[levelKeyed]("kw_levels", quarry.PrimaryKey("key"))
+			levels := quarry.ManyToMany(levelsDef, quarry.Through("kw_ticket_levels", "ticket_id", "level"), quarry.Indexed(), quarry.Includable(), quarry.Facetable())
+			model := quarry.MustModel(quarry.Related(ownersDef, "levels", levels))
+			bound := quarrytest.BindModel(t, model, p)
+			owners := quarry.Of(bound, ownersDef)
 			relatedLevels(t, owners, func(r levelTicket) int64 { return r.ID }, wantLevels, wantBuckets)
 		})
 		t.Run("tag relations", func(t *testing.T) {

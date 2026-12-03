@@ -1,0 +1,401 @@
+{
+  "schema": {
+    "version": 2,
+    "resource": "conf_writes",
+    "revision": "f90b3aa9b4f4bc7a535768b1635105b2",
+    "key": [
+      "id"
+    ],
+    "operations": [
+      "list",
+      "facets",
+      "get",
+      "create",
+      "replace",
+      "update",
+      "delete"
+    ],
+    "key_source": "client",
+    "tenancy": "none",
+    "filter": {
+      "fields": {
+        "id": {
+          "name": "id",
+          "data_type": "string",
+          "operators": [
+            "eq",
+            "gt",
+            "lt",
+            "gte",
+            "lte",
+            "in"
+          ],
+          "indexed": true,
+          "writable": [
+            "create"
+          ]
+        }
+      }
+    },
+    "patch": {
+      "paths": {
+        "/log": {
+          "allowed_ops": [
+            "array_append"
+          ],
+          "data_type": "array",
+          "nullable": true,
+          "elem": "string"
+        },
+        "/name": {
+          "allowed_ops": [
+            "replace"
+          ],
+          "data_type": "string",
+          "max_length": 8
+        },
+        "/note": {
+          "allowed_ops": [
+            "replace",
+            "remove"
+          ],
+          "data_type": "string",
+          "nullable": true
+        },
+        "/pin": {
+          "allowed_ops": [
+            "replace"
+          ],
+          "data_type": "string",
+          "nullable": true
+        },
+        "/rank": {
+          "allowed_ops": [
+            "replace"
+          ],
+          "data_type": "int",
+          "minimum": "0",
+          "maximum": "9",
+          "number_kind": "int32"
+        },
+        "/status": {
+          "allowed_ops": [
+            "replace"
+          ],
+          "data_type": "string",
+          "enum_values": [
+            "open",
+            "closed"
+          ]
+        },
+        "/tags": {
+          "allowed_ops": [
+            "replace",
+            "add",
+            "remove"
+          ],
+          "data_type": "array",
+          "nullable": true,
+          "elem": "string",
+          "relation": true
+        }
+      },
+      "max_operations": 50,
+      "max_relation_values": 1000
+    },
+    "create": {
+      "fields": {
+        "id": {
+          "data_type": "string",
+          "required": true
+        },
+        "kind": {
+          "data_type": "string",
+          "nullable": true
+        },
+        "name": {
+          "data_type": "string",
+          "max_length": 8,
+          "required": true
+        },
+        "note": {
+          "data_type": "string",
+          "nullable": true
+        },
+        "pin": {
+          "data_type": "string",
+          "nullable": true
+        },
+        "rank": {
+          "data_type": "int",
+          "minimum": "0",
+          "maximum": "9",
+          "number_kind": "int32"
+        },
+        "status": {
+          "data_type": "string",
+          "enum_values": [
+            "open",
+            "closed"
+          ],
+          "default": "open"
+        },
+        "tags": {
+          "data_type": "array",
+          "nullable": true,
+          "elem": "string",
+          "relation": true
+        }
+      },
+      "refused": [
+        "log",
+        "score",
+        "secret",
+        "seen"
+      ],
+      "max_relation_values": 1000
+    },
+    "replace": {
+      "fields": {
+        "name": {
+          "data_type": "string",
+          "max_length": 8,
+          "required": true
+        },
+        "note": {
+          "data_type": "string",
+          "nullable": true
+        },
+        "pin": {
+          "data_type": "string",
+          "nullable": true,
+          "required": true
+        },
+        "rank": {
+          "data_type": "int",
+          "minimum": "0",
+          "maximum": "9",
+          "number_kind": "int32",
+          "required": true
+        },
+        "status": {
+          "data_type": "string",
+          "enum_values": [
+            "open",
+            "closed"
+          ],
+          "default": "open"
+        },
+        "tags": {
+          "data_type": "array",
+          "nullable": true,
+          "elem": "string",
+          "relation": true
+        }
+      },
+      "refused": [
+        "score"
+      ],
+      "max_relation_values": 1000,
+      "held": [
+        "id",
+        "kind",
+        "log",
+        "secret",
+        "seen"
+      ]
+    },
+    "mask": {
+      "fields": [
+        "id",
+        "kind",
+        "log",
+        "name",
+        "note",
+        "pin",
+        "rank",
+        "score",
+        "secret",
+        "seen",
+        "status",
+        "tags"
+      ]
+    },
+    "list": {
+      "default_page_size": 50,
+      "max_page_size": 1000,
+      "max_expand_rows": 500
+    },
+    "write": {
+      "max_rows": 3
+    }
+  },
+  "cases": [
+    {
+      "name": "the_row_as_read",
+      "input": {
+        "id": "w1",
+        "name": "a",
+        "status": "open",
+        "rank": 1,
+        "note": null,
+        "pin": null,
+        "kind": "k",
+        "secret": null,
+        "seen": 0,
+        "tags": [
+          "t1"
+        ],
+        "log": [
+          "e"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "writable_members_alone",
+      "input": {
+        "name": "a",
+        "status": "closed",
+        "rank": 1,
+        "note": "n",
+        "pin": "p",
+        "tags": []
+      },
+      "valid": true
+    },
+    {
+      "name": "left_out_writable_members_reset",
+      "input": {
+        "name": "a",
+        "rank": 1,
+        "pin": null
+      },
+      "valid": true
+    },
+    {
+      "name": "null_relation_empties_it",
+      "input": {
+        "name": "a",
+        "rank": 1,
+        "pin": null,
+        "tags": null
+      },
+      "valid": true
+    },
+    {
+      "name": "err_required_left_out",
+      "input": {
+        "rank": 1,
+        "pin": null
+      },
+      "valid": false,
+      "errorCode": "E2090"
+    },
+    {
+      "name": "err_value_member_left_out",
+      "input": {
+        "name": "a",
+        "pin": null
+      },
+      "valid": false,
+      "errorCode": "E2090"
+    },
+    {
+      "name": "err_member_that_takes_no_clear_left_out",
+      "input": {
+        "name": "a",
+        "rank": 1
+      },
+      "valid": false,
+      "errorCode": "E2090"
+    },
+    {
+      "name": "err_unstored_member",
+      "input": {
+        "name": "a",
+        "rank": 1,
+        "pin": null,
+        "score": 1
+      },
+      "valid": false,
+      "errorCode": "E2091"
+    },
+    {
+      "name": "err_unknown_member",
+      "input": {
+        "name": "a",
+        "rank": 1,
+        "pin": null,
+        "colour": "red"
+      },
+      "valid": false,
+      "errorCode": "E2076"
+    },
+    {
+      "name": "err_enum",
+      "input": {
+        "id": "w1",
+        "name": "a",
+        "status": "busy",
+        "rank": 1,
+        "note": null,
+        "pin": null,
+        "kind": "k",
+        "secret": null,
+        "seen": 0,
+        "tags": [
+          "t1"
+        ]
+      },
+      "valid": false,
+      "errorCode": "E2077"
+    },
+    {
+      "name": "err_int_max",
+      "input": {
+        "id": "w1",
+        "name": "a",
+        "status": "open",
+        "rank": 10,
+        "note": null,
+        "pin": null,
+        "kind": "k",
+        "secret": null,
+        "seen": 0,
+        "tags": [
+          "t1"
+        ]
+      },
+      "valid": false,
+      "errorCode": "E2077"
+    },
+    {
+      "name": "err_maxlen",
+      "input": {
+        "id": "w1",
+        "name": "abcdefghi",
+        "status": "open",
+        "rank": 1,
+        "note": null,
+        "pin": null,
+        "kind": "k",
+        "secret": null,
+        "seen": 0,
+        "tags": [
+          "t1"
+        ]
+      },
+      "valid": false,
+      "errorCode": "E2077"
+    },
+    {
+      "name": "err_not_an_object",
+      "input": [
+        "w1"
+      ],
+      "valid": false,
+      "errorCode": "E2086"
+    }
+  ]
+}

@@ -51,48 +51,75 @@ func pageShape(data []byte) (string, error) {
 	return "", nil
 }
 
-// patchShape is a patch's answer: an updated array, which an answer that
-// updated nothing holds empty.
-func patchShape(data []byte) (string, error) {
-	var answer struct {
-		Updated kind `json:"updated"`
-	}
-	err := json.Unmarshal(data, &answer)
+// arrayAnswer is the shape of an answer whose member name is an array:
+// lacks when it is not.
+func arrayAnswer(data []byte, name, lacks string) (string, error) {
+	var members map[string]kind
+	err := json.Unmarshal(data, &members)
 	if err != nil {
 		return "", err
 	}
-	if answer.Updated != '[' {
-		return "the patch answer has no updated array", nil
+	if members[name] != '[' {
+		return lacks, nil
 	}
 	return "", nil
 }
 
-// facetsShape is a facets answer: its facets, when present, an object.
-func facetsShape(data []byte) (string, error) {
-	var answer struct {
-		Facets kind `json:"facets"`
-	}
-	err := json.Unmarshal(data, &answer)
+// patchShape is the answer of a patch, a replace or a restore: an updated
+// array, which an answer that updated nothing holds empty.
+func patchShape(data []byte) (string, error) {
+	lacks, err := arrayAnswer(data, "updated", "the patch answer has no updated array")
+	return lacks, err
+}
+
+// createShape is a create's answer: a created array.
+func createShape(data []byte) (string, error) {
+	lacks, err := arrayAnswer(data, "created", "the create answer has no created array")
+	return lacks, err
+}
+
+// deleteShape is a delete's answer: a deleted array, which an answer that
+// deleted nothing holds empty.
+func deleteShape(data []byte) (string, error) {
+	lacks, err := arrayAnswer(data, "deleted", "the delete answer has no deleted array")
+	return lacks, err
+}
+
+// rowShape is a get's answer: a JSON object, the row.
+func rowShape(data []byte) (string, error) {
+	var members map[string]json.RawMessage
+	err := json.Unmarshal(data, &members)
 	if err != nil {
 		return "", err
 	}
-	if answer.Facets != 0 && answer.Facets != '{' {
-		return "the facets answer's facets is not an object", nil
+	if members == nil {
+		return "the answer is null, not a row", nil
+	}
+	return "", nil
+}
+
+// facetsShape is a list for no rows that asked for facets: a page whose
+// facets is an object.
+func facetsShape(data []byte) (string, error) {
+	lacks, err := pageShape(data)
+	if lacks != "" || err != nil {
+		return lacks, err
+	}
+	var answer struct {
+		Facets kind `json:"facets"`
+	}
+	err = json.Unmarshal(data, &answer)
+	if err != nil {
+		return "", err
+	}
+	if answer.Facets != '{' {
+		return "the page has no facets object", nil
 	}
 	return "", nil
 }
 
 // schemaListShape is the schema list's answer: a schemas array.
 func schemaListShape(data []byte) (string, error) {
-	var list struct {
-		Schemas kind `json:"schemas"`
-	}
-	err := json.Unmarshal(data, &list)
-	if err != nil {
-		return "", err
-	}
-	if list.Schemas != '[' {
-		return "the schema list has no schemas array", nil
-	}
-	return "", nil
+	lacks, err := arrayAnswer(data, "schemas", "the schema list has no schemas array")
+	return lacks, err
 }

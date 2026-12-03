@@ -18,18 +18,18 @@ type constrainedPatch struct {
 	Values []string `json:"values" quarry:"patch" enum:"a,b" maxitems:"2"`
 }
 
-func constraintParseErrors(err error) []*core.ParseError {
+func constraintCodedErrors(err error) []*core.Error {
 	joined, ok := err.(interface{ Unwrap() []error })
 	if ok {
-		var out []*core.ParseError
+		var out []*core.Error
 		for _, child := range joined.Unwrap() {
-			out = append(out, constraintParseErrors(child)...)
+			out = append(out, constraintCodedErrors(child)...)
 		}
 		return out
 	}
-	parsed, ok := errors.AsType[*core.ParseError](err)
+	parsed, ok := errors.AsType[*core.Error](err)
 	if ok {
-		parseErrors := []*core.ParseError{parsed}
+		parseErrors := []*core.Error{parsed}
 		return parseErrors
 	}
 	return nil
@@ -47,9 +47,9 @@ func TestDeclaredConstraintFailures(t *testing.T) {
 				_, err = patch.NewParser(schema, nil).Parse([]byte(`[{"op":"replace","path":"/mode","value":"invalid"},{"op":"replace","path":"/title","value":"long"},{"op":"replace","path":"/values","value":["bad","worse","a"]}]`))
 			}
 			require.Error(t, err)
-			failures := constraintParseErrors(err)
+			failures := constraintCodedErrors(err)
 			require.Len(t, failures, 5)
-			var first *core.ParseError
+			var first *core.Error
 			require.ErrorAs(t, err, &first)
 			assert.Same(t, failures[0], first)
 			assert.Equal(t, "/mode", first.Path)
@@ -88,7 +88,7 @@ func TestDeclaredConstraintLimits(t *testing.T) {
 		t.Run(tc.body, func(t *testing.T) {
 			parsed, err := patch.ParseMergePatch([]byte(tc.body), schema, nil)
 			assert.Nil(t, parsed)
-			var failure *core.ParseError
+			var failure *core.Error
 			require.ErrorAs(t, err, &failure)
 			assert.Equal(t, "E2077", failure.Code)
 			var constraint *patch.ConstraintError

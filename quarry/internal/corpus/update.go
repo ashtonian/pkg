@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strconv"
@@ -27,7 +25,6 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
-	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
 
 func mergePatchMapKeys(t *testing.T, engine Engine) {
@@ -74,6 +71,12 @@ func updateMembers(t *testing.T, engine Engine) {
 	runOn(t, engine, runMemberUpdates)
 }
 
+// filteredAttrs is a row of gadget_attrs a filter reaches by its key.
+type filteredAttrs struct {
+	ID    int64          `json:"id"    db:"id"    quarry:"filter"`
+	Attrs map[string]any `json:"attrs" db:"attrs" quarry:"patch"`
+}
+
 // runMemberUpdates updates gadgets' documents member by member through
 // BuildUpdate and the dialect's executor: the rows equal what
 // ApplyValidatedPatch makes of them, and a patch a target row's document
@@ -115,6 +118,33 @@ func runMemberUpdates(t *testing.T, b sqlBackend) {
 		return jsonOf
 	}
 
+	// A filter target's rows count against its bound once: the rows
+	// Current reads, then the rows Owner writes, each apart, so a member
+	// patch (its preconditions sent with Current) over as many rows as
+	// the bound is served.
+	t.Run("a filter's rows count once against its bound", func(t *testing.T) {
+		r := setup(t)
+		filtered, err := quarry.New[filteredAttrs](r.Provider(), "gadget_attrs", quarry.CustomizeSchemas(func(s quarry.Schemas) error {
+			err := s.Patch.AddPath("/attrs/**", &patch.PathSchema{
+				AllowedOps: []patch.PatchOp{patch.PatchOpReplace},
+				DataType:   core.FieldTypeAny, SQLColumn: "attrs",
+			})
+			return err
+		}))
+		require.NoError(t, err)
+		parsed, err := filtered.ParsePatch([]byte(`[{"op":"replace","path":"/attrs/color","value":"red"}]`))
+		require.NoError(t, err)
+		pf, err := filtered.ParseFilter(`{"id":{"$in":[1,2]}}`)
+		require.NoError(t, err)
+		bound := quarry.WithLimits(quarry.Limits{MaxRows: 2})
+		res, err := filtered.Update(t.Context(), parsed, quarry.ByFilter(pf), quarry.Scope{}, bound)
+		require.NoError(t, err)
+		assert.Len(t, res.Changed, 2)
+		res, err = filtered.Update(t.Context(), parsed, quarry.ByFilter(pf), quarry.Scope{}, bound, quarry.SkipUnchanged())
+		require.NoError(t, err)
+		assert.Len(t, res.Unchanged, 2, "a write that changes nothing reads its rows once too")
+	})
+
 	t.Run("members written in one statement", func(t *testing.T) {
 		r := setup(t)
 		parsed, err := r.ParsePatch([]byte(`[{"op":"replace","path":"/attrs/color","value":"red"},{"op":"add","path":"/attrs/n/size","value":{"w":2}},{"op":"remove","path":"/attrs/old"}]`))
@@ -146,8 +176,8 @@ func runMemberUpdates(t *testing.T, b sqlBackend) {
 			parsed, err := r.ParsePatch([]byte(tc.ops))
 			require.NoError(t, err)
 			_, err = applyUpdate(t, r, false, parsed, tc.target, quarry.Scope{})
-			pe, ok := errors.AsType[*core.ParseError](err)
-			require.True(t, ok, "%v is no ParseError", err)
+			pe, ok := errors.AsType[*core.Error](err)
+			require.True(t, ok, "%v is no Error", err)
 			assert.Equal(t, core.CodePatchValueInvalid.String(), pe.Code)
 			require.NotNil(t, pe.Index)
 			assert.Equal(t, tc.unmet, *pe.Index)
@@ -155,8 +185,8 @@ func runMemberUpdates(t *testing.T, b sqlBackend) {
 			assert.JSONEq(t, jsonOf(t, rows), jsonOf(t, stored(t, r)), "no row is written")
 
 			_, err = r.ApplyValidatedPatch(parsed, rows[tc.failing])
-			memory, ok := errors.AsType[*core.ParseError](err)
-			require.True(t, ok, "ApplyValidatedPatch: %v is no ParseError", err)
+			memory, ok := errors.AsType[*core.Error](err)
+			require.True(t, ok, "ApplyValidatedPatch: %v is no Error", err)
 			assert.Equal(t, pe.Code, memory.Code)
 			assert.Equal(t, *pe.Index, *memory.Index)
 		})
@@ -215,7 +245,7 @@ func runPathPatches(t *testing.T, b sqlBackend) {
 	assert.Equal(t, []string{"b"}, ids(`{"settings.level":5}`), "another row is untouched")
 
 	_, err = r.ParseMergePatch([]byte(`{"settings":{"bogus":1}}`))
-	var pe *core.ParseError
+	var pe *core.Error
 	require.ErrorAs(t, err, &pe, "a member the type does not declare is refused, not stored")
 }
 
@@ -240,7 +270,7 @@ func typedMergePatchPreservesSiblings(t *testing.T, engine Engine) {
 
 // runTypedMergePatch serves the merge patches the TypeScript SDK's typed
 // calls send (sdk/ts/src/patch/types.test.ts) as a quarry server does:
-// quarryhttp.ParsePatch reads the body, BuildUpdate and the dialect's
+// ParsePatchRequest reads the body, BuildUpdate and the dialect's
 // executor write it. A partial document changes the members it names and
 // keeps its siblings, in the row the update returns, in the stored row and
 // in ApplyValidatedPatch alike. null removes a member the document may
@@ -273,7 +303,7 @@ func runTypedMergePatch(t *testing.T, b sqlBackend) {
 				column[string]("id").required(), column[mergePrefs]("prefs").required(),
 			}}, [][]any{{initial.ID, string(stored)}})
 
-			parsed, err := quarryhttp.ParsePatch(sdkPatchRequest(t, tc.body), r)
+			parsed, err := parseSDKPatch(r, tc.body)
 			require.NoError(t, err)
 			res, err := applyUpdate(t, r, false, parsed, quarry.ByID(initial.ID), quarry.Scope{})
 			require.NoError(t, err)
@@ -296,21 +326,19 @@ func runTypedMergePatch(t *testing.T, b sqlBackend) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			provider, _ := b.open(t)
-			_, err := quarryhttp.ParsePatch(sdkPatchRequest(t, tc.body), resource(t, provider))
-			pe, ok := errors.AsType[*core.ParseError](err)
-			require.True(t, ok, "%v is no ParseError", err)
+			_, err := parseSDKPatch(resource(t, provider), tc.body)
+			pe, ok := errors.AsType[*core.Error](err)
+			require.True(t, ok, "%v is no Error", err)
 			assert.Equal(t, core.CodePatchValueInvalid.String(), pe.Code)
 		})
 	}
 }
 
-// sdkPatchRequest is the request the SDK's patch sends: body as its JSON
+// parseSDKPatch reads body as r reads the patch the SDK sends: a JSON
 // Merge Patch, Content-Type application/json.
-func sdkPatchRequest(t *testing.T, body string) *http.Request {
-	t.Helper()
-	r := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/merge_prefs/one", strings.NewReader(body))
-	r.Header.Set("Content-Type", "application/json")
-	return r
+func parseSDKPatch(r *quarry.Resource[mergePrefsRow], body string) (*patch.ParsedPatch, error) {
+	parsed, err := r.ParsePatchRequest("application/json", strings.NewReader(body))
+	return parsed, err
 }
 
 func updateBatchDatabase(t *testing.T, engine Engine) {
@@ -323,22 +351,23 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 	r := quarrytest.UpdateBatchResource(t, provider)
 	if b.engine != Memory {
 		jsonType := b.columnType(core.TypeInfo{Type: core.FieldTypeJSON})
-		dbtest.Exec(t, db, `CREATE TABLE batch_rows (id BIGINT PRIMARY KEY,tenant_id TEXT NOT NULL,reference TEXT CHECK(reference <> 'refused'),version BIGINT NOT NULL,meta `+jsonType+` NOT NULL,updated_at TEXT NOT NULL,deleted_at TEXT)`,
+		timestampType := b.columnType(core.TypeInfo{Type: core.FieldTypeTimestamp})
+		dbtest.Exec(t, db, `CREATE TABLE batch_rows (id BIGINT PRIMARY KEY,tenant_id TEXT NOT NULL,reference TEXT CHECK(reference <> 'refused'),version BIGINT NOT NULL,meta `+jsonType+` NOT NULL,updated_at TEXT NOT NULL,deleted_at `+timestampType+`)`,
 			`CREATE TABLE batch_tags (row_id BIGINT NOT NULL, tag_id TEXT NOT NULL, tenant_id TEXT NOT NULL, PRIMARY KEY (row_id, tag_id, tenant_id))`)
 	}
 	table := sqlTable{name: "batch_rows", key: []string{"id"}, columns: []sqlColumn{
 		column[int64]("id").required(), column[string]("tenant_id").required(), column[*string]("reference"), column[int64]("version").required(),
-		column[map[string]any]("meta").required(), column[string]("updated_at").required(), column[*string]("deleted_at"),
+		column[map[string]any]("meta").required(), column[string]("updated_at").required(), column[*time.Time]("deleted_at"),
 	}}
 	var seeds [][]any
 	for id := int64(1); id <= 42; id++ {
 		tenant := "t1"
-		var deleted *string
+		var deleted *time.Time
 		if id == 41 {
 			tenant = "t2"
 		}
 		if id == 42 {
-			deleted = new("deleted")
+			deleted = new(time.Date(2026, time.November, 1, 0, 0, 0, 0, time.UTC))
 		}
 		seeds = append(seeds, []any{id, tenant, fmt.Sprintf("old-%d", id), int64(3), `{"value":"old","count":9}`, "old", deleted})
 	}
@@ -358,16 +387,15 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 		}
 		requests = append(requests, quarry.RowUpdate{Key: quarry.Key{id}, Patch: quarrytest.UpdateBatchPatch(t, r, raw), Policy: updateBatchVersion(3)})
 	}
-	opts := []quarry.UpdateOption{quarry.SkipUnchanged(), quarry.Stamp("updated_at", stamp), quarry.Increment("version")}
-	limits := quarry.UpdateBatchLimits{MaxParameters: 40}
+	opts := []quarry.UpdateOption{quarry.SkipUnchanged(), quarry.Stamp("updated_at", stamp), quarry.Increment("version"), quarry.WithLimits(quarry.Limits{MaxParameters: 40})}
 	if b.engine != Memory {
 		quarrytest.Checked(t, r.Provider())
-		plan, err := r.BuildUpdateBatch(requests, quarry.Scope{Tenant: "t1"}, limits, opts...)
+		plan, err := r.BuildUpdateBatch(requests, quarry.Scope{Tenant: "t1"}, opts...)
 		require.NoError(t, err)
 		require.Greater(t, len(plan.Chunks), 1)
 		require.Less(t, len(plan.Chunks), len(requests))
 	}
-	res, err := r.UpdateBatch(t.Context(), requests, quarry.Scope{Tenant: "t1"}, limits, opts...)
+	res, err := r.UpdateBatch(t.Context(), requests, quarry.Scope{Tenant: "t1"}, opts...)
 	require.NoError(t, err)
 	require.Len(t, res.Changed, 38)
 	for _, row := range res.Changed {
@@ -406,7 +434,7 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 		{"server-stamp-owns-value", `{"reference":"stamp-conflict","meta":{"value":"stamp-control"}}`, "server-stamp", 4, 3, quarry.StampSQL("reference", "'server-stamp'")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{test.key}, Patch: quarrytest.UpdateBatchPatch(t, r, test.raw)}}, quarry.Scope{Tenant: "t1"}, quarry.UpdateBatchLimits{}, test.opt)
+			res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{test.key}, Patch: quarrytest.UpdateBatchPatch(t, r, test.raw)}}, quarry.Scope{Tenant: "t1"}, test.opt)
 			if test.name == "server-stamp-owns-value" && !b.supports(DatabaseStamps) {
 				require.ErrorIs(t, err, quarry.ErrUnsupported, "the memory provider evaluates no StampSQL")
 				return
@@ -430,7 +458,10 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 			res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{
 				{Key: quarry.Key{int64(1)}, Patch: quarrytest.UpdateBatchPatch(t, r, `{"reference":"must-not-write"}`), Policy: updateBatchVersion(4)},
 				{Key: quarry.Key{test.key}, Patch: quarrytest.UpdateBatchPatch(t, r, `{"reference":"also-refused"}`), Policy: updateBatchVersion(test.rev)},
-			}, quarry.Scope{Tenant: "t1"}, quarry.UpdateBatchLimits{MaxParameters: 4}, quarry.SkipUnchanged())
+			}, quarry.Scope{Tenant: "t1"}, quarry.WithLimits(quarry.Limits{MaxParameters: 4}),
+
+				quarry.SkipUnchanged())
+
 			require.ErrorIs(t, err, quarry.ErrUpdateBatchTargets)
 			assert.Zero(t, res)
 			assert.Equal(t, "new-1", storedReference(t, b, db, 1), "no chunk wrote")
@@ -441,7 +472,10 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 		res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{
 			{Key: quarry.Key{int64(1)}, Patch: quarrytest.UpdateBatchPatch(t, r, `{"reference":"must-not-write"}`), Policy: updateBatchVersion(4)},
 			{Key: quarry.Key{int64(2)}, Patch: quarrytest.UpdateBatchPatch(t, r, `{"reference":"refused"}`), Policy: updateBatchVersion(4)},
-		}, quarry.Scope{Tenant: "t1"}, quarry.UpdateBatchLimits{MaxParameters: 4}, quarry.SkipUnchanged())
+		}, quarry.Scope{Tenant: "t1"}, quarry.WithLimits(quarry.Limits{MaxParameters: 4}),
+
+			quarry.SkipUnchanged())
+
 		require.Error(t, err)
 		require.NotErrorIs(t, err, quarry.ErrUpdateBatchTargets, "every target was found; the second owner failed")
 		assert.Zero(t, res)
@@ -518,7 +552,7 @@ func tagPairs(t *testing.T, b sqlBackend, db *sql.DB) []string {
 // engine, those its plan's owner statement returns, run alone
 // (BuildUpdate); on the Memory engine, which compiles no statement, those
 // the update itself reports, changed and unchanged.
-func ownerRows(t *testing.T, b sqlBackend, r *quarry.Resource[quarrytest.Gadget], p *patch.ParsedPatch, target quarry.Target, scope quarry.Scope, opts ...quarry.UpdateOption) []quarrytest.Gadget {
+func ownerRows(t *testing.T, b sqlBackend, db *sql.DB, r *quarry.Resource[quarrytest.Gadget], p *patch.ParsedPatch, target quarry.Target, scope quarry.Scope, opts ...quarry.UpdateOption) []quarrytest.Gadget {
 	t.Helper()
 	if b.engine == Memory {
 		res, err := r.Update(t.Context(), p, target, scope, opts...)
@@ -530,7 +564,7 @@ func ownerRows(t *testing.T, b sqlBackend, r *quarry.Resource[quarrytest.Gadget]
 	plan, err := r.BuildUpdate(p, target, scope, opts...)
 	require.NoError(t, err)
 	require.True(t, plan.Writes)
-	rows := quarrytest.ResourceRows(t, r, plan.Owner)
+	rows := planOwnerRows(t, db, r, plan)
 	return rows
 }
 
@@ -584,7 +618,7 @@ func buildUpdateChangesOnlyTheScopedTargetRows(t *testing.T, engine Engine) {
 				r := quarrytest.Gadgets(t, provider)
 				p, err := r.ParseMergePatch([]byte(`{"name":"renamed","rank":7}`))
 				require.NoError(t, err)
-				got := ownerRows(t, b, r, p, tc.target(r), tc.scope)
+				got := ownerRows(t, b, db, r, p, tc.target(r), tc.scope)
 				assert.Equal(t, tc.want, sortedIDs(got, gadgetID), "the rows the update reports")
 				for _, g := range got {
 					assert.Equal(t, "renamed", g.Name)
@@ -607,11 +641,11 @@ func buildUpdateChangesOnlyTheScopedTargetRows(t *testing.T, engine Engine) {
 func buildUpdateStamps(t *testing.T, engine Engine) {
 	at := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		provider, _ := loadGadgets(t, b)
+		provider, db := loadGadgets(t, b)
 		r := quarrytest.Gadgets(t, provider)
 		p, err := r.ParseMergePatch([]byte(`{"name":"x"}`))
 		require.NoError(t, err)
-		got := ownerRows(t, b, r, p, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"}, quarry.Stamp("updated_at", at))
+		got := ownerRows(t, b, db, r, p, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"}, quarry.Stamp("updated_at", at))
 		require.Len(t, got, 1)
 		require.NotNil(t, got[0].UpdatedAt)
 		assert.True(t, at.Equal(*got[0].UpdatedAt), "stamped %v", *got[0].UpdatedAt)
@@ -620,7 +654,7 @@ func buildUpdateStamps(t *testing.T, engine Engine) {
 			_, err := r.Update(t.Context(), p, quarry.ByIDs("g2", "h1"), quarry.Scope{Tenant: "t1"}, quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
 			require.ErrorIs(t, err, quarry.ErrUnsupported)
 		} else {
-			got = ownerRows(t, b, r, p, quarry.ByIDs("g2", "h1"), quarry.Scope{Tenant: "t1"}, quarry.StampSQL("updated_at", b.clock()))
+			got = ownerRows(t, b, db, r, p, quarry.ByIDs("g2", "h1"), quarry.Scope{Tenant: "t1"}, quarry.StampSQL("updated_at", b.clock()))
 			require.Len(t, got, 1, "h1 is t2's")
 			require.NotNil(t, got[0].UpdatedAt)
 			assert.WithinDuration(t, time.Now(), *got[0].UpdatedAt, time.Minute, "the database clock")
@@ -628,7 +662,7 @@ func buildUpdateStamps(t *testing.T, engine Engine) {
 
 		rel, err := r.ParseMergePatch([]byte(`{"tags":["blue"]}`))
 		require.NoError(t, err)
-		got = ownerRows(t, b, r, rel, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"}, quarry.Stamp("updated_at", at.Add(time.Hour)))
+		got = ownerRows(t, b, db, r, rel, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"}, quarry.Stamp("updated_at", at.Add(time.Hour)))
 		require.Len(t, got, 1)
 		require.NotNil(t, got[0].UpdatedAt)
 		assert.True(t, at.Equal(*got[0].UpdatedAt), "a relation change alone writes no column, so it stamps none")
@@ -697,7 +731,7 @@ func buildUpdateRelationsChangeOnlyTheRowsTheOwnerMatched(t *testing.T, engine E
 			require.NoError(t, err)
 			assert.True(t, plan.Writes)
 			assert.True(t, plan.HasRelations())
-			assert.True(t, strings.HasPrefix(plan.Owner.SQL, "SELECT "), "a relation-only patch selects its owners")
+			assert.True(t, strings.HasPrefix(unlockedOwner(t, plan).SQL, "SELECT "), "a relation-only patch selects its owners, in key order, in one statement")
 		}
 
 		res, err := applyUpdate(t, r, false, p, quarry.ByIDs("g1", "h1", "g3"), quarry.Scope{Tenant: "t1"})
@@ -726,7 +760,7 @@ func buildUpdateColumnsAndRelationsTogether(t *testing.T, engine Engine) {
 			quarrytest.Checked(t, provider)
 			plan, err := r.BuildUpdate(p, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"})
 			require.NoError(t, err)
-			assert.True(t, strings.HasPrefix(plan.Owner.SQL, `UPDATE "gadgets" SET `))
+			assert.True(t, strings.HasPrefix(unlockedOwner(t, plan).SQL, `UPDATE "gadgets" SET `))
 			assert.True(t, plan.HasRelations())
 		}
 		res, err := applyUpdate(t, r, false, p, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"})
@@ -779,7 +813,8 @@ func buildUpdateRelationChangeLocksItsOwners(t *testing.T, engine Engine) {
 	defer func() { require.NoError(t, tx.Rollback(ctx)) }()
 	scoped, err := r.In(tx)
 	require.NoError(t, err)
-	owners, err := scoped.Query(ctx, plan.Owner)
+	owner := unlockedOwner(t, plan)
+	owners, err := scoped.QueryStatement(ctx, owner)
 	require.NoError(t, err)
 	require.Len(t, owners, 1)
 
@@ -787,7 +822,7 @@ func buildUpdateRelationChangeLocksItsOwners(t *testing.T, engine Engine) {
 	require.NoError(t, err)
 	_, err = other.ExecContext(ctx, `SET LOCAL lock_timeout = '200ms'`)
 	require.NoError(t, err)
-	_, err = other.ExecContext(ctx, plan.Owner.SQL, plan.Owner.Args...)
+	_, err = other.ExecContext(ctx, owner.SQL, owner.Args...)
 	var pgErr sqlStateError
 	require.ErrorAs(t, err, &pgErr, "a second writer waits for the owner rows")
 	assert.Equal(t, "55P03", pgErr.SQLState(), "lock_not_available")
@@ -1114,16 +1149,16 @@ func updateBatchCanonicalKeys(t *testing.T, engine Engine) {
 		require.NoError(t, err)
 		p, err := r.ParseMergePatch([]byte(`{"name":"new"}`))
 		require.NoError(t, err)
-		res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{id}, Patch: p}}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{id}, Patch: p}}, quarry.Scope{})
 		require.NoError(t, err)
 		assert.Equal(t, []uuidRow{{ID: id, Name: "new"}}, res.Changed)
-		_, err = r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{uuid.MustParse("018c018c-0123-7123-8123-0123456789ac")}, Patch: p}}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		_, err = r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{uuid.MustParse("018c018c-0123-7123-8123-0123456789ac")}, Patch: p}}, quarry.Scope{})
 		require.ErrorIs(t, err, quarry.ErrUpdateBatchTargets)
 		twice := []quarry.RowUpdate{{Key: quarry.Key{id}, Patch: p}, {Key: quarry.Key{strings.ToUpper(id.String())}, Patch: p}}
 		if b.engine == Memory {
-			_, err = r.UpdateBatch(t.Context(), twice, quarry.Scope{}, quarry.UpdateBatchLimits{})
+			_, err = r.UpdateBatch(t.Context(), twice, quarry.Scope{})
 		} else {
-			_, err = r.BuildUpdateBatch(twice, quarry.Scope{}, quarry.UpdateBatchLimits{})
+			_, err = r.BuildUpdateBatch(twice, quarry.Scope{})
 		}
 		require.Error(t, err)
 	})
@@ -1147,15 +1182,15 @@ func updateBatchMissingTargetNamesItsResourceOnce(t *testing.T, engine Engine) {
 		}})
 		rename, err := devices.ParseMergePatch([]byte(`{"name":"x"}`))
 		require.NoError(t, err)
-		_, err = devices.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{"a"}, Patch: rename}}, quarry.Scope{Tenant: "1"}, quarry.UpdateBatchLimits{})
+		_, err = devices.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{"a"}, Patch: rename}}, quarry.Scope{Tenant: "1"})
 		require.ErrorIs(t, err, quarry.ErrUpdateBatchTargets)
 		msg := err.Error()
 		assert.True(t, strings.HasPrefix(msg, "quarry: devices: "), msg)
 		assert.Equal(t, 1, strings.Count(msg, "quarry:"), msg)
 		assert.Equal(t, 1, strings.Count(msg, "devices"), msg)
 		assert.NotContains(t, quarry.ErrUpdateBatchTargets.Error(), "quarry:")
-		_, isParseError := errors.AsType[*core.ParseError](err)
-		assert.False(t, isParseError, "the server's mistake, never the request's")
+		_, isCodedError := errors.AsType[*core.Error](err)
+		assert.False(t, isCodedError, "the server's mistake, never the request's")
 	})
 }
 
@@ -1306,10 +1341,11 @@ func updateClockMembershipAtThePlansInstant(t *testing.T, engine Engine) {
 			return at
 		}
 		p, db := b.open(t)
-		types := quarry.MustNew[clockType](p, "clock_types")
-		items, err := quarry.New[clockItem](p, "clock_items", quarry.ParserOptions(core.WithClock(stepping)))
-		require.NoError(t, err)
-		items.MustRelate("shared_types", quarry.ManyToMany(types, quarry.Through("clock_item_types", "item_id", "type_id"), quarry.PolicyScoped(), quarry.Writable()))
+		types := quarry.MustDefine[clockType]("clock_types")
+		itemsDef := quarry.MustDefine[clockItem]("clock_items")
+		model := quarry.MustModel(quarry.Related(itemsDef, "shared_types", quarry.ManyToMany(types, quarry.Through("clock_item_types", "item_id", "type_id"), quarry.PolicyScoped(), quarry.Writable())))
+		bound := quarrytest.BindModel(t, model, p, quarry.For(itemsDef, quarry.WithClock(stepping)))
+		items := quarry.Of(bound, itemsDef)
 		scope := quarry.Scope{
 			Policy: &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Field: "created_at", Operator: filter.OpLt, Value: "now+1h"}}},
 			Related: map[string]*filter.PolicyConstraints{

@@ -36,9 +36,9 @@ func TestEmptyLogicalOperatorsRejected(t *testing.T) {
 			if err == nil {
 				t.Fatalf("Parse(%s) succeeded; want invalid-filter error", tc.input)
 			}
-			var pe *core.ParseError
+			var pe *core.Error
 			if !errors.As(err, &pe) {
-				t.Fatalf("Parse(%s) error = %T (%v); want *core.ParseError", tc.input, err, err)
+				t.Fatalf("Parse(%s) error = %T (%v); want *core.Error", tc.input, err, err)
 			}
 			eCodeInvalidJSON := filter.ECodeInvalidJSON.String()
 			if pe.Code != eCodeInvalidJSON {
@@ -167,7 +167,7 @@ func TestParseThenBuild(t *testing.T) {
 			name:     "ilike of wildcards and an escaped backslash",
 			input:    `{"name":{"$ilike":"a%_\\\\b"}}`,
 			postgres: built{`"items"."name" ILIKE $1 ESCAPE '\'`, []any{`a%_\\b`}},
-			sqlite:   built{`"items"."name" LIKE ?1 ESCAPE '\'`, []any{`a%_\\b`}},
+			sqlite:   built{`quarry_fold("items"."name") LIKE ?1 ESCAPE '\'`, []any{`a%_\\b`}},
 		},
 		{
 			name:     "not under and",
@@ -195,7 +195,7 @@ func TestParseThenBuild(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ast, err := filter.NewFilterParser(schema, nil).Parse(tt.input)
 			if tt.code != "" {
-				var pe *core.ParseError
+				var pe *core.Error
 				require.ErrorAs(t, err, &pe)
 				assert.Equal(t, tt.code.String(), pe.Code)
 				return

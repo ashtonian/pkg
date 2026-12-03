@@ -374,8 +374,8 @@ func TestApplier_RefusesAnUncheckedPathBehindAnUnexportedEmbeddedPointer(t *test
 		t.Helper()
 		require.Error(t, err)
 		require.ErrorContains(t, err, "field "+field+": a write reaches it through the unexported embedded *quarry_test.patchPrivate")
-		_, isParseError := errors.AsType[*core.ParseError](err)
-		assert.False(t, isParseError, "the server's fault answers as no request error: %v", err)
+		_, isCodedError := errors.AsType[*core.Error](err)
+		assert.False(t, isCodedError, "the server's fault answers as no request error: %v", err)
 	}
 	for _, tc := range []struct {
 		name, body, field string
@@ -936,8 +936,8 @@ func TestMergePatch_MapKeysRefused(t *testing.T) {
 	for _, tc := range keyedMapRefusals() {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := r.ParseMergePatch([]byte(tc.body))
-			pe, ok := errors.AsType[*core.ParseError](err)
-			require.True(t, ok, "%v is no ParseError", err)
+			pe, ok := errors.AsType[*core.Error](err)
+			require.True(t, ok, "%v is no Error", err)
 			assert.Equal(t, core.CodePatchValueInvalid.String(), pe.Code)
 		})
 	}

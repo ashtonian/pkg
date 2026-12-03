@@ -14,12 +14,15 @@ import (
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
-// BenchStageOwners declares bench_owners and bench_children on p, the
+// BenchStageOwners binds bench_owners and bench_children on p, the
 // owners' children a has-many of them, for BenchStages.
-func BenchStageOwners(p *quarry.Provider) *quarry.Resource[BenchOwner] {
-	owners := quarry.MustNew[BenchOwner](p, "bench_owners")
-	children := quarry.MustNew[BenchChild](p, "bench_children")
-	owners.MustRelate("children", quarry.HasMany(children, "owner_id", quarry.Indexed(), quarry.Expandable()))
+func BenchStageOwners(b *testing.B, p *quarry.Provider) *quarry.Resource[BenchOwner] {
+	b.Helper()
+	ownersDef := quarry.MustDefine[BenchOwner]("bench_owners")
+	children := quarry.MustDefine[BenchChild]("bench_children")
+	model := quarry.MustModel(quarry.Related(ownersDef, "children", quarry.HasMany(children, "owner_id", quarry.Indexed(), quarry.Expandable(), quarry.OnDelete(quarry.Orphan))))
+	bound := BindModel(b, model, p)
+	owners := quarry.Of(bound, ownersDef)
 	return owners
 }
 
@@ -33,7 +36,7 @@ func BenchStages(b *testing.B, owners *quarry.Resource[BenchOwner]) {
 	ctx := b.Context()
 	req, err := owners.ParseList(url.Values{
 		filter.ParamSort: {"id"}, filter.ParamPageSize: {strconv.Itoa(benchExpandPage)},
-		filter.ParamIncludeTotal: {"true"}, filter.ParamExpand: {"children"},
+		filter.ParamIncludeTotal: {"exact"}, filter.ParamExpand: {"children"},
 	})
 	if err != nil {
 		b.Fatal(err)

@@ -121,7 +121,11 @@ func (d SQLiteDialect) Condition(field *FieldSchema, op FilterOperator, value an
 		if err != nil {
 			return "", err
 		}
-		condition := expr + " LIKE " + bind(s) + ` ESCAPE '\'`
+		// SQLite's LIKE folds ASCII letters alone; both sides folded by
+		// Unicode's simple mapping, as MatchLike compares them, leave it
+		// nothing to fold. Folding changes no %, _ or \.
+		folded := core.FoldText(s)
+		condition := d.fold(expr) + " LIKE " + bind(folded) + ` ESCAPE '\'`
 		return condition, nil
 	}
 	if op == OpIn || op == OpNin {
@@ -503,6 +507,10 @@ func (SQLiteDialect) CTEMaterializeHint() string { return "" }
 // already holds what a row lock would.
 func (SQLiteDialect) RowLock() string { return "" }
 
+// EstimateRows is false: SQLite's query plan holds no row estimate, so an
+// estimated total counts exactly.
+func (SQLiteDialect) EstimateRows(string) (string, bool) { return "", false }
+
 // ReadColumn returns column: SQLite stores network and interval values as
 // TEXT, which a string field scans.
 func (SQLiteDialect) ReadColumn(column string, t core.SQLType) string {
@@ -729,9 +737,26 @@ func (SQLiteDialect) textKey(expr string) string {
 	return textKey
 }
 
-// search matches each field with LIKE: SQLite has no text search the
-// module can assume.
+// languageSearch is false: search refuses SearchModeLanguage.
+func (SQLiteDialect) languageSearch() bool { return false }
+
+// search matches each field by substring through quarry_fold. SQLite has
+// no stemmed full-text search the module can assume, so a schema with a
+// Language is refused.
 func (d SQLiteDialect) search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error) {
-	search := buildLikeSearch(schema, d, query, startIdx)
+	mode := schema.Mode()
+	if mode == SearchModeLanguage {
+		err := fmt.Errorf("search language %q: SQLite searches by substring alone: %w", schema.Language, ErrUnsupportedDialect)
+		return nil, err
+	}
+	search := buildFoldSearch(schema, d, query, startIdx)
 	return search, nil
+}
+
+// fold is expr lower-cased by Unicode's simple mapping (core.FoldText)
+// through quarry_fold, which a SQLite connection quarrysql opens registers;
+// SQLite's own lower() folds ASCII letters alone.
+func (SQLiteDialect) fold(expr string) string {
+	folded := dialect.SQLiteFoldFunc + "(" + expr + ")"
+	return folded
 }

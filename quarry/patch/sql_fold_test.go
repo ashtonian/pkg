@@ -60,7 +60,7 @@ func TestBuildPatchSQL_RejectsUncompilableOps(t *testing.T) {
 			res, err := patch.BuildPatchSQL(parsed, filter.SQLiteDialect{})
 			require.Error(t, err)
 			assert.Nil(t, res, "a rejected op must not yield a result a caller could treat as an empty patch")
-			var pe *core.ParseError
+			var pe *core.Error
 			require.ErrorAs(t, err, &pe)
 			assert.Equal(t, tc.code, pe.Code)
 		})
@@ -157,7 +157,7 @@ func TestParse_AnAddAtAnArraysEndIsHeldToTheArraysElement(t *testing.T) {
 			require.Error(t, want)
 			_, got := parser.Parse([]byte(tc.end))
 			require.Error(t, got)
-			wantErr, gotErr := requireParseError(t, want), requireParseError(t, got)
+			wantErr, gotErr := requireCodedError(t, want), requireCodedError(t, got)
 			assert.Equal(t, wantErr.Code, gotErr.Code, "%v", got)
 		})
 	}
@@ -178,7 +178,7 @@ func TestParse_AnAddAtAnArraysEndIsHeldToTheArraysElement(t *testing.T) {
 			}
 			refusals["Apply"] = err
 			for name, err := range refusals {
-				pe := requireParseError(t, err)
+				pe := requireCodedError(t, err)
 				assert.Equal(t, patch.ECodePatchValueInvalid.String(), pe.Code, "%s: %s", name, body)
 				assert.Equal(t, "/counts/-", pe.Path, "%s: %s", name, body)
 			}
@@ -186,9 +186,9 @@ func TestParse_AnAddAtAnArraysEndIsHeldToTheArraysElement(t *testing.T) {
 	})
 }
 
-func requireParseError(t *testing.T, err error) *core.ParseError {
+func requireCodedError(t *testing.T, err error) *core.Error {
 	t.Helper()
-	var pe *core.ParseError
+	var pe *core.Error
 	require.ErrorAs(t, err, &pe)
 	return pe
 }

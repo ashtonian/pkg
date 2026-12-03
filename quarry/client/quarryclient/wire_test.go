@@ -199,14 +199,14 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 	srv := httptest.NewServer(served)
 	t.Cleanup(srv.Close)
 	api := newAPI(t, srv, Config{})
-	items := newClient[wireItem, wireItemPatch](t, api, "wire_items")
+	items := newClient[wireItem, wireItemCreate, wireItemPatch](t, api, "wire_items")
 	ctx := t.Context()
 
-	name := client.NewSortableText(wire.Sort)
-	filtered := client.ListParams{Filter: name.Ne("echo"), Sort: client.Sort{name.Desc()}, PageSize: wire.PageSize, IncludeTotal: true}
+	name := client.NewSortableText[wireItem](wire.Sort)
+	filtered := client.ListParams[wireItem]{Filter: name.Ne("echo"), Sort: client.Sort[wireItem]{name.Desc()}, PageSize: wire.PageSize, IncludeTotal: client.TotalExact}
 
 	t.Run("a walk follows the decoded cursors", func(t *testing.T) {
-		walk := client.ListParams{Sort: client.Sort{name.Asc()}, PageSize: wire.PageSize, Include: []string{"tags"}, Facets: []string{"name"}}
+		walk := client.ListParams[wireItem]{Sort: client.Sort[wireItem]{name.Asc()}, PageSize: wire.PageSize, Include: []string{"tags"}, Facets: []string{"name"}}
 		var pages []client.Page[wireItem]
 		for page, err := range items.Pages(ctx, walk) {
 			must(t, err)
@@ -235,17 +235,25 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 			t.Errorf("the total is %v, want 4", page.PageInfo.TotalCount)
 		}
 
+		estimated := filtered
+		estimated.IncludeTotal = client.TotalEstimated
+		counted, err := items.List(ctx, estimated)
+		must(t, err)
+		checkJSON(t, string(wire.Exchanges["list_estimated"].Response.Body), encode(t, counted))
+		if counted.PageInfo.TotalCountEstimated {
+			t.Error("a population this small is counted, not estimated")
+		}
+
 		type named struct {
 			Name string `json:"name"`
 		}
 		masked := filtered
 		masked.Fields = []string{"name"}
-		maskedItems := newClient[named, wireItemPatch](t, api, "wire_items")
-		narrow, err := maskedItems.List(ctx, masked)
+		narrow, err := items.ListInto[named](ctx, masked)
 		must(t, err)
 		check(t, "delta", narrow.Items[0].Name)
 
-		empty, err := items.List(ctx, client.ListParams{Filter: client.NewField[string]("id").Eq("zz"), IncludeTotal: true, Include: []string{"tags"}, Facets: []string{"name"}})
+		empty, err := items.List(ctx, client.ListParams[wireItem]{Filter: client.NewField[wireItem, string]("id").Eq("zz"), IncludeTotal: client.TotalExact, Include: []string{"tags"}, Facets: []string{"name"}})
 		must(t, err)
 		if empty.Items == nil || len(empty.Items) != 0 {
 			t.Errorf("a list that matches nothing answers items %#v, want []", empty.Items)
@@ -259,7 +267,7 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		for limit, exchange := range map[int]string{len(getURL) - 1: "list_post", len(getURL): "list_total"} {
 			bounded := newAPI(t, srv, Config{MaxURLLength: limit})
 			before := served.count(exchange)
-			page, err := newClient[wireItem, wireItemPatch](t, bounded, "wire_items").List(ctx, filtered)
+			page, err := newClient[wireItem, wireItemCreate, wireItemPatch](t, bounded, "wire_items").List(ctx, filtered)
 			must(t, err)
 			check(t, before+1, served.count(exchange), "the bound", limit, "sends", exchange)
 			checkJSON(t, string(wire.Exchanges[exchange].Response.Body), encode(t, page), exchange)
@@ -267,7 +275,7 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 	})
 
 	t.Run("a list's expansions", func(t *testing.T) {
-		expanded := client.ListParams{Sort: client.Sort{name.Asc()}, PageSize: wire.PageSize, Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": {"state"}}}
+		expanded := client.ListParams[wireItem]{Sort: client.Sort[wireItem]{name.Asc()}, PageSize: wire.PageSize, Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": {"state"}}}
 		q, err := expanded.Values()
 		must(t, err)
 		getURL := srv.URL + "/wire_items?" + q.Encode()
@@ -277,7 +285,7 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		for limit, exchange := range map[int]string{len(getURL) - 1: "list_expanded_post", len(getURL): "list_expanded"} {
 			bounded := newAPI(t, srv, Config{MaxURLLength: limit})
 			before := served.count(exchange)
-			page, err := newClient[wireItem, wireItemPatch](t, bounded, "wire_items").List(ctx, expanded)
+			page, err := newClient[wireItem, wireItemCreate, wireItemPatch](t, bounded, "wire_items").List(ctx, expanded)
 			must(t, err)
 			check(t, before+1, served.count(exchange), "the bound", limit, "sends", exchange)
 			checkJSON(t, string(wire.Exchanges[exchange].Response.Body), encode(t, page), exchange)
@@ -290,11 +298,22 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		}
 	})
 
-	t.Run("facets", func(t *testing.T) {
-		counts, err := items.Facets(ctx, FacetParams{Filter: name.Ne("echo"), Facets: []string{"name"}})
+	t.Run("facets are a list for no rows", func(t *testing.T) {
+		params := FacetParams[wireItem]{Filter: name.Ne("echo"), Facets: []string{"name"}}
+		q, err := client.ListParams[wireItem]{Filter: params.Filter, Facets: params.Facets, NoRows: true}.Values()
 		must(t, err)
-		checkDeep(t, client.FacetBucket{Key: "alpha", Count: 1}, counts.Facets["name"][0])
-		checkJSON(t, string(wire.Exchanges["facets"].Response.Body), encode(t, counts))
+		getURL := srv.URL + "/wire_items?" + q.Encode()
+		for limit, exchange := range map[int]string{len(getURL) - 1: "facets_post", len(getURL): "facets"} {
+			bounded := newAPI(t, srv, Config{MaxURLLength: limit})
+			before := served.count(exchange)
+			counts, err := newClient[wireItem, wireItemCreate, wireItemPatch](t, bounded, "wire_items").Facets(ctx, params)
+			must(t, err)
+			check(t, before+1, served.count(exchange), "the bound", limit, "sends", exchange)
+			checkDeep(t, client.FacetBucket{Key: "alpha", Count: 1}, counts.Facets["name"][0], exchange)
+			var recorded client.FacetsAnswer
+			must(t, json.Unmarshal(wire.Exchanges[exchange].Response.Body, &recorded))
+			checkDeep(t, recorded, counts, exchange)
+		}
 	})
 
 	t.Run("patches", func(t *testing.T) {
@@ -302,7 +321,7 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		must(t, err)
 		checkJSON(t, string(wire.Exchanges["patch"].Response.Body), encode(t, one))
 
-		stock := newClient[stockRow, stockPatch](t, api, "wire_stock")
+		stock := newClient[stockRow, stockRow, stockPatch](t, api, "wire_stock")
 		composite, err := stock.Patch(ctx, Key{"w1", "a/b"}, stockPatch{Qty: client.Set(3)})
 		must(t, err)
 		checkDeep(t, []stockRow{{WarehouseID: "w1", SKU: "a/b", Qty: 3}}, composite.Updated)
@@ -310,9 +329,7 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		many, err := items.PatchMany(ctx, []any{"d", "zz"}, wireItemPatch{Labels: client.Set(map[string]string{"env": "test"})})
 		must(t, err)
 		check(t, 1, len(many.Updated))
-		if len(many.Failed) != 1 || many.Failed[0].ID != "zz" || many.Failed[0].Code == "" {
-			t.Errorf("the batch's failures are %#v, want the key zz with its code", many.Failed)
-		}
+		checkDeep(t, []client.Failure{{ID: "zz", Code: string(client.CodeNotFound), Error: "the scope reaches no row with key zz"}}, many.Failed)
 	})
 
 	t.Run("schemas", func(t *testing.T) {
@@ -325,7 +342,7 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		must(t, err)
 		checkJSON(t, string(wire.Exchanges["schemas"].Response.Body), encode(t, list))
 
-		_, err = newClient[wireItem, wireItemPatch](t, api, "gadgets").Schema(ctx)
+		_, err = newClient[wireItem, wireItemCreate, wireItemPatch](t, api, "gadgets").Schema(ctx)
 		checkErrorIs(t, err, client.CodeSchemaNotFound)
 		check(t, http.StatusNotFound, errorAs[*client.Error](t, err).Status)
 	})
@@ -335,7 +352,7 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		httpClient := &http.Client{Timeout: 10 * time.Second, Transport: viewTransport{view: "env", next: srv.Client().Transport}}
 		viewAPI, err := NewAPI(Config{BaseURL: srv.URL}, httpClient)
 		must(t, err)
-		viewed := newClient[wireItem, wireItemPatch](t, viewAPI, "wire_items")
+		viewed := newClient[wireItem, wireItemCreate, wireItemPatch](t, viewAPI, "wire_items")
 
 		// No member newer than the quarry/client release the module requires:
 		// the release check compiles this file against that release.
@@ -343,14 +360,14 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		must(t, err)
 		checkJSON(t, string(wire.Exchanges["schema_view"].Response.Body), encode(t, doc))
 
-		env := client.NewSortableText("labels.env")
-		page, err := viewed.List(ctx, client.ListParams{Filter: env.In("prod", "test"), Sort: client.Sort{env.Desc()}, Facets: []string{"labels.env"}})
+		env := client.NewSortableText[wireItem]("labels.env")
+		page, err := viewed.List(ctx, client.ListParams[wireItem]{Filter: env.In("prod", "test"), Sort: client.Sort[wireItem]{env.Desc()}, Facets: []string{"labels.env"}})
 		must(t, err)
 		checkJSON(t, string(wire.Exchanges["list_view"].Response.Body), encode(t, page))
 	})
 
 	t.Run("a refused list is its coded error", func(t *testing.T) {
-		_, err := items.List(ctx, client.ListParams{Filter: client.NewField[int]("nope").Eq(1)})
+		_, err := items.List(ctx, client.ListParams[wireItem]{Filter: client.NewField[wireItem, int]("nope").Eq(1)})
 		checkErrorIs(t, err, client.CodeUnknownField)
 		refused := errorAs[*client.Error](t, err)
 		check(t, http.StatusUnprocessableEntity, refused.Status)
@@ -365,7 +382,7 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 	// Do sends the routes quarry does not define; these are quarry's, so its
 	// requests are held to the same records.
 	t.Run("Do sends what the methods send", func(t *testing.T) {
-		stock := newClient[stockRow, stockPatch](t, api, "wire_stock")
+		stock := newClient[stockRow, stockRow, stockPatch](t, api, "wire_stock")
 		var patched client.PatchAnswer[stockRow]
 		must(t, stock.Do(ctx, http.MethodPatch, Key{"w1", "a/b"}, Call{Body: map[string]int{"qty": 3}}, &patched))
 		checkJSON(t, string(wire.Exchanges["patch_composite_key"].Response.Body), encode(t, patched))
@@ -380,13 +397,17 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		checkErrorIs(t, err, client.CodeUnknownField)
 
 		var doc client.Schema
-		err = api.Do(ctx, http.MethodGet, Call{Path: "gadgets/schema"}, &doc)
+		err = api.Do(ctx, http.MethodGet, Call{Path: "schemas/gadgets"}, &doc)
 		checkErrorIs(t, err, client.CodeSchemaNotFound)
 	})
 
-	// The client reads a schema document whole on each call and keeps none,
-	// so it sends no conditional GET.
-	unsent := map[string]bool{"schema_not_modified": true}
+	t.Run("the methods send the reads and writes of a row", func(t *testing.T) {
+		rowExchanges(t, api, wire)
+	})
+
+	// The client keeps no row or schema document between calls, so it
+	// sends no conditional GET.
+	unsent := map[string]bool{"schema_not_modified": true, "get_not_modified": true}
 	for _, name := range slices.Sorted(maps.Keys(served.calls)) {
 		count := served.count(name)
 		if count == 0 && !unsent[name] {
@@ -400,4 +421,116 @@ func (r *replay) count(name string) int {
 	defer r.mu.Unlock()
 	count := r.sent[name]
 	return count
+}
+
+// wireItemCreate is a create body of wire_items: the members a client
+// writes, without the unit a create leaves null.
+type wireItemCreate struct {
+	ID     string            `json:"id"`
+	Name   string            `json:"name"`
+	Labels map[string]string `json:"labels"`
+}
+
+// wireItemName is wire_items' row under the mask fields=name.
+type wireItemName struct {
+	Name string `json:"name"`
+}
+
+// rowExchanges sends the recorded reads and writes of one row through the
+// typed methods, each answer decoding into its wire type with the header
+// fields the method reads: a get, under a mask, with its relations, of a
+// row deleted; creates
+// of one row, of two, and of a key held already; a replace guarded by the
+// create's ETag, and by that tag once stale; deletes of a row and of the
+// rows id[] names; and a row of two key columns deleted and restored. A
+// patch under return=minimal, and a preference refused under
+// handling=strict, go through Do, since the methods send no Prefer.
+func rowExchanges(t *testing.T, api *API, wire sdkWire) {
+	t.Helper()
+	ctx := t.Context()
+	items := newClient[wireItem, wireItemCreate, wireItemPatch](t, api, "wire_items")
+	answers := func(name string, got any) {
+		t.Helper()
+		checkJSON(t, string(wire.Exchanges[name].Response.Body), encode(t, got), name)
+	}
+	recordedHeader := func(name, field string) string {
+		value := wire.Exchanges[name].Response.Header[field]
+		return value
+	}
+
+	row, err := items.Get(ctx, Key{"b"}, client.GetParams{})
+	must(t, err)
+	answers("get", row)
+	check(t, recordedHeader("get", "ETag"), row.ETag)
+	named := newClient[wireItemName, wireItemCreate, wireItemPatch](t, api, "wire_items")
+	masked, err := named.Get(ctx, Key{"b"}, client.GetParams{Fields: []string{"name"}})
+	must(t, err)
+	answers("get_masked", masked)
+	check(t, row.ETag, masked.ETag, "a masked read carries the row's tag")
+	related := client.GetParams{Include: []string{"tags"}, Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": {"state"}}}
+	withParts, err := items.Get(ctx, Key{"b"}, related)
+	must(t, err)
+	answers("get_expanded", withParts)
+	check(t, row.ETag, withParts.ETag, "a read with its relations carries the row's tag")
+	type partState struct {
+		State string `json:"state"`
+	}
+	parts, err := client.ExpandedRowsOf[partState](withParts.Expanded, "parts")
+	must(t, err)
+	checkDeep(t, map[string]partState{"p1": {"ok"}, "p2": {"worn"}}, parts)
+	checkDeep(t, []string{"p1", "p2"}, withParts.Relations["parts"])
+	checkDeep(t, []string{"parts", "tags"}, withParts.Truncated)
+	_, err = items.Get(ctx, Key{"f"}, client.GetParams{})
+	checkErrorIs(t, err, client.CodeNotFound)
+	check(t, http.StatusNotFound, errorAs[*client.Error](t, err).Status)
+
+	made, err := items.Create(ctx, wireItemCreate{ID: "f", Name: "alpha", Labels: map[string]string{}})
+	must(t, err)
+	answers("create", made)
+	check(t, recordedHeader("create", "ETag"), made.ETag)
+	check(t, "/wire_items/f", made.Location)
+	twoRows := []wireItemCreate{{ID: "g", Name: "bravo", Labels: map[string]string{}}, {ID: "h", Name: "charlie", Labels: map[string]string{}}}
+	createdMany, err := items.CreateMany(ctx, twoRows)
+	must(t, err)
+	answers("create_many", createdMany)
+	check(t, 2, len(createdMany.Created))
+	check(t, "", createdMany.ETag, "a batch's answer names no one row's state")
+	_, err = items.Create(ctx, wireItemCreate{ID: "f", Name: "delta", Labels: map[string]string{}})
+	checkErrorIs(t, err, client.CodeConflict)
+	check(t, http.StatusConflict, errorAs[*client.Error](t, err).Status)
+
+	kg := "kg"
+	put := wireItem{ID: "f", Name: "bravo", Labels: map[string]string{"env": "dev"}, Unit: &kg}
+	replaced, err := items.Replace(ctx, Key{"f"}, put, IfMatch(made.ETag))
+	must(t, err)
+	answers("replace", replaced)
+	check(t, recordedHeader("replace", "ETag"), replaced.ETag)
+	stale := wireItem{ID: "f", Name: "charlie", Labels: map[string]string{}}
+	_, err = items.Replace(ctx, Key{"f"}, stale, IfMatch(made.ETag))
+	checkErrorIs(t, err, client.CodePreconditionFailed)
+	check(t, http.StatusPreconditionFailed, errorAs[*client.Error](t, err).Status)
+
+	minimal := http.Header{"Prefer": {"return=minimal"}}
+	must(t, items.Do(ctx, http.MethodPatch, Key{"f"}, Call{Header: minimal, Body: map[string]string{"name": "delta"}}, nil), "a 204 nobody reads")
+	strict := http.Header{"Prefer": {"handling=strict, respond-async"}}
+	err = items.Do(ctx, http.MethodPatch, Key{"f"}, Call{Header: strict, Body: map[string]string{"name": "echo"}}, nil)
+	checkErrorIs(t, err, client.CodePreferenceRefused)
+	check(t, http.StatusBadRequest, errorAs[*client.Error](t, err).Status)
+
+	deleted, err := items.Delete(ctx, Key{"f"})
+	must(t, err)
+	answers("delete", deleted)
+	deletedMany, err := items.DeleteMany(ctx, []any{"g", "zz"})
+	must(t, err)
+	answers("delete_many", deletedMany)
+	checkDeep(t, []client.Failure{{ID: "zz", Code: string(client.CodeNotFound), Error: "the scope reaches no row with key zz"}}, deletedMany.Failed)
+
+	stock := newClient[stockRow, stockRow, stockPatch](t, api, "wire_stock")
+	gone, err := stock.Delete(ctx, Key{"w2", "a/b"})
+	must(t, err)
+	answers("delete_composite_key", gone)
+	restored, err := stock.Restore(ctx, Key{"w2", "a/b"})
+	must(t, err)
+	answers("restore_composite_key", restored)
+	checkDeep(t, []stockRow{{WarehouseID: "w2", SKU: "a/b", Qty: 0}}, restored.Updated)
 }

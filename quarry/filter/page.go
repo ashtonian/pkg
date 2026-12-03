@@ -17,4 +17,7 @@ type PageInfo struct {
 	EndCursor   Cursor `json:"end_cursor,omitempty"`
 	// TotalCount is populated only when requested.
 	TotalCount *int64 `json:"total_count,omitempty"`
+	// TotalCountEstimated is a TotalCount the database's planner estimated
+	// (TotalEstimated); false for an exact count.
+	TotalCountEstimated bool `json:"total_count_estimated,omitempty"`
 }

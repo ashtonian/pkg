@@ -12,12 +12,14 @@ import (
 	"github.com/ashtonian/pkg/quarry/client"
 )
 
-// Client is one collection of a quarry server: T is its row type, which list
-// pages and patch answers decode into (a narrower type for a field mask, or
-// json.RawMessage), and P the merge-patch body Patch and PatchMany send (a
-// struct of client.Nullable members tagged omitzero). It is safe for
-// concurrent use.
-type Client[T, P any] struct {
+// Client is one collection of a quarry server. T is its row type, which
+// gets, list pages and write answers decode into (a narrower type for a
+// field mask, or json.RawMessage) and Replace sends whole; C the create body
+// Create and CreateMany send (the members a create writes, those it may
+// leave out client.Nullable members tagged omitzero); and P the merge-patch
+// body Patch and PatchMany send (a struct of client.Nullable members tagged
+// omitzero). It is safe for concurrent use.
+type Client[T, C, P any] struct {
 	api *API
 	// collection is the collection's path below the base URL, escaped, and
 	// url the collection's URL.
@@ -47,7 +49,7 @@ func WithSchemaName(name string) ClientOption {
 // NewClient is the collection at path below api's base URL. path is escaped
 // path text, slashes at either end ignored: "devices", or
 // "tenants/t1/work-orders" with WithSchemaName("work_orders").
-func NewClient[T, P any](api *API, path string, opts ...ClientOption) (*Client[T, P], error) {
+func NewClient[T, C, P any](api *API, path string, opts ...ClientOption) (*Client[T, C, P], error) {
 	if api == nil {
 		err := errors.New("resource: a client needs the API its collection is below")
 		return nil, err
@@ -74,43 +76,62 @@ func NewClient[T, P any](api *API, path string, opts ...ClientOption) (*Client[T
 		err = fmt.Errorf("resource: schema name %q is one path segment, a registry name", name)
 		return nil, err
 	}
-	c := &Client[T, P]{api: api, collection: collection, url: joinURL(api.base, collection), schemaName: name}
+	c := &Client[T, C, P]{api: api, collection: collection, url: joinURL(api.base, collection), schemaName: name}
 	return c, nil
 }
 
 // List is one page of the list p describes: a GET of the collection with p
 // as its query, or, when that URL is longer than Config.MaxURLLength, a POST
-// of p as the list body (client.ListParams.Body) to the collection. p's
-// filter error (client.Filter.Err) fails the call before anything is sent.
-func (c *Client[T, P]) List(ctx context.Context, p client.ListParams) (client.Page[T], error) {
-	page, _, err := c.list(ctx, p)
+// of p as the list body (client.ListParams.Body) to {collection}/query. p's
+// error (client.ListParams.Values) fails the call before anything is sent.
+func (c *Client[T, C, P]) List(ctx context.Context, p client.ListParams[T]) (client.Page[T], error) {
+	page, err := c.ListInto[T](ctx, p)
 	return page, err
 }
 
-// list is List with the request it sent, which Pages names in its errors.
-func (c *Client[T, P]) list(ctx context.Context, p client.ListParams) (client.Page[T], request, error) {
-	q, err := p.Values()
+// ListInto is List with each item decoded into U: a projection of T's rows,
+// such as the members p.Fields leaves. p stays a list of T's rows, so its
+// conditions and sort are T's.
+func (c *Client[T, C, P]) ListInto[U any](ctx context.Context, p client.ListParams[T]) (client.Page[U], error) {
+	page, _, err := c.list[U](ctx, p)
+	return page, err
+}
+
+// list is ListInto with the request it sent, which PagesInto names in its
+// errors.
+func (c *Client[T, C, P]) list[U any](ctx context.Context, p client.ListParams[T]) (client.Page[U], request, error) {
+	r, err := c.listRequest(p)
 	if err != nil {
 		err = fmt.Errorf("resource: listing %s: %w", c.collection, err)
-		return client.Page[T]{}, request{}, err
+		return client.Page[U]{}, request{}, err
 	}
-	r := request{method: http.MethodGet, url: withQuery(c.url, q)}
-	if c.api.maxURLLength > 0 && len(r.url) > c.api.maxURLLength {
-		// Body encodes the filter Values just encoded, so it cannot fail
-		// where Values did not.
-		body, err := p.Body()
-		if err != nil {
-			err = fmt.Errorf("resource: listing %s: %w", c.collection, err)
-			return client.Page[T]{}, request{}, err
-		}
-		r = request{method: http.MethodPost, url: c.url, body: body, contentType: jsonMediaType}
-	}
-	var page client.Page[T]
-	err = c.api.call(ctx, r, &page, pageShape)
+	var page client.Page[U]
+	_, err = c.api.call(ctx, r, &page, pageShape)
 	if err != nil {
-		return client.Page[T]{}, r, err
+		return client.Page[U]{}, r, err
 	}
 	return page, r, nil
+}
+
+// listRequest is the request that lists p: a GET of the collection with p
+// as its query, or a POST of p's body to {collection}/query when that URL
+// is longer than Config.MaxURLLength.
+func (c *Client[T, C, P]) listRequest(p client.ListParams[T]) (request, error) {
+	q, err := p.Values()
+	if err != nil {
+		return request{}, err
+	}
+	r := request{method: http.MethodGet, url: withQuery(c.url, q)}
+	if c.api.maxURLLength == 0 || len(r.url) <= c.api.maxURLLength {
+		return r, nil
+	}
+	// Body fails where Values does, and Values did not.
+	body, err := p.Body()
+	if err != nil {
+		return request{}, err
+	}
+	r = request{method: http.MethodPost, url: joinURL(c.url, "query"), body: body, contentType: jsonMediaType}
+	return r, nil
 }
 
 // Pages walks the list p describes page by page, from p.Cursor (empty: the
@@ -121,14 +142,21 @@ func (c *Client[T, P]) list(ctx context.Context, p client.ListParams) (client.Pa
 // walk early or page forever: a *ResponseError. Nothing is sent until the
 // first iteration. Each range over the sequence is a walk of its own from
 // p.Cursor, so it may be ranged again, and from several goroutines at once.
-func (c *Client[T, P]) Pages(ctx context.Context, p client.ListParams) iter.Seq2[client.Page[T], error] {
-	pages := func(yield func(client.Page[T], error) bool) {
+func (c *Client[T, C, P]) Pages(ctx context.Context, p client.ListParams[T]) iter.Seq2[client.Page[T], error] {
+	pages := c.PagesInto[T](ctx, p)
+	return pages
+}
+
+// PagesInto is Pages with each item decoded into U, as ListInto decodes
+// them.
+func (c *Client[T, C, P]) PagesInto[U any](ctx context.Context, p client.ListParams[T]) iter.Seq2[client.Page[U], error] {
+	pages := func(yield func(client.Page[U], error) bool) {
 		// The walk's own copy: the cursor it advances is never p's.
 		walk := p
 		for {
-			page, r, err := c.list(ctx, walk)
+			page, r, err := c.list[U](ctx, walk)
 			if err != nil {
-				yield(client.Page[T]{}, err)
+				yield(client.Page[U]{}, err)
 				return
 			}
 			if !yield(page, nil) || !page.PageInfo.HasNextPage {
@@ -137,10 +165,10 @@ func (c *Client[T, P]) Pages(ctx context.Context, p client.ListParams) iter.Seq2
 			next := page.PageInfo.EndCursor
 			switch next {
 			case "":
-				yield(client.Page[T]{}, r.unread(http.StatusOK, "page_info.has_next_page is true without an end_cursor to fetch it with", nil))
+				yield(client.Page[U]{}, r.unread(http.StatusOK, "page_info.has_next_page is true without an end_cursor to fetch it with", nil))
 				return
 			case walk.Cursor:
-				yield(client.Page[T]{}, r.unread(http.StatusOK, "page_info.end_cursor repeats the cursor the request sent, so the next page would be this one", nil))
+				yield(client.Page[U]{}, r.unread(http.StatusOK, "page_info.end_cursor repeats the cursor the request sent, so the next page would be this one", nil))
 				return
 			}
 			walk.Cursor = next
@@ -149,29 +177,30 @@ func (c *Client[T, P]) Pages(ctx context.Context, p client.ListParams) iter.Seq2
 	return pages
 }
 
-// FacetParams is a facets request: the fields to count values of, over the
-// rows the filter, search and soft-delete choice match. It holds only what
-// the facets route reads; a page's own facets come with List
-// (client.ListParams.Facets).
-type FacetParams struct {
+// FacetParams is a facets request of T's rows: the fields to count values
+// of, over the rows the filter, search and soft-delete choice match. It
+// holds only what a list for no rows reads; a page's own facets come with
+// List (client.ListParams.Facets).
+type FacetParams[T any] struct {
 	Facets         []string
-	Filter         client.Filter
+	Filter         client.Cond[T]
 	Search         string
 	IncludeDeleted bool
 }
 
-// Facets is the counts p asks for: an OPTIONS of the collection with p as
-// its query. The query has no body form, so Config.MaxURLLength does not
-// apply; for counts under a filter too large for a URL, ask List for
-// client.ListParams.Facets, which a long list sends in its POST body.
-func (c *Client[T, P]) Facets(ctx context.Context, p FacetParams) (client.FacetsAnswer, error) {
-	q, err := client.ListParams{Filter: p.Filter, Search: p.Search, IncludeDeleted: p.IncludeDeleted, Facets: p.Facets}.Values()
+// Facets is the counts p asks for: the list of p for no rows
+// (client.ListParams.NoRows), which the server answers with the facets
+// alone. It is sent as List sends a list, a GET or, past
+// Config.MaxURLLength, a POST to {collection}/query.
+func (c *Client[T, C, P]) Facets(ctx context.Context, p FacetParams[T]) (client.FacetsAnswer, error) {
+	params := client.ListParams[T]{Filter: p.Filter, Search: p.Search, IncludeDeleted: p.IncludeDeleted, Facets: p.Facets, NoRows: true}
+	r, err := c.listRequest(params)
 	if err != nil {
 		err = fmt.Errorf("resource: counting facets of %s: %w", c.collection, err)
 		return client.FacetsAnswer{}, err
 	}
 	var answer client.FacetsAnswer
-	err = c.api.call(ctx, request{method: http.MethodOptions, url: withQuery(c.url, q)}, &answer, facetsShape)
+	_, err = c.api.call(ctx, r, &answer, facetsShape)
 	if err != nil {
 		return client.FacetsAnswer{}, err
 	}
@@ -179,13 +208,13 @@ func (c *Client[T, P]) Facets(ctx context.Context, p FacetParams) (client.Facets
 }
 
 // Schema is the resource's schema document, from
-// {BaseURL}/{SchemaPrefix}/{name}/schema. A document for another resource
+// {BaseURL}/{SchemaPrefix}/schemas/{name}. A document for another resource
 // is a *SchemaResourceError, and one in a format version this module's
 // client package does not read a *client.SchemaVersionError (errors.As).
-func (c *Client[T, P]) Schema(ctx context.Context) (client.Schema, error) {
-	r := request{method: http.MethodGet, url: joinURL(c.api.base, c.api.schemaPrefix, url.PathEscape(c.schemaName), "schema")}
+func (c *Client[T, C, P]) Schema(ctx context.Context) (client.Schema, error) {
+	r := request{method: http.MethodGet, url: joinURL(c.api.base, c.api.schemaPrefix, "schemas", url.PathEscape(c.schemaName))}
 	var doc client.Schema
-	err := c.api.call(ctx, r, &doc, nil)
+	_, err := c.api.call(ctx, r, &doc, nil)
 	if err != nil {
 		return client.Schema{}, err
 	}
@@ -197,11 +226,11 @@ func (c *Client[T, P]) Schema(ctx context.Context) (client.Schema, error) {
 }
 
 // Do sends method to call.Path below the row key names, or below the
-// collection when key is nil, and reads the answer as API.Do does. It is
-// for the routes the application serves beside quarry's: create (a POST of
-// the collection), get, replace and delete (of a row), an action on a row.
-// key is written as Patch writes it.
-func (c *Client[T, P]) Do(ctx context.Context, method string, key Key, call Call, out any) error {
+// collection when key is nil, and reads the answer as API.Do does: a route
+// the application serves beside quarry's, or one of quarry's with a header
+// field the methods do not send (a Prefer). key is written as Patch writes
+// it.
+func (c *Client[T, C, P]) Do(ctx context.Context, method string, key Key, call Call, out any) error {
 	target := c.url
 	if key != nil {
 		item, err := client.ItemPath(key...)

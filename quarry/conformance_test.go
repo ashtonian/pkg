@@ -23,6 +23,7 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -148,20 +149,23 @@ type confCorpusResources struct {
 // (buildWhere), so the resources' own provider is any.
 func confResources(t *testing.T) confCorpusResources {
 	t.Helper()
-	parts, err := quarry.New[confPart](onSQLite, "parts")
+	parts, err := quarry.Define[confPart]("parts")
 	require.NoError(t, err)
-	owners, err := quarry.New[confOwner](onSQLite, "owners")
+	owners, err := quarry.Define[confOwner]("owners")
 	require.NoError(t, err)
-	entities, err := quarry.New[confEntity](onSQLite, confEntities, quarry.ParserOptions(core.WithClock(confClock), core.WithMaxCost(1<<20)))
+	entitiesDef, err := quarry.Define[confEntity](confEntities, quarry.ParserOptions(core.WithMaxCost(1<<20)))
 	require.NoError(t, err)
-	require.NoError(t, entities.Relate("parts", quarry.HasMany(parts, "entity_id", quarry.Indexed(), quarry.Includable())))
-	require.NoError(t, entities.Relate("owner", quarry.BelongsTo(owners, "owner_id", quarry.Indexed())))
+	model, err := quarry.NewModel(
+		quarry.Related(entitiesDef, "parts", quarry.HasMany(parts, "entity_id", quarry.Indexed(), quarry.Includable())),
+		quarry.Related(entitiesDef, "owner", quarry.BelongsTo(owners, "owner_id", quarry.Indexed())),
+	)
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, onSQLite, quarry.For(entitiesDef, quarry.WithClock(confClock)))
+	entities := quarry.Of(bound, entitiesDef)
 	bare, err := quarry.New[confBareEntity](onSQLite, confBare)
 	require.NoError(t, err)
 	reg := quarry.NewSchemaRegistry()
-	require.NoError(t, quarry.RegisterResource(reg, entities))
-	require.NoError(t, quarry.RegisterResource(reg, parts))
-	require.NoError(t, quarry.RegisterResource(reg, owners))
+	require.NoError(t, quarry.RegisterResources(reg, bound))
 	require.NoError(t, quarry.RegisterResource(reg, bare))
 	resources := confCorpusResources{entities: entities, bare: bare, registry: reg}
 	return resources
@@ -503,9 +507,9 @@ func runCase(t *testing.T, schema *filter.ResourceSchema, in caseInput) conforma
 	parser := filter.NewFilterParser(schema, confCfg)
 	ast, err := parser.Parse(string(body))
 	if err != nil {
-		pe, ok := errors.AsType[*core.ParseError](err)
+		pe, ok := errors.AsType[*core.Error](err)
 		if !ok {
-			t.Fatalf("case %q: refused with a server fault, not a ParseError: %v", in.name, err)
+			t.Fatalf("case %q: refused with a server fault, not an Error: %v", in.name, err)
 		}
 		c.ErrorCode = pe.Code
 		return c
@@ -521,7 +525,7 @@ func runCase(t *testing.T, schema *filter.ResourceSchema, in caseInput) conforma
 }
 
 // buildWhere generates the WHERE fragment for a dialect, "" for an empty
-// AST, or the code of the ParseError the dialect refuses the request's
+// AST, or the code of the Error the dialect refuses the request's
 // values with. Any other build error is a defect in the case or the builder:
 // a valid request never fails as the server's fault, and a valid filter
 // that filters something has SQL.
@@ -532,7 +536,7 @@ func buildWhere(t *testing.T, name string, schema *filter.ResourceSchema, ast *f
 	}
 	res, err := filter.NewSQLBuilder(schema, dialect).Build(ast)
 	if err != nil {
-		pe, ok := errors.AsType[*core.ParseError](err)
+		pe, ok := errors.AsType[*core.Error](err)
 		if !ok {
 			t.Fatalf("case %q: %s build: %v", name, dialect.Name(), err)
 		}
@@ -642,6 +646,8 @@ func listInputs() []listCase {
 		{Name: "err_fields_unknown", Input: url.Values{filter.ParamFields: {"nope"}}},
 		{Name: "err_fields_a_hidden_field", Input: url.Values{filter.ParamFields: {"owner_id"}}},
 		{Name: "err_include_total_word", Input: url.Values{filter.ParamIncludeTotal: {"yes"}}, TSApplicable: &no},
+		{Name: "err_include_total_boolean", Input: url.Values{filter.ParamIncludeTotal: {"true"}}, TSApplicable: &no},
+		{Name: "include_total_estimated", Input: url.Values{filter.ParamIncludeTotal: {"estimated"}}},
 		{Name: "err_cursor_garbage", Input: url.Values{filter.ParamCursor: {"garbage"}}, TSApplicable: &no},
 		{Name: "err_list_parameter_twice", Input: url.Values{filter.ParamSort: {"name", "-name"}}, TSApplicable: &no},
 		{Name: "bare_defaults", Resource: confBare, Input: url.Values{}},
@@ -656,7 +662,7 @@ func listInputs() []listCase {
 	return inputs
 }
 
-// listVerdict is a list handler's verdict on q: nil, or the ParseError it
+// listVerdict is a list handler's verdict on q: nil, or the Error it
 // answers. Anything else fails the test: a request is never refused with a
 // server fault.
 func listVerdict[T any](t *testing.T, name string, res *quarry.Resource[T], q url.Values) (valid bool, code string) {
@@ -668,9 +674,9 @@ func listVerdict[T any](t *testing.T, name string, res *quarry.Resource[T], q ur
 	if err == nil {
 		return true, ""
 	}
-	pe, ok := errors.AsType[*core.ParseError](err)
+	pe, ok := errors.AsType[*core.Error](err)
 	if !ok {
-		t.Fatalf("case %q: refused with a server fault, not a ParseError: %v", name, err)
+		t.Fatalf("case %q: refused with a server fault, not an Error: %v", name, err)
 	}
 	return false, pe.Code
 }
@@ -929,9 +935,12 @@ func patchInputs() []patchCase {
 
 func buildPatchCorpus(t *testing.T) []byte {
 	t.Helper()
-	res := quarry.MustNew[confPatch](onSQLite, "conf_patches")
-	res.MustRelate("quoted_tags", quarry.ManyToMany(quarry.MustNew[confTag](onSQLite, "conf_tags"),
-		quarry.Through("conf_patch_tags", "patch_id", "tag_id"), quarry.Writable()))
+	patches := quarry.MustDefine[confPatch]("conf_patches")
+	tags := quarry.MustDefine[confTag]("conf_tags")
+	model := quarry.MustModel(quarry.Related(patches, "quoted_tags", quarry.ManyToMany(tags,
+		quarry.Through("conf_patch_tags", "patch_id", "tag_id"), quarry.Writable())))
+	bound := quarrytest.BindModel(t, model, onSQLite)
+	res := quarry.Of(bound, patches)
 	reg := quarry.NewSchemaRegistry()
 	require.NoError(t, quarry.RegisterResource(reg, res))
 	out := patchCorpus{Schema: reg.SchemaFor("conf_patches")}
@@ -940,7 +949,7 @@ func buildPatchCorpus(t *testing.T) []byte {
 		require.NoError(t, err)
 		_, err = res.ParseMergePatch(body)
 		c.Valid = err == nil
-		pe, ok := errors.AsType[*core.ParseError](err)
+		pe, ok := errors.AsType[*core.Error](err)
 		if ok {
 			c.ErrorCode = pe.Code
 		} else if err != nil {
@@ -966,7 +975,7 @@ func TestEmitPatchConformance(t *testing.T) {
 }
 
 func parseErrorCode(err error) string {
-	pe, ok := errors.AsType[*core.ParseError](err)
+	pe, ok := errors.AsType[*core.Error](err)
 	if ok {
 		return pe.Code
 	}
@@ -1170,8 +1179,8 @@ func TestClient_EveryOperationConstructorParses(t *testing.T) {
 				assert.NoError(t, err, "%s", body)
 				return
 			}
-			pe, ok := errors.AsType[*quarry.ParseError](err)
-			require.True(t, ok, "%s: want a ParseError, got %v", body, err)
+			pe, ok := errors.AsType[*quarry.Error](err)
+			require.True(t, ok, "%s: want an Error, got %v", body, err)
 			assert.Equal(t, tt.code, pe.Code, "%s", body)
 		})
 	}
@@ -1192,7 +1201,7 @@ func TestClient_ListParamsAreTheServersParameters(t *testing.T) {
 	require.NoError(t, err)
 	want, err := res.ParseListInput(quarry.ListInput{
 		Filter: `{"$and":[{"name":{"$eq":"beta"}},{"rank":{"$gte":1}}]}`, Sort: "-rank,name", Cursor: "abc",
-		PageSize: 3, IncludeTotal: true, IncludeDeleted: true, Search: "b",
+		PageSize: 3, IncludeTotal: filter.TotalExact, IncludeDeleted: true, Search: "b",
 		Facets: []string{"name"}, Include: []string{"tags"}, Fields: []string{"id", "name"},
 	})
 	require.NoError(t, err)

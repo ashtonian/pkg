@@ -2,6 +2,7 @@ package quarry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -27,9 +28,15 @@ type Provider struct {
 	// the dialect's, unless the provider names its own.
 	storage backend.Storage
 	db      backend.DB
+	// reads runs the reads outside a transaction: the reader handle the
+	// provider was opened with, or db (backend.Provider.Reader).
+	reads backend.Reader
 	// capabilities are the operations the provider supports; the others
 	// are refused (supports).
 	capabilities backend.Capabilities
+	// requireTenancy refuses a resource that declares no tenancy at Bind
+	// (backend.Provider.RequireTenancy).
+	requireTenancy bool
 	// catalog checks the resources against the database's catalog
 	// (Check); nil for a database quarry reads no catalog of.
 	catalog *catalog
@@ -38,7 +45,10 @@ type Provider struct {
 // NewProvider is for quarry's provider packages, which open a provider for
 // an application (quarrysql.New, quarrypgx.New).
 func NewProvider(p backend.Provider) *Provider {
-	provider := &Provider{name: p.Name, dialect: p.Dialect, storage: p.Storage, db: p.DB, capabilities: p.Capabilities}
+	provider := &Provider{name: p.Name, dialect: p.Dialect, storage: p.Storage, db: p.DB, reads: p.Reader, capabilities: p.Capabilities, requireTenancy: p.RequireTenancy}
+	if provider.reads == nil {
+		provider.reads = p.DB
+	}
 	if provider.storage == nil && p.Dialect != nil {
 		provider.storage = p.Dialect
 	}
@@ -68,13 +78,72 @@ func (p *Provider) Name() string { return p.name }
 // lasts until Commit or Rollback, and a Rollback deferred past a Commit
 // does nothing.
 func (p *Provider) Begin(ctx context.Context) (*Tx, error) {
-	tx, err := p.db.Begin(ctx)
+	begun, err := p.begin(ctx, 1)
+	return begun, err
+}
+
+// begin begins the attempt-th run of a transaction (backend.DB.Begin).
+func (p *Provider) begin(ctx context.Context, attempt int) (*Tx, error) {
+	tx, err := p.db.Begin(ctx, attempt)
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: %w", p.name, err)
 		return nil, err
 	}
 	begun := &Tx{provider: p.name, began: p, tx: tx}
 	return begun, nil
+}
+
+// Transact runs fn in a transaction of its own and commits it: a
+// read-modify-write reads with ForUpdate, decides and writes, each
+// resource scoped to tx (Resource.In), and none of it is kept unless all
+// of it is. An error fn returns rolls the transaction back and is
+// Transact's, with the rollback's failure joined when it fails too; so is
+// a failed commit. When the database aborts the transaction to keep
+// transactions serializable (ErrSerialization), at any statement or at the
+// commit, Transact runs fn again from its start, in a transaction of its
+// own, as far as the provider's RetryPolicy allows (quarrycrdb.Retries,
+// up to quarrycrdb.DefaultMaxAttempts runs by default; quarrypgx.Retries,
+// one run unless the application allows more): fn must do nothing outside
+// the transaction that another run would repeat. A commit whose outcome is
+// unknown (ErrCommitUnknown) is never run again. Each run's stages,
+// those of the requests fn makes in tx included, report its number
+// (Stage.Attempt). SQLite and memory run fn once: their writer holds every
+// other writer off. A panic in fn rolls the transaction back and panics on.
+func (p *Provider) Transact(ctx context.Context, fn func(ctx context.Context, tx *Tx) error) error {
+	err := p.db.Attempts(ctx, func(attempt int) (bool, error) {
+		err := p.transactOnce(ctx, attempt, fn)
+		again := errors.Is(err, ErrSerialization) && !errors.Is(err, ErrCommitUnknown)
+		return again, err
+	})
+	return err
+}
+
+// transactOnce is the attempt-th run of Transact: Begin, fn, then Commit,
+// or Rollback when fn fails or panics.
+func (p *Provider) transactOnce(ctx context.Context, attempt int, fn func(ctx context.Context, tx *Tx) error) error {
+	tx, err := p.begin(ctx, attempt)
+	if err != nil {
+		return err
+	}
+	settled := false
+	defer func() {
+		if !settled {
+			// fn panicked: the transaction must not stay open while the
+			// panic unwinds, and the panic is the error that matters.
+			_ = tx.Rollback(ctx)
+		}
+	}()
+	err = fn(ctx, tx)
+	settled = true
+	if err != nil {
+		rollbackErr := tx.Rollback(ctx)
+		if rollbackErr != nil {
+			err = errors.Join(err, rollbackErr)
+		}
+		return err
+	}
+	err = tx.Commit(ctx)
+	return err
 }
 
 // Tx is a transaction resources run in (Resource.In): one Provider.Begin

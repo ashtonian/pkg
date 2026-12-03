@@ -15,7 +15,7 @@ import (
 // let a field carry it without a word, and point a misspelling at it.
 func TestQuarryTagKeys_AreRead(t *testing.T) {
 	values := map[string]string{
-		"quarry": "filter", "indexed": "true", "immutable": "true",
+		"quarry": "filter", "indexed": "true",
 		ConstraintEnum: "a", ConstraintMinLen: "1", ConstraintMaxLen: "1", ConstraintMin: "1", ConstraintMax: "1",
 		ConstraintMinItems: "1", ConstraintMaxItems: "1",
 	}

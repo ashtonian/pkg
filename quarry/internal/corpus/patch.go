@@ -682,8 +682,8 @@ func buildPatchSQLMembers(t *testing.T, engine Engine) {
 				require.NoError(t, err)
 				res, err := patch.BuildPatchSQL(parsed, d, docsTable())
 				if tc.want == "" && err != nil {
-					pe, ok := errors.AsType[*core.ParseError](err)
-					require.True(t, ok, "%v is no ParseError", err)
+					pe, ok := errors.AsType[*core.Error](err)
+					require.True(t, ok, "%v is no Error", err)
 					assert.Equal(t, patch.ECodePatchValueInvalid.String(), pe.Code, "the patch's own operations settle it fails")
 					require.NotNil(t, pe.Index)
 					assert.Equal(t, tc.unmet, *pe.Index)
@@ -1056,7 +1056,7 @@ func patchOperations(t *testing.T, engine Engine) {
 				_, err = r.Update(t.Context(), parsed, quarry.ByID("o1"), quarry.Scope{})
 				capability := patchOp(op)
 				if !b.supports(capability) {
-					refusal, ok := errors.AsType[*core.ParseError](err)
+					refusal, ok := errors.AsType[*core.Error](err)
 					require.True(t, ok, "%v", err)
 					assert.Equal(t, tc.refused, refusal.Code)
 					assert.Equal(t, []patchedRow{seed}, readRows(t, b, r, "patched_rows"), "a refused update writes nothing")

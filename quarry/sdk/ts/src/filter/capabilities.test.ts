@@ -11,9 +11,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { createClient } from "../client.js";
 import type { ResourceSchema } from "../schema.js";
-import { exchange, fakeServer, json, page, related, replay, schema, wire, type WireItem } from "../wire.testing.js";
+import { exchange, fakeServer, json, noRows, page, related, replay, schema, wire, type WireItem } from "../wire.testing.js";
 import { and, filter, not, or, sort } from "./builder.js";
-import type { ExpandableField, ExpandFields, FieldCapability, ResourceCapabilities } from "./capabilities.js";
+import type { CreateInput, ExpandableField, ExpandFields, FieldCapability, ReplaceInput, ResourceCapabilities, WriteCapability } from "./capabilities.js";
 import type { FacetResult, FilterExpression, FilterOperator, GeoPoint, ListOptions, ListResult, SortField } from "./types.js";
 
 // --- The declarations, from const lists of what each document declares.
@@ -76,6 +76,30 @@ const wireItemsEnv = {
 
 type Ops<L extends readonly FilterOperator[]> = L[number];
 
+// What a resource's document says its create and replace bodies write, by
+// member: those each must name and the others, those it refuses, and those
+// a replace holds.
+interface DeclaredWrites {
+  create: { required: readonly string[]; optional: readonly string[]; refused: readonly string[] };
+  replace: { required: readonly string[]; optional: readonly string[]; refused: readonly string[]; held: readonly string[] };
+}
+
+const wireItemsWrites = {
+  create: { required: ["id"], optional: ["labels", "name", "unit/si~v"], refused: [] },
+  replace: { required: ["name"], optional: ["labels", "unit/si~v"], refused: [], held: ["id"] },
+} as const satisfies DeclaredWrites;
+
+// A section's fields: each member of V with its value, required when the
+// section's list R of required members names it.
+type Writes<R extends readonly string[], V> = { [M in keyof V & string]: WriteCapability<V[M], M extends R[number] ? true : false> };
+
+interface ItemWrites {
+  id: string;
+  labels: Record<string, unknown> | null;
+  name: ItemName;
+  "unit/si~v": string | null;
+}
+
 type ItemName = "alpha" | "bravo" | "charlie" | "delta" | "echo";
 
 // The wire corpus's declarations by resource name, as a generated SDK names
@@ -111,6 +135,15 @@ interface WireItems extends ResourceCapabilities {
   facet: (typeof wireItems.facet)[number];
   mask: (typeof wireItems.mask)[number];
   expand: (typeof wireItems.expand)[number];
+  create: {
+    fields: Writes<typeof wireItemsWrites.create.required, ItemWrites>;
+    refused: (typeof wireItemsWrites.create.refused)[number];
+  };
+  replace: {
+    fields: Writes<typeof wireItemsWrites.replace.required, Omit<ItemWrites, "id">>;
+    refused: (typeof wireItemsWrites.replace.refused)[number];
+    held: (typeof wireItemsWrites.replace.held)[number];
+  };
 }
 
 interface WireItemsEnv extends ResourceCapabilities {
@@ -294,6 +327,26 @@ function normalized(d: Declared): Declared {
   return out;
 }
 
+// What a schema document's create and replace sections declare, in
+// DeclaredWrites' shape, each list sorted.
+function writesBy(doc: ResourceSchema): DeclaredWrites {
+  const sorted = (names: readonly string[]): string[] => [...names].sort();
+  const section = (fields: Record<string, { required?: boolean }>, refused: readonly string[] | undefined) => {
+    const members = Object.entries(fields);
+    return {
+      required: sorted(members.filter(([, f]) => f.required === true).map(([name]) => name)),
+      optional: sorted(members.filter(([, f]) => f.required !== true).map(([name]) => name)),
+      refused: sorted(refused ?? []),
+    };
+  };
+  if (!doc.create || !doc.replace) throw new Error(`${doc.resource} states no create or replace section`);
+  const writes: DeclaredWrites = {
+    create: section(doc.create.fields, doc.create.refused),
+    replace: { ...section(doc.replace.fields, doc.replace.refused), held: sorted(doc.replace.held ?? []) },
+  };
+  return writes;
+}
+
 const conformance = JSON.parse(
   readFileSync(new URL("../../../../testdata/filter_conformance.json", import.meta.url), "utf8"),
 ) as { schemas: Record<string, ResourceSchema> };
@@ -318,6 +371,14 @@ describe("the fixture's declarations", () => {
       expect(normalized(decl), name).toEqual(declaredBy(doc));
     }
     expect(related["wire_items"]).toEqual(schema);
+  });
+
+  it("write what the recorded document's create and replace sections state", () => {
+    expect(wireItemsWrites).toEqual(writesBy(recorded(related, "wire_items")));
+    type CreateMembers = keyof WireItems["create"]["fields"];
+    type ReplaceMembers = keyof WireItems["replace"]["fields"];
+    expectTypeOf<CreateMembers>().toEqualTypeOf<(typeof wireItemsWrites.create.required)[number] | (typeof wireItemsWrites.create.optional)[number]>();
+    expectTypeOf<ReplaceMembers>().toEqualTypeOf<(typeof wireItemsWrites.replace.required)[number] | (typeof wireItemsWrites.replace.optional)[number]>();
   });
 });
 
@@ -514,7 +575,7 @@ describe("typed list options", () => {
   });
 
   it("ask for facetable fields only, in a list and in facets()", async () => {
-    const items = createClient({ baseURL: "https://api.test", fetch: fakeServer(() => json({ facets: {} })).fetch }).resource<WireItem, string, WireItems>("wire_items");
+    const items = createClient({ baseURL: "https://api.test", fetch: fakeServer(() => json(noRows())).fetch }).resource<WireItem, string, WireItems>("wire_items");
     expect(itemsList({ facets: ["name"] }).facets).toEqual(["name"]);
     // @ts-expect-error id is not facetable
     itemsList({ facets: ["id"] });
@@ -576,6 +637,82 @@ describe("an untyped resource", () => {
   });
 });
 
+// --- Typed create and replace bodies.
+
+// A declaration whose create refuses a member a response carries, and
+// whose replace holds and refuses members, as quarry's own columns are.
+interface Versioned extends ResourceCapabilities {
+  filter: { id: FieldCapability<string, "eq"> };
+  sort: never;
+  include: never;
+  facet: never;
+  mask: never;
+  expand: never;
+  create: { fields: { id: WriteCapability<string, true>; note: WriteCapability<string | null> }; refused: "version" };
+  replace: { fields: { note: WriteCapability<string | null, true> }; refused: "computed"; held: "id" | "version" };
+}
+
+interface VersionedRow {
+  id: string;
+  note: string | null;
+  version: number;
+}
+
+const itemsCreate = (b: CreateInput<WireItems, WireItem>): CreateInput<WireItems, WireItem> => b;
+const itemsReplace = (b: ReplaceInput<WireItems, WireItem>): ReplaceInput<WireItems, WireItem> => b;
+const versionedCreate = (b: CreateInput<Versioned, VersionedRow>): CreateInput<Versioned, VersionedRow> => b;
+const versionedReplace = (b: ReplaceInput<Versioned, VersionedRow>): ReplaceInput<Versioned, VersionedRow> => b;
+
+describe("a typed create body", () => {
+  it("takes each required member, and the others it writes optionally", () => {
+    itemsCreate({ id: "f" });
+    itemsCreate({ id: "f", name: "alpha", labels: null, "unit/si~v": "kg" });
+    // @ts-expect-error id is required
+    itemsCreate({ name: "alpha" });
+    // @ts-expect-error name takes its enum
+    itemsCreate({ id: "f", name: "zulu" });
+    // @ts-expect-error tags is no member the create writes (E2076)
+    itemsCreate({ id: "f", tags: ["a"] });
+    // @ts-expect-error undefined is not a value: leave the member out
+    itemsCreate({ id: "f", name: undefined });
+  });
+
+  it("refuses a member the section refuses", () => {
+    versionedCreate({ id: "v1", note: null });
+    // @ts-expect-error version is quarry's to write (E2091)
+    versionedCreate({ id: "v1", version: 1 });
+  });
+
+  it("is any part of the row without a create section", () => {
+    expectTypeOf<CreateInput<WireItem, WireItem>>().toEqualTypeOf<Partial<WireItem>>();
+    expectTypeOf<CreateInput<WireParts, WireItem>>().toEqualTypeOf<Partial<WireItem>>();
+  });
+});
+
+describe("a typed replace body", () => {
+  it("takes each required member, the others optionally, and each held one as the row carries it", () => {
+    itemsReplace({ name: "bravo" });
+    itemsReplace({ id: "f", name: "bravo", labels: { env: "dev" }, "unit/si~v": "kg" });
+    // @ts-expect-error name is required
+    itemsReplace({ id: "f", labels: {} });
+    // @ts-expect-error a held member takes the row's type
+    itemsReplace({ id: 7, name: "bravo" });
+  });
+
+  it("is the row a get read, which carries no refused member", () => {
+    const read: VersionedRow = { id: "v1", note: "n", version: 3 };
+    versionedReplace(read);
+    const withComputed = { ...read, computed: 1 };
+    // @ts-expect-error computed is a member the replace refuses (E2091)
+    versionedReplace(withComputed);
+  });
+
+  it("is the row type without a replace section", () => {
+    expectTypeOf<ReplaceInput<WireItem, WireItem>>().toEqualTypeOf<WireItem>();
+    expectTypeOf<ReplaceInput<WireParts, WireItem>>().toEqualTypeOf<WireItem>();
+  });
+});
+
 // --- Typed positives through the replayed client.
 
 describe("a typed resource handle", () => {
@@ -596,16 +733,16 @@ describe("a typed resource handle", () => {
 
   it("sends the recorded lists, filters, sorts and masks", async () => {
     const byName = filter<WireItems>().where("name", { $ne: "echo" }).build();
-    const total = await typed(replay(exchange("list_total")).fetch).list({ filter: byName, sort: sort<WireItems>().desc("name").build(), pageSize: 2, includeTotal: true });
+    const total = await typed(replay(exchange("list_total")).fetch).list({ filter: byName, sort: sort<WireItems>().desc("name").build(), pageSize: 2, includeTotal: "exact" });
     expect(total).toEqual(exchange("list_total").response.body);
 
-    const masked = await typed(replay(exchange("list_masked")).fetch).list({ filter: byName, sort: "-name", pageSize: 2, includeTotal: true, fields: ["name"] });
+    const masked = await typed(replay(exchange("list_masked")).fetch).list({ filter: byName, sort: "-name", pageSize: 2, includeTotal: "exact", fields: ["name"] });
     expect(masked).toEqual(exchange("list_masked").response.body);
 
-    const posted = await typed(replay(exchange("list_post")).fetch).list({ filter: byName, sort: sort<WireItems>().desc("name").toString(), pageSize: 2, includeTotal: true }, { method: "POST" });
+    const posted = await typed(replay(exchange("list_post")).fetch).list({ filter: byName, sort: sort<WireItems>().desc("name").toString(), pageSize: 2, includeTotal: "exact" }, { method: "POST" });
     expect(posted).toEqual(exchange("list_total").response.body);
 
-    const empty = await typed(replay(exchange("list_empty")).fetch).list({ filter: { id: { $eq: "zz" } }, includeTotal: true, include: ["tags"], facets: ["name"] });
+    const empty = await typed(replay(exchange("list_empty")).fetch).list({ filter: { id: { $eq: "zz" } }, includeTotal: "exact", include: ["tags"], facets: ["name"] });
     expect(empty).toEqual(exchange("list_empty").response.body);
     expect(empty.items).toEqual([]);
   });
@@ -623,6 +760,21 @@ describe("a typed resource handle", () => {
     expect(res).toEqual(exchange<{ facets: FacetResult }>("facets").response.body.facets);
   });
 
+  it("sends the recorded create, batch create and replace, their bodies typed by the declaration", async () => {
+    const server = replay(exchange("create"), exchange("create_many"), exchange("replace"));
+    const items = typed(server.fetch);
+    const made = await items.create({ id: "f", name: "alpha", labels: {} });
+    expect(made.created).toEqual(exchange<{ created: WireItem[] }>("create").response.body.created);
+    await items.createMany([
+      { id: "g", name: "bravo", labels: {} },
+      { id: "h", name: "charlie", labels: {} },
+    ]);
+    const tag = exchange("replace").request.header?.["If-Match"];
+    if (tag === undefined) throw new Error("the recorded replace names no tag");
+    await items.replace("f", { id: "f", name: "bravo", labels: { env: "dev" }, "unit/si~v": "kg" }, { ifMatch: tag });
+    expect(server.calls).toHaveLength(3);
+  });
+
   it("sends a view's typed request, the view's declaration typing its path", async () => {
     const server = replay(exchange("schema_view"), exchange("list_view"));
     const items = createClient({ baseURL: "https://api.test", fetch: server.fetch, validateBeforeSend: true, headers: { "X-Wire-View": "env" } })
@@ -633,8 +785,8 @@ describe("a typed resource handle", () => {
 
   it("validates a typed relation filter against the target's recorded document", async () => {
     const server = fakeServer(({ url }) => {
-      if (url.pathname.endsWith("/wire_parts/schema")) return json(related["wire_parts"]);
-      if (url.pathname.endsWith("/schema")) return json(schema);
+      if (url.pathname.endsWith("/schemas/wire_parts")) return json(related["wire_parts"]);
+      if (url.pathname.includes("/schemas/")) return json(schema);
       return json(page(0));
     });
     await expect(typed(server.fetch, true).list({ filter: { parts: { $some: { state: "worn" } } } })).resolves.toEqual(page(0));
@@ -644,12 +796,12 @@ describe("a typed resource handle", () => {
   // against the recorded documents as the server reads them.
   it("validates every declared mask and expansion against the recorded documents", async () => {
     const server = fakeServer(({ url }) => {
-      if (url.pathname.endsWith("/wire_parts/schema")) return json(related["wire_parts"]);
-      if (url.pathname.endsWith("/schema")) return json(schema);
+      if (url.pathname.endsWith("/schemas/wire_parts")) return json(related["wire_parts"]);
+      if (url.pathname.includes("/schemas/")) return json(schema);
       return json(page(0));
     });
     const items = typed(server.fetch, true);
     await expect(items.list({ fields: [...wireItems.mask], expand: [...wireItems.expand], expandFields: { parts: [...wireParts.mask] } })).resolves.toEqual(page(0));
-    expect(server.calls.filter((call) => !call.url.pathname.endsWith("/schema"))).toHaveLength(1);
+    expect(server.calls.filter((call) => !call.url.pathname.includes("/schemas/"))).toHaveLength(1);
   });
 });

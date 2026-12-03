@@ -14,6 +14,7 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -248,11 +249,15 @@ type wireBook struct {
 // A json:",string" key reaches the request as text even untagged for
 // filtering, and a relation's shorthand compares its target's key that way.
 func TestWireStringKeysAndRelations(t *testing.T) {
-	authors, err := quarry.New[wireAuthor](onSQLite, "authors")
+	authorsDef, err := quarry.Define[wireAuthor]("authors")
 	require.NoError(t, err)
-	books, err := quarry.New[wireBook](onSQLite, "books")
+	booksDef, err := quarry.Define[wireBook]("books")
 	require.NoError(t, err)
-	require.NoError(t, books.Relate("author", quarry.BelongsTo(authors, "author_id")))
+	model, err := quarry.NewModel(quarry.Related(booksDef, "author", quarry.BelongsTo(authorsDef, "author_id")))
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, onSQLite)
+	authors := quarry.Of(bound, authorsDef)
+	books := quarry.Of(bound, booksDef)
 
 	_, err = books.ParseFilter(`{"author":"9007199254740993"}`)
 	require.NoError(t, err)
@@ -402,14 +407,19 @@ type wirePost struct {
 // writable, on p.
 func wirePosts(t *testing.T, p *quarry.Provider) *quarry.Resource[wirePost] {
 	t.Helper()
-	tags, err := quarry.New[wireTag](p, "tags")
+	tags, err := quarry.Define[wireTag]("tags")
 	require.NoError(t, err)
-	labels, err := quarry.New[wirePlainTag](p, "labels")
+	labels, err := quarry.Define[wirePlainTag]("labels")
 	require.NoError(t, err)
-	posts, err := quarry.New[wirePost](p, "posts")
+	postsDef, err := quarry.Define[wirePost]("posts")
 	require.NoError(t, err)
-	require.NoError(t, posts.Relate("tags", quarry.ManyToMany(tags, quarry.Through("post_tags", "post_id", "tag_id"), quarry.Writable())))
-	require.NoError(t, posts.Relate("labels", quarry.ManyToMany(labels, quarry.Through("post_labels", "post_id", "label_id"), quarry.Writable())))
+	model, err := quarry.NewModel(
+		quarry.Related(postsDef, "tags", quarry.ManyToMany(tags, quarry.Through("post_tags", "post_id", "tag_id"), quarry.Writable())),
+		quarry.Related(postsDef, "labels", quarry.ManyToMany(labels, quarry.Through("post_labels", "post_id", "label_id"), quarry.Writable())),
+	)
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, p)
+	posts := quarry.Of(bound, postsDef)
 	return posts
 }
 

@@ -19,7 +19,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -28,6 +27,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/exchange"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/doctable"
 	"github.com/ashtonian/pkg/quarry/patch"
@@ -333,7 +333,6 @@ var parserOptions = []parserOption{
 	{"`WithMaxArraySize(n)`", core.WithMaxArraySize, core.WithMaxArraySize(7)},
 	{"`WithMaxPatchCopyBytes(n)`", core.WithMaxPatchCopyBytes, core.WithMaxPatchCopyBytes(7)},
 	{"`WithCodec(c)`", core.WithCodec, core.WithCodec(core.StdlibJSON{})},
-	{"`WithClock(fn)`", core.WithClock, core.WithClock(time.Now)},
 	{"`WithGeneratorOptions(o...)`", core.WithGeneratorOptions, core.WithGeneratorOptions(core.WithSQLTableName("t"))},
 }
 
@@ -380,7 +379,8 @@ func parserOptionRows(t *testing.T, kept doctable.Kept) [][]string {
 	}
 	for i := range configType.NumField() {
 		f := configType.Field(i)
-		if f.IsExported() {
+		// A resource's clock is Bind's (WithClock), so no Option sets it.
+		if f.IsExported() && f.Name != "Clock" {
 			assert.Contains(t, setBy, f.Name, "no row's option sets ParserConfig.%s", f.Name)
 		}
 	}
@@ -414,7 +414,7 @@ func errorCodeRows(_ *testing.T, kept doctable.Kept) [][]string {
 			r, size := utf8.DecodeRuneInString(c.ErrorMessage())
 			meaning = string(unicode.ToUpper(r)) + c.ErrorMessage()[size:]
 		}
-		rows = append(rows, []string{c.String(), strconv.Itoa(c.ErrorHTTPStatus()), meaning})
+		rows = append(rows, []string{c.String(), strconv.Itoa(exchange.Status(c)), meaning})
 	}
 	return rows
 }

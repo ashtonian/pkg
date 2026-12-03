@@ -118,7 +118,7 @@ func catalogRefusals(t *testing.T, engine Engine) {
 			require.EqualError(t, err, undeclaredText)
 			stages := recorder.take(t)
 			assert.Equal(t, []string{"cc_undeclared"}, checkReads(stages), "the request reads the catalog for its resource")
-			assert.Equal(t, []string{"acquire", "catalog"}, stageNames(stages), "the refused request runs nothing")
+			assert.Equal(t, []string{"acquire", "catalog", "constraints"}, stageNames(stages), "the refused request runs nothing")
 		})
 		t.Run("cached", func(t *testing.T) {
 			err := firstPage(t.Context(), t, undeclared)
@@ -249,8 +249,8 @@ func catalogRetry(t *testing.T, engine Engine) {
 
 // catalogIncremental reads the catalog only for what no read has answered:
 // Check again reads nothing, a resource built after it is read on its own,
-// and a relation added to a resource Check answered reads that resource
-// again, its pair table with it.
+// and the resources a model binds after it are read together, in one read,
+// a relation's pair table with its owner.
 func catalogIncremental(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		recorder := &stageRecorder{}
@@ -261,7 +261,7 @@ func catalogIncremental(t *testing.T, engine Engine) {
 		_, err := db.ExecContext(t.Context(), "CREATE TABLE cc_pairs (first_n bigint, second_n bigint, PRIMARY KEY (first_n, second_n))")
 		require.NoError(t, err)
 
-		first := quarry.MustNew[leveled](p, "cc_first", quarry.PrimaryKey("n"))
+		quarry.MustNew[leveled](p, "cc_first", quarry.PrimaryKey("n"))
 		require.NoError(t, p.Check(t.Context()))
 		assert.Equal(t, []string{"cc_first"}, checkReads(recorder.take(t)))
 		require.NoError(t, p.Check(t.Context()))
@@ -273,10 +273,13 @@ func catalogIncremental(t *testing.T, engine Engine) {
 		require.NoError(t, firstPage(t.Context(), t, second))
 		assert.Empty(t, checkReads(recorder.take(t)))
 
-		require.NoError(t, first.Relate("seconds", quarry.ManyToMany(second, quarry.Through("cc_pairs", "first_n", "second_n"))))
+		firstDef := quarry.MustDefine[leveled]("cc_first", quarry.PrimaryKey("n"))
+		secondDef := quarry.MustDefine[leveled]("cc_second", quarry.PrimaryKey("n"))
+		model := quarry.MustModel(quarry.Related(firstDef, "seconds", quarry.ManyToMany(secondDef, quarry.Through("cc_pairs", "first_n", "second_n"))))
+		bound := quarrytest.BindModel(t, model, p)
 		require.NoError(t, p.Check(t.Context()))
-		assert.Equal(t, []string{"cc_first"}, checkReads(recorder.take(t)), "the resource a relation was added to")
-		require.NoError(t, firstPage(t.Context(), t, first))
+		assert.Len(t, checkReads(recorder.take(t)), 1, "one read answers the resources the model bound")
+		require.NoError(t, firstPage(t.Context(), t, quarry.Of(bound, firstDef)))
 		assert.Empty(t, checkReads(recorder.take(t)))
 	})
 }
@@ -304,6 +307,119 @@ func catalogTableCreatedLater(t *testing.T, engine Engine) {
 	})
 }
 
+// versioned is a row of a table whose version column a migration adds
+// once the provider is open.
+type versioned struct {
+	N       int64 `json:"n"       db:"n"`
+	Version int64 `json:"version" db:"version"`
+}
+
+// keyOnly is a row of a table of keys alone.
+type keyOnly struct {
+	N int64 `json:"n" db:"n"`
+}
+
+// catalogColumnAddedLater refuses a resource whose table lacks a column
+// its statements name, its own or a relation's key column, naming each,
+// without caching the refusal: Check and each request read the catalog
+// again, and the check passes once a migration adds the columns.
+func catalogColumnAddedLater(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		recorder := &stageRecorder{}
+		p, db := b.with(observing(recorder)).open(t)
+		ctx := t.Context()
+		for _, stmt := range []string{
+			"CREATE TABLE cc_marked (n bigint PRIMARY KEY)",
+			"CREATE TABLE cc_versioned (n bigint PRIMARY KEY)",
+			"CREATE TABLE cc_marks (versioned_n bigint)",
+		} {
+			_, err := db.ExecContext(ctx, stmt)
+			require.NoError(t, err)
+		}
+		marked := quarry.MustDefine[keyOnly]("cc_marked", quarry.PrimaryKey("n"))
+		resDef := quarry.MustDefine[versioned]("cc_versioned", quarry.PrimaryKey("n"))
+		model := quarry.MustModel(quarry.Related(resDef, "marks", quarry.ManyToMany(marked, quarry.Through("cc_marks", "versioned_n", "marked_n"))))
+		bound := quarrytest.BindModel(t, model, p)
+		require.NoError(t, firstPage(ctx, t, quarry.Of(bound, marked)), "the relation's target reads and passes on its own")
+		recorder.take(t)
+		res := quarry.Of(bound, resDef)
+
+		err := p.Check(ctx)
+		require.ErrorIs(t, err, quarry.ErrColumnNotFound)
+		require.EqualError(t, err, "quarry: cc_versioned: table cc_versioned: column version: the table has no such column\n"+
+			"quarry: cc_versioned: relation marks: table cc_marks: column marked_n: the table has no such column")
+		require.ErrorIs(t, firstPage(ctx, t, res), quarry.ErrColumnNotFound)
+		assert.Equal(t, []string{"cc_versioned", "cc_versioned"}, checkReads(recorder.take(t)), "each reads the catalog again")
+
+		for _, stmt := range []string{
+			"ALTER TABLE cc_versioned ADD COLUMN version bigint NOT NULL DEFAULT 1",
+			"ALTER TABLE cc_marks ADD COLUMN marked_n bigint",
+		} {
+			_, err = db.ExecContext(ctx, stmt)
+			require.NoError(t, err)
+		}
+		require.NoError(t, p.Check(ctx))
+		require.NoError(t, firstPage(ctx, t, res))
+		assert.Equal(t, []string{"cc_versioned"}, checkReads(recorder.take(t)))
+	})
+}
+
+// cased is a row of a table whose columns SQLite names in another case
+// than the resource, one of them generated.
+type cased struct {
+	N       int64 `json:"n"       db:"n"`
+	Version int64 `json:"version" db:"version"`
+	Doubled int64 `json:"doubled" db:"doubled"`
+}
+
+// catalogSQLiteColumnNames finds each column a SQLite statement can name:
+// in any ASCII case, as SQLite compares names, quoted or not, and a
+// generated column, which SQLite's pragma_table_info leaves out.
+func catalogSQLiteColumnNames(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		ctx := t.Context()
+		_, err := db.ExecContext(ctx, `CREATE TABLE cc_cased (N bigint PRIMARY KEY, "VERSION" bigint NOT NULL, Doubled bigint GENERATED ALWAYS AS (N * 2) VIRTUAL)`)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, `INSERT INTO cc_cased (N, "VERSION") VALUES (3, 1)`)
+		require.NoError(t, err)
+		res := quarry.MustNew[cased](p, "cc_cased", quarry.PrimaryKey("n"))
+
+		require.NoError(t, p.Check(ctx))
+		req, err := res.ParseListInput(quarry.ListInput{})
+		require.NoError(t, err)
+		page, err := res.List(ctx, req, quarry.Scope{})
+		require.NoError(t, err)
+		assert.Equal(t, []cased{{N: 3, Version: 1, Doubled: 6}}, page.Items)
+	})
+}
+
+// catalogReadInTheTransaction: on SQLite, whose database is by default the
+// one connection a transaction holds, a request in a transaction checks
+// its resource by reading the catalog in that transaction, where a read on
+// the database would wait for the transaction to end; the verdict is the
+// resource's, so a request outside it reads nothing.
+func catalogReadInTheTransaction(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		recorder := &stageRecorder{}
+		p, db := b.with(observing(recorder)).open(t)
+		catalogLevelTable(t, db, "cc_levels")
+		res := quarry.MustNew[leveled](p, "cc_levels", quarry.PrimaryKey("n"))
+		ctx := t.Context()
+
+		tx, err := p.Begin(ctx)
+		require.NoError(t, err)
+		scoped, err := res.In(tx)
+		require.NoError(t, err)
+		require.NoError(t, firstPage(ctx, t, scoped))
+		require.NoError(t, tx.Commit(ctx))
+		assert.Equal(t, []string{"cc_levels"}, checkReads(recorder.take(t)), "one read, in the transaction")
+
+		require.NoError(t, firstPage(ctx, t, res))
+		assert.Empty(t, checkReads(recorder.take(t)), "the verdict outlives the transaction")
+	})
+}
+
 // catalogBuildersBeforeCheck: a SQL builder types its statements by what
 // the catalog check has read. CockroachDB, which cannot type every
 // parameter itself, refuses to build over a table no read has found, the
@@ -321,17 +437,29 @@ func catalogBuildersBeforeCheck(t *testing.T, engine Engine) {
 		_, err = db.ExecContext(t.Context(), "INSERT INTO cc_first (n, level) VALUES (1, 'high'), (2, 'low'), (3, 'medium')")
 		require.NoError(t, err)
 		first := quarry.MustNew[leveled](p, "cc_first", quarry.PrimaryKey("n"))
-		req, err := first.ParseList(url.Values{filter.ParamFilter: {`{"level":{"$in":["high","medium"]}}`}})
-		require.NoError(t, err)
-		listed := func(t *testing.T) ([]int64, error) {
+		listedBy := func(t *testing.T, r *quarry.Resource[leveled]) ([]int64, error) {
 			t.Helper()
-			plan, err := first.BuildList(req, quarry.Scope{})
+			req, err := r.ParseList(url.Values{filter.ParamFilter: {`{"level":{"$in":["high","medium"]}}`}})
+			require.NoError(t, err)
+			plan, err := r.BuildList(req, quarry.Scope{})
 			if err != nil {
 				return nil, err
 			}
-			rows := quarrytest.ResourceRows(t, first, plan.Page)
+			rows := quarrytest.ResourceRows(t, r, plan.Page)
 			ns := quarrytest.ItemIDs(rows, func(l leveled) int64 { return l.N })
 			return ns, nil
+		}
+		listed := func(t *testing.T) ([]int64, error) {
+			t.Helper()
+			ns, err := listedBy(t, first)
+			return ns, err
+		}
+		created := func(t *testing.T) error {
+			t.Helper()
+			rows, err := first.ParseCreateBatch([]byte(`[{"n":4}]`))
+			require.NoError(t, err)
+			_, err = first.BuildCreate(t.Context(), rows, quarry.Scope{})
+			return err
 		}
 		refuses := b.engine == Cockroach
 
@@ -339,18 +467,24 @@ func catalogBuildersBeforeCheck(t *testing.T, engine Engine) {
 		if refuses {
 			require.ErrorIs(t, err, quarry.ErrCatalogUnchecked)
 			require.EqualError(t, err, "quarry: cc_first: table cc_first: not yet read by a catalog check: call Provider.Check, naming any table no resource names, before building statements")
+			require.ErrorIs(t, created(t), quarry.ErrCatalogUnchecked, "a create's document is typed by the catalog too")
 		} else {
 			require.NoError(t, err, "a database that types every parameter itself needs no check")
 			assert.Equal(t, []int64{1, 3}, ns)
+			require.NoError(t, created(t))
 		}
 		require.NoError(t, p.Check(t.Context()))
 		ns, err = listed(t)
 		require.NoError(t, err)
 		assert.Equal(t, []int64{1, 3}, ns)
+		require.NoError(t, created(t))
 
-		second := quarry.MustNew[leveled](p, "cc_second", quarry.PrimaryKey("n"))
-		require.NoError(t, first.Relate("seconds", quarry.ManyToMany(second, quarry.Through("cc_pairs", "first_n", "second_n"))))
-		ns, err = listed(t)
+		firstDef := quarry.MustDefine[leveled]("cc_first", quarry.PrimaryKey("n"))
+		secondDef := quarry.MustDefine[leveled]("cc_second", quarry.PrimaryKey("n"))
+		model := quarry.MustModel(quarry.Related(firstDef, "seconds", quarry.ManyToMany(secondDef, quarry.Through("cc_pairs", "first_n", "second_n"))))
+		bound := quarrytest.BindModel(t, model, p)
+		related := quarry.Of(bound, firstDef)
+		ns, err = listedBy(t, related)
 		if refuses {
 			require.ErrorIs(t, err, quarry.ErrCatalogUnchecked)
 			require.EqualError(t, err, "quarry: cc_first: tables cc_pairs, cc_second: not yet read by a catalog check: call Provider.Check, naming any table no resource names, before building statements")
@@ -359,15 +493,14 @@ func catalogBuildersBeforeCheck(t *testing.T, engine Engine) {
 			assert.Equal(t, []int64{1, 3}, ns)
 		}
 		require.NoError(t, p.Check(t.Context()))
-		ns, err = listed(t)
+		ns, err = listedBy(t, related)
 		require.NoError(t, err)
 		assert.Equal(t, []int64{1, 3}, ns)
 	})
 }
 
-// catalogNothingToCheck: on SQLite and the memory provider, whose
-// resources' columns no catalog contradicts, Check reads nothing and
-// returns nil.
+// catalogNothingToCheck: on the memory provider, which holds its tables
+// itself, Check reads nothing and returns nil.
 func catalogNothingToCheck(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		recorder := &stageRecorder{}

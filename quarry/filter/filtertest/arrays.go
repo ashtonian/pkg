@@ -241,7 +241,8 @@ func containsFilter(field string, list []any) string {
 // 100,000 values.
 func ArrayCases() []Case {
 	cases := append(slices.Clone(arrayCases), largeContainsCases()...)
-	out := make([]Case, 0, 2*len(cases)+len(arrayParseErrors))
+	refused := arrayCodedErrors()
+	out := make([]Case, 0, 2*len(cases)+len(refused))
 	for _, c := range cases {
 		var negated strings.Builder
 		for _, id := range arrayIDs {
@@ -253,20 +254,23 @@ func ArrayCases() []Case {
 			Case{Name: c.name, Filter: c.filter, Want: ids(c.want)},
 			Case{Name: c.name + " under $not", Filter: `{"$not":` + c.filter + `}`, Want: ids(negated.String())})
 	}
-	out = append(out, slices.Clone(arrayParseErrors)...)
+	out = append(out, refused...)
 	return out
 }
 
-// arrayParseErrors are element conditions the parser refuses.
-var arrayParseErrors = []Case{
-	{Name: "an element condition that is no object", Filter: `{"doc.tags":{"$some":"a"}}`, ParseErr: filter.ECodeInvalidJSON.String()},
-	{Name: "an element's NULL test", Filter: `{"doc.tags":{"$some":{"$null":true}}}`, ParseErr: filter.ECodeInvalidOperator.String()},
-	{Name: "an operator of another type", Filter: `{"doc.counts":{"$some":{"$like":"1%"}}}`, ParseErr: filter.ECodeInvalidOperator.String()},
-	{Name: "a member of an element", Filter: `{"doc.tags":{"$some":{"x":"a"}}}`, ParseErr: filter.ECodeInvalidOperator.String()},
-	{Name: "a value of another type", Filter: `{"doc.counts":{"$some":{"$eq":"seven"}}}`, ParseErr: filter.ECodeValueTypeMismatch.String()},
-	{Name: "an empty $or", Filter: `{"doc.tags":{"$some":{"$or":[]}}}`, ParseErr: filter.ECodeInvalidJSON.String()},
-	{Name: "an empty $not", Filter: `{"doc.tags":{"$some":{"$not":{}}}}`, ParseErr: filter.ECodeInvalidJSON.String()},
-	{Name: "an element condition on a scalar", Filter: `{"id":{"$some":{"$eq":"a"}}}`, ParseErr: filter.ECodeInvalidOperator.String()},
+// arrayCodedErrors are element conditions the parser refuses.
+func arrayCodedErrors() []Case {
+	cases := []Case{
+		{Name: "an element condition that is no object", Filter: `{"doc.tags":{"$some":"a"}}`, ParseErr: filter.ECodeInvalidJSON.String()},
+		{Name: "an element's NULL test", Filter: `{"doc.tags":{"$some":{"$null":true}}}`, ParseErr: filter.ECodeInvalidOperator.String()},
+		{Name: "an operator of another type", Filter: `{"doc.counts":{"$some":{"$like":"1%"}}}`, ParseErr: filter.ECodeInvalidOperator.String()},
+		{Name: "a member of an element", Filter: `{"doc.tags":{"$some":{"x":"a"}}}`, ParseErr: filter.ECodeInvalidOperator.String()},
+		{Name: "a value of another type", Filter: `{"doc.counts":{"$some":{"$eq":"seven"}}}`, ParseErr: filter.ECodeValueTypeMismatch.String()},
+		{Name: "an empty $or", Filter: `{"doc.tags":{"$some":{"$or":[]}}}`, ParseErr: filter.ECodeInvalidJSON.String()},
+		{Name: "an empty $not", Filter: `{"doc.tags":{"$some":{"$not":{}}}}`, ParseErr: filter.ECodeInvalidJSON.String()},
+		{Name: "an element condition on a scalar", Filter: `{"id":{"$some":{"$eq":"a"}}}`, ParseErr: filter.ECodeInvalidOperator.String()},
+	}
+	return cases
 }
 
 // ArraySchema returns the filter schema of the resource ArrayRecords are

@@ -121,7 +121,7 @@ func ExampleResource_ApplyPatch() {
 func ExampleSchemaRegistry() {
 	type Product struct {
 		ID       string `json:"id"       quarry:"filter"       filter_ops:"eq" indexed:"true"`
-		Name     string `json:"name"     quarry:"filter,patch,search" filter_ops:"eq,ilike" patch_ops:"replace" label:"Name" group:"basics"`
+		Name     string `json:"name"     quarry:"filter,patch,search" filter_ops:"eq,ilike" patch_ops:"replace" label:"Name"`
 		Category string `json:"category" quarry:"filter,facet"  filter_ops:"eq,in" facet:"terms" enum:"electronics,books"`
 	}
 
@@ -147,10 +147,10 @@ func ExampleSchemaRegistry() {
 func ExampleNew_facetedListPage() {
 	type Product struct {
 		ID        string  `json:"id"         quarry:"filter"              filter_ops:"eq,in" indexed:"true"`
-		Name      string  `json:"name"       quarry:"filter,patch,search" filter_ops:"eq,ilike" patch_ops:"replace" label:"Product Name" group:"basics" order:"1"`
-		Category  string  `json:"category"   quarry:"filter,facet"        filter_ops:"eq,in" facet:"terms:10" label:"Category" group:"browse" order:"1" enum:"electronics,clothing,books,home"`
-		Price     float64 `json:"price"      quarry:"filter,facet"        filter_ops:"gte,lte" facet:"range:0-50,50-100,100+" label:"Price" group:"browse" order:"2"`
-		Condition string  `json:"condition"  quarry:"filter,facet"        filter_ops:"eq,in" facet:"terms" label:"Condition" group:"details" order:"1" enum:"new,like_new,used"`
+		Name      string  `json:"name"       quarry:"filter,patch,search" filter_ops:"eq,ilike" patch_ops:"replace" label:"Product Name"`
+		Category  string  `json:"category"   quarry:"filter,facet"        filter_ops:"eq,in" facet:"terms:10" label:"Category" enum:"electronics,clothing,books,home"`
+		Price     float64 `json:"price"      quarry:"filter,facet"        filter_ops:"gte,lte" facet:"range:0-50,50-100,100+" label:"Price"`
+		Condition string  `json:"condition"  quarry:"filter,facet"        filter_ops:"eq,in" facet:"terms" label:"Condition" enum:"new,like_new,used"`
 		CreatedAt string  `json:"created_at" quarry:"filter,sort"         filter_ops:"gt,lt,gte,lte" sort_default:"desc" indexed:"true"`
 	}
 
@@ -181,7 +181,7 @@ func ExampleNew_facetedListPage() {
 		filter.ListFilterAST(ast),
 		filter.ListSort("-created_at"),
 		filter.ListLimit(25),
-		filter.ListWithCount(true),
+		filter.ListWithTotal(filter.TotalExact),
 		filter.ListFacets("category", "condition", "price"),
 	)
 
@@ -310,7 +310,7 @@ func ExampleResource_BuildList() {
 func ExampleListPlan_Describe() {
 	devices := quarry.MustNew[Device](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
 
-	q, _ := url.ParseQuery(`status=active&include_total=true&page_size=10`)
+	q, _ := url.ParseQuery(`status=active&include_total=estimated&page_size=10`)
 	req, err := devices.ParseList(q)
 	if err != nil {
 		fmt.Println(err)
@@ -328,7 +328,7 @@ func ExampleListPlan_Describe() {
 	}
 	fmt.Println(string(described))
 	// Output:
-	// {"operation":"list","table":"devices","stages":[{"name":"page","params":["string","string"]},{"name":"count","params":["string","string"]}]}
+	// {"operation":"list","table":"devices","stages":[{"name":"page","params":["string","string"]},{"name":"estimate","params":["string","string"]},{"name":"count","params":["string","string"]}]}
 }
 
 // A merge patch applied to one device, compiled for PostgreSQL under the
@@ -347,8 +347,15 @@ func ExampleResource_BuildUpdate() {
 		fmt.Println(err)
 		return
 	}
-	fmt.Println(plan.Owner.SQL)
-	fmt.Println(plan.Owner.Args)
+	// One key's update has no first statement to lock rows for it: Owner
+	// takes no locked keys.
+	owner, err := plan.Owner(nil)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(owner.SQL)
+	fmt.Println(owner.Args)
 	// Output:
 	// UPDATE "devices" SET "status" = $1 WHERE ("devices"."tenant_id" = $2 AND "devices"."id" = $3) RETURNING "devices"."id", "devices"."tenant_id", "devices"."name", "devices"."status"
 	// [offline t1 d1]
@@ -358,7 +365,8 @@ func ExampleResource_BuildUpdate() {
 // compares the status with the value it is set to, reusing its placeholder.
 // Current, run first in the update's transaction, reads and locks the target
 // as it stands, so a device it returns and the update does not is found and
-// unchanged; neither returning it means it is not found.
+// unchanged; neither returning it means it is not found. Owner is rendered
+// for the keys of the rows Current returned, and reaches no other row.
 func ExampleSkipUnchanged() {
 	devices := quarry.MustNew[Device](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
 
@@ -372,15 +380,20 @@ func ExampleSkipUnchanged() {
 		fmt.Println(err)
 		return
 	}
-	fmt.Println(plan.Owner.SQL)
-	fmt.Println(plan.Owner.Args)
 	fmt.Println(plan.Current.SQL)
 	fmt.Println(plan.Current.Args)
+	owner, err := plan.Owner([]quarry.Key{{"d1"}})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(owner.SQL)
+	fmt.Println(owner.Args)
 	// Output:
-	// UPDATE "devices" SET "status" = $1 WHERE ("devices"."tenant_id" = $2 AND "devices"."id" = $3) AND ("status" IS DISTINCT FROM $1 OR "status"::text COLLATE "C" IS DISTINCT FROM ($1)::text) RETURNING "devices"."id", "devices"."tenant_id", "devices"."name", "devices"."status"
-	// [offline t1 d1]
 	// SELECT "devices"."id", "devices"."tenant_id", "devices"."name", "devices"."status" FROM "devices" WHERE ("devices"."tenant_id" = $1 AND "devices"."id" = $2) FOR UPDATE
 	// [t1 d1]
+	// UPDATE "devices" SET "status" = $1 WHERE ("devices"."tenant_id" = $2 AND "devices"."id" = $3) AND ("status" IS DISTINCT FROM $1 OR "status"::text COLLATE "C" IS DISTINCT FROM ($1)::text) AND "devices"."id" = ANY($4) RETURNING "devices"."id", "devices"."tenant_id", "devices"."name", "devices"."status"
+	// [offline t1 d1 {d1}]
 }
 
 type Command struct {
@@ -391,31 +404,40 @@ type Command struct {
 	Attempts int64  `json:"attempts"  db:"attempts"  quarry:"filter"`
 }
 
-// Devices have commands and tags: a request filters devices by their
-// commands with the commands' own filter, every predicate inside one $some
-// on one command, held to the tenant; a many-to-many's target filter joins
-// the target to the pair table inside the subquery.
-func ExampleResource_Relate() {
-	devices := quarry.MustNew[Device](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
-	commands := quarry.MustNew[Command](onPostgres, "commands", quarry.TenantColumn("tenant_id"))
-	tags := quarry.MustNew[Tag](onPostgres, "tags", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
-	devices.MustRelate("commands", quarry.HasMany(commands, "device_id", quarry.Indexed()))
-	devices.MustRelate("tags", quarry.ManyToMany(tags, quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, quarry.Indexed()))
-	commands.MustRelate("device", quarry.BelongsTo(devices, "device_id"))
+// Devices have commands and tags, declared over definitions in a model and
+// bound together: a request filters devices by their commands with the
+// commands' own filter, every predicate inside one $some on one command,
+// held to the tenant; a many-to-many's target filter joins the target to
+// the pair table inside the subquery.
+func ExampleModel() {
+	deviceDefinition := quarry.MustDefine[Device]("devices", quarry.TenantColumn("tenant_id"))
+	commandDefinition := quarry.MustDefine[Command]("commands", quarry.TenantColumn("tenant_id"))
+	tagDefinition := quarry.MustDefine[Tag]("tags", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+	model := quarry.MustModel(
+		quarry.Related(deviceDefinition, "commands", quarry.HasMany(commandDefinition, "device_id", quarry.Indexed())),
+		quarry.Related(deviceDefinition, "tags", quarry.ManyToMany(tagDefinition, quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, quarry.Indexed())),
+		quarry.Related(commandDefinition, "device", quarry.BelongsTo(deviceDefinition, "device_id")),
+	)
+	bound, err := model.Bind(onPostgres)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	devices := quarry.Of(bound, deviceDefinition)
 
 	for _, f := range []string{
 		`{"commands":{"$some":{"status":"pending","attempts":{"$gt":2}}}}`,
 		`{"commands":{"$none":{"status":"failed"}}}`,
 		`{"tags":{"$some":{"label":"red"}}}`,
 	} {
-		req, err := devices.ParseList(url.Values{"filter": {f}})
-		if err != nil {
-			fmt.Println(err)
+		req, parseErr := devices.ParseList(url.Values{"filter": {f}})
+		if parseErr != nil {
+			fmt.Println(parseErr)
 			return
 		}
-		plan, err := devices.BuildList(req, quarry.Scope{Tenant: "t1"})
-		if err != nil {
-			fmt.Println(err)
+		plan, buildErr := devices.BuildList(req, quarry.Scope{Tenant: "t1"})
+		if buildErr != nil {
+			fmt.Println(buildErr)
 			return
 		}
 		fmt.Println(f)
@@ -461,23 +483,33 @@ func ExamplePrimaryKey() {
 		fmt.Println(err)
 		return
 	}
-	for _, target := range []quarry.Target{
-		quarry.ByKey(quarry.Key{"w1", "a"}),
-		quarry.ByKeys(quarry.Key{"w1", "a"}, quarry.Key{"w2", "a"}),
+	// One key's update is Owner alone; several keys' are locked in key
+	// order first (Lock), and Owner writes the rows Lock returned.
+	for _, tc := range []struct {
+		target quarry.Target
+		locked []quarry.Key
+	}{
+		{quarry.ByKey(quarry.Key{"w1", "a"}), nil},
+		{quarry.ByKeys(quarry.Key{"w1", "a"}, quarry.Key{"w2", "a"}), []quarry.Key{{"w1", "a"}, {"w2", "a"}}},
 	} {
-		update, err := stock.BuildUpdate(parsed, target, quarry.Scope{})
+		update, err := stock.BuildUpdate(parsed, tc.target, quarry.Scope{})
 		if err != nil {
 			fmt.Println(err)
 			return
 		}
-		fmt.Println(update.Owner.SQL)
-		fmt.Println(update.Owner.Args)
+		owner, err := update.Owner(tc.locked)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		fmt.Println(owner.SQL)
+		fmt.Println(owner.Args)
 	}
 	// Output:
 	// SELECT "stock"."warehouse_id", "stock"."sku", "stock"."qty" FROM "stock" WHERE "stock"."qty" > $1 ORDER BY "stock"."qty" DESC, "stock"."warehouse_id" COLLATE pg_c_utf8 DESC, "stock"."sku" COLLATE pg_c_utf8 DESC LIMIT 3
 	// [0]
 	// UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id" = $2 AND "stock"."sku" = $3) RETURNING "stock"."warehouse_id", "stock"."sku", "stock"."qty"
 	// [7 w1 a]
-	// UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id", "stock"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM unnest(COALESCE($2, ARRAY[(NULL::"stock")."warehouse_id"]), COALESCE($3, ARRAY[(NULL::"stock")."sku"])) AS "k"("warehouse_id", "sku")) RETURNING "stock"."warehouse_id", "stock"."sku", "stock"."qty"
-	// [7 {w1,w2} {a,a}]
+	// UPDATE "stock" SET "qty" = $1 WHERE ("stock"."warehouse_id", "stock"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM unnest(COALESCE($2, ARRAY[(NULL::"stock")."warehouse_id"]), COALESCE($3, ARRAY[(NULL::"stock")."sku"])) AS "k"("warehouse_id", "sku")) AND ("stock"."warehouse_id", "stock"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM unnest(COALESCE($4, ARRAY[(NULL::"stock")."warehouse_id"]), COALESCE($5, ARRAY[(NULL::"stock")."sku"])) AS "k"("warehouse_id", "sku")) RETURNING "stock"."warehouse_id", "stock"."sku", "stock"."qty"
+	// [7 {w1,w2} {a,a} {w1,w2} {a,a}]
 }

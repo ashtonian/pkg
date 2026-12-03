@@ -2,7 +2,9 @@ export { and, filter, FilterBuilder, not, or, sort, SortBuilder } from "./builde
 export type { Filterable } from "./builder.js";
 export { validateFilter, validateSort } from "./validate.js";
 export type {
+  BodyCapabilities,
   CapabilityFilter,
+  CreateInput,
   ExpandableField,
   ExpandFields,
   FacetableField,
@@ -15,10 +17,14 @@ export type {
   ListFacetField,
   MaskField,
   NestedCapability,
+  ReplaceCapabilities,
+  ReplaceInput,
   ResourceCapabilities,
   SortableField,
   SortString,
   SortText,
+  WriteCapabilities,
+  WriteCapability,
 } from "./capabilities.js";
 export type {
   ElementCondition,
@@ -33,10 +39,12 @@ export type {
   GeoDistance,
   GeoPoint,
   GeoShape,
+  IncludeTotal,
   ListOptions,
   NestedFilter,
   ListResult,
   PageInfo,
+  SearchMode,
   SearchSchema,
   SortDirection,
   SortField,

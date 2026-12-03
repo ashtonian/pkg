@@ -1,4 +1,4 @@
-import type { FieldType } from "../core/types.js";
+import type { FieldType, WriteOperation } from "../core/types.js";
 import type { Wire } from "../core/wire.js";
 import type { ExpandableField, ExpandFields, FilterExpression, IncludableField, ListFacetField, MaskField, SortableField, SortString } from "./capabilities.js";
 
@@ -124,7 +124,8 @@ export interface FilterFieldSchema {
   wire?: Wire;
   operators: FilterOperator[];
   indexed?: boolean;
-  immutable?: boolean;
+  /** The verbs that take the field's value from a client; absent for a field no client writes. */
+  writable?: WriteOperation[];
   enum_values?: string[];
   facetable?: boolean;
   searchable?: boolean;
@@ -134,8 +135,6 @@ export interface FilterFieldSchema {
   expandable?: boolean;
   /** The most rows of an expandable relation an expansion carries per item (the relation's `ExpandLimit`); fewer where the page's share of `max_expand_rows` is smaller. */
   expand_limit?: number;
-  group?: string;
-  order?: number;
   geo_config?: { storage_type: string; srid: number };
   /** A relation field: its kind and, for a declared relation, the target resource whose filter `$some` / `$none` / `$is` / `$is_not` take. */
   relation?: { kind: "many_to_many" | "has_many" | "belongs_to"; target?: string };
@@ -168,7 +167,19 @@ export interface SearchSchema {
   param: string;
   /** The list body member a POST list takes the search in: always `search`. */
   member: string;
+  /**
+   * How the server matches a search. `substring`: a row whose field holds the search as one
+   * string, case folded, so `rill` finds "cordless drill" and `drill cordless` does not.
+   * `language`: stemmed words under `language`, every word required, in any order, so `drills`
+   * finds "drill" and `rill` does not.
+   */
+  mode: SearchMode;
+  /** A `language` search's text search configuration, such as `english`; absent for `substring`. */
+  language?: string;
 }
+
+/** How a resource's search matches (mirrors Go filter.SearchMode). */
+export type SearchMode = "substring" | "language";
 
 /** A single aggregation bucket (mirrors Go filter.FacetBucket). */
 export interface FacetBucket {
@@ -193,8 +204,15 @@ export interface ListOptions<X> {
   cursor?: string;
   /** `page_size`; 0 or unset is the server's default. */
   pageSize?: number;
-  /** `include_total` — populate `page_info.total_count`. */
-  includeTotal?: boolean;
+  /** `page_size=0` — no rows, only the facets and the total, so the server
+   *  reads no page. It needs `facets` or `includeTotal`; beside a
+   *  `pageSize` it throws `RangeError` before sending, and the server
+   *  refuses `cursor`, `sort`, `include`, `fields` and `expand` beside it
+   *  (E2067), since each shapes rows. */
+  noRows?: boolean;
+  /** `include_total` — populate `page_info.total_count`: counted, or the
+   *  database's estimate of a large population (see {@link IncludeTotal}). */
+  includeTotal?: IncludeTotal;
   /** `include_deleted` — include soft-deleted rows. */
   includeDeleted?: boolean;
   /** `search` — free-text search. */
@@ -222,6 +240,15 @@ export interface ListOptions<X> {
   expandFields?: ExpandFields<X>;
 }
 
+/**
+ * How a list asks for the number of rows it matches (`include_total`):
+ * `"exact"` counts every matching row; `"estimated"` answers the database
+ * planner's estimate where the server estimates (PostgreSQL) and the
+ * estimate is at or above the resource's threshold, flagged
+ * `page_info.total_count_estimated`, and the count otherwise.
+ */
+export type IncludeTotal = "exact" | "estimated";
+
 /** Pagination state (mirrors Go filter.PageInfo). */
 export interface PageInfo {
   has_next_page: boolean;
@@ -229,6 +256,9 @@ export interface PageInfo {
   start_cursor?: string;
   end_cursor?: string;
   total_count?: number;
+  /** `true` when `total_count` is the database's estimate, which only
+   *  `includeTotal: "estimated"` asks for; absent for a count. */
+  total_count_estimated?: boolean;
 }
 
 /** A list page (mirrors Go filter.Page). */

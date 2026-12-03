@@ -12,6 +12,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/quarrymem"
 )
 
@@ -31,12 +32,15 @@ func TestRelationReads_CostWhatThePairsName(t *testing.T) {
 	read := func(t *testing.T, labels int, query url.Values) float64 {
 		t.Helper()
 		db := open(t, labels)
-		shelves, err := quarry.New[shelf](db.Provider(), "shelves")
+		shelvesDef, err := quarry.Define[shelf]("shelves")
 		require.NoError(t, err)
-		labelled, err := quarry.New[label](db.Provider(), "labels")
+		labelled, err := quarry.Define[label]("labels")
 		require.NoError(t, err)
-		shelves.MustRelate("labels", quarry.ManyToMany(labelled, quarry.Through("shelf_labels", "shelf_id", "label_id"),
-			quarry.Includable(), quarry.Facetable()))
+		model, err := quarry.NewModel(quarry.Related(shelvesDef, "labels", quarry.ManyToMany(labelled, quarry.Through("shelf_labels", "shelf_id", "label_id"),
+			quarry.Includable(), quarry.Facetable())))
+		require.NoError(t, err)
+		bound := quarrytest.BindModel(t, model, db.Provider())
+		shelves := quarry.Of(bound, shelvesDef)
 		rows := make([]quarrymem.Row, labels)
 		for i := range rows {
 			rows[i] = quarrymem.Row{"id": fmt.Sprintf("l%05d", i)}

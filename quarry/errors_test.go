@@ -17,6 +17,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/exchange"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
@@ -27,7 +28,7 @@ type isEntity struct {
 }
 
 // Code identity survives wrapping alongside cause, path and operation index.
-func TestParseError_IsByCode(t *testing.T) {
+func TestError_IsByCode(t *testing.T) {
 	p, err := quarry.New[isEntity](onSQLite, "is_entities")
 	require.NoError(t, err)
 
@@ -37,7 +38,7 @@ func TestParseError_IsByCode(t *testing.T) {
 	assert.NotErrorIs(t, wrapped, filter.ECodeInvalidOperator)
 
 	_, err = p.ParsePatch([]byte(`[{"op":"replace","path":"/nope","value":1}]`))
-	var pe *core.ParseError
+	var pe *core.Error
 	require.ErrorAs(t, fmt.Errorf("update: %w", err), &pe)
 	assert.ErrorIs(t, err, patch.ECodePatchFieldNotFound)
 	assert.Equal(t, "/nope", pe.Path)
@@ -92,17 +93,17 @@ func TestRootSentinels_OnePrefixShape(t *testing.T) {
 		{"a key holding U+0000", run(func() error { _, err := devices.BuildUpdate(rename, quarry.ByID("a\x00b"), tenant); return err }), quarry.ErrKeyInvalid},
 		{"a key of invalid UTF-8", run(func() error { _, err := devices.BuildUpdate(rename, quarry.ByIDs("a", "\xff"), tenant); return err }), quarry.ErrKeyInvalid},
 		{"a batch key holding U+0000", run(func() error {
-			_, err := devices.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"a\x00"}, Patch: rename}}, tenant, quarry.UpdateBatchLimits{})
+			_, err := devices.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"a\x00"}, Patch: rename}}, tenant)
 			return err
 		}), quarry.ErrKeyInvalid},
 		{"a batch key of another type", run(func() error {
-			_, err := devices.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{7}, Patch: rename}}, tenant, quarry.UpdateBatchLimits{})
+			_, err := devices.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{7}, Patch: rename}}, tenant)
 			return err
 		}), quarry.ErrKeyInvalid},
 		{"a widening scope", run(func() error {
 			_, err := devices.BuildUpdate(rename, quarry.ByID("a"), quarry.Scope{Tenant: "1", IncludeDeleted: true})
 			return err
-		}), quarry.ErrUpdateScope},
+		}), quarry.ErrWriteScope},
 		{"another resource's patch", run(func() error { _, err := devices.BuildUpdate(foreign, quarry.ByID("a"), tenant); return err }), quarry.ErrForeign},
 		{"a taken name", quarry.RegisterResource(reg, other), quarry.ErrRegistered},
 	} {
@@ -113,8 +114,8 @@ func TestRootSentinels_OnePrefixShape(t *testing.T) {
 			assert.Equal(t, 1, strings.Count(msg, "quarry:"), msg)
 			assert.Equal(t, 1, strings.Count(msg, "devices"), msg)
 			assert.NotContains(t, tt.want.Error(), "quarry:")
-			_, isParseError := errors.AsType[*core.ParseError](tt.err)
-			assert.False(t, isParseError, "the server's mistake, never the request's")
+			_, isCodedError := errors.AsType[*core.Error](tt.err)
+			assert.False(t, isCodedError, "the server's mistake, never the request's")
 		})
 	}
 }
@@ -127,7 +128,7 @@ func TestQuarryCodesCatalog(t *testing.T) {
 		assert.False(t, seen[code], "duplicate code %s", code)
 		seen[code] = true
 		assert.NotEmpty(t, code.ErrorMessage(), code)
-		assert.Contains(t, []int{400, 404, 422, 500}, code.ErrorHTTPStatus(), code)
+		assert.Contains(t, []int{400, 404, 409, 412, 422, 428, 500}, exchange.Status(code), code)
 		assert.True(t, code.IsErrorUserFacing(), code)
 	}
 	assert.Contains(t, seen, quarry.Code("E2061"))
@@ -175,7 +176,7 @@ func TestCodeCatalog_MatchesItsWireSnapshot(t *testing.T) {
 	slices.Sort(codes)
 	got := make([]entry, len(codes))
 	for i, code := range codes {
-		got[i] = entry{code.String(), code.ErrorHTTPStatus(), code.ErrorMessage()}
+		got[i] = entry{code.String(), exchange.Status(code), code.ErrorMessage()}
 	}
 	encoded, err := json.Marshal(got)
 	require.NoError(t, err)
@@ -184,12 +185,13 @@ func TestCodeCatalog_MatchesItsWireSnapshot(t *testing.T) {
 	assert.JSONEq(t, string(want), string(encoded))
 }
 
-func TestParseError_AnswersItsCodesStatus(t *testing.T) {
-	for _, code := range quarry.Codes() {
-		assert.Equal(t, code.ErrorHTTPStatus(), core.NewError(code, "").ErrorHTTPStatus(), code)
-	}
-	assert.Equal(t, http.StatusUnprocessableEntity, core.NewError("E9999", "").ErrorHTTPStatus())
-	assert.Equal(t, http.StatusBadRequest, core.NewError(filter.ECodeInvalidUUID, "").ErrorHTTPStatus())
+// exchange answers each code with its status, an undefined code as
+// invalid input.
+func TestStatus_AnswersEachCode(t *testing.T) {
+	assert.Equal(t, http.StatusUnprocessableEntity, exchange.Status("E9999"))
+	assert.Equal(t, http.StatusBadRequest, exchange.Status(filter.ECodeInvalidUUID))
+	assert.Equal(t, http.StatusNotFound, exchange.Status(quarry.ECodeSchemaNotFound))
+	assert.Equal(t, http.StatusConflict, exchange.Status(quarry.ECodeStoredValueDiffers))
 }
 
 // tagMarker is a tag value an error must not repeat: reflect writes an

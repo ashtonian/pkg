@@ -4,8 +4,6 @@ package quarry_test
 
 import (
 	"errors"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,10 +11,10 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/exchange"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
-	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
 
 // A statement's failure names its resource's table once, and its stage
@@ -60,8 +58,6 @@ func TestIn_RefusesATransactionOfAnotherKind(t *testing.T) {
 	scoped, err := r.In(quarry.NewTx(backend.Transaction{Provider: "sqlite"}))
 	require.NoError(t, err)
 	assert.Same(t, onSQLite, scoped.Provider())
-	err = scoped.Relate("again", quarry.HasMany(r, "id"))
-	require.ErrorContains(t, err, `quarry: exec_items: relation "again": a view (WithPaths, In) declares no relations`)
 
 	_, err = r.In(quarry.NewTx(backend.Transaction{Provider: "postgres"}))
 	require.ErrorIs(t, err, quarry.ErrProviderMismatch)
@@ -102,15 +98,20 @@ type unsignedRow struct {
 // without its policy, a tenant-scoped pair table without a tenant, a policy
 // naming a field the resource lacks or holding a value of the wrong shape —
 // is the server's fault: a plain error matching its sentinel, which
-// quarryhttp.WriteError declines without writing, so the handler logs it and
-// answers its own 500 instead of telling the client its request was invalid.
-func TestBuildList_ServerFaultsAreNoParseError(t *testing.T) {
-	labels := quarry.MustNew[faultLabel](onPostgres, "labels", quarry.TenantColumn("tenant_id"))
-	devices := quarry.MustNew[faultDevice](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
-	devices.MustRelate("labels", quarry.HasMany(labels, "device_id", quarry.PolicyScoped(), quarry.Indexed()))
-	boards := quarry.MustNew[faultBoard](onPostgres, "boards")
-	boards.MustRelate("labels", quarry.ManyToMany(labels,
-		quarry.Junction{Table: "board_labels", Source: []string{"board_id"}, Target: []string{"label_id"}, Tenant: "tenant_id"}, quarry.Indexed()))
+// exchange.Problem declines, so the application logs it and answers its
+// own 500 instead of telling the client its request was invalid.
+func TestBuildList_ServerFaultsAreNoCodedError(t *testing.T) {
+	labels := quarry.MustDefine[faultLabel]("labels", quarry.TenantColumn("tenant_id"))
+	devicesDef := quarry.MustDefine[faultDevice]("devices", quarry.TenantColumn("tenant_id"))
+	boardsDef := quarry.MustDefine[faultBoard]("boards")
+	model := quarry.MustModel(
+		quarry.Related(devicesDef, "labels", quarry.HasMany(labels, "device_id", quarry.PolicyScoped(), quarry.Indexed())),
+		quarry.Related(boardsDef, "labels", quarry.ManyToMany(labels,
+			quarry.Junction{Table: "board_labels", Source: []string{"board_id"}, Target: []string{"label_id"}, Tenant: "tenant_id"}, quarry.Indexed())),
+	)
+	bound := quarrytest.BindModel(t, model, onPostgres)
+	devices := quarry.Of(bound, devicesDef)
+	boards := quarry.Of(bound, boardsDef)
 
 	build := func(t *testing.T, r interface {
 		ParseListInput(quarry.ListInput) (*quarry.ListRequest, error)
@@ -159,13 +160,12 @@ func TestBuildList_ServerFaultsAreNoParseError(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.err(t)
 			require.ErrorIs(t, err, tt.sentinel)
-			_, isParseError := errors.AsType[*core.ParseError](err)
-			assert.False(t, isParseError, "%v", err)
+			_, isCodedError := errors.AsType[*core.Error](err)
+			assert.False(t, isCodedError, "%v", err)
 
-			w := httptest.NewRecorder()
-			assert.False(t, quarryhttp.WriteError(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/devices", nil), err))
-			assert.Zero(t, w.Body.Len(), "nothing is written")
-			assert.Empty(t, w.Header())
+			problem, unanswered := exchange.Problem(err)
+			assert.Equal(t, err, unanswered, "the error is the server's to answer")
+			assert.Zero(t, problem.Status, "no problem answers it")
 		})
 	}
 }
@@ -186,7 +186,7 @@ func TestBuildList_AnUnsignedOperandNoProviderStores(t *testing.T) {
 			_, err = rows.BuildList(req, quarry.Scope{})
 			require.ErrorIs(t, err, filter.ECodeValueTypeMismatch, f)
 			require.ErrorIs(t, err, core.ErrIntegerBeyondStorage, f)
-			pe, ok := errors.AsType[*core.ParseError](err)
+			pe, ok := errors.AsType[*core.Error](err)
 			require.True(t, ok, f)
 			assert.Equal(t, "n", pe.Details[core.DetailField], f)
 		}

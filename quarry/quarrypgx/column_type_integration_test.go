@@ -28,8 +28,8 @@ type endpoint struct {
 	Spans   []string  `json:"spans"   db:"spans"`
 }
 
-func endpointTypes() []quarry.ResourceOption {
-	options := []quarry.ResourceOption{
+func endpointTypes() []quarry.Option {
+	options := []quarry.Option{
 		quarry.ColumnType("addr", core.SQLInet),
 		quarry.ColumnType("net", core.SQLCIDR),
 		quarry.ColumnType("every", core.SQLInterval),

@@ -41,6 +41,12 @@ func applyDefaults(t testing.TB, v reflect.Value) {
 			value.SetInt(int64(d))
 		case field.Type.Kind() == reflect.String:
 			value.SetString(tag)
+		case field.Type.Kind() == reflect.Bool:
+			b, err := strconv.ParseBool(tag)
+			if err != nil {
+				t.Fatalf("providertest: %s's default: %v", field.Name, err)
+			}
+			value.SetBool(b)
 		case value.CanInt():
 			n, err := strconv.ParseInt(tag, 10, 64)
 			if err != nil {

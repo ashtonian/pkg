@@ -139,28 +139,24 @@ func TestCapabilities_RefuseWhatNeedsSQL(t *testing.T) {
 	db := open(t, 10)
 	_, err := quarry.New[note](db.Provider(), "notes", quarry.ReadExpr("slug", quarry.SQL("lower(title)")))
 	requireUnsupported(t, err, "computed columns")
+	_, err = quarry.New[note](db.Provider(), "notes", quarry.SearchLanguage("english"))
+	requireUnsupported(t, err, "language search")
 
 	notes := notesOn(t, db)
 	require.NoError(t, db.Put(t.Context(), "notes", row(1, "first")))
 	assert.Nil(t, notes.Columns(), "no projection without a dialect")
 	patch, err := notes.ParseMergePatch([]byte(`{"title":"x"}`))
 	require.NoError(t, err)
-	search, err := notes.ParseList(url.Values{"search": {"x"}})
-	require.NoError(t, err)
 	facets, err := notes.ParseFacets(url.Values{"facets": {"title"}})
 	require.NoError(t, err)
 
 	t.Run("operations", func(t *testing.T) {
 		ctx := t.Context()
-		_, err := notes.Query(ctx, quarry.Statement{SQL: "SELECT 1"})
+		_, err := notes.QueryStatement(ctx, quarry.Statement{SQL: "SELECT 1"})
 		requireUnsupported(t, err, "Query")
-		_, err = notes.List(ctx, search, quarry.Scope{})
-		requireUnsupported(t, err, "search")
-		_, err = notes.Facets(ctx, search, quarry.Scope{})
-		requireUnsupported(t, err, "search")
 		_, err = notes.Update(ctx, patch, quarry.ByID(int64(1)), quarry.Scope{}, quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
 		requireUnsupported(t, err, "StampSQL")
-		_, err = notes.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{}, quarry.UpdateBatchLimits{}, quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
+		_, err = notes.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{}, quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
 		requireUnsupported(t, err, "StampSQL")
 	})
 
@@ -177,7 +173,7 @@ func TestCapabilities_RefuseWhatNeedsSQL(t *testing.T) {
 		requireUnsupported(t, err, "SQL builders")
 		_, err = notes.BuildUpdate(patch, quarry.ByID(int64(1)), quarry.Scope{})
 		requireUnsupported(t, err, "SQL builders")
-		_, err = notes.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		_, err = notes.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: patch}}, quarry.Scope{})
 		requireUnsupported(t, err, "SQL builders")
 	})
 
@@ -441,7 +437,7 @@ func TestList_PagesCountsFacetsAndIncludes(t *testing.T) {
 		t.Helper()
 		req, err := items.ParseListInput(quarry.ListInput{
 			Filter: `{"rank":{"$gte":2}}`, Sort: "-rank", Cursor: string(cursor), PageSize: 1,
-			IncludeTotal: true, Facets: []string{"name", "labels"}, Include: []string{"tags"},
+			IncludeTotal: filter.TotalExact, Facets: []string{"name", "labels"}, Include: []string{"tags"},
 		})
 		require.NoError(t, err)
 		page, err := items.List(t.Context(), req, quarry.Scope{})
@@ -544,7 +540,7 @@ func TestUpdate_WritesAllOrNothing(t *testing.T) {
 	missing, err := r.ParsePatch([]byte(`[{"op":"replace","path":"/name","value":"lost"},{"op":"remove","path":"/attrs/k"}]`))
 	require.NoError(t, err)
 	_, err = r.Update(ctx, missing, quarry.ByIDs("a", "b"), quarry.Scope{})
-	pe, ok := errors.AsType[*core.ParseError](err)
+	pe, ok := errors.AsType[*core.Error](err)
 	require.True(t, ok, "the operation's own error: %v", err)
 	assert.Equal(t, "/attrs/k", pe.Path)
 	_, ran := errors.AsType[*quarry.StatementError](err)
@@ -737,14 +733,14 @@ func TestList_KeyOrderPagesAsAFullPass(t *testing.T) {
 			total := int64(len(tt.want))
 			for _, input := range []quarry.ListInput{
 				{Sort: tt.sort, PageSize: 4},
-				{Sort: tt.sort, PageSize: 4, IncludeTotal: true},
-				{Sort: tt.sort, PageSize: 4, IncludeTotal: true, Filter: `{"bin":{"$gte":1}}`},
+				{Sort: tt.sort, PageSize: 4, IncludeTotal: filter.TotalExact},
+				{Sort: tt.sort, PageSize: 4, IncludeTotal: filter.TotalExact, Filter: `{"bin":{"$gte":1}}`},
 			} {
 				forward, backward, totals := walkPages(t, r, input)
 				assert.Equal(t, tt.want, forward, "%+v", input)
 				assert.Equal(t, tt.want, backward, "%+v", input)
 				for _, got := range totals {
-					if input.IncludeTotal {
+					if input.IncludeTotal != filter.TotalNone {
 						assert.Equal(t, &total, got, "%+v", input)
 					} else {
 						assert.Nil(t, got, "%+v", input)
@@ -786,7 +782,7 @@ func TestCancelledContext_RunsNothing(t *testing.T) {
 	requireStatement(t, err, "facets")
 	_, err = notes.Update(done, p, quarry.ByID(int64(1)), quarry.Scope{})
 	requireStatement(t, err, "begin")
-	_, err = notes.UpdateBatch(done, []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: p}}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+	_, err = notes.UpdateBatch(done, []quarry.RowUpdate{{Key: quarry.Key{int64(1)}, Patch: p}}, quarry.Scope{})
 	requireStatement(t, err, "begin")
 	require.ErrorIs(t, db.Put(done, "notes", row(2, "second")), context.Canceled)
 	_, err = db.Begin(done)

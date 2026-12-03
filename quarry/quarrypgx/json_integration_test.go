@@ -65,8 +65,8 @@ type jsonRecord struct {
 	Labels  []string        `json:"labels" db:"-" quarry:"patch" relation:"document_labels,document_id,label_id,id"`
 }
 
-func jsonResource(p *quarry.Provider, opts ...quarry.ResourceOption) *quarry.Resource[jsonRecord] {
-	resource := quarry.MustNew[jsonRecord](p, "documents", append([]quarry.ResourceOption{
+func jsonResource(p *quarry.Provider, opts ...quarry.Option) *quarry.Resource[jsonRecord] {
+	resource := quarry.MustNew[jsonRecord](p, "documents", append([]quarry.Option{
 		quarry.ColumnType("document_text", core.SQLJSONB),
 		quarry.ColumnType("document_bytes", core.SQLJSON),
 		quarry.ColumnType("number", core.SQLJSONB),

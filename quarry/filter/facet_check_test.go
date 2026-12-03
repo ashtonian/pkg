@@ -136,7 +136,7 @@ func TestWithPaths_FacetsOnlyWhatEveryBackendCounts(t *testing.T) {
 }
 
 // A hand-built schema meets the rule generation applies. Its faults are the
-// server's, so the error is no ParseError.
+// server's, so the error is no Error.
 func TestBuildFacetQuery_ChecksHandBuiltFacets(t *testing.T) {
 	ten := 10.0
 	for name, tc := range map[string]struct {
@@ -178,8 +178,8 @@ func TestBuildFacetQuery_ChecksHandBuiltFacets(t *testing.T) {
 			rs := &filter.ResourceSchema{Name: "items", Fields: map[string]*filter.FieldSchema{"x": f}}
 			_, err := filter.BuildFacetQuery(rs, filter.SQLiteDialect{}, "1=1", nil, []filter.FacetRequest{{Field: "x"}})
 			assert.ErrorContains(t, err, `BuildFacetQuery: facet "x": `+tc.want)
-			_, isParseError := errors.AsType[*core.ParseError](err)
-			assert.False(t, isParseError)
+			_, isCodedError := errors.AsType[*core.Error](err)
+			assert.False(t, isCodedError)
 		})
 	}
 }

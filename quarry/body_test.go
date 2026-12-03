@@ -61,7 +61,7 @@ func TestParsePatchRequest_TheMediaTypeNamesTheGrammar(t *testing.T) {
 		body := readerFunc(func(p []byte) (int, error) { read = true; return 0, io.EOF })
 		_, err := docs.ParsePatchRequest(contentType, body)
 		require.ErrorIs(t, err, patch.ECodeInvalidJSON, contentType)
-		pe, ok := errors.AsType[*core.ParseError](err)
+		pe, ok := errors.AsType[*core.Error](err)
 		require.True(t, ok)
 		assert.Equal(t, "content-type", pe.Details[core.DetailParameter], contentType)
 		assert.False(t, read, "a body of another media type is not read: %q", contentType)
@@ -108,7 +108,7 @@ func TestParsePatchRequest_AReadThatFails(t *testing.T) {
 		require.True(t, ok, "%v", err)
 		assert.Equal(t, quarry.BodyReadError{Table: "limited", Request: "patch", Err: cause}, *readErr)
 		assert.Equal(t, "quarry: limited: reading patch body: "+cause.Error(), err.Error())
-		_, isParse := errors.AsType[*core.ParseError](err)
+		_, isParse := errors.AsType[*core.Error](err)
 		assert.False(t, isParse)
 	}
 }
@@ -144,7 +144,7 @@ func TestRequestDocuments_RefuseDuplicateNamesAndInvalidUTF8(t *testing.T) {
 		"data after the filter value": {listFilter, `{"name":"a"} {"name":"b"}`, filter.ECodeInvalidJSON.String()},
 	} {
 		t.Run(name, func(t *testing.T) {
-			var pe *core.ParseError
+			var pe *core.Error
 			require.ErrorAs(t, tc.parse(tc.doc), &pe)
 			assert.Equal(t, tc.code, pe.Code)
 		})
@@ -207,7 +207,8 @@ func TestParseListBody_Refusals(t *testing.T) {
 		{"a fractional page size", `{"page_size":2.5}`, filter.ECodeInvalidListParam, "page_size"},
 		{"a zero page size", `{"page_size":0}`, filter.ECodeInvalidListParam, "page_size"},
 		{"a negative page size", `{"page_size":-1}`, filter.ECodeInvalidListParam, "page_size"},
-		{"a flag as text", `{"include_total":"true"}`, filter.ECodeInvalidListParam, "include_total"},
+		{"a flag as text", `{"include_deleted":"true"}`, filter.ECodeInvalidListParam, "include_deleted"},
+		{"a total as a flag", `{"include_total":true}`, filter.ECodeInvalidListParam, "include_total"},
 		{"names as one string", `{"facets":"name"}`, filter.ECodeInvalidListParam, "facets"},
 		{"a sort as an array", `{"sort":["name"]}`, filter.ECodeInvalidListParam, "sort"},
 		{"a filter naming no field", `{"filter":{"nope":1}}`, filter.ECodeUnknownField, ""},
@@ -219,7 +220,7 @@ func TestParseListBody_Refusals(t *testing.T) {
 			_, err := res.ParseListBody(strings.NewReader(tt.body))
 			require.ErrorIs(t, err, tt.code)
 			if tt.param != "" {
-				pe, ok := errors.AsType[*core.ParseError](err)
+				pe, ok := errors.AsType[*core.Error](err)
 				require.True(t, ok)
 				assert.Equal(t, tt.param, pe.Details["parameter"])
 			}
@@ -327,7 +328,7 @@ func TestParseListBody_ReadErrorsAreNotRequestErrors(t *testing.T) {
 			_, err := limitedWidgets(t, tt.opts...).ParseListBody(iotest.ErrReader(cause))
 			require.ErrorIs(t, err, cause)
 			require.ErrorContains(t, err, "widgets: reading list body")
-			_, isParse := errors.AsType[*core.ParseError](err)
+			_, isParse := errors.AsType[*core.Error](err)
 			assert.False(t, isParse, "the request is not at fault")
 			readErr, ok := errors.AsType[*quarry.BodyReadError](err)
 			require.True(t, ok)
@@ -367,7 +368,7 @@ func TestParseListPost_Refusals(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := res.ParseListPost(tt.query, tt.contentType, strings.NewReader(`{}`))
 			require.ErrorIs(t, err, filter.ECodeInvalidListParam)
-			pe, ok := errors.AsType[*core.ParseError](err)
+			pe, ok := errors.AsType[*core.Error](err)
 			require.True(t, ok)
 			assert.Equal(t, tt.param, pe.Details["parameter"])
 		})

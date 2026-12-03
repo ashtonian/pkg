@@ -22,11 +22,17 @@ import (
 // part is a stage of the list.
 func (e executor) List(ctx context.Context, req backend.ListRequest, sink backend.ListSink) error {
 	defer e.hold()()
-	l, err := e.lister(req.Resource.Table, queryOf(req.List), true)
+	q := queryOf(req.List)
+	q.byKey = req.Keys
+	l, err := e.lister(req.Resource.Table, q, !req.NoRows)
 	if err != nil {
 		return err
 	}
-	op := e.request(l.table, core.OperationList)
+	op := e.request(l.table, req.Operation())
+	if req.NoRows {
+		err = l.listNoRows(ctx, op, req, sink)
+		return err
+	}
 	var res passResult
 	err = runStage(ctx, op, core.StagePage, "", func(ctx context.Context, span backend.StageSpan) error {
 		var err error
@@ -75,11 +81,51 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 	if err != nil {
 		return err
 	}
-	err = l.includes(ctx, op, req.Include, groups, sink)
+	err = l.includes(ctx, op, req, groups, sink)
 	if err != nil {
 		return err
 	}
 	err = l.expansions(ctx, op, req.Expand, groups, sink)
+	return err
+}
+
+// listNoRows reads a list for no rows (backend.ListRequest.NoRows): its
+// count, the count stage, and its facets, the facets stage, from one pass
+// over the table's rows, which the count stage makes when the list counts
+// and the facets stage otherwise.
+func (l *lister) listNoRows(ctx context.Context, op backend.Request, req backend.ListRequest, sink backend.ListSink) error {
+	var res passResult
+	passed := false
+	if req.List.Count() {
+		err := runStage(ctx, op, core.StageCount, "", func(ctx context.Context, _ backend.StageSpan) error {
+			var err error
+			res, err = l.pass(ctx)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		passed = true
+		sink.Count(res.count)
+	}
+	if len(l.facets) == 0 {
+		return nil
+	}
+	err := runStage(ctx, op, core.StageFacets, "", func(ctx context.Context, _ backend.StageSpan) error {
+		if !passed {
+			var err error
+			res, err = l.pass(ctx)
+			if err != nil {
+				return err
+			}
+		}
+		results, err := l.facetResults(ctx, res)
+		if err != nil {
+			return err
+		}
+		sink.Facets(results)
+		return nil
+	})
 	return err
 }
 
@@ -112,17 +158,28 @@ func (e executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter
 
 // query is what a list reads, as its resource composed it
 // (filter.ComposedList): the filter, policy included, over the table's
-// schema, the keyset and the cursor, the page's limit, the facets and the
-// scope its relations resolve under.
+// schema, the search, the keyset and the cursor, the page's limit, the
+// facets and the scope its relations resolve under.
 type query struct {
 	schema *filter.ResourceSchema
 	filter *filter.FilterAST
-	keys   []filter.CursorKey
-	cursor *filter.PageToken
-	limit  int
-	count  bool
-	facets []filter.FacetRequest
-	scope  filter.RelationScope
+	// search is the pattern a field matches under the list's search
+	// (filter.SubstringPattern), "" for none, and searchFields the fields
+	// it matches.
+	search       string
+	searchFields []filter.SearchField
+	keys         []filter.CursorKey
+	cursor       *filter.PageToken
+	limit        int
+	count        bool
+	// countUpTo is the most rows the count reads
+	// (filter.ComposedList.CountUpTo); 0 counts every row.
+	countUpTo int64
+	facets    []filter.FacetRequest
+	scope     filter.RelationScope
+	// byKey are the keys a keyed read names (backend.ListRequest.Keys): the
+	// pass reads each one's row by its key, not the table. Nil for a list.
+	byKey []core.Key
 }
 
 // queryOf is list as the store reads it; each facet takes its schema's
@@ -133,7 +190,13 @@ func queryOf(list *filter.ComposedList) query {
 	for i, name := range names {
 		facets[i] = filter.FacetRequest{Field: name}
 	}
-	q := query{schema: list.Schema(), filter: list.Filter(), keys: list.Keys(), cursor: list.Cursor(), limit: list.Limit(), count: list.Count(), facets: facets, scope: list.RelationScope()}
+	q := query{schema: list.Schema(), filter: list.Filter(), keys: list.Keys(), cursor: list.Cursor(), limit: list.Limit(), count: list.Count(), countUpTo: list.CountUpTo(), facets: facets, scope: list.RelationScope()}
+	searched := list.Search()
+	search := list.SearchSchema()
+	if searched != "" && search != nil && len(search.Fields) > 0 {
+		q.search = filter.SubstringPattern(searched)
+		q.searchFields = search.Fields
+	}
 	return q
 }
 
@@ -159,6 +222,10 @@ type lister struct {
 
 	facets  []*filter.FacetCount
 	facetAt []int
+
+	// searchAt is the column position of each field a search matches; nil
+	// when the list searches nothing.
+	searchAt []int
 
 	// where is the filter with its relations and memberships resolved, for
 	// a list whose relations are bound to one tenant. A governed list
@@ -220,6 +287,16 @@ func (e executor) lister(table string, q query, paged bool) (*lister, error) {
 			}
 		}
 	}
+	for _, f := range q.searchFields {
+		column := f.RowColumn()
+		var at int
+		at, ok = def.index[column]
+		if f.Expr != "" || !ok {
+			err = fmt.Errorf("quarrymem: search field %q reads no column of table %q; the memory provider evaluates no SQL expression", f.Name, table)
+			return nil, err
+		}
+		l.searchAt = append(l.searchAt, at)
+	}
 	if len(q.facets) > 0 {
 		l.facets, err = filter.NewFacetCounts(q.schema, q.facets)
 		if err != nil {
@@ -262,7 +339,7 @@ type passResult struct {
 // first limit plus one rows in walk order, so the page's memory is bounded
 // by the limit and no row is sorted that the page does not hold. Each
 // row's sort keys are read to their canonical values once. A page in the
-// table's key order that facets nothing and counts no filter reads from
+// table's key order that facets nothing and counts no filter or search reads from
 // the cursor on and stops once it holds its rows (keyOrdered).
 func (l *lister) pass(ctx context.Context) (passResult, error) {
 	err := ctx.Err()
@@ -284,7 +361,13 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 	if t == nil {
 		return res, nil
 	}
-	ordered := l.keyOrdered()
+	keyed := l.q.byKey != nil
+	ordered := !keyed && l.keyOrdered()
+	// A pass that only counts stops at its count's bound, and one of no
+	// filter or search reads no row: its count is the table's size.
+	countsOnly := !l.paged && len(l.facets) == 0
+	bounded := countsOnly && l.q.countUpTo > 0
+	sized := !keyed && countsOnly && l.q.filter == nil && l.searchAt == nil
 	var passErr error
 	n := 0
 	visit := func(rec *record) bool {
@@ -295,17 +378,29 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 			return false
 		}
 		passErr = l.offer(ctx, rec, &res, top)
-		visit := passErr == nil && (!ordered || len(top.rows) < top.limit)
+		full := bounded && res.count >= l.q.countUpTo
+		visit := passErr == nil && !full && (!ordered || len(top.rows) < top.limit)
 		return visit
 	}
-	if ordered {
+	switch {
+	case keyed:
+		err = l.eachKeyed(t, visit)
+		if err != nil {
+			return passResult{}, err
+		}
+	case sized:
+		res.count = int64(t.Len())
+	case ordered:
 		l.walkKey(t, visit)
 		res.count = int64(t.Len())
-	} else {
+	default:
 		t.Scan(visit)
 	}
 	if passErr != nil {
 		return passResult{}, passErr
+	}
+	if l.q.countUpTo > 0 {
+		res.count = min(res.count, l.q.countUpTo)
 	}
 	res.page = top.sorted()
 	if top.err != nil {
@@ -314,13 +409,36 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 	return res, nil
 }
 
+// eachKeyed calls visit with the row of each key a keyed read names that t
+// holds, found in O(log n), until visit returns false: a get reads its
+// rows, not the table.
+func (l *lister) eachKeyed(t *tree, visit func(*record) bool) error {
+	for _, key := range l.q.byKey {
+		probe, err := l.def.probe(key)
+		if err != nil {
+			err = fmt.Errorf("quarrymem: table %q: key %s: %w", l.table, core.KeyText(key), err)
+			return err
+		}
+		rec, held := t.Get(probe)
+		if !held {
+			continue
+		}
+		more := visit(rec)
+		if !more {
+			return nil
+		}
+	}
+	return nil
+}
+
 // keyOrdered reports a page whose rows the table's tree holds in walk
 // order: sorted by the table's key, every column in one direction and in
-// its column's own order, with no facet and no count of a filter, which
-// read every row; a count of no filter is the table's size. Its first
+// its column's own order, with no facet and no count of a filter or a
+// search, which read every row; a count of neither is the table's size. Its first
 // limit plus one rows past the cursor are the page.
 func (l *lister) keyOrdered() bool {
-	if !l.paged || (l.q.count && l.q.filter != nil) || len(l.facets) > 0 || len(l.keys) != len(l.def.key) {
+	narrowed := l.q.filter != nil || l.searchAt != nil
+	if !l.paged || (l.q.count && narrowed) || len(l.facets) > 0 || len(l.keys) != len(l.def.key) {
 		return false
 	}
 	for i, k := range l.keys {
@@ -369,6 +487,9 @@ func (l *lister) walkKey(t *tree, visit func(*record) bool) {
 // offer passes rec, one row, through the list: the filter, the count, the
 // facets and the page.
 func (l *lister) offer(ctx context.Context, rec *record, res *passResult, top *topK) error {
+	if !l.searchMatches(rec) {
+		return nil
+	}
 	selected, group, tenant, err := l.selects(ctx, rec)
 	if err != nil || !selected {
 		return err
@@ -404,6 +525,23 @@ func (l *lister) offer(ctx context.Context, rec *record, res *passResult, top *t
 		top.offer(sortRow{rec: rec, values: slices.Clone(values)})
 	}
 	return nil
+}
+
+// searchMatches reports whether rec holds the search's query in one of
+// its fields, as the SQL providers' substring search matches: the field
+// matching the pattern as `$ilike` does (filter.MatchLike), NULL matching
+// nothing. A list without a search matches every row.
+func (l *lister) searchMatches(rec *record) bool {
+	if l.searchAt == nil {
+		return true
+	}
+	for _, at := range l.searchAt {
+		text, ok := rec.read(at).(string)
+		if ok && filter.MatchLike(text, l.q.search, true) {
+			return true
+		}
+	}
+	return false
 }
 
 // resolve resolves the filter's relations and memberships for a list bound
@@ -793,14 +931,14 @@ func (l *lister) related(ctx context.Context, field *filter.FieldSchema, o owner
 // includes reads each included relation's related keys for the page's
 // owners from the list's snapshot, per tenant for a governed list, whose
 // owners' tenants the page's rows hold.
-func (l *lister) includes(ctx context.Context, op backend.Request, fields []string, o owners, sink backend.ListSink) error {
+func (l *lister) includes(ctx context.Context, op backend.Request, req backend.ListRequest, o owners, sink backend.ListSink) error {
 	resolve := func(ctx context.Context, field *filter.FieldSchema, keys []core.Key, lookup filter.IncludeLookup, opts ...filter.IncludeQueryOption) (filter.IncludeRows, []core.Key, error) {
 		rows, err := filter.ResolveInclude(ctx, field, keys, lookup, opts...)
 		return rows, nil, err
 	}
-	for _, name := range fields {
+	for _, name := range req.Include {
 		err := runStage(ctx, op, core.StageInclude, name, func(ctx context.Context, span backend.StageSpan) error {
-			rows, _, err := l.related(ctx, l.q.schema.Fields[name], o, resolve)
+			rows, _, err := l.related(ctx, l.q.schema.Fields[name], o, resolve, filter.WithMaxIncludePerRelation(req.IncludeLimit(name)))
 			if err != nil {
 				return err
 			}

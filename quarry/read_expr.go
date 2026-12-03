@@ -103,8 +103,8 @@ func (c *computedColumns) writeError(column, how string) error {
 	return err
 }
 
-// computedCorrelation refuses a relation, declared by Relate or a relation
-// tag, that correlates on a computed column: the related rows' subquery
+// computedCorrelation refuses a relation, declared by a model (Related) or
+// a relation tag, that correlates on a computed column: the related rows' subquery
 // compares a stored column with it.
 func computedCorrelation(table, relation, column string) error {
 	err := fmt.Errorf("quarry: %s: relation %q correlates on computed column %q", table, relation, column)
@@ -189,7 +189,7 @@ func (c *computedColumns) resolve(d filter.Dialect) ([]filter.ComputedColumn, er
 
 // checkComputedPatches refuses a patch path, in either patch schema, that
 // writes a computed column.
-func (r *resourceCore) checkComputedPatches() error {
+func (r *declaration) checkComputedPatches() error {
 	if r.readExprs == nil {
 		return nil
 	}
@@ -209,7 +209,7 @@ func (r *resourceCore) checkComputedPatches() error {
 }
 
 // computed reports whether column is read through an expression.
-func (r *resourceCore) computed(column string) bool {
+func (r *declaration) computed(column string) bool {
 	computed := r.readExprs.has(column)
 	return computed
 }

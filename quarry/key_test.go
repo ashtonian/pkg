@@ -118,7 +118,7 @@ func TestResource_ParseKeyTargetsAsByKey(t *testing.T) {
 	require.NoError(t, err)
 	fromValues, err := r.BuildUpdate(p, quarry.ByKey(quarry.Key{"w1", 42}), quarry.Scope{})
 	require.NoError(t, err)
-	assert.Equal(t, fromValues.Owner, fromText.Owner)
+	assert.Equal(t, ownerOf(t, fromValues), ownerOf(t, fromText))
 }
 
 // A key field takes equality, the range operators and $in, those its type
@@ -187,7 +187,7 @@ func TestKeyField_RefusesAnUnorderedTypesRange(t *testing.T) {
 	r, err := quarry.New[inetKeyed](onSQLite, "inet_keyed")
 	require.NoError(t, err)
 	_, err = r.ParseListInput(quarry.ListInput{Filter: `{"id":{"$gt":"10.0.0.9"}}`})
-	var pe *core.ParseError
+	var pe *core.Error
 	require.ErrorAs(t, err, &pe)
 	assert.Equal(t, filter.ECodeInvalidOperator.String(), pe.Code)
 	_, err = r.ParseListInput(quarry.ListInput{FieldFilters: map[string][]string{"id_gt": {"10.0.0.9"}}})
@@ -219,15 +219,15 @@ func stockRows(t *testing.T, p *quarry.Provider) *quarry.Resource[stockRow] {
 func TestPrimaryKey_RefusesBadKeys(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		opts []quarry.ResourceOption
+		opts []quarry.Option
 		want string
 	}{
-		{"no column", []quarry.ResourceOption{quarry.PrimaryKey()}, "the key names no column"},
-		{"repeated", []quarry.ResourceOption{quarry.PrimaryKey("sku", "sku")}, `key column "sku" is listed twice`},
-		{"unknown", []quarry.ResourceOption{quarry.PrimaryKey("warehouse_id", "bin")}, `key column "bin" is not a column of quarry_test.stockRow`},
-		{"computed", []quarry.ResourceOption{quarry.PrimaryKey("warehouse_id", "sku"), quarry.ReadExpr("sku", quarry.SQL("'x'"))}, `computed column "sku"`},
-		{"unread", []quarry.ResourceOption{quarry.PrimaryKey("warehouse_id", "sku"), quarry.ReadColumns("warehouse_id", "qty")}, `the read columns omit the key column "sku"`},
-		{"soft-delete column", []quarry.ResourceOption{quarry.PrimaryKey("warehouse_id", "sku"), quarry.DeletedColumn("sku")}, `deleted column "sku" is a key column`},
+		{"no column", []quarry.Option{quarry.PrimaryKey()}, "the key names no column"},
+		{"repeated", []quarry.Option{quarry.PrimaryKey("sku", "sku")}, `key column "sku" is listed twice`},
+		{"unknown", []quarry.Option{quarry.PrimaryKey("warehouse_id", "bin")}, `key column "bin" is not a column of quarry_test.stockRow`},
+		{"computed", []quarry.Option{quarry.PrimaryKey("warehouse_id", "sku"), quarry.ReadExpr("sku", quarry.SQL("'x'"))}, `computed column "sku"`},
+		{"unread", []quarry.Option{quarry.PrimaryKey("warehouse_id", "sku"), quarry.ReadColumns("warehouse_id", "qty")}, `the read columns omit the key column "sku"`},
+		{"soft-delete column", []quarry.Option{quarry.PrimaryKey("warehouse_id", "sku"), quarry.DeletedColumn("sku")}, `deleted column "sku" is a key column`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := quarry.New[stockRow](onSQLite, "stock_rows", tc.opts...)
@@ -282,14 +282,16 @@ func TestCompositeKey_UpdateTargets(t *testing.T) {
 
 	plan, err := r.BuildUpdate(p, quarry.ByKey(quarry.Key{"w1", "a"}), scope)
 	require.NoError(t, err)
-	assert.Contains(t, plan.Owner.SQL, `WHERE (("stock_rows"."tenant_id" = $2 AND "stock_rows"."deleted_at" IS NULL) AND ("stock_rows"."warehouse_id" = $3 AND "stock_rows"."sku" = $4))`)
-	assert.Equal(t, []any{"7", "t1", "w1", "a"}, plan.Owner.Args)
+	assert.Contains(t, ownerOf(t, plan).SQL, `WHERE (("stock_rows"."tenant_id" = $2 AND "stock_rows"."deleted_at" IS NULL) AND ("stock_rows"."warehouse_id" = $3 AND "stock_rows"."sku" = $4))`)
+	assert.Equal(t, []any{"7", "t1", "w1", "a"}, ownerOf(t, plan).Args)
 
 	plan, err = r.BuildUpdate(p, quarry.ByKeys(quarry.Key{"w1", "a"}, quarry.Key{"w2", "b"}), scope)
 	require.NoError(t, err)
-	assert.Contains(t, plan.Owner.SQL, `("stock_rows"."warehouse_id", "stock_rows"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM `+
+	require.NotNil(t, plan.Lock, "several rows are locked in key order first")
+	owner := ownerOf(t, plan, quarry.Key{"w1", "a"}, quarry.Key{"w2", "b"})
+	assert.Contains(t, owner.SQL, `("stock_rows"."warehouse_id", "stock_rows"."sku") IN (SELECT "k"."warehouse_id", "k"."sku" FROM `+
 		`unnest(COALESCE($3, ARRAY[(NULL::"stock_rows")."warehouse_id"]), COALESCE($4, ARRAY[(NULL::"stock_rows")."sku"])) AS "k"("warehouse_id", "sku"))`)
-	assert.Len(t, plan.Owner.Args, 4, "the set binds a parameter per key column however many keys it holds")
+	assert.Len(t, owner.Args, 6, "each set, the target's and the locked rows', binds a parameter per key column however many keys it holds")
 
 	for _, tc := range []struct {
 		name   string
@@ -322,12 +324,12 @@ func TestCompositeKey_BatchLocksRowsInKeyOrder(t *testing.T) {
 	one, err := r.ParseMergePatch([]byte(`{"qty":1}`))
 	require.NoError(t, err)
 	rows := []quarry.RowUpdate{{Key: quarry.Key{"w2", "a"}, Patch: one}, {Key: quarry.Key{"w1", "b"}, Patch: seven}}
-	batch, err := r.BuildUpdateBatch(rows, scope, quarry.UpdateBatchLimits{})
+	batch, err := r.BuildUpdateBatch(rows, scope)
 	require.NoError(t, err)
 	require.Len(t, batch.Chunks, 1)
 	assert.Equal(t, []quarry.Key{{"w1", "b"}, {"w2", "a"}}, batch.Chunks[0].Keys, "rows lock in key order")
 	assert.Contains(t, batch.Chunks[0].Current.SQL, `ORDER BY "stock_rows"."warehouse_id" COLLATE BINARY, "stock_rows"."sku" COLLATE BINARY`)
 
-	_, err = r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"w1", "b"}, Patch: one}, {Key: quarry.Key{"w1", "b"}, Patch: seven}}, scope, quarry.UpdateBatchLimits{})
+	_, err = r.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"w1", "b"}, Patch: one}, {Key: quarry.Key{"w1", "b"}, Patch: seven}}, scope)
 	assert.ErrorContains(t, err, "update batch row 1 key: duplicate key")
 }

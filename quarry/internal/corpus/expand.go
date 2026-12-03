@@ -277,11 +277,15 @@ func expandCapsResources(t *testing.T, b sqlBackend, maxRows int) *quarry.Resour
 		[][]any{{"k1"}, {"k2"}, {"k3"}})
 	b.load(t, db, sqlTable{name: "xc_owner_tags", key: []string{"owner_id", "tag_id"}, columns: []sqlColumn{text("owner_id"), text("tag_id")}},
 		[][]any{{"o1", "k1"}, {"o1", "k2"}, {"o1", "k3"}, {"o2", "k1"}, {"o2", "k2"}, {"o3", "k1"}})
-	owners := quarry.MustNew[expandOwner](p, "xc_owners", quarry.MaxExpandRows(maxRows))
-	items := quarry.MustNew[expandItem](p, "xc_items")
-	tags := quarry.MustNew[expandTag](p, "xc_tags")
-	owners.MustRelate("items", quarry.HasMany(items, "owner_id", quarry.Expandable(), quarry.ExpandLimit(2)))
-	owners.MustRelate("tags", quarry.ManyToMany(tags, quarry.Through("xc_owner_tags", "owner_id", "tag_id"), quarry.Expandable()))
+	ownersDef := quarry.MustDefine[expandOwner]("xc_owners", quarry.MaxExpandRows(maxRows))
+	items := quarry.MustDefine[expandItem]("xc_items")
+	tags := quarry.MustDefine[expandTag]("xc_tags")
+	model := quarry.MustModel(
+		quarry.Related(ownersDef, "items", quarry.HasMany(items, "owner_id", quarry.Expandable(), quarry.ExpandLimit(2), quarry.OnDelete(quarry.Orphan))),
+		quarry.Related(ownersDef, "tags", quarry.ManyToMany(tags, quarry.Through("xc_owner_tags", "owner_id", "tag_id"), quarry.Expandable())),
+	)
+	bound := quarrytest.BindModel(t, model, p)
+	owners := quarry.Of(bound, ownersDef)
 	return owners
 }
 
@@ -325,7 +329,7 @@ func expandCaps(t *testing.T, engine Engine) {
 			}, got)
 
 			_, err := owners.ParseList(url.Values{filter.ParamExpand: {"items,tags"}, filter.ParamPageSize: {"4"}})
-			var pe *core.ParseError
+			var pe *core.Error
 			require.ErrorAs(t, err, &pe, "four owners take more than their share of three rows a relation")
 			assert.Equal(t, filter.ECodeInvalidListParam.String(), pe.Code)
 			assert.Equal(t, filter.ParamPageSize, pe.Details[core.DetailParameter])

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/canonical"
@@ -29,6 +30,17 @@ func (SQLiteDialect) ChangedCondition(column, expr string, t core.TypeInfo) (str
 	}
 	changedCondition := "(" + stored + " AND " + sqliteCanonical(column, kind) + " IS NOT " + sqliteCanonical(expr, kind) + ")"
 	return changedCondition, nil
+}
+
+// MonotonicStamp is quarry_stamp(bound, column, n), which quarrysql
+// registers: the later of the stamp's time and the stored stamp plus n
+// microseconds, in canonical text (core.StampAfter). SQLite has no
+// arithmetic over its text timestamps; the UPDATE evaluates the function
+// on the row it writes, under the database's write lock.
+func (SQLiteDialect) MonotonicStamp(column, bound string, step time.Duration) (string, error) {
+	micros := strconv.FormatInt(step.Microseconds(), 10)
+	stamp := dialect.SQLiteStampFunc + "(" + bound + ", " + column + ", " + micros + ")"
+	return stamp, nil
 }
 
 // ChangedDocumentCondition compares the document the member methods built
@@ -173,6 +185,38 @@ func (d SQLiteDialect) RelationRows(rel *core.RelationSchema, owners, values []c
 		Targets: read("v", len(rel.TargetColumns)),
 		From:    " FROM json_each(" + ownersParam + ") AS o, json_each(" + valuesParam + ") AS v",
 		Where:   []string{"true"},
+	}
+	if tenant != nil {
+		rows.Tenant = bind(tenant.Value)
+	}
+	return rows, nil
+}
+
+// RelationPairRows reads the pairs from one bound JSON array of an array
+// per pair, its source columns then its target columns by position, each
+// of no affinity, as RelationRows reads a longer key.
+func (d SQLiteDialect) RelationPairRows(rel *core.RelationSchema, pairs []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
+	arr, err := d.MarshalValue(pairs, core.TypeInfo{Type: core.FieldTypeArray})
+	if err != nil {
+		err = fmt.Errorf("pairs: %w", err)
+		return core.PairRows{}, err
+	}
+	param := bind(arr)
+	position := func(i int) string {
+		extracted := "json_extract(p.value, '$[" + strconv.Itoa(i) + "]')"
+		return extracted
+	}
+	rows := core.PairRows{
+		Sources: make([]string, len(rel.SourceColumns)),
+		Targets: make([]string, len(rel.TargetColumns)),
+		From:    " FROM json_each(" + param + ") AS p",
+		Where:   []string{"true"},
+	}
+	for i := range rel.SourceColumns {
+		rows.Sources[i] = position(i)
+	}
+	for i := range rel.TargetColumns {
+		rows.Targets[i] = position(len(rel.SourceColumns) + i)
 	}
 	if tenant != nil {
 		rows.Tenant = bind(tenant.Value)

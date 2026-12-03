@@ -42,8 +42,8 @@ func TestComputed_ListReadsTheExpression(t *testing.T) {
 		sql     string
 		search  string
 	}{
-		{filter.PostgresDialect{}, pgTagCount, "coalesce((" + labelExpr + "), '')"},
-		{filter.SQLiteDialect{}, sqliteTagCount, "(" + labelExpr + ") LIKE "},
+		{filter.PostgresDialect{}, pgTagCount, "(" + labelExpr + ") ILIKE "},
+		{filter.SQLiteDialect{}, sqliteTagCount, "instr(quarry_fold((" + labelExpr + ")), "},
 	} {
 		t.Run(tt.dialect.Name(), func(t *testing.T) {
 			fs, ss, search := computedItems(tt.sql)
@@ -51,7 +51,7 @@ func TestComputed_ListReadsTheExpression(t *testing.T) {
 				filter.ListFilter(`{"count":{"$gt":1},"name":"a"}`),
 				filter.ListSort("-count"),
 				filter.ListSearch("x"),
-				filter.ListWithCount(true),
+				filter.ListWithTotal(filter.TotalExact),
 				filter.ListFacets("count"),
 			)
 			require.NoError(t, err)

@@ -10,7 +10,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 )
 
-// SearchField describes a single field included in full-text search.
+// SearchField describes a single field a search matches.
 // It searches Column of Table, quoted by the dialect, unless Expr is set,
 // as a FieldSchema does.
 type SearchField struct {
@@ -33,28 +33,54 @@ func (f SearchField) sql(d Dialect) string {
 	return sql
 }
 
-// isTextSearchConfig reports whether lang names a text search
+// CheckSearchLanguage refuses lang unless it names a text search
 // configuration, optionally schema-qualified: it is written into a string
 // literal, so it is held to identifiers.
-func isTextSearchConfig(lang string) bool {
+func CheckSearchLanguage(lang string) error {
 	schema, name, qualified := strings.Cut(lang, ".")
-	if !qualified {
-		isIdentifier := core.IsIdentifier(lang)
-		return isIdentifier
+	ok := core.IsIdentifier(lang)
+	if qualified {
+		ok = core.IsIdentifier(schema) && core.IsIdentifier(name)
 	}
-	ok := core.IsIdentifier(schema) && core.IsIdentifier(name)
+	if !ok {
+		err := fmt.Errorf("search language %q is not a text search configuration name", lang)
+		return err
+	}
+	return nil
+}
+
+// SearchMode is how a search matches its fields, as the schema document
+// names it.
+type SearchMode string
+
+const (
+	// SearchModeSubstring matches a row when one of its fields holds the
+	// query as one string, each character compared lower-cased by Unicode's
+	// simple mapping: the field matches SubstringPattern(query) as `$ilike`
+	// matches (MatchLike), so LIKE's metacharacters in the query match
+	// themselves. SQLite renders it as instr over quarry_fold, PostgreSQL
+	// and CockroachDB as their `$ilike`.
+	SearchModeSubstring SearchMode = "substring"
+	// SearchModeLanguage matches stemmed words under a PostgreSQL text
+	// search configuration, to_tsvector @@ plainto_tsquery, on PostgreSQL
+	// and CockroachDB; SQLite has none (ErrUnsupportedDialect).
+	SearchModeLanguage SearchMode = "language"
+)
+
+// SearchesLanguage reports whether d compiles stemmed full-text search
+// (SearchModeLanguage); every dialect compiles substring search.
+func SearchesLanguage(d Dialect) bool {
+	ok := d.languageSearch()
 	return ok
 }
 
-// defaultSearchLanguage is the PostgreSQL text search configuration a
-// search schema without a Language uses.
-const defaultSearchLanguage = "english"
-
-// SearchSchema defines full-text search configuration.
+// SearchSchema is a resource's free-text search: the fields it matches and
+// how.
 type SearchSchema struct {
 	Fields []SearchField
-	// Language is the PostgreSQL text search configuration; empty is
-	// "english".
+	// Language is the text search configuration of stemmed full-text
+	// search (SearchModeLanguage), such as "english"; empty searches by
+	// substring (SearchModeSubstring).
 	Language string
 	// Param is the query-string parameter the free-text search box binds
 	// to: GeneratorOptions.SearchParam, defaulting to ParamSearch — the
@@ -62,7 +88,17 @@ type SearchSchema struct {
 	Param string
 }
 
+// Mode is how s matches: SearchModeLanguage when it has a Language,
+// SearchModeSubstring otherwise.
+func (s *SearchSchema) Mode() SearchMode {
+	if s.Language != "" {
+		return SearchModeLanguage
+	}
+	return SearchModeSubstring
+}
+
 // GenerateSearchSchema generates a SearchSchema from struct tags on type T.
+// It searches by substring; set Language for stemmed full text.
 func GenerateSearchSchema[T any](g *core.SchemaGenerator) (*SearchSchema, error) {
 	t := reflect.TypeFor[T]()
 	kind := t.Kind()
@@ -106,16 +142,15 @@ func generateSearchSchema(g *core.SchemaGenerator, t reflect.Type) (*SearchSchem
 		}
 		fieldType := info.Type
 		if fieldType != core.FieldTypeString && !g.MapsColumns() {
-			// Search compiles to full text over the column's text
-			// (to_tsvector on PostgreSQL, LIKE on SQLite); a document, an
-			// array or a number has none, and the query would fail at run
-			// time. A ColumnMapper owns its expression and may make one.
+			// Search matches the column's text; a document, an array or a
+			// number has none, and the query would fail at run time. A
+			// ColumnMapper owns its expression and may make one.
 			err = fmt.Errorf("field %s: only string fields are searchable, not %s", field.GoName(), fieldType)
 			return nil, err
 		}
 		if info.Enum != nil {
 			// A label is a value, compared whole as a pattern filter is
-			// not (enumOperators); full text over it would match parts.
+			// not (enumOperators); a search would match parts of it.
 			err = fmt.Errorf("field %s: a database enum field is not searchable; filter it by its labels", field.GoName())
 			return nil, err
 		}
@@ -141,16 +176,11 @@ func generateSearchSchema(g *core.SchemaGenerator, t reflect.Type) (*SearchSchem
 	if param == "" {
 		param = ParamSearch
 	}
-	lang := cmp.Or(g.SearchLanguage(), defaultSearchLanguage)
-	if !isTextSearchConfig(lang) {
-		searchLanguageErr := fmt.Errorf("search language %q is not a text search configuration name", lang)
-		return nil, searchLanguageErr
-	}
-	searchSchema := &SearchSchema{Fields: fields, Language: lang, Param: param}
+	searchSchema := &SearchSchema{Fields: fields, Param: param}
 	return searchSchema, nil
 }
 
-// searchCondition is the generated SQL for full-text search: a WHERE-only
+// searchCondition is the generated SQL for a search: a WHERE-only
 // predicate (it never reorders results, so keyset pagination stays stable).
 type searchCondition struct {
 	Where string
@@ -178,10 +208,8 @@ func AndSearch(schema *SearchSchema, d Dialect, where string, args []any, offset
 	return s, combined, nil
 }
 
-// buildSearchCondition generates dialect-specific full-text search SQL. It
-// returns nil when there is nothing to search. The schema's Language is
-// emitted into SQL, so anything but a (schema-qualified) identifier is an
-// error.
+// buildSearchCondition generates the dialect's SQL for a search. It returns
+// nil when there is nothing to search.
 func buildSearchCondition(schema *SearchSchema, dialect Dialect, query string, startParamIdx int) (*searchCondition, error) {
 	if schema == nil || query == "" || len(schema.Fields) == 0 {
 		return nil, nil
@@ -198,45 +226,75 @@ func buildSearchCondition(schema *SearchSchema, dialect Dialect, query string, s
 	return condition, err
 }
 
-func buildPostgresSearch(schema *SearchSchema, dialect Dialect, query string, startIdx int) (*searchCondition, error) {
-	lang := cmp.Or(schema.Language, defaultSearchLanguage)
-	if !isTextSearchConfig(lang) {
-		err := fmt.Errorf("search language %q is not a text search configuration name", lang)
+// buildLanguageSearch matches the fields' text search vector against the
+// query's, under the schema's Language, which is emitted into SQL and so
+// held to a (schema-qualified) identifier.
+func buildLanguageSearch(schema *SearchSchema, d Dialect, query string, startIdx int) (*searchCondition, error) {
+	err := CheckSearchLanguage(schema.Language)
+	if err != nil {
 		return nil, err
 	}
-
 	var tsvParts []string
 	for _, f := range schema.Fields {
-		tsvParts = append(tsvParts, fmt.Sprintf("coalesce(%s, '')", f.sql(dialect)))
+		tsvParts = append(tsvParts, fmt.Sprintf("coalesce(%s, '')", f.sql(d)))
 	}
-	tsvExpr := fmt.Sprintf("to_tsvector('%s', %s)", lang, strings.Join(tsvParts, " || ' ' || "))
-	tsqExpr := fmt.Sprintf("plainto_tsquery('%s', %s)", lang, dialect.Placeholder(startIdx+1))
-
-	postgresSearch := &searchCondition{
+	tsvExpr := fmt.Sprintf("to_tsvector('%s', %s)", schema.Language, strings.Join(tsvParts, " || ' ' || "))
+	tsqExpr := fmt.Sprintf("plainto_tsquery('%s', %s)", schema.Language, d.Placeholder(startIdx+1))
+	languageSearch := &searchCondition{
 		Where: fmt.Sprintf("%s @@ %s", tsvExpr, tsqExpr),
 		Args:  []any{query},
 	}
-	return postgresSearch, nil
+	return languageSearch, nil
 }
 
-func buildLikeSearch(schema *SearchSchema, dialect Dialect, query string, startIdx int) *searchCondition {
-	var parts []string
+// SubstringPattern is the `$ilike` pattern a field matches under
+// substring search (SearchModeSubstring): query escaped (EscapeLike), so
+// "50%" matches its own text, between % signs.
+func SubstringPattern(query string) string {
+	pattern := "%" + EscapeLike(query) + "%"
+	return pattern
+}
+
+// buildFoldedLikeSearch is substring search on PostgreSQL and CockroachDB:
+// each field rendered as `$ilike` renders it (foldedLike) against
+// SubstringPattern, ORed, so search folds case as the dialect's `$ilike`
+// does.
+func buildFoldedLikeSearch(schema *SearchSchema, d postgresFamily, query string, startIdx int) *searchCondition {
+	pattern := SubstringPattern(query)
 	var args []any
-	paramIdx := startIdx
-
-	// A search for "50%" matches the literal text, not a wildcard. The
-	// ESCAPE clause makes the backslash portable across Postgres and SQLite.
-	escaped := EscapeLike(query)
-	for _, f := range schema.Fields {
-		paramIdx++
-		ph := dialect.Placeholder(paramIdx)
-		parts = append(parts, fmt.Sprintf(`%s LIKE %s ESCAPE '\'`, f.sql(dialect), ph))
-		args = append(args, "%"+escaped+"%")
+	bind := func(v any) string {
+		args = append(args, v)
+		ph := d.Placeholder(startIdx + len(args))
+		return ph
 	}
-
-	likeSearch := &searchCondition{
+	var parts []string
+	for _, f := range schema.Fields {
+		parts = append(parts, d.foldedLike(f.sql(d), pattern, bind))
+	}
+	foldedLikeSearch := &searchCondition{
 		Where: "(" + strings.Join(parts, " OR ") + ")",
 		Args:  args,
 	}
-	return likeSearch
+	return foldedLikeSearch
+}
+
+// buildFoldSearch is substring search on SQLite: the query, folded in Go
+// (core.FoldText), found in each field folded by quarry_fold, which applies
+// the same mapping, as MatchLike compares SubstringPattern; SQLite's lower()
+// and LIKE fold ASCII alone. instr takes the query as text, so it has no
+// metacharacters to escape.
+func buildFoldSearch(schema *SearchSchema, d SQLiteDialect, query string, startIdx int) *searchCondition {
+	folded := core.FoldText(query)
+	var parts []string
+	var args []any
+	for i, f := range schema.Fields {
+		ph := d.Placeholder(startIdx + i + 1)
+		parts = append(parts, "instr("+d.fold(f.sql(d))+", "+ph+") > 0")
+		args = append(args, folded)
+	}
+	foldSearch := &searchCondition{
+		Where: "(" + strings.Join(parts, " OR ") + ")",
+		Args:  args,
+	}
+	return foldSearch
 }

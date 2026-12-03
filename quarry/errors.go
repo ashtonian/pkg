@@ -6,16 +6,16 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/backend"
 )
 
 // Code identifies a parse error without an application error catalog.
 type Code = core.Code
 
-// ParseError carries a code and the location and context of a refused request.
-type ParseError = core.ParseError
+// Error carries a code and the location and context of a refused request.
+type Error = core.Error
 
-// The schema discovery codes quarryhttp.SchemaHandler and
-// quarryhttp.SchemaListHandler answer.
+// The schema discovery codes exchange.SchemaRoutes answer.
 const (
 	// ECodeSchemaNotFound is a resource the registry has not registered,
 	// answered 404.
@@ -50,10 +50,25 @@ var ErrNoSuchKey = errors.New("no key of the key columns has this text")
 // server's mistake, never the request's.
 var ErrTenantInvalid = errors.New("Scope.Tenant is not a value of the tenant column's type")
 
-// ErrTenantRequired is a list of a tenant-scoped resource built with
-// neither Scope.Tenant nor Scope.Governance, or an update without
+// ErrTenantRequired is a list or a get of a tenant-scoped resource built
+// with neither Scope.Tenant nor Scope.Governance, or a write without
 // Scope.Tenant. It is the server's mistake, never the request's.
 var ErrTenantRequired = errors.New("a tenant-scoped resource needs Scope.Tenant")
+
+// ErrTenantUnbound is a scope that names a tenant, without governance, on
+// a resource that declares neither TenantColumn nor Global: its rows hold
+// no tenant, so serving it would drop the tenant and reach every tenant's
+// rows. It is refused before any statement is built, on every verb, and
+// is the server's mistake, never the request's: Coded answers it 500 E2122
+// with the catalog message alone.
+var ErrTenantUnbound = errors.New("a resource that declares neither TenantColumn nor Global serves no Scope.Tenant")
+
+// ErrTenancyUndeclared is a resource that declares neither TenantColumn
+// nor Global, bound on a provider opened to require tenancy (quarrysql,
+// quarrypgx, quarrycrdb and quarrymem's RequireTenancy): Bind,
+// Model.Bind and New refuse it, so a multi-tenant application fails at
+// startup rather than serve a table whose tenancy it never declared.
+var ErrTenancyUndeclared = errors.New("declares neither TenantColumn nor Global, and the provider requires tenancy")
 
 // ErrNoTarget is an update built without keys or a non-empty filter.
 var ErrNoTarget = errors.New("an update needs a key or a filter")
@@ -65,16 +80,59 @@ var ErrNoTarget = errors.New("an update needs a key or a filter")
 // or its store, so a client never sees it as a filter error.
 var ErrKeyInvalid = errors.New("not a value of the key column's type")
 
+// ErrNotFound is a one-row read's key that names no row its scope reaches
+// (Get, GetPartial): no row has the key, or the scope's tenant, live rows,
+// policy or governance hide it, which the error does not tell apart.
+var ErrNotFound = errors.New("no such row")
+
 // ErrForeign is a request value a resource did not parse handed to it: a
-// ListRequest, filter or patch another resource parsed, a WithPaths view's
-// or its base's included, or one assembled by hand. A resource compiles and
-// applies only what its own schemas validated; parse the value with it.
+// ListRequest, GetRequest, filter or patch another resource parsed, a
+// WithPaths view's or its base's included, or one assembled by hand. A
+// resource compiles and applies only what its own schemas validated; parse
+// the value with it.
 var ErrForeign = errors.New("not parsed by this resource")
 
-// ErrUpdateScope is an update built with a widening Scope: an update
-// reaches only its own tenant's live rows, so Governance and IncludeDeleted
-// do not apply to it.
-var ErrUpdateScope = errors.New("an update reaches only its tenant's live rows")
+// ErrWriteScope is a write built with a Scope that reaches past the rows
+// it writes: Governance on any write, which reaches its own tenant's rows
+// alone, and IncludeDeleted on a create, an update, a replace or a soft
+// delete, which write live rows alone. A hard delete takes IncludeDeleted
+// to purge soft-deleted rows, and a restore implies it.
+var ErrWriteScope = errors.New("the scope reaches past the rows the write writes")
+
+// ErrTooManyRows is a multi-row write that reaches more rows than its
+// MaxRows (Limits): an update batch of more rows, a target naming more
+// keys, or a ByFilter target of an update, a delete or a restore matching
+// more rows. Nothing is written. A
+// GetMany naming more keys than it reads in one page (PageSize,
+// MaxExpandRows) is ErrTooManyRows too, refused before anything is read.
+var ErrTooManyRows = backend.ErrTooManyRows
+
+// ErrConflict is a write refused because a unique constraint the
+// resource declares (Unique), or its key, already holds a value the write
+// writes: the cause is a *ConstraintError of kind ConstraintUnique
+// (core.ErrConflict). Nothing is written.
+var ErrConflict = core.ErrConflict
+
+// ConstraintError is a write the database refused for violating a
+// constraint (core.ConstraintError): a unique constraint the resource
+// declares, which every provider names by the declared name and columns,
+// the key, or a constraint the database reports. Each provider classifies
+// its own: the SQL providers by SQLSTATE 23505, 23503 and 23514 on
+// PostgreSQL and CockroachDB and by SQLite's constraint messages, the
+// memory provider by the unique indexes it keeps for each declared
+// Unique. errors.As finds it under the *StatementError naming the stage.
+type ConstraintError = core.ConstraintError
+
+// ConstraintKind is the kind of constraint a write violated
+// (core.ConstraintKind).
+type ConstraintKind = core.ConstraintKind
+
+// The constraint kinds (core.ConstraintUnique…).
+const (
+	ConstraintUnique    = core.ConstraintUnique
+	ConstraintReference = core.ConstraintReference
+	ConstraintCheck     = core.ConstraintCheck
+)
 
 // ErrUpdateBatchTargets means the locked preimages do not match every named key.
 var ErrUpdateBatchTargets = errors.New("update batch targets did not match")
@@ -98,7 +156,8 @@ var ErrCommitUnknown = errors.New("commit outcome unknown")
 // abort to break a deadlock (40P01). An update, or a one-snapshot list
 // (OneSnapshot), in a transaction of its own keeps nothing, and running it
 // again may succeed: a provider that retries does so within its bound
-// before it returns this (quarrycrdb). A one-snapshot list's reads hold only
+// before it returns this (RetryPolicy: quarrycrdb by default, quarrypgx when
+// given a policy of more than one attempt). A one-snapshot list's reads hold only
 // once its COMMIT succeeds, so this at its COMMIT discards them too. In a
 // caller's transaction (Resource.In) it is returned at once, never
 // retried. The update's savepoint undoes its own writes and the
@@ -119,14 +178,28 @@ var ErrSerialization = errors.New("transaction aborted to keep transactions seri
 // server's mistake, never the request's.
 var ErrSnapshotIsolation = errors.New("the transaction takes a snapshot per statement, not one for the list")
 
+// ErrNoTransaction is a get that locks the rows it reads (ForUpdate) on a
+// resource no transaction scopes (In): the lock would end with the
+// statement that took it. It is the server's mistake, never the
+// request's.
+var ErrNoTransaction = errors.New("a locking read needs a transaction")
+
 // ErrProviderMismatch is a resource given a transaction of another
-// provider (In), or a relation target built on another provider (Relate):
-// a transaction holds one database's statements, and a relation joins
-// tables of one database.
+// provider (In): a transaction holds one database's statements.
 var ErrProviderMismatch = errors.New("not the resource's provider")
 
 // ErrRegistered is a registration under a name the registry already holds.
 var ErrRegistered = errors.New("already registered")
+
+// ErrBindOptionMissing is a Bind, or a New, not given a dependency its
+// definition declares it needs: WithKeyGenerator under GeneratedKeys, or
+// WithDefaultFunc for a GeneratedDefault column.
+var ErrBindOptionMissing = errors.New("the definition needs a bind option it was not given")
+
+// ErrBindOptionUndeclared is a Bind, or a New, given a dependency its
+// definition does not declare: WithKeyGenerator for keys from elsewhere, or
+// WithDefaultFunc for a column with no GeneratedDefault.
+var ErrBindOptionUndeclared = errors.New("a bind option the definition does not declare")
 
 // ErrUnsupported is an operation the resource's provider does not support,
 // refused before anything runs and never approximated: a Query, a search,
@@ -161,6 +234,13 @@ func (e *UnsupportedError) Unwrap() error { return ErrUnsupported }
 // found by the next check.
 var ErrTableNotFound = errors.New("the database has no such table")
 
+// ErrColumnNotFound is a column a resource's statements name that its
+// table, by the database's catalog, lacks (Provider.Check): a column of
+// the resource's own table but a computed one (ReadExpr), or a key column
+// of a relation's pair or target table. It is not cached, so a column a
+// migration adds once the provider is open is found by the next check.
+var ErrColumnNotFound = errors.New("the table has no such column")
+
 // ErrCatalogUnchecked is a SQL builder (BuildList, BuildFacets,
 // IncludeQueries, ListQuery, BuildUpdate, BuildUpdateBatch) called on a
 // CockroachDB resource whose tables no read of the catalog has found, or
@@ -169,7 +249,7 @@ var ErrTableNotFound = errors.New("the database has no such table")
 // would type itself, which it refuses in some pgx execution mode for a
 // CITEXT or a domain-typed column, or compare a CITEXT key with a STRING
 // one, which it compares in no mode. Call Provider.Check once every
-// resource is built and related, naming the lookup tables no resource
+// resource is bound, naming the lookup tables no resource
 // names (filter.PolicyConstraints.LookupTables), then build. A request
 // reads both itself before it compiles, so it never returns this;
 // PostgreSQL and SQLite type every parameter themselves and never return
@@ -211,6 +291,32 @@ func (e *CatalogPanicError) Unwrap() []error {
 		unwrapped = append(unwrapped, value)
 	}
 	return unwrapped
+}
+
+// DeclarationError is a constraint a resource declares that its table's
+// catalog contradicts (Provider.Check): a unique constraint (Unique) no
+// unique index of the table holds, under its name and over its columns.
+// quarry creates no constraint, and names a write's violation by the
+// declared one (ConstraintError), so the declaration and the migrations
+// must agree. A database that names no unique index after its constraint
+// (SQLite, which keeps no name of a UNIQUE clause) holds a declared
+// constraint in any unique index over its columns. The resource is refused
+// for its life, as for an *EnumMismatchError.
+type DeclarationError struct {
+	// Resource is the table of the resource whose declaration it is, and
+	// Table the table whose catalog contradicts it.
+	Resource string
+	Table    string
+	// Declared is the declaration, as its option is written:
+	// Unique("gadgets_sku_key", "sku").
+	Declared string
+	// Database is what the catalog holds instead.
+	Database string
+}
+
+func (e *DeclarationError) Error() string {
+	msg := "quarry: " + e.Resource + ": declares " + e.Declared + ", which table " + e.Table + " does not hold: " + e.Database
+	return msg
 }
 
 // EnumMismatchError is a column the resource and the database's catalog
@@ -306,7 +412,7 @@ func StatementFailed(table string, name StageName, relation string, err error) e
 
 // BodyReadError is a request body that could not be read to its end,
 // usually a client that went away or sent less than it declared. It is no
-// *core.ParseError, since no body arrived to be judged, and no defect of the
+// *core.Error, since no body arrived to be judged, and no defect of the
 // server: a handler answers it as a bad request, or not at all when the
 // client is gone. Err is the reader's error.
 type BodyReadError struct {

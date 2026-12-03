@@ -6,6 +6,7 @@ require (
 	github.com/alecthomas/kong v1.17.0
 	github.com/ashtonian/pkg/config v0.14.0
 	github.com/ashtonian/pkg/config/kongprovider v0.6.0
+	github.com/ashtonian/pkg/httpx/codec/msgpack v0.3.0
 	github.com/ashtonian/pkg/quarry v0.23.0 // x-release-please-version
 	github.com/ashtonian/pkg/quarry/client v0.23.0 // x-release-please-version
 	github.com/ashtonian/pkg/quarry/client/quarryclient v0.23.0 // x-release-please-version
@@ -57,7 +58,7 @@ require (
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
 	modernc.org/memory v1.12.1 // indirect
-	modernc.org/sqlite v1.63.0 // indirect
+	modernc.org/sqlite v1.64.0 // indirect
 )
 
 // The example runs against the Quarry working tree it sits in, and its Go

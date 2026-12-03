@@ -1,7 +1,9 @@
 package quarry
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -35,8 +37,13 @@ type registryEntry struct {
 	patch  *patch.PatchSchema
 	sort   *filter.SortSchema
 	search *filter.SearchSchema
+	// create is the create body's schema: the replace body's is patch's.
+	create *patch.PatchSchema
 	doc    *documentCache
 	view   func(context.Context) (registryEntry, error)
+	// writes is what a registered resource's document states of its
+	// writes; nil for a schema registered without a resource (Register).
+	writes *documentWrites
 	// mask maps the names a registered resource's field mask may name to
 	// their fields (Resource.maskable); nil for a schema registered without
 	// one (Register).
@@ -45,6 +52,9 @@ type registryEntry struct {
 	// for a schema registered without one (Register). A value, so a view's
 	// entry, built per request, allocates nothing.
 	list ListSchemaResponse
+	// tenancy is a registered resource's Tenancy; empty for a schema
+	// registered without one (Register).
+	tenancy Tenancy
 }
 
 func newEntry(name string, fs *filter.ResourceSchema, ps *patch.PatchSchema, ss *filter.SortSchema, search *filter.SearchSchema, doc *documentCache) registryEntry {
@@ -59,10 +69,34 @@ func newEntry(name string, fs *filter.ResourceSchema, ps *patch.PatchSchema, ss 
 // live as the resource: the registry holds its schemas, not copies, and
 // shares its document.
 func resourceEntry(r *resourceCore) registryEntry {
-	e := newEntry(r.table, r.filterSchema, r.patchSchema, r.sortSchema, r.searchSchema, r.doc)
-	e.mask = r.maskable
-	e.list = ListSchemaResponse{DefaultPageSize: r.pageSize, MaxPageSize: r.maxPageSize, MaxExpandRows: r.maxExpand}
+	e := declarationEntry(&r.declaration, r.doc)
 	return e
+}
+
+// declarationEntry is the entry of d's schemas under its table, its
+// document cached in doc.
+func declarationEntry(d *declaration, doc *documentCache) registryEntry {
+	e := newEntry(d.table, d.filterSchema, d.patchSchema, d.sortSchema, d.searchSchema, doc)
+	e.create = d.createSchema
+	e.writes = d.writes.document
+	e.mask = d.maskable
+	e.list = ListSchemaResponse{DefaultPageSize: d.pageSize, MaxPageSize: d.maxPageSize, MaxExpandRows: d.maxExpand}
+	e.tenancy = d.tenancy()
+	return e
+}
+
+// documentWrites is what a resource's schema document states of its
+// writes, fixed when the resource is defined.
+type documentWrites struct {
+	operations []Operation
+	keySource  KeySource
+	// defaults are the constant defaults (Default) as JSON, by member.
+	defaults map[string]json.RawMessage
+	// defaultedColumns are the columns a declared default fills, which a
+	// replace that leaves their members out resets them to.
+	defaultedColumns map[string]bool
+	// maxRows is the most rows one multi-row write names (Limits.MaxRows).
+	maxRows int
 }
 
 // NewSchemaRegistry creates a registry; opts configure the generator
@@ -75,9 +109,9 @@ func NewSchemaRegistry(opts ...core.GeneratorOption) *SchemaRegistry {
 	return schemaRegistry
 }
 
-// Register generates T's filter, patch, sort and search schemas with the
-// registry's generator and registers them under T's table name, for a type
-// no Resource serves: schema-only discovery. It never mirrors a Resource:
+// Register generates T's filter, patch, create, sort and search schemas
+// with the registry's generator and registers them under T's table name,
+// for a type no Resource serves: schema-only discovery. It never mirrors a Resource:
 // the schemas have no relations, read set, computed columns or the
 // resource's options, so they can describe a grammar the resource does not
 // parse. Register a Resource with RegisterResource. A name already
@@ -111,14 +145,21 @@ func Register[T any](r *SchemaRegistry) error {
 		err = fmt.Errorf("quarry: registering %s: search schema: %w", gowalker.TypeText(t), err)
 		return err
 	}
-	err = r.add(newEntry(filterSchema.Name, filterSchema, patchSchema, sortSchema, searchSchema, newDocumentCache()))
+	createSchema, err := patch.GenerateCreateSchema[T](r.generator)
+	if err != nil {
+		err = fmt.Errorf("quarry: registering %s: create schema: %w", gowalker.TypeText(t), err)
+		return err
+	}
+	e := newEntry(filterSchema.Name, filterSchema, patchSchema, sortSchema, searchSchema, newDocumentCache())
+	e.create = createSchema
+	err = r.add(e)
 	return err
 }
 
 // RegisterResource registers res's schemas under its table: its filter
-// schema (declared relations included), patch, sort and search schemas, as
-// live as the resource — relations declared after registering are served
-// too. A table already registered, by another resource over it or by
+// schema (the relations its model declares included), patch, sort and
+// search schemas, the resource's own, not copies. A table already
+// registered, by another resource over it or by
 // Register, is ErrRegistered, and the registry is unchanged: register the
 // one resource whose grammar discovery describes. A view (WithPaths, In),
 // a value for one request, is not registered.
@@ -128,6 +169,23 @@ func RegisterResource[T any](r *SchemaRegistry, res *Resource[T]) error {
 		return err
 	}
 	err = r.add(resourceEntry(&res.resourceCore))
+	return err
+}
+
+// RegisterResources registers every resource of rs, the resources a Model
+// bound, as RegisterResource registers one, in the model's member order.
+// It registers all or none: a table already registered, or two members
+// over one table, is ErrRegistered, and the registry is unchanged.
+func RegisterResources(r *SchemaRegistry, rs *Resources) error {
+	if rs == nil {
+		err := errors.New("quarry: registering nil resources")
+		return err
+	}
+	entries := make([]registryEntry, len(rs.members))
+	for i, member := range rs.members {
+		entries[i] = resourceEntry(member.core())
+	}
+	err := r.add(entries...)
 	return err
 }
 
@@ -144,8 +202,8 @@ func RegisterResource[T any](r *SchemaRegistry, res *Resource[T]) error {
 // for concurrent use. A resource caches its document, so a view built per
 // request builds its document per request; return a view held per set of
 // declarations to serve its cached one. view's error fails the request: a
-// parse error is answered as it is (quarryhttp.WriteError), so an unknown
-// tenant can be E2078, and any other 500/E2121. A resource it returns that
+// parse error is answered as its problem (exchange.SchemaRoutes), so an
+// unknown tenant can be E2078, and any other 500/E2121. A resource it returns that
 // is neither res nor a view of it fails the request too.
 func RegisterResourceViews[T any](r *SchemaRegistry, res *Resource[T], view func(context.Context) (*Resource[T], error)) error {
 	err := registrable(res)
@@ -158,15 +216,13 @@ func RegisterResourceViews[T any](r *SchemaRegistry, res *Resource[T], view func
 	}
 	entry := resourceEntry(&res.resourceCore)
 	entry.view = func(ctx context.Context) (registryEntry, error) {
-		v, err := view(ctx)
-		if err != nil {
-			return registryEntry{}, err
+		v, viewErr := view(ctx)
+		if viewErr != nil {
+			return registryEntry{}, viewErr
 		}
-		// A view shares its base's patch schemas (WithPaths, In), so the
-		// pointer tells res's views from another resource over its table.
-		if v == nil || v.table != res.table || v.patchSchema != res.patchSchema {
-			err = fmt.Errorf("the view function returned a resource that is neither %s nor a view of it", res.table)
-			return registryEntry{}, err
+		if !v.IsViewOf(res) {
+			viewErr = fmt.Errorf("the view function returned a resource that is neither %s nor a view of it", res.table)
+			return registryEntry{}, viewErr
 		}
 		viewEntry := resourceEntry(&v.resourceCore)
 		return viewEntry, nil
@@ -188,15 +244,23 @@ func registrable[T any](res *Resource[T]) error {
 	return nil
 }
 
-func (r *SchemaRegistry) add(e registryEntry) error {
+// add registers entries, all or none: a name already registered, or one
+// entries holds twice, is ErrRegistered and adds nothing.
+func (r *SchemaRegistry) add(entries ...registryEntry) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, taken := r.entries[e.name]
-	if taken {
-		err := fmt.Errorf("quarry: %s: %w", e.name, ErrRegistered)
-		return err
+	names := make(map[string]bool, len(entries))
+	for _, e := range entries {
+		_, taken := r.entries[e.name]
+		if taken || names[e.name] {
+			err := fmt.Errorf("quarry: %s: %w", e.name, ErrRegistered)
+			return err
+		}
+		names[e.name] = true
 	}
-	r.entries[e.name] = e
+	for _, e := range entries {
+		r.entries[e.name] = e
+	}
 	return nil
 }
 
@@ -211,6 +275,15 @@ func MustRegister[T any](r *SchemaRegistry) {
 // MustRegisterResource is like RegisterResource but panics with its error.
 func MustRegisterResource[T any](r *SchemaRegistry, res *Resource[T]) {
 	err := RegisterResource(r, res)
+	if err != nil {
+		panic(err)
+	}
+}
+
+// MustRegisterResources is like RegisterResources but panics with its
+// error.
+func MustRegisterResources(r *SchemaRegistry, rs *Resources) {
+	err := RegisterResources(r, rs)
 	if err != nil {
 		panic(err)
 	}
@@ -288,8 +361,8 @@ func (r *SchemaRegistry) ResourceNames() []string {
 // --- Schema Response Types ---
 //
 // These *Response structs are the schema document: the JSON a
-// schema-introspection endpoint serves (GET /api/{resource}/schema, see
-// examples/server). Clients validate requests against it and generators read
+// schema-introspection endpoint serves (GET schemas/{resource},
+// exchange.SchemaRoutes). Clients validate requests against it and generators read
 // filter parameters from it, so it is a versioned format, pinned by a golden
 // snapshot (testdata/schema_document.json). quarry builds it with SchemaFor;
 // the consumer's HTTP layer serializes it.
@@ -297,7 +370,7 @@ func (r *SchemaRegistry) ResourceNames() []string {
 // SchemaVersion is the schema document's format version. It changes when a
 // member is removed or renamed or its meaning changes; adding a member does
 // not change it. A client refuses a version it does not know.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // SchemaResponse is the schema document of one resource.
 type SchemaResponse struct {
@@ -315,11 +388,31 @@ type SchemaResponse struct {
 	// Key are the key columns, in key order: together they name one row, and
 	// every list ends its keyset with them. Absent for a schema registered
 	// without a key.
-	Key    []string              `json:"key,omitempty"`
-	Filter *FilterSchemaResponse `json:"filter,omitempty"`
-	Patch  *PatchSchemaResponse  `json:"patch,omitempty"`
-	Sort   *SortSchemaResponse   `json:"sort,omitempty"`
-	Search *SearchSchemaResponse `json:"search,omitempty"`
+	Key []string `json:"key,omitempty"`
+	// Operations are the verbs the server serves a client for the
+	// resource (Operations), so a client or admin interface offers only
+	// those. Absent for a schema registered without a resource (Register),
+	// and for a resource that serves none (Operations()).
+	Operations []Operation `json:"operations,omitempty"`
+	// KeySource is where a created row's key comes from: "client" (the
+	// create body names it), "generated" or "database". Absent for a
+	// schema registered without a resource (Register).
+	KeySource KeySource `json:"key_source,omitempty"`
+	// Tenancy is whose rows the resource holds: "tenant" (each row is one
+	// tenant's, and a request reaches its scope's tenant's rows alone),
+	// "global" (no tenant's: a request reaches every row) or "none" (it
+	// declares neither, and a scope naming a tenant is refused, E2122).
+	// Absent for a schema registered without a resource (Register).
+	Tenancy Tenancy               `json:"tenancy,omitempty"`
+	Filter  *FilterSchemaResponse `json:"filter,omitempty"`
+	Patch   *PatchSchemaResponse  `json:"patch,omitempty"`
+	// Create is a create body's members, absent when it has none.
+	Create *BodySchemaResponse `json:"create,omitempty"`
+	// Replace is a replace body's members: the patch paths' fields. Absent
+	// when it has none.
+	Replace *ReplaceSchemaResponse `json:"replace,omitempty"`
+	Sort    *SortSchemaResponse    `json:"sort,omitempty"`
+	Search  *SearchSchemaResponse  `json:"search,omitempty"`
 	// Mask is what a list's field mask may name. Absent for a schema
 	// registered without a resource (Register), whose mask it does not
 	// know.
@@ -327,6 +420,19 @@ type SchemaResponse struct {
 	// List is a list's page bounds. Absent for a schema registered without
 	// a resource (Register), whose lists it does not bound.
 	List *ListSchemaResponse `json:"list,omitempty"`
+	// Write is the bounds of a multi-row write. Absent for a schema
+	// registered without a resource (Register), whose writes it does not
+	// bound.
+	Write *WriteSchemaResponse `json:"write,omitempty"`
+}
+
+// WriteSchemaResponse is the JSON representation of a resource's
+// multi-row write bounds (WriteLimits).
+type WriteSchemaResponse struct {
+	// MaxRows is the most rows one write names: a create batch's rows
+	// (E2096, naming the row past it), and the keys a batch patch or
+	// delete names (E2098).
+	MaxRows int `json:"max_rows"`
 }
 
 // ListSchemaResponse is the JSON representation of a resource's list
@@ -376,13 +482,20 @@ type FilterFieldResponse struct {
 	// Operators are the operators the parser takes on the field
 	// (filter.FieldSchema.EffectiveOperators): those it declares, then the
 	// NULL tests a declared one implies.
-	Operators  []filter.FilterOperator `json:"operators"`
-	Indexed    bool                    `json:"indexed,omitempty"`
-	Immutable  bool                    `json:"immutable,omitempty"`
-	EnumValues []string                `json:"enum_values,omitempty"`
-	Facetable  bool                    `json:"facetable,omitempty"`
-	Searchable bool                    `json:"searchable,omitempty"`
-	Includable bool                    `json:"includable,omitempty"`
+	Operators []filter.FilterOperator `json:"operators"`
+	Indexed   bool                    `json:"indexed,omitempty"`
+	// Writable are the verbs that take the field from a client: create,
+	// replace and update for a `quarry:"patch"` field or a writable
+	// relation, update alone for one whose operations allow no replace,
+	// which no body writes whole, create alone for a `quarry:"create"`
+	// field and for a key a create body names (ClientKeys). Absent for a
+	// field no client writes, and on an element's fields, which are
+	// written with their field.
+	Writable   []Operation `json:"writable,omitempty"`
+	EnumValues []string    `json:"enum_values,omitempty"`
+	Facetable  bool        `json:"facetable,omitempty"`
+	Searchable bool        `json:"searchable,omitempty"`
+	Includable bool        `json:"includable,omitempty"`
 	// Expandable reports a relation whose related rows a list may carry
 	// beside their keys (`expand`), each the row of the relation's target
 	// resource (Relation.Target), whose schema lists the names the
@@ -392,8 +505,6 @@ type FilterFieldResponse struct {
 	// relation carries per item (ExpandLimit); fewer where the page's share
 	// of ListSchemaResponse.MaxExpandRows is smaller.
 	ExpandLimit int                     `json:"expand_limit,omitempty"`
-	Group       string                  `json:"group,omitempty"`
-	Order       int                     `json:"order,omitempty"`
 	GeoConfig   *GeoFieldConfigResponse `json:"geo_config,omitempty"`
 	// Relation describes a relation field: its kind and, for a declared
 	// relation, the target resource whose schema its `$some` / `$none` /
@@ -434,11 +545,66 @@ type PatchSchemaResponse struct {
 	MaxRelationValues int `json:"max_relation_values"`
 }
 
-// PatchPathResponse is the JSON representation of a patchable path: what a
-// client needs to judge a value as the server will.
+// PatchPathResponse is the JSON representation of a patchable path: the
+// operations it takes and what its value must be.
 type PatchPathResponse struct {
 	AllowedOps []patch.PatchOp `json:"allowed_ops"`
-	DataType   core.FieldType  `json:"data_type"`
+	ValueSchemaResponse
+}
+
+// BodySchemaResponse is the JSON representation of a create or a replace
+// body: the members it writes, and those it does not take. A member it names that is neither, and no member a replace
+// holds (ReplaceSchemaResponse.Held), is no field of the resource (E2076).
+type BodySchemaResponse struct {
+	// Fields are the members the body writes, by JSON name.
+	Fields map[string]*BodyFieldResponse `json:"fields"`
+	// Refused are the members the body may not name, sorted: E2091, judged
+	// before any member's value. A create refuses each a response carries
+	// that it does not write (a `quarry:"server"`, read-only or computed
+	// field, the tenant, a lifecycle column, a key it does not take); a
+	// replace, each the resource stores no column of, a field the service
+	// fills. Both refuse a field whose operations allow no replace that the
+	// replace does not hold.
+	Refused []string `json:"refused,omitempty"`
+	// MaxRelationValues is the most keys one relation member names,
+	// repeats counted once (E2119); 0 is unlimited.
+	MaxRelationValues int `json:"max_relation_values"`
+}
+
+// ReplaceSchemaResponse is the JSON representation of a replace body:
+// a body's members, and those it holds rather than writes.
+type ReplaceSchemaResponse struct {
+	BodySchemaResponse
+	// Held are the members a response carries from a column that a replace
+	// does not write, sorted: the key, the tenant, a lifecycle column, a
+	// `quarry:"create"`, `"server"` or read-only field, a field whose
+	// operations allow no replace. A body may leave
+	// each out or carry its stored value, which the replace compares
+	// under the row's lock (E2092 otherwise).
+	Held []string `json:"held,omitempty"`
+}
+
+// BodyFieldResponse is a member of a create or a replace body: what its
+// value must be, whether the body must name it, and the value it takes
+// when absent.
+type BodyFieldResponse struct {
+	ValueSchemaResponse
+	// Required reports a member the body must name (E2090): a field tagged
+	// `quarry:"required"`; in a create body a key it names (ClientKeys);
+	// in a replace body a member a response carries that declares no
+	// default and whose field holds no NULL or allows no remove, which the
+	// replace could not reset to NULL.
+	Required bool `json:"required,omitempty"`
+	// Default is the value an absent member takes when the resource
+	// declares a constant one (Default); absent otherwise, as for a value
+	// computed per row (GeneratedDefault).
+	Default json.RawMessage `json:"default,omitempty"`
+}
+
+// ValueSchemaResponse is what a value of a patch path or a body member
+// must be: what a client needs to judge it as the server will.
+type ValueSchemaResponse struct {
+	DataType core.FieldType `json:"data_type"`
 	// Wire is "string" for a path whose value is a JSON string holding a
 	// bool, integer or float ("42"), as the field reads in responses
 	// (json:",string"); absent, values take the data type's own JSON form.
@@ -508,14 +674,20 @@ type SearchSchemaResponse struct {
 	// Member is the member a list body takes the search in
 	// (Resource.ParseListBody): filter.ParamSearch, whatever Param is.
 	Member string `json:"member"`
+	// Mode is how the search matches (filter.SearchMode): "substring", a
+	// field holding the query as one string, case folded; or "language",
+	// stemmed words under Language, every query word required.
+	Mode filter.SearchMode `json:"mode"`
+	// Language is the text search configuration of a "language" search,
+	// such as "english"; absent for "substring".
+	Language string `json:"language,omitempty"`
 }
 
 // SchemaFor builds an independent metadata snapshot for the given resource:
 // the registered resource's document, a resource registered with
 // RegisterResourceViews included; nil for a name not registered. Changing
 // the response does not change the registered schemas. Its revision is
-// computed once per resource and change of its schemas (Relate), not per
-// call.
+// computed once per resource, not per call.
 func (r *SchemaRegistry) SchemaFor(resource string) *SchemaResponse {
 	e, ok := r.entry(resource)
 	if !ok {
@@ -569,12 +741,18 @@ func (s EncodedSchema) WriteTo(w io.Writer) (int64, error) {
 	return writeTo, err
 }
 
+// MarshalJSON is the document's JSON, a copy the caller owns.
+func (s EncodedSchema) MarshalJSON() ([]byte, error) {
+	text := bytes.Clone(s.json)
+	return text, nil
+}
+
 // EncodedSchemaForContext is SchemaForContext's document encoded, for a
 // handler that writes it without building or encoding it per request
-// (quarryhttp.SchemaHandler): the JSON json.Marshal gives for the document
+// (exchange.SchemaRoutes): the JSON json.Marshal gives for the document
 // SchemaForContext returns. A resource's document, and a view's, is built
-// and encoded on its first request and again only after Relate changes the
-// resource; a view function that builds a view per request
+// and encoded on its first request only; a view function that builds a
+// view per request
 // (Resource.WithPaths) builds its document per request, so hold one view
 // per set of declarations it returns. Its errors are SchemaForContext's,
 // and an error matching ECodeSchemaEncodingFailed for a document that does
@@ -637,12 +815,23 @@ func (e registryEntry) response() *SchemaResponse {
 		list := e.list
 		resp.List = &list
 	}
+	if e.writes != nil {
+		resp.Operations = slices.Clone(e.writes.operations)
+		resp.KeySource = e.writes.keySource
+	}
+	resp.Tenancy = e.tenancy
 	if e.filter != nil {
-		resp.Filter = filterSchemaToResponse(e.filter)
+		writes := newBodyWrites(e.patch, e.create)
+		resp.Filter = filterSchemaToResponse(e.filter, writes)
 		resp.Key = slices.Clone(e.filter.PrimaryKey)
 	}
 	if e.patch != nil {
 		resp.Patch = patchSchemaToResponse(e.patch)
+	}
+	resp.Create = e.createBody()
+	resp.Replace = e.replaceBody()
+	if e.writes != nil {
+		resp.Write = &WriteSchemaResponse{MaxRows: e.writes.maxRows}
 	}
 	if e.sort != nil {
 		resp.Sort = sortSchemaToResponse(e.sort)
@@ -655,11 +844,14 @@ func (e registryEntry) response() *SchemaResponse {
 
 // filterSchemaToResponse lists the fields a request filter may name
 // (RequestFields): its filter fields and the key, so a client validating
-// against the document accepts what the parser accepts.
-func filterSchemaToResponse(s *filter.ResourceSchema) *FilterSchemaResponse {
+// against the document accepts what the parser accepts, each with the
+// verbs that take it from a client (writes).
+func filterSchemaToResponse(s *filter.ResourceSchema, writes bodyWrites) *FilterSchemaResponse {
 	fields := make(map[string]*FilterFieldResponse, len(s.Fields)+1)
 	for name, f := range s.RequestFields() {
-		fields[name] = filterFieldToResponse(f)
+		field := filterFieldToResponse(f)
+		field.Writable = writes.of(f)
+		fields[name] = field
 	}
 	schemaToResponse := &FilterSchemaResponse{Fields: fields}
 	return schemaToResponse
@@ -677,9 +869,8 @@ func filterFieldToResponse(f *filter.FieldSchema) *FilterFieldResponse {
 	resp := &FilterFieldResponse{
 		Name: f.ExternalName, Label: f.Label, Description: f.Description,
 		DataType: f.DataType, Wire: f.Wire, Operators: f.EffectiveOperators(), Indexed: f.Indexed,
-		Immutable: f.Immutable, EnumValues: slices.Clone(f.EnumValues), Facetable: f.Facetable,
+		EnumValues: slices.Clone(f.EnumValues), Facetable: f.Facetable,
 		Searchable: f.Searchable, Includable: f.Includable, Expandable: f.Expandable, ExpandLimit: f.ExpandLimit,
-		Group: f.Group, Order: f.Order,
 	}
 	if f.GeoConfig != nil {
 		resp.GeoConfig = &GeoFieldConfigResponse{
@@ -711,32 +902,228 @@ func filterFieldToResponse(f *filter.FieldSchema) *FilterFieldResponse {
 func patchSchemaToResponse(s *patch.PatchSchema) *PatchSchemaResponse {
 	paths := map[string]*PatchPathResponse{}
 	for key, p := range s.Paths() {
-		bounds := p.Bounds.Clone()
-		resp := &PatchPathResponse{
-			AllowedOps: slices.Clone(p.AllowedOps), DataType: p.DataType, Wire: p.Wire,
-			Nullable: p.Nullable(), EnumValues: slices.Clone(p.EnumValues), Relation: p.Relation != nil,
-			MinLength: bounds.MinLen, MaxLength: bounds.MaxLen, Minimum: bounds.Min, Maximum: bounds.Max,
-			MinItems: bounds.MinItems, MaxItems: bounds.MaxItems,
-		}
-		if p.GoType != nil {
-			info := core.TypeOf(p.GoType)
-			resp.Elem = info.Elem
-			if info.NumberKind != reflect.Invalid {
-				resp.NumberKind = info.NumberKind.String()
-			}
-		}
-		for _, k := range p.RelationKey {
-			info := core.TypeOf(k.Type)
-			column := &RelationKeyResponse{DataType: info.Type, Wire: k.Wire}
-			if info.NumberKind != reflect.Invalid {
-				column.NumberKind = info.NumberKind.String()
-			}
-			resp.Key = append(resp.Key, column)
-		}
+		resp := &PatchPathResponse{AllowedOps: slices.Clone(p.AllowedOps), ValueSchemaResponse: valueSchemaToResponse(p)}
 		paths[key] = resp
 	}
 	schemaToResponse := &PatchSchemaResponse{Paths: paths, MaxOperations: s.MaxOperations, MaxRelationValues: s.MaxRelationValues}
 	return schemaToResponse
+}
+
+// valueSchemaToResponse is what a value of path p must be.
+func valueSchemaToResponse(p *patch.PathSchema) ValueSchemaResponse {
+	bounds := p.Bounds.Clone()
+	resp := ValueSchemaResponse{
+		DataType: p.DataType, Wire: p.Wire,
+		Nullable: p.Nullable(), EnumValues: slices.Clone(p.EnumValues), Relation: p.Relation != nil,
+		MinLength: bounds.MinLen, MaxLength: bounds.MaxLen, Minimum: bounds.Min, Maximum: bounds.Max,
+		MinItems: bounds.MinItems, MaxItems: bounds.MaxItems,
+	}
+	if p.GoType != nil {
+		info := core.TypeOf(p.GoType)
+		resp.Elem = info.Elem
+		if info.NumberKind != reflect.Invalid {
+			resp.NumberKind = info.NumberKind.String()
+		}
+	}
+	for _, k := range p.RelationKey {
+		info := core.TypeOf(k.Type)
+		column := &RelationKeyResponse{DataType: info.Type, Wire: k.Wire}
+		if info.NumberKind != reflect.Invalid {
+			column.NumberKind = info.NumberKind.String()
+		}
+		resp.Key = append(resp.Key, column)
+	}
+	return resp
+}
+
+// createBody is the document's create section: the create schema's
+// fields a create writes, and the members it refuses: those a response
+// carries that it does not write, and the schema's own it does not
+// (checkCreateMembers). Nil when it has no field.
+func (e registryEntry) createBody() *BodySchemaResponse {
+	tagged := func(_ string, p *patch.PathSchema) bool { return p.Required }
+	body := bodySchemaToResponse(e.create, e.constantDefaults(), tagged)
+	if body == nil {
+		return nil
+	}
+	refused := unwrittenMembers(e.create)
+	for member := range memberColumns(e.mask) {
+		if !writesMember(e.create, member) {
+			refused[member] = true
+		}
+	}
+	body.Refused = slices.Sorted(maps.Keys(refused))
+	return body
+}
+
+// replaceBody is the document's replace section: the patch schema's
+// fields a replace writes, each required as replaceResets requires it;
+// the members a response carries that it does not write, held from a
+// column and refused from none; and the schema's own no response carries
+// that it does not write, refused (clientReplace). Nil when it has no
+// field.
+func (e registryEntry) replaceBody() *ReplaceSchemaResponse {
+	carried := memberColumns(e.mask)
+	var defaulted map[string]bool
+	if e.writes != nil {
+		defaulted = e.writes.defaultedColumns
+	}
+	required := func(member string, p *patch.PathSchema) bool {
+		_, responds := carried[member]
+		requires := replaceRequires(p, responds, defaulted[p.SQLColumn])
+		return requires
+	}
+	body := bodySchemaToResponse(e.patch, e.constantDefaults(), required)
+	if body == nil {
+		return nil
+	}
+	replace := &ReplaceSchemaResponse{BodySchemaResponse: *body}
+	refused := unwrittenMembers(e.patch)
+	for member, column := range carried {
+		if writesMember(e.patch, member) {
+			continue
+		}
+		delete(refused, member)
+		if column == "" {
+			refused[member] = true
+			continue
+		}
+		replace.Held = append(replace.Held, member)
+	}
+	slices.Sort(replace.Held)
+	replace.Refused = slices.Sorted(maps.Keys(refused))
+	return replace
+}
+
+// constantDefaults are the constant defaults of a registered resource, by
+// member; nil for a schema registered without one.
+func (e registryEntry) constantDefaults() map[string]json.RawMessage {
+	if e.writes == nil {
+		return nil
+	}
+	return e.writes.defaults
+}
+
+// writesMember reports whether a body s validates writes member: a path of
+// the member alone that a body writes (writesWhole).
+func writesMember(s *patch.PatchSchema, member string) bool {
+	if s == nil {
+		return false
+	}
+	p, inSchema := s.Path(core.FormatPointer(member))
+	writes := inSchema && writesWhole(p)
+	return writes
+}
+
+// unwrittenMembers are the members of s's paths of one member that no
+// body writes (writesWhole), as a set.
+func unwrittenMembers(s *patch.PatchSchema) map[string]bool {
+	unwritten := map[string]bool{}
+	for key, p := range s.Paths() {
+		member, ok := pathMember(key)
+		if ok && !writesWhole(p) {
+			unwritten[member] = true
+		}
+	}
+	return unwritten
+}
+
+// bodySchemaToResponse is the body whose members are s's fields a body
+// writes: its paths of one member, each with its constant default from
+// defaults and required as required reports. Nil when s has none.
+func bodySchemaToResponse(s *patch.PatchSchema, defaults map[string]json.RawMessage, required func(member string, p *patch.PathSchema) bool) *BodySchemaResponse {
+	if s == nil {
+		return nil
+	}
+	fields := map[string]*BodyFieldResponse{}
+	for key, p := range s.Paths() {
+		member, ok := pathMember(key)
+		if !ok || !writesWhole(p) {
+			continue
+		}
+		field := &BodyFieldResponse{ValueSchemaResponse: valueSchemaToResponse(p), Required: required(member, p)}
+		def, declared := defaults[member]
+		if declared {
+			field.Default = slices.Clone(def)
+		}
+		fields[member] = field
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	body := &BodySchemaResponse{Fields: fields, MaxRelationValues: s.MaxRelationValues}
+	return body
+}
+
+// pathMember is the member a patch path of one token names: a body's
+// member, as opposed to a path below one.
+func pathMember(path string) (string, bool) {
+	tokens, err := core.ParsePointer(path)
+	if err != nil || len(tokens) != 1 {
+		return "", false
+	}
+	member := tokens[0]
+	return member, true
+}
+
+// bodyWrites are the verbs whose bodies take each column and relation
+// member from a client: create, replace and update the patch schema's,
+// create alone the create schema's others.
+type bodyWrites struct {
+	columns, relations map[string][]Operation
+}
+
+// newBodyWrites reads which verbs take what from patchSchema and
+// createSchema, either of which may be nil.
+func newBodyWrites(patchSchema, createSchema *patch.PatchSchema) bodyWrites {
+	w := bodyWrites{columns: map[string][]Operation{}, relations: map[string][]Operation{}}
+	w.add(createSchema, []Operation{OperationCreate})
+	w.add(patchSchema, []Operation{OperationCreate, OperationReplace, OperationUpdate})
+	return w
+}
+
+// add records ops for each member path of s, replacing what a schema added
+// before: those of ops a body is, OperationCreate and OperationReplace, only
+// for a path a body writes (writesWhole).
+func (w bodyWrites) add(s *patch.PatchSchema, ops []Operation) {
+	if s == nil {
+		return
+	}
+	for key, p := range s.Paths() {
+		member, ok := pathMember(key)
+		if !ok {
+			continue
+		}
+		pathOps := ops
+		if !writesWhole(p) {
+			pathOps = slices.DeleteFunc(slices.Clone(ops), isBodyOperation)
+		}
+		if p.Relation != nil {
+			w.relations[member] = pathOps
+			continue
+		}
+		if p.SQLColumn != "" {
+			w.columns[p.SQLColumn] = pathOps
+		}
+	}
+}
+
+// isBodyOperation reports whether op writes a row from a body that holds
+// each member whole: a create or a replace.
+func isBodyOperation(op Operation) bool {
+	body := op == OperationCreate || op == OperationReplace
+	return body
+}
+
+// of is the verbs that take filter field f from a client: a relation's by
+// its membership path, any other field's by its column.
+func (w bodyWrites) of(f *filter.FieldSchema) []Operation {
+	ops := w.columns[f.Column]
+	if f.Relation != nil {
+		ops = w.relations[f.ExternalName]
+	}
+	writable := slices.Clone(ops)
+	return writable
 }
 
 func sortSchemaToResponse(s *filter.SortSchema) *SortSchemaResponse {
@@ -759,6 +1146,6 @@ func searchSchemaToResponse(s *filter.SearchSchema) *SearchSchemaResponse {
 	if param == "" {
 		param = filter.ParamSearch // hand-built schema without a Param; the generated default
 	}
-	resp := &SearchSchemaResponse{Enabled: true, Fields: fields, Param: param, Member: filter.ParamSearch}
+	resp := &SearchSchemaResponse{Enabled: true, Fields: fields, Param: param, Member: filter.ParamSearch, Mode: s.Mode(), Language: s.Language}
 	return resp
 }

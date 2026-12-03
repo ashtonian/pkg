@@ -18,7 +18,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make test-quarry-cockroach` | The CockroachDB provider's integration race tests, its corpus and workload among them, on the server `QUARRY_COCKROACH_DSN` names (`make quarry-cockroach-up` starts one) |
 | `make test-quarry-cross-server` | The pgx providers' tests that need both servers, each provider's `New` refusing the other's, on `QUARRY_POSTGRES_DSN` and `QUARRY_COCKROACH_DSN` |
 | `make test-quarry-sdk` | The repository's pnpm contract, then TypeScript checks, lint, shared corpora and production build |
-| `make quarry-release-check` | Fresh module-archive consumer, tagged tests, README program and dependency audit |
+| `make quarry-release-check` | Fresh module-archive consumer of quarry and its providers against quarry/client archived beside them at their shared version: tagged tests, README program and dependency audit |
 | `make test-quarry-client` / `make quarry-client-release-check` | quarry/client and quarry/client/quarryclient race tests against quarry's recorded wire and corpora / fresh module-archive consumer whose module graph holds the client alone, standard-library imports and no `net/http`, and the README program |
 | `make quarryclient-release-check` | Fresh module-archive consumer of quarry/client/quarryclient against quarry/client archived beside it at their shared version, and the released httpx it requires: tests, no module beyond those and httpx's dependencies linked, no quarry server module in the graph, and the README program |
 | `make quarry-sdk-release-check` | Packed SDK consumer, TypeScript declarations, runtime subpaths and sourcemaps |
@@ -36,6 +36,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make cookbook-check` | The [config cookbook](config/examples/cookbook), a module of runnable recipes |
 | `make cookbook-integration` | The cookbook's database tests: the settings-store recipe on SQLite, and on PostgreSQL through `COOKBOOK_POSTGRES_DSN` (`make cookbook-postgres-up` starts a server; see the [cookbook's README](config/examples/cookbook/README.md#build-run-and-test)) |
 | `make quarry-example-check` | The [Quarry server example](quarry/examples/server), a module of its own, against the quarry working tree: tidy, vet, staticcheck and its tagged tests under race, the README's walkthrough among them, on SQLite and the memory provider, and on PostgreSQL and CockroachDB through `QUARRY_POSTGRES_DSN` and `QUARRY_COCKROACH_DSN` (`make quarry-postgres-up` and `make quarry-cockroach-up` start the servers) |
+| `make vulncheck` | [govulncheck](https://go.dev/doc/security/vuln/) over every published module, in the workspace, and over each program kept out of it (the cookbook, the Quarry server and Gin examples, the release tooling) on its own `go.mod`, against the vulnerability database as it stands: it fails on a vulnerability the code calls, in a dependency or in the pinned toolchain's standard library, not on one in a package the code never reaches. The nightly workflow runs it |
 | `make ci` | All of the above |
 
 | Make variable | Default | Description |
@@ -196,7 +197,10 @@ it, so `ci.yml`'s scope never selects it and acceptance neither records nor requ
 The `nightly` workflow runs `ci.yml` on main's current commit once a day, and on
 `gh workflow run nightly.yml -R ashtonian/pkg`: every suite and release check at full scope,
 every quarry unit test under the race detector, every unit test rerun (`UNIT_TEST_COUNT=-count=1`)
-rather than replayed from the [test cache](#test-cache), and the benchmarks. It is the test
+rather than replayed from the [test cache](#test-cache), and the benchmarks. Its `govulncheck`
+job runs `make vulncheck` every night whether main moved or not: the change scope does not gate
+it, since a vulnerability is published against code that has not changed. A failure names the
+advisory and the call path to it, and the fix is the module bump its "Fixed in" line gives. It is the test
 cache's backstop: a result a replay hid fails there, and it records no results of its own for
 pull requests to replay. A scheduled run selects nothing when the last
 green scheduled run was on the same commit; a dispatched one always runs everything. Its failure is a regression that scoping or the targeted race run let through, or a

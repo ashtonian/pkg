@@ -1,7 +1,6 @@
 package quarry
 
 import (
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -70,103 +69,154 @@ func (t Target) empty() bool {
 	return empty
 }
 
-// UpdateOption configures BuildUpdate.
-type UpdateOption func(*updateConfig)
-
-type updateConfig struct {
-	stampColumn, stampSQL string
-	stampValue            time.Time
-	increments            []string
-	skipUnchanged         bool
-}
-
-// Stamp sets column to at on every update that writes a column. An update
-// has one stamp: a later Stamp or StampSQL replaces it.
-func Stamp(column string, at time.Time) UpdateOption {
-	stamp := func(c *updateConfig) { c.stampColumn, c.stampValue, c.stampSQL = column, at, "" }
-	return stamp
-}
-
-// StampSQL sets column to expr — the database's clock, such as NOW() — on
-// every update that writes a column. expr is trusted server SQL.
-func StampSQL(column, expr string) UpdateOption {
-	stampSQL := func(c *updateConfig) { c.stampColumn, c.stampSQL = column, expr }
-	return stampSQL
-}
-
-// Increment sets column, an integer column, to one more than it holds on
-// every update that writes a column: a version the server moves, whatever
-// the patch says. The statement's RETURNING reports the moved value. Each
-// Increment adds a column; it composes with the stamp.
-func Increment(column string) UpdateOption {
-	increment := func(c *updateConfig) { c.increments = append(c.increments, column) }
-	return increment
-}
-
-// SkipUnchanged updates only the target rows the patch's columns change: the
-// UPDATE's WHERE also requires one of them to read back other than it does,
-// so a row the patch leaves as it is keeps its stamp and counters, and
-// RETURNING reports only the rows that changed. UpdatePlan.Current, run
-// first, reads every target row, changed or not. A patch that assigns no
-// column is unaffected: its Owner returns every target row already.
-func SkipUnchanged() UpdateOption {
-	skipUnchanged := func(c *updateConfig) { c.skipUnchanged = true }
-	return skipUnchanged
+// bound is the filter a target of no keys selects its rows by, and limits'
+// MaxRows, the most of them it may hold; neither for a target of keys,
+// which writeTarget bounds itself.
+func (t Target) bound(limits Limits) (*filter.FilterAST, int) {
+	if len(t.keys) > 0 {
+		return nil, 0
+	}
+	ast := t.filter.AST()
+	return ast, limits.MaxRows
 }
 
 // UpdatePlan is a patch compiled for its resource's provider
 // (BuildUpdate): the statements Update runs, in one transaction.
+//
+// Current or Lock, whichever the plan has, is its first statement: it
+// locks the targets, and its rows decide them. Conflict and Owner are
+// rendered for the keys of the rows it returned (Conflict, Owner) and
+// reach no other row. Under READ COMMITTED each statement reads its own
+// snapshot, so a row another transaction restores, or writes to match the
+// target, after the first statement ran is not the update's: the
+// statements that follow would otherwise lock it after rows of higher
+// keys, outside the key order that keeps two updates from deadlocking,
+// and write a row a judge (ReplacePlan.Judge) never saw.
 type UpdatePlan struct {
-	// Owner returns the target rows' Columns as the update leaves them:
-	// an UPDATE … RETURNING when the patch writes a column; a SELECT that
-	// locks the rows (filter.Dialect.RowLock) when it changes relations
-	// alone; a plain SELECT — a scoped read — when it changes nothing. It
-	// matches only rows the scope admits. Under SkipUnchanged the UPDATE
-	// returns only the rows it changed. It runs before the relation
-	// statements, so a computed column (ReadExpr) over a relation's pairs
-	// reads them as they were; Update reads the rows again once the pairs
-	// have changed.
-	Owner Statement
-	// Current, set when SkipUnchanged or Conflict guards Owner's UPDATE,
-	// selects every target row the scope admits, as it stands, and locks it
-	// (filter.Dialect.RowLock): Owner's WHERE without the change predicate
-	// and the patch's precondition. It runs first, then Conflict, then
-	// Owner, in one transaction: its lock holds every target while the
-	// others judge them, so Owner and Current split one set of rows. The
-	// rows it returns whose keys Owner's do not include are the ones the
-	// patch left unchanged (UpdateResult.Unchanged); neither returning a row
-	// means the target is not found. Nil when Owner returns every target
-	// row.
+	// Current, set when SkipUnchanged, a patch's precondition or a judged
+	// replace guards Owner's UPDATE, selects every target row the scope
+	// admits, as it stands, and locks it (filter.Dialect.RowLock): Owner's
+	// WHERE without the change predicate and the patch's precondition. It
+	// runs first, then Conflict, then Owner, in one transaction: its lock
+	// holds every target while the others judge them, so Owner and Current
+	// split one set of rows. The rows it returns whose keys Owner's do not
+	// include are the ones the patch left unchanged
+	// (UpdateResult.Unchanged); neither returning a row means the target
+	// is not found. Nil when Owner returns every target row.
 	Current *Statement
-	// Lock, set when Owner's UPDATE can write several target rows on a
-	// dialect with row locks and no Current locks them first, locks every
-	// target row the scope admits in key order and returns nothing Update
-	// reads. It runs just before Owner, in one transaction: an
+	// Lock, set when Owner's UPDATE can write several target rows, or a
+	// filter target is bounded (MaxRows), and no Current reads them first,
+	// locks every target row the scope admits, in key order on a dialect
+	// with row locks, and returns its key columns in key order: the keys
+	// Owner is rendered for. It runs before Owner, in one transaction: an
 	// UPDATE locks rows in the order its plan reads them, and two updates of
 	// overlapping rows whose plans read them in opposite orders would each
 	// hold a row the other waits for (40P01).
 	Lock *Statement
-	// Conflict, set when the patch writes members of a JSON document (an
-	// add, replace or remove below a field), selects the index of the first
-	// operation RFC 6902 cannot apply to a target row's stored document:
-	// a member a replace or a remove names that is missing, or an object an
-	// add sets a member of that is not there (patch.Precondition). It
-	// returns at most one row; a row is the update's failure, that
-	// operation's E2077, and Owner, whose WHERE holds the same precondition,
-	// does not run.
-	Conflict *Statement
 	// Writes reports whether the plan changes anything: a column Owner
 	// assigns, or a relation membership. False for an empty patch, whose
 	// Owner is a scoped read.
 	Writes bool
+	// Assigns reports an Owner that is an UPDATE: the rows it returns are
+	// the ones the update wrote (UpdateResult.Changed). An Owner that is a
+	// SELECT, of a patch that changes relations alone or nothing, returns
+	// the targets as it leaves them (UpdateResult.Unchanged).
+	Assigns bool
+	// MaxRows is the most rows a ByFilter target may hold (Limits), zero
+	// for a target of keys, which BuildUpdate bounds itself. Current or
+	// Lock, whichever the plan has, and an Owner that is a SELECT read at
+	// most one row more: a caller that runs the plan refuses the update
+	// when one reads more than MaxRows, before Owner writes, and rolls
+	// back.
+	MaxRows int
 
 	// compiled is the plan as internal/sqlplan compiled it, which judges
 	// Conflict's operations and holds the relation changes.
 	compiled *sqlplan.Update
 	table    string
+	// operation is the operation the update's stages are reported under
+	// (backend.UpdateRequest.Op): a soft delete's is OperationDelete.
+	operation Operation
 	// computed reports a resource with computed columns, whose rows an
 	// update of relations reads again (Describe).
 	computed bool
+	// versioned reports a resource with a version column, which an update
+	// of relations moves on the rows whose pairs it changed (Describe).
+	versioned bool
+	// req and dialect are what the statements rendered once Owner's rows
+	// are known (Relations, Bump, Reread) are compiled from, and
+	// ownerKeys normalizes their keys as the executor's sink does.
+	req       backend.UpdateRequest
+	dialect   filter.Dialect
+	ownerKeys func([]Key) ([]core.Key, error)
+}
+
+// Owner is the statement that returns the target rows' Columns as the
+// update leaves them: an UPDATE … RETURNING when the patch writes a
+// column; a SELECT that locks the rows (filter.Dialect.RowLock) when it
+// changes relations alone; a plain SELECT — a scoped read — when it
+// changes nothing. It matches only rows the scope admits. Under
+// SkipUnchanged the UPDATE returns only the rows it changed. It runs before
+// the relation statements, so a computed column (ReadExpr) over a
+// relation's pairs reads them as they were; Update reads the rows again
+// once the pairs have changed.
+//
+// locked are the keys (Key) of the rows the plan's first statement
+// returned, Current's or Lock's, and Owner reaches those rows alone; nil
+// when none returned a row, as the update then writes nothing. A plan with
+// neither takes no keys and refuses them.
+func (p *UpdatePlan) Owner(locked []Key) (*Statement, error) {
+	stmt, err := p.bound(p.compiled.Owner, locked)
+	return stmt, err
+}
+
+// Conflict, set when the patch writes members of a JSON document (an add,
+// replace or remove below a field), selects the index of the first
+// operation RFC 6902 cannot apply to a row of locked, Current's rows: a
+// member a replace or a remove names that is missing, or an object an add
+// sets a member of that is not there (patch.Precondition). It returns at
+// most one row; a row is the update's failure, that operation's E2077,
+// whatever Owner, whose WHERE holds the same precondition, did, so the
+// caller rolls back. Nil without such a member or without locked rows.
+func (p *UpdatePlan) Conflict(locked []Key) (*Statement, error) {
+	if p.compiled.Conflict == nil {
+		return nil, nil
+	}
+	stmt, err := p.bound(*p.compiled.Conflict, locked)
+	return stmt, err
+}
+
+// HasConflict reports whether the plan judges a patch of document members
+// (Conflict).
+func (p *UpdatePlan) HasConflict() bool {
+	hasConflict := p.compiled.Conflict != nil
+	return hasConflict
+}
+
+// bound is b rendered for the plan's locked keys (sqlplan.Bound.For):
+// nil for a Keyed statement without them, which writes nothing.
+func (p *UpdatePlan) bound(b sqlplan.Bound, locked []Key) (*Statement, error) {
+	stmt, err := boundStatement(b, locked, p.ownerKeys)
+	return stmt, err
+}
+
+// boundStatement is b rendered for locked, normalized by normalize: nil for
+// a statement Keyed to locked rows when there are none. Both name the
+// write's table in their refusals.
+func boundStatement(b sqlplan.Bound, locked []Key, normalize func([]Key) ([]core.Key, error)) (*Statement, error) {
+	if b.Keyed() && len(locked) == 0 {
+		return nil, nil
+	}
+	keys, err := normalize(locked)
+	if err != nil {
+		return nil, err
+	}
+	rendered, err := b.For(keys)
+	if err != nil {
+		return nil, err
+	}
+	stmt := new(Statement(rendered))
+	return stmt, nil
 }
 
 // conflictError is the failure of an update whose Conflict statement
@@ -178,10 +228,85 @@ func (p *UpdatePlan) conflictError(op int64) error {
 }
 
 // HasRelations reports whether the patch changes relation memberships,
-// which Update changes after Owner, in the same transaction.
+// which Update changes after Owner, in the same transaction (Relations).
 func (p *UpdatePlan) HasRelations() bool {
 	hasRelations := p.compiled != nil && p.compiled.HasRelations()
 	return hasRelations
+}
+
+// Relations are the statements that change the patch's relation
+// memberships of owners, run after Owner in its transaction. owners are
+// the keys (Key) of the rows Owner returned and, when the plan has
+// Current, of the rows Current returned that Owner did not, changed then
+// unchanged: never the requested keys, which may name a row the scope
+// does not admit. Each statement's affected rows are the junction rows it
+// deleted or inserted (UpdateResult.RelationRows). None when the patch
+// changes no relation (HasRelations) or there are no owners. On a resource
+// with a version column, render an unchanged row's statements apart from
+// the others': a row whose pairs they changed was changed after all, and
+// Bump moves its version.
+func (p *UpdatePlan) Relations(owners []Key) ([]Statement, error) {
+	if !p.HasRelations() || len(owners) == 0 {
+		return nil, nil
+	}
+	keys, err := p.ownerKeys(owners)
+	if err != nil {
+		return nil, err
+	}
+	rendered, err := sqlplan.Relations(p.dialect, p.req, p.compiled, keys)
+	if err != nil {
+		return nil, err
+	}
+	stmts := make([]Statement, len(rendered))
+	for i, st := range rendered {
+		stmts[i] = Statement{SQL: st.SQL, Args: st.Args}
+	}
+	return stmts, nil
+}
+
+// Bump is the statement that moves the version column (VersionColumn) of
+// owners one up, RETURNING Columns, run once Relations has: owners are the
+// keys of the unchanged rows whose pairs Relations changed, which the
+// update changed after all (UpdateResult.Changed). Nil without a version
+// column or owners.
+func (p *UpdatePlan) Bump(owners []Key) (*Statement, error) {
+	if len(owners) == 0 {
+		return nil, nil
+	}
+	keys, err := p.ownerKeys(owners)
+	if err != nil {
+		return nil, err
+	}
+	bump, err := sqlplan.Bump(p.dialect, p.req, keys)
+	if err != nil || bump == nil {
+		return nil, err
+	}
+	stmt := new(Statement(*bump))
+	return stmt, nil
+}
+
+// Reread is the statement that reads the rows of owners again once
+// Relations and Bump have run, as Columns, its rows replacing the ones
+// Owner, Current and Bump returned, in no particular order: a computed
+// column (ReadExpr) may read the pairs Relations changed, which Owner read
+// before. Read the changed rows and the unchanged apart, to keep them
+// apart. The rows are held to the update's tenant alone: Owner has
+// decided which rows the update writes. Nil when the patch changes no
+// relation, the resource computes no column, or there are no owners.
+func (p *UpdatePlan) Reread(owners []Key) (*Statement, error) {
+	if !p.HasRelations() || len(owners) == 0 {
+		return nil, nil
+	}
+	keys, err := p.ownerKeys(owners)
+	if err != nil {
+		return nil, err
+	}
+	reread, err := sqlplan.Reread(p.dialect, p.req, p.compiled, keys)
+	if err != nil || reread == nil {
+		return nil, err
+	}
+	stmt := new(Statement(*reread))
+	return stmt, nil
 }
 
 // BuildUpdate compiles a patch into the statement that applies it to target
@@ -193,10 +318,12 @@ func (p *UpdatePlan) HasRelations() bool {
 // Current and Conflict, so a target row it does not apply to fails the
 // update, as ApplyValidatedPatch fails it, rather than being skipped. A
 // tenant-scoped resource needs s.Tenant (ErrTenantRequired), which
-// every tenant column it reaches must hold (ErrTenantInvalid); a patch or a
+// every tenant column it reaches must hold (ErrTenantInvalid), and one
+// that declares neither TenantColumn nor Global refuses it
+// (ErrTenantUnbound); a patch or a
 // ByFilter filter the resource did not parse is ErrForeign; a zero Target
 // is ErrNoTarget, and a key the key columns cannot hold ErrKeyInvalid;
-// Governance or IncludeDeleted is ErrUpdateScope. Update runs the plan;
+// Governance or IncludeDeleted is ErrWriteScope. Update runs the plan;
 // the SQL is the provider's dialect's, typed as BuildList's is by the
 // catalog the provider's checks have read, and refused as BuildList is
 // with ErrCatalogUnchecked on CockroachDB before Provider.Check has read
@@ -215,17 +342,28 @@ func (r *resourceCore) BuildUpdate(p *patch.ParsedPatch, target Target, s Scope,
 	if err != nil {
 		return nil, err
 	}
-	plan := &UpdatePlan{
-		Owner:    Statement(compiled.Owner),
-		Current:  (*Statement)(compiled.Current),
-		Lock:     (*Statement)(compiled.Lock),
-		Conflict: (*Statement)(compiled.Conflict),
-		Writes:   compiled.Writes,
-		compiled: compiled,
-		table:    r.table,
-		computed: req.Resource.Computed,
-	}
+	plan := r.updatePlan(compiled, req)
 	return plan, nil
+}
+
+// updatePlan is compiled, req compiled, as BuildUpdate describes it.
+func (r *resourceCore) updatePlan(compiled *sqlplan.Update, req backend.UpdateRequest) *UpdatePlan {
+	plan := &UpdatePlan{
+		Current:   (*Statement)(compiled.Current),
+		Lock:      (*Statement)(compiled.Lock),
+		Writes:    compiled.Writes,
+		Assigns:   compiled.Assigns,
+		MaxRows:   compiled.MaxRows,
+		compiled:  compiled,
+		table:     r.table,
+		operation: req.Op(),
+		computed:  req.Resource.Computed,
+		versioned: req.Resource.Version != "",
+		req:       req,
+		dialect:   r.dialect,
+		ownerKeys: r.ownerKeys,
+	}
+	return plan
 }
 
 // composeUpdate composes p for target under scope s (BuildUpdate) as the
@@ -238,12 +376,9 @@ func (r *resourceCore) composeUpdate(p *patch.ParsedPatch, target Target, s Scop
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	if target.filter != nil && !target.filter.ParsedFor(r.filterSchema) {
-		err = fmt.Errorf("quarry: %s: target filter: %w", r.table, ErrForeign)
-		return backend.UpdateRequest{}, err
-	}
-	if target.empty() {
-		err = fmt.Errorf("quarry: %s: %w", r.table, ErrNoTarget)
+	cfg := newUpdateConfig(opts)
+	limits, err := r.writeTarget(target, cfg.limits)
+	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
 	keys, err := r.targetKeys(target.keys)
@@ -254,19 +389,49 @@ func (r *resourceCore) composeUpdate(p *patch.ParsedPatch, target Target, s Scop
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	options, err := r.updateOptions(opts)
+	options, err := r.updateOptions(cfg, scope.now)
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	var targetFilter *filter.FilterAST
-	if len(keys) == 0 {
-		targetFilter = target.filter.AST()
+	targetFilter, maxRows := target.bound(limits)
+	req, err := r.composeUpdateOf(p, keys, targetFilter, maxRows, scope, options)
+	return req, err
+}
+
+// writeTarget is the limits of a write of target under the call's call
+// limits (WithLimits, over the resource's WriteLimits), refusing a filter
+// the resource did not parse (ErrForeign), the zero Target (ErrNoTarget)
+// and a target naming more keys than MaxRows (ErrTooManyRows).
+func (r *resourceCore) writeTarget(target Target, call Limits) (Limits, error) {
+	if target.filter != nil && !target.filter.ParsedFor(r.filterSchema) {
+		err := fmt.Errorf("quarry: %s: target filter: %w", r.table, ErrForeign)
+		return Limits{}, err
 	}
+	if target.empty() {
+		err := fmt.Errorf("quarry: %s: %w", r.table, ErrNoTarget)
+		return Limits{}, err
+	}
+	limits, err := r.limits(call)
+	if err != nil {
+		return Limits{}, err
+	}
+	if len(target.keys) > limits.MaxRows {
+		err = fmt.Errorf("quarry: %s: the target names %d keys, more than %d: %w", r.table, len(target.keys), limits.MaxRows, ErrTooManyRows)
+		return Limits{}, err
+	}
+	return limits, nil
+}
+
+// composeUpdateOf is the update of p, with options, over the rows of keys,
+// or of targetFilter bounded at maxRows, under scope: the WHERE's filter
+// (updateFilter), the scope its relations are reached under, and the
+// catalog its statements are typed by (composeList).
+func (r *resourceCore) composeUpdateOf(p *patch.ParsedPatch, keys []Key, targetFilter *filter.FilterAST, maxRows int, scope updateScope, options backend.UpdateOptions) (backend.UpdateRequest, error) {
 	where, err := r.updateFilter(keys, targetFilter, scope)
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	req := backend.UpdateRequest{Resource: r.desc, Where: where, Keys: keys, Relations: scope.relations(), Patch: p, Options: options, Catalog: r.provider.typing()}
+	req := backend.UpdateRequest{Resource: r.desc, Where: where, Keys: keys, Relations: scope.relations(), Patch: p, Options: options, MaxRows: maxRows, Catalog: r.provider.typing()}
 	return req, nil
 }
 
@@ -292,7 +457,7 @@ type UpdateResult[T any] struct {
 // current's order: the target rows a SkipUnchanged update matched and left
 // as they were.
 func (r *Resource[T]) unchangedRows(changed, current []T) ([]T, error) {
-	written := make(map[any]struct{}, len(changed))
+	written := make(map[string]struct{}, len(changed))
 	for _, row := range changed {
 		k, err := r.rowKey(row)
 		if err != nil {
@@ -337,17 +502,17 @@ func (r *resourceCore) targetKeys(keys []Key) ([]Key, error) {
 	return out, nil
 }
 
-// rowKey is row's key as a map key (keyColumns.identity), so rows scanned
-// apart that hold equal keys, through pointers or not, share one. A key
-// column the database holds as NULL (core.StoredValue: a nil pointer, a
-// Valuer of nil) is a row without a key.
-func (r *resourceCore) rowKey(row any) (any, error) {
+// storedKey is row's key (Key), refusing a key column the database holds
+// as NULL (core.StoredValue: a nil pointer, a Valuer of nil): a row
+// without a key, which no statement can reach by its key.
+func (r *resourceCore) storedKey(row any) (Key, error) {
 	k, err := r.Key(row)
 	if err != nil {
 		return nil, err
 	}
 	for i, v := range k {
-		_, null, err := core.StoredValue(v)
+		var null bool
+		_, null, err = core.StoredValue(v)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: row key: key column %s: %w", r.table, r.pk[i], err)
 			return nil, err
@@ -357,10 +522,21 @@ func (r *resourceCore) rowKey(row any) (any, error) {
 			return nil, err
 		}
 	}
+	return k, nil
+}
+
+// rowKey is row's key as a map key (keyColumns.identity), so rows scanned
+// apart that hold equal keys, through pointers or not, share one; a row
+// without a key is refused (storedKey).
+func (r *resourceCore) rowKey(row any) (string, error) {
+	k, err := r.storedKey(row)
+	if err != nil {
+		return "", err
+	}
 	id, err := r.keyColumns().identity(k)
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: row key: %w", r.table, err)
-		return nil, err
+		return "", err
 	}
 	return id, nil
 }
@@ -368,11 +544,14 @@ func (r *resourceCore) rowKey(row any) (any, error) {
 // updateScope is what an update's filter binds: the scope's tenant as
 // bindTenant returned it, its policies, and the instant their relative-time
 // tokens resolve against (the resource clock, read once per update).
+// includeDeleted reaches soft-deleted rows too: a hard delete's under
+// IncludeDeleted, and a restore's.
 type updateScope struct {
-	tenant  any
-	policy  *filter.PolicyConstraints
-	related map[string]*filter.PolicyConstraints
-	now     time.Time
+	tenant         any
+	policy         *filter.PolicyConstraints
+	related        map[string]*filter.PolicyConstraints
+	now            time.Time
+	includeDeleted bool
 }
 
 // relations is the scope an update's filter and relation changes reach
@@ -384,16 +563,29 @@ func (s updateScope) relations() filter.RelationScope {
 
 // bindUpdateScope is the updateScope every statement of one update binds,
 // Update's and UpdateBatch's alike. An update writes live rows of one
-// tenant, so Governance or IncludeDeleted is ErrUpdateScope; the tenant is
-// bound as bindTenant binds it. The clock is read once: Owner and Current
-// split one set of rows, so a policy token (`now-1h`) must admit the same
-// rows in each.
+// tenant, so IncludeDeleted is ErrWriteScope, as Governance is
+// (bindWriteScope).
 func (r *resourceCore) bindUpdateScope(s Scope) (updateScope, error) {
-	if s.Governance != nil || s.IncludeDeleted {
-		err := fmt.Errorf("quarry: %s: %w", r.table, ErrUpdateScope)
+	if s.IncludeDeleted {
+		err := fmt.Errorf("quarry: %s: %w", r.table, ErrWriteScope)
 		return updateScope{}, err
 	}
-	tenant, err := r.bindTenant(s.Tenant)
+	scope, err := r.bindWriteScope(s)
+	return scope, err
+}
+
+// bindWriteScope is the updateScope of a write that reaches one tenant's
+// rows, live ones unless the caller sets includeDeleted: Governance is
+// ErrWriteScope; the tenant is bound as bindTenant binds it, so a tenant
+// on a resource that declares no tenancy is ErrTenantUnbound. The clock is
+// read once: Owner and Current split one set of rows, so a policy token
+// (`now-1h`) must admit the same rows in each.
+func (r *resourceCore) bindWriteScope(s Scope) (updateScope, error) {
+	if s.Governance != nil {
+		err := fmt.Errorf("quarry: %s: %w", r.table, ErrWriteScope)
+		return updateScope{}, err
+	}
+	tenant, err := r.bindTenant(s)
 	if err != nil {
 		return updateScope{}, err
 	}
@@ -403,11 +595,15 @@ func (r *resourceCore) bindUpdateScope(s Scope) (updateScope, error) {
 
 // updateFilter is the filter every statement of an update selects its
 // targets by: the floor a list in the same scope reads
-// (filter.ComposeConstraints: the tenant, live rows, the policy), ANDed
-// with the target, keys (normalized, targetKeys) or, without keys,
-// targetFilter.
+// (filter.ComposeConstraints: the tenant, live rows unless
+// s.includeDeleted, the policy), ANDed with the target, keys (normalized,
+// targetKeys) or, without keys, targetFilter.
 func (r *resourceCore) updateFilter(keys []Key, targetFilter *filter.FilterAST, s updateScope) (*filter.FilterAST, error) {
-	pc := filter.ComposeConstraints(filter.RepositoryScope{TenantColumn: r.tenant, TenantID: s.tenant, DeleteColumn: r.deleted}, nil, s.policy)
+	deleted := r.deleted
+	if s.includeDeleted {
+		deleted = ""
+	}
+	pc := filter.ComposeConstraints(filter.RepositoryScope{TenantColumn: r.tenant, TenantID: s.tenant, DeleteColumn: deleted}, nil, s.policy)
 	var key *filter.PolicyConstraint
 	switch {
 	case len(keys) == 1:
@@ -424,54 +620,32 @@ func (r *resourceCore) updateFilter(keys []Key, targetFilter *filter.FilterAST, 
 	return updateFilter, err
 }
 
-// updateOptions are opts as an update request carries them, each column
-// checked against the resource. A StampSQL on a provider that evaluates no
-// SQL is ErrUnsupported.
-func (r *resourceCore) updateOptions(opts []UpdateOption) (backend.UpdateOptions, error) {
+// newUpdateConfig is opts applied in order.
+func newUpdateConfig(opts []UpdateOption) updateConfig {
 	var cfg updateConfig
 	for _, opt := range opts {
-		opt(&cfg)
+		opt.applyUpdate(&cfg)
 	}
-	options := backend.UpdateOptions{SkipUnchanged: cfg.skipUnchanged}
-	if cfg.stampColumn != "" {
-		_, ok := r.tableColumns[cfg.stampColumn]
-		if !ok || !core.IsIdentifier(cfg.stampColumn) {
-			err := fmt.Errorf("quarry: %s: stamp column %q is not a column of the resource", r.table, cfg.stampColumn)
-			return backend.UpdateOptions{}, err
-		}
-		if r.computed(cfg.stampColumn) {
-			err := r.readExprs.writeError(cfg.stampColumn, "is stamped")
-			return backend.UpdateOptions{}, err
-		}
-		if cfg.stampSQL == "" && cfg.stampValue.IsZero() {
-			err := fmt.Errorf("quarry: %s: stamp column %q has no time", r.table, cfg.stampColumn)
-			return backend.UpdateOptions{}, err
-		}
-		if cfg.stampSQL != "" {
-			err := r.provider.supports(r.table, backend.StampSQL)
-			if err != nil {
-				return backend.UpdateOptions{}, err
-			}
-		}
-		options.Stamp = &backend.Stamp{Column: cfg.stampColumn, At: cfg.stampValue, SQL: cfg.stampSQL}
+	return cfg
+}
+
+// updateOptions are cfg's options as an update at now carries them: the
+// declared lifecycle columns' stamp and increment beside the call's, each
+// column checked against the resource.
+func (r *resourceCore) updateOptions(cfg updateConfig, now time.Time) (backend.UpdateOptions, error) {
+	stamps, err := r.stamps(cfg.stamps, now)
+	if err != nil {
+		return backend.UpdateOptions{}, err
 	}
-	for _, col := range cfg.increments {
-		t, ok := r.tableColumns[col]
-		if !ok || !core.IsIdentifier(col) {
-			err := fmt.Errorf("quarry: %s: increment column %q is not a column of the resource", r.table, col)
-			return backend.UpdateOptions{}, err
-		}
-		if r.computed(col) {
-			err := r.readExprs.writeError(col, "is incremented")
-			return backend.UpdateOptions{}, err
-		}
-		typeOf := core.TypeOf(t)
-		if typeOf.Type != core.FieldTypeInt {
-			err := fmt.Errorf("quarry: %s: increment column %q is not an integer column", r.table, col)
-			return backend.UpdateOptions{}, err
-		}
-		options.Increments = append(options.Increments, col)
+	increments, err := r.increments(cfg.increments)
+	if err != nil {
+		return backend.UpdateOptions{}, err
 	}
+	version := r.writes.version
+	if version != "" {
+		increments = slices.Insert(increments, 0, version)
+	}
+	options := backend.UpdateOptions{SkipUnchanged: cfg.skipUnchanged, Stamps: stamps, Increments: increments}
 	return options, nil
 }
 
@@ -481,12 +655,6 @@ type RowUpdate struct {
 	Key    Key
 	Patch  *patch.ParsedPatch
 	Policy *filter.PolicyConstraints
-}
-
-// UpdateBatchLimits bounds total rows and parameters per statement. Zero uses
-// 500 rows and the dialect's conservative parameter budget; negative refuses.
-type UpdateBatchLimits struct {
-	MaxRows, MaxParameters int
 }
 
 // UpdateBatchPlan is a batch of row updates compiled for its resource's
@@ -522,7 +690,7 @@ func (kc keyColumns) checkTargets(want, keys []Key) error {
 	if len(keys) != len(want) || len(want) == 0 {
 		return ErrUpdateBatchTargets
 	}
-	wanted := make(map[any]bool, len(want))
+	wanted := make(map[string]bool, len(want))
 	for _, key := range want {
 		id, err := kc.identity(key)
 		if err != nil || wanted[id] {
@@ -530,7 +698,7 @@ func (kc keyColumns) checkTargets(want, keys []Key) error {
 		}
 		wanted[id] = true
 	}
-	seen := make(map[any]bool, len(keys))
+	seen := make(map[string]bool, len(keys))
 	for _, key := range keys {
 		id, err := kc.identity(key)
 		if err != nil || !wanted[id] || seen[id] {
@@ -543,16 +711,18 @@ func (kc keyColumns) checkTargets(want, keys []Key) error {
 
 // BuildUpdateBatch compiles distinct column patches through the same typed
 // expressions, tenant/live floors, options and catalog as BuildUpdate. A
-// row's patch the resource did not parse is ErrForeign, and a row key the
-// key column cannot hold ErrKeyInvalid; relation changes and
-// identity-column writes fail before a plan is returned. UpdateBatch runs
+// batch of more rows than its MaxRows (Limits) is ErrTooManyRows; a row's
+// patch the resource did not parse is ErrForeign, and a row key the key
+// column cannot hold ErrKeyInvalid; relation changes and identity-column
+// writes fail before a plan is returned. Each statement binds at most the
+// batch's MaxParameters, the dialect's budget when zero. UpdateBatch runs
 // the plan; a provider that compiles no SQL refuses it (ErrUnsupported).
-func (r *resourceCore) BuildUpdateBatch(rows []RowUpdate, scope Scope, limits UpdateBatchLimits, opts ...UpdateOption) (*UpdateBatchPlan, error) {
+func (r *resourceCore) BuildUpdateBatch(rows []RowUpdate, scope Scope, opts ...UpdateOption) (*UpdateBatchPlan, error) {
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err
 	}
-	req, err := r.composeBatch(rows, scope, limits, opts)
+	req, err := r.composeBatch(rows, scope, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -568,31 +738,33 @@ func (r *resourceCore) BuildUpdateBatch(rows []RowUpdate, scope Scope, limits Up
 	return plan, nil
 }
 
-// composeBatch composes rows under scope within limits (BuildUpdateBatch)
-// as the provider's executor runs them: one scope and one instant for every
-// row, each row's key as the database holds it, the rows in key order,
-// each row's filter, the floor and policy ANDed with its own policy and
-// its key, and the catalog its statements are typed by (composeList).
-func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, limits UpdateBatchLimits, opts []UpdateOption) (backend.UpdateBatchRequest, error) {
-	common, err := r.bindUpdateScope(scope)
-	if err != nil {
-		return backend.UpdateBatchRequest{}, err
-	}
-	limits, err = updateBatchLimits(limits)
+// composeBatch composes rows under scope within the call's limits
+// (BuildUpdateBatch) as the provider's executor runs them: one scope and
+// one instant for every row, each row's key as the database holds it, the
+// rows in key order, each row's filter, the floor and policy ANDed with its
+// own policy and its key, and the catalog its statements are typed by
+// (composeList).
+func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, opts []UpdateOption) (backend.UpdateBatchRequest, error) {
+	cfg := newUpdateConfig(opts)
+	limits, err := r.limits(cfg.limits)
 	if err != nil {
 		return backend.UpdateBatchRequest{}, err
 	}
 	if len(rows) > limits.MaxRows {
-		err = fmt.Errorf("quarry: %s: update batch exceeds %d rows", r.table, limits.MaxRows)
+		err = fmt.Errorf("quarry: %s: the update batch holds %d rows, more than %d: %w", r.table, len(rows), limits.MaxRows, ErrTooManyRows)
 		return backend.UpdateBatchRequest{}, err
 	}
-	options, err := r.updateOptions(opts)
+	common, err := r.bindUpdateScope(scope)
+	if err != nil {
+		return backend.UpdateBatchRequest{}, err
+	}
+	options, err := r.updateOptions(cfg, common.now)
 	if err != nil {
 		return backend.UpdateBatchRequest{}, err
 	}
 	key := r.keyColumns()
 	ordered := make([]RowUpdate, len(rows))
-	seen := make(map[any]bool, len(rows))
+	seen := make(map[string]bool, len(rows))
 	for i, row := range rows {
 		err := r.ownsPatch(row.Patch, fmt.Sprintf("update batch row %d patch", i))
 		if err != nil {
@@ -659,17 +831,4 @@ func updateRowPolicy(common, row *filter.PolicyConstraints) *filter.PolicyConstr
 	}
 	both := &filter.PolicyConstraints{And: []*filter.PolicyConstraints{common, row}}
 	return both
-}
-
-// updateBatchLimits refuses negative limits and gives MaxRows its default;
-// a zero MaxParameters is the executor's own budget.
-func updateBatchLimits(limits UpdateBatchLimits) (UpdateBatchLimits, error) {
-	if limits.MaxRows < 0 || limits.MaxParameters < 0 {
-		err := errors.New("quarry: update batch limits must not be negative")
-		return limits, err
-	}
-	if limits.MaxRows == 0 {
-		limits.MaxRows = 500
-	}
-	return limits, nil
 }

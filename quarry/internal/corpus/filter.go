@@ -306,7 +306,7 @@ func runPolicyMatrix(t *testing.T, b sqlBackend) {
 		var seen []string
 		cursor := ""
 		for range len(filtertest.Records()) {
-			opts := []filter.ListOption{filter.ListLimit(2), filter.ListPolicy(q.Policy), filter.ListSearch(q.Search), filter.ListWithCount(true)}
+			opts := []filter.ListOption{filter.ListLimit(2), filter.ListPolicy(q.Policy), filter.ListSearch(q.Search), filter.ListWithTotal(filter.TotalExact)}
 			if q.Filter != nil {
 				opts = append(opts, filter.ListFilterAST(q.Filter))
 			}
@@ -392,18 +392,15 @@ func jsonIntegerEdgesSameRowsOnEveryBackend(t *testing.T, engine Engine) {
 	})
 }
 
-// `$ilike` case on each backend. SQLite lower-cases ASCII letters only. On
-// PostgreSQL a pg_c_utf8 column lower-cases every letter, as the reference
-// evaluator, and so the memory provider, does, and a C column ASCII letters
-// only. CockroachDB lower-cases every letter, whatever the column's
-// collation.
+// `$ilike` case on each backend. The memory provider lower-cases every
+// letter, as the reference evaluator does, SQLite the same through
+// quarry_fold, and CockroachDB whatever the column's collation. On
+// PostgreSQL a pg_c_utf8 column lower-cases every letter, and a C column
+// ASCII letters only.
 func foldMatrix(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		switch b.engine {
-		case SQLite:
-			runFoldMatrix(t, b, false)
-			return
-		case Memory, Cockroach:
+		case Memory, SQLite, Cockroach:
 			runFoldMatrix(t, b, true)
 			return
 		}

@@ -100,8 +100,10 @@ func relWidgetTags() sqlTable {
 func relParser(t *testing.T, p *quarry.Provider) *quarry.Resource[relWidget] {
 	t.Helper()
 	// Unindexed relation predicates exceed the default cost ceiling; the
-	// cost gate is orthogonal to the semantics under test.
-	r, err := quarry.New[relWidget](p, "widgets", quarry.ParserOptions(core.WithMaxCost(1000)))
+	// cost gate is orthogonal to the semantics under test. The policy
+	// (tenantA), not a tenant column, holds the widgets to tenant A, so the
+	// resource is global: the scope's tenant binds the tag pairs alone.
+	r, err := quarry.New[relWidget](p, "widgets", quarry.Global(), quarry.ParserOptions(core.WithMaxCost(1000)))
 	require.NoError(t, err)
 	return r
 }
@@ -148,7 +150,7 @@ func runRelationAlgebra(t *testing.T, b sqlBackend) {
 	list := func(t *testing.T, doc string, facets ...string) ([]string, int64, map[string]map[string]int64) {
 		t.Helper()
 		if b.engine == Memory {
-			req, err := p.ParseListInput(quarry.ListInput{Filter: doc, PageSize: 50, IncludeTotal: true, Facets: facets})
+			req, err := p.ParseListInput(quarry.ListInput{Filter: doc, PageSize: 50, IncludeTotal: filter.TotalExact, Facets: facets})
 			require.NoError(t, err)
 			page := listPage(t, p, req, scope)
 			require.NotNil(t, page.PageInfo.TotalCount)
@@ -158,7 +160,7 @@ func runRelationAlgebra(t *testing.T, b sqlBackend) {
 		}
 		res, err := lq.Build(
 			filter.ListFilter(doc), filter.ListPolicy(tenantA()), filter.ListRelationScope(filter.RelationScope{Tenant: "A"}),
-			filter.ListLimit(100), filter.ListWithCount(true), filter.ListFacets(facets...))
+			filter.ListLimit(100), filter.ListWithTotal(filter.TotalExact), filter.ListFacets(facets...))
 		require.NoError(t, err)
 		got := dbtest.QueryRows[string](t, db, "SELECT widgets.id FROM widgets "+res.Fragment, res.Args...)
 		var count int64
@@ -235,23 +237,33 @@ type crxGraph struct {
 	tags  *quarry.Resource[quarrytest.CrTag]
 }
 
-// crxResources builds the graph on p.
+// crxResources binds the graph on p.
 func crxResources(t *testing.T, p *quarry.Provider) crxGraph {
 	t.Helper()
-	g := crxGraph{
-		bins:  quarry.MustNew[crxBin](p, "crx_bins"),
-		stock: quarry.MustNew[quarrytest.CrStock](p, "crx_stock", quarry.PrimaryKey("warehouse_id", "sku")),
-		moves: quarry.MustNew[quarrytest.CrMove](p, "crx_moves"),
-		tags:  quarry.MustNew[quarrytest.CrTag](p, "crx_tags"),
-	}
+	bins := quarry.MustDefine[crxBin]("crx_bins")
+	stock := quarry.MustDefine[quarrytest.CrStock]("crx_stock", quarry.PrimaryKey("warehouse_id", "sku"))
+	moves := quarry.MustDefine[quarrytest.CrMove]("crx_moves")
+	tags := quarry.MustDefine[quarrytest.CrTag]("crx_tags")
 	key := []string{"warehouse_id", "sku"}
 	all := []quarry.RelationOption{quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Expandable()}
-	require.NoError(t, g.bins.Relate("stock", quarry.HasMany(g.stock, "warehouse_id", all...)))
-	require.NoError(t, g.stock.Relate("bin", quarry.BelongsTo(g.bins, "warehouse_id", quarry.Expandable())))
-	require.NoError(t, g.stock.Relate("moves", quarry.HasMany(g.moves, key, all...)))
-	require.NoError(t, g.stock.Relate("tags", quarry.ManyToMany(g.tags, quarry.Through("crx_stock_tags", key, "tag_id"), append(all, quarry.Writable())...)))
-	require.NoError(t, g.moves.Relate("stock", quarry.BelongsTo(g.stock, key, quarry.Expandable())))
-	require.NoError(t, g.tags.Relate("stock", quarry.ManyToMany(g.stock, quarry.Through("crx_stock_tags", "tag_id", key), append(all, quarry.Writable())...)))
+	orphans := slices.Concat(all, []quarry.RelationOption{quarry.OnDelete(quarry.Orphan)})
+	writable := slices.Concat(all, []quarry.RelationOption{quarry.Writable()})
+	model, err := quarry.NewModel(
+		quarry.Related(bins, "stock", quarry.HasMany(stock, "warehouse_id", orphans...)),
+		quarry.Related(stock, "bin", quarry.BelongsTo(bins, "warehouse_id", quarry.Expandable(), quarry.Unenforced())),
+		quarry.Related(stock, "moves", quarry.HasMany(moves, key, orphans...)),
+		quarry.Related(stock, "tags", quarry.ManyToMany(tags, quarry.Through("crx_stock_tags", key, "tag_id"), writable...)),
+		quarry.Related(moves, "stock", quarry.BelongsTo(stock, key, quarry.Expandable(), quarry.Unenforced())),
+		quarry.Related(tags, "stock", quarry.ManyToMany(stock, quarry.Through("crx_stock_tags", "tag_id", key), writable...)),
+	)
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, p)
+	g := crxGraph{
+		bins:  quarry.Of(bound, bins),
+		stock: quarry.Of(bound, stock),
+		moves: quarry.Of(bound, moves),
+		tags:  quarry.Of(bound, tags),
+	}
 	return g
 }
 
@@ -1090,8 +1102,10 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r quarrytest.RelResour
 
 	// A second resource over the assets table relates each asset to its
 	// parent through the policy, so the target is the owner's own table.
-	assets := quarry.MustNew[quarrytest.RelAsset](r.Assets.Provider(), "assets", quarry.TenantColumn("tenant_id"))
-	assets.MustRelate("parent", quarry.BelongsTo(assets, "parent_id", quarry.PolicyScoped()))
+	assetsDef := quarry.MustDefine[quarrytest.RelAsset]("assets", quarry.TenantColumn("tenant_id"))
+	assetsModel := quarry.MustModel(quarry.Related(assetsDef, "parent", quarry.BelongsTo(assetsDef, "parent_id", quarry.PolicyScoped(), quarry.Unenforced())))
+	boundAssets := quarrytest.BindModel(t, assetsModel, r.Assets.Provider())
+	assets := quarry.Of(boundAssets, assetsDef)
 	t.Run("aliased relation filter", func(t *testing.T) {
 		if b.engine == Memory {
 			assetIDs := func(t *testing.T, s quarry.Scope) []string {

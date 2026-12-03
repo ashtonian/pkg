@@ -13,10 +13,10 @@ import (
 // Partial is an item of a page read under a field mask (ListPartial). Item
 // holds the row as its selected columns hold it, and the item carries the
 // fields the mask names: Has reports them, and it encodes as Item narrowed
-// to their JSON members (MarshalJSONTo), the bytes quarryhttp.MaskPage
-// writes for the same item. A field the mask leaves out is absent, never a zero value
-// the row does not hold: its column is not selected, so Item holds the
-// field's zero value, which the item does not carry. Item also holds the
+// to their JSON members (MarshalJSONTo). A field the mask leaves out is
+// absent, never a zero value the row does not hold: its column is not
+// selected, so Item holds the field's zero value, which the item does not
+// carry. Item also holds the
 // key and the sort's columns, which the page reads its cursors and
 // includes from whatever the mask names; the item carries them only when
 // the mask names them. A field with no column (a relation's keys) is
@@ -127,10 +127,7 @@ func (r *resourceCore) maskColumns(fields []string, keyset filter.CursorPlan) []
 // partialPage is page with each item carrying the fields of mask, every
 // field when mask is nil.
 func partialPage[T any](page *filter.Page[T], mask *fieldMask) *filter.Page[Partial[T]] {
-	items := make([]Partial[T], len(page.Items))
-	for i, item := range page.Items {
-		items[i] = Partial[T]{Item: item, mask: mask}
-	}
+	items := partialItems(page.Items, mask)
 	partial := &filter.Page[Partial[T]]{
 		Items:     items,
 		PageInfo:  page.PageInfo,
@@ -138,6 +135,16 @@ func partialPage[T any](page *filter.Page[T], mask *fieldMask) *filter.Page[Part
 		Truncated: page.Truncated,
 		Expanded:  page.Expanded,
 		Facets:    page.Facets,
+	}
+	return partial
+}
+
+// partialItems are items, each carrying the fields of mask, every field
+// when mask is nil.
+func partialItems[T any](items []T, mask *fieldMask) []Partial[T] {
+	partial := make([]Partial[T], len(items))
+	for i, item := range items {
+		partial[i] = Partial[T]{Item: item, mask: mask}
 	}
 	return partial
 }

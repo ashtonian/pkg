@@ -1,12 +1,23 @@
 {
   "schemas": {
     "conf_bare": {
-      "version": 1,
+      "version": 2,
       "resource": "conf_bare",
-      "revision": "445e99c2002a21d351f6c31c3cc20a4b",
+      "revision": "aac8a86293d8459395329e30c73a3c2d",
       "key": [
         "id"
       ],
+      "operations": [
+        "list",
+        "facets",
+        "get",
+        "create",
+        "replace",
+        "update",
+        "delete"
+      ],
+      "key_source": "client",
+      "tenancy": "none",
       "filter": {
         "fields": {
           "id": {
@@ -20,13 +31,25 @@
               "lte",
               "in"
             ],
-            "indexed": true
+            "indexed": true,
+            "writable": [
+              "create"
+            ]
           }
         }
       },
       "patch": {
         "paths": {},
         "max_operations": 50,
+        "max_relation_values": 1000
+      },
+      "create": {
+        "fields": {
+          "id": {
+            "data_type": "string",
+            "required": true
+          }
+        },
         "max_relation_values": 1000
       },
       "mask": {
@@ -38,15 +61,29 @@
         "default_page_size": 50,
         "max_page_size": 1000,
         "max_expand_rows": 500
+      },
+      "write": {
+        "max_rows": 500
       }
     },
     "conf_entities": {
-      "version": 1,
+      "version": 2,
       "resource": "conf_entities",
-      "revision": "fb260c2590fec786ada4c8aa9ed7cb91",
+      "revision": "6c156bfeafdce10b0b8ed6c38648bf09",
       "key": [
         "id"
       ],
+      "operations": [
+        "list",
+        "facets",
+        "get",
+        "create",
+        "replace",
+        "update",
+        "delete"
+      ],
+      "key_source": "client",
+      "tenancy": "none",
       "filter": {
         "fields": {
           "active": {
@@ -141,6 +178,9 @@
               "ne",
               "in",
               "nin"
+            ],
+            "writable": [
+              "create"
             ]
           },
           "key": {
@@ -479,6 +519,42 @@
         "max_operations": 50,
         "max_relation_values": 1000
       },
+      "create": {
+        "fields": {
+          "id": {
+            "data_type": "string",
+            "required": true
+          }
+        },
+        "refused": [
+          "active",
+          "addr",
+          "at",
+          "big",
+          "blob",
+          "count",
+          "created",
+          "day",
+          "dims",
+          "key",
+          "lines",
+          "live",
+          "mac",
+          "meta",
+          "name",
+          "note",
+          "price",
+          "ratio",
+          "score",
+          "serial",
+          "span",
+          "spot",
+          "status",
+          "subnet",
+          "tags"
+        ],
+        "max_relation_values": 1000
+      },
       "sort": {
         "fields": {
           "count": {},
@@ -522,15 +598,29 @@
         "default_page_size": 50,
         "max_page_size": 1000,
         "max_expand_rows": 500
+      },
+      "write": {
+        "max_rows": 500
       }
     },
     "owners": {
-      "version": 1,
+      "version": 2,
       "resource": "owners",
-      "revision": "73077fcaa70ade7d5adc1b04decc6b9d",
+      "revision": "7b0ef9dfbab3b4413b8bb9632e0e6f20",
       "key": [
         "id"
       ],
+      "operations": [
+        "list",
+        "facets",
+        "get",
+        "create",
+        "replace",
+        "update",
+        "delete"
+      ],
+      "key_source": "client",
+      "tenancy": "none",
       "filter": {
         "fields": {
           "id": {
@@ -539,6 +629,9 @@
             "operators": [
               "eq",
               "in"
+            ],
+            "writable": [
+              "create"
             ]
           },
           "name": {
@@ -556,6 +649,18 @@
         "max_operations": 50,
         "max_relation_values": 1000
       },
+      "create": {
+        "fields": {
+          "id": {
+            "data_type": "string",
+            "required": true
+          }
+        },
+        "refused": [
+          "name"
+        ],
+        "max_relation_values": 1000
+      },
       "mask": {
         "fields": [
           "id",
@@ -566,15 +671,29 @@
         "default_page_size": 50,
         "max_page_size": 1000,
         "max_expand_rows": 500
+      },
+      "write": {
+        "max_rows": 500
       }
     },
     "parts": {
-      "version": 1,
+      "version": 2,
       "resource": "parts",
-      "revision": "e8e541bce33a0a3329f18a5baab300a9",
+      "revision": "795d6d11278450bca260935362709825",
       "key": [
         "id"
       ],
+      "operations": [
+        "list",
+        "facets",
+        "get",
+        "create",
+        "replace",
+        "update",
+        "delete"
+      ],
+      "key_source": "client",
+      "tenancy": "none",
       "filter": {
         "fields": {
           "id": {
@@ -583,6 +702,9 @@
             "operators": [
               "eq",
               "in"
+            ],
+            "writable": [
+              "create"
             ]
           },
           "state": {
@@ -604,6 +726,18 @@
         "max_operations": 50,
         "max_relation_values": 1000
       },
+      "create": {
+        "fields": {
+          "id": {
+            "data_type": "string",
+            "required": true
+          }
+        },
+        "refused": [
+          "state"
+        ],
+        "max_relation_values": 1000
+      },
       "mask": {
         "fields": [
           "id",
@@ -614,6 +748,9 @@
         "default_page_size": 50,
         "max_page_size": 1000,
         "max_expand_rows": 500
+      },
+      "write": {
+        "max_rows": 500
       }
     }
   },
@@ -1204,7 +1341,7 @@
         "value": "DEV%"
       },
       "sqlPostgres": "\"conf_entities\".\"name\" ILIKE $1 ESCAPE '\\'",
-      "sqlSqlite": "\"conf_entities\".\"name\" LIKE ?1 ESCAPE '\\'"
+      "sqlSqlite": "quarry_fold(\"conf_entities\".\"name\") LIKE ?1 ESCAPE '\\'"
     },
     {
       "name": "contains",
@@ -3357,6 +3494,26 @@
       "valid": false,
       "errorCode": "E2067",
       "tsApplicable": false
+    },
+    {
+      "name": "err_include_total_boolean",
+      "input": {
+        "include_total": [
+          "true"
+        ]
+      },
+      "valid": false,
+      "errorCode": "E2067",
+      "tsApplicable": false
+    },
+    {
+      "name": "include_total_estimated",
+      "input": {
+        "include_total": [
+          "estimated"
+        ]
+      },
+      "valid": true
     },
     {
       "name": "err_cursor_garbage",

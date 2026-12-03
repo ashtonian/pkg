@@ -22,6 +22,7 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -113,37 +114,34 @@ func TestSchemaRegistry_NotFound(t *testing.T) {
 	}
 }
 
-// --- Immutable in SchemaResponse ---
-
-func TestSchemaRegistry_ImmutableField(t *testing.T) {
+// A schema registered without a resource gives each field the verbs its
+// tag word lets a client write it with, and the create and replace bodies
+// those fields make.
+func TestSchemaRegistry_WritableFromTags(t *testing.T) {
 	type Entity struct {
-		ID   string `json:"id"   quarry:"filter" filter_ops:"eq" immutable:"true"`
-		Name string `json:"name" quarry:"filter,patch" filter_ops:"eq" patch_ops:"replace"`
+		ID    string `json:"id"    quarry:"filter"`
+		Name  string `json:"name"  quarry:"filter,patch,required"`
+		Kind  string `json:"kind"  quarry:"filter,create"`
+		Token string `json:"token" quarry:"filter,server"`
 	}
-	reg := quarry.NewSchemaRegistry()
+	reg := quarry.NewSchemaRegistry(core.WithSQLTableName("entities"))
 	quarry.MustRegister[Entity](reg)
-	resp := reg.SchemaFor("entitys")
-	if resp == nil {
-		// Try with proper plural.
-		resp = reg.SchemaFor("entities")
-	}
-	if resp == nil {
-		t.Fatal("expected schema response")
-	}
-	idField := resp.Filter.Fields["id"]
-	if idField == nil {
-		t.Fatal("expected id field in filter schema")
-	}
-	if !idField.Immutable {
-		t.Error("expected id to be immutable in schema response")
-	}
-	nameField := resp.Filter.Fields["name"]
-	if nameField == nil {
-		t.Fatal("expected name field in filter schema")
-	}
-	if nameField.Immutable {
-		t.Error("expected name to NOT be immutable")
-	}
+	resp := reg.SchemaFor("entities")
+	require.NotNil(t, resp)
+	fields := resp.Filter.Fields
+	assert.Empty(t, fields["id"].Writable, "an untagged field")
+	assert.Equal(t, []quarry.Operation{quarry.OperationCreate, quarry.OperationReplace, quarry.OperationUpdate}, fields["name"].Writable)
+	assert.Equal(t, []quarry.Operation{quarry.OperationCreate}, fields["kind"].Writable)
+	assert.Empty(t, fields["token"].Writable, "a field only the server writes")
+
+	require.NotNil(t, resp.Create)
+	assert.ElementsMatch(t, []string{"name", "kind"}, slices.Collect(maps.Keys(resp.Create.Fields)))
+	assert.True(t, resp.Create.Fields["name"].Required)
+	assert.False(t, resp.Create.Fields["kind"].Required)
+	require.NotNil(t, resp.Replace)
+	assert.ElementsMatch(t, []string{"name"}, slices.Collect(maps.Keys(resp.Replace.Fields)))
+	assert.Empty(t, resp.Operations, "a schema without a resource states no operations")
+	assert.Empty(t, resp.KeySource)
 }
 
 func TestSchemaRegistrySnapshotOwnership(t *testing.T) {
@@ -202,6 +200,46 @@ func TestRegisterResource_TwoResourcesOverOneTable(t *testing.T) {
 	quarry.MustRegisterResource(r, quarry.MustNew[narrow](onSQLite, "users"))
 	require.ErrorIs(t, quarry.RegisterResource(r, quarry.MustNew[wide](onSQLite, "users")), quarry.ErrRegistered)
 	assert.NotContains(t, r.SchemaFor("users").Filter.Fields, "secret")
+}
+
+// RegisterResources registers every resource a model bound, all or none:
+// a table already registered, or two members over one table, leaves the
+// registry as it was.
+func TestRegisterResources_RegistersAllOrNone(t *testing.T) {
+	items := quarry.MustDefine[viewedItem]("viewed_items")
+	tags := quarry.MustDefine[viewedTag]("viewed_tags")
+	model := quarry.MustModel(quarry.Related(items, "tags", quarry.HasMany(tags, "item_id")))
+	bound := quarrytest.BindModel(t, model, onSQLite)
+
+	reg := quarry.NewSchemaRegistry()
+	require.NoError(t, quarry.RegisterResources(reg, bound))
+	assert.Equal(t, []string{"viewed_items", "viewed_tags"}, reg.ResourceNames())
+	assert.Contains(t, reg.SchemaFor("viewed_items").Filter.Fields, "tags", "the model's relation")
+
+	taken := quarry.NewSchemaRegistry()
+	alone, err := tags.Bind(onSQLite)
+	require.NoError(t, err)
+	quarry.MustRegisterResource(taken, alone)
+	err = quarry.RegisterResources(taken, bound)
+	require.ErrorIs(t, err, quarry.ErrRegistered)
+	require.EqualError(t, err, "quarry: viewed_tags: already registered")
+	assert.Equal(t, []string{"viewed_tags"}, taken.ResourceNames(), "the registry is unchanged")
+	assert.PanicsWithError(t, err.Error(), func() { quarry.MustRegisterResources(taken, bound) })
+
+	moreTags := quarry.MustDefine[viewedTag]("viewed_tags")
+	twice := quarry.MustModel(
+		quarry.Related(items, "tags", quarry.HasMany(tags, "item_id")),
+		quarry.Related(items, "more_tags", quarry.HasMany(moreTags, "item_id")),
+	)
+	twiceBound, err := twice.Bind(onSQLite)
+	require.NoError(t, err)
+	empty := quarry.NewSchemaRegistry()
+	err = quarry.RegisterResources(empty, twiceBound)
+	require.ErrorIs(t, err, quarry.ErrRegistered, "two members over one table")
+	assert.Empty(t, empty.ResourceNames(), "the registry is unchanged")
+
+	err = quarry.RegisterResources(empty, nil)
+	assert.EqualError(t, err, "quarry: registering nil resources")
 }
 
 // The registry serves a resource's search schema as a copy, like its other
@@ -281,7 +319,7 @@ func TestRegisterResourceViews_ServesTheRequestsView(t *testing.T) {
 
 	_, err = reg.SchemaForContext(t.Context(), "nope")
 	require.ErrorIs(t, err, quarry.ECodeSchemaNotFound)
-	var pe *core.ParseError
+	var pe *core.Error
 	require.ErrorAs(t, err, &pe)
 	assert.Equal(t, map[string]any{"resource": "nope"}, pe.Details)
 
@@ -352,14 +390,6 @@ func TestSchemaDocument_RevisionIdentifiesItsContent(t *testing.T) {
 	require.NoError(t, err)
 	sum := sha256.Sum256(unrevised)
 	assert.Equal(t, hex.EncodeToString(sum[:16]), doc.Revision, "the hash of the document's JSON without its revision")
-
-	items := quarry.MustNew[viewedItem](onSQLite, "viewed_items")
-	reg := quarry.NewSchemaRegistry()
-	quarry.MustRegisterResource(reg, items)
-	before := reg.SchemaFor("viewed_items").Revision
-	tags := quarry.MustNew[viewedTag](onSQLite, "viewed_tags")
-	require.NoError(t, items.Relate("tags", quarry.HasMany(tags, "item_id")))
-	assert.NotEqual(t, before, reg.SchemaFor("viewed_items").Revision, "a relation declared after registering changes the document, and so its revision")
 }
 
 // revisedItem is a resource the revision test varies one member of at a
@@ -412,9 +442,11 @@ func TestSchemaDocument_EachMemberChangesTheRevision(t *testing.T) {
 			return err
 		}),
 		"a relation": func(t *testing.T) *quarry.SchemaResponse {
-			items := quarry.MustNew[revisedItem](onSQLite, "revised_items")
-			tags := quarry.MustNew[viewedTag](onSQLite, "viewed_tags")
-			require.NoError(t, items.Relate("tags", quarry.HasMany(tags, "item_id")))
+			itemsDef := quarry.MustDefine[revisedItem]("revised_items")
+			tags := quarry.MustDefine[viewedTag]("viewed_tags")
+			model := quarry.MustModel(quarry.Related(itemsDef, "tags", quarry.HasMany(tags, "item_id")))
+			bound := quarrytest.BindModel(t, model, onSQLite)
+			items := quarry.Of(bound, itemsDef)
 			document := registeredDocument(t, items)
 			return document
 		},
@@ -530,11 +562,14 @@ func TestEncodedSchema_IsTheDocumentEncodedOnce(t *testing.T) {
 	require.ErrorIs(t, err, quarry.ECodeSchemaNotFound)
 }
 
-// A relation declared after a document was encoded changes the document of
-// the resource and of every view of it, a view's shared patch schema
-// included, as building them afresh would.
-func TestEncodedSchema_FollowsARelationDeclaredAfterIt(t *testing.T) {
-	items := quarry.MustNew[viewedItem](onSQLite, "viewed_items")
+// A view of a resource a model bound carries the model's relations, a
+// writable relation's membership path included, as the resource does.
+func TestEncodedSchema_AViewCarriesTheModelsRelations(t *testing.T) {
+	itemsDef := quarry.MustDefine[viewedItem]("viewed_items")
+	tags := quarry.MustDefine[viewedTag]("viewed_tags")
+	model := quarry.MustModel(quarry.Related(itemsDef, "tags", quarry.ManyToMany(tags, quarry.Through("viewed_item_tags", "item_id", "tag_id"), quarry.Writable())))
+	bound := quarrytest.BindModel(t, model, onSQLite)
+	items := quarry.Of(bound, itemsDef)
 	view, err := items.WithPaths(filter.PathDecl{Path: "attrs.tier", Type: core.FieldTypeString})
 	require.NoError(t, err)
 	reg := quarry.NewSchemaRegistry()
@@ -556,30 +591,27 @@ func TestEncodedSchema_FollowsARelationDeclaredAfterIt(t *testing.T) {
 		require.Equal(t, string(want), string(encodedJSON(t, enc)), "the encoded document is the one built afresh")
 		return enc, doc
 	}
-	baseBefore, _ := encode(t.Context())
-	viewBefore, _ := encode(tenant)
-
-	tags := quarry.MustNew[viewedTag](onSQLite, "viewed_tags")
-	require.NoError(t, items.Relate("tags", quarry.ManyToMany(tags, quarry.Through("viewed_item_tags", "item_id", "tag_id"), quarry.Writable())))
-
-	baseAfter, base := encode(t.Context())
-	viewAfter, viewed := encode(tenant)
-	assert.NotEqual(t, baseBefore.Revision(), baseAfter.Revision())
+	baseEncoded, base := encode(t.Context())
+	viewEncoded, viewed := encode(tenant)
 	assert.Contains(t, base.Filter.Fields, "tags")
 	assert.Contains(t, base.Patch.Paths, "/tags")
-	assert.NotEqual(t, viewBefore.Revision(), viewAfter.Revision(), "the view shares the patch schema the relation's membership path joined")
-	assert.Contains(t, viewed.Patch.Paths, "/tags")
+	assert.Contains(t, viewed.Filter.Fields, "tags", "the view's filter")
+	assert.Contains(t, viewed.Patch.Paths, "/tags", "the view's patch schema")
+	assert.NotEqual(t, baseEncoded.Revision(), viewEncoded.Revision(), "the view's declared path is its own")
 }
 
 const schemaDocumentPath = "testdata/schema_document.json"
 
 // schemaDocEntity exercises every member of the schema document: field metadata,
 // enums, bounds, facets, search, geo, JSON paths, array elements, a junction
-// relation, a declared relation (schemaDocPart), and patch paths of every kind.
+// relation, a declared relation (schemaDocPart), patch paths of every kind,
+// create and replace bodies with required members, a default, members a
+// replace holds and members each refuses (Rating, which the service
+// fills), the version field and the write bounds.
 type schemaDocEntity struct {
-	ID       string          `json:"id"        db:"id"        quarry:"filter,sort" indexed:"true" immutable:"true"`
+	ID       string          `json:"id"        db:"id"        quarry:"filter,sort" indexed:"true"`
 	TenantID string          `json:"tenant_id" db:"tenant_id"`
-	Name     string          `json:"name"      db:"name"      quarry:"filter,sort,facet,search,patch" facet:"terms:10" label:"Name" description:"Display name" group:"general" order:"1" minlen:"1" maxlen:"64"`
+	Name     string          `json:"name"      db:"name"      quarry:"filter,sort,facet,search,patch" facet:"terms:10" label:"Name" description:"Display name" minlen:"1" maxlen:"64"`
 	Status   string          `json:"status"    db:"status"    quarry:"filter,patch" enum:"active,offline" patch_ops:"replace"`
 	Rank     int32           `json:"rank"      db:"rank"      quarry:"filter,sort,patch" min:"0" max:"100"`
 	Note     *string         `json:"note"      db:"note"      quarry:"patch"`
@@ -589,6 +621,9 @@ type schemaDocEntity struct {
 	Lines    []schemaDocLine `json:"lines"     db:"lines"     quarry:"filter"`
 	Tags     []string        `json:"tags"      db:"-"         quarry:"filter,include,patch" relation:"doc_tags,entity_id,tag_id,id,tenant_id"`
 	Serial   int64           `json:"serial,string" db:"serial" quarry:"filter,sort,patch"`
+	Code     string          `json:"code"      db:"code"      quarry:"filter,create,required"`
+	Version  int64           `json:"version"   db:"version"`
+	Rating   float64         `json:"rating"    db:"-"`
 }
 
 type schemaDocLine struct {
@@ -612,18 +647,22 @@ type schemaDocPart struct {
 
 func schemaDocument(t *testing.T) *quarry.SchemaResponse {
 	t.Helper()
-	entities, err := quarry.New[schemaDocEntity](onSQLite, "doc_entities", quarry.TenantColumn("tenant_id"))
+	entities, err := quarry.Define[schemaDocEntity]("doc_entities", quarry.TenantColumn("tenant_id"),
+		quarry.Default("status", "active"))
 	require.NoError(t, err)
-	parts, err := quarry.New[schemaDocPart](onSQLite, "doc_parts", quarry.TenantColumn("tenant_id"))
+	parts, err := quarry.Define[schemaDocPart]("doc_parts", quarry.TenantColumn("tenant_id"))
 	require.NoError(t, err)
-	require.NoError(t, entities.Relate("parts", quarry.HasMany(parts, "entity_id", quarry.Includable(), quarry.Facetable(),
-		quarry.Expandable(), quarry.ExpandLimit(5), quarry.Describe("Parts", "The entity's parts"))))
-	labels, err := quarry.New[schemaDocLabel](onSQLite, "doc_labels", quarry.TenantColumn("tenant_id"))
+	labels, err := quarry.Define[schemaDocLabel]("doc_labels", quarry.TenantColumn("tenant_id"))
 	require.NoError(t, err)
-	require.NoError(t, entities.Relate("labels", quarry.ManyToMany(labels, quarry.Through("doc_entity_labels", "entity_id", "label_id"), quarry.Writable())))
+	model, err := quarry.NewModel(
+		quarry.Related(entities, "parts", quarry.HasMany(parts, "entity_id", quarry.Includable(), quarry.Facetable(),
+			quarry.Expandable(), quarry.ExpandLimit(5), quarry.Describe("Parts", "The entity's parts"))),
+		quarry.Related(entities, "labels", quarry.ManyToMany(labels, quarry.Through("doc_entity_labels", "entity_id", "label_id"), quarry.Writable())),
+	)
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, onSQLite)
 	reg := quarry.NewSchemaRegistry()
-	require.NoError(t, quarry.RegisterResource(reg, entities))
-	require.NoError(t, quarry.RegisterResource(reg, parts))
+	require.NoError(t, quarry.RegisterResources(reg, bound))
 	doc := reg.SchemaFor("doc_entities")
 	require.NotNil(t, doc)
 	return doc
@@ -686,15 +725,19 @@ type docPart struct {
 // not, and the tenant and soft-delete columns, untagged fields and hidden
 // fields left out.
 func TestSchemaDocument_ListsWhatTheParserAccepts(t *testing.T) {
-	owners := quarry.MustNew[docOwner](onSQLite, "doc_owners", quarry.PrimaryKey("key"))
-	parts := quarry.MustNew[docPart](onSQLite, "doc_parts")
-	things := quarry.MustNew[docThing](onSQLite, "doc_things", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
-	things.MustRelate("owner", quarry.BelongsTo(owners, "owner_id", quarry.Indexed()))
-	things.MustRelate("parts", quarry.HasMany(parts, "thing_id", quarry.Indexed()))
+	ownersDef := quarry.MustDefine[docOwner]("doc_owners", quarry.PrimaryKey("key"))
+	partsDef := quarry.MustDefine[docPart]("doc_parts")
+	thingsDef := quarry.MustDefine[docThing]("doc_things", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+	model := quarry.MustModel(
+		quarry.Related(thingsDef, "owner", quarry.BelongsTo(ownersDef, "owner_id", quarry.Indexed())),
+		quarry.Related(thingsDef, "parts", quarry.HasMany(partsDef, "thing_id", quarry.Indexed())),
+	)
+	bound := quarrytest.BindModel(t, model, onSQLite)
+	owners := quarry.Of(bound, ownersDef)
+	parts := quarry.Of(bound, partsDef)
+	things := quarry.Of(bound, thingsDef)
 	reg := quarry.NewSchemaRegistry()
-	require.NoError(t, quarry.RegisterResource(reg, things))
-	require.NoError(t, quarry.RegisterResource(reg, owners))
-	require.NoError(t, quarry.RegisterResource(reg, parts))
+	require.NoError(t, quarry.RegisterResources(reg, bound))
 
 	parsers := map[string]func(string) error{
 		"doc_things": func(doc string) error { _, err := things.ParseFilter(doc); return err },
@@ -752,7 +795,7 @@ func filterCode(t *testing.T, parseFilter func(string) error, name string, op fi
 	if err == nil {
 		return ""
 	}
-	pe, ok := errors.AsType[*core.ParseError](err)
-	require.True(t, ok, "%s $%s: %v is no ParseError", name, op, err)
+	pe, ok := errors.AsType[*core.Error](err)
+	require.True(t, ok, "%s $%s: %v is no Error", name, op, err)
 	return pe.Code
 }

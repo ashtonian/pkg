@@ -47,23 +47,64 @@ const (
 // The capabilities that are neither a field type's filters (filterOn) nor
 // a JSON Patch operation (patchOp).
 const (
-	Logical         Capability = "`$and`, `$or`, `$not`"
-	JSONPaths       Capability = "Declared JSON paths"
-	SortsAndPages   Capability = "Sorts and keyset pages, both ways"
-	CompositeKeys   Capability = "Composite primary keys"
-	NetworkKeys     Capability = "Primary keys of inet or cidr values"
-	IntervalKeys    Capability = "Primary keys of interval values"
-	EnumColumns     Capability = "Database enum columns (`storage:\"enum\"`), keys among them"
-	Totals          Capability = "Totals (`include_total`)"
-	Search          Capability = "Full-text search (`search`)"
-	Facets          Capability = "Terms and range facets"
-	RelationFacets  Capability = "Relation facets"
-	PathFacets      Capability = "JSON path facets"
-	Includes        Capability = "Includes (`include`)"
-	Expansions      Capability = "Expansions (`expand`)"
-	FieldMasks      Capability = "Field masks (`fields`)"
-	ListBodies      Capability = "A list in a POST body"
-	OneSnapshot     Capability = "One snapshot per list (`quarry.OneSnapshot`)"
+	Logical       Capability = "`$and`, `$or`, `$not`"
+	JSONPaths     Capability = "Declared JSON paths"
+	SortsAndPages Capability = "Sorts and keyset pages, both ways"
+	CompositeKeys Capability = "Composite primary keys"
+	NetworkKeys   Capability = "Primary keys of inet or cidr values"
+	IntervalKeys  Capability = "Primary keys of interval values"
+	EnumColumns   Capability = "Database enum columns (`storage:\"enum\"`), keys among them"
+	Totals        Capability = "Totals (`include_total`)"
+	// EstimatedTotals is the planner's estimate on PostgreSQL, and the
+	// count on every other engine.
+	EstimatedTotals Capability = "Estimated totals (`include_total=estimated`)"
+	// Counts is a list's total alone, which equals the list's, and a
+	// count bounded at n rows.
+	Counts         Capability = "Counts alone, bounded or not (`Resource.Count`, `quarry.UpTo`)"
+	Search         Capability = "Substring search (`search`)"
+	LanguageSearch Capability = "Stemmed full-text search (`SearchLanguage`)"
+	Facets         Capability = "Terms and range facets"
+	RelationFacets Capability = "Relation facets"
+	PathFacets     Capability = "JSON path facets"
+	Includes       Capability = "Includes (`include`)"
+	Expansions     Capability = "Expansions (`expand`)"
+	FieldMasks     Capability = "Field masks (`fields`)"
+	ListBodies     Capability = "A list in a POST body"
+	OneSnapshot    Capability = "One snapshot per list (`quarry.OneSnapshot`)"
+	// Gets is a get's rows by key, reached as a list in its scope reaches
+	// them.
+	Gets         Capability = "Rows by key (`Resource.Get`, `Resource.GetMany`)"
+	GetRelations Capability = "Includes and expansions of a get's rows (`quarry.Row`)"
+	GetMasks     Capability = "Field masks of a get (`Resource.GetPartial`)"
+	// Existence is whether a get would find a key's row, read without
+	// the row.
+	Existence Capability = "Existence by key, as a get finds the row (`Resource.Exists`)"
+	// Creates is a created row's composition: its request's members, its
+	// defaults, its tenant and its stamps.
+	Creates         Capability = "Rows from a create body or the server's, with their defaults (`Resource.Create`)"
+	CreateBatches   Capability = "Batches of rows, refused whole before any statement (`Resource.ParseCreateBatch`)"
+	GeneratedKeys   Capability = "Keys a generator gives (`quarry.GeneratedKeys`)"
+	CreateRelations Capability = "The pairs of a created row's many-to-many relations"
+	// CreatePolicies is a create held to its scope's policy: its rows read
+	// back with their pairs, and refused unless the policy admits each.
+	CreatePolicies Capability = "Rows the scope's policy admits, read back with their pairs (`quarry.Scope.Policy`)"
+	// Replaces is a row written whole: the members a body names, the
+	// writable members it leaves out reset, its relations set exactly.
+	Replaces Capability = "Rows replaced from a body or the server's row, absent members reset (`Resource.Replace`)"
+	// ReplaceHolds is a replace body's members the replace does not write,
+	// held to the stored row under its lock.
+	ReplaceHolds Capability = "Members a replace does not write, held to the stored values (E2092)"
+	// Deletes is a delete of rows by keys or a filter: soft-deleted, the
+	// deleted column and UpdatedAt stamped, on a resource with a deleted
+	// column; the keys it reaches no row of missing.
+	Deletes Capability = "Rows soft-deleted by keys or a filter, the keys of none missing (`Resource.Delete`)"
+	// HardDeletes is a delete that removes rows and their pairs.
+	HardDeletes Capability = "Rows deleted with their pairs, soft-deleted rows purged (`quarry.Hard`)"
+	// DeleteRules is what a hard delete does to a has-many's rows, and the
+	// rule held to the schema's foreign key.
+	DeleteRules Capability = "A has-many's rows restricted, cascaded, set to NULL or left (`quarry.OnDelete`)"
+	// Restores is soft-deleted rows brought back.
+	Restores        Capability = "Soft-deleted rows brought back, live rows left unchanged (`Resource.Restore`)"
 	MergePatch      Capability = "Merge Patch"
 	DocumentMembers Capability = "Document members (`/attrs/color`)"
 	RelationWrites  Capability = "Relation membership changes"
@@ -72,16 +113,38 @@ const (
 	Stamps          Capability = "Stamps (`quarry.Stamp`)"
 	DatabaseStamps  Capability = "Stamps the database evaluates (`quarry.StampSQL`)"
 	Counters        Capability = "Counters (`quarry.Increment`)"
-	Tenants         Capability = "Tenants (`quarry.TenantColumn`)"
-	SoftDeletes     Capability = "Soft-deleted rows (`quarry.DeletedColumn`)"
-	FieldPolicies   Capability = "Field policies (`filter.PolicyConstraint`)"
-	Memberships     Capability = "Membership policies"
-	RawPolicies     Capability = "Raw SQL policies (`filter.PolicyConstraint.RawSQL`)"
-	ProviderTx      Capability = "The provider's (`Provider.Begin`, `Resource.In`)"
-	ApplicationTx   Capability = "The application's own (`quarrysql.Tx`, `quarrypgx.Tx`, `quarrycrdb.Tx`, `quarrymem.Tx`)"
-	SQLBuilders     Capability = "SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildUpdate`, `Resource.BuildUpdateBatch`)"
-	Statements      Capability = "The application's own statements (`Resource.Query`)"
-	ComputedColumns Capability = "Computed columns (`quarry.ReadExpr`)"
+	Lifecycle       Capability = "Lifecycle columns (`quarry.UpdatedAt`)"
+	Versions        Capability = "Version columns every change moves (`quarry.VersionColumn`)"
+	WriteLimits     Capability = "Row bounds (`quarry.WriteLimits`, `quarry.WithLimits`)"
+	// UniqueConstraints is a declared unique constraint: a write's
+	// conflict with it, or with the key, reported alike by every provider,
+	// and its declaration checked against the catalog.
+	UniqueConstraints Capability = "Unique constraints and conflicts (`quarry.Unique`, `quarry.ErrConflict`)"
+	// References is a belongs-to's foreign key: a write naming no row of
+	// the target, or another tenant's, refused, and a hard delete of a row
+	// one names restricted, by the schema's foreign key on a SQL provider,
+	// held to the declaration by the catalog check, and by the provider
+	// itself on memory.
+	References    Capability = "The rows a belongs-to names held to exist, in the writer's tenant (`quarry.BelongsTo`, `quarry.Unenforced`)"
+	Tenants       Capability = "Tenants (`quarry.TenantColumn`)"
+	SoftDeletes   Capability = "Soft-deleted rows (`quarry.DeletedColumn`)"
+	FieldPolicies Capability = "Field policies (`filter.PolicyConstraint`)"
+	Memberships   Capability = "Membership policies"
+	RawPolicies   Capability = "Raw SQL policies (`filter.PolicyConstraint.RawSQL`)"
+	ProviderTx    Capability = "The provider's (`Provider.Begin`, `Resource.In`)"
+	ApplicationTx Capability = "The application's own (`quarrysql.Tx`, `quarrypgx.Tx`, `quarrycrdb.Tx`, `quarrymem.Tx`)"
+	LockingReads  Capability = "Locking reads (`quarry.ForUpdate`)"
+	Transact      Capability = "Transactions run again on a serialization failure (`Provider.Transact`)"
+	// RowTags is a row's state named for its ETag: alike for every read
+	// of one state on every provider, and by the keys the scope relates.
+	RowTags Capability = "Row tags (`rowtag.Version`, `rowtag.Digest`, an application's `exchange.Tagger`)"
+	// ConditionalWrites is a write held to the If-Match and If-None-Match
+	// its request names, against the state it replaces.
+	ConditionalWrites Capability = "Writes under `If-Match` and `If-None-Match` (`exchange.Conditional`)"
+	SQLBuilders       Capability = "SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildGet`, `Resource.BuildExists`, `Resource.BuildCount`, `Resource.BuildCreate`, `Resource.BuildUpdate`, `Resource.BuildReplace`, `Resource.BuildUpdateBatch`, `Resource.BuildDelete`, `Resource.BuildRestore`)"
+	Statements        Capability = "The application's own statements (`Resource.QueryStatement`)"
+	ComputedColumns   Capability = "Computed columns (`quarry.ReadExpr`)"
+	DatabaseFills     Capability = "Columns the database fills (`quarry.DatabaseKeys`, `quarry.DatabaseDefault`)"
 	// RelationFilters is the filters on a relation field, which take
 	// its target key's operators.
 	RelationFilters Capability = "relation"
@@ -163,7 +226,10 @@ func capabilityTables() []capabilityTable {
 			{capability: IntervalKeys, support: refusedBy(kinds()...)},
 			{capability: EnumColumns},
 			{capability: Totals},
-			{capability: Search, needs: backend.Search, support: refusedBy(Memory)},
+			{capability: EstimatedTotals},
+			{capability: Counts},
+			{capability: Search},
+			{capability: LanguageSearch, needs: backend.LanguageSearch, support: refusedBy(SQLite, Memory)},
 			{capability: Facets},
 			{capability: RelationFacets},
 			{capability: PathFacets},
@@ -172,6 +238,31 @@ func capabilityTables() []capabilityTable {
 			{capability: FieldMasks},
 			{capability: ListBodies},
 			{capability: OneSnapshot},
+		}},
+		{name: "capabilities-gets", header: "Get", rows: []capabilityRow{
+			{capability: Gets},
+			{capability: GetRelations},
+			{capability: GetMasks},
+			{capability: Existence},
+		}},
+		{name: "capabilities-creates", header: "Create", rows: []capabilityRow{
+			{capability: Creates},
+			{capability: CreateBatches},
+			{capability: GeneratedKeys},
+			{capability: CreateRelations},
+			{capability: CreatePolicies},
+		}},
+		{name: "capabilities-replaces", header: "Replace", rows: []capabilityRow{
+			{capability: Replaces},
+			{capability: ReplaceHolds},
+		}},
+		{name: "capabilities-deletes", header: "Delete", rows: []capabilityRow{
+			{capability: Deletes},
+			{capability: HardDeletes},
+			{capability: DeleteRules},
+		}},
+		{name: "capabilities-restores", header: "Restore", rows: []capabilityRow{
+			{capability: Restores},
 		}},
 		{name: "capabilities-updates", header: "Update", rows: append(patches, []capabilityRow{
 			{capability: MergePatch},
@@ -182,6 +273,11 @@ func capabilityTables() []capabilityTable {
 			{capability: Stamps},
 			{capability: DatabaseStamps, needs: backend.StampSQL, support: refusedBy(Memory)},
 			{capability: Counters},
+			{capability: Lifecycle},
+			{capability: Versions},
+			{capability: WriteLimits},
+			{capability: UniqueConstraints},
+			{capability: References},
 		}...)},
 		{name: "capabilities-scopes", header: "Scope", rows: []capabilityRow{
 			{capability: Tenants},
@@ -193,11 +289,18 @@ func capabilityTables() []capabilityTable {
 		{name: "capabilities-transactions", header: "Transaction", rows: []capabilityRow{
 			{capability: ProviderTx},
 			{capability: ApplicationTx},
+			{capability: LockingReads},
+			{capability: Transact},
+		}},
+		{name: "capabilities-conditions", header: "Condition", rows: []capabilityRow{
+			{capability: RowTags},
+			{capability: ConditionalWrites},
 		}},
 		{name: "capabilities-sql", header: "Operation", rows: []capabilityRow{
 			{capability: SQLBuilders, needs: backend.SQLBuilders, support: refusedBy(Memory)},
 			{capability: Statements, needs: backend.Query, support: refusedBy(Memory)},
 			{capability: ComputedColumns, needs: backend.ComputedColumns, support: refusedBy(Memory)},
+			{capability: DatabaseFills, needs: backend.DatabaseDefaults, support: refusedBy(Memory)},
 		}},
 	}
 	return tables
@@ -285,9 +388,9 @@ func providerCapabilities(t *testing.T, engine Engine) {
 				statements := statementCalls(t, b)
 				return statements
 			},
-			Search: func(t *testing.T) []call {
-				search := searchCalls(t, b)
-				return search
+			LanguageSearch: func(t *testing.T) []call {
+				languageSearch := languageSearchCalls(t, b)
+				return languageSearch
 			},
 			ComputedColumns: func(t *testing.T) []call {
 				computedColumns := computedColumnCalls(t, b)
@@ -296,6 +399,10 @@ func providerCapabilities(t *testing.T, engine Engine) {
 			DatabaseStamps: func(t *testing.T) []call {
 				databaseStamps := databaseStampCalls(t, b)
 				return databaseStamps
+			},
+			DatabaseFills: func(t *testing.T) []call {
+				databaseFills := databaseDefaultCalls(t, b)
+				return databaseFills
 			},
 		}
 		held := 0
@@ -359,10 +466,19 @@ func sqlBuilderCalls(t *testing.T, b sqlBackend) []call {
 	rename, err := gadgets.ParseMergePatch([]byte(`{"name":"x"}`))
 	require.NoError(t, err)
 	_, updateErr := gadgets.BuildUpdate(rename, quarry.ByID("g1"), scope)
-	_, batchErr := gadgets.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"g1"}, Patch: rename}}, scope, quarry.UpdateBatchLimits{})
+	_, batchErr := gadgets.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"g1"}, Patch: rename}}, scope)
+	_, createErr := gadgets.BuildCreate(t.Context(), batch(t, gadgets, `[{"id":"g9","name":"x"}]`), scope)
+	_, getErr := gadgets.BuildGet(nil, []quarry.Key{{"g1"}}, scope)
+	_, existsErr := gadgets.BuildExists(quarry.Key{"g1"}, scope)
+	_, countErr := gadgets.BuildCount(nil, scope)
+	renamed, err := gadgets.ParseReplace([]byte(`{"name":"x","rank":1}`))
+	require.NoError(t, err)
+	_, replaceErr := gadgets.BuildReplace(t.Context(), renamed, quarry.Key{"g1"}, scope)
 	calls := []call{
 		{"BuildList", listErr}, {"BuildFacets", facetsErr}, {"IncludeQueries", includesErr}, {"Page", pageErr},
-		{"PagePointers", pointersErr}, {"ListQuery", queryErr}, {"BuildUpdate", updateErr}, {"BuildUpdateBatch", batchErr},
+		{"PagePointers", pointersErr}, {"ListQuery", queryErr}, {"BuildCreate", createErr}, {"BuildUpdate", updateErr},
+		{"BuildUpdateBatch", batchErr}, {"BuildGet", getErr}, {"BuildExists", existsErr}, {"BuildCount", countErr},
+		{"BuildReplace", replaceErr},
 	}
 	return calls
 }
@@ -370,31 +486,11 @@ func sqlBuilderCalls(t *testing.T, b sqlBackend) []call {
 // statementCalls reads rows through a statement of the caller's own.
 func statementCalls(t *testing.T, b sqlBackend) []call {
 	widgets, _ := widgetStore(t, b)
-	rows, err := widgets.Query(t.Context(), quarry.Statement{SQL: "SELECT " + quarrytest.JoinColumns(widgets.Columns()) + " FROM widgets WHERE id = 'w1'"})
+	rows, err := widgets.QueryStatement(t.Context(), quarry.Statement{SQL: "SELECT " + quarrytest.JoinColumns(widgets.Columns()) + " FROM widgets WHERE id = 'w1'"})
 	if err == nil {
 		assert.Equal(t, []string{"w1"}, quarrytest.ItemIDs(rows, widgetID))
 	}
 	calls := []call{{"Query", err}}
-	return calls
-}
-
-// searchCalls lists and facets the rows a search matches.
-func searchCalls(t *testing.T, b sqlBackend) []call {
-	widgets, _ := widgetStore(t, b)
-	scope := quarry.Scope{Tenant: "t1"}
-	req, err := widgets.ParseList(url.Values{filter.ParamSearch: {"gamma"}})
-	require.NoError(t, err)
-	page, listErr := widgets.List(t.Context(), req, scope)
-	if listErr == nil {
-		assert.Equal(t, []string{"w3"}, quarrytest.ItemIDs(page.Items, widgetID))
-	}
-	facets, err := widgets.ParseFacets(url.Values{filter.ParamSearch: {"gamma"}, filter.ParamFacets: {"name"}})
-	require.NoError(t, err)
-	buckets, facetsErr := widgets.Facets(t.Context(), facets, scope)
-	if facetsErr == nil {
-		assert.Equal(t, map[string][]filter.FacetBucket{"name": {{Key: "gamma", Count: 1}}}, buckets)
-	}
-	calls := []call{{"List", listErr}, {"Facets", facetsErr}}
 	return calls
 }
 
@@ -433,7 +529,9 @@ func databaseStampCalls(t *testing.T, b sqlBackend) []call {
 	require.NoError(t, err)
 	stamp := quarry.StampSQL("updated_at", b.clock())
 	_, updateErr := gadgets.Update(t.Context(), rename, quarry.ByID("g1"), scope, stamp)
-	_, batchErr := gadgets.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{"g2"}, Patch: rename}}, scope, quarry.UpdateBatchLimits{}, stamp)
-	calls := []call{{"Update", updateErr}, {"UpdateBatch", batchErr}}
+	_, batchErr := gadgets.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{"g2"}, Patch: rename}}, scope, stamp)
+	creates := openCreates(t, b)
+	_, createErr := creates.items.Create(t.Context(), batch(t, creates.items, `[{"id":"a","name":"one"}]`), scope, stamp)
+	calls := []call{{"Update", updateErr}, {"UpdateBatch", batchErr}, {"Create", createErr}}
 	return calls
 }

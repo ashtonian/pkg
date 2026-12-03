@@ -26,15 +26,15 @@ func refusal(code string) *pgconn.PgError {
 	return refused
 }
 
-// An update runs again after a serialization failure alone; a one-snapshot
+// A write runs again after a serialization failure alone; a one-snapshot
 // read after one at any statement, its COMMIT included, and after a COMMIT
-// whose outcome is unknown, which an update never runs again.
+// whose outcome is unknown, which a write never runs again.
 func TestAgain_SaysWhichFailuresRunAgain(t *testing.T) {
 	serialization := quarry.StatementFailed("accounts", core.StagePage, "", classify(refusal("40001")))
 	for _, tc := range []struct {
 		name     string
 		err      error
-		update   bool
+		write    bool
 		snapshot bool
 	}{
 		{"a serialization failure at a statement", serialization, true, true},
@@ -48,7 +48,7 @@ func TestAgain_SaysWhichFailuresRunAgain(t *testing.T) {
 		{"an ended context", context.Canceled, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.update, updateAgain(tc.err), "an update")
+			assert.Equal(t, tc.write, writeAgain(tc.err), "a write")
 			assert.Equal(t, tc.snapshot, snapshotAgain(tc.err), "a one-snapshot read")
 		})
 	}
@@ -68,8 +68,8 @@ func TestDB_AttemptsReportWhetherEachMayRunAgain(t *testing.T) {
 	}{
 		{"a success", snapshotAgain, nil, false},
 		{"a snapshot's unknown COMMIT", snapshotAgain, unknown, true},
-		{"an update's unknown COMMIT", updateAgain, unknown, false},
-		{"an update's serialization failure", updateAgain, serialization, true},
+		{"a write's unknown COMMIT", writeAgain, unknown, false},
+		{"a write's serialization failure", writeAgain, serialization, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var heard []bool

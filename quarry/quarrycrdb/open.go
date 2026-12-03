@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,26 +23,34 @@ import (
 // limits are the embedded pool settings (max_conns, min_conns,
 // max_conn_lifetime and the rest), keys of this Config's own in
 // configuration and set by assignment in code (cfg.MaxConns = 20), so the
-// DSN sets no pool_* parameter. Open checks every setting whichever way the
-// Config was built.
+// DSN sets no pool_* parameter. Reader opens a reader handle's pool with
+// limits of its own (Reader) when its DSN is set. Open checks every
+// setting whichever way the Config was built.
 type Config struct {
 	DSN                   string        `koanf:"dsn" sensitive:"true" desc:"CockroachDB connection string: a postgresql://, cockroach://, cockroachdb:// or crdb:// URL, or a keyword/value string; required when the application runs on CockroachDB"`
-	SettleTimeout         time.Duration `koanf:"settle_timeout" default:"10s" validate:"gt=0" desc:"Bound on each statement that settles a transaction past the caller's cancellation: an update's commit, rollback and savepoint release, and a failed one-snapshot list's rollback"`
-	CatalogTimeout        time.Duration `koanf:"catalog_timeout" default:"5s" validate:"gt=0" desc:"Bound on each read of the database's catalog that checks the resources' declared column types (Provider.Check, or a resource's first request), and its only bound: the read answers every request waiting on it"`
+	SettleTimeout         time.Duration `koanf:"settle_timeout" default:"10s" validate:"gt=0" desc:"Bound on each statement that settles a transaction past the caller's cancellation: a write's commit, rollback and savepoint release, and a failed one-snapshot list's rollback"`
+	CatalogTimeout        time.Duration `koanf:"catalog_timeout" default:"5s" validate:"gt=0" desc:"Bound on each read of the database's catalog that checks what the resources declare of their columns, unique constraints and has-many rules (Provider.Check, or a resource's first request), and its only bound: the read answers every request waiting on it"`
+	SkipCatalogCheck      bool          `koanf:"skip_catalog_check" default:"false" desc:"Read no constraint from the catalog, for a role that cannot inspect the schema's indexes: no declared unique constraint or has-many rule is checked, and a violation of the key is not told from one of another unique constraint (SkipCatalogCheck)"`
 	ContainmentMaxValues  int           `koanf:"containment_max_values" default:"0" desc:"Largest $in set a JSONB path compares in a form an inverted index serves; 0 is filter.DefaultContainmentMaxValues, negative compares none"`
-	MaxAttempts           int           `koanf:"max_attempts" default:"5" validate:"min=1" desc:"Most times an update or a one-snapshot list in a transaction of its own runs, its first attempt included: again after a serialization failure (40001), and a list after a COMMIT whose outcome is unknown too; 1 never retries"`
-	RetryBackoff          time.Duration `koanf:"retry_backoff" default:"10ms" validate:"gt=0" desc:"Bound on the random wait before a retried update's or one-snapshot list's second attempt; each later bound doubles"`
-	RetryBackoffMax       time.Duration `koanf:"retry_backoff_max" default:"1s" validate:"gt=0" desc:"Largest bound on the wait between a retried update's or one-snapshot list's attempts; at least retry_backoff"`
+	MaxAttempts           int           `koanf:"max_attempts" default:"5" validate:"min=1" desc:"Most times a write or a one-snapshot list in a transaction of its own, or a Provider.Transact function, runs, its first attempt included: again after a serialization failure (40001), and a list after a COMMIT whose outcome is unknown too; 1 never retries"`
+	RetryBackoff          time.Duration `koanf:"retry_backoff" default:"10ms" validate:"gt=0" desc:"Bound on the random wait before a retried write's or one-snapshot list's second attempt; each later bound doubles"`
+	RetryBackoffMax       time.Duration `koanf:"retry_backoff_max" default:"1s" validate:"gt=0" desc:"Largest bound on the wait between a retried write's or one-snapshot list's attempts; at least retry_backoff"`
 	FollowerReadStaleness time.Duration `koanf:"follower_read_staleness" default:"0s" validate:"gte=0" desc:"How far in the past Database.FollowerRead reads, truncated to whole microseconds and at least 1us; 0 is follower_read_timestamp(), the newest time every replica serves"`
 	pgxconn.PoolSettings  `koanf:",squash"`
+	// Reader is the pool of the reader handle the reads outside a
+	// transaction run on (Reader): reader.dsn, and its own limits,
+	// reader.max_conns and the rest, set by assignment in code
+	// (cfg.Reader.DSN = …).
+	Reader pgxconn.ReaderSettings `koanf:"reader"`
 }
 
-// Database is the provider Open opened and the pool under it: Provider, the
-// provider to build resources on (quarry.New); Pool, for the
+// Database is the provider Open opened and the pools under it: Provider,
+// the provider to build resources on (quarry.New); Pool, for the
 // application's own SQL on it (its schema, its own statements, a
-// transaction it shares with quarry through Tx); FollowerRead; Ping, a
-// readiness probe; and Close, which closes the pool once the work on it is
-// done, waiting for every connection in use to be released.
+// transaction it shares with quarry through Tx); Reader, the reader
+// handle's pool, nil without one; FollowerRead; Ping, a readiness probe of
+// both; and Close, which closes them once the work on them is done,
+// waiting for every connection in use to be released.
 type Database struct {
 	pgxconn.Database
 	staleness time.Duration
@@ -68,15 +77,23 @@ func Choice(cfg Config, opts ...Option) quarryprovider.Choice {
 }
 
 // Open opens a pool on the cluster cfg.DSN names, with the limits cfg sets,
-// and the provider on it (New) under ctx, configured by cfg and then by
-// opts, such as Observer. It refuses, naming the setting, an empty DSN, one
-// of another database or one pgx does not read, a DSN that sets the pool's
-// limits, and a setting out of its range. Errors never quote the DSN.
+// one on cfg.Reader.DSN's with its own when it is set, and the provider on
+// them (New, Reader) under ctx, configured by cfg and then by opts, such as
+// Observer. It refuses, naming the setting, an empty DSN, one of another
+// database or one pgx does not read, a DSN that sets the pool's limits,
+// and a setting out of its range. Errors never quote a DSN.
 func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
-	retry := RetryPolicy{MaxAttempts: cfg.MaxAttempts, Backoff: cfg.RetryBackoff, MaxBackoff: cfg.RetryBackoffMax}
+	retry := quarry.RetryPolicy{MaxAttempts: cfg.MaxAttempts, Backoff: cfg.RetryBackoff, MaxBackoff: cfg.RetryBackoffMax}
 	poolConfig, err := cfg.pool()
 	if err != nil {
 		return nil, err
+	}
+	var readerConfig *pgxpool.Config
+	if cfg.Reader.DSN != "" {
+		readerConfig, err = poolFor(cfg.Reader.DSN, cfg.Reader.PoolSettings, pgxconn.ReaderPrefix)
+		if err != nil {
+			return nil, err
+		}
 	}
 	configured := []Option{
 		ContainmentMaxValues(cfg.ContainmentMaxValues),
@@ -84,8 +101,16 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 		CatalogTimeout(cfg.CatalogTimeout),
 		Retries(retry),
 	}
-	db, err := pgxconn.Open(ctx, "quarrycrdb", poolConfig, func(ctx context.Context, pool *pgxpool.Pool) (*quarry.Provider, error) {
-		provider, newErr := New(ctx, pool, append(configured, opts...)...)
+	if cfg.SkipCatalogCheck {
+		configured = append(configured, SkipCatalogCheck())
+	}
+	db, err := pgxconn.Open(ctx, "quarrycrdb", poolConfig, readerConfig, func(ctx context.Context, pool, reader *pgxpool.Pool) (*quarry.Provider, error) {
+		all := slices.Clone(configured)
+		if reader != nil {
+			all = append(all, Reader(reader))
+		}
+		all = append(all, opts...)
+		provider, newErr := New(ctx, pool, all...)
 		return provider, newErr
 	})
 	if err != nil {
@@ -123,12 +148,20 @@ func (cfg Config) pool() (*pgxpool.Config, error) {
 		err := fmt.Errorf("quarrycrdb: follower_read_staleness: %s: must not be negative", cfg.FollowerReadStaleness)
 		return nil, err
 	}
-	dsn := cfg.DSN
+	poolConfig, err := poolFor(cfg.DSN, cfg.PoolSettings, "")
+	return poolConfig, err
+}
+
+// poolFor is the pool configuration for dsn with settings, a cockroach://,
+// cockroachdb:// or crdb:// URL read as the postgresql:// URL pgx reads,
+// each setting named in a refusal by its configuration key under prefix
+// (pgxconn.PoolConfig).
+func poolFor(dsn string, settings pgxconn.PoolSettings, prefix string) (*pgxpool.Config, error) {
 	kind, kindErr := dialect.KindOfDSN(dsn)
 	scheme, isURL := dialect.URLScheme(dsn)
 	switch {
 	case kindErr == nil && kind == dialect.KindSQLite:
-		err := fmt.Errorf("quarrycrdb: dsn: a %s connection string", kind)
+		err := fmt.Errorf("quarrycrdb: %sdsn: a %s connection string", prefix, kind)
 		return nil, err
 	case kindErr == nil && kind == dialect.KindCockroach:
 		// pgx reads PostgreSQL's schemes alone; CockroachDB's are the same
@@ -137,10 +170,10 @@ func (cfg Config) pool() (*pgxpool.Config, error) {
 	case isURL && kindErr != nil:
 		// A URL of another scheme is refused as KindOfDSN names it; pgx
 		// reads the keyword/value form, which KindOfDSN does not judge.
-		err := fmt.Errorf("quarrycrdb: dsn: %w", kindErr)
+		err := fmt.Errorf("quarrycrdb: %sdsn: %w", prefix, kindErr)
 		return nil, err
 	}
-	poolConfig, err := pgxconn.PoolConfig(dsn, cfg.PoolSettings)
+	poolConfig, err := pgxconn.PoolConfig(dsn, settings, prefix)
 	if err != nil {
 		err = fmt.Errorf("quarrycrdb: %w", err)
 		return nil, err

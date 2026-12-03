@@ -98,7 +98,7 @@ describe("filter conformance corpus", () => {
       const resource = c.resource ?? entities;
       const fetchFn: typeof globalThis.fetch = (input) => {
         const path = new URL(input instanceof Request ? input.url : String(input)).pathname;
-        const schema = /^\/([^/]+)\/schema$/.exec(path);
+        const schema = /^\/schemas\/([^/]+)$/.exec(path);
         const body = schema ? schemaOf(decodeURIComponent(schema[1] ?? "")) : { items: [], page_info: { has_next_page: false, has_prev_page: false } };
         return Promise.resolve(new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } }));
       };
@@ -121,7 +121,8 @@ function listOptions(q: Record<string, string[]>): ListOptions<Record<string, un
   if (cursor !== undefined) opts.cursor = cursor;
   const pageSize = one("page_size");
   if (pageSize !== undefined) opts.pageSize = Number(pageSize);
-  if (one("include_total") === "true") opts.includeTotal = true;
+  const total = one("include_total");
+  if (total === "exact" || total === "estimated") opts.includeTotal = total;
   if (one("include_deleted") === "true") opts.includeDeleted = true;
   const search = one("search");
   if (search !== undefined) opts.search = search;

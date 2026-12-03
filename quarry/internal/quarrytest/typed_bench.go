@@ -71,7 +71,7 @@ func BenchTypedUpdates(b *testing.B, rows *quarry.Resource[TypedRow]) {
 	b.ReportAllocs()
 	i := 0
 	for b.Loop() {
-		res, err := rows.UpdateBatch(ctx, batches[i%2], quarry.Scope{}, quarry.UpdateBatchLimits{})
+		res, err := rows.UpdateBatch(ctx, batches[i%2], quarry.Scope{})
 		if err != nil {
 			b.Fatal(err)
 		}

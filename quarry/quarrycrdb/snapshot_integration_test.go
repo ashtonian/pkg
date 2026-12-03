@@ -24,7 +24,7 @@ import (
 // page and the total in a first batch, the labels in a second.
 func labelsList(t *testing.T, r *quarry.Resource[account]) *quarry.ListRequest {
 	t.Helper()
-	req, err := r.ParseList(url.Values{filter.ParamSort: {"id"}, filter.ParamIncludeTotal: {"true"}, filter.ParamInclude: {"labels"}})
+	req, err := r.ParseList(url.Values{filter.ParamSort: {"id"}, filter.ParamIncludeTotal: {"exact"}, filter.ParamInclude: {"labels"}})
 	require.NoError(t, err)
 	return req
 }

@@ -179,7 +179,7 @@ func wlCases() []wlCase {
 		// with the pairs of the rows the filter selects.
 		wlFacetsCase().allocating(map[Kind]float64{Memory: 35050, SQLite: 1150, Postgres: 1150}),
 		wlIncludeCase().allocating(map[Kind]float64{Memory: 1500, SQLite: 1500, Postgres: 1150}),
-		wlUpdateCase("update/price", quarry.ByID(wlRepriced), `{"price":12.5}`, `{"price":13.5}`,
+		wlUpdateCase("update/price", []int64{wlRepriced}, `{"price":12.5}`, `{"price":13.5}`,
 			func(q wlSQL, alt bool) (string, []any) {
 				price := 12.5
 				if alt {
@@ -193,7 +193,7 @@ func wlCases() []wlCase {
 				Postgres:  {"owner": {indexes: []string{"wl_products_tenant"}, rows: 2}},
 				Cockroach: {"owner": {indexes: []string{"wl_products_pkey"}, rows: 2}},
 			}).allocating(map[Kind]float64{Memory: 150, SQLite: 250, Postgres: 250}),
-		wlUpdateCase("update/status-batch", quarry.ByIDs(anys(wlBatch())...), `{"status":"draft"}`, `{"status":"active"}`,
+		wlUpdateCase("update/status-batch", wlBatch(), `{"status":"draft"}`, `{"status":"active"}`,
 			func(q wlSQL, alt bool) (string, []any) {
 				status := "draft"
 				if alt {
@@ -208,7 +208,12 @@ func wlCases() []wlCase {
 				SQLite:    {"owner": {indexes: []string{"wl_products_tenant"}}},
 				Postgres:  {"lock": {indexes: []string{"wl_products_pkey"}, rows: 25}, "owner": {indexes: []string{"wl_products_pkey"}, rows: 25}},
 				Cockroach: {"lock": {indexes: []string{"wl_products_tenant"}, rows: 25}, "owner": {indexes: []string{"wl_products_pkey"}, rows: 25}},
-			}).allocating(map[Kind]float64{Memory: 500, SQLite: 650, Postgres: 500}),
+			}).
+			// PostgreSQL's Lock returns the 25 rows' keys, which Owner binds
+			// (locked targets): each key scanned and normalized, and the key
+			// set's condition compiled, about 130 allocations SQLite, which
+			// takes no row locks, does not make.
+			allocating(map[Kind]float64{Memory: 500, SQLite: 650, Postgres: 650}),
 	}
 	return cases
 }
@@ -318,7 +323,7 @@ func wlNextPageCase(name, query string, first func(q wlSQL) (string, []any), see
 
 // wlTotalCase is a first page in key order with its total.
 func wlTotalCase() wlCase {
-	const query = "status=active&include_total=true"
+	const query = "status=active&include_total=exact"
 	c := wlCase{
 		name: "list/total",
 		quarry: func(t testing.TB, c wlCatalog) wlRun {
@@ -506,11 +511,13 @@ func wlIncludeCase() wlCase {
 	return c
 }
 
-// wlUpdateCase is a merge patch of the writer's products: body, then, when
-// timed, alternately other and body, so every run writes. set is the
-// hand-written UPDATE's SET … WHERE … for the same change, the other one
-// when alt.
-func wlUpdateCase(name string, target quarry.Target, body, other string, set func(q wlSQL, alt bool) (string, []any), budgets map[Kind]map[string]wlBudget) wlCase {
+// wlUpdateCase is a merge patch of the writer's products with ids: body,
+// then, when timed, alternately other and body, so every run writes. set is
+// the hand-written UPDATE's SET … WHERE … for the same change, the other
+// one when alt. The plans judged are those of a write whose first
+// statement locked every one of ids, which the fixture holds.
+func wlUpdateCase(name string, ids []int64, body, other string, set func(q wlSQL, alt bool) (string, []any), budgets map[Kind]map[string]wlBudget) wlCase {
+	target := quarry.ByIDs(anys(ids)...)
 	c := wlCase{
 		name: name,
 		quarry: func(t testing.TB, c wlCatalog) wlRun {
@@ -555,7 +562,16 @@ func wlUpdateCase(name string, target quarry.Target, body, other string, set fun
 			require.NoError(t, err)
 			plan, err := c.products.BuildUpdate(p, target, wlWriteScope())
 			require.NoError(t, err)
-			statements := map[string]quarry.Statement{"owner": plan.Owner}
+			var locked []quarry.Key
+			if plan.Current != nil || plan.Lock != nil {
+				for _, id := range ids {
+					locked = append(locked, quarry.Key{id})
+				}
+			}
+			owner, err := plan.Owner(locked)
+			require.NoError(t, err)
+			require.NotNil(t, owner)
+			statements := map[string]quarry.Statement{"owner": *owner}
 			if plan.Lock != nil {
 				statements["lock"] = *plan.Lock
 			}
@@ -820,4 +836,12 @@ func (q wlSQL) buckets(ctx context.Context, query string, args ...any) ([]filter
 	}
 	err = rows.Err()
 	return out, err
+}
+
+func anys[T any](vs []T) []any {
+	out := make([]any, len(vs))
+	for i, v := range vs {
+		out[i] = v
+	}
+	return out
 }

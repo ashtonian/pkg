@@ -41,8 +41,12 @@ type ParserConfig struct {
 	// add to a document during typed apply (copy amplification guard).
 	MaxPatchCopyBytes int64
 	GeneratorOpts     []GeneratorOption
-	Codec             Codec            // Wire format codec. Nil = encoding/json fallback.
-	Clock             func() time.Time // Relative-time anchor (`now-7d`). Nil = time.Now().UTC.
+	Codec             Codec // Wire format codec. Nil = encoding/json fallback.
+	// Clock is the anchor relative-time tokens (`now-7d`) resolve against,
+	// read once per parse; nil is the wall clock in UTC. A parser used on
+	// its own sets it here; a quarry resource takes its clock from Bind
+	// (quarry.WithClock), and no Option sets it.
+	Clock func() time.Time
 }
 
 // Now is the anchor relative-time tokens resolve against: Clock, or the
@@ -252,20 +256,12 @@ func WithGeneratorOptions(opts ...GeneratorOption) Option {
 	return option
 }
 
-// WithClock pins the anchor for relative-time tokens (`now`, `now-7d`).
-// Default: time.Now().UTC. Tests pass a frozen clock for deterministic
-// resolution.
-func WithClock(now func() time.Time) Option {
-	option := func(c *ParserConfig) { c.Clock = now }
-	return option
-}
-
-// WithCodec sets the codec that decodes filter and patch bodies and
-// round-trips documents during typed patch application. Default:
-// StdlibJSON (numbers decode exactly). Cursors do not use it: their
-// encoding is owned by the keyset cursor codec.
-//
-//	core.WithCodec(myMsgpackCodec{})
+// WithCodec sets the JSON implementation that decodes filter and patch
+// documents and round-trips documents during typed patch application.
+// Default: StdlibJSON (numbers decode exactly). The parser reads JSON
+// text whatever the request's encoding: a binding transcodes another
+// encoding to JSON before a route reads it (quarryhttp.WithCodec). Cursors
+// do not use it: their encoding is owned by the keyset cursor codec.
 func WithCodec(codec Codec) Option {
 	option := func(c *ParserConfig) { c.Codec = codec }
 	return option

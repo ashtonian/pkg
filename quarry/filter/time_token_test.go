@@ -135,7 +135,7 @@ func TestFilterParser_ResolvesRelativeTokens(t *testing.T) {
 
 	t.Run("overflowing token rejected, never passed through", func(t *testing.T) {
 		_, err := p.Parse(`{"created_at": {"$gte": "now+99999999999999999999s"}}`)
-		var pe *core.ParseError
+		var pe *core.Error
 		unexpected := !errors.As(err, &pe) || pe.Code != filter.ECodeValueTypeMismatch.String()
 		if unexpected {
 			t.Fatalf("err = %v, want %s", err, filter.ECodeValueTypeMismatch.String())

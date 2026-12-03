@@ -214,13 +214,11 @@ type FieldSchema struct {
 	// UI metadata (populated from struct tags, used by SchemaResponse).
 	Label       string
 	Description string
-	Group       string
-	Order       int
 	Facetable   bool
 	Searchable  bool
-	Immutable   bool
-	// Includable opts a relation field into the `?_include=<field>`
-	// projection. Valid only when Relation is non-nil.
+	// Includable opts a relation field into a request's include parameter
+	// (ParseIncludeNames). Valid only when Relation is non-nil. It gates
+	// what a client may ask for, not what a server reads for itself.
 	Includable bool
 	// Expandable reports a relation field whose related rows a list may
 	// carry beside their keys (`?expand=<field>`, Page.Expanded). Valid

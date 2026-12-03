@@ -17,19 +17,26 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/filter"
-	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
 
 // authenticatedRoutes are a request to every route that needs a token.
 func authenticatedRoutes() []struct{ method, path, body string } {
 	routes := []struct{ method, path, body string }{
 		{http.MethodGet, "/api/products", ""},
-		{http.MethodPost, "/api/products", `{"page_size":2}`},
-		{http.MethodOptions, "/api/products?facets=category", ""},
+		{http.MethodPost, "/api/products/query", `{"page_size":2}`},
+		{http.MethodGet, "/api/products?facets=category&page_size=0", ""},
+		{http.MethodGet, "/api/products/p01", ""},
+		{http.MethodPost, "/api/products", createdP14},
+		{http.MethodPost, "/api/products", "[" + createdP14 + "]"},
+		{http.MethodPut, "/api/products/p01", `{"name":"Laptop","category":"electronics","price":1}`},
 		{http.MethodPatch, "/api/products/p01", `{"price":1}`},
 		{http.MethodPatch, "/api/products?id[]=p01", `{"price":1}`},
-		{http.MethodGet, "/api/products/schema", ""},
+		{http.MethodDelete, "/api/products/p01", ""},
+		{http.MethodDelete, "/api/products?id[]=p01", ""},
+		{http.MethodPost, "/api/products/p01/restore", ""},
+		{http.MethodGet, "/api/schemas/products", ""},
 		{http.MethodGet, "/api/schemas", ""},
 	}
 	return routes
@@ -61,12 +68,12 @@ func TestAuth_EveryAPIRouteNeedsAToken(t *testing.T) {
 				}
 				res, err := srv.Client().Do(req)
 				require.NoError(t, err)
-				var body quarryhttp.Body
+				var body client.Error
 				require.NoError(t, json.NewDecoder(res.Body).Decode(&body))
 				require.NoError(t, res.Body.Close())
 				assert.Equal(t, http.StatusUnauthorized, res.StatusCode, "%s: %s %s", tt.name, rt.method, rt.path)
 				assert.Equal(t, tt.challenge, res.Header.Get("WWW-Authenticate"), "%s: %s %s", tt.name, rt.method, rt.path)
-				assert.Equal(t, quarryhttp.Body{Code: codeUnauthenticated, Message: tt.message}, body, "%s: %s %s", tt.name, rt.method, rt.path)
+				assert.Equal(t, client.Error{Code: codeUnauthenticated, Message: tt.message}, body, "%s: %s %s", tt.name, rt.method, rt.path)
 			}
 		}
 		var p page
@@ -81,7 +88,7 @@ func TestAuth_EveryAPIRouteNeedsAToken(t *testing.T) {
 
 // A tenant's requests reach its own rows alone: its list, its facets, a
 // relation filter through its own suppliers, and its patches. Another
-// tenant's product is not found, alone or in a batch.
+// tenant's product is not found (E2101), alone or in a batch.
 func TestAuth_ATenantReachesItsOwnProductsAlone(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		acme := b.server(t)
@@ -95,11 +102,11 @@ func TestAuth_ATenantReachesItsOwnProductsAlone(t *testing.T) {
 		}
 
 		var all page
-		require.Equal(t, http.StatusOK, call(t, globex, http.MethodGet, "/api/products?include_total=true", "", &all))
+		require.Equal(t, http.StatusOK, call(t, globex, http.MethodGet, "/api/products?include_total=exact", "", &all))
 		assert.Equal(t, []string{"p13", "p12", "p11"}, ids(all))
 		require.NotNil(t, all.PageInfo.TotalCount)
 		assert.Equal(t, int64(3), *all.PageInfo.TotalCount)
-		require.Equal(t, http.StatusOK, call(t, acme, http.MethodGet, "/api/products?include_total=true", "", &all))
+		require.Equal(t, http.StatusOK, call(t, acme, http.MethodGet, "/api/products?include_total=exact", "", &all))
 		require.NotNil(t, all.PageInfo.TotalCount)
 		assert.Equal(t, int64(acmeProducts()), *all.PageInfo.TotalCount)
 
@@ -110,18 +117,18 @@ func TestAuth_ATenantReachesItsOwnProductsAlone(t *testing.T) {
 		require.Equal(t, http.StatusOK, call(t, acme, http.MethodGet, "/api/products?"+german, "", &de))
 		assert.Equal(t, []string{"p09", "p05", "p03", "p01"}, ids(de), "acme's German supplier's products")
 
-		var facets quarryhttp.FacetsAnswer
-		require.Equal(t, http.StatusOK, call(t, globex, http.MethodOptions, "/api/products?facets=supplier_id", "", &facets))
-		assert.Equal(t, map[string][]filter.FacetBucket{"supplier_id": {{Key: "s04", Count: 2}, {Key: "s05", Count: 1}}}, facets.Facets)
+		var facets client.FacetsAnswer
+		require.Equal(t, http.StatusOK, call(t, globex, http.MethodGet, "/api/products?facets=supplier_id&page_size=0", "", &facets))
+		assert.Equal(t, map[string][]client.FacetBucket{"supplier_id": {{Key: "s04", Count: 2}, {Key: "s05", Count: 1}}}, facets.Facets)
 
-		var missing quarryhttp.Body
+		var missing client.Error
 		require.Equal(t, http.StatusNotFound, call(t, globex, http.MethodPatch, "/api/products/p01", `{"price":1}`, &missing))
-		assert.Equal(t, quarryhttp.Body{Code: codeNotFound, Message: "product p01 not found"}, missing)
-		var batch quarryhttp.PatchAnswer[Product]
+		assert.Equal(t, client.Error{Code: client.CodeNotFound, Message: "the scope reaches no row with this key"}, missing)
+		var batch client.PatchAnswer[Product]
 		require.Equal(t, http.StatusOK, call(t, globex, http.MethodPatch, "/api/products?id[]=p01&id[]=p11", `{"price":2}`, &batch))
 		require.Len(t, batch.Updated, 1)
 		assert.Equal(t, "p11", batch.Updated[0].ID)
-		assert.Equal(t, []quarryhttp.PatchFailure{{ID: "p01", Code: codeNotFound, Error: "product p01 not found"}}, batch.Failed)
+		assert.Equal(t, []client.Failure{{ID: "p01", Code: string(client.CodeNotFound), Error: "the scope reaches no row with key p01"}}, batch.Failed)
 
 		var p01 page
 		require.Equal(t, http.StatusOK, call(t, acme, http.MethodGet, "/api/products?id=p01", "", &p01))
@@ -137,7 +144,7 @@ func TestAuth_PricingWritesThePriceAlone(t *testing.T) {
 		editor := b.server(t)
 		pricing := editor.as(t, principal{Tenant: tenantAcme, User: "pat", Role: rolePricing})
 
-		var res quarryhttp.PatchAnswer[Product]
+		var res client.PatchAnswer[Product]
 		require.Equal(t, http.StatusOK, call(t, pricing, http.MethodPatch, "/api/products/p02", `{"price":24}`, &res))
 		require.Len(t, res.Updated, 1)
 		assert.InDelta(t, 24.0, res.Updated[0].Price, 0)
@@ -148,9 +155,9 @@ func TestAuth_PricingWritesThePriceAlone(t *testing.T) {
 			{"/api/products/p02", `{"price":25,"category":"home"}`, "category"},
 			{"/api/products?id[]=p02&id[]=p03", `{"name":"Mouse"}`, "name"},
 		} {
-			var refused quarryhttp.Body
+			var refused client.Error
 			assert.Equal(t, http.StatusUnprocessableEntity, call(t, pricing, http.MethodPatch, tt.path, tt.body, &refused), tt.body)
-			assert.Equal(t, "E2084", refused.Code, "%s: %s", tt.body, refused.Message)
+			assert.Equal(t, client.CodePatchPolicyForbidden, refused.Code, "%s: %s", tt.body, refused.Message)
 			assert.Equal(t, map[string]any{"field": tt.field}, refused.Details, tt.body)
 		}
 		var p page

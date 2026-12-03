@@ -196,7 +196,8 @@ func testCompositeKeyUpdates(t *testing.T, b sqlBackend) {
 		res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{
 			{Key: quarry.Key{"w3", "b"}, Patch: other},
 			{Key: quarry.Key{"w1", "b"}, Patch: setQty},
-		}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		}, quarry.Scope{})
+
 		require.NoError(t, err)
 		assert.Len(t, res.Changed, 2)
 		after := quantities(t, db)
@@ -419,30 +420,41 @@ type ktGraph struct {
 	alerts   *quarry.Resource[ktAlert]
 }
 
-// ktResources declares the key-type resources on p and relates them.
+// ktResources binds the key-type resources, related, on p.
 func ktResources(t *testing.T, p *quarry.Provider) ktGraph {
 	t.Helper()
-	g := ktGraph{
-		prices:   quarry.MustNew[ktPrice](p, "kt_prices"),
-		notes:    quarry.MustNew[ktNote](p, "kt_notes"),
-		tags:     quarry.MustNew[ktTag](p, "kt_tags"),
-		ticks:    quarry.MustNew[ktTick](p, "kt_ticks", quarry.PrimaryKey("at")),
-		readings: quarry.MustNew[ktReading](p, "kt_readings", quarry.PrimaryKey("device_id", "at")),
-		alerts:   quarry.MustNew[ktAlert](p, "kt_alerts"),
-	}
+	prices := quarry.MustDefine[ktPrice]("kt_prices")
+	notes := quarry.MustDefine[ktNote]("kt_notes")
+	tags := quarry.MustDefine[ktTag]("kt_tags")
+	ticks := quarry.MustDefine[ktTick]("kt_ticks", quarry.PrimaryKey("at"))
+	readings := quarry.MustDefine[ktReading]("kt_readings", quarry.PrimaryKey("device_id", "at"))
+	alerts := quarry.MustDefine[ktAlert]("kt_alerts")
 	all := []quarry.RelationOption{quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Expandable()}
 	writable := slices.Concat(all, []quarry.RelationOption{quarry.Writable()})
+	orphans := slices.Concat(all, []quarry.RelationOption{quarry.OnDelete(quarry.Orphan)})
 	reading := []string{"device_id", "at"}
-	require.NoError(t, g.prices.Relate("notes", quarry.HasMany(g.notes, "price_id", all...)))
-	require.NoError(t, g.prices.Relate("tags", quarry.ManyToMany(g.tags, quarry.Through("kt_price_tags", "price_id", "tag_id"), writable...)))
-	require.NoError(t, g.notes.Relate("price", quarry.BelongsTo(g.prices, "price_id", quarry.Expandable())))
-	require.NoError(t, g.tags.Relate("prices", quarry.ManyToMany(g.prices, quarry.Through("kt_price_tags", "tag_id", "price_id"), writable...)))
-	require.NoError(t, g.ticks.Relate("tags", quarry.ManyToMany(g.tags, quarry.Through("kt_tick_tags", "tick_at", "tag_id"), writable...)))
-	require.NoError(t, g.tags.Relate("ticks", quarry.ManyToMany(g.ticks, quarry.Through("kt_tick_tags", "tag_id", "tick_at"), writable...)))
-	require.NoError(t, g.readings.Relate("alerts", quarry.HasMany(g.alerts, reading, all...)))
-	require.NoError(t, g.readings.Relate("tags", quarry.ManyToMany(g.tags, quarry.Through("kt_reading_tags", reading, "tag_id"), writable...)))
-	require.NoError(t, g.alerts.Relate("reading", quarry.BelongsTo(g.readings, reading, quarry.Expandable())))
-	require.NoError(t, g.tags.Relate("readings", quarry.ManyToMany(g.readings, quarry.Through("kt_reading_tags", "tag_id", reading), writable...)))
+	model, err := quarry.NewModel(
+		quarry.Related(prices, "notes", quarry.HasMany(notes, "price_id", orphans...)),
+		quarry.Related(prices, "tags", quarry.ManyToMany(tags, quarry.Through("kt_price_tags", "price_id", "tag_id"), writable...)),
+		quarry.Related(notes, "price", quarry.BelongsTo(prices, "price_id", quarry.Expandable(), quarry.Unenforced())),
+		quarry.Related(tags, "prices", quarry.ManyToMany(prices, quarry.Through("kt_price_tags", "tag_id", "price_id"), writable...)),
+		quarry.Related(ticks, "tags", quarry.ManyToMany(tags, quarry.Through("kt_tick_tags", "tick_at", "tag_id"), writable...)),
+		quarry.Related(tags, "ticks", quarry.ManyToMany(ticks, quarry.Through("kt_tick_tags", "tag_id", "tick_at"), writable...)),
+		quarry.Related(readings, "alerts", quarry.HasMany(alerts, reading, orphans...)),
+		quarry.Related(readings, "tags", quarry.ManyToMany(tags, quarry.Through("kt_reading_tags", reading, "tag_id"), writable...)),
+		quarry.Related(alerts, "reading", quarry.BelongsTo(readings, reading, quarry.Expandable(), quarry.Unenforced())),
+		quarry.Related(tags, "readings", quarry.ManyToMany(readings, quarry.Through("kt_reading_tags", "tag_id", reading), writable...)),
+	)
+	require.NoError(t, err)
+	bound := quarrytest.BindModel(t, model, p)
+	g := ktGraph{
+		prices:   quarry.Of(bound, prices),
+		notes:    quarry.Of(bound, notes),
+		tags:     quarry.Of(bound, tags),
+		ticks:    quarry.Of(bound, ticks),
+		readings: quarry.Of(bound, readings),
+		alerts:   quarry.Of(bound, alerts),
+	}
 	return g
 }
 
@@ -722,7 +734,7 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 		// PostgreSQL holds microseconds and rounds a finer key to them, so a
 		// key 400ns past t0 names t0's row there and no row on SQLite.
 		finer := []quarry.RowUpdate{{Key: quarry.Key{ktT0.Add(400 * time.Nanosecond)}, Patch: ktPatch(t, g.ticks, `{"name":"zéro"}`)}}
-		res, err := g.ticks.UpdateBatch(t.Context(), finer, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		res, err := g.ticks.UpdateBatch(t.Context(), finer, quarry.Scope{})
 		if b.postgresFamily() {
 			require.NoError(t, err)
 			require.Len(t, res.Changed, 1)
@@ -745,7 +757,8 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 		}
 		prices, err := g.prices.BuildUpdateBatch([]quarry.RowUpdate{
 			rename(quarry.Key{"12345678901234567891"}), rename(quarry.Key{"2"}), rename(quarry.Key{"12345678901234567890"}), rename(quarry.Key{"1.50"}),
-		}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		}, quarry.Scope{})
+
 		require.NoError(t, err)
 		require.Len(t, prices.Chunks, 1)
 		chunk := prices.Chunks[0]
@@ -759,7 +772,8 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 		}
 		readings, err := g.readings.BuildUpdateBatch([]quarry.RowUpdate{
 			revalue(quarry.Key{"d2", ktT0}), revalue(quarry.Key{"d1", t1Elsewhere}), revalue(quarry.Key{"d1", ktT0}),
-		}, quarry.Scope{}, quarry.UpdateBatchLimits{})
+		}, quarry.Scope{})
+
 		require.NoError(t, err)
 		require.Len(t, readings.Chunks, 1)
 		chunk = readings.Chunks[0]
@@ -782,6 +796,24 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 				name := ktPriceKey(p) + "=" + p.Name
 				return name
 			}))
+	})
+
+	// A plan of an update by keys, run by the application: its first
+	// statement's rows are scanned to their keys (KeyScanner, Resource.Key),
+	// the timestamp keys at their instants and the decimals by value, and
+	// Owner reaches the rows of those keys alone.
+	t.Run("an update plan's owner reaches the keys its first statement locked", func(t *testing.T) {
+		b.sqlOnly(t, "runs an update's plan (Resource.BuildUpdate)")
+		db, g := setup(t)
+		quarrytest.Checked(t, g.readings.Provider())
+		readings, err := g.readings.BuildUpdate(ktPatch(t, g.readings, `{"value":9}`), quarry.ByKeys(quarry.Key{"d1", t1Elsewhere}, quarry.Key{"d2", ktT0}), quarry.Scope{})
+		require.NoError(t, err)
+		written := planOwnerRows(t, db, g.readings, readings)
+		assert.ElementsMatch(t, []string{"d1/" + ktText(ktT1), "d2/" + ktText(ktT0)}, quarrytest.ItemIDs(written, ktReadingKey))
+		prices, err := g.prices.BuildUpdate(ktPatch(t, g.prices, `{"name":"x"}`), quarry.ByKeys(quarry.Key{"1.500"}, quarry.Key{"12345678901234567891"}), quarry.Scope{})
+		require.NoError(t, err)
+		renamed := planOwnerRows(t, db, g.prices, prices)
+		assert.ElementsMatch(t, []string{"1.5", "12345678901234567891"}, quarrytest.ItemIDs(renamed, ktPriceKey))
 	})
 
 	t.Run("relation writes", func(t *testing.T) {
@@ -906,7 +938,7 @@ func ktPatch[T any](t *testing.T, r *quarry.Resource[T], raw string) *patch.Pars
 // key names them, in the order the batch returns them.
 func ktBatch[T any](t *testing.T, r *quarry.Resource[T], rows []quarry.RowUpdate, key func(T) string) []string {
 	t.Helper()
-	res, err := r.UpdateBatch(t.Context(), rows, quarry.Scope{}, quarry.UpdateBatchLimits{})
+	res, err := r.UpdateBatch(t.Context(), rows, quarry.Scope{})
 	require.NoError(t, err)
 	var out []string
 	for _, row := range res.Changed {

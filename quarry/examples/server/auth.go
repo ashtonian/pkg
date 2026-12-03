@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -213,4 +214,20 @@ func writePolicies(products *quarry.Resource[Product]) (map[role]*patch.PatchPol
 	}
 	policies := map[role]*patch.PatchPolicyConstraints{roleEditor: nil, rolePricing: pricing}
 	return policies, nil
+}
+
+// principalKey carries the principal authenticate verified on a request's
+// context.
+type principalKey struct{}
+
+func withPrincipal(ctx context.Context, p principal) context.Context {
+	with := context.WithValue(ctx, principalKey{}, p)
+	return with
+}
+
+// principalOf is the principal authenticate verified for the request ctx
+// belongs to, and whether it verified one.
+func principalOf(ctx context.Context) (principal, bool) {
+	p, ok := ctx.Value(principalKey{}).(principal)
+	return p, ok
 }

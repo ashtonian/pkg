@@ -41,7 +41,8 @@ type IncludeLookup interface {
 // key of several columns column by column, and named by their text
 // (core.KeyTextOf) as SQL names them. Owners of more than one tenant
 // resolve per tenant, each with its RelationScope.Tenant: a RowTenant is
-// refused.
+// refused. Like BuildIncludeQuery, it reads any relation field, Includable
+// or not.
 func ResolveInclude(ctx context.Context, field *FieldSchema, ownerKeys []core.Key, lookup IncludeLookup, opts ...IncludeQueryOption) (IncludeRows, error) {
 	rows, _, err := resolveInclude(ctx, field, ownerKeys, lookup, opts...)
 	return rows, err

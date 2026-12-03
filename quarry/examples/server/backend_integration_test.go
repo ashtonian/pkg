@@ -154,7 +154,7 @@ func (b backend) server(t *testing.T) *apiServer {
 // ends; closing it sooner is harmless, as Close may be called again.
 func openAt(t *testing.T, cfg dbSettings) *store {
 	t.Helper()
-	db, err := openDB(t.Context(), cfg)
+	db, err := openDB(t.Context(), cfg, testClock)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, db.Close()) })
 	return db
@@ -265,7 +265,7 @@ func TestOpenDB_SeedKeepsWhatTheDatabaseHolds(t *testing.T) {
 		require.Len(t, p.Items, 1)
 		assert.InDelta(t, price, p.Items[0].Price, 0, "the change is kept where the database persists")
 		var all page
-		require.Equal(t, http.StatusOK, call(t, srv, http.MethodGet, "/api/products?include_total=true", "", &all))
+		require.Equal(t, http.StatusOK, call(t, srv, http.MethodGet, "/api/products?include_total=exact", "", &all))
 		require.NotNil(t, all.PageInfo.TotalCount)
 		assert.Equal(t, int64(acmeProducts()), *all.PageInfo.TotalCount, "each of acme's products once")
 	})
@@ -325,7 +325,7 @@ func TestRun_ServesOnTheConfiguredDatabase(t *testing.T) {
 			return res.StatusCode
 		}
 		var p page
-		require.Equal(t, http.StatusOK, get("/api/products?category=books&include_total=true", &p))
+		require.Equal(t, http.StatusOK, get("/api/products?category=books&include_total=exact", &p))
 		require.NotNil(t, p.PageInfo.TotalCount)
 		assert.Equal(t, int64(3), *p.PageInfo.TotalCount)
 		var ready map[string]any

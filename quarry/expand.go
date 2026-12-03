@@ -21,12 +21,13 @@ import (
 
 // expandTarget is a relation's target as an expansion reads it: its
 // descriptor, its field mask's names and columns, and the scan of its
-// rows. Every *Resource[U] is one (RelatedResource.relatedRows).
+// rows. Every *Resource[U] is one.
 type expandTarget interface {
 	Table() string
-	// checked is the target's check against the database's catalog
-	// (Provider.Check), awaited before an expansion reads its rows.
-	checked(ctx context.Context) error
+	// checkedOn is the target's check against the database's catalog
+	// (Provider.Check), awaited before an expansion reads its rows on
+	// exec, the executor of the request that expands it.
+	checkedOn(ctx context.Context, exec backend.Executor) error
 	resourceDesc() *backend.Resource
 	maskName(name string) error
 	maskMember(name string) string
@@ -43,8 +44,6 @@ func (r *resourceCore) maskMember(name string) string {
 	maskMember := r.maskable[name].member
 	return maskMember
 }
-
-func (r *Resource[T]) relatedRows() expandTarget { return r }
 
 func (r *Resource[T]) expandedRows(rows backend.Rows, columns []string, mask *fieldMask) (map[string]any, error) {
 	items, err := r.scanRowsOver(rows, columns, 0)
@@ -87,7 +86,7 @@ type expansion struct {
 // not correlate on the owner's key, which its rows are grouped by, and a
 // belongs-to whose foreign key holds another of the target's columns than
 // its key, which its rows are named by.
-func (r *resourceCore) checkExpandable(name string, rel Relation, rs *core.RelationSchema) error {
+func (r *declaration) checkExpandable(name string, rel Relation, rs *core.RelationSchema, target *declaration) error {
 	switch {
 	case !rel.expandable && rel.expandLimit != nil:
 		err := fmt.Errorf("quarry: %s: relation %q: ExpandLimit caps an expansion, and the relation is not Expandable", r.table, name)
@@ -97,9 +96,9 @@ func (r *resourceCore) checkExpandable(name string, rel Relation, rs *core.Relat
 	case rel.expandLimit != nil && *rel.expandLimit < 1:
 		err := fmt.Errorf("quarry: %s: relation %q: ExpandLimit %d is not positive", r.table, name, *rel.expandLimit)
 		return err
-	case rel.kind == core.BelongsTo && !slices.Equal(rs.SourceColumns, rel.target.PrimaryKeyColumns()):
+	case rel.kind == core.BelongsTo && !slices.Equal(rs.SourceColumns, target.pk):
 		err := fmt.Errorf("quarry: %s: relation %q: an expansion names a belongs-to's target by its key (%s), and the foreign key references %s",
-			r.table, name, strings.Join(rel.target.PrimaryKeyColumns(), ", "), strings.Join(rs.SourceColumns, ", "))
+			r.table, name, strings.Join(target.pk, ", "), strings.Join(rs.SourceColumns, ", "))
 		return err
 	case rel.kind != core.BelongsTo && !slices.Equal(rs.OwnerColumns(), r.pk):
 		err := fmt.Errorf("quarry: %s: relation %q: an expansion groups related rows by the owner's key (%s), and the relation correlates on %s",
@@ -122,29 +121,28 @@ func (rel Relation) limitOfExpansion() int {
 	return DefaultExpandLimit
 }
 
-// newExpansion is the expansion of field, the Expandable relation rel
-// declares (checkExpandable admitted it). A has-many or many-to-many is
+// newExpansion is the expansion of field, an Expandable relation
+// (checkExpandable admitted it) to target, bound on r's provider. A has-many or many-to-many is
 // read as its include is read. A belongs-to has no include: its related
 // key is the owner's foreign key, so it is read as a many-to-many through
 // the owner's own table, from the page's keys to the target's key the
 // foreign key holds, joined to the target as visible to the request, and
 // grouped by the owner's key as every include is.
-func (r *resourceCore) newExpansion(field *filter.FieldSchema, rel Relation) *expansion {
+func (r *resourceCore) newExpansion(field *filter.FieldSchema, target expandTarget) *expansion {
 	read := *field
-	read.Includable = true
-	if rel.kind == core.BelongsTo {
+	if field.Relation.Kind == core.BelongsTo {
 		rs := field.Relation
 		kc := r.keyColumns()
 		read.Relation = &core.RelationSchema{
 			Kind: core.ManyToMany, JoinTable: r.table,
 			SourceColumns: slices.Clone(r.pk), OwnerKey: slices.Clone(r.pk), SourceTypes: kc.types,
 			TargetColumns: slices.Clone(rs.OwnerKey), TargetTypes: rs.TargetTypes,
-			TargetTable: rel.target.Table(), TargetKeys: rs.TargetColumns,
+			TargetTable: target.Table(), TargetKeys: rs.TargetColumns,
 			TargetTenant: rs.TenantColumn, TargetDeleted: rs.DeletedColumn, Policy: rs.Policy,
 		}
 		read.RelatedBy = r.correlationFields(r.pk)
 	}
-	e := &expansion{relation: &read, target: rel.target.relatedRows(), limit: field.ExpandLimit}
+	e := &expansion{relation: &read, target: target, limit: field.ExpandLimit}
 	return e
 }
 
@@ -211,9 +209,9 @@ func (r *resourceCore) parseExpand(names []string, masks map[string][]string, in
 			core.WithParameter(filter.ParamExpand))
 		return nil, err
 	}
-	share := r.maxExpand / len(expanded)
-	perOwner := share / pageSize
+	perOwner := r.expandShare(len(expanded), pageSize)
 	if perOwner == 0 {
+		share := r.maxExpand / len(expanded)
 		err = listParamError(filter.ParamPageSize, fmt.Sprintf("a page expanding %d relations holds at most %d rows, its share of the %d related rows a page expands; got page_size %d",
 			len(expanded), share, r.maxExpand, pageSize))
 		return nil, err
@@ -240,6 +238,16 @@ func (r *resourceCore) parseExpand(names []string, masks map[string][]string, in
 		out[i] = e
 	}
 	return out, nil
+}
+
+// expandShare is the most related rows each of rows owners carries of
+// each of expanded relations: the page's rows (MaxExpandRows) shared
+// evenly among its expansions, and each expansion's share evenly among
+// the page's rows. Zero when the share holds no row an owner.
+func (r *resourceCore) expandShare(expanded, rows int) int {
+	share := r.maxExpand / expanded
+	perOwner := share / rows
+	return perOwner
 }
 
 // expandMaskName refuses a name of relation's field mask that is no
@@ -309,7 +317,18 @@ func agree[T any](page *filter.Page[T], field string, rows map[string]any) {
 // of the relation's field mask. Nil when the page carries no rows for the
 // relation; a row of another type than U is an error.
 func ExpandedRows[U, T any](page *filter.Page[T], relation string) (map[string]Partial[U], error) {
-	rows := page.Expanded[relation]
+	expandedRows, err := ExpandedRowsOf[U](page.Expanded, relation)
+	return expandedRows, err
+}
+
+// ExpandedRowsOf are the rows expanded holds for relation, by their keys'
+// text: expanded is what a page, a get's Row or a GetResult carries of its
+// expansions (Expanded). Each U is the relation's target's row type,
+// carrying the fields of the relation's field mask. Nil when expanded
+// holds no rows for the relation; a row of another type than U is an
+// error.
+func ExpandedRowsOf[U any](expanded map[string]map[string]any, relation string) (map[string]Partial[U], error) {
+	rows := expanded[relation]
 	if rows == nil {
 		return nil, nil
 	}

@@ -41,6 +41,23 @@ func ParseMergePatch(body []byte, schema *PatchSchema, config *core.ParserConfig
 // slice. It avoids the JSON round trip of building a body only to parse it
 // again.
 func ParseMergePatchMap(raw map[string]any, schema *PatchSchema, config *core.ParserConfig) (*ParsedPatch, error) {
+	mergePatch, err := parseMergeMap(raw, schema, config, patchOps)
+	return mergePatch, err
+}
+
+// ParseMergeMembers validates raw as the members of one document written
+// whole, a create body's: each member as ParseMergePatchMap reads it,
+// bounded by the configuration's MaxDepth but not by MaxOperations, since
+// the document holds no operations a client could count: its members are
+// the schema's.
+func ParseMergeMembers(raw map[string]any, schema *PatchSchema, config *core.ParserConfig) (*ParsedPatch, error) {
+	members, err := parseMergeMap(raw, schema, config, memberOps)
+	return members, err
+}
+
+// parseMergeMap is ParseMergePatchMap of raw as form: a merge patch,
+// bounded by MaxOperations, or a document's members.
+func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserConfig, form opsForm) (*ParsedPatch, error) {
 	if schema == nil {
 		return nil, errNoSchema
 	}
@@ -68,7 +85,7 @@ func ParseMergePatchMap(raw map[string]any, schema *PatchSchema, config *core.Pa
 		err = core.NewError(ECodePathTooDeep, fmt.Sprintf("merge patch nests %d levels deep; maximum is %d", depth, config.MaxDepth))
 		return nil, err
 	}
-	if schema.MaxOperations > 0 && ops > schema.MaxOperations {
+	if form == patchOps && schema.MaxOperations > 0 && ops > schema.MaxOperations {
 		err = core.NewError(ECodeTooManyOps, fmt.Sprintf("too many operations: %d exceeds maximum %d", ops, schema.MaxOperations))
 		return nil, err
 	}
@@ -79,7 +96,8 @@ func ParseMergePatchMap(raw map[string]any, schema *PatchSchema, config *core.Pa
 	// SET clause and apply order — vary run to run.
 	var failures []error
 	for _, key := range slices.Sorted(maps.Keys(raw)) {
-		operation, err := validateMergeMember(schema, codec, key, raw[key])
+		var operation *PatchOperation
+		operation, err = validateMergeMember(schema, codec, key, raw[key], form)
 		if err != nil {
 			failures = append(failures, err)
 			continue
@@ -96,7 +114,9 @@ func ParseMergePatchMap(raw map[string]any, schema *PatchSchema, config *core.Pa
 	return result, nil
 }
 
-func validateMergeMember(schema *PatchSchema, codec core.Codec, key string, value any) (*PatchOperation, error) {
+// validateMergeMember validates value as the member key of raw, a merge
+// patch or, by form, the members of a document written whole.
+func validateMergeMember(schema *PatchSchema, codec core.Codec, key string, value any, form opsForm) (*PatchOperation, error) {
 	path := core.FormatPointer(key)
 	err := core.CheckText(key)
 	var pathSchema *PathSchema
@@ -116,7 +136,7 @@ func validateMergeMember(schema *PatchSchema, codec core.Codec, key string, valu
 		op = PatchOpRemove
 	}
 	_, merges := value.(map[string]any)
-	value, failures := newValueChecker(schema, codec).check(pathSchema, op, value, 1, true)
+	value, failures := newValueChecker(schema, codec).check(pathSchema, op, value, 1, true, form == memberOps)
 	if len(failures) > 0 {
 		errs := make([]error, len(failures))
 		for i, f := range failures {

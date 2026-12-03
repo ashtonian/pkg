@@ -42,7 +42,7 @@ type keyColumns struct {
 	types []core.TypeInfo
 }
 
-func (r *resourceCore) keyColumns() keyColumns {
+func (r *declaration) keyColumns() keyColumns {
 	kc := keyColumns{names: r.pk, types: make([]core.TypeInfo, len(r.pk))}
 	for i, column := range r.pk {
 		kc.types[i] = r.columnTypeInfo(column)
@@ -53,7 +53,7 @@ func (r *resourceCore) keyColumns() keyColumns {
 // columnTypeInfo is column's type with the storage it declares (SQLType),
 // which reads a network value's canonical text, and a database enum's
 // labels, which order its values (core.TypeInfo.Enum).
-func (r *resourceCore) columnTypeInfo(column string) core.TypeInfo {
+func (r *declaration) columnTypeInfo(column string) core.TypeInfo {
 	info := core.TypeOf(r.tableColumns[column])
 	t, ok := r.sqlTypes[column]
 	if ok {
@@ -149,15 +149,15 @@ func (kc keyColumns) stored(d filter.Dialect, key Key) (Key, error) {
 // them equal — decimals by value, timestamps at the instant, -0 as 0.
 // Keys bound for one database compare there at its precision
 // (keyColumns.stored).
-func (kc keyColumns) identity(key Key) (any, error) {
+func (kc keyColumns) identity(key Key) (string, error) {
 	normalized, err := kc.normalize(key)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	text, err := core.KeyTextOf(kc.types, normalized)
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrKeyInvalid, err)
-		return nil, err
+		return "", err
 	}
 	return text, nil
 }
@@ -213,7 +213,7 @@ func checkKeyColumns(key []string, columns map[string]reflect.Type, model reflec
 }
 
 // ParseKey reads a key from its columns' texts, one per key column in key
-// order, as an item route's path segments carry them (quarryhttp.ItemKey).
+// order, as an item route's path segments carry them (exchange.Routes).
 // An integer column's text is decimal digits with an optional minus sign, a
 // float column's a JSON number, a bool column's what strconv.ParseBool
 // reads, as a filter's query parameter is read, and every other column's

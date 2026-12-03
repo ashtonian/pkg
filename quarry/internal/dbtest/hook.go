@@ -26,8 +26,10 @@ func OnStatement(ctx context.Context, hook func(ctx context.Context, query strin
 }
 
 // SQLiteDSN is one in-memory SQLite database whose transactions begin
-// IMMEDIATE, as quarrysql documents for its updates.
-const SQLiteDSN = ":memory:?_txlock=immediate"
+// IMMEDIATE, as quarrysql documents for its updates, and whose
+// connections enforce foreign keys, as quarrysql documents for a
+// has-many's OnDelete.
+const SQLiteDSN = ":memory:?_txlock=immediate&_pragma=foreign_keys(1)"
 
 // Hooked opens dsn through d, a driver quarry's SQLite functions are
 // registered on, wrapping each connection so it calls the hook OnStatement

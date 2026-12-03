@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/quarrymem"
 )
@@ -99,11 +100,11 @@ func BenchmarkList(b *testing.B) {
 	}{
 		{"key order", quarry.ListInput{PageSize: 50}},
 		{"key order past a cursor", quarry.ListInput{PageSize: 50, Cursor: string(deepPage.PageInfo.EndCursor)}},
-		{"key order with its count", quarry.ListInput{PageSize: 50, IncludeTotal: true}},
+		{"key order with its count", quarry.ListInput{PageSize: 50, IncludeTotal: filter.TotalExact}},
 		{"timestamp", quarry.ListInput{Sort: "-at", PageSize: 50}},
 		{"timestamp past a cursor", quarry.ListInput{Sort: "-at", PageSize: 50, Cursor: string(page.PageInfo.EndCursor)}},
 		{"float", quarry.ListInput{Sort: "score", PageSize: 50}},
-		{"filtered with its count", quarry.ListInput{Filter: `{"kind":"k3"}`, Sort: "-at", PageSize: 50, IncludeTotal: true}},
+		{"filtered with its count", quarry.ListInput{Filter: `{"kind":"k3"}`, Sort: "-at", PageSize: 50, IncludeTotal: filter.TotalExact}},
 		{"terms facet", quarry.ListInput{Sort: "-at", PageSize: 50, Facets: []string{"kind"}}},
 		{"key order with an include", quarry.ListInput{PageSize: 50, Include: []string{"tags"}}},
 	}
@@ -288,7 +289,7 @@ func openStageOwners(b *testing.B, opts ...quarrymem.Option) *quarry.Resource[qu
 			b.Error(err)
 		}
 	})
-	owners := quarrytest.BenchStageOwners(db.Provider())
+	owners := quarrytest.BenchStageOwners(b, db.Provider())
 	for _, table := range quarrytest.ExpandBenchData() {
 		rows := make([]quarrymem.Row, len(table.Rows))
 		for i, values := range table.Rows {

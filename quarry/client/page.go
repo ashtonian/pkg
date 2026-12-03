@@ -45,7 +45,15 @@ func (p Page[T]) MarshalJSON() ([]byte, error) {
 // the key text Page.Relations names them by. It is nil when the page holds
 // no rows of relation.
 func ExpandedRows[U, T any](page Page[T], relation string) (map[string]U, error) {
-	rows := page.Expanded[relation]
+	rows, err := ExpandedRowsOf[U](page.Expanded, relation)
+	return rows, err
+}
+
+// ExpandedRowsOf decodes the rows of relation that expanded holds (a
+// Page's or a Row's Expanded) into U, by their key text, as ExpandedRows
+// decodes a page's. It is nil when expanded holds no rows of relation.
+func ExpandedRowsOf[U any](expanded map[string]map[string]json.RawMessage, relation string) (map[string]U, error) {
+	rows := expanded[relation]
 	if rows == nil {
 		return nil, nil
 	}
@@ -75,6 +83,9 @@ type PageInfo struct {
 	// TotalCount is the number of matched rows, when the request set
 	// IncludeTotal.
 	TotalCount *int64 `json:"total_count,omitempty"`
+	// TotalCountEstimated is a TotalCount the database estimated, which
+	// only TotalEstimated asks for; false for a count.
+	TotalCountEstimated bool `json:"total_count_estimated,omitempty"`
 }
 
 // FacetBucket is one value of a faceted field and the number of matched

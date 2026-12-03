@@ -17,7 +17,7 @@ import (
 
 // ComposedPatch is a parsed patch composed into the update it makes of a
 // row, decided once for every store that applies it: the columns it
-// assigns and what each becomes, the server's stamp and counters, the RFC
+// assigns and what each becomes, the server's stamps and counters, the RFC
 // 6902 preconditions the stored row decides, and the relation operations.
 // BuildPatchSQL renders one for a SQL dialect (SQL), and a store that holds
 // rows itself applies one to a row's stored values (Apply), so both make
@@ -26,19 +26,30 @@ import (
 type ComposedPatch struct {
 	// columns are the patch's columns, in first-touched order.
 	columns []*columnChange
-	// stamp is the stamped column, "" for none: at, or the SQL expression
-	// stampSQL when it is set.
-	stamp    string
-	stampAt  time.Time
-	stampSQL string
+	// sets are the columns the update writes as its own change, in the
+	// order they were named (WithSetTimestamp, WithSetNull).
+	sets []setOption
+	// stamps are the stamped columns, in the order they were named.
+	stamps []stampedColumn
 	// increments are the counted columns, in the order they were named.
 	increments    []string
 	preconditions []Precondition
 	relations     []RelationPatchOp
 }
 
+// stampedColumn is a column an update stamps: at, or the later of at and
+// the stored stamp plus step when step is positive
+// (WithMonotonicTimestamp), or the SQL expression sql when it is set.
+type stampedColumn struct {
+	column string
+	at     time.Time
+	step   time.Duration
+	sql    string
+}
+
 // ComposePatch composes p for any store, with the options that decide what
-// the update writes beyond the patch: WithAutoTimestamp,
+// the update writes beyond the patch: WithSetTimestamp, WithSetNull,
+// WithAutoTimestamp, WithAutoTimestampAt, WithMonotonicTimestamp,
 // WithAutoTimestampSQL, WithIncrement and WithTimeFunc. The rendering
 // options, WithStartParam, WithTable and WithChangePredicate, are SQL's:
 // pass them to ComposedPatch.SQL. It refuses what BuildPatchSQL refuses,
@@ -59,28 +70,33 @@ func ComposePatch(p *ParsedPatch, opts ...PatchSQLOption) (*ComposedPatch, error
 }
 
 // Columns are the columns the update assigns, in the order BuildPatchSQL's
-// SET clause assigns them: the patch's, first-touched, then the stamp, then
-// the increments. None when the patch assigns no column of its own (an
-// empty patch, or one of relation operations or server columns alone),
-// which stamps and counts nothing either.
+// SET clause assigns them: the patch's, first-touched, then the sets, the
+// stamps and the increments. None when the update assigns no column of its
+// own (an empty patch, or one of relation operations or stamped and
+// counted columns alone, without a set), which stamps and counts nothing
+// either.
 func (c *ComposedPatch) Columns() []string {
-	if len(c.columns) == 0 {
+	if !c.Assigns() {
 		return nil
 	}
-	out := make([]string, 0, len(c.columns)+1+len(c.increments))
+	out := make([]string, 0, len(c.columns)+len(c.sets)+len(c.stamps)+len(c.increments))
 	for _, ch := range c.columns {
 		out = append(out, ch.column)
 	}
-	if c.stamp != "" {
-		out = append(out, c.stamp)
+	for _, set := range c.sets {
+		out = append(out, set.column)
+	}
+	for _, stamp := range c.stamps {
+		out = append(out, stamp.column)
 	}
 	out = append(out, c.increments...)
 	return out
 }
 
-// Assigns reports whether the update assigns a column (Columns).
+// Assigns reports whether the update assigns a column of its own: one the
+// patch writes, or a set (Columns).
 func (c *ComposedPatch) Assigns() bool {
-	assigns := len(c.columns) > 0
+	assigns := len(c.columns) > 0 || len(c.sets) > 0
 	return assigns
 }
 
@@ -102,7 +118,7 @@ func (c *ComposedPatch) RelationOps() []RelationPatchOp {
 // Empty reports an update that writes nothing: it assigns no column and
 // changes no relation.
 func (c *ComposedPatch) Empty() bool {
-	empty := len(c.columns) == 0 && len(c.relations) == 0
+	empty := !c.Assigns() && len(c.relations) == 0
 	return empty
 }
 
@@ -167,10 +183,7 @@ func compose(p *ParsedPatch, cfg *patchSQLConfig) (*ComposedPatch, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &ComposedPatch{}
-	if len(p.Operations) == 0 {
-		return c, nil
-	}
+	c := &ComposedPatch{sets: slices.Clone(cfg.sets)}
 	var (
 		columns   []string // first-touched order
 		columnOps = map[string][]*PatchOperation{}
@@ -226,14 +239,39 @@ func compose(p *ParsedPatch, cfg *patchSQLConfig) (*ComposedPatch, error) {
 		return compare
 	})
 	c.preconditions = f.preconditions
-	if len(c.columns) > 0 {
-		c.stamp, c.stampSQL = cfg.autoTimestamp, cfg.autoTimestampSQL
-		if c.stamp != "" && c.stampSQL == "" {
-			c.stampAt = cfg.now()
-		}
+	if c.Assigns() {
+		c.stamps = composeStamps(cfg)
 		c.increments = slices.Clone(cfg.increments)
 	}
 	return c, nil
+}
+
+// composeStamps are cfg's stamps as an update writes them: a fixed one at
+// its time, and every clocked one at one instant, the clock read once.
+func composeStamps(cfg *patchSQLConfig) []stampedColumn {
+	if len(cfg.stamps) == 0 {
+		return nil
+	}
+	clocked := slices.ContainsFunc(cfg.stamps, func(s stampOption) bool {
+		ok := s.sql == "" && !s.fixed
+		return ok
+	})
+	var now time.Time
+	if clocked {
+		now = cfg.now()
+	}
+	stamps := make([]stampedColumn, len(cfg.stamps))
+	for i, s := range cfg.stamps {
+		stamped := stampedColumn{column: s.column, sql: s.sql, step: s.step}
+		switch {
+		case s.fixed:
+			stamped.at = s.at
+		case s.sql == "":
+			stamped.at = now
+		}
+		stamps[i] = stamped
+	}
+	return stamps
 }
 
 // folder folds each column's operations: index is each operation's index

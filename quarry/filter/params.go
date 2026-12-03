@@ -11,10 +11,10 @@ const (
 	ParamSort           = "sort"            // "-price,name"
 	ParamCursor         = "cursor"          // page_info cursor
 	ParamPageSize       = "page_size"       // items per page
-	ParamIncludeTotal   = "include_total"   // "true": populate page_info.total_count
+	ParamIncludeTotal   = "include_total"   // "exact" or "estimated": populate page_info.total_count
 	ParamIncludeDeleted = "include_deleted" // "true": include soft-deleted rows
 	ParamSearch         = "search"          // free-text search
-	ParamFacets         = "facets"          // comma-separated facet fields (OPTIONS)
+	ParamFacets         = "facets"          // comma-separated facet fields
 	ParamFields         = "fields"          // comma-separated response field mask
 	ParamInclude        = "include"         // comma-separated relation fields to project as _relations
 	ParamExpand         = "expand"          // comma-separated relation fields whose rows _expanded carries

@@ -484,8 +484,14 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 		require.NoError(t, err)
 		include, err := orphans.ParseList(url.Values{filter.ParamInclude: {"tags"}})
 		require.NoError(t, err)
-		expanding := on("exec_items")
-		expanding.MustRelate("missing", quarry.HasMany(missing, "name", quarry.Expandable()))
+		define := func(table string) *quarry.Definition[execMissing] {
+			def := quarry.MustDefine[execMissing](table, quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+			return def
+		}
+		expandingDef := define("exec_items")
+		model := quarry.MustModel(quarry.Related(expandingDef, "missing", quarry.HasMany(define("exec_missing"), "name", quarry.Expandable(), quarry.OnDelete(quarry.Orphan))))
+		bound := quarrytest.BindModel(t, model, r.Provider())
+		expanding := quarry.Of(bound, expandingDef)
 		expand, err := expanding.ParseList(url.Values{filter.ParamExpand: {"missing"}})
 		require.NoError(t, err)
 		droppedAfterCheck(t, b, r.Provider(), db)
@@ -516,7 +522,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 				return err
 			}},
 			{"a query", "query", func(ctx context.Context) error {
-				_, err := missing.Query(ctx, quarry.Statement{SQL: `SELECT ` + quarrytest.JoinColumns(missing.Columns()) + ` FROM "exec_missing"`})
+				_, err := missing.QueryStatement(ctx, quarry.Statement{SQL: `SELECT ` + quarrytest.JoinColumns(missing.Columns()) + ` FROM "exec_missing"`})
 				return err
 			}},
 			{"an update's owner", "owner", func(ctx context.Context) error {
@@ -532,7 +538,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 				return err
 			}},
 			{"a batch's current", "current", func(ctx context.Context) error {
-				_, err := missing.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{"e1"}, Patch: rename}}, execScope(), quarry.UpdateBatchLimits{})
+				_, err := missing.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{"e1"}, Patch: rename}}, execScope())
 				return err
 			}},
 		} {
@@ -709,6 +715,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 		p, db := b.openSettling(t, bound)
 		dbtest.Exec(t, db, execFixture(timestamp)...)
 		r := quarrytest.ExecItems(p)
+		require.NoError(t, p.Check(t.Context()), "checked first, so the update's statements alone are timed")
 		renaming := parsed(t, r, `{"name":"renamed","tags":["blue"]}`)
 		type sent struct {
 			query    string
@@ -820,7 +827,9 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 				slices.Reverse(reversed)
 				// Each update parses its own patch, as two requests would.
 				patches := []*patch.ParsedPatch{parsed(t, r, tc.body), parsed(t, r, tc.body)}
-				opts := append([]quarry.UpdateOption{quarry.Increment("version")}, tc.opts...)
+				// The call raises its row bound to its keys, past the default.
+				limits := quarry.WithLimits(quarry.Limits{MaxRows: len(keys)})
+				opts := append([]quarry.UpdateOption{quarry.Increment("version"), limits}, tc.opts...)
 				targets := []quarry.Target{quarry.ByIDs(keys...), quarry.ByIDs(reversed...)}
 				scans := [][]string{
 					{"SET enable_indexscan = off", "SET enable_bitmapscan = off", "SET enable_indexonlyscan = off"},
@@ -875,7 +884,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 			}) {
 				updates = append(updates, quarry.RowUpdate{Key: quarry.Key{id}, Patch: parsed(t, r, rows[id])})
 			}
-			batch, err := r.UpdateBatch(t.Context(), updates, execScope(), quarry.UpdateBatchLimits{}, quarry.SkipUnchanged(), quarry.Increment("version"))
+			batch, err := r.UpdateBatch(t.Context(), updates, execScope(), quarry.SkipUnchanged(), quarry.Increment("version"))
 			return batch, err
 		}
 		res, err := batch(t, map[string]string{"e1": `{"name":"one"}`, "e2": `{"name":"new"}`})
@@ -892,7 +901,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 
 	t.Run("a page carries its total and its includes", func(t *testing.T) {
 		r, _ := setup(t)
-		req, err := r.ParseList(url.Values{filter.ParamIncludeTotal: {"true"}, filter.ParamInclude: {"tags"}, filter.ParamSort: {"id"}})
+		req, err := r.ParseList(url.Values{filter.ParamIncludeTotal: {"exact"}, filter.ParamInclude: {"tags"}, filter.ParamSort: {"id"}})
 		require.NoError(t, err)
 		page := listPage(t, r, req, execScope())
 		assert.Equal(t, []string{"e1", "e2"}, sortedIDs(page.Items, execItemID))
@@ -903,7 +912,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 
 	t.Run("a page of no rows carries an empty items array and its total", func(t *testing.T) {
 		r, _ := setup(t)
-		req, err := r.ParseList(url.Values{"name": {"none"}, filter.ParamIncludeTotal: {"true"}, filter.ParamInclude: {"tags"}})
+		req, err := r.ParseList(url.Values{"name": {"none"}, filter.ParamIncludeTotal: {"exact"}, filter.ParamInclude: {"tags"}})
 		require.NoError(t, err)
 		page := listPage(t, r, req, execScope())
 		require.NotNil(t, page.Items)
@@ -933,7 +942,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 				return err
 			}},
 			{"update batch", func(ctx context.Context) error {
-				_, err := r.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{"e1"}, Patch: foreign}}, execScope(), quarry.UpdateBatchLimits{})
+				_, err := r.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{"e1"}, Patch: foreign}}, execScope())
 				return err
 			}},
 			{"list", func(ctx context.Context) error {

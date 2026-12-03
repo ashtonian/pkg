@@ -80,6 +80,47 @@ func TestComposedPatch_ColumnsAreTheSetClauses(t *testing.T) {
 	assert.Equal(t, patch.RowWrite{}, write, "an update assigning nothing writes nothing")
 }
 
+// A set is a column the update assigns as its own change: an update whose
+// patch assigns nothing writes it, with the stamps and counters, and the
+// change predicate compares it, so a row holding its value already is
+// unchanged. A set's column is a server column, named once.
+func TestComposedPatch_SetsAssignTheirColumns(t *testing.T) {
+	at := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	stored := "2026-11-27T12:00:00.000000000Z"
+	none, err := patch.NewParser(composeSchema(t), nil).ParseOps(nil)
+	require.NoError(t, err)
+	clock := patch.WithTimeFunc(func() time.Time { return at })
+
+	deleted, err := patch.ComposePatch(none, patch.WithSetTimestamp("deleted_at", at), patch.WithAutoTimestamp("updated_at"), clock, patch.WithIncrement("version"))
+	require.NoError(t, err)
+	assert.True(t, deleted.Assigns())
+	assert.False(t, deleted.Empty())
+	assert.Equal(t, []string{"deleted_at", "updated_at", "version"}, deleted.Columns())
+	built, err := deleted.SQL(filter.SQLiteDialect{})
+	require.NoError(t, err)
+	assert.Equal(t, []any{stored, stored}, built.Args)
+	write, err := deleted.Apply(storedRow(map[string]any{"deleted_at": nil, "updated_at": nil, "version": int64(1)}))
+	require.NoError(t, err)
+	assert.Equal(t, patch.RowWrite{Values: []any{stored, stored, int64(2)}, Changed: true}, write)
+
+	restored, err := patch.ComposePatch(none, patch.WithSetNull("deleted_at"), patch.WithAutoTimestamp("updated_at"), clock)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"deleted_at", "updated_at"}, restored.Columns())
+	built, err = restored.SQL(filter.SQLiteDialect{}, patch.WithChangePredicate())
+	require.NoError(t, err)
+	assert.Contains(t, built.SetClause, `"deleted_at" = NULL`)
+	assert.NotEmpty(t, built.ChangePredicate, "the set is compared")
+	write, err = restored.Apply(storedRow(map[string]any{"deleted_at": nil}))
+	require.NoError(t, err)
+	assert.False(t, write.Changed, "a row holding NULL already")
+	write, err = restored.Apply(storedRow(map[string]any{"deleted_at": stored}))
+	require.NoError(t, err)
+	assert.Equal(t, patch.RowWrite{Values: []any{nil, stored}, Changed: true}, write)
+
+	_, err = patch.ComposePatch(none, patch.WithSetNull("updated_at"), patch.WithAutoTimestamp("updated_at"))
+	require.ErrorContains(t, err, `patch: server column "updated_at" is named twice`)
+}
+
 // Each step takes its own options: composing decides what the update
 // writes, rendering how its SQL reads.
 func TestComposePatch_TakesTheCompositionOptionsAlone(t *testing.T) {
@@ -148,6 +189,82 @@ func TestComposedPatch_ApplyCountsAndStamps(t *testing.T) {
 	require.NoError(t, err)
 	want := patch.RowWrite{Values: []any{"x", "2026-11-27T11:00:00.000000005Z", nil, int64(5)}}
 	assert.Equal(t, want, write, "the name it holds is unchanged; the stamp and counters move regardless")
+}
+
+// Each stamp option adds a column, in the order named: every clocked stamp
+// of one update holds the one instant the clock gave, and a fixed one its
+// own time. A column stamped twice is refused.
+func TestComposedPatch_StampsSeveralColumns(t *testing.T) {
+	at := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	reads := 0
+	clock := func() time.Time {
+		reads++
+		later := at.Add(time.Duration(reads-1) * time.Second)
+		return later
+	}
+	parsed := composeParse(t, `[{"op":"replace","path":"/name","value":"x"}]`)
+	composed, err := patch.ComposePatch(parsed, patch.WithAutoTimestamp("updated_at"), patch.WithAutoTimestampSQL("seen_at", "NOW()"),
+		patch.WithAutoTimestamp("synced_at"), patch.WithTimeFunc(clock))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"name", "updated_at", "seen_at", "synced_at"}, composed.Columns())
+	assert.Equal(t, 1, reads, "the clock is read once for every bound stamp")
+	built, err := composed.SQL(filter.SQLiteDialect{})
+	require.NoError(t, err)
+	assert.Equal(t, `"name" = ?1, "updated_at" = ?2, "seen_at" = NOW(), "synced_at" = ?3`, built.SetClause)
+	assert.Equal(t, []any{"x", "2026-11-27T12:00:00.000000000Z", "2026-11-27T12:00:00.000000000Z"}, built.Args)
+
+	synced := at.Add(-time.Hour)
+	fixed, err := patch.ComposePatch(parsed, patch.WithAutoTimestamp("updated_at"), patch.WithAutoTimestampAt("synced_at", synced), patch.WithTimeFunc(func() time.Time { return at }))
+	require.NoError(t, err)
+	write, err := fixed.Apply(storedRow(map[string]any{"name": "n"}))
+	require.NoError(t, err)
+	assert.Equal(t, []any{"x", "2026-11-27T12:00:00.000000000Z", "2026-11-27T11:00:00.000000000Z"}, write.Values)
+
+	_, err = patch.ComposePatch(parsed, patch.WithAutoTimestamp("updated_at"), patch.WithAutoTimestampSQL("updated_at", "NOW()"))
+	require.ErrorContains(t, err, `patch: server column "updated_at" is named twice`)
+}
+
+// A monotonic stamp is the later of its time and a step past the stamp
+// the row holds, its time for a NULL one, as the SQL dialects render it;
+// a stored stamp that is no timestamp is refused, and so is a step that
+// is not a positive whole number of microseconds.
+func TestComposedPatch_StampsAfterTheStoredStamp(t *testing.T) {
+	at := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	parsed := composeParse(t, `[{"op":"replace","path":"/name","value":"x"}]`)
+	composed, err := patch.ComposePatch(parsed, patch.WithMonotonicTimestamp("updated_at", at, time.Millisecond))
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		name   string
+		stored any
+		want   string
+	}{
+		{"a NULL stamp", nil, "2026-11-27T12:00:00.000000000Z"},
+		{"a stamp more than a step behind", "2026-11-27T11:59:59.000000000Z", "2026-11-27T12:00:00.000000000Z"},
+		{"a stamp less than a step behind", "2026-11-27T11:59:59.999500000Z", "2026-11-27T12:00:00.000500000Z"},
+		{"a stamp at the time", "2026-11-27T12:00:00.000000000Z", "2026-11-27T12:00:00.001000000Z"},
+		{"a stamp ahead of the time", "2026-11-27T12:00:05.000000000Z", "2026-11-27T12:00:05.001000000Z"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			write, err := composed.Apply(storedRow(map[string]any{"name": "n", "updated_at": tc.stored}))
+			require.NoError(t, err)
+			assert.Equal(t, []any{"x", tc.want}, write.Values)
+		})
+	}
+	_, err = composed.Apply(storedRow(map[string]any{"name": "n", "updated_at": "yesterday"}))
+	require.ErrorContains(t, err, "patch: column updated_at: stored stamp: invalid timestamp")
+
+	sqlite, err := composed.SQL(filter.SQLiteDialect{})
+	require.NoError(t, err)
+	assert.Equal(t, `"name" = ?1, "updated_at" = quarry_stamp(?2, "updated_at", 1000)`, sqlite.SetClause)
+	postgres, err := composed.SQL(filter.PostgresDialect{})
+	require.NoError(t, err)
+	assert.Equal(t, `"name" = $1, "updated_at" = GREATEST($2, "updated_at" + INTERVAL '1000 microseconds')`, postgres.SetClause)
+	assert.Equal(t, []any{"x", "2026-11-27T12:00:00.000000000Z"}, postgres.Args)
+
+	for _, step := range []time.Duration{0, -time.Microsecond, 1500 * time.Nanosecond} {
+		_, err := patch.ComposePatch(parsed, patch.WithMonotonicTimestamp("updated_at", at, step))
+		require.ErrorContains(t, err, "not a positive whole number of microseconds", step)
+	}
 }
 
 // Applying an update twice, or to two rows, writes each the same: a member

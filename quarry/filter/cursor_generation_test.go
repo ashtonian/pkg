@@ -55,7 +55,7 @@ func TestDecodeCursorReportsGenerationBeforeMembers(t *testing.T) {
 			require.NoError(t, err)
 
 			_, err = DecodeCursor(tok)
-			var pe *core.ParseError
+			var pe *core.Error
 			require.ErrorAs(t, err, &pe)
 			assert.Equal(t, ECodeInvalidCursor.String(), pe.Code)
 			assert.Equal(t, tt.message, pe.Message)

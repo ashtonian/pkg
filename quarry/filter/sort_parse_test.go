@@ -58,7 +58,7 @@ func TestParseSort_NamesEachFieldOnce(t *testing.T) {
 	for _, param := range []string{"a,-a", "a,a", "-b,+b"} {
 		_, err := filter.ParseSort(schema, param)
 		require.ErrorIs(t, err, filter.ECodeSortFieldNotAllowed, "sort=%q", param)
-		pe, ok := errors.AsType[*core.ParseError](err)
+		pe, ok := errors.AsType[*core.Error](err)
 		require.True(t, ok)
 		assert.Contains(t, pe.Message, "more than once", "sort=%q", param)
 	}

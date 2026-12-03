@@ -8,10 +8,14 @@ scratch=$(mktemp -d)
 trap 'chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
 modules=(quarry quarry/internal/pgxconn quarry/quarrypgx quarry/quarrycrdb quarry/quarrysql quarry/quarrymem)
 quarry_module=github.com/ashtonian/pkg/quarry
+# quarry requires quarry/client, which releases with it at one version, so
+# the proxy serves its archive of the working tree too.
+# check-quarry-client-release.sh validates the client module itself.
+client_module=$quarry_module/client
 (
   cd "$repo_root/tools/modarchive"
   GOWORK=off go run . -out "$scratch/proxy" \
-    -manifest "$repo_root/.release-please-manifest.json" "${modules[@]/#/$repo_root/}"
+    -manifest "$repo_root/.release-please-manifest.json" "${modules[@]/#/$repo_root/}" "$repo_root/quarry/client"
 ) > "$scratch/modules.tsv"
 
 # -trimpath keeps the scratch module cache's path out of build cache keys,
@@ -31,7 +35,7 @@ export QUARRY_PGBOUNCER_TRANSACTION_DSN='' QUARRY_PGBOUNCER_STATEMENT_DSN='' QUA
 export QUARRY_COCKROACH_DSN='' QUARRY_REQUIRE_COCKROACH=''
 
 # The archives describe the working tree, so their sums differ from a
-# published release's; a provider module's go.sum carries none for quarry,
+# published release's; a module's go.sum carries none for quarry's modules,
 # whose release it ships with.
 without_quarry_sums() {
   awk -v prefix="$quarry_module" '$1 != prefix && index($1, prefix "/") != 1 { print }' "$1"
@@ -44,6 +48,9 @@ while IFS=$'\t' read -r module module_version source; do
     exit 1
   fi
   version=$module_version
+  if [[ $module == "$client_module" ]]; then
+    continue
+  fi
   name=${module//\//-}
   echo "quarry-release-check: $module@$version"
   (
@@ -103,15 +110,11 @@ while IFS=$'\t' read -r module module_version source; do
     cp -R "$downloaded" "$scratch/tidy-$name"
     chmod -R u+w "$scratch/tidy-$name"
     cd "$scratch/tidy-$name"
-    if [[ $module == "$quarry_module" ]]; then
-      go mod tidy -diff
-    else
-      without_quarry_sums go.sum > go.sum.tmp
-      mv go.sum.tmp go.sum
-      go mod tidy
-      cmp go.mod "$source/go.mod"
-      diff -u <(without_quarry_sums "$source/go.sum") <(without_quarry_sums go.sum)
-    fi
+    without_quarry_sums go.sum > go.sum.tmp
+    mv go.sum.tmp go.sum
+    go mod tidy
+    cmp go.mod "$source/go.mod"
+    diff -u <(without_quarry_sums "$source/go.sum") <(without_quarry_sums go.sum)
   )
 done < "$scratch/modules.tsv"
 

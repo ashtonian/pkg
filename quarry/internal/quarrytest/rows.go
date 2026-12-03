@@ -12,16 +12,16 @@ import (
 )
 
 // ResourceRows runs st, a statement over r's Columns, on r's provider and
-// scans its rows through r's row contract (Resource.Query).
+// scans its rows through r's row contract (Resource.QueryStatement).
 func ResourceRows[T any](t testing.TB, r *quarry.Resource[T], st quarry.Statement) []T {
 	t.Helper()
-	rows, err := r.Query(t.Context(), st)
+	rows, err := r.QueryStatement(t.Context(), st)
 	require.NoError(t, err, st.SQL)
 	return rows
 }
 
 // Checked runs p's catalog check (Provider.Check), as main runs it once
-// every resource is built and related: the SQL builders type their
+// every resource is bound: the SQL builders type their
 // statements by what it reads, and on CockroachDB refuse a resource whose
 // tables it has not read (quarry.ErrCatalogUnchecked).
 func Checked(t testing.TB, p *quarry.Provider) {

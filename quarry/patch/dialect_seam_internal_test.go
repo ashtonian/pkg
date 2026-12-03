@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -51,6 +52,11 @@ func (providerDialect) ChangedCondition(column, expr string, t core.TypeInfo) (s
 	}
 	changedCondition := "changed(" + column + ", " + expr + ", " + string(t.Type) + ")"
 	return changedCondition, nil
+}
+
+func (providerDialect) MonotonicStamp(column, bound string, step time.Duration) (string, error) {
+	stamp := "monotonic(" + column + ", " + bound + ", " + step.String() + ")"
+	return stamp, nil
 }
 
 func (providerDialect) ChangedDocumentCondition(column, doc string) (string, error) {
@@ -136,6 +142,14 @@ func (providerDialect) RelationRows(_ *core.RelationSchema, owners, values []cor
 	return rows, nil
 }
 
+func (providerDialect) RelationPairRows(_ *core.RelationSchema, pairs []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
+	rows := core.PairRows{Sources: []string{"p.o"}, Targets: []string{"p.v"}, From: " FROM pairs(" + bind(pairs) + ")", Where: []string{"rows_ok"}}
+	if tenant != nil {
+		rows.Tenant = "t." + bind(tenant.Value)
+	}
+	return rows, nil
+}
+
 // seamSchema declares a json column raw, a native array tags, and a
 // document doc whose members a patch writes at any depth.
 func seamSchema(t *testing.T) *PatchSchema {
@@ -208,6 +222,19 @@ func TestBuildPatchSQL_WritesThroughTheDialect(t *testing.T) {
 	}
 }
 
+// TestBuildPatchSQL_StampsThroughTheDialect: a monotonic stamp is the
+// provider's expression over the column's quoted name and its time bound
+// as the column takes it.
+func TestBuildPatchSQL_StampsThroughTheDialect(t *testing.T) {
+	at := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
+	parsed, err := ParseMergePatch([]byte(`{"tags":["x"]}`), seamSchema(t), nil)
+	require.NoError(t, err)
+	res, err := BuildPatchSQL(parsed, providerDialect{}, WithTable("things"), WithMonotonicTimestamp("updated_at", at, time.Millisecond))
+	require.NoError(t, err)
+	assert.Equal(t, `"tags" = assigned(things.tags, ?1), "updated_at" = monotonic("updated_at", assigned(things.updated_at, ?2), 1ms)`, res.SetClause)
+	assert.Equal(t, []any{[]any{"x"}, "2026-11-27T12:00:00.000000000Z"}, res.Args)
+}
+
 // TestBuildPatchSQL_ReportsTheDialectsRefusal: what a provider refuses to
 // write, test or compare is the operation's E2070, naming its path.
 func TestBuildPatchSQL_ReportsTheDialectsRefusal(t *testing.T) {
@@ -225,7 +252,7 @@ func TestBuildPatchSQL_ReportsTheDialectsRefusal(t *testing.T) {
 			require.NoError(t, err)
 			_, err = BuildPatchSQL(parsed, providerDialect{}, WithChangePredicate())
 			require.ErrorIs(t, err, core.CodeOpNotSQLCompilable)
-			var pe *core.ParseError
+			var pe *core.Error
 			require.ErrorAs(t, err, &pe)
 			assert.Equal(t, tc.path, pe.Path)
 			assert.Contains(t, pe.Message, "the provider cannot")
@@ -263,4 +290,32 @@ func TestRenderRelationOp_InsertsThroughTheDialect(t *testing.T) {
 	require.Len(t, stmts, 2)
 	assert.Equal(t, `DELETE FROM "widget_tags" WHERE in(widget_tags.widget_id, ?1) AND "widget_tags"."tenant_id" = ?2 AND not_in(widget_tags.tag_id, ?3)`, stmts[0].SQL)
 	assert.Equal(t, []any{1, tenant, 1}, stmts[0].Args)
+}
+
+// TestRenderRelationPairs_InsertsEveryOwnersOwnTargets renders a create's
+// pairs as one insert from the rows the provider's RelationPairRows reads:
+// each owner with its own targets, normalized, an owner of none paired
+// with nothing, and no statement for no pairs.
+func TestRenderRelationPairs_InsertsEveryOwnersOwnTargets(t *testing.T) {
+	rel := &core.RelationSchema{JoinTable: "widget_tags", SourceColumns: []string{"widget_id"}, TargetColumns: []string{"tag_id"},
+		SourceTypes: []core.TypeInfo{{Type: core.FieldTypeInt, NumberKind: reflect.Int}}, TargetTypes: []core.TypeInfo{{Type: core.FieldTypeUUID}},
+		TenantColumn: "tenant_id"}
+	const tenant = "00000000-0000-0000-0000-000000000101"
+	const red = "00000000-0000-0000-0000-00000000000c"
+	const blue = "00000000-0000-0000-0000-00000000000d"
+	opts := RenderRelationOpOptions{TenantValue: tenant}
+
+	pairs := RelationPairs{Field: "tags", Schema: rel, Owners: []core.Key{{1}, {2}, {3}}, Targets: [][]any{{red, blue}, nil, {"00000000-0000-0000-0000-00000000000C"}}}
+	st, err := RenderRelationPairs(pairs, providerDialect{}, opts)
+	require.NoError(t, err)
+	assert.Equal(t, `INSERT INTO "widget_tags" ("widget_id", "tag_id", "tenant_id") SELECT p.o, p.v, t.?2 FROM pairs(?1) WHERE rows_ok ON CONFLICT DO NOTHING`, st.SQL)
+	want := []core.Key{{int64(1), red}, {int64(1), blue}, {int64(3), red}}
+	assert.Equal(t, []any{want, tenant}, st.Args)
+
+	st, err = RenderRelationPairs(RelationPairs{Field: "tags", Schema: rel, Owners: []core.Key{{1}}, Targets: [][]any{nil}}, providerDialect{}, opts)
+	require.NoError(t, err)
+	assert.Empty(t, st.SQL)
+
+	_, err = RenderRelationPairs(RelationPairs{Field: "tags", Schema: rel, Owners: []core.Key{{1}}, Targets: [][]any{{red}}}, providerDialect{}, RenderRelationOpOptions{})
+	require.ErrorContains(t, err, "tenant-scoped")
 }

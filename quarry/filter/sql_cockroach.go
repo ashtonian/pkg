@@ -245,6 +245,12 @@ type postgresFamily interface {
 	// told it is typed: param itself where the database types it, and an
 	// error where the dialect cannot tell how it must be typed.
 	castArray(f *FieldSchema, param string) (string, error)
+	// keepsText reports whether column of table holds text, which a
+	// document an insert writes to it must reach as its text: where the
+	// database reads the insert's document as JSONB (CockroachDB), which
+	// re-renders a member's text as the column would not keep it
+	// (pgInsertRows).
+	keepsText(table, column string) (bool, error)
 }
 
 func (d CockroachDialect) containmentMaxValues() int {
@@ -742,6 +748,11 @@ func (CockroachDialect) RowLock() string {
 	return rowLock
 }
 
+// EstimateRows is false: CockroachDB's EXPLAIN has no JSON format, and its
+// text plan carries no format promise, so an estimated total counts
+// exactly.
+func (CockroachDialect) EstimateRows(string) (string, bool) { return "", false }
+
 // DecimalValue is PostgresDialect.DecimalValue: CockroachDB reads the same SQL.
 func (d CockroachDialect) DecimalValue(o DecimalOperand) string {
 	decimalValue := pgDecimalValue(d, o)
@@ -802,6 +813,10 @@ func (CockroachDialect) textKey(expr string) string {
 	textKey := pgTextKey(expr)
 	return textKey
 }
+
+// languageSearch is PostgresDialect.languageSearch: CockroachDB reads the
+// same SQL.
+func (CockroachDialect) languageSearch() bool { return true }
 
 // search is PostgresDialect.search: CockroachDB reads the same SQL.
 func (d CockroachDialect) search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error) {
@@ -893,6 +908,13 @@ func (CockroachDialect) ChangedDocumentCondition(column, doc string) (string, er
 	return changedDocumentCondition, nil
 }
 
+// MonotonicStamp is PostgresDialect.MonotonicStamp: CockroachDB reads the
+// same SQL (pgMonotonicStamp).
+func (CockroachDialect) MonotonicStamp(column, bound string, step time.Duration) (string, error) {
+	stamp := pgMonotonicStamp(column, bound, step)
+	return stamp, nil
+}
+
 // MergePatch is PostgresDialect.MergePatch: CockroachDB reads the same SQL.
 func (d CockroachDialect) MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error) {
 	mergePatch, err := pgMergePatch(d, doc, patch, bind)
@@ -957,6 +979,13 @@ func (CockroachDialect) IsObject(doc string, member []string, bind func(any) str
 func (d CockroachDialect) RelationRows(rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
 	relationRows, err := pgRelationRows(d, rel, owners, values, tenant, bind)
 	return relationRows, err
+}
+
+// RelationPairRows is PostgresDialect.RelationPairRows: CockroachDB reads
+// the same SQL.
+func (d CockroachDialect) RelationPairRows(rel *core.RelationSchema, pairs []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
+	pairRows, err := pgRelationPairRows(d, rel, pairs, tenant, bind)
+	return pairRows, err
 }
 
 // KeyOperand is PostgresDialect.KeyOperand: CockroachDB reads the same SQL.

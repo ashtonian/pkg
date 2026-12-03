@@ -41,7 +41,7 @@ func TestParseList_Expand(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := r.Devices.ParseList(tc.query)
-			var pe *core.ParseError
+			var pe *core.Error
 			require.ErrorAs(t, err, &pe)
 			assert.Equal(t, tc.code, pe.Code, pe.Message)
 			assert.Equal(t, tc.value, pe.Details[tc.detail], pe.Message)
@@ -63,14 +63,14 @@ func TestParseList_Expand(t *testing.T) {
 		assert.Equal(t, []string{"commands", "tags"}, req.Expand())
 		assert.Equal(t, []string{"label"}, req.ExpandFields("tags"))
 		_, err = r.Devices.ParseListBody(strings.NewReader(`{"expand":"commands"}`))
-		var pe *core.ParseError
+		var pe *core.Error
 		require.ErrorAs(t, err, &pe)
 		assert.Equal(t, filter.ECodeInvalidListParam.String(), pe.Code)
 	})
 
 	t.Run("a facets request takes no expansion", func(t *testing.T) {
 		_, err := r.Devices.ParseFacets(url.Values{filter.ParamFacets: {"commands"}, filter.ParamExpand: {"commands"}})
-		var pe *core.ParseError
+		var pe *core.Error
 		require.ErrorAs(t, err, &pe)
 		assert.Equal(t, filter.ECodeInvalidListParam.String(), pe.Code)
 	})
@@ -88,10 +88,10 @@ func TestParseList_Expand(t *testing.T) {
 
 // An expansion is declared on a relation that can carry its rows: one
 // grouped by the owner's key, a belongs-to naming its target by key, a
-// positive limit, and a limit only beside Expandable. MaxExpandRows is
-// positive.
-func TestRelate_Expandable(t *testing.T) {
-	commands := quarry.MustNew[quarrytest.RelCommand](onPostgres, "commands", quarry.TenantColumn("tenant_id"))
+// positive limit, and a limit only beside Expandable: the model checks it
+// with no provider. MaxExpandRows is positive.
+func TestRelated_Expandable(t *testing.T) {
+	commands := quarry.MustDefine[quarrytest.RelCommand]("commands", quarry.TenantColumn("tenant_id"))
 	for _, tc := range []struct {
 		name    string
 		rel     quarry.Relation
@@ -104,18 +104,19 @@ func TestRelate_Expandable(t *testing.T) {
 		{"a belongs-to referencing another target column", quarry.BelongsTo(commands, "name", quarry.References("status"), quarry.Expandable()), `quarry: devices: relation "rel": an expansion names a belongs-to's target by its key (id), and the foreign key references status`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			devices := quarry.MustNew[quarrytest.RelDevice](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
-			require.EqualError(t, devices.Relate("rel", tc.rel), tc.wantErr)
+			devices := quarry.MustDefine[quarrytest.RelDevice]("devices", quarry.TenantColumn("tenant_id"))
+			_, err := quarry.NewModel(quarry.Related(devices, "rel", tc.rel))
+			require.EqualError(t, err, tc.wantErr)
 		})
 	}
 	_, err := quarry.New[quarrytest.RelDevice](onPostgres, "devices", quarry.MaxExpandRows(0))
 	require.EqualError(t, err, "quarry: devices: MaxExpandRows 0 is not positive")
 
-	devices := quarry.MustNew[quarrytest.RelDevice](onPostgres, "devices", quarry.TenantColumn("tenant_id"))
-	require.NoError(t, devices.Relate("commands", quarry.HasMany(commands, "device_id", quarry.Expandable())))
+	devices := quarry.MustDefine[quarrytest.RelDevice]("devices", quarry.TenantColumn("tenant_id"))
+	model := quarry.MustModel(quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", quarry.Expandable())))
+	bound := quarrytest.BindModel(t, model, onPostgres)
 	reg := quarry.NewSchemaRegistry()
-	require.NoError(t, quarry.RegisterResource(reg, devices))
-	require.NoError(t, quarry.RegisterResource(reg, commands))
+	require.NoError(t, quarry.RegisterResources(reg, bound))
 	f := reg.SchemaFor("devices").Filter.Fields["commands"]
 	require.NotNil(t, f)
 	assert.True(t, f.Expandable, "the schema document lists the expansion")

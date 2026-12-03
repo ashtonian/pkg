@@ -66,10 +66,15 @@ func TestSettings_DatabaseDefaultsToInMemorySQLite(t *testing.T) {
 	assert.Equal(t, 10*time.Second, settings.DB.SQLite.SettleTimeout)
 	assert.Equal(t, 1, settings.DB.SQLite.MaxOpenConns)
 	assert.Equal(t, 5*time.Second, settings.DB.SQLite.BusyTimeout)
+	assert.Zero(t, settings.DB.SQLite.ReaderMaxOpenConns, "no SQLite reader by default")
+	assert.Empty(t, settings.DB.Postgres.Reader.DSN, "no PostgreSQL reader by default")
+	assert.Empty(t, settings.DB.Cockroach.Reader.DSN, "no CockroachDB reader by default")
 
 	t.Setenv("QUARRY_SERVER_DB_PROVIDER", "postgres")
 	t.Setenv("QUARRY_SERVER_DB_POSTGRES_DSN", "postgres://app@db.example.com/app")
 	t.Setenv("QUARRY_SERVER_DB_POSTGRES_MAX_CONNS", "4")
+	t.Setenv("QUARRY_SERVER_DB_POSTGRES_READER_DSN", "postgres://app@replica.example.com/app")
+	t.Setenv("QUARRY_SERVER_DB_POSTGRES_READER_MAX_CONNS", "20")
 	t.Setenv("QUARRY_SERVER_DB_POSTGRES_COLLATION", "C")
 	settings, err = settingsFrom(t)
 	require.NoError(t, err)
@@ -82,6 +87,9 @@ func TestSettings_DatabaseDefaultsToInMemorySQLite(t *testing.T) {
 	assert.Equal(t, "C", settings.DB.Postgres.Collation)
 	assert.Equal(t, time.Hour, settings.DB.Postgres.MaxConnLifetime)
 	assert.Equal(t, 5*time.Minute, settings.DB.Postgres.MaxConnLifetimeJitter)
+	assert.Equal(t, "postgres://app@replica.example.com/app", settings.DB.Postgres.Reader.DSN)
+	assert.Equal(t, int32(20), settings.DB.Postgres.Reader.MaxConns, "the reader's limits are its own")
+	assert.Equal(t, time.Hour, settings.DB.Postgres.Reader.MaxConnLifetime, "a reader's limits default as the writer's do")
 	assert.Equal(t, 100_000, settings.DB.Memory.MaxRows)
 
 	t.Setenv("QUARRY_SERVER_DB_PROVIDER", "memory")
@@ -176,6 +184,7 @@ func TestSettings_AReloadChangesTheLogLevelLive(t *testing.T) {
 func TestLogStart_WritesTheStartupEntryPastTheLevel(t *testing.T) {
 	t.Setenv("QUARRY_SERVER_DB_SQLITE_DSN", "file:products.db?mode=rwc&password-like=hunter2")
 	t.Setenv("QUARRY_SERVER_DB_POSTGRES_DSN", "postgres://app:hunter3@db.example.com/app")
+	t.Setenv("QUARRY_SERVER_DB_COCKROACHDB_READER_DSN", "cockroach://app:hunter4@replica.example.com/app")
 	settings, err := settingsFrom(t, "--request-timeout=7s")
 	require.NoError(t, err)
 	var logs bytes.Buffer
@@ -201,4 +210,5 @@ func TestLogStart_WritesTheStartupEntryPastTheLevel(t *testing.T) {
 	assert.Equal(t, "sqlite", db["provider"])
 	assert.NotContains(t, logs.String(), "hunter2", "the SQLite DSN is redacted")
 	assert.NotContains(t, logs.String(), "hunter3", "the PostgreSQL DSN is redacted")
+	assert.NotContains(t, logs.String(), "hunter4", "a reader's DSN is redacted")
 }

@@ -82,6 +82,7 @@ func TestFunctions(t *testing.T) {
 	assert.Equal(t, []string{
 		quarrysql.DecimalFunc, quarrysql.DecimalKeyFunc, quarrysql.DecimalFloat32Func, quarrysql.NetworkKeyFunc, quarrysql.IntervalKeyFunc,
 		quarrysql.GeoNearFunc, quarrysql.GeoInBoxFunc, quarrysql.GeoCoveredByFunc, quarrysql.CanonicalFunc,
+		quarrysql.FoldFunc, quarrysql.StampFunc,
 	}, names)
 
 	fns := quarrysql.Functions()
@@ -92,6 +93,39 @@ func TestFunctions(t *testing.T) {
 	got, err := quarrysql.Functions()[0].Call([]driver.Value{"1.50"})
 	require.NoError(t, err)
 	assert.Equal(t, "1.5", got)
+}
+
+// quarry_stamp is the later of the stamp's time and the stored stamp plus
+// the step, the time for a NULL one, reading a BLOB as text; a stored
+// stamp that is no RFC 3339 text and a step that is no positive INTEGER
+// fail the statement.
+func TestStamp(t *testing.T) {
+	const at = "2026-12-01T12:00:00.000000000Z"
+	for _, tc := range []struct {
+		name   string
+		stored driver.Value
+		step   driver.Value
+		want   driver.Value
+		err    string
+	}{
+		{name: "a NULL stamp", stored: nil, step: int64(1), want: at},
+		{name: "a stamp behind the time", stored: "2026-12-01T11:00:00.000000000Z", step: int64(1), want: at},
+		{name: "a stamp at the time", stored: at, step: int64(1), want: "2026-12-01T12:00:00.000001000Z"},
+		{name: "a BLOB stamp ahead of the time", stored: []byte("2026-12-01T13:00:00.000000000Z"), step: int64(1000), want: "2026-12-01T13:00:00.001000000Z"},
+		{name: "SQLite's own text", stored: "2026-12-01 12:00:00", step: int64(1), err: "quarry_stamp: stored stamp: invalid timestamp, expected RFC 3339"},
+		{name: "a zero step", stored: at, step: int64(0), err: "quarry_stamp: step 0 is not a positive number of microseconds"},
+		{name: "a REAL step", stored: at, step: 1.5, err: "quarry_stamp: step 1.5 is not a positive number of microseconds"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := quarrysql.Stamp(at, tc.stored, tc.step)
+			if tc.err != "" {
+				require.EqualError(t, err, tc.err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
 }
 
 // A constructed driver without RegisterOn has none of the functions.
@@ -286,6 +320,30 @@ func TestIntervalKey(t *testing.T) {
 		"parse_interval_key('infinity') IS NULL",
 		"parse_interval_key(x'01') IS NULL",
 		"parse_interval_key(30) IS NULL",
+	} {
+		for _, d := range databases(t) {
+			var holds bool
+			require.NoError(t, d.db.QueryRowContext(t.Context(), "SELECT "+expr).Scan(&holds), d.name, expr)
+			assert.True(t, holds, d.name, expr)
+		}
+	}
+}
+
+// quarry_fold lower-cases text, and a BLOB read as text, by Unicode's
+// simple mapping, one code point to one, keeping each byte that is not
+// UTF-8; NULL stays NULL and a number is returned as it is.
+func TestFold(t *testing.T) {
+	for _, expr := range []string{
+		"quarry_fold('ÉCLAIR') = 'éclair'",
+		"quarry_fold('İSTANBUL') = 'istanbul'",
+		"quarry_fold('ΟΔΟΣ') = 'οδοσ'",
+		"quarry_fold('STRAẞE') = 'straße'",
+		"quarry_fold('ſ') = 'ſ'",
+		"quarry_fold(x'C389') = 'é'",
+		"hex(quarry_fold(x'41FF')) = '61FF'",
+		"quarry_fold(NULL) IS NULL",
+		"typeof(quarry_fold(10)) = 'integer' AND quarry_fold(10) = 10",
+		"typeof(quarry_fold(1.5)) = 'real'",
 	} {
 		for _, d := range databases(t) {
 			var holds bool

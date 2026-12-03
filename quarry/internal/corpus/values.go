@@ -438,7 +438,7 @@ func sqlTextValuesSQL(t *testing.T, engine Engine) {
 			quarrytest.Checked(t, resource.Provider())
 			update, err := resource.BuildUpdate(patch, quarry.ByID("b"), quarry.Scope{})
 			require.NoError(t, err)
-			updated = quarrytest.ResourceRows(t, resource, update.Owner)
+			updated = planOwnerRows(t, db, resource, update)
 		}
 		require.Len(t, updated, 1)
 		wire, err = json.Marshal(updated[0])

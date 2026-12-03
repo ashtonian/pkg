@@ -174,7 +174,8 @@ type listConfig struct {
 	maxLimit    int
 	policy      *PolicyConstraints
 	now         time.Time
-	withCount   bool
+	total       Total
+	countUpTo   int64
 	facetFields []string
 	searchQuery string
 	startParam  int
@@ -239,9 +240,40 @@ func ListNow(now time.Time) ListOption {
 	return listOption
 }
 
-// ListWithCount enables COUNT(*) query generation.
-func ListWithCount(enable bool) ListOption {
-	listOption := func(c *listConfig) { c.withCount = enable }
+// Total is how a list counts the population it matches: not at all
+// (TotalNone), every row (TotalExact), or by the database planner's
+// estimate where the dialect has one (TotalEstimated, Dialect.EstimateRows),
+// which a provider replaces with the exact count below its threshold.
+type Total string
+
+// The totals a list asks for; the include_total parameter names the last
+// two.
+const (
+	TotalNone      Total = ""
+	TotalExact     Total = "exact"
+	TotalEstimated Total = "estimated"
+)
+
+// Known reports whether t is one of the totals: none, exact or estimated.
+func (t Total) Known() bool {
+	known := t == TotalNone || t == TotalExact || t == TotalEstimated
+	return known
+}
+
+// ListWithTotal asks for the population's total: CountSQL, and for
+// TotalEstimated on a dialect that estimates, EstimateSQL beside it.
+func ListWithTotal(t Total) ListOption {
+	listOption := func(c *listConfig) { c.total = t }
+	return listOption
+}
+
+// ListCountUpTo bounds the total at n: CountSQL reads at most n rows of the
+// matched population, so a population of n rows or more counts n, and a
+// count of a large population costs at most n rows. It needs an exact
+// total (TotalExact), which no estimate stands in for; an n below 1 is an
+// error.
+func ListCountUpTo(n int64) ListOption {
+	listOption := func(c *listConfig) { c.countUpTo = n }
 	return listOption
 }
 
@@ -298,6 +330,12 @@ type ListResult struct {
 	Cursor    CursorPlan
 	CountSQL  string
 	CountArgs []any
+	// EstimateSQL reads the planner's estimate of the population CountSQL
+	// counts, the rows of the same WHERE bound to EstimateArgs, when the
+	// list asks for TotalEstimated and the dialect estimates
+	// (Dialect.EstimateRows); empty otherwise.
+	EstimateSQL  string
+	EstimateArgs []any
 	// Facets is the single CTE + UNION ALL facet query (see BuildFacetQuery)
 	// when ListFacets was requested; scan its rows with ScanFacetUnion.
 	Facets *FacetQuery
@@ -321,10 +359,13 @@ type ComposedList struct {
 	keys []CursorKey
 	// token is the decoded cursor, validated against keys; nil for a first
 	// page.
-	token      *PageToken
-	limit      int
-	search     string
-	count      bool
+	token  *PageToken
+	limit  int
+	search string
+	total  Total
+	// countUpTo is the most rows the count reads (ListCountUpTo); 0 counts
+	// every row.
+	countUpTo  int64
 	facets     []string
 	scope      RelationScope
 	tenancy    relationScope
@@ -375,7 +416,17 @@ func (c *ComposedList) SearchSchema() *SearchSchema { return c.query.searchSchem
 
 // Count reports whether the request counts the matched population: the
 // rows its filter and search select, with no cursor.
-func (c *ComposedList) Count() bool { return c.count }
+func (c *ComposedList) Count() bool {
+	counts := c.total != TotalNone
+	return counts
+}
+
+// Total is how the request counts the matched population.
+func (c *ComposedList) Total() Total { return c.total }
+
+// CountUpTo is the most rows the count reads (ListCountUpTo): a
+// population of more counts this many. 0 counts every row.
+func (c *ComposedList) CountUpTo() int64 { return c.countUpTo }
 
 // Facets are the fields the request counts the matched population by.
 func (c *ComposedList) Facets() []string {
@@ -424,6 +475,14 @@ func (lq *ListQuery) Compose(opts ...ListOption) (*ComposedList, error) {
 	}
 	if cfg.limit > cfg.maxLimit {
 		cfg.limit = cfg.maxLimit
+	}
+	if !cfg.total.Known() {
+		err := fmt.Errorf("composing a list: total %q is none of %q and %q", cfg.total, TotalExact, TotalEstimated)
+		return nil, err
+	}
+	if cfg.countUpTo != 0 && (cfg.countUpTo < 1 || cfg.total != TotalExact) {
+		err := fmt.Errorf("composing a list: a count up to %d: the bound must be at least 1, on an exact total, not %q", cfg.countUpTo, cfg.total)
+		return nil, err
 	}
 
 	now := cfg.now
@@ -477,7 +536,7 @@ func (lq *ListQuery) Compose(opts ...ListOption) (*ComposedList, error) {
 
 	c := &ComposedList{
 		query: lq, ast: ast, sort: sortResult, keys: keys, limit: cfg.limit,
-		search: cfg.searchQuery, count: cfg.withCount, facets: slices.Clone(cfg.facetFields),
+		search: cfg.searchQuery, total: cfg.total, countUpTo: cfg.countUpTo, facets: slices.Clone(cfg.facetFields),
 		tenancy: cfg.scope, related: related, now: now, startParam: cfg.startParam,
 	}
 	c.scope = RelationScope{Tenant: cfg.scope.tenant, RowTenant: cfg.scope.row.column, Unscoped: cfg.scope.unscoped, Related: related.byTable, Now: related.now}
@@ -605,7 +664,7 @@ func (c *ComposedList) Compile(d Dialect) (*ListResult, error) {
 	// total and the facet counts describe. These are standalone queries
 	// with their own arguments, independent of the main fragment's offset.
 	population := filterSQL
-	if c.startParam != 0 && (c.count || len(c.facets) > 0) {
+	if c.startParam != 0 && (c.Count() || len(c.facets) > 0) {
 		populationBuilder := *builder
 		populationBuilder.startParam = 0
 		population, err = populationBuilder.build(c.ast, exprs)
@@ -618,11 +677,24 @@ func (c *ComposedList) Compile(d Dialect) (*ListResult, error) {
 		return nil, err
 	}
 
-	if c.count {
+	if c.Count() {
 		// Relation predicates are correlated EXISTS, so no join multiplies
 		// owner rows and a plain COUNT(*) is exact.
-		result.CountSQL = "SELECT COUNT(*) FROM " + d.QuoteIdent(lq.filterSchema.Name) + " WHERE " + popWhere
+		population := d.QuoteIdent(lq.filterSchema.Name) + " WHERE " + popWhere
+		result.CountSQL = "SELECT COUNT(*) FROM " + population
+		if c.countUpTo > 0 {
+			// The derived table stops reading at the bound, where a
+			// COUNT(*) of the population would read every row it matches.
+			result.CountSQL = fmt.Sprintf("SELECT COUNT(*) FROM (SELECT 1 FROM %s LIMIT %d) AS bounded", population, c.countUpTo)
+		}
 		result.CountArgs = slices.Clone(popArgs)
+		// The estimate reads the rows' plan, not the count's: a COUNT(*)
+		// plan's top node is its aggregate, whose estimate is one row.
+		estimate, estimates := d.EstimateRows("SELECT 1 FROM " + population)
+		if c.total == TotalEstimated && estimates {
+			result.EstimateSQL = estimate
+			result.EstimateArgs = slices.Clone(popArgs)
+		}
 	}
 
 	if len(c.facets) > 0 {

@@ -74,13 +74,17 @@ func loadReserved(t *testing.T, b sqlBackend, db *sql.DB) {
 
 func reservedUsers(t *testing.T, p *quarry.Provider) *quarry.Resource[reservedUser] {
 	t.Helper()
-	users := quarry.MustNew[reservedUser](p, "user", quarry.TenantColumn("tenant_id"))
-	checks := quarry.MustNew[reservedCheck](p, "check", quarry.TenantColumn("tenant_id"))
-	tables := quarry.MustNew[reservedTable](p, "table", quarry.TenantColumn("tenant_id"))
-	users.MustRelate("checks", quarry.HasMany(checks, "user", quarry.Indexed()))
-	users.MustRelate("tables", quarry.ManyToMany(tables,
-		quarry.Junction{Table: "grant", Source: []string{"user"}, Target: []string{"table"}, Tenant: "tenant_id"},
-		quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Writable()))
+	usersDef := quarry.MustDefine[reservedUser]("user", quarry.TenantColumn("tenant_id"))
+	checks := quarry.MustDefine[reservedCheck]("check", quarry.TenantColumn("tenant_id"))
+	tables := quarry.MustDefine[reservedTable]("table", quarry.TenantColumn("tenant_id"))
+	model := quarry.MustModel(
+		quarry.Related(usersDef, "checks", quarry.HasMany(checks, "user", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))),
+		quarry.Related(usersDef, "tables", quarry.ManyToMany(tables,
+			quarry.Junction{Table: "grant", Source: []string{"user"}, Target: []string{"table"}, Tenant: "tenant_id"},
+			quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Writable())),
+	)
+	bound := quarrytest.BindModel(t, model, p)
+	users := quarry.Of(bound, usersDef)
 	return users
 }
 
@@ -109,7 +113,7 @@ func runReservedIdentifiers(t *testing.T, b sqlBackend) {
 			filter.ParamFilter:       {`{"group":{"$in":["alpha","beta"]},"createdAt":{"$ne":"2026-01-09"},"order":{"$gt":0}}`},
 			filter.ParamSort:         {"-order"},
 			filter.ParamPageSize:     {"2"},
-			filter.ParamIncludeTotal: {"true"},
+			filter.ParamIncludeTotal: {"exact"},
 		}
 		first := list(q)
 		assert.Equal(t, []int64{1, 3}, ids(first))
@@ -128,14 +132,7 @@ func runReservedIdentifiers(t *testing.T, b sqlBackend) {
 	})
 
 	t.Run("searches and facets", func(t *testing.T) {
-		if !b.supports(Search) {
-			req, err := users.ParseList(url.Values{filter.ParamSearch: {"alpha"}})
-			require.NoError(t, err)
-			_, err = users.List(t.Context(), req, quarry.Scope{Tenant: "1"})
-			require.ErrorIs(t, err, quarry.ErrUnsupported, "the memory provider does not search")
-		} else {
-			assert.Equal(t, []int64{2, 3}, ids(list(url.Values{filter.ParamSearch: {"alpha"}, filter.ParamSort: {"id"}})))
-		}
+		assert.Equal(t, []int64{2, 3}, ids(list(url.Values{filter.ParamSearch: {"alpha"}, filter.ParamSort: {"id"}})))
 
 		counts := map[string]int64{}
 		for field, buckets := range list(url.Values{filter.ParamFacets: {"group,tables"}}).Facets {
@@ -205,7 +202,7 @@ func runReservedIdentifiers(t *testing.T, b sqlBackend) {
 			require.NoError(t, err)
 			rows = append(rows, quarry.RowUpdate{Key: quarry.Key{u.id}, Patch: parsed})
 		}
-		res, err := users.UpdateBatch(t.Context(), rows, quarry.Scope{Tenant: "1"}, quarry.UpdateBatchLimits{}, quarry.SkipUnchanged())
+		res, err := users.UpdateBatch(t.Context(), rows, quarry.Scope{Tenant: "1"}, quarry.SkipUnchanged())
 		require.NoError(t, err)
 		assert.Len(t, res.Changed, 2)
 		assert.Empty(t, res.Unchanged)

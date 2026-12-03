@@ -78,7 +78,7 @@ func TestListPartial_SelectsTheMasksColumns(t *testing.T) {
 		{"no mask", "", `"products"."id", "products"."tenant_id", "products"."name", "products"."category", "products"."price", "products"."sizes", "products"."deleted_at"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			q := url.Values{filter.ParamSort: {"-price"}, filter.ParamInclude: {"labels"}, filter.ParamIncludeTotal: {"true"}}
+			q := url.Values{filter.ParamSort: {"-price"}, filter.ParamInclude: {"labels"}, filter.ParamIncludeTotal: {"exact"}}
 			if tc.fields != "" {
 				q.Set(filter.ParamFields, tc.fields)
 			}

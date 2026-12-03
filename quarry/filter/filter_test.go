@@ -288,7 +288,7 @@ func TestFlatParamFields(t *testing.T) {
 
 func TestQueryParamParser_IgnoresReserved(t *testing.T) {
 	qp := queryParams(t, testSchema())
-	ast, err := qp.Parse(url.Values{"sort": {"-name"}, "page_size": {"10"}, "cursor": {"abc"}, "include_total": {"true"}, "filter": {"{}"}})
+	ast, err := qp.Parse(url.Values{"sort": {"-name"}, "page_size": {"10"}, "cursor": {"abc"}, "include_total": {"exact"}, "filter": {"{}"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -327,7 +327,7 @@ func TestListQuery_WithCount(t *testing.T) {
 	lq := mustListQuery(t, testSchema(), nil, filter.PostgresDialect{})
 	result, err := lq.Build(
 		filter.ListFilter(`{"status":"active"}`),
-		filter.ListWithCount(true),
+		filter.ListWithTotal(filter.TotalExact),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -343,44 +343,113 @@ func TestListQuery_WithCount(t *testing.T) {
 	}
 }
 
+// An estimated total plans the rows behind the count, with the count's
+// arguments, on the dialect that estimates; every dialect builds the count
+// it falls back to, and an exact total builds no estimate.
+func TestListQuery_WithTotal(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		dialect  filter.Dialect
+		total    filter.Total
+		estimate string
+	}{
+		{name: "postgres estimated", dialect: filter.PostgresDialect{}, total: filter.TotalEstimated, estimate: `EXPLAIN (FORMAT JSON) SELECT 1 FROM "items" WHERE `},
+		{name: "postgres exact", dialect: filter.PostgresDialect{}, total: filter.TotalExact},
+		{name: "cockroach estimated", dialect: filter.CockroachDialect{}, total: filter.TotalEstimated},
+		{name: "sqlite estimated", dialect: filter.SQLiteDialect{}, total: filter.TotalEstimated},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			lq := mustListQuery(t, testSchema(), nil, tt.dialect)
+			result, err := lq.Build(filter.ListFilter(`{"status":"active"}`), filter.ListWithTotal(tt.total))
+			require.NoError(t, err)
+			assert.Contains(t, result.CountSQL, "SELECT COUNT(*)")
+			require.Len(t, result.CountArgs, 1)
+			if tt.estimate == "" {
+				assert.Empty(t, result.EstimateSQL)
+				assert.Empty(t, result.EstimateArgs)
+				return
+			}
+			countWhere := strings.TrimPrefix(result.CountSQL, `SELECT COUNT(*) FROM "items" WHERE `)
+			assert.Equal(t, tt.estimate+countWhere, result.EstimateSQL)
+			assert.Equal(t, result.CountArgs, result.EstimateArgs)
+		})
+	}
+}
+
+// A total that is none of the three is refused, not read as none.
+func TestListQuery_RefusesAnUnknownTotal(t *testing.T) {
+	lq := mustListQuery(t, testSchema(), nil, filter.PostgresDialect{})
+	_, err := lq.Build(filter.ListWithTotal("true"))
+	assert.ErrorContains(t, err, `total "true" is none of "exact" and "estimated"`)
+}
+
+// A count bounded at n reads at most n rows of the population, under the
+// count's WHERE and arguments, and estimates nothing; the bound needs an
+// exact total and is at least 1.
+func TestListQuery_CountUpTo(t *testing.T) {
+	lq := mustListQuery(t, testSchema(), nil, filter.PostgresDialect{})
+	result, err := lq.Build(filter.ListFilter(`{"status":"active"}`), filter.ListWithTotal(filter.TotalExact), filter.ListCountUpTo(5))
+	require.NoError(t, err)
+	assert.Equal(t, `SELECT COUNT(*) FROM (SELECT 1 FROM "items" WHERE "items"."status" = $1 LIMIT 5) AS bounded`, result.CountSQL)
+	assert.Equal(t, []any{"active"}, result.CountArgs)
+	assert.Empty(t, result.EstimateSQL)
+
+	for _, tt := range []struct {
+		name  string
+		total filter.Total
+		upTo  int64
+	}{
+		{"no total", filter.TotalNone, 5},
+		{"an estimated total", filter.TotalEstimated, 5},
+		{"a bound of 0 is none", filter.TotalExact, 0},
+		{"a negative bound", filter.TotalExact, -1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := lq.Build(filter.ListWithTotal(tt.total), filter.ListCountUpTo(tt.upTo))
+			if tt.upTo == 0 {
+				require.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, "a count up to")
+		})
+	}
+}
+
 func testSearchSchema() *filter.SearchSchema {
 	searchSchema := &filter.SearchSchema{
 		Fields: []filter.SearchField{
 			{Name: "name", Table: "items", Column: "name"},
 		},
-		Language: "english",
 	}
 	return searchSchema
 }
 
+// WHERE ANDs the search onto the filter, its argument bound last, and the
+// count reads the same population, in either search mode.
 func TestListQuery_WithSearch(t *testing.T) {
-	lq := mustListQuery(t, testSchema(), nil, filter.PostgresDialect{}).
-		WithSearchSchema(testSearchSchema())
-	result, err := lq.Build(
-		filter.ListFilter(`{"status":"active"}`),
-		filter.ListSearch("thermostat"),
-		filter.ListWithCount(true),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// WHERE composes the filter AND the full-text search predicate.
-	if !strings.Contains(result.Where, "to_tsvector") || !strings.Contains(result.Where, "plainto_tsquery") {
-		t.Errorf("expected FTS predicate in WHERE, got %q", result.Where)
-	}
-	// Args: 1 filter (status) + 1 search (query), search last.
-	if len(result.Args) != 2 {
-		t.Fatalf("expected 2 args (filter + search), got %d: %v", len(result.Args), result.Args)
-	}
-	if result.Args[1] != "thermostat" {
-		t.Errorf("expected search query as last arg, got %v", result.Args[1])
-	}
-	// The count also folds in the search so the total matches the page set.
-	if !strings.Contains(result.CountSQL, "to_tsvector") {
-		t.Errorf("expected search in CountSQL, got %q", result.CountSQL)
-	}
-	if len(result.CountArgs) != 2 {
-		t.Errorf("expected 2 count args (filter + search), got %d", len(result.CountArgs))
+	for _, tt := range []struct {
+		name, language, predicate string
+		arg                       any
+	}{
+		{name: "substring", predicate: `"items"."name" ILIKE $2 ESCAPE '\'`, arg: "%thermostat%"},
+		{name: "language", language: "english", predicate: `to_tsvector('english', coalesce("items"."name", '')) @@ plainto_tsquery('english', $2)`, arg: "thermostat"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			search := testSearchSchema()
+			search.Language = tt.language
+			lq := mustListQuery(t, testSchema(), nil, filter.PostgresDialect{}).WithSearchSchema(search)
+			result, err := lq.Build(
+				filter.ListFilter(`{"status":"active"}`),
+				filter.ListSearch("thermostat"),
+				filter.ListWithTotal(filter.TotalExact),
+			)
+			require.NoError(t, err)
+			assert.Contains(t, result.Where, tt.predicate)
+			require.Len(t, result.Args, 2)
+			assert.Equal(t, tt.arg, result.Args[1])
+			assert.Contains(t, result.CountSQL, tt.predicate)
+			assert.Len(t, result.CountArgs, 2)
+		})
 	}
 }
 
@@ -391,7 +460,7 @@ func TestListQuery_SearchEmptyNoOp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(result.Where, "to_tsvector") {
+	if strings.Contains(result.Where, "ILIKE") {
 		t.Errorf("empty search must not add a predicate, got %q", result.Where)
 	}
 }
@@ -513,7 +582,7 @@ func TestNewPage_HasMore(t *testing.T) {
 func TestGenerateFilterSchema(t *testing.T) {
 	type Device struct {
 		ID     string `json:"id"     quarry:"filter" filter_ops:"eq,in" indexed:"true"`
-		Name   string `json:"name"   quarry:"filter" filter_ops:"eq,like" label:"Device Name" group:"basics" order:"1"`
+		Name   string `json:"name"   quarry:"filter" filter_ops:"eq,like" label:"Device Name"`
 		Status string `json:"status" quarry:"filter,facet" filter_ops:"eq" facet:"terms" enum:"active,offline"`
 	}
 	gen := core.NewSchemaGenerator()
@@ -531,9 +600,6 @@ func TestGenerateFilterSchema(t *testing.T) {
 	nameField := schema.Fields["name"]
 	if nameField.Label != "Device Name" {
 		t.Errorf("expected label 'Device Name', got %q", nameField.Label)
-	}
-	if nameField.Group != "basics" {
-		t.Errorf("expected group 'basics', got %q", nameField.Group)
 	}
 	statusField := schema.Fields["status"]
 	if !statusField.Facetable {
@@ -580,20 +646,41 @@ func TestGenerateSearchSchema(t *testing.T) {
 	}
 }
 
-// The text search configuration is a generator option, checked when the
-// schema is generated.
-func TestGenerateSearchSchema_Language(t *testing.T) {
+// A generated schema searches by substring; a Language, which stemmed
+// search writes into SQL, is held to a (schema-qualified) identifier.
+func TestGenerateSearchSchema_SearchesBySubstring(t *testing.T) {
 	type Device struct {
 		Name string `json:"name" quarry:"search"`
 	}
 	ss, err := filter.GenerateSearchSchema[Device](core.NewSchemaGenerator())
 	require.NoError(t, err)
-	assert.Equal(t, "english", ss.Language)
-	ss, err = filter.GenerateSearchSchema[Device](core.NewSchemaGenerator(core.WithSearchLanguage("pg_catalog.simple")))
-	require.NoError(t, err)
-	assert.Equal(t, "pg_catalog.simple", ss.Language)
-	_, err = filter.GenerateSearchSchema[Device](core.NewSchemaGenerator(core.WithSearchLanguage("english') OR (1=1")))
-	assert.ErrorContains(t, err, "is not a text search configuration name")
+	assert.Empty(t, ss.Language)
+	assert.Equal(t, filter.SearchModeSubstring, ss.Mode())
+	ss.Language = "english"
+	assert.Equal(t, filter.SearchModeLanguage, ss.Mode())
+}
+
+func TestCheckSearchLanguage(t *testing.T) {
+	tests := []struct {
+		lang string
+		ok   bool
+	}{
+		{lang: "english", ok: true},
+		{lang: "pg_catalog.simple", ok: true},
+		{lang: "english') OR (1=1", ok: false},
+		{lang: "a.b.c", ok: false},
+		{lang: "", ok: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.lang, func(t *testing.T) {
+			err := filter.CheckSearchLanguage(tt.lang)
+			if tt.ok {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, "is not a text search configuration name")
+		})
+	}
 }
 
 // Only text is searchable: a JSON document tagged search would compile to
@@ -695,16 +782,16 @@ func TestSQLBuilder_NegativeStartParam(t *testing.T) {
 			for _, a := range []*filter.FilterAST{ast, nil} {
 				_, err := filter.NewSQLBuilder(testSchema(), d, filter.WithStartParam(-1)).Build(a)
 				require.ErrorContains(t, err, "start parameter -1 is negative")
-				_, isParseError := errors.AsType[*core.ParseError](err)
-				assert.False(t, isParseError)
+				_, isCodedError := errors.AsType[*core.Error](err)
+				assert.False(t, isCodedError)
 			}
 
 			lq, err := filter.NewListQuery(testSchema(), nil, d)
 			require.NoError(t, err)
 			_, err = lq.Build(filter.ListFilterAST(ast), filter.ListStartParam(-1))
 			require.ErrorContains(t, err, "start parameter -1 is negative")
-			_, isParseError := errors.AsType[*core.ParseError](err)
-			assert.False(t, isParseError)
+			_, isCodedError := errors.AsType[*core.Error](err)
+			assert.False(t, isCodedError)
 		})
 	}
 }
@@ -765,7 +852,7 @@ func TestQueryParamParser_RefusesUnknownParameters(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ast, err := queryParams(t, testSchema(), tc.opts...).Parse(tc.params)
 			if tc.code != "" {
-				var pe *core.ParseError
+				var pe *core.Error
 				require.ErrorAs(t, err, &pe)
 				assert.Equal(t, tc.code, pe.Code)
 				return
@@ -834,25 +921,5 @@ func TestFilterParser_IntAcceptsWholeFloat(t *testing.T) {
 	}
 	if ast.Root == nil {
 		t.Fatal("expected non-nil root")
-	}
-}
-
-// --- Immutable Tag Tests ---
-
-func TestGenerateFilterSchema_Immutable(t *testing.T) {
-	type Entity struct {
-		ID   string `json:"id"   quarry:"filter" filter_ops:"eq" immutable:"true"`
-		Name string `json:"name" quarry:"filter" filter_ops:"eq"`
-	}
-	gen := core.NewSchemaGenerator()
-	schema, err := filter.GenerateFilterSchema[Entity](gen)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !schema.Fields["id"].Immutable {
-		t.Error("expected id to be immutable")
-	}
-	if schema.Fields["name"].Immutable {
-		t.Error("expected name to NOT be immutable")
 	}
 }

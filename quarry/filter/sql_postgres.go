@@ -498,29 +498,39 @@ func pgFloatParam(f float64, bind func(any) string) string {
 
 // pgTextArray is value, a list of elem values, as the array literal
 // (pgArray) a parameter of the column's array type reads: each element's
-// text (pgValueText). No element type has a text for NULL, so a NULL
-// element is an error.
+// text (pgArrayTexts).
 func pgTextArray(elem core.TypeInfo, value any) (string, error) {
+	texts, err := pgArrayTexts(elem, value)
+	if err != nil {
+		return "", err
+	}
+	literal := pgArray(texts)
+	return literal, nil
+}
+
+// pgArrayTexts are the elements of value, a list of elem values, each as
+// its text (pgValueText). No element type has a text for NULL, so a NULL
+// element is an error.
+func pgArrayTexts(elem core.TypeInfo, value any) ([]string, error) {
 	items, ok := core.AnySlice(value)
 	if !ok {
 		err := fmt.Errorf("an array column requires an array value, got %s", gowalker.TypeText(reflect.TypeOf(value)))
-		return "", err
+		return nil, err
 	}
 	texts := make([]string, len(items))
 	for i, v := range items {
 		text, present, err := pgValueText(elem, v)
 		if err != nil {
 			err = fmt.Errorf("array element %d: %w", i, err)
-			return "", err
+			return nil, err
 		}
 		if !present {
 			err = fmt.Errorf("array element %d is NULL, which a %s array parameter cannot hold", i, elem.Type)
-			return "", err
+			return nil, err
 		}
 		texts[i] = text
 	}
-	literal := pgArray(texts)
-	return literal, nil
+	return texts, nil
 }
 
 // pgArray is texts as one array literal, written as PostgreSQL writes an
@@ -805,6 +815,13 @@ func (PostgresDialect) RowLock() string {
 }
 
 func pgRowLock() string { return " FOR UPDATE" }
+
+// EstimateRows is EXPLAIN (FORMAT JSON) of query, which plans it with its
+// bound values without running it.
+func (PostgresDialect) EstimateRows(query string) (string, bool) {
+	explain := "EXPLAIN (FORMAT JSON) " + query
+	return explain, true
+}
 
 // ReadColumn reads network and interval values as text, since pgx scans
 // their binary encoding into no string: an inet in its display form (abbrev
@@ -1216,13 +1233,22 @@ func pgTextKey(expr string) string {
 	return textKey
 }
 
-// search matches the fields' text search vector against the query's.
+// languageSearch is true: search renders SearchModeLanguage.
+func (PostgresDialect) languageSearch() bool { return true }
+
+// search matches each field as `$ilike` does, or the fields' text search
+// vector against the query's under the schema's Language.
 func (d PostgresDialect) search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error) {
 	search, err := pgSearch(d, schema, query, startIdx)
 	return search, err
 }
 
 func pgSearch(d postgresFamily, schema *SearchSchema, query string, startIdx int) (*searchCondition, error) {
-	search, err := buildPostgresSearch(schema, d, query, startIdx)
-	return search, err
+	mode := schema.Mode()
+	if mode == SearchModeLanguage {
+		search, err := buildLanguageSearch(schema, d, query, startIdx)
+		return search, err
+	}
+	search := buildFoldedLikeSearch(schema, d, query, startIdx)
+	return search, nil
 }

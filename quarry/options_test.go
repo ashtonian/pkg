@@ -314,11 +314,11 @@ func TestLimitsThreadThroughResource(t *testing.T) {
 	})
 }
 
-// TestClockThreadsThroughResource asserts core.WithClock pins the
+// TestClockThreadsThroughResource asserts quarry.WithClock pins the
 // relative-time anchor for `now±N` tokens through the primary API.
 func TestClockThreadsThroughResource(t *testing.T) {
 	frozen := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
-	tp, err := quarry.New[limitsDevice](onSQLite, "limits_devices", quarry.ParserOptions(core.WithClock(func() time.Time { return frozen })))
+	tp, err := quarry.New[limitsDevice](onSQLite, "limits_devices", quarry.WithClock(func() time.Time { return frozen }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,8 +358,8 @@ func TestReadColumns_LimitWhatTheResourceReads(t *testing.T) {
 	require.NoError(t, err)
 	upd, err := r.BuildUpdate(p, quarry.ByID("a1"), quarry.Scope{Tenant: "t1"}, quarry.StampSQL("updated_at", "NOW()"))
 	require.NoError(t, err)
-	assert.True(t, strings.HasSuffix(upd.Owner.SQL, ` RETURNING "accounts"."id", "accounts"."tenant_id", "accounts"."email", "accounts"."updated_at"`), upd.Owner.SQL)
-	assert.NotContains(t, upd.Owner.SQL+plan.Page.SQL, "secret_hash")
+	assert.True(t, strings.HasSuffix(ownerOf(t, upd).SQL, ` RETURNING "accounts"."id", "accounts"."tenant_id", "accounts"."email", "accounts"."updated_at"`), ownerOf(t, upd).SQL)
+	assert.NotContains(t, ownerOf(t, upd).SQL+plan.Page.SQL, "secret_hash")
 }
 
 func TestReadColumns_RefusesWhatPagesCannotRead(t *testing.T) {
@@ -412,13 +412,13 @@ type apiKey struct {
 func TestReadColumns_RefusesAFacetOnAnUnreadColumn(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		opts []quarry.ResourceOption
+		opts []quarry.Option
 		want string
 	}{
-		{"a column's facet", []quarry.ResourceOption{quarry.ReadColumns("id", "status", "attrs"), quarry.QueryOnlyColumns("token")}, `facet "token": api_keys does not read column "token"`},
-		{"a document path's facet", []quarry.ResourceOption{quarry.ReadColumns("id", "status", "token"), quarry.QueryOnlyColumns("attrs")}, `facet "attrs.env": api_keys does not read column "attrs"`},
-		{"a mapped column's facet", []quarry.ResourceOption{mappedColumns(), quarry.ReadColumns("id", "status", "attrs"), quarry.QueryOnlyColumns("token")}, `facet "token": api_keys does not read column "token"`},
-		{"a mapped document path's facet", []quarry.ResourceOption{mappedColumns(), quarry.ReadColumns("id", "status", "token"), quarry.QueryOnlyColumns("attrs")}, `facet "attrs.env": api_keys does not read column "attrs"`},
+		{"a column's facet", []quarry.Option{quarry.ReadColumns("id", "status", "attrs"), quarry.QueryOnlyColumns("token")}, `facet "token": api_keys does not read column "token"`},
+		{"a document path's facet", []quarry.Option{quarry.ReadColumns("id", "status", "token"), quarry.QueryOnlyColumns("attrs")}, `facet "attrs.env": api_keys does not read column "attrs"`},
+		{"a mapped column's facet", []quarry.Option{mappedColumns(), quarry.ReadColumns("id", "status", "attrs"), quarry.QueryOnlyColumns("token")}, `facet "token": api_keys does not read column "token"`},
+		{"a mapped document path's facet", []quarry.Option{mappedColumns(), quarry.ReadColumns("id", "status", "token"), quarry.QueryOnlyColumns("attrs")}, `facet "attrs.env": api_keys does not read column "attrs"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := quarry.New[apiKey](onSQLite, "api_keys", tc.opts...)
@@ -444,13 +444,13 @@ type ticket struct {
 func TestReadColumns_RefusesAPredicateOnAnUnreadColumn(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		opts []quarry.ResourceOption
+		opts []quarry.Option
 		want string
 	}{
-		{"a filter field", []quarry.ResourceOption{quarry.ReadColumns("id", "title", "body")}, `filter field "status": tickets does not read column "status"; QueryOnlyColumns admits`},
-		{"a search field", []quarry.ResourceOption{quarry.ReadColumns("id", "title", "status")}, `search field "body": tickets does not read column "body"; QueryOnlyColumns admits`},
-		{"a mapped filter field", []quarry.ResourceOption{mappedColumns(), quarry.ReadColumns("id", "title", "body")}, `filter field "status": tickets does not read column "status"`},
-		{"a mapped search field", []quarry.ResourceOption{mappedColumns(), quarry.ReadColumns("id", "title", "status")}, `search field "body": tickets does not read column "body"`},
+		{"a filter field", []quarry.Option{quarry.ReadColumns("id", "title", "body")}, `filter field "status": tickets does not read column "status"; QueryOnlyColumns admits`},
+		{"a search field", []quarry.Option{quarry.ReadColumns("id", "title", "status")}, `search field "body": tickets does not read column "body"; QueryOnlyColumns admits`},
+		{"a mapped filter field", []quarry.Option{mappedColumns(), quarry.ReadColumns("id", "title", "body")}, `filter field "status": tickets does not read column "status"`},
+		{"a mapped search field", []quarry.Option{mappedColumns(), quarry.ReadColumns("id", "title", "status")}, `search field "body": tickets does not read column "body"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := quarry.New[ticket](onSQLite, "tickets", tc.opts...)
@@ -467,23 +467,24 @@ type member struct {
 // A relation pairs owner and target rows by a column on each side: a
 // belongs-to by the owner's foreign key, a has-many by the target's. Filtering
 // by the relation discloses that column as filtering by the column would, and
-// an include returns the pairs outright, so each side's read set holds.
+// an include returns the pairs outright, so each side's read set holds. The
+// model checks it with no provider.
 func TestReadColumns_RefusesARelationOverAnUnreadColumn(t *testing.T) {
-	teams := quarry.MustNew[team](onSQLite, "teams")
-	withheld := quarry.MustNew[member](onSQLite, "members", quarry.ReadColumns("id"))
-	queryOnly := quarry.MustNew[member](onSQLite, "members", quarry.ReadColumns("id"), quarry.QueryOnlyColumns("team_id"))
+	teams := quarry.MustDefine[team]("teams")
+	withheld := quarry.MustDefine[member]("members", quarry.ReadColumns("id"))
+	queryOnly := quarry.MustDefine[member]("members", quarry.ReadColumns("id"), quarry.QueryOnlyColumns("team_id"))
 
-	err := withheld.Relate("team", quarry.BelongsTo(teams, "team_id"))
+	_, err := quarry.NewModel(quarry.Related(withheld, "team", quarry.BelongsTo(teams, "team_id")))
 	require.ErrorContains(t, err, `relation "team": members does not read column "team_id"; QueryOnlyColumns admits`, "the owner's foreign key")
-	assert.NotContains(t, withheld.FilterSchema().Fields, "team", "a refused relation is not declared")
-	require.NoError(t, queryOnly.Relate("team", quarry.BelongsTo(teams, "team_id")))
+	_, err = quarry.NewModel(quarry.Related(queryOnly, "team", quarry.BelongsTo(teams, "team_id")))
+	require.NoError(t, err)
 
-	owners := quarry.MustNew[team](onSQLite, "teams")
-	err = owners.Relate("members", quarry.HasMany(withheld, "team_id"))
+	_, err = quarry.NewModel(quarry.Related(teams, "members", quarry.HasMany(withheld, "team_id")))
 	require.ErrorContains(t, err, `quarry: teams: relation "members": members does not read column "team_id"; QueryOnlyColumns admits`, "the target's foreign key")
-	err = owners.Relate("members", quarry.HasMany(queryOnly, "team_id", quarry.Includable()))
+	_, err = quarry.NewModel(quarry.Related(teams, "members", quarry.HasMany(queryOnly, "team_id", quarry.Includable())))
 	require.ErrorContains(t, err, `relation "members": members does not read column "team_id"`, "an include returns the pairs")
-	assert.NoError(t, owners.Relate("members", quarry.HasMany(queryOnly, "team_id")))
+	_, err = quarry.NewModel(quarry.Related(teams, "members", quarry.HasMany(queryOnly, "team_id")))
+	assert.NoError(t, err)
 }
 
 // A field whose SQL reads a column T does not declare cannot bypass the read
@@ -514,14 +515,14 @@ func TestQueryOnlyColumns_FilterAndSearchUnreadColumns(t *testing.T) {
 func TestQueryOnlyColumns_NameUnreadColumnsForPredicatesOnly(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		opts []quarry.ResourceOption
+		opts []quarry.Option
 		want string
 	}{
-		{"not a column", []quarry.ResourceOption{quarry.ReadColumns("id", "title", "status"), quarry.QueryOnlyColumns("body", "nope")}, `query-only column "nope" is not a column`},
-		{"listed twice", []quarry.ResourceOption{quarry.ReadColumns("id", "title", "status"), quarry.QueryOnlyColumns("body", "body")}, `query-only column "body" is listed twice`},
-		{"a read column", []quarry.ResourceOption{quarry.ReadColumns("id", "title", "status"), quarry.QueryOnlyColumns("body", "title")}, `query-only column "title" is read`},
-		{"every column read", []quarry.ResourceOption{quarry.QueryOnlyColumns("body")}, `query-only column "body" is read`},
-		{"a sort key", []quarry.ResourceOption{quarry.ReadColumns("id", "status"), quarry.QueryOnlyColumns("title", "body")}, `sort key "title": tickets does not read column "title"`},
+		{"not a column", []quarry.Option{quarry.ReadColumns("id", "title", "status"), quarry.QueryOnlyColumns("body", "nope")}, `query-only column "nope" is not a column`},
+		{"listed twice", []quarry.Option{quarry.ReadColumns("id", "title", "status"), quarry.QueryOnlyColumns("body", "body")}, `query-only column "body" is listed twice`},
+		{"a read column", []quarry.Option{quarry.ReadColumns("id", "title", "status"), quarry.QueryOnlyColumns("body", "title")}, `query-only column "title" is read`},
+		{"every column read", []quarry.Option{quarry.QueryOnlyColumns("body")}, `query-only column "body" is read`},
+		{"a sort key", []quarry.Option{quarry.ReadColumns("id", "status"), quarry.QueryOnlyColumns("title", "body")}, `sort key "title": tickets does not read column "title"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := quarry.New[ticket](onSQLite, "tickets", tc.opts...)
@@ -541,9 +542,9 @@ type session struct {
 	Count   int      `json:"count"   db:"count"`
 }
 
-func sessionResource(t *testing.T, p *quarry.Provider, opts ...quarry.ResourceOption) (*quarry.Resource[session], error) {
+func sessionResource(t *testing.T, p *quarry.Provider, opts ...quarry.Option) (*quarry.Resource[session], error) {
 	t.Helper()
-	resource, err := quarry.New[session](p, "sessions", append([]quarry.ResourceOption{
+	resource, err := quarry.New[session](p, "sessions", append([]quarry.Option{
 		quarry.ColumnType("addr", core.SQLInet),
 		quarry.ColumnType("net", core.SQLCIDR),
 		quarry.ColumnType("every", core.SQLInterval),
@@ -631,7 +632,7 @@ func TestColumnType_PlansReadTheProjection(t *testing.T) {
 	require.NoError(t, err)
 	upd, err := r.BuildUpdate(p, quarry.ByID("s1"), quarry.Scope{})
 	require.NoError(t, err)
-	assert.Contains(t, upd.Owner.SQL, ` RETURNING "sessions"."id", abbrev("sessions"."addr") AS "addr", `)
+	assert.Contains(t, ownerOf(t, upd).SQL, ` RETURNING "sessions"."id", abbrev("sessions"."addr") AS "addr", `)
 }
 
 func TestColumnType_RefusesWhatItCannotRead(t *testing.T) {
@@ -729,19 +730,19 @@ func TestColumnStorage_JSONFilterAndPatchBinding(t *testing.T) {
 			assert.Contains(t, plan.Page.SQL, "::jsonb")
 
 			body := `{"` + tt.field + `":` + tt.input + `}`
-			assert.Contains(t, update(t, r, body).Owner.Args, tt.encoded)
-			assert.Contains(t, update(t, lite, body).Owner.Args, tt.encoded)
+			assert.Contains(t, ownerOf(t, update(t, r, body)).Args, tt.encoded)
+			assert.Contains(t, ownerOf(t, update(t, lite, body)).Args, tt.encoded)
 		})
 	}
 
-	assert.Contains(t, update(t, r, `{"native":["one","two"]}`).Owner.Args, `{one,two}`)
-	assert.Contains(t, update(t, lite, `{"native":["one","two"]}`).Owner.Args, `["one","two"]`)
+	assert.Contains(t, ownerOf(t, update(t, r, `{"native":["one","two"]}`)).Args, `{one,two}`)
+	assert.Contains(t, ownerOf(t, update(t, lite, `{"native":["one","two"]}`)).Args, `["one","two"]`)
 
 	p, err := r.ParseServerMergePatch([]byte(`{"private_document":"hidden"}`))
 	require.NoError(t, err)
 	pg, err := r.BuildUpdate(p, quarry.ByID("one"), quarry.Scope{})
 	require.NoError(t, err)
-	assert.Contains(t, pg.Owner.Args, `"hidden"`)
+	assert.Contains(t, ownerOf(t, pg).Args, `"hidden"`)
 }
 
 func TestColumnStorage_ResourceProfilesAreIndependent(t *testing.T) {
@@ -763,7 +764,7 @@ func TestColumnStorage_ResourceProfilesAreIndependent(t *testing.T) {
 		require.NoError(t, err)
 		plan, err := tt.r.BuildUpdate(p, quarry.ByID("one"), quarry.Scope{})
 		require.NoError(t, err)
-		assert.Contains(t, plan.Owner.Args, tt.encoded)
+		assert.Contains(t, ownerOf(t, plan).Args, tt.encoded)
 	}
 }
 
@@ -785,7 +786,7 @@ func TestColumnStorage_DeclaredJSONControlsDriverValues(t *testing.T) {
 		Amount columnStorageAmount `json:"amount" db:"amount" quarry:"patch" patch_ops:"replace"`
 	}
 	for _, declared := range []bool{false, true} {
-		var opts []quarry.ResourceOption
+		var opts []quarry.Option
 		if declared {
 			opts = append(opts, quarry.ColumnType("amount", core.SQLJSONB))
 		}
@@ -798,13 +799,13 @@ func TestColumnStorage_DeclaredJSONControlsDriverValues(t *testing.T) {
 			require.NoError(t, err)
 			switch {
 			case declared:
-				assert.Contains(t, plan.Owner.Args, `"200"`)
+				assert.Contains(t, ownerOf(t, plan).Args, `"200"`)
 			case provider == onSQLite:
 				// SQLite binds what the row stores (core.StorageValue): the
 				// Valuer's value, which database/sql would pass on as it is.
-				assert.Contains(t, plan.Owner.Args, "200")
+				assert.Contains(t, ownerOf(t, plan).Args, "200")
 			default:
-				assert.Contains(t, plan.Owner.Args, columnStorageAmount{Text: "200"})
+				assert.Contains(t, ownerOf(t, plan).Args, columnStorageAmount{Text: "200"})
 			}
 		}
 	}
@@ -823,7 +824,7 @@ func TestColumnStorage_AppliedJSONMatchesSQLDecode(t *testing.T) {
 	plan, err := r.BuildUpdate(p, quarry.ByID("one"), quarry.Scope{})
 	require.NoError(t, err)
 	var expected columnStorageTransform
-	raw, ok := plan.Owner.Args[0].(string)
+	raw, ok := ownerOf(t, plan).Args[0].(string)
 	require.True(t, ok)
 	require.NoError(t, json.Unmarshal([]byte(raw), &expected))
 	applied, err := r.ApplyValidatedPatch(p, row{ID: "one"})
@@ -881,7 +882,7 @@ func TestColumnStorage_JSONPredicatesAndPathsFollowPhysicalType(t *testing.T) {
 		{"json again", core.SQLJSON, filter.StorageJSON, `("documents"."data")::jsonb`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			var opts []quarry.ResourceOption
+			var opts []quarry.Option
 			if tt.storage != "" {
 				opts = append(opts, quarry.ColumnType("data", tt.storage))
 			}
@@ -928,7 +929,7 @@ func TestColumnStorage_ConflictingDocumentStorageFailsConstruction(t *testing.T)
 	_, err := quarry.New[row](onPostgres, "documents", quarry.ColumnType("data", core.SQLJSONB))
 	require.ErrorContains(t, err, `field Data: storage "json" conflicts with declared column type "jsonb"`)
 	for _, declared := range []core.SQLType{core.SQLJSON, "", core.SQLJSON} {
-		var opts []quarry.ResourceOption
+		var opts []quarry.Option
 		if declared != "" {
 			opts = append(opts, quarry.ColumnType("data", declared))
 		}

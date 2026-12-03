@@ -231,7 +231,7 @@ func BenchmarkListQuery_WithCountAndFacets(b *testing.B) {
 		return ok
 	},
 		filter.ListFilter(`{"status":"active"}`), filter.ListSort("-created_at"), filter.ListLimit(25),
-		filter.ListWithCount(true), filter.ListFacets("status"))
+		filter.ListWithTotal(filter.TotalExact), filter.ListFacets("status"))
 }
 
 func BenchmarkListQuery_WithCursor(b *testing.B) {

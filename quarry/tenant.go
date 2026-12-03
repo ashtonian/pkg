@@ -125,12 +125,14 @@ func (k tenantKey) value(table, text string) (any, error) {
 	return bound, nil
 }
 
-// tenantNode is a resource in the graph its relations make. A relation
-// predicate nests the target's own filter, relations included, and binds
-// the request's one tenant at every depth; includes, facets and membership
-// writes bind it to a relation's target. So a resource's tenant key is read
-// from every tenant column it reaches, transitively, and changes when any
-// resource it reaches gains a relation.
+// tenantNode is a resource in the graph a model's relations make. A
+// relation predicate nests the target's own filter, relations included,
+// and binds the request's one tenant at every depth; includes, facets and
+// membership writes bind it to a relation's target. So a resource's tenant
+// key is read from every tenant column it reaches, transitively, and
+// changes as the model declares a relation of any resource it reaches. A
+// model's graph is complete once the model is, and every resource bound
+// from it shares it, read-only.
 type tenantNode struct {
 	table string
 	own   *tenantColumn
@@ -239,17 +241,25 @@ func (n *tenantNode) reached() []*tenantColumn {
 	return cols
 }
 
-// bindTenant is text, a scope's tenant, as every statement of the request
-// binds it: checked and normalized once, here, against every tenant column
-// the resource reaches. Nil when the scope has none; ErrTenantRequired when
-// the resource has a tenant column.
-func (r *resourceCore) bindTenant(text string) (any, error) {
+// bindTenant is s's tenant as every statement of the request binds it:
+// checked and normalized once, here, against every tenant column the
+// resource reaches. Nil when the scope has none; ErrTenantRequired when
+// the resource has a tenant column. A tenant on a resource that declares
+// no tenancy is ErrTenantUnbound unless s is governed, since governance,
+// not the tenant, holds a governed request's rows.
+func (r *resourceCore) bindTenant(s Scope) (any, error) {
+	text := s.Tenant
+	tenancy := r.tenancy()
 	if text == "" {
-		if r.tenant != "" {
+		if tenancy == TenancyTenant {
 			err := fmt.Errorf("quarry: %s: %w", r.table, ErrTenantRequired)
 			return nil, err
 		}
 		return nil, nil
+	}
+	if tenancy == TenancyNone && !s.governed() {
+		err := fmt.Errorf("quarry: %s: %w", r.table, ErrTenantUnbound)
+		return nil, err
 	}
 	v, err := r.tenantNode.key.value(r.table, text)
 	if err != nil {
@@ -258,5 +268,3 @@ func (r *resourceCore) bindTenant(text string) (any, error) {
 	}
 	return v, nil
 }
-
-func (r *resourceCore) tenantGraph() *tenantNode { return r.tenantNode }

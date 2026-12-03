@@ -1,12 +1,39 @@
 {
-  "version": 1,
+  "version": 2,
   "resource": "doc_entities",
-  "revision": "dc8887a7c731c8e6ad5da76dcab2954d",
+  "revision": "d0eb7c3527ebf9e881459749a6329925",
   "key": [
     "id"
   ],
+  "operations": [
+    "list",
+    "facets",
+    "get",
+    "create",
+    "replace",
+    "update",
+    "delete"
+  ],
+  "key_source": "client",
+  "tenancy": "tenant",
   "filter": {
     "fields": {
+      "code": {
+        "name": "code",
+        "data_type": "string",
+        "operators": [
+          "eq",
+          "ne",
+          "contains",
+          "like",
+          "ilike",
+          "in",
+          "nin"
+        ],
+        "writable": [
+          "create"
+        ]
+      },
       "id": {
         "name": "id",
         "data_type": "string",
@@ -20,7 +47,9 @@
           "nin"
         ],
         "indexed": true,
-        "immutable": true
+        "writable": [
+          "create"
+        ]
       },
       "labels": {
         "name": "labels",
@@ -36,6 +65,11 @@
           "some",
           "none",
           "exists"
+        ],
+        "writable": [
+          "create",
+          "replace",
+          "update"
         ],
         "relation": {
           "kind": "many_to_many",
@@ -130,10 +164,13 @@
           "in",
           "nin"
         ],
+        "writable": [
+          "create",
+          "replace",
+          "update"
+        ],
         "facetable": true,
-        "searchable": true,
-        "group": "general",
-        "order": 1
+        "searchable": true
       },
       "parts": {
         "name": "parts",
@@ -172,6 +209,11 @@
           "lte",
           "in",
           "nin"
+        ],
+        "writable": [
+          "create",
+          "replace",
+          "update"
         ]
       },
       "serial": {
@@ -187,6 +229,11 @@
           "lte",
           "in",
           "nin"
+        ],
+        "writable": [
+          "create",
+          "replace",
+          "update"
         ]
       },
       "status": {
@@ -200,6 +247,11 @@
           "ilike",
           "in",
           "nin"
+        ],
+        "writable": [
+          "create",
+          "replace",
+          "update"
         ],
         "enum_values": [
           "active",
@@ -217,6 +269,11 @@
           "null",
           "not_null",
           "exists"
+        ],
+        "writable": [
+          "create",
+          "replace",
+          "update"
         ],
         "includable": true,
         "relation": {
@@ -310,6 +367,143 @@
     "max_operations": 50,
     "max_relation_values": 1000
   },
+  "create": {
+    "fields": {
+      "code": {
+        "data_type": "string",
+        "required": true
+      },
+      "id": {
+        "data_type": "string",
+        "required": true
+      },
+      "labels": {
+        "data_type": "array",
+        "wire": "string",
+        "nullable": true,
+        "elem": "int",
+        "number_kind": "int64",
+        "relation": true
+      },
+      "name": {
+        "data_type": "string",
+        "min_length": 1,
+        "max_length": 64
+      },
+      "note": {
+        "data_type": "string",
+        "nullable": true
+      },
+      "rank": {
+        "data_type": "int",
+        "minimum": "0",
+        "maximum": "100",
+        "number_kind": "int32"
+      },
+      "scores": {
+        "data_type": "array",
+        "nullable": true,
+        "elem": "int",
+        "number_kind": "int16"
+      },
+      "serial": {
+        "data_type": "int",
+        "wire": "string",
+        "number_kind": "int64"
+      },
+      "status": {
+        "data_type": "string",
+        "enum_values": [
+          "active",
+          "offline"
+        ],
+        "default": "active"
+      },
+      "tags": {
+        "data_type": "array",
+        "nullable": true,
+        "elem": "string",
+        "relation": true
+      }
+    },
+    "refused": [
+      "lines",
+      "location",
+      "meta",
+      "rating",
+      "tenant_id",
+      "version"
+    ],
+    "max_relation_values": 1000
+  },
+  "replace": {
+    "fields": {
+      "labels": {
+        "data_type": "array",
+        "wire": "string",
+        "nullable": true,
+        "elem": "int",
+        "number_kind": "int64",
+        "relation": true
+      },
+      "name": {
+        "data_type": "string",
+        "min_length": 1,
+        "max_length": 64,
+        "required": true
+      },
+      "note": {
+        "data_type": "string",
+        "nullable": true
+      },
+      "rank": {
+        "data_type": "int",
+        "minimum": "0",
+        "maximum": "100",
+        "number_kind": "int32",
+        "required": true
+      },
+      "scores": {
+        "data_type": "array",
+        "nullable": true,
+        "elem": "int",
+        "number_kind": "int16"
+      },
+      "serial": {
+        "data_type": "int",
+        "wire": "string",
+        "number_kind": "int64",
+        "required": true
+      },
+      "status": {
+        "data_type": "string",
+        "enum_values": [
+          "active",
+          "offline"
+        ],
+        "default": "active"
+      },
+      "tags": {
+        "data_type": "array",
+        "nullable": true,
+        "elem": "string",
+        "relation": true
+      }
+    },
+    "refused": [
+      "rating"
+    ],
+    "max_relation_values": 1000,
+    "held": [
+      "code",
+      "id",
+      "lines",
+      "location",
+      "meta",
+      "tenant_id",
+      "version"
+    ]
+  },
   "sort": {
     "fields": {
       "id": {
@@ -327,10 +521,12 @@
       "name"
     ],
     "param": "search",
-    "member": "search"
+    "member": "search",
+    "mode": "substring"
   },
   "mask": {
     "fields": [
+      "code",
       "id",
       "lines",
       "location",
@@ -338,16 +534,21 @@
       "name",
       "note",
       "rank",
+      "rating",
       "scores",
       "serial",
       "status",
       "tags",
-      "tenant_id"
+      "tenant_id",
+      "version"
     ]
   },
   "list": {
     "default_page_size": 50,
     "max_page_size": 1000,
     "max_expand_rows": 500
+  },
+  "write": {
+    "max_rows": 500
   }
 }

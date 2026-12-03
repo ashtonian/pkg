@@ -4,8 +4,10 @@
 // (Database). New opens a quarry.Provider over a *sql.DB the application
 // opened itself, on any SQLite driver that has the functions (Register,
 // RegisterOn, Functions). Every resource built on the provider
-// (quarry.New) compiles for filter.SQLiteDialect and runs its lists,
-// facets, queries and updates on that database; Tx wraps a transaction of
+// (quarry.New) compiles for filter.SQLiteDialect and runs its requests on
+// that database, and its reads outside a transaction on a read-only pool
+// of the same file when it was opened with one (Reader); Tx wraps a
+// transaction of
 // the application's own for a resource to run in (quarry.Resource.In). Rows
 // scan through the resource's row contract (quarry.RowScanner), which
 // decodes the JSON text SQLite stores documents and arrays in and parses
@@ -86,17 +88,19 @@
 // A statement on a connection without the functions fails with SQLite's
 // "no such function: parse_decimal" rather than comparing a rounded double.
 //
-// SQLite has no row lock: an update that reads before it writes (a
+// SQLite has no row lock: a write that reads before it writes (a
 // SkipUnchanged plan's Current, a batch's preimages) holds its targets only
 // while it holds the write lock from its read to its write. The provider
-// begins the transactions it settles itself, an update's own and
+// begins the transactions it settles itself, a write's own and
 // Provider.Begin's, with BEGIN IMMEDIATE, which takes the lock as the
 // transaction begins, waiting for it up to the connection's busy timeout,
 // whatever mode the connection string names. database/sql begins an
 // application's *sql.Tx in that mode, so one passed to Tx is begun on a
 // connection with _txlock=immediate, as Open's are. A database the
 // application opens for New also takes _busy_timeout, which
-// modernc.org/sqlite leaves at 0, failing at once. The README's SQLite
+// modernc.org/sqlite leaves at 0, failing at once, and
+// _pragma=foreign_keys(1), which SQLite leaves off: without it the catalog
+// check refuses every has-many whose OnDelete is not Orphan. The README's SQLite
 // configuration covers the journal mode, the busy timeout, the transaction
 // mode and backups.
 package quarrysql
@@ -119,18 +123,24 @@ import (
 // Name is the provider's name in configuration (quarry.Provider.Name).
 const Name = "sqlite"
 
-// savepoint names the savepoint an update takes in a caller's transaction.
+// savepoint names the savepoint a write takes in a caller's transaction.
 const savepoint = "quarrysql_update"
 
 // Option configures New.
 type Option func(*options)
 
 type options struct {
-	settle   time.Duration
-	observer quarry.Observer
+	settle         time.Duration
+	catalog        time.Duration
+	skip           bool
+	requireTenancy bool
+	observer       quarry.Observer
+	// reader is Reader's database, readerSet whether Reader was given.
+	reader    *sql.DB
+	readerSet bool
 }
 
-// SettleTimeout bounds each statement that settles an update in a
+// SettleTimeout bounds each statement that settles a write in a
 // transaction the resource is scoped to (quarry.Resource.In): RELEASE
 // SAVEPOINT and ROLLBACK TO SAVEPOINT. It must be positive; the default is
 // quarry.DefaultSettleTimeout. The COMMIT or ROLLBACK of a transaction the
@@ -142,6 +152,46 @@ func SettleTimeout(d time.Duration) Option {
 	return settleTimeout
 }
 
+// CatalogTimeout bounds each read of the database's catalog that checks
+// the tables, unique constraints and has-many rules resources declare
+// (quarry.Provider.Check, and a resource's first request): its only bound,
+// since one read answers every caller waiting on it, whatever the context
+// of the one that started it. It must be positive; the default is
+// quarry.DefaultCatalogTimeout.
+func CatalogTimeout(d time.Duration) Option {
+	option := func(o *options) { o.catalog = d }
+	return option
+}
+
+// SkipCatalogCheck reads no catalog, for a database whose schema the
+// connection cannot inspect: the provider checks nothing and
+// quarry.Provider.Check returns nil. A table or a column a resource names
+// that the database lacks then fails the statements that name it, with
+// SQLite's "no such table" or "no such column", where the check refuses
+// the resource with quarry.ErrTableNotFound or quarry.ErrColumnNotFound;
+// and a unique constraint a resource declares
+// (quarry.Unique) that no index holds goes unnoticed until a write
+// violates the index the database does hold; and no has-many's OnDelete
+// is held to the schema's foreign keys. Violations are named alike either
+// way: SQLite reports a violation's columns, by which the provider finds
+// the declared constraint or the key.
+func SkipCatalogCheck() Option {
+	option := func(o *options) { o.skip = true }
+	return option
+}
+
+// RequireTenancy holds every resource built on the provider to a tenancy
+// decision: quarry.Definition.Bind, quarry.Model.Bind and quarry.New
+// refuse one that declares neither quarry.TenantColumn nor quarry.Global
+// with quarry.ErrTenancyUndeclared, so a multi-tenant application fails
+// at startup rather than serve a table whose tenant column it forgot.
+// Without it a resource may declare neither, as a single-tenant
+// application's do.
+func RequireTenancy() Option {
+	option := func(o *options) { o.requireTenancy = true }
+	return option
+}
+
 // Observer reports every stage the provider runs to o: each statement of
 // a resource's requests, and each that begins or settles a transaction or
 // savepoint (quarry.Observer). The commit and rollback of a transaction the
@@ -151,6 +201,28 @@ func SettleTimeout(d time.Duration) Option {
 func Observer(o quarry.Observer) Option {
 	observer := func(opts *options) { opts.observer = o }
 	return observer
+}
+
+// Reader runs the reads outside a transaction on db, a pool of read-only
+// connections to New's database file: lists, facets and gets, and the
+// deferred read transaction of a one-snapshot read (quarry.OneSnapshot).
+// Every write, every read in a transaction (quarry.Resource.In), and every
+// read that asks for the writer (quarry.Primary) runs on New's database,
+// as do the catalog check and the application's own statements
+// (quarry.Resource.QueryStatement). In WAL mode (journal_mode=WAL) a read never
+// waits for the writer, nor the writer for a read, so several readers read
+// beside the one writer connection (max_open_conns 1) while it writes, and
+// see every write it committed; in the default rollback journal a read
+// holds off the writer's commit until it ends. Open db with the quarry
+// functions (Register) and _pragma=query_only(1), so that no statement
+// writes on it. New reads sqlite_version() on db as on its own, and
+// refuses a nil database, New's own, and one whose main database is not
+// New's file: another file, or an in-memory database, which no other pool
+// shares as a file. db is the application's, and stays open and owned by
+// it. The stages that run on it report quarry.Stage.Reader.
+func Reader(db *sql.DB) Option {
+	reader := func(o *options) { o.reader, o.readerSet = db, true }
+	return reader
 }
 
 // New opens the SQLite provider over db: it reads sqlite_version() once
@@ -165,28 +237,118 @@ func New(ctx context.Context, db *sql.DB, opts ...Option) (*quarry.Provider, err
 
 // newProvider is New requiring SQLite need.
 func newProvider(ctx context.Context, db *sql.DB, need string, opts []Option) (*quarry.Provider, error) {
-	if db == nil {
-		err := errors.New("quarrysql: nil database")
+	p, err := newBackend(ctx, db, need, opts)
+	if err != nil {
 		return nil, err
 	}
-	o := options{settle: quarry.DefaultSettleTimeout}
+	provider := quarry.NewProvider(p)
+	return provider, nil
+}
+
+// newBackend is the backend.Provider New opens over db, requiring SQLite
+// need.
+func newBackend(ctx context.Context, db *sql.DB, need string, opts []Option) (backend.Provider, error) {
+	if db == nil {
+		err := errors.New("quarrysql: nil database")
+		return backend.Provider{}, err
+	}
+	o := options{settle: quarry.DefaultSettleTimeout, catalog: quarry.DefaultCatalogTimeout}
 	for _, opt := range opts {
 		opt(&o)
 	}
-	if o.settle <= 0 {
+	switch {
+	case o.settle <= 0:
 		err := fmt.Errorf("quarrysql: settle timeout %s: must be positive", o.settle)
-		return nil, err
+		return backend.Provider{}, err
+	case o.catalog <= 0:
+		err := fmt.Errorf("quarrysql: catalog timeout %s: must be positive", o.catalog)
+		return backend.Provider{}, err
+	case o.readerSet && o.reader == nil:
+		err := errors.New("quarrysql: reader: nil database")
+		return backend.Provider{}, err
+	case o.readerSet && o.reader == db:
+		err := errors.New("quarrysql: reader: the writer's database; pass a read-only pool of its file, or no reader")
+		return backend.Provider{}, err
 	}
-	version, err := libraryVersion(ctx, db)
+	version, err := libraryVersion(ctx, db, false)
 	if err != nil {
-		return nil, err
+		return backend.Provider{}, err
 	}
-	err = checkVersion(version, need)
+	err = checkVersion(version, need, false)
 	if err != nil {
-		return nil, err
+		return backend.Provider{}, err
 	}
-	p := quarry.NewProvider(sqlexec.Provider(sqlexec.Config{Name: Name, Dialect: filter.SQLiteDialect{}, DB: database{db: db}, Settle: o.settle, Observer: o.observer}))
+	cfg := sqlexec.Config{Name: Name, Dialect: filter.SQLiteDialect{}, DB: database{db: db}, Settle: o.settle, Observer: o.observer}
+	if o.readerSet {
+		err = checkReader(ctx, db, o.reader, need)
+		if err != nil {
+			return backend.Provider{}, err
+		}
+		cfg.Reader = database{db: o.reader}
+	}
+	if !o.skip {
+		cfg.Catalog = catalog{on: database{db: db}, timeout: o.catalog}
+		// A transaction holding a pool's only connection (max_open_conns
+		// 1, the default) would wait out a read on the database, so a
+		// request in it reads its check there, which a failed read leaves
+		// as it was. On a larger pool the read takes another connection,
+		// and a deferred transaction's snapshot begins at its own first
+		// statement, not at quarry's read.
+		cfg.TxCatalog = func(tx sqlexec.Tx) sqlexec.Catalog {
+			stats := db.Stats()
+			if stats.MaxOpenConnections != 1 {
+				return nil
+			}
+			c := catalog{on: tx, timeout: o.catalog}
+			return c
+		}
+	}
+	p := sqlexec.Provider(cfg)
+	p.RequireTenancy = o.requireTenancy
 	return p, nil
+}
+
+// checkReader refuses reader as a reader handle beside db (Reader): a
+// SQLite older than need, or a pool whose main database is not db's file.
+func checkReader(ctx context.Context, db, reader *sql.DB, need string) error {
+	version, err := libraryVersion(ctx, reader, true)
+	if err != nil {
+		return err
+	}
+	err = checkVersion(version, need, true)
+	if err != nil {
+		return err
+	}
+	file, err := mainFile(ctx, db, false)
+	if err != nil {
+		return err
+	}
+	if file == "" {
+		err = errors.New("quarrysql: reader: the writer's database is in memory, which no other pool shares as a file; open no reader")
+		return err
+	}
+	readerFile, err := mainFile(ctx, reader, true)
+	if err != nil {
+		return err
+	}
+	if readerFile != file {
+		err = errors.New("quarrysql: reader: its main database is not the writer's file")
+		return err
+	}
+	return nil
+}
+
+// mainFile is the file of db's main database, "" for one in memory or
+// temporary (pragma_database_list); reader marks the reader handle's
+// database (handlePrefix).
+func mainFile(ctx context.Context, db *sql.DB, reader bool) (string, error) {
+	var file string
+	err := db.QueryRowContext(ctx, "SELECT file FROM pragma_database_list WHERE name = 'main'").Scan(&file)
+	if err != nil {
+		err = fmt.Errorf("%sreading the main database's file: %w", handlePrefix(reader), err)
+		return "", err
+	}
+	return file, nil
 }
 
 // Tx is tx, a transaction the application began on the provider's
@@ -304,6 +466,14 @@ func (d database) Begin(ctx context.Context, op backend.Request) (sqlexec.Tx, er
 	}
 	begun := &ownTransaction{conn: conn}
 	return begun, nil
+}
+
+// Attempts runs attempt once: SQLite's writer transaction holds every
+// other writer off, so no transaction is aborted to keep them
+// serializable (sqlexec.DB.Attempts).
+func (d database) Attempts(_ context.Context, op backend.Request, attempt func(op backend.Request) (again bool, err error)) error {
+	_, err := attempt(op)
+	return err
 }
 
 // ownTransaction is a transaction the provider began on a connection of
@@ -593,11 +763,13 @@ type querier interface {
 
 // send runs steps one after another on q, each a stage of op
 // (backend.Request.RunSpan), stopping at the first that fails, its
-// failure named as the step.
+// failure named as the step, a constraint violation reported as the
+// step's (violation).
 func send(ctx context.Context, op backend.Request, q querier, steps []sqlexec.Step) error {
 	for _, step := range steps {
 		err := op.RunSpan(ctx, step.Name, step.Relation, step.Args, func(ctx context.Context, span backend.StageSpan) error {
 			err := run(ctx, q, step, span)
+			err = sqlexec.Violated(step.Violation, err, violation)
 			return err
 		})
 		if err != nil {

@@ -1,6 +1,8 @@
 package sqlplan
 
 import (
+	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ashtonian/pkg/quarry/core"
@@ -20,6 +22,11 @@ type List struct {
 	// Count is the matched population's size (filter, policy and search,
 	// no cursor) when the list counts.
 	Count *Statement
+	// Estimate is the planner's estimate of Count's population, when the
+	// list asks for an estimated total and the dialect estimates
+	// (filter.Dialect.EstimateRows); Count runs after it only for an
+	// estimate below the list's EstimateThreshold.
+	Estimate *Statement
 	// Facets counts the same population by the list's facets.
 	Facets *filter.FacetQuery
 }
@@ -39,13 +46,24 @@ func CompileList(untyped filter.Dialect, req backend.ListRequest) (*List, error)
 	if err != nil {
 		return nil, err
 	}
+	page := "SELECT " + projection(req, sql) + " FROM " + d.QuoteIdent(req.Resource.Table) + " " + res.Fragment
+	if req.Lock {
+		if req.List.Count() || res.Facets != nil {
+			err = fmt.Errorf("quarry: %s: a locked read counts and facets nothing", req.Resource.Table)
+			return nil, err
+		}
+		page += d.RowLock()
+	}
 	list := &List{
-		Page:     Statement{SQL: "SELECT " + projection(req, sql) + " FROM " + d.QuoteIdent(req.Resource.Table) + " " + res.Fragment, Args: res.Args},
+		Page:     Statement{SQL: page, Args: res.Args},
 		Fragment: res.Fragment,
 		Facets:   res.Facets,
 	}
 	if req.List.Count() {
 		list.Count = &Statement{SQL: res.CountSQL, Args: res.CountArgs}
+	}
+	if res.EstimateSQL != "" {
+		list.Estimate = &Statement{SQL: res.EstimateSQL, Args: res.EstimateArgs}
 	}
 	return list, nil
 }
@@ -118,8 +136,9 @@ func Includes(untyped filter.Dialect, req backend.ListRequest, owners []core.Key
 	opts := []filter.IncludeQueryOption{filter.WithIncludeRelationScope(req.List.RelationScope()), filter.WithIncludeOwner(schema)}
 	out := make([]filter.IncludeQuery, 0, len(req.Include))
 	for _, name := range req.Include {
+		capped := append(slices.Clip(opts), filter.WithMaxIncludePerRelation(req.IncludeLimit(name)))
 		var q filter.IncludeQuery
-		q, err = filter.BuildIncludeQuery(schema.Fields[name], d, owners, opts...)
+		q, err = filter.BuildIncludeQuery(schema.Fields[name], d, owners, capped...)
 		if err != nil {
 			return nil, err
 		}
