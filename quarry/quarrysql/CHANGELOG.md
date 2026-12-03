@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.1](https://github.com/ashtonian/pkg/compare/quarry/quarrysql/v0.24.0...quarry/quarrysql/v0.24.1) (2026-12-03)
+
+
+### Miscellaneous Chores
+
+* **quarry/quarrysql:** Synchronize quarry versions
+
 ## [0.24.0](https://github.com/ashtonian/pkg/compare/quarry/quarrysql/v0.23.0...quarry/quarrysql/v0.24.0) (2026-12-03)
 
 
