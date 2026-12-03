@@ -32,8 +32,9 @@ func main() {
 	initial := flag.String("initial-version", "v0.1.0", "candidate version for a 0.0.0 bootstrap entry")
 	flag.Parse()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
-	if err := run(ctx, *out, *manifest, *initial, flag.Args(), os.Stdout); err != nil {
+	err := run(ctx, *out, *manifest, *initial, flag.Args(), os.Stdout)
+	cancel()
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "modarchive:", err)
 		os.Exit(1)
 	}
@@ -41,10 +42,13 @@ func main() {
 
 func run(ctx context.Context, out, manifest, initial string, dirs []string, index io.Writer) error {
 	if out == "" || manifest == "" || len(dirs) == 0 {
-		return errors.New("usage: modarchive -out DIR -manifest FILE MODULE_DIR [MODULE_DIR]")
+		err := errors.New("usage: modarchive -out DIR -manifest FILE MODULE_DIR [MODULE_DIR]")
+		return err
 	}
-	if !semver.IsValid(initial) || semver.Canonical(initial) != initial {
-		return fmt.Errorf("initial version %q is not a canonical semantic version", initial)
+	canonical := semver.Canonical(initial)
+	if !semver.IsValid(initial) || canonical != initial {
+		err := fmt.Errorf("initial version %q is not a canonical semantic version", initial)
+		return err
 	}
 	manifest, err := filepath.Abs(manifest)
 	if err != nil {
@@ -55,7 +59,8 @@ func run(ctx context.Context, out, manifest, initial string, dirs []string, inde
 		return err
 	}
 	var versions map[string]string
-	if err := json.Unmarshal(data, &versions); err != nil {
+	err = json.Unmarshal(data, &versions)
+	if err != nil {
 		return err
 	}
 	for _, dir := range dirs {
@@ -64,7 +69,8 @@ func run(ctx context.Context, out, manifest, initial string, dirs []string, inde
 			return err
 		}
 		if strings.ContainsAny(dir, "\t\r\n") {
-			return fmt.Errorf("module directory %q contains a line delimiter", dir)
+			err = fmt.Errorf("module directory %q contains a line delimiter", dir)
+			return err
 		}
 		rel, err := filepath.Rel(filepath.Dir(manifest), dir)
 		if err != nil {
@@ -72,7 +78,8 @@ func run(ctx context.Context, out, manifest, initial string, dirs []string, inde
 		}
 		version, ok := versions[filepath.ToSlash(rel)]
 		if !ok {
-			return fmt.Errorf("%s: no release-please manifest entry", dir)
+			err = fmt.Errorf("%s: no release-please manifest entry", dir)
+			return err
 		}
 		version = "v" + version
 		if version == "v0.0.0" {
@@ -80,9 +87,11 @@ func run(ctx context.Context, out, manifest, initial string, dirs []string, inde
 		}
 		path, err := archive(ctx, out, version, dir)
 		if err != nil {
-			return fmt.Errorf("%s: %w", dir, err)
+			err = fmt.Errorf("%s: %w", dir, err)
+			return err
 		}
-		if _, err := fmt.Fprintf(index, "%s\t%s\t%s\n", path, version, dir); err != nil {
+		_, err = fmt.Fprintf(index, "%s\t%s\t%s\n", path, version, dir)
+		if err != nil {
 			return err
 		}
 	}
@@ -101,31 +110,40 @@ func archive(ctx context.Context, out, version, dir string) (string, error) {
 		return "", err
 	}
 	if f.Module == nil {
-		return "", errors.New("go.mod declares no module path")
+		err = errors.New("go.mod declares no module path")
+		return "", err
 	}
 	if len(f.Replace) != 0 {
-		return "", errors.New("published module must not contain replace directives")
+		err = errors.New("published module must not contain replace directives")
+		return "", err
 	}
 	license, err := os.ReadFile(filepath.Join(dir, "LICENSE"))
 	if err != nil {
-		return "", fmt.Errorf("module-local LICENSE: %w", err)
-	}
-	if strings.TrimSpace(string(license)) == "" {
-		return "", errors.New("module-local LICENSE is empty")
-	}
-	path := f.Module.Mod.Path
-	if err := module.Check(path, version); err != nil {
+		err = fmt.Errorf("module-local LICENSE: %w", err)
 		return "", err
 	}
-	if semver.Canonical(version) != version {
-		return "", fmt.Errorf("version %q is not canonical", version)
+	trimmed := strings.TrimSpace(string(license))
+	if trimmed == "" {
+		err = errors.New("module-local LICENSE is empty")
+		return "", err
+	}
+	path := f.Module.Mod.Path
+	err = module.Check(path, version)
+	if err != nil {
+		return "", err
+	}
+	canonical := semver.Canonical(version)
+	if canonical != version {
+		err = fmt.Errorf("version %q is not canonical", version)
+		return "", err
 	}
 	escaped, err := module.EscapePath(path)
 	if err != nil {
 		return "", err
 	}
 	vdir := filepath.Join(out, filepath.FromSlash(escaped), "@v")
-	if err := os.MkdirAll(vdir, 0o755); err != nil {
+	err = os.MkdirAll(vdir, 0o755)
+	if err != nil {
 		return "", err
 	}
 	zipPath := filepath.Join(vdir, version+".zip")
@@ -134,16 +152,23 @@ func archive(ctx context.Context, out, version, dir string) (string, error) {
 		return "", err
 	}
 	// A failed archive is removed, never left for a consumer to download.
-	if err := createWorkingTreeArchive(ctx, zf, module.Version{Path: path, Version: version}, dir); err != nil {
-		return "", errors.Join(err, zf.Close(), os.Remove(zipPath))
+	err = createWorkingTreeArchive(ctx, zf, module.Version{Path: path, Version: version}, dir)
+	if err != nil {
+		err = errors.Join(err, zf.Close(), os.Remove(zipPath))
+		return "", err
 	}
-	if err := zf.Close(); err != nil {
-		return "", errors.Join(err, os.Remove(zipPath))
+	err = zf.Close()
+	if err != nil {
+		err = errors.Join(err, os.Remove(zipPath))
+		return "", err
 	}
-	if err := checkPublicArchive(zipPath, path+"@"+version+"/"); err != nil {
-		return "", errors.Join(err, os.Remove(zipPath))
+	err = checkPublicArchive(zipPath, path+"@"+version+"/")
+	if err != nil {
+		err = errors.Join(err, os.Remove(zipPath))
+		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(vdir, version+".mod"), gomod, 0o644); err != nil {
+	err = os.WriteFile(filepath.Join(vdir, version+".mod"), gomod, 0o644)
+	if err != nil {
 		return "", err
 	}
 	info, err := json.Marshal(struct {
@@ -153,10 +178,12 @@ func archive(ctx context.Context, out, version, dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(vdir, version+".info"), info, 0o644); err != nil {
+	err = os.WriteFile(filepath.Join(vdir, version+".info"), info, 0o644)
+	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(vdir, "list"), []byte(version+"\n"), 0o644); err != nil {
+	err = os.WriteFile(filepath.Join(vdir, "list"), []byte(version+"\n"), 0o644)
+	if err != nil {
 		return "", err
 	}
 	return path, nil

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -21,18 +22,25 @@ func createWorkingTreeArchive(ctx context.Context, w io.Writer, m module.Version
 	probe := gitCommand(ctx, dir, "rev-parse", "--is-inside-work-tree")
 	inside, err := probe.Output()
 	if err != nil {
-		if exit, ok := err.(*exec.ExitError); ok && exit.ExitCode() == 128 &&
-			strings.HasPrefix(string(exit.Stderr), "fatal: not a git repository") {
-			return zip.CreateFromDir(w, m, dir)
+		exit, ok := errors.AsType[*exec.ExitError](err)
+		notRepository := ok && exit.ExitCode() == 128 &&
+			strings.HasPrefix(string(exit.Stderr), "fatal: not a git repository")
+		if notRepository {
+			err = zip.CreateFromDir(w, m, dir)
+			return err
 		}
-		return fmt.Errorf("identify archive working tree: %w", err)
+		err = fmt.Errorf("identify archive working tree: %w", err)
+		return err
 	}
-	if strings.TrimSpace(string(inside)) != "true" {
-		return fmt.Errorf("archive source is not a Git working tree: %s", dir)
+	trimmed := strings.TrimSpace(string(inside))
+	if trimmed != "true" {
+		err = fmt.Errorf("archive source is not a Git working tree: %s", dir)
+		return err
 	}
 	listed, err := gitCommand(ctx, dir, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ".").Output()
 	if err != nil {
-		return fmt.Errorf("list archive source: %w", err)
+		err = fmt.Errorf("list archive source: %w", err)
+		return err
 	}
 	paths := strings.Split(strings.TrimSuffix(string(listed), "\x00"), "\x00")
 	slices.Sort(paths)
@@ -44,20 +52,25 @@ func createWorkingTreeArchive(ctx context.Context, w io.Writer, m module.Version
 		}
 		linked, err := hasSymlinkParent(dir, path)
 		if err != nil {
-			return fmt.Errorf("inspect archive source %s: %w", path, err)
+			err = fmt.Errorf("inspect archive source %s: %w", path, err)
+			return err
 		}
 		if linked {
 			continue
 		}
 		file := workingTreeFile{root: dir, name: path}
-		if _, err := file.Lstat(); os.IsNotExist(err) {
+		_, err = file.Lstat()
+		if os.IsNotExist(err) {
 			continue // A deleted tracked file is absent from the candidate too.
-		} else if err != nil {
-			return fmt.Errorf("stat archive source %s: %w", path, err)
+		}
+		if err != nil {
+			err = fmt.Errorf("stat archive source %s: %w", path, err)
+			return err
 		}
 		files = append(files, file)
 	}
-	return zip.Create(w, m, files)
+	err = zip.Create(w, m, files)
+	return err
 }
 
 // Git can still list a tracked descendant after its directory is replaced by
@@ -72,7 +85,8 @@ func hasSymlinkParent(root, name string) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if info.Mode()&os.ModeSymlink != 0 {
+		mode := info.Mode()
+		if mode&os.ModeSymlink != 0 {
 			return true, nil
 		}
 	}
@@ -92,8 +106,10 @@ type workingTreeFile struct{ root, name string }
 
 func (f workingTreeFile) Path() string { return f.name }
 func (f workingTreeFile) Lstat() (os.FileInfo, error) {
-	return os.Lstat(filepath.Join(f.root, filepath.FromSlash(f.name)))
+	info, err := os.Lstat(filepath.Join(f.root, filepath.FromSlash(f.name)))
+	return info, err
 }
 func (f workingTreeFile) Open() (io.ReadCloser, error) {
-	return os.Open(filepath.Join(f.root, filepath.FromSlash(f.name)))
+	file, err := os.Open(filepath.Join(f.root, filepath.FromSlash(f.name)))
+	return file, err
 }
