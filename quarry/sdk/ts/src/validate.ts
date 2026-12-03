@@ -13,7 +13,7 @@
 
 import { Code } from "./core/codes.js";
 import { SchemaValidationError, SchemaValidationErrors } from "./core/errors.js";
-import { trimSpace } from "./core/wire.js";
+import { trimSpace, wireNames } from "./core/wire.js";
 import type { FilterFieldSchema, FilterOperator, FilterSchema, SortSchema } from "./filter/types.js";
 import { type RelatedSchemas, relatedTargets, validateFilter } from "./filter/validate.js";
 import { validateSort as validateSortImpl } from "./filter/validate.js";
@@ -51,12 +51,13 @@ function atRow(err: unknown, index: number): unknown {
   return new SchemaValidationError(err.field, err.code, err.detail, constraint, index);
 }
 
-/** The names a list parameter (`include`, `expand`, a `fields` mask)
- *  lists, as the server reads them: each trimmed as Go trims it, blank and
- *  repeated ones skipped. */
+/** The names a list parameter (`facets`, `include`, `expand`, a `fields`
+ *  mask) lists, as the server reads those either transport carries
+ *  (`wireNames`): each trimmed as Go trims it, blank and repeated ones
+ *  skipped. */
 function listNames(names: readonly string[]): string[] {
   const out = new Set<string>();
-  for (const raw of names) {
+  for (const raw of wireNames(names)) {
     const name = trimSpace(raw);
     if (name !== "") {
       out.add(name);
@@ -255,9 +256,9 @@ export class SchemaValidator {
     return this.filterField(name)?.relation?.target;
   }
 
-  /** Validate `facets` fields. Throws unless each is a facetable field (E2071, as the server). */
+  /** Validate `facets` fields. Throws unless each is a facetable field (E2071, as the server); names are read as the server reads them (`listNames`). */
   validateFacets(fields: readonly string[]): void {
-    for (const field of fields) {
+    for (const field of listNames(fields)) {
       if (!this.filterField(field)?.facetable) {
         throw new SchemaValidationError(field, Code.UnknownField, `facet field '${field}' does not exist or is not facetable`);
       }

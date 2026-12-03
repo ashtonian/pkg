@@ -612,11 +612,11 @@ func TestAPI_ARequestThatCannotBeBuiltFailsWithoutItsQuery(t *testing.T) {
 }
 
 // The list body a long URL becomes is the one client.ListParams.Body
-// encodes, sent to {collection}/query; facets are sent the same way, as a
-// list for no rows.
+// encodes, sent to {collection}/query, naming what the query names; facets
+// are sent the same way, as a list for no rows.
 func TestClient_ALongListIsAPOSTOfItsBody(t *testing.T) {
 	srv, rec := serve(t, answer(http.StatusOK, jsonMediaType, `{"items":[],"page_info":{"has_next_page":false}}`))
-	params := client.ListParams[device]{Filter: client.NewField[device, string]("id").In("a", "b"), PageSize: 10, Fields: []string{"id"}}
+	params := client.ListParams[device]{Filter: client.NewField[device, string]("id").In("a", "b"), PageSize: 10, Fields: []string{"id,name"}}
 	q, err := params.Values()
 	must(t, err)
 	limit := len(srv.URL + "/devices?" + q.Encode())
@@ -633,7 +633,7 @@ func TestClient_ALongListIsAPOSTOfItsBody(t *testing.T) {
 	check(t, recorded{http.MethodPost, "/devices/query", "", jsonMediaType, string(body)}, sent[2], "a URL past the bound")
 	var members map[string]json.RawMessage
 	must(t, json.Unmarshal([]byte(sent[2].body), &members))
-	checkJSON(t, `["id"]`, string(members["fields"]))
+	checkJSON(t, `["id","name"]`, string(members["fields"]), "the names the query lists, whichever the transport")
 
 	srv, rec = serve(t, answer(http.StatusOK, jsonMediaType, `{"items":[],"page_info":{"has_next_page":false},"facets":{"name":[{"key":"a","count":2}]}}`))
 	counts := FacetParams[device]{Filter: client.NewField[device, string]("id").In("a", "b"), Facets: []string{"name"}}

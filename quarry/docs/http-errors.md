@@ -39,7 +39,7 @@ The search's query parameter is `search` unless the resource's generator options
 
 ### The same request as a POST body
 
-A filter document travels in the URL, and every proxy, CDN and load balancer in front of the server caps URL length, commonly at 8 or 16 KB, below what a filter may hold once an endpoint raises `MaxArraySize`. A list endpoint therefore also accepts the same request as one JSON body on `POST` to the same path: the parameters above as members, `filter` as the filter document itself (an object), `page_size` as a number, the flags as booleans, and `facets`, `include`, `expand`, `fields` and each `fields[<relation>]` (the member named as the parameter) as arrays of names.
+A filter document travels in the URL, and every proxy, CDN and load balancer in front of the server caps URL length, commonly at 8 or 16 KB, below what a filter may hold once an endpoint raises `MaxArraySize`. A list endpoint therefore also accepts the same request as one JSON body on `POST` to the same path: the parameters above as members, `filter` as the filter document itself (an object), `page_size` as a number, the flags as booleans, and `facets`, `include`, `expand`, `fields` and each `fields[<relation>]` (the member named as the parameter) as arrays of names. Each element is one name, not split at commas as a query's value is: `{"expand":["a,b"]}` names a field `a,b`, which no field is (E2071). quarry's Go and TypeScript clients send an element listing names apart by commas split, so their two transports carry the same names.
 
 ```json
 {"filter": {"status": "active", "id": {"$in": ["…", "…"]}}, "sort": "-price,name", "page_size": 50, "include_total": "exact"}

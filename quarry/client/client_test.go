@@ -512,6 +512,32 @@ func TestListParams_LeavesZeroMembersOut(t *testing.T) {
 	checkJSON(t, `{"expand":["parts"]}`, string(body))
 }
 
+// An element listing names apart by commas is those names on either
+// transport: the query joins every element by commas, which the server
+// splits, so the body carries the names split.
+func TestListParams_ElementsListNamesAsTheQueryDoes(t *testing.T) {
+	joined := ListParams[item]{
+		Facets: []string{"name,state"}, Include: []string{"tags,owner"}, Fields: []string{"id, name", "state"},
+		Expand: []string{"parts,owner"}, ExpandFields: map[string][]string{"parts": {"id,state"}},
+	}
+	split := ListParams[item]{
+		Facets: []string{"name", "state"}, Include: []string{"tags", "owner"}, Fields: []string{"id", " name", "state"},
+		Expand: []string{"parts", "owner"}, ExpandFields: map[string][]string{"parts": {"id", "state"}},
+	}
+	joinedQuery, err := joined.Values()
+	must(t, err)
+	splitQuery, err := split.Values()
+	must(t, err)
+	check(t, splitQuery.Encode(), joinedQuery.Encode())
+
+	joinedBody, err := joined.Body()
+	must(t, err)
+	splitBody, err := split.Body()
+	must(t, err)
+	checkJSON(t, string(splitBody), string(joinedBody))
+	checkJSON(t, `{"facets":["name","state"],"include":["tags","owner"],"fields":["id"," name","state"],"expand":["parts","owner"],"fields[parts]":["id","state"]}`, string(joinedBody))
+}
+
 // A row's object is its item's members and, beside them, its own: decoding
 // splits them, the item keeping its members in the order sent, and
 // encoding writes the row's own after the item's, each only when not empty.
