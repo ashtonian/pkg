@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -25,9 +27,11 @@ type finding struct {
 
 func (f finding) String() string {
 	if f.line == 0 {
-		return f.path + ": " + f.msg
+		text := f.path + ": " + f.msg
+		return text
 	}
-	return fmt.Sprintf("%s:%d: %s", f.path, f.line, f.msg)
+	text := fmt.Sprintf("%s:%d: %s", f.path, f.line, f.msg)
+	return text
 }
 
 // moduleAllow is one module's allow list. Every entry carries the reason it
@@ -64,15 +68,9 @@ type module struct {
 
 // check runs every check over every module of the repository at root.
 func check(ctx context.Context, root, allowPath string) ([]finding, error) {
-	allow := map[string]moduleAllow{}
-	if data, err := os.ReadFile(allowPath); err == nil {
-		dec := json.NewDecoder(strings.NewReader(string(data)))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&allow); err != nil {
-			return nil, fmt.Errorf("reading allow list %s: %w", allowPath, err)
-		}
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("reading allow list %s: %w", allowPath, err)
+	allow, err := readAllow(allowPath)
+	if err != nil {
+		return nil, err
 	}
 	roots, err := moduleRoots(root)
 	if err != nil {
@@ -84,7 +82,8 @@ func check(ctx context.Context, root, allowPath string) ([]finding, error) {
 	}
 	docs := newDocCache(root)
 	// Findings name the allow list as they name documents: from the root.
-	if rel, err := filepath.Rel(root, allowPath); err == nil && !strings.HasPrefix(rel, "..") {
+	rel, err := filepath.Rel(root, allowPath)
+	if err == nil && !strings.HasPrefix(rel, "..") {
 		allowPath = filepath.ToSlash(rel)
 	}
 	var findings []finding
@@ -114,7 +113,12 @@ func check(ctx context.Context, root, allowPath string) ([]finding, error) {
 	// An option named on its own may be another module's: a provider's
 	// README names the options of the module it plugs into.
 	option := func(name string) bool {
-		return slices.ContainsFunc(modules, func(m *module) bool { return m.api.declaredAnywhere(name) })
+		declares := func(m *module) bool {
+			declared := m.api.declaredAnywhere(name)
+			return declared
+		}
+		anywhere := slices.ContainsFunc(modules, declares)
+		return anywhere
 	}
 	for _, m := range modules {
 		findings = append(findings, m.checkReasons(allowPath)...)
@@ -135,9 +139,32 @@ func check(ctx context.Context, root, allowPath string) ([]finding, error) {
 		findings = append(findings, m.checkStale(allowPath)...)
 	}
 	slices.SortFunc(findings, func(a, b finding) int {
-		return cmp.Or(strings.Compare(a.path, b.path), cmp.Compare(a.line, b.line), strings.Compare(a.msg, b.msg))
+		order := cmp.Or(strings.Compare(a.path, b.path), cmp.Compare(a.line, b.line), strings.Compare(a.msg, b.msg))
+		return order
 	})
 	return findings, nil
+}
+
+// readAllow reads the allow list at path, every module's by its directory;
+// without the file, nothing is allowed.
+func readAllow(path string) (map[string]moduleAllow, error) {
+	allow := map[string]moduleAllow{}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return allow, nil
+	}
+	if err != nil {
+		err = fmt.Errorf("reading allow list %s: %w", path, err)
+		return nil, err
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	err = dec.Decode(&allow)
+	if err != nil {
+		err = fmt.Errorf("reading allow list %s: %w", path, err)
+		return nil, err
+	}
+	return allow, nil
 }
 
 // checkedModules are the modules the check reads, relative to root: those
@@ -156,14 +183,16 @@ func checkedModules(ctx context.Context, root string, roots map[string]bool) ([]
 		}
 	}
 	slices.Sort(outside)
-	return append(mods, outside...), nil
+	mods = append(mods, outside...)
+	return mods, nil
 }
 
 // workspaceModules are the directories go.work uses, relative to root.
 func workspaceModules(ctx context.Context, root string) ([]string, error) {
 	work, err := filepath.Abs(filepath.Join(root, "go.work"))
 	if err != nil {
-		return nil, fmt.Errorf("locating go.work in %s: %w", root, err)
+		err = fmt.Errorf("locating go.work in %s: %w", root, err)
+		return nil, err
 	}
 	cmd := exec.CommandContext(ctx, "go", "work", "edit", "-json")
 	cmd.Dir = root
@@ -174,13 +203,17 @@ func workspaceModules(ctx context.Context, root string) ([]string, error) {
 	if err != nil {
 		exit, ok := errors.AsType[*exec.ExitError](err)
 		if ok {
-			return nil, fmt.Errorf("reading %s: %w: %s", work, err, strings.TrimSpace(string(exit.Stderr)))
+			err = fmt.Errorf("reading %s: %w: %s", work, err, strings.TrimSpace(string(exit.Stderr)))
+			return nil, err
 		}
-		return nil, fmt.Errorf("reading %s: %w", work, err)
+		err = fmt.Errorf("reading %s: %w", work, err)
+		return nil, err
 	}
 	var parsed struct{ Use []struct{ DiskPath string } }
-	if err := json.Unmarshal(out, &parsed); err != nil {
-		return nil, fmt.Errorf("decoding go work edit -json: %w", err)
+	err = json.Unmarshal(out, &parsed)
+	if err != nil {
+		err = fmt.Errorf("decoding go work edit -json: %w", err)
+		return nil, err
 	}
 	var mods []string
 	for _, u := range parsed.Use {
@@ -193,8 +226,9 @@ func workspaceModules(ctx context.Context, root string) ([]string, error) {
 // test fixtures and JavaScript dependencies are no module's documentation
 // or API.
 func skipDir(name string) bool {
-	return name != "." && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") ||
+	skip := name != "." && (strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") ||
 		name == "testdata" || name == "vendor" || name == "node_modules")
+	return skip
 }
 
 // moduleRoots are every directory holding a go.mod, relative to root, but
@@ -206,10 +240,11 @@ func moduleRoots(root string) (map[string]bool, error) {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() && skipDir(d.Name()) && p != root {
+		name := d.Name()
+		if d.IsDir() && skipDir(name) && p != root {
 			return filepath.SkipDir
 		}
-		if !d.IsDir() && d.Name() == "go.mod" {
+		if !d.IsDir() && name == "go.mod" {
 			rel, err := filepath.Rel(root, filepath.Dir(p))
 			if err != nil {
 				return err
@@ -219,7 +254,8 @@ func moduleRoots(root string) (map[string]bool, error) {
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("finding modules under %s: %w", root, err)
+		err = fmt.Errorf("finding modules under %s: %w", root, err)
+		return nil, err
 	}
 	return roots, nil
 }
@@ -238,7 +274,8 @@ func loadModule(root, dir string, roots map[string]bool, docs *docCache) (*modul
 		}
 		rel = filepath.ToSlash(rel)
 		if d.IsDir() {
-			if rel != dir && (skipDir(d.Name()) || roots[rel]) {
+			name := d.Name()
+			if rel != dir && (skipDir(name) || roots[rel]) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -246,7 +283,8 @@ func loadModule(root, dir string, roots map[string]bool, docs *docCache) (*modul
 		switch {
 		case strings.HasSuffix(rel, ".go"):
 			m.goFiles = append(m.goFiles, rel)
-			if pd := path.Dir(rel); !strings.HasSuffix(rel, "_test.go") && !slices.Contains(m.dirs, pd) {
+			pd := path.Dir(rel)
+			if !strings.HasSuffix(rel, "_test.go") && !slices.Contains(m.dirs, pd) {
 				m.dirs = append(m.dirs, pd)
 			}
 		case strings.HasSuffix(rel, ".md") && path.Base(rel) != "CHANGELOG.md":
@@ -259,17 +297,21 @@ func loadModule(root, dir string, roots map[string]bool, docs *docCache) (*modul
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("reading module %s: %w", dir, err)
+		err = fmt.Errorf("reading module %s: %w", dir, err)
+		return nil, err
 	}
 	gomod, err := os.ReadFile(filepath.Join(root, dir, "go.mod"))
 	if err != nil {
-		return nil, fmt.Errorf("reading module %s: %w", dir, err)
+		err = fmt.Errorf("reading module %s: %w", dir, err)
+		return nil, err
 	}
 	modPath, ok := modulePath(string(gomod))
 	if !ok {
-		return nil, fmt.Errorf("reading module %s: its go.mod declares no module path", dir)
+		err = fmt.Errorf("reading module %s: its go.mod declares no module path", dir)
+		return nil, err
 	}
-	if m.api, err = loadAPI(root, dir, modPath, m.dirs); err != nil {
+	m.api, err = loadAPI(root, dir, modPath, m.dirs)
+	if err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -282,17 +324,22 @@ type docCache struct {
 	docs map[string]*mdDoc
 }
 
-func newDocCache(root string) *docCache { return &docCache{root: root, docs: map[string]*mdDoc{}} }
+func newDocCache(root string) *docCache {
+	cache := &docCache{root: root, docs: map[string]*mdDoc{}}
+	return cache
+}
 
 func (c *docCache) get(rel string) (*mdDoc, error) {
-	if doc, ok := c.docs[rel]; ok {
+	doc, ok := c.docs[rel]
+	if ok {
 		return doc, nil
 	}
 	data, err := os.ReadFile(filepath.Join(c.root, rel))
 	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", rel, err)
+		err = fmt.Errorf("reading %s: %w", rel, err)
+		return nil, err
 	}
-	doc := parseMarkdown(rel, string(data))
+	doc = parseMarkdown(rel, string(data))
 	c.docs[rel] = doc
 	return doc, nil
 }
@@ -301,7 +348,8 @@ func (c *docCache) get(rel string) (*mdDoc, error) {
 // records that it was used.
 func (m *module) allowed(kind string, entries map[string]string, key string) bool {
 	for pattern := range entries {
-		if ok, _ := path.Match(pattern, key); ok || pattern == key {
+		ok, _ := path.Match(pattern, key)
+		if ok || pattern == key {
 			m.used[kind+"\x00"+pattern] = true
 			return true
 		}
@@ -313,7 +361,8 @@ func (m *module) checkReasons(allowPath string) []finding {
 	var out []finding
 	for kind, entries := range m.allowKinds() {
 		for key, reason := range entries {
-			if strings.TrimSpace(reason) == "" {
+			trimmed := strings.TrimSpace(reason)
+			if trimmed == "" {
 				out = append(out, finding{path: allowPath, msg: fmt.Sprintf("%s: %s entry %q gives no reason", m.dir, kind, key)})
 			}
 		}
@@ -322,10 +371,11 @@ func (m *module) checkReasons(allowPath string) []finding {
 }
 
 func (m *module) allowKinds() map[string]map[string]string {
-	return map[string]map[string]string{
+	kinds := map[string]map[string]string{
 		"identifiers": m.allow.Identifiers, "unlisted_files": m.allow.UnlistedFiles, "unnamed_exports": m.allow.UnnamedExports,
 		"untabled_options": m.allow.UntabledOptions,
 	}
+	return kinds
 }
 
 func (m *module) checkStale(allowPath string) []finding {
@@ -418,7 +468,8 @@ func (m *module) checkLinks(root string, docs *docCache) []finding {
 				out = append(out, finding{path: doc.path, line: l.line, msg: fmt.Sprintf("link %s leaves the repository", l.target)})
 				continue
 			}
-			if _, err := os.Stat(filepath.Join(root, target)); err != nil {
+			_, err := os.Stat(filepath.Join(root, target))
+			if err != nil {
 				out = append(out, finding{path: doc.path, line: l.line, msg: fmt.Sprintf("link %s: %s does not exist", l.target, target)})
 				continue
 			}
@@ -453,7 +504,8 @@ func (c codeMap) lists(file string) bool {
 				return true
 			}
 		case strings.ContainsAny(e, "*?["):
-			if ok, _ := path.Match(e, file); ok {
+			ok, _ := path.Match(e, file)
+			if ok {
 				return true
 			}
 		case e == file:
@@ -528,7 +580,8 @@ func (m *module) resolveEntry(root, dir, entry string) (string, bool) {
 	for _, base := range []string{dir, m.dir} {
 		resolved := path.Join(base, entry)
 		if strings.ContainsAny(entry, "*?[") {
-			if matches, _ := filepath.Glob(filepath.Join(root, resolved)); len(matches) > 0 {
+			matches, _ := filepath.Glob(filepath.Join(root, resolved))
+			if len(matches) > 0 {
 				return resolved, true
 			}
 			continue
@@ -543,12 +596,14 @@ func (m *module) resolveEntry(root, dir, entry string) (string, bool) {
 		}
 		return resolved, true
 	}
-	return path.Join(dir, entry), false
+	unresolved := path.Join(dir, entry)
+	return unresolved, false
 }
 
 func (m *module) nearestCodeMap(dir string, maps map[string]codeMap) (codeMap, bool) {
 	for {
-		if c, ok := maps[pathJoin(dir, "README.md")]; ok {
+		c, ok := maps[pathJoin(dir, "README.md")]
+		if ok {
 			return c, true
 		}
 		if dir == m.dir || dir == "." || dir == "" {
@@ -590,8 +645,11 @@ func (m *module) checkNamed() []finding {
 		if !p.importable {
 			continue
 		}
-		for _, name := range slices.Sorted(mapsKeys(p.decls)) {
-			inFamily := slices.ContainsFunc(prefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
+		for _, name := range slices.Sorted(maps.Keys(p.decls)) {
+			inFamily := slices.ContainsFunc(prefixes, func(prefix string) bool {
+				hasPrefix := strings.HasPrefix(name, prefix)
+				return hasPrefix
+			})
 			if named[name] || inFamily || m.allowed("unnamed_exports", m.allow.UnnamedExports, p.name+"."+name) {
 				continue
 			}
@@ -632,8 +690,11 @@ func (m *module) checkTabled() []finding {
 		if !p.importable {
 			continue
 		}
-		for _, name := range slices.Sorted(mapsKeys(p.options)) {
-			inFamily := slices.ContainsFunc(prefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
+		for _, name := range slices.Sorted(maps.Keys(p.options)) {
+			inFamily := slices.ContainsFunc(prefixes, func(prefix string) bool {
+				hasPrefix := strings.HasPrefix(name, prefix)
+				return hasPrefix
+			})
 			if named[name] || inFamily || m.allowed("untabled_options", m.allow.UntabledOptions, p.name+"."+name) {
 				continue
 			}
@@ -641,14 +702,4 @@ func (m *module) checkTabled() []finding {
 		}
 	}
 	return out
-}
-
-func mapsKeys(m map[string]bool) func(func(string) bool) {
-	return func(yield func(string) bool) {
-		for k := range m {
-			if !yield(k) {
-				return
-			}
-		}
-	}
 }

@@ -23,7 +23,8 @@ func (m *module) checkComments(root string) ([]finding, error) {
 	for _, rel := range m.goFiles {
 		src, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
-			return nil, fmt.Errorf("reading %s: %w", rel, err)
+			err = fmt.Errorf("reading %s: %w", rel, err)
+			return nil, err
 		}
 		if generated.Match(src) {
 			continue
@@ -41,7 +42,8 @@ func (m *module) checkComments(root string) ([]finding, error) {
 			if tok != token.COMMENT || !strings.HasPrefix(lit, "//") {
 				continue
 			}
-			if why := commentFragment(strings.TrimPrefix(lit, "//")); why != "" {
+			why := commentFragment(strings.TrimPrefix(lit, "//"))
+			if why != "" {
 				findings = append(findings, finding{path: rel, line: fset.Position(pos).Line, msg: why})
 			}
 		}
@@ -60,7 +62,8 @@ func commentFragment(text string) string {
 		return ""
 	}
 	if strings.ContainsRune(".,;:", rune(t[0])) && (len(t) == 1 || t[1] == ' ') {
-		return fmt.Sprintf("a comment line opens on %q: a piece of its sentence is missing", t[:1])
+		fragment := fmt.Sprintf("a comment line opens on %q: a piece of its sentence is missing", t[:1])
+		return fragment
 	}
 	if strings.HasSuffix(t, " .") {
 		return "a comment line ends in a lone full stop: a piece of its sentence is missing"

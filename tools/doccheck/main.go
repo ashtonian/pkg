@@ -33,8 +33,8 @@ func main() {
 		*allow = filepath.Join(*root, "tools", "doccheck", "allow.json")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
-	defer cancel()
 	findings, err := check(ctx, *root, *allow)
+	cancel()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "doccheck:", err)
 		os.Exit(2)
