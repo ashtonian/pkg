@@ -29,7 +29,14 @@ GOWORK=off GOFLAGS=-mod=mod GONOSUMDB=github.com/ashtonian/pkg/httpx \
 
 The archives describe uncommitted source, so their checksums can differ
 from an existing tag's: callers exempt those modules from the checksum
-database with `GONOSUMDB` and drop their lines from copied `go.sum` files.
+database with `GONOSUMDB`. A run archives each module at the version
+release-please last published, so a `go.sum` line another module records
+for that version (as `go mod tidy` does outside the workspace) would refuse
+the candidate archive. Each archive's `go.sum` therefore leaves out the
+sums of the modules the same run archives, at the versions it archives them
+at (see [Outputs](#outputs)). A caller that tidies a module and compares its
+`go.sum` with the source's still leaves those modules out of both, since
+tidy records the candidates' own sums.
 
 ## Configuration
 
@@ -68,7 +75,7 @@ For each module, under `-out`:
 
 | File | Content |
 |---|---|
-| `<escaped module path>/@v/<version>.zip` | The module archive |
+| `<escaped module path>/@v/<version>.zip` | The module archive. Its `go.sum` is the source's without the lines for the modules this run archives at the versions it archives them at; their other versions' lines, and every other module's, stay. An archive whose `go.sum` has none of those lines holds the source's file as it is |
 | `<escaped module path>/@v/<version>.mod` | The module's `go.mod`, verbatim |
 | `<escaped module path>/@v/<version>.info` | `{"Version": "<version>", "Time": "<now, UTC>"}` |
 | `<escaped module path>/@v/list` | `<version>`; the proxy serves only the version this run wrote |
@@ -138,7 +145,11 @@ makes no network requests.
 
 It keeps internal planning material out of published modules by refusing
 the archive rather than filtering it, so a release never differs silently
-from its source tree. Refused paths are any component named `.llm`,
+from its source tree. The one difference it makes is the `go.sum` lines
+for the modules it archives (see [Outputs](#outputs)), which stand for a
+published release of the very version the candidate replaces; at the real
+release those modules move to their next version, so no `go.sum` names
+it. Refused paths are any component named `.llm`,
 `.claude`, `.codex`, `_review` or `_reviews`; anything under `docs/spec/`,
 `docs/plans/`, `docs/reports/`, `docs/reviews/`, `docs/audits/`,
 `docs/adoption/` or `docs/promotion/`; files named `audit.md`,
@@ -160,7 +171,8 @@ module is archived.
 
 | File | Responsibility |
 |---|---|
-| `main.go` | Flags, manifest lookup, version choice, the proxy files and the index |
+| `main.go` | Flags, manifest lookup, version choice, the candidate checks, the proxy files and the index |
 | `worktree.go` | The file list from Git: tracked and unignored files, symlinked directories skipped |
 | `content.go` | The published-content check on the finished archive |
-| `main_test.go`, `worktree_test.go` | Fixture-module tests of archiving, refusal and file selection |
+| `sums.go` | The archived modules' sums left out of each archive's `go.sum` |
+| `main_test.go`, `worktree_test.go` | Fixture-module tests of archiving, refusal, file selection and the archived modules' sums |

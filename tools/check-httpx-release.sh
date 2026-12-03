@@ -34,7 +34,8 @@ export GOENV=off GOPRIVATE='' GONOPROXY='' GONOSUMDB="$httpx_module"
 export GOPROXY="file://$tmp/proxy,$upstream"
 
 # These ZIPs describe the working tree, so their sums can differ from an
-# existing tag. Only copied modules lose these entries; tracked sums stay put.
+# existing tag. modarchive leaves them out of the archives' go.sum; an
+# example copied from the checkout loses them here, and tracked sums stay put.
 clear_httpx_sums() {
   if [[ -f go.sum ]]; then
     awk -v prefix="$httpx_module" \
@@ -64,7 +65,6 @@ while IFS=$'\t' read -r module version source; do
     cp -R "$downloaded" "$tmp/tidy-$name"
     chmod -R u+w "$tmp/tidy-$name"
     cd "$tmp/tidy-$name"
-    clear_httpx_sums
     go mod tidy
     cmp go.mod "$source/go.mod"
   )

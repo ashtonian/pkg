@@ -35,8 +35,10 @@ export QUARRY_PGBOUNCER_TRANSACTION_DSN='' QUARRY_PGBOUNCER_STATEMENT_DSN='' QUA
 export QUARRY_COCKROACH_DSN='' QUARRY_REQUIRE_COCKROACH=''
 
 # The archives describe the working tree, so their sums differ from a
-# published release's; a module's go.sum carries none for quarry's modules,
-# whose release it ships with.
+# published release's. modarchive leaves the archived modules' sums out of
+# each archive's go.sum; a go mod tidy of the archive records the
+# candidates' own, so the comparison with the source's go.sum leaves
+# quarry's modules out of both.
 without_quarry_sums() {
   awk -v prefix="$quarry_module" '$1 != prefix && index($1, prefix "/") != 1 { print }' "$1"
 }
@@ -110,8 +112,6 @@ while IFS=$'\t' read -r module module_version source; do
     cp -R "$downloaded" "$scratch/tidy-$name"
     chmod -R u+w "$scratch/tidy-$name"
     cd "$scratch/tidy-$name"
-    without_quarry_sums go.sum > go.sum.tmp
-    mv go.sum.tmp go.sum
     go mod tidy
     cmp go.mod "$source/go.mod"
     diff -u <(without_quarry_sums "$source/go.sum") <(without_quarry_sums go.sum)

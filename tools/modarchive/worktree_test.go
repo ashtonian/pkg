@@ -51,7 +51,7 @@ func TestArchiveUsesCurrentGitSourceWithoutIgnoredBuildOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
-	_, err = archive(t.Context(), out, "v0.1.0", root)
+	err = archiveAlone(t.Context(), out, "v0.1.0", root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestArchiveUsesCurrentGitSourceWithoutIgnoredBuildOutput(t *testing.T) {
 		}
 	}
 	writeFixture(t, root, "parse.go", "package parse\n// Internal RFC-0001.\n")
-	_, archiveErr := archive(t.Context(), t.TempDir(), "v0.1.0", root)
+	archiveErr := archiveAlone(t.Context(), t.TempDir(), "v0.1.0", root)
 	unexpected := archiveErr == nil || !strings.Contains(archiveErr.Error(), "internal")
 	if unexpected {
 		t.Fatalf("private current source was not rejected: %v", archiveErr)
@@ -103,14 +103,14 @@ func TestArchiveDoesNotFallBackOnGitFailure(t *testing.T) {
 	writeFixture(t, root, "LICENSE", "license\n")
 	gitFixture(t, root, "init", "--quiet")
 	writeFixture(t, root, ".git/index", "broken index\n")
-	_, err := archive(t.Context(), t.TempDir(), "v0.1.0", root)
+	err := archiveAlone(t.Context(), t.TempDir(), "v0.1.0", root)
 	unexpected := err == nil || !strings.Contains(err.Error(), "list archive source")
 	if unexpected {
 		t.Fatalf("invalid Git state was not rejected: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, err = archive(ctx, t.TempDir(), "v0.1.0", root)
+	err = archiveAlone(ctx, t.TempDir(), "v0.1.0", root)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled archive did not preserve cancellation: %v", err)
 	}
