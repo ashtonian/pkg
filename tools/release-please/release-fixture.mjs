@@ -81,8 +81,20 @@ export function scratch(t) {
   // the pulls API lists, else PULL_NUMBER at the remote's release branch
   // while it has one; status, when set, answers every request with it; and
   // rewrite, when set, takes each request's URL and {status, body} and
-  // returns the answer given instead.
+  // returns the answer given instead. GitHub shows PULL_NUMBER closed while
+  // the file closedMarker names exists: GitHub closes a pull request when a
+  // push deletes its branch, even one it then refuses (#478).
   const github = { variable: undefined, pulls: undefined, status: undefined, rewrite: undefined };
+  const closedMarker = path.join(dir, 'pull-closed');
+  // The head of the release PR GitHub shows: the release branch's while the
+  // remote has it, else the last it had, which a merge that deleted the
+  // branch keeps.
+  let pullHead;
+  const releaseHead = () => {
+    const head = remoteGit('for-each-ref', '--format=%(objectname)', `refs/heads/${RELEASE_BRANCH}`);
+    if (head !== '') pullHead = head;
+    return pullHead;
+  };
   const answer = url => (github.rewrite ? github.rewrite(url, githubAnswer(url)) : githubAnswer(url));
   const githubAnswer = url => {
     if (github.status !== undefined) return { status: github.status, body: {} };
@@ -109,12 +121,23 @@ export function scratch(t) {
     const merged = new RegExp(`^/repos/${REPOSITORY}/pulls/(\\d+)$`).exec(url.pathname);
     if (merged) {
       // Merged once main's first-parent chain has a merge of the release
-      // branch's head, the commit GitHub reports it merged as. An open pull
+      // PR's head, the commit GitHub reports it merged as. An open pull
       // request's merge_commit_sha is GitHub's test merge, never on main.
-      const head = remoteGit('rev-parse', RELEASE_BRANCH);
+      const head = releaseHead();
       const merge = remoteGit('rev-list', '--first-parent', '--merges', '--parents', 'main').split('\n')
         .map(line => line.split(' ')).find(([, , second]) => second === head)?.[0];
-      return { body: { number: Number(merged[1]), head: { sha: head }, merged: merge !== undefined, merge_commit_sha: merge ?? 'f'.repeat(40) } };
+      const state = merge !== undefined || fs.existsSync(closedMarker) ? 'closed' : 'open';
+      return {
+        body: {
+          number: Number(merged[1]),
+          state,
+          head: { ref: RELEASE_BRANCH, sha: head },
+          base: { ref: 'main' },
+          labels: [{ name: RELEASE_LABEL }],
+          merged: merge !== undefined,
+          merge_commit_sha: merge ?? 'f'.repeat(40),
+        },
+      };
     }
     if (url.pathname === `/repos/${REPOSITORY}/pulls`) {
       const query = Object.fromEntries(url.searchParams);
@@ -184,6 +207,7 @@ export function scratch(t) {
     }, TITLE, view);
     git('push', '-q', '--force', 'origin', RELEASE_BRANCH);
     git('switch', '-q', 'main');
+    pullHead = head;
     return head;
   };
   // A push to main of files.
@@ -219,5 +243,5 @@ export function scratch(t) {
   };
   // make release-pr-check's check of the release PR from a clone.
   const prCheck = (repo, args = [], extra = {}) => run(CHECK_CLI, ['--checkout', repo, '--pull-request', ...args], extra);
-  return { git, commit, github, api, base, releasePullRequest, push, changeCore, CHANGED, clone, cli, run, prCheck, remote, work };
+  return { git, commit, github, closedMarker, api, base, releasePullRequest, push, changeCore, CHANGED, clone, cli, run, prCheck, remote, remoteGit, work };
 }

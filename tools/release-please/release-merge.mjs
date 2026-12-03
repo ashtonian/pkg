@@ -1,20 +1,25 @@
 // Merges the open release PR, make release-merge's: it runs make
 // release-pr-check's check, then merges the release PR at the head that
-// check passed and no other (gh pr merge --match-head-commit), as a merge
-// commit whose subject is the release PR's title and number with an empty
-// body. A release PR the check refuses, one without the labels release-please
+// check passed onto the main that check read, and no other. It makes the
+// merge commit itself (parents: that main and that head; tree: the head's;
+// subject: the release PR's title and number; signed with the merger's key)
+// and pushes it with one atomic push that moves main to it and deletes the
+// release branch, each under a lease on the commit the check read. GitHub
+// refuses the whole push when either ref moved since, so a push to main in
+// between, or a rebuild of the release PR, merges nothing (exit 1); GitHub
+// marks the release PR merged by the push, as the merge commit (#478).
+// A release PR the check refuses, one without the labels release-please
 // tags a merged release PR by, or one whose head on GitHub is not the head it
-// checked, is not merged (exit 1). GitHub's merge has a precondition on the
-// head alone, so once merged it reads the merge commit back and exits 3 when
-// it is not the checked head's merge onto the main the check read, listing
-// the commits that landed in between. --dry-run prints the gh command instead.
+// checked, is not merged (exit 1). Once pushed, it waits for GitHub to show
+// the release PR merged as the merge commit. --dry-run prints the commands
+// instead.
 //
-//   node tools/release-please/release-merge.mjs [--repo owner/name] [--remote origin] [--branch main] [--checkout .] [--dry-run]
+//   node tools/release-please/release-merge.mjs [--repo owner/name] [--remote origin] [--branch main] [--checkout .] [--merged-wait 120] [--dry-run]
 import { execFileSync, spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { DEFAULT_LABELS } from 'release-please/build/src/manifest.js';
 import { GITHUB_API_URL, githubApi } from './github-api.mjs';
-import { checkReleasePullRequest, releasePullRequestOptions, releasePullRequestVerdict, releaseTag } from './release-sums.mjs';
+import { awaitMergeCommit, parseMergedWait, releaseLabels } from './merged-release.mjs';
+import { checkReleasePullRequest, releasePullRequestOptions, releasePullRequestVerdict } from './release-sums.mjs';
 
 function parseOptions() {
   const { values } = parseArgs({
@@ -23,12 +28,14 @@ function parseOptions() {
       remote: { type: 'string', default: 'origin' },
       branch: { type: 'string', default: 'main' },
       checkout: { type: 'string', default: '.' },
+      'merged-wait': { type: 'string', default: '120' },
       'dry-run': { type: 'boolean', default: false },
     },
     allowPositionals: false,
   });
   if (!/^[^/\s]+\/[^/\s]+$/.test(values.repo ?? '')) throw new Error(`give --repo owner/name, or set GITHUB_REPOSITORY (got ${JSON.stringify(values.repo)})`);
-  return values;
+  const mergedWaitMs = parseMergedWait(values['merged-wait']);
+  return { ...values, mergedWaitMs };
 }
 
 // An argument as a POSIX shell reads it back.
@@ -49,34 +56,22 @@ async function openReleasePullRequest(api, repository, branch, releaseBranch) {
   return { number: pull.number, head: pull.head.sha, labels: pull.labels.map(label => label?.name) };
 }
 
-// The labels release-please finds a merged release PR by, and so tags it
-// only with: the config's label at target, split as release-please splits
-// it (manifest.js, parseConfig), else its default.
-function releaseLabels(checkout, target) {
-  const config = JSON.parse(execFileSync('git', ['-C', checkout, 'show', `${target}:release-please-config.json`], { encoding: 'utf8' }));
-  return typeof config.label === 'string' ? config.label.split(',') : DEFAULT_LABELS;
+// The refs remote holds now, by name, of those named; a ref it does not
+// hold is undefined.
+function remoteRefs(checkout, remote, ...refs) {
+  const listed = execFileSync('git', ['-C', checkout, 'ls-remote', remote, ...refs], { encoding: 'utf8' });
+  const held = new Map(listed.trim().split('\n').filter(Boolean).map(line => line.split('\t').reverse()));
+  const named = Object.fromEntries(refs.map(ref => [ref, held.get(ref)]));
+  return named;
 }
 
-// The commit GitHub merged the release PR as, the main it merged onto and
-// the head it merged, or undefined while GitHub shows it unmerged.
-async function mergedAs(api, repository, number) {
+// The state GitHub shows pull request number in: open or closed, and merged.
+async function pullState(api, repository, number) {
   const endpoint = `repos/${repository}/pulls/${number}`;
   const pull = await api.get(endpoint);
-  if (pull?.merged !== true) return undefined;
-  if (typeof pull.merge_commit_sha !== 'string') throw new Error(`GET ${api.url(endpoint)}: release PR #${number} is merged with no merge commit`);
-  const commitEndpoint = `repos/${repository}/commits/${pull.merge_commit_sha}`;
-  const commit = await api.get(commitEndpoint);
-  if (commit?.sha !== pull.merge_commit_sha) throw new Error(`GET ${api.url(commitEndpoint)}: the answer is not that commit`);
-  const [onto, head] = (commit.parents ?? []).map(parent => parent?.sha);
-  if (typeof onto !== 'string' || typeof head !== 'string') throw new Error(`GET ${api.url(commitEndpoint)}: the merge commit has no two parents`);
-  return { merge: pull.merge_commit_sha, onto, head };
-}
-
-// The first-parent commits of branch after target up to onto, as
-// '<short sha> <subject>', fetched from remote into checkout.
-function landedBetween(checkout, remote, branch, target, onto) {
-  execFileSync('git', ['-C', checkout, 'fetch', '-q', remote, branch]);
-  return execFileSync('git', ['-C', checkout, 'log', '--first-parent', '--format=%h %s', `${target}..${onto}`], { encoding: 'utf8' }).trim().split('\n').filter(Boolean);
+  if (pull?.number !== number || typeof pull.state !== 'string') throw new Error(`GET ${api.url(endpoint)}: the answer is not pull request #${number} with its state`);
+  const state = { state: pull.state, merged: pull.merged === true };
+  return state;
 }
 
 async function main() {
@@ -105,48 +100,79 @@ async function main() {
   }
   console.log(verdict.text);
 
-  const ghArgs = ['pr', 'merge', String(pull.number), '-R', args.repo, '--merge', '--match-head-commit', result.head, '--subject', `${result.title} (#${pull.number})`, '--body', ''];
-  const command = ['gh', ...ghArgs].map(shellWord).join(' ');
+  const mainRef = `refs/heads/${args.branch}`;
+  const releaseRef = `refs/heads/${options.releaseBranch}`;
+  const subject = `${result.title} (#${pull.number})`;
+  const commitArgs = ['-C', args.checkout, 'commit-tree', '-S', '-p', result.target, '-p', result.head, '-m', subject, `${result.head}^{tree}`];
+  // GitHub marks the release PR merged by a push of its merge unless the
+  // same push moves the release branch, which closes it unmerged (#478).
+  // Deleting the branch under a lease puts the head the check passed in the
+  // same atomic update as main.
+  const pushArgs = merge => ['-C', args.checkout, 'push', '--atomic', `--force-with-lease=${mainRef}:${result.target}`, `--force-with-lease=${releaseRef}:${result.head}`, args.remote, `${merge}:${mainRef}`, `:${releaseRef}`];
   if (args['dry-run']) {
-    console.log(`dry run, not merging: ${command}`);
+    const merge = '<merge>';
+    console.log(`dry run, not merging: ${['git', ...commitArgs].map(shellWord).join(' ')}, then ${['git', ...pushArgs(merge)].map(shellWord).join(' ')}`);
     return;
   }
-  console.log(`merging: ${command}`);
-  const gh = spawnSync('gh', ghArgs, { stdio: 'inherit' });
-  if (gh.error) throw new Error(`running gh: ${gh.error.message}`);
-  // gh can fail after GitHub has merged, as on a network error once the
-  // merge is made, so GitHub's answer decides whether it is merged.
-  const ghFailed = gh.status !== 0 ? `gh pr merge exited ${gh.status ?? gh.signal}` : undefined;
-  let merged;
+  let merge;
   try {
-    merged = await mergedAs(api, args.repo, pull.number);
+    merge = execFileSync('git', commitArgs, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   } catch (err) {
-    throw new Error(`${ghFailed ? `${ghFailed}, and ` : ''}reading release PR #${pull.number} back: ${err.message}. The check passed ${args.branch} at ${result.target} and head ${result.head}; if gh pr view ${pull.number} -R ${args.repo} shows it merged, its merge's parents must be those two: gh api repos/${args.repo}/commits/$(gh pr view ${pull.number} -R ${args.repo} --json mergeCommit -q .mergeCommit.oid) -q '[.parents[].sha]'`);
+    const signing = new Error(`making the signed merge commit of ${result.head} onto ${result.target}: ${err.stderr?.trim() || err.message}. Set up commit signing (git config user.signingkey) and run it again; nothing merged`);
+    throw signing;
   }
-  if (merged === undefined) {
-    throw new Error(ghFailed ? `${ghFailed}, and GitHub shows release PR #${pull.number} unmerged` : `release PR #${pull.number} is not shown merged, though gh pr merge succeeded`);
-  }
-  if (ghFailed) console.log(`warning: ${ghFailed}, but GitHub shows release PR #${pull.number} merged as ${merged.merge}`);
+  const command = ['git', ...pushArgs(merge)].map(shellWord).join(' ');
+  console.log(`merging: ${command}`);
+  const push = spawnSync('git', pushArgs(merge), { stdio: 'inherit' });
+  if (push.error) throw new Error(`running git push: ${push.error.message}`);
 
-  const { merge, onto, head } = merged;
-  if (head !== result.head) {
-    console.log(`error: GitHub merged release PR #${pull.number} as ${merge} with head ${head}, not ${result.head}, the head its check passed. Treat the release as unchecked before anything else merges: git fetch ${args.remote} ${args.branch}, then node tools/release-please/check-release-sums.mjs --release-commit ${merge}, and read who made each commit of ${result.target}..${head} (gh api repos/${args.repo}/commits/<sha> -q '[.author.login, .committer.login, .commit.verification.verified]')`);
-    process.exitCode = 3;
-    return;
+  // The push's report is not what GitHub kept: refusing an atomic push, it
+  // can report a ref of it updated. The refs it holds now decide.
+  let refs;
+  try {
+    refs = remoteRefs(args.checkout, args.remote, mainRef, releaseRef);
+  } catch (err) {
+    throw new Error(`reading ${args.remote}'s refs after pushing release PR #${pull.number}'s merge ${merge} (git push exited ${push.status ?? push.signal}): ${err.stderr?.trim() || err.message}. Whether it merged is unknown: once ${args.remote} answers, ${args.branch} at ${merge} means it merged (gh pr view ${pull.number} -R ${args.repo} --json state,mergeCommit), and anything else that nothing did`);
   }
-  if (onto !== result.target) {
-    const tags = result.releases.map(releaseTag).join(', ');
-    console.log(`error: release PR #${pull.number} merged as ${merge} onto ${onto}, not onto ${result.target}, the ${args.branch} its check read: a push to ${args.branch} landed between the check and the merge, so the release (${tags}) holds commits none of its release notes lists:`);
+  if (refs[mainRef] !== merge) {
+    const moved = [];
+    if (refs[mainRef] !== result.target) moved.push(`${args.branch} is at ${refs[mainRef]}, not ${result.target}, the ${args.branch} the check read`);
+    if (refs[releaseRef] !== result.head) moved.push(`${options.releaseBranch} is at ${refs[releaseRef] ?? 'nothing'}, not ${result.head}, the head the check passed`);
+    const why = moved.length > 0
+      ? `${moved.join(', and ')}. Wait for release-pr to rebuild the release PR on ${args.branch}'s head, then run it again`
+      : `git push exited ${push.status ?? push.signal}, and both refs are where the check read them. Read git's message above, then run it again`;
+    // GitHub can close the release PR on the deletion of its branch in a
+    // push it then refuses (#478); the branch remains, so reopen it.
+    let state;
     try {
-      for (const line of landedBetween(args.checkout, args.remote, args.branch, result.target, onto)) console.log(`  ${line}`);
+      state = await pullState(api, args.repo, pull.number);
     } catch (err) {
-      console.log(`  (listing them failed: ${err.message.split('\n')[0]}; run git log --first-parent ${result.target}..${onto})`);
+      throw new Error(`GitHub refused the merge's push: ${why}. Reading release PR #${pull.number}'s state after it: ${err.message}; GitHub can close it on a refused push, so check it is open (gh pr view ${pull.number} -R ${args.repo} --json state) and reopen it if not`, { cause: err });
     }
-    console.log(`Add them to those versions' GitHub release notes and CHANGELOG.md sections in a docs pull request (CONTRIBUTING.md, Releases). If one is a feature or a breaking change a version's bump does not cover, retract that version in its module's go.mod (and for quarry, npm deprecate @ashtonian/quarry@<version> "<reason>") and release the next. The release-sums job of the merge's release-please run checks its go.work.sum before CI runs: gh run list -R ${args.repo} -w release-please.yml -c ${merge}`);
-    process.exitCode = 3;
-    return;
+    if (state.state === 'closed' && !state.merged && refs[releaseRef] !== undefined) {
+      const reopen = spawnSync('gh', ['pr', 'reopen', String(pull.number), '-R', args.repo], { stdio: 'inherit' });
+      if (reopen.error || reopen.status !== 0) {
+        throw new Error(`GitHub refused the merge's push: ${why}. It closed release PR #${pull.number} on that push, and reopening it failed (${reopen.error?.message ?? `gh pr reopen exited ${reopen.status ?? reopen.signal}`}): gh pr reopen ${pull.number} -R ${args.repo}`);
+      }
+      console.log(`GitHub closed release PR #${pull.number} on the refused push; reopened it`);
+    }
+    return refuse(`GitHub refused the merge's push: ${why}`, pull.number);
   }
-  console.log(`merged release PR #${pull.number} as ${merge} onto ${onto}`);
+  if (refs[releaseRef] !== undefined) {
+    throw new Error(`the push moved ${args.branch} to ${merge}, but ${options.releaseBranch} is at ${refs[releaseRef]}, where the same atomic push deleted it: read gh pr view ${pull.number} -R ${args.repo} before anything else merges`);
+  }
+  const pushed = `pushed release PR #${pull.number}'s merge ${merge} onto ${result.target}`;
+  const view = `read gh pr view ${pull.number} -R ${args.repo} --json state,mergeCommit`;
+  let shown;
+  try {
+    shown = await awaitMergeCommit(api, args.repo, { number: pull.number, timeoutMs: args.mergedWaitMs });
+  } catch (err) {
+    throw new Error(`${pushed}, but ${err.message}. release-please tags it only once GitHub shows it merged as ${merge}: ${view}`, { cause: err });
+  }
+  if (shown !== merge) {
+    throw new Error(`${pushed}, but GitHub shows it merged as ${shown}. release-please tags it only once GitHub shows it merged as ${merge}: ${view}`);
+  }
+  console.log(`merged release PR #${pull.number} as ${merge} onto ${result.target}`);
 }
 
 main().catch(err => {

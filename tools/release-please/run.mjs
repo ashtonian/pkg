@@ -4,12 +4,20 @@
 // outputs. --dry-run prints the release PRs it would open and writes nothing
 // to GitHub; it still fetches the target branch into the clone.
 //
+// In a run a push started (GITHUB_SHA), creating releases first waits, up to
+// --merged-wait seconds, for GitHub to show the release PR the push merged,
+// if it merged one, merged as the pushed commit: release-please tags only a
+// release PR GitHub shows merged, and GitHub marks one make release-merge
+// pushed seconds after the push (merged-release.mjs).
+//
 //   GITHUB_TOKEN=… node tools/release-please/run.mjs --repo owner/name [--dry-run]
 import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import { GitHub, VERSION } from 'release-please';
 import { fetchBranchHead, readHistory } from './first-parent.mjs';
+import { GITHUB_API_URL, githubApi } from './github-api.mjs';
 import { runnerManifest } from './manifest.mjs';
+import { awaitPushedRelease, parseMergedWait } from './merged-release.mjs';
 import { Output, outputPullRequests, outputReleases } from './outputs.mjs';
 
 function parseOptions() {
@@ -26,6 +34,8 @@ function parseOptions() {
       'skip-github-release': { type: 'boolean', default: false },
       'skip-github-pull-request': { type: 'boolean', default: false },
       'dry-run': { type: 'boolean', default: false },
+      // The bound on waiting for GitHub to show a pushed release PR merged.
+      'merged-wait': { type: 'string', default: '120' },
     },
   }).values;
 }
@@ -37,6 +47,7 @@ async function main() {
   const parts = (args.repo ?? '').split('/');
   if (parts.length !== 2 || !parts[0] || !parts[1]) throw new Error(`--repo must be owner/name, got ${JSON.stringify(args.repo)}`);
   const [owner, repo] = parts;
+  const mergedWaitMs = parseMergedWait(args['merged-wait']);
   const output = args['dry-run'] ? undefined : stepOutput();
   console.log(`Running release-please version: ${VERSION}`);
 
@@ -66,8 +77,30 @@ async function main() {
     }
     return;
   }
-  if (!args['skip-github-release']) outputReleases(output, await (await manifest()).createReleases());
+  if (!args['skip-github-release']) {
+    const sha = process.env.GITHUB_SHA;
+    if (sha) {
+      await awaitPushedReleaseOf(sha, { checkout: args.checkout, repository: args.repo, branch, token, timeoutMs: mergedWaitMs });
+    }
+    outputReleases(output, await (await manifest()).createReleases());
+  }
   if (!args['skip-github-pull-request']) outputPullRequests(output, await (await manifest()).createPullRequests());
+}
+
+// awaitPushedReleaseOf waits for GitHub to show the release PR the pushed
+// commit sha merged, if it merged one, merged as sha: release-please would
+// otherwise find no merged release PR, and tag nothing for the ci run this
+// push calls next.
+async function awaitPushedReleaseOf(sha, { checkout, repository, branch, token, timeoutMs }) {
+  const api = githubApi({ apiUrl: process.env.GITHUB_API_URL || GITHUB_API_URL, token });
+  let number;
+  try {
+    number = await awaitPushedRelease(api, repository, { checkout, branch, sha, timeoutMs });
+  } catch (err) {
+    const wrapped = new Error(`waiting for the release PR ${sha} merges: ${err.message}. release-please tags a release PR only once GitHub shows it merged; rerun this job once it does`, { cause: err });
+    throw wrapped;
+  }
+  if (number !== undefined) console.log(`release PR #${number}: GitHub shows it merged as ${sha}`);
 }
 
 function stepOutput() {

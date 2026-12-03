@@ -411,9 +411,10 @@ release-pr-check:
 		GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node check-release-sums.mjs --pull-request --repo $(GITHUB_REPO)
 
 ## release-merge: merge the open release PR (tools/release-please/release-merge.mjs): release-pr-check's check, then
-## gh pr merge --merge --match-head-commit at the head it passed, with the subject "<title> (#N)" and an empty body.
-## It merges nothing the check refuses, or when GitHub shows the release PR at another head.
-## RELEASE_MERGE_DRY_RUN=1 prints the gh command instead of running it.
+## a signed merge commit "<title> (#N)" of the head it passed onto the main it read, pushed in one atomic push that
+## moves main to it and deletes the release branch, each under a lease on the commit the check read. It merges
+## nothing the check refuses, when GitHub shows the release PR at another head, or when either ref has moved.
+## RELEASE_MERGE_DRY_RUN=1 prints the commit and push commands instead of running them.
 release-merge:
 	node tools/check-pnpm.mjs
 	cd tools/release-please && pnpm install --frozen-lockfile && \
