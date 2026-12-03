@@ -447,8 +447,8 @@ having seen its branch's deletion; `make release-merge` reopens it. GitHub's
 own merge (`gh pr merge`, the web interface) can do none of this: it takes a
 precondition on the release PR's head alone, none on main, so it can merge
 the release PR onto a push that landed after the check. Merging needs push
-access to main and a commit-signing key (`user.signingkey`, and `gpg.format
-ssh` for an SSH key); GitHub shows the merge Verified once that key is
+access to main, a git identity (`user.name`, `user.email`) and a
+commit-signing key (`user.signingkey`, and `gpg.format ssh` for an SSH key); GitHub shows the merge Verified once that key is
 registered with your account as a signing key. `RELEASE_MERGE_DRY_RUN=1`
 prints the two commands instead, and `make release-pr-check` runs the check
 alone. A release PR merged by hand behind a push to main is caught after

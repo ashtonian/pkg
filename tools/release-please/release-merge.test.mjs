@@ -9,13 +9,15 @@ import { BY_HAND, PULL_NUMBER, RELEASE_BRANCH, RELEASE_LABEL, REPOSITORY, TITLE,
 
 const MERGE = fileURLToPath(new URL('release-merge.mjs', import.meta.url));
 const RELEASE_REF = `refs/heads/${RELEASE_BRANCH}`;
+const MERGER = { name: 'merger', email: 'merger@example.com' };
 
-// make release-merge from a clone that signs with an SSH key of its own
-// (signing false: one that names a key it lacks), with a gh on PATH that
-// records each call and reopens the release PR as GitHub does. The
-// fixture's runs plus the clone, gh's calls, and the moves of another push
-// at either point of the merge's push.
-function merging(t, { signing = true } = {}) {
+// make release-merge from a clone that makes commits as MERGER (identity
+// false: as no one) and signs them with an SSH key of its own (signing
+// false: one that names a key it lacks), with a gh on PATH that records
+// each call and reopens the release PR as GitHub does. The fixture's runs
+// plus the clone, gh's calls, and the moves of another push at either
+// point of the merge's push.
+function merging(t, { signing = true, identity = true } = {}) {
   const fixture = scratch(t);
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'release-merge-gh-'));
   t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
@@ -30,6 +32,13 @@ if (args[0] === 'pr' && args[1] === 'reopen') fs.rmSync(${JSON.stringify(fixture
   execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'release-merge test', '-f', key]);
   const checkout = fixture.clone();
   const config = (...args) => execFileSync('git', ['-C', checkout, 'config', ...args], { env });
+  // With useConfigOnly git never makes up an identity from the host's name,
+  // which one machine's name allows and another's does not.
+  config('user.useConfigOnly', 'true');
+  if (identity) {
+    config('user.name', MERGER.name);
+    config('user.email', MERGER.email);
+  }
   config('gpg.format', 'ssh');
   config('user.signingkey', signing ? key : path.join(bin, 'no-such-key'));
   const merge = (args = []) => fixture.run(MERGE, ['--checkout', checkout, ...args], { PATH: `${bin}${path.delimiter}${process.env.PATH}` });
@@ -70,6 +79,8 @@ test('a release PR the check passes is merged as a signed merge of its head onto
   assert.deepEqual(remoteGit('log', '-1', '--format=%P', merged).split(' '), [target, head]);
   assert.equal(remoteGit('log', '-1', '--format=%T', merged), remoteGit('rev-parse', `${head}^{tree}`));
   assert.equal(remoteGit('log', '-1', '--format=%B', merged), `${TITLE} (#${PULL_NUMBER})`);
+  const merger = `${MERGER.name} <${MERGER.email}>`;
+  assert.equal(remoteGit('log', '-1', '--format=%an <%ae>|%cn <%ce>', merged), `${merger}|${merger}`);
   assert.match(remoteGit('cat-file', 'commit', merged), /^gpgsig -----BEGIN SSH SIGNATURE-----$/m);
   assert.equal(remoteRef(RELEASE_REF), '');
   assert.equal(run.stdout, [
@@ -230,17 +241,26 @@ test('a pushed merge GitHub does not show as the release PR\'s merge fails', asy
   }
 });
 
-test('a merger who cannot sign merges nothing', async t => {
-  const { releasePullRequest, merge, calls, git, remoteRef } = merging(t, { signing: false });
-  const head = releasePullRequest();
-  const target = git('rev-parse', 'main');
+test('a merger who cannot make the merge commit merges nothing', async t => {
+  const cases = [
+    { name: 'no git identity', merger: { identity: false }, made: 'making the merge commit of HEAD onto MAIN as you', fix: 'Set user\\.name and user\\.email \\(git config\\)' },
+    { name: 'no key to sign with', merger: { signing: false }, made: 'making the signed merge commit of HEAD onto MAIN', fix: 'Set up commit signing \\(git config user\\.signingkey\\)' },
+  ];
+  for (const tt of cases) {
+    await t.test(tt.name, async t => {
+      const { releasePullRequest, merge, calls, git, remoteRef } = merging(t, tt.merger);
+      const head = releasePullRequest();
+      const target = git('rev-parse', 'main');
 
-  const run = await merge();
-  assert.equal(run.status, 2, run.stdout + run.stderr);
-  assert.match(run.stderr, new RegExp(`^release-merge failed: making the signed merge commit of ${head} onto ${target}: .+\\. Set up commit signing \\(git config user\\.signingkey\\) and run it again; nothing merged\\n$`, 's'));
-  assert.equal(remoteRef('refs/heads/main'), target);
-  assert.equal(remoteRef(RELEASE_REF), head);
-  assert.deepEqual(calls(), []);
+      const run = await merge();
+      assert.equal(run.status, 2, run.stdout + run.stderr);
+      const made = tt.made.replace('HEAD', head).replace('MAIN', target);
+      assert.match(run.stderr, new RegExp(`^release-merge failed: ${made}: .+\\. ${tt.fix} and run it again; nothing merged\\n$`, 's'));
+      assert.equal(remoteRef('refs/heads/main'), target);
+      assert.equal(remoteRef(RELEASE_REF), head);
+      assert.deepEqual(calls(), []);
+    });
+  }
 });
 
 test('a dry run prints the merge and runs nothing', async t => {

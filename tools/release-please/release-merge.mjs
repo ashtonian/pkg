@@ -114,6 +114,16 @@ async function main() {
     console.log(`dry run, not merging: ${['git', ...commitArgs].map(shellWord).join(' ')}, then ${['git', ...pushArgs(merge)].map(shellWord).join(' ')}`);
     return;
   }
+  // The merge is made as the merger. git var reads the identity commit-tree
+  // would, so a missing one is named as that rather than as a signing failure.
+  for (const ident of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) {
+    try {
+      execFileSync('git', ['-C', args.checkout, 'var', ident], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    } catch (err) {
+      const identity = new Error(`making the merge commit of ${result.head} onto ${result.target} as you: ${err.stderr?.trim() || err.message}. Set user.name and user.email (git config) and run it again; nothing merged`);
+      throw identity;
+    }
+  }
   let merge;
   try {
     merge = execFileSync('git', commitArgs, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
