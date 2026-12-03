@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	// quarry and this module release together at one version, which
 	// release-please writes here as it releases them.
-	github.com/ashtonian/pkg/quarry v0.24.0 // x-release-please-version
+	github.com/ashtonian/pkg/quarry v0.24.1 // x-release-please-version
 	github.com/stretchr/testify v1.12.1
 	github.com/tidwall/btree v1.8.2
 )
@@ -13,7 +13,7 @@ require (
 require (
 	github.com/ashtonian/pkg/gowalker v0.10.0 // indirect
 	github.com/ashtonian/pkg/jsonvalue v0.1.0 // indirect
-	github.com/ashtonian/pkg/quarry/client v0.24.0 // indirect; x-release-please-version
+	github.com/ashtonian/pkg/quarry/client v0.24.1 // indirect; x-release-please-version
 	github.com/evanphx/json-patch/v5 v5.9.11 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/shopspring/decimal v1.6.0 // indirect

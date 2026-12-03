@@ -11,4 +11,4 @@ const ReleaseMajor = 0 // x-release-please-major
 
 const ReleaseMinor = 24 // x-release-please-minor
 
-const ReleasePatch = 0 // x-release-please-patch
+const ReleasePatch = 1 // x-release-please-patch

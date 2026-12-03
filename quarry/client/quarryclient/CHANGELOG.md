@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.1](https://github.com/ashtonian/pkg/compare/quarry/client/quarryclient/v0.24.0...quarry/client/quarryclient/v0.24.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **quarry:** relation writes, set binding, statement names and client name lists ([#538](https://github.com/ashtonian/pkg/issues/538)) ([29ab68c](https://github.com/ashtonian/pkg/commit/29ab68c422896400625a4b92bffb6fd2350da126)), refs [#490](https://github.com/ashtonian/pkg/issues/490)
+
 ## [0.24.0](https://github.com/ashtonian/pkg/compare/quarry/client/quarryclient/v0.23.0...quarry/client/quarryclient/v0.24.0) (2026-12-03)
 
 

@@ -7,13 +7,13 @@ require (
 	github.com/ashtonian/pkg/config v0.14.0
 	github.com/ashtonian/pkg/config/kongprovider v0.6.1
 	github.com/ashtonian/pkg/httpx/codec/msgpack v0.3.0
-	github.com/ashtonian/pkg/quarry v0.24.0 // x-release-please-version
-	github.com/ashtonian/pkg/quarry/client v0.24.0 // x-release-please-version
-	github.com/ashtonian/pkg/quarry/client/quarryclient v0.24.0 // x-release-please-version
-	github.com/ashtonian/pkg/quarry/quarrycrdb v0.24.0 // x-release-please-version
-	github.com/ashtonian/pkg/quarry/quarrymem v0.24.0 // x-release-please-version
-	github.com/ashtonian/pkg/quarry/quarrypgx v0.24.0 // x-release-please-version
-	github.com/ashtonian/pkg/quarry/quarrysql v0.24.0 // x-release-please-version
+	github.com/ashtonian/pkg/quarry v0.24.1 // x-release-please-version
+	github.com/ashtonian/pkg/quarry/client v0.24.1 // x-release-please-version
+	github.com/ashtonian/pkg/quarry/client/quarryclient v0.24.1 // x-release-please-version
+	github.com/ashtonian/pkg/quarry/quarrycrdb v0.24.1 // x-release-please-version
+	github.com/ashtonian/pkg/quarry/quarrymem v0.24.1 // x-release-please-version
+	github.com/ashtonian/pkg/quarry/quarrypgx v0.24.1 // x-release-please-version
+	github.com/ashtonian/pkg/quarry/quarrysql v0.24.1 // x-release-please-version
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/stretchr/testify v1.12.1
 )
@@ -22,7 +22,7 @@ require (
 	github.com/ashtonian/pkg/gowalker v0.10.0 // indirect
 	github.com/ashtonian/pkg/httpx v0.6.0 // indirect
 	github.com/ashtonian/pkg/jsonvalue v0.1.0 // indirect
-	github.com/ashtonian/pkg/quarry/internal/pgxconn v0.24.0 // indirect; x-release-please-version
+	github.com/ashtonian/pkg/quarry/internal/pgxconn v0.24.1 // indirect; x-release-please-version
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/evanphx/json-patch/v5 v5.9.11 // indirect
 	github.com/fsnotify/fsnotify v1.10.1 // indirect
