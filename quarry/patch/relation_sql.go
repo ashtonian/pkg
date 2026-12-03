@@ -60,11 +60,11 @@ const relationTarget = "target__"
 // one parameter, so a statement's parameter count is independent of both
 // counts; pairs written are owners times values.
 //
-//	replace with values:  DELETE FROM j WHERE <source in owners> [AND tenant = t] AND <target not in values>
+//	replace with values:  DELETE FROM j AS pairs__ WHERE <source in owners> [AND tenant = t] AND <target not in values>
 //	                      INSERT INTO j (source, target [, tenant]) SELECT … owners × values … ON CONFLICT DO NOTHING
-//	replace with none:    DELETE FROM j WHERE <source in owners> [AND tenant = t]
+//	replace with none:    DELETE FROM j AS pairs__ WHERE <source in owners> [AND tenant = t]
 //	add:                  INSERT … ON CONFLICT DO NOTHING
-//	remove:               DELETE FROM j WHERE <source in owners> [AND tenant = t] AND <target in values>
+//	remove:               DELETE FROM j AS pairs__ WHERE <source in owners> [AND tenant = t] AND <target in values>
 //
 // A set of keys is the row value of its columns IN / NOT IN the keys,
 // bound as one parameter (RelationDialect.KeyIn): each column and each
@@ -475,28 +475,36 @@ func columnList(column func(string) string, columns []string) string {
 	return joined
 }
 
+// relationPairs is the alias a delete reads the pair table's rows by. Every
+// table a relation's statement reads is a FROM item under an alias of its
+// own, so no table's name, which may be any of these aliases, is a name
+// the statement refers to.
+const relationPairs = "pairs__"
+
 // delete removes the owners' pairs, the tenant's when the pair table holds
 // one: those whose target is among the values (keep false, a remove), or
 // those whose target is not (keep true, a replace; with no values, every
 // pair). Through a target table the values name target rows, which the
 // pairs are held to (joinedTargets). Each column is qualified by the pair
-// table: SQLite reads an unqualified quoted name that matches no column as
-// a string, which would turn a misspelt target column's NOT IN into every
-// pair.
+// table's alias: SQLite reads an unqualified quoted name that matches no
+// column as a string, which would turn a misspelt target column's NOT IN
+// into every pair.
+//
+//	DELETE FROM j AS pairs__ WHERE <pairs__.source in owners> [AND pairs__.tenant = t] AND <pairs__.target [not] in values>
 func (r relationRenderer) delete(keep bool) (RenderedRelationStatement, error) {
 	rel := r.rel
 	s := &statement{d: r.d}
-	pairs := r.d.QuoteIdent(rel.JoinTable)
+	pairs := r.d.QuoteIdent(relationPairs)
 	column := func(name string) string {
 		column := pairs + "." + r.d.QuoteIdent(name)
 		return column
 	}
 	var sb strings.Builder
-	owners, err := s.in(rel.JoinTable, rel.JoinTable, rel.SourceColumns, rel.SourceTypes, r.owners, true)
+	owners, err := s.in(rel.JoinTable, relationPairs, rel.SourceColumns, rel.SourceTypes, r.owners, true)
 	if err != nil {
 		return RenderedRelationStatement{}, err
 	}
-	sb.WriteString("DELETE FROM " + pairs + " WHERE " + owners)
+	sb.WriteString("DELETE FROM " + r.d.QuoteIdent(rel.JoinTable) + " AS " + pairs + " WHERE " + owners)
 	if r.hasTenant {
 		tenant, err := s.tenant(r.opts.TenantValue)
 		if err != nil {
@@ -511,7 +519,7 @@ func (r relationRenderer) delete(keep bool) (RenderedRelationStatement, error) {
 		}
 		sb.WriteString(" AND " + joined)
 	} else if !keep || len(r.values) > 0 {
-		targets, err := s.in(rel.JoinTable, rel.JoinTable, rel.TargetColumns, rel.TargetTypes, r.values, !keep)
+		targets, err := s.in(rel.JoinTable, relationPairs, rel.TargetColumns, rel.TargetTypes, r.values, !keep)
 		if err != nil {
 			return RenderedRelationStatement{}, err
 		}
