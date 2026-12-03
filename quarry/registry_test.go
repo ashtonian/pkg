@@ -607,7 +607,8 @@ const schemaDocumentPath = "testdata/schema_document.json"
 // relation, a declared relation (schemaDocPart), patch paths of every kind,
 // create and replace bodies with required members, a default, members a
 // replace holds and members each refuses (Rating, which the service
-// fills), the version field and the write bounds.
+// fills), the version field, the write bounds and a unique constraint,
+// whose tenant column the document leaves out.
 type schemaDocEntity struct {
 	ID       string          `json:"id"        db:"id"        quarry:"filter,sort" indexed:"true"`
 	TenantID string          `json:"tenant_id" db:"tenant_id"`
@@ -648,7 +649,7 @@ type schemaDocPart struct {
 func schemaDocument(t *testing.T) *quarry.SchemaResponse {
 	t.Helper()
 	entities, err := quarry.Define[schemaDocEntity]("doc_entities", quarry.TenantColumn("tenant_id"),
-		quarry.Default("status", "active"))
+		quarry.Default("status", "active"), quarry.Unique("doc_entities_code", "tenant_id", "code"))
 	require.NoError(t, err)
 	parts, err := quarry.Define[schemaDocPart]("doc_parts", quarry.TenantColumn("tenant_id"))
 	require.NoError(t, err)

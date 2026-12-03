@@ -43,15 +43,31 @@ export interface Row<T> {
   etag?: string;
 }
 
-/** A create's answer (mirrors Go `client.CreateAnswer`): the rows created, as a get reads each. */
+/** A create's answer (mirrors Go `client.CreateAnswer`): the rows created,
+ *  as a get reads each. A create that names a conflict target
+ *  (`onConflict`) also answers the existing rows of the rows that
+ *  conflicted, each in the bodies' order: `updated`, those its merge
+ *  changed, as it left them, and `existing`, those it left as they stood;
+ *  and `indexes`, each row's position among the bodies. */
 export interface CreateResult<T> {
   created: T[];
+  updated?: T[];
+  existing?: T[];
+  indexes?: CreateIndexes;
   /** The answer's ETag field, the created row's state, for a create of
    *  one row from routes that tag rows; a batch's answer sends none. */
   etag?: string;
   /** The answer's Location field, the created row's URL as the server
    *  sent it, for a create of one row; a batch's answer sends none. */
   location?: string;
+}
+
+/** The positions among a create's bodies of the rows of each part of its
+ *  answer (mirrors Go `client.CreateIndexes`), each in ascending order. */
+export interface CreateIndexes {
+  created: number[];
+  updated: number[];
+  existing: number[];
 }
 
 /** A delete's answer (mirrors Go `client.DeleteAnswer`): the rows deleted, as they stood. */

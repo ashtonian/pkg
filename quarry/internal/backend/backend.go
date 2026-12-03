@@ -631,6 +631,14 @@ type InsertRequest struct {
 	MaxParameters int
 	// Catalog types the insert's statements (ListRequest.Catalog).
 	Catalog core.Catalog
+	// SkipConflicts are the columns of the key or of a unique constraint
+	// the resource declares (Resource.Unique), in declared order: a row
+	// whose values of them a row of the table holds is skipped, ON
+	// CONFLICT (columns) DO NOTHING, as is a row an earlier one of the
+	// request wrote them for. The insert then writes, pairs and rereads the
+	// other rows alone (InsertSink.Keys), and a row that violates another
+	// constraint fails it as ever. Nil skips no row.
+	SkipConflicts []string
 }
 
 // HasPairs reports whether a row names a target of one of the insert's
@@ -664,15 +672,33 @@ func (r InsertRelation) HasPairs() bool {
 	return false
 }
 
-// Pairs are r's pairs of owners, the inserted rows' keys in the request's
-// order (InsertSink.Keys).
+// Pairs are r's pairs of owners, the request's rows' keys in its order
+// (InsertSink.Keys): a row the insert skipped (InsertRequest.SkipConflicts),
+// whose owner is nil, pairs nothing.
 func (r InsertRelation) Pairs(owners []core.Key) (patch.RelationPairs, error) {
 	if len(owners) != len(r.Targets) {
 		err := fmt.Errorf("relation %s: %d owners for %d rows", r.Field, len(owners), len(r.Targets))
 		return patch.RelationPairs{}, err
 	}
-	pairs := patch.RelationPairs{Field: r.Field, Schema: r.Schema, Owners: owners, Targets: r.Targets}
+	pairs := patch.RelationPairs{Field: r.Field, Schema: r.Schema}
+	for i, owner := range owners {
+		if owner == nil {
+			continue
+		}
+		pairs.Owners = append(pairs.Owners, owner)
+		pairs.Targets = append(pairs.Targets, r.Targets[i])
+	}
 	return pairs, nil
+}
+
+// Written are owners, the request's rows' keys (InsertSink.Keys), less
+// the rows the insert skipped: the keys of the rows it wrote.
+func Written(owners []core.Key) []core.Key {
+	written := slices.DeleteFunc(slices.Clone(owners), func(k core.Key) bool {
+		skipped := k == nil
+		return skipped
+	})
+	return written
 }
 
 // DatabaseKeys reports whether the database fills the rows' keys: a key
@@ -692,11 +718,16 @@ type InsertSink interface {
 	// Columns: the request's rows from first on, as many as the statement
 	// wrote, in their order when the database fills their keys
 	// (InsertRequest.DatabaseKeys) and in any order otherwise, when the
-	// sink matches each to its row by key. Each call is the next part.
+	// sink matches each to its row by key. An insert that skips conflicts
+	// (InsertRequest.SkipConflicts) leaves out the rows it skipped, so a
+	// sink matches each row it scans to its request by its key, or, where
+	// the database fills the keys, by its values of the conflict's columns.
+	// Each call is the next part.
 	Inserted(first int, rows Rows) error
 	// Keys are the keys of the rows Inserted scanned, in the request's
 	// order, each as its row holds it, normalized to the key columns'
-	// types: the owners of the insert's pairs.
+	// types: the owners of the insert's pairs. A row the insert skipped
+	// (InsertRequest.SkipConflicts) has none, nil in its place (Written).
 	Keys() ([]core.Key, error)
 	// RelationRows counts pairs the insert wrote.
 	RelationRows(int64)
@@ -925,6 +956,19 @@ type Executor interface {
 	// nothing.
 	Insert(ctx context.Context, req InsertRequest, sink InsertSink) error
 	Delete(ctx context.Context, req DeleteRequest, sink DeleteSink) error
+	// Atomic runs compose, requests a caller composes from what earlier
+	// ones returned, as one write of table's: in one transaction, or under
+	// one savepoint of the transaction the executor runs in, settled once
+	// compose returns. compose runs its requests on exec, which runs each
+	// in that transaction directly, under no savepoint of its own: an error
+	// compose returns, a request's included, means nothing any of them
+	// wrote is kept, unless errors.Is(err, quarry.ErrCommitUnknown). The
+	// begin and the settling of the transaction or savepoint are stages of
+	// a transaction request of table (core.OperationTransaction). A
+	// provider that runs its own transactions again (CockroachDB) runs
+	// compose again from the start, exec reporting the attempt
+	// (Request.Attempt).
+	Atomic(ctx context.Context, table string, compose func(ctx context.Context, exec Executor) error) error
 }
 
 // DB is a provider's database, which runs requests outside a transaction.

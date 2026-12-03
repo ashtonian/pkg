@@ -99,6 +99,10 @@ var ErrForeign = errors.New("not parsed by this resource")
 // to purge soft-deleted rows, and a restore implies it.
 var ErrWriteScope = errors.New("the scope reaches past the rows the write writes")
 
+// ErrConflictTarget is an OnConflict target that names neither the key
+// (KeyConflict) nor a unique constraint the resource declares (Unique).
+var ErrConflictTarget = errors.New("the conflict target is neither the key nor a declared unique constraint")
+
 // ErrTooManyRows is a multi-row write that reaches more rows than its
 // MaxRows (Limits): an update batch of more rows, a target naming more
 // keys, or a ByFilter target of an update, a delete or a restore matching

@@ -88,6 +88,10 @@ const (
 	// CreatePolicies is a create held to its scope's policy: its rows read
 	// back with their pairs, and refused unless the policy admits each.
 	CreatePolicies Capability = "Rows the scope's policy admits, read back with their pairs (`quarry.Scope.Policy`)"
+	// Upserts is a create's rows that conflict on its target, the key or
+	// a declared unique constraint, left as they stand or merged into
+	// under the create's scope, in one transaction.
+	Upserts Capability = "Rows that conflict on the key or a unique constraint left or merged (`quarry.OnConflict`)"
 	// Replaces is a row written whole: the members a body names, the
 	// writable members it leaves out reset, its relations set exactly.
 	Replaces Capability = "Rows replaced from a body or the server's row, absent members reset (`Resource.Replace`)"
@@ -251,6 +255,7 @@ func capabilityTables() []capabilityTable {
 			{capability: GeneratedKeys},
 			{capability: CreateRelations},
 			{capability: CreatePolicies},
+			{capability: Upserts},
 		}},
 		{name: "capabilities-replaces", header: "Replace", rows: []capabilityRow{
 			{capability: Replaces},

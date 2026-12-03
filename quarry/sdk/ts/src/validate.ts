@@ -12,6 +12,7 @@
  */
 
 import { Code } from "./core/codes.js";
+import type { ConflictOptions } from "./core/types.js";
 import { SchemaValidationError, SchemaValidationErrors } from "./core/errors.js";
 import { trimSpace, wireNames } from "./core/wire.js";
 import type { FilterFieldSchema, FilterOperator, FilterSchema, SortSchema } from "./filter/types.js";
@@ -20,7 +21,7 @@ import { validateSort as validateSortImpl } from "./filter/validate.js";
 import { validateCreateBody, validateReplaceBody } from "./patch/body.js";
 import type { BodySchema, PatchSchema, ReplaceBodySchema } from "./patch/types.js";
 import { validatePatch } from "./patch/validate.js";
-import { checkListBounds, type ResourceSchema } from "./schema.js";
+import { checkListBounds, KEY_CONFLICT, type ResourceSchema } from "./schema.js";
 
 export { SchemaValidationError };
 export { relatedTargets, validateFilter } from "./filter/validate.js";
@@ -107,6 +108,23 @@ export class SchemaValidator {
    *  no member, so every member is E2076. */
   validateCreate(body: unknown): void {
     validateCreateBody(body, this.schema.create ?? noBody);
+  }
+
+  /** Validate a create's conflict handling as the server reads it: a
+   *  target the document lists (`unique[].name`) or `"$key"`, E2067
+   *  otherwise, and a merge only where the document serves `update`, as
+   *  a merge writes the existing row as a patch does. A document that
+   *  lists no operations serves every one. Throws
+   *  {@link SchemaValidationError} naming the parameter. */
+  validateConflict(conflict: ConflictOptions): void {
+    const declared = (this.schema.unique ?? []).some((u) => u.name === conflict.target);
+    if (conflict.target !== KEY_CONFLICT && !declared) {
+      throw new SchemaValidationError("on_conflict", Code.InvalidListParam, `${this.schema.resource} declares no unique constraint '${conflict.target}'`);
+    }
+    const operations = this.schema.operations;
+    if (conflict.action === "merge" && operations !== undefined && !operations.includes("update")) {
+      throw new SchemaValidationError("resolution", Code.InvalidListParam, `${this.schema.resource} serves no update, which a merge into an existing row is`);
+    }
   }
 
   /** Validate a create batch as the server reads it, row by row: each as

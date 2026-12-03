@@ -6,7 +6,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/textproto"
+	"net/url"
 	"reflect"
 	"slices"
 	"strings"
@@ -364,6 +366,16 @@ func TestEveryCodeIsAnsweredWithItsStatus(t *testing.T) {
 			res := answer(err)
 			return res
 		},
+		quarry.ECodeConflictTargetUnscoped: func() Response {
+			// The key of a tenant-scoped resource keyed by id alone spans tenants.
+			res := createOnConflict(t, `{"id":"a","code":"c"}`, quarry.TenantColumn("tenant_id"))
+			return res
+		},
+		quarry.ECodeConflictTargetFilled: func() Response {
+			// The database fills the key, so no row's value of it is known.
+			res := createOnConflict(t, `{"code":"c"}`, quarry.DatabaseKeys())
+			return res
+		},
 		// The codes below are raised once a store has read or written, which
 		// no store here runs; the corpus raises each on every provider
 		// (TestCorpus/SDKWire records them). Each is the error quarry returns.
@@ -458,7 +470,10 @@ func TestCodes_TheGrammarsListTheCatalog(t *testing.T) {
 	catalog := quarry.Codes()
 	assert.True(t, slices.IsSorted(catalog))
 	discovery := []quarry.Code{quarry.ECodeSchemaNotFound, quarry.ECodeSchemaEncodingFailed, quarry.ECodeSchemaViewFailed}
-	create := []quarry.Code{quarry.ECodeRequiredMember, quarry.ECodeMemberNotWritable, quarry.ECodeTooManyCreateRows, quarry.ECodeDuplicateBatchRows}
+	create := []quarry.Code{
+		quarry.ECodeRequiredMember, quarry.ECodeMemberNotWritable, quarry.ECodeTooManyCreateRows, quarry.ECodeDuplicateBatchRows,
+		quarry.ECodeConflictTargetUnscoped, quarry.ECodeConflictTargetFilled,
+	}
 	replace := []quarry.Code{quarry.ECodeStoredValueDiffers}
 	store := []quarry.Code{quarry.ECodeConflict, quarry.ECodeTooManyRows, quarry.ECodeReferenceViolated, quarry.ECodeCheckViolated, quarry.ECodeNotFound, quarry.ECodeTenantUnbound}
 	protocol := []quarry.Code{ECodePreconditionFailed, ECodePreconditionRequired, ECodePreferenceRefused}
@@ -469,4 +484,22 @@ func TestCodes_TheGrammarsListTheCatalog(t *testing.T) {
 	for _, code := range catalog {
 		assert.Contains(t, listed, code, "in the catalog and listed by nothing")
 	}
+}
+
+// createOnConflict is the answer of the create route of conflict_items,
+// declared with opts and served in tenant t1's scope, to body under
+// on_conflict=$key and resolution=skip.
+func createOnConflict(t *testing.T, body string, opts ...quarry.Option) Response {
+	t.Helper()
+	items, err := quarry.New[conflictItem](onSQLite, "conflict_items", opts...)
+	require.NoError(t, err)
+	routes, err := Routes(items, func(context.Context, Request) (quarry.Scope, error) {
+		scope := quarry.Scope{Tenant: "t1"}
+		return scope, nil
+	})
+	require.NoError(t, err)
+	query := url.Values{"on_conflict": {quarry.KeyConflict}, "resolution": {"skip"}}
+	req := Request{Collection: "/conflict_items", Query: query, Media: "application/json", Body: strings.NewReader(body)}
+	res := served(t, routes, http.MethodPost, "", req)
+	return res
 }

@@ -106,6 +106,31 @@ type Conn interface {
 	Snapshot(ctx context.Context, op backend.Request, settle time.Duration, read func(s Sender, op backend.Request) ([]Step, error)) error
 }
 
+// joined is a transaction an Atomic composition runs its requests in: a
+// request's Transact runs its apply there directly, taking no savepoint,
+// since the composition keeps or discards everything its requests write
+// together, and a failure ends the composition, which settles the
+// transaction or the savepoint it took.
+type joined struct {
+	Conn
+}
+
+// join is tx as an Atomic composition's requests run in it (joined).
+func join(tx Conn) Conn {
+	_, already := tx.(joined)
+	if already {
+		return tx
+	}
+	j := joined{Conn: tx}
+	return j
+}
+
+// Transact runs apply in the transaction, as its request (op).
+func (c joined) Transact(_ context.Context, op backend.Request, _ time.Duration, apply func(tx Conn, op backend.Request) error) error {
+	err := apply(c, op)
+	return err
+}
+
 // ReadThrough runs read through s and sends the steps it returns: a read
 // in one snapshot where s already holds one, or in a statement's own
 // snapshot each.

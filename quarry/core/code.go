@@ -70,6 +70,8 @@ const (
 	CodeCheckViolated          Code = "E2100"
 	CodeNotFound               Code = "E2101"
 	CodePreferenceRefused      Code = "E2102"
+	CodeConflictTargetUnscoped Code = "E2103"
+	CodeConflictTargetFilled   Code = "E2104"
 	CodeInvalidGeoCoords       Code = "E2112"
 	CodeInvalidDistance        Code = "E2113"
 	CodeInvalidGeoPolygon      Code = "E2114"
@@ -125,6 +127,8 @@ var codeMessages = map[Code]string{ //nolint:gochecknoglobals // the catalog, re
 	CodeCheckViolated:          "a check constraint refuses the row",
 	CodeNotFound:               "no row with this key",
 	CodePreferenceRefused:      "preference not applied",
+	CodeConflictTargetUnscoped: "conflict target not scoped to the tenant",
+	CodeConflictTargetFilled:   "conflict target holds a server-filled column",
 	CodeInvalidGeoCoords:       "invalid geo coordinates",
 	CodeInvalidDistance:        "invalid distance value",
 	CodeInvalidGeoPolygon:      "invalid geo polygon",

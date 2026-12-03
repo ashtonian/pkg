@@ -28,7 +28,8 @@ type InsertChunk struct {
 // CompileInsert compiles req for d: INSERT INTO the table (req.Columns,
 // then the req.Stamps columns), the rows as the dialect reads them back
 // (filter.Dialect.InsertRows), each stamped by the stamps' expressions,
-// RETURNING the resource's Columns. Rows are chunked so that no statement
+// then, for an insert that skips conflicts (req.SkipConflicts), ON
+// CONFLICT (its columns) DO NOTHING, RETURNING the resource's Columns. Rows are chunked so that no statement
 // binds more than req.MaxParameters parameters (the dialect's budget when
 // zero): on PostgreSQL and CockroachDB a chunk binds one document, so
 // every row is one statement. Where the database fills the keys
@@ -72,6 +73,11 @@ func CompileInsert(untyped filter.Dialect, req backend.InsertRequest) (*Insert, 
 		quoted = append(quoted, d.QuoteIdent(column))
 	}
 	head := "INSERT INTO " + d.QuoteIdent(res.Table) + " (" + strings.Join(quoted, ", ") + ") "
+	tail, err := onConflict(d, res, req.SkipConflicts)
+	if err != nil {
+		return nil, err
+	}
+	tail += " RETURNING " + sql.Projection
 	plan := &Insert{}
 	for first := 0; first < len(req.Rows); {
 		n := chunkRows(d, len(req.Columns), len(req.Rows)-first, budget, perRow)
@@ -91,11 +97,37 @@ func CompileInsert(untyped filter.Dialect, req backend.InsertRequest) (*Insert, 
 			err = fmt.Errorf("quarry: %s: %w", res.Table, err)
 			return nil, err
 		}
-		chunk := InsertChunk{First: first, Rows: n, Statement: Statement{SQL: head + rows + " RETURNING " + sql.Projection, Args: args}}
+		chunk := InsertChunk{First: first, Rows: n, Statement: Statement{SQL: head + rows + tail, Args: args}}
 		plan.Chunks = append(plan.Chunks, chunk)
 		first += n
 	}
 	return plan, nil
+}
+
+// onConflict is the clause of an insert that skips the rows conflicting on
+// columns, " ON CONFLICT (columns) DO NOTHING", which names the columns
+// rather than the constraint, since PostgreSQL's ON CONSTRAINT names a
+// constraint and not a unique index, which the catalog check accepts
+// alike; "" for none. Columns no unique constraint of res, nor its key,
+// holds are an error: the database would have no constraint to infer.
+func onConflict(d filter.Dialect, res *backend.Resource, columns []string) (string, error) {
+	if columns == nil {
+		return "", nil
+	}
+	held := backend.SameColumns(columns, res.Key) || slices.ContainsFunc(res.Unique, func(u backend.Unique) bool {
+		same := backend.SameColumns(columns, u.Columns)
+		return same
+	})
+	if !held {
+		err := fmt.Errorf("quarry: %s: an insert skips conflicts on %s, which neither the key nor a unique constraint holds", res.Table, strings.Join(columns, ", "))
+		return "", err
+	}
+	quoted := make([]string, len(columns))
+	for i, column := range columns {
+		quoted[i] = d.QuoteIdent(column)
+	}
+	clause := " ON CONFLICT (" + strings.Join(quoted, ", ") + ") DO NOTHING"
+	return clause, nil
 }
 
 // InsertRelations are the statements that write req's pairs for owners,
@@ -136,7 +168,8 @@ func InsertRelations(untyped filter.Dialect, req backend.InsertRequest, owners [
 }
 
 // RereadInserted is the statement that reads the inserted rows with keys
-// owners again, in the insert's transaction once their pairs are written.
+// owners again (backend.InsertSink.Keys, of which a row the insert skipped
+// holds none), in the insert's transaction once their pairs are written.
 // Under the insert's Admit it selects the rows Admit passes, so a row it
 // does not return is one the scope's policy refuses
 // (backend.InsertSink.Admitted). Without Admit it reads them for a
@@ -145,6 +178,7 @@ func InsertRelations(untyped filter.Dialect, req backend.InsertRequest, owners [
 // insert writes no pairs or the resource computes no column. No keys read
 // nothing.
 func RereadInserted(untyped filter.Dialect, req backend.InsertRequest, owners []core.Key) (*Statement, error) {
+	owners = backend.Written(owners)
 	if req.Admit == nil {
 		if !req.HasPairs() {
 			return nil, nil

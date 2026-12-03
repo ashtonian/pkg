@@ -8,6 +8,39 @@
     ],
     "$.created[]": [
       "object"
+    ],
+    "$.existing": [
+      "array"
+    ],
+    "$.existing[]": [
+      "object"
+    ],
+    "$.indexes": [
+      "object"
+    ],
+    "$.indexes.created": [
+      "array"
+    ],
+    "$.indexes.created[]": [
+      "number"
+    ],
+    "$.indexes.existing": [
+      "array"
+    ],
+    "$.indexes.existing[]": [
+      "number"
+    ],
+    "$.indexes.updated": [
+      "array"
+    ],
+    "$.indexes.updated[]": [
+      "number"
+    ],
+    "$.updated": [
+      "array"
+    ],
+    "$.updated[]": [
+      "object"
     ]
   },
   "deleted": {

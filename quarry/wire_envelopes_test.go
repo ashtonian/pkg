@@ -48,7 +48,7 @@ type envelopeLayout struct {
 func envelopeLayouts() map[string]envelopeLayout {
 	layouts := map[string]envelopeLayout{
 		"created": {
-			opaque: []string{"$.created[]"},
+			opaque: []string{"$.created[]", "$.updated[]", "$.existing[]"},
 		},
 		"deleted": {
 			opaque: []string{"$.deleted[]"},

@@ -331,6 +331,46 @@ func (w *write) index(def *tableDef, rec *record, index int) error {
 	return nil
 }
 
+// conflicts reports whether t, def's table as the write holds it, holds
+// rec's values of columns, its key's or a unique constraint's: whether an
+// insert that skips conflicts on them (backend.InsertRequest.SkipConflicts)
+// skips rec. A row holding NULL in one of a unique constraint's columns
+// conflicts with none, as NULLs are distinct. Columns neither the key nor
+// a unique constraint holds are an error, as the SQL providers' ON
+// CONFLICT finds no constraint.
+func (w *write) conflicts(def *tableDef, t *tree, rec *record, columns []string) (bool, error) {
+	key := make([]string, len(def.key))
+	for i, at := range def.key {
+		key[i] = def.columns[at].name
+	}
+	if backend.SameColumns(columns, key) {
+		_, held := t.Get(rec)
+		return held, nil
+	}
+	at := slices.IndexFunc(def.uniques, func(ix indexDef) bool {
+		same := backend.SameColumns(columns, ix.names)
+		return same
+	})
+	if at < 0 {
+		err := fmt.Errorf("quarrymem: table %q: an insert skips conflicts on %s, which neither the key nor a unique constraint holds", def.name, strings.Join(columns, ", "))
+		return false, err
+	}
+	ix := def.uniques[at]
+	entry, indexed, err := ix.entry(def, rec)
+	if err != nil || !indexed {
+		return false, err
+	}
+	index, err := w.indexTree(def, ix)
+	if err != nil {
+		return false, err
+	}
+	// Any row holding the values conflicts, rec's own key's included, as
+	// the database's arbiter index finds it before the key's: holder
+	// passes over a row of rec's key, which an update of it may hold.
+	_, held := ix.rowKey(index, entry.keys[:len(ix.columns)])
+	return held, nil
+}
+
 // replace writes rec over the row of its key in t, def's table, keeping
 // the table's indexes: the row it replaces leaves them, and rec joins them
 // or is refused (index). A new row past the store's limit is ErrRowLimit

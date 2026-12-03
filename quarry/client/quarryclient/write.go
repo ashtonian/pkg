@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 
 	"github.com/ashtonian/pkg/quarry/client"
 )
@@ -71,18 +72,86 @@ func (c *Client[T, C, P]) Get(ctx context.Context, key Key, p client.GetParams) 
 	return row, nil
 }
 
+// CreateOption configures a create (Create, CreateMany).
+type CreateOption func(*createOptions)
+
+type createOptions struct {
+	target     string
+	resolution Resolution
+}
+
+// Resolution is what a create that names a conflict target (OnConflict)
+// does with a row that conflicts on it.
+type Resolution string
+
+const (
+	// Merge writes the row's members into the existing row, as a merge
+	// patch of them would, reporting the row in client.CreateAnswer.Updated
+	// when that changes it and in Existing when it does not. The server
+	// serves it only beside its update operation.
+	Merge Resolution = "merge"
+	// Skip leaves the existing row as it stands, reporting it in
+	// client.CreateAnswer.Existing.
+	Skip Resolution = "skip"
+)
+
+// KeyConflict is the conflict target of the resource's key (OnConflict).
+const KeyConflict = "$key"
+
+// ErrConflictTarget is OnConflict given no target or a resolution other
+// than Merge and Skip.
+var ErrConflictTarget = errors.New("resource: OnConflict names a target and Merge or Skip")
+
+// OnConflict makes a create resolve a row that conflicts on target, a
+// unique constraint the schema document lists (client.Schema.Unique) or
+// KeyConflict, as resolution says rather than fail: the query parameters
+// on_conflict and resolution. The answer then holds, beside the rows the
+// create made, the existing rows it merged into or left, and each row's
+// position among the bodies (client.CreateAnswer.Indexes). A target the
+// resource does not declare is client.CodeInvalidListParam; one that does
+// not hold the tenant column client.CodeConflictTargetUnscoped, and one
+// holding a column the server fills client.CodeConflictTargetFilled. A
+// row that conflicts with a row the caller's scope does not reach is
+// client.CodeConflict, as for a plain create. An empty target or another
+// resolution fails the call with ErrConflictTarget before anything is
+// sent.
+func OnConflict(target string, resolution Resolution) CreateOption {
+	onConflict := func(o *createOptions) {
+		o.target = target
+		o.resolution = resolution
+	}
+	return onConflict
+}
+
+// createQuery is the query string opts name; nil for none.
+func createQuery(opts []CreateOption) (url.Values, error) {
+	var o createOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	if o == (createOptions{}) {
+		return nil, nil
+	}
+	if o.target == "" || (o.resolution != Merge && o.resolution != Skip) {
+		return nil, ErrConflictTarget
+	}
+	query := url.Values{"on_conflict": {o.target}, "resolution": {string(o.resolution)}}
+	return query, nil
+}
+
 // Create writes the row body describes: a POST of the collection with body
 // as its JSON. The answer holds the row as the create wrote it, its ETag
 // and its Location. A key or a unique value another row holds is a
 // *client.Error matching client.CodeConflict, its details naming a declared
-// constraint.
-func (c *Client[T, C, P]) Create(ctx context.Context, body C) (client.CreateAnswer[T], error) {
+// constraint, unless OnConflict resolves it: the answer then holds the row
+// in Updated or Existing, its ETag, and no Location.
+func (c *Client[T, C, P]) Create(ctx context.Context, body C, opts ...CreateOption) (client.CreateAnswer[T], error) {
 	data, err := json.Marshal(body)
 	if err != nil {
 		err = fmt.Errorf("resource: creating in %s: encoding the body: %w", c.collection, err)
 		return client.CreateAnswer[T]{}, err
 	}
-	answer, err := c.create(ctx, data)
+	answer, err := c.create(ctx, data, opts)
 	return answer, err
 }
 
@@ -90,9 +159,10 @@ func (c *Client[T, C, P]) Create(ctx context.Context, body C) (client.CreateAnsw
 // collection with bodies as a JSON array. The answer holds the rows in
 // bodies' order, and no ETag or Location. A batch past the server's
 // MaxRows is client.CodeTooManyCreateRows, and one whose rows share a key or
-// a unique value client.CodeDuplicateBatchRows; a refused row is named by
-// the error's Index.
-func (c *Client[T, C, P]) CreateMany(ctx context.Context, bodies []C) (client.CreateAnswer[T], error) {
+// a unique value, OnConflict's target among them,
+// client.CodeDuplicateBatchRows; a refused row is named by the error's
+// Index.
+func (c *Client[T, C, P]) CreateMany(ctx context.Context, bodies []C, opts ...CreateOption) (client.CreateAnswer[T], error) {
 	if len(bodies) == 0 {
 		err := fmt.Errorf("resource: creating in %s: a batch create names at least one row", c.collection)
 		return client.CreateAnswer[T]{}, err
@@ -102,14 +172,23 @@ func (c *Client[T, C, P]) CreateMany(ctx context.Context, bodies []C) (client.Cr
 		err = fmt.Errorf("resource: creating in %s: encoding the bodies: %w", c.collection, err)
 		return client.CreateAnswer[T]{}, err
 	}
-	answer, err := c.create(ctx, data)
+	answer, err := c.create(ctx, data, opts)
 	return answer, err
 }
 
-func (c *Client[T, C, P]) create(ctx context.Context, data []byte) (client.CreateAnswer[T], error) {
-	r := request{method: http.MethodPost, url: c.url, body: data, contentType: jsonMediaType}
+func (c *Client[T, C, P]) create(ctx context.Context, data []byte, opts []CreateOption) (client.CreateAnswer[T], error) {
+	query, err := createQuery(opts)
+	if err != nil {
+		err = fmt.Errorf("resource: creating in %s: %w", c.collection, err)
+		return client.CreateAnswer[T]{}, err
+	}
+	answerShape := createShape
+	if query != nil {
+		answerShape = upsertShape
+	}
+	r := request{method: http.MethodPost, url: withQuery(c.url, query), body: data, contentType: jsonMediaType}
 	var answer client.CreateAnswer[T]
-	header, err := c.api.call(ctx, r, &answer, createShape)
+	header, err := c.api.call(ctx, r, &answer, answerShape)
 	if err != nil {
 		return client.CreateAnswer[T]{}, err
 	}

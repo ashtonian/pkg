@@ -61,6 +61,31 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
+/** A create's conflict target and what it does with a row that conflicts
+ *  on it (mirrors Go `quarryclient.OnConflict`). */
+export interface ConflictOptions {
+  /** A unique constraint the schema document lists (`unique[].name`), or
+   *  `"$key"` for the key. */
+  target: string;
+  /** `"merge"` writes the row's members into the existing row, as a merge
+   *  patch of them would, and needs the resource's `update` operation;
+   *  `"skip"` leaves the existing row as it stands. */
+  action: "merge" | "skip";
+}
+
+/** Options for a create: a request's, and its conflict handling. */
+export interface CreateRequestOptions extends RequestOptions {
+  /**
+   * Resolve a row that conflicts on `onConflict.target` as
+   * `onConflict.action` says rather than fail (`on_conflict` and
+   * `resolution`). The answer then holds, beside the rows created, the
+   * existing rows merged into (`updated`) or left (`existing`), and each
+   * row's position among the bodies (`indexes`). An empty target or
+   * another action throws `RangeError` before sending.
+   */
+  onConflict?: ConflictOptions;
+}
+
 /** Options for a write of one row: a request's, and the state of the row
  *  it is held to. */
 export interface WriteRequestOptions extends RequestOptions {

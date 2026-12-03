@@ -17,9 +17,18 @@ import (
 
 // CreateResult is what Create reports: the rows as the create stored them,
 // their keys, defaults and stamps included, in the order of its requests,
-// and how many pairs it wrote of their many-to-many relations.
+// and how many pairs it wrote of their many-to-many relations. A create
+// with OnConflict also reports, each in the order of its requests, the
+// existing rows of the rows that conflicted: in Updated, those its merge
+// changed (MergeExisting), a column or a pair, as it left them, and in
+// Existing, those it left as they stood. Its Indexes holds the position
+// of each row among the requests, and is nil for a create without
+// OnConflict; its RelationRows counts the merge's pairs too.
 type CreateResult[T any] struct {
 	Created      []T
+	Updated      []T
+	Existing     []T
+	Indexes      *CreateIndexes
 	RelationRows int64
 }
 
@@ -71,6 +80,10 @@ func (r *Resource[T]) Create(ctx context.Context, rows []*CreateRequest, s Scope
 	composed, err := r.composeCreate(ctx, rows, s, opts)
 	if err != nil {
 		return CreateResult[T]{}, err
+	}
+	if composed.upsert != nil {
+		upserted, upsertErr := r.upsert(ctx, composed, s)
+		return upserted, upsertErr
 	}
 	sink := newCreateSink(r, composed)
 	err = r.exec.Insert(ctx, composed.req, sink)
@@ -164,6 +177,10 @@ func (r *resourceCore) BuildCreate(ctx context.Context, rows []*CreateRequest, s
 	if err != nil {
 		return nil, err
 	}
+	if composed.upsert != nil {
+		err = fmt.Errorf("quarry: %s: BuildCreate: OnConflict composes an insert, a locked read and an update batch, each from the last's rows, which no plan of statements holds: %w", r.table, ErrUnsupported)
+		return nil, err
+	}
 	compiled, err := sqlplan.CompileInsert(r.dialect, composed.req)
 	if err != nil {
 		return nil, err
@@ -179,9 +196,46 @@ func (r *resourceCore) BuildCreate(ctx context.Context, rows []*CreateRequest, s
 // insert, and each row's key identity as the database holds it
 // (keyColumns.identity), by which its returned row is told; nil when the
 // database fills the keys, whose rows come back in the request's order.
+// upsert is the conflict handling of a create with OnConflict, nil for
+// none.
 type composedCreate struct {
-	req backend.InsertRequest
-	ids []string
+	req    backend.InsertRequest
+	ids    []string
+	upsert *composedUpsert
+}
+
+// subset is the create of the rows at positions alone, in their order:
+// an insert of those rows, their pairs and their identities.
+func (c composedCreate) subset(positions []int) composedCreate {
+	part := c
+	part.req.Rows = pick(c.req.Rows, positions)
+	part.req.Relations = make([]backend.InsertRelation, len(c.req.Relations))
+	for i, rel := range c.req.Relations {
+		rel.Targets = pick(rel.Targets, positions)
+		part.req.Relations[i] = rel
+	}
+	if c.ids != nil {
+		part.ids = pick(c.ids, positions)
+	}
+	if c.upsert != nil {
+		upsert := *c.upsert
+		upsert.identities = pick(c.upsert.identities, positions)
+		upsert.values = pick(c.upsert.values, positions)
+		if c.upsert.merges != nil {
+			upsert.merges = pick(c.upsert.merges, positions)
+		}
+		part.upsert = &upsert
+	}
+	return part
+}
+
+// pick is the elements of s at positions, in their order.
+func pick[E any](s []E, positions []int) []E {
+	picked := make([]E, len(positions))
+	for i, at := range positions {
+		picked[i] = s[at]
+	}
+	return picked
 }
 
 // composeCreate composes rows under s (Create).
@@ -198,6 +252,13 @@ func (r *resourceCore) composeCreate(ctx context.Context, rows []*CreateRequest,
 	}
 	for i, row := range rows {
 		err = r.ownsCreate(row, i)
+		if err != nil {
+			return composedCreate{}, err
+		}
+	}
+	var target conflictTarget
+	if cfg.conflict != nil {
+		target, err = r.checkConflict(*cfg.conflict)
 		if err != nil {
 			return composedCreate{}, err
 		}
@@ -258,6 +319,14 @@ func (r *resourceCore) composeCreate(ctx context.Context, rows []*CreateRequest,
 		return composedCreate{}, err
 	}
 	composed := composedCreate{req: req, ids: ids}
+	if cfg.conflict == nil {
+		return composed, nil
+	}
+	composed.upsert, err = r.composeUpsert(target, rows, written, ids, cfg)
+	if err != nil {
+		return composedCreate{}, err
+	}
+	composed.req.SkipConflicts = composed.upsert.target.columns
 	return composed, nil
 }
 
@@ -646,24 +715,49 @@ func duplicateRows(earlier, later int, constraint string) error {
 // createSink keeps a create's rows (backend.InsertSink), each in the
 // position of its request: by the order of the parts under DatabaseKeys,
 // whose rows the executor hands in the request's order, and by the key
-// identity composeCreate gave its request otherwise.
+// identity composeCreate gave its request otherwise. An insert that skips
+// conflicts (OnConflict) leaves rows out of its parts, so under
+// DatabaseKeys its rows are told by their values of the conflict target
+// (byTarget), or, for a row holding NULL in one of them, which conflicts
+// with none and is never skipped, as the next such row (unheld): a
+// database that returns its rows in order returns these in it, and one
+// that does not inserts each row by a statement of its own.
 type createSink[T any] struct {
-	r         *Resource[T]
-	byID      map[string]int
-	created   []T
-	filled    []bool
-	reread    []bool
+	r       *Resource[T]
+	byID    map[string]int
+	created []T
+	filled  []bool
+	reread  []bool
+	// skips marks an insert that skips conflicts: a row it did not return
+	// is one it skipped, which owns no pairs (backend.InsertSink.Keys).
+	skips     bool
+	target    conflictTarget
+	byTarget  map[string]int
+	unheld    []int
 	relations int64
 }
 
 func newCreateSink[T any](r *Resource[T], c composedCreate) *createSink[T] {
 	n := len(c.req.Rows)
-	s := &createSink[T]{r: r, created: make([]T, n), filled: make([]bool, n), reread: make([]bool, n)}
+	s := &createSink[T]{r: r, created: make([]T, n), filled: make([]bool, n), reread: make([]bool, n), skips: c.upsert != nil}
 	if c.ids != nil {
 		s.byID = make(map[string]int, len(c.ids))
 		for i, id := range c.ids {
 			s.byID[id] = i
 		}
+		return s
+	}
+	if c.upsert == nil {
+		return s
+	}
+	s.target = c.upsert.target
+	s.byTarget = make(map[string]int, n)
+	for i, id := range c.upsert.identities {
+		if id == "" {
+			s.unheld = append(s.unheld, i)
+			continue
+		}
+		s.byTarget[id] = i
 	}
 	return s
 }
@@ -675,11 +769,14 @@ func (s *createSink[T]) Inserted(first int, rows backend.Rows) error {
 	}
 	for j, item := range items {
 		at := first + j
-		if s.byID != nil {
+		switch {
+		case s.byID != nil:
 			at, err = s.position(item)
-			if err != nil {
-				return err
-			}
+		case s.byTarget != nil:
+			at, err = s.targetPosition(item)
+		}
+		if err != nil {
+			return err
 		}
 		if at >= len(s.created) || s.filled[at] {
 			err = fmt.Errorf("quarry: %s: the insert returned row %d twice or past its %d rows", s.r.table, at, len(s.created))
@@ -688,6 +785,31 @@ func (s *createSink[T]) Inserted(first int, rows backend.Rows) error {
 		s.created[at], s.filled[at] = item, true
 	}
 	return nil
+}
+
+// targetPosition is the request item's values of the conflict target
+// name (byTarget), or the next request holding NULL in one of them
+// (unheld).
+func (s *createSink[T]) targetPosition(item T) (int, error) {
+	id, err := s.r.targetIdentity(s.target, item)
+	if err != nil {
+		return 0, err
+	}
+	if id != "" {
+		at, ok := s.byTarget[id]
+		if !ok {
+			err = fmt.Errorf("quarry: %s: the insert returned a row of conflict target values no request names", s.r.table)
+			return 0, err
+		}
+		return at, nil
+	}
+	if len(s.unheld) == 0 {
+		err = fmt.Errorf("quarry: %s: the insert returned more rows holding NULL in conflict target %s than it was asked to write", s.r.table, s.target.name)
+		return 0, err
+	}
+	at := s.unheld[0]
+	s.unheld = s.unheld[1:]
+	return at, nil
 }
 
 // position is the request item's key names (byID).
@@ -704,17 +826,36 @@ func (s *createSink[T]) position(item T) (int, error) {
 	return at, nil
 }
 
+// Keys are the inserted rows' owner keys in the request's order, nil for
+// a row an insert that skips conflicts skipped.
 func (s *createSink[T]) Keys() ([]core.Key, error) {
-	err := s.complete()
-	if err != nil {
-		return nil, err
+	if !s.skips {
+		err := s.complete()
+		if err != nil {
+			return nil, err
+		}
 	}
-	keys, err := s.r.keys(s.created)
+	positions := make([]int, 0, len(s.created))
+	written := make([]T, 0, len(s.created))
+	for i, filled := range s.filled {
+		if filled {
+			positions = append(positions, i)
+			written = append(written, s.created[i])
+		}
+	}
+	keys, err := s.r.keys(written)
 	if err != nil {
 		return nil, err
 	}
 	owners, err := s.r.ownerKeys(keys)
-	return owners, err
+	if err != nil {
+		return nil, err
+	}
+	aligned := make([]core.Key, len(s.created))
+	for j, at := range positions {
+		aligned[at] = owners[j]
+	}
+	return aligned, nil
 }
 
 func (s *createSink[T]) RelationRows(n int64) { s.relations += n }
@@ -727,6 +868,9 @@ func (s *createSink[T]) Reread(rows backend.Rows) error {
 	}
 	byID := make(map[string]int, len(s.created))
 	for i, item := range s.created {
+		if !s.filled[i] {
+			continue
+		}
 		var id string
 		id, err = s.r.rowKey(item)
 		if err != nil {
@@ -751,14 +895,16 @@ func (s *createSink[T]) Reread(rows backend.Rows) error {
 }
 
 // Admitted refuses a create under a policy unless Reread returned every
-// row: the first it did not is E2085.
+// row it inserted: the first it did not is E2085.
 func (s *createSink[T]) Admitted() error {
-	refused := slices.Index(s.reread, false)
-	if refused < 0 {
-		return nil
+	for i, filled := range s.filled {
+		if !filled || s.reread[i] {
+			continue
+		}
+		err := core.NewError(patch.ECodePatchPolicyValue, "the scope's policy does not admit the created row", core.WithIndex(i))
+		return err
 	}
-	err := core.NewError(patch.ECodePatchPolicyValue, "the scope's policy does not admit the created row", core.WithIndex(refused))
-	return err
+	return nil
 }
 
 func (s *createSink[T]) Reset() {

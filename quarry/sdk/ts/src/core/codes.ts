@@ -88,6 +88,10 @@ export const Code = {
   NotFound: "E2101",
   /** 400: preference not applied. */
   PreferenceRefused: "E2102",
+  /** 422: conflict target not scoped to the tenant. */
+  ConflictTargetUnscoped: "E2103",
+  /** 422: conflict target holds a server-filled column. */
+  ConflictTargetFilled: "E2104",
   /** 400: invalid geo coordinates. */
   InvalidGeoCoords: "E2112",
   /** 400: invalid distance value. */

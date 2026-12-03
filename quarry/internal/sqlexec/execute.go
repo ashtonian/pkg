@@ -614,8 +614,10 @@ func (e executor) Insert(ctx context.Context, req backend.InsertRequest, sink ba
 }
 
 // afterInsertSteps are what an insert sends once its rows have scanned:
-// the pairs of the rows' keys, then their reread. An insert with neither
-// pairs nor a policy sends nothing more, and asks its sink for no key.
+// the pairs of the rows' keys, then their reread, of the rows it wrote
+// alone when it skips conflicts (backend.InsertRequest.SkipConflicts). An
+// insert with neither pairs nor a policy sends nothing more, and asks its
+// sink for no key.
 func (e executor) afterInsertSteps(req backend.InsertRequest, sink backend.InsertSink) ([]Step, error) {
 	if !req.HasPairs() && req.Admit == nil {
 		return nil, nil
@@ -641,6 +643,21 @@ func (e executor) afterInsertSteps(req backend.InsertRequest, sink backend.Inser
 		steps = append(steps, rowsStep(core.StageReread, *reread, sink.Reread))
 	}
 	return steps, nil
+}
+
+// Atomic runs compose in one transaction, or under a savepoint of the one
+// the executor runs in (Conn.Transact), once per attempt, its requests on
+// the transaction joined (join): each sends its statements there directly,
+// under no savepoint of its own, so the composition costs one transaction's
+// begin and commit whatever its requests.
+func (e executor) Atomic(ctx context.Context, table string, compose func(ctx context.Context, exec backend.Executor) error) error {
+	op := e.request(table, core.OperationTransaction)
+	err := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
+		exec := e.in(join(tx), op.Attempt)
+		composeErr := compose(ctx, exec)
+		return composeErr
+	})
+	return err
 }
 
 // Delete runs the delete in one transaction, or under a savepoint of the

@@ -439,8 +439,9 @@ type wireItemName struct {
 // rowExchanges sends the recorded reads and writes of one row through the
 // typed methods, each answer decoding into its wire type with the header
 // fields the method reads: a get, under a mask, with its relations, of a
-// row deleted; creates
-// of one row, of two, and of a key held already; a replace guarded by the
+// row deleted; creates of one row, of two, of a key held already, of
+// three merged on the key (OnConflict), and of one row left and one
+// created on it; a replace guarded by the
 // create's ETag, and by that tag once stale; deletes of a row and of the
 // rows id[] names; and a row of two key columns deleted and restored. A
 // patch under return=minimal, and a preference refused under
@@ -498,6 +499,23 @@ func rowExchanges(t *testing.T, api *API, wire sdkWire) {
 	_, err = items.Create(ctx, wireItemCreate{ID: "f", Name: "delta", Labels: map[string]string{}})
 	checkErrorIs(t, err, client.CodeConflict)
 	check(t, http.StatusConflict, errorAs[*client.Error](t, err).Status)
+	threeRows := []wireItemCreate{
+		{ID: "g", Name: "bravo", Labels: map[string]string{}}, {ID: "i", Name: "echo", Labels: map[string]string{}}, {ID: "h", Name: "delta", Labels: map[string]string{}},
+	}
+	upserted, err := items.CreateMany(ctx, threeRows, OnConflict(KeyConflict, Merge))
+	must(t, err)
+	answers("create_upsert", upserted)
+	checkDeep(t, &client.CreateIndexes{Created: []int{1}, Updated: []int{2}, Existing: []int{0}}, upserted.Indexes)
+	check(t, "", upserted.Location, "a batch names no one row")
+	left, err := items.Create(ctx, wireItemCreate{ID: "h", Name: "echo", Labels: map[string]string{}}, OnConflict(KeyConflict, Skip))
+	must(t, err)
+	answers("create_upsert_existing", left)
+	check(t, recordedHeader("create_upsert_existing", "ETag"), left.ETag, "one row's tag, whatever its outcome")
+	check(t, "", left.Location, "a row left as it stood was not created")
+	madeAnew, err := items.Create(ctx, wireItemCreate{ID: "j", Name: "alpha", Labels: map[string]string{}}, OnConflict(KeyConflict, Merge))
+	must(t, err)
+	answers("create_upsert_created", madeAnew)
+	check(t, "/wire_items/j", madeAnew.Location)
 
 	kg := "kg"
 	put := wireItem{ID: "f", Name: "bravo", Labels: map[string]string{"env": "dev"}, Unit: &kg}

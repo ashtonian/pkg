@@ -8,6 +8,11 @@ import type { BodySchema, PatchSchema, ReplaceBodySchema } from "./patch/types.j
 /** The schema document format this client reads (Go `quarry.SchemaVersion`). */
 export const SCHEMA_VERSION = 2;
 
+/** The conflict target of a resource's key (mirrors Go `quarry.KeyConflict`):
+ *  a create's `onConflict.target` beside the unique constraints the
+ *  document lists. */
+export const KEY_CONFLICT = "$key";
+
 /**
  * Where a created row's key comes from (mirrors Go `quarry.KeySource`):
  * the create body (`client`), the server's key generator (`generated`) or
@@ -79,6 +84,20 @@ export interface ResourceSchema {
    * without a resource, whose writes the client does not bound.
    */
   write?: WriteSchema;
+  /**
+   * The unique constraints the resource declares, in declaration order:
+   * the conflict targets a create may name (`onConflict.target`) beside
+   * the key (`"$key"`). Absent when it declares none.
+   */
+  unique?: UniqueSchema[];
+}
+
+/** A unique constraint (mirrors Go quarry.UniqueSchemaResponse): its name,
+ *  and the members a row holds its values in, in its column order; the
+ *  tenant column, which the server's scope fills, is none. */
+export interface UniqueSchema {
+  name: string;
+  fields: string[];
 }
 
 /** A resource's multi-row write bounds (mirrors Go quarry.WriteSchemaResponse). */

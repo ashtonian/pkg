@@ -20,6 +20,10 @@ type executor struct {
 	// attempt is the attempt of the transaction txn is (Begin), which
 	// every request reports; 1 outside one.
 	attempt int
+	// joined marks the executor an Atomic composition runs its requests
+	// on: each update runs in txn directly, under no savepoint of its own,
+	// since the composition keeps or discards them together.
+	joined bool
 }
 
 // request is the executor's request of operation name on table, reported
@@ -77,6 +81,10 @@ func (e executor) view() (view, error) {
 func (e executor) write(ctx context.Context, op backend.Request, apply func(*write) error) error {
 	err := e.db.open()
 	if err != nil {
+		return err
+	}
+	if e.joined {
+		err = e.inJoined(apply)
 		return err
 	}
 	if e.txn != nil {
@@ -163,6 +171,135 @@ func (e executor) underSavepoint(ctx context.Context, op backend.Request, apply 
 		w.abort()
 		e.txn.settled()
 	case err != nil:
+		_ = op.Settle(ctx, core.StageRollbackToSavepoint, restore, restore)
+	}
+	return err
+}
+
+// inJoined runs apply in the transaction of an Atomic composition, which
+// it holds (hold) while apply runs, with no savepoint: the composition
+// restores or rolls back what its requests wrote together. ErrRowLimit
+// ends the transaction, as under a savepoint.
+func (e executor) inJoined(apply func(*write) error) error {
+	release := e.hold()
+	defer release()
+	err := e.txn.live()
+	if err != nil {
+		return err
+	}
+	err = apply(e.txn.w)
+	if errors.Is(err, ErrRowLimit) {
+		e.txn.w.abort()
+		e.txn.settled()
+	}
+	return err
+}
+
+// Atomic runs compose (backend.Executor.Atomic) in a transaction of its
+// own, which waits for the writer under ctx and holds it until compose
+// returns, then commits, or rolls back on compose's error; in the
+// executor's transaction, under a savepoint of it, restored on compose's
+// error; and in an Atomic composition's, as one of its requests. compose
+// runs its requests on the transaction joined (executor.joined), each
+// under no savepoint of its own. The writer serializes every write, so
+// compose runs once. Each begin, commit, rollback, savepoint and restore
+// is a stage of a transaction request of table, named as the SQL
+// providers name the statement that does it, settled as a panic in
+// compose unwinds as on its error.
+func (e executor) Atomic(ctx context.Context, table string, compose func(ctx context.Context, exec backend.Executor) error) error {
+	err := e.db.open()
+	if err != nil {
+		return err
+	}
+	if e.joined {
+		err = compose(ctx, e)
+		return err
+	}
+	op := e.request(table, core.OperationTransaction)
+	if e.txn != nil {
+		err = e.atomicUnderSavepoint(ctx, op, compose)
+		return err
+	}
+	var txn *Txn
+	settled := false
+	rollback := func(ctx context.Context) error {
+		settled = true
+		rollbackErr := txn.Rollback(ctx)
+		return rollbackErr
+	}
+	defer func() {
+		if txn != nil && !settled {
+			_ = op.Settle(ctx, core.StageRollback, rollback, rollback)
+		}
+	}()
+	err = op.Run(ctx, core.StageBegin, func(ctx context.Context) error {
+		var beginErr error
+		txn, beginErr = e.db.begin(ctx)
+		return beginErr
+	})
+	if err != nil {
+		err = quarry.StatementFailed(table, core.StageBegin, "", err)
+		return err
+	}
+	joined := executor{db: e.db, txn: txn, attempt: e.attempt, joined: true}
+	err = compose(ctx, joined)
+	if err != nil {
+		_ = op.Settle(ctx, core.StageRollback, rollback, rollback)
+		return err
+	}
+	commit := func(ctx context.Context) error {
+		settled = true
+		commitErr := txn.Commit(ctx)
+		return commitErr
+	}
+	err = quarry.StatementFailed(table, core.StageCommit, "", op.Settle(ctx, core.StageCommit, commit, rollback))
+	return err
+}
+
+// atomicUnderSavepoint runs compose in the executor's transaction under a
+// savepoint, taken holding the transaction (hold) and restored on
+// compose's error, its requests on the transaction joined, each holding
+// it as it runs.
+func (e executor) atomicUnderSavepoint(ctx context.Context, op backend.Request, compose func(ctx context.Context, exec backend.Executor) error) error {
+	var saved savepoint
+	taken := false
+	restore := func(context.Context) error {
+		release := e.hold()
+		defer release()
+		if !e.txn.w.done {
+			e.txn.w.restore(saved)
+		}
+		return nil
+	}
+	returned := false
+	defer func() {
+		if taken && !returned {
+			_ = op.Settle(ctx, core.StageRollbackToSavepoint, restore, restore)
+		}
+	}()
+	err := op.Run(ctx, core.StageSavepoint, func(ctx context.Context) error {
+		err := ctx.Err()
+		if err != nil {
+			return err
+		}
+		release := e.hold()
+		defer release()
+		err = e.txn.live()
+		if err != nil {
+			return err
+		}
+		saved, taken = e.txn.w.savepoint(), true
+		return nil
+	})
+	if err != nil {
+		err = quarry.StatementFailed(op.Table, core.StageSavepoint, "", err)
+		return err
+	}
+	joined := e
+	joined.joined = true
+	err = compose(ctx, joined)
+	returned = true
+	if err != nil {
 		_ = op.Settle(ctx, core.StageRollbackToSavepoint, restore, restore)
 	}
 	return err

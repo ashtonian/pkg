@@ -28,7 +28,7 @@
 // Core (shared types and errors)
 export { Code } from "./core/index.js";
 export { ApiError, NonFiniteNumberError, ResponseError, SchemaResourceError, SchemaValidationError, SchemaValidationErrors, SchemaVersionError, UnencodableValueError } from "./core/index.js";
-export type { ErrorBody, FieldType, KeyValue, ListRequestOptions, Payload, RequestOptions, ResourceKey, ResourceOperation, ResourceSendOptions, SendOptions, WriteOperation, WriteRequestOptions } from "./core/index.js";
+export type { ConflictOptions, CreateRequestOptions, ErrorBody, FieldType, KeyValue, ListRequestOptions, Payload, RequestOptions, ResourceKey, ResourceOperation, ResourceSendOptions, SendOptions, WriteOperation, WriteRequestOptions } from "./core/index.js";
 export type { FieldError, Problem } from "./core/index.js";
 
 // Filter
@@ -107,9 +107,9 @@ export type {
 // Combined (client + rows + schema + validator)
 export { createClient } from "./client.js";
 export type { Client, ClientConfig, Resource } from "./client.js";
-export type { CreateResult, DeleteResult, GetOptions, Row } from "./rows.js";
-export { SCHEMA_VERSION } from "./schema.js";
-export type { KeySource, ListSchema, MaskSchema, ResourceSchema, Tenancy, WriteSchema } from "./schema.js";
+export type { CreateIndexes, CreateResult, DeleteResult, GetOptions, Row } from "./rows.js";
+export { KEY_CONFLICT, SCHEMA_VERSION } from "./schema.js";
+export type { KeySource, ListSchema, MaskSchema, ResourceSchema, Tenancy, UniqueSchema, WriteSchema } from "./schema.js";
 export { SchemaValidator } from "./validate.js";
 
 export type { ConstraintName, ConstraintFailure } from "./core/errors.js";
