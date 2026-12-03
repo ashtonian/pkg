@@ -362,16 +362,26 @@ cookbook-postgres-up:
 cookbook-postgres-down:
 	docker rm -f $(COOKBOOK_PG_NAME)
 
-## quarry-example-check: vet, go fix -diff, staticcheck, golangci-lint (every issue)
-## and test the Quarry server example, a module outside the workspace, against
-## the Quarry working tree. Its tests, the
+## quarry-example-check: check the example's generated query catalogs
+## (quarry-catalog-check), then vet, go fix -diff, staticcheck, golangci-lint
+## (every issue) and test the Quarry server example, a module outside the
+## workspace, against the Quarry working tree. Its tests, the
 ## README's walkthrough among them, run on SQLite and the memory provider, and
 ## on the servers QUARRY_POSTGRES_DSN and QUARRY_COCKROACH_DSN name
 ## (quarry-postgres-up, quarry-cockroach-up); those legs skip without them,
 ## unless QUARRY_REQUIRE_PG=1 and QUARRY_REQUIRE_COCKROACH=1, as CI's
 ## quarry-example job runs it.
-quarry-example-check:
+quarry-example-check: quarry-catalog-check
 	cd $(QUARRY_EXAMPLE) && GOWORK=off go mod tidy -diff && GOWORK=off go vet -tags=unit,integration ./... && GOWORK=off $(GOFIX) -diff -tags=unit,integration ./... && GOWORK=off $(STATICCHECK) -tags=unit,integration ./... && GOWORK=off $(GOLANGCI_LINT_EVERY) --build-tags=unit,integration ./... && GOWORK=off go test $(RACE) -tags=unit,integration -count=1 ./...
+
+.PHONY: quarry-catalog-check
+## quarry-catalog-check: regenerate the Quarry server example's query catalogs
+## into a temporary directory and fail on any file added, missing or changed
+## against internal/catalog (refresh them with go run ./cmd/generate there).
+quarry-catalog-check:
+	cd $(QUARRY_EXAMPLE) && scratch=$$(mktemp -d) && trap 'rm -rf "$$scratch"' EXIT && \
+		GOWORK=off go run ./cmd/generate -dir "$$scratch" && \
+		diff -ru internal/catalog "$$scratch"
 
 ## quarry-sdk-registry-check: bounded registry availability and integrity checks
 quarry-sdk-registry-check:

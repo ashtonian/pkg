@@ -493,9 +493,13 @@ type FilterFieldResponse struct {
 	// written with their field.
 	Writable   []Operation `json:"writable,omitempty"`
 	EnumValues []string    `json:"enum_values,omitempty"`
-	Facetable  bool        `json:"facetable,omitempty"`
-	Searchable bool        `json:"searchable,omitempty"`
-	Includable bool        `json:"includable,omitempty"`
+	// RangeFacet reports that bucket keys are declared range labels.
+	RangeFacet bool `json:"range_facet,omitempty"`
+	// NumberKind is a numeric field's Go kind, or its array element's.
+	NumberKind string `json:"number_kind,omitempty"`
+	Facetable  bool   `json:"facetable,omitempty"`
+	Searchable bool   `json:"searchable,omitempty"`
+	Includable bool   `json:"includable,omitempty"`
 	// Expandable reports a relation whose related rows a list may carry
 	// beside their keys (`expand`), each the row of the relation's target
 	// resource (Relation.Target), whose schema lists the names the
@@ -871,6 +875,12 @@ func filterFieldToResponse(f *filter.FieldSchema) *FilterFieldResponse {
 		DataType: f.DataType, Wire: f.Wire, Operators: f.EffectiveOperators(), Indexed: f.Indexed,
 		EnumValues: slices.Clone(f.EnumValues), Facetable: f.Facetable,
 		Searchable: f.Searchable, Includable: f.Includable, Expandable: f.Expandable, ExpandLimit: f.ExpandLimit,
+	}
+	if f.FacetSchema != nil && f.FacetSchema.Type == filter.FacetTypeRange {
+		resp.RangeFacet = true
+	}
+	if f.NumberKind != reflect.Invalid {
+		resp.NumberKind = f.NumberKind.String()
 	}
 	if f.GeoConfig != nil {
 		resp.GeoConfig = &GeoFieldConfigResponse{

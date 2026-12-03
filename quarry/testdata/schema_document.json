@@ -1,7 +1,7 @@
 {
   "version": 2,
   "resource": "doc_entities",
-  "revision": "d0eb7c3527ebf9e881459749a6329925",
+  "revision": "86740ed135639fe19dd485cf577b742c",
   "key": [
     "id"
   ],
@@ -64,6 +64,7 @@
           "not_null",
           "some",
           "none",
+          "every",
           "exists"
         ],
         "writable": [
@@ -71,6 +72,7 @@
           "replace",
           "update"
         ],
+        "number_kind": "int64",
         "relation": {
           "kind": "many_to_many",
           "target": "doc_labels"
@@ -88,6 +90,7 @@
           "null",
           "some",
           "none",
+          "every",
           "not_null"
         ],
         "elements": {
@@ -97,7 +100,8 @@
             "operators": [
               "eq",
               "gt"
-            ]
+            ],
+            "number_kind": "int"
           },
           "sku": {
             "name": "sku",
@@ -186,6 +190,7 @@
           "not_null",
           "some",
           "none",
+          "every",
           "exists"
         ],
         "facetable": true,
@@ -214,7 +219,8 @@
           "create",
           "replace",
           "update"
-        ]
+        ],
+        "number_kind": "int32"
       },
       "serial": {
         "name": "serial",
@@ -234,7 +240,8 @@
           "create",
           "replace",
           "update"
-        ]
+        ],
+        "number_kind": "int64"
       },
       "status": {
         "name": "status",

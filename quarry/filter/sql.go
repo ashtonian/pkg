@@ -543,7 +543,7 @@ func memberList(op FilterOperator, value any) ([]any, error) {
 	return members, nil
 }
 
-// errNilNode, noChildren, checkNot, noFieldSchema and noElements refuse a
+// errNilNode, noChildren, checkOneChild, noFieldSchema and noElements refuse a
 // filter whose shape no statement renders and no plan evaluates
 // (CompileFilter): the parser never builds one, a programmatic AST can.
 var errNilNode = errors.New("filter: nil AST node")
@@ -553,15 +553,17 @@ func noChildren(n *FilterNode) error {
 	return err
 }
 
-func checkNot(n *FilterNode) error {
+// checkOneChild refuses an OpNot or OpIsNotTrue node of other than one
+// child.
+func checkOneChild(n *FilterNode) error {
 	switch len(n.Children) {
 	case 1:
 		return nil
 	case 0:
-		err := errors.New("filter: $not node has no children")
+		err := noChildren(n)
 		return err
 	}
-	err := fmt.Errorf("filter: $not node has %d children, want 1", len(n.Children))
+	err := fmt.Errorf("filter: %s node has %d children, want 1", n.Op, len(n.Children))
 	return err
 }
 
@@ -969,6 +971,9 @@ func (b *SQLBuilder) buildNode(s *buildState, node *FilterNode) (string, error) 
 	case OpNot:
 		text, err := b.buildNot(s, node)
 		return text, err
+	case OpIsNotTrue:
+		text, err := b.buildIsNotTrue(s, node)
+		return text, err
 	case OpRawSQL:
 		rawSQL, err := b.buildRawSQL(s, node)
 		return rawSQL, err
@@ -1048,7 +1053,7 @@ func (b *SQLBuilder) buildLogical(s *buildState, node *FilterNode, joiner string
 }
 
 func (b *SQLBuilder) buildNot(s *buildState, node *FilterNode) (string, error) {
-	err := checkNot(node) // parser guarantees one child; programmatic ASTs fail loud
+	err := checkOneChild(node) // parser guarantees one child; programmatic ASTs fail loud
 	if err != nil {
 		return "", err
 	}
@@ -1059,6 +1064,27 @@ func (b *SQLBuilder) buildNot(s *buildState, node *FilterNode) (string, error) {
 		return "", err
 	}
 	text := "NOT (" + sql + ")"
+	return text, nil
+}
+
+// buildIsNotTrue compiles OpIsNotTrue to `(child) IS NOT TRUE`, which maps
+// the child's False and Unknown alike to true. Its child is therefore
+// built as a selection predicate, whatever negation encloses it: where it
+// is Unknown a two-valued rendering is False, which IS NOT TRUE reads the
+// same.
+func (b *SQLBuilder) buildIsNotTrue(s *buildState, node *FilterNode) (string, error) {
+	err := checkOneChild(node)
+	if err != nil {
+		return "", err
+	}
+	sql, err := s.selecting(func() (string, error) {
+		child, buildErr := b.buildNode(s, node.Children[0])
+		return child, buildErr
+	})
+	if err != nil {
+		return "", err
+	}
+	text := "(" + sql + ") IS NOT TRUE"
 	return text, nil
 }
 

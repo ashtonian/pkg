@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/filter"
 )
 
@@ -76,6 +77,24 @@ func readerServesReadsOutsideATransaction(t *testing.T, engine Engine) {
 		_, err = r.List(ctx, listing, scope, quarry.Primary())
 		require.NoError(t, err)
 		on(t, false, "a list on the writer")
+
+		q := r.Query()
+		primary := quarry.Primary()
+		snapshot := quarry.OneSnapshot()
+		_, err = q.Page(ctx, scope, primary, snapshot)
+		require.NoError(t, err)
+		on(t, false, "typed page on the writer")
+		type nameOnly struct {
+			Name string `json:"name"`
+		}
+		projected := q.Into[nameOnly]()
+		_, err = projected.Page(ctx, scope, primary, snapshot)
+		require.NoError(t, err)
+		on(t, false, "projected page on the writer")
+		field := client.FacetField[readerItem, string]("name")
+		_, err = q.Facet(ctx, scope, field, primary)
+		require.NoError(t, err)
+		on(t, false, "typed facets on the writer")
 
 		rename, err := r.ParseMergePatch([]byte(`{"name":"renamed"}`))
 		require.NoError(t, err)

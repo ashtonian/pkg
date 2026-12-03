@@ -53,6 +53,7 @@ type RelCommand struct {
 	DeviceID  string     `json:"device_id"  db:"device_id"  quarry:"filter"`
 	Status    string     `json:"status"     db:"status"     quarry:"filter"`
 	Attempts  int64      `json:"attempts"   db:"attempts"   quarry:"filter"`
+	ExitCode  *int64     `json:"exit_code"  db:"exit_code"  quarry:"filter"`
 	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
 }
 
@@ -100,7 +101,7 @@ func relationModel() (*quarry.Model, *quarry.Definition[RelDevice], *quarry.Defi
 		quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Expandable(), quarry.OnDelete(quarry.Orphan))),
 		quarry.Related(devices, "type", quarry.BelongsTo(types, "type_id", quarry.PolicyScoped(), quarry.Expandable(), quarry.Unenforced())),
 		quarry.Related(devices, "tags", quarry.ManyToMany(tags, quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}, quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Writable(), quarry.Expandable())),
-		quarry.Related(devices, "shared_types", quarry.ManyToMany(types, quarry.Through("device_shared_types", "device_id", "type_id"), quarry.PolicyScoped(), quarry.Includable(), quarry.Facetable(), quarry.Writable(), quarry.Expandable())),
+		quarry.Related(devices, "shared_types", quarry.ManyToMany(types, quarry.Through("device_shared_types", "device_id", "type_id"), quarry.PolicyScoped(), quarry.Indexed(), quarry.Includable(), quarry.Facetable(), quarry.Writable(), quarry.Expandable())),
 		quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id", quarry.Unenforced())),
 		quarry.Related(commands, "receipts", quarry.HasMany(receipts, "command_id", quarry.Indexed(), quarry.OnDelete(quarry.Orphan))),
 		quarry.Related(assets, "parent", quarry.BelongsTo(assets, "parent_id", quarry.Expandable(), quarry.Unenforced())),

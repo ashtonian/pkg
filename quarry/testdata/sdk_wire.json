@@ -1781,14 +1781,14 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"ad5ed87e5868bc2a49d73b4f8536ca70\"",
+          "ETag": "\"e37a610c6be45dfac5c4fcaa51bbb8a0\"",
           "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_items",
-          "revision": "ad5ed87e5868bc2a49d73b4f8536ca70",
+          "revision": "e37a610c6be45dfac5c4fcaa51bbb8a0",
           "key": [
             "id"
           ],
@@ -1874,6 +1874,7 @@
                   "not_null",
                   "some",
                   "none",
+                  "every",
                   "exists"
                 ],
                 "indexed": true,
@@ -2044,13 +2045,13 @@
         "method": "GET",
         "path": "/schemas/wire_items",
         "header": {
-          "If-None-Match": "\"ad5ed87e5868bc2a49d73b4f8536ca70\""
+          "If-None-Match": "\"e37a610c6be45dfac5c4fcaa51bbb8a0\""
         }
       },
       "response": {
         "status": 304,
         "header": {
-          "ETag": "\"ad5ed87e5868bc2a49d73b4f8536ca70\"",
+          "ETag": "\"e37a610c6be45dfac5c4fcaa51bbb8a0\"",
           "Vary": "Prefer"
         }
       }
@@ -2066,14 +2067,14 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"be4660326d62a318b3774f408ec742f6\"",
+          "ETag": "\"ac4cd7468fcb9b0290f4fd320fed3efa\"",
           "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_items",
-          "revision": "be4660326d62a318b3774f408ec742f6",
+          "revision": "ac4cd7468fcb9b0290f4fd320fed3efa",
           "key": [
             "id"
           ],
@@ -2181,6 +2182,7 @@
                   "not_null",
                   "some",
                   "none",
+                  "every",
                   "exists"
                 ],
                 "indexed": true,
@@ -2343,7 +2345,7 @@
             {
               "version": 2,
               "resource": "wire_items",
-              "revision": "ad5ed87e5868bc2a49d73b4f8536ca70",
+              "revision": "e37a610c6be45dfac5c4fcaa51bbb8a0",
               "key": [
                 "id"
               ],
@@ -2429,6 +2431,7 @@
                       "not_null",
                       "some",
                       "none",
+                      "every",
                       "exists"
                     ],
                     "indexed": true,

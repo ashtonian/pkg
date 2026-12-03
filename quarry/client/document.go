@@ -50,8 +50,9 @@ func (d Document[T, V]) NotNull() Cond[T] {
 }
 
 // Elements is T's JSON array of objects whose element members the server
-// declares, with values of type V; Some and None test one element against
-// a condition of E, the element, whose fields are the element's members.
+// declares, with values of type V; Some, None and Every test one element
+// against a condition of E, the element, whose fields are the element's
+// members.
 type Elements[T, E, V any] struct{ Document[T, V] }
 
 // NewElements returns T's element array named name.
@@ -72,9 +73,17 @@ func (e Elements[T, E, V]) None(c Cond[E]) Cond[T] {
 	return none
 }
 
+// Every matches rows with no element c is not true for, a row with no
+// element included. The empty filter is ErrEmptyEvery.
+func (e Elements[T, E, V]) Every(c Cond[E]) Cond[T] {
+	quantified := every[T](e.name, c)
+	return quantified
+}
+
 // Relation is T's to-many relation, has-many or many-to-many, to the rows
 // of R, whose keys have type K. Its key comparisons (Eq, In, Null, ...) ask
-// whether a related row has that key; Some and None filter by R's fields.
+// whether a related row has that key; Some, None and Every filter by R's
+// fields.
 type Relation[T, R, K any] struct{ Field[T, K] }
 
 // NewRelation returns T's relation to R named name.
@@ -95,6 +104,15 @@ func (r Relation[T, R, K]) Some(c Cond[R]) Cond[T] {
 func (r Relation[T, R, K]) None(c Cond[R]) Cond[T] {
 	none := nested[T](r.name, opNone, c)
 	return none
+}
+
+// Every matches rows with no visible related row c is not true for: a
+// related row c is unknown on (a NULL it compares) fails it, as one c is
+// false on does. A row with no related row matches; And it with
+// r.NotNull() to require one. The empty filter is ErrEmptyEvery.
+func (r Relation[T, R, K]) Every(c Cond[R]) Cond[T] {
+	quantified := every[T](r.name, c)
+	return quantified
 }
 
 // Replace sets the relation's members to keys, as a JSON Patch operation.

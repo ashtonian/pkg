@@ -104,6 +104,18 @@ func (d *Definition[T]) Bind(p *Provider, opts ...BindOption) (*Resource[T], err
 	return r, nil
 }
 
+// RowType identifies the Go row on handles generated from Schema.
+func (d *Definition[T]) RowType() reflect.Type {
+	row := reflect.TypeFor[T]()
+	return row
+}
+
+// StructFields describes a row or document struct using the definition's field tags.
+func (d *Definition[T]) StructFields(t reflect.Type) (*core.StructFields, error) {
+	fields, err := d.decl.gen.StructFields(t)
+	return fields, err
+}
+
 // Table is the table the definition declares.
 func (d *Definition[T]) Table() string { return d.decl.table }
 
@@ -111,6 +123,8 @@ func (d *Definition[T]) Table() string { return d.decl.table }
 // target, a Model's member, and what For names. It is sealed: only a
 // Definition is one.
 type AnyDefinition interface {
+	// RowType identifies the row a model member describes.
+	RowType() reflect.Type
 	// Table is the table the definition declares.
 	Table() string
 	definition() *declaration

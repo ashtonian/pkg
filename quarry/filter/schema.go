@@ -44,13 +44,19 @@ const (
 	// PolicyConstraint.UnknownIfInvalid, a membership resolved without a
 	// lookup).
 	OpUnknown FilterOperator = "unknown"
+	// OpIsNotTrue is SQL's IS NOT TRUE of its one child: true where the
+	// child is false or unknown, and never unknown. Only the parser builds
+	// it, for `$every`.
+	OpIsNotTrue FilterOperator = "is_not_true"
 
 	// Relation predicates on a field with a Related schema:
 	// some related row satisfies the node's child (the target's own
 	// filter; no child means any row), or none does. `$is` / `$is_not` on
-	// a belongs-to parse to OpSome / OpNone.
+	// a belongs-to parse to OpSome / OpNone, and `$every` to OpNone of
+	// OpIsNotTrue of its filter: no related row the filter is not true for.
 	OpSome  FilterOperator = "some"
 	OpNone  FilterOperator = "none"
+	OpEvery FilterOperator = "every"
 	OpIs    FilterOperator = "is"
 	OpIsNot FilterOperator = "is_not"
 

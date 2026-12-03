@@ -148,3 +148,9 @@ func WithPatchValidators(validators ...patch.PatchValidator) PatchOption {
 	patchOption := func(c *patchOptConfig) { c.validators = append(c.validators, validators...) }
 	return patchOption
 }
+
+// Merge supplies an application merge-patch struct to Update or BuildUpdate.
+func Merge(value any) patch.Input {
+	input := patch.Merge(value)
+	return input
+}

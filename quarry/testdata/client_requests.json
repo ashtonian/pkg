@@ -26,6 +26,16 @@
         ]
       }
     },
+    "array_every_in": {
+      "tags": {
+        "$every": {
+          "$in": [
+            "a",
+            "b"
+          ]
+        }
+      }
+    },
     "array_none_not": {
       "tags": {
         "$none": {
@@ -104,6 +114,15 @@
     "date_gt": {
       "day": {
         "$gt": "2026-01-01"
+      }
+    },
+    "elements_every": {
+      "lines": {
+        "$every": {
+          "qty": {
+            "$gt": 2
+          }
+        }
       }
     },
     "elements_none": {
@@ -648,6 +667,15 @@
     "reference_key_shorthand": {
       "owner": {
         "$eq": "o1"
+      }
+    },
+    "relation_every": {
+      "parts": {
+        "$every": {
+          "state": {
+            "$eq": "worn"
+          }
+        }
       }
     },
     "relation_key_list": {

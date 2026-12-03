@@ -90,9 +90,9 @@ Every handle carries the row type `T` of the resource it belongs to, the row as 
 | `Time[T]` (`Ordered[T, Moment]`) | timestamp | `Ordered`'s, with `At(t)`, `Now()`, `Ago(d)` or `FromNow(d)` operands |
 | `Ordered[T, Quoted[V]]`, `Field[T, Quoted[V]]` | a bool, integer or float the server declares `json:",string"` (schema `"wire": "string"`) | as for `V`, with `Quote(v)` operands sent as JSON strings (`"9007199254740993"`) |
 | `Document[T, V]` | JSON document | `Eq`, `Ne`, `Contains`, `HasKey`, `Null`, `NotNull` |
-| `Array[T, E]`, `OrderedArray[T, E]`, `TextArray[T]` | array of keys / numbers, decimals, timestamps / strings: a column or a declared document member | `Contains`, `Null`, `NotNull`, `Some`, `None` (a condition on one element); `Element()` is a `Field`, `Ordered` or `Text` of `ArrayElement[E]` whose comparisons, combined by `And`, `Or` and `Not`, build that condition; `Append(e)`, an `array_append` operation on an array column |
-| `Elements[T, E, V]` | JSON array of objects of type `E` | `Document`'s, `Some`, `None` (a condition of `E`, over the element's members) |
-| `Relation[T, R, K]` | has-many or many-to-many, to `R`'s rows with keys of type `K` | `Field`'s on target keys, `Some`, `None` (a condition of `R`); `Replace`, `Add`, `Remove` membership operations |
+| `Array[T, E]`, `OrderedArray[T, E]`, `TextArray[T]` | array of keys / numbers, decimals, timestamps / strings: a column or a declared document member | `Contains`, `Null`, `NotNull`, `Some`, `None`, `Every` (a condition on one element); `Element()` is a `Field`, `Ordered` or `Text` of `ArrayElement[E]` whose comparisons, combined by `And`, `Or` and `Not`, build that condition; `Append(e)`, an `array_append` operation on an array column |
+| `Elements[T, E, V]` | JSON array of objects of type `E` | `Document`'s, `Some`, `None`, `Every` (a condition of `E`, over the element's members) |
+| `Relation[T, R, K]` | has-many or many-to-many, to `R`'s rows with keys of type `K` | `Field`'s on target keys, `Some`, `None`, `Every` (a condition of `R`; `Every` fails on a related row the condition is unknown on, and holds for a row with none); `Replace`, `Add`, `Remove` membership operations |
 | `Reference[T, R, K]` | belongs-to | `Field`'s on the target key, `Is`, `IsNot` (a condition of `R`) |
 | `Geo[T]` | geographic | `Near(point, meters)` (meters positive and finite), `Within(shape)`, `Intersects(shape)`, `Null`, `NotNull` |
 
@@ -149,6 +149,7 @@ The client refuses only what the grammar cannot express; the server judges every
 |----------|------|
 | `ErrEmptyOr` | `Or()` of no filters, which would match no row |
 | `ErrNegatedEmpty` | `Not` of the empty filter, which would match no row |
+| `ErrEmptyEvery` | `Every` of the empty filter, which would match every row; the server refuses it (E2086) |
 | `ErrOperand` | An operand with no spelling in the grammar: a non-finite number (`NaN`, `±Inf`, also inside a `Quoted`, a `Point` or a document), a `Near` distance that is not positive, a value encoding/json cannot encode. It wraps the cause |
 | `ErrSubSecond` | A relative `Moment` that is not a whole number of seconds; in a filter, wrapped by `ErrOperand` |
 | `ErrAbsentMember` | An absent `Nullable` encoded: its struct member is not tagged `omitzero` |
@@ -170,6 +171,8 @@ The routes are those `quarry/exchange` builds ([routes](../exchange/README.md#ro
 
 The module releases with quarry, at quarry's version, as `quarry/client/quarryclient` does: a client and the server it was generated against share a release. What holds them together across releases is the wire, which both sides' tests pin to the exchanges quarry records, and the schema document's `version`: regenerate when it changes.
 
+The generator reads `RangeFacet` to distinguish range labels from terms, and `NumberKind` to preserve integer widths and unsigned values. Catalogs expose a `FacetField`, `IncludeField` or `ExpandField` only where the schema declares that capability.
+
 ## API reference
 
 - `NewField[T, V]`, `NewOrdered[T, V]`, `NewText[T]`, `NewTime[T]`, `NewArray[T, E]`, `NewOrderedArray[T, E]`, `NewTextArray[T]`, `NewDocument[T, V]`, `NewElements[T, E, V]`, `NewRelation[T, R, K]`, `NewReference[T, R, K]`, `NewGeo[T]`, `NewSortKey[T]`, `NewSortable*` — catalog fields of `T` by name
@@ -184,7 +187,7 @@ The module releases with quarry, at quarry's version, as `quarry/client/quarrycl
 - `Nullable[T]`, `Null[T]`, `Set` — merge-patch members; `ErrAbsentMember`
 - `Operation` (`Err`), `Add`, `Remove`, `Replace`, `Move`, `Copy`, `Test`, `Append`, `Pointer` — JSON Patch
 - `ItemPath`, `ErrKeyValue` — the path of one row, a segment per key value
-- `ErrEmptyOr`, `ErrNegatedEmpty`, `ErrOperand`, `ErrSubSecond` — what the grammar cannot express
+- `ErrEmptyOr`, `ErrNegatedEmpty`, `ErrEmptyEvery`, `ErrOperand`, `ErrSubSecond` — what the grammar cannot express
 - `Page[T]`, `PageInfo`, `FacetBucket`, `FacetsAnswer`, `Row[T]`, `CreateAnswer[T]`, `PatchAnswer[T]`, `DeleteAnswer[T]`, `Failure` — the answers
 - `ExpandedRows[U, T]`, `ExpandedRowsOf[U]` — an expanded relation's rows of a page or of a row, decoded by key text
 - `Error`, `DecodeError`, `Code` and its `Code*` constants — a refused request
@@ -243,7 +246,9 @@ The client encodes values with encoding/json and query parameters with `net/url`
 | File | Responsibility |
 |------|----------------|
 | `doc.go` | Package overview |
-| `filter.go` | `Cond`, `And`, `Or`, `Not`, encoding, `ErrEmptyOr`, `ErrNegatedEmpty`, `ErrOperand` |
+| `filter.go` | `Cond`, `And`, `Or`, `Not`, encoding, `ErrEmptyOr`, `ErrNegatedEmpty`, `ErrEmptyEvery`, `ErrOperand` |
+| `query_fields.go` | Typed facet and relation capabilities |
+| `conformance_filters.go` | `ConformanceFilters`, the typed expressions shared by the client and server corpus tests under the unit build tag |
 | `field.go` | `Field`, `Ordered`, `Text`, `Time`, `SortKey` and the sortable variants |
 | `moment.go` | `Moment` (`At`, `Now`, `Ago`, `FromNow`), `ErrSubSecond` |
 | `quoted.go` | `Quoted[T]`, `Quote`, `QuotedScalar`: values of `json:",string"` fields |

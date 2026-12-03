@@ -72,6 +72,14 @@ func (a Array[T, E]) None(c Cond[ArrayElement[E]]) Cond[T] {
 	return none
 }
 
+// Every matches rows with no element c is not true for: an element c is
+// unknown on fails it, as one c is false on does. A row with no element
+// matches. The empty filter is ErrEmptyEvery.
+func (a Array[T, E]) Every(c Cond[ArrayElement[E]]) Cond[T] {
+	quantified := every[T](a.name, c)
+	return quantified
+}
+
 // OrderedArray is an Array whose elements have an order: numbers,
 // decimals, timestamps.
 type OrderedArray[T, E any] struct{ Array[T, E] }

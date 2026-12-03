@@ -664,12 +664,14 @@ func tenantScope(scope filter.RelationScope, tenant any) filter.RelationScope {
 
 // unresolved is n with every relation and membership predicate unknown,
 // which filter.Evaluate reads without a lookup: Kleene logic keeps any
-// True or False it decides once they resolve.
+// True or False it decides once they resolve. IS NOT TRUE is no Kleene
+// connective, True of an Unknown child that may resolve True, so one over
+// such a predicate is unknown as a whole.
 func unresolved(n *filter.FilterNode) *filter.FilterNode {
 	if n == nil {
 		return nil
 	}
-	if n.Op == filter.OpMember || n.Field != nil && n.Field.Relation != nil {
+	if pending(n) || n.Op == filter.OpIsNotTrue && slices.ContainsFunc(n.Children, holdsPending) {
 		unknown := &filter.FilterNode{Op: filter.OpUnknown}
 		return unknown
 	}
@@ -683,6 +685,25 @@ func unresolved(n *filter.FilterNode) *filter.FilterNode {
 	}
 	filterNode := &out
 	return filterNode
+}
+
+// pending reports a relation or membership predicate, which only a lookup
+// resolves.
+func pending(n *filter.FilterNode) bool {
+	isPending := n.Op == filter.OpMember || n.Field != nil && n.Field.Relation != nil
+	return isPending
+}
+
+// holdsPending reports whether n or a node below it is pending.
+func holdsPending(n *filter.FilterNode) bool {
+	if n == nil {
+		return false
+	}
+	if pending(n) {
+		return true
+	}
+	holds := slices.ContainsFunc(n.Children, holdsPending)
+	return holds
 }
 
 // sortKeys are rec's sort keys read once (filter.KeyValueOrder), which

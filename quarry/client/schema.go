@@ -263,10 +263,14 @@ type FilterFieldSchema struct {
 	// element's fields, which are written with their field.
 	Writable   []string `json:"writable,omitempty"`
 	EnumValues []string `json:"enum_values,omitempty"`
-	Facetable  bool     `json:"facetable,omitempty"`
-	Searchable bool     `json:"searchable,omitempty"`
-	Includable bool     `json:"includable,omitempty"`
-	Expandable bool     `json:"expandable,omitempty"` // a list may return its rows (ListParams.Expand)
+	// RangeFacet reports that bucket keys are declared range labels.
+	RangeFacet bool `json:"range_facet,omitempty"`
+	// NumberKind is a numeric field's Go kind, or its array element's.
+	NumberKind string `json:"number_kind,omitempty"`
+	Facetable  bool   `json:"facetable,omitempty"`
+	Searchable bool   `json:"searchable,omitempty"`
+	Includable bool   `json:"includable,omitempty"`
+	Expandable bool   `json:"expandable,omitempty"` // a list may return its rows (ListParams.Expand)
 	// ExpandLimit is the most rows of an expandable relation an expansion
 	// carries per item; fewer where the page's share is smaller
 	// (Schema.ExpandPerItem).

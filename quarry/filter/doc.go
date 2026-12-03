@@ -28,10 +28,10 @@
 //
 // Field operators ([Operators]): eq, ne, gt, gte, lt, lte, in, nin, like,
 // ilike, contains, has_key, null, not_null, exists, near, within,
-// intersects, some, none. [OperatorsFor] lists the operators each field
-// type admits; each executes with one meaning on every dialect (see the
-// filtertest conformance fixture). Logical operators: $and, $or, $not.
-// Relation predicates: $some, $none, $is, $is_not.
+// intersects, some, none, every. [OperatorsFor] lists the operators each
+// field type admits; each executes with one meaning on every dialect (see
+// the filtertest conformance fixture). Logical operators: $and, $or, $not.
+// Relation predicates: $some, $none, $every, $is, $is_not.
 //
 // # Query Param Parsing
 //

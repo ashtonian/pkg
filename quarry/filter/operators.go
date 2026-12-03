@@ -18,8 +18,9 @@ const (
 	// kindLogical combines conditions: `$and`, `$or`, `$not`.
 	kindLogical
 	// kindRelation tests a relation's related rows: `$some`, `$none`,
-	// `$is`, `$is_not`. On a scalar array `$some` and `$none` test its
-	// elements instead, which typeOperators lists for arrays.
+	// `$every`, `$is`, `$is_not`. On an array `$some`, `$none` and
+	// `$every` test its elements instead, which typeOperators lists for
+	// arrays.
 	kindRelation
 )
 
@@ -57,6 +58,7 @@ var operatorTable = []operatorDef{
 	{op: OpIntersects, kind: kindComparison},
 	{op: OpSome, kind: kindRelation},
 	{op: OpNone, kind: kindRelation},
+	{op: OpEvery, kind: kindRelation},
 	{op: OpIs, kind: kindRelation},
 	{op: OpIsNot, kind: kindRelation},
 	{op: OpAnd, kind: kindLogical},
@@ -156,7 +158,8 @@ func isLogical(op FilterOperator) bool {
 	return matched
 }
 
-// isRelationPredicate reports `$some`, `$none`, `$is` and `$is_not`.
+// isRelationPredicate reports `$some`, `$none`, `$every`, `$is` and
+// `$is_not`.
 func isRelationPredicate(op FilterOperator) bool {
 	d, ok := operatorDefs[op]
 	matched := ok && d.kind == kindRelation
@@ -188,7 +191,7 @@ var typeOperators = map[core.FieldType][]FilterOperator{
 	core.FieldTypeBool:      {OpEq, OpNe, OpIn, OpNin, OpNull, OpNotNull, OpExists},
 	core.FieldTypeJSON:      {OpEq, OpNe, OpContains, OpHasKey, OpNull, OpNotNull, OpExists},
 	core.FieldTypeObject:    {OpEq, OpNe, OpContains, OpHasKey, OpNull, OpNotNull, OpExists},
-	core.FieldTypeArray:     {OpContains, OpSome, OpNone, OpNull, OpNotNull, OpExists},
+	core.FieldTypeArray:     {OpContains, OpSome, OpNone, OpEvery, OpNull, OpNotNull, OpExists},
 	core.FieldTypeGeo:       {OpNear, OpWithin, OpIntersects, OpNull, OpNotNull, OpExists},
 	core.FieldTypeAny:       {OpNull, OpNotNull, OpExists},
 }

@@ -31,39 +31,37 @@ func OnStatement(ctx context.Context, hook func(ctx context.Context, query strin
 // has-many's OnDelete.
 const SQLiteDSN = ":memory:?_txlock=immediate&_pragma=foreign_keys(1)"
 
-// Hooked opens dsn through d, a driver quarry's SQLite functions are
-// registered on, wrapping each connection so it calls the hook OnStatement
-// put in a statement's context; one connection, so every statement sees
-// the same in-memory database, closed at test cleanup. Statements run
-// through ExecContext and QueryContext reach the hook; prepared statements
-// do not.
-func Hooked(t testing.TB, d driver.Driver, dsn string) *sql.DB {
+// Hooked opens the connections of inner, a connector whose connections
+// have quarry's SQLite functions, wrapping each so it calls the hook
+// OnStatement put in a statement's context; one connection, so every
+// statement sees the same in-memory database, closed at test cleanup.
+// Statements run through ExecContext and QueryContext reach the hook;
+// prepared statements do not.
+func Hooked(t testing.TB, inner driver.Connector) *sql.DB {
 	t.Helper()
-	hooked := HookedPool(t, d, dsn, 1)
+	hooked := HookedPool(t, inner, 1)
 	return hooked
 }
 
 // HookedPool is Hooked on up to conns connections, all kept open, for a
 // database file several connections share: a writer beside a reader, two
 // writers contending for the write lock.
-func HookedPool(t testing.TB, d driver.Driver, dsn string, conns int) *sql.DB {
+func HookedPool(t testing.TB, inner driver.Connector, conns int) *sql.DB {
 	t.Helper()
-	db := sql.OpenDB(hookedConnector{driver: d, dsn: dsn})
+	db := sql.OpenDB(hookedConnector{inner: inner})
 	db.SetMaxOpenConns(conns)
 	db.SetMaxIdleConns(conns)
 	t.Cleanup(func() { _ = db.Close() })
 	return db
 }
 
-// hookedConnector opens connections of driver, the driver quarry's SQLite
-// functions are registered on, each wrapped in a hookedConn.
+// hookedConnector opens inner's connections, each wrapped in a hookedConn.
 type hookedConnector struct {
-	driver driver.Driver
-	dsn    string
+	inner driver.Connector
 }
 
-func (c hookedConnector) Connect(context.Context) (driver.Conn, error) {
-	inner, err := c.driver.Open(c.dsn)
+func (c hookedConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	inner, err := c.inner.Connect(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -71,12 +69,18 @@ func (c hookedConnector) Connect(context.Context) (driver.Conn, error) {
 	return conn, nil
 }
 
-func (c hookedConnector) Driver() driver.Driver { return c.driver }
+func (c hookedConnector) Driver() driver.Driver {
+	d := c.inner.Driver()
+	return d
+}
 
 // hookedConn is a driver connection that reports each statement to its
 // context's hook before running it, and otherwise is the connection it
-// wraps: every optional interface database/sql looks for is forwarded.
+// wraps: every optional interface database/sql looks for is forwarded, and
+// Unwrap reaches the wrapped connection for the driver's own interfaces.
 type hookedConn struct{ driver.Conn }
+
+func (c hookedConn) Unwrap() driver.Conn { return c.Conn }
 
 // errNoBeginTx is a wrapped connection whose driver cannot begin a
 // transaction with options.

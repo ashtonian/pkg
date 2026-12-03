@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/url"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -135,6 +136,27 @@ func tenancyVerbs() []tenancyVerb {
 				}
 				ids := deviceIDs(page.Items)
 				return ids, nil
+			}},
+		{name: "typed page", held: []string{"d1"}, every: []string{"d1", "d2"},
+			run: func(t *testing.T, r *quarry.Resource[tenancyDevice], s quarry.Scope) ([]string, error) {
+				q := r.Query()
+				page, err := q.Page(t.Context(), s)
+				if err != nil {
+					return nil, err
+				}
+				ids := deviceIDs(page.Items)
+				return ids, nil
+			}},
+		{name: "typed count", held: []string{"1"}, every: []string{"2"},
+			run: func(t *testing.T, r *quarry.Resource[tenancyDevice], s quarry.Scope) ([]string, error) {
+				q := r.Query()
+				count, err := q.Count(t.Context(), s)
+				if err != nil {
+					return nil, err
+				}
+				key := strconv.FormatInt(count, 10)
+				answer := []string{key}
+				return answer, nil
 			}},
 		{name: "facets", held: []string{"one"}, every: []string{"one", "two"},
 			run: func(t *testing.T, r *quarry.Resource[tenancyDevice], s quarry.Scope) ([]string, error) {

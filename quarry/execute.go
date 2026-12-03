@@ -483,7 +483,7 @@ func (r *Resource[T]) QueryStatement(ctx context.Context, st Statement) ([]T, er
 // (changed, then unchanged), never the requested keys, then, for a resource
 // with computed columns (ReadExpr), reads those rows again, so a column
 // over a relation's pairs reads them as the update left them.
-func (r *Resource[T]) Update(ctx context.Context, p *patch.ParsedPatch, target Target, s Scope, opts ...UpdateOption) (UpdateResult[T], error) {
+func (r *Resource[T]) Update(ctx context.Context, p patch.Input, target Target, s Scope, opts ...UpdateOption) (UpdateResult[T], error) {
 	err := r.ready(ctx, s)
 	if err != nil {
 		return UpdateResult[T]{}, err

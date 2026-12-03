@@ -363,6 +363,8 @@ func canonicalCases() []caseInput {
 			map[string]any{"sku": "a"}, map[string]any{"qty": map[string]any{"$gt": 2}},
 		}}}}},
 		{name: "elements_none", input: map[string]any{"lines": map[string]any{"$none": map[string]any{"sku": "a"}}}},
+		{name: "elements_every", input: map[string]any{"lines": map[string]any{"$every": map[string]any{"qty": map[string]any{"$gt": 2}}}}},
+		{name: "err_elements_every_empty", input: map[string]any{"lines": map[string]any{"$every": map[string]any{}}}},
 		{name: "err_elements_unknown_member", input: map[string]any{"lines": map[string]any{"$some": map[string]any{"colour": "red"}}}},
 		{name: "err_elements_member_type", input: map[string]any{"lines": map[string]any{"$some": map[string]any{"qty": "two"}}}},
 		{name: "err_elements_not_object", input: map[string]any{"lines": map[string]any{"$some": "a"}}},
@@ -377,6 +379,9 @@ func canonicalCases() []caseInput {
 			map[string]any{"$like": "a%"}, map[string]any{"$eq": "b"},
 		}}}}},
 		{name: "array_none_not", input: map[string]any{"tags": map[string]any{"$none": map[string]any{"$not": map[string]any{"$in": []any{"a", "b"}}}}}},
+		{name: "array_every_in", input: map[string]any{"tags": map[string]any{"$every": map[string]any{"$in": []any{"a", "b"}}}}},
+		{name: "err_array_every_empty", input: map[string]any{"tags": map[string]any{"$every": map[string]any{}}}},
+		{name: "err_array_every_not_object", input: map[string]any{"tags": map[string]any{"$every": "a"}}},
 		{name: "array_some_any", input: map[string]any{"meta.labels": map[string]any{"$some": map[string]any{}}}},
 		{name: "array_path_contains", input: map[string]any{"meta.labels": map[string]any{"$contains": []any{"a", "b"}}}},
 		{name: "array_path_null", input: map[string]any{"meta.sizes": map[string]any{"$null": true}}},
@@ -393,6 +398,9 @@ func canonicalCases() []caseInput {
 		// --- declared relations filter by the target's own fields ---
 		{name: "relation_some", input: map[string]any{"parts": map[string]any{"$some": map[string]any{"state": "worn"}}}},
 		{name: "relation_none_any", input: map[string]any{"parts": map[string]any{"$none": map[string]any{}}}},
+		{name: "relation_every", input: map[string]any{"parts": map[string]any{"$every": map[string]any{"state": "worn"}}}},
+		{name: "err_relation_every_key", input: map[string]any{"parts": map[string]any{"$every": "p1"}}},
+		{name: "err_relation_every_empty", input: map[string]any{"parts": map[string]any{"$every": map[string]any{}}}},
 		{name: "relation_key_shorthand", input: map[string]any{"parts": "p1"}},
 		{name: "relation_key_list", input: map[string]any{"parts": map[string]any{"$in": []any{"p1", "p2"}}}},
 		{name: "err_relation_unknown_target_field", input: map[string]any{"parts": map[string]any{"$some": map[string]any{"colour": "red"}}}},
@@ -408,6 +416,7 @@ func canonicalCases() []caseInput {
 		{name: "reference_key_shorthand", input: map[string]any{"owner": "o1"}},
 		{name: "err_reference_is_unknown_target_field", input: map[string]any{"owner": map[string]any{"$is": map[string]any{"colour": "red"}}}},
 		{name: "err_reference_some", input: map[string]any{"owner": map[string]any{"$some": map[string]any{}}}},
+		{name: "err_reference_every", input: map[string]any{"owner": map[string]any{"$every": map[string]any{"name": "acme"}}}},
 
 		// --- an operator's operand takes the operator's form ---
 		{name: "err_ilike_not_string", input: map[string]any{"name": map[string]any{"$ilike": 5}}},

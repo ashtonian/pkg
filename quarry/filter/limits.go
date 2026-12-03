@@ -86,7 +86,7 @@ func estimateCost(node *FilterNode, factors *costFactors) int {
 		}
 		n := cost * factors.OrMultiplier
 		return n
-	case OpNot:
+	case OpNot, OpIsNotTrue:
 		if len(node.Children) > 0 {
 			cost := estimateCost(node.Children[0], factors)
 			return cost
@@ -155,7 +155,7 @@ func countConditions(node *FilterNode) int {
 		return 0
 	}
 	switch node.Op {
-	case OpAnd, OpOr, OpNot:
+	case OpAnd, OpOr, OpNot, OpIsNotTrue:
 		count := 0
 		for _, child := range node.Children {
 			count += countConditions(child)

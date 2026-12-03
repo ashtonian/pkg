@@ -10,7 +10,7 @@ export type FilterOperator =
   | "in" | "nin" | "like" | "ilike"
   | "null" | "not_null" | "exists" | "contains" | "has_key"
   | "near" | "within" | "intersects"
-  | "some" | "none" | "is" | "is_not";
+  | "some" | "none" | "every" | "is" | "is_not";
 
 /** A WGS 84 coordinate. */
 export interface GeoPoint {
@@ -55,6 +55,13 @@ export interface FilterOperators<V> {
   $some?: NestedFilter<V>;
   /** Relation or array: no related row / element satisfies the filter or condition. */
   $none?: NestedFilter<V>;
+  /**
+   * Relation or array: no related row / element fails the filter or
+   * condition, one it is unknown on (a NULL it compares) failing it as one
+   * it is false on. An empty relation or array matches; an empty filter is
+   * refused (E2086), and a key on a relation (E2083).
+   */
+  $every?: NestedFilter<V>;
   /** Belongs-to: the related row is visible and satisfies the filter. */
   $is?: Record<string, unknown>;
   /** Belongs-to: no visible related row satisfies the filter. */
@@ -62,8 +69,8 @@ export interface FilterOperators<V> {
 }
 
 /**
- * A condition on one element of a scalar array, which `$some` / `$none`
- * take: the element type's comparisons, all holding for the same element,
+ * A condition on one element of a scalar array, which `$some` / `$none` /
+ * `$every` take: the element type's comparisons, all holding for the same element,
  * combined by `$and` / `$or` / `$not`. `{}` holds for any element of the
  * array's type.
  */
@@ -86,7 +93,7 @@ export interface ElementCondition<E> {
 }
 
 /**
- * The operand of `$some` / `$none` on a field of value type V: an element
+ * The operand of `$some` / `$none` / `$every` on a field of value type V: an element
  * condition for an array of scalars, otherwise a filter on the related
  * rows or on an array's document elements.
  */
@@ -127,6 +134,8 @@ export interface FilterFieldSchema {
   /** The verbs that take the field's value from a client; absent for a field no client writes. */
   writable?: WriteOperation[];
   enum_values?: string[];
+  range_facet?: boolean;
+  number_kind?: string;
   facetable?: boolean;
   searchable?: boolean;
   /** A relation field whose related IDs a list can project (`include`). */
@@ -136,13 +145,13 @@ export interface FilterFieldSchema {
   /** The most rows of an expandable relation an expansion carries per item (the relation's `ExpandLimit`); fewer where the page's share of `max_expand_rows` is smaller. */
   expand_limit?: number;
   geo_config?: { storage_type: string; srid: number };
-  /** A relation field: its kind and, for a declared relation, the target resource whose filter `$some` / `$none` / `$is` / `$is_not` take. */
+  /** A relation field: its kind and, for a declared relation, the target resource whose filter `$some` / `$none` / `$every` / `$is` / `$is_not` take. */
   relation?: { kind: "many_to_many" | "has_many" | "belongs_to"; target?: string };
-  /** A JSON array of documents' element paths, filtered together by `$some` / `$none`. */
+  /** A JSON array of documents' element paths, filtered together by `$some` / `$none` / `$every`. */
   elements?: Record<string, FilterFieldSchema>;
   /** An array's element type. */
   elem?: FieldType;
-  /** A scalar array's element: the operators its `$some` / `$none` conditions take. */
+  /** A scalar array's element: the operators its `$some` / `$none` / `$every` conditions take. */
   element?: FilterFieldSchema;
 }
 

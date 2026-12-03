@@ -484,7 +484,7 @@ func relationOperators(kind core.RelationKind, width int) []filter.FilterOperato
 		ops = append(ops, filter.OpIs, filter.OpIsNot)
 		return ops
 	}
-	ops = append(ops, filter.OpSome, filter.OpNone)
+	ops = append(ops, filter.OpSome, filter.OpNone, filter.OpEvery)
 	return ops
 }
 

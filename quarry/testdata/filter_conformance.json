@@ -69,7 +69,7 @@
     "conf_entities": {
       "version": 2,
       "resource": "conf_entities",
-      "revision": "6c156bfeafdce10b0b8ed6c38648bf09",
+      "revision": "b19de76005f06e7d11b3612f96357b2c",
       "key": [
         "id"
       ],
@@ -117,7 +117,8 @@
             "operators": [
               "eq",
               "gt"
-            ]
+            ],
+            "number_kind": "uint64"
           },
           "blob": {
             "name": "blob",
@@ -140,7 +141,8 @@
               "lte",
               "in",
               "nin"
-            ]
+            ],
+            "number_kind": "int"
           },
           "created": {
             "name": "created",
@@ -203,6 +205,7 @@
               "null",
               "some",
               "none",
+              "every",
               "not_null"
             ],
             "elements": {
@@ -213,7 +216,8 @@
                   "eq",
                   "gt",
                   "lt"
-                ]
+                ],
+                "number_kind": "int"
               },
               "sku": {
                 "name": "sku",
@@ -262,6 +266,7 @@
               "contains",
               "some",
               "none",
+              "every",
               "null",
               "not_null",
               "exists"
@@ -308,10 +313,12 @@
               "contains",
               "some",
               "none",
+              "every",
               "null",
               "not_null",
               "exists"
             ],
+            "number_kind": "int64",
             "elem": "int",
             "element": {
               "name": "meta.sizes",
@@ -325,7 +332,8 @@
                 "lte",
                 "in",
                 "nin"
-              ]
+              ],
+              "number_kind": "int64"
             }
           },
           "name": {
@@ -383,6 +391,7 @@
               "not_null",
               "some",
               "none",
+              "every",
               "exists"
             ],
             "indexed": true,
@@ -413,7 +422,8 @@
             "operators": [
               "eq",
               "lt"
-            ]
+            ],
+            "number_kind": "float64"
           },
           "score": {
             "name": "score",
@@ -421,7 +431,8 @@
             "operators": [
               "gt",
               "lte"
-            ]
+            ],
+            "number_kind": "float64"
           },
           "serial": {
             "name": "serial",
@@ -436,7 +447,8 @@
               "lte",
               "in",
               "nin"
-            ]
+            ],
+            "number_kind": "int64"
           },
           "span": {
             "name": "span",
@@ -489,6 +501,7 @@
               "contains",
               "some",
               "none",
+              "every",
               "null",
               "not_null",
               "exists"
@@ -2077,6 +2090,47 @@
       "sqlSqlite": "NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_type(\"conf_entities\".\"lines\") = 'array' THEN \"conf_entities\".\"lines\" END) AS elem1__ WHERE (CASE WHEN json_type((CASE WHEN elem1__.type = 'object' THEN elem1__.value END), '$.\"sku\"') = 'text' THEN json_extract((CASE WHEN elem1__.type = 'object' THEN elem1__.value END), '$.\"sku\"') END) = ?1)"
     },
     {
+      "name": "elements_every",
+      "input": {
+        "lines": {
+          "$every": {
+            "qty": {
+              "$gt": 2
+            }
+          }
+        }
+      },
+      "valid": true,
+      "canonicalAst": {
+        "field": "lines",
+        "op": "none",
+        "conds": [
+          {
+            "op": "is_not_true",
+            "conds": [
+              {
+                "field": "qty",
+                "op": "gt",
+                "value": 2
+              }
+            ]
+          }
+        ]
+      },
+      "sqlPostgres": "NOT EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(\"conf_entities\".\"lines\") = 'array' THEN \"conf_entities\".\"lines\" END) AS elem1__(v) WHERE ((CASE WHEN (jsonb_typeof(elem1__.v -\u003e 'qty') = 'number' AND length(split_part(ltrim((elem1__.v -\u003e\u003e 'qty'), '-'), '.', 1)) + length(rtrim(split_part((elem1__.v -\u003e\u003e 'qty'), '.', 2), '0')) \u003c= 1000) THEN (elem1__.v -\u003e\u003e 'qty')::numeric END) \u003e $1) IS NOT TRUE)",
+      "sqlSqlite": "NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_type(\"conf_entities\".\"lines\") = 'array' THEN \"conf_entities\".\"lines\" END) AS elem1__ WHERE ((CASE WHEN (json_type((CASE WHEN elem1__.type = 'object' THEN elem1__.value END), '$.\"qty\"') IN ('integer', 'real') AND ((length(((CASE WHEN elem1__.type = 'object' THEN elem1__.value END) -\u003e '$.\"qty\"')) \u003c= 1000 AND ((CASE WHEN elem1__.type = 'object' THEN elem1__.value END) -\u003e '$.\"qty\"') NOT GLOB '*[eE]*') OR parse_decimal(((CASE WHEN elem1__.type = 'object' THEN elem1__.value END) -\u003e '$.\"qty\"')) IS NOT NULL)) THEN json_extract((CASE WHEN elem1__.type = 'object' THEN elem1__.value END), '$.\"qty\"') END) \u003e ?1) IS NOT TRUE)"
+    },
+    {
+      "name": "err_elements_every_empty",
+      "input": {
+        "lines": {
+          "$every": {}
+        }
+      },
+      "valid": false,
+      "errorCode": "E2086"
+    },
+    {
       "name": "err_elements_unknown_member",
       "input": {
         "lines": {
@@ -2262,6 +2316,61 @@
       },
       "sqlPostgres": "NOT EXISTS (SELECT 1 FROM unnest(\"conf_entities\".\"tags\") AS elem1__(v) WHERE elem1__.v IS NOT NULL AND NOT (elem1__.v = ANY($1)))",
       "sqlSqlite": "NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_type(\"conf_entities\".\"tags\") = 'array' THEN \"conf_entities\".\"tags\" END) AS elem1__ WHERE (CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IS NOT NULL AND NOT ((CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IN (SELECT +value AS v FROM json_each(?1))))"
+    },
+    {
+      "name": "array_every_in",
+      "input": {
+        "tags": {
+          "$every": {
+            "$in": [
+              "a",
+              "b"
+            ]
+          }
+        }
+      },
+      "valid": true,
+      "canonicalAst": {
+        "field": "tags",
+        "op": "none",
+        "conds": [
+          {
+            "op": "is_not_true",
+            "conds": [
+              {
+                "field": "tags",
+                "op": "in",
+                "value": [
+                  "a",
+                  "b"
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "sqlPostgres": "NOT EXISTS (SELECT 1 FROM unnest(\"conf_entities\".\"tags\") AS elem1__(v) WHERE elem1__.v IS NOT NULL AND (elem1__.v = ANY($1)) IS NOT TRUE)",
+      "sqlSqlite": "NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_type(\"conf_entities\".\"tags\") = 'array' THEN \"conf_entities\".\"tags\" END) AS elem1__ WHERE (CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IS NOT NULL AND ((CASE WHEN elem1__.type = 'text' THEN elem1__.value END) IN (SELECT +value AS v FROM json_each(?1))) IS NOT TRUE)"
+    },
+    {
+      "name": "err_array_every_empty",
+      "input": {
+        "tags": {
+          "$every": {}
+        }
+      },
+      "valid": false,
+      "errorCode": "E2086"
+    },
+    {
+      "name": "err_array_every_not_object",
+      "input": {
+        "tags": {
+          "$every": "a"
+        }
+      },
+      "valid": false,
+      "errorCode": "E2086"
     },
     {
       "name": "array_some_any",
@@ -2467,6 +2576,55 @@
       "sqlSqlite": "NOT EXISTS (SELECT 1 FROM \"parts\" WHERE \"parts\".\"entity_id\" = \"conf_entities\".\"id\")"
     },
     {
+      "name": "relation_every",
+      "input": {
+        "parts": {
+          "$every": {
+            "state": "worn"
+          }
+        }
+      },
+      "valid": true,
+      "canonicalAst": {
+        "field": "parts",
+        "op": "none",
+        "conds": [
+          {
+            "op": "is_not_true",
+            "conds": [
+              {
+                "field": "state",
+                "op": "eq",
+                "value": "worn"
+              }
+            ]
+          }
+        ]
+      },
+      "sqlPostgres": "NOT EXISTS (SELECT 1 FROM \"parts\" WHERE \"parts\".\"entity_id\" = \"conf_entities\".\"id\" AND (\"parts\".\"state\" = $1) IS NOT TRUE)",
+      "sqlSqlite": "NOT EXISTS (SELECT 1 FROM \"parts\" WHERE \"parts\".\"entity_id\" = \"conf_entities\".\"id\" AND (\"parts\".\"state\" = ?1) IS NOT TRUE)"
+    },
+    {
+      "name": "err_relation_every_key",
+      "input": {
+        "parts": {
+          "$every": "p1"
+        }
+      },
+      "valid": false,
+      "errorCode": "E2083"
+    },
+    {
+      "name": "err_relation_every_empty",
+      "input": {
+        "parts": {
+          "$every": {}
+        }
+      },
+      "valid": false,
+      "errorCode": "E2086"
+    },
+    {
       "name": "relation_key_shorthand",
       "input": {
         "parts": "p1"
@@ -2667,6 +2825,18 @@
       "input": {
         "owner": {
           "$some": {}
+        }
+      },
+      "valid": false,
+      "errorCode": "E2072"
+    },
+    {
+      "name": "err_reference_every",
+      "input": {
+        "owner": {
+          "$every": {
+            "name": "acme"
+          }
         }
       },
       "valid": false,
