@@ -20,7 +20,7 @@ Run it from this directory with `GOWORK=off go test ./...`, or from the reposito
 | Command | Runs |
 |---|---|
 | `make cookbook-check` | `go mod tidy -diff`, `go vet` and every recipe's race tests. The PostgreSQL legs skip unless `COOKBOOK_POSTGRES_DSN` is set |
-| `make lint-cookbook` | `go vet` on the declared Go floor, and staticcheck |
+| `make lint-cookbook` | `go vet` on the declared Go floor, `go fix -diff`, staticcheck, and golangci-lint with the repository's configuration over every issue |
 | `make cookbook-integration` | The database tests: the settings-store recipe's, each on SQLite and on the PostgreSQL server `COOKBOOK_POSTGRES_DSN` names, and its fixture's own |
 | `eval "$(make -s cookbook-postgres-up)"` | Starts PostgreSQL 19 in Docker, the server CI's `cookbook-postgres` job provisions, and exports `COOKBOOK_POSTGRES_DSN`. `make cookbook-postgres-down` removes it |
 
