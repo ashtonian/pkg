@@ -91,7 +91,8 @@ func parseWalkthrough(t *testing.T, readme string) walkthrough {
 	listens := false
 	for line := range strings.Lines(blocks[0][2]) {
 		line = strings.TrimSpace(line)
-		switch m := matchOf(line); {
+		m := matchOf(line)
+		switch {
 		case line == "":
 		case m(setupBuild) != nil:
 			binary = m(setupBuild)[1]
@@ -130,7 +131,11 @@ func parseWalkthrough(t *testing.T, readme string) walkthrough {
 }
 
 func matchOf(line string) func(*regexp.Regexp) []string {
-	return func(re *regexp.Regexp) []string { return re.FindStringSubmatch(line) }
+	match := func(re *regexp.Regexp) []string {
+		submatch := re.FindStringSubmatch(line)
+		return submatch
+	}
+	return match
 }
 
 // request is the request the step's curl command sends, its variables
@@ -176,7 +181,8 @@ func (s walkthroughStep) request(t *testing.T, vars map[string]string) *http.Req
 		if method == "" {
 			method = http.MethodPost
 		}
-		if header.Get("Content-Type") == "" {
+		contentType := header.Get("Content-Type")
+		if contentType == "" {
 			header.Set("Content-Type", "application/x-www-form-urlencoded")
 		}
 	}

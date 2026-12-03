@@ -23,7 +23,7 @@ import (
 // backendNamed is the backend of that name.
 func backendNamed(t *testing.T, name string) backend {
 	t.Helper()
-	for _, b := range backends {
+	for _, b := range backends() {
 		if b.name == name {
 			return b
 		}

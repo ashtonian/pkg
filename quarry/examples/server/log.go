@@ -21,7 +21,8 @@ func parseLevel(name string) (slog.Level, error) {
 	var level slog.Level
 	err := level.UnmarshalText([]byte(name))
 	if err != nil {
-		return 0, fmt.Errorf("reading log level %q: %w", name, err)
+		err = fmt.Errorf("reading log level %q: %w", name, err)
+		return 0, err
 	}
 	return level, nil
 }
@@ -32,7 +33,8 @@ func levelName(level slog.Level) string {
 	if level == levelTrace {
 		return "TRACE"
 	}
-	return level.String()
+	name := level.String()
+	return name
 }
 
 // newLogger writes JSON entries to w at level. Each entry carries what its
@@ -53,7 +55,8 @@ func newLogger(w io.Writer, level slog.Leveler) *slog.Logger {
 		},
 	}
 	h := contextHandler{slog.NewJSONHandler(w, opts)}
-	return slog.New(h)
+	logger := slog.New(h)
+	return logger
 }
 
 // requestFacts are what every entry logged under one request names: its
@@ -71,7 +74,8 @@ type requestFactsKey struct{}
 // withRequest returns ctx carrying a request's facts, starting with its
 // ID, for every entry logged under it.
 func withRequest(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, requestFactsKey{}, &requestFacts{id: id})
+	requestCtx := context.WithValue(ctx, requestFactsKey{}, &requestFacts{id: id})
+	return requestCtx
 }
 
 // noteAuthenticated notes p on the facts of the request ctx belongs to:
@@ -90,14 +94,16 @@ type contextHandler struct{ slog.Handler }
 func (h contextHandler) Handle(ctx context.Context, r slog.Record) error {
 	facts, ok := ctx.Value(requestFactsKey{}).(*requestFacts)
 	if !ok {
-		return h.Handler.Handle(ctx, r)
+		err := h.Handler.Handle(ctx, r)
+		return err
 	}
 	r.AddAttrs(slog.String("request_id", facts.id))
 	p := facts.principal.Load()
 	if p != nil {
 		r.AddAttrs(slog.String("tenant", p.Tenant), slog.String("user_id", p.User), slog.String("role", string(p.Role)))
 	}
-	return h.Handler.Handle(ctx, r)
+	err := h.Handler.Handle(ctx, r)
+	return err
 }
 
 func (h contextHandler) WithAttrs(attrs []slog.Attr) slog.Handler {

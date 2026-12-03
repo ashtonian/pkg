@@ -73,18 +73,23 @@ type claims struct {
 // role.
 func (p principal) check() error {
 	for _, name := range []struct{ field, value string }{{"tenant", p.Tenant}, {"user", p.User}} {
-		if name.value == "" || len(name.value) > maxNameLen || strings.IndexFunc(name.value, notNameRune) >= 0 {
-			return fmt.Errorf("%s %q: 1 to %d of a-z, 0-9, '-' and '_'", name.field, name.value, maxNameLen)
+		invalid := name.value == "" || len(name.value) > maxNameLen || strings.IndexFunc(name.value, notNameRune) >= 0
+		if invalid {
+			err := fmt.Errorf("%s %q: 1 to %d of a-z, 0-9, '-' and '_'", name.field, name.value, maxNameLen)
+			return err
 		}
 	}
-	if !slices.Contains(roles(), p.Role) {
-		return fmt.Errorf("role %q: one of %v", p.Role, roles())
+	allowed := roles()
+	if !slices.Contains(allowed, p.Role) {
+		err := fmt.Errorf("role %q: one of %v", p.Role, allowed)
+		return err
 	}
 	return nil
 }
 
 func notNameRune(r rune) bool {
-	return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_'
+	outside := (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' && r != '_'
+	return outside
 }
 
 // The reasons a request is not authenticated, each answered 401.
@@ -111,10 +116,12 @@ type tokens struct {
 func newTokens(keyHex string, now func() time.Time) (*tokens, error) {
 	key, err := hex.DecodeString(keyHex)
 	if err != nil {
-		return nil, fmt.Errorf("auth.signing_key: decoding hex: %w", err)
+		err = fmt.Errorf("auth.signing_key: decoding hex: %w", err)
+		return nil, err
 	}
 	if len(key) > 0 && len(key) < minSigningKeyBytes {
-		return nil, fmt.Errorf("auth.signing_key: %d bytes, at least %d", len(key), minSigningKeyBytes)
+		err = fmt.Errorf("auth.signing_key: %d bytes, at least %d", len(key), minSigningKeyBytes)
+		return nil, err
 	}
 	t := &tokens{key: key, now: now}
 	return t, nil
@@ -126,18 +133,22 @@ func (t *tokens) mint(p principal, ttl time.Duration) (string, error) {
 		return "", errNoSigningKey
 	}
 	if ttl <= 0 {
-		return "", fmt.Errorf("minting token: ttl %s is not positive", ttl)
+		err := fmt.Errorf("minting token: ttl %s is not positive", ttl)
+		return "", err
 	}
 	err := p.check()
 	if err != nil {
-		return "", fmt.Errorf("minting token: %w", err)
+		err = fmt.Errorf("minting token: %w", err)
+		return "", err
 	}
 	encoded, err := json.Marshal(claims{principal: p, Expires: t.now().Add(ttl).Unix()})
 	if err != nil {
-		return "", fmt.Errorf("encoding claims: %w", err)
+		err = fmt.Errorf("encoding claims: %w", err)
+		return "", err
 	}
 	signed := tokenVersion + "." + base64.RawURLEncoding.EncodeToString(encoded)
-	return signed + "." + base64.RawURLEncoding.EncodeToString(t.mac(signed)), nil
+	token := signed + "." + base64.RawURLEncoding.EncodeToString(t.mac(signed))
+	return token, nil
 }
 
 // verify is the principal token names: one this server signed, whose
@@ -150,22 +161,27 @@ func (t *tokens) verify(token string) (principal, error) {
 		return principal{}, errNoSigningKey
 	}
 	if len(token) > maxTokenLen {
-		return principal{}, fmt.Errorf("%w: longer than %d bytes", errInvalidCredential, maxTokenLen)
+		err := fmt.Errorf("%w: longer than %d bytes", errInvalidCredential, maxTokenLen)
+		return principal{}, err
 	}
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 || parts[0] != tokenVersion {
-		return principal{}, fmt.Errorf("%w: not %s.<claims>.<mac>", errInvalidCredential, tokenVersion)
+		err := fmt.Errorf("%w: not %s.<claims>.<mac>", errInvalidCredential, tokenVersion)
+		return principal{}, err
 	}
 	mac, err := base64.RawURLEncoding.DecodeString(parts[2])
-	if err != nil || !hmac.Equal(mac, t.mac(parts[0]+"."+parts[1])) {
-		return principal{}, fmt.Errorf("%w: signature", errInvalidCredential)
+	forged := err != nil || !hmac.Equal(mac, t.mac(parts[0]+"."+parts[1]))
+	if forged {
+		err = fmt.Errorf("%w: signature", errInvalidCredential)
+		return principal{}, err
 	}
 	// Signed by this server, the claims are still read strictly: a token
 	// another version minted, with a claim this one does not know, fails
 	// rather than being half read.
 	encoded, err := base64.RawURLEncoding.DecodeString(parts[1])
 	if err != nil {
-		return principal{}, fmt.Errorf("%w: claims: %w", errInvalidCredential, err)
+		err = fmt.Errorf("%w: claims: %w", errInvalidCredential, err)
+		return principal{}, err
 	}
 	dec := json.NewDecoder(bytes.NewReader(encoded))
 	dec.DisallowUnknownFields()
@@ -175,9 +191,12 @@ func (t *tokens) verify(token string) (principal, error) {
 		err = c.check()
 	}
 	if err != nil {
-		return principal{}, fmt.Errorf("%w: claims: %w", errInvalidCredential, err)
+		err = fmt.Errorf("%w: claims: %w", errInvalidCredential, err)
+		return principal{}, err
 	}
-	if !t.now().Before(time.Unix(c.Expires, 0)) {
+	now := t.now()
+	expires := time.Unix(c.Expires, 0)
+	if !now.Before(expires) {
 		return principal{}, errExpiredCredential
 	}
 	return c.principal, nil
@@ -186,7 +205,8 @@ func (t *tokens) verify(token string) (principal, error) {
 func (t *tokens) mac(signed string) []byte {
 	h := hmac.New(sha256.New, t.key)
 	h.Write([]byte(signed))
-	return h.Sum(nil)
+	mac := h.Sum(nil)
+	return mac
 }
 
 // bearerToken is the token of an Authorization header's Bearer
@@ -197,7 +217,8 @@ func bearerToken(header string) string {
 	if !ok || !strings.EqualFold(scheme, "Bearer") {
 		return ""
 	}
-	return strings.TrimSpace(token)
+	trimmed := strings.TrimSpace(token)
+	return trimmed
 }
 
 // writePolicies are what each role may write of a product: an editor
@@ -210,7 +231,8 @@ func writePolicies(products *quarry.Resource[Product]) (map[role]*patch.PatchPol
 	}
 	pricing, err := patch.PatchPolicyFromWritableFields(paths, map[string]bool{"/price": true})
 	if err != nil {
-		return nil, fmt.Errorf("pricing write policy: %w", err)
+		err = fmt.Errorf("pricing write policy: %w", err)
+		return nil, err
 	}
 	policies := map[role]*patch.PatchPolicyConstraints{roleEditor: nil, rolePricing: pricing}
 	return policies, nil

@@ -171,7 +171,8 @@ func (s *server) authenticate(next http.Handler) http.Handler {
 		ctx := withPrincipal(r.Context(), p)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	}
-	return http.HandlerFunc(handler)
+	authenticated := http.HandlerFunc(handler)
+	return authenticated
 }
 
 func (s *server) unauthenticated(w http.ResponseWriter, r *http.Request, err error) {
@@ -233,7 +234,8 @@ func (s *server) withDeadline(next http.Handler) http.Handler {
 		defer cancel()
 		next.ServeHTTP(w, r.WithContext(ctx))
 	}
-	return http.HandlerFunc(handler)
+	bounded := http.HandlerFunc(handler)
+	return bounded
 }
 
 // ready answers 200 while the database answers a ping within the request

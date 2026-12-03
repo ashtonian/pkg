@@ -40,7 +40,7 @@ type requestLog struct {
 // wrap serves next with each request's ID in its context and its answer's
 // header, and logs the request once it is answered.
 func (l requestLog) wrap(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	logged := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		id := r.Header.Get(requestIDHeader)
 		if !usableRequestID(id) {
@@ -95,6 +95,7 @@ func (l requestLog) wrap(next http.Handler) http.Handler {
 		}
 		l.log.LogAttrs(ctx, level, "request", attrs...)
 	})
+	return logged
 }
 
 // usableRequestID reports an incoming request ID the log and the answer
