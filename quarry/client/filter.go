@@ -13,6 +13,10 @@ var (
 	// ErrNegatedEmpty reports Not of the empty filter, which would match no
 	// row; the grammar cannot express that either.
 	ErrNegatedEmpty = errors.New("client: Not of the empty filter matches nothing")
+	// ErrEmptyEvery reports Every of the empty filter, which every related
+	// row or element satisfies, so it would match every row; the server
+	// refuses it (E2086).
+	ErrEmptyEvery = errors.New("client: Every of the empty filter matches every row")
 	// ErrOperand reports an operand the grammar has no spelling for: a
 	// non-finite number, a distance that is not positive, a relative time
 	// finer than a second (ErrSubSecond), or a value encoding/json cannot
@@ -23,10 +27,10 @@ var (
 // Cond is a filter expression over the rows of type T in quarry's request
 // grammar, sent as a list's filter parameter. The zero value matches every
 // row. Conditions are immutable: T's field handles build them, and And, Or
-// and Not combine conditions of one row type. A relation's Some and None,
-// and a reference's Is and IsNot, take conditions of the target's row; an
-// array's Some and None take conditions on its element (ArrayElement), which
-// name no field.
+// and Not combine conditions of one row type. A relation's Some, None and
+// Every, and a reference's Is and IsNot, take conditions of the target's
+// row; an array's Some, None and Every take conditions on its element
+// (ArrayElement), which name no field.
 //
 // A condition the grammar cannot express (an Or of nothing, Not of the empty
 // filter, an operand with no spelling in it) carries its error from the
@@ -73,6 +77,7 @@ const (
 	opNotNull    = "$not_null"
 	opSome       = "$some"
 	opNone       = "$none"
+	opEvery      = "$every"
 	opIs         = "$is"
 	opIsNot      = "$is_not"
 	opNear       = "$near"
@@ -217,6 +222,16 @@ func nested[T, R any](field, op string, c Cond[R]) Cond[T] {
 	}
 	matched := condition[T](field, op, c)
 	return matched
+}
+
+// every is nested's `$every`: the empty filter is ErrEmptyEvery.
+func every[T, R any](field string, c Cond[R]) Cond[T] {
+	if c.err == nil && c.n == nil {
+		invalid := Cond[T]{err: ErrEmptyEvery}
+		return invalid
+	}
+	quantified := nested[T](field, opEvery, c)
+	return quantified
 }
 
 // list encodes no values as [] rather than null, and copies vs, so a value

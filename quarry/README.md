@@ -156,8 +156,8 @@ A service loads `quarrysql.Config` with [`github.com/ashtonian/pkg/config`](../c
 | Compose list fragments over a declared resource | `Resource.ListQuery()`, then `Build` (the primary key joins every keyset), or `ListPlan.Fragment` | [List queries](docs/queries.md#lists-and-keyset-pagination) |
 | Compile only a predicate for existing SQL | `filter.NewSQLBuilder` | [Query composition](docs/queries.md#configuration) |
 | Filter, sort and facet typed members of JSON documents | `paths` / `storage` tags, struct member tags, `Resource.WithPaths` (per request: custom fields) | [JSON paths](docs/queries.md#json-paths) |
-| Filter JSON arrays by their elements, every predicate on one element | `elements` tag or a slice-of-struct document; `$some`, `$none` | [Array elements](docs/queries.md#array-elements) |
-| Filter by related rows' attributes (has-many, belongs-to, many-to-many) | A `Model` (`Related`) with `HasMany`, `BelongsTo`, `ManyToMany`; `$some`, `$none`, `$is`, `$is_not` | [Relations](docs/relations.md#declare-relations) |
+| Filter JSON arrays by their elements, every predicate on one element | `elements` tag or a slice-of-struct document; `$some`, `$none`, `$every` | [Array elements](docs/queries.md#array-elements) |
+| Filter by related rows' attributes (has-many, belongs-to, many-to-many) | A `Model` (`Related`) with `HasMany`, `BelongsTo`, `ManyToMany`; `$some`, `$none`, `$every`, `$is`, `$is_not` | [Relations](docs/relations.md#declare-relations) |
 | Match related IDs or return relation memberships | Relation tags, `filter.BuildIncludeQuery` | [Pair tables](docs/pair-tables.md) |
 | Serve an update endpoint: patch rows scoped to tenant, live rows and policy | `ParsePatchRequest`, `ParseMergePatch` / `ParsePatch`, `Update` (`UpdateResult`) | [Resource updates](docs/patches.md#resource-updates) |
 | Apply distinct column patches with per-key revision/policy fences in one transaction | `UpdateBatch`, `RowUpdate`, `WriteLimits`, `WithLimits` | [Varied update batches](docs/operations.md#varied-native-update-batches) |

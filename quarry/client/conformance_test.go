@@ -51,6 +51,9 @@ func filterRefused() map[string]struct {
 		"err_not_empty":               {Not(Cond[confEntity]{}), ErrNegatedEmpty},
 		"err_array_element_empty_or":  {f.Tags.Some(Or[ArrayElement[string]]()), ErrEmptyOr},
 		"err_array_element_empty_not": {f.Tags.Some(Not(Cond[ArrayElement[string]]{})), ErrNegatedEmpty},
+		"err_elements_every_empty":    {f.Lines.Every(Cond[confLine]{}), ErrEmptyEvery},
+		"err_array_every_empty":       {f.Tags.Every(Cond[ArrayElement[string]]{}), ErrEmptyEvery},
+		"err_relation_every_empty":    {f.Parts.Every(Cond[confPart]{}), ErrEmptyEvery},
 	}
 	return refused
 }
@@ -101,6 +104,9 @@ func filterInexpressible() map[string]string {
 		"err_array_element_operator":             "Sizes' element is an Ordered[int]",
 		"err_array_element_type":                 "Sizes' element is an Ordered[int]",
 		"err_array_element_not_object":           "Some takes a condition",
+		"err_array_every_not_object":             "Every takes a condition",
+		"err_relation_every_key":                 "Every takes a filter of the target",
+		"err_reference_every":                    "a Reference has no Every",
 		"err_array_element_member":               "Some takes conditions on the element (ArrayElement), not a field's",
 		"err_array_contains_member_type":         "Sizes' Contains takes ints",
 		"err_relation_none_unknown_target_field": "the target catalog names declared fields only",

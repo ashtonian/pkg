@@ -338,7 +338,7 @@ func (c *catalog) field(receiver, row, name string, f client.FilterFieldSchema, 
 			m.pass = "p,meters"
 		case "within", "intersects":
 			m.args = "v client.Shape"
-		case "some", "none", "is", "is_not":
+		case "some", "none", "every", "is", "is_not":
 			m.args = "v client.Cond[" + nested + "]"
 		default:
 			err := fmt.Errorf("%s: unknown operator %q", name, op)

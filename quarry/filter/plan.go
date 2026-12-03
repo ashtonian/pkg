@@ -82,6 +82,9 @@ const (
 	planAnd
 	planOr
 	planNot
+	// planIsNotTrue is True where its child is False or Unknown, else
+	// False (OpIsNotTrue).
+	planIsNotTrue
 	// planPresence is a node its value's presence decides: a NULL test, an
 	// empty set, a NULL operand, a set of NULLs alone.
 	planPresence
@@ -273,9 +276,15 @@ func (c *compiler) compile(n *FilterNode, sc scope) error {
 	case OpAnd, OpOr:
 		err = c.logical(i, n, sc)
 	case OpNot:
-		err = checkNot(n)
+		err = checkOneChild(n)
 		if err == nil {
 			c.plan[i].kind = planNot
+			err = c.compile(n.Children[0], sc)
+		}
+	case OpIsNotTrue:
+		err = checkOneChild(n)
+		if err == nil {
+			c.plan[i].kind = planIsNotTrue
 			err = c.compile(n.Children[0], sc)
 		}
 	case OpUnknown, OpRawSQL, OpMember:
@@ -761,6 +770,15 @@ func (pl plan) truth(i int32, fr *frame) (Truth, error) {
 		}
 		truth := negated(t)
 		return truth, nil
+	case planIsNotTrue:
+		t, err := pl.truth(i+1, fr)
+		if err != nil {
+			return False, err
+		}
+		if t == True {
+			return False, nil
+		}
+		return True, nil
 	case planPresence:
 		present, err := fr.present(p)
 		if err != nil {

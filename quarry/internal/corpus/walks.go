@@ -794,7 +794,7 @@ func measureSchema() *filter.ResourceSchema {
 			"n": {ExternalName: "n", DataType: core.FieldTypeFloat, Path: quarrytest.MeasurePath("n"), Facetable: true,
 				AllowedOperators: []filter.FilterOperator{filter.OpEq, filter.OpNe, filter.OpGt, filter.OpGte, filter.OpLt, filter.OpLte, filter.OpIn, filter.OpNin, filter.OpNull}},
 			"ns": {ExternalName: "ns", DataType: core.FieldTypeArray, Elem: core.FieldTypeFloat, Path: quarrytest.MeasurePath("ns"), Facetable: true,
-				AllowedOperators: []filter.FilterOperator{filter.OpContains, filter.OpSome, filter.OpNone, filter.OpNull}},
+				AllowedOperators: []filter.FilterOperator{filter.OpContains, filter.OpSome, filter.OpNone, filter.OpEvery, filter.OpNull}},
 		},
 	}
 	return schema

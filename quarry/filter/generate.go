@@ -256,7 +256,7 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 			}
 			if elems != nil {
 				fs.Elements = elems
-				fs.AllowedOperators = append(fs.AllowedOperators, OpSome, OpNone)
+				fs.AllowedOperators = append(fs.AllowedOperators, OpSome, OpNone, OpEvery)
 			}
 		} else if tags.Paths != "" || tags.Elements != "" {
 			fieldErr := fmt.Errorf("field %s: paths are declared on json or object fields, not %s", field.GoName(), fs.DataType)
@@ -417,8 +417,8 @@ func generateSortSchema(g *core.SchemaGenerator, t reflect.Type) (*SortSchema, e
 // caller can change another's defaults; DefaultFilterOps returns a copy.
 //
 // `$in` and `$nin` come as a pair. JSON documents default to containment,
-// and arrays to containment and element conditions (`$some` / `$none`),
-// which every backend evaluates.
+// and arrays to containment and element conditions (`$some` / `$none` /
+// `$every`), which every backend evaluates.
 // Struct-typed (object) fields get no default: a struct the database holds
 // as a scalar declares it with `storage:"scalar:<type>"` and takes that
 // type's defaults, and a document opts in with filter_ops.
@@ -437,7 +437,7 @@ var defaultFilterOps = map[core.FieldType][]FilterOperator{
 	core.FieldTypeMACAddr:   {OpEq, OpNe, OpIn, OpNin},
 	core.FieldTypeUUID:      {OpEq, OpNe, OpIn, OpNin},
 	core.FieldTypeJSON:      {OpEq, OpNe, OpContains, OpHasKey, OpExists, OpNull},
-	core.FieldTypeArray:     {OpContains, OpSome, OpNone, OpNull},
+	core.FieldTypeArray:     {OpContains, OpSome, OpNone, OpEvery, OpNull},
 	core.FieldTypeGeo:       {OpNear, OpWithin},
 }
 

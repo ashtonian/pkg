@@ -2,7 +2,7 @@
   "schema": {
     "version": 2,
     "resource": "conf_patches",
-    "revision": "bf65a37d20d48cc8a41f77299faa594c",
+    "revision": "fed3144595c2df99aadd3956b9ad229c",
     "key": [
       "id"
     ],
@@ -48,6 +48,7 @@
             "not_null",
             "some",
             "none",
+            "every",
             "exists"
           ],
           "writable": [

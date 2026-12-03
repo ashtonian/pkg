@@ -42,7 +42,7 @@ const wireItems = {
     id: stringOps,
     labels: ["eq", "ne", "contains", "has_key", "exists", "null", "not_null"],
     name: ["eq", "ne", "like", "in"],
-    parts: ["eq", "ne", "in", "nin", "null", "not_null", "some", "none", "exists"],
+    parts: ["eq", "ne", "in", "nin", "null", "not_null", "some", "none", "every", "exists"],
     tags: ["eq", "ne", "in", "nin", "null", "not_null", "exists"],
   },
   sort: ["id", "name"],
@@ -159,7 +159,7 @@ interface WireItemsEnv extends ResourceCapabilities {
 // do not: a field without eq, scalar arrays, element paths, a belongs-to.
 const numberOps = ["eq", "ne", "gt", "gte", "lt", "lte", "in", "nin"] as const;
 const presenceOps = ["null", "not_null", "exists"] as const;
-const arrayOps = ["contains", "some", "none", ...presenceOps] as const;
+const arrayOps = ["contains", "some", "none", "every", ...presenceOps] as const;
 
 const confEntities = {
   filter: {
@@ -174,7 +174,7 @@ const confEntities = {
     dims: ["eq", "has_key"],
     id: ["eq", "ne", "in", "nin"],
     key: ["eq", "in"],
-    lines: ["eq", "ne", "contains", "has_key", "exists", "null", "some", "none", "not_null"],
+    lines: ["eq", "ne", "contains", "has_key", "exists", "null", "some", "none", "every", "not_null"],
     live: ["eq", "ne"],
     mac: ["eq", "ne"],
     meta: ["eq", "ne", "contains", "has_key", ...presenceOps],
@@ -184,7 +184,7 @@ const confEntities = {
     name: ["eq", "ne", "like", "ilike", "contains", ...presenceOps],
     note: presenceOps,
     owner: ["eq", "ne", "in", "nin", "null", "not_null", "is", "is_not", "exists"],
-    parts: ["eq", "ne", "in", "nin", "null", "not_null", "some", "none", "exists"],
+    parts: ["eq", "ne", "in", "nin", "null", "not_null", "some", "none", "every", "exists"],
     price: numberOps,
     ratio: ["eq", "lt"],
     score: ["gt", "lte"],

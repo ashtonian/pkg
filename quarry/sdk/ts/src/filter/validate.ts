@@ -15,11 +15,11 @@ import type { FilterFieldSchema, FilterOperator, FilterSchema, SortSchema } from
 const OPERATOR_KEYS = new Set([
   "$eq", "$ne", "$gt", "$gte", "$lt", "$lte", "$in", "$nin", "$like", "$ilike",
   "$null", "$not_null", "$exists", "$contains", "$has_key", "$near", "$within", "$intersects",
-  "$some", "$none", "$is", "$is_not",
+  "$some", "$none", "$every", "$is", "$is_not",
   "$or", "$and", "$not",
 ]);
 
-const NESTED_OPS = new Set<FilterOperator>(["some", "none", "is", "is_not"]);
+const NESTED_OPS = new Set<FilterOperator>(["some", "none", "every", "is", "is_not"]);
 
 /**
  * Looks up a relation target's filter schema by resource name. Without one
@@ -128,22 +128,34 @@ function validateOperators(name: string, ops: Record<string, unknown>, field: Fi
 // validateNested checks a relation's or an array's nested filter: an
 // object, valid as a condition on a scalar array's element, against a JSON
 // array's element paths, or against the target's schema when the client has
-// it (the server checks it otherwise).
+// it (the server checks it otherwise). `$every` takes no key on a relation
+// (E2083) and no empty filter, which every row would satisfy.
 function validateNested(name: string, op: FilterOperator, val: unknown, field: FilterFieldSchema, related?: RelatedSchemas): void {
   if (field.element) {
     if (!isObject(val)) {
       throw new SchemaValidationError(name, Code.InvalidJSON, `$${op} on "${name}" requires a condition on its elements, such as {"$in": [...]}`);
     }
     validateElementCondition(name, val, field.element);
+    refuseEmptyEvery(name, op, val);
     return;
   }
   if (!isObject(val)) {
+    if (op === "every" && !field.elements) {
+      throw new SchemaValidationError(name, Code.InvalidRelation, `relation "${name}" takes a filter of its related rows with $every, not a key: name the key in that filter`);
+    }
     throw new SchemaValidationError(name, Code.InvalidJSON, `$${op} on "${name}" requires a filter object`);
   }
   const nested = field.elements
     ? { fields: field.elements }
     : field.relation?.target !== undefined ? related?.(field.relation.target) : undefined;
   if (nested) validateFilter(val, nested, related);
+  refuseEmptyEvery(name, op, val);
+}
+
+function refuseEmptyEvery(name: string, op: FilterOperator, val: Record<string, unknown>): void {
+  if (op === "every" && Object.keys(val).length === 0) {
+    throw new SchemaValidationError(name, Code.InvalidJSON, `$every on "${name}" requires a non-empty filter`);
+  }
 }
 
 // validateElementCondition checks a condition on one element of a scalar

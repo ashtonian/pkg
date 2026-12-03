@@ -140,6 +140,7 @@ var arrayCases = []arrayCase{
 	{"path none eq", `{"doc.tags":{"$none":{"$eq":"a"}}}`, "bcdefgijk", ""},
 	{"path some any element", `{"doc.tags":{"$some":{}}}`, "abgh", ""},
 	{"path none any element", `{"doc.tags":{"$none":{}}}`, "cdefijk", ""},
+	{"path every element equal, elements of other kinds none", `{"doc.tags":{"$every":{"$eq":"a"}}}`, "cdefhijk", ""},
 	{"path contains", `{"doc.tags":{"$contains":["a","b"]}}`, "a", "cdefijk"},
 	{"path contains a repeated element", `{"doc.tags":{"$contains":["b"]}}`, "ab", "cdefijk"},
 	{"path contains nothing", `{"doc.tags":{"$contains":[]}}`, "abgh", "cdefijk"},
@@ -164,9 +165,11 @@ var arrayCases = []arrayCase{
 	{"column some like", `{"labels":{"$some":{"$like":"%"}}}`, "abeghik", ""},
 	{"column some element unequal, a NULL element none", `{"labels":{"$some":{"$ne":"x"}}}`, "abeghi", ""},
 	{"column none any element", `{"labels":{"$none":{}}}`, "cdfj", ""},
+	{"column every element equal, a NULL element none", `{"labels":{"$every":{"$eq":"x"}}}`, "cdfjk", ""},
 	{"column contains", `{"labels":{"$contains":["a"]}}`, "eh", "dj"},
 	{"column one element in a range", `{"scores":{"$some":{"$gte":5,"$lt":10}}}`, "bgh", ""},
 	{"column elements on either side", `{"scores":{"$some":{"$or":[{"$eq":1},{"$eq":9}]}}}`, "agh", ""},
+	{"column every element in a range", `{"scores":{"$every":{"$gte":5,"$lt":10}}}`, "bcdfghjk", ""},
 	{"column null", `{"labels":{"$null":true}}`, "dj", ""},
 	{"column contains a float written past its precision", `{"weights":{"$contains":[1]}}`, "a", "defghijk"},
 	{"column contains floats", `{"weights":{"$contains":[2.5,1]}}`, "a", "defghijk"},
@@ -178,6 +181,11 @@ var arrayCases = []arrayCase{
 	{"one line's sku and tag", `{"lines":{"$some":{"sku":"x","tags":{"$some":{"$eq":"a"}}}}}`, "a", ""},
 	{"a line without tags", `{"lines":{"$some":{"tags":{"$none":{}}}}}`, "ehij", ""},
 	{"no line's tags contain", `{"lines":{"$none":{"tags":{"$contains":["a"]}}}}`, "bcdefijk", ""},
+	// h's lines and j's hold elements without a sku, on which the filter is
+	// unknown: each fails $every, and none is a row $none counts.
+	{"every line's sku", `{"lines":{"$every":{"sku":"x"}}}`, "bcdefik", ""},
+	{"no line the negation holds for", `{"lines":{"$none":{"$not":{"sku":"x"}}}}`, "bcdefhijk", ""},
+	{"every line has a tag", `{"lines":{"$every":{"tags":{"$some":{"$eq":"a"}}}}}`, "cdfgk", ""},
 }
 
 // arrayIDs are ArrayRecords' ids.

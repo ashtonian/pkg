@@ -14,7 +14,7 @@ declare const sortTextBrand: unique symbol;
  * One filterable field, as its schema document entry describes it: `V`, the
  * value its operands take (its row member's type, or a declared JSON path's);
  * `Op`, the operators the server takes on it (the entry's `operators`); and
- * `N`, what `$some` / `$none` / `$is` / `$is_not` filter, for a field that
+ * `N`, what `$some` / `$none` / `$every` / `$is` / `$is_not` filter, for a field that
  * has them: a relation's target, as its {@link ResourceCapabilities}, or
  * an array of documents' element paths, as {@link FieldCapabilities}.
  * Without `N` those operators take what they take on a row type's member.
@@ -154,7 +154,7 @@ type NoOperators = { readonly [O in `$${FilterOperator}`]?: never } & { readonly
 
 type BareValue<V> = V extends readonly unknown[] ? V : V extends object ? V & NoOperators : V;
 
-type NestedOperator = "$some" | "$none" | "$is" | "$is_not";
+type NestedOperator = "$some" | "$none" | "$every" | "$is" | "$is_not";
 
 // The operand an operator takes on a row type's member, which an operator
 // object holds when given: never undefined.

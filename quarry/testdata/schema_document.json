@@ -1,7 +1,7 @@
 {
   "version": 2,
   "resource": "doc_entities",
-  "revision": "b67bd79ad3203c07eadebe70162fb3ce",
+  "revision": "86740ed135639fe19dd485cf577b742c",
   "key": [
     "id"
   ],
@@ -64,6 +64,7 @@
           "not_null",
           "some",
           "none",
+          "every",
           "exists"
         ],
         "writable": [
@@ -89,6 +90,7 @@
           "null",
           "some",
           "none",
+          "every",
           "not_null"
         ],
         "elements": {
@@ -188,6 +190,7 @@
           "not_null",
           "some",
           "none",
+          "every",
           "exists"
         ],
         "facetable": true,

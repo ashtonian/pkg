@@ -16,17 +16,34 @@ const (
 	MaxRelationPredicates = 8
 )
 
-// parseRelated parses `$some` / `$none` / `$is` / `$is_not`: the value is
-// the target's own filter, parsed against the target's schema.
+// parseRelated parses `$some` / `$none` / `$every` / `$is` / `$is_not`:
+// on a relation the value is the target's own filter, parsed against the
+// target's schema; on an array, a filter or condition on one element.
 func (p *FilterParser) parseRelated(field *FieldSchema, op FilterOperator, value any, depth int) (*FilterNode, error) {
-	if isScalarArray(field) {
-		related, err := p.parseScalarElements(field, op, value, depth)
-		return related, err
+	var node *FilterNode
+	var err error
+	switch {
+	case isScalarArray(field):
+		node, err = p.parseScalarElements(field, op, value, depth)
+	case field.Elements != nil && field.Relation == nil:
+		node, err = p.parseElements(field, op, value, depth)
+	default:
+		node, err = p.parseRelationFilter(field, op, value, depth)
 	}
-	if field.Elements != nil && field.Relation == nil {
-		related, err := p.parseElements(field, op, value, depth)
-		return related, err
+	if err != nil {
+		return nil, err
 	}
+	if op != OpEvery {
+		return node, nil
+	}
+	quantified, err := every(node)
+	return quantified, err
+}
+
+// parseRelationFilter parses a relation predicate whose value is the
+// target's own filter. `$every` takes no key: "every related row has this
+// key" and "this key is the only related row" both read it.
+func (p *FilterParser) parseRelationFilter(field *FieldSchema, op FilterOperator, value any, depth int) (*FilterNode, error) {
 	if field.Relation == nil || field.Related == nil {
 		err := unresolvableRelation(field, "has no target resource to filter")
 		return nil, err
@@ -36,6 +53,10 @@ func (p *FilterParser) parseRelated(field *FieldSchema, op FilterOperator, value
 		return nil, err
 	}
 	obj, ok := value.(map[string]any)
+	if !ok && op == OpEvery {
+		err = invalidRelation(field, "takes a filter of its related rows with $every, not a key: name the key in that filter")
+		return nil, err
+	}
 	if !ok {
 		err = core.NewError(ECodeInvalidJSON, fmt.Sprintf("$%s on '%s' requires the target's filter object", op, field.ExternalName),
 			core.WithField(field.ExternalName))
@@ -46,8 +67,11 @@ func (p *FilterParser) parseRelated(field *FieldSchema, op FilterOperator, value
 	if err != nil {
 		return nil, err
 	}
-	resolved := OpSome
-	if op == OpNone || op == OpIsNot {
+	resolved := op
+	switch op {
+	case OpIs:
+		resolved = OpSome
+	case OpIsNot:
 		resolved = OpNone
 	}
 	node := &FilterNode{Field: field, Op: resolved}
@@ -55,6 +79,24 @@ func (p *FilterParser) parseRelated(field *FieldSchema, op FilterOperator, value
 		node.Children = []*FilterNode{child}
 	}
 	return node, nil
+}
+
+// every is the `$every` node parsed as node (OpEvery, its filter its one
+// child) as the predicate it is: OpNone of OpIsNotTrue of the filter, no
+// related row or element the filter is not true for. A row the filter is
+// unknown on is a counterexample as one it is false on, which
+// `$none: {$not: ...}` would not count. An empty filter holds for every
+// row, so `$every: {}` would select every row and is refused, as an empty
+// `$not` is.
+func every(node *FilterNode) (*FilterNode, error) {
+	if len(node.Children) == 0 {
+		err := core.NewError(ECodeInvalidJSON, fmt.Sprintf("$every on '%s' requires a non-empty filter", node.Field.ExternalName),
+			core.WithField(node.Field.ExternalName))
+		return nil, err
+	}
+	notTrue := &FilterNode{Op: OpIsNotTrue, Children: node.Children}
+	quantified := &FilterNode{Field: node.Field, Op: OpNone, Children: []*FilterNode{notTrue}}
+	return quantified, nil
 }
 
 // nestRelation refuses a relation predicate on field past MaxRelationDepth:
@@ -150,8 +192,9 @@ func relatedKeyField(f *FieldSchema, i int) (*FieldSchema, error) {
 	return nil, err
 }
 
-// parseElements parses `$some` / `$none` on a JSON array document: the
-// value is a filter on its element paths, held by one element.
+// parseElements parses `$some` / `$none` / `$every` on a JSON array
+// document: the value is a filter on its element paths, held by one
+// element.
 func (p *FilterParser) parseElements(field *FieldSchema, op FilterOperator, value any, depth int) (*FilterNode, error) {
 	obj, ok := value.(map[string]any)
 	if !ok {
@@ -171,9 +214,9 @@ func (p *FilterParser) parseElements(field *FieldSchema, op FilterOperator, valu
 	return node, nil
 }
 
-// parseScalarElements parses `$some` / `$none` on a scalar array: the value
-// is a condition on one element (parseElementCondition); {} has none, and
-// asks whether the array has an element.
+// parseScalarElements parses `$some` / `$none` / `$every` on a scalar
+// array: the value is a condition on one element (parseElementCondition);
+// {} has none, and asks whether the array has an element.
 func (p *FilterParser) parseScalarElements(field *FieldSchema, op FilterOperator, value any, depth int) (*FilterNode, error) {
 	obj, ok := value.(map[string]any)
 	if !ok {

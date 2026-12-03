@@ -51,9 +51,9 @@ func assertExpanded(t *testing.T, want map[string]string, got expandedPage) {
 // The fixture's rows of each relation t1 may see, as they encode.
 const (
 	expandCommands = `{
-		"c1": {"id":"c1","tenant_id":"t1","device_id":"d1","status":"pending","attempts":1,"deleted_at":null},
-		"c2": {"id":"c2","tenant_id":"t1","device_id":"d1","status":"failed","attempts":5,"deleted_at":null},
-		"c3": {"id":"c3","tenant_id":"t1","device_id":"d2","status":"pending","attempts":3,"deleted_at":null}}`
+		"c1": {"id":"c1","tenant_id":"t1","device_id":"d1","status":"pending","attempts":1,"exit_code":0,"deleted_at":null},
+		"c2": {"id":"c2","tenant_id":"t1","device_id":"d1","status":"failed","attempts":5,"exit_code":null,"deleted_at":null},
+		"c3": {"id":"c3","tenant_id":"t1","device_id":"d2","status":"pending","attempts":3,"exit_code":0,"deleted_at":null}}`
 	expandTypes = `{
 		"pt":  {"id":"pt","tenant_id":null,"name":"pump-type"},
 		"t1x": {"id":"t1x","tenant_id":"t1","name":"fan-type"}}`

@@ -407,7 +407,7 @@ type Command struct {
 // Devices have commands and tags, declared over definitions in a model and
 // bound together: a request filters devices by their commands with the
 // commands' own filter, every predicate inside one $some on one command,
-// held to the tenant; a many-to-many's target filter joins the target to
+// held to the tenant, and $every is the $none of its filter's IS NOT TRUE; a many-to-many's target filter joins the target to
 // the pair table inside the subquery.
 func ExampleModel() {
 	deviceDefinition := quarry.MustDefine[Device]("devices", quarry.TenantColumn("tenant_id"))
@@ -428,6 +428,7 @@ func ExampleModel() {
 	for _, f := range []string{
 		`{"commands":{"$some":{"status":"pending","attempts":{"$gt":2}}}}`,
 		`{"commands":{"$none":{"status":"failed"}}}`,
+		`{"commands":{"$every":{"status":"done"}}}`,
 		`{"tags":{"$some":{"label":"red"}}}`,
 	} {
 		req, parseErr := devices.ParseList(url.Values{"filter": {f}})
@@ -448,6 +449,8 @@ func ExampleModel() {
 	// WHERE (EXISTS (SELECT 1 FROM "commands" WHERE "commands"."device_id" = "devices"."id" AND "commands"."tenant_id" = $1 AND ("commands"."attempts" > $2 AND "commands"."status" = $3)) AND "devices"."tenant_id" = $4) ORDER BY "devices"."id" COLLATE pg_c_utf8 ASC LIMIT 51 [t1 2 pending t1]
 	// {"commands":{"$none":{"status":"failed"}}}
 	// WHERE (NOT EXISTS (SELECT 1 FROM "commands" WHERE "commands"."device_id" = "devices"."id" AND "commands"."tenant_id" = $1 AND "commands"."status" = $2) AND "devices"."tenant_id" = $3) ORDER BY "devices"."id" COLLATE pg_c_utf8 ASC LIMIT 51 [t1 failed t1]
+	// {"commands":{"$every":{"status":"done"}}}
+	// WHERE (NOT EXISTS (SELECT 1 FROM "commands" WHERE "commands"."device_id" = "devices"."id" AND "commands"."tenant_id" = $1 AND ("commands"."status" = $2) IS NOT TRUE) AND "devices"."tenant_id" = $3) ORDER BY "devices"."id" COLLATE pg_c_utf8 ASC LIMIT 51 [t1 done t1]
 	// {"tags":{"$some":{"label":"red"}}}
 	// WHERE (EXISTS (SELECT 1 FROM "device_tags" "rel1__" JOIN "tags" ON "tags"."id" = "rel1__"."tag_id" WHERE "rel1__"."device_id" = "devices"."id" AND "rel1__"."tenant_id" = $1 AND "tags"."tenant_id" = $2 AND "tags"."deleted_at" IS NULL AND "tags"."label" = $3) AND "devices"."tenant_id" = $4) ORDER BY "devices"."id" COLLATE pg_c_utf8 ASC LIMIT 51 [t1 t1 red t1]
 }

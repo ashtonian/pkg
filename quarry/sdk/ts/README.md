@@ -233,7 +233,7 @@ A typed filter takes:
 - a bare value, which is `$eq`, only on a field that declares `eq`;
 - an operator object holding only the field's declared operators, each with the operand it takes on a row type's member (`$in` a list of `V`, `$like` a string, `$exists` a boolean);
 - on a JSON field, a bare document without `$` members; a document holding them is compared with `{ $eq: doc }`;
-- under `$some`, `$none`, `$is` and `$is_not`, the typed filter of `N`.
+- under `$some`, `$none`, `$every`, `$is` and `$is_not`, the typed filter of `N`.
 
 A typed sort string is one term, `"price"` or `"-price"`, or the text of a `sort<X>()` builder for the same declaration (`sort<Products>().desc("price").asc("name").toString()`). A comma list written by hand has no type that checks its terms, so it compiles only for a row type; write it as sort fields or with `sort<X>()`. `ExpandableField<X>` and `ExpandFields<X>`, the types of `ListOptions.expand` and `ListOptions.expandFields`, are the relations a declaration expands and, by relation, the field mask of its expanded rows (`fields[rel]`), each name one its target's declaration masks; a relation's target is the `N` its filter field declares.
 

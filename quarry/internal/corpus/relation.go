@@ -664,10 +664,11 @@ func loadRelations(t *testing.T, b sqlBackend) (*quarry.Provider, *sql.DB) {
 		[][]any{{"d1", "z1", "t1"}, {"d2", "z2", "t1"}, {"d3", "z1", "t2"}})
 	b.load(t, db, sqlTable{name: "devices", key: []string{"id"}, columns: []sqlColumn{text("id"), text("tenant_id"), text("name"), nullable("type_id"), deletedAt}},
 		[][]any{{"d1", "t1", "pump", "pt", nil}, {"d2", "t1", "fan", "t1x", nil}, {"d3", "t1", "valve", "t2x", nil}, {"d4", "t1", "spare", nil, nil}, {"e1", "t2", "other", "pt", nil}})
-	// t1: d1 pending/1 + failed/5; d2 pending/3; d3 only a deleted pending/9; d4 nothing.
-	// t2's c9 names t1's d4.
-	b.load(t, db, sqlTable{name: "commands", key: []string{"id"}, columns: []sqlColumn{text("id"), text("tenant_id"), nullable("device_id"), text("status"), column[int64]("attempts").required(), deletedAt}},
-		[][]any{{"c1", "t1", "d1", "pending", 1, nil}, {"c2", "t1", "d1", "failed", 5, nil}, {"c3", "t1", "d2", "pending", 3, nil}, {"c4", "t1", "d3", "pending", 9, deleted}, {"c9", "t2", "d4", "pending", 7, nil}})
+	// t1: d1 pending/1 exiting 0 + failed/5 without an exit code; d2
+	// pending/3 exiting 0; d3 only a deleted pending/9 exiting 9; d4
+	// nothing. t2's c9 names t1's d4.
+	b.load(t, db, sqlTable{name: "commands", key: []string{"id"}, columns: []sqlColumn{text("id"), text("tenant_id"), nullable("device_id"), text("status"), column[int64]("attempts").required(), column[int64]("exit_code"), deletedAt}},
+		[][]any{{"c1", "t1", "d1", "pending", 1, 0, nil}, {"c2", "t1", "d1", "failed", 5, nil, nil}, {"c3", "t1", "d2", "pending", 3, 0, nil}, {"c4", "t1", "d3", "pending", 9, 9, deleted}, {"c9", "t2", "d4", "pending", 7, 7, nil}})
 	b.load(t, db, sqlTable{name: "receipts", key: []string{"id"}, columns: []sqlColumn{text("id"), text("tenant_id"), text("command_id"), column[bool]("ok").required()}},
 		[][]any{{"r1", "t1", "c1", true}, {"r2", "t1", "c3", false}})
 	// pt is a platform type, t1x t1's own, t2x t2's.
@@ -701,6 +702,18 @@ func relationCases() []relationCase {
 		{name: "id list shorthand", filter: `{"commands":{"$in":["c1","c3"]}}`, want: []string{"d1", "d2"}},
 		{name: "ne shorthand is none", filter: `{"commands":{"$ne":"c1"}}`, want: []string{"d2", "d3", "d4"}},
 		{name: "depth two", filter: `{"commands":{"$some":{"receipts":{"$some":{"ok":false}}}}}`, want: []string{"d2"}},
+		// d1's c2 has no exit code, so its filter is unknown there: a
+		// counterexample to $every, and no row $none counts.
+		{name: "every: a command the filter is unknown on fails it", filter: `{"commands":{"$every":{"exit_code":0}}}`, want: []string{"d2", "d3", "d4"}},
+		{name: "none of a negation does not count a command it is unknown on", filter: `{"commands":{"$none":{"$not":{"exit_code":0}}}}`, want: []string{"d1", "d2", "d3", "d4"}},
+		// d3's deleted c4 and t2's c9 for d4 would fail it.
+		{name: "every: deleted and other tenants' commands are no counterexample", filter: `{"commands":{"$every":{"attempts":{"$lt":5}}}}`, want: []string{"d2", "d3", "d4"}},
+		{name: "every and a visible command", filter: `{"$and":[{"commands":{"$null":false}},{"commands":{"$every":{"exit_code":0}}}]}`, want: []string{"d2"}},
+		{name: "every inside some: c2 has no receipt to fail it", filter: `{"commands":{"$some":{"receipts":{"$every":{"ok":true}}}}}`, want: []string{"d1"}},
+		{name: "some inside every: c2 has no receipt to satisfy it", filter: `{"commands":{"$every":{"receipts":{"$some":{"ok":true}}}}}`, want: []string{"d3", "d4"}},
+		{name: "many-to-many every: deleted and other tenants' tags are no counterexample", filter: `{"tags":{"$every":{"label":"blue"}}}`, want: []string{"d2", "d3", "d4"}},
+		// t2x, a type t1's policy hides, would fail it on d1.
+		{name: "every through the target's policy", filter: `{"shared_types":{"$every":{"name":"pump-type"}}}`, want: []string{"d1", "d3", "d4"}},
 		{name: "belongs-to is, through the target's policy", filter: `{"type":{"$is":{"name":{"$like":"%-type"}}}}`, want: []string{"d1", "d2"}},
 		{name: "belongs-to is_not includes devices without a visible type", filter: `{"type":{"$is_not":{"name":"pump-type"}}}`, want: []string{"d2", "d3", "d4"}},
 		{name: "belongs-to null: no visible type", filter: `{"type":{"$null":true}}`, want: []string{"d3", "d4"}},
