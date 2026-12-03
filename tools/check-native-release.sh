@@ -36,9 +36,6 @@ while IFS=$'\t' read -r module version source; do
     cp -R "$downloaded" "$scratch/tidy-$name"
     cd "$scratch/tidy-$name"
     chmod -R u+w .
-    # Only the scratch copy accepts synthetic candidate dependency checksums.
-    awk '$1 != "github.com/ashtonian/pkg/process" && $1 != "github.com/ashtonian/pkg/state" && $1 != "github.com/ashtonian/pkg/onepassword" {print}' go.sum > go.sum.tmp
-    mv go.sum.tmp go.sum
     go mod tidy
     cmp go.mod "$source/go.mod"
   )

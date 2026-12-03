@@ -27,19 +27,24 @@ func checkPublicArchive(filename, prefix string) (err error) {
 	for _, f := range z.File {
 		name, ok := strings.CutPrefix(f.Name, prefix)
 		if !ok {
-			return fmt.Errorf("unexpected archive path %q", f.Name)
+			err = fmt.Errorf("unexpected archive path %q", f.Name)
+			return err
 		}
 		if internalArtifactPath(name) {
-			return fmt.Errorf("%s: internal planning artifact in published module", name)
+			err = fmt.Errorf("%s: internal planning artifact in published module", name)
+			return err
 		}
-		switch strings.ToLower(path.Ext(name)) {
+		ext := strings.ToLower(path.Ext(name))
+		switch ext {
 		case ".go", ".md", ".txt":
 			data, err := readArchiveFile(f)
 			if err != nil {
-				return fmt.Errorf("%s: %w", name, err)
+				err = fmt.Errorf("%s: %w", name, err)
+				return err
 			}
 			if internalRFC.Match(data) {
-				return fmt.Errorf("%s: internal RFC reference in published module", name)
+				err = fmt.Errorf("%s: internal RFC reference in published module", name)
+				return err
 			}
 		}
 	}
@@ -61,11 +66,13 @@ func internalArtifactPath(name string) bool {
 			return true
 		}
 	}
-	switch path.Base(name) {
+	base := path.Base(name)
+	switch base {
 	case "audit.md", "audit-report.md", "report.md", "review.md", "final-review.md", "implementation-plan.md", "reflection-consolidation.md", "promotion.md", "promotion-checklist.md":
 		return true
 	}
-	return internalRFC.MatchString(name)
+	internal := internalRFC.MatchString(name)
+	return internal
 }
 
 func readArchiveFile(f *zip.File) (data []byte, err error) {
@@ -74,5 +81,6 @@ func readArchiveFile(f *zip.File) (data []byte, err error) {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, r.Close()) }()
-	return io.ReadAll(r)
+	data, err = io.ReadAll(r)
+	return data, err
 }

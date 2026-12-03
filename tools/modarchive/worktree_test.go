@@ -12,7 +12,8 @@ import (
 
 func gitFixture(t *testing.T, dir string, args ...string) {
 	t.Helper()
-	if out, err := gitCommand(t.Context(), dir, args...).CombinedOutput(); err != nil {
+	out, err := gitCommand(t.Context(), dir, args...).CombinedOutput()
+	if err != nil {
 		t.Fatalf("git %v: %v\n%s", args, err, out)
 	}
 }
@@ -35,19 +36,23 @@ func TestArchiveUsesCurrentGitSourceWithoutIgnoredBuildOutput(t *testing.T) {
 	writeFixture(t, root, "dist/generated.js", "generated build output\n")
 	writeFixture(t, root, "nested/go.mod", "module example.com/pkg/parse/nested\n\ngo 1.26.0\n")
 	writeFixture(t, root, "nested/docs/reports/review.md", "internal review\n")
-	if err := os.Remove(filepath.Join(root, "deleted.go")); err != nil {
+	err := os.Remove(filepath.Join(root, "deleted.go"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(filepath.Join(root, "linked")); err != nil {
+	err = os.RemoveAll(filepath.Join(root, "linked"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	external := t.TempDir()
 	writeFixture(t, external, "child.go", "package child\n// Private RFC-0001.\n")
-	if err := os.Symlink(external, filepath.Join(root, "linked")); err != nil {
+	err = os.Symlink(external, filepath.Join(root, "linked"))
+	if err != nil {
 		t.Fatal(err)
 	}
 	out := t.TempDir()
-	if _, err := archive(t.Context(), out, "v0.1.0", root); err != nil {
+	err = archiveAlone(t.Context(), out, "v0.1.0", root)
+	if err != nil {
 		t.Fatal(err)
 	}
 	z, err := zip.OpenReader(filepath.Join(out, "example.com/pkg/parse/@v/v0.1.0.zip"))
@@ -55,8 +60,9 @@ func TestArchiveUsesCurrentGitSourceWithoutIgnoredBuildOutput(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if err := z.Close(); err != nil {
-			t.Error(err)
+		closeErr := z.Close()
+		if closeErr != nil {
+			t.Error(closeErr)
 		}
 	})
 	prefix := "example.com/pkg/parse@v0.1.0/"
@@ -69,7 +75,8 @@ func TestArchiveUsesCurrentGitSourceWithoutIgnoredBuildOutput(t *testing.T) {
 		files[strings.TrimPrefix(f.Name, prefix)] = string(data)
 	}
 	for _, name := range []string{"go.mod", "LICENSE", ".gitignore", "parse.go", "new.go", "dist/intentional.txt"} {
-		if _, ok := files[name]; !ok {
+		_, ok := files[name]
+		if !ok {
 			t.Errorf("candidate omits source file %q", name)
 		}
 	}
@@ -77,13 +84,16 @@ func TestArchiveUsesCurrentGitSourceWithoutIgnoredBuildOutput(t *testing.T) {
 		t.Errorf("candidate does not contain current tracked source: %q", files["parse.go"])
 	}
 	for _, name := range []string{"deleted.go", "linked/child.go", "node_modules/dependency/README.md", "dist/generated.js", "nested/go.mod", "nested/docs/reports/review.md"} {
-		if _, ok := files[name]; ok {
+		_, ok := files[name]
+		if ok {
 			t.Errorf("candidate includes excluded file %q", name)
 		}
 	}
 	writeFixture(t, root, "parse.go", "package parse\n// Internal RFC-0001.\n")
-	if _, err := archive(t.Context(), t.TempDir(), "v0.1.0", root); err == nil || !strings.Contains(err.Error(), "internal") {
-		t.Fatalf("private current source was not rejected: %v", err)
+	archiveErr := archiveAlone(t.Context(), t.TempDir(), "v0.1.0", root)
+	unexpected := archiveErr == nil || !strings.Contains(archiveErr.Error(), "internal")
+	if unexpected {
+		t.Fatalf("private current source was not rejected: %v", archiveErr)
 	}
 }
 
@@ -93,12 +103,15 @@ func TestArchiveDoesNotFallBackOnGitFailure(t *testing.T) {
 	writeFixture(t, root, "LICENSE", "license\n")
 	gitFixture(t, root, "init", "--quiet")
 	writeFixture(t, root, ".git/index", "broken index\n")
-	if _, err := archive(t.Context(), t.TempDir(), "v0.1.0", root); err == nil || !strings.Contains(err.Error(), "list archive source") {
+	err := archiveAlone(t.Context(), t.TempDir(), "v0.1.0", root)
+	unexpected := err == nil || !strings.Contains(err.Error(), "list archive source")
+	if unexpected {
 		t.Fatalf("invalid Git state was not rejected: %v", err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := archive(ctx, t.TempDir(), "v0.1.0", root); !errors.Is(err, context.Canceled) {
+	err = archiveAlone(ctx, t.TempDir(), "v0.1.0", root)
+	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancelled archive did not preserve cancellation: %v", err)
 	}
 }
