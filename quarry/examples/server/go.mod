@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	github.com/alecthomas/kong v1.17.0
 	github.com/ashtonian/pkg/config v0.14.0
-	github.com/ashtonian/pkg/config/kongprovider v0.6.0
+	github.com/ashtonian/pkg/config/kongprovider v0.6.1
 	github.com/ashtonian/pkg/httpx/codec/msgpack v0.3.0
 	github.com/ashtonian/pkg/quarry v0.24.0 // x-release-please-version
 	github.com/ashtonian/pkg/quarry/client v0.24.0 // x-release-please-version

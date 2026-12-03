@@ -6,8 +6,8 @@ github.com/alecthomas/repr v0.5.2 h1:SU73FTI9D1P5UNtvseffFSGmdNci/O6RsqzeXJtP0Qs
 github.com/alecthomas/repr v0.5.2/go.mod h1:Fr0507jx4eOXV7AlPV6AVZLYrLIuIeSOWtW57eE/O/4=
 github.com/ashtonian/pkg/config v0.14.0 h1:6IsL+1eMw3UznnJ4Wd8STW8Qk/gkK5yby4E22VFAV24=
 github.com/ashtonian/pkg/config v0.14.0/go.mod h1:U3yHQ08pu9WCw1w5cVKeZJTGw4s/wh9ONqd5LNXdMXE=
-github.com/ashtonian/pkg/config/kongprovider v0.6.0 h1:ftBiz776G3MWFOa8MN4k/o88cVIrbDfl03oulmB8GCo=
-github.com/ashtonian/pkg/config/kongprovider v0.6.0/go.mod h1:15IsJvwyFy2nDQsHhgrGuQCBkS6l5DxFuH/dJIt1suQ=
+github.com/ashtonian/pkg/config/kongprovider v0.6.1 h1:SpACmbVgNtzG7aFRLsFUAvXZNmHcPO9h0UyVNABIqZA=
+github.com/ashtonian/pkg/config/kongprovider v0.6.1/go.mod h1:qpqAHraqPktW0+KK4QzXtDs0SULpmZpsMyO/owDDIXA=
 github.com/ashtonian/pkg/gowalker v0.10.0 h1:t02FUxGfYgBiaB8MZ8L/+ZnGaErpnmxFo6ZVb26lS+g=
 github.com/ashtonian/pkg/gowalker v0.10.0/go.mod h1:xJM4ID4zwmfvussuRaLJMGn+3bUeNGLlETMCdOfmn0o=
 github.com/ashtonian/pkg/httpx v0.6.0 h1:xjwus+kH1aYZeJbgYAvVyKljspziUbAe3T8vAIeYx+o=
