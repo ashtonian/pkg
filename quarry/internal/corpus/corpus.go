@@ -394,6 +394,7 @@ func sqlCases() []sqlCase {
 		{name: "ExactIntegers", run: exactIntegers},
 		{name: "IntegersBeyondStorage", covers: []Capability{filterOn(core.FieldTypeInt), MergePatch, patchOp(patch.PatchOpAdd), patchOp(patch.PatchOpArrayAppend)}, run: integersBeyondStorage},
 		{name: "Float32FilterAndPatchSQLiteParity", only: []Kind{SQLite}, run: float32FilterAndPatchSQLiteParity},
+		{name: "Float32_SetMembersMatchEquality", covers: filtersOn(core.FieldTypeFloat), run: float32SetMembersMatchEquality},
 		{name: "IntervalGridSQL", covers: filtersOn(core.FieldTypeInterval), run: intervalGridSQL},
 		{name: "RowContract", run: rowContract},
 		{name: "SQLTextValuesSQL", covers: filtersOn(core.FieldTypeTime, core.FieldTypeInterval, core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr), run: sqlTextValuesSQL},

@@ -210,6 +210,54 @@ func float32FilterAndPatchSQLiteParity(t *testing.T, engine Engine) {
 	require.Equal(t, math.Float64bits(float64(got.Ratio)), math.Float64bits(stored), "the stored float and the applied one are the same bits")
 }
 
+// amount is a float32 field over a column of double precision, which
+// holds a float32 as its widened value: 0.1 as 0.10000000149011612.
+type amount struct {
+	ID string  `json:"id" db:"id" quarry:"filter,sort"`
+	V  float32 `json:"v"  db:"v"  quarry:"filter" filter_ops:"eq,ne,in,nin"`
+}
+
+// A filter's operand on a float32 field is the float32 widened, alone or
+// in a set, so $in of a value selects what $eq of it does and $nin what
+// $ne does. Row a holds 0.1 as a float32 is stored, row c the double
+// 0.1, which no float32 is: a set member read as its shortest float32
+// text, "0.1", is the double 0.1, which found c instead of a.
+func float32SetMembersMatchEquality(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		rows := [][]any{{"a", float64(float32(0.1))}, {"b", 0.25}}
+		others := []string{"b"}
+		// The Memory engine's column holds float32s, and no double that no
+		// float32 is.
+		if b.engine != Memory {
+			rows = append(rows, []any{"c", 0.1})
+			others = append(others, "c")
+		}
+		b.load(t, db, sqlTable{name: "amounts", key: []string{"id"}, columns: []sqlColumn{
+			column[string]("id").required(), column[float32]("v").holding(Postgres, "double precision").holding(Cockroach, "FLOAT8").holding(SQLite, "REAL"),
+		}}, rows)
+		r, err := quarry.New[amount](p, "amounts")
+		require.NoError(t, err)
+		for _, tt := range []struct {
+			filter string
+			want   []string
+		}{
+			{filter: `{"v":{"$eq":0.1}}`, want: []string{"a"}},
+			{filter: `{"v":{"$in":[0.1]}}`, want: []string{"a"}},
+			{filter: `{"v":{"$in":[0.1,0.25]}}`, want: []string{"a", "b"}},
+			{filter: `{"v":{"$ne":0.1}}`, want: others},
+			{filter: `{"v":{"$nin":[0.1]}}`, want: others},
+		} {
+			t.Run(tt.filter, func(t *testing.T) {
+				req, err := r.ParseList(url.Values{filter.ParamFilter: {tt.filter}})
+				require.NoError(t, err)
+				page := listPage(t, r, req, quarry.Scope{})
+				assert.Equal(t, tt.want, sortedIDs(page.Items, func(a amount) string { return a.ID }))
+			})
+		}
+	})
+}
+
 // The row shapes below are ones whose columns a by-name driver mapping (the
 // db tag, else the Go name) assigns to the wrong field or to none. Each
 // table holds one row whose every column holds "value-of-<column>".

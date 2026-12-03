@@ -212,9 +212,9 @@ func pgCondition(d postgresFamily, field *FieldSchema, op FilterOperator, value 
 }
 
 // membership renders a set, bound as one array parameter. A column compares
-// with `= ANY` its members' canonical text (pgSetParam), the parameter
-// taking the column's own array type, so the column's equality applies and
-// its index serves the set. A path's value has the type PathExpr renders,
+// with `= ANY` its members, each bound as `$eq` binds it (pgSetParam), the
+// parameter taking the column's own array type, so the column's equality
+// applies and its index serves the set. A path's value has the type PathExpr renders,
 // so its set joins the array unnested to that type (setRows): a hash serves
 // it in every plan, where under a generic plan `= ANY` probes a parameter's
 // array member by member for each row.
