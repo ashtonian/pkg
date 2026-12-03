@@ -70,11 +70,11 @@ func TestBuildIncludeQuery_Postgres_TenantScoped(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
-	require.Equal(t, `SELECT CAST("owners__"."quarry__owner" AS TEXT), CAST(include__.quarry__target AS TEXT) `+
-		`FROM unnest(COALESCE($1, ARRAY[(NULL::"widget_tags")."widget_id"])) AS "owners__"("quarry__owner") `+
+	require.Equal(t, `SELECT CAST("quarry__owners"."quarry__owner" AS TEXT), CAST(include__.quarry__target AS TEXT) `+
+		`FROM unnest(COALESCE($1, ARRAY[(NULL::"widget_tags")."widget_id"])) AS "quarry__owners"("quarry__owner") `+
 		`CROSS JOIN LATERAL (SELECT DISTINCT ON (quarry__target) "j"."tag_id" COLLATE pg_c_utf8 AS quarry__target FROM "widget_tags" j `+
-		`WHERE "j"."widget_id" = "owners__"."quarry__owner" AND "j"."tenant_id" = $2 ORDER BY quarry__target LIMIT 101) include__ `+
-		`ORDER BY "owners__"."quarry__owner" COLLATE pg_c_utf8, include__.quarry__target`, q.SQL,
+		`WHERE "j"."widget_id" = "quarry__owners"."quarry__owner" AND "j"."tenant_id" = $2 ORDER BY quarry__target LIMIT 101) include__ `+
+		`ORDER BY "quarry__owners"."quarry__owner" COLLATE pg_c_utf8, include__.quarry__target`, q.SQL,
 		"each owner's pairs to the default cap and one past it, in the tenant")
 	require.Equal(t, []any{`{w1,w2}`, "tenant-A"}, q.Args, "one owner set and the tenant")
 }

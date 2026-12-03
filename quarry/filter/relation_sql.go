@@ -3,7 +3,6 @@ package filter
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -138,14 +137,19 @@ func joinTenantType(f *FieldSchema) core.FieldType {
 	return tenantType
 }
 
-// relationTableAlias is table itself unless a table already in scope has
-// that name, else a name unique to the depth.
+// relationTableAlias is table itself unless a name already in scope is
+// table's in any case (namedIn), else a name unique to the depth and apart
+// from those in scope.
 func relationTableAlias(table string, depth int, visible []string) string {
-	if slices.Contains(visible, table) {
-		tableAlias := table + "_rel" + strconv.Itoa(depth) + "__"
-		return tableAlias
+	held := func(name string) bool {
+		named := namedIn(visible, name)
+		return named
 	}
-	return table
+	if !held(table) {
+		return table
+	}
+	tableAlias := nameApart(table+"_rel"+strconv.Itoa(depth)+"__", held)
+	return tableAlias
 }
 
 // writeTable writes table as a FROM item named alias, both quoted: an alias

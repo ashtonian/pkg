@@ -445,7 +445,7 @@ func Example_include() {
 	fmt.Println(q.SQL)
 	fmt.Println(q.Args)
 	// Output:
-	// SELECT CAST("owners__"."quarry__owner" AS TEXT), CAST(include__.quarry__target AS TEXT) FROM unnest(COALESCE($1, ARRAY[(NULL::"product_collections")."product_id"])) AS "owners__"("quarry__owner") CROSS JOIN LATERAL (SELECT DISTINCT ON (quarry__target) "j"."collection_id" AS quarry__target FROM "product_collections" j WHERE "j"."product_id" = "owners__"."quarry__owner" ORDER BY quarry__target LIMIT 101) include__ ORDER BY "owners__"."quarry__owner", include__.quarry__target
+	// SELECT CAST("quarry__owners"."quarry__owner" AS TEXT), CAST(include__.quarry__target AS TEXT) FROM unnest(COALESCE($1, ARRAY[(NULL::"product_collections")."product_id"])) AS "quarry__owners"("quarry__owner") CROSS JOIN LATERAL (SELECT DISTINCT ON (quarry__target) "j"."collection_id" AS quarry__target FROM "product_collections" j WHERE "j"."product_id" = "quarry__owners"."quarry__owner" ORDER BY quarry__target LIMIT 101) include__ ORDER BY "quarry__owners"."quarry__owner", include__.quarry__target
 	// [{0190f3c2-0000-7000-8000-000000000011,0190f3c2-0000-7000-8000-000000000012}]
 }
 
