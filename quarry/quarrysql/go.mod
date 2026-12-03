@@ -6,7 +6,7 @@ require (
 	github.com/ashtonian/pkg/gowalker v0.10.0
 	// quarry and this module release together at one version, which
 	// release-please writes here as it releases them.
-	github.com/ashtonian/pkg/quarry v0.23.0 // x-release-please-version
+	github.com/ashtonian/pkg/quarry v0.24.0 // x-release-please-version
 	github.com/shopspring/decimal v1.6.0
 	github.com/stretchr/testify v1.12.1
 	modernc.org/sqlite v1.64.0
@@ -14,7 +14,7 @@ require (
 
 require (
 	github.com/ashtonian/pkg/jsonvalue v0.1.0 // indirect
-	github.com/ashtonian/pkg/quarry/client v0.23.0 // indirect; x-release-please-version
+	github.com/ashtonian/pkg/quarry/client v0.24.0 // indirect; x-release-please-version
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/evanphx/json-patch/v5 v5.9.11 // indirect
 	github.com/google/uuid v1.6.0 // indirect
