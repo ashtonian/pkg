@@ -10,7 +10,7 @@ import { Code } from "./core/codes.js";
 import { ApiError, type Payload, ResponseError, SchemaResourceError, SchemaValidationError, SchemaVersionError } from "./core/errors.js";
 import { encodeJSON, type JSONText } from "./core/json.js";
 import { hasProblemMembers, isProblemMediaType, isRecord, PROBLEM_MEDIA_TYPE, type Problem, readProblem } from "./core/problem.js";
-import type { ErrorBody, KeyValue, ListRequestOptions, RequestOptions, ResourceKey, ResourceSendOptions, SendOptions, WriteRequestOptions } from "./core/types.js";
+import type { CreateRequestOptions, ErrorBody, KeyValue, ListRequestOptions, RequestOptions, ResourceKey, ResourceSendOptions, SendOptions, WriteRequestOptions } from "./core/types.js";
 import { trimSpace, wireNames } from "./core/wire.js";
 import type { CreateInput, FacetableField, ReplaceInput } from "./filter/capabilities.js";
 import type { FacetOptions, FacetResult, FilterSchema, ListOptions, ListResult, SortField } from "./filter/types.js";
@@ -338,6 +338,30 @@ const patchShape: Shape = (doc) =>
 const createShape: Shape = (doc) =>
   isRecord(doc) && Array.isArray(doc["created"]) ? undefined : "the create answer has no created array";
 
+// The answer of a create that names a conflict target: created, updated
+// and existing arrays, and an indexes object of an array each.
+const upsertShape: Shape = (doc) => {
+  const parts = ["created", "updated", "existing"];
+  if (!isRecord(doc) || !parts.every((part) => Array.isArray(doc[part]))) return "the create answer has no created, updated and existing arrays";
+  const indexes = doc["indexes"];
+  if (!isRecord(indexes) || !parts.every((part) => Array.isArray(indexes[part]))) return "the create answer has no indexes of its rows";
+  return undefined;
+};
+
+// conflictQuery is the query string a create's conflict handling sends,
+// "" for none; an empty target or another action is a RangeError.
+function conflictQuery(reqOpts: CreateRequestOptions | undefined): string {
+  const conflict = reqOpts?.onConflict;
+  if (conflict === undefined) return "";
+  // A caller in plain JavaScript can send any action; the type is no check.
+  const action: string = conflict.action;
+  if (conflict.target === "" || (action !== "merge" && action !== "skip")) {
+    throw new RangeError("onConflict names a target and an action, merge or skip");
+  }
+  const query = new URLSearchParams([["on_conflict", conflict.target], ["resolution", conflict.action]]);
+  return `?${query.toString()}`;
+}
+
 const deleteShape: Shape = (doc) =>
   isRecord(doc) && Array.isArray(doc["deleted"]) ? undefined : "the delete answer has no deleted array";
 
@@ -609,10 +633,14 @@ export interface Resource<T, K extends ResourceKey = KeyValue, C = T> {
    * leaves out takes its default, or NULL. An array throws `RangeError`
    * before sending: a batch is {@link Resource.createMany}'s. Under
    * `validateBeforeSend` the body is validated against the schema
-   * document's `create` section ({@link SchemaValidator.validateCreate}).
-   * The answer carries the row as created, with its ETag and Location.
+   * document's `create` section ({@link SchemaValidator.validateCreate}),
+   * and `onConflict` against its `unique` and `operations`
+   * ({@link SchemaValidator.validateConflict}). The answer carries the row
+   * as created, with its ETag and Location; under `onConflict` a row that
+   * conflicts is answered in `updated` or `existing`, with its ETag and no
+   * Location.
    */
-  create(this: void, body: CreateInput<C, T>, reqOpts?: RequestOptions): Promise<CreateResult<T>>;
+  create(this: void, body: CreateInput<C, T>, reqOpts?: CreateRequestOptions): Promise<CreateResult<T>>;
 
   /**
    * Create a row from each of `bodies` in one request (`POST {collection}`
@@ -620,9 +648,11 @@ export interface Resource<T, K extends ResourceKey = KeyValue, C = T> {
    * before sending; under `validateBeforeSend` each row is validated as
    * {@link Resource.create} validates it, and the batch held to the
    * document's `write.max_rows` ({@link SchemaValidator.validateCreateMany}),
-   * a refusal naming its row by `index`.
+   * a refusal naming its row by `index`, and `onConflict` as
+   * {@link Resource.create} holds it. Two rows of one value of the
+   * conflict target are refused by the server (E2097).
    */
-  createMany(this: void, bodies: readonly CreateInput<C, T>[], reqOpts?: RequestOptions): Promise<CreateResult<T>>;
+  createMany(this: void, bodies: readonly CreateInput<C, T>[], reqOpts?: CreateRequestOptions): Promise<CreateResult<T>>;
 
   /**
    * Replace the row `key` names with `row`, written whole
@@ -1217,31 +1247,39 @@ export function createClient(cfg: ClientConfig): Client {
         return readRow<T>(answer.body, answer.headers);
       }
 
-      async function create(input: CreateInput<C, T>, reqOpts?: RequestOptions): Promise<CreateResult<T>> {
+      async function create(input: CreateInput<C, T>, reqOpts?: CreateRequestOptions): Promise<CreateResult<T>> {
         const body = encode(input, "create body");
         if (Array.isArray(body.value)) {
           throw new RangeError("create sends one row, an object; send a batch with createMany");
         }
+        const query = conflictQuery(reqOpts);
         if (validate) {
           await validated(async (reads) => {
-            validatorFor(await fetchSchema(name, reqOpts, reads)).validateCreate(body.value);
+            const validator = validatorFor(await fetchSchema(name, reqOpts, reads));
+            validator.validateCreate(body.value);
+            if (reqOpts?.onConflict !== undefined) validator.validateConflict(reqOpts.onConflict);
           }, reqOpts?.signal);
         }
-        const answer = await fetchAnswer<CreateResult<T>>("POST", collectionURL, body.text, reqOpts, createShape);
+        const shape = query === "" ? createShape : upsertShape;
+        const answer = await fetchAnswer<CreateResult<T>>("POST", collectionURL + query, body.text, reqOpts, shape);
         return created(answer.body, answer.headers);
       }
 
-      async function createMany(inputs: readonly CreateInput<C, T>[], reqOpts?: RequestOptions): Promise<CreateResult<T>> {
+      async function createMany(inputs: readonly CreateInput<C, T>[], reqOpts?: CreateRequestOptions): Promise<CreateResult<T>> {
         if (inputs.length === 0) {
           throw new RangeError("createMany needs at least one row: a batch of none creates nothing");
         }
         const body = encode(inputs, "create body");
+        const query = conflictQuery(reqOpts);
         if (validate) {
           await validated(async (reads) => {
-            validatorFor(await fetchSchema(name, reqOpts, reads)).validateCreateMany(body.value as unknown[]);
+            const validator = validatorFor(await fetchSchema(name, reqOpts, reads));
+            validator.validateCreateMany(body.value as unknown[]);
+            if (reqOpts?.onConflict !== undefined) validator.validateConflict(reqOpts.onConflict);
           }, reqOpts?.signal);
         }
-        const answer = await fetchAnswer<CreateResult<T>>("POST", collectionURL, body.text, reqOpts, createShape);
+        const shape = query === "" ? createShape : upsertShape;
+        const answer = await fetchAnswer<CreateResult<T>>("POST", collectionURL + query, body.text, reqOpts, shape);
         return created(answer.body, answer.headers);
       }
 

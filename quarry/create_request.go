@@ -48,6 +48,16 @@ type CreateRequest struct {
 	// server is the members only the server writes (`quarry:"server"`),
 	// validated by the server patch schema; nil for a client's request.
 	server *patch.ParsedPatch
+	// members are every member the request names, by its JSON name, a
+	// server's included: what a create that merges a conflicting row
+	// writes into the existing one (OnConflict, MergeExisting).
+	members map[string]any
+	// opts are the options the members were validated under, which the
+	// merge's patch is held to as well.
+	opts []PatchOption
+	// serverMade marks a request the server made (ServerCreateMap), whose
+	// merge writes what a server's patch writes.
+	serverMade bool
 }
 
 // ParseCreate validates body, one JSON object, as a create of one row: its
@@ -112,7 +122,7 @@ func (r *resourceCore) clientCreate(members map[string]any, opts []PatchOption) 
 	if err != nil {
 		return nil, err
 	}
-	req := &CreateRequest{body: body}
+	req := &CreateRequest{body: body, members: members, opts: opts}
 	return req, nil
 }
 
@@ -399,7 +409,7 @@ func (r *resourceCore) ServerCreateMap(values map[string]any) (*CreateRequest, e
 	if err != nil {
 		return nil, err
 	}
-	req := &CreateRequest{body: body}
+	req := &CreateRequest{body: body, members: maps.Clone(values), serverMade: true}
 	if len(serverMembers) == 0 {
 		return req, nil
 	}

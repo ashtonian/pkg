@@ -82,6 +82,39 @@ _, err = items.Create(ctx, rows, tagged)  // {"id":"c","tags":["red","blue"]}: c
 
 The read-back is one statement on a SQL provider, the keys bound as one parameter as a get's are, and a lookup of each key on the memory provider. A create under no policy reads nothing back for it.
 
+### Resolving conflicts
+
+`quarry.OnConflict(target, resolution)` makes a create resolve a row that conflicts on `target` rather than fail: an upsert. `target` names a declared `Unique` ([unique constraints](schema-configuration.md#unique-constraints)), or is `quarry.KeyConflict` (`"$key"`) for the key. A row conflicts when a row of the table holds its values of the target's columns; a row holding NULL in one of them conflicts with none, as NULLs are distinct. A conflict on any other constraint fails the create as it would without the option.
+
+- `quarry.SkipExisting()` leaves the existing row as it stands and reports it in `CreateResult.Existing`.
+- `quarry.MergeExisting(opts...)` writes the row's members into the existing row as a merge patch of them would, under the update's rules: the patch schema (the server patch schema for `ServerCreate`), the request's patch options, `UpdatedAt`'s stamp and `SkipUnchanged`. A member the patch does not write that a response carries, such as the key or a `quarry:"create"` field, is held to the stored value, as a replace holds one (E2092); any other member, a computed column's or one a body may not name, is E2091. Every row's merge is composed before any statement, so such a member refuses the create whether or not its row conflicts. A row the merge changes is reported in `Updated` as the merge left it, and one it leaves unchanged in `Existing`.
+  - `quarry.MergeMembers(names...)` limits the merge to those members, by their JSON names: a member it leaves out is the create's alone, neither written into the existing row nor compared with it. A name no field has is refused.
+  - `quarry.Revive()` reaches soft-deleted rows too: a deleted existing row is restored (`Restore`), then merged into, and reported in `Updated`. Without it, a soft-deleted row conflicts as a row the scope does not reach does. A resource without a `DeletedColumn` refuses it (`ErrUnsupported`).
+
+```go
+res, err := devices.Create(ctx, rows, scope,
+	quarry.OnConflict("devices_serial", quarry.MergeExisting(quarry.MergeMembers("name", "firmware"))))
+// res.Created, res.Updated, res.Existing: the rows by outcome, each in the order of rows.
+// *res.Indexes: each one's position among rows. A create without OnConflict leaves Indexes nil.
+```
+
+Refused before any statement, beside a plain create's refusals:
+
+- A target the resource does not declare is `quarry.ErrConflictTarget` (422 E2067 naming `on_conflict` over HTTP).
+- A target holding a column the server or the database fills is E2104: the key under `GeneratedKeys` or `DatabaseKeys`, or a `DatabaseDefault` column. No row's value of it is known before the insert, so it decides no conflict.
+- On a tenant-scoped resource, a target that does not hold the tenant column is E2103, since another tenant's row could hold the row's values: the constraint spans tenants. This refuses `KeyConflict` too where the key does not hold the tenant column. Each error names the constraint in `details.constraint`, the key's none.
+- Two rows with one value of the target are E2097, as two of the key or of any declared `Unique` are.
+
+A create with `OnConflict` runs in one transaction, or under a savepoint of `Resource.In`'s, and a transaction that fails to serialize runs again from the start where the provider runs its own transactions again (CockroachDB):
+
+1. **Insert.** The rows, ordered by their values of the target, in the chunks a plain create sends, as `INSERT … ON CONFLICT (<target columns>) DO NOTHING RETURNING`. The rows it returns are created, with their pairs and the policy's read-back as a plain create's; the memory provider skips a row whose target value its table holds. Two creates of overlapping rows insert them in one order, so one waits for the other rather than each for the other: inserted in opposite orders, PostgreSQL detects a deadlock (40P01).
+2. **Read.** One read of the existing rows holding the skipped rows' values, under the floor an update in the same scope selects its targets by: the tenant, live rows (every row under `Revive`) and the policy. It locks them (`FOR UPDATE`), in key order. A skipped row whose existing row it does not find, one deleted since or that the scope does not reach (soft-deleted, or hidden by the policy), is inserted once more; a row that conflicts again is the `*ConstraintError` matching `ErrConflict` (409 E2093) a plain create's conflict would be, so the create tells nothing of a row its scope does not reach.
+3. **Merge.** Under `MergeExisting`: the restore of the revived rows, then one update batch of every row's merge patch, with `SkipUnchanged`. A merge that changes a relation's pairs or carries a precondition runs as an update of its own row, since an update batch writes neither, and reports the row in `Updated` when it wrote a column or a pair.
+
+Concurrent creates of the same values each resolve rather than fail: one creates the row, the others merge into it or skip it, on every provider and at PostgreSQL's and CockroachDB's `READ COMMITTED`. A resource's `BuildCreate` refuses `OnConflict` (`ErrUnsupported`): which rows the merge writes depends on what the insert returned. Its stages are a plain create's `insert`, the read under `quarry.OperationGet` (`page`) and the update batch's ([observing stages](operations.md#observing-stages)).
+
+Over HTTP the create route takes the target and the resolution as `?on_conflict=<name|$key>&resolution=merge|skip` ([exchange routes](../exchange/README.md#routes)): `merge` needs the resource to serve updates (`quarry.Operations`), and `Revive` and `MergeMembers` are the Go API's alone. The answer is `{"created": [...], "updated": [...], "existing": [...], "indexes": {"created": [...], "updated": [...], "existing": [...]}}`, 201 when every row was created and 200 otherwise, and for one row its `ETag`, with its `Location` only when the row was created.
+
 ### Building a create's statements
 
 `BuildCreate(ctx, rows, scope, opts...)` composes the create as `Create` does and returns its `*quarry.CreatePlan` for an application that runs the statements itself, in one transaction:

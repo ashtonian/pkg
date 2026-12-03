@@ -10,7 +10,8 @@ import { ApiError, NonFiniteNumberError, ResponseError, SchemaResourceError, Sch
 import type { FacetResult, IncludeTotal, ListResult, PageInfo } from "./filter/types.js";
 import type { FieldError, Problem } from "./index.js";
 import type { PatchInput, PatchResult } from "./patch/types.js";
-import { type ResourceSchema, SCHEMA_VERSION } from "./schema.js";
+import type { CreateResult } from "./rows.js";
+import { KEY_CONFLICT, type ResourceSchema, SCHEMA_VERSION } from "./schema.js";
 import { type Call, exchange, fakeServer, isNoRows, json, noRows, page, related, replay, schema, wire, type WireCall, type WireItem, type WireStock } from "./wire.testing.js";
 
 interface Held {
@@ -1909,6 +1910,61 @@ describe("the reads and writes of a row", () => {
     const two = [{ id: "g", name: "bravo", labels: {} }, { id: "h", name: "charlie", labels: {} }];
     await expect(items.createMany(two)).resolves.toStrictEqual(answer("create_many"));
     await expect(items.create({ id: "f", name: "delta", labels: {} })).rejects.toMatchObject(refusal("create_conflict"));
+  });
+
+  it("merges a batch into the rows of its keys, answering each row's outcome and position", async () => {
+    const items = client(replay(exchange("create_upsert")).fetch).resource<WireItem>("wire_items");
+    const three = [{ id: "g", name: "bravo", labels: {} }, { id: "i", name: "echo", labels: {} }, { id: "h", name: "delta", labels: {} }];
+    const upserted = await items.createMany(three, { onConflict: { target: KEY_CONFLICT, action: "merge" } });
+    expect(upserted).toStrictEqual(answer("create_upsert"));
+    expect(upserted.indexes).toEqual({ created: [1], updated: [2], existing: [0] });
+  });
+
+  it("answers one row's ETag whatever its outcome, and its Location only when it created it", async () => {
+    const items = client(replay(exchange("create_upsert_existing"), exchange("create_upsert_created")).fetch).resource<WireItem>("wire_items");
+    const left = await items.create({ id: "h", name: "echo", labels: {} }, { onConflict: { target: KEY_CONFLICT, action: "skip" } });
+    const leftAnswer = exchange<CreateResult<WireItem>>("create_upsert_existing").response.body;
+    expect(left).toStrictEqual({ ...leftAnswer, etag: header("create_upsert_existing", "ETag") });
+    expect(left.etag).not.toBe("");
+    const made = await items.create({ id: "j", name: "alpha", labels: {} }, { onConflict: { target: KEY_CONFLICT, action: "merge" } });
+    const madeAnswer = exchange<CreateResult<WireItem>>("create_upsert_created").response.body;
+    expect(made).toStrictEqual({ ...madeAnswer, etag: header("create_upsert_created", "ETag"), location: "/wire_items/j" });
+  });
+
+  it("refuses a conflict target or an action it cannot send before sending", async () => {
+    const server = fakeServer(() => json(answer("create_upsert")));
+    const items = client(server.fetch).resource<WireItem>("wire_items");
+    const row = { id: "g", name: "bravo", labels: {} };
+    await expect(items.create(row, { onConflict: { target: "", action: "merge" } })).rejects.toBeInstanceOf(RangeError);
+    const bad = { target: KEY_CONFLICT, action: "replace" } as unknown as { target: string; action: "merge" };
+    await expect(items.createMany([row], { onConflict: bad })).rejects.toBeInstanceOf(RangeError);
+    expect(server.calls).toHaveLength(0);
+  });
+
+  it("holds a conflict target to the schema document's unique constraints and operations", async () => {
+    const declared: ResourceSchema = { ...schema, unique: [{ name: "wire_items_name", fields: ["name"] }] };
+    const readOnly: ResourceSchema = { ...declared, operations: ["list", "get", "create"] };
+    const row = { id: "g", name: "bravo", labels: {} };
+    for (const [doc, onConflict, refused] of [
+      [declared, { target: "wire_items_name", action: "merge" }, undefined],
+      [declared, { target: KEY_CONFLICT, action: "skip" }, undefined],
+      [declared, { target: "nope", action: "skip" }, "on_conflict"],
+      [readOnly, { target: KEY_CONFLICT, action: "merge" }, "resolution"],
+      [readOnly, { target: KEY_CONFLICT, action: "skip" }, undefined],
+    ] as const) {
+      const server = fakeServer(({ url }) => (url.pathname.includes("/schemas/") ? json(doc) : json(answer("create_upsert"))));
+      const items = client(server.fetch, true).resource<WireItem>("wire_items");
+      const sent = items.createMany([row], { onConflict });
+      if (refused === undefined) {
+        await expect(sent).resolves.toBeDefined();
+        const posted = server.calls.find((c) => c.method === "POST");
+        expect(posted?.url.searchParams.get("on_conflict")).toBe(onConflict.target);
+        expect(posted?.url.searchParams.get("resolution")).toBe(onConflict.action);
+        continue;
+      }
+      await expect(sent).rejects.toMatchObject({ field: refused, code: "E2067" });
+      expect(server.calls.filter((c) => c.method === "POST")).toHaveLength(0);
+    }
   });
 
   it("replaces the row under the If-Match its create answered, and refuses a stale one", async () => {

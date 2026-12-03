@@ -3,7 +3,11 @@
 package exchange
 
 import (
+	"context"
+	"encoding/json"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,6 +16,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/client"
+	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/providertest"
 )
 
@@ -64,4 +69,87 @@ func TestRoutes_ACreateRefusesAKeyWithNoItemPath(t *testing.T) {
 		assert.Equal(t, client.CodePatchValueInvalid, problem.Code, body)
 		assert.Equal(t, "/id", problem.Path, body)
 	}
+}
+
+type conflictItem struct {
+	ID       string `json:"id"        db:"id"        quarry:"filter,sort"`
+	TenantID string `json:"tenant_id" db:"tenant_id"`
+	Code     string `json:"code"      db:"code"      quarry:"filter,patch"`
+}
+
+// A create reads its conflict target and resolution from the query, each
+// named once and together, and refuses before any statement a target the
+// resource does not declare, one reaching past the tenant (E2103), one the
+// database fills (E2104), and a merge on a resource that serves no update.
+// Any other parameter stays refused.
+func TestRoutes_ACreateReadsItsConflictParameters(t *testing.T) {
+	declare := func(opts ...quarry.Option) *quarry.Resource[conflictItem] {
+		base := []quarry.Option{quarry.TenantColumn("tenant_id"), quarry.Unique("conflict_items_code", "tenant_id", "code")}
+		items, err := quarry.New[conflictItem](onSQLite, "conflict_items", slices.Concat(base, opts)...)
+		require.NoError(t, err)
+		return items
+	}
+	inTenant := func(context.Context, Request) (quarry.Scope, error) {
+		scope := quarry.Scope{Tenant: "t1"}
+		return scope, nil
+	}
+	routesOf := func(items *quarry.Resource[conflictItem]) []Route {
+		routes, err := Routes(items, inTenant)
+		require.NoError(t, err)
+		return routes
+	}
+	full := routesOf(declare())
+	createOnly := routesOf(declare(quarry.Operations(quarry.OperationList, quarry.OperationCreate)))
+	unscopedTarget := routesOf(declare(quarry.Unique("conflict_items_any_code", "code")))
+	databaseKeys := routesOf(declare(quarry.DatabaseKeys()))
+
+	for _, tc := range []struct {
+		name      string
+		routes    []Route
+		query     url.Values
+		code      client.Code
+		parameter string
+		// body is the create's body, a row naming its key when empty.
+		body string
+	}{
+		{"a target without a resolution", full, url.Values{"on_conflict": {"$key"}}, client.CodeInvalidListParam, "resolution", ""},
+		{"a resolution without a target", full, url.Values{"resolution": {"merge"}}, client.CodeInvalidListParam, "on_conflict", ""},
+		{"two targets", full, url.Values{"on_conflict": {"$key", "conflict_items_code"}, "resolution": {"skip"}}, client.CodeInvalidListParam, "on_conflict", ""},
+		{"an empty target", full, url.Values{"on_conflict": {""}, "resolution": {"skip"}}, client.CodeInvalidListParam, "on_conflict", ""},
+		{"two resolutions", full, url.Values{"on_conflict": {"$key"}, "resolution": {"skip", "merge"}}, client.CodeInvalidListParam, "resolution", ""},
+		{"another resolution", full, url.Values{"on_conflict": {"$key"}, "resolution": {"replace"}}, client.CodeInvalidListParam, "resolution", ""},
+		{"another parameter", full, url.Values{"on_conflict": {"$key"}, "resolution": {"skip"}, "fields": {"id"}}, client.CodeInvalidListParam, "fields", ""},
+		{"an undeclared target", full, url.Values{"on_conflict": {"conflict_items_serial"}, "resolution": {"skip"}}, client.CodeInvalidListParam, "on_conflict", ""},
+		{"a merge where no update is served", createOnly, url.Values{"on_conflict": {"$key"}, "resolution": {"merge"}}, client.CodeInvalidListParam, "resolution", ""},
+		{"a target past the tenant", unscopedTarget, url.Values{"on_conflict": {"conflict_items_any_code"}, "resolution": {"merge"}}, client.CodeConflictTargetUnscoped, "", ""},
+		{"a key past the tenant", full, url.Values{"on_conflict": {"$key"}, "resolution": {"skip"}}, client.CodeConflictTargetUnscoped, "", ""},
+		{"a key the database fills", databaseKeys, url.Values{"on_conflict": {"$key"}, "resolution": {"skip"}}, client.CodeConflictTargetFilled, "", `{"code":"c"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := tc.body
+			if body == "" {
+				body = `{"id":"a","code":"c"}`
+			}
+			req := Request{Collection: "/conflict_items", Query: tc.query, Media: "application/json", Body: strings.NewReader(body)}
+			res := served(t, tc.routes, http.MethodPost, "", req)
+			assert.Equal(t, http.StatusUnprocessableEntity, res.Status)
+			problem, ok := res.Body.(client.Error)
+			require.True(t, ok, "a problem answer: %#v", res.Body)
+			assert.Equal(t, tc.code, problem.Code, problem.Message)
+			if tc.parameter != "" {
+				assert.Equal(t, tc.parameter, problem.Details[core.DetailParameter], problem.Message)
+			}
+		})
+	}
+
+	// An empty batch resolves nothing, and answers each part empty.
+	req := Request{Collection: "/conflict_items", Query: url.Values{"on_conflict": {"conflict_items_code"}, "resolution": {"merge"}}, Media: "application/json", Body: strings.NewReader(`[]`)}
+	res := served(t, full, http.MethodPost, "", req)
+	assert.Equal(t, http.StatusOK, res.Status)
+	answer, ok := res.Body.(client.CreateAnswer[conflictItem])
+	require.True(t, ok, "a create's answer: %#v", res.Body)
+	assert.Equal(t, &client.CreateIndexes{}, answer.Indexes)
+	encoded, err := json.Marshal(answer)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"created":[],"updated":[],"existing":[],"indexes":{"created":[],"updated":[],"existing":[]}}`, string(encoded))
 }

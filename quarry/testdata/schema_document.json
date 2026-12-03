@@ -1,7 +1,7 @@
 {
   "version": 2,
   "resource": "doc_entities",
-  "revision": "86740ed135639fe19dd485cf577b742c",
+  "revision": "1e2050b87eff79967c9bb2825a977683",
   "key": [
     "id"
   ],
@@ -557,5 +557,13 @@
   },
   "write": {
     "max_rows": 500
-  }
+  },
+  "unique": [
+    {
+      "name": "doc_entities_code",
+      "fields": [
+        "code"
+      ]
+    }
+  ]
 }

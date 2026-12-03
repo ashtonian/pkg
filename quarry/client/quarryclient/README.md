@@ -158,6 +158,7 @@ A collection's path is below `Config.BaseURL`: `NewClient(api, "devices")`, or `
 | `Client.Get` | `GET {collection}/{client.ItemPath(key…)}?{GetParams.Values}` | `client.Row[T]`, its `ETag` from the answer's |
 | `Client.Create` | `POST {collection}`, the create body as `application/json` | `client.CreateAnswer[T]`, its `ETag` and `Location` from the answer's |
 | `Client.CreateMany` | `POST {collection}`, the bodies as a JSON array | `client.CreateAnswer[T]`, the rows in the request's order |
+| `Client.Create` or `CreateMany` with `OnConflict(target, Merge\|Skip)` | `POST {collection}?on_conflict={target}&resolution=merge\|skip` | `client.CreateAnswer[T]` with `Updated`, `Existing` and `Indexes`; one row's `ETag`, and its `Location` only when created |
 | `Client.Replace` | `PUT {collection}/{client.ItemPath(key…)}`, the row as `application/json` | `client.PatchAnswer[T]`, its `ETag` |
 | `Client.Patch` | `PATCH {collection}/{client.ItemPath(key…)}`, the merge patch as `application/json` | `client.PatchAnswer[T]`, its `ETag` |
 | `Client.PatchOps` | The same path, the JSON Patch as `application/json-patch+json` | `client.PatchAnswer[T]`, its `ETag` |
@@ -203,7 +204,7 @@ A generator emits, per resource, the types [`quarry/client`'s generator notes](.
 
 - **A create struct** per resource, from the schema document's `create` section: a member per entry, a `required` one (and the key, when `key_source` is `client`) as its value, every other one a `client.Nullable` tagged `omitzero`, so a member left out takes its `default`.
 - **A constructor** per resource: `quarryclient.NewClient[Row, RowCreate, RowPatch](api, path)`, with `WithSchemaName` when the collection's path does not end in its registry name.
-- **Typed calls** that forward to the `Client`: `List`, `Pages`, `Facets`, and `ListInto` and `PagesInto` where the SDK offers a projection of the row, `Get`, `Create`, `CreateMany`, `Replace`, `Patch`, `PatchMany`, `PatchOps`, `PatchManyOps`, `Delete`, `DeleteMany`, `Restore` and `Schema`, keyed by `Key` in the schema document's `key` order, for the verbs the schema document's `operations` lists.
+- **Typed calls** that forward to the `Client`: `List`, `Pages`, `Facets`, and `ListInto` and `PagesInto` where the SDK offers a projection of the row, `Get`, `Create` and `CreateMany` (with their `CreateOption`s), `Replace`, `Patch`, `PatchMany`, `PatchOps`, `PatchManyOps`, `Delete`, `DeleteMany`, `Restore` and `Schema`, keyed by `Key` in the schema document's `key` order, for the verbs the schema document's `operations` lists.
 - **Typed expansions**: for each relation the schema document marks `expandable`, a reader of a page's rows over `client.ExpandedRows`, typed by the target resource's row type, or by a narrower type when the SDK offers the relation's mask (`ExpandFields`).
 - **The application's routes** through `Client.Do` and `API.Do`, which keeps their encoding, error decoding and transport the same as quarry's.
 
@@ -219,6 +220,7 @@ The SDK takes the `Config` and `*http.Client` from its caller, so the applicatio
 - `Client.Create`, `Client.CreateMany`, `Client.Replace`, `Client.Delete`, `Client.DeleteMany`, `Client.Restore` — the writes of one row or a batch
 - `Client.Patch`, `Client.PatchOps`, `Client.PatchMany`, `Client.PatchManyOps` — merge patches and JSON Patch documents, of one row or a batch
 - `WriteOption`, `IfMatch`, `ErrNoETag` — a one-row write's precondition
+- `CreateOption`, `OnConflict`, `KeyConflict`, `Resolution` (`Merge`, `Skip`), `ErrConflictTarget` — a create that merges a row that conflicts on the key or a declared unique constraint (`client.Schema.Unique`) into the existing row, or leaves it; an empty target or another resolution is `ErrConflictTarget` before anything is sent. The server refuses an undeclared target or `Merge` on a resource that serves no update (`client.CodeInvalidListParam`), a target that reaches past the tenant (`client.CodeConflictTargetUnscoped`) and one holding a column it fills (`client.CodeConflictTargetFilled`)
 - `Key` — a row's key, a value per key column
 - `FacetParams[T]` — what a facets request of `T`'s rows counts
 - `Call`, `ErrCallHeader` — a request `Do` sends: its path, query, header fields and body; a `Header` naming `Accept` or `Content-Type`, which the call sets itself, is refused
@@ -290,7 +292,7 @@ Credentials are the transport's: `httpx.WithAuth` binds a provider to the API's 
 | `doc.go` | Package overview |
 | `api.go` | `Config`, `API`, `NewAPI`, `Call`, `ErrCallHeader`, `API.Do`, `API.Schemas`: the base URL, its validation, sending a request and reading its answer within the bound |
 | `client.go` | `Client`, `NewClient`, `ClientOption`, `WithSchemaName`, `FacetParams`: lists with the POST fallback and their projections (`ListInto`, `PagesInto`), the page walk, facets, the schema document, `Client.Do` |
-| `write.go` | `Client.Get`, `Client.Create`, `Client.CreateMany`, `Client.Replace`, `Client.Delete`, `Client.DeleteMany`, `Client.Restore`, `WriteOption`, `IfMatch`, `ErrNoETag`: a row's reads and writes, their preconditions and the header fields their answers carry |
+| `write.go` | `Client.Get`, `Client.Create`, `Client.CreateMany`, `Client.Replace`, `Client.Delete`, `Client.DeleteMany`, `Client.Restore`, `WriteOption`, `IfMatch`, `ErrNoETag`, `CreateOption`, `OnConflict`, `KeyConflict`, `Resolution`, `ErrConflictTarget`: a row's reads and writes, their preconditions, a create's conflict handling and the header fields their answers carry |
 | `patch.go` | `Key`, `Client.Patch`, `Client.PatchOps`, `Client.PatchMany`, `Client.PatchManyOps`: a row's or a batch's merge patch or JSON Patch; the `id[]` query of a batch |
 | `shape.go` | The members each answer must hold before it decodes: a row, a page, a create, patch or delete answer, a facets answer, a schema list |
 | `errors.go` | `ResponseError`, `SchemaResourceError` |

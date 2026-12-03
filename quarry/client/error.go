@@ -62,6 +62,8 @@ const (
 	CodeCheckViolated          Code = "E2100"
 	CodeNotFound               Code = "E2101"
 	CodePreferenceRefused      Code = "E2102"
+	CodeConflictTargetUnscoped Code = "E2103"
+	CodeConflictTargetFilled   Code = "E2104"
 	CodeInvalidGeoCoords       Code = "E2112"
 	CodeInvalidDistance        Code = "E2113"
 	CodeInvalidGeoPolygon      Code = "E2114"

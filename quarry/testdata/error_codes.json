@@ -200,6 +200,16 @@
     "message": "preference not applied"
   },
   {
+    "code": "E2103",
+    "status": 422,
+    "message": "conflict target not scoped to the tenant"
+  },
+  {
+    "code": "E2104",
+    "status": 422,
+    "message": "conflict target holds a server-filled column"
+  },
+  {
     "code": "E2112",
     "status": 400,
     "message": "invalid geo coordinates"

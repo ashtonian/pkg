@@ -109,6 +109,10 @@ func (bareDatabase) Delete(context.Context, backend.DeleteRequest, backend.Delet
 	return ErrNoDatabase
 }
 
+func (bareDatabase) Atomic(context.Context, string, func(context.Context, backend.Executor) error) error {
+	return ErrNoDatabase
+}
+
 func (bareDatabase) Begin(context.Context, int) (backend.Tx, error) { return nil, ErrNoDatabase }
 
 func (bareDatabase) Attempts(context.Context, func(int) (bool, error)) error { return ErrNoDatabase }

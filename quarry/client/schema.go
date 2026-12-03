@@ -74,6 +74,19 @@ type Schema struct {
 	// server registered without a resource, whose writes it does not
 	// bound.
 	Write *WriteSchema `json:"write,omitempty"`
+	// Unique are the unique constraints the resource declares, in
+	// declaration order: the conflict targets a create may name
+	// (quarryclient.OnConflict) beside the key. Absent when it declares
+	// none.
+	Unique []UniqueSchema `json:"unique,omitempty"`
+}
+
+// UniqueSchema is a declared unique constraint: its name, and the members
+// a row holds its values in, in its column order. The tenant column,
+// which the server's scope fills, is none of them.
+type UniqueSchema struct {
+	Name   string   `json:"name"`
+	Fields []string `json:"fields"`
 }
 
 // WriteSchema is a resource's multi-row write bounds.

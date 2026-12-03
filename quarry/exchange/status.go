@@ -45,6 +45,8 @@ var statuses = map[string]int{ //nolint:gochecknoglobals // the status table, re
 	"E2100": 422, // a check constraint refuses the row
 	"E2101": 404, // no row with this key
 	"E2102": 400, // preference not applied
+	"E2103": 422, // the conflict target does not hold the tenant column
+	"E2104": 422, // the conflict target holds a column the server or the database fills
 	"E2112": 400, // invalid geo coordinates
 	"E2113": 400, // invalid distance value
 	"E2114": 400, // invalid geo polygon

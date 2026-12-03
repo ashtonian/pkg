@@ -509,7 +509,7 @@ func (r *routes[T]) create(ctx context.Context, req Request, scope quarry.Scope)
 	if err != nil {
 		return Response{}, err
 	}
-	err = noParameters(req, collectionTarget)
+	createOpts, err := r.createOptions(req)
 	if err != nil {
 		return Response{}, err
 	}
@@ -521,7 +521,11 @@ func (r *routes[T]) create(ctx context.Context, req Request, scope quarry.Scope)
 	if err != nil {
 		return Response{}, err
 	}
-	made, err := tagging(ctx, r.res, r.tagger, r.creating(rows, scope))
+	made, err := tagging(ctx, r.res, r.tagger, r.creating(rows, scope, createOpts))
+	if errors.Is(err, quarry.ErrConflictTarget) {
+		err = core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s declares no unique constraint %q", r.res.Table(), req.Query.Get(onConflictParam)),
+			core.WithParameter(onConflictParam), core.WithCause(err))
+	}
 	if err != nil {
 		return Response{}, err
 	}
@@ -533,16 +537,78 @@ func (r *routes[T]) create(ctx context.Context, req Request, scope quarry.Scope)
 	return created, nil
 }
 
-// creating is the write a create runs: rows created under scope, with the
-// ETag of the one row a create of one leaves.
-func (r *routes[T]) creating(rows []*quarry.CreateRequest, scope quarry.Scope) func(ctx context.Context, in *quarry.Resource[T]) (tagged[quarry.CreateResult[T]], error) {
+// The parameters a create reads: on_conflict names the conflict target, a
+// declared unique constraint or keyConflictTarget for the key, and
+// resolution what the create does with a row that conflicts on it.
+const (
+	onConflictParam   = "on_conflict"
+	resolutionParam   = "resolution"
+	keyConflictTarget = quarry.KeyConflict
+	resolutionMerge   = "merge"
+	resolutionSkip    = "skip"
+)
+
+// createOptions are the options a create's parameters name: OnConflict of
+// on_conflict's target, resolved as resolution says, merge or skip, each
+// named once and together. A merge writes the existing row as a patch
+// does, so it needs the update operation. Any other parameter, value or
+// combination is E2067, before anything runs.
+func (r *routes[T]) createOptions(req Request) ([]quarry.CreateOption, error) {
+	for _, name := range slices.Sorted(maps.Keys(req.Query)) {
+		if name != onConflictParam && name != resolutionParam {
+			err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s %s reads no %q parameter, only %s and %s", req.Method, collectionTarget, name, onConflictParam, resolutionParam),
+				core.WithParameter(name))
+			return nil, err
+		}
+	}
+	targets := req.Query[onConflictParam]
+	resolutions := req.Query[resolutionParam]
+	if len(targets) == 0 && len(resolutions) == 0 {
+		return nil, nil
+	}
+	if len(targets) != 1 || targets[0] == "" {
+		err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s names one conflict target: a unique constraint's name, or %s for the key", onConflictParam, keyConflictTarget),
+			core.WithParameter(onConflictParam))
+		return nil, err
+	}
+	if len(resolutions) != 1 {
+		err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s names one resolution, %s or %s, beside %s", resolutionParam, resolutionMerge, resolutionSkip, onConflictParam),
+			core.WithParameter(resolutionParam))
+		return nil, err
+	}
+	var resolution quarry.ConflictResolution
+	switch resolutions[0] {
+	case resolutionSkip:
+		resolution = quarry.SkipExisting()
+	case resolutionMerge:
+		if !r.serves[quarry.OperationUpdate] {
+			err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s serves no update, which a merge into an existing row is", r.res.Table()),
+				core.WithParameter(resolutionParam))
+			return nil, err
+		}
+		resolution = quarry.MergeExisting()
+	default:
+		err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s is %s or %s, not %q", resolutionParam, resolutionMerge, resolutionSkip, resolutions[0]),
+			core.WithParameter(resolutionParam))
+		return nil, err
+	}
+	onConflict := quarry.OnConflict(targets[0], resolution)
+	opts := []quarry.CreateOption{onConflict}
+	return opts, nil
+}
+
+// creating is the write a create runs: rows created under scope with
+// opts, with the ETag of the one row a write of one leaves, created,
+// merged into or left as it stood.
+func (r *routes[T]) creating(rows []*quarry.CreateRequest, scope quarry.Scope, opts []quarry.CreateOption) func(ctx context.Context, in *quarry.Resource[T]) (tagged[quarry.CreateResult[T]], error) {
 	write := func(ctx context.Context, in *quarry.Resource[T]) (tagged[quarry.CreateResult[T]], error) {
-		made, err := in.Create(ctx, rows, scope)
-		if err != nil || len(made.Created) != 1 {
+		made, err := in.Create(ctx, rows, scope, opts...)
+		written := slices.Concat(made.Created, made.Updated, made.Existing)
+		if err != nil || len(written) != 1 {
 			result := tagged[quarry.CreateResult[T]]{result: made}
 			return result, err
 		}
-		etag, err := Tag(ctx, in, scope, r.tagger, made.Created[0])
+		etag, err := Tag(ctx, in, scope, r.tagger, written[0])
 		result := tagged[quarry.CreateResult[T]]{result: made, etag: etag}
 		return result, err
 	}

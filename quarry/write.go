@@ -58,7 +58,10 @@ func (c *writeConfig) stamp(s callStamp) {
 	c.stamps = append(c.stamps, s)
 }
 
-type createConfig struct{ writeConfig }
+type createConfig struct {
+	writeConfig
+	conflict *conflictOption
+}
 
 type updateConfig struct {
 	writeConfig
@@ -78,10 +81,19 @@ func (o writeOption) applyCreate(c *createConfig) { o(&c.writeConfig) }
 func (o writeOption) applyUpdate(c *updateConfig) { o(&c.writeConfig) }
 func (o writeOption) applyDelete(c *deleteConfig) { o(&c.writeConfig) }
 
+// createOption is an option only a create takes.
+type createOption func(*createConfig)
+
+func (o createOption) applyCreate(c *createConfig) { o(c) }
+
 // updateOption is an option only an update takes.
 type updateOption func(*updateConfig)
 
 func (o updateOption) applyUpdate(c *updateConfig) { o(c) }
+
+// applyUpdate makes c, a configuration composed in full, an option: an
+// update a create composes runs under it as it stands.
+func (c updateConfig) applyUpdate(to *updateConfig) { *to = c }
 
 // Stamp sets column to at on every row the write writes: an update's
 // rows whose columns it writes, and a soft delete's rows; a hard delete

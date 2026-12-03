@@ -78,6 +78,32 @@ func createShape(data []byte) (string, error) {
 	return lacks, err
 }
 
+// upsertShape is the answer of a create that names a conflict target:
+// created, updated and existing arrays, and an indexes object of an
+// array each.
+func upsertShape(data []byte) (string, error) {
+	var answer struct {
+		Created  kind `json:"created"`
+		Updated  kind `json:"updated"`
+		Existing kind `json:"existing"`
+		Indexes  *struct {
+			Created  kind `json:"created"`
+			Updated  kind `json:"updated"`
+			Existing kind `json:"existing"`
+		} `json:"indexes"`
+	}
+	err := json.Unmarshal(data, &answer)
+	switch {
+	case err != nil:
+		return "", err
+	case answer.Created != '[' || answer.Updated != '[' || answer.Existing != '[':
+		return "the create answer has no created, updated and existing arrays", nil
+	case answer.Indexes == nil || answer.Indexes.Created != '[' || answer.Indexes.Updated != '[' || answer.Indexes.Existing != '[':
+		return "the create answer has no indexes of its rows", nil
+	}
+	return "", nil
+}
+
 // deleteShape is a delete's answer: a deleted array, which an answer that
 // deleted nothing holds empty.
 func deleteShape(data []byte) (string, error) {

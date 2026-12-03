@@ -70,19 +70,27 @@ func evaluated(req Request, h ResponseHeader, etag string, answer Response) Resp
 }
 
 // Created answers a create: 201 with {"created": [...]} (client.CreateAnswer),
-// and for one row its Location, location, and its ETag, etag, each when
-// not "". Under Prefer: return=minimal it is 201 with no body, the
-// Location and ETag still sent. A create of no rows, an empty batch, made
-// nothing, which 201 would claim it did (RFC 9110 §15.3.2): it is 200
-// with {"created": []}, or 204 under return=minimal.
+// and for one row its ETag, etag, and when it created it its Location,
+// location, each when not "". A create that names a conflict target
+// (quarry.OnConflict, its result's Indexes set) answers {"created",
+// "updated", "existing", "indexes"}, and is
+// 201 only when it created every row it names: one that merged into or
+// left an existing row created none of it, so it is 200. Under Prefer:
+// return=minimal a 201 has no body and a 200 is 204, the Location and ETag
+// still sent. A create of no rows, an empty batch, made nothing, which 201
+// would claim it did (RFC 9110 §15.3.2): it is 200 with {"created": []},
+// or 204 under return=minimal.
 func Created[T any](req Request, res quarry.CreateResult[T], location, etag string) Response {
 	h, p := answerHeader(req, true)
-	if len(res.Created) == 1 {
-		h.Location = location
+	rows := len(res.Created) + len(res.Updated) + len(res.Existing)
+	if rows == 1 {
 		h.ETag = etag
 	}
+	if rows == 1 && len(res.Created) == 1 {
+		h.Location = location
+	}
 	status := statusCreated
-	if len(res.Created) == 0 {
+	if len(res.Created) == 0 || len(res.Created) < rows {
 		status = statusOK
 	}
 	if p.minimal {
@@ -93,6 +101,10 @@ func Created[T any](req Request, res quarry.CreateResult[T], location, etag stri
 		return minimal
 	}
 	body := client.CreateAnswer[T]{Created: res.Created}
+	if res.Indexes != nil {
+		body.Updated, body.Existing = res.Updated, res.Existing
+		body.Indexes = &client.CreateIndexes{Created: res.Indexes.Created, Updated: res.Indexes.Updated, Existing: res.Indexes.Existing}
+	}
 	created := Response{Status: status, Header: h, Body: body}
 	return created
 }

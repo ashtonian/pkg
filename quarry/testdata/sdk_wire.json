@@ -461,6 +461,177 @@
         }
       }
     },
+    "create_upsert": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_items",
+        "query": {
+          "on_conflict": [
+            "$key"
+          ],
+          "resolution": [
+            "merge"
+          ]
+        },
+        "content_type": "application/json",
+        "body": [
+          {
+            "id": "g",
+            "name": "bravo",
+            "labels": {}
+          },
+          {
+            "id": "i",
+            "name": "echo",
+            "labels": {}
+          },
+          {
+            "id": "h",
+            "name": "delta",
+            "labels": {}
+          }
+        ]
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "created": [
+            {
+              "id": "i",
+              "name": "echo",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ],
+          "updated": [
+            {
+              "id": "h",
+              "name": "delta",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ],
+          "existing": [
+            {
+              "id": "g",
+              "name": "bravo",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ],
+          "indexes": {
+            "created": [
+              1
+            ],
+            "updated": [
+              2
+            ],
+            "existing": [
+              0
+            ]
+          }
+        }
+      }
+    },
+    "create_upsert_created": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_items",
+        "query": {
+          "on_conflict": [
+            "$key"
+          ],
+          "resolution": [
+            "merge"
+          ]
+        },
+        "content_type": "application/json",
+        "body": {
+          "id": "j",
+          "name": "alpha",
+          "labels": {}
+        }
+      },
+      "response": {
+        "status": 201,
+        "header": {
+          "ETag": "\"qkpnIzH6ZeU5psz8Ay8wIA\"",
+          "Location": "/wire_items/j",
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "created": [
+            {
+              "id": "j",
+              "name": "alpha",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ],
+          "updated": [],
+          "existing": [],
+          "indexes": {
+            "created": [
+              0
+            ],
+            "updated": [],
+            "existing": []
+          }
+        }
+      }
+    },
+    "create_upsert_existing": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_items",
+        "query": {
+          "on_conflict": [
+            "$key"
+          ],
+          "resolution": [
+            "skip"
+          ]
+        },
+        "content_type": "application/json",
+        "body": {
+          "id": "h",
+          "name": "echo",
+          "labels": {}
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "ETag": "\"D1ICspxN6C_8qPv7fRuE1Q\"",
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "created": [],
+          "updated": [],
+          "existing": [
+            {
+              "id": "h",
+              "name": "delta",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ],
+          "indexes": {
+            "created": [],
+            "updated": [],
+            "existing": [
+              0
+            ]
+          }
+        }
+      }
+    },
     "delete": {
       "request": {
         "method": "DELETE",

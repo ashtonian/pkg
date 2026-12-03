@@ -23,9 +23,10 @@ type paramItem struct {
 	DeletedAt *time.Time `json:"-"    db:"deleted_at"`
 }
 
-// A write reads no query parameter but a batch's id[], so each refuses
-// any other with E2067 before it reads its body or reaches the database: a
-// filter meant to narrow it would otherwise be ignored.
+// A write reads no query parameter but a batch's id[] and a create's
+// on_conflict and resolution, so each refuses any other with E2067 before
+// it reads its body or reaches the database: a filter meant to narrow it
+// would otherwise be ignored.
 func TestRoutes_AWriteRefusesAParameterItDoesNotRead(t *testing.T) {
 	items, err := quarry.New[paramItem](onSQLite, "param_items", quarry.DeletedColumn("deleted_at"))
 	require.NoError(t, err)
@@ -38,7 +39,7 @@ func TestRoutes_AWriteRefusesAParameterItDoesNotRead(t *testing.T) {
 		body         string
 		refusal      string
 	}{
-		{http.MethodPost, "", nil, `{"id":"i1","name":"a"}`, `POST {collection} reads no "filter" parameter`},
+		{http.MethodPost, "", nil, `{"id":"i1","name":"a"}`, `POST {collection} reads no "filter" parameter, only on_conflict and resolution`},
 		{http.MethodPut, "{id}", []string{"i1"}, `{"name":"a"}`, `PUT {item} reads no "filter" parameter`},
 		{http.MethodPatch, "{id}", []string{"i1"}, `{"name":"a"}`, `PATCH {item} reads no "filter" parameter`},
 		{http.MethodPatch, "", nil, `{"name":"a"}`, `PATCH {collection} reads no "filter" parameter, only id[]`},

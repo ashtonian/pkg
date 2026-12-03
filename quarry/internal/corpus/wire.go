@@ -535,7 +535,7 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 	wantStatus := map[string]int{
 		"error": http.StatusUnprocessableEntity, "schema_not_found": http.StatusNotFound, "schema_not_modified": http.StatusNotModified,
 		"get_not_modified": http.StatusNotModified, "get_not_found": http.StatusNotFound,
-		"create": http.StatusCreated, "create_many": http.StatusCreated, "create_conflict": http.StatusConflict,
+		"create": http.StatusCreated, "create_many": http.StatusCreated, "create_conflict": http.StatusConflict, "create_upsert_created": http.StatusCreated,
 		"replace_stale": http.StatusPreconditionFailed, "patch_minimal": http.StatusNoContent, "preference_refused": http.StatusBadRequest,
 	}
 	for name, call := range wire.Exchanges {
@@ -547,7 +547,7 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 		require.Contains(t, call.Response.Header["Vary"], "Prefer", "%s: every answer varies by Prefer", name)
 	}
 	require.Equal(t, []string{
-		"create", "create_conflict", "create_many", "delete", "delete_composite_key", "delete_many", "error", "facets", "facets_post",
+		"create", "create_conflict", "create_many", "create_upsert", "create_upsert_created", "create_upsert_existing", "delete", "delete_composite_key", "delete_many", "error", "facets", "facets_post",
 		"get", "get_expanded", "get_masked", "get_not_found", "get_not_modified", "list_backward", "list_empty", "list_estimated", "list_expanded", "list_expanded_post",
 		"list_masked", "list_post", "list_total", "list_view", "patch", "patch_composite_key", "patch_many", "patch_minimal",
 		"preference_refused", "replace", "replace_stale", "restore_composite_key", "schema", "schema_not_found", "schema_not_modified",
@@ -592,7 +592,10 @@ func requireDistinctRequests(t *testing.T, wire sdkWire) {
 
 // recordWireWrites records the reads and writes of one row the contract
 // adds, into exchanges: a get, tagged, by its ETag, under a mask, and with
-// its relations' keys and rows (cut at their caps); a create of one row and of two, and of a key held already; a replace
+// its relations' keys and rows (cut at their caps); a create of one row
+// and of two, of a key held already, of three that merge on the key
+// (on_conflict), one left, one created and one changed, and of one row
+// left and one created on the key; a replace
 // guarded by the create's ETag, and again by that stale tag; a patch under
 // return=minimal and a preference refused under handling=strict; deletes
 // of one row and of the rows id[] names, then a get of the deleted row;
@@ -636,6 +639,30 @@ func recordWireWrites(rec *wireRecorder) {
 		Method: http.MethodPost, Path: "/wire_items", ContentType: "application/json",
 		Body: json.RawMessage(`{"id":"f","name":"delta","labels":{}}`),
 	})
+	rec.record("create_upsert", exchangetest.Request{
+		Method: http.MethodPost, Path: "/wire_items", ContentType: "application/json",
+		Query: url.Values{"on_conflict": {quarry.KeyConflict}, "resolution": {"merge"}},
+		Body:  json.RawMessage(`[{"id":"g","name":"bravo","labels":{}},{"id":"i","name":"echo","labels":{}},{"id":"h","name":"delta","labels":{}}]`),
+	})
+	var upserted client.CreateAnswer[wireItem]
+	require.NoError(t, json.Unmarshal(exchanges["create_upsert"].Response.Body, &upserted))
+	require.Equal(t, &client.CreateIndexes{Created: []int{1}, Updated: []int{2}, Existing: []int{0}}, upserted.Indexes,
+		"g is left as it stands, i created and h renamed")
+	require.Empty(t, exchanges["create_upsert"].Response.Header["Location"], "a batch names no one row")
+	rec.record("create_upsert_existing", exchangetest.Request{
+		Method: http.MethodPost, Path: "/wire_items", ContentType: "application/json",
+		Query: url.Values{"on_conflict": {quarry.KeyConflict}, "resolution": {"skip"}},
+		Body:  json.RawMessage(`{"id":"h","name":"echo","labels":{}}`),
+	})
+	require.NotEmpty(t, exchanges["create_upsert_existing"].Response.Header["ETag"], "one row's answer carries its tag, whatever its outcome")
+	require.Empty(t, exchanges["create_upsert_existing"].Response.Header["Location"], "a row left as it stood was not created")
+	rec.record("create_upsert_created", exchangetest.Request{
+		Method: http.MethodPost, Path: "/wire_items", ContentType: "application/json",
+		Query: url.Values{"on_conflict": {quarry.KeyConflict}, "resolution": {"merge"}},
+		Body:  json.RawMessage(`{"id":"j","name":"alpha","labels":{}}`),
+	})
+	require.NotEmpty(t, exchanges["create_upsert_created"].Response.Header["ETag"])
+	require.Equal(t, "/wire_items/j", exchanges["create_upsert_created"].Response.Header["Location"])
 
 	replaced := json.RawMessage(`{"id":"f","name":"bravo","labels":{"env":"dev"},"unit/si~v":"kg"}`)
 	rec.record("replace", exchangetest.Request{

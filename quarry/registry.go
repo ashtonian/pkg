@@ -97,6 +97,10 @@ type documentWrites struct {
 	defaultedColumns map[string]bool
 	// maxRows is the most rows one multi-row write names (Limits.MaxRows).
 	maxRows int
+	// uniques are the declared unique constraints (Unique), and tenant the
+	// tenant column, which the document's list of them leaves out.
+	uniques []uniqueConstraint
+	tenant  string
 }
 
 // NewSchemaRegistry creates a registry; opts configure the generator
@@ -424,6 +428,19 @@ type SchemaResponse struct {
 	// registered without a resource (Register), whose writes it does not
 	// bound.
 	Write *WriteSchemaResponse `json:"write,omitempty"`
+	// Unique are the unique constraints the resource declares (Unique),
+	// in their declaration order: the conflict targets a create may name
+	// (OnConflict, on_conflict) beside the key ("$key"). Absent when it
+	// declares none.
+	Unique []UniqueSchemaResponse `json:"unique,omitempty"`
+}
+
+// UniqueSchemaResponse is the JSON representation of a unique constraint
+// (Unique): its name, and the members a row holds its values in, in its
+// column order. The tenant column, which the scope fills, is none.
+type UniqueSchemaResponse struct {
+	Name   string   `json:"name"`
+	Fields []string `json:"fields"`
 }
 
 // WriteSchemaResponse is the JSON representation of a resource's
@@ -836,6 +853,7 @@ func (e registryEntry) response() *SchemaResponse {
 	resp.Replace = e.replaceBody()
 	if e.writes != nil {
 		resp.Write = &WriteSchemaResponse{MaxRows: e.writes.maxRows}
+		resp.Unique = e.uniqueResponses()
 	}
 	if e.sort != nil {
 		resp.Sort = sortSchemaToResponse(e.sort)
@@ -844,6 +862,34 @@ func (e registryEntry) response() *SchemaResponse {
 		resp.Search = searchSchemaToResponse(e.search)
 	}
 	return resp
+}
+
+// uniqueResponses are the entry's unique constraints as the schema
+// document lists them, each column by the member that holds it; nil for
+// none.
+func (e registryEntry) uniqueResponses() []UniqueSchemaResponse {
+	if len(e.writes.uniques) == 0 {
+		return nil
+	}
+	members := make(map[string]string, len(e.mask))
+	for _, f := range e.mask {
+		if f.member != "" && f.column != "" {
+			members[f.column] = f.member
+		}
+	}
+	uniques := make([]UniqueSchemaResponse, len(e.writes.uniques))
+	for i, u := range e.writes.uniques {
+		fields := []string{}
+		for _, column := range u.columns {
+			member, held := members[column]
+			if column == e.writes.tenant || !held {
+				continue
+			}
+			fields = append(fields, member)
+		}
+		uniques[i] = UniqueSchemaResponse{Name: u.name, Fields: fields}
+	}
+	return uniques
 }
 
 // filterSchemaToResponse lists the fields a request filter may name
