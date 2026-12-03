@@ -29,15 +29,18 @@ export class FirstParentPlugin extends ManifestPlugin {
 
   // release-please calls preconfigure with each path's commits, then for each
   // path hands processCommits its own parse of them. processCommits is not
-  // told the path, so the parse identifies it. A merge whose title
-  // release-please lists nothing for is handed to it as that title:
-  // release-please parses the same commitsByPath after every preconfigure,
-  // so it lists the title itself, with the merge's files, in each path the
-  // merge reaches, and the plugins after this one see it too.
+  // told the path, so the parse identifies it. release-please parses the same
+  // commitsByPath after every preconfigure, so what this one lists there is
+  // what each path's parse holds, and the plugins after this one see it too.
+  // A merge whose title release-please lists nothing for is handed to it as
+  // that title, which it lists with the merge's files in each path the merge
+  // reaches; and each path lists its own branch commits that release-please
+  // did not (unlisted).
   async preconfigure(strategiesByPath, commitsByPath) {
     this.pathsOf = new Map();
     for (const [path, commits] of Object.entries(commitsByPath)) {
-      const read = commits.map(commit => (this.titleOf.has(commit.sha) ? { ...commit, message: this.titleOf.get(commit.sha) } : commit));
+      const titled = commits.map(commit => (this.titleOf.has(commit.sha) ? { ...commit, message: this.titleOf.get(commit.sha) } : commit));
+      const read = [...titled, ...this.unlisted(titled, path)];
       commitsByPath[path] = read;
       const key = listKey(parseConventionalCommits(read, quiet));
       this.pathsOf.set(key, [...(this.pathsOf.get(key) ?? []), path]);
@@ -53,7 +56,7 @@ export class FirstParentPlugin extends ManifestPlugin {
     if (paths === undefined && commits.length > 0) {
       this.warnOnce(`${FIRST_PARENT}: no release path has these commits; each merge counts at least as its subject`);
     }
-    const all = this.sinceStart([...commits, ...this.unlisted(commits, paths ?? [])], paths ?? []);
+    const all = this.sinceStart(commits, paths ?? []);
     const kept = firstParentCommits(all, this.history, {
       headerOf: this.headerOf,
       rank: this.rank,
@@ -64,22 +67,23 @@ export class FirstParentPlugin extends ManifestPlugin {
     return escapeNotes(kept);
   }
 
-  // unlisted parses, as release-please does, each branch commit of a merge
-  // listed here that touches paths but release-please did not list.
-  // release-please cuts a path's commits at its last release in history
-  // (date) order, so a branch commit older than that release never reaches
-  // it, though its merge came after. Paths sharing a parse cannot be told
-  // apart, so only a commit touching each of them is read.
-  unlisted(commits, paths) {
-    if (paths.length === 0) return [];
+  // unlisted returns, as release-please lists commits, each branch commit of
+  // a merge in commits that touches path but that release-please did not
+  // list. release-please cuts a path's commits at its last release in
+  // history (date) order, so a branch commit older than that release never
+  // reaches it, though its merge came after. Read here, where the path is
+  // known, each path holds the branch commits that touch it; paths whose
+  // parses still match hold the same ones.
+  unlisted(commits, path) {
     const { branchCommits = new Map() } = this.history;
+    const touching = this.touching.get(path) ?? new Set();
     const listed = new Set(commits.map(commit => commit.sha));
     const read = [];
     for (const merge of listed) {
       for (const sha of this.branches.get(merge)?.shas ?? []) {
-        if (listed.has(sha) || !paths.every(path => this.touching.get(path)?.has(sha))) continue;
+        if (listed.has(sha) || !touching.has(sha)) continue;
         const { message, files } = branchCommits.get(sha);
-        read.push(...parseConventionalCommits([{ sha, message, files }], quiet));
+        read.push({ sha, message, files });
       }
     }
     return read;

@@ -384,25 +384,36 @@ test("a branch commit touching only a path's exclude-paths leaves it complete", 
   assert.deepEqual([kept.quarry[0].type, kept.quarry[0].breaking], ['test', false]);
 });
 
-// Two paths with the same commits share a parse, so the merge must be
-// complete in both, and an unlisted branch commit counts only when it touches
-// both: one touching only quarry/sdk leaves quarry/sdk incomplete.
-test('paths with the same commits count a merge as complete only when it is in each', async () => {
+// release-please cuts each path's commits at its last release, so two paths
+// whose branch commits all predate it list the same merge alone. Each counts
+// the branch commits that touch it: a breaking one touching only quarry/sdk
+// gives quarry/sdk its note, and quarry, where the branch only added a test,
+// a test entry. A commit release-please cannot parse leaves no trace in a
+// parse, so paths whose parses then match still share one, and the merge is
+// incomplete in both: each keeps its subject as a floor.
+test('paths listing the same merge each count the branch commits that touch them', async () => {
   const subject = 'feat(quarry)!: stream rows (#9)';
   const cases = [
-    { name: 'unparseable', other: ['b0', 'wip', ['quarry/sdk/c.go']] },
-    { name: 'older than the release', other: ['b0', 'fix(quarry/sdk): close streams\n\nBREAKING CHANGE: Close returns an error.', ['quarry/sdk/c.go']] },
+    {
+      name: 'older than the release',
+      other: ['b0', 'fix(quarry/sdk): close streams\n\nBREAKING CHANGE: Close returns an error.', ['quarry/sdk/c.go']],
+      want: { quarry: ['test', false, []], 'quarry/sdk': ['fix', true, ['Close returns an error.']] },
+    },
+    {
+      name: 'unparseable',
+      other: ['b0', 'wip', ['quarry/sdk/c.go']],
+      want: { quarry: ['feat', true, ['stream rows (#9)']], 'quarry/sdk': ['feat', true, ['stream rows (#9)']] },
+    },
   ];
   for (const tc of cases) {
     const branch = [['b1', 'test(quarry): cover streaming', ['quarry/a_test.go', 'quarry/sdk/b_test.go']], tc.other, ['b2', 'feat!: x', ['x/y.go']]];
-    const listed = raw(subject, branch, ['b1']);
+    const listed = raw(subject, branch, []);
 
     const kept = await runPaths(landedBatch(subject, branch), { quarry: listed, 'quarry/sdk': listed });
 
-    for (const path of ['quarry', 'quarry/sdk']) {
+    for (const [path, want] of Object.entries(tc.want)) {
       const [header] = kept[path];
-      assert.deepEqual([header.type, header.breaking], ['feat', true], `${tc.name}: ${path}`);
-      assert.deepEqual(header.notes.map(n => n.text), ['stream rows (#9)'], `${tc.name}: ${path} takes no note from quarry/sdk alone`);
+      assert.deepEqual([header.type, header.breaking, header.notes.map(n => n.text)], want, `${tc.name}: ${path}`);
     }
   }
 });
