@@ -3,11 +3,18 @@
 package client
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"go/ast"
 	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
+	"io"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -55,7 +62,10 @@ func TestCond_TheCompilerHoldsEachConditionToItsRow(t *testing.T) {
 
 // newSnippetChecker parses this package's sources once and returns a check
 // that type-checks them with a function holding a snippet, returning the
-// first error. The standard library is imported from source, once.
+// first error. Imports are read from the export data go list builds, once:
+// the source importer finds the standard library through runtime.GOROOT,
+// which a test binary built with -trimpath, as the release checks build it,
+// reports empty unless GOROOT is set.
 func newSnippetChecker(t *testing.T) func(snippet string) error {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -70,7 +80,17 @@ func newSnippetChecker(t *testing.T) func(snippet string) error {
 		must(t, err)
 		files = append(files, file)
 	}
-	conf := types.Config{Importer: importer.ForCompiler(fset, "source", nil)}
+	exports := exportData(t)
+	imports := importer.ForCompiler(fset, "gc", func(path string) (io.ReadCloser, error) {
+		export, ok := exports[path]
+		if !ok {
+			err := fmt.Errorf("no export data for %s", path)
+			return nil, err
+		}
+		file, err := os.Open(export)
+		return file, err
+	})
+	conf := types.Config{Importer: imports}
 	check := func(snippet string) error {
 		src := "package client\n\ntype (\n\trow   struct{}\n\tother struct{}\n)\n\nfunc _() {\n\t" + snippet + "\n}\n"
 		file, err := parser.ParseFile(fset, "snippet.go", src, 0)
@@ -82,4 +102,32 @@ func newSnippetChecker(t *testing.T) func(snippet string) error {
 		return err
 	}
 	return check
+}
+
+// exportData is the export data file of each package this one imports,
+// directly or not, by import path. go test puts its own go command first on
+// PATH.
+func exportData(t *testing.T) map[string]string {
+	t.Helper()
+	args := []string{"list", "-export", "-deps", "-json=ImportPath,Export", "."}
+	out, err := exec.CommandContext(t.Context(), "go", args...).Output()
+	exitErr, exited := errors.AsType[*exec.ExitError](err)
+	if exited {
+		t.Fatalf("go %s: %v: %s", strings.Join(args, " "), err, exitErr.Stderr)
+	}
+	must(t, err, "go", args)
+	exports := make(map[string]string)
+	dec := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var listed struct{ ImportPath, Export string }
+		err := dec.Decode(&listed)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		must(t, err, "decoding go list's output")
+		if listed.Export != "" {
+			exports[listed.ImportPath] = listed.Export
+		}
+	}
+	return exports
 }
