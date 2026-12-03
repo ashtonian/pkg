@@ -1265,7 +1265,7 @@ func TestBuildList_GovernedRelationsFollowTheRow(t *testing.T) {
 			assert.Contains(t, plan.Page.SQL, want)
 		}
 		assert.Contains(t, plan.Facets.SQL, `"documents"."tenant_id" AS __owner_tenant`)
-		assert.Contains(t, plan.Facets.SQL, `"j"."tenant_id" = base.__owner_tenant`)
+		assert.Contains(t, plan.Facets.SQL, `"j"."tenant_id" = quarry__base.__owner_tenant`)
 		bound := 0
 		for _, arg := range plan.Page.Args {
 			if arg == "A" {

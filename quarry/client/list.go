@@ -139,9 +139,10 @@ func (p ListParams[T]) Values() (url.Values, error) {
 // Body encodes p as a list body: the JSON document a server reads from a
 // POST (quarry's Resource.ParseListBody), for a request too large for a URL.
 // Its members are the query parameters Values sets, with the filter as a
-// document and the name lists as arrays, each of ExpandFields under its
-// parameter's name (fields[relation]); zero members are left out, and
-// NoRows is page_size 0. It fails as Values does.
+// document and the name lists as arrays of the names the query lists
+// (wireNames), each of ExpandFields under its parameter's name
+// (fields[relation]); zero members are left out, and NoRows is page_size
+// 0. It fails as Values does.
 func (p ListParams[T]) Body() ([]byte, error) {
 	if p.NoRows && p.PageSize != 0 {
 		return nil, ErrRowsAndNoRows
@@ -173,7 +174,7 @@ func (p ListParams[T]) Body() ([]byte, error) {
 		b.PageSize = &size
 	}
 	b.IncludeTotal, b.IncludeDeleted, b.Search = p.IncludeTotal, p.IncludeDeleted, p.Search
-	b.Facets, b.Include, b.Fields, b.Expand = p.Facets, p.Include, p.Fields, p.Expand
+	b.Facets, b.Include, b.Fields, b.Expand = wireNames(p.Facets), wireNames(p.Include), wireNames(p.Fields), wireNames(p.Expand)
 	doc, err := json.Marshal(b)
 	if err != nil || len(p.ExpandFields) == 0 {
 		return doc, err
@@ -189,7 +190,7 @@ func (p ListParams[T]) Body() ([]byte, error) {
 		if len(fields) == 0 {
 			continue
 		}
-		mask, err := json.Marshal(fields)
+		mask, err := json.Marshal(wireNames(fields))
 		if err != nil {
 			err = fmt.Errorf("client: encode fields of %s: %w", relation, err)
 			return nil, err
@@ -198,6 +199,18 @@ func (p ListParams[T]) Body() ([]byte, error) {
 	}
 	body, marshalErr := json.Marshal(members)
 	return body, marshalErr
+}
+
+// wireNames are names as either transport carries them: each element split
+// at its commas, as the server splits a query's value, so Body names what
+// Values' query names and the transport a client picks by URL length
+// never changes the request.
+func wireNames(names []string) []string {
+	var out []string
+	for _, name := range names {
+		out = append(out, strings.Split(name, ",")...)
+	}
+	return out
 }
 
 func setNonEmpty(q url.Values, name, value string) {

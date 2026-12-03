@@ -107,6 +107,27 @@
       }
     },
     {
+      "name": "a share of two, one element listing both names",
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 200,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "children": 20,
+        "parent": 1,
+        "tags": 20
+      },
+      "expand": [
+        "children,tags"
+      ],
+      "page_size": 50,
+      "per_item": {
+        "children": 5,
+        "tags": 5
+      }
+    },
+    {
       "name": "each relation's own limit",
       "list": {
         "default_page_size": 50,
@@ -374,6 +395,28 @@
         "nope"
       ],
       "page_size": 1000,
+      "error": {
+        "code": "E2071",
+        "message": "expand field 'nope' does not exist",
+        "field": "nope"
+      }
+    },
+    {
+      "name": "a field of no name beside an expandable one in one element",
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 200,
+        "max_expand_rows": 500
+      },
+      "relations": {
+        "children": 20,
+        "parent": 1,
+        "tags": 20
+      },
+      "expand": [
+        "children, nope"
+      ],
+      "page_size": 50,
       "error": {
         "code": "E2071",
         "message": "expand field 'nope' does not exist",

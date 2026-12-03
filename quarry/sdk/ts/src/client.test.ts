@@ -1243,6 +1243,30 @@ describe("validation before sending", () => {
     expect(server.calls.filter((c) => c.url.pathname.endsWith("/schemas/wire_parts"))).toHaveLength(1);
   });
 
+  // The query joins a name list's elements by commas, which the server
+  // splits, so an element listing names apart by commas is those names;
+  // the body carries them split, so either transport is the same request.
+  it("reads an element listing names apart by commas as those names, on either transport", async () => {
+    const server = facetServer();
+    const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
+    const joined = { facets: ["name, name" as "name"], include: ["tags,"], fields: ["id,name"], expand: ["parts"], expandFields: { parts: ["state,id"] } };
+    await expect(items.list(joined)).resolves.toBeDefined();
+    await expect(items.list(joined, { method: "POST" })).resolves.toBeDefined();
+    for (const method of ["GET", "POST"] as const) {
+      await expect(items.list({ fields: ["id,nope"] }, { method })).rejects.toMatchObject({ code: "E2071", field: "nope" });
+      await expect(items.list({ expand: ["parts,nope"] }, { method })).rejects.toMatchObject({ code: "E2071", field: "nope" });
+      await expect(items.list({ expand: ["parts"], expandFields: { parts: ["state,name"] } }, { method })).rejects.toMatchObject({ code: "E2071", field: "name" });
+    }
+    const lists = server.calls.filter((c) => !c.url.pathname.includes("/schemas/"));
+    expect(lists.map((c) => c.method)).toEqual(["GET", "POST"]);
+    const [get, post] = lists;
+    const sent = { facets: ["name", " name"], include: ["tags", ""], fields: ["id", "name"], expand: ["parts"], "fields[parts]": ["state", "id"] };
+    expect(post?.body).toEqual(sent);
+    for (const [param, names] of Object.entries(sent)) {
+      expect(get?.url.searchParams.get(param)?.split(","), param).toEqual(names);
+    }
+  });
+
   it("refuses a search on a resource whose schema has no search", async () => {
     const server = facetServer();
     const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });

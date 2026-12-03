@@ -89,7 +89,9 @@ type WriteSchema struct {
 // the page's expanded rows where that is smaller, the share the server
 // gives it (MaxExpandRows shared evenly among p.Expand, over the page's
 // rows). Before the request is sent it answers the server's refusal of
-// p.Expand, an *Error without a Status, in the server's order: a name of
+// p.Expand, read as either transport carries it (an element "a,b" names a
+// and b, as its query does), an *Error without a Status, in the server's
+// order: a name of
 // no field (E2071) or of a field that is no expandable relation (E2083),
 // then a page too large to carry one row of each expansion per item
 // (E2067 on page_size). It counts neither p.ExpandFields nor p.Include: a
@@ -166,10 +168,11 @@ func (s *Schema) expandable(name string) error {
 }
 
 // listNames are the names a list parameter lists, as the server reads
-// them: each trimmed, blank and repeated ones dropped.
+// those a request carries (wireNames): each trimmed, blank and repeated
+// ones dropped.
 func listNames(names []string) []string {
 	var out []string
-	for _, name := range names {
+	for _, name := range wireNames(names) {
 		name = strings.TrimSpace(name)
 		if name != "" && !slices.Contains(out, name) {
 			out = append(out, name)

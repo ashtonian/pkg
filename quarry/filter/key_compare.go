@@ -254,7 +254,7 @@ func (s keySetOn) position(i int) []any {
 // keys bound as one parameter per column whatever their number. A column
 // and each key's value compare as a filter compares the column's type
 // (keyOperand): a decimal by value, a date by its calendar day. One column
-// compares `= ANY` its keys' canonical text, as `$in` does (pgSetParam);
+// compares `= ANY` its keys, bound as `$in` binds them (pgSetParam);
 // several read the keys back as rows of their columns alone
 // (keySetOn.pgRows), so each position takes its column's type and the key
 // index serves the semi-join.
@@ -350,29 +350,27 @@ func pgColumnTyped(d Dialect, table, column, param string, array bool) (string, 
 	return columnTyped, nil
 }
 
-// pgColumnArray is members, values of f, as one array literal (pgArray) of
-// their canonical text (core.CanonicalText), which a parameter typed as an
-// array of the column binds (pgColumnTyped, or the operand of `= ANY`):
-// the column's input reads each text whatever type stores the field (a
-// date in a text column), where pgx encodes a typed Go value only into its
-// own type's column.
+// pgColumnArray is members, values of f, as one array literal (pgTextArray)
+// of the texts f's scalar parameter binds them as (pgValueText), which a
+// parameter typed as an array of the column binds (pgColumnTyped, or the
+// operand of `= ANY`): the column's input reads each text whatever type
+// stores the field (a date in a text column), where pgx encodes a typed Go
+// value only into its own type's column, and reads a member as the value
+// an `$eq` of it compares. A float32 member is its value widened, as
+// float32 0.1 is the double 0.10000000149011612, not its shortest float32
+// text ("0.1"), which double precision reads as another number.
 func pgColumnArray(f *FieldSchema, members []any) (string, error) {
 	t := core.TypeInfo{Type: f.DataType, NumberKind: f.NumberKind}
-	texts := make([]string, len(members))
-	for i, v := range members {
-		text, err := core.CanonicalText(t, v)
-		if err != nil {
-			err = fmt.Errorf("field %s: %w", f.ExternalName, err)
-			return "", err
-		}
-		texts[i] = text
+	array, err := pgTextArray(t, members)
+	if err != nil {
+		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
+		return "", err
 	}
-	array := pgArray(texts)
 	return array, nil
 }
 
 // pgSetParam binds a set's members, values of f, as the array `= ANY`
-// compares f's operand with: their canonical text (pgColumnArray), which
+// compares f's operand with: their parameter texts (pgColumnArray), which
 // PostgreSQL types as an array of the operand's own type, so the column's
 // input reads each member whatever type stores the field (a date in a text
 // column), as a scalar comparison's canonical value is read. An interval's
