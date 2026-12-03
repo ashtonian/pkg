@@ -106,6 +106,13 @@ func (d CockroachDialect) catalogTable(table string) (map[string]core.CatalogCol
 	return columns, held
 }
 
+// catalogHolds reports whether the dialect's catalog holds table, which no
+// name a statement chooses for its own rows may take (statementNames).
+func (d CockroachDialect) catalogHolds(table string) bool {
+	_, held := d.catalogTable(table)
+	return held
+}
+
 // columnType is what the dialect's catalog declares of column of table,
 // for a render whose SQL depends on it: none for a column the table lacks,
 // which fails the statement that names it whatever it binds, and an error

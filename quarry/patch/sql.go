@@ -815,7 +815,9 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 
 // buildRelationPatchOp turns a parsed relation op into a RelationPatchOp.
 // The parser decided its value: a list of keys, at least one for an add or
-// remove (relationValue).
+// remove (relationValue). A key no store holds
+// (core.ErrIntegerBeyondStorage) is the request's E2077 naming the op's
+// path, on every provider before any pair changes.
 func buildRelationPatchOp(op *PatchOperation) (RelationPatchOp, error) {
 	verb, err := relationVerbFromOp(op.Op)
 	if err != nil {
@@ -829,6 +831,14 @@ func buildRelationPatchOp(op *PatchOperation) (RelationPatchOp, error) {
 		Schema: op.Schema.Relation,
 		Verb:   verb,
 		Values: values,
+	}
+	err = relationPatchOp.checkStored()
+	if errors.Is(err, core.ErrIntegerBeyondStorage) {
+		err = storageError(op.Path, err)
+		return RelationPatchOp{}, err
+	}
+	if err != nil {
+		return RelationPatchOp{}, err
 	}
 	return relationPatchOp, nil
 }

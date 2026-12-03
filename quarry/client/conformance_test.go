@@ -670,7 +670,9 @@ func buildClientRequests(t *testing.T) clientRequests {
 		"intersects_box": marshal(t, location.Intersects(box)),
 	}
 
-	// Every list parameter, on quarry's tests' widgets resource.
+	// Every list parameter, on quarry's tests' widgets resource. Fields
+	// lists its names in one element, as the query lists them, so the
+	// body the server reads carries them split.
 	name, rank := NewSortableText[widget]("name"), NewSortableOrdered[widget, int64]("rank")
 	params := ListParams[widget]{
 		Filter:         And(name.Eq("beta"), rank.Gte(1)),
@@ -682,7 +684,7 @@ func buildClientRequests(t *testing.T) clientRequests {
 		Search:         "b",
 		Facets:         []string{"name"},
 		Include:        []string{"tags"},
-		Fields:         []string{"id", "name"},
+		Fields:         []string{"id,name"},
 	}
 	q, err := params.Values()
 	must(t, err)

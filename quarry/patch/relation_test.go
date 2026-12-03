@@ -5,6 +5,7 @@ package patch_test
 import (
 	"database/sql"
 	"maps"
+	"math"
 	"reflect"
 	"strings"
 	"testing"
@@ -256,6 +257,32 @@ func TestRenderRelationOp_RefusesWhatItCannotRender(t *testing.T) {
 			_, err := patch.RenderRelationOp(op, d, []core.Key{{"w1"}}, patch.RenderRelationOpOptions{})
 			assert.Error(t, err, "%s on %s", name, d.Name())
 		}
+	}
+}
+
+// A target key above int64's range is one no store holds: the renderer
+// refuses it whatever the verb, and in the pairs a create writes, before
+// any dialect binds it.
+func TestRenderRelationOp_RefusesKeysBeyondStorage(t *testing.T) {
+	rel := &core.RelationSchema{JoinTable: "widget_tags", SourceColumns: []string{"widget_id"}, TargetColumns: []string{"tag_id"},
+		SourceTypes: []core.TypeInfo{{Type: core.FieldTypeString}}, TargetTypes: []core.TypeInfo{core.TypeOf(reflect.TypeFor[uint64]())}}
+	beyond := uint64(math.MaxInt64) + 1
+	dialects := []patch.RelationDialect{filter.PostgresDialect{}, filter.SQLiteDialect{}}
+	for _, verb := range []patch.RelationVerb{patch.RelationVerbReplace, patch.RelationVerbAdd, patch.RelationVerbRemove} {
+		op := patch.RelationPatchOp{Field: "tags", Schema: rel, Verb: verb, Values: []any{uint64(2), beyond}}
+		for _, d := range dialects {
+			t.Run(string(verb)+" on "+d.Name(), func(t *testing.T) {
+				_, err := patch.RenderRelationOp(op, d, []core.Key{{"w1"}}, patch.RenderRelationOpOptions{})
+				require.ErrorIs(t, err, core.ErrIntegerBeyondStorage)
+			})
+		}
+	}
+	pairs := patch.RelationPairs{Field: "tags", Schema: rel, Owners: []core.Key{{"w1"}}, Targets: [][]any{{beyond}}}
+	for _, d := range dialects {
+		t.Run("a create's pairs on "+d.Name(), func(t *testing.T) {
+			_, err := patch.RenderRelationPairs(pairs, d, patch.RenderRelationOpOptions{})
+			require.ErrorIs(t, err, core.ErrIntegerBeyondStorage)
+		})
 	}
 }
 

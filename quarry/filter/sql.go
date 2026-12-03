@@ -42,7 +42,7 @@ type Dialect interface {
 	Condition(field *FieldSchema, op FilterOperator, value any, bind func(any) string) (string, error)
 
 	// CTEMaterializeHint returns the dialect-specific hint string emitted
-	// after "WITH base AS" so the planner does not inline a CTE referenced
+	// after a facet query's "WITH quarry__base AS" so the planner does not inline a CTE referenced
 	// multiple times. Postgres returns " MATERIALIZED" (PG ≥ 12); SQLite
 	// returns "" (CTEs are always materialized).
 	//

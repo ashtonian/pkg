@@ -288,7 +288,7 @@ func TestRenderRelationOp_InsertsThroughTheDialect(t *testing.T) {
 	stmts, err = RenderRelationOp(RelationPatchOp{Field: "tags", Schema: rel, Verb: RelationVerbReplace, Values: []any{tag}}, providerDialect{}, []core.Key{{1}}, opts)
 	require.NoError(t, err)
 	require.Len(t, stmts, 2)
-	assert.Equal(t, `DELETE FROM "widget_tags" WHERE in(widget_tags.widget_id, ?1) AND "widget_tags"."tenant_id" = ?2 AND not_in(widget_tags.tag_id, ?3)`, stmts[0].SQL)
+	assert.Equal(t, `DELETE FROM "widget_tags" AS "pairs__" WHERE in(pairs__.widget_id, ?1) AND "pairs__"."tenant_id" = ?2 AND not_in(pairs__.tag_id, ?3)`, stmts[0].SQL)
 	assert.Equal(t, []any{1, tenant, 1}, stmts[0].Args)
 }
 

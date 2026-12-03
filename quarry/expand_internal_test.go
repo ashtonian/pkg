@@ -7,8 +7,11 @@ import (
 	"errors"
 	"flag"
 	"maps"
+	"net/url"
 	"os"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,8 +31,9 @@ type capItem struct {
 }
 
 // expandConformancePath records the server's verdict on a table of list
-// expansions, which quarry/client (Schema.ExpandPerItem) and the TypeScript
-// client (expandPerItem, validateExpand) read and must agree with.
+// expansions, each as the GET a client sends of it reads, which
+// quarry/client (Schema.ExpandPerItem) and the TypeScript client
+// (expandPerItem, validateExpand) read and must agree with.
 // Regenerate it after an intentional change to how a page's expanded rows
 // are shared:
 //
@@ -55,9 +59,10 @@ type expandRefusal struct {
 
 // expandCase is one case of expandConformancePath: a resource's list
 // bounds and has-many relations, each expandable under its ExpandLimit,
-// beside the key "id", a field that is no relation; a list's expansions
-// and page size, zero for the default; and the server's verdict, the rows
-// each expanded relation's items carry or the refusal.
+// beside the key "id", a field that is no relation; a list's expansions,
+// as a client's list parameters hold them, and page size, zero for the
+// default; and the server's verdict, the rows each expanded relation's
+// items carry or the refusal.
 type expandCase struct {
 	Name      string         `json:"name"`
 	List      expandList     `json:"list"`
@@ -69,8 +74,9 @@ type expandCase struct {
 }
 
 // expandInputs are the table's cases, at the extremes of both caps: page
-// size 1, the largest page size, fewer rows a page than items, and names
-// the server refuses before it shares the page's rows.
+// size 1, the largest page size, fewer rows a page than items, names the
+// server refuses before it shares the page's rows, and names one element
+// lists apart by commas, as the query a client sends lists every name.
 func expandInputs() []expandCase {
 	small := expandList{DefaultPageSize: 50, MaxPageSize: 200, MaxExpandRows: 500}
 	mixed := map[string]int{"children": 20, "parent": 1, "tags": 20}
@@ -86,6 +92,7 @@ func expandInputs() []expandCase {
 		{Name: "the default page size", List: small, Relations: mixed, Expand: []string{"children"}},
 		{Name: "the relation's limit below the share", List: small, Relations: mixed, Expand: []string{"children"}, PageSize: 10},
 		{Name: "a share of two, the names read as the server reads them", List: small, Relations: mixed, Expand: []string{" children ", "tags", "tags", ""}, PageSize: 50},
+		{Name: "a share of two, one element listing both names", List: small, Relations: mixed, Expand: []string{"children,tags"}, PageSize: 50},
 		{Name: "each relation's own limit", List: small, Relations: mixed, Expand: []string{"children", "parent"}, PageSize: 10},
 		{Name: "a page clamped to the maximum", List: small, Relations: mixed, Expand: []string{"children", "parent"}, PageSize: 1000},
 		{Name: "the largest page at one row an item", List: bounds(500, DefaultMaxExpandRows), Relations: one, Expand: []string{"a"}, PageSize: 500},
@@ -99,14 +106,16 @@ func expandInputs() []expandCase {
 		{Name: "a field of no name", List: small, Relations: mixed, Expand: []string{"children", "nope"}, PageSize: 50},
 		{Name: "a field that is no relation", List: small, Relations: mixed, Expand: []string{"children", "id"}, PageSize: 50},
 		{Name: "a refused name before a page too large", List: small, Relations: mixed, Expand: []string{"children", "parent", "nope"}, PageSize: 1000},
+		{Name: "a field of no name beside an expandable one in one element", List: small, Relations: mixed, Expand: []string{"children, nope"}, PageSize: 50},
 	}
 	return cases
 }
 
-// verdict is the server's answer to c's list: the rows each expanded
-// relation's items carry, or the Error its expansions are refused
-// with. Each item carries at most its relation's ExpandLimit, and the
-// page's items together at most MaxExpandRows over every relation it
+// verdict is the server's answer to the GET of c's list, its names joined
+// by commas in one expand parameter as the clients send them: the rows
+// each expanded relation's items carry, or the Error its expansions are
+// refused with. Each item carries at most its relation's ExpandLimit, and
+// the page's items together at most MaxExpandRows over every relation it
 // expands.
 func (c expandCase) verdict(t *testing.T) expandCase {
 	t.Helper()
@@ -122,7 +131,14 @@ func (c expandCase) verdict(t *testing.T) expandCase {
 	bound, err := model.Bind(p)
 	require.NoError(t, err)
 	owners := Of(bound, ownersDef)
-	req, err := owners.ParseListInput(ListInput{Expand: c.Expand, PageSize: c.PageSize})
+	query := url.Values{}
+	if len(c.Expand) > 0 {
+		query.Set(filter.ParamExpand, strings.Join(c.Expand, ","))
+	}
+	if c.PageSize != 0 {
+		query.Set(filter.ParamPageSize, strconv.Itoa(c.PageSize))
+	}
+	req, err := owners.ParseList(query)
 	if err != nil {
 		pe, ok := errors.AsType[*core.Error](err)
 		require.True(t, ok, "%s: refused with a server fault, not an Error: %v", c.Name, err)

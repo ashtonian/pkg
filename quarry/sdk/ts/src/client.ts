@@ -11,7 +11,7 @@ import { ApiError, type Payload, ResponseError, SchemaResourceError, SchemaValid
 import { encodeJSON, type JSONText } from "./core/json.js";
 import { hasProblemMembers, isProblemMediaType, isRecord, PROBLEM_MEDIA_TYPE, type Problem, readProblem } from "./core/problem.js";
 import type { ErrorBody, KeyValue, ListRequestOptions, RequestOptions, ResourceKey, ResourceSendOptions, SendOptions, WriteRequestOptions } from "./core/types.js";
-import { trimSpace } from "./core/wire.js";
+import { trimSpace, wireNames } from "./core/wire.js";
 import type { CreateInput, FacetableField, ReplaceInput } from "./filter/capabilities.js";
 import type { FacetOptions, FacetResult, FilterSchema, ListOptions, ListResult, SortField } from "./filter/types.js";
 import type { RelatedSchemas } from "./filter/validate.js";
@@ -180,8 +180,8 @@ function expandMasks(p: Projection): [string, readonly string[]][] {
 
 // The same request as one JSON document, a POST body the server reads with
 // Resource.ParseListBody: the query parameters as members, the filter as a
-// document and the name lists as arrays; zero members are left out, and
-// noRows is page_size 0.
+// document and the name lists as arrays of the names the query lists
+// (wireNames); zero members are left out, and noRows is page_size 0.
 function buildListBody<T>(opts: ListOptions<T>, filter: Encoded<unknown> | undefined): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   if (filter) body["filter"] = filter.value;
@@ -193,8 +193,8 @@ function buildListBody<T>(opts: ListOptions<T>, filter: Encoded<unknown> | undef
   if (opts.includeTotal) body["include_total"] = opts.includeTotal;
   if (opts.includeDeleted) body["include_deleted"] = true;
   if (opts.search) body["search"] = opts.search;
-  if (opts.facets && opts.facets.length > 0) body["facets"] = [...opts.facets];
-  for (const [param, names] of projectionParams(opts)) body[param] = [...names];
+  if (opts.facets && opts.facets.length > 0) body["facets"] = wireNames(opts.facets);
+  for (const [param, names] of projectionParams(opts)) body[param] = wireNames(names);
   return body;
 }
 

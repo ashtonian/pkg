@@ -175,6 +175,9 @@ func sqlCases() []sqlCase {
 		{name: "Expand_Governed", covers: []Capability{Expansions}, run: expandGoverned},
 		{name: "Expand_Masks", covers: []Capability{Expansions, FieldMasks}, run: expandMasks},
 		{name: "Expand_Relations", covers: []Capability{Expansions}, run: expandRelations},
+		{name: "Expand_TablesNamedAsAliases", covers: []Capability{Expansions, Includes}, run: expandTablesNamedAsAliases},
+		{name: "Expand_PolicyTablesNamedAsAliases", covers: []Capability{Expansions, Includes}, run: expandPolicyTablesNamedAsAliases},
+		{name: "Facet_TablesNamedAsAliases", covers: []Capability{RelationFacets}, run: facetTablesNamedAsAliases},
 		{name: "Expand_SelfRelations", covers: []Capability{Expansions}, run: expandSelfRelations},
 
 		{name: "BuildGet_DescribesWhatRuns", covers: []Capability{SQLBuilders, Gets, GetRelations, Existence, LockingReads}, run: buildGetDescribesWhatRuns},
@@ -247,6 +250,8 @@ func sqlCases() []sqlCase {
 		{name: "RelationE2E_Patch_Replace_Add_Remove_Atomic", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: relationE2EPatchReplaceAddRemoveAtomic},
 		{name: "RelationReads_TargetKeySpellings", sqlOnly: "compares a target key case-insensitively, as a column's type or collation does", run: relationReadsTargetKeySpellings},
 		{name: "IncludeReads_CitextHasManyOrder", only: []Kind{Postgres, Cockroach}, run: includeReadsCitextHasManyOrder},
+		{name: "RelationWrites_KeysBeyondStorage", covers: []Capability{RelationWrites}, run: relationWritesKeysBeyondStorage},
+		{name: "RelationWrites_TablesNamedAsAliases", covers: []Capability{RelationWrites}, run: relationWritesTablesNamedAsAliases},
 		{name: "RelationWrites_TargetKeySpelling", sqlOnly: "compares a target key case-insensitively, as a column's type or collation does", run: relationWritesTargetKeySpelling},
 		{name: "Relation_TypedEdgesCountOnce", run: relationTypedEdgesCountOnce},
 
@@ -392,6 +397,7 @@ func sqlCases() []sqlCase {
 		{name: "ExactIntegers", run: exactIntegers},
 		{name: "IntegersBeyondStorage", covers: []Capability{filterOn(core.FieldTypeInt), MergePatch, patchOp(patch.PatchOpAdd), patchOp(patch.PatchOpArrayAppend)}, run: integersBeyondStorage},
 		{name: "Float32FilterAndPatchSQLiteParity", only: []Kind{SQLite}, run: float32FilterAndPatchSQLiteParity},
+		{name: "Float32_SetMembersMatchEquality", covers: filtersOn(core.FieldTypeFloat), run: float32SetMembersMatchEquality},
 		{name: "IntervalGridSQL", covers: filtersOn(core.FieldTypeInterval), run: intervalGridSQL},
 		{name: "RowContract", run: rowContract},
 		{name: "SQLTextValuesSQL", covers: filtersOn(core.FieldTypeTime, core.FieldTypeInterval, core.FieldTypeInet, core.FieldTypeCIDR, core.FieldTypeMACAddr), run: sqlTextValuesSQL},
