@@ -38,24 +38,30 @@ type AppConfig struct {
 // package's dotted grammar, each value text that decodes as an environment
 // variable's would.
 func settings(db *sql.DB, timeout time.Duration) (config.ContextProvider, error) {
-	return config.NewMapProvider(func(ctx context.Context) (map[string]any, error) {
+	mapProvider, err := config.NewMapProvider(func(ctx context.Context) (_ map[string]any, err error) {
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 		rows, err := db.QueryContext(ctx, "SELECT key, value FROM settings")
 		if err != nil {
 			return nil, err
 		}
-		defer rows.Close()
+		defer func() { err = errors.Join(err, rows.Close()) }()
 		out := map[string]any{}
 		for rows.Next() {
 			var key, value string
-			if err := rows.Scan(&key, &value); err != nil {
+			err = rows.Scan(&key, &value)
+			if err != nil {
 				return nil, err
 			}
 			out[key] = value
 		}
-		return out, rows.Err()
+		err = rows.Err()
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
 	}, ".")
+	return mapProvider, err
 }
 
 // newReloader layers the table over config.yaml and the environment and
@@ -66,7 +72,7 @@ func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig) (*config.Rel
 	if err != nil {
 		return nil, err
 	}
-	return config.NewReloader[AppConfig](ctx,
+	reloader, err := config.NewReloader[AppConfig](ctx,
 		[]config.Option{
 			config.WithFile("config.yaml"),
 			config.WithEnvPrefix("APP"),
@@ -74,19 +80,21 @@ func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig) (*config.Rel
 		},
 		config.WithPollInterval(boot.PollInterval),
 	)
+	return reloader, err
 }
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(ctx, logger); err != nil {
-		logger.Error("database settings", "error", err)
+	err := run(ctx, logger)
+	stop()
+	if err != nil {
+		logger.Error("database settings", slog.Any("error", err))
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, logger *slog.Logger) error {
+func run(ctx context.Context, logger *slog.Logger) (err error) {
 	boot, err := config.Load[BootConfig](ctx, config.WithEnvPrefix("SETTINGS")) // SETTINGS_DATABASE_URL, ...
 	if err != nil {
 		return err
@@ -95,7 +103,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { err = errors.Join(err, db.Close()) }()
 	db.SetMaxOpenConns(2)
 	db.SetConnMaxIdleTime(5 * time.Minute)
 
@@ -105,15 +113,17 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	}
 	done := make(chan error, 1)
 	go func() { done <- reloader.Run(ctx) }()
-	logger.Info("running", "rate_limit", reloader.Config().RateLimit)
+	logger.InfoContext(ctx, "running", slog.Int("rate_limit", reloader.Config().RateLimit))
 
 	<-ctx.Done()
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if err := reloader.Stop(stopCtx); err != nil {
+	err = reloader.Stop(stopCtx)
+	if err != nil {
 		return err
 	}
-	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+	err = <-done
+	if err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	return nil

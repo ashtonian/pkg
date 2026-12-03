@@ -37,29 +37,36 @@ type backend struct {
 	tables string
 }
 
-var (
-	sqliteBackend = backend{
+func sqliteBackend() backend {
+	sqlite := backend{
 		name: "sqlite",
 		fresh: func(t *testing.T) database {
 			dir := t.TempDir()
 			// A connection waits up to busy_timeout for another replica's write.
-			return database{driver: "sqlite", dsn: filepath.Join(dir, "settings.db") + "?_pragma=busy_timeout(10000)", dir: dir}
+			fresh := database{driver: "sqlite", dsn: filepath.Join(dir, "settings.db") + "?_pragma=busy_timeout(10000)", dir: dir}
+			return fresh
 		},
 		tables: `SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`,
 	}
-	postgresBackend = backend{
+	return sqlite
+}
+
+func postgresBackend() backend {
+	postgres := backend{
 		name: "postgres",
 		fresh: func(t *testing.T) database {
-			return database{driver: pgtest.Driver, dsn: pgtest.DSN(t), dir: t.TempDir()}
+			fresh := database{driver: pgtest.Driver, dsn: pgtest.DSN(t), dir: t.TempDir()}
+			return fresh
 		},
 		tables: `SELECT table_name FROM information_schema.tables WHERE table_schema = current_schema() ORDER BY table_name`,
 	}
-	backends = []backend{sqliteBackend, postgresBackend}
-)
+	return postgres
+}
 
 // onEveryBackend runs test once on each backend, as a subtest named for it.
 func onEveryBackend(t *testing.T, test func(t *testing.T, b backend)) {
 	t.Helper()
+	backends := []backend{sqliteBackend(), postgresBackend()}
 	for _, b := range backends {
 		t.Run(b.name, func(t *testing.T) { test(t, b) })
 	}
@@ -82,13 +89,15 @@ func (d database) open(t *testing.T) *sql.DB {
 }
 
 func (d database) sources() Sources {
-	return appSources(filepath.Join(d.dir, "config.yaml"), slog.New(slog.DiscardHandler))
+	sources := appSources(filepath.Join(d.dir, "config.yaml"), slog.New(slog.DiscardHandler))
+	return sources
 }
 
 // replica opens the settings table in d as one replica of the service
 // does, with a pool and Settings of its own, the schema migrated.
 func replica(t *testing.T, d database, maxRows int) (*Settings, *sql.DB) {
-	return replicaWith(t, d, TableLimits{Rows: maxRows, Bytes: 1 << 20}, slog.New(slog.DiscardHandler))
+	settings, db := replicaWith(t, d, TableLimits{Rows: maxRows, Bytes: 1 << 20}, slog.New(slog.DiscardHandler))
+	return settings, db
 }
 
 // replicaWith is replica with limits and a logger of the test's.
@@ -96,15 +105,20 @@ func replicaWith(t *testing.T, d database, limits TableLimits, logger *slog.Logg
 	t.Helper()
 	db := d.open(t)
 	require.NoError(t, migrate(t.Context(), db, 10*time.Second))
-	return NewSettings(db, d.sources(), 10*time.Second, limits, testWriteLimits, logger), db
+	settings := NewSettings(db, d.sources(), 10*time.Second, limits, testWriteLimits(), logger)
+	return settings, db
 }
 
 // testWriteLimits are the boot config's default write limits, the table's
 // rows at the default row cap.
-var testWriteLimits = WriteLimits{Keys: 1000, KeyBytes: 1024}
+func testWriteLimits() WriteLimits {
+	limits := WriteLimits{Keys: 1000, KeyBytes: 1024}
+	return limits
+}
 
 func newReplica(t *testing.T, b backend, maxRows int) (*Settings, *sql.DB) {
-	return replica(t, b.fresh(t), maxRows)
+	settings, db := replica(t, b.fresh(t), maxRows)
+	return settings, db
 }
 
 func write(t *testing.T, s *Settings, edits map[string]any) {
@@ -123,9 +137,9 @@ func load(t *testing.T, s *Settings) *AppConfig {
 // rowsOf is the table as stored: each key and its JSON text.
 func rowsOf(t *testing.T, db *sql.DB) map[string]string {
 	t.Helper()
-	rows, err := db.Query(`SELECT key, value FROM settings`)
+	rows, err := db.QueryContext(t.Context(), `SELECT key, value FROM settings`)
 	require.NoError(t, err)
-	defer rows.Close()
+	defer func() { assert.NoError(t, rows.Close()) }()
 	out := map[string]string{}
 	for rows.Next() {
 		var key, value string
@@ -208,9 +222,9 @@ func TestSettings_KeysAreStoredCanonically(t *testing.T) {
 		write(t, s, map[string]any{"Limits.MAX": 260, `UPSTREAMS["Api"].URL`: "https://api.example"})
 		assert.Equal(t, map[string]string{"limits.max": "260", `upstreams["Api"].url`: `"https://api.example"`}, rowsOf(t, db))
 
-		_, err := db.Exec(`DELETE FROM settings WHERE key = 'limits.max'`)
+		_, err := db.ExecContext(t.Context(), `DELETE FROM settings WHERE key = 'limits.max'`)
 		require.NoError(t, err)
-		_, err = db.Exec(`INSERT INTO settings (key, value) VALUES ('LIMITS.MAX', '270')`)
+		_, err = db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ('LIMITS.MAX', '270')`)
 		require.NoError(t, err)
 		assert.Equal(t, 270, load(t, s).Limits.Max)
 		write(t, s, map[string]any{"limits.max": 280})
@@ -304,7 +318,7 @@ func TestSettings_RowCap(t *testing.T) {
 		assert.Len(t, rowsOf(t, db), 1)
 
 		for _, key := range []string{"limits.min", "limits.max", "limits.bytes", "routes[0].path", "routes[0].upstream", "routes[1].path"} {
-			_, err := db.Exec(`INSERT INTO settings (key, value) VALUES ($1, '1')`, key)
+			_, err := db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ($1, '1')`, key)
 			require.NoError(t, err)
 		}
 		_, err = config.Load[AppConfig](t.Context(), s.Options()...)
@@ -315,9 +329,11 @@ func TestSettings_RowCap(t *testing.T) {
 	})
 }
 
-func put(h http.Handler, body string) *httptest.ResponseRecorder {
+func put(t *testing.T, h http.Handler, body string) *httptest.ResponseRecorder {
+	t.Helper()
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPut, "/admin/settings", strings.NewReader(body)))
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/admin/settings", strings.NewReader(body))
+	h.ServeHTTP(rec, req)
 	return rec
 }
 
@@ -331,11 +347,11 @@ func TestSettingsHandler(t *testing.T) {
 		changed := 0
 		h := settingsHandler(s, func() { changed++ }, 64, slog.New(slog.DiscardHandler))
 
-		rec := put(h, `{"limits.min": 150, "limits.max": 200}`)
+		rec := put(t, h, `{"limits.min": 150, "limits.max": 200}`)
 		assert.Equal(t, http.StatusNoContent, rec.Code)
 		assert.Equal(t, 1, changed)
 
-		rec = put(h, `{"limits.min": "FAKE_SECRET_VALUE"}`)
+		rec = put(t, h, `{"limits.min": "FAKE_SECRET_VALUE"}`)
 		assert.Equal(t, http.StatusUnprocessableEntity, rec.Code)
 		var refused RefusedError
 		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &refused))
@@ -351,10 +367,10 @@ func TestSettingsHandler(t *testing.T) {
 			`{"limits.max": 1`:     http.StatusBadRequest,
 			`{"limits.max": ` + strings.Repeat(" ", 64) + `1}`: http.StatusRequestEntityTooLarge,
 		} {
-			assert.Equal(t, status, put(h, body).Code, body)
+			assert.Equal(t, status, put(t, h, body).Code, body)
 		}
 
-		rec = put(h, `{"limits.bytes": 9007199254740993}`)
+		rec = put(t, h, `{"limits.bytes": 9007199254740993}`)
 		assert.Equal(t, http.StatusNoContent, rec.Code)
 		assert.Equal(t, "9007199254740993", rowsOf(t, db)["limits.bytes"])
 		assert.Equal(t, int64(9007199254740993), load(t, s).Limits.Bytes)
@@ -382,9 +398,9 @@ func TestSettingsHandler_StoreFailures(t *testing.T) {
 			return entries
 		}
 
-		_, err := db.Exec(`INSERT INTO settings (key, value) VALUES ('limits.min', '"lots"')`)
+		_, err := db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ('limits.min', '"lots"')`)
 		require.NoError(t, err)
-		rec := put(h, `{"limits.max": 300}`)
+		rec := put(t, h, `{"limits.max": 300}`)
 		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 		entries := logged()
 		require.Len(t, entries, 1)
@@ -393,7 +409,7 @@ func TestSettingsHandler_StoreFailures(t *testing.T) {
 		assert.Contains(t, entries[0]["error"], "the settings fail to load without this write")
 
 		require.NoError(t, db.Close())
-		rec = put(h, `{"limits.max": 300}`)
+		rec = put(t, h, `{"limits.max": 300}`)
 		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 		entries = logged()
 		require.Len(t, entries, 1)
@@ -406,7 +422,10 @@ func TestSettingsHandler_StoreFailures(t *testing.T) {
 // level, its database URL withheld.
 func TestLogStarting(t *testing.T) {
 	const url = "postgres://settings:FAKE_PASSWORD@db.example/settings"
-	boot, err := loadBoot(t.Context(), func() []string { return []string{"SETTINGS_DATABASE_URL=" + url} }, slog.New(slog.DiscardHandler))
+	boot, err := loadBoot(t.Context(), func() []string {
+		environ := []string{"SETTINGS_DATABASE_URL=" + url}
+		return environ
+	}, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	var logs bytes.Buffer
 	level := new(slog.LevelVar)
@@ -452,7 +471,8 @@ func (c recordingConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driv
 	c.levels.mu.Lock()
 	c.levels.levels = append(c.levels.levels, sql.IsolationLevel(opts.Isolation))
 	c.levels.mu.Unlock()
-	return c.sqliteConn.BeginTx(ctx, opts)
+	tx, err := c.sqliteConn.BeginTx(ctx, opts)
+	return tx, err
 }
 
 type recordingConnector struct {
@@ -467,12 +487,17 @@ func (c recordingConnector) Connect(context.Context) (driver.Conn, error) {
 	}
 	full, ok := conn.(sqliteConn)
 	if !ok {
-		return nil, errors.New("the SQLite connection lacks a method recordingConn forwards")
+		err = errors.New("the SQLite connection lacks a method recordingConn forwards")
+		return nil, err
 	}
-	return recordingConn{full, c.levels}, nil
+	recording := recordingConn{full, c.levels}
+	return recording, nil
 }
 
-func (recordingConnector) Driver() driver.Driver { return &sqlite.Driver{} }
+func (recordingConnector) Driver() driver.Driver {
+	sqliteDriver := &sqlite.Driver{}
+	return sqliteDriver
+}
 
 // Every write begins at READ COMMITTED, the level at which the lock row
 // serializes writers on Postgres whatever the server's default.
@@ -482,7 +507,7 @@ func TestSettings_WritesBeginAtReadCommitted(t *testing.T) {
 	db := sql.OpenDB(recordingConnector{dsn: filepath.Join(dir, "settings.db") + "?_pragma=busy_timeout(10000)", levels: &levels})
 	t.Cleanup(func() { _ = db.Close() })
 	require.NoError(t, migrate(t.Context(), db, time.Second))
-	s := NewSettings(db, appSources(filepath.Join(dir, "config.yaml"), slog.New(slog.DiscardHandler)), 10*time.Second, TableLimits{Rows: 100, Bytes: 1 << 20}, testWriteLimits, slog.New(slog.DiscardHandler))
+	s := NewSettings(db, appSources(filepath.Join(dir, "config.yaml"), slog.New(slog.DiscardHandler)), 10*time.Second, TableLimits{Rows: 100, Bytes: 1 << 20}, testWriteLimits(), slog.New(slog.DiscardHandler))
 	write(t, s, map[string]any{"limits.max": 300})
 	write(t, s, map[string]any{"limits.max": nil})
 	assert.Equal(t, []sql.IsolationLevel{sql.LevelReadCommitted, sql.LevelReadCommitted}, levels.levels)
@@ -498,7 +523,7 @@ func TestSettingsHandler_SettingsThatFailWithoutTheWrite(t *testing.T) {
 		require.NoError(t, os.WriteFile(file, []byte("limits:\n  max: lots\n"), 0o600))
 		var logs bytes.Buffer
 		h := settingsHandler(s, func() {}, 1<<20, slog.New(slog.NewJSONHandler(&logs, nil)))
-		rec := put(h, `{"limits.min": 2}`)
+		rec := put(t, h, `{"limits.min": 2}`)
 		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 		var entry struct{ Level, Msg, Error string }
 		require.NoError(t, json.Unmarshal(logs.Bytes(), &entry))
@@ -517,13 +542,13 @@ func TestSettingsHandler_ContentionIsA503ToRetry(t *testing.T) {
 		d := b.fresh(t)
 		db := d.open(t)
 		require.NoError(t, migrate(t.Context(), db, 10*time.Second))
-		s := NewSettings(db, d.sources(), 200*time.Millisecond, TableLimits{Rows: 100, Bytes: 1 << 20}, testWriteLimits, slog.New(slog.DiscardHandler))
+		s := NewSettings(db, d.sources(), 200*time.Millisecond, TableLimits{Rows: 100, Bytes: 1 << 20}, testWriteLimits(), slog.New(slog.DiscardHandler))
 		var logs bytes.Buffer
 		h := settingsHandler(s, func() {}, 1<<20, slog.New(slog.NewJSONHandler(&logs, nil)))
 		contended := func(t *testing.T) {
 			t.Helper()
 			logs.Reset()
-			rec := put(h, `{"limits.max": 300}`)
+			rec := put(t, h, `{"limits.max": 300}`)
 			assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 			assert.Equal(t, "1", rec.Header().Get("Retry-After"))
 			var entry struct{ Level, Msg string }
@@ -541,7 +566,7 @@ func TestSettingsHandler_ContentionIsA503ToRetry(t *testing.T) {
 			tx, err := other.db.BeginTx(t.Context(), nil)
 			require.NoError(t, err)
 			defer func() { _ = tx.Rollback() }()
-			_, err = tx.Exec("UPDATE settings_lock SET writes = writes + 1 WHERE id = 1")
+			_, err = tx.ExecContext(t.Context(), "UPDATE settings_lock SET writes = writes + 1 WHERE id = 1")
 			require.NoError(t, err)
 			contended(t)
 		})
@@ -551,9 +576,9 @@ func TestSettingsHandler_ContentionIsA503ToRetry(t *testing.T) {
 // tablesOf are the tables of the database db is open on.
 func tablesOf(t *testing.T, b backend, db *sql.DB) []string {
 	t.Helper()
-	rows, err := db.Query(b.tables)
+	rows, err := db.QueryContext(t.Context(), b.tables)
 	require.NoError(t, err)
-	defer rows.Close()
+	defer func() { assert.NoError(t, rows.Close()) }()
 	var names []string
 	for rows.Next() {
 		var name string
@@ -571,11 +596,16 @@ func TestRun_SchemaIsAnExplicitStep(t *testing.T) {
 	onEveryBackend(t, func(t *testing.T, b backend) {
 		d := b.fresh(t)
 		environ := func() []string {
-			return []string{"SETTINGS_DATABASE_URL=" + d.dsn, "SETTINGS_CONFIG_FILE=" + filepath.Join(d.dir, "config.yaml")}
+			environ := []string{"SETTINGS_DATABASE_URL=" + d.dsn, "SETTINGS_CONFIG_FILE=" + filepath.Join(d.dir, "config.yaml")}
+			return environ
 		}
-		open := func(url string) (*sql.DB, error) { return sql.Open(d.driver, url) }
+		open := func(url string) (*sql.DB, error) {
+			db, err := sql.Open(d.driver, url)
+			return db, err
+		}
 		command := func(args ...string) error {
-			return run(t.Context(), args, environ, open, slog.New(slog.DiscardHandler), new(slog.LevelVar))
+			err := run(t.Context(), args, environ, open, slog.New(slog.DiscardHandler), new(slog.LevelVar))
+			return err
 		}
 		db := d.open(t)
 
@@ -587,7 +617,7 @@ func TestRun_SchemaIsAnExplicitStep(t *testing.T) {
 		require.NoError(t, command("migrate"))
 		require.NoError(t, command("migrate"))
 		assert.Equal(t, []string{"settings", "settings_lock"}, tablesOf(t, b, db))
-		assert.NoError(t, checkSchema(t.Context(), db, 10*time.Second))
+		require.NoError(t, checkSchema(t.Context(), db, 10*time.Second))
 
 		assert.ErrorContains(t, command("serve", "now"), "usage")
 	})
@@ -602,19 +632,19 @@ func TestSettings_ANullDeletesARowTheSchemaNoLongerReads(t *testing.T) {
 		s, db := newReplica(t, b, 100)
 		write(t, s, map[string]any{"limits.max": 200})
 		for key, value := range map[string]string{"legacy": "1", "legacy.part": "2"} {
-			_, err := db.Exec(`INSERT INTO settings (key, value) VALUES ($1, $2)`, key, value)
+			_, err := db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ($1, $2)`, key, value)
 			require.NoError(t, err)
 		}
 		h := settingsHandler(s, func() {}, 1<<20, slog.New(slog.DiscardHandler))
-		rec := put(h, `{"legacy[*]": null}`)
+		rec := put(t, h, `{"legacy[*]": null}`)
 		assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, "a pattern names no key to delete")
 		assert.Contains(t, rec.Body.String(), `"reason":"unknown"`)
 		assert.Len(t, rowsOf(t, db), 3)
-		assert.Equal(t, http.StatusNoContent, put(h, `{"legacy": null}`).Code)
+		assert.Equal(t, http.StatusNoContent, put(t, h, `{"legacy": null}`).Code)
 		assert.Equal(t, map[string]string{"limits.max": "200"}, rowsOf(t, db))
 
 		for _, body := range []string{`{"legacy": 1}`, `{"legacy": null}`, `{"limits.maxx": null}`, `{"limits[\"max\"]": null}`} {
-			rec := put(h, body)
+			rec := put(t, h, body)
 			assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, body)
 			assert.Contains(t, rec.Body.String(), `"reason":"unknown"`, body)
 		}
@@ -629,14 +659,14 @@ func TestSettings_ARowWhoseKeyDoesNotParseFailsLoadsUntilDeleted(t *testing.T) {
 	onEveryBackend(t, func(t *testing.T, b backend) {
 		s, db := newReplica(t, b, 100)
 		write(t, s, map[string]any{"limits.max": 200})
-		_, err := db.Exec(`INSERT INTO settings (key, value) VALUES ($1, $2)`, "limits[x]", "1")
+		_, err := db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ($1, $2)`, "limits[x]", "1")
 		require.NoError(t, err)
 
 		_, err = config.Load[AppConfig](t.Context(), s.Options()...)
 		require.ErrorIs(t, err, config.ErrKey)
-		assert.ErrorContains(t, err, `key "limits[x]" does not parse`)
+		require.ErrorContains(t, err, `key "limits[x]" does not parse`)
 		_, err = s.Write(t.Context(), map[string]any{"limits.max": 300})
-		assert.ErrorContains(t, err, "the settings fail to load without this write")
+		require.ErrorContains(t, err, "the settings fail to load without this write")
 
 		write(t, s, map[string]any{"limits[x]": nil})
 		assert.Equal(t, map[string]string{"limits.max": "200"}, rowsOf(t, db))
@@ -658,7 +688,7 @@ func TestSettings_LoadsLeaveOutWhatTheSchemaNoLongerReads(t *testing.T) {
 			"limits":    `{"min": 2, "old": 5}`,
 			"upstreams": `{"a": {"url": "https://a.example", "retries": 3}}`,
 		} {
-			_, err := db.Exec(`INSERT INTO settings (key, value) VALUES ($1, $2)`, key, value)
+			_, err := db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ($1, $2)`, key, value)
 			require.NoError(t, err)
 		}
 		cfg := load(t, s)
@@ -689,7 +719,7 @@ func TestSettings_UnknownKeysOfAnyNameInsideAValue(t *testing.T) {
 			_, err := s.Write(t.Context(), map[string]any{"limits": map[string]any{"min": 3, name: 5}})
 			assert.Equal(t, ReasonUnknown, refusal(t, err).Reason, name)
 		}
-		_, err := db.Exec(`INSERT INTO settings (key, value) VALUES ($1, $2)`, "limits", `{"min": 2, "max.x": 5, "a.b": 1}`)
+		_, err := db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ($1, $2)`, "limits", `{"min": 2, "max.x": 5, "a.b": 1}`)
 		require.NoError(t, err)
 		assert.Equal(t, 2, load(t, s).Limits.Min)
 		write(t, s, map[string]any{"limits.max": 300})
@@ -720,13 +750,13 @@ func TestSettings_AWriteTakesEffectBeneathAStoredRowAboveIt(t *testing.T) {
 		assert.Equal(t, map[string]Upstream{"a": {URL: "https://a.example", Timeout: 2 * time.Second}}, load(t, s).Upstreams)
 		_, err := s.Write(t.Context(), map[string]any{`upstreams["a"]`: map[string]any{"timeout": "4s"}})
 		assert.Equal(t, ReasonInvalid, refusal(t, err).Reason, "the entry replaced whole, its url with it")
-		assert.Equal(t, `{"a":{"url":"https://a.example"}}`, rowsOf(t, db)["upstreams"])
+		assert.JSONEq(t, `{"a":{"url":"https://a.example"}}`, rowsOf(t, db)["upstreams"])
 
 		for name, row := range map[string]struct{ key, value, write string }{
 			"a list":   {"routes", `[{"path": "/a", "upstream": "a"}]`, "routes[0].path"},
 			"a scalar": {`upstreams["b"]`, `"https://b.example"`, `upstreams["b"].timeout`},
 		} {
-			_, err := db.Exec(`INSERT INTO settings (key, value) VALUES ($1, $2)`, row.key, row.value)
+			_, err := db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ($1, $2)`, row.key, row.value)
 			require.NoError(t, err)
 			before := rowsOf(t, db)
 			_, err = s.Write(t.Context(), map[string]any{row.write: "/b"})
@@ -734,7 +764,7 @@ func TestSettings_AWriteTakesEffectBeneathAStoredRowAboveIt(t *testing.T) {
 			assert.Equal(t, ReasonEnclosed, refused.Reason, name)
 			assert.Equal(t, []string{row.write}, refused.Keys, name)
 			assert.Equal(t, before, rowsOf(t, db), name)
-			_, err = db.Exec(`DELETE FROM settings WHERE key = $1`, row.key)
+			_, err = db.ExecContext(t.Context(), `DELETE FROM settings WHERE key = $1`, row.key)
 			require.NoError(t, err)
 		}
 	})
@@ -791,7 +821,7 @@ func TestSettings_ByteCap(t *testing.T) {
 		write(t, narrow, map[string]any{`upstreams["a"]`: nil})
 		assert.Empty(t, rowsOf(t, db))
 
-		_, err = db.Exec(`INSERT INTO settings (key, value) VALUES ('routes', $1)`, `"`+long+`"`)
+		_, err = db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ('routes', $1)`, `"`+long+`"`)
 		require.NoError(t, err)
 		_, err = config.Load[AppConfig](t.Context(), narrow.Options()...)
 		require.ErrorIs(t, err, config.ErrSource)
@@ -831,7 +861,7 @@ func TestSettings_AWriteNamingAKeyAndOneWithinIt(t *testing.T) {
 // does so even on a session whose default is SERIALIZABLE, where the
 // waiting update would fail to serialize instead.
 func TestSettings_AWriteWaitsOnTheLockRowAndReadsWhatCommitted(t *testing.T) {
-	d := postgresBackend.fresh(t)
+	d := postgresBackend().fresh(t)
 	_, db := replica(t, d, 100)
 	u, err := url.Parse(d.dsn)
 	require.NoError(t, err)
@@ -848,10 +878,10 @@ func TestSettings_AWriteWaitsOnTheLockRowAndReadsWhatCommitted(t *testing.T) {
 	require.NoError(t, err)
 	defer func() { _ = first.Rollback() }()
 	var pid int
-	require.NoError(t, first.QueryRow("SELECT pg_backend_pid()").Scan(&pid))
-	_, err = first.Exec("UPDATE settings_lock SET writes = writes + 1 WHERE id = 1")
+	require.NoError(t, first.QueryRowContext(t.Context(), "SELECT pg_backend_pid()").Scan(&pid))
+	_, err = first.ExecContext(t.Context(), "UPDATE settings_lock SET writes = writes + 1 WHERE id = 1")
 	require.NoError(t, err)
-	_, err = first.Exec(`INSERT INTO settings (key, value) VALUES ('limits.max', '300')`)
+	_, err = first.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ('limits.max', '300')`)
 	require.NoError(t, err)
 
 	done := make(chan error, 1)
@@ -861,8 +891,9 @@ func TestSettings_AWriteWaitsOnTheLockRowAndReadsWhatCommitted(t *testing.T) {
 	}()
 	assert.Eventually(t, func() bool {
 		var waiting int
-		err := db.QueryRow(`SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, pid).Scan(&waiting)
-		return err == nil && waiting == 1
+		err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))`, pid).Scan(&waiting)
+		blocked := err == nil && waiting == 1
+		return blocked
 	}, 5*time.Second, 10*time.Millisecond, "the second write waits on the lock row the first holds")
 	require.NoError(t, first.Commit())
 	require.NoError(t, <-done, "read after the first committed, limits.max 300 lets limits.min 200 load")

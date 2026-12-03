@@ -25,9 +25,11 @@ func (f *fakeStore) GetSecretValue(_ context.Context, in *secretsmanager.GetSecr
 	f.calls = append(f.calls, name)
 	value, ok := f.secrets[name]
 	if !ok {
-		return nil, &types.ResourceNotFoundException{Message: aws.String("not found")}
+		err := &types.ResourceNotFoundException{Message: aws.String("not found")}
+		return nil, err
 	}
-	return &secretsmanager.GetSecretValueOutput{SecretString: aws.String(value)}, nil
+	secretValue := &secretsmanager.GetSecretValueOutput{SecretString: aws.String(value)}
+	return secretValue, nil
 }
 
 func TestSecretsFromSecretsManager(t *testing.T) {

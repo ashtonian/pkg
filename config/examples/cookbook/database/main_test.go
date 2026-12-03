@@ -17,7 +17,7 @@ func TestSettingsTable(t *testing.T) {
 	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "settings.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
-	_, err = db.Exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+	_, err = db.ExecContext(t.Context(), `CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 		INSERT INTO settings VALUES ('rate_limit', '200'), ('features.export', 'true');`)
 	require.NoError(t, err)
 
@@ -27,7 +27,7 @@ func TestSettingsTable(t *testing.T) {
 	assert.Equal(t, 200, r.Config().RateLimit)
 	assert.Equal(t, map[string]bool{"export": true}, r.Config().Features)
 
-	_, err = db.Exec(`UPDATE settings SET value = '50' WHERE key = 'rate_limit'`)
+	_, err = db.ExecContext(t.Context(), `UPDATE settings SET value = '50' WHERE key = 'rate_limit'`)
 	require.NoError(t, err)
 	res, err := r.Reload(t.Context())
 	require.NoError(t, err)
@@ -37,12 +37,12 @@ func TestSettingsTable(t *testing.T) {
 
 	// A row naming no key, or a value out of range, keeps the last valid
 	// settings.
-	_, err = db.Exec(`INSERT INTO settings VALUES ('rate_limt', '10')`)
+	_, err = db.ExecContext(t.Context(), `INSERT INTO settings VALUES ('rate_limt', '10')`)
 	require.NoError(t, err)
 	_, err = r.Reload(t.Context())
 	require.ErrorIs(t, err, config.ErrValidation)
 	assert.Contains(t, err.Error(), "rate_limt")
-	_, err = db.Exec(`DELETE FROM settings WHERE key = 'rate_limt'; UPDATE settings SET value = '0' WHERE key = 'rate_limit'`)
+	_, err = db.ExecContext(t.Context(), `DELETE FROM settings WHERE key = 'rate_limt'; UPDATE settings SET value = '0' WHERE key = 'rate_limit'`)
 	require.NoError(t, err)
 	_, err = r.Reload(t.Context())
 	require.ErrorIs(t, err, config.ErrValidation)

@@ -22,14 +22,14 @@ import (
 // parse parses args with the service's own Kong options.
 func parse(t *testing.T, args ...string) (*CLI, *kong.Context, *slog.LevelVar, error) {
 	t.Helper()
-	var cli CLI
+	cli := &CLI{}
 	level := new(slog.LevelVar)
-	opts, err := loading(t.Context(), &cli, slog.New(slog.DiscardHandler), level)
+	opts, err := loading(t.Context(), cli, slog.New(slog.DiscardHandler), level)
 	require.NoError(t, err)
-	parser, err := kong.New(&cli, opts...)
+	parser, err := kong.New(cli, opts...)
 	require.NoError(t, err)
 	kctx, err := parser.Parse(args)
-	return &cli, kctx, level, err
+	return cli, kctx, level, err
 }
 
 func TestService(t *testing.T) {
@@ -54,10 +54,11 @@ func TestService(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := srv.Client().Do(req)
 		require.NoError(t, err)
-		defer resp.Body.Close()
+		defer func() { assert.NoError(t, resp.Body.Close()) }()
 		b, err := io.ReadAll(resp.Body)
 		require.NoError(t, err)
-		return resp.StatusCode, string(b)
+		body := string(b)
+		return resp.StatusCode, body
 	}
 	code, body := get("/", "")
 	assert.Equal(t, http.StatusOK, code)
@@ -125,13 +126,26 @@ func TestServiceSchema(t *testing.T) {
 	schema, err := c.Compile("service.schema.json")
 	require.NoError(t, err, "the schema must be valid against the Draft 2020-12 metaschema")
 
-	check := func(file string) error {
-		v, err := jsonschema.UnmarshalJSON(strings.NewReader(file))
-		require.NoError(t, err)
-		return schema.Validate(v)
+	tests := []struct {
+		name  string
+		file  string
+		valid bool
+	}{
+		{name: "every section", file: `{"greeting": "hi", "admin_token": "t", "log": {"level": "warn"}, "http": {"addr": ":9090", "read_header_timeout": "2s"}}`, valid: true},
+		{name: "outside the oneof", file: `{"log": {"level": "loud"}}`},
+		{name: "a key no field takes", file: `{"greting": "hi"}`},
+		{name: "a duration written as a number", file: `{"http": {"read_header_timeout": 5}}`},
 	}
-	assert.NoError(t, check(`{"greeting": "hi", "admin_token": "t", "log": {"level": "warn"}, "http": {"addr": ":9090", "read_header_timeout": "2s"}}`))
-	assert.Error(t, check(`{"log": {"level": "loud"}}`), "outside the oneof")
-	assert.Error(t, check(`{"greting": "hi"}`), "a key no field takes")
-	assert.Error(t, check(`{"http": {"read_header_timeout": 5}}`), "a duration is written as text")
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			v, err := jsonschema.UnmarshalJSON(strings.NewReader(tt.file))
+			require.NoError(t, err)
+			err = schema.Validate(v)
+			if tt.valid {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+		})
+	}
 }

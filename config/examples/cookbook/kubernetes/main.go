@@ -44,15 +44,19 @@ type AppConfig struct {
 // secretVolume reads every key of a mounted Secret as a key of the config:
 // the Secret key db.password sets db.password.
 func secretVolume(dir string) *k8smount.K8SMount {
-	return k8smount.Provider(dir, ".", k8smount.Opt{
-		TransformFunc: func(key, value string) (string, any) { return key, strings.TrimSpace(value) },
+	volume := k8smount.Provider(dir, ".", k8smount.Opt{
+		TransformFunc: func(key, value string) (string, any) {
+			trimmed := strings.TrimSpace(value)
+			return key, trimmed
+		},
 	})
+	return volume
 }
 
 // newReloader layers the Secret over config.yaml from the ConfigMap volume
 // and the environment, and watches config.yaml.
 func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMount) (*config.Reloader[AppConfig], error) {
-	return config.NewReloader[AppConfig](ctx,
+	reloader, err := config.NewReloader[AppConfig](ctx,
 		[]config.Option{
 			config.WithRequiredFile(filepath.Join(configDir, "config.yaml")),
 			config.WithEnvPrefix("APP"),
@@ -60,6 +64,7 @@ func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMou
 		},
 		config.WithFileWatch(0),
 	)
+	return reloader, err
 }
 
 // watchSecrets reloads on any change to the Secret volume — a rotated value,
@@ -67,21 +72,23 @@ func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMou
 // provider with a Watch method (Consul, etcd, NATS, AppConfig) bridges the
 // same way; SourceChanged coalesces a burst into one reload.
 func watchSecrets(secrets *k8smount.K8SMount, reloader *config.Reloader[AppConfig], logger *slog.Logger) error {
-	return secrets.Watch(func(_ any, err error) {
+	err := secrets.Watch(func(_ any, err error) {
 		if err != nil {
-			logger.Error("secret volume watch stopped; rotations need a restart", "error", err)
+			logger.Error("secret volume watch stopped; rotations need a restart", slog.Any("error", err))
 			return
 		}
 		reloader.SourceChanged()
 	})
+	return err
 }
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(ctx, logger); err != nil {
-		logger.Error("kubernetes config", "error", err) // names the key, never the secret
+	err := run(ctx, logger)
+	stop()
+	if err != nil {
+		logger.Error("kubernetes config", slog.Any("error", err)) // names the key, never the secret
 		os.Exit(1)
 	}
 }
@@ -93,28 +100,33 @@ func run(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	// Arm before reporting ready: a volume that cannot be watched fails here.
-	if err := reloader.Arm(ctx); err != nil {
+	err = reloader.Arm(ctx)
+	if err != nil {
 		return err
 	}
-	if err := watchSecrets(secrets, reloader, logger); err != nil {
+	err = watchSecrets(secrets, reloader, logger)
+	if err != nil {
 		return err
 	}
 	defer func() {
-		if err := secrets.Unwatch(); err != nil {
-			logger.Warn("closing the secret volume watch", "error", err)
+		unwatchErr := secrets.Unwatch()
+		if unwatchErr != nil {
+			logger.WarnContext(ctx, "closing the secret volume watch", slog.Any("error", unwatchErr))
 		}
 	}()
 	done := make(chan error, 1)
 	go func() { done <- reloader.Run(ctx) }()
-	logger.Info("running", "db_host", reloader.Config().DB.Host)
+	logger.InfoContext(ctx, "running", slog.String("db_host", reloader.Config().DB.Host))
 
 	<-ctx.Done()
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if err := reloader.Stop(stopCtx); err != nil {
+	err = reloader.Stop(stopCtx)
+	if err != nil {
 		return err
 	}
-	if err := <-done; err != nil && !errors.Is(err, context.Canceled) {
+	err = <-done
+	if err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	return nil

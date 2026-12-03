@@ -50,7 +50,8 @@ func body(t *testing.T, edits map[string]any) string {
 	t.Helper()
 	text, err := json.Marshal(edits)
 	require.NoError(t, err)
-	return string(text)
+	requestBody := string(text)
+	return requestBody
 }
 
 // incompressible is n bytes of hex no compression shortens, from a fixed
@@ -61,7 +62,8 @@ func incompressible(n int) string {
 	for i := range raw {
 		raw[i] = byte(r.Uint32())
 	}
-	return hex.EncodeToString(raw)[:n]
+	key := hex.EncodeToString(raw)[:n]
+	return key
 }
 
 // A write naming more keys than its cap, or a key longer than its cap as it
@@ -79,12 +81,13 @@ func TestSettings_WriteLimits(t *testing.T) {
 		h := settingsHandler(s, func() {}, 1<<20, slog.New(slog.DiscardHandler))
 		keyOf := func(n int) string {
 			const around = len(`upstreams[""].url`)
-			return `upstreams["` + incompressible(n-around) + `"].url`
+			key := `upstreams["` + incompressible(n-around) + `"].url`
+			return key
 		}
 
 		atCap := keyOf(maxKeyBytes)
 		require.Len(t, atCap, maxKeyBytes)
-		rec := put(h, body(t, map[string]any{atCap: "https://a.example", "limits.max": 300}))
+		rec := put(t, h, body(t, map[string]any{atCap: "https://a.example", "limits.max": 300}))
 		require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 		assert.Contains(t, rowsOf(t, db), atCap)
 
@@ -92,7 +95,7 @@ func TestSettings_WriteLimits(t *testing.T) {
 		tx, err := other.db.BeginTx(t.Context(), nil)
 		require.NoError(t, err)
 		defer func() { _ = tx.Rollback() }()
-		_, err = tx.Exec("UPDATE settings_lock SET writes = writes + 1 WHERE id = 1")
+		_, err = tx.ExecContext(t.Context(), "UPDATE settings_lock SET writes = writes + 1 WHERE id = 1")
 		require.NoError(t, err)
 
 		pastCap := keyOf(maxKeyBytes + 1)
@@ -104,7 +107,7 @@ func TestSettings_WriteLimits(t *testing.T) {
 			"too long a key":  {map[string]any{pastCap: "https://b.example"}, RefusedError{Reason: ReasonTooLong, Keys: []string{pastCap}}},
 			"too long a null": {map[string]any{"gone" + strings.Repeat("x", maxKeyBytes): nil}, RefusedError{Reason: ReasonTooLong, Keys: []string{"gone" + strings.Repeat("x", maxKeyBytes)}}},
 		} {
-			rec := put(h, body(t, tc.edits))
+			rec := put(t, h, body(t, tc.edits))
 			if !assert.Equal(t, http.StatusUnprocessableEntity, rec.Code, name) {
 				continue
 			}
@@ -119,7 +122,8 @@ func TestSettings_WriteLimits(t *testing.T) {
 func bootFrom(t *testing.T, vars ...string) (*BootConfig, error) {
 	t.Helper()
 	environ := append([]string{"SETTINGS_DATABASE_URL=postgres://settings@db.example/settings"}, vars...)
-	return loadBoot(t.Context(), func() []string { return environ }, slog.New(slog.DiscardHandler))
+	boot, err := loadBoot(t.Context(), func() []string { return environ }, slog.New(slog.DiscardHandler))
+	return boot, err
 }
 
 // Every cap has an upper bound: at it the boot config loads, and a read's
@@ -177,18 +181,20 @@ func TestSettingsHandler_ADeadlineOnceItsTurnCameIsBusy(t *testing.T) {
 		require.NoError(t, migrate(t.Context(), db, 10*time.Second))
 		waits := Sources{
 			Options: func(Entries, ...config.SourceOption) []config.Option {
-				return []config.Option{config.WithOverrideEntries(func(ctx context.Context) (map[string]any, error) {
+				options := []config.Option{config.WithOverrideEntries(func(ctx context.Context) (map[string]any, error) {
 					<-ctx.Done()
-					return nil, ctx.Err()
+					err := ctx.Err()
+					return nil, err
 				})}
+				return options
 			},
 			Beneath: "a source answering only when the load ends",
 		}
-		s := NewSettings(db, waits, 200*time.Millisecond, TableLimits{Rows: 100, Bytes: 1 << 20}, testWriteLimits, slog.New(slog.DiscardHandler))
+		s := NewSettings(db, waits, 200*time.Millisecond, TableLimits{Rows: 100, Bytes: 1 << 20}, testWriteLimits(), slog.New(slog.DiscardHandler))
 		var logs bytes.Buffer
 		h := settingsHandler(s, func() {}, 1<<20, slog.New(slog.NewJSONHandler(&logs, nil)))
 
-		rec := put(h, `{"limits.max": 300}`)
+		rec := put(t, h, `{"limits.max": 300}`)
 		assert.Equal(t, http.StatusServiceUnavailable, rec.Code)
 		assert.Equal(t, "1", rec.Header().Get("Retry-After"))
 		assert.JSONEq(t, `{"reason": "busy"}`, rec.Body.String())
@@ -209,7 +215,7 @@ func TestReadRows_HoldsAtMostItsByteLimit(t *testing.T) {
 		if b.name == "postgres" {
 			size = 128 << 10 // compressed within the largest entry its btree takes
 		}
-		_, err := db.Exec(`INSERT INTO settings (key, value) VALUES ('limits.max', '300'), ($1, '1')`, "z"+strings.Repeat("k", size))
+		_, err := db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ('limits.max', '300'), ($1, '1')`, "z"+strings.Repeat("k", size))
 		require.NoError(t, err)
 
 		var before, after runtime.MemStats
@@ -217,7 +223,7 @@ func TestReadRows_HoldsAtMostItsByteLimit(t *testing.T) {
 		runtime.ReadMemStats(&before)
 		_, err = readRows(t.Context(), db, TableLimits{Rows: 10, Bytes: 1024})
 		runtime.ReadMemStats(&after)
-		assert.ErrorContains(t, err, "more than 1024 bytes")
+		require.ErrorContains(t, err, "more than 1024 bytes")
 		assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(size/2), "the read allocated less than half the key it did not take")
 	})
 }
@@ -226,16 +232,19 @@ func TestReadRows_HoldsAtMostItsByteLimit(t *testing.T) {
 // whose names may be secrets; at Debug the same entry names them, as
 // shownKey shows them. So is a refused write.
 func TestSettingsHandler_LogsKeysOnlyAtDebug(t *testing.T) {
-	s, _ := newReplica(t, sqliteBackend, 100)
+	s, _ := newReplica(t, sqliteBackend(), 100)
 	var logs bytes.Buffer
 	level := new(slog.LevelVar)
 	h := settingsHandler(s, func() {}, 1<<20, slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: level})))
 	logged := func(body string) map[string]any {
 		t.Helper()
 		logs.Reset()
-		put(h, body)
+		put(t, h, body)
+		// Numbers as the entry spells them: a count is an integer.
+		dec := json.NewDecoder(&logs)
+		dec.UseNumber()
 		var entry map[string]any
-		require.NoError(t, json.Unmarshal(logs.Bytes(), &entry))
+		require.NoError(t, dec.Decode(&entry))
 		return entry
 	}
 	written := `{"limits.max": 300, "upstreams[\"api.internal\"].url": "https://a.example"}`
@@ -243,11 +252,11 @@ func TestSettingsHandler_LogsKeysOnlyAtDebug(t *testing.T) {
 
 	entry := logged(written)
 	assert.Equal(t, "settings written", entry["msg"])
-	assert.Equal(t, 2.0, entry["key_count"])
+	assert.Equal(t, json.Number("2"), entry["key_count"])
 	assert.NotContains(t, entry, "keys")
 	entry = logged(refused)
 	assert.Equal(t, "settings write refused", entry["msg"])
-	assert.Equal(t, 1.0, entry["key_count"])
+	assert.Equal(t, json.Number("1"), entry["key_count"])
 	assert.NotContains(t, entry, "keys")
 
 	level.Set(slog.LevelDebug)
@@ -302,6 +311,6 @@ func TestREADMEConfigTableNamesEveryVariable(t *testing.T) {
 	usage, err := config.Usage[BootConfig]("SETTINGS")
 	require.NoError(t, err)
 	for _, u := range usage {
-		assert.True(t, strings.Contains(string(readme), "`"+u.Env+"`"), "the README's table names no %s", u.Env)
+		assert.Contains(t, string(readme), "`"+u.Env+"`", "the README's table names no %s", u.Env)
 	}
 }
