@@ -50,7 +50,7 @@ CHECKS = {
 # nor of a replacement by its directory.
 NESTED = {
     "config-release-check": ("config/kongprovider/", "config/examples/cookbook/"),
-    "quarry-release-check": ("quarry/examples/server/", "quarry/client/"),
+    "quarry-release-check": ("quarry/examples/server/", "quarry/examples/sqlc/", "quarry/client/"),
     "quarry-client-release-check": ("quarry/client/quarryclient/",),
 }
 # Modules a check archives from the working tree beside its own, since its
@@ -66,7 +66,7 @@ UNCHECKED = {"CONTRIBUTING.md", "README.md", "tools/bench-quarry.sh"}
 SDK_TOOLING = "tools/check-quarry-sdk-"
 # Jobs that validate a change, as ci.yml names them. quarry-benchmarks records
 # main's benchmarks and validates nothing, so acceptance does not require it.
-VALIDATION_JOBS = ("test", "test-darwin", "quarry-postgres", "quarry-cockroach", "quarry-example", "cookbook-postgres", "quarry-sdk",
+VALIDATION_JOBS = ("test", "test-darwin", "quarry-postgres", "quarry-cockroach", "quarry-example", "quarry-sqlc", "cookbook-postgres", "quarry-sdk",
                    "minimum-go", "modules", "lint")
 JOBS = VALIDATION_JOBS + ("quarry-benchmarks",)
 

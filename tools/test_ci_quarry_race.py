@@ -78,7 +78,8 @@ class ParseRaceLane(unittest.TestCase):
         self.assertEqual(missing, [], f"add `|| {RACE_LANE_TAG}` to their //go:build lines")
 
     def test_nested_modules_race_every_test(self):
-        targets = {"quarry/client": "test-quarry-client", "quarry/client/quarryclient": "test-quarry-client", "quarry/examples/server": "quarry-example-check"}
+        targets = {"quarry/client": "test-quarry-client", "quarry/client/quarryclient": "test-quarry-client",
+                   "quarry/examples/server": "quarry-server-example-check", "quarry/examples/sqlc": "quarry-sqlc-example-check"}
         targets |= {module: "test-quarry-race-all" for module in make_list("QUARRY_MODULES") if module != "quarry"}
         nested = sorted(str(path.relative_to(ROOT)) for path in nested_modules())
         self.assertEqual(nested, sorted(targets), "name the target that tests each nested module")

@@ -113,8 +113,9 @@ class ReleaseChecks(unittest.TestCase):
             ("config/watch.go",): ["config-release-check", "cookbook-check", "docs-check"],
             ("config/kongprovider/load.go",): ["kongprovider-release-check", "cookbook-check", "docs-check"],
             ("config/examples/cookbook/main.go",): ["cookbook-check", "docs-check"],
-            # The server example's check runs in a job of its own (quarry-example).
+            # The examples' checks run in a job of their own (quarry-example).
             ("quarry/examples/server/server.go", "quarry/examples/server/go.mod"): ["docs-check"],
+            ("quarry/examples/sqlc/fleet/fleet.go", "quarry/examples/sqlc/go.mod"): ["docs-check"],
             ("gitx/merge.go", "jsonvalue/value.go"): ["gitx-release-check", "jsonvalue-release-check", "docs-check"],
             ("tools/doccheck/check.go",): ["docs-check"],
             ("httpx/examples/gin/main.go",): ["httpx-release-check", "docs-check"],
@@ -171,7 +172,9 @@ class ReleaseChecks(unittest.TestCase):
         # Their jobs fetch no merge base, so each target reports every issue.
         every = "GOLANGCI_LINT_EVERY := GOTOOLCHAIN=go1.27.4 $(LINT_TOOLCHAIN) run --new-from-merge-base=\n"
         self.assertIn(every, MAKEFILE)
-        for target, module, tags in (("lint-cookbook", "$(COOKBOOK)", ""), ("quarry-example-check", "$(QUARRY_EXAMPLE)", " --build-tags=unit,integration"),
+        for target, module, tags in (("lint-cookbook", "$(COOKBOOK)", ""),
+                                     ("quarry-server-example-check", "$(QUARRY_EXAMPLE)", " --build-tags=unit,integration"),
+                                     ("quarry-sqlc-example-check", "$(QUARRY_SQLC_EXAMPLE)", " --build-tags=integration"),
                                      ("tool-check", "tools/modarchive", ""), ("docs-check", "tools/doccheck", "")):
             with self.subTest(target=target):
                 recipe = re.split(rf"\n{target}:[^\n]*\n\t", MAKEFILE, maxsplit=1)[1].split("\n", 1)[0]
@@ -322,7 +325,8 @@ class Scope(unittest.TestCase):
         # resource client with the working tree, outside the workspace the
         # package graph loads: any file of quarry's runs it.
         globs = SCOPE_JOBS["quarry-example"]
-        for path in ("quarry/examples/server/README.md", "quarry/examples/server/go.sum", "quarry/list.go",
+        for path in ("quarry/examples/server/README.md", "quarry/examples/server/go.sum", "quarry/examples/sqlc/fleet/fleet.go",
+                     "quarry/examples/sqlc/sql/postgres/schema.sql", "quarry/list.go",
                      "quarry/quarrypgx/open.go", "quarry/quarrycrdb/open.go", "quarry/internal/pgxconn/pool.go",
                      "quarry/docs/queries.md", "quarry/go.mod", "quarry/client/page.go", "quarry/client/quarryclient/client.go"):
             with self.subTest(path=path):
@@ -332,6 +336,9 @@ class Scope(unittest.TestCase):
         for module in ("quarry/client", "quarry/client/quarryclient"):
             with self.subTest(module=module):
                 self.assertIn(f"github.com/ashtonian/pkg/{module} => ../../{module.removeprefix('quarry/')}\n", example_mod)
+        # quarry-example-check checks both examples, the sqlc example's
+        # transaction tests on the PostgreSQL server this job starts.
+        self.assertIn("\nquarry-example-check: quarry-server-example-check quarry-sqlc-example-check\n", MAKEFILE)
         # Its check runs here alone, on servers the Makefile starts, required.
         self.assertNotIn("quarry-example-check", ci.CHECKS)
         example = job("quarry-example")
@@ -343,6 +350,25 @@ class Scope(unittest.TestCase):
         self.assertIn("if: always()\n        run: make quarry-postgres-down", example)
         self.assertIn("if: always()\n        run: make quarry-cockroach-down", example)
         self.assertNotIn("services:", example)
+
+    def test_quarry_sqlc_regenerates_with_the_pinned_sqlc_when_its_inputs_change(self):
+        # The regeneration is path-filtered to what sqlc reads and writes; the
+        # example's own code runs quarry-example, never this job.
+        globs = SCOPE_JOBS["quarry-sqlc"]
+        for path in ("quarry/examples/sqlc/sqlc.yaml", "quarry/examples/sqlc/sql/postgres/queries.sql",
+                     "quarry/examples/sqlc/sql/sqlite/schema.sql", "quarry/examples/sqlc/internal/pgdb/models.go"):
+            with self.subTest(path=path):
+                self.assertTrue(selects(globs, path))
+        for path in ("quarry/examples/sqlc/fleet/fleet.go", "quarry/examples/sqlc/README.md", "quarry/list.go"):
+            with self.subTest(path=path):
+                self.assertFalse(selects(globs, path))
+        self.assertTrue(ignored("quarry/examples/sqlc/fleet/fleet.go"))
+        self.assertEqual(re.findall(r"run: make (\S+)", job("quarry-sqlc")), ["quarry-sqlc-generate-check"])
+        sqlc = MAKEFILE.split("\nSQLC := ", 1)[1].split("\n", 1)[0]
+        self.assertRegex(sqlc, r"^go run github\.com/sqlc-dev/sqlc/cmd/sqlc@v[0-9]+\.[0-9]+\.[0-9]+$")
+        recipe = re.split(r"\nquarry-sqlc-generate-check:[^\n]*\n\t", MAKEFILE, maxsplit=1)[1].split("\n", 1)[0]
+        self.assertEqual(recipe, "cd $(QUARRY_SQLC_EXAMPLE) && $(SQLC) diff")
+        self.assertNotIn("quarry-sqlc-generate-check", ci.CHECKS)
 
     def test_quarry_cockroach_runs_the_corpus_on_the_makefile_server(self):
         cockroach = job("quarry-cockroach")

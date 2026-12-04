@@ -33,6 +33,7 @@
       "initial-version": "0.1.0",
       "exclude-paths": [
         "quarry/examples/server",
+        "quarry/examples/sqlc",
         "quarry/client",
         "quarry/internal/pgxconn",
         "quarry/quarrypgx",
@@ -57,6 +58,10 @@
         {
           "type": "generic",
           "path": "examples/server/go.mod"
+        },
+        {
+          "type": "generic",
+          "path": "examples/sqlc/go.mod"
         },
         {
           "type": "generic",

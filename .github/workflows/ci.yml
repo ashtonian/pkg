@@ -122,6 +122,7 @@ jobs:
               "quarry-postgres": {"go": ["./quarry/...", "./quarry/internal/pgxconn/...", "./quarry/quarrypgx/...", "./quarry/quarrysql/...", "./quarry/quarrymem/..."]},
               "quarry-cockroach": {"go": ["./quarry/quarrycrdb/..."]},
               "quarry-example": ["quarry/**", ".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"],
+              "quarry-sqlc": ["quarry/examples/sqlc/sqlc.yaml", "quarry/examples/sqlc/sql/**", "quarry/examples/sqlc/internal/**"],
               "cookbook-postgres": {"paths": ["config/examples/cookbook/go.mod", "config/examples/cookbook/go.sum", "config/examples/cookbook/internal/pgtest/**", "config/examples/cookbook/settingsstore/**"], "go": ["./config"]},
               "quarry-sdk": ["quarry/sdk/**", "quarry/testdata/**", "quarry/examples/server/README.md", "tools/check-quarry-sdk-*", "tools/check-pnpm.mjs"],
               "quarry-benchmarks": {"paths": ["tools/bench-quarry.sh"], "go": ["./quarry", "./quarry/core", "./quarry/filter", "./quarry/internal/jsonkeys", "./quarry/quarrycrdb", "./quarry/quarryhttp", "./quarry/quarrymem", "./quarry/quarrypgx", "./quarry/quarrysql"]},
@@ -170,6 +171,7 @@ jobs:
             httpx/examples/gin/**
             httpx/internal/bench/**
             quarry/examples/server/**
+            quarry/examples/sqlc/**
           go-owners: |
             {
               "config/examples/quickstart/main.go": ["./config"],
@@ -425,7 +427,7 @@ jobs:
   # both too (test-quarry-cross-server), which the single-server jobs skip.
   quarry-example:
     needs: scope
-    name: quarry server example and cross-server checks (SQLite, memory, PostgreSQL, CockroachDB)
+    name: quarry server and sqlc examples and cross-server checks (SQLite, memory, PostgreSQL, CockroachDB)
     if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"quarry-example"')
     permissions:
       contents: read
@@ -458,6 +460,30 @@ jobs:
       - name: Stop CockroachDB
         if: always()
         run: make quarry-cockroach-down
+  # The sqlc example commits the code sqlc generates from its SQL and
+  # sqlc.yaml; this regenerates it with the pinned sqlc and fails on a
+  # difference, so the code never drifts from the queries. It runs when they
+  # or the generated code change; the example's tests run in quarry-example
+  # on every change to quarry.
+  quarry-sqlc:
+    needs: scope
+    name: quarry sqlc example's generated code
+    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"quarry-sqlc"')
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: arc-pkg
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ashtonian/go-ci-actions@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
+        with:
+          go-version: stable
+          cache-dependency-path: "**/go.sum"
+      - name: Regenerate the sqlc example with the pinned sqlc and fail on a difference
+        run: make quarry-sqlc-generate-check
   # The settings-store recipe documents PostgreSQL's behaviour (the lock row
   # under READ COMMITTED, ON CONFLICT, the octet_length size query); this runs
   # its database tests on SQLite and PostgreSQL. It runs when the recipe, its
@@ -697,7 +723,7 @@ jobs:
 
   accepted:
     name: Preserve complete validation coverage
-    needs: [scope, test, test-darwin, quarry-postgres, quarry-cockroach, quarry-example, cookbook-postgres, quarry-sdk, minimum-go, modules, lint]
+    needs: [scope, test, test-darwin, quarry-postgres, quarry-cockroach, quarry-example, quarry-sqlc, cookbook-postgres, quarry-sdk, minimum-go, modules, lint]
     # The receipt names the commit this run checked; the merge push reads which
     # jobs passed from GitHub. A dispatched run on a bot's pull request branch
     # checks every job in full and records too.

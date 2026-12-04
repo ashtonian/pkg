@@ -25,6 +25,7 @@ updates:
       - /quarry/client
       - /quarry/client/quarryclient
       - /quarry/examples/server
+      - /quarry/examples/sqlc
       - /quarry/internal/pgxconn
       - /quarry/quarrycrdb
       - /quarry/quarrymem

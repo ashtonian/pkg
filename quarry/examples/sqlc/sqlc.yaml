@@ -1,0 +1,57 @@
+# sqlc's configuration: the fixed queries' generated code for PostgreSQL
+# (pgx/v5) and SQLite (database/sql), and the one-struct alternative, whose
+# model carries quarry's tags. Regenerate with the pinned sqlc from the
+# repository root: make quarry-sqlc-generate; CI fails on a difference
+# (make quarry-sqlc-generate-check).
+version: "2"
+overrides:
+  go:
+    overrides:
+      # timestamptz decodes to time.Time, as quarry's resource reads it. The
+      # schema spells the type timestamptz, the name sqlc resolves it under:
+      # pg_catalog.timestamptz, as sqlc's documentation spells it, matches
+      # only a column declared timestamp with time zone.
+      - db_type: timestamptz
+        engine: postgresql
+        go_type: time.Time
+sql:
+  - engine: postgresql
+    schema: sql/postgres/schema.sql
+    queries: sql/postgres/queries.sql
+    gen:
+      go:
+        package: pgdb
+        out: internal/pgdb
+        sql_package: pgx/v5
+  - engine: sqlite
+    schema: sql/sqlite/schema.sql
+    queries: sql/sqlite/queries.sql
+    gen:
+      go:
+        package: litedb
+        out: internal/litedb
+  - engine: postgresql
+    schema: sql/postgres/schema.sql
+    queries: sql/tagged/queries.sql
+    gen:
+      go:
+        package: taggeddb
+        out: internal/taggeddb
+        sql_package: pgx/v5
+        emit_json_tags: true
+        emit_db_tags: true
+        overrides:
+          - column: devices.id
+            go_struct_tag: quarry:"filter,sort"
+          - column: devices.tenant_id
+            go_struct_tag: json:"-"
+          - column: devices.name
+            go_struct_tag: quarry:"filter,sort,patch,required" filter_ops:"eq,ilike,contains"
+          - column: devices.kind
+            go_struct_tag: quarry:"filter,facet,create,required" enum:"sensor,gateway,camera" facet:"terms:10"
+          - column: devices.firmware
+            go_struct_tag: quarry:"filter,sort,patch,required"
+          - column: devices.online
+            go_struct_tag: quarry:"filter,facet,patch"
+          - column: devices.created_at
+            go_struct_tag: quarry:"filter,sort"
