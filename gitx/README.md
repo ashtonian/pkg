@@ -1,5 +1,7 @@
 # gitx
 
+> **Moved.** gitx is now [`github.com/ashtonian/ci/gitx`](https://github.com/ashtonian/ci/tree/main/gitx), which carries its releases from v0.2.0. This module gets no further releases; its tags stay. To move, replace `github.com/ashtonian/pkg/gitx` with `github.com/ashtonian/ci/gitx` in imports, `go.mod` and `go run` or `go install` commands, and pass a `context.Context` first to `mergeinserts.Merge`.
+
 ## Overview
 
 `gitx` is the git-side plumbing a repository's own checks need when several people or
