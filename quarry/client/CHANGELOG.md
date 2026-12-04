@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.25.0](https://github.com/ashtonian/pkg/compare/quarry/client/v0.24.1...quarry/client/v0.25.0) (2026-12-04)
+
+
+### Features
+
+* **quarry:** typed query catalogs, a SQLite statement cache and $every ([#541](https://github.com/ashtonian/pkg/issues/541)) ([75c0080](https://github.com/ashtonian/pkg/commit/75c00809b7b61cd4b62702df969d7e979a8005af)), refs [#505](https://github.com/ashtonian/pkg/issues/505) [#508](https://github.com/ashtonian/pkg/issues/508)
+* **quarry:** upsert, a create that merges or skips the rows that conflict ([#543](https://github.com/ashtonian/pkg/issues/543)) ([d9e003e](https://github.com/ashtonian/pkg/commit/d9e003ec9220f6e2cdcce29b6276e875b0e26c52)), refs [#501](https://github.com/ashtonian/pkg/issues/501)
+
+
+### Bug Fixes
+
+* **quarry:** quarryopenapi, the routes as an OpenAPI 3.1 document ([#544](https://github.com/ashtonian/pkg/issues/544)) ([1112974](https://github.com/ashtonian/pkg/commit/1112974add37b99d9c672c2ee6838849b66d2b35))
+
 ## [0.24.1](https://github.com/ashtonian/pkg/compare/quarry/client/v0.24.0...quarry/client/v0.24.1) (2026-12-03)
 
 

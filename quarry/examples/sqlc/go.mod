@@ -3,9 +3,9 @@ module github.com/ashtonian/pkg/quarry/examples/sqlc
 go 1.27.0
 
 require (
-	github.com/ashtonian/pkg/quarry v0.24.1 // x-release-please-version
-	github.com/ashtonian/pkg/quarry/quarrypgx v0.24.1 // x-release-please-version
-	github.com/ashtonian/pkg/quarry/quarrysql v0.24.1 // x-release-please-version
+	github.com/ashtonian/pkg/quarry v0.25.0 // x-release-please-version
+	github.com/ashtonian/pkg/quarry/quarrypgx v0.25.0 // x-release-please-version
+	github.com/ashtonian/pkg/quarry/quarrysql v0.25.0 // x-release-please-version
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/stretchr/testify v1.12.1
 	modernc.org/sqlite v1.64.0
@@ -14,8 +14,8 @@ require (
 require (
 	github.com/ashtonian/pkg/gowalker v0.10.0 // indirect
 	github.com/ashtonian/pkg/jsonvalue v0.1.0 // indirect
-	github.com/ashtonian/pkg/quarry/client v0.24.1 // indirect; x-release-please-version
-	github.com/ashtonian/pkg/quarry/internal/pgxconn v0.24.1 // indirect; x-release-please-version
+	github.com/ashtonian/pkg/quarry/client v0.25.0 // indirect; x-release-please-version
+	github.com/ashtonian/pkg/quarry/internal/pgxconn v0.25.0 // indirect; x-release-please-version
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/evanphx/json-patch/v5 v5.9.11 // indirect
 	github.com/google/uuid v1.6.0 // indirect

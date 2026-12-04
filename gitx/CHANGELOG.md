@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/ashtonian/pkg/compare/gitx/v0.1.2...gitx/v0.1.3) (2026-12-04)
+
+
+### Bug Fixes
+
+* **gitx:** deprecate gitx, which moved to github.com/ashtonian/ci/gitx ([#558](https://github.com/ashtonian/pkg/issues/558)) ([54c9fb5](https://github.com/ashtonian/pkg/commit/54c9fb5d241af4da7326286e38ec5d2bf2aa6d9e))
+
 ## [0.1.2](https://github.com/ashtonian/pkg/compare/gitx/v0.1.1...gitx/v0.1.2) (2026-11-17)
 
 
