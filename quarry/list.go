@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -230,7 +229,8 @@ type ListInput struct {
 // field filter, facet, include, expansion or field mask name that names no
 // field it can serve is E2071 (an include or expansion that is no such
 // relation, E2083). The expansions are bounded as parseExpand bounds them.
-func (r *resourceCore) ParseListInput(in ListInput) (*ListRequest, error) {
+func (a *resourceAPI) ParseListInput(in ListInput) (*ListRequest, error) {
+	r := a.core
 	now := r.cfg.Now()
 	req, err := r.parseListInputAt(in, now)
 	return req, err
@@ -341,12 +341,13 @@ func unknownListField(msg, name string) *core.Error {
 // advertises (core.WithSearchParam), and a request naming both is E2067.
 // Every other parameter that AcceptParams does not name is a field filter,
 // so a misspelt filter is E2071 and cannot widen a list.
-func (r *resourceCore) ParseList(q url.Values) (*ListRequest, error) {
+func (a *resourceAPI) ParseList(q url.Values) (*ListRequest, error) {
+	r := a.core
 	in, err := r.listInput(q)
 	if err != nil {
 		return nil, err
 	}
-	listInput, err := r.ParseListInput(in)
+	listInput, err := a.ParseListInput(in)
 	return listInput, err
 }
 
@@ -754,7 +755,8 @@ type ListPlan struct {
 // refuses it (ErrUnsupported). A request that expands relations (Expand)
 // is refused: List and ListPartial read an expansion's rows, which
 // BuildList compiles no statement for.
-func (r *resourceCore) BuildList(req *ListRequest, s Scope) (*ListPlan, error) {
+func (a *resourceAPI) BuildList(req *ListRequest, s Scope) (*ListPlan, error) {
+	r := a.core
 	expansions := req.expansions()
 	if len(expansions) > 0 {
 		err := fmt.Errorf("quarry: %s: BuildList: the list request expands %s, whose rows List and ListPartial read", r.table, strings.Join(req.Expand(), ", "))
@@ -900,11 +902,22 @@ func (r *resourceCore) composeListOf(req *ListRequest, s Scope, target *filter.P
 // seek, with has-next / has-previous and both cursors read from the rows'
 // columns.
 func (r *Resource[T]) Page(items []T, plan *ListPlan) (*filter.Page[T], error) {
-	err := r.ownsPlan(plan)
+	read, err := r.core.planPage(rowsOf(items), plan)
 	if err != nil {
 		return nil, err
 	}
-	page, err := r.page(items, plan.Limit, plan.Keyset)
+	page := typedPage[T](read)
+	return page, nil
+}
+
+// planPage is the page of rows fetched with plan.Page (Page,
+// PagePointers).
+func (r *resourceCore) planPage(rows rowSlice, plan *ListPlan) (rowsPage, error) {
+	err := r.ownsPlan(plan)
+	if err != nil {
+		return rowsPage{}, err
+	}
+	page, err := r.page(rows, plan.Limit, plan.Keyset)
 	return page, err
 }
 
@@ -918,28 +931,44 @@ func (r *resourceCore) pageCapacity(limit int) int {
 	return capacity
 }
 
-// page builds the page from items, fetched for a list of limit over
-// keyset (Page).
-func (r *Resource[T]) page(items []T, limit int, keyset filter.CursorPlan) (*filter.Page[T], error) {
-	page, err := filter.NewPage(items, limit, keyset, func(item T, column string) (any, error) {
-		// Not addressable: Interface then reads the field without copying it.
-		columnValue, err := r.columnValue(reflect.ValueOf(item), column)
+// page builds the page of rows, fetched for a list of limit over keyset
+// (Page), taking rows, which it may cut to the page's length:
+// filter.NewPage builds it of the rows' indices, so the page's rules are
+// filter's alone, and its rows are then held as filter.NewPage holds a
+// page's items (rowsPage): none of rows' array for an empty page, which
+// pageItems makes a new []T{}; a new slice in presentation order for a
+// page read backward; and a prefix of rows, sharing their array, for one
+// read forward.
+func (r *resourceCore) page(rows rowSlice, limit int, keyset filter.CursorPlan) (rowsPage, error) {
+	page, err := filter.NewPage(indices(rows.len()), limit, keyset, func(at int, column string) (any, error) {
+		columnValue, err := r.columnValue(rows.at(at), column)
 		return columnValue, err
 	})
-	return page, err
+	if err != nil {
+		return rowsPage{}, err
+	}
+	var held rowSlice
+	switch {
+	case len(page.Items) == 0:
+	case keyset.Reverse:
+		held = rows.gather(page.Items)
+	default:
+		held = rows
+		held.truncate(len(page.Items))
+	}
+	page.Items = nil
+	read := rowsPage{rows: held, Page: page}
+	return read, nil
 }
 
 // PagePointers is Page for rows scanned as pointers.
 func (r *Resource[T]) PagePointers(items []*T, plan *ListPlan) (*filter.Page[*T], error) {
-	err := r.ownsPlan(plan)
+	read, err := r.core.planPage(rowsOf(items), plan)
 	if err != nil {
 		return nil, err
 	}
-	pagePointers, err := filter.NewPage(items, plan.Limit, plan.Keyset, func(item *T, column string) (any, error) {
-		columnValue, columnValueErr := r.columnValue(reflect.ValueOf(item), column)
-		return columnValue, columnValueErr
-	})
-	return pagePointers, err
+	page := typedPage[*T](read)
+	return page, nil
 }
 
 // ReadPlan is a compiled read whose rows' related keys are read once the
@@ -975,7 +1004,8 @@ func (p *ListPlan) read() plannedRead {
 // read, a list's page or a get's rows, scoped as the read was. Read each
 // one's rows with query.Scan, then attach the result with
 // page.SetInclude(query.Field, rows). No keys need no statements.
-func (r *resourceCore) IncludeQueries(plan ReadPlan, ownerKeys []Key) ([]filter.IncludeQuery, error) {
+func (a *resourceAPI) IncludeQueries(plan ReadPlan, ownerKeys []Key) ([]filter.IncludeQuery, error) {
+	r := a.core
 	list, err := r.ownsRead(plan)
 	if err != nil {
 		return nil, err
@@ -1007,14 +1037,14 @@ func facetParam(name string) bool {
 // a page (cursor, sort, page_size, include_total, include, expand, fields,
 // fields[relation]) is E2067, never accepted and ignored. BuildFacets
 // compiles the request.
-func (r *resourceCore) ParseFacets(q url.Values) (*ListRequest, error) {
+func (a *resourceAPI) ParseFacets(q url.Values) (*ListRequest, error) {
 	for _, name := range slices.Sorted(maps.Keys(q)) {
 		if filter.IsListParam(name) && !facetParam(name) {
 			err := listParamError(name, fmt.Sprintf("a facets request takes no %s: it counts the filtered rows and has no page", name))
 			return nil, err
 		}
 	}
-	facets, err := r.ParseList(q)
+	facets, err := a.ParseList(q)
 	return facets, err
 }
 
@@ -1023,7 +1053,8 @@ func (r *resourceCore) ParseFacets(q url.Values) (*ListRequest, error) {
 // asking for the same facets: the same filter, search, tenant floor,
 // soft-delete masking and policy. A request naming no facets compiles to
 // nil.
-func (r *resourceCore) BuildFacets(req *ListRequest, s Scope) (*filter.FacetQuery, error) {
+func (a *resourceAPI) BuildFacets(req *ListRequest, s Scope) (*filter.FacetQuery, error) {
+	r := a.core
 	plan, err := r.buildList(req, s)
 	if err != nil {
 		return nil, err
@@ -1032,7 +1063,8 @@ func (r *resourceCore) BuildFacets(req *ListRequest, s Scope) (*filter.FacetQuer
 }
 
 // ParseFilter parses a filter query string.
-func (r *resourceCore) ParseFilter(query string) (*filter.ParsedFilter, error) {
+func (a *resourceAPI) ParseFilter(query string) (*filter.ParsedFilter, error) {
+	r := a.core
 	parsedFilter, err := r.parseFilter(query, r.cfg)
 	return parsedFilter, err
 }
@@ -1059,7 +1091,8 @@ func (r *resourceCore) parseFilter(query string, cfg *core.ParserConfig) (*filte
 // parameter the search schema advertises (core.WithSearchParam) is a list
 // parameter too. The parser's own configuration bounds the flat parameters,
 // whatever opts say.
-func (r *resourceCore) ParseRequestFilter(q url.Values, opts ...filter.QueryParamOption) (*filter.ParsedFilter, error) {
+func (a *resourceAPI) ParseRequestFilter(q url.Values, opts ...filter.QueryParamOption) (*filter.ParsedFilter, error) {
+	r := a.core
 	err := r.listParamsOnce(q)
 	if err != nil {
 		return nil, err
@@ -1101,7 +1134,8 @@ func (r *resourceCore) ParseRequestFilter(q url.Values, opts ...filter.QueryPara
 //
 //	body, _ := json.Marshal(map[string]any{"user_id": userID})
 //	parsed, err := sessions.ParseFilter(string(body))
-func (r *resourceCore) ParseFilterMap(m map[string]any) (*filter.ParsedFilter, error) {
+func (a *resourceAPI) ParseFilterMap(m map[string]any) (*filter.ParsedFilter, error) {
+	r := a.core
 	fp := filter.NewFilterParser(r.filterSchema, r.cfg)
 	ast, err := fp.ParseMap(m)
 	if err != nil {
@@ -1112,7 +1146,8 @@ func (r *resourceCore) ParseFilterMap(m map[string]any) (*filter.ParsedFilter, e
 }
 
 // ParseSort parses a sort parameter string.
-func (r *resourceCore) ParseSort(sortParam string) (*filter.SortResult, error) {
+func (a *resourceAPI) ParseSort(sortParam string) (*filter.SortResult, error) {
+	r := a.core
 	sort, err := filter.ParseSort(r.sortSchema, sortParam)
 	return sort, err
 }
@@ -1128,7 +1163,8 @@ func (r *resourceCore) ParseSort(sortParam string) (*filter.SortResult, error) {
 // Provider.Check has read the resource's tables. The error is otherwise
 // filter.NewListQuery's, for a key the list cannot end its keyset on, or
 // ErrUnsupported on a provider that compiles no SQL.
-func (r *resourceCore) ListQuery() (*filter.ListQuery, error) {
+func (a *resourceAPI) ListQuery() (*filter.ListQuery, error) {
+	r := a.core
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err
@@ -1153,7 +1189,8 @@ func newListQuery(fs *filter.ResourceSchema, ss *filter.SortSchema, search *filt
 // ParseFilterWithCost applies a caller-selected cost budget for this call while
 // preserving the resource's schema, codec, clock and other parser limits. The
 // positive budget comes from server policy; request parsing uses ParseFilter.
-func (r *resourceCore) ParseFilterWithCost(query string, maxCost int) (*filter.ParsedFilter, error) {
+func (a *resourceAPI) ParseFilterWithCost(query string, maxCost int) (*filter.ParsedFilter, error) {
+	r := a.core
 	if maxCost <= 0 {
 		err := fmt.Errorf("quarry: filter cost budget must be positive")
 		return nil, err

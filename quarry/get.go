@@ -81,8 +81,8 @@ func (req *GetRequest) FieldMembers() []string {
 // ParseGetInput validates a get request against its resource as
 // ParseListInput validates a list's: the includes, the field mask and the
 // expansions with their field masks, for a page of one row.
-func (r *resourceCore) ParseGetInput(in GetInput) (*GetRequest, error) {
-	list, err := r.ParseListInput(ListInput{Include: in.Include, Fields: in.Fields, Expand: in.Expand, ExpandFields: in.ExpandFields, PageSize: 1})
+func (a *resourceAPI) ParseGetInput(in GetInput) (*GetRequest, error) {
+	list, err := a.ParseListInput(ListInput{Include: in.Include, Fields: in.Fields, Expand: in.Expand, ExpandFields: in.ExpandFields, PageSize: 1})
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +97,8 @@ func (r *resourceCore) ParseGetInput(in GetInput) (*GetRequest, error) {
 // any other parameter, a list's (filter, sort, cursor, page_size…) or a
 // field filter, is E2067 naming it, as is one given twice. The parameters
 // AcceptParams names are the server's own, and read by it.
-func (r *resourceCore) ParseGet(q url.Values) (*GetRequest, error) {
+func (a *resourceAPI) ParseGet(q url.Values) (*GetRequest, error) {
+	r := a.core
 	var in GetInput
 	for _, name := range slices.Sorted(maps.Keys(q)) {
 		values := q[name]
@@ -132,7 +133,7 @@ func (r *resourceCore) ParseGet(q url.Values) (*GetRequest, error) {
 		}
 		in.ExpandFields[relation] = names
 	}
-	req, err := r.ParseGetInput(in)
+	req, err := a.ParseGetInput(in)
 	return req, err
 }
 
@@ -185,11 +186,12 @@ type GetResult[T any] struct {
 // transaction it reads on the provider's reader when it was opened with
 // one, unless the get asks for the writer (Primary).
 func (r *Resource[T]) Get(ctx context.Context, req *GetRequest, key Key, s Scope, opts ...GetOption) (Row[T], error) {
-	read, err := r.get(ctx, req, []Key{key}, s, opts, false)
+	read, err := r.core.get(ctx, req, []Key{key}, s, opts, false)
 	if err != nil {
 		return Row[T]{}, err
 	}
-	row, err := oneRow(r.table, read, read.page.Items)
+	items := pageItems[T](read.page)
+	row, err := oneRow(r.core.table, read, items)
 	return row, err
 }
 
@@ -199,12 +201,12 @@ func (r *Resource[T]) Get(ctx context.Context, req *GetRequest, key Key, s Scope
 // (Partial). Without a mask it reads every column, and the item carries
 // every field.
 func (r *Resource[T]) GetPartial(ctx context.Context, req *GetRequest, key Key, s Scope, opts ...GetOption) (Row[Partial[T]], error) {
-	read, err := r.get(ctx, req, []Key{key}, s, opts, true)
+	read, err := r.core.get(ctx, req, []Key{key}, s, opts, true)
 	if err != nil {
 		return Row[Partial[T]]{}, err
 	}
-	items := partialItems(read.page.Items, read.mask)
-	row, err := oneRow(r.table, read, items)
+	items := partialItems(pageItems[T](read.page), read.mask)
+	row, err := oneRow(r.core.table, read, items)
 	return row, err
 }
 
@@ -216,19 +218,17 @@ func (r *Resource[T]) GetPartial(ctx context.Context, req *GetRequest, key Key, 
 // before anything is read. A key named twice is one row's, found or
 // missing once. No keys read nothing.
 func (r *Resource[T]) GetMany(ctx context.Context, req *GetRequest, keys []Key, s Scope, opts ...GetOption) (GetResult[T], error) {
-	read, err := r.get(ctx, req, keys, s, opts, false)
+	read, err := r.core.get(ctx, req, keys, s, opts, false)
 	if err != nil {
 		return GetResult[T]{}, err
 	}
-	res := GetResult[T]{Relations: read.page.Relations, Truncated: read.page.Truncated, Expanded: read.page.Expanded}
-	at := read.positions()
-	for i, id := range read.target.ids {
-		pos, found := at[id]
-		if found {
-			res.Found = append(res.Found, read.page.Items[pos])
-			continue
-		}
-		res.Missing = append(res.Missing, keys[read.target.named[i]])
+	found, missing := read.split(keys)
+	res := GetResult[T]{
+		Found:     typedRows[T](found),
+		Missing:   missing,
+		Relations: read.page.Relations,
+		Truncated: read.page.Truncated,
+		Expanded:  read.page.Expanded,
 	}
 	return res, nil
 }
@@ -282,7 +282,8 @@ func (p *GetPlan) read() plannedRead {
 // ErrForeign. The SQL is the provider's dialect's, typed as BuildList's
 // is by the catalog the provider's checks have read; a provider that
 // compiles no SQL refuses it (ErrUnsupported).
-func (r *resourceCore) BuildGet(req *GetRequest, keys []Key, s Scope, opts ...GetOption) (*GetPlan, error) {
+func (a *resourceAPI) BuildGet(req *GetRequest, keys []Key, s Scope, opts ...GetOption) (*GetPlan, error) {
+	r := a.core
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err
@@ -330,9 +331,9 @@ func (r *resourceCore) getPlan(list backend.ListRequest) (*GetPlan, error) {
 }
 
 // getRead is a get's page, read for its target.
-type getRead[T any] struct {
+type getRead struct {
 	target keyTarget
-	page   *filter.Page[T]
+	page   rowsPage
 	// rowIDs are the identities (keyColumns.identity) of the page's items'
 	// keys, in the page's order.
 	rowIDs []string
@@ -342,7 +343,7 @@ type getRead[T any] struct {
 }
 
 // positions are the page's items by their keys' identities.
-func (g getRead[T]) positions() map[string]int {
+func (g getRead) positions() map[string]int {
 	at := make(map[string]int, len(g.rowIDs))
 	for i, id := range g.rowIDs {
 		at[id] = i
@@ -350,24 +351,40 @@ func (g getRead[T]) positions() map[string]int {
 	return at
 }
 
+// split is the page's rows of keys, the get's, in the order their keys
+// were first named, each once, and the keys, as given and each once, it
+// read no row of (GetMany).
+func (g getRead) split(keys []Key) (found rowSlice, missing []Key) {
+	at := g.positions()
+	for i, id := range g.target.ids {
+		pos, ok := at[id]
+		if ok {
+			found.push(g.page.rows.at(pos))
+			continue
+		}
+		missing = append(missing, keys[g.target.named[i]])
+	}
+	return found, missing
+}
+
 // get reads the page of the rows of keys under s (composeGet), under the
 // request's field mask when partial, with each item's key identity.
-func (r *Resource[T]) get(ctx context.Context, req *GetRequest, keys []Key, s Scope, opts []GetOption, partial bool) (getRead[T], error) {
+func (r *resourceCore) get(ctx context.Context, req *GetRequest, keys []Key, s Scope, opts []GetOption, partial bool) (getRead, error) {
 	err := r.ready(ctx, s)
 	if err != nil {
-		return getRead[T]{}, err
+		return getRead{}, err
 	}
 	list, target, err := r.composeGet(req, keys, s)
 	if err != nil {
-		return getRead[T]{}, err
+		return getRead{}, err
 	}
 	if len(target.keys) == 0 {
-		empty := getRead[T]{target: target, page: &filter.Page[T]{}}
+		empty := getRead{target: target, page: rowsPage{Page: &filter.Page[int]{}}}
 		return empty, nil
 	}
 	reads, err := r.getOptions(&list.composed, opts)
 	if err != nil {
-		return getRead[T]{}, err
+		return getRead{}, err
 	}
 	var mask *fieldMask
 	if partial && req != nil && len(req.list.fields) > 0 {
@@ -376,14 +393,14 @@ func (r *Resource[T]) get(ctx context.Context, req *GetRequest, keys []Key, s Sc
 	}
 	page, err := r.list(ctx, reads, list.composed, list.expand)
 	if err != nil {
-		return getRead[T]{}, err
+		return getRead{}, err
 	}
-	read := getRead[T]{target: target, page: page, rowIDs: make([]string, len(page.Items)), mask: mask}
-	for i, item := range page.Items {
+	read := getRead{target: target, page: page, rowIDs: make([]string, page.rows.len()), mask: mask}
+	for i := range page.rows.len() {
 		var id string
-		id, err = r.rowKey(item)
+		id, err = r.rowKey(page.rows.at(i))
 		if err != nil {
-			return getRead[T]{}, err
+			return getRead{}, err
 		}
 		read.rowIDs[i] = id
 	}
@@ -392,29 +409,37 @@ func (r *Resource[T]) get(ctx context.Context, req *GetRequest, keys []Key, s Sc
 
 // oneRow is the row a get of one key read, items being the page's items
 // as the get returns them: ErrNotFound when the page holds none.
-func oneRow[T, I any](table string, read getRead[T], items []I) (Row[I], error) {
+func oneRow[I any](table string, read getRead, items []I) (Row[I], error) {
 	if len(items) == 0 {
 		err := fmt.Errorf("quarry: %s: key %s: %w", table, core.KeyText(read.target.keys[0]), ErrNotFound)
 		return Row[I]{}, err
 	}
-	owner := read.rowIDs[0]
-	row := Row[I]{Item: items[0], Expanded: read.page.Expanded}
-	for field, owners := range read.page.Relations {
+	relations, truncated := read.firstRelated()
+	row := Row[I]{Item: items[0], Relations: relations, Truncated: truncated, Expanded: read.page.Expanded}
+	return row, nil
+}
+
+// firstRelated are the related keys of the page's first row, by relation,
+// and the relations whose keys were cut for it at their cap, in name
+// order (Row).
+func (g getRead) firstRelated() (relations map[string][]string, truncated []string) {
+	owner := g.rowIDs[0]
+	for field, owners := range g.page.Relations {
 		keys, named := owners[owner]
 		if !named {
 			continue
 		}
-		if row.Relations == nil {
-			row.Relations = make(map[string][]string, len(read.page.Relations))
+		if relations == nil {
+			relations = make(map[string][]string, len(g.page.Relations))
 		}
-		row.Relations[field] = keys
+		relations[field] = keys
 	}
-	for _, field := range slices.Sorted(maps.Keys(read.page.Truncated)) {
-		if slices.Contains(read.page.Truncated[field], owner) {
-			row.Truncated = append(row.Truncated, field)
+	for _, field := range slices.Sorted(maps.Keys(g.page.Truncated)) {
+		if slices.Contains(g.page.Truncated[field], owner) {
+			truncated = append(truncated, field)
 		}
 	}
-	return row, nil
+	return relations, truncated
 }
 
 // keyTarget is a get's keys, or a delete's, as the database holds them,

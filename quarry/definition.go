@@ -46,6 +46,7 @@ func Define[T any](table string, opts ...ResourceOption) (*Definition[T], error)
 	if err != nil {
 		return nil, err
 	}
+	decl.partialRow = partialRowOf[T]
 	applier, err := patch.NewApplier[T](decl.gen, decl.cfg)
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: %w", table, err)
@@ -96,11 +97,11 @@ func (d *Definition[T]) Bind(p *Provider, opts ...BindOption) (*Resource[T], err
 	if err != nil {
 		return nil, err
 	}
-	r := &Resource[T]{resourceCore: *c, applier: d.applier}
-	err = r.declare(r.desc)
+	err = c.declare(c.desc)
 	if err != nil {
 		return nil, err
 	}
+	r := d.typed(c)
 	return r, nil
 }
 
@@ -130,7 +131,7 @@ type AnyDefinition interface {
 	definition() *declaration
 	// resourceOf is c, a core bound from the definition, as its
 	// *Resource[T].
-	resourceOf(c *resourceCore) boundResource
+	resourceOf(c *resourceCore) any
 }
 
 // definition is d's declaration, nil for a nil d, which a model refuses
@@ -142,8 +143,14 @@ func (d *Definition[T]) definition() *declaration {
 	return d.decl
 }
 
-func (d *Definition[T]) resourceOf(c *resourceCore) boundResource {
-	r := &Resource[T]{resourceCore: *c, applier: d.applier}
+func (d *Definition[T]) resourceOf(c *resourceCore) any {
+	r := d.typed(c)
+	return r
+}
+
+// typed is c, a core bound from d, as its *Resource[T].
+func (d *Definition[T]) typed(c *resourceCore) *Resource[T] {
+	r := &Resource[T]{resourceAPI: resourceAPI{core: c}, applier: d.applier}
 	return r
 }
 
@@ -185,9 +192,15 @@ type declaration struct {
 	// and the memberships of writable relations.
 	createSchema *patch.PatchSchema
 
-	// rowType is T, the type Key reads a row of.
-	rowType reflect.Type
-	table   string
+	// rowType is T, the type Key reads a row of, and rowsType []T, the
+	// type a result's rows are scanned into (rowSlice).
+	rowType  reflect.Type
+	rowsType reflect.Type
+	// partialRow wraps a row of T as the *Partial[T] an expansion of the
+	// resource reads (partialRowOf): the one function of T the core
+	// calls.
+	partialRow func(row reflect.Value, mask *fieldMask) any
+	table      string
 	// pk are the key columns, in key order.
 	pk     []string
 	tenant string
@@ -296,6 +309,7 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 	parserOpts := slices.Concat(cfg.parserOpts, []core.Option{tableOptions})
 	r := &declaration{
 		rowType:           rowType,
+		rowsType:          reflect.SliceOf(rowType),
 		table:             table,
 		pk:                cfg.pk,
 		tenant:            cfg.tenant,
@@ -539,7 +553,7 @@ func (d *declaration) bind(p *Provider, given bindConfig, filterSchema *filter.R
 		declaration: decl,
 		bindings:    bound,
 		expansions:  map[string]*expansion{},
-		children:    map[string]deleteTarget{},
+		children:    map[string]*resourceCore{},
 		tenantNode:  node,
 		doc:         newDocumentCache(),
 		provider:    p,

@@ -140,12 +140,12 @@ func TestCheck_AReadOutlivesTheCallerThatStartedIt(t *testing.T) {
 		starting, cancel := context.WithCancel(context.WithValue(t.Context(), traceKey{}, "trace-1"))
 		var started error
 		var starter sync.WaitGroup
-		starter.Go(func() { started = items.checked(starting) })
+		starter.Go(func() { started = items.core.checked(starting) })
 		synctest.Wait()
 		waited := make([]error, 2)
 		var waiters sync.WaitGroup
 		for i := range waited {
-			waiters.Go(func() { waited[i] = items.checked(t.Context()) })
+			waiters.Go(func() { waited[i] = items.core.checked(t.Context()) })
 		}
 		synctest.Wait()
 		cancel()
@@ -158,9 +158,9 @@ func TestCheck_AReadOutlivesTheCallerThatStartedIt(t *testing.T) {
 		}
 		assert.Equal(t, 1, reader.reads, "one query answers every waiter")
 		assert.Equal(t, "trace-1", trace, "the read keeps the starter's values")
-		require.NoError(t, items.checked(t.Context()))
+		require.NoError(t, items.core.checked(t.Context()))
 		assert.Equal(t, 1, reader.reads, "the verdict is cached")
-		assert.Equal(t, itemsCatalog(), items.provider.typing(), "the facts type the statements")
+		assert.Equal(t, itemsCatalog(), items.core.provider.typing(), "the facts type the statements")
 	})
 }
 
@@ -184,7 +184,7 @@ func TestCheck_APanicNoCallerTakesEndsTheProcess(t *testing.T) {
 		items := checkedItems(t, reader)
 		gone, leave := context.WithCancel(t.Context())
 		leave()
-		err := items.checked(gone)
+		err := items.core.checked(gone)
 		require.ErrorIs(t, err, context.Canceled)
 		close(release)
 		<-t.Context().Done()
@@ -227,13 +227,13 @@ func TestCheck_APanickingReadReachesEveryWaiter(t *testing.T) {
 		var starter sync.WaitGroup
 		starter.Go(func() {
 			defer func() { raised = recover() }()
-			_ = items.checked(t.Context())
+			_ = items.core.checked(t.Context())
 		})
 		synctest.Wait()
 		waited := make([]error, 2)
 		var waiters sync.WaitGroup
 		for i := range waited {
-			waiters.Go(func() { waited[i] = items.checked(t.Context()) })
+			waiters.Go(func() { waited[i] = items.core.checked(t.Context()) })
 		}
 		synctest.Wait()
 		close(release)
@@ -256,12 +256,12 @@ func TestCheck_APanickingReadReachesEveryWaiter(t *testing.T) {
 			require.ErrorIs(t, err, errObserverPanicked)
 		}
 		assert.Equal(t, 1, reader.reads, "the waiters start no read of their own")
-		assert.Nil(t, items.check.verdict.Load(), "the panicked read answers no check")
-		assert.Empty(t, items.provider.typing(), "the panicked read types no statement")
+		assert.Nil(t, items.core.check.verdict.Load(), "the panicked read answers no check")
+		assert.Empty(t, items.core.provider.typing(), "the panicked read types no statement")
 
-		require.NoError(t, items.checked(t.Context()))
+		require.NoError(t, items.core.checked(t.Context()))
 		assert.Equal(t, 2, reader.reads, "nothing was cached: the next caller reads again")
-		assert.Equal(t, itemsCatalog(), items.provider.typing())
+		assert.Equal(t, itemsCatalog(), items.core.provider.typing())
 	})
 }
 
@@ -281,9 +281,9 @@ func TestCheck_ADeclarationDuringAReadIsReadAgain(t *testing.T) {
 		items := checkedItems(t, reader)
 		var err error
 		var wg sync.WaitGroup
-		wg.Go(func() { err = items.checked(t.Context()) })
+		wg.Go(func() { err = items.core.checked(t.Context()) })
 		synctest.Wait()
-		require.NoError(t, items.declare(items.desc))
+		require.NoError(t, items.core.declare(items.core.desc))
 		close(release)
 		wg.Wait()
 		require.NoError(t, err)
@@ -309,7 +309,7 @@ func TestCheck_AFailedReadReachesEveryWaiter(t *testing.T) {
 		errs := make([]error, 3)
 		var wg sync.WaitGroup
 		for i := range errs {
-			wg.Go(func() { errs[i] = items.checked(t.Context()) })
+			wg.Go(func() { errs[i] = items.core.checked(t.Context()) })
 			synctest.Wait()
 		}
 		close(release)
@@ -318,7 +318,7 @@ func TestCheck_AFailedReadReachesEveryWaiter(t *testing.T) {
 			require.ErrorIs(t, err, lost)
 		}
 		assert.Equal(t, 1, reader.reads, "one read for every waiter")
-		require.NoError(t, items.checked(t.Context()))
+		require.NoError(t, items.core.checked(t.Context()))
 		assert.Equal(t, 2, reader.reads)
 	})
 }
@@ -348,16 +348,16 @@ func TestCheck_ALookupTableIsReadOnDemandOnceAndKept(t *testing.T) {
 			return columns, nil
 		}}
 		items := checkedItemsIn(t, reader, "cockroachdb", filter.CockroachDialect{})
-		require.NoError(t, items.ready(t.Context(), Scope{}))
+		require.NoError(t, items.core.ready(t.Context(), Scope{}))
 		starting, cancel := context.WithCancel(context.WithValue(t.Context(), traceKey{}, "trace-1"))
 		var started error
 		var starter sync.WaitGroup
-		starter.Go(func() { started = items.ready(starting, lookingUp("grants")) })
+		starter.Go(func() { started = items.core.ready(starting, lookingUp("grants")) })
 		synctest.Wait()
 		waited := make([]error, 2)
 		var waiters sync.WaitGroup
 		for i := range waited {
-			waiters.Go(func() { waited[i] = items.ready(t.Context(), lookingUp("roles", "grants")) })
+			waiters.Go(func() { waited[i] = items.core.ready(t.Context(), lookingUp("roles", "grants")) })
 		}
 		synctest.Wait()
 		cancel()
@@ -371,13 +371,13 @@ func TestCheck_ALookupTableIsReadOnDemandOnceAndKept(t *testing.T) {
 		}
 		assert.Equal(t, [][]string{{"items"}, {"grants"}, {"roles"}}, reader.asked, "one read of each table no read had found")
 		assert.Equal(t, "trace-1", trace, "the read keeps the starter's values")
-		assert.Equal(t, heldCatalog("items", "grants", "roles"), items.provider.typing(), "the tables found type the statements")
+		assert.Equal(t, heldCatalog("items", "grants", "roles"), items.core.provider.typing(), "the tables found type the statements")
 
-		require.NoError(t, items.ready(t.Context(), lookingUp("grants", "roles")))
+		require.NoError(t, items.core.ready(t.Context(), lookingUp("grants", "roles")))
 		assert.Equal(t, 3, reader.reads, "the tables found are kept")
-		items.check.catalog.mu.Lock()
-		flights := len(items.check.catalog.tableFlights)
-		items.check.catalog.mu.Unlock()
+		items.core.check.catalog.mu.Lock()
+		flights := len(items.core.check.catalog.tableFlights)
+		items.core.check.catalog.mu.Unlock()
 		assert.Zero(t, flights, "no read is under way")
 	})
 }
@@ -397,24 +397,24 @@ func TestCheck_ALookupTableNotFoundIsReadAgain(t *testing.T) {
 		return columns, nil
 	}}
 	items := checkedItemsIn(t, reader, "cockroachdb", filter.CockroachDialect{})
-	require.NoError(t, items.ready(t.Context(), Scope{}))
+	require.NoError(t, items.core.ready(t.Context(), Scope{}))
 
-	err := items.ready(t.Context(), lookingUp("grants"))
+	err := items.core.ready(t.Context(), lookingUp("grants"))
 	require.ErrorIs(t, err, lost)
-	err = items.ready(t.Context(), lookingUp("grants"))
+	err = items.core.ready(t.Context(), lookingUp("grants"))
 	require.NoError(t, err, "the failed read is read again")
-	err = items.ready(t.Context(), lookingUp("absent", "grants"))
+	err = items.core.ready(t.Context(), lookingUp("absent", "grants"))
 	require.ErrorIs(t, err, ErrTableNotFound)
 	require.EqualError(t, err, "quarry: items: table absent: the database has no such table")
-	err = items.ready(t.Context(), lookingUp("absent"))
+	err = items.core.ready(t.Context(), lookingUp("absent"))
 	require.ErrorIs(t, err, ErrTableNotFound, "the table not found is read again")
 	assert.Equal(t, [][]string{{"items"}, {"grants"}, {"grants"}, {"absent"}, {"absent"}}, reader.asked)
 
-	err = items.provider.Check(t.Context(), "absent", "roles")
+	err = items.core.provider.Check(t.Context(), "absent", "roles")
 	require.ErrorIs(t, err, ErrTableNotFound)
 	require.EqualError(t, err, "quarry: cockroachdb: table absent: the database has no such table")
-	assert.Equal(t, heldCatalog("items", "grants", "roles"), items.provider.typing())
-	require.NoError(t, items.provider.Check(t.Context(), "grants", "roles"))
+	assert.Equal(t, heldCatalog("items", "grants", "roles"), items.core.provider.typing())
+	require.NoError(t, items.core.provider.Check(t.Context(), "grants", "roles"))
 	assert.Equal(t, 6, reader.reads, "Check reads only the tables no read has found")
 }
 
@@ -426,7 +426,7 @@ func TestCheck_ALookupTableOnPostgreSQLIsNotRead(t *testing.T) {
 		return columns, nil
 	}}
 	items := checkedItems(t, reader)
-	require.NoError(t, items.ready(t.Context(), lookingUp("grants", "absent")))
+	require.NoError(t, items.core.ready(t.Context(), lookingUp("grants", "absent")))
 	assert.Equal(t, [][]string{{"items"}}, reader.asked)
 }
 

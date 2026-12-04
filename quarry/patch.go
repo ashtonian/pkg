@@ -7,7 +7,8 @@ import (
 )
 
 // ParsePatch validates and parses a JSON Patch document.
-func (r *resourceCore) ParsePatch(body []byte, opts ...PatchOption) (*patch.ParsedPatch, error) {
+func (a *resourceAPI) ParsePatch(body []byte, opts ...PatchOption) (*patch.ParsedPatch, error) {
+	r := a.core
 	parsed, err := patch.NewParser(r.patchSchema, r.cfg).Parse(body)
 	if err != nil {
 		return nil, err
@@ -17,7 +18,8 @@ func (r *resourceCore) ParsePatch(body []byte, opts ...PatchOption) (*patch.Pars
 }
 
 // ParseMergePatch validates and parses a JSON Merge Patch (RFC 7396) body.
-func (r *resourceCore) ParseMergePatch(body []byte, opts ...PatchOption) (*patch.ParsedPatch, error) {
+func (a *resourceAPI) ParseMergePatch(body []byte, opts ...PatchOption) (*patch.ParsedPatch, error) {
+	r := a.core
 	parsed, err := patch.ParseMergePatch(body, r.patchSchema, r.cfg)
 	if err != nil {
 		return nil, err
@@ -30,7 +32,8 @@ func (r *resourceCore) ParseMergePatch(body []byte, opts ...PatchOption) (*patch
 // elsewhere, or built in code — exactly as ParseMergePatch validates its
 // body: a nested map merges, any other value (a Go value of the path's type
 // included) replaces, nil removes. No JSON round trip.
-func (r *resourceCore) MergePatchMap(m map[string]any, opts ...PatchOption) (*patch.ParsedPatch, error) {
+func (a *resourceAPI) MergePatchMap(m map[string]any, opts ...PatchOption) (*patch.ParsedPatch, error) {
+	r := a.core
 	parsed, err := patch.ParseMergePatchMap(m, r.patchSchema, r.cfg)
 	if err != nil {
 		return nil, err
@@ -41,15 +44,22 @@ func (r *resourceCore) MergePatchMap(m map[string]any, opts ...PatchOption) (*pa
 
 // ServerMergePatchMap is MergePatchMap for a write the server makes, which
 // may also set the `quarry:"server"` fields (ParseServerMergePatch).
-func (r *resourceCore) ServerMergePatchMap(m map[string]any) (*patch.ParsedPatch, error) {
-	serverMergePatchMap, err := patch.ParseMergePatchMap(m, r.serverPatchSchema, r.cfg)
-	return serverMergePatchMap, err
+func (a *resourceAPI) ServerMergePatchMap(m map[string]any) (*patch.ParsedPatch, error) {
+	parsed, err := a.core.serverMergePatchMap(m)
+	return parsed, err
+}
+
+// serverMergePatchMap is ServerMergePatchMap.
+func (r *resourceCore) serverMergePatchMap(m map[string]any) (*patch.ParsedPatch, error) {
+	parsed, err := patch.ParseMergePatchMap(m, r.serverPatchSchema, r.cfg)
+	return parsed, err
 }
 
 // ValidateOperations validates JSON Patch operations built in code against
 // the patch schema, as ParsePatch validates a body: paths, operations,
 // value types, limits. Use it instead of assembling a ParsedPatch by hand.
-func (r *resourceCore) ValidateOperations(ops []patch.RawPatchOp, opts ...PatchOption) (*patch.ParsedPatch, error) {
+func (a *resourceAPI) ValidateOperations(ops []patch.RawPatchOp, opts ...PatchOption) (*patch.ParsedPatch, error) {
+	r := a.core
 	parsed, err := patch.NewParser(r.patchSchema, r.cfg).ParseOps(ops)
 	if err != nil {
 		return nil, err
@@ -60,7 +70,8 @@ func (r *resourceCore) ValidateOperations(ops []patch.RawPatchOp, opts ...PatchO
 
 // ValidateServerOperations is ValidateOperations for a write the server
 // makes, against the server patch schema.
-func (r *resourceCore) ValidateServerOperations(ops []patch.RawPatchOp) (*patch.ParsedPatch, error) {
+func (a *resourceAPI) ValidateServerOperations(ops []patch.RawPatchOp) (*patch.ParsedPatch, error) {
+	r := a.core
 	validateServerOperations, err := patch.NewParser(r.serverPatchSchema, r.cfg).ParseOps(ops)
 	return validateServerOperations, err
 }
@@ -82,7 +93,8 @@ func applyPatchOptions(parsed *patch.ParsedPatch, opts []PatchOption) (*patch.Pa
 // sets, such as a rotated credential's fingerprint. Never pass it a request
 // body; ParseMergePatch is the request path. The result applies through the
 // same repositories, ApplyValidatedPatch included.
-func (r *resourceCore) ParseServerMergePatch(body []byte) (*patch.ParsedPatch, error) {
+func (a *resourceAPI) ParseServerMergePatch(body []byte) (*patch.ParsedPatch, error) {
+	r := a.core
 	serverMergePatch, err := patch.ParseMergePatch(body, r.serverPatchSchema, r.cfg)
 	return serverMergePatch, err
 }
@@ -91,7 +103,7 @@ func (r *resourceCore) ParseServerMergePatch(body []byte) (*patch.ParsedPatch, e
 // the patched value, never mutating target (patch.Applier). A patch this
 // resource did not parse, by hand or against another schema, is ErrForeign.
 func (r *Resource[T]) ApplyValidatedPatch(parsed *patch.ParsedPatch, target T) (T, error) {
-	err := r.ownsPatch(parsed, "patch")
+	err := r.core.ownsPatch(parsed, "patch")
 	if err != nil {
 		var zero T
 		return zero, err

@@ -2,6 +2,7 @@ package quarry
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"time"
 
@@ -330,7 +331,8 @@ func (p *UpdatePlan) Reread(owners []Key) (*Statement, error) {
 // with ErrCatalogUnchecked on CockroachDB before Provider.Check has read
 // the resource's tables; a provider that compiles no SQL refuses it
 // (ErrUnsupported).
-func (r *resourceCore) BuildUpdate(p patch.Input, target Target, s Scope, opts ...UpdateOption) (*UpdatePlan, error) {
+func (a *resourceAPI) BuildUpdate(p patch.Input, target Target, s Scope, opts ...UpdateOption) (*UpdatePlan, error) {
+	r := a.core
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err
@@ -464,24 +466,25 @@ type UpdateResult[T any] struct {
 // stood) whose keys are not among those of changed (the rows it wrote), in
 // current's order: the target rows a SkipUnchanged update matched and left
 // as they were.
-func (r *Resource[T]) unchangedRows(changed, current []T) ([]T, error) {
-	written := make(map[string]struct{}, len(changed))
-	for _, row := range changed {
-		k, err := r.rowKey(row)
+func (r *resourceCore) unchangedRows(changed, current rowSlice) (rowSlice, error) {
+	written := make(map[string]struct{}, changed.len())
+	for i := range changed.len() {
+		k, err := r.rowKey(changed.at(i))
 		if err != nil {
-			return nil, err
+			return rowSlice{}, err
 		}
 		written[k] = struct{}{}
 	}
-	var out []T
-	for _, row := range current {
+	var out rowSlice
+	for i := range current.len() {
+		row := current.at(i)
 		k, err := r.rowKey(row)
 		if err != nil {
-			return nil, err
+			return rowSlice{}, err
 		}
 		_, ok := written[k]
 		if !ok {
-			out = append(out, row)
+			out.push(row)
 		}
 	}
 	return out, nil
@@ -513,8 +516,8 @@ func (r *resourceCore) targetKeys(keys []Key) ([]Key, error) {
 // storedKey is row's key (Key), refusing a key column the database holds
 // as NULL (core.StoredValue: a nil pointer, a Valuer of nil): a row
 // without a key, which no statement can reach by its key.
-func (r *resourceCore) storedKey(row any) (Key, error) {
-	k, err := r.Key(row)
+func (r *resourceCore) storedKey(row reflect.Value) (Key, error) {
+	k, err := r.keyOf(row)
 	if err != nil {
 		return nil, err
 	}
@@ -536,7 +539,7 @@ func (r *resourceCore) storedKey(row any) (Key, error) {
 // rowKey is row's key as a map key (keyColumns.identity), so rows scanned
 // apart that hold equal keys, through pointers or not, share one; a row
 // without a key is refused (storedKey).
-func (r *resourceCore) rowKey(row any) (string, error) {
+func (r *resourceCore) rowKey(row reflect.Value) (string, error) {
 	k, err := r.storedKey(row)
 	if err != nil {
 		return "", err
@@ -725,7 +728,8 @@ func (kc keyColumns) checkTargets(want, keys []Key) error {
 // writes fail before a plan is returned. Each statement binds at most the
 // batch's MaxParameters, the dialect's budget when zero. UpdateBatch runs
 // the plan; a provider that compiles no SQL refuses it (ErrUnsupported).
-func (r *resourceCore) BuildUpdateBatch(rows []RowUpdate, scope Scope, opts ...UpdateOption) (*UpdateBatchPlan, error) {
+func (a *resourceAPI) BuildUpdateBatch(rows []RowUpdate, scope Scope, opts ...UpdateOption) (*UpdateBatchPlan, error) {
+	r := a.core
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err

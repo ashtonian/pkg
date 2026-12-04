@@ -2,6 +2,7 @@ package quarry
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 
 	"github.com/ashtonian/pkg/quarry/core"
@@ -10,16 +11,16 @@ import (
 )
 
 // The sinks below are what a resource hands its provider's executor with
-// each request: they scan the rows the executor reads into T and build the
-// result, returning what the executor needs next (the page's keys, the
+// each request: they scan the rows the executor reads (rowSlice) and build
+// the result, returning what the executor needs next (the page's keys, the
 // split of an update's targets).
 
 // listSink builds a list's page (backend.ListSink).
-type listSink[T any] struct {
-	r    *Resource[T]
+type listSink struct {
+	r    *resourceCore
 	list backend.ListRequest
 
-	items []T
+	items rowSlice
 	// total is the population's size, once Count has kept it.
 	total *int64
 	// estimated is a total the planner estimated (Estimate).
@@ -30,8 +31,9 @@ type listSink[T any] struct {
 	// relation's Expanded scanned, by relation.
 	expand   []listExpansion
 	expanded map[string]map[string]any
-	// built is the page, once Keys or result has built it from items.
-	built *filter.Page[T]
+	// built is the page, once Keys or result has built it from items
+	// (built.Page is then set).
+	built rowsPage
 }
 
 // pageInclude is one include's related keys, attached to the page in the
@@ -41,30 +43,31 @@ type pageInclude struct {
 	rows  filter.IncludeRows
 }
 
-func (s *listSink[T]) Page(rows backend.Rows) error {
+func (s *listSink) Page(rows backend.Rows) error {
 	capacity := s.r.pageCapacity(s.list.List.Limit())
 	items, err := s.r.scanRowsOver(rows, s.list.Columns, capacity)
 	s.items = items
 	return err
 }
 
-func (s *listSink[T]) Count(n int64) { s.total, s.estimated = &n, false }
+func (s *listSink) Count(n int64) { s.total, s.estimated = &n, false }
 
-func (s *listSink[T]) Estimate(n int64) { s.total, s.estimated = &n, true }
+func (s *listSink) Estimate(n int64) { s.total, s.estimated = &n, true }
 
-func (s *listSink[T]) Facets(results []filter.FacetResult) { s.facets = results }
+func (s *listSink) Facets(results []filter.FacetResult) { s.facets = results }
 
-func (s *listSink[T]) Reset() { *s = listSink[T]{r: s.r, list: s.list, expand: s.expand} }
+func (s *listSink) Reset() { *s = listSink{r: s.r, list: s.list, expand: s.expand} }
 
-func (s *listSink[T]) Keys() ([]core.Key, error) {
+func (s *listSink) Keys() ([]core.Key, error) {
 	page, err := s.page()
 	if err != nil {
 		return nil, err
 	}
-	if (len(s.list.Include) == 0 && len(s.list.Expand) == 0) || len(page.Items) == 0 {
+	rows := page.rows.len()
+	if (len(s.list.Include) == 0 && len(s.list.Expand) == 0) || rows == 0 {
 		return nil, nil
 	}
-	keys, err := s.r.keys(page.Items)
+	keys, err := s.r.keys(page.rows)
 	if err != nil {
 		return nil, err
 	}
@@ -72,11 +75,11 @@ func (s *listSink[T]) Keys() ([]core.Key, error) {
 	return ownerKeys, err
 }
 
-func (s *listSink[T]) Include(field string, rows filter.IncludeRows) {
+func (s *listSink) Include(field string, rows filter.IncludeRows) {
 	s.includes = append(s.includes, pageInclude{field: field, rows: rows})
 }
 
-func (s *listSink[T]) Expanded(field string, rows backend.Rows) error {
+func (s *listSink) Expanded(field string, rows backend.Rows) error {
 	i := slices.IndexFunc(s.expand, func(e listExpansion) bool {
 		ok := e.name == field
 		return ok
@@ -99,13 +102,13 @@ func (s *listSink[T]) Expanded(field string, rows backend.Rows) error {
 
 // page is the page built from the rows Page scanned, truncated to the
 // list's limit and in presentation order (Page).
-func (s *listSink[T]) page() (*filter.Page[T], error) {
-	if s.built != nil {
+func (s *listSink) page() (rowsPage, error) {
+	if s.built.Page != nil {
 		return s.built, nil
 	}
 	page, err := s.r.page(s.items, s.list.List.Limit(), s.list.List.Plan())
 	if err != nil {
-		return nil, err
+		return rowsPage{}, err
 	}
 	s.built = page
 	return page, nil
@@ -114,10 +117,10 @@ func (s *listSink[T]) page() (*filter.Page[T], error) {
 // result is the list's page with its total when the list counted, its
 // facet counts, its includes and its expansions' keys and rows, held to
 // each other (agree).
-func (s *listSink[T]) result() (*filter.Page[T], error) {
+func (s *listSink) result() (rowsPage, error) {
 	page, err := s.page()
 	if err != nil {
-		return nil, err
+		return rowsPage{}, err
 	}
 	if s.total != nil {
 		page.PageInfo.TotalCount = s.total
@@ -129,52 +132,52 @@ func (s *listSink[T]) result() (*filter.Page[T], error) {
 	}
 	for _, e := range s.expand {
 		rows := s.expanded[e.name]
-		agree(page, e.name, rows)
+		agree(page.Page, e.name, rows)
 		page.SetExpanded(e.name, rows)
 	}
 	return page, nil
 }
 
 // querySink keeps a Query's rows (backend.QuerySink).
-type querySink[T any] struct {
-	r    *Resource[T]
-	rows []T
+type querySink struct {
+	r    *resourceCore
+	rows rowSlice
 }
 
-func (s *querySink[T]) Rows(rows backend.Rows) error {
+func (s *querySink) Rows(rows backend.Rows) error {
 	items, err := s.r.scanRows(rows)
 	s.rows = items
 	return err
 }
 
 // updateSink splits an update's target rows (backend.UpdateSink).
-type updateSink[T any] struct {
-	r *Resource[T]
+type updateSink struct {
+	r *resourceCore
 	// keys counts the target's keys, the most rows each of the update's
 	// results holds; none for a filter's target.
 	keys int
 	// targets are the rows Targets read, every target as it stood, once
 	// targetsRead.
-	targets     []T
+	targets     rowSlice
 	targetsRead bool
 	// locked are the keys of the rows Lock locked, for an update without
 	// Current: its Owner writes those rows and no other.
 	locked    []core.Key
-	changed   []T
-	unchanged []T
+	changed   rowSlice
+	unchanged rowSlice
 	relations int64
 	// judge refuses the targets before the update writes them (Judge); nil
 	// judges nothing.
-	judge func(targets []T) error
+	judge func(targets rowSlice) error
 }
 
-func (s *updateSink[T]) Targets(rows backend.Rows) error {
+func (s *updateSink) Targets(rows backend.Rows) error {
 	items, err := s.r.scanRowsOver(rows, nil, s.keys)
 	s.targets, s.targetsRead = items, true
 	return err
 }
 
-func (s *updateSink[T]) Locked(rows backend.Rows) error {
+func (s *updateSink) Locked(rows backend.Rows) error {
 	locked, err := s.r.lockedKeys(rows)
 	s.locked = locked
 	return err
@@ -182,7 +185,7 @@ func (s *updateSink[T]) Locked(rows backend.Rows) error {
 
 // LockedKeys are the keys of the targets Current read, when the update
 // read them, or of the rows Lock locked.
-func (s *updateSink[T]) LockedKeys() ([]core.Key, error) {
+func (s *updateSink) LockedKeys() ([]core.Key, error) {
 	if !s.targetsRead {
 		return s.locked, nil
 	}
@@ -190,13 +193,13 @@ func (s *updateSink[T]) LockedKeys() ([]core.Key, error) {
 	return keys, err
 }
 
-func (s *updateSink[T]) Changed(rows backend.Rows) error {
+func (s *updateSink) Changed(rows backend.Rows) error {
 	items, err := s.r.scanRowsOver(rows, nil, s.keys)
 	s.changed = items
 	return err
 }
 
-func (s *updateSink[T]) Unchanged(rows backend.Rows) error {
+func (s *updateSink) Unchanged(rows backend.Rows) error {
 	items, err := s.r.scanRowsOver(rows, nil, s.keys)
 	s.unchanged = items
 	return err
@@ -205,7 +208,7 @@ func (s *updateSink[T]) Unchanged(rows backend.Rows) error {
 // Split adds to the unchanged rows the targets whose keys no changed row
 // holds (unchangedRows): the rows a SkipUnchanged update matched and left
 // as they were.
-func (s *updateSink[T]) Split() error {
+func (s *updateSink) Split() error {
 	if !s.targetsRead {
 		return nil
 	}
@@ -213,26 +216,26 @@ func (s *updateSink[T]) Split() error {
 	if err != nil {
 		return err
 	}
-	s.unchanged = append(s.unchanged, left...)
-	s.targets, s.targetsRead = nil, false
+	s.unchanged.pushAll(left)
+	s.targets, s.targetsRead = rowSlice{}, false
 	return nil
 }
 
-func (s *updateSink[T]) Keys() (changed, unchanged []core.Key, err error) {
-	owners, err := s.r.normalizedKeys(slices.Concat(s.changed, s.unchanged))
+func (s *updateSink) Keys() (changed, unchanged []core.Key, err error) {
+	owners, err := s.r.normalizedKeys(concatRows(s.changed, s.unchanged))
 	if err != nil || len(owners) == 0 {
 		return nil, nil, err
 	}
-	changed = owners[:len(s.changed)]
-	unchanged = owners[len(s.changed):]
+	changed = owners[:s.changed.len()]
+	unchanged = owners[s.changed.len():]
 	return changed, unchanged, nil
 }
 
-func (s *updateSink[T]) RelationRows(n int64) { s.relations += n }
+func (s *updateSink) RelationRows(n int64) { s.relations += n }
 
 // Judge refuses the targets as they stand: the rows Targets read, or the
 // rows an owner statement that writes no column read (Unchanged).
-func (s *updateSink[T]) Judge() error {
+func (s *updateSink) Judge() error {
 	if s.judge == nil {
 		return nil
 	}
@@ -246,69 +249,83 @@ func (s *updateSink[T]) Judge() error {
 
 // Bumped moves the rows it scans from the unchanged rows to the changed:
 // their version moved, so the update changed them.
-func (s *updateSink[T]) Bumped(rows backend.Rows) error {
+func (s *updateSink) Bumped(rows backend.Rows) error {
 	items, err := s.r.scanRowsOver(rows, nil, s.keys)
 	if err != nil {
 		return err
 	}
-	moved := make(map[string]bool, len(items))
-	for _, row := range items {
+	moved := make(map[string]bool, items.len())
+	for i := range items.len() {
 		var k string
-		k, err = s.r.rowKey(row)
+		k, err = s.r.rowKey(items.at(i))
 		if err != nil {
 			return err
 		}
 		moved[k] = true
 	}
-	kept := s.unchanged[:0]
-	for _, row := range s.unchanged {
-		var k string
-		k, err = s.r.rowKey(row)
-		if err != nil {
-			return err
+	err = s.unchanged.retain(func(row reflect.Value) (bool, error) {
+		k, keyErr := s.r.rowKey(row)
+		if keyErr != nil {
+			return false, keyErr
 		}
-		if !moved[k] {
-			kept = append(kept, row)
-		}
+		keep := !moved[k]
+		return keep, nil
+	})
+	if err != nil {
+		return err
 	}
-	s.unchanged = kept
-	s.changed = append(s.changed, items...)
+	s.changed.pushAll(items)
 	return nil
 }
 
-func (s *updateSink[T]) Reset() { *s = updateSink[T]{r: s.r, keys: s.keys, judge: s.judge} }
+func (s *updateSink) Reset() { *s = updateSink{r: s.r, keys: s.keys, judge: s.judge} }
 
-func (s *updateSink[T]) result() UpdateResult[T] {
-	res := UpdateResult[T]{Changed: s.changed, Unchanged: s.unchanged, RelationRows: s.relations}
+func (s *updateSink) result() rowsUpdate {
+	res := rowsUpdate{changed: s.changed, unchanged: s.unchanged, relationRows: s.relations}
+	return res
+}
+
+// rowsUpdate is an UpdateResult as the core builds it, its rows untyped
+// (typedUpdate).
+type rowsUpdate struct {
+	changed      rowSlice
+	unchanged    rowSlice
+	relationRows int64
+}
+
+// typedUpdate is u as the UpdateResult of T its typed entry point
+// returns.
+func typedUpdate[T any](u rowsUpdate) UpdateResult[T] {
+	res := UpdateResult[T]{Changed: typedRows[T](u.changed), Unchanged: typedRows[T](u.unchanged), RelationRows: u.relationRows}
 	return res
 }
 
 // batchSink splits an update batch's rows, part by part
 // (backend.BatchSink).
-type batchSink[T any] struct {
-	r     *Resource[T]
-	parts []batchPart[T]
-	res   UpdateResult[T]
+type batchSink struct {
+	r     *resourceCore
+	parts []batchPart
+	res   rowsUpdate
 }
 
 // batchPart is one part of a batch: its keys, its targets as they stood,
 // and the rows it wrote.
-type batchPart[T any] struct {
+type batchPart struct {
 	keys    []Key
-	targets []T
-	changed []T
+	targets rowSlice
+	changed rowSlice
 }
 
-func (s *batchSink[T]) Targets(keys []core.Key, rows backend.Rows) error {
+func (s *batchSink) Targets(keys []core.Key, rows backend.Rows) error {
 	// A part reads at most its keys' rows, a chunk's (Limits.MaxParameters).
 	items, err := s.r.scanRowsOver(rows, nil, len(keys))
-	s.parts = append(s.parts, batchPart[T]{keys: keys, targets: items})
+	s.parts = append(s.parts, batchPart{keys: keys, targets: items})
 	return err
 }
 
 // Check verifies each part's targets against its keys (checkTargets), so
 // a batch with a missing target writes nothing.
-func (s *batchSink[T]) Check() error {
+func (s *batchSink) Check() error {
 	kc := s.r.keyColumns()
 	for _, part := range s.parts {
 		keys, err := s.r.keys(part.targets)
@@ -324,30 +341,30 @@ func (s *batchSink[T]) Check() error {
 	return nil
 }
 
-func (s *batchSink[T]) Changed(part int, rows backend.Rows) error {
+func (s *batchSink) Changed(part int, rows backend.Rows) error {
 	if part < 0 || part >= len(s.parts) {
 		err := fmt.Errorf("quarry: %s: update batch part %d of %d", s.r.table, part, len(s.parts))
 		return err
 	}
 	// A part writes at most the targets it read.
-	items, err := s.r.scanRowsOver(rows, nil, len(s.parts[part].targets))
+	items, err := s.r.scanRowsOver(rows, nil, s.parts[part].targets.len())
 	s.parts[part].changed = items
 	return err
 }
 
-func (s *batchSink[T]) Reset() { *s = batchSink[T]{r: s.r} }
+func (s *batchSink) Reset() { *s = batchSink{r: s.r} }
 
 // Split builds the result: as Changed the rows each part wrote, part by
 // part, and as Unchanged the targets each part's writes left.
-func (s *batchSink[T]) Split() error {
-	var res UpdateResult[T]
+func (s *batchSink) Split() error {
+	var res rowsUpdate
 	for _, part := range s.parts {
 		unchanged, err := s.r.unchangedRows(part.changed, part.targets)
 		if err != nil {
 			return err
 		}
-		res.Changed = append(res.Changed, part.changed...)
-		res.Unchanged = append(res.Unchanged, unchanged...)
+		res.changed.pushAll(part.changed)
+		res.unchanged.pushAll(unchanged)
 	}
 	s.res = res
 	return nil

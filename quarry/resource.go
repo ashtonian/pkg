@@ -25,19 +25,28 @@ import (
 // wants the SQL. Build one per type at startup, on the application's
 // provider (Definition.Bind, or New); it is safe for concurrent use.
 type Resource[T any] struct {
-	resourceCore
+	resourceAPI
 	// applier applies either patch schema's patches to a T.
 	applier *patch.Applier[T]
 }
 
+// resourceAPI is Resource's methods that need no T: its parsers, builders
+// and descriptions, each running on the resource's core. Go compiles every
+// method in a generic type's method set once for each type argument,
+// promoted ones included, so Resource embeds this, whose methods are those
+// alone, and holds its core in a field it does not promote: each row type
+// compiles a jump to each method here and nothing of the core's own
+// methods, which compile once (#545).
+type resourceAPI struct {
+	core *resourceCore
+}
+
 // resourceCore is all of a Resource that does not depend on T, with every
-// method that parses, builds or checks without a T in hand. Go compiles a
-// generic type's methods once for each type argument, so Resource[T]
-// keeps to the methods that read or write T's rows and embeds this for the
-// rest: an application's resource types do not each compile the parsers
-// and builders again. Its declaration is its own copy of the definition's
-// (declaration.clone); the rest is what the provider and the resource's
-// relations decide.
+// method that parses, builds, checks, reads or writes without a T in hand:
+// it holds a result's rows as a rowSlice, which only Resource's typed
+// methods convert to T's. Its declaration is its own copy of the
+// definition's (declaration.clone); the rest is what the provider and the
+// resource's relations decide. A view (WithPaths, In) is a copy of it.
 type resourceCore struct {
 	declaration
 
@@ -45,7 +54,7 @@ type resourceCore struct {
 	expansions map[string]*expansion
 	// children are the targets of the has-many relations, by field name:
 	// what a hard delete carries its relation's OnDelete through.
-	children map[string]deleteTarget
+	children map[string]*resourceCore
 	// tenantNode holds the tenant key, read from every tenant column the
 	// resource's relations reach (bindTenant).
 	tenantNode *tenantNode
@@ -566,19 +575,20 @@ func MustNew[T any](p *Provider, table string, opts ...Option) *Resource[T] {
 }
 
 // Table is the table the resource reads.
-func (r *declaration) Table() string { return r.table }
+func (a *resourceAPI) Table() string { return a.core.table }
 
 // PrimaryKeyColumns are the key columns, in key order.
-func (r *declaration) PrimaryKeyColumns() []string {
+func (a *resourceAPI) PrimaryKeyColumns() []string {
+	r := a.core
 	primaryKeyColumns := slices.Clone(r.pk)
 	return primaryKeyColumns
 }
 
 // TenantColumnName is the tenant column; "" for a resource without tenants.
-func (r *declaration) TenantColumnName() string { return r.tenant }
+func (a *resourceAPI) TenantColumnName() string { return a.core.tenant }
 
 // DeletedColumnName is the soft-delete column; "" without soft delete.
-func (r *declaration) DeletedColumnName() string { return r.deleted }
+func (a *resourceAPI) DeletedColumnName() string { return a.core.deleted }
 
 // ColumnSQLType returns the SQL type a column is read and written as: its
 // declaration (ColumnType), or, for a value type that declares none, the
@@ -586,7 +596,8 @@ func (r *declaration) DeletedColumnName() string { return r.deleted }
 // an array of intervals). false means neither: the column holds its Go
 // type's own representation. The returned value cannot mutate the
 // resource's metadata.
-func (r *declaration) ColumnSQLType(column string) (core.SQLType, bool) {
+func (a *resourceAPI) ColumnSQLType(column string) (core.SQLType, bool) {
+	r := a.core
 	t, ok := r.sqlTypes[column]
 	return t, ok
 }
@@ -599,7 +610,13 @@ func (r *declaration) ColumnSQLType(column string) (core.SQLType, bool) {
 // declared ColumnType as the dialect reads that type, each under the
 // column's own name, so rows scan by name. Nil on a provider that compiles
 // no SQL.
-func (r *resourceCore) Columns() []string {
+func (a *resourceAPI) Columns() []string {
+	columns := a.core.columnTerms()
+	return columns
+}
+
+// columnTerms is the projection (Columns).
+func (r *resourceCore) columnTerms() []string {
 	d := r.dialect
 	if d == nil {
 		return nil
@@ -703,7 +720,7 @@ func (r *resourceCore) descriptor() *backend.Resource {
 		References:     r.references(),
 	}
 	if r.dialect != nil {
-		terms := r.Columns()
+		terms := r.columnTerms()
 		desc.SQL = &backend.SQLResource{Projection: strings.Join(terms, ", "), Terms: terms}
 	}
 	return desc
@@ -760,17 +777,24 @@ func (r *resourceCore) patchRelations() map[string]*core.RelationSchema {
 
 // ColumnNames is the unqualified name of each Columns entry, in the same
 // order: the name every row's value scans under.
-func (r *declaration) ColumnNames() []string {
+func (a *resourceAPI) ColumnNames() []string {
+	r := a.core
 	names := slices.Clone(r.read)
 	return names
 }
 
 // Key reads the row's key from a model value or a pointer to one.
-func (r *declaration) Key(item any) (Key, error) {
+func (a *resourceAPI) Key(item any) (Key, error) {
 	rv := reflect.ValueOf(item)
+	key, err := a.core.keyOf(rv)
+	return key, err
+}
+
+// keyOf is row's key, row being a model value or a pointer to one (Key).
+func (r *declaration) keyOf(row reflect.Value) (Key, error) {
 	key := make(Key, len(r.pk))
 	for i, column := range r.pk {
-		v, err := r.columnValue(rv, column)
+		v, err := r.columnValue(row, column)
 		if err != nil {
 			return nil, err
 		}
@@ -994,18 +1018,28 @@ func resourceColumns(gen *core.SchemaGenerator, walk *core.StructFields) ([]stri
 // A path into a computed column (ReadExpr) is refused: it reads a stored
 // document.
 func (r *Resource[T]) WithPaths(decls ...filter.PathDecl) (*Resource[T], error) {
+	view, err := r.core.withPaths(decls)
+	if err != nil {
+		return nil, err
+	}
+	resource := &Resource[T]{resourceAPI: resourceAPI{core: view}, applier: r.applier}
+	return resource, nil
+}
+
+// withPaths is the view of r WithPaths returns.
+func (r *resourceCore) withPaths(decls []filter.PathDecl) (*resourceCore, error) {
 	fs, ss, err := r.pathSchemas(decls)
 	if err != nil {
 		return nil, err
 	}
-	view := *r
+	view := new(resourceCore)
+	*view = *r
 	view.filterSchema, view.sortSchema, view.view = fs, ss, true
 	view.doc = newDocumentCache()
 	desc := *r.desc
 	desc.Schema = fs
 	view.desc = &desc
-	resource := &view
-	return resource, nil
+	return view, nil
 }
 
 // IsViewOf reports whether r is base or a view of it (WithPaths, In): the
@@ -1016,7 +1050,7 @@ func (r *Resource[T]) IsViewOf(base *Resource[T]) bool {
 	}
 	// A view shares its base's patch schemas, so the pointer tells base's
 	// views from another resource over its table.
-	same := r.table == base.table && r.patchSchema == base.patchSchema
+	same := r.core.table == base.core.table && r.core.patchSchema == base.core.patchSchema
 	return same
 }
 
@@ -1156,13 +1190,15 @@ func generateSchemas[T any](gen *core.SchemaGenerator, createKeys []string) (Sch
 // FilterSchema returns a copy of the filter schema: changing it changes
 // nothing the resource parses. Customize the schemas when the resource is
 // built (CustomizeSchemas).
-func (r *declaration) FilterSchema() *filter.ResourceSchema {
+func (a *resourceAPI) FilterSchema() *filter.ResourceSchema {
+	r := a.core
 	filterSchema := r.filterSchema.Clone()
 	return filterSchema
 }
 
 // PatchSchema returns a copy of the patch schema; see FilterSchema.
-func (r *declaration) PatchSchema() *patch.PatchSchema {
+func (a *resourceAPI) PatchSchema() *patch.PatchSchema {
+	r := a.core
 	patchSchema := r.patchSchema.Clone()
 	return patchSchema
 }
@@ -1170,20 +1206,23 @@ func (r *declaration) PatchSchema() *patch.PatchSchema {
 // ServerPatchSchema returns a copy of the schema of the server's own writes:
 // the patch schema's paths and the `quarry:"server"` fields. Build a patch
 // against it only for a write the server makes, never from a request.
-func (r *declaration) ServerPatchSchema() *patch.PatchSchema {
+func (a *resourceAPI) ServerPatchSchema() *patch.PatchSchema {
+	r := a.core
 	serverPatchSchema := r.serverPatchSchema.Clone()
 	return serverPatchSchema
 }
 
 // SortSchema returns a copy of the sort schema; see FilterSchema.
-func (r *declaration) SortSchema() *filter.SortSchema {
+func (a *resourceAPI) SortSchema() *filter.SortSchema {
+	r := a.core
 	sortSchema := r.sortSchema.Clone()
 	return sortSchema
 }
 
 // SearchSchema returns a copy of the search schema, nil when T has no
 // search fields; see FilterSchema.
-func (r *declaration) SearchSchema() *filter.SearchSchema {
+func (a *resourceAPI) SearchSchema() *filter.SearchSchema {
+	r := a.core
 	searchSchema := r.searchSchema.Clone()
 	return searchSchema
 }

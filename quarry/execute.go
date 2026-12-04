@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 
@@ -23,7 +22,7 @@ import (
 // executor's: the SQL providers' is internal/sqlexec.
 
 // Provider is the provider the resource was built on (New).
-func (r *resourceCore) Provider() *Provider { return r.provider }
+func (a *resourceAPI) Provider() *Provider { return a.core.provider }
 
 // In is r scoped to tx: its List, Facets, Query, Update and UpdateBatch run
 // in tx, so several operations, on several resources, commit or roll back
@@ -39,6 +38,16 @@ func (r *resourceCore) Provider() *Provider { return r.provider }
 // another kind of provider, is ErrProviderMismatch; a wrapped transaction
 // of the right kind must be on r's database, which its driver cannot tell.
 func (r *Resource[T]) In(tx *Tx) (*Resource[T], error) {
+	scoped, err := r.core.in(tx)
+	if err != nil {
+		return nil, err
+	}
+	resource := &Resource[T]{resourceAPI: resourceAPI{core: scoped}, applier: r.applier}
+	return resource, nil
+}
+
+// in is the view of r scoped to tx (In).
+func (r *resourceCore) in(tx *Tx) (*resourceCore, error) {
 	err := r.joins(tx)
 	if err != nil {
 		return nil, err
@@ -48,10 +57,10 @@ func (r *Resource[T]) In(tx *Tx) (*Resource[T], error) {
 		err = fmt.Errorf("quarry: %s: %s transaction: %w", r.table, tx.provider, err)
 		return nil, err
 	}
-	scoped := *r
+	scoped := new(resourceCore)
+	*scoped = *r
 	scoped.exec, scoped.reads, scoped.view, scoped.inTx = exec, exec, true, true
-	resource := &scoped
-	return resource, nil
+	return scoped, nil
 }
 
 // joins refuses a transaction the resource cannot run in (In).
@@ -269,7 +278,13 @@ func (r *resourceCore) applyGetConfig(list *backend.ListRequest, cfg getConfig) 
 // rows it correlates on its key, the key an include groups related keys
 // by. A belongs-to has no include: its related key is the row's own
 // foreign key.
-func (r *resourceCore) CheckIncludeKeys(relations ...string) error {
+func (a *resourceAPI) CheckIncludeKeys(relations ...string) error {
+	err := a.core.checkIncludeKeys(relations)
+	return err
+}
+
+// checkIncludeKeys is CheckIncludeKeys.
+func (r *resourceCore) checkIncludeKeys(relations []string) error {
 	for _, name := range relations {
 		field, ok := r.filterSchema.Fields[name]
 		if !ok || field.Relation == nil {
@@ -296,7 +311,7 @@ func (r *resourceCore) CheckIncludeKeys(relations ...string) error {
 func (r *resourceCore) includeKeys(list *backend.ListRequest, keys map[string]int) error {
 	for _, name := range slices.Sorted(maps.Keys(keys)) {
 		limit := keys[name]
-		err := r.CheckIncludeKeys(name)
+		err := r.checkIncludeKeys([]string{name})
 		if err != nil {
 			return err
 		}
@@ -355,17 +370,12 @@ func (r *resourceCore) readsOn(cfg listConfig) backend.Reader {
 // reader when it was opened with one, unless the list asks for the writer
 // (Primary).
 func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[T], error) {
-	err := r.ready(ctx, s)
+	read, _, err := r.core.listRows(ctx, req, s, opts, false)
 	if err != nil {
 		return nil, err
 	}
-	list, err := r.composeList(req, s)
-	if err != nil {
-		return nil, err
-	}
-	reads := r.listOptions(&list, opts)
-	page, err := r.list(ctx, reads, list, req.expansions())
-	return page, err
+	page := typedPage[T](read)
+	return page, nil
 }
 
 // ListPartial reads the page as List does under the request's field mask
@@ -377,43 +387,54 @@ func (r *Resource[T]) List(ctx context.Context, req *ListRequest, s Scope, opts 
 // Without a mask it reads every
 // column, and each item carries every field.
 func (r *Resource[T]) ListPartial(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (*filter.Page[Partial[T]], error) {
-	err := r.ready(ctx, s)
+	read, mask, err := r.core.listRows(ctx, req, s, opts, true)
 	if err != nil {
 		return nil, err
+	}
+	page := typedPage[T](read)
+	partial := partialPage(page, mask)
+	return partial, nil
+}
+
+// listRows reads the page of req under s as List does, or, when partial,
+// as ListPartial does under the request's field mask, which it returns.
+func (r *resourceCore) listRows(ctx context.Context, req *ListRequest, s Scope, opts []ListOption, partial bool) (rowsPage, *fieldMask, error) {
+	err := r.ready(ctx, s)
+	if err != nil {
+		return rowsPage{}, nil, err
 	}
 	list, err := r.composeList(req, s)
 	if err != nil {
-		return nil, err
+		return rowsPage{}, nil, err
 	}
 	reads := r.listOptions(&list, opts)
 	var mask *fieldMask
-	if req != nil && len(req.fields) > 0 {
+	if partial && req != nil && len(req.fields) > 0 {
 		mask = newFieldMask(req.fields, req.members)
 		list.Columns = r.maskColumns(req.fields, list.List.Plan())
 	}
 	page, err := r.list(ctx, reads, list, req.expansions())
 	if err != nil {
-		return nil, err
+		return rowsPage{}, nil, err
 	}
-	partial := partialPage(page, mask)
-	return partial, nil
+	return page, mask, nil
 }
 
 // list runs the composed list, which expands expand, on reads and builds
 // its page, once each resource it expands is checked (checked), as the
 // resource itself is before it composes the list: an expansion reads and
 // orders the target's rows.
-func (r *Resource[T]) list(ctx context.Context, reads backend.Reader, list backend.ListRequest, expand []listExpansion) (*filter.Page[T], error) {
+func (r *resourceCore) list(ctx context.Context, reads backend.Reader, list backend.ListRequest, expand []listExpansion) (rowsPage, error) {
 	for _, e := range expand {
 		err := e.exp.target.checkedOn(ctx, r.exec)
 		if err != nil {
-			return nil, err
+			return rowsPage{}, err
 		}
 	}
-	sink := &listSink[T]{r: r, list: list, expand: expand}
+	sink := &listSink{r: r, list: list, expand: expand}
 	err := reads.List(ctx, list, sink)
 	if err != nil {
-		return nil, err
+		return rowsPage{}, err
 	}
 	page, err := sink.result()
 	return page, err
@@ -423,7 +444,8 @@ func (r *Resource[T]) list(ctx context.Context, reads backend.Reader, list backe
 // BuildFacets does, and counts the rows it matches by each facet it names;
 // nil when it names none. It reads on the provider's reader when it was
 // opened with one.
-func (r *resourceCore) Facets(ctx context.Context, req *ListRequest, s Scope) (map[string][]filter.FacetBucket, error) {
+func (a *resourceAPI) Facets(ctx context.Context, req *ListRequest, s Scope) (map[string][]filter.FacetBucket, error) {
+	r := a.core
 	err := r.ready(ctx, s)
 	if err != nil {
 		return nil, err
@@ -446,18 +468,28 @@ func (r *resourceCore) Facets(ctx context.Context, req *ListRequest, s Scope) (m
 // that fails to scan yields no rows at all. A provider that runs no SQL
 // refuses it (ErrUnsupported).
 func (r *Resource[T]) QueryStatement(ctx context.Context, st Statement) ([]T, error) {
-	err := r.provider.supports(r.table, backend.Query)
+	rows, err := r.core.queryStatement(ctx, st)
 	if err != nil {
 		return nil, err
+	}
+	items := typedRows[T](rows)
+	return items, nil
+}
+
+// queryStatement is QueryStatement's rows.
+func (r *resourceCore) queryStatement(ctx context.Context, st Statement) (rowSlice, error) {
+	err := r.provider.supports(r.table, backend.Query)
+	if err != nil {
+		return rowSlice{}, err
 	}
 	err = r.checked(ctx)
 	if err != nil {
-		return nil, err
+		return rowSlice{}, err
 	}
-	sink := &querySink[T]{r: r}
+	sink := &querySink{r: r}
 	err = r.exec.Query(ctx, backend.QueryRequest{Resource: r.desc, SQL: st.SQL, Args: st.Args}, sink)
 	if err != nil {
-		return nil, err
+		return rowSlice{}, err
 	}
 	return sink.rows, nil
 }
@@ -484,21 +516,31 @@ func (r *Resource[T]) QueryStatement(ctx context.Context, st Statement) ([]T, er
 // with computed columns (ReadExpr), reads those rows again, so a column
 // over a relation's pairs reads them as the update left them.
 func (r *Resource[T]) Update(ctx context.Context, p patch.Input, target Target, s Scope, opts ...UpdateOption) (UpdateResult[T], error) {
-	err := r.ready(ctx, s)
+	updated, err := r.core.update(ctx, p, target, s, opts)
 	if err != nil {
 		return UpdateResult[T]{}, err
+	}
+	res := typedUpdate[T](updated)
+	return res, nil
+}
+
+// update is Update's result.
+func (r *resourceCore) update(ctx context.Context, p patch.Input, target Target, s Scope, opts []UpdateOption) (rowsUpdate, error) {
+	err := r.ready(ctx, s)
+	if err != nil {
+		return rowsUpdate{}, err
 	}
 	req, err := r.composeUpdate(p, target, s, opts)
 	if err != nil {
-		return UpdateResult[T]{}, err
+		return rowsUpdate{}, err
 	}
-	sink := &updateSink[T]{r: r, keys: len(req.Keys)}
+	sink := &updateSink{r: r, keys: len(req.Keys)}
 	err = r.exec.Update(ctx, req, sink)
 	if err != nil {
-		return UpdateResult[T]{}, err
+		return rowsUpdate{}, err
 	}
-	updateResult := sink.result()
-	return updateResult, nil
+	updated := sink.result()
+	return updated, nil
 }
 
 // UpdateBatch composes rows under scope s within the call's limits
@@ -510,26 +552,36 @@ func (r *Resource[T]) Update(ctx context.Context, p patch.Input, target Target, 
 // chunk by chunk, and as Unchanged the locked rows a SkipUnchanged owner
 // left as they were.
 func (r *Resource[T]) UpdateBatch(ctx context.Context, rows []RowUpdate, s Scope, opts ...UpdateOption) (UpdateResult[T], error) {
-	err := r.ready(ctx, s)
+	updated, err := r.core.updateBatch(ctx, rows, s, opts)
 	if err != nil {
 		return UpdateResult[T]{}, err
+	}
+	res := typedUpdate[T](updated)
+	return res, nil
+}
+
+// updateBatch is UpdateBatch's result.
+func (r *resourceCore) updateBatch(ctx context.Context, rows []RowUpdate, s Scope, opts []UpdateOption) (rowsUpdate, error) {
+	err := r.ready(ctx, s)
+	if err != nil {
+		return rowsUpdate{}, err
 	}
 	req, err := r.composeBatch(rows, s, opts)
 	if err != nil {
-		return UpdateResult[T]{}, err
+		return rowsUpdate{}, err
 	}
-	sink := &batchSink[T]{r: r}
+	sink := &batchSink{r: r}
 	err = r.exec.UpdateBatch(ctx, req, sink)
 	if err != nil {
-		return UpdateResult[T]{}, err
+		return rowsUpdate{}, err
 	}
 	return sink.res, nil
 }
 
 // scanRows scans rows, a result's over Columns, through the row contract.
-func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
-	scanRows, err := r.scanRowsOver(rows, nil, 0)
-	return scanRows, err
+func (r *resourceCore) scanRows(rows backend.Rows) (rowSlice, error) {
+	scanned, err := r.scanRowsOver(rows, nil, 0)
+	return scanned, err
 }
 
 // scanRowsOver scans rows, a result's over columns, a subsequence of the
@@ -542,33 +594,41 @@ func (r *Resource[T]) scanRows(rows backend.Rows) ([]T, error) {
 // capacity is the rows the result is allocated for when its first row
 // arrives: no more than the caller knows the result can hold, so a result
 // that holds them never grows, and one that holds more grows as append
-// grows it. An empty result allocates nothing.
-func (r *Resource[T]) scanRowsOver(rows backend.Rows, columns []string, capacity int) ([]T, error) {
+// grows it. An empty result allocates nothing. The result is allocated at
+// its full length, every row zero, and cut to the rows scanned once they
+// are read, so a row costs one reflect.Value.Index rather than the
+// appends of a slice held in reflect.
+func (r *resourceCore) scanRowsOver(rows backend.Rows, columns []string, capacity int) (rowSlice, error) {
 	var (
-		out  []T
-		scan *rowScan
+		out     rowSlice
+		scan    *rowScan
+		scanned int
 	)
 	for rows.Next() {
 		if scan == nil {
 			rules, err := r.rulesFor(columns, rows.Documents())
 			if err != nil {
-				return nil, err
+				return rowSlice{}, err
 			}
 			scan = newRowScan(rules)
-			out = make([]T, 0, capacity)
+			out = newRowSlice(r.rowsType, capacity, capacity)
 		}
-		var zero T
-		out = append(out, zero)
-		item := reflect.ValueOf(&out[len(out)-1]).Elem()
+		allocated := out.len()
+		if scanned == allocated {
+			out.extend()
+		}
+		item := out.at(scanned)
 		err := scan.row(item, rows.Scan)
 		if err != nil {
-			return nil, err
+			return rowSlice{}, err
 		}
+		scanned++
 	}
 	err := rows.Err()
 	if err != nil {
-		return nil, err
+		return rowSlice{}, err
 	}
+	out.truncate(scanned)
 	return out, nil
 }
 
@@ -595,7 +655,7 @@ func (r *resourceCore) rulesFor(columns, documents []string) (*rowRules, error) 
 // lockedKeys scans rows, a write's Lock's, which hold the key columns
 // alone in key order, as the keys of the rows it locked, normalized as the
 // statements bound to them bind them (normalizedKeys).
-func (r *Resource[T]) lockedKeys(rows backend.Rows) ([]core.Key, error) {
+func (r *resourceCore) lockedKeys(rows backend.Rows) ([]core.Key, error) {
 	items, err := r.scanRowsOver(rows, r.pk, 0)
 	if err != nil {
 		return nil, err
@@ -607,10 +667,10 @@ func (r *Resource[T]) lockedKeys(rows backend.Rows) ([]core.Key, error) {
 // normalizedKeys are the rows' keys, in the rows' order, normalized
 // (ownerKeys) as statements over the rows bind them; a row without a key
 // is refused (storedKey).
-func (r *Resource[T]) normalizedKeys(items []T) ([]core.Key, error) {
-	keys := make([]Key, len(items))
-	for i, item := range items {
-		k, err := r.storedKey(item)
+func (r *resourceCore) normalizedKeys(items rowSlice) ([]core.Key, error) {
+	keys := make([]Key, items.len())
+	for i := range items.len() {
+		k, err := r.storedKey(items.at(i))
 		if err != nil {
 			return nil, err
 		}
@@ -621,10 +681,10 @@ func (r *Resource[T]) normalizedKeys(items []T) ([]core.Key, error) {
 }
 
 // keys are the rows' keys (Key), in the rows' order.
-func (r *Resource[T]) keys(items []T) ([]Key, error) {
-	keys := make([]Key, len(items))
-	for i, item := range items {
-		k, err := r.Key(item)
+func (r *resourceCore) keys(items rowSlice) ([]Key, error) {
+	keys := make([]Key, items.len())
+	for i := range items.len() {
+		k, err := r.keyOf(items.at(i))
 		if err != nil {
 			return nil, err
 		}
