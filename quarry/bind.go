@@ -13,9 +13,10 @@ import (
 // its definition: the dependencies with effects, which a package-level
 // definition must not hold, so the composition root chooses them and each
 // binding of one definition may have its own. A definition declares what
-// it needs (GeneratedKeys, GeneratedDefault); Bind refuses a definition
-// whose needs its options leave unmet (ErrBindOptionMissing), and an
-// option the definition does not declare (ErrBindOptionUndeclared).
+// it needs (GeneratedKeys, ClientOrGeneratedKeys, GeneratedDefault); Bind
+// refuses a definition whose needs its options leave unmet
+// (ErrBindOptionMissing), and an option the definition does not declare
+// (ErrBindOptionUndeclared).
 type BindOption func(*bindConfig)
 
 // bindConfig is what BindOptions gave, each option counted so Bind can
@@ -68,8 +69,10 @@ func withWriteTime(ctx context.Context, at time.Time) context.Context {
 }
 
 // WithKeyGenerator gives a definition that declares GeneratedKeys its
-// KeyGenerator, which makes each created row's key. Bind refuses a nil g,
-// and g for a definition whose keys come from elsewhere.
+// KeyGenerator, which makes each created row's key, or one that declares
+// ClientOrGeneratedKeys the KeyGenerator that makes the key of each row
+// whose body names none. Bind refuses a nil g, and g for a definition whose
+// keys come from elsewhere.
 func WithKeyGenerator(g KeyGenerator) BindOption {
 	withKeyGenerator := func(c *bindConfig) {
 		c.keys = g
@@ -163,7 +166,8 @@ func newBindConfig(opts []BindOption) (bindConfig, error) {
 }
 
 // bindings are what Bind gave a resource beside its declaration: the key
-// generator under GeneratedKeys and each GeneratedDefault column's
+// generator under GeneratedKeys and ClientOrGeneratedKeys, and each
+// GeneratedDefault column's
 // function. The clock is the resource's parser configuration's.
 type bindings struct {
 	keys         KeyGenerator
@@ -171,16 +175,18 @@ type bindings struct {
 }
 
 // bindWith checks c against what d declares and returns the bindings it
-// gives: a key generator exactly when d declares GeneratedKeys, and a
-// function for exactly the GeneratedDefault columns.
+// gives: a key generator exactly when d declares GeneratedKeys or
+// ClientOrGeneratedKeys, and a function for exactly the GeneratedDefault
+// columns.
 func (d *declaration) bindWith(c bindConfig) (bindings, error) {
-	generated := d.writes.keys.kind() == KeySourceGenerated
+	keys := d.writes.keys
+	generated := keys.generates()
 	switch {
 	case generated && c.keys == nil:
-		err := fmt.Errorf("quarry: %s: %w: GeneratedKeys needs WithKeyGenerator", d.table, ErrBindOptionMissing)
+		err := fmt.Errorf("quarry: %s: %w: %s needs WithKeyGenerator", d.table, ErrBindOptionMissing, keys.option())
 		return bindings{}, err
 	case !generated && c.keys != nil:
-		err := fmt.Errorf("quarry: %s: %w: WithKeyGenerator, and the keys come from %s", d.table, ErrBindOptionUndeclared, d.writes.keys.kind())
+		err := fmt.Errorf("quarry: %s: %w: WithKeyGenerator, and the keys come from %s", d.table, ErrBindOptionUndeclared, keys.kind())
 		return bindings{}, err
 	}
 	b := bindings{keys: c.keys}

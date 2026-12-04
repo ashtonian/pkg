@@ -59,6 +59,12 @@ type createdTag struct {
 // createdSKU is cr_items' unique constraint over sku.
 const createdSKU = "cr_items_sku"
 
+// createdTenantKey is the unique constraint over cr_items' tenant and key,
+// the conflict target a create keyed within its tenant resolves on: the key
+// alone ($key) is refused on a tenant-scoped resource, since another
+// tenant's row could hold it.
+const createdTenantKey = "cr_items_tenant_key"
+
 // createClock is the resource clock every create fixture stamps at.
 var createClock = time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC) //nolint:gochecknoglobals // a constant instant; time.Time has no constant form
 
@@ -149,14 +155,21 @@ func bindCreatedItems[T any](t *testing.T, p *quarry.Provider, opts []quarry.Opt
 // openCreates opens a create fixture on b, cr_items declared with opts.
 func openCreates(t *testing.T, b sqlBackend, opts ...quarry.Option) createFixture {
 	t.Helper()
+	f := openCreatesOn(t, b, createdItemTable(), opts...)
+	return f
+}
+
+// openCreatesOn is openCreates with cr_items created as items.
+func openCreatesOn(t *testing.T, b sqlBackend, items sqlTable, opts ...quarry.Option) createFixture {
+	t.Helper()
 	p, db := b.open(t)
 	at := createClock
-	b.load(t, db, createdItemTable(), [][]any{{"i0", "t1", "zero", "held", "open", 1, nil, nil, at, at, nil}})
+	b.load(t, db, items, [][]any{{"i0", "t1", "zero", "held", "open", 1, nil, nil, at, at, nil}})
 	b.load(t, db, createdTagTable(), [][]any{{"red", "t1", nil}, {"blue", "t1", nil}, {"gone", "t1", at}, {"other", "t2", nil}})
 	b.create(t, db, createdItemTagTable())
-	items := bindCreatedItems[createdItem](t, p, opts, quarry.Writable(), quarry.Includable())
+	bound := bindCreatedItems[createdItem](t, p, opts, quarry.Writable(), quarry.Includable())
 	require.NoError(t, p.Check(t.Context()))
-	f := createFixture{p: p, db: db, items: items}
+	f := createFixture{p: p, db: db, items: bound}
 	return f
 }
 
@@ -290,6 +303,88 @@ func createGeneratesKeys(t *testing.T, engine Engine) {
 		_, err = f.items.Create(t.Context(), batch(t, f.items, `[{"name":"three"}]`), t1)
 		require.ErrorContains(t, err, "KeyGenerator: no key prefix in the context")
 		assert.Equal(t, []string{"i0", "new-1", "new-2"}, f.ids(t))
+	})
+}
+
+// fixedKey gives every key the one value it holds.
+type fixedKey string
+
+func (k fixedKey) NewKey(context.Context) (quarry.Key, error) {
+	key := quarry.Key{string(k)}
+	return key, nil
+}
+
+// createNamesOrGeneratesKeys: under ClientOrGeneratedKeys a row's key is
+// the one its request names, or the generator's for a request that names
+// none, called once for each such row in the requests' order, and one
+// batch mixes both. A key a stored row holds conflicts as under ClientKeys,
+// whether named or generated, and two rows naming one key are E2097 before
+// any statement. On a target that holds the key a row that names its key
+// is resolved against the row holding it, so a client may retry a create;
+// a row the generator keyed conflicts with no row, and a stored row holding
+// its key fails the create as the key's conflict. cr_items is tenant-scoped
+// and keyed by id alone, so KeyConflict is E2103 and the retry's target is
+// the unique constraint over the tenant and the key (createdTenantKey).
+func createNamesOrGeneratesKeys(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		f := openCreates(t, b, quarry.ClientOrGeneratedKeys(), quarry.WithKeyGenerator(countingKeys{n: &atomic.Int64{}}))
+		t1 := quarry.Scope{Tenant: "t1"}
+		ctx := context.WithValue(t.Context(), keyPrefix{}, "auto")
+		names := func(items []createdItem) []string {
+			named := quarrytest.ItemIDs(items, func(item createdItem) string { return item.Name })
+			return named
+		}
+		keyConflict := func(t *testing.T, err error) {
+			t.Helper()
+			require.ErrorIs(t, err, quarry.ErrConflict, "a generated key a stored row holds")
+			ce, ok := errors.AsType[*quarry.ConstraintError](err)
+			require.True(t, ok, "%v", err)
+			assert.True(t, ce.Key, "the key's conflict")
+		}
+
+		res, err := f.items.Create(ctx, batch(t, f.items, `[{"name":"one"},{"id":"named","name":"two"},{"name":"three"}]`), t1)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"auto-1", "named", "auto-2"}, quarrytest.ItemIDs(res.Created, createdItemID))
+		assert.Equal(t, []string{"one", "two", "three"}, names(res.Created))
+		assert.Equal(t, []string{"auto-1", "auto-2", "i0", "named"}, f.ids(t))
+
+		_, err = f.items.Create(ctx, batch(t, f.items, `[{"name":"four"},{"id":"i0","name":"again"}]`), t1)
+		assert.Equal(t, conflict{Table: "cr_items", Kind: core.ConstraintUnique, Key: true, Columns: []string{"id"}, Index: b.batchIndex(1)},
+			conflictOf(t, err, "insert"))
+		_, err = f.items.Create(ctx, batch(t, f.items, `[{"id":"twice","name":"a"},{"name":"b"},{"id":"twice","name":"c"}]`), t1)
+		pe, ok := errors.AsType[*core.Error](err)
+		require.True(t, ok, "%v", err)
+		assert.Equal(t, quarry.ECodeDuplicateBatchRows.String(), pe.Code, pe.Message)
+		assert.Equal(t, []string{"auto-1", "auto-2", "i0", "named"}, f.ids(t), "nothing is kept")
+		repeating := bindCreatedItems[createdItem](t, f.p, []quarry.Option{quarry.ClientOrGeneratedKeys(), quarry.WithKeyGenerator(fixedKey("i0"))})
+		_, err = repeating.Create(t.Context(), batch(t, repeating, `[{"name":"held"}]`), t1)
+		keyConflict(t, err)
+
+		// A table holding both the key and createdTenantKey reports a plain
+		// create's collision on whichever index its database checks first,
+		// so only the retries run on it.
+		table := createdItemTable()
+		table.unique = append(table.unique, sqlUnique{name: createdTenantKey, columns: []string{"tenant_id", "id"}})
+		tenantKey := quarry.Unique(createdTenantKey, "tenant_id", "id")
+		r := openCreatesOn(t, b, table, quarry.ClientOrGeneratedKeys(), quarry.WithKeyGenerator(countingKeys{n: &atomic.Int64{}}), tenantKey)
+		onTenantKey := quarry.OnConflict(createdTenantKey, quarry.SkipExisting())
+		first, err := r.items.Create(ctx, batch(t, r.items, `[{"id":"named","name":"two"}]`), t1, onTenantKey)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"named"}, quarrytest.ItemIDs(first.Created, createdItemID))
+		retried, err := r.items.Create(ctx, batch(t, r.items, `[{"id":"named","name":"retried"},{"name":"five"}]`), t1, onTenantKey)
+		require.NoError(t, err)
+		require.Len(t, retried.Existing, 1)
+		assert.Equal(t, "two", retried.Existing[0].Name, "the row its first create wrote")
+		assert.Equal(t, []string{"five"}, names(retried.Created))
+		assert.Equal(t, &quarry.CreateIndexes{Created: []int{1}, Existing: []int{0}}, retried.Indexes)
+		assert.Equal(t, []string{"auto-1", "i0", "named"}, r.ids(t))
+
+		repeating = bindCreatedItems[createdItem](t, r.p, []quarry.Option{quarry.ClientOrGeneratedKeys(), quarry.WithKeyGenerator(fixedKey("i0")), tenantKey})
+		_, err = repeating.Create(t.Context(), batch(t, repeating, `[{"name":"held"}]`), t1, onTenantKey)
+		keyConflict(t, err)
+		stored, err := r.items.Get(ctx, nil, quarry.Key{"i0"}, t1)
+		require.NoError(t, err)
+		assert.Equal(t, "zero", stored.Item.Name, "the stored row is no generated row's to resolve")
 	})
 }
 

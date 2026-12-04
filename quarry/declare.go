@@ -93,13 +93,18 @@ const (
 	// KeySourceGenerated: quarry asks the resource's KeyGenerator for one
 	// (GeneratedKeys).
 	KeySourceGenerated KeySource = "generated"
+	// KeySourceClientOrGenerated: the create body names the key, or quarry
+	// asks the resource's KeyGenerator for the key of a body that names
+	// none (ClientOrGeneratedKeys).
+	KeySourceClientOrGenerated KeySource = "client_or_generated"
 	// KeySourceDatabase: the key columns' database defaults fill it
 	// (DatabaseKeys).
 	KeySourceDatabase KeySource = "database"
 )
 
-// KeyGenerator makes the keys of created rows (GeneratedKeys), given to
-// Bind (WithKeyGenerator). The application implements it, with the clock
+// KeyGenerator makes the keys of created rows (GeneratedKeys, and
+// ClientOrGeneratedKeys for a body that names none), given to Bind
+// (WithKeyGenerator). The application implements it, with the clock
 // and entropy it injects, so a test's keys are deterministic: UUIDv7 from
 // an injected clock, for example. quarry ships none.
 type KeyGenerator interface {
@@ -126,6 +131,23 @@ func GeneratedKeys() ResourceOption {
 	return generatedKeys
 }
 
+// ClientOrGeneratedKeys lets a create body name the row's key, as under
+// ClientKeys, or leave it to the server, as under GeneratedKeys: every key
+// column but the tenant column, which the scope fills, is an optional
+// member of the body, which names all of them or none (E2090 naming the
+// first it leaves out), and Bind takes the KeyGenerator that makes the key
+// of each row whose body names none (WithKeyGenerator), refusing the
+// definition without one (ErrBindOptionMissing). A named key a stored row
+// holds conflicts as under ClientKeys (ErrConflict), so a client that names
+// its key may retry a create (OnConflict on a target that holds the key:
+// KeyConflict, or, on a tenant-scoped resource whose key does not hold the
+// tenant column, a Unique over the tenant column and the key), and a batch
+// may mix rows that name their key with rows that do not.
+func ClientOrGeneratedKeys() ResourceOption {
+	clientOrGeneratedKeys := func(c *resourceConfig) { c.keys = keySource{source: KeySourceClientOrGenerated} }
+	return clientOrGeneratedKeys
+}
+
 // DatabaseKeys makes the key columns' database defaults (an identity
 // column, gen_random_uuid()) fill each created row's key, read back with
 // the row, and a create body naming a key column refused. Bind refuses it on
@@ -150,15 +172,77 @@ func (k keySource) kind() KeySource {
 	return k.source
 }
 
-// bodyColumns are the key columns a create body carries: every key column
-// but the tenant column under ClientKeys, none otherwise.
-func (k keySource) bodyColumns(pk []string, tenant string) []string {
+// option is the ResourceOption that declares the source.
+func (k keySource) option() string {
 	source := k.kind()
-	if source != KeySourceClient {
+	switch source {
+	case KeySourceGenerated:
+		return "GeneratedKeys"
+	case KeySourceClientOrGenerated:
+		return "ClientOrGeneratedKeys"
+	case KeySourceDatabase:
+		return "DatabaseKeys"
+	}
+	return "ClientKeys"
+}
+
+// bodyNames reports whether a create body may name the key: under
+// ClientKeys, and ClientOrGeneratedKeys.
+func (k keySource) bodyNames() bool {
+	source := k.kind()
+	names := source == KeySourceClient || source == KeySourceClientOrGenerated
+	return names
+}
+
+// generates reports whether the KeyGenerator makes keys: under
+// GeneratedKeys, and ClientOrGeneratedKeys for a body that names none.
+func (k keySource) generates() bool {
+	source := k.kind()
+	generates := source == KeySourceGenerated || source == KeySourceClientOrGenerated
+	return generates
+}
+
+// bodyColumns are the key columns a create body carries: every key column
+// but the tenant column under ClientKeys and ClientOrGeneratedKeys, none
+// otherwise.
+func (k keySource) bodyColumns(pk []string, tenant string) []string {
+	if !k.bodyNames() {
 		return nil
 	}
 	columns := scopedKeyColumns(pk, tenant)
 	return columns
+}
+
+// optionalKeyMembers makes the key's members optional in the create
+// schema under ClientOrGeneratedKeys, where the KeyGenerator makes the key
+// of a body that names none, and keeps them (optionalKey). No key field
+// is tagged required: a key column takes no writability tag
+// (checkWritableColumns), and required needs one.
+func (r *declaration) optionalKeyMembers(keys keySource) error {
+	source := keys.kind()
+	if source != KeySourceClientOrGenerated {
+		return nil
+	}
+	paths := map[string]string{}
+	for path, ps := range r.createSchema.Paths() {
+		if ps.SQLColumn != "" {
+			paths[ps.SQLColumn] = path
+		}
+	}
+	for _, column := range scopedKeyColumns(r.pk, r.tenant) {
+		path := paths[column]
+		member, ok := pathMember(path)
+		if !ok {
+			err := fmt.Errorf("ClientOrGeneratedKeys: key column %q is no member of a create body", column)
+			return err
+		}
+		err := r.createSchema.UpdatePath(path, func(p *patch.PathSchema) { p.Required = false })
+		if err != nil {
+			return err
+		}
+		r.optionalKey = append(r.optionalKey, member)
+	}
+	return nil
 }
 
 // scopedKeyColumns are the key columns pk but tenant, which the scope
@@ -495,7 +579,7 @@ func (r *declaration) documentWrites(w writeDeclaration) *documentWrites {
 func (r *declaration) checkWritableColumns(cfg resourceConfig) error {
 	owners := map[string]string{}
 	for _, column := range cfg.pk {
-		owners[column] = "key column %q is tagged %s: its key source writes it (ClientKeys, GeneratedKeys, DatabaseKeys)"
+		owners[column] = "key column %q is tagged %s: its key source writes it (ClientKeys, GeneratedKeys, ClientOrGeneratedKeys, DatabaseKeys)"
 	}
 	if cfg.tenant != "" {
 		owners[cfg.tenant] = "tenant column %q is tagged %s: Scope.Tenant writes it"

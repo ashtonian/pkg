@@ -24,6 +24,13 @@ export interface WireStock {
   qty: number;
 }
 
+// The fixture's wire_notes rows, whose create may name the key or leave it
+// to the server.
+export interface WireNote {
+  id: string;
+  text: string;
+}
+
 // A request as the server received it: every value of each query
 // parameter, the headers the exchange is about beside Content-Type (the
 // view it asks for), and the body as JSON.

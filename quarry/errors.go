@@ -196,8 +196,8 @@ var ErrProviderMismatch = errors.New("not the resource's provider")
 var ErrRegistered = errors.New("already registered")
 
 // ErrBindOptionMissing is a Bind, or a New, not given a dependency its
-// definition declares it needs: WithKeyGenerator under GeneratedKeys, or
-// WithDefaultFunc for a GeneratedDefault column.
+// definition declares it needs: WithKeyGenerator under GeneratedKeys or
+// ClientOrGeneratedKeys, or WithDefaultFunc for a GeneratedDefault column.
 var ErrBindOptionMissing = errors.New("the definition needs a bind option it was not given")
 
 // ErrBindOptionUndeclared is a Bind, or a New, given a dependency its

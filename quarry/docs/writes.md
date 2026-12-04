@@ -26,7 +26,7 @@ A list body travels to the collection's `/query` ([the same request as a POST bo
 ### Reading a create body
 
 - `ParseCreate(body)` validates one JSON object as a create of one row. Each member is named by its JSON name and held to what a merge patch of its field takes: type, `enum`, bounds, document schema and `PatchPolicy` ([validation](patches.md#validation)). A `null` member writes NULL to a nullable field, whatever its `patch_ops`: a create clears nothing stored, so it needs no `remove`.
-- A member the client does not write on a create is E2091 naming it: a `server` or read-only field, the tenant, soft-delete or a lifecycle column, a computed column, the key under `GeneratedKeys` or `DatabaseKeys`, or a field whose `patch_ops` allow no `replace` (an append-only array's), which a body would write whole. A member no field has is E2076, as in a patch. A body that leaves out a `required` member, or a key column under `ClientKeys`, is E2090. A key value under `ClientKeys` whose text (`KeyTexts`) is empty, `.` or `..` is E2077 on its member: URL parsing drops such a segment from a path, so no [item route](http-errors.md#one-rows-url) would reach the row, and `client.ItemPath` and the TypeScript SDK refuse the value alike. The server's own create (`ServerCreate`, `ServerCreateMap`) may name any key. The refusals come in that order: E2091 for the first such member, then every member's value, then E2090, then the key's text. The body names each member of its schema once, so `MaxOperations` does not bound it. The schema document's `create` lists the members it writes, each `required` one, and the members it refuses (`refused`).
+- A member the client does not write on a create is E2091 naming it: a `server` or read-only field, the tenant, soft-delete or a lifecycle column, a computed column, the key under `GeneratedKeys` or `DatabaseKeys`, or a field whose `patch_ops` allow no `replace` (an append-only array's), which a body would write whole. A member no field has is E2076, as in a patch. A body that leaves out a `required` member, or a key column under `ClientKeys`, is E2090, as is one naming part of the key under `ClientOrGeneratedKeys`. A key value under `ClientKeys` or `ClientOrGeneratedKeys` whose text (`KeyTexts`) is empty, `.` or `..` is E2077 on its member: URL parsing drops such a segment from a path, so no [item route](http-errors.md#one-rows-url) would reach the row, and `client.ItemPath` and the TypeScript SDK refuse the value alike. The server's own create (`ServerCreate`, `ServerCreateMap`) may name any key. The refusals come in that order: E2091 for the first such member, then every member's value, then E2090, then the key's text. The body names each member of its schema once, so `MaxOperations` does not bound it. The schema document's `create` lists the members it writes, each `required` one, and the members it refuses (`refused`).
 - The member of a `Writable` many-to-many names the row's related keys, as a merge patch replacing the set names them (`{"tags": ["red", "blue"]}`, [change membership](relations.md#change-membership)).
 - `ParseCreateBatch(body)` validates a JSON array of objects, each element as `ParseCreate` validates one, an element's error carrying its index. An array of more elements than the resource's `MaxRows` is E2096, refused at the element past the bound, before the rest is read; E2096 also matches `quarry.ErrTooManyRows`.
 - `ParseCreateRequest(contentType, body)` reads an HTTP body of `application/json`: an object is a create of one row and an array a batch. The body is read no further than `PatchBodyLimit` (E2063); another media type is E2086, and a read that fails is a `*BodyReadError`.
@@ -34,13 +34,33 @@ A list body travels to the collection's `/query` ([the same request as a POST bo
 
 The body parsers take `PatchOption`s, as `ParseMergePatch` does: a policy (`WithPatchConstraints`) and the request's validators (`WithPatchValidators`), each member of the body one operation ([policy](patches.md#policy)). A request is its resource's: a create of another resource's request, over the same table or not, is `quarry.ErrForeign`.
 
+### A key the client names or the server makes
+
+`quarry.ClientOrGeneratedKeys()` lets a create body name its row's key or leave it to the server ([keys of created rows](schema-configuration.md#keys-of-created-rows)), for an API whose clients may keep an id of their own (an import, an idempotent retry) and otherwise get a generated one. The schema document's `key_source` is `client_or_generated`, and its `create` section lists the key's members without `required`.
+
+- A body that names every key column but the tenant column writes that key, held as under `ClientKeys`: a text no item route carries is E2077, two rows of one batch naming it are E2097, and a stored row holding it fails the create with `ErrConflict`, the key's `*ConstraintError` (`Key` true).
+- A body that names none takes `KeyGenerator.NewKey(ctx)`'s key, called once for each such row in the batch's order, with the create's context (`quarry.WriteTime` included). A key the generator gives that another row of the batch holds is the server's error, not the request's; one a stored row holds is `ErrConflict`, as under `GeneratedKeys`.
+- A body that names part of a key of several columns is E2090 naming the first it leaves out.
+- One batch may mix rows of both.
+- `ServerCreate(row)` takes the key `row` holds, and leaves it to the generator when each key field holds its type's zero value; `ServerCreateMap(values)` takes the key its values name, or the generator's when they name none.
+- `OnConflict` on a target that holds the key resolves a row that names its key against the row holding it, so a client that lost a create's answer may send it again and read back what the first attempt wrote. The target is `quarry.KeyConflict`, or, on a tenant-scoped resource whose key does not hold the tenant column, a `Unique` over the tenant column and the key, since `KeyConflict` there is E2103 ([resolving conflicts](#resolving-conflicts)). A row whose key the generator made conflicts with no row on such a target: a stored row holding that key fails the create as a plain create's conflict does, the key's `*ConstraintError`.
+
+```go
+notes, err := quarry.MustDefine[Note]("notes", quarry.ClientOrGeneratedKeys()).
+	Bind(provider, quarry.WithKeyGenerator(keys))
+rows, err := notes.ParseCreateBatch([]byte(`[{"id":"n-imported","text":"kept"},{"text":"new"}]`))
+res, err := notes.Create(ctx, rows, scope, quarry.OnConflict(quarry.KeyConflict, quarry.SkipExisting()))
+// res.Created: n-imported under its own key, the new row under keys.NewKey's;
+// sent again, n-imported is in res.Existing as the first create wrote it.
+```
+
 ### How a row is composed
 
 `Create(ctx, rows, scope, opts...)` composes every row before any statement runs:
 
 1. The members its request names.
 2. Each member it leaves out that has a default: `Default`'s value, or a `GeneratedDefault` column's `DefaultFunc` (`WithDefaultFunc`), called with `ctx` carrying the create's instant (`quarry.WriteTime`, [defaults](schema-configuration.md#defaults)). A `DefaultFunc` error fails the create, naming the row (`quarry: devices: create row 3: …`).
-3. The key: the request's under `ClientKeys`, `KeyGenerator.NewKey(ctx)`'s under `GeneratedKeys` (the generator `WithKeyGenerator` gave `Bind`, `ctx` carrying the same instant), the database's under `DatabaseKeys`, read back with the row. A generator that gives two rows one key is a server error, not the request's.
+3. The key: the request's under `ClientKeys`, `KeyGenerator.NewKey(ctx)`'s under `GeneratedKeys` (the generator `WithKeyGenerator` gave `Bind`, `ctx` carrying the same instant), under `ClientOrGeneratedKeys` the request's, or the generator's for a request that names none ([a key the client names or the server makes](#a-key-the-client-names-or-the-server-makes)), the database's under `DatabaseKeys`, read back with the row. A generator that gives two rows one key, or a row the key another row names, is a server error, not the request's.
 4. The tenant, from `Scope.Tenant`. A tenant-scoped resource needs one (`ErrTenantRequired`) that its tenant column can hold (`ErrTenantInvalid`); a global resource's row takes none, and a resource that declares neither refuses one (`ErrTenantUnbound`, [tenancy](schema-configuration.md#tenancy)).
 5. The `CreatedAt` and `UpdatedAt` columns, at the resource clock's time read once for the create, the instant steps 2 and 3 read, or a call's `Stamp` or `StampSQL` of `UpdatedAt`'s column. The memory provider refuses `StampSQL` (`ErrUnsupported`).
 6. NULL for every other column, the soft-delete column included. A database `DEFAULT` applies only through `DatabaseDefault`, whose column the create never sends and reads back, so every provider stores the same row.
@@ -101,7 +121,7 @@ res, err := devices.Create(ctx, rows, scope,
 Refused before any statement, beside a plain create's refusals:
 
 - A target the resource does not declare is `quarry.ErrConflictTarget` (422 E2067 naming `on_conflict` over HTTP).
-- A target holding a column the server or the database fills is E2104: the key under `GeneratedKeys` or `DatabaseKeys`, or a `DatabaseDefault` column. No row's value of it is known before the insert, so it decides no conflict.
+- A target holding a column the server or the database fills is E2104: the key under `GeneratedKeys` or `DatabaseKeys`, or a `DatabaseDefault` column. No row's value of it is known before the insert, so it decides no conflict. Under `ClientOrGeneratedKeys` the key is a target: a row that names its key is resolved against the row holding it, and a row whose key the generator made conflicts with none, so a stored row holding that key fails the create as a plain create's conflict does.
 - On a tenant-scoped resource, a target that does not hold the tenant column is E2103, since another tenant's row could hold the row's values: the constraint spans tenants. This refuses `KeyConflict` too where the key does not hold the tenant column. Each error names the constraint in `details.constraint`, the key's none.
 - Two rows with one value of the target are E2097, as two of the key or of any declared `Unique` are.
 

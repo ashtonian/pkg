@@ -143,9 +143,12 @@ func TestBind_HoldsTheDependenciesToTheDefinition(t *testing.T) {
 	note := func(context.Context) (any, error) { return "n", nil }
 	generated := quarry.MustDefine[issue]("tickets", issueOptions(quarry.GeneratedKeys(), quarry.GeneratedDefault("note"))...)
 	client := quarry.MustDefine[issue]("tickets", issueOptions(quarry.Default("state", "open"))...)
+	either := quarry.MustDefine[issue]("tickets", issueOptions(quarry.ClientOrGeneratedKeys())...)
 	_, err := generated.Bind(onPostgres, quarry.WithKeyGenerator(issueKeys{}), quarry.WithDefaultFunc("note", note), quarry.WithClock(time.Now))
 	require.NoError(t, err)
 	_, err = client.Bind(onPostgres)
+	require.NoError(t, err)
+	_, err = either.Bind(onPostgres, quarry.WithKeyGenerator(issueKeys{}))
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
@@ -157,6 +160,8 @@ func TestBind_HoldsTheDependenciesToTheDefinition(t *testing.T) {
 	}{
 		{"generated keys without a generator", generated, []quarry.BindOption{quarry.WithDefaultFunc("note", note)},
 			quarry.ErrBindOptionMissing, `quarry: tickets: the definition needs a bind option it was not given: GeneratedKeys needs WithKeyGenerator`},
+		{"client or generated keys without a generator", either, nil,
+			quarry.ErrBindOptionMissing, `quarry: tickets: the definition needs a bind option it was not given: ClientOrGeneratedKeys needs WithKeyGenerator`},
 		{"a generated default without its function", generated, []quarry.BindOption{quarry.WithKeyGenerator(issueKeys{})},
 			quarry.ErrBindOptionMissing, `GeneratedDefault column "note" needs WithDefaultFunc`},
 		{"a generator of client keys", client, []quarry.BindOption{quarry.WithKeyGenerator(issueKeys{})},
@@ -365,6 +370,12 @@ func TestSchema_StatesTheWrites(t *testing.T) {
 	assert.Empty(t, generated.Filter.Fields["id"].Writable)
 	database := quarry.MustDefine[issue]("tickets", issueOptions(quarry.DatabaseKeys())...).Schema()
 	assert.Equal(t, quarry.KeySourceDatabase, database.KeySource)
+	either := quarry.MustDefine[issue]("tickets", issueOptions(quarry.ClientOrGeneratedKeys())...).Schema()
+	assert.Equal(t, quarry.KeySourceClientOrGenerated, either.KeySource)
+	require.Contains(t, either.Create.Fields, "id", "a create body may name the key")
+	assert.False(t, either.Create.Fields["id"].Required, "or leave it to the server")
+	assert.True(t, either.Create.Fields["title"].Required)
+	assert.Equal(t, []quarry.Operation{quarry.OperationCreate}, either.Filter.Fields["id"].Writable)
 }
 
 // The declared UpdatedAt stamp is the later of the resource clock and a

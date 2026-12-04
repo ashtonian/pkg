@@ -114,6 +114,7 @@ func sqlCases() []sqlCase {
 		{name: "LiveUnique_ConflictsWithLiveRowsAlone", covers: []Capability{LiveUniqueConstraints, SoftDeletes, Restores}, run: liveUniqueConflicts},
 		{name: "LiveUnique_UpsertsConflictWithLiveRowsAlone", covers: []Capability{LiveUniqueConstraints, Upserts}, run: liveUniqueUpserts},
 		{name: "Create_GeneratesKeys", covers: []Capability{GeneratedKeys}, run: createGeneratesKeys},
+		{name: "Create_NamesOrGeneratesKeys", covers: []Capability{NamedOrGeneratedKeys, CreateBatches, Upserts}, run: createNamesOrGeneratesKeys},
 		{name: "Create_DefaultsReadTheWriteTime", covers: []Capability{Creates, Lifecycle}, run: createDefaultsReadTheWriteTime},
 		{name: "Create_BindsEachResourcesDependencies", run: createBindsEachResourcesDependencies},
 		{name: "Create_HoldsThePolicy", covers: []Capability{CreatePolicies, Memberships}, run: createHoldsThePolicy},

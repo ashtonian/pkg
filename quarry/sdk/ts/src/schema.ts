@@ -15,10 +15,12 @@ export const KEY_CONFLICT = "$key";
 
 /**
  * Where a created row's key comes from (mirrors Go `quarry.KeySource`):
- * the create body (`client`), the server's key generator (`generated`) or
- * the database's defaults (`database`).
+ * the create body (`client`), the server's key generator (`generated`),
+ * the create body when it names the key and the server's key generator
+ * when it does not (`client_or_generated`), or the database's defaults
+ * (`database`).
  */
-export type KeySource = "client" | "generated" | "database";
+export type KeySource = "client" | "generated" | "client_or_generated" | "database";
 
 /**
  * Whose rows a resource holds (mirrors Go `quarry.Tenancy`): each one

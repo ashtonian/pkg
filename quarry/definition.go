@@ -75,18 +75,18 @@ func MustDefine[T any](table string, opts ...ResourceOption) *Definition[T] {
 }
 
 // Bind builds the resource d declares on provider p, for p's whole life,
-// with the dependencies opts give it: the key generator GeneratedKeys
-// needs (WithKeyGenerator), the function of each GeneratedDefault column
-// (WithDefaultFunc) and the clock (WithClock). It refuses an option d needs
-// and is not given (ErrBindOptionMissing), one d does not declare
-// (ErrBindOptionUndeclared), and one given twice or given nil. It runs the
-// checks that need the provider: a computed column's expression (ReadExpr)
-// the dialect refuses, a key or facet the dialect cannot compare, a column
-// type it stores as text no row scan decodes, and a declaration that needs
-// a capability p lacks (ErrUnsupported): stemmed search (SearchLanguage),
-// computed columns, and a column the database fills (DatabaseKeys,
-// DatabaseDefault). On a provider whose database holds its tables itself
-// (the memory provider), it declares the table there.
+// with the dependencies opts give it: the key generator GeneratedKeys and
+// ClientOrGeneratedKeys need (WithKeyGenerator), the function of each
+// GeneratedDefault column (WithDefaultFunc) and the clock (WithClock). It
+// refuses an option d needs and is not given (ErrBindOptionMissing), one d
+// does not declare (ErrBindOptionUndeclared), and one given twice or given
+// nil. It runs the checks that need the provider: a computed column's
+// expression (ReadExpr) the dialect refuses, a key or facet the dialect
+// cannot compare, a column type it stores as text no row scan decodes, and
+// a declaration that needs a capability p lacks (ErrUnsupported): stemmed
+// search (SearchLanguage), computed columns, and a column the database
+// fills (DatabaseKeys, DatabaseDefault). On a provider whose database holds
+// its tables itself (the memory provider), it declares the table there.
 func (d *Definition[T]) Bind(p *Provider, opts ...BindOption) (*Resource[T], error) {
 	given, err := newBindConfig(opts)
 	if err != nil {
@@ -233,8 +233,8 @@ type declaration struct {
 	// (ParseServerMergePatch).
 	serverPatchSchema *patch.PatchSchema
 	// createSchema holds a create body's members: the `quarry:"patch"` and
-	// `quarry:"create"` fields, the key columns a client sends (ClientKeys)
-	// and the memberships of writable relations.
+	// `quarry:"create"` fields, the key columns a client sends (ClientKeys,
+	// ClientOrGeneratedKeys) and the memberships of writable relations.
 	createSchema *patch.PatchSchema
 
 	// rowType is T, the type Key reads a row of, and rowsType []T, the
@@ -297,6 +297,10 @@ type declaration struct {
 	maskable map[string]maskField
 	// readExprs are the computed columns (ReadExpr); nil without any.
 	readExprs *computedColumns
+	// optionalKey are the create body members of the key columns a body
+	// names under ClientOrGeneratedKeys, all or none of them, in key
+	// order; nil under any other key source.
+	optionalKey []string
 	// writes are how the resource's rows are written: the lifecycle
 	// columns, the key source, the defaults, the unique constraints, the
 	// write limits and the operations it serves.
@@ -305,7 +309,7 @@ type declaration struct {
 
 // schemaGenerator generates the schemas T's struct tags declare, the
 // create schema holding the fields of createKeys, the key columns a create
-// body carries (ClientKeys).
+// body carries (ClientKeys, ClientOrGeneratedKeys).
 type schemaGenerator func(gen *core.SchemaGenerator, createKeys []string) (Schemas, error)
 
 // newResourceConfig is the configuration of a resource no option changes.
@@ -410,6 +414,11 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 	r.columnFields = fieldsByColumn
 	err = r.checkWritableColumns(cfg)
 	if err != nil {
+		return nil, err
+	}
+	err = r.optionalKeyMembers(cfg.keys)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", table, err)
 		return nil, err
 	}
 	err = r.setSearchMode(cfg.search)

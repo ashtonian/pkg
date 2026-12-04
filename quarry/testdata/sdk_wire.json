@@ -461,6 +461,41 @@
         }
       }
     },
+    "create_optional_key": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_notes",
+        "content_type": "application/json",
+        "body": [
+          {
+            "id": "named",
+            "text": "named by the client"
+          },
+          {
+            "text": "keyed by the server"
+          }
+        ]
+      },
+      "response": {
+        "status": 201,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "created": [
+            {
+              "id": "named",
+              "text": "named by the client"
+            },
+            {
+              "id": "note-1",
+              "text": "keyed by the server"
+            }
+          ]
+        }
+      }
+    },
     "create_upsert": {
       "request": {
         "method": "POST",
@@ -2227,6 +2262,115 @@
         }
       }
     },
+    "schema_optional_key": {
+      "request": {
+        "method": "GET",
+        "path": "/schemas/wire_notes"
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "ETag": "\"7ff89a9a9edeb5f1e5239a09a9ef4482\"",
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "version": 2,
+          "resource": "wire_notes",
+          "revision": "7ff89a9a9edeb5f1e5239a09a9ef4482",
+          "key": [
+            "id"
+          ],
+          "operations": [
+            "list",
+            "facets",
+            "get",
+            "create",
+            "replace",
+            "update",
+            "delete"
+          ],
+          "key_source": "client_or_generated",
+          "tenancy": "none",
+          "filter": {
+            "fields": {
+              "id": {
+                "name": "id",
+                "data_type": "string",
+                "operators": [
+                  "eq",
+                  "ne",
+                  "contains",
+                  "like",
+                  "ilike",
+                  "in",
+                  "nin"
+                ],
+                "writable": [
+                  "create"
+                ]
+              }
+            }
+          },
+          "patch": {
+            "paths": {
+              "/text": {
+                "allowed_ops": [
+                  "replace"
+                ],
+                "data_type": "string"
+              }
+            },
+            "max_operations": 50,
+            "max_relation_values": 1000
+          },
+          "create": {
+            "fields": {
+              "id": {
+                "data_type": "string"
+              },
+              "text": {
+                "data_type": "string",
+                "required": true
+              }
+            },
+            "max_relation_values": 1000
+          },
+          "replace": {
+            "fields": {
+              "text": {
+                "data_type": "string",
+                "required": true
+              }
+            },
+            "max_relation_values": 1000,
+            "held": [
+              "id"
+            ]
+          },
+          "sort": {
+            "fields": {
+              "id": {}
+            },
+            "max_fields": 3
+          },
+          "mask": {
+            "fields": [
+              "id",
+              "text"
+            ]
+          },
+          "list": {
+            "default_page_size": 50,
+            "max_page_size": 1000,
+            "max_expand_rows": 500
+          },
+          "write": {
+            "max_rows": 500
+          }
+        }
+      }
+    },
     "schema_view": {
       "request": {
         "method": "GET",
@@ -2735,6 +2879,101 @@
                   "labels",
                   "name",
                   "unit/si~v"
+                ]
+              },
+              "list": {
+                "default_page_size": 50,
+                "max_page_size": 1000,
+                "max_expand_rows": 500
+              },
+              "write": {
+                "max_rows": 500
+              }
+            },
+            {
+              "version": 2,
+              "resource": "wire_notes",
+              "revision": "7ff89a9a9edeb5f1e5239a09a9ef4482",
+              "key": [
+                "id"
+              ],
+              "operations": [
+                "list",
+                "facets",
+                "get",
+                "create",
+                "replace",
+                "update",
+                "delete"
+              ],
+              "key_source": "client_or_generated",
+              "tenancy": "none",
+              "filter": {
+                "fields": {
+                  "id": {
+                    "name": "id",
+                    "data_type": "string",
+                    "operators": [
+                      "eq",
+                      "ne",
+                      "contains",
+                      "like",
+                      "ilike",
+                      "in",
+                      "nin"
+                    ],
+                    "writable": [
+                      "create"
+                    ]
+                  }
+                }
+              },
+              "patch": {
+                "paths": {
+                  "/text": {
+                    "allowed_ops": [
+                      "replace"
+                    ],
+                    "data_type": "string"
+                  }
+                },
+                "max_operations": 50,
+                "max_relation_values": 1000
+              },
+              "create": {
+                "fields": {
+                  "id": {
+                    "data_type": "string"
+                  },
+                  "text": {
+                    "data_type": "string",
+                    "required": true
+                  }
+                },
+                "max_relation_values": 1000
+              },
+              "replace": {
+                "fields": {
+                  "text": {
+                    "data_type": "string",
+                    "required": true
+                  }
+                },
+                "max_relation_values": 1000,
+                "held": [
+                  "id"
+                ]
+              },
+              "sort": {
+                "fields": {
+                  "id": {}
+                },
+                "max_fields": 3
+              },
+              "mask": {
+                "fields": [
+                  "id",
+                  "text"
                 ]
               },
               "list": {

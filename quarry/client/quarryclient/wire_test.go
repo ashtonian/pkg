@@ -431,6 +431,23 @@ type wireItemCreate struct {
 	Labels map[string]string `json:"labels"`
 }
 
+// wireNote is a row of wire_notes, whose create may name its key or leave
+// it to the server; wireNoteCreate is its create body, whose key member is
+// optional, and wireNotePatch its merge patch.
+type wireNote struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+type wireNoteCreate struct {
+	ID   client.Nullable[string] `json:"id,omitzero"`
+	Text string                  `json:"text"`
+}
+
+type wireNotePatch struct {
+	Text client.Nullable[string] `json:"text,omitzero"`
+}
+
 // wireItemName is wire_items' row under the mask fields=name.
 type wireItemName struct {
 	Name string `json:"name"`
@@ -443,7 +460,9 @@ type wireItemName struct {
 // three merged on the key (OnConflict), and of one row left and one
 // created on it; a replace guarded by the
 // create's ETag, and by that tag once stale; deletes of a row and of the
-// rows id[] names; and a row of two key columns deleted and restored. A
+// rows id[] names; a row of two key columns deleted and restored; and the
+// schema document of a resource whose create may name its key, with a
+// create of a row naming it and of one leaving it to the server. A
 // patch under return=minimal, and a preference refused under
 // handling=strict, go through Do, since the methods send no Prefer.
 func rowExchanges(t *testing.T, api *API, wire sdkWire) {
@@ -551,4 +570,14 @@ func rowExchanges(t *testing.T, api *API, wire sdkWire) {
 	must(t, err)
 	answers("restore_composite_key", restored)
 	checkDeep(t, []stockRow{{WarehouseID: "w2", SKU: "a/b", Qty: 0}}, restored.Updated)
+
+	notes := newClient[wireNote, wireNoteCreate, wireNotePatch](t, api, "wire_notes")
+	doc, err := notes.Schema(ctx)
+	must(t, err)
+	answers("schema_optional_key", doc)
+	check(t, "client_or_generated", doc.KeySource)
+	keyed, err := notes.CreateMany(ctx, []wireNoteCreate{{ID: client.Set("named"), Text: "named by the client"}, {Text: "keyed by the server"}})
+	must(t, err)
+	answers("create_optional_key", keyed)
+	checkDeep(t, []wireNote{{ID: "named", Text: "named by the client"}, {ID: "note-1", Text: "keyed by the server"}}, keyed.Created)
 }
