@@ -5,6 +5,7 @@ import (
 	"database/sql/driver"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"time"
 
@@ -73,13 +74,23 @@ type CreateResult[T any] struct {
 // may not relate skipped as a membership add skips it, and a resource with
 // computed columns (ReadExpr) reads its rows again.
 func (r *Resource[T]) Create(ctx context.Context, rows []*CreateRequest, s Scope, opts ...CreateOption) (CreateResult[T], error) {
-	err := r.ready(ctx, s)
+	created, err := r.core.create(ctx, rows, s, opts)
 	if err != nil {
 		return CreateResult[T]{}, err
 	}
+	res := typedCreate[T](created)
+	return res, nil
+}
+
+// create is Create's result.
+func (r *resourceCore) create(ctx context.Context, rows []*CreateRequest, s Scope, opts []CreateOption) (rowsCreate, error) {
+	err := r.ready(ctx, s)
+	if err != nil {
+		return rowsCreate{}, err
+	}
 	composed, err := r.composeCreate(ctx, rows, s, opts)
 	if err != nil {
-		return CreateResult[T]{}, err
+		return rowsCreate{}, err
 	}
 	if composed.upsert != nil {
 		upserted, upsertErr := r.upsert(ctx, composed, s)
@@ -88,10 +99,33 @@ func (r *Resource[T]) Create(ctx context.Context, rows []*CreateRequest, s Scope
 	sink := newCreateSink(r, composed)
 	err = r.exec.Insert(ctx, composed.req, sink)
 	if err != nil {
-		return CreateResult[T]{}, err
+		return rowsCreate{}, err
 	}
-	result, err := sink.result()
-	return result, err
+	created, err := sink.result()
+	return created, err
+}
+
+// rowsCreate is a CreateResult as the core builds it, its rows untyped
+// (typedCreate).
+type rowsCreate struct {
+	created      rowSlice
+	updated      rowSlice
+	existing     rowSlice
+	indexes      *CreateIndexes
+	relationRows int64
+}
+
+// typedCreate is c as the CreateResult of T its typed entry point
+// returns.
+func typedCreate[T any](c rowsCreate) CreateResult[T] {
+	res := CreateResult[T]{
+		Created:      typedRows[T](c.created),
+		Updated:      typedRows[T](c.updated),
+		Existing:     typedRows[T](c.existing),
+		Indexes:      c.indexes,
+		RelationRows: c.relationRows,
+	}
+	return res
 }
 
 // CreatePlan is a create compiled for its resource's provider
@@ -168,7 +202,8 @@ func (p *CreatePlan) Reread(owners []Key) (*Statement, error) {
 // every row. The SQL is the provider's dialect's, typed as
 // BuildList's is by the catalog the provider's checks have read; a provider
 // that compiles no SQL refuses it (ErrUnsupported).
-func (r *resourceCore) BuildCreate(ctx context.Context, rows []*CreateRequest, s Scope, opts ...CreateOption) (*CreatePlan, error) {
+func (a *resourceAPI) BuildCreate(ctx context.Context, rows []*CreateRequest, s Scope, opts ...CreateOption) (*CreatePlan, error) {
+	r := a.core
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err
@@ -524,7 +559,7 @@ func (r *resourceCore) applyDefaults(ctx context.Context, row *createRow) error 
 	if len(members) == 0 {
 		return nil
 	}
-	parsed, err := r.ServerMergePatchMap(members)
+	parsed, err := r.serverMergePatchMap(members)
 	if err != nil {
 		err = fmt.Errorf("a default is not a value its field takes: %s", err.Error())
 		return err
@@ -722,10 +757,10 @@ func duplicateRows(earlier, later int, constraint string) error {
 // with none and is never skipped, as the next such row (unheld): a
 // database that returns its rows in order returns these in it, and one
 // that does not inserts each row by a statement of its own.
-type createSink[T any] struct {
-	r       *Resource[T]
+type createSink struct {
+	r       *resourceCore
 	byID    map[string]int
-	created []T
+	created rowSlice
 	filled  []bool
 	reread  []bool
 	// skips marks an insert that skips conflicts: a row it did not return
@@ -737,9 +772,9 @@ type createSink[T any] struct {
 	relations int64
 }
 
-func newCreateSink[T any](r *Resource[T], c composedCreate) *createSink[T] {
+func newCreateSink(r *resourceCore, c composedCreate) *createSink {
 	n := len(c.req.Rows)
-	s := &createSink[T]{r: r, created: make([]T, n), filled: make([]bool, n), reread: make([]bool, n), skips: c.upsert != nil}
+	s := &createSink{r: r, created: newRowSlice(r.rowsType, n, n), filled: make([]bool, n), reread: make([]bool, n), skips: c.upsert != nil}
 	if c.ids != nil {
 		s.byID = make(map[string]int, len(c.ids))
 		for i, id := range c.ids {
@@ -762,12 +797,13 @@ func newCreateSink[T any](r *Resource[T], c composedCreate) *createSink[T] {
 	return s
 }
 
-func (s *createSink[T]) Inserted(first int, rows backend.Rows) error {
-	items, err := s.r.scanRowsOver(rows, nil, len(s.created)-first)
+func (s *createSink) Inserted(first int, rows backend.Rows) error {
+	items, err := s.r.scanRowsOver(rows, nil, s.created.len()-first)
 	if err != nil {
 		return err
 	}
-	for j, item := range items {
+	for j := range items.len() {
+		item := items.at(j)
 		at := first + j
 		switch {
 		case s.byID != nil:
@@ -778,11 +814,13 @@ func (s *createSink[T]) Inserted(first int, rows backend.Rows) error {
 		if err != nil {
 			return err
 		}
-		if at >= len(s.created) || s.filled[at] {
-			err = fmt.Errorf("quarry: %s: the insert returned row %d twice or past its %d rows", s.r.table, at, len(s.created))
+		requested := s.created.len()
+		if at >= requested || s.filled[at] {
+			err = fmt.Errorf("quarry: %s: the insert returned row %d twice or past its %d rows", s.r.table, at, requested)
 			return err
 		}
-		s.created[at], s.filled[at] = item, true
+		s.created.at(at).Set(item)
+		s.filled[at] = true
 	}
 	return nil
 }
@@ -790,7 +828,7 @@ func (s *createSink[T]) Inserted(first int, rows backend.Rows) error {
 // targetPosition is the request item's values of the conflict target
 // name (byTarget), or the next request holding NULL in one of them
 // (unheld).
-func (s *createSink[T]) targetPosition(item T) (int, error) {
+func (s *createSink) targetPosition(item reflect.Value) (int, error) {
 	id, err := s.r.targetIdentity(s.target, item)
 	if err != nil {
 		return 0, err
@@ -813,7 +851,7 @@ func (s *createSink[T]) targetPosition(item T) (int, error) {
 }
 
 // position is the request item's key names (byID).
-func (s *createSink[T]) position(item T) (int, error) {
+func (s *createSink) position(item reflect.Value) (int, error) {
 	id, err := s.r.rowKey(item)
 	if err != nil {
 		return 0, err
@@ -828,57 +866,59 @@ func (s *createSink[T]) position(item T) (int, error) {
 
 // Keys are the inserted rows' owner keys in the request's order, nil for
 // a row an insert that skips conflicts skipped.
-func (s *createSink[T]) Keys() ([]core.Key, error) {
+func (s *createSink) Keys() ([]core.Key, error) {
 	if !s.skips {
 		err := s.complete()
 		if err != nil {
 			return nil, err
 		}
 	}
-	positions := make([]int, 0, len(s.created))
-	written := make([]T, 0, len(s.created))
+	positions := make([]int, 0, s.created.len())
+	keys := make([]Key, 0, s.created.len())
 	for i, filled := range s.filled {
-		if filled {
-			positions = append(positions, i)
-			written = append(written, s.created[i])
+		if !filled {
+			continue
 		}
-	}
-	keys, err := s.r.keys(written)
-	if err != nil {
-		return nil, err
+		k, err := s.r.keyOf(s.created.at(i))
+		if err != nil {
+			return nil, err
+		}
+		positions = append(positions, i)
+		keys = append(keys, k)
 	}
 	owners, err := s.r.ownerKeys(keys)
 	if err != nil {
 		return nil, err
 	}
-	aligned := make([]core.Key, len(s.created))
+	aligned := make([]core.Key, s.created.len())
 	for j, at := range positions {
 		aligned[at] = owners[j]
 	}
 	return aligned, nil
 }
 
-func (s *createSink[T]) RelationRows(n int64) { s.relations += n }
+func (s *createSink) RelationRows(n int64) { s.relations += n }
 
 // Reread replaces each inserted row by its key with the row read again.
-func (s *createSink[T]) Reread(rows backend.Rows) error {
-	items, err := s.r.scanRowsOver(rows, nil, len(s.created))
+func (s *createSink) Reread(rows backend.Rows) error {
+	items, err := s.r.scanRowsOver(rows, nil, s.created.len())
 	if err != nil {
 		return err
 	}
-	byID := make(map[string]int, len(s.created))
-	for i, item := range s.created {
+	byID := make(map[string]int, s.created.len())
+	for i := range s.created.len() {
 		if !s.filled[i] {
 			continue
 		}
 		var id string
-		id, err = s.r.rowKey(item)
+		id, err = s.r.rowKey(s.created.at(i))
 		if err != nil {
 			return err
 		}
 		byID[id] = i
 	}
-	for _, item := range items {
+	for j := range items.len() {
+		item := items.at(j)
 		var id string
 		id, err = s.r.rowKey(item)
 		if err != nil {
@@ -889,14 +929,15 @@ func (s *createSink[T]) Reread(rows backend.Rows) error {
 			err = fmt.Errorf("quarry: %s: the reread returned a row the insert did not", s.r.table)
 			return err
 		}
-		s.created[at], s.reread[at] = item, true
+		s.created.at(at).Set(item)
+		s.reread[at] = true
 	}
 	return nil
 }
 
 // Admitted refuses a create under a policy unless Reread returned every
 // row it inserted: the first it did not is E2085.
-func (s *createSink[T]) Admitted() error {
+func (s *createSink) Admitted() error {
 	for i, filled := range s.filled {
 		if !filled || s.reread[i] {
 			continue
@@ -907,8 +948,8 @@ func (s *createSink[T]) Admitted() error {
 	return nil
 }
 
-func (s *createSink[T]) Reset() {
-	clear(s.created)
+func (s *createSink) Reset() {
+	s.created.v.Clear()
 	clear(s.filled)
 	clear(s.reread)
 	s.relations = 0
@@ -916,7 +957,7 @@ func (s *createSink[T]) Reset() {
 
 // complete refuses an insert that returned fewer rows than it was asked
 // to write.
-func (s *createSink[T]) complete() error {
+func (s *createSink) complete() error {
 	missing := slices.Index(s.filled, false)
 	if missing < 0 {
 		return nil
@@ -925,11 +966,11 @@ func (s *createSink[T]) complete() error {
 	return err
 }
 
-func (s *createSink[T]) result() (CreateResult[T], error) {
+func (s *createSink) result() (rowsCreate, error) {
 	err := s.complete()
 	if err != nil {
-		return CreateResult[T]{}, err
+		return rowsCreate{}, err
 	}
-	result := CreateResult[T]{Created: s.created, RelationRows: s.relations}
-	return result, nil
+	created := rowsCreate{created: s.created, relationRows: s.relations}
+	return created, nil
 }

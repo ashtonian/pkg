@@ -172,7 +172,7 @@ func RegisterResource[T any](r *SchemaRegistry, res *Resource[T]) error {
 	if err != nil {
 		return err
 	}
-	err = r.add(resourceEntry(&res.resourceCore))
+	err = r.add(resourceEntry(res.core))
 	return err
 }
 
@@ -187,7 +187,7 @@ func RegisterResources(r *SchemaRegistry, rs *Resources) error {
 	}
 	entries := make([]registryEntry, len(rs.members))
 	for i, member := range rs.members {
-		entries[i] = resourceEntry(member.core())
+		entries[i] = resourceEntry(member)
 	}
 	err := r.add(entries...)
 	return err
@@ -215,20 +215,20 @@ func RegisterResourceViews[T any](r *SchemaRegistry, res *Resource[T], view func
 		return err
 	}
 	if view == nil {
-		err = fmt.Errorf("quarry: %s: registering views without the function that picks a request's view", res.table)
+		err = fmt.Errorf("quarry: %s: registering views without the function that picks a request's view", res.core.table)
 		return err
 	}
-	entry := resourceEntry(&res.resourceCore)
+	entry := resourceEntry(res.core)
 	entry.view = func(ctx context.Context) (registryEntry, error) {
 		v, viewErr := view(ctx)
 		if viewErr != nil {
 			return registryEntry{}, viewErr
 		}
 		if !v.IsViewOf(res) {
-			viewErr = fmt.Errorf("the view function returned a resource that is neither %s nor a view of it", res.table)
+			viewErr = fmt.Errorf("the view function returned a resource that is neither %s nor a view of it", res.core.table)
 			return registryEntry{}, viewErr
 		}
-		viewEntry := resourceEntry(&v.resourceCore)
+		viewEntry := resourceEntry(v.core)
 		return viewEntry, nil
 	}
 	addErr := r.add(entry)
@@ -241,8 +241,8 @@ func registrable[T any](res *Resource[T]) error {
 		err := errors.New("quarry: registering a nil resource")
 		return err
 	}
-	if res.view {
-		err := fmt.Errorf("quarry: %s: a view (WithPaths, In) is a value for one request and is not registered", res.table)
+	if res.core.view {
+		err := fmt.Errorf("quarry: %s: a view (WithPaths, In) is a value for one request and is not registered", res.core.table)
 		return err
 	}
 	return nil

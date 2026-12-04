@@ -26,28 +26,39 @@ func (q Query[T]) Into[U any]() Projection[T, U] {
 		project.err = fmt.Errorf("quarry: projection needs a resource")
 		return project
 	}
-	typ := reflect.TypeFor[U]()
-	fields, err := core.JSONFieldsOf(typ)
+	names, err := q.resource.core.projectedFields(reflect.TypeFor[U]())
 	if err != nil {
 		project.err = err
 		return project
 	}
-	byMember := make(map[string]string, len(q.resource.maskable))
-	for name, field := range q.resource.maskable {
+	project.query.params.Fields = append(project.query.params.Fields, names...)
+	return project
+}
+
+// projectedFields are the field mask's names of typ's JSON members (Into).
+func (r *resourceCore) projectedFields(typ reflect.Type) ([]string, error) {
+	fields, err := core.JSONFieldsOf(typ)
+	if err != nil {
+		return nil, err
+	}
+	byMember := make(map[string]string, len(r.maskable))
+	for name, field := range r.maskable {
 		byMember[field.member] = name
 	}
+	var names []string
 	for f := range fields.Fields() {
 		name, ok := byMember[f.External()]
 		if !ok {
-			project.err = fmt.Errorf("quarry: %s has no selectable JSON member %q", q.resource.table, f.External())
-			return project
+			err = fmt.Errorf("quarry: %s has no selectable JSON member %q", r.table, f.External())
+			return nil, err
 		}
-		project.query.params.Fields = append(project.query.params.Fields, name)
+		names = append(names, name)
 	}
-	if len(project.query.params.Fields) == 0 {
-		project.err = fmt.Errorf("quarry: %s projects no response members", gowalker.TypeText(typ))
+	if len(names) == 0 {
+		err = fmt.Errorf("quarry: %s projects no response members", gowalker.TypeText(typ))
+		return nil, err
 	}
-	return project
+	return names, nil
 }
 
 // Page selects the projected columns and preserves every page envelope member.
@@ -63,7 +74,8 @@ func (p Projection[T, U]) Page(ctx context.Context, scope Scope, opts ...ListOpt
 	if err != nil {
 		return nil, err
 	}
-	out := &filter.Page[U]{Items: make([]U, len(page.Items)), PageInfo: page.PageInfo, Expanded: page.Expanded, Relations: page.Relations, Truncated: page.Truncated, Facets: page.Facets}
+	projected := make([]U, len(page.Items))
+	out := withItems(page, projected)
 	for i := range page.Items {
 		data, encodeErr := json.Marshal(&page.Items[i])
 		if encodeErr != nil {

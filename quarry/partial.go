@@ -128,14 +128,7 @@ func (r *resourceCore) maskColumns(fields []string, keyset filter.CursorPlan) []
 // field when mask is nil.
 func partialPage[T any](page *filter.Page[T], mask *fieldMask) *filter.Page[Partial[T]] {
 	items := partialItems(page.Items, mask)
-	partial := &filter.Page[Partial[T]]{
-		Items:     items,
-		PageInfo:  page.PageInfo,
-		Relations: page.Relations,
-		Truncated: page.Truncated,
-		Expanded:  page.Expanded,
-		Facets:    page.Facets,
-	}
+	partial := withItems(page, items)
 	return partial
 }
 

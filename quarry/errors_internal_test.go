@@ -191,7 +191,7 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 		judged := func(t *testing.T) error {
 			req, err := items.ParseReplace([]byte(body))
 			require.NoError(t, err)
-			err = items.judgeHeld(req.held, []fieldRuleItem{stored})
+			err = items.core.judgeHeld(req.held, rowsOf([]fieldRuleItem{stored}))
 			return err
 		}
 		return judged

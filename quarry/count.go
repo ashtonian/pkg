@@ -64,7 +64,8 @@ func UpTo(n int64) CountOption {
 // req counts every row the scope reaches. Outside a transaction it reads
 // on the provider's reader when it was opened with one, unless the count
 // asks for the writer (Primary).
-func (r *resourceCore) Count(ctx context.Context, req *ListRequest, s Scope, opts ...CountOption) (RowCount, error) {
+func (a *resourceAPI) Count(ctx context.Context, req *ListRequest, s Scope, opts ...CountOption) (RowCount, error) {
+	r := a.core
 	err := r.ready(ctx, s)
 	if err != nil {
 		return RowCount{}, err
@@ -88,7 +89,8 @@ func (r *resourceCore) Count(ctx context.Context, req *ListRequest, s Scope, opt
 // planner's estimate for a request for an estimated total, as BuildList's
 // does. Its Describe names OperationCount. A provider that compiles no SQL
 // refuses it (ErrUnsupported).
-func (r *resourceCore) BuildCount(req *ListRequest, s Scope, opts ...CountOption) (*ListPlan, error) {
+func (a *resourceAPI) BuildCount(req *ListRequest, s Scope, opts ...CountOption) (*ListPlan, error) {
+	r := a.core
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err
@@ -146,7 +148,8 @@ func (r *resourceCore) composeCount(req *ListRequest, s Scope, opts []CountOptio
 // hold the row until its transaction commits reads it with Get and
 // ForUpdate. Outside a transaction it reads on the provider's reader when
 // it was opened with one, unless the check asks for the writer (Primary).
-func (r *resourceCore) Exists(ctx context.Context, key Key, s Scope, opts ...ExistsOption) (bool, error) {
+func (a *resourceAPI) Exists(ctx context.Context, key Key, s Scope, opts ...ExistsOption) (bool, error) {
+	r := a.core
 	err := r.ready(ctx, s)
 	if err != nil {
 		return false, err
@@ -174,7 +177,8 @@ func (r *resourceCore) Exists(ctx context.Context, key Key, s Scope, opts ...Exi
 // and which includes nothing, described under OperationExists. It takes no
 // lock. Its errors are BuildGet's for one key; a provider that compiles no
 // SQL refuses it (ErrUnsupported).
-func (r *resourceCore) BuildExists(key Key, s Scope, opts ...ExistsOption) (*GetPlan, error) {
+func (a *resourceAPI) BuildExists(key Key, s Scope, opts ...ExistsOption) (*GetPlan, error) {
+	r := a.core
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err
