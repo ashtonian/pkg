@@ -318,7 +318,7 @@ func (r *declaration) relation(name string, rel Relation, target *declaration, o
 		rs.SourceTypes[i] = r.columnTypeInfo(c)
 	}
 	rs.TargetTypes = make([]core.TypeInfo, len(rs.TargetColumns))
-	for i, c := range target.PrimaryKeyColumns() {
+	for i, c := range target.pk {
 		rs.TargetTypes[i] = target.columnTypeInfo(c)
 	}
 	err = rs.Check()
@@ -385,7 +385,7 @@ func (r *declaration) relation(name string, rel Relation, target *declaration, o
 	// The relation's keys are the target's key, in its columns' types and
 	// wire forms: the filter shorthands and the membership patch both take
 	// them so.
-	targetKey := target.PrimaryKeyColumns()
+	targetKey := target.pk
 	keys := make([]patch.RelationKey, len(targetKey))
 	for i, c := range targetKey {
 		typ, _ := target.columnType(c)
@@ -538,7 +538,7 @@ func (r *declaration) checkRelationKeys(name string, rs *core.RelationSchema, ta
 		columns = append(columns, column{r.table, c, typ, ok})
 	}
 	if target != nil {
-		targetColumns := target.PrimaryKeyColumns()
+		targetColumns := slices.Clone(target.pk)
 		if rs.Kind != core.ManyToMany {
 			targetColumns = append(targetColumns, rs.SourceColumns...)
 		}
@@ -603,8 +603,8 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 		targetHas := ok && core.IsIdentifier(col)
 		return targetHas
 	}
-	targetKey := t.PrimaryKeyColumns()
-	targetTenant := t.TenantColumnName()
+	targetKey := slices.Clone(t.pk)
+	targetTenant := t.tenant
 	if rel.policy {
 		targetTenant = "" // the target's policy decides its rows
 	}
@@ -656,7 +656,7 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 		}
 		relationSchema := &core.RelationSchema{
 			Kind: core.HasMany, JoinTable: t.table, SourceColumns: slices.Clone(rel.foreignKey), TargetColumns: targetKey,
-			OwnerKey: local, TenantColumn: targetTenant, DeletedColumn: t.DeletedColumnName(), Policy: rel.policy,
+			OwnerKey: local, TenantColumn: targetTenant, DeletedColumn: t.deleted, Policy: rel.policy,
 			OnDelete: onDelete, OnDeleteDeclared: declared,
 		}
 		return relationSchema, nil
@@ -688,7 +688,7 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 		}
 		relationSchema := &core.RelationSchema{
 			Kind: core.BelongsTo, JoinTable: t.table, SourceColumns: remote, TargetColumns: targetKey,
-			OwnerKey: slices.Clone(rel.foreignKey), TenantColumn: targetTenant, DeletedColumn: t.DeletedColumnName(), Policy: rel.policy,
+			OwnerKey: slices.Clone(rel.foreignKey), TenantColumn: targetTenant, DeletedColumn: t.deleted, Policy: rel.policy,
 			Unenforced: rel.unenforced,
 		}
 		return relationSchema, nil
@@ -729,7 +729,7 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 		relationSchema := &core.RelationSchema{
 			Kind: core.ManyToMany, JoinTable: j.Table, SourceColumns: slices.Clone(j.Source), TargetColumns: slices.Clone(j.Target),
 			OwnerKey: slices.Clone(r.pk), TenantColumn: j.Tenant,
-			TargetTable: t.table, TargetKeys: targetKey, TargetTenant: targetTenant, TargetDeleted: t.DeletedColumnName(),
+			TargetTable: t.table, TargetKeys: targetKey, TargetTenant: targetTenant, TargetDeleted: t.deleted,
 			Policy: rel.policy,
 		}
 		return relationSchema, nil

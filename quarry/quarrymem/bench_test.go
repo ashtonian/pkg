@@ -260,6 +260,38 @@ func BenchmarkWrite(b *testing.B) {
 	})
 }
 
+// BenchmarkRead gets rows of a table of benchRows rows by their keys: a
+// get finds each key's row in O(log n), whatever the table's size.
+func BenchmarkRead(b *testing.B) {
+	_, r := openEvents(b)
+	b.Run("get by key", func(b *testing.B) {
+		b.ReportAllocs()
+		i := 0
+		for b.Loop() {
+			key := quarry.Key{int64(i % benchRows)}
+			_, err := r.Get(b.Context(), nil, key, quarry.Scope{})
+			if err != nil {
+				b.Fatal(err)
+			}
+			i++
+		}
+	})
+	// 1009 is prime to benchRows, so the keys are spread over the table.
+	keys := make([]quarry.Key, 20)
+	for i := range keys {
+		keys[i] = quarry.Key{int64(i * 1009 % benchRows)}
+	}
+	b.Run("get twenty keys", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			_, err := r.GetMany(b.Context(), nil, keys, quarry.Scope{})
+			if err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
+
 // BenchmarkStages lists and updates owners on a provider without an
 // observer and on one observed by a counter (quarrytest.BenchStages): what
 // reporting the stages costs.

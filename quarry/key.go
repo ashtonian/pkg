@@ -224,7 +224,8 @@ func checkKeyColumns(key []string, columns map[string]reflect.Type, model reflec
 // beyond the int64 every provider stores (core.ErrIntegerBeyondStorage), is
 // ErrNoSuchKey naming the column; another number of texts than key columns
 // is the caller's ErrKeyInvalid.
-func (r *resourceCore) ParseKey(texts ...string) (Key, error) {
+func (a *resourceAPI) ParseKey(texts ...string) (Key, error) {
+	r := a.core
 	kc := r.keyColumns()
 	if len(texts) != len(kc.names) {
 		err := fmt.Errorf("quarry: %s: %w: %d texts for the %d key columns (%s)",

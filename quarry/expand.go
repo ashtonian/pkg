@@ -1,7 +1,6 @@
 package quarry
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"reflect"
@@ -19,53 +18,35 @@ import (
 // the target resource its keys name, scanned into the target's row type
 // under the relation's own field mask.
 
-// expandTarget is a relation's target as an expansion reads it: its
-// descriptor, its field mask's names and columns, and the scan of its
-// rows. Every *Resource[U] is one.
-type expandTarget interface {
-	Table() string
-	// checkedOn is the target's check against the database's catalog
-	// (Provider.Check), awaited before an expansion reads its rows on
-	// exec, the executor of the request that expands it.
-	checkedOn(ctx context.Context, exec backend.Executor) error
-	resourceDesc() *backend.Resource
-	maskName(name string) error
-	maskMember(name string) string
-	maskColumns(fields []string, keyset filter.CursorPlan) []string
-	// expandedRows scans rows of columns (every column the resource reads
-	// when nil), each a *Partial of the target's row type under mask, by
-	// its key's text (core.KeyTextOf).
-	expandedRows(rows backend.Rows, columns []string, mask *fieldMask) (map[string]any, error)
-}
-
-func (r *resourceCore) resourceDesc() *backend.Resource { return r.desc }
-
-func (r *resourceCore) maskMember(name string) string {
-	maskMember := r.maskable[name].member
-	return maskMember
-}
-
-func (r *Resource[T]) expandedRows(rows backend.Rows, columns []string, mask *fieldMask) (map[string]any, error) {
+// expandedRows scans rows of columns (every column the resource reads
+// when nil), each a *Partial of the resource's row type under mask
+// (declaration.partialRow), by its key's text (core.KeyTextOf): the rows
+// of the target of an expansion.
+func (r *resourceCore) expandedRows(rows backend.Rows, columns []string, mask *fieldMask) (map[string]any, error) {
 	items, err := r.scanRowsOver(rows, columns, 0)
 	if err != nil {
 		return nil, err
 	}
 	kc := r.keyColumns()
-	out := make(map[string]any, len(items))
-	for i := range items {
-		key, err := r.Key(&items[i])
+	out := make(map[string]any, items.len())
+	for i := range items.len() {
+		row := items.at(i)
+		var key Key
+		key, err = r.keyOf(row)
 		if err != nil {
 			return nil, err
 		}
-		normalized, err := kc.normalize(key)
+		var normalized Key
+		normalized, err = kc.normalize(key)
 		if err != nil {
 			return nil, err
 		}
-		text, err := core.KeyTextOf(kc.types, normalized)
+		var text string
+		text, err = core.KeyTextOf(kc.types, normalized)
 		if err != nil {
 			return nil, err
 		}
-		out[text] = &Partial[T]{Item: items[i], mask: mask}
+		out[text] = r.partialRow(row, mask)
 	}
 	return out, nil
 }
@@ -77,7 +58,7 @@ type expansion struct {
 	// relation is the field an include of the relation reads
 	// (backend.Expansion.Relation).
 	relation *filter.FieldSchema
-	target   expandTarget
+	target   *resourceCore
 	limit    int
 }
 
@@ -128,7 +109,7 @@ func (rel Relation) limitOfExpansion() int {
 // the owner's own table, from the page's keys to the target's key the
 // foreign key holds, joined to the target as visible to the request, and
 // grouped by the owner's key as every include is.
-func (r *resourceCore) newExpansion(field *filter.FieldSchema, target expandTarget) *expansion {
+func (r *resourceCore) newExpansion(field *filter.FieldSchema, target *resourceCore) *expansion {
 	read := *field
 	if field.Relation.Kind == core.BelongsTo {
 		rs := field.Relation
@@ -137,7 +118,7 @@ func (r *resourceCore) newExpansion(field *filter.FieldSchema, target expandTarg
 			Kind: core.ManyToMany, JoinTable: r.table,
 			SourceColumns: slices.Clone(r.pk), OwnerKey: slices.Clone(r.pk), SourceTypes: kc.types,
 			TargetColumns: slices.Clone(rs.OwnerKey), TargetTypes: rs.TargetTypes,
-			TargetTable: target.Table(), TargetKeys: rs.TargetColumns,
+			TargetTable: target.table, TargetKeys: rs.TargetColumns,
 			TargetTenant: rs.TenantColumn, TargetDeleted: rs.DeletedColumn, Policy: rs.Policy,
 		}
 		read.RelatedBy = r.correlationFields(r.pk)
@@ -227,7 +208,7 @@ func (r *resourceCore) parseExpand(names []string, masks map[string][]string, in
 		if len(e.fields) > 0 {
 			var members []string
 			for _, field := range e.fields {
-				member := exp.target.maskMember(field)
+				member := exp.target.maskable[field].member
 				if member != "" {
 					members = append(members, member)
 				}
@@ -253,7 +234,7 @@ func (r *resourceCore) expandShare(expanded, rows int) int {
 // expandMaskName refuses a name of relation's field mask that is no
 // response field of its target, as the list's own mask refuses one
 // (maskName), naming the parameter.
-func expandMaskName(relation string, target expandTarget) func(string) error {
+func expandMaskName(relation string, target *resourceCore) func(string) error {
 	maskName := func(name string) error {
 		err := target.maskName(name)
 		if err == nil {
@@ -274,7 +255,7 @@ func backendExpansions(expand []listExpansion) []backend.Expansion {
 	}
 	out := make([]backend.Expansion, len(expand))
 	for i, e := range expand {
-		out[i] = backend.Expansion{Relation: e.exp.relation, Target: e.exp.target.resourceDesc(), Columns: e.columns, PerOwner: e.perOwner}
+		out[i] = backend.Expansion{Relation: e.exp.relation, Target: e.exp.target.desc, Columns: e.columns, PerOwner: e.perOwner}
 	}
 	return out
 }

@@ -124,7 +124,8 @@ func (p *DeletePlan) Owner(locked []Key) (*Statement, error) {
 // floor a list in s reads (the tenant, live rows unless
 // s.IncludeDeleted, s.Policy). A provider that compiles no SQL refuses it
 // (ErrUnsupported). Its refusals are Delete's.
-func (r *resourceCore) BuildDelete(target Target, s Scope, opts ...DeleteOption) (*DeletePlan, error) {
+func (a *resourceAPI) BuildDelete(target Target, s Scope, opts ...DeleteOption) (*DeletePlan, error) {
+	r := a.core
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err
@@ -173,47 +174,64 @@ func (r *resourceCore) BuildDelete(target Target, s Scope, opts ...DeleteOption)
 // deleted, unless RequireAll. The zero Target is ErrNoTarget, Governance
 // ErrWriteScope, and IncludeDeleted on a soft delete ErrWriteScope.
 func (r *Resource[T]) Delete(ctx context.Context, target Target, s Scope, opts ...DeleteOption) (DeleteResult[T], error) {
-	err := r.ready(ctx, s)
+	deleted, err := r.core.delete(ctx, target, s, opts)
 	if err != nil {
 		return DeleteResult[T]{}, err
+	}
+	res := DeleteResult[T]{Deleted: typedRows[T](deleted.deleted), Missing: deleted.missing, RelationRows: deleted.relationRows}
+	return res, nil
+}
+
+// rowsDelete is a DeleteResult as the core builds it, its rows untyped.
+type rowsDelete struct {
+	deleted      rowSlice
+	missing      []Key
+	relationRows int64
+}
+
+// delete is Delete's result.
+func (r *resourceCore) delete(ctx context.Context, target Target, s Scope, opts []DeleteOption) (rowsDelete, error) {
+	err := r.ready(ctx, s)
+	if err != nil {
+		return rowsDelete{}, err
 	}
 	cfg := newDeleteConfig(opts)
 	composed, err := r.composeDelete(target, s, cfg)
 	if err != nil {
-		return DeleteResult[T]{}, err
+		return rowsDelete{}, err
 	}
-	var judge func([]T) error
+	var judge func(rowSlice) error
 	if cfg.requireAll && len(composed.keys.ids) > 0 {
-		judge = func(rows []T) error {
+		judge = func(rows rowSlice) error {
 			judged := r.requireAll(composed.keys, rows)
 			return judged
 		}
 	}
 	// A soft delete judges the targets as they stand, before it writes; a
 	// hard delete judges the rows it deleted, before it commits.
-	var res DeleteResult[T]
+	var res rowsDelete
 	if composed.soft != nil {
-		sink := &updateSink[T]{r: r, keys: len(composed.keys.ids)}
+		sink := &updateSink{r: r, keys: len(composed.keys.ids)}
 		if judge != nil {
 			composed.soft.Judged = true
 			sink.judge = judge
 		}
 		err = r.exec.Update(ctx, *composed.soft, sink)
 		if err != nil {
-			return DeleteResult[T]{}, err
+			return rowsDelete{}, err
 		}
-		res.Deleted = sink.result().Changed
+		res.deleted = sink.result().changed
 	} else {
-		sink := &deleteSink[T]{r: r, judge: judge}
+		sink := &deleteSink{r: r, judge: judge}
 		err = r.exec.Delete(ctx, *composed.hard, sink)
 		if err != nil {
-			return DeleteResult[T]{}, err
+			return rowsDelete{}, err
 		}
-		res.Deleted, res.RelationRows = sink.rows, sink.relations
+		res.deleted, res.relationRows = sink.rows, sink.relations
 	}
-	res.Missing, err = r.missingKeys(target.keys, composed.keys, res.Deleted)
+	res.missing, err = r.missingKeys(target.keys, composed.keys, res.deleted)
 	if err != nil {
-		return DeleteResult[T]{}, err
+		return rowsDelete{}, err
 	}
 	return res, nil
 }
@@ -224,7 +242,8 @@ func (r *Resource[T]) Delete(ctx context.Context, target Target, s Scope, opts .
 // change predicate, so a live row is read (UpdatePlan.Current) and left
 // unchanged. A provider that compiles no SQL refuses it (ErrUnsupported).
 // Its refusals are Restore's.
-func (r *resourceCore) BuildRestore(target Target, s Scope, opts ...UpdateOption) (*UpdatePlan, error) {
+func (a *resourceAPI) BuildRestore(target Target, s Scope, opts ...UpdateOption) (*UpdatePlan, error) {
+	r := a.core
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err
@@ -255,21 +274,31 @@ func (r *resourceCore) BuildRestore(target Target, s Scope, opts ...UpdateOption
 // Target is ErrNoTarget, and Governance ErrWriteScope. Neither split
 // holding a row means the target is not found.
 func (r *Resource[T]) Restore(ctx context.Context, target Target, s Scope, opts ...UpdateOption) (UpdateResult[T], error) {
-	err := r.ready(ctx, s)
+	restored, err := r.core.restore(ctx, target, s, opts)
 	if err != nil {
 		return UpdateResult[T]{}, err
+	}
+	res := typedUpdate[T](restored)
+	return res, nil
+}
+
+// restore is Restore's result.
+func (r *resourceCore) restore(ctx context.Context, target Target, s Scope, opts []UpdateOption) (rowsUpdate, error) {
+	err := r.ready(ctx, s)
+	if err != nil {
+		return rowsUpdate{}, err
 	}
 	req, keys, err := r.composeRestore(target, s, opts)
 	if err != nil {
-		return UpdateResult[T]{}, err
+		return rowsUpdate{}, err
 	}
-	sink := &updateSink[T]{r: r, keys: len(keys.ids)}
+	sink := &updateSink{r: r, keys: len(keys.ids)}
 	err = r.exec.Update(ctx, req, sink)
 	if err != nil {
-		return UpdateResult[T]{}, err
+		return rowsUpdate{}, err
 	}
-	result := sink.result()
-	return result, nil
+	restored := sink.result()
+	return restored, nil
 }
 
 // composedDelete is a delete as its provider's executor runs it: soft, an
@@ -407,13 +436,6 @@ func (r *resourceCore) deletePairs() []*core.RelationSchema {
 	return pairs
 }
 
-// deleteTarget is a has-many's target as a hard delete of its owner reads
-// it: what deleting its rows removes and does in turn. Every bound
-// resource is one.
-type deleteTarget interface {
-	deletes(tables map[string]backend.TableDelete)
-}
-
 // deletes adds to tables what a hard delete of r's rows removes with them
 // and does to the rows that reference them (backend.TableDelete), then
 // the same of each table a has-many's Cascade carries the delete into,
@@ -443,7 +465,7 @@ func (r *resourceCore) deletes(tables map[string]backend.TableDelete) {
 
 // requireAll refuses a delete of keys whose rows, found under its lock,
 // lack one of them: ErrNotFound, naming the caller's index of the first.
-func (r *Resource[T]) requireAll(keys keyTarget, rows []T) error {
+func (r *resourceCore) requireAll(keys keyTarget, rows rowSlice) error {
 	found, err := r.rowIDs(rows)
 	if err != nil {
 		return err
@@ -459,7 +481,7 @@ func (r *Resource[T]) requireAll(keys keyTarget, rows []T) error {
 
 // missingKeys are the keys of given, a target's as the caller named them,
 // whose rows deleted lacks, each once (keys).
-func (r *Resource[T]) missingKeys(given []Key, keys keyTarget, deleted []T) ([]Key, error) {
+func (r *resourceCore) missingKeys(given []Key, keys keyTarget, deleted rowSlice) ([]Key, error) {
 	if len(keys.ids) == 0 {
 		return nil, nil
 	}
@@ -477,10 +499,10 @@ func (r *Resource[T]) missingKeys(given []Key, keys keyTarget, deleted []T) ([]K
 }
 
 // rowIDs are the key identities of rows (rowKey).
-func (r *Resource[T]) rowIDs(rows []T) (map[string]bool, error) {
-	ids := make(map[string]bool, len(rows))
-	for _, row := range rows {
-		id, err := r.rowKey(row)
+func (r *resourceCore) rowIDs(rows rowSlice) (map[string]bool, error) {
+	ids := make(map[string]bool, rows.len())
+	for i := range rows.len() {
+		id, err := r.rowKey(rows.at(i))
 		if err != nil {
 			return nil, err
 		}
@@ -490,32 +512,32 @@ func (r *Resource[T]) rowIDs(rows []T) (map[string]bool, error) {
 }
 
 // deleteSink keeps a hard delete's rows (backend.DeleteSink).
-type deleteSink[T any] struct {
-	r *Resource[T]
+type deleteSink struct {
+	r *resourceCore
 	// locked are the keys of the rows Lock locked, which the delete's
 	// pair removals and DELETE reach and no other.
 	locked    []core.Key
-	rows      []T
+	rows      rowSlice
 	relations int64
 	// judge refuses the deleted rows (Judge); nil judges nothing.
-	judge func(rows []T) error
+	judge func(rows rowSlice) error
 }
 
-func (s *deleteSink[T]) Locked(rows backend.Rows) error {
+func (s *deleteSink) Locked(rows backend.Rows) error {
 	locked, err := s.r.lockedKeys(rows)
 	s.locked = locked
 	return err
 }
 
-func (s *deleteSink[T]) LockedKeys() ([]core.Key, error) { return s.locked, nil }
+func (s *deleteSink) LockedKeys() ([]core.Key, error) { return s.locked, nil }
 
-func (s *deleteSink[T]) Deleted(rows backend.Rows) error {
+func (s *deleteSink) Deleted(rows backend.Rows) error {
 	items, err := s.r.scanRows(rows)
 	s.rows = items
 	return err
 }
 
-func (s *deleteSink[T]) Judge() error {
+func (s *deleteSink) Judge() error {
 	if s.judge == nil {
 		return nil
 	}
@@ -523,6 +545,6 @@ func (s *deleteSink[T]) Judge() error {
 	return err
 }
 
-func (s *deleteSink[T]) RelationRows(n int64) { s.relations += n }
+func (s *deleteSink) RelationRows(n int64) { s.relations += n }
 
-func (s *deleteSink[T]) Reset() { s.locked, s.rows, s.relations = nil, nil, 0 }
+func (s *deleteSink) Reset() { s.locked, s.rows, s.relations = nil, rowSlice{}, 0 }

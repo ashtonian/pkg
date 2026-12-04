@@ -280,7 +280,7 @@ func (m *Model) Bind(p *Provider, opts ...ModelBindOption) (*Resources, error) {
 		schemas[i] = member.decl.filterSchema
 	}
 	cloned := filter.CloneSchemas(schemas...)
-	bound := make([]boundResource, len(m.members))
+	bound := make([]*resourceCore, len(m.members))
 	for i, member := range m.members {
 		own := given.each[member.def.definition()]
 		memberOpts := slices.Concat(given.every, own)
@@ -293,14 +293,14 @@ func (m *Model) Bind(p *Provider, opts ...ModelBindOption) (*Resources, error) {
 		if err != nil {
 			return nil, err
 		}
-		bound[i] = member.def.resourceOf(c)
+		bound[i] = c
 	}
 	index := make(map[*modelMember]int, len(m.members))
 	for i, member := range m.members {
 		index[member] = i
 	}
 	for i, member := range m.members {
-		c := bound[i].core()
+		c := bound[i]
 		for _, r := range member.relations {
 			target := bound[index[r.target]]
 			if r.rel.expandable {
@@ -312,37 +312,27 @@ func (m *Model) Bind(p *Provider, opts ...ModelBindOption) (*Resources, error) {
 			}
 		}
 	}
-	rs := &Resources{members: bound, byDecl: make(map[*declaration]boundResource, len(m.members))}
+	rs := &Resources{members: bound, byDecl: make(map[*declaration]any, len(m.members))}
 	for i, member := range m.members {
-		c := bound[i].core()
+		c := bound[i]
 		err := c.declare(c.desc)
 		if err != nil {
 			return nil, err
 		}
-		rs.byDecl[member.def.definition()] = bound[i]
+		rs.byDecl[member.def.definition()] = member.def.resourceOf(c)
 	}
 	return rs, nil
-}
-
-// boundResource is a member a model bound: its *Resource[T], which an
-// expansion reads rows of and a hard delete cascades into.
-type boundResource interface {
-	core() *resourceCore
-	expandTarget
-	deleteTarget
-}
-
-func (r *Resource[T]) core() *resourceCore {
-	c := &r.resourceCore
-	return c
 }
 
 // Resources are the resources a Model bound, one per member (Of), which
 // RegisterResources registers together.
 type Resources struct {
-	// members are the bound resources in the model's member order.
-	members []boundResource
-	byDecl  map[*declaration]boundResource
+	// members are the bound resources' cores in the model's member order.
+	members []*resourceCore
+	// byDecl are the bound resources, each the *Resource[T] of its
+	// member's Definition[T] (AnyDefinition.resourceOf), by that
+	// definition's declaration.
+	byDecl map[*declaration]any
 }
 
 // Of is def's resource among rs, the resources a model bound. It panics

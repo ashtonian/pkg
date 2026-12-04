@@ -109,7 +109,7 @@ func TestBodies_LeaveAMemberOnlyItsPatchesWrite(t *testing.T) {
 	}
 	writtenPaths := func(t *testing.T, req *ReplaceRequest) []string {
 		t.Helper()
-		composed, err := r.composeReplace(ctx, req)
+		composed, err := r.core.composeReplace(ctx, req)
 		require.NoError(t, err)
 		var paths []string
 		for _, op := range composed.Operations {

@@ -1186,6 +1186,48 @@ func checkResourceRowPages[T any](t *testing.T, items []T) {
 	require.ErrorContains(t, err, "nil row")
 }
 
+// Resource.Page holds a page's items as filter.NewPage holds them: a page
+// read forward is a prefix of the rows given, sharing their array; a page
+// read backward is a new slice, even of one row; and an empty page a new
+// empty slice. Writing to a page's items, or appending to them, writes to
+// the rows given only where NewPage's would.
+func TestResource_PageSharesTheRowsAsNewPageDoes(t *testing.T) {
+	r := quarry.MustNew[pointerResourceRow](onSQLite, "rows", quarry.PageSize(1, 10))
+	first, err := r.BuildList(nil, quarry.Scope{})
+	require.NoError(t, err)
+	rows := []pointerResourceRow{{ID: "r1"}, {ID: "r2"}}
+	forward, err := r.Page(rows, first)
+	require.NoError(t, err)
+	require.Len(t, forward.Items, 1)
+	assert.Same(t, &rows[0], &forward.Items[0], "a page read forward is a prefix of the rows")
+
+	afterReq, err := r.ParseListInput(quarry.ListInput{Cursor: string(forward.PageInfo.EndCursor), PageSize: 1})
+	require.NoError(t, err)
+	after, err := r.BuildList(afterReq, quarry.Scope{})
+	require.NoError(t, err)
+	second, err := r.Page([]pointerResourceRow{{ID: "r2"}, {ID: "r3"}}, after)
+	require.NoError(t, err)
+	require.True(t, second.PageInfo.HasPrevPage)
+	beforeReq, err := r.ParseListInput(quarry.ListInput{Cursor: string(second.PageInfo.StartCursor), PageSize: 1})
+	require.NoError(t, err)
+	before, err := r.BuildList(beforeReq, quarry.Scope{})
+	require.NoError(t, err)
+	require.True(t, before.Keyset.Reverse)
+	one := []pointerResourceRow{{ID: "r1"}}
+	backward, err := r.Page(one, before)
+	require.NoError(t, err)
+	require.Len(t, backward.Items, 1)
+	assert.NotSame(t, &one[0], &backward.Items[0], "a page read backward is a new slice, even of one row")
+
+	none := make([]pointerResourceRow, 0, 1)
+	empty, err := r.Page(none, first)
+	require.NoError(t, err)
+	require.NotNil(t, empty.Items)
+	require.Empty(t, empty.Items)
+	empty.Items = append(empty.Items, pointerResourceRow{ID: "appended"})
+	assert.Empty(t, none[:1][0].ID, "an empty page's items are a new slice")
+}
+
 type keyedDevice struct {
 	ID   googleuuid.UUID `json:"id"   db:"id"`
 	Name string          `json:"name" db:"name" quarry:"filter"`

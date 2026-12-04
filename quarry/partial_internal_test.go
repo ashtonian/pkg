@@ -20,9 +20,10 @@ type partialRow struct {
 	Count int    `json:"count"`
 }
 
-// Every member of the page but its items is the List page's: a member Page
-// gains fails here until the fixture sets it.
-func TestPartialPage_KeepsEveryPageMember(t *testing.T) {
+// Every member of the page but its items is the page it was built from
+// (withItems, which every typed page and partial page is built by): a
+// member Page gains fails here until the fixture sets it.
+func TestWithItems_KeepsEveryPageMember(t *testing.T) {
 	total := int64(2)
 	page := &filter.Page[partialRow]{
 		Items:     []partialRow{{ID: "a"}, {ID: "b"}},
@@ -32,7 +33,7 @@ func TestPartialPage_KeepsEveryPageMember(t *testing.T) {
 		Expanded:  map[string]map[string]any{"tags": {"red": &Partial[partialRow]{Item: partialRow{ID: "red"}}}},
 		Facets:    map[string][]filter.FacetBucket{"name": {{Key: "x", Count: 1}}},
 	}
-	partial := partialPage(page, nil)
+	partial := withItems(page, partialItems(page.Items, nil))
 	src, dst := reflect.ValueOf(page).Elem(), reflect.ValueOf(partial).Elem()
 	for i := range src.NumField() {
 		name := src.Type().Field(i).Name

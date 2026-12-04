@@ -106,16 +106,23 @@ func (q Query[T]) populationRequest(ctx context.Context, scope Scope, total clie
 	if err != nil || req.noRows {
 		return req, err
 	}
-	err = q.resource.ready(ctx, scope)
+	population, err := q.resource.core.population(ctx, req, scope)
+	return population, err
+}
+
+// population is req, checked as its list would be under scope, as the
+// request of its totals alone (populationRequest).
+func (r *resourceCore) population(ctx context.Context, req *ListRequest, scope Scope) (*ListRequest, error) {
+	err := r.ready(ctx, scope)
 	if err != nil {
 		return nil, err
 	}
-	_, err = q.resource.composeList(req, scope)
+	_, err = r.composeList(req, scope)
 	if err != nil {
 		return nil, err
 	}
 	input := ListInput{NoRows: true, IncludeTotal: req.total, Facets: req.facets}
-	population, err := q.resource.parseListInputAt(input, req.now)
+	population, err := r.parseListInputAt(input, req.now)
 	if err != nil {
 		return nil, err
 	}
@@ -167,7 +174,7 @@ func (q Query[T]) All(ctx context.Context, scope Scope, opts ...ListOption) iter
 			}
 			req.cursor = string(page.PageInfo.EndCursor)
 			// The filter stays fixed. Time-dependent scope policies apply at each read.
-			req.now = q.resource.cfg.Now()
+			req.now = q.resource.core.cfg.Now()
 		}
 	}
 	return walk
