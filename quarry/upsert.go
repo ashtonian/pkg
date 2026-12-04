@@ -29,7 +29,10 @@ const (
 )
 
 // KeyConflict is the OnConflict target of the resource's key: a row whose
-// key the table holds conflicts.
+// key the table holds conflicts. Under ClientOrGeneratedKeys a row whose
+// key the KeyGenerator made conflicts with no row on it, nor on any target
+// that holds the key's columns; a stored row holding that key fails the
+// create, as a plain create's conflict does.
 const KeyConflict = "$key"
 
 // ConflictResolution is what a create does with a row that conflicts on
@@ -144,9 +147,9 @@ func (r *resourceCore) conflictTarget(name string) (conflictTarget, error) {
 // tenant-scoped resource's target that does not hold the tenant column
 // (E2103).
 func (r *resourceCore) checkConflictTarget(t conflictTarget) error {
-	source := r.writes.keys.kind()
+	bodyKeys := r.writes.keys.bodyNames()
 	for _, column := range t.columns {
-		keyFilled := source != KeySourceClient && column != r.tenant && slices.Contains(r.pk, column)
+		keyFilled := !bodyKeys && column != r.tenant && slices.Contains(r.pk, column)
 		def, defaulted := r.writes.defaults[column]
 		databaseFilled := defaulted && def.kind == defaultDatabase
 		if !keyFilled && !databaseFilled {
@@ -182,11 +185,17 @@ type composedUpsert struct {
 	target     conflictTarget
 	resolution ConflictResolution
 	// identities are each row's identity on the target (targetIdentity),
-	// "" for a row holding NULL in one of its columns, which conflicts
-	// with none; values are each row's values of its columns as the
-	// database holds them, nil for such a row.
+	// "" for a row holding NULL in one of its columns, or one whose key the
+	// KeyGenerator made on a target holding the key (generatedKeys), which
+	// conflicts with none; values are each row's values of its columns as
+	// the database holds them, nil for such a row.
 	identities []string
 	values     []Key
+	// generatedKeys marks the rows whose key the KeyGenerator made when the
+	// target holds the key's columns: a stored row such a row conflicts
+	// with holds the key the generator made, not one the client asked for,
+	// so it fails the create as the key's conflict.
+	generatedKeys []bool
 	// merges are each row's merge, for MergeExisting.
 	merges []rowMerge
 	// update is the configuration of the merge's update batch and the
@@ -209,8 +218,9 @@ type rowMerge struct {
 // checkConflict resolves option, a create's OnConflict, refusing it
 // before any row is composed: an undeclared target, one no row's values
 // decide a conflict on or that reaches past the tenant
-// (checkConflictTarget), Revive without a deleted column, and a member
-// MergeMembers names that the resource lacks.
+// (checkConflictTarget), Revive without a deleted column or on a target
+// among the live rows alone (LiveUnique), which no deleted row conflicts
+// on, and a member MergeMembers names that the resource lacks.
 func (r *resourceCore) checkConflict(option conflictOption) (conflictTarget, error) {
 	target, err := r.conflictTarget(option.target)
 	if err != nil {
@@ -225,6 +235,11 @@ func (r *resourceCore) checkConflict(option conflictOption) (conflictTarget, err
 		err = fmt.Errorf("quarry: %s: Revive: the resource declares no deleted column (DeletedColumn): %w", r.table, ErrUnsupported)
 		return conflictTarget{}, err
 	}
+	liveTarget := target.unique != nil && target.unique.live
+	if resolution.revive && liveTarget {
+		err = fmt.Errorf("quarry: %s: Revive: conflict target %s holds among the live rows alone (LiveUnique), so no deleted row conflicts on it: %w", r.table, target.name, ErrUnsupported)
+		return conflictTarget{}, err
+	}
 	err = r.checkMergeMembers(resolution)
 	if err != nil {
 		return conflictTarget{}, err
@@ -233,20 +248,25 @@ func (r *resourceCore) checkConflict(option conflictOption) (conflictTarget, err
 }
 
 // composeUpsert composes the conflict handling of a create of rows on
-// target (checkConflict), written being each row's composed columns and
-// ids their key identities (composeCreate): its rows' values of the
-// target, and, for a merge, each row's merge, so a member no merge writes
-// refuses the create before any statement whether or not its row
-// conflicts.
-func (r *resourceCore) composeUpsert(target conflictTarget, rows []*CreateRequest, written []map[string]any, ids []string, cfg createConfig) (*composedUpsert, error) {
+// target (checkConflict), written being each row's composed columns, ids
+// their key identities and generated the rows whose key the KeyGenerator
+// made (composeCreate): its rows' values of the target, and, for a merge,
+// each row's merge, so a member no merge writes refuses the create before
+// any statement whether or not its row conflicts.
+func (r *resourceCore) composeUpsert(target conflictTarget, rows []*CreateRequest, written []map[string]any, ids []string, generated []bool, cfg createConfig) (*composedUpsert, error) {
 	resolution := cfg.conflict.resolution
 	var err error
 	u := &composedUpsert{
 		target: target, resolution: resolution,
-		identities: make([]string, len(rows)), values: make([]Key, len(rows)),
+		identities: make([]string, len(rows)), values: make([]Key, len(rows)), generatedKeys: make([]bool, len(rows)),
 		update: updateConfig{writeConfig: cfg.writeConfig, skipUnchanged: true},
 	}
+	holdsKey := r.targetHoldsKey(target)
 	for i, row := range written {
+		if holdsKey && generated[i] {
+			u.generatedKeys[i] = true
+			continue
+		}
 		u.identities[i], u.values[i], err = r.targetValues(target, row, ids, i)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: create row %d: %w", r.table, i, err)
@@ -265,6 +285,17 @@ func (r *resourceCore) composeUpsert(target conflictTarget, rows []*CreateReques
 		}
 	}
 	return u, nil
+}
+
+// targetHoldsKey reports whether t holds every key column, so that a row
+// conflicting on it holds the key of the row it conflicts with.
+func (r *resourceCore) targetHoldsKey(t conflictTarget) bool {
+	for _, column := range r.pk {
+		if !slices.Contains(t.columns, column) {
+			return false
+		}
+	}
+	return true
 }
 
 // targetValues are row i's identity on target and its values of target's
@@ -574,13 +605,18 @@ func (u *upsertRun) lockExisting(ctx context.Context, exec backend.Executor, pos
 }
 
 // conflict is the error of create row at, which conflicted on the target
-// but whose existing row the scope does not reach: the *ConstraintError a
-// plain create's conflict on it is, matching ErrConflict.
+// but whose existing row the scope does not reach, or whose key the
+// KeyGenerator made (generatedKeys): the *ConstraintError a plain create's
+// conflict on the target, or on the key, is, matching ErrConflict.
 func (u *upsertRun) conflict(at int) error {
-	target := u.composed.upsert.target
+	upsert := u.composed.upsert
+	target := upsert.target
 	v := backend.Violation{Kind: core.ConstraintUnique, Columns: slices.Clone(target.columns)}
 	if target.unique != nil {
 		v.Constraint = target.unique.name
+	}
+	if upsert.generatedKeys[at] {
+		v = backend.Violation{Kind: core.ConstraintUnique, Columns: slices.Clone(u.r.pk)}
 	}
 	err := u.r.desc.ConstraintError(v, "", at)
 	return err
@@ -674,10 +710,12 @@ func (u *upsertRun) mergeBatch(ctx context.Context, exec backend.Executor, batch
 
 // mergeAlone writes the merge of create row at, one no update batch
 // writes (rowMerge.alone), into its existing row, of key, by an update of
-// its own, which reports it in Updated when it wrote a column or a pair.
+// its own, which reports it in Updated when it wrote the row: a column or
+// a membership.
 func (u *upsertRun) mergeAlone(ctx context.Context, exec backend.Executor, at int, key Key, byKey map[string]int) error {
 	upsert := u.composed.upsert
-	req, err := u.r.composeUpdate(upsert.merges[at].patch, ByKeys(key), u.scope, []UpdateOption{upsert.update})
+	now := u.r.cfg.Now()
+	req, err := u.r.composeUpdate(upsert.merges[at].patch, ByKeys(key), u.scope, []UpdateOption{upsert.update}, now)
 	if err != nil {
 		err = batchRowError(err, at)
 		return err
@@ -694,11 +732,7 @@ func (u *upsertRun) mergeAlone(ctx context.Context, exec backend.Executor, at in
 	if err != nil {
 		return err
 	}
-	unchanged := outcomeAsIs
-	if res.relationRows > 0 {
-		unchanged = outcomeUpdated
-	}
-	err = u.keep(res.unchanged, byKey, unchanged)
+	err = u.keep(res.unchanged, byKey, outcomeAsIs)
 	return err
 }
 
@@ -786,7 +820,8 @@ func (u *upsertRun) result() rowsCreate {
 // resolving the same rows lock them in one order and neither waits on a
 // lock the other holds. It is a get's read (OperationGet).
 func (r *resourceCore) composeConflictRead(s Scope, upsert *composedUpsert, values []Key) (backend.ListRequest, error) {
-	scope, err := r.bindUpdateScope(s)
+	now := r.cfg.Now()
+	scope, err := r.bindUpdateScope(s, now)
 	if err != nil {
 		return backend.ListRequest{}, err
 	}

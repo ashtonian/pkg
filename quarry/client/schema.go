@@ -47,8 +47,11 @@ type Schema struct {
 	// registered without a resource, and for a resource that serves none.
 	Operations []string `json:"operations,omitempty"`
 	// KeySource is where a created row's key comes from: "client" (the
-	// create body names it), "generated" or "database". Absent for a
-	// schema the server registered without a resource.
+	// create body names it), "generated" (the server makes it),
+	// "client_or_generated" (the create body names it, or the server makes
+	// it for a body that names none, so the create section marks the key
+	// members optional) or "database". Absent for a schema the server
+	// registered without a resource.
 	KeySource string `json:"key_source,omitempty"`
 	// Tenancy is whose rows the resource holds: "tenant" (a request reaches
 	// its scope's tenant's rows alone), "global" (every row) or "none" (the
@@ -89,6 +92,9 @@ type Schema struct {
 type UniqueSchema struct {
 	Name   string   `json:"name"`
 	Fields []string `json:"fields"`
+	// Live marks a constraint among the live rows alone: a soft-deleted
+	// row's values are free for another row to take.
+	Live bool `json:"live,omitempty"`
 }
 
 // WriteSchema is a resource's multi-row write bounds.

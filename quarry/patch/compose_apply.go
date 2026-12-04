@@ -82,7 +82,8 @@ func (c *ComposedPatch) Apply(row StoredRow) (RowWrite, error) {
 			return RowWrite{}, err
 		}
 	}
-	write := RowWrite{Values: make([]any, 0, len(c.columns)+len(c.sets)+len(c.stamps)+len(c.increments))}
+	stamps, increments := c.written()
+	write := RowWrite{Values: make([]any, 0, len(c.columns)+len(c.sets)+len(stamps)+len(increments))}
 	for _, ch := range c.columns {
 		before, err := r.value(ch.column)
 		if err != nil {
@@ -114,14 +115,14 @@ func (c *ComposedPatch) Apply(row StoredRow) (RowWrite, error) {
 		write.Changed = write.Changed || !same
 		write.Values = append(write.Values, after)
 	}
-	for _, stamp := range c.stamps {
+	for _, stamp := range stamps {
 		stamped, err := r.stamp(stamp)
 		if err != nil {
 			return RowWrite{}, err
 		}
 		write.Values = append(write.Values, stamped)
 	}
-	for _, col := range c.increments {
+	for _, col := range increments {
 		counted, err := r.increment(col)
 		if err != nil {
 			return RowWrite{}, err

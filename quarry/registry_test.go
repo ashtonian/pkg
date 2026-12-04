@@ -853,3 +853,24 @@ func filterCode(t *testing.T, parseFilter func(string) error, name string, op fi
 	require.True(t, ok, "%s $%s: %v is no Error", name, op, err)
 	return pe.Code
 }
+
+// The schema document marks a unique constraint among the live rows alone,
+// so a client can tell that a deleted row's values are free.
+func TestSchemaDocument_MarksALiveUnique(t *testing.T) {
+	type badge struct {
+		ID        string     `json:"id"         db:"id"`
+		Code      string     `json:"code"       db:"code"       quarry:"create"`
+		Serial    string     `json:"serial"     db:"serial"     quarry:"create"`
+		DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
+	}
+	badges := quarry.MustNew[badge](onSQLite, "schema_badges", quarry.DeletedColumn("deleted_at"),
+		quarry.LiveUnique("schema_badges_code", "code"), quarry.Unique("schema_badges_serial", "serial"))
+	reg := quarry.NewSchemaRegistry()
+	quarry.MustRegisterResource(reg, badges)
+	doc := reg.SchemaFor("schema_badges")
+	require.NotNil(t, doc)
+	assert.Equal(t, []quarry.UniqueSchemaResponse{
+		{Name: "schema_badges_code", Fields: []string{"code"}, Live: true},
+		{Name: "schema_badges_serial", Fields: []string{"serial"}},
+	}, doc.Unique)
+}

@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -78,6 +79,24 @@ type wireStock struct {
 	SKU         string     `json:"sku"          db:"sku"`
 	Qty         int        `json:"qty"          db:"qty" quarry:"patch"`
 	DeletedAt   *time.Time `json:"-"            db:"deleted_at"`
+}
+
+// wireNote is keyed by a client or by the server (ClientOrGeneratedKeys):
+// a create body may name its key, and the server makes the key of one that
+// names none.
+type wireNote struct {
+	ID   string `json:"id"   db:"id"   quarry:"filter,sort"`
+	Text string `json:"text" db:"text" quarry:"patch,required"`
+}
+
+// wireNoteKeys numbers the keys it makes from one, note-1 first: a
+// server's keys for the wire_notes rows that name none.
+type wireNoteKeys struct{ n *atomic.Int64 }
+
+func (k wireNoteKeys) NewKey(context.Context) (quarry.Key, error) {
+	n := k.n.Add(1)
+	key := quarry.Key{fmt.Sprintf("note-%d", n)}
+	return key, nil
 }
 
 // wireViewHeader names the view of wire_items a request asks for. Each
@@ -222,22 +241,26 @@ func wireDB(t *testing.T, b sqlBackend) *quarry.Provider {
 	// row than the pair does.
 	b.load(t, db, sqlTable{name: "wire_stock", key: []string{"warehouse_id", "sku"}, columns: []sqlColumn{text("warehouse_id"), text("sku"), column[int64]("qty").required(), column[time.Time]("deleted_at")}},
 		[][]any{{"w1", "a/b", 0, nil}, {"w1", "a", 0, nil}, {"w2", "a/b", 0, nil}})
+	b.create(t, db, sqlTable{name: "wire_notes", key: []string{"id"}, columns: []sqlColumn{text("id"), text("text")}})
 	return p
 }
 
-// wireAPI is what the fixture's server serves: wire_items and wire_stock's
-// routes and the schema routes, built by quarry/exchange, and the registry
-// the schema routes serve. wire_items' rows are tagged by digest
-// (rowtag.Digest); wire_stock's, keyed by two columns and soft-deleted,
-// carry no tag. A request whose X-Wire-View is "env" sees wire_items
-// through a view declaring the path labels.env, in its lists, its facets
-// and its schema document alike.
+// wireAPI is what the fixture's server serves: wire_items, wire_stock and
+// wire_notes' routes and the schema routes, built by quarry/exchange, and
+// the registry the schema routes serve. wire_items' rows are tagged by
+// digest (rowtag.Digest); wire_stock's, keyed by two columns and
+// soft-deleted, carry no tag; the server numbers the keys of the
+// wire_notes rows that name none, from one for each server. A request
+// whose X-Wire-View is "env" sees wire_items through a view declaring the
+// path labels.env, in its lists, its facets and its schema document alike.
 type wireAPI struct {
 	reg          *quarry.SchemaRegistry
 	items        *quarry.Resource[wireItem]
 	stock        *quarry.Resource[wireStock]
+	notes        *quarry.Resource[wireNote]
 	itemRoutes   []exchange.Route
 	stockRoutes  []exchange.Route
+	noteRoutes   []exchange.Route
 	schemaRoutes []exchange.Route
 }
 
@@ -245,6 +268,7 @@ type wireAPI struct {
 const (
 	wireItemsPrefix   = "/wire_items"
 	wireStockPrefix   = "/wire_stock"
+	wireNotesPrefix   = "/wire_notes"
 	wireSchemasPrefix = ""
 )
 
@@ -258,6 +282,7 @@ func newWireAPI(tb testing.TB, p *quarry.Provider) wireAPI {
 	items := quarry.Of(bound, itemsDef)
 	parts := quarry.Of(bound, partsDef)
 	stock := quarry.MustNew[wireStock](p, "wire_stock", quarry.PrimaryKey("warehouse_id", "sku"), quarry.DeletedColumn("deleted_at"))
+	notes := quarry.MustNew[wireNote](p, "wire_notes", quarry.ClientOrGeneratedKeys(), quarry.WithKeyGenerator(wireNoteKeys{n: &atomic.Int64{}}))
 	env := filter.PathDecl{Path: "labels.env", Type: core.FieldTypeString, Sort: true, Facet: &filter.FacetSchema{Type: filter.FacetTerms}}
 	envItems, err := items.WithPaths(env)
 	require.NoError(tb, err)
@@ -272,6 +297,7 @@ func newWireAPI(tb testing.TB, p *quarry.Provider) wireAPI {
 	require.NoError(tb, quarry.RegisterResourceViews(reg, items, view))
 	require.NoError(tb, quarry.RegisterResource(reg, parts))
 	require.NoError(tb, quarry.RegisterResource(reg, stock))
+	require.NoError(tb, quarry.RegisterResource(reg, notes))
 
 	scopeOf := func(context.Context, exchange.Request) (quarry.Scope, error) {
 		return quarry.Scope{}, nil
@@ -282,9 +308,11 @@ func newWireAPI(tb testing.TB, p *quarry.Provider) wireAPI {
 	require.NoError(tb, err)
 	stockRoutes, err := exchange.Routes(stock, scopeOf)
 	require.NoError(tb, err)
+	noteRoutes, err := exchange.Routes(notes, scopeOf)
+	require.NoError(tb, err)
 	schemaRoutes, err := exchange.SchemaRoutes(reg)
 	require.NoError(tb, err)
-	api := wireAPI{reg: reg, items: items, stock: stock, itemRoutes: itemRoutes, stockRoutes: stockRoutes, schemaRoutes: schemaRoutes}
+	api := wireAPI{reg: reg, items: items, stock: stock, notes: notes, itemRoutes: itemRoutes, stockRoutes: stockRoutes, noteRoutes: noteRoutes, schemaRoutes: schemaRoutes}
 	return api
 }
 
@@ -295,6 +323,7 @@ func wireMounts(t *testing.T, p *quarry.Provider) []exchangetest.Mount {
 	mounts := []exchangetest.Mount{
 		{Prefix: wireItemsPrefix, Routes: inWireView(api.itemRoutes)},
 		{Prefix: wireStockPrefix, Routes: api.stockRoutes},
+		{Prefix: wireNotesPrefix, Routes: api.noteRoutes},
 		{Prefix: wireSchemasPrefix, Routes: inWireView(api.schemaRoutes)},
 	}
 	return mounts
@@ -310,6 +339,7 @@ func WireDocument(tb testing.TB, p *quarry.Provider) *quarryopenapi.Document {
 	doc, err := quarryopenapi.Build(quarryopenapi.Info{Title: "SDK wire fixture", Version: "1"}, api.reg,
 		quarryopenapi.Resource(wireItemsPrefix, api.items, api.itemRoutes),
 		quarryopenapi.Resource(wireStockPrefix, api.stock, api.stockRoutes),
+		quarryopenapi.Resource(wireNotesPrefix, api.notes, api.noteRoutes),
 		quarryopenapi.Schemas(wireSchemasPrefix, api.schemaRoutes),
 	)
 	require.NoError(tb, err)
@@ -579,7 +609,8 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 		"error": http.StatusUnprocessableEntity, "schema_not_found": http.StatusNotFound, "schema_not_modified": http.StatusNotModified,
 		"get_not_modified": http.StatusNotModified, "get_not_found": http.StatusNotFound,
 		"create": http.StatusCreated, "create_many": http.StatusCreated, "create_conflict": http.StatusConflict, "create_upsert_created": http.StatusCreated,
-		"replace_stale": http.StatusPreconditionFailed, "patch_minimal": http.StatusNoContent, "preference_refused": http.StatusBadRequest,
+		"create_optional_key": http.StatusCreated, "replace_stale": http.StatusPreconditionFailed,
+		"patch_minimal": http.StatusNoContent, "preference_refused": http.StatusBadRequest,
 	}
 	for name, call := range wire.Exchanges {
 		want, ok := wantStatus[name]
@@ -590,10 +621,10 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 		require.Contains(t, call.Response.Header["Vary"], "Prefer", "%s: every answer varies by Prefer", name)
 	}
 	require.Equal(t, []string{
-		"create", "create_conflict", "create_many", "create_upsert", "create_upsert_created", "create_upsert_existing", "delete", "delete_composite_key", "delete_many", "error", "facets", "facets_post",
+		"create", "create_conflict", "create_many", "create_optional_key", "create_upsert", "create_upsert_created", "create_upsert_existing", "delete", "delete_composite_key", "delete_many", "error", "facets", "facets_post",
 		"get", "get_expanded", "get_masked", "get_not_found", "get_not_modified", "list_backward", "list_empty", "list_estimated", "list_expanded", "list_expanded_post",
 		"list_masked", "list_post", "list_total", "list_view", "patch", "patch_composite_key", "patch_many", "patch_minimal",
-		"preference_refused", "replace", "replace_stale", "restore_composite_key", "schema", "schema_not_found", "schema_not_modified",
+		"preference_refused", "replace", "replace_stale", "restore_composite_key", "schema", "schema_not_found", "schema_not_modified", "schema_optional_key",
 		"schema_view", "schemas",
 	}, slices.Sorted(maps.Keys(wire.Exchanges)))
 	requireDistinctRequests(t, wire)
@@ -642,7 +673,9 @@ func requireDistinctRequests(t *testing.T, wire sdkWire) {
 // guarded by the create's ETag, and again by that stale tag; a patch under
 // return=minimal and a preference refused under handling=strict; deletes
 // of one row and of the rows id[] names, then a get of the deleted row;
-// and a soft delete of a row keyed by two columns, restored.
+// a soft delete of a row keyed by two columns, restored; and the schema
+// document of wire_notes, whose create may name its key, with a create of
+// a row naming it and of one leaving it to the server.
 func recordWireWrites(rec *wireRecorder) {
 	t := rec.t
 	t.Helper()
@@ -734,6 +767,20 @@ func recordWireWrites(rec *wireRecorder) {
 	item := url.PathEscape("w2") + "/" + url.PathEscape("a/b")
 	rec.record("delete_composite_key", exchangetest.Request{Method: http.MethodDelete, Path: "/wire_stock/" + item})
 	rec.record("restore_composite_key", exchangetest.Request{Method: http.MethodPost, Path: "/wire_stock/" + item + "/restore"})
+
+	rec.record("schema_optional_key", exchangetest.Request{Method: http.MethodGet, Path: "/schemas/wire_notes"})
+	var notesDoc client.Schema
+	require.NoError(t, json.Unmarshal(exchanges["schema_optional_key"].Response.Body, &notesDoc))
+	require.Equal(t, string(quarry.KeySourceClientOrGenerated), notesDoc.KeySource)
+	require.NotNil(t, notesDoc.Create)
+	require.False(t, notesDoc.Create.Fields["id"].Required, "a create may leave the key out")
+	rec.record("create_optional_key", exchangetest.Request{
+		Method: http.MethodPost, Path: "/wire_notes", ContentType: "application/json",
+		Body: json.RawMessage(`[{"id":"named","text":"named by the client"},{"text":"keyed by the server"}]`),
+	})
+	var notes client.CreateAnswer[wireNote]
+	require.NoError(t, json.Unmarshal(exchanges["create_optional_key"].Response.Body, &notes))
+	require.Equal(t, []wireNote{{ID: "named", Text: "named by the client"}, {ID: "note-1", Text: "keyed by the server"}}, notes.Created)
 }
 
 // A facet's statement names the field by its external name, which is no

@@ -235,9 +235,8 @@ type lookup struct {
 }
 
 // selected are the rows of l.Table that l.Where and l.Filter select: of
-// the key ranges l.Where holds the table to, or of the whole table
-// (tableDef.lookupRows), each decided by l compiled once
-// (compiledLookup).
+// the access path l.Where's conjuncts plan (tableDef.accessFor), each
+// decided by l compiled once (compiledLookup).
 func (lk lookup) selected(ctx context.Context, l *filter.Lookup) (*tableDef, []*record, error) {
 	def, ok := lk.catalog.table(l.Table)
 	if !ok {
@@ -269,7 +268,8 @@ func (lk lookup) selected(ctx context.Context, l *filter.Lookup) (*tableDef, []*
 	var out []*record
 	n := 0
 	reader := newRowReader(def)
-	def.lookupRows(t, l.Where, func(rec *record) bool {
+	path := def.accessFor(lk.view, t.Len(), lookupConjuncts(l.Where))
+	pathErr := path.each(def, t, func(rec *record) bool {
 		n++
 		if n%checkEvery == 0 {
 			err = ctx.Err()
@@ -287,6 +287,7 @@ func (lk lookup) selected(ctx context.Context, l *filter.Lookup) (*tableDef, []*
 		}
 		return true
 	})
+	err = errors.Join(err, pathErr)
 	if err != nil {
 		return nil, nil, err
 	}

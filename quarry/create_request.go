@@ -19,7 +19,9 @@ import (
 // The codes a create body and a create batch are refused with.
 const (
 	// ECodeRequiredMember is a create body without a member it must name: a
-	// `quarry:"required"` field, or a key column under ClientKeys.
+	// `quarry:"required"` field, a key column under ClientKeys, or under
+	// ClientOrGeneratedKeys a key column that a body naming another leaves
+	// out.
 	ECodeRequiredMember = core.CodeRequiredMember
 	// ECodeMemberNotWritable is a create body naming a member the client
 	// does not write on a create: a `quarry:"server"` or read-only field,
@@ -66,11 +68,14 @@ type CreateRequest struct {
 // relations included. A member the client does not write on a create is
 // E2091 naming it; a member no field has is E2076, as in a patch; a
 // required member, or a key column under ClientKeys, that the body leaves
-// out is E2090. A key value whose text (KeyTexts) is "", "." or ".." is
-// E2077 naming its member: URL parsing drops such a segment from a path,
-// so no item route would reach the row, and client.ItemPath refuses the
-// value alike. A `null` member clears a nullable field. A member left out
-// takes its default at the create (Default, GeneratedDefault), or NULL.
+// out is E2090. Under ClientOrGeneratedKeys the body names every key
+// column but the tenant's, or none and takes the KeyGenerator's key, and
+// one naming part of the key is E2090. A key value whose text (KeyTexts)
+// is "", "." or ".." is E2077 naming its member: URL parsing drops such a
+// segment from a path, so no item route would reach the row, and
+// client.ItemPath refuses the value alike. A `null` member clears a
+// nullable field. A member left out takes its default at the create
+// (Default, GeneratedDefault), or NULL.
 func (a *resourceAPI) ParseCreate(body []byte, opts ...PatchOption) (*CreateRequest, error) {
 	r := a.core
 	members, err := r.decodeMembers(body, "create")
@@ -119,6 +124,10 @@ func (r *resourceCore) clientCreate(members map[string]any, opts []PatchOption) 
 	if err != nil {
 		return nil, err
 	}
+	err = r.checkWholeKey(members)
+	if err != nil {
+		return nil, err
+	}
 	err = r.checkKeyPath(body)
 	if err != nil {
 		return nil, err
@@ -127,13 +136,38 @@ func (r *resourceCore) clientCreate(members map[string]any, opts []PatchOption) 
 	return req, nil
 }
 
-// checkKeyPath refuses body, a client's create under ClientKeys, naming a
-// key value no item path carries: one whose text is "", "." or "..", which
-// URL parsing drops from a path (E2077 on its member). A value its column
-// cannot hold is left to the create's own refusal (ErrKeyInvalid).
+// checkWholeKey refuses members, a create body's under
+// ClientOrGeneratedKeys, that name some of the key's members and leave
+// another out: E2090 naming the first left out in key order, since a row's
+// key is its body's or the KeyGenerator's, never part of each.
+func (r *resourceCore) checkWholeKey(members map[string]any) error {
+	named := false
+	missing := ""
+	for _, member := range r.optionalKey {
+		_, present := members[member]
+		if present {
+			named = true
+			continue
+		}
+		if missing == "" {
+			missing = member
+		}
+	}
+	if !named || missing == "" {
+		return nil
+	}
+	err := core.NewError(ECodeRequiredMember, fmt.Sprintf("a create body naming part of the key must name member %q", missing),
+		core.WithPath(core.FormatPointer(missing)), core.WithField(missing))
+	return err
+}
+
+// checkKeyPath refuses body, a client's create under ClientKeys or
+// ClientOrGeneratedKeys, naming a key value no item path carries: one
+// whose text is "", "." or "..", which URL parsing drops from a path
+// (E2077 on its member). A value its column cannot hold is left to the
+// create's own refusal (ErrKeyInvalid).
 func (r *resourceCore) checkKeyPath(body *patch.ParsedPatch) error {
-	source := r.writes.keys.kind()
-	if source != KeySourceClient {
+	if !r.writes.keys.bodyNames() {
 		return nil
 	}
 	kc := r.keyColumns()
@@ -354,8 +388,11 @@ func (a *resourceAPI) ParseCreateRequest(contentType string, body io.Reader, opt
 // ServerCreate is a create of row the server makes: every field a create
 // body or the server writes (`quarry:"patch"`, `"create"`, `"server"`, the
 // memberships of Writable relations T has a field of) and the key under
-// ClientKeys, each taken from row as it is, none left to a default. A
-// value its field does not take is refused as a body's would be.
+// ClientKeys, each taken from row as it is, none left to a default. Under
+// ClientOrGeneratedKeys it takes the key too, unless each of the key's
+// fields holds its type's zero value, which leaves the key to the
+// KeyGenerator. A value its field does not take is refused as a body's
+// would be.
 func (r *Resource[T]) ServerCreate(row T) (*CreateRequest, error) {
 	members, err := r.core.serverCreateMembers(reflect.ValueOf(&row).Elem())
 	if err != nil {
@@ -388,15 +425,33 @@ func (r *resourceCore) serverCreateMembers(rv reflect.Value) (map[string]any, er
 			}
 		}
 	}
+	r.leaveZeroKey(members)
 	return members, nil
+}
+
+// leaveZeroKey removes the key's members from members, a ServerCreate's
+// of a row, when each holds its type's zero value, so the KeyGenerator
+// makes the key of a row that holds none (ClientOrGeneratedKeys).
+func (r *declaration) leaveZeroKey(members map[string]any) {
+	for _, member := range r.optionalKey {
+		value := members[member]
+		held := value != nil && !reflect.ValueOf(value).IsZero()
+		if held {
+			return
+		}
+	}
+	for _, member := range r.optionalKey {
+		delete(members, member)
+	}
 }
 
 // ServerCreateMap is a create the server makes of values, a body's members
 // by their JSON names: those a create body takes, and those only the server
 // writes (`quarry:"server"`), each held to what a merge patch of its field
 // takes. A member left out takes its default at the create, or NULL; a
-// required member or a key column under ClientKeys left out is E2090, and
-// a member no write sets E2091.
+// required member or a key column under ClientKeys left out is E2090, as
+// is part of the key under ClientOrGeneratedKeys, where values naming none
+// of the key take the KeyGenerator's, and a member no write sets E2091.
 func (a *resourceAPI) ServerCreateMap(values map[string]any) (*CreateRequest, error) {
 	r := a.core
 	bodyMembers := map[string]any{}
@@ -419,6 +474,10 @@ func (a *resourceAPI) ServerCreateMap(values map[string]any) (*CreateRequest, er
 		return nil, err
 	}
 	err = r.checkRequired(values)
+	if err != nil {
+		return nil, err
+	}
+	err = r.checkWholeKey(values)
 	if err != nil {
 		return nil, err
 	}

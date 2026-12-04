@@ -479,6 +479,32 @@ func TestWire_AnswersDecodeIntoTheirTypes(t *testing.T) {
 	check(t, `"`+schema.Revision+`"`, conditional.Response.Header["ETag"])
 }
 
+// wireNote is a row of wire_notes, whose create may name its key or leave
+// it to the server.
+type wireNote struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// A resource whose create may name its key or leave it to the server says
+// so in key_source, its create body's key member optional, and a batch's
+// answer holds the key each row was given: the one it named, or the
+// server's.
+func TestWire_AKeyACreateMayLeaveToTheServer(t *testing.T) {
+	wire := readWire(t)
+	var doc Schema
+	must(t, json.Unmarshal(wire.Exchanges["schema_optional_key"].Response.Body, &doc))
+	check(t, "client_or_generated", doc.KeySource)
+	if doc.Create == nil {
+		t.Fatalf("%s: wire_notes' document has no create section", sdkWirePath)
+	}
+	check(t, false, doc.Create.Fields["id"].Required, "a create may leave the key out")
+	check(t, true, doc.Create.Fields["text"].Required)
+	var created CreateAnswer[wireNote]
+	must(t, json.Unmarshal(wire.Exchanges["create_optional_key"].Response.Body, &created))
+	checkDeep(t, []wireNote{{ID: "named", Text: "named by the client"}, {ID: "note-1", Text: "keyed by the server"}}, created.Created)
+}
+
 // A refused request is an *Error for errors.As, and its code an errors.Is
 // target, through the wrapping an SDK adds.
 func TestWire_ErrorsMatchByCode(t *testing.T) {

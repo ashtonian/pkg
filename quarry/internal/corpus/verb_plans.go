@@ -285,8 +285,8 @@ var errReplaceConflicts = errors.New("a replace plan with a conflict statement")
 // writes it, Unchanged when Owner writes no column or SkipUnchanged leaves
 // it, ErrNotFound when no statement returns it, and Judge's refusal before
 // anything is written. A replace writes one row, so the relation
-// statements are all that row's, and a version Bump follows them when they
-// changed a pair of a row Owner left.
+// statements are all that row's, and when they move a membership of a row
+// Owner left, the row is changed and Touch writes it.
 func runReplacePlan[T any](ctx context.Context, db *sql.DB, r *quarry.Resource[T], plan *quarry.ReplacePlan[T]) (quarry.UpdateResult[T], error) {
 	if plan.HasConflict() {
 		return quarry.UpdateResult[T]{}, errReplaceConflicts
@@ -358,8 +358,8 @@ func replaceIn[T any](ctx context.Context, tx *sql.Tx, r *quarry.Resource[T], pl
 }
 
 // relateReplaced runs plan's relation statements for res's row, then the
-// version bump of a row Owner left whose pairs they changed, then the
-// reread (runReplacePlan).
+// touch of a row Owner left whose memberships they moved, then the reread
+// (runReplacePlan).
 func relateReplaced[T any](ctx context.Context, tx *sql.Tx, r *quarry.Resource[T], plan *quarry.ReplacePlan[T], res *quarry.UpdateResult[T]) error {
 	owners, err := rowKeys(r, slices.Concat(res.Changed, res.Unchanged))
 	if err != nil {
@@ -383,16 +383,16 @@ func relateReplaced[T any](ctx context.Context, tx *sql.Tx, r *quarry.Resource[T
 		res.RelationRows += n
 	}
 	if len(res.Unchanged) > 0 && res.RelationRows > 0 {
-		bump, bumpErr := plan.Bump(owners)
-		if bumpErr != nil {
-			return bumpErr
+		res.Changed, res.Unchanged = res.Unchanged, nil
+		touch, touchErr := plan.Touch(owners)
+		if touchErr != nil {
+			return touchErr
 		}
-		if bump != nil {
-			res.Changed, err = queryRows(ctx, tx, r, *bump)
+		if touch != nil {
+			res.Changed, err = queryRows(ctx, tx, r, *touch)
 			if err != nil {
 				return err
 			}
-			res.Unchanged = nil
 		}
 	}
 	changed := res.Changed != nil

@@ -66,6 +66,7 @@
               "type": "string",
               "enum": [
                 "wire_items",
+                "wire_notes",
                 "wire_parts",
                 "wire_stock"
               ]
@@ -1437,6 +1438,956 @@
                   "type": "string"
                 }
               },
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Update400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Update404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Update409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Update412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Update422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Update500"
+          }
+        }
+      }
+    },
+    "/wire_notes": {
+      "get": {
+        "tags": [
+          "wire_notes"
+        ],
+        "summary": "List wire_notes",
+        "description": "A page of rows the filter matches, in the sort's order, under the field mask; with page_size=0, the facets or the total alone.",
+        "operationId": "listWireNote",
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "A JSON filter, ANDed with the flat filters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireNoteFilter"
+                }
+              }
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "description": "Filters id by $eq; given more than once, by $in of every value.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "id_ne",
+            "in": "query",
+            "description": "Filters id by $ne.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id_in",
+            "in": "query",
+            "description": "Filters id by $in of the comma-separated values.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "id_nin",
+            "in": "query",
+            "description": "Filters id by $nin of the comma-separated values.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "id_like",
+            "in": "query",
+            "description": "Filters id by $like.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id_ilike",
+            "in": "query",
+            "description": "Filters id by $ilike.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id_contains",
+            "in": "query",
+            "description": "Filters id by $contains.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "The sort fields, each descending after a \"-\".",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "id",
+                  "-id"
+                ]
+              },
+              "maxItems": 3
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A page_info cursor: the page before or after.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "description": "Rows per page; above the resource's maximum, its maximum. 0 asks for the facets or the total alone.",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "include_total",
+            "in": "query",
+            "description": "Counts the rows the list matches in page_info.total_count.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "exact",
+                "estimated"
+              ]
+            }
+          },
+          {
+            "name": "facets",
+            "in": "query",
+            "description": "The fields whose counts the page carries in facets.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "description": "The members each row carries.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "id",
+                  "text"
+                ]
+              }
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Withholds an unchanged answer: 304 while it names the target's state, or is \"*\".",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireNotePage"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "If-None-Match is \"*\": the list is withheld."
+          },
+          "400": {
+            "$ref": "#/components/responses/List400"
+          },
+          "412": {
+            "$ref": "#/components/responses/List412"
+          },
+          "422": {
+            "$ref": "#/components/responses/List422"
+          },
+          "500": {
+            "$ref": "#/components/responses/List500"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "wire_notes"
+        ],
+        "summary": "Create wire_notes",
+        "description": "One row, or a JSON array of rows as one batch. With on_conflict and resolution, a row whose key or unique value is held already is merged into or left as it is.",
+        "operationId": "createWireNote",
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "on_conflict",
+            "in": "query",
+            "description": "The conflict target, given with resolution: a unique constraint's name, or $key for the key.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "$key"
+              ]
+            }
+          },
+          {
+            "name": "resolution",
+            "in": "query",
+            "description": "What a row whose target is held already does, given with on_conflict: merge into the held row, or skip it.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "skip",
+                "merge"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WireNoteCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WireNoteCreateBatch"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The create merged into or left a row it names, or names none.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireNoteCreated"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The create made every row it names. Under Prefer: return=minimal it has no body.",
+            "headers": {
+              "Location": {
+                "description": "The created row's URL, when the create made one row.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireNoteCreated"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Create400"
+          },
+          "409": {
+            "$ref": "#/components/responses/Create409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Create412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Create422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Create500"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "wire_notes"
+        ],
+        "summary": "Delete wire_notes by key",
+        "description": "Deletes every row the id[] keys name; a key that names none is a failed entry.",
+        "operationId": "deleteManyWireNote",
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id[]",
+            "in": "query",
+            "description": "The key of each row, the parameter repeated.",
+            "required": true,
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows as they were.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireNoteDeleted"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/DeleteMany400"
+          },
+          "409": {
+            "$ref": "#/components/responses/DeleteMany409"
+          },
+          "412": {
+            "$ref": "#/components/responses/DeleteMany412"
+          },
+          "422": {
+            "$ref": "#/components/responses/DeleteMany422"
+          },
+          "500": {
+            "$ref": "#/components/responses/DeleteMany500"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "wire_notes"
+        ],
+        "summary": "Patch wire_notes by key",
+        "description": "One patch of every row the id[] keys name; a key that names none is a failed entry.",
+        "operationId": "updateManyWireNote",
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id[]",
+            "in": "query",
+            "description": "The key of each row, the parameter repeated.",
+            "required": true,
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireNoteMergePatch"
+              }
+            },
+            "application/json-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireNoteJSONPatch"
+              }
+            },
+            "application/merge-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireNoteMergePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The rows as the write left them.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireNoteUpdated"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/UpdateMany400"
+          },
+          "409": {
+            "$ref": "#/components/responses/UpdateMany409"
+          },
+          "412": {
+            "$ref": "#/components/responses/UpdateMany412"
+          },
+          "422": {
+            "$ref": "#/components/responses/UpdateMany422"
+          },
+          "500": {
+            "$ref": "#/components/responses/UpdateMany500"
+          }
+        }
+      }
+    },
+    "/wire_notes/query": {
+      "post": {
+        "tags": [
+          "wire_notes"
+        ],
+        "summary": "List wire_notes by a JSON body",
+        "description": "A list whose parameters are one JSON document, for a filter too long for a URL. Its cursors continue on either transport.",
+        "operationId": "queryWireNote",
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireNoteListBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A page of rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireNotePage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Query400"
+          },
+          "412": {
+            "$ref": "#/components/responses/Query412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Query422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Query500"
+          }
+        }
+      }
+    },
+    "/wire_notes/{id}": {
+      "get": {
+        "tags": [
+          "wire_notes"
+        ],
+        "summary": "Get one of wire_notes",
+        "description": "One row by its key, with the related keys and rows the request includes and expands.",
+        "operationId": "getWireNote",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "description": "The members each row carries.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "id",
+                  "text"
+                ]
+              }
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Withholds an unchanged answer: 304 while it names the target's state, or is \"*\".",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Holds the request to the row's state an ETag names, or \"*\" for any (412 otherwise).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The row.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireNoteRow"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "If-None-Match names the row's state: it is unchanged."
+          },
+          "400": {
+            "$ref": "#/components/responses/Get400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Get404"
+          },
+          "412": {
+            "$ref": "#/components/responses/Get412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Get422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Get500"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "wire_notes"
+        ],
+        "summary": "Replace one of wire_notes",
+        "description": "The row whole: a writable member the body leaves out resets to its default, or to null.",
+        "operationId": "replaceWireNote",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Holds the request to the row's state an ETag names, or \"*\" for any (412 otherwise).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireNoteReplace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The rows as the write left them.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireNoteUpdated"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Replace400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Replace404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Replace409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Replace412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Replace422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Replace500"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "wire_notes"
+        ],
+        "summary": "Delete one of wire_notes",
+        "description": "Deletes the row: soft-deletes it where the resource keeps deleted rows.",
+        "operationId": "deleteWireNote",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Holds the request to the row's state an ETag names, or \"*\" for any (412 otherwise).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows as they were.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireNoteDeleted"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Delete400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Delete404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Delete409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Delete412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Delete422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Delete500"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "wire_notes"
+        ],
+        "summary": "Patch one of wire_notes",
+        "description": "A JSON Merge Patch, or a JSON Patch, of the row.",
+        "operationId": "updateWireNote",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Holds the request to the row's state an ETag names, or \"*\" for any (412 otherwise).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireNoteMergePatch"
+              }
+            },
+            "application/json-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireNoteJSONPatch"
+              }
+            },
+            "application/merge-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireNoteMergePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The rows as the write left them.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireNoteUpdated"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
               "Preference-Applied": {
                 "description": "The return preference the answer applied.",
                 "schema": {
@@ -3322,6 +4273,9 @@
                     "type": "string"
                   }
                 },
+                "live": {
+                  "type": "boolean"
+                },
                 "name": {
                   "type": "string"
                 }
@@ -4120,6 +5074,367 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/WireItem"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "updated"
+        ]
+      },
+      "WireNote": {
+        "description": "A row of wire_notes as an answer writes it. Every member is optional: a field mask leaves members out.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "x-quarry": {
+          "resource": "wire_notes",
+          "schema": "/schemas/wire_notes",
+          "key": [
+            "id"
+          ]
+        }
+      },
+      "WireNoteCreate": {
+        "description": "A row a create of wire_notes writes.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "text"
+        ]
+      },
+      "WireNoteCreateBatch": {
+        "description": "The rows a create of wire_notes writes at once.",
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/WireNoteCreate"
+        },
+        "maxItems": 500
+      },
+      "WireNoteCreated": {
+        "description": "The rows of wire_notes a create made, merged into and left.",
+        "type": "object",
+        "properties": {
+          "created": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireNote"
+            }
+          },
+          "existing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireNote"
+            }
+          },
+          "indexes": {
+            "$ref": "#/components/schemas/CreateIndexes"
+          },
+          "updated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireNote"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "created"
+        ]
+      },
+      "WireNoteDeleted": {
+        "description": "The rows of wire_notes as they were, and the keys of a batch that matched none.",
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireNote"
+            }
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Failure"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "deleted"
+        ]
+      },
+      "WireNoteFilter": {
+        "description": "A filter of wire_notes: each member a field's condition, or $and, $or and $not combining filters.",
+        "type": "object",
+        "properties": {
+          "$and": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireNoteFilter",
+              "minProperties": 1
+            },
+            "minItems": 1
+          },
+          "$not": {
+            "$ref": "#/components/schemas/WireNoteFilter",
+            "minProperties": 1
+          },
+          "$or": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireNoteFilter",
+              "minProperties": 1
+            },
+            "minItems": 1
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "$contains": {
+                    "type": "string"
+                  },
+                  "$eq": {
+                    "type": "string"
+                  },
+                  "$ilike": {
+                    "type": "string",
+                    "pattern": "^([^\\\\]|\\\\[\\s\\S])*$"
+                  },
+                  "$in": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "$like": {
+                    "type": "string",
+                    "pattern": "^([^\\\\]|\\\\[\\s\\S])*$"
+                  },
+                  "$ne": {
+                    "type": "string"
+                  },
+                  "$nin": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "minProperties": 1
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "WireNoteJSONPatch": {
+        "description": "A JSON Patch of a row of wire_notes: each operation on a path that takes it.",
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "enum": [
+                "replace"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "enum": [
+                "/text"
+              ]
+            },
+            "value": {
+              "description": "The value the path takes, of the path's type; a relation's keys for its add and remove."
+            }
+          },
+          "required": [
+            "op",
+            "path"
+          ]
+        },
+        "maxItems": 50
+      },
+      "WireNoteListBody": {
+        "description": "A list of wire_notes as one JSON document, the list parameters as its members.",
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "expand": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "facets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "id",
+                "text"
+              ]
+            }
+          },
+          "filter": {
+            "$ref": "#/components/schemas/WireNoteFilter"
+          },
+          "include": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "include_total": {
+            "type": "string",
+            "enum": [
+              "exact",
+              "estimated"
+            ]
+          },
+          "page_size": {
+            "description": "Rows per page, at most the resource's maximum; 0 for the facets or the total alone.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "sort": {
+            "description": "The sort fields, comma-separated, each descending after a \"-\".",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WireNoteMergePatch": {
+        "description": "A JSON Merge Patch of a row of wire_notes: each member written, null clearing one that takes a remove.",
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WireNotePage": {
+        "description": "A page of wire_notes: its rows, the cursors either side, and what the request includes, expands and facets.",
+        "type": "object",
+        "properties": {
+          "_expanded": {
+            "type": "object",
+            "additionalProperties": false
+          },
+          "_relations": {
+            "type": "object",
+            "additionalProperties": false
+          },
+          "_truncated": {
+            "type": "object",
+            "additionalProperties": false
+          },
+          "facets": {
+            "type": "object",
+            "additionalProperties": false
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireNote"
+            }
+          },
+          "page_info": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "page_info"
+        ]
+      },
+      "WireNoteReplace": {
+        "description": "A row of wire_notes whole, as a replace writes it: a writable member left out resets. id are held: each may be left out or carry its stored value.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "text"
+        ]
+      },
+      "WireNoteRow": {
+        "description": "A row of wire_notes, with the related keys and rows the request includes and expands.",
+        "type": "object",
+        "properties": {
+          "_expanded": {
+            "type": "object",
+            "additionalProperties": false
+          },
+          "_relations": {
+            "type": "object",
+            "additionalProperties": false
+          },
+          "_truncated": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WireNote"
+          }
+        ]
+      },
+      "WireNoteUpdated": {
+        "description": "The rows of wire_notes as the write left them, and the keys of a batch that matched none.",
+        "type": "object",
+        "properties": {
+          "failed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Failure"
+            }
+          },
+          "updated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireNote"
             }
           }
         },
@@ -5873,6 +7188,9 @@
     },
     {
       "name": "wire_stock"
+    },
+    {
+      "name": "wire_notes"
     },
     {
       "name": "schemas",

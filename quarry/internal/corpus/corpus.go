@@ -95,6 +95,7 @@ func sqlCases() []sqlCase {
 		{name: "CatalogCheck_ReadsOnlyWhatIsNew", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogIncremental},
 		{name: "CatalogCheck_RefusesWhatTheSchemaContradicts", only: []Kind{Postgres, Cockroach}, run: catalogRefusals},
 		{name: "CatalogCheck_RefusesAUniqueTheSchemaLacks", only: []Kind{SQLite, Postgres, Cockroach}, covers: []Capability{UniqueConstraints}, run: catalogUniqueRefusals},
+		{name: "CatalogCheck_MatchesALiveUniqueToItsPartialIndex", only: []Kind{SQLite, Postgres, Cockroach}, covers: []Capability{LiveUniqueConstraints}, run: catalogLiveUniques},
 		{name: "CatalogCheck_HoldsTheReferences", only: []Kind{SQLite, Postgres, Cockroach}, covers: []Capability{References}, run: catalogHoldsTheReferences},
 		{name: "CatalogCheck_RetriesAFailedRead", only: []Kind{Postgres, Cockroach}, run: catalogRetry},
 
@@ -110,7 +111,11 @@ func sqlCases() []sqlCase {
 
 		{name: "Create_ComposesTheRow", covers: []Capability{Creates, Lifecycle, Stamps, Tenants}, run: createComposesTheRow},
 		{name: "Create_Conflicts", covers: []Capability{UniqueConstraints}, run: createConflicts},
+		{name: "LiveUnique_ConflictsWithLiveRowsAlone", covers: []Capability{LiveUniqueConstraints, SoftDeletes, Restores}, run: liveUniqueConflicts},
+		{name: "LiveUnique_UpsertsConflictWithLiveRowsAlone", covers: []Capability{LiveUniqueConstraints, Upserts}, run: liveUniqueUpserts},
 		{name: "Create_GeneratesKeys", covers: []Capability{GeneratedKeys}, run: createGeneratesKeys},
+		{name: "Create_NamesOrGeneratesKeys", covers: []Capability{NamedOrGeneratedKeys, CreateBatches, Upserts}, run: createNamesOrGeneratesKeys},
+		{name: "Create_DefaultsReadTheWriteTime", covers: []Capability{Creates, Lifecycle}, run: createDefaultsReadTheWriteTime},
 		{name: "Create_BindsEachResourcesDependencies", run: createBindsEachResourcesDependencies},
 		{name: "Create_HoldsThePolicy", covers: []Capability{CreatePolicies, Memberships}, run: createHoldsThePolicy},
 		{name: "Create_InTheCallersTransaction", covers: []Capability{ProviderTx, CreateRelations}, run: createInTheCallersTransaction},
@@ -156,6 +161,9 @@ func sqlCases() []sqlCase {
 		{name: "ReplacePlan_ResetsWhatTheBodyLeavesOut", sqlOnly: "runs the statements BuildReplace compiles on the database itself", covers: []Capability{SQLBuilders, Replaces, Lifecycle, Stamps}, run: replacedBy(byPlan, replaceResetsWhatTheBodyLeavesOut)},
 		{name: "ReplacePlan_SkipsWhatItLeaves", sqlOnly: "runs the statements BuildReplace compiles on the database itself", covers: []Capability{SQLBuilders, Replaces, SkipUnchanged}, run: replacedBy(byPlan, replaceSkipsWhatItLeaves)},
 
+		{name: "MembershipWrites_StampTheOwner", covers: []Capability{RelationWrites, Lifecycle, Versions, Stamps}, run: membershipWritesStampTheOwner},
+		{name: "MembershipWrites_LeaveWhatTheyDoNotMove", covers: []Capability{RelationWrites, Lifecycle, Versions, SkipUnchanged}, run: membershipWritesLeaveWhatTheyDoNotMove},
+		{name: "MembershipWrites_StampOnlyTheRowsThatMove", covers: []Capability{RelationWrites, Lifecycle, Versions}, run: membershipWritesStampOnlyTheRowsThatMove},
 		{name: "Version_MovesWithEachWrite", covers: []Capability{Versions}, run: versionMovesWithEachWrite},
 		{name: "ForUpdate_LocksTheRows", covers: []Capability{LockingReads}, run: forUpdateLocksTheRows},
 		{name: "ForUpdate_HoldsOtherWriters", only: []Kind{Postgres, Cockroach}, covers: []Capability{LockingReads}, run: forUpdateHoldsOtherWriters},
@@ -180,6 +188,7 @@ func sqlCases() []sqlCase {
 		{name: "References_RestrictTheRowsTheyName", covers: []Capability{References, DeleteRules}, run: referencesRestrictTheRowsTheyName},
 		{name: "References_PolicyScopedNamesAnyTenantsRow", covers: []Capability{References}, run: referencesPolicyScopedNamesAnyTenantsRow},
 		{name: "References_UnenforcedWritesAnyRow", covers: []Capability{References}, run: referencesUnenforcedWritesAnyRow},
+		{name: "References_ByAUniqueHoldingTheTenant", covers: []Capability{References}, run: referencesByAUniqueHoldingTheTenant},
 		{name: "WriteStages", run: writeStages},
 		{name: "Writes_InTheCallersTransaction", run: writesInTheCallersTransaction},
 

@@ -208,6 +208,22 @@ func (m *Model) Schema(def AnyDefinition) *SchemaResponse {
 	return doc
 }
 
+// FilterSchema is a copy of the filter schema of def's resource as a
+// resource bound from m parses requests by, relation fields included: what
+// a tool reads of a member's fields with no provider, such as a check of
+// the fields an authorization policy names, run before any database is
+// opened. It is nil for a definition m does not hold. Changing it changes
+// nothing m declares.
+func (m *Model) FilterSchema(def AnyDefinition) *filter.ResourceSchema {
+	d := declarationOf(def)
+	member, ok := m.byDecl[d]
+	if !ok {
+		return nil
+	}
+	schema := member.decl.filterSchema.Clone()
+	return schema
+}
+
 // ModelBindOption is an option of Model.Bind: a BindOption, which every
 // member is bound with, or For's, which one member is.
 type ModelBindOption interface {

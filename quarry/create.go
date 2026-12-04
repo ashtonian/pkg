@@ -42,10 +42,14 @@ type CreateResult[T any] struct {
 // names, then each member it leaves out that has a default (Default, or
 // GeneratedDefault's DefaultFunc called with ctx), then the key (the
 // request's under ClientKeys, KeyGenerator.NewKey(ctx)'s under
-// GeneratedKeys, the database's under DatabaseKeys), the tenant from
+// GeneratedKeys, under ClientOrGeneratedKeys the request's or, for a
+// request that names none, KeyGenerator.NewKey(ctx)'s, the database's
+// under DatabaseKeys), the tenant from
 // s.Tenant, the CreatedAt and UpdatedAt columns at the resource clock's
 // time (or a call's Stamp), and NULL for every other column, the
-// soft-delete column included. A tenant-scoped resource needs s.Tenant
+// soft-delete column included. The clock is read once for every row, and
+// the DefaultFuncs and the KeyGenerator read that instant from their
+// context (WriteTime). A tenant-scoped resource needs s.Tenant
 // (ErrTenantRequired), which its tenant column must hold
 // (ErrTenantInvalid), and one that declares neither TenantColumn nor
 // Global refuses it (ErrTenantUnbound); Governance or IncludeDeleted is
@@ -298,14 +302,16 @@ func (r *resourceCore) composeCreate(ctx context.Context, rows []*CreateRequest,
 			return composedCreate{}, err
 		}
 	}
-	scope, err := r.bindUpdateScope(s)
+	now := r.cfg.Now()
+	scope, err := r.bindUpdateScope(s, now)
 	if err != nil {
 		return composedCreate{}, err
 	}
-	stamps, err := r.createStamps(cfg.stamps, scope.now)
+	stamps, err := r.createStamps(cfg.stamps, now)
 	if err != nil {
 		return composedCreate{}, err
 	}
+	inWrite := withWriteTime(ctx, now)
 	columns := r.insertColumns(stamps)
 	req := backend.InsertRequest{
 		Resource:      r.desc,
@@ -316,15 +322,17 @@ func (r *resourceCore) composeCreate(ctx context.Context, rows []*CreateRequest,
 		Catalog:       r.provider.typing(),
 	}
 	written := make([]map[string]any, len(rows))
+	generated := make([]bool, len(rows))
 	relations := newCreateRelations(len(rows))
 	for i, row := range rows {
 		var values createRow
-		values, err = r.createValues(ctx, row, scope.tenant, stamps)
+		values, err = r.createValues(inWrite, row, scope.tenant, stamps)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: create row %d: %w", r.table, i, err)
 			return composedCreate{}, err
 		}
 		written[i] = values.columns
+		generated[i] = values.generatedKey
 		relations.add(i, values)
 		req.Rows[i] = make([]any, len(columns))
 		for j, column := range columns {
@@ -345,7 +353,7 @@ func (r *resourceCore) composeCreate(ctx context.Context, rows []*CreateRequest,
 			return composedCreate{}, err
 		}
 	}
-	ids, err := r.createIdentities(written)
+	ids, err := r.createIdentities(written, generated)
 	if err != nil {
 		return composedCreate{}, err
 	}
@@ -357,7 +365,7 @@ func (r *resourceCore) composeCreate(ctx context.Context, rows []*CreateRequest,
 	if cfg.conflict == nil {
 		return composed, nil
 	}
-	composed.upsert, err = r.composeUpsert(target, rows, written, ids, cfg)
+	composed.upsert, err = r.composeUpsert(target, rows, written, ids, generated, cfg)
 	if err != nil {
 		return composedCreate{}, err
 	}
@@ -445,6 +453,8 @@ type createRow struct {
 	// named are the relation fields in the order the row's requests name
 	// them.
 	named []string
+	// generatedKey marks a key the KeyGenerator made, not the request.
+	generatedKey bool
 }
 
 // nullRow is a row that holds NULL in every column, which a create's
@@ -568,16 +578,23 @@ func (r *resourceCore) applyDefaults(ctx context.Context, row *createRow) error 
 	return err
 }
 
-// applyGeneratedKey writes the row's key under GeneratedKeys: the
-// generator's values for the key columns but the tenant's, in key order,
-// each held to its column's type (core.NormalizeKey).
+// applyGeneratedKey writes the row's key the KeyGenerator makes, under
+// GeneratedKeys, and under ClientOrGeneratedKeys for a row whose request
+// names no key column: the generator's values for the key columns but the
+// tenant's, in key order, each held to its column's type
+// (core.NormalizeKey).
 func (r *resourceCore) applyGeneratedKey(ctx context.Context, row *createRow) error {
-	keys := r.writes.keys
-	source := keys.kind()
-	if source != KeySourceGenerated {
+	if !r.writes.keys.generates() {
 		return nil
 	}
 	columns := scopedKeyColumns(r.pk, r.tenant)
+	named := slices.ContainsFunc(columns, func(column string) bool {
+		_, set := row.columns[column]
+		return set
+	})
+	if named {
+		return nil
+	}
 	key, err := r.bindings.keys.NewKey(ctx)
 	if err != nil {
 		err = fmt.Errorf("KeyGenerator: %w", err)
@@ -603,6 +620,7 @@ func (r *resourceCore) applyGeneratedKey(ctx context.Context, row *createRow) er
 		}
 		row.columns[column] = stored
 	}
+	row.generatedKey = true
 	return nil
 }
 
@@ -635,9 +653,9 @@ func (c *createRelations) add(i int, row createRow) {
 
 // createIdentities are the rows' key identities as the database holds the
 // keys (keyColumns.stored), refusing two rows of one key: E2097 for keys
-// the requests name, the server's error for keys its KeyGenerator gave;
-// nil when the database fills the keys.
-func (r *resourceCore) createIdentities(rows []map[string]any) ([]string, error) {
+// the requests name, the server's error when its KeyGenerator gave one of
+// them (generated); nil when the database fills the keys.
+func (r *resourceCore) createIdentities(rows []map[string]any, generated []bool) ([]string, error) {
 	source := r.writes.keys.kind()
 	if source == KeySourceDatabase {
 		return nil, nil
@@ -664,18 +682,33 @@ func (r *resourceCore) createIdentities(rows []map[string]any) ([]string, error)
 			return nil, err
 		}
 		earlier, dup := first[id]
-		if dup && source == KeySourceGenerated {
-			err = fmt.Errorf("quarry: %s: KeyGenerator gave create rows %d and %d one key", r.table, earlier, i)
-			return nil, err
-		}
 		if dup {
-			err = duplicateRows(earlier, i, "")
+			err = r.duplicateKey(earlier, i, generated)
 			return nil, err
 		}
 		first[id] = i
 		ids[i] = id
 	}
 	return ids, nil
+}
+
+// duplicateKey is the error of create rows earlier and later sharing a
+// key: E2097 when both requests name it, the server's error when its
+// KeyGenerator gave either key (generated).
+func (r *resourceCore) duplicateKey(earlier, later int, generated []bool) error {
+	switch {
+	case generated[earlier] && generated[later]:
+		err := fmt.Errorf("quarry: %s: KeyGenerator gave create rows %d and %d one key", r.table, earlier, later)
+		return err
+	case generated[earlier]:
+		err := fmt.Errorf("quarry: %s: KeyGenerator gave create row %d the key create row %d names", r.table, earlier, later)
+		return err
+	case generated[later]:
+		err := fmt.Errorf("quarry: %s: KeyGenerator gave create row %d the key create row %d names", r.table, later, earlier)
+		return err
+	}
+	err := duplicateRows(earlier, later, "")
+	return err
 }
 
 // checkBatchUniques refuses two rows holding the values of one declared

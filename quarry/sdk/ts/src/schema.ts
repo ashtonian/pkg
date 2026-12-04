@@ -15,10 +15,12 @@ export const KEY_CONFLICT = "$key";
 
 /**
  * Where a created row's key comes from (mirrors Go `quarry.KeySource`):
- * the create body (`client`), the server's key generator (`generated`) or
- * the database's defaults (`database`).
+ * the create body (`client`), the server's key generator (`generated`),
+ * the create body when it names the key and the server's key generator
+ * when it does not (`client_or_generated`), or the database's defaults
+ * (`database`).
  */
-export type KeySource = "client" | "generated" | "database";
+export type KeySource = "client" | "generated" | "client_or_generated" | "database";
 
 /**
  * Whose rows a resource holds (mirrors Go `quarry.Tenancy`): each one
@@ -99,6 +101,9 @@ export interface ResourceSchema {
 export interface UniqueSchema {
   name: string;
   fields: string[];
+  /** A constraint among the live rows alone: a soft-deleted row's values
+   *  are free for another row to take. Absent for one over every row. */
+  live?: boolean;
 }
 
 /** A resource's multi-row write bounds (mirrors Go quarry.WriteSchemaResponse). */

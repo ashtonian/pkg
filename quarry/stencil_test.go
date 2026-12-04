@@ -25,7 +25,7 @@ import (
 // Work that does not need T belongs to resourceCore, which is compiled
 // once. The bound is the count, the same on darwin/arm64, linux/amd64 and
 // linux/arm64, so a change that adds to it raises it here, deliberately.
-const maxStencilsPerRowType = 417
+const maxStencilsPerRowType = 433
 
 // One more row type costs the functions stenciled for it alone: the
 // difference between the archives of the probe packages that bind one and

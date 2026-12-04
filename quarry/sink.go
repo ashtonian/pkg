@@ -247,34 +247,64 @@ func (s *updateSink) Judge() error {
 	return err
 }
 
-// Bumped moves the rows it scans from the unchanged rows to the changed:
-// their version moved, so the update changed them.
-func (s *updateSink) Bumped(rows backend.Rows) error {
+// Moved moves the unchanged rows of owners to the changed: the update
+// moved their memberships, which writes the row.
+func (s *updateSink) Moved(owners []core.Key) error {
+	if len(owners) == 0 {
+		return nil
+	}
+	ids := make(map[string]bool, len(owners))
+	kc := s.r.keyColumns()
+	for _, owner := range owners {
+		id, err := kc.identity(owner)
+		if err != nil {
+			err = fmt.Errorf("quarry: %s: moved row key: %w", s.r.table, err)
+			return err
+		}
+		ids[id] = true
+	}
+	err := s.unchanged.retain(func(row reflect.Value) (bool, error) {
+		id, keyErr := s.r.rowKey(row)
+		if keyErr != nil {
+			return false, keyErr
+		}
+		if !ids[id] {
+			return true, nil
+		}
+		s.changed.push(row)
+		return false, nil
+	})
+	return err
+}
+
+// Touched replaces the changed rows of the keys of the rows it scans with
+// them: the rows as the update's touch of them left them.
+func (s *updateSink) Touched(rows backend.Rows) error {
 	items, err := s.r.scanRowsOver(rows, nil, s.keys)
 	if err != nil {
 		return err
 	}
-	moved := make(map[string]bool, items.len())
+	touched := make(map[string]int, items.len())
 	for i := range items.len() {
-		var k string
-		k, err = s.r.rowKey(items.at(i))
+		var id string
+		id, err = s.r.rowKey(items.at(i))
 		if err != nil {
 			return err
 		}
-		moved[k] = true
+		touched[id] = i
 	}
-	err = s.unchanged.retain(func(row reflect.Value) (bool, error) {
-		k, keyErr := s.r.rowKey(row)
-		if keyErr != nil {
-			return false, keyErr
+	for i := range s.changed.len() {
+		row := s.changed.at(i)
+		var id string
+		id, err = s.r.rowKey(row)
+		if err != nil {
+			return err
 		}
-		keep := !moved[k]
-		return keep, nil
-	})
-	if err != nil {
-		return err
+		at, ok := touched[id]
+		if ok {
+			row.Set(items.at(at))
+		}
 	}
-	s.changed.pushAll(items)
 	return nil
 }
 

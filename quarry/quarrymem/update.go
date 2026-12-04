@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 
 	"github.com/ashtonian/pkg/quarry/core"
@@ -32,11 +31,14 @@ import (
 //  5. the rows written go to the sink as changed and the others as
 //     unchanged (backend.UpdateSink), then the relation changes are made
 //     for the keys of both, as patch.RenderRelationOp's statements make
-//     them (relate).
+//     them, and an unchanged row whose memberships they move is written
+//     by the patch's touch, as the SQL providers write it
+//     (changeMemberships).
 //
 // A failure names its part as the SQL providers name their statements:
 // owner for the targets and their writes, relations for the membership
-// changes. A target a member operation does not apply to fails with the
+// changes, touch for the writes of the rows whose memberships they moved.
+// A target a member operation does not apply to fails with the
 // operation's own error, as the SQL providers' conflict statement does.
 func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink backend.UpdateSink) error {
 	res := req.Resource
@@ -103,55 +105,37 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 		if err != nil || len(relationOps) == 0 {
 			return err
 		}
-		changedKeys, unchangedKeys, err := sink.Keys()
-		if err != nil {
-			return err
-		}
-		if res.Version == "" {
-			owners := slices.Concat(changedKeys, unchangedKeys)
-			for _, rel := range relationOps {
-				err = runStage(ctx, op, core.StageRelations, "", func(ctx context.Context, span backend.StageSpan) error {
-					n, relateErr := u.relate(ctx, rel, owners)
-					if relateErr != nil {
-						return relateErr
-					}
-					span.SetRows(n)
-					sink.RelationRows(n)
-					return nil
-				})
-				if err != nil {
-					return err
-				}
-			}
-			return nil
-		}
-		err = u.relateVersioned(ctx, op, relationOps, changedKeys, unchangedKeys, sink)
+		err = u.changeMemberships(ctx, op, update, relationOps, sink)
 		return err
 	})
 	return writeErr
 }
 
-// relateVersioned changes the memberships of a resource with a version
-// column, as the SQL providers do: each owner's changes apart, so the pairs
-// each changes say whose memberships changed, then the version of each such
-// owner whose columns the update did not write moves one up (bump), and
-// the sink takes it as a changed row (backend.UpdateSink.Bumped).
-func (u *updater) relateVersioned(ctx context.Context, op backend.Request, relationOps []patch.RelationPatchOp, changed, unchanged []core.Key, sink backend.UpdateSink) error {
+// changeMemberships changes the memberships of the update's owners (the
+// sink's Keys) as the SQL providers do (internal/sqlexec): the changed
+// rows' together, and each unchanged row's apart, so the pairs each
+// changes say whether its memberships moved. Such a row is changed from
+// then on (backend.UpdateSink.Moved), and the patch's touch
+// (patch.ComposedPatch.Touch) writes it, stamping and counting it as the
+// update stamps and counts the rows whose columns it writes; the sink
+// takes it as the touch left it (backend.UpdateSink.Touched).
+func (u *updater) changeMemberships(ctx context.Context, op backend.Request, update *patch.ComposedPatch, relationOps []patch.RelationPatchOp, sink backend.UpdateSink) error {
+	changed, unchanged, err := sink.Keys()
+	if err != nil {
+		return err
+	}
 	moved := make([]bool, len(unchanged))
 	for _, rel := range relationOps {
-		err := runStage(ctx, op, core.StageRelations, "", func(ctx context.Context, span backend.StageSpan) error {
-			var total int64
-			for _, owner := range changed {
-				n, err := u.relate(ctx, rel, []core.Key{owner})
-				if err != nil {
-					return err
-				}
-				total += n
+		err = runStage(ctx, op, core.StageRelations, "", func(ctx context.Context, span backend.StageSpan) error {
+			total, relateErr := u.relate(ctx, rel, changed)
+			if relateErr != nil {
+				return relateErr
 			}
 			for i, owner := range unchanged {
-				n, err := u.relate(ctx, rel, []core.Key{owner})
-				if err != nil {
-					return err
+				var n int64
+				n, relateErr = u.relate(ctx, rel, []core.Key{owner})
+				if relateErr != nil {
+					return relateErr
 				}
 				total += n
 				moved[i] = moved[i] || n > 0
@@ -164,86 +148,58 @@ func (u *updater) relateVersioned(ctx context.Context, op backend.Request, relat
 			return err
 		}
 	}
-	var bumped []core.Key
+	var touched []core.Key
 	for i, owner := range unchanged {
 		if moved[i] {
-			bumped = append(bumped, owner)
+			touched = append(touched, owner)
 		}
 	}
-	if len(bumped) == 0 {
+	err = sink.Moved(touched)
+	if err != nil {
+		return err
+	}
+	touch := update.Touch()
+	if len(touched) == 0 || !touch.Assigns() {
 		return nil
 	}
-	err := runStage(ctx, op, core.StageVersion, "", func(ctx context.Context, span backend.StageSpan) error {
-		rows, err := u.bump(bumped)
-		if err != nil {
-			return err
+	err = runStage(ctx, op, core.StageTouch, "", func(ctx context.Context, span backend.StageSpan) error {
+		owners, touchErr := u.owners(touched)
+		if touchErr != nil {
+			return touchErr
 		}
-		span.SetRows(int64(len(rows)))
-		err = u.scan(sink.Bumped, rows)
-		return err
+		written, _, touchErr := u.apply(ctx, touch, owners, false, -1)
+		if touchErr != nil {
+			return touchErr
+		}
+		span.SetRows(int64(len(written)))
+		touchErr = u.scan(sink.Touched, written)
+		return touchErr
 	})
 	return err
 }
 
-// bump moves the version column of the rows with keys owners one up, as
-// sqlplan.Bump does on a SQL provider, and returns them as it left them.
-// The owners are rows the update reached, so a key with no row is the
-// writer's defect.
-func (u *updater) bump(owners []core.Key) ([]*record, error) {
-	pos, ok := u.def.index[u.res.Version]
-	if !ok {
-		err := fmt.Errorf("quarrymem: table %q: no resource declares the version column %s", u.def.name, u.res.Version)
-		return nil, err
-	}
-	versionColumn := u.def.columns[pos]
+// owners are the rows of keys, rows the update reached, in their order: a
+// key with no row is the writer's defect.
+func (u *updater) owners(keys []core.Key) ([]*record, error) {
 	t := u.w.rows(u.def.name)
-	current := make([]*record, 0, len(owners))
-	next := make([]*record, 0, len(owners))
-	for _, owner := range owners {
-		probe, err := u.def.probe(owner)
+	out := make([]*record, 0, len(keys))
+	for _, key := range keys {
+		probe, err := u.def.probe(key)
 		if err != nil {
 			return nil, err
 		}
 		var rec *record
+		ok := false
 		if t != nil {
 			rec, ok = t.Get(probe)
 		}
-		if rec == nil || !ok {
-			err = fmt.Errorf("quarrymem: table %q: the update's owner %v has no row", u.def.name, owner)
+		if !ok {
+			err = fmt.Errorf("quarrymem: table %q: the update's owner %v has no row", u.def.name, key)
 			return nil, err
 		}
-		stored := reflect.ValueOf(rec.value(pos))
-		if !stored.CanInt() {
-			err = fmt.Errorf("quarrymem: table %q: version column %s holds %T, not an integer", u.def.name, versionColumn.name, rec.value(pos))
-			return nil, err
-		}
-		version, err := core.StorageValue(versionColumn.typ, stored.Int()+1)
-		if err != nil {
-			err = fmt.Errorf("quarrymem: table %q: version column %s: %w", u.def.name, versionColumn.name, err)
-			return nil, err
-		}
-		moved, err := u.def.rewritten(rec, []int{pos}, []any{version})
-		if err != nil {
-			return nil, err
-		}
-		current = append(current, rec)
-		next = append(next, moved)
+		out = append(out, rec)
 	}
-	for i, rec := range next {
-		err := u.w.unindex(u.def, current[i:i+1])
-		if err != nil {
-			return nil, err
-		}
-		err = u.w.index(u.def, rec, -1)
-		if err != nil {
-			return nil, err
-		}
-	}
-	mt := u.w.mutable(u.def)
-	for _, rec := range next {
-		mt.Set(rec)
-	}
-	return next, nil
+	return out, nil
 }
 
 // UpdateBatch runs the batch under the writer, as the SQL providers run

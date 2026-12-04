@@ -93,13 +93,18 @@ const (
 	// KeySourceGenerated: quarry asks the resource's KeyGenerator for one
 	// (GeneratedKeys).
 	KeySourceGenerated KeySource = "generated"
+	// KeySourceClientOrGenerated: the create body names the key, or quarry
+	// asks the resource's KeyGenerator for the key of a body that names
+	// none (ClientOrGeneratedKeys).
+	KeySourceClientOrGenerated KeySource = "client_or_generated"
 	// KeySourceDatabase: the key columns' database defaults fill it
 	// (DatabaseKeys).
 	KeySourceDatabase KeySource = "database"
 )
 
-// KeyGenerator makes the keys of created rows (GeneratedKeys), given to
-// Bind (WithKeyGenerator). The application implements it, with the clock
+// KeyGenerator makes the keys of created rows (GeneratedKeys, and
+// ClientOrGeneratedKeys for a body that names none), given to Bind
+// (WithKeyGenerator). The application implements it, with the clock
 // and entropy it injects, so a test's keys are deterministic: UUIDv7 from
 // an injected clock, for example. quarry ships none.
 type KeyGenerator interface {
@@ -126,6 +131,23 @@ func GeneratedKeys() ResourceOption {
 	return generatedKeys
 }
 
+// ClientOrGeneratedKeys lets a create body name the row's key, as under
+// ClientKeys, or leave it to the server, as under GeneratedKeys: every key
+// column but the tenant column, which the scope fills, is an optional
+// member of the body, which names all of them or none (E2090 naming the
+// first it leaves out), and Bind takes the KeyGenerator that makes the key
+// of each row whose body names none (WithKeyGenerator), refusing the
+// definition without one (ErrBindOptionMissing). A named key a stored row
+// holds conflicts as under ClientKeys (ErrConflict), so a client that names
+// its key may retry a create (OnConflict on a target that holds the key:
+// KeyConflict, or, on a tenant-scoped resource whose key does not hold the
+// tenant column, a Unique over the tenant column and the key), and a batch
+// may mix rows that name their key with rows that do not.
+func ClientOrGeneratedKeys() ResourceOption {
+	clientOrGeneratedKeys := func(c *resourceConfig) { c.keys = keySource{source: KeySourceClientOrGenerated} }
+	return clientOrGeneratedKeys
+}
+
 // DatabaseKeys makes the key columns' database defaults (an identity
 // column, gen_random_uuid()) fill each created row's key, read back with
 // the row, and a create body naming a key column refused. Bind refuses it on
@@ -150,15 +172,77 @@ func (k keySource) kind() KeySource {
 	return k.source
 }
 
-// bodyColumns are the key columns a create body carries: every key column
-// but the tenant column under ClientKeys, none otherwise.
-func (k keySource) bodyColumns(pk []string, tenant string) []string {
+// option is the ResourceOption that declares the source.
+func (k keySource) option() string {
 	source := k.kind()
-	if source != KeySourceClient {
+	switch source {
+	case KeySourceGenerated:
+		return "GeneratedKeys"
+	case KeySourceClientOrGenerated:
+		return "ClientOrGeneratedKeys"
+	case KeySourceDatabase:
+		return "DatabaseKeys"
+	}
+	return "ClientKeys"
+}
+
+// bodyNames reports whether a create body may name the key: under
+// ClientKeys, and ClientOrGeneratedKeys.
+func (k keySource) bodyNames() bool {
+	source := k.kind()
+	names := source == KeySourceClient || source == KeySourceClientOrGenerated
+	return names
+}
+
+// generates reports whether the KeyGenerator makes keys: under
+// GeneratedKeys, and ClientOrGeneratedKeys for a body that names none.
+func (k keySource) generates() bool {
+	source := k.kind()
+	generates := source == KeySourceGenerated || source == KeySourceClientOrGenerated
+	return generates
+}
+
+// bodyColumns are the key columns a create body carries: every key column
+// but the tenant column under ClientKeys and ClientOrGeneratedKeys, none
+// otherwise.
+func (k keySource) bodyColumns(pk []string, tenant string) []string {
+	if !k.bodyNames() {
 		return nil
 	}
 	columns := scopedKeyColumns(pk, tenant)
 	return columns
+}
+
+// optionalKeyMembers makes the key's members optional in the create
+// schema under ClientOrGeneratedKeys, where the KeyGenerator makes the key
+// of a body that names none, and keeps them (optionalKey). No key field
+// is tagged required: a key column takes no writability tag
+// (checkWritableColumns), and required needs one.
+func (r *declaration) optionalKeyMembers(keys keySource) error {
+	source := keys.kind()
+	if source != KeySourceClientOrGenerated {
+		return nil
+	}
+	paths := map[string]string{}
+	for path, ps := range r.createSchema.Paths() {
+		if ps.SQLColumn != "" {
+			paths[ps.SQLColumn] = path
+		}
+	}
+	for _, column := range scopedKeyColumns(r.pk, r.tenant) {
+		path := paths[column]
+		member, ok := pathMember(path)
+		if !ok {
+			err := fmt.Errorf("ClientOrGeneratedKeys: key column %q is no member of a create body", column)
+			return err
+		}
+		err := r.createSchema.UpdatePath(path, func(p *patch.PathSchema) { p.Required = false })
+		if err != nil {
+			return err
+		}
+		r.optionalKey = append(r.optionalKey, member)
+	}
+	return nil
 }
 
 // scopedKeyColumns are the key columns pk but tenant, which the scope
@@ -260,21 +344,53 @@ func Unique(name string, columns ...string) ResourceOption {
 	return unique
 }
 
-// uniqueConstraint is a declared unique constraint (Unique).
+// LiveUnique declares a unique constraint, as Unique does, that holds among
+// the live rows alone: a soft-deleted row's values of columns are free for
+// another row to take, and restoring a row whose values a live row has
+// taken since is a conflict. The table holds it as a unique index partial
+// on the deleted column being NULL:
+//
+//	CREATE UNIQUE INDEX widgets_name ON widgets (tenant_id, name) WHERE deleted_at IS NULL;
+//
+// Define refuses it on a resource without a deleted column (DeletedColumn),
+// whose every row is live, and refuses what it refuses of Unique. A foreign
+// key cannot reference a partial index, so no relation references it.
+func LiveUnique(name string, columns ...string) ResourceOption {
+	unique := func(c *resourceConfig) {
+		c.uniques = append(c.uniques, uniqueConstraint{name: name, columns: slices.Clone(columns), live: true})
+	}
+	return unique
+}
+
+// uniqueConstraint is a declared unique constraint (Unique, LiveUnique).
 type uniqueConstraint struct {
 	name    string
 	columns []string
+	// live is a constraint among the live rows alone (LiveUnique).
+	live bool
+}
+
+// option is the option that declares u, as an error names it.
+func (u uniqueConstraint) option() string {
+	if u.live {
+		return "LiveUnique"
+	}
+	return "Unique"
 }
 
 // uniqueConstraints are w's unique constraints as a resource's descriptor
-// declares them (backend.Resource.Unique).
-func (w writeDeclaration) uniqueConstraints() []backend.Unique {
+// declares them (backend.Resource.Unique), deleted being the resource's
+// deleted column, which a live constraint's index is partial on.
+func (w writeDeclaration) uniqueConstraints(deleted string) []backend.Unique {
 	if len(w.uniques) == 0 {
 		return nil
 	}
 	uniques := make([]backend.Unique, len(w.uniques))
 	for i, u := range w.uniques {
 		uniques[i] = backend.Unique{Name: u.name, Columns: slices.Clone(u.columns)}
+		if u.live {
+			uniques[i].LiveOn = deleted
+		}
 	}
 	return uniques
 }
@@ -463,7 +579,7 @@ func (r *declaration) documentWrites(w writeDeclaration) *documentWrites {
 func (r *declaration) checkWritableColumns(cfg resourceConfig) error {
 	owners := map[string]string{}
 	for _, column := range cfg.pk {
-		owners[column] = "key column %q is tagged %s: its key source writes it (ClientKeys, GeneratedKeys, DatabaseKeys)"
+		owners[column] = "key column %q is tagged %s: its key source writes it (ClientKeys, GeneratedKeys, ClientOrGeneratedKeys, DatabaseKeys)"
 	}
 	if cfg.tenant != "" {
 		owners[cfg.tenant] = "tenant column %q is tagged %s: Scope.Tenant writes it"
@@ -665,10 +781,11 @@ func (r *declaration) serverMembers() map[string]string {
 	return members
 }
 
-// checkUniques checks the declared unique constraints against r's columns.
-// A violation is named by its constraint's columns where the database
-// reports no name (SQLite), so no two constraints, the key included, name
-// the same columns.
+// checkUniques checks the declared unique constraints against r's columns,
+// and a live one (LiveUnique) against its deleted column. A violation is
+// named by its constraint's columns where the database reports no name
+// (SQLite), so no two constraints, the key included, name the same
+// columns, live or not.
 func (r *declaration) checkUniques(decls []uniqueConstraint) ([]uniqueConstraint, error) {
 	names := map[string]bool{}
 	covered := map[string]string{}
@@ -676,16 +793,20 @@ func (r *declaration) checkUniques(decls []uniqueConstraint) ([]uniqueConstraint
 	covered[strings.Join(keyColumns, ",")] = ""
 	for _, u := range decls {
 		if !core.IsIdentifier(u.name) {
-			err := fmt.Errorf("Unique constraint name %q is not a SQL identifier", u.name)
+			err := fmt.Errorf("%s constraint name %q is not a SQL identifier", u.option(), u.name)
 			return nil, err
 		}
 		if names[u.name] {
-			err := fmt.Errorf("Unique constraint %q is declared twice", u.name)
+			err := fmt.Errorf("%s constraint %q is declared twice", u.option(), u.name)
 			return nil, err
 		}
 		names[u.name] = true
+		if u.live && r.deleted == "" {
+			err := fmt.Errorf("LiveUnique constraint %q: the resource declares no deleted column (DeletedColumn), so every row is live: declare it with Unique", u.name)
+			return nil, err
+		}
 		if len(u.columns) == 0 {
-			err := fmt.Errorf("Unique constraint %q names no column", u.name)
+			err := fmt.Errorf("%s constraint %q names no column", u.option(), u.name)
 			return nil, err
 		}
 		seen := map[string]bool{}
@@ -693,18 +814,18 @@ func (r *declaration) checkUniques(decls []uniqueConstraint) ([]uniqueConstraint
 			_, ok := r.tableColumns[column]
 			switch {
 			case !ok:
-				err := fmt.Errorf("Unique constraint %q: column %q is not a column of the resource", u.name, column)
+				err := fmt.Errorf("%s constraint %q: column %q is not a column of the resource", u.option(), u.name, column)
 				return nil, err
 			case seen[column]:
-				err := fmt.Errorf("Unique constraint %q names column %q twice", u.name, column)
+				err := fmt.Errorf("%s constraint %q names column %q twice", u.option(), u.name, column)
 				return nil, err
 			case r.computed(column):
-				err := fmt.Errorf("Unique constraint %q: column %q is computed (ReadExpr)", u.name, column)
+				err := fmt.Errorf("%s constraint %q: column %q is computed (ReadExpr)", u.option(), u.name, column)
 				return nil, err
 			}
 			t := r.storedTypeInfo(column)
 			if !core.IsKeyType(t.Type) {
-				err := fmt.Errorf("Unique constraint %q: column %q holds %s values; a unique constraint's columns hold scalars, which every provider compares alike", u.name, column, t.Type)
+				err := fmt.Errorf("%s constraint %q: column %q holds %s values; a unique constraint's columns hold scalars, which every provider compares alike", u.option(), u.name, column, t.Type)
 				return nil, err
 			}
 			seen[column] = true
@@ -714,7 +835,7 @@ func (r *declaration) checkUniques(decls []uniqueConstraint) ([]uniqueConstraint
 		other, taken := covered[signature]
 		switch {
 		case taken && other == "":
-			err := fmt.Errorf("Unique constraint %q names the key's columns, which the key holds unique already", u.name)
+			err := fmt.Errorf("%s constraint %q names the key's columns, which the key holds unique already", u.option(), u.name)
 			return nil, err
 		case taken:
 			err := fmt.Errorf("Unique constraints %q and %q name the same columns", other, u.name)

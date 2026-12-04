@@ -75,18 +75,18 @@ func MustDefine[T any](table string, opts ...ResourceOption) *Definition[T] {
 }
 
 // Bind builds the resource d declares on provider p, for p's whole life,
-// with the dependencies opts give it: the key generator GeneratedKeys
-// needs (WithKeyGenerator), the function of each GeneratedDefault column
-// (WithDefaultFunc) and the clock (WithClock). It refuses an option d needs
-// and is not given (ErrBindOptionMissing), one d does not declare
-// (ErrBindOptionUndeclared), and one given twice or given nil. It runs the
-// checks that need the provider: a computed column's expression (ReadExpr)
-// the dialect refuses, a key or facet the dialect cannot compare, a column
-// type it stores as text no row scan decodes, and a declaration that needs
-// a capability p lacks (ErrUnsupported): stemmed search (SearchLanguage),
-// computed columns, and a column the database fills (DatabaseKeys,
-// DatabaseDefault). On a provider whose database holds its tables itself
-// (the memory provider), it declares the table there.
+// with the dependencies opts give it: the key generator GeneratedKeys and
+// ClientOrGeneratedKeys need (WithKeyGenerator), the function of each
+// GeneratedDefault column (WithDefaultFunc) and the clock (WithClock). It
+// refuses an option d needs and is not given (ErrBindOptionMissing), one d
+// does not declare (ErrBindOptionUndeclared), and one given twice or given
+// nil. It runs the checks that need the provider: a computed column's
+// expression (ReadExpr) the dialect refuses, a key or facet the dialect
+// cannot compare, a column type it stores as text no row scan decodes, and
+// a declaration that needs a capability p lacks (ErrUnsupported): stemmed
+// search (SearchLanguage), computed columns, and a column the database
+// fills (DatabaseKeys, DatabaseDefault). On a provider whose database holds
+// its tables itself (the memory provider), it declares the table there.
 func (d *Definition[T]) Bind(p *Provider, opts ...BindOption) (*Resource[T], error) {
 	given, err := newBindConfig(opts)
 	if err != nil {
@@ -119,6 +119,42 @@ func (d *Definition[T]) StructFields(t reflect.Type) (*core.StructFields, error)
 
 // Table is the table the definition declares.
 func (d *Definition[T]) Table() string { return d.decl.table }
+
+// TenantColumnName is the column TenantColumn named; "" for a definition
+// without one. A resource bound from d reports the same
+// (Resource.TenantColumnName).
+func (d *Definition[T]) TenantColumnName() string {
+	column := d.decl.TenantColumnName()
+	return column
+}
+
+// DeletedColumnName is the column DeletedColumn named; "" for a definition
+// whose deletes remove rows.
+func (d *Definition[T]) DeletedColumnName() string {
+	column := d.decl.DeletedColumnName()
+	return column
+}
+
+// CreatedAtColumnName is the column CreatedAt named; "" for a definition
+// that keeps no creation stamp.
+func (d *Definition[T]) CreatedAtColumnName() string {
+	column := d.decl.CreatedAtColumnName()
+	return column
+}
+
+// UpdatedAtColumnName is the column UpdatedAt named; "" for a definition
+// that keeps no update stamp.
+func (d *Definition[T]) UpdatedAtColumnName() string {
+	column := d.decl.UpdatedAtColumnName()
+	return column
+}
+
+// VersionColumnName is the column VersionColumn named; "" for a definition
+// that keeps no version.
+func (d *Definition[T]) VersionColumnName() string {
+	column := d.decl.VersionColumnName()
+	return column
+}
 
 // AnyDefinition is a *Definition[T] of any row type T: a relation's
 // target, a Model's member, and what For names. It is sealed: only a
@@ -164,6 +200,15 @@ func (d *Definition[T]) Schema() *SchemaResponse {
 	return doc
 }
 
+// FilterSchema is a copy of the filter schema a resource bound from d
+// alone parses requests by, with no provider: it has no relation fields,
+// which a Model declares (Model.FilterSchema). Changing it changes nothing
+// d declares.
+func (d *Definition[T]) FilterSchema() *filter.ResourceSchema {
+	schema := d.decl.filterSchema.Clone()
+	return schema
+}
+
 // declaration is everything of a resource that neither T nor a provider
 // decides at run time: the schemas, the columns and the options, checked by
 // define. A Definition holds one and never changes it; a Model holds a copy
@@ -188,8 +233,8 @@ type declaration struct {
 	// (ParseServerMergePatch).
 	serverPatchSchema *patch.PatchSchema
 	// createSchema holds a create body's members: the `quarry:"patch"` and
-	// `quarry:"create"` fields, the key columns a client sends (ClientKeys)
-	// and the memberships of writable relations.
+	// `quarry:"create"` fields, the key columns a client sends (ClientKeys,
+	// ClientOrGeneratedKeys) and the memberships of writable relations.
 	createSchema *patch.PatchSchema
 
 	// rowType is T, the type Key reads a row of, and rowsType []T, the
@@ -252,6 +297,10 @@ type declaration struct {
 	maskable map[string]maskField
 	// readExprs are the computed columns (ReadExpr); nil without any.
 	readExprs *computedColumns
+	// optionalKey are the create body members of the key columns a body
+	// names under ClientOrGeneratedKeys, all or none of them, in key
+	// order; nil under any other key source.
+	optionalKey []string
 	// writes are how the resource's rows are written: the lifecycle
 	// columns, the key source, the defaults, the unique constraints, the
 	// write limits and the operations it serves.
@@ -260,7 +309,7 @@ type declaration struct {
 
 // schemaGenerator generates the schemas T's struct tags declare, the
 // create schema holding the fields of createKeys, the key columns a create
-// body carries (ClientKeys).
+// body carries (ClientKeys, ClientOrGeneratedKeys).
 type schemaGenerator func(gen *core.SchemaGenerator, createKeys []string) (Schemas, error)
 
 // newResourceConfig is the configuration of a resource no option changes.
@@ -365,6 +414,11 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 	r.columnFields = fieldsByColumn
 	err = r.checkWritableColumns(cfg)
 	if err != nil {
+		return nil, err
+	}
+	err = r.optionalKeyMembers(cfg.keys)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", table, err)
 		return nil, err
 	}
 	err = r.setSearchMode(cfg.search)

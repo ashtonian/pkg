@@ -310,7 +310,8 @@ func (c Capabilities) Has(capability Capability) bool {
 // misspelt one fails schema generation instead of silently turning a
 // capability off. A field is written one way (Capability): two of patch,
 // create and server, or required beside neither patch nor create, fail it
-// too.
+// too, and so do facet and include without filter, which would turn
+// themselves off.
 func parseCapabilities(tag string) (Capabilities, error) {
 	var c Capabilities
 	if tag == "-" {
@@ -351,7 +352,30 @@ func parseCapabilities(tag string) (Capabilities, error) {
 	if err != nil {
 		return Capabilities{}, err
 	}
+	err = c.checkFilterDependents()
+	if err != nil {
+		return Capabilities{}, err
+	}
 	return c, nil
+}
+
+// checkFilterDependents refuses facet or include without filter: a field
+// is faceted and included through the entry filter gives it in the filter
+// schema, so either alone would do nothing.
+func (c Capabilities) checkFilterDependents() error {
+	if c.Filter {
+		return nil
+	}
+	for _, dependent := range []struct {
+		capability Capability
+		set        bool
+	}{{CapabilityFacet, c.Facet}, {CapabilityInclude, c.Include}} {
+		if dependent.set {
+			err := fmt.Errorf("quarry tag capability %s needs filter: a field is faceted and included through its filter schema", dependent.capability)
+			return err
+		}
+	}
+	return nil
 }
 
 // checkWritability refuses a tag that writes a field two ways, or requires

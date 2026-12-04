@@ -182,11 +182,6 @@ type Resource struct {
 	// none.
 	Tenant  string
 	Deleted string
-	// Version is the column that counts the row's writes
-	// (quarry.VersionColumn), "" for none: every executor moves it one up
-	// on a row whose memberships an update changed, as the update's
-	// increment moves it on a row whose columns it writes.
-	Version string
 	// Schema is the filter schema: the fields, system fields and relations
 	// the composed filters name.
 	Schema *filter.ResourceSchema
@@ -244,6 +239,10 @@ type Reference struct {
 type Unique struct {
 	Name    string
 	Columns []string
+	// LiveOn is the deleted column of a constraint among the live rows
+	// alone (quarry.LiveUnique), whose index is partial on it being NULL;
+	// empty for one over every row.
+	LiveOn string
 }
 
 // Violation is a statement's violation of a constraint as its driver
@@ -786,6 +785,11 @@ func (r DeleteRequest) Pairs() []*core.RelationSchema {
 // TableDelete is what deleting rows of one table removes with them and
 // does to the rows that reference them.
 type TableDelete struct {
+	// Tenant is the table's tenant column, "" for a global table. A
+	// has-many whose TenantColumn is set pairs it with that column: the
+	// rows referencing a deleted row are its tenant's, as the foreign key
+	// that pairs the tenants reaches them.
+	Tenant string
 	// Pairs are the table's many-to-many relations a deleted row's pairs
 	// are removed from: those its resource's patches write
 	// (quarry.Writable), in field order.
@@ -899,11 +903,15 @@ type UpdateSink interface {
 	// calls it once, while the update's lock holds the rows, and returns its
 	// error with nothing written.
 	Judge() error
-	// Bumped scans the rows whose version column (Resource.Version) the
-	// update moved because it changed their memberships and not their
-	// columns, as it left them: each replaces the unchanged row of its key
-	// and is a changed row from then on (Keys).
-	Bumped(Rows) error
+	// Moved makes the unchanged rows of owners changed rows (Keys): the
+	// update's relation changes moved their memberships, which writes the
+	// row (patch.ComposedPatch.Touch), though it wrote none of their
+	// columns.
+	Moved(owners []core.Key) error
+	// Touched scans the rows the update's touch (patch.ComposedPatch.Touch)
+	// wrote, rows Moved made changed, as it left them: each replaces the
+	// changed row of its key.
+	Touched(Rows) error
 	// Reset discards everything the sink kept, for an executor that runs
 	// the update again from its start after the database aborted its
 	// transaction (quarry.ErrSerialization).
@@ -1039,12 +1047,23 @@ func (o UpdateOptions) Compose(p *patch.ParsedPatch) (*patch.ComposedPatch, erro
 }
 
 // CheckUpdate refuses an update that assigns a key column or the tenant
-// column. New refuses a patch path over either, so only a server
-// column (quarry.Stamp, quarry.Increment) can name one here; every executor
-// holds every update to the rule before it runs one, and an update that
-// assigns nothing is never refused.
+// column, to a row whose columns it writes or to one whose memberships it
+// moves (patch.ComposedPatch.Touch). New refuses a patch path over either,
+// so only a server column (quarry.Stamp, quarry.Increment) can name one
+// here; every executor holds every update to the rule before it runs one,
+// and an update that assigns nothing and changes no membership is never
+// refused.
 func (r *Resource) CheckUpdate(update *patch.ComposedPatch) error {
 	err := r.checkIdentity(update, "update")
+	if err != nil {
+		return err
+	}
+	moves := update.RelationOps()
+	if len(moves) == 0 {
+		return nil
+	}
+	// A row whose memberships the update moves is written by its touch.
+	err = r.checkIdentity(update.Touch(), "update")
 	return err
 }
 

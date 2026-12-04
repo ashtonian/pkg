@@ -495,8 +495,8 @@ func mergeTable(existing, decl *tableDef) (*tableDef, error) {
 }
 
 // addUniques adds decl's unique constraints d lacks to d, a table being
-// merged; a constraint both name must be over the same columns, or it is
-// mismatch's error.
+// merged; a constraint both name must be over the same columns, and the
+// same rows (indexDef.liveOn), or it is mismatch's error.
 func (d *tableDef) addUniques(decl *tableDef, mismatch func(format string, args ...any) error) error {
 	for _, u := range decl.uniques {
 		held, declared := d.unique(u.name)
@@ -505,10 +505,14 @@ func (d *tableDef) addUniques(decl *tableDef, mismatch func(format string, args 
 				err := mismatch("its unique constraint %q is over (%s), declared before over (%s)", u.name, strings.Join(u.names, ", "), strings.Join(held.names, ", "))
 				return err
 			}
+			if held.liveOn != u.liveOn {
+				err := mismatch("its unique constraint %q holds %s, declared before to hold %s", u.name, u.rows(), held.rows())
+				return err
+			}
 			continue
 		}
 		// decl's positions are its own; d's may differ.
-		merged, err := d.uniqueOf(backend.Unique{Name: u.name, Columns: u.names})
+		merged, err := d.uniqueOf(backend.Unique{Name: u.name, Columns: u.names, LiveOn: u.liveOn})
 		if err != nil {
 			return err
 		}

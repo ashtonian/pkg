@@ -13,9 +13,10 @@ import (
 // its definition: the dependencies with effects, which a package-level
 // definition must not hold, so the composition root chooses them and each
 // binding of one definition may have its own. A definition declares what
-// it needs (GeneratedKeys, GeneratedDefault); Bind refuses a definition
-// whose needs its options leave unmet (ErrBindOptionMissing), and an
-// option the definition does not declare (ErrBindOptionUndeclared).
+// it needs (GeneratedKeys, ClientOrGeneratedKeys, GeneratedDefault); Bind
+// refuses a definition whose needs its options leave unmet
+// (ErrBindOptionMissing), and an option the definition does not declare
+// (ErrBindOptionUndeclared).
 type BindOption func(*bindConfig)
 
 // bindConfig is what BindOptions gave, each option counted so Bind can
@@ -36,15 +37,42 @@ type boundDefault struct {
 
 // DefaultFunc computes a GeneratedDefault column's value for each row a
 // create fills or a replace resets, from the write's context: a value
-// derived from the request, or one from a dependency the application
-// injects. Its value is held to what a server patch of the column takes
-// when the write runs; an error, or a value the field does not take, fails
-// the write as the server's error.
+// derived from the request, the write's instant (WriteTime), or one from a
+// dependency the application injects. Its value is held to what a server
+// patch of the column takes when the write runs; an error, or a value the
+// field does not take, fails the write as the server's error.
 type DefaultFunc func(ctx context.Context) (any, error)
 
+// writeTimeKey is the context key of a write's instant (WriteTime).
+type writeTimeKey struct{}
+
+// WriteTime is the instant the write ctx belongs to read the resource
+// clock at (WithClock), and true; the zero time and false for a context no
+// write gave. Quarry reads the clock once per write and gives the instant,
+// unrounded, to every DefaultFunc and KeyGenerator call the write makes: a
+// create, each row of a batch and an upsert's inserted rows alike stamp
+// CreatedAt and UpdatedAt with it (unless the call stamps UpdatedAt
+// itself, Stamp or StampSQL), and a replace stamps UpdatedAt with it, or
+// one step past the stamp the row holds when that is later. A default that
+// stamps "now" reads it here, rather than a clock of its own that would
+// disagree with the row's stamps.
+func WriteTime(ctx context.Context) (time.Time, bool) {
+	at, ok := ctx.Value(writeTimeKey{}).(time.Time)
+	return at, ok
+}
+
+// withWriteTime is ctx carrying at, the instant of the write it belongs to
+// (WriteTime).
+func withWriteTime(ctx context.Context, at time.Time) context.Context {
+	inWrite := context.WithValue(ctx, writeTimeKey{}, at)
+	return inWrite
+}
+
 // WithKeyGenerator gives a definition that declares GeneratedKeys its
-// KeyGenerator, which makes each created row's key. Bind refuses a nil g,
-// and g for a definition whose keys come from elsewhere.
+// KeyGenerator, which makes each created row's key, or one that declares
+// ClientOrGeneratedKeys the KeyGenerator that makes the key of each row
+// whose body names none. Bind refuses a nil g, and g for a definition whose
+// keys come from elsewhere.
 func WithKeyGenerator(g KeyGenerator) BindOption {
 	withKeyGenerator := func(c *bindConfig) {
 		c.keys = g
@@ -138,7 +166,8 @@ func newBindConfig(opts []BindOption) (bindConfig, error) {
 }
 
 // bindings are what Bind gave a resource beside its declaration: the key
-// generator under GeneratedKeys and each GeneratedDefault column's
+// generator under GeneratedKeys and ClientOrGeneratedKeys, and each
+// GeneratedDefault column's
 // function. The clock is the resource's parser configuration's.
 type bindings struct {
 	keys         KeyGenerator
@@ -146,16 +175,18 @@ type bindings struct {
 }
 
 // bindWith checks c against what d declares and returns the bindings it
-// gives: a key generator exactly when d declares GeneratedKeys, and a
-// function for exactly the GeneratedDefault columns.
+// gives: a key generator exactly when d declares GeneratedKeys or
+// ClientOrGeneratedKeys, and a function for exactly the GeneratedDefault
+// columns.
 func (d *declaration) bindWith(c bindConfig) (bindings, error) {
-	generated := d.writes.keys.kind() == KeySourceGenerated
+	keys := d.writes.keys
+	generated := keys.generates()
 	switch {
 	case generated && c.keys == nil:
-		err := fmt.Errorf("quarry: %s: %w: GeneratedKeys needs WithKeyGenerator", d.table, ErrBindOptionMissing)
+		err := fmt.Errorf("quarry: %s: %w: %s needs WithKeyGenerator", d.table, ErrBindOptionMissing, keys.option())
 		return bindings{}, err
 	case !generated && c.keys != nil:
-		err := fmt.Errorf("quarry: %s: %w: WithKeyGenerator, and the keys come from %s", d.table, ErrBindOptionUndeclared, d.writes.keys.kind())
+		err := fmt.Errorf("quarry: %s: %w: WithKeyGenerator, and the keys come from %s", d.table, ErrBindOptionUndeclared, keys.kind())
 		return bindings{}, err
 	}
 	b := bindings{keys: c.keys}

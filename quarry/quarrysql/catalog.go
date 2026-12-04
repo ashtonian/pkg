@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,23 +27,39 @@ import (
 // the column), in index order, and one with no index for a table or view
 // present without one. A table absent from every schema has no row. An
 // index over an expression has a column without a name, and is left out
-// as it is read (scanCatalog).
+// as it is read (scanCatalog). An index row also says whether the index is
+// partial, and names the schema that holds the table, the one a statement
+// resolves its name in, whose sqlite_schema keeps the index's predicate
+// (predicateSQL): temp, then main, then the attached databases in the
+// order they were attached.
 const catalogSQL = `WITH named (name, schema, tbl) AS (
 	SELECT value ->> '$[0]', value ->> '$[1]', value ->> '$[2]' FROM json_each(?1)
 ),
 present AS (
-	SELECT named.name, named.schema, named.tbl FROM named
+	SELECT named.name, named.schema, named.tbl,
+		coalesce(named.schema, (
+			SELECT t.schema FROM pragma_table_list(named.tbl) AS t
+			JOIN pragma_database_list AS d ON d.name = t.schema
+			ORDER BY d.name <> 'temp', d.seq LIMIT 1
+		)) AS resolved
+	FROM named
 	WHERE EXISTS (SELECT 1 FROM pragma_table_list(named.tbl) AS t WHERE named.schema IS NULL OR t.schema = named.schema)
 )
-SELECT present.name, 'c', col.name, '', NULL, col.cid
+SELECT present.name, 'c', col.name, '', NULL, col.cid, 0, ''
 FROM present
 JOIN pragma_table_xinfo(present.tbl, present.schema) AS col
 UNION ALL
-SELECT present.name, 'i', coalesce(il.name, ''), coalesce(il.origin, ''), ii.name, coalesce(ii.seqno, 0)
+SELECT present.name, 'i', coalesce(il.name, ''), coalesce(il.origin, ''), ii.name, coalesce(ii.seqno, 0), coalesce(il.partial, 0), coalesce(present.resolved, '')
 FROM present
-LEFT JOIN pragma_index_list(present.tbl, present.schema) AS il ON il."unique" AND NOT il.partial
+LEFT JOIN pragma_index_list(present.tbl, present.schema) AS il ON il."unique"
 LEFT JOIN pragma_index_info(il.name, present.schema) AS ii
 ORDER BY 1, 2, 3, 6`
+
+// predicateSQL reads, from a schema's sqlite_schema, the statement that
+// created each index its parameter names, a JSON array of their names, as
+// SQLite keeps it: the predicate of a partial index is in no pragma's
+// answer. %s is the schema, quoted.
+const predicateSQL = `SELECT name, sql FROM %s.sqlite_schema WHERE type = 'index' AND name IN (SELECT value FROM json_each(?1))`
 
 // foreignSQL reads the foreign keys of the tables its parameter names, as
 // catalogSQL's do: a row for each column of each foreign key, in its
@@ -96,8 +115,10 @@ func (c catalog) ReadCatalog(ctx context.Context, op backend.Request, tables []s
 		FoldName:    dialect.SQLite{}.FoldIdent,
 		Constraints: map[string]backend.TableConstraints{},
 	}
+	var partials []pendingIndex
 	scanTables := func(rows backend.Rows) error {
-		scanErr := scanCatalog(rows, read)
+		var scanErr error
+		partials, scanErr = scanCatalog(rows, read)
 		return scanErr
 	}
 	scanForeign := func(rows backend.Rows) error {
@@ -110,7 +131,110 @@ func (c catalog) ReadCatalog(ctx context.Context, op backend.Request, tables []s
 	if err != nil {
 		return backend.CatalogRead{}, err
 	}
+	err = c.readPredicates(ctx, op, partials, read)
+	if err != nil {
+		return backend.CatalogRead{}, err
+	}
 	return read, nil
+}
+
+// readPredicates reads the predicates of partials, the partial unique
+// indexes scanCatalog found, the stage core.StageConstraints of op: a
+// statement for each schema holding one, sent together, and none when
+// there are none. It keeps in read each that is over the rows a column
+// holds NULL in (backend.LiveColumn).
+func (c catalog) readPredicates(ctx context.Context, op backend.Request, partials []pendingIndex, read backend.CatalogRead) error {
+	if len(partials) == 0 {
+		return nil
+	}
+	bySchema := map[string][]string{}
+	for _, p := range partials {
+		bySchema[p.schema] = append(bySchema[p.schema], p.name)
+	}
+	statements := map[string]map[string]string{}
+	steps := make([]sqlexec.Step, 0, len(bySchema))
+	for _, schema := range slices.Sorted(maps.Keys(bySchema)) {
+		names, err := json.Marshal(bySchema[schema])
+		if err != nil {
+			return err
+		}
+		held := map[string]string{}
+		statements[schema] = held
+		readStatements := func(rows backend.Rows) error {
+			for rows.Next() {
+				var name, statement string
+				scanErr := rows.Scan(&name, &statement)
+				if scanErr != nil {
+					return scanErr
+				}
+				held[name] = statement
+			}
+			rowsErr := rows.Err()
+			return rowsErr
+		}
+		query := fmt.Sprintf(predicateSQL, dialect.SQLite{}.QuoteIdent(schema))
+		steps = append(steps, sqlexec.Step{Name: core.StageConstraints, SQL: query, Args: []any{string(names)}, Read: readStatements})
+	}
+	err := c.on.Send(ctx, op, steps...)
+	if err != nil {
+		return err
+	}
+	for _, p := range partials {
+		statement := statements[p.schema][p.name]
+		predicate, partial := indexPredicate(statement)
+		if !partial {
+			continue
+		}
+		liveOn, live := backend.LiveColumn(predicate)
+		if !live {
+			continue
+		}
+		p.index.LiveOn = liveOn
+		p.keep(read)
+	}
+	return nil
+}
+
+// indexPredicate is the predicate of statement, a CREATE INDEX statement
+// as SQLite keeps it, the text after the WHERE that follows its column
+// list; false when it has none. Quoted names and literals hold no
+// parenthesis that counts.
+func indexPredicate(statement string) (string, bool) {
+	depth := 0
+	var quote byte
+	for i := 0; i < len(statement); i++ {
+		c := statement[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '`' || c == '\'':
+			quote = c
+		case c == '[':
+			quote = ']'
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+			if depth != 0 {
+				continue
+			}
+			rest := strings.TrimSpace(statement[i+1:])
+			keyword := len(rest) > len("WHERE") && strings.EqualFold(rest[:len("WHERE")], "WHERE")
+			if !keyword {
+				return "", false
+			}
+			after := rest[len("WHERE")]
+			separated := after == ' ' || after == '\t' || after == '\n' || after == '\r' || after == '('
+			if !separated {
+				return "", false
+			}
+			predicate := rest[len("WHERE"):]
+			return predicate, true
+		}
+	}
+	return "", false
 }
 
 // scanForeignKeys adds the rows of foreignSQL to read: each foreign key to
@@ -178,20 +302,31 @@ func namedTables(tables []string) (string, error) {
 
 // scanCatalog adds the rows of catalogSQL to read: each table present,
 // each of its columns, by its name folded as SQLite compares it, and each
-// of its unique indexes whose every column has a name. The rows of one
-// index are adjacent, in index order.
-func scanCatalog(rows backend.Rows, read backend.CatalogRead) error {
+// of its unique indexes whose every column has a name, but the partial
+// ones, which it returns for their predicates to be read
+// (catalog.readPredicates). The rows of one index are adjacent, in index
+// order.
+func scanCatalog(rows backend.Rows, read backend.CatalogRead) ([]pendingIndex, error) {
 	var pending pendingIndex
+	var partials []pendingIndex
+	settle := func() {
+		if pending.partial && pending.name != "" && !pending.overExpression {
+			partials = append(partials, pending)
+			return
+		}
+		pending.keep(read)
+	}
 	for rows.Next() {
 		var (
-			table, kind, name, origin string
-			column                    sql.NullString
+			table, kind, name, origin, schema string
+			column                            sql.NullString
 			// seq orders the rows alone.
-			seq int
+			seq     int
+			partial bool
 		)
-		err := rows.Scan(&table, &kind, &name, &origin, &column, &seq)
+		err := rows.Scan(&table, &kind, &name, &origin, &column, &seq, &partial, &schema)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		_, seen := read.Columns[table]
 		if !seen {
@@ -206,8 +341,8 @@ func scanCatalog(rows backend.Rows, read backend.CatalogRead) error {
 			continue
 		}
 		if pending.table != table || pending.name != name {
-			pending.keep(read)
-			pending = pendingIndex{table: table, name: name, index: backend.UniqueIndex{Primary: origin == "pk"}}
+			settle()
+			pending = pendingIndex{table: table, name: name, schema: schema, partial: partial, index: backend.UniqueIndex{Primary: origin == "pk"}}
 			// Only an index CREATE UNIQUE INDEX made has a name the
 			// schema chose; SQLite names a clause's itself.
 			if origin == "c" {
@@ -220,17 +355,22 @@ func scanCatalog(rows backend.Rows, read backend.CatalogRead) error {
 		}
 		pending.index.Columns = append(pending.index.Columns, column.String)
 	}
-	pending.keep(read)
+	settle()
 	err := rows.Err()
-	return err
+	if err != nil {
+		return nil, err
+	}
+	return partials, nil
 }
 
 // pendingIndex is the index scanCatalog is reading the rows of: of table,
-// SQLite's name for it, name; empty before the first.
+// SQLite's name for it, name, in schema, the table's; empty before the
+// first. partial marks a partial index.
 type pendingIndex struct {
-	table, name    string
-	index          backend.UniqueIndex
-	overExpression bool
+	table, name, schema string
+	index               backend.UniqueIndex
+	overExpression      bool
+	partial             bool
 }
 
 // keep adds the index to its table's constraints in read, unless it is

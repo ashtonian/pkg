@@ -89,6 +89,53 @@ func TestDefinition_BindsResourcesOfTheirOwn(t *testing.T) {
 	assert.ErrorContains(t, err, "quarry: tickets: no provider")
 }
 
+// roleColumns are the accessors a Definition and a Resource share for the
+// column of each scoping and lifecycle role.
+type roleColumns interface {
+	TenantColumnName() string
+	DeletedColumnName() string
+	CreatedAtColumnName() string
+	UpdatedAtColumnName() string
+	VersionColumnName() string
+}
+
+// A definition and a resource bound from it name each role's column as
+// the declaration named it, and none for a role it does not declare,
+// without allocating.
+func TestDefinition_ReportsTheColumnOfEachRole(t *testing.T) {
+	declared := quarry.MustDefine[issue]("tickets", issueOptions(quarry.VersionColumn("version"))...)
+	bound, err := declared.Bind(onPostgres)
+	require.NoError(t, err)
+	bare := quarry.MustDefine[issue]("tickets")
+	bareBound, err := bare.Bind(onPostgres)
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		role   string
+		column func(roleColumns) string
+		want   string
+	}{
+		{"TenantColumn", roleColumns.TenantColumnName, "tenant_id"},
+		{"DeletedColumn", roleColumns.DeletedColumnName, "deleted_at"},
+		{"CreatedAt", roleColumns.CreatedAtColumnName, "created_at"},
+		{"UpdatedAt", roleColumns.UpdatedAtColumnName, "updated_at"},
+		{"VersionColumn", roleColumns.VersionColumnName, "version"},
+	} {
+		t.Run(tt.role, func(t *testing.T) {
+			for name, r := range map[string]roleColumns{"definition": declared, "resource": bound} {
+				assert.Equal(t, tt.want, tt.column(r), "%s declaring it", name)
+			}
+			for name, r := range map[string]roleColumns{"definition": bare, "resource": bareBound} {
+				assert.Empty(t, tt.column(r), "%s declaring none", name)
+			}
+			var r roleColumns = bound
+			allocs := testing.AllocsPerRun(100, func() {
+				_ = tt.column(r)
+			})
+			assert.Zero(t, allocs)
+		})
+	}
+}
+
 // Bind takes what has effects, which a definition declares it needs and
 // never holds: it refuses a dependency the definition needs and is not
 // given, one it does not declare, and one given nil or twice.
@@ -96,9 +143,12 @@ func TestBind_HoldsTheDependenciesToTheDefinition(t *testing.T) {
 	note := func(context.Context) (any, error) { return "n", nil }
 	generated := quarry.MustDefine[issue]("tickets", issueOptions(quarry.GeneratedKeys(), quarry.GeneratedDefault("note"))...)
 	client := quarry.MustDefine[issue]("tickets", issueOptions(quarry.Default("state", "open"))...)
+	either := quarry.MustDefine[issue]("tickets", issueOptions(quarry.ClientOrGeneratedKeys())...)
 	_, err := generated.Bind(onPostgres, quarry.WithKeyGenerator(issueKeys{}), quarry.WithDefaultFunc("note", note), quarry.WithClock(time.Now))
 	require.NoError(t, err)
 	_, err = client.Bind(onPostgres)
+	require.NoError(t, err)
+	_, err = either.Bind(onPostgres, quarry.WithKeyGenerator(issueKeys{}))
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
@@ -110,6 +160,8 @@ func TestBind_HoldsTheDependenciesToTheDefinition(t *testing.T) {
 	}{
 		{"generated keys without a generator", generated, []quarry.BindOption{quarry.WithDefaultFunc("note", note)},
 			quarry.ErrBindOptionMissing, `quarry: tickets: the definition needs a bind option it was not given: GeneratedKeys needs WithKeyGenerator`},
+		{"client or generated keys without a generator", either, nil,
+			quarry.ErrBindOptionMissing, `quarry: tickets: the definition needs a bind option it was not given: ClientOrGeneratedKeys needs WithKeyGenerator`},
 		{"a generated default without its function", generated, []quarry.BindOption{quarry.WithKeyGenerator(issueKeys{})},
 			quarry.ErrBindOptionMissing, `GeneratedDefault column "note" needs WithDefaultFunc`},
 		{"a generator of client keys", client, []quarry.BindOption{quarry.WithKeyGenerator(issueKeys{})},
@@ -253,6 +305,12 @@ func TestDefine_RefusesWriteDeclarations(t *testing.T) {
 			return err
 		}, `Unique constraint "u" names the key's columns, which the key holds unique already`},
 		{"two constraints of one set of columns", define(quarry.Unique("a", "title", "kind"), quarry.Unique("b", "kind", "title")), `Unique constraints "a" and "b" name the same columns`},
+		{"a live constraint without a deleted column", func() error {
+			_, err := quarry.Define[written]("rows", quarry.LiveUnique("u", "stamp"))
+			return err
+		}, `LiveUnique constraint "u": the resource declares no deleted column (DeletedColumn), so every row is live: declare it with Unique`},
+		{"a live constraint of no field", define(quarry.LiveUnique("u", "nope")), `LiveUnique constraint "u": column "nope" is not a column of the resource`},
+		{"a live and a plain constraint of one set of columns", define(quarry.Unique("a", "tenant_id", "kind"), quarry.LiveUnique("b", "kind", "tenant_id")), `Unique constraints "a" and "b" name the same columns`},
 		{"a negative limit", define(quarry.WriteLimits(quarry.Limits{MaxRows: -1})), `WriteLimits: MaxRows -1 and MaxParameters 0 must not be negative`},
 		{"an operation not served", define(quarry.Operations(quarry.OperationQuery)), `Operations: the resource serves no "query" operation`},
 		{"a restore of a resource without a deleted column", func() error {
@@ -312,6 +370,12 @@ func TestSchema_StatesTheWrites(t *testing.T) {
 	assert.Empty(t, generated.Filter.Fields["id"].Writable)
 	database := quarry.MustDefine[issue]("tickets", issueOptions(quarry.DatabaseKeys())...).Schema()
 	assert.Equal(t, quarry.KeySourceDatabase, database.KeySource)
+	either := quarry.MustDefine[issue]("tickets", issueOptions(quarry.ClientOrGeneratedKeys())...).Schema()
+	assert.Equal(t, quarry.KeySourceClientOrGenerated, either.KeySource)
+	require.Contains(t, either.Create.Fields, "id", "a create body may name the key")
+	assert.False(t, either.Create.Fields["id"].Required, "or leave it to the server")
+	assert.True(t, either.Create.Fields["title"].Required)
+	assert.Equal(t, []quarry.Operation{quarry.OperationCreate}, either.Filter.Fields["id"].Writable)
 }
 
 // The declared UpdatedAt stamp is the later of the resource clock and a
