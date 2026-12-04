@@ -790,6 +790,11 @@ func (r DeleteRequest) Pairs() []*core.RelationSchema {
 // TableDelete is what deleting rows of one table removes with them and
 // does to the rows that reference them.
 type TableDelete struct {
+	// Tenant is the table's tenant column, "" for a global table. A
+	// has-many whose TenantColumn is set pairs it with that column: the
+	// rows referencing a deleted row are its tenant's, as the foreign key
+	// that pairs the tenants reaches them.
+	Tenant string
 	// Pairs are the table's many-to-many relations a deleted row's pairs
 	// are removed from: those its resource's patches write
 	// (quarry.Writable), in field order.

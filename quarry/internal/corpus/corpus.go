@@ -183,6 +183,7 @@ func sqlCases() []sqlCase {
 		{name: "References_RestrictTheRowsTheyName", covers: []Capability{References, DeleteRules}, run: referencesRestrictTheRowsTheyName},
 		{name: "References_PolicyScopedNamesAnyTenantsRow", covers: []Capability{References}, run: referencesPolicyScopedNamesAnyTenantsRow},
 		{name: "References_UnenforcedWritesAnyRow", covers: []Capability{References}, run: referencesUnenforcedWritesAnyRow},
+		{name: "References_ByAUniqueHoldingTheTenant", covers: []Capability{References}, run: referencesByAUniqueHoldingTheTenant},
 		{name: "WriteStages", run: writeStages},
 		{name: "Writes_InTheCallersTransaction", run: writesInTheCallersTransaction},
 

@@ -360,9 +360,16 @@ func (r *declaration) relation(name string, rel Relation, target *declaration, o
 		return nil, err
 	}
 	enforced := rel.kind == core.BelongsTo && !rel.unenforced
-	if enforced && !target.holdsUnique(rs.SourceColumns) {
-		err = fmt.Errorf("quarry: %s: relation %q references %s (%s), which is neither its key nor a unique constraint it declares (Unique); a foreign key references a unique key: declare it, or declare the relation Unenforced",
-			r.table, name, target.table, strings.Join(rs.SourceColumns, ", "))
+	// A reference within one tenant pairs the tenant columns too
+	// (backend.Reference.Tenant), so the key its foreign key references
+	// may hold the target's tenant column.
+	referencedTenant := ""
+	if r.tenant != "" {
+		referencedTenant = rs.TenantColumn
+	}
+	if enforced && !target.holdsUnique(rs.SourceColumns, referencedTenant) {
+		err = fmt.Errorf("quarry: %s: relation %q references %s (%s), which is neither its key nor a unique constraint it declares (Unique)%s; a foreign key references a unique key: declare it, or declare the relation Unenforced",
+			r.table, name, target.table, strings.Join(rs.SourceColumns, ", "), withTenantText(referencedTenant))
 		return nil, err
 	}
 	if rel.writable {
@@ -737,20 +744,36 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 }
 
 // holdsUnique reports whether columns, in any order, are r's key or a
-// unique constraint r declares over every row (Unique): a key a foreign
+// unique constraint r declares over every row (Unique), alone or, when a
+// reference pairs r's tenant column tenant too, with it: a key a foreign
 // key can reference, and the memory provider looks a row up by. A
 // constraint among the live rows alone (LiveUnique) is a partial index,
 // which no foreign key can reference.
-func (r *declaration) holdsUnique(columns []string) bool {
+func (r *declaration) holdsUnique(columns []string, tenant string) bool {
 	if backend.SameColumns(columns, r.pk) {
 		return true
 	}
+	withTenant := append(slices.Clone(columns), tenant)
 	for _, u := range r.writes.uniques {
-		if !u.live && backend.SameColumns(columns, u.columns) {
+		if u.live {
+			continue
+		}
+		held := backend.SameColumns(columns, u.columns) || (tenant != "" && backend.SameColumns(withTenant, u.columns))
+		if held {
 			return true
 		}
 	}
 	return false
+}
+
+// withTenantText is how a refusal of a reference within one tenant names
+// the tenant column its key may hold: empty when it holds none.
+func withTenantText(tenant string) string {
+	if tenant == "" {
+		return ""
+	}
+	text := " alone or with " + tenant
+	return text
 }
 
 // pairColumns refuses columns that cannot pair by position with the key

@@ -315,3 +315,65 @@ func catalogHoldsTheReferences(t *testing.T, engine Engine) {
 		})
 	}
 }
+
+// refBin is a row of rf_bins, one tenant's, unique by its tenant and code,
+// which repeats across tenants; refItem a row of rf_items, naming its
+// tenant's bin by code.
+type refBin struct {
+	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
+	TenantID  string     `json:"-"          db:"tenant_id"`
+	Code      string     `json:"code"       db:"code"       quarry:"filter,patch,required"`
+	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
+}
+
+type refItem struct {
+	ID       string  `json:"id"       db:"id"       quarry:"filter,sort"`
+	TenantID string  `json:"-"        db:"tenant_id"`
+	BinCode  *string `json:"bin_code" db:"bin_code" quarry:"filter,patch"`
+}
+
+// referencesByAUniqueHoldingTheTenant: a belongs-to within one tenant
+// references a unique constraint holding the target's tenant column, its
+// foreign key (tenant_id, bin_code) REFERENCES rf_bins (tenant_id, code),
+// which the catalog check accepts. The row it names is the writer's
+// tenant's: a row naming a code only another tenant holds is refused, and
+// only the tenant's own rows restrict a hard delete, on every provider.
+func referencesByAUniqueHoldingTheTenant(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		bins := sqlTable{name: "rf_bins", key: []string{"id"}, columns: []sqlColumn{
+			column[string]("id"), column[string]("tenant_id").required(), column[string]("code").required(), column[time.Time]("deleted_at"),
+		}, unique: []sqlUnique{{name: "rf_bins_tenant_code", columns: []string{"tenant_id", "code"}}}}
+		items := sqlTable{name: "rf_items", key: []string{"id"}, columns: []sqlColumn{
+			column[string]("id"), column[string]("tenant_id").required(), column[string]("bin_code"),
+		}, foreign: []sqlForeign{{name: "rf_items_bin", columns: []string{"tenant_id", "bin_code"}, references: "rf_bins", referenced: []string{"tenant_id", "code"}, onDelete: "NO ACTION"}}}
+		b.load(t, db, bins, [][]any{{"b1", "a", "x", nil}, {"b2", "b", "x", nil}, {"b3", "a", "y", nil}})
+		b.load(t, db, items, [][]any{{"i1", "a", "x"}, {"i2", "b", "x"}})
+		binsDef := quarry.MustDefine[refBin]("rf_bins", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"), quarry.Unique("rf_bins_tenant_code", "tenant_id", "code"))
+		itemsDef := quarry.MustDefine[refItem]("rf_items", quarry.TenantColumn("tenant_id"))
+		model := quarry.MustModel(quarry.Related(itemsDef, "bin", quarry.BelongsTo(binsDef, "bin_code", quarry.References("code"))))
+		bound := quarrytest.BindModel(t, model, p)
+		require.NoError(t, p.Check(t.Context()), "the key pairs the tenants and references the unique constraint holding the tenant")
+		binsOf, itemsOf := quarry.Of(bound, binsDef), quarry.Of(bound, itemsDef)
+		ctx := t.Context()
+		a, other := quarry.Scope{Tenant: "a"}, quarry.Scope{Tenant: "b"}
+
+		_, err := itemsOf.Create(ctx, batch(t, itemsOf, `[{"id":"i3","bin_code":"y"}]`), a)
+		require.NoError(t, err, "a's bin y")
+		_, err = itemsOf.Create(ctx, batch(t, itemsOf, `[{"id":"i4","bin_code":"y"}]`), other)
+		violation, ok := errors.AsType[*quarry.ConstraintError](err)
+		require.True(t, ok, "only tenant a holds y: %v", err)
+		assert.Equal(t, quarry.ConstraintReference, violation.Kind)
+
+		_, err = binsOf.Delete(ctx, quarry.ByID("b1"), a, quarry.Hard())
+		violation, ok = errors.AsType[*quarry.ConstraintError](err)
+		require.True(t, ok, "a's i1 names b1: %v", err)
+		assert.Equal(t, quarry.ConstraintReference, violation.Kind)
+		_, err = itemsOf.Delete(ctx, quarry.ByID("i1"), a, quarry.Hard())
+		require.NoError(t, err)
+		_, err = binsOf.Delete(ctx, quarry.ByID("b1"), a, quarry.Hard())
+		require.NoError(t, err, "b's i2 names b's own x")
+		links := referenceFixture{db: db}.links(t, b, "rf_items", "bin_code")
+		assert.Equal(t, []string{"i2:x", "i3:y"}, links)
+	})
+}

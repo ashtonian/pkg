@@ -87,7 +87,8 @@ func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink ba
 // references does to the rows that reference rows, rows of def's table a
 // delete removed, what each of the table's has-many relations declares
 // (backend.TableDelete.Children), as the foreign key a SQL provider leaves
-// it to does, whatever the referencing row's tenant or deleted column:
+// it to does, whatever the referencing row's deleted column, and within
+// the deleted row's tenant when the relation pairs the tenants:
 // Restrict fails the delete (core.ConstraintReference); Cascade deletes
 // them, their pairs with them, and does the same to the rows that
 // reference them in turn, until a cascade reaches no row; SetNull sets
@@ -103,8 +104,9 @@ func (u *updater) references(ctx context.Context, def *tableDef, rows []*record,
 			err := fmt.Errorf("quarrymem: table %q: no resource declares it", rel.JoinTable)
 			return err
 		}
+		pair := tenantPair{referenced: tables[def.name].Tenant, referencing: rel.TenantColumn}
 		if rel.OnDelete != core.DeleteCascade && rel.OnDelete != core.DeleteSetNull {
-			named, err := u.referenced(ctx, def, rows, child, rel)
+			named, err := u.referenced(ctx, def, rows, child, rel, pair)
 			if err != nil {
 				return err
 			}
@@ -114,7 +116,7 @@ func (u *updater) references(ctx context.Context, def *tableDef, rows []*record,
 			}
 			continue
 		}
-		referencing, err := u.referencing(ctx, def, rows, child, rel)
+		referencing, err := u.referencing(ctx, def, rows, child, rel, pair)
 		if err != nil {
 			return err
 		}
@@ -158,9 +160,9 @@ func (u *updater) cascade(ctx context.Context, def *tableDef, rows []*record, ta
 // referencing are the rows of child, rel's JoinTable, whose foreign key,
 // rel's SourceColumns, holds what one of rows, def's, holds in rel's
 // OwnerColumns (eachReferencing), in key order.
-func (u *updater) referencing(ctx context.Context, def *tableDef, rows []*record, child *tableDef, rel *core.RelationSchema) ([]*record, error) {
+func (u *updater) referencing(ctx context.Context, def *tableDef, rows []*record, child *tableDef, rel *core.RelationSchema, pair tenantPair) ([]*record, error) {
 	var out []*record
-	err := u.eachReferencing(ctx, def, rows, child, rel, func(rec *record) bool {
+	err := u.eachReferencing(ctx, def, rows, child, rel, pair, func(rec *record) bool {
 		out = append(out, rec)
 		return true
 	})
@@ -176,9 +178,9 @@ func (u *updater) referencing(ctx context.Context, def *tableDef, rows []*record
 
 // referenced reports whether a row of child, rel's JoinTable, names one of
 // rows, def's (eachReferencing): a restrict needs one, not every one.
-func (u *updater) referenced(ctx context.Context, def *tableDef, rows []*record, child *tableDef, rel *core.RelationSchema) (bool, error) {
+func (u *updater) referenced(ctx context.Context, def *tableDef, rows []*record, child *tableDef, rel *core.RelationSchema, pair tenantPair) (bool, error) {
 	named := false
-	err := u.eachReferencing(ctx, def, rows, child, rel, func(*record) bool {
+	err := u.eachReferencing(ctx, def, rows, child, rel, pair, func(*record) bool {
 		named = true
 		return false
 	})
@@ -187,15 +189,20 @@ func (u *updater) referenced(ctx context.Context, def *tableDef, rows []*record,
 
 // eachReferencing calls fn with each row of child, rel's JoinTable, whose
 // foreign key, rel's SourceColumns, holds what one of rows, def's, holds
-// in rel's OwnerColumns, until fn returns false. It finds them through
-// child's index of the foreign key (tableDef.foreignKeys), in O(log n) a
-// row of rows, comparing values as the foreign key's columns hold them. A
-// foreign key holding NULL names no row, nor does one of rows holding a
-// value the foreign key's column cannot hold.
-func (u *updater) eachReferencing(ctx context.Context, def *tableDef, rows []*record, child *tableDef, rel *core.RelationSchema, fn func(rec *record) bool) error {
+// in rel's OwnerColumns, and in its tenant column one of rows' tenant
+// when pair pairs the tenants, until fn returns false. It finds them
+// through child's index of the foreign key (tableDef.foreignKeys), in
+// O(log n) a row of rows, comparing values as the foreign key's columns
+// hold them. A foreign key holding NULL names no row, nor does one of rows
+// holding a value the foreign key's column cannot hold.
+func (u *updater) eachReferencing(ctx context.Context, def *tableDef, rows []*record, child *tableDef, rel *core.RelationSchema, pair tenantPair, fn func(rec *record) bool) error {
 	t := u.w.rows(child.name)
 	if t == nil {
 		return nil
+	}
+	tenants, err := pair.positions(def, child)
+	if err != nil {
+		return err
 	}
 	ix, indexed := child.foreignKey(rel.SourceColumns)
 	if !indexed {
@@ -229,13 +236,25 @@ func (u *updater) eachReferencing(ctx context.Context, def *tableDef, rows []*re
 		if !held {
 			continue
 		}
+		var tenantErr error
 		ix.eachRow(index, values, func(key []core.Scalar) bool {
 			row, found := t.Get(&record{keys: key})
-			if found {
+			if !found {
+				return more
+			}
+			held, sameErr := tenants.same(rec, row)
+			if sameErr != nil {
+				tenantErr = sameErr
+				return false
+			}
+			if held {
 				more = fn(row)
 			}
 			return more
 		})
+		if tenantErr != nil {
+			return tenantErr
+		}
 		if !more {
 			return nil
 		}

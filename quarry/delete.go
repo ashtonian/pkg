@@ -445,7 +445,7 @@ func (r *resourceCore) deletes(tables map[string]backend.TableDelete) {
 	if seen {
 		return
 	}
-	table := backend.TableDelete{Pairs: r.deletePairs()}
+	table := backend.TableDelete{Tenant: r.tenant, Pairs: r.deletePairs()}
 	var cascades []string
 	for _, name := range slices.Sorted(maps.Keys(r.children)) {
 		rel := r.filterSchema.Fields[name].Relation

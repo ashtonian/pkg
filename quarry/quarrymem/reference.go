@@ -57,8 +57,9 @@ func samePairs(columns, referenced, from, to []string) bool {
 
 // referenceLookup finds the row of target that a row of owner names
 // through ref: by the target's key in O(log n), or by the unique index of
-// the constraint whose columns ref references, in O(log n) once the
-// index is built.
+// the constraint whose columns ref references, alone or with the target's
+// tenant column when ref holds the tenant, in O(log n) once the index is
+// built.
 type referenceLookup struct {
 	ref           backend.Reference
 	owner, target *tableDef
@@ -66,10 +67,14 @@ type referenceLookup struct {
 	// tenant column when ref holds the tenant: a row with a NULL in any of
 	// them names no row, as SQL's MATCH SIMPLE reads it.
 	columns []int
+	// referenced are the target's columns a row is found by, in the order
+	// find takes their values: ref.Referenced, then ref.Tenant when unique
+	// holds it, each paired with columns at its position.
+	referenced []string
 	// byKey, when ref references the target's key, is the position in
-	// ref.Referenced of each key column, in key order. Otherwise unique is
-	// the target's constraint over ref.Referenced and byUnique the
-	// position in ref.Referenced of each of its columns, in its order.
+	// referenced of each key column, in key order. Otherwise unique is the
+	// target's constraint over referenced and byUnique the position in
+	// referenced of each of its columns, in its order.
 	byKey    []int
 	unique   *indexDef
 	byUnique []int
@@ -91,7 +96,7 @@ func (c *catalog) lookupOf(owner *tableDef, tenant string, ref backend.Reference
 		err = fmt.Errorf("quarrymem: relation %q: %w", ref.Relation, err)
 		return nil, err
 	}
-	l := &referenceLookup{ref: ref, owner: owner, target: target, columns: columns, tenant: -1, targetTenant: -1}
+	l := &referenceLookup{ref: ref, owner: owner, target: target, columns: columns, referenced: ref.Referenced, tenant: -1, targetTenant: -1}
 	if ref.Tenant != "" {
 		var tenants []int
 		tenants, err = owner.positions([]string{tenant})
@@ -116,20 +121,32 @@ func (c *catalog) lookupOf(owner *tableDef, tenant string, ref backend.Reference
 		}
 		return l, nil
 	}
+	// A reference within one tenant pairs the tenant columns too, so the
+	// constraint its foreign key references may hold the target's.
+	withTenant := append(slices.Clone(ref.Referenced), ref.Tenant)
 	for _, u := range target.uniques {
 		// A foreign key cannot reference a partial index.
-		if u.liveOn != "" || !backend.SameColumns(ref.Referenced, u.names) {
+		if u.liveOn != "" {
 			continue
 		}
+		referenced := ref.Referenced
+		if !backend.SameColumns(referenced, u.names) {
+			heldWithTenant := ref.Tenant != "" && backend.SameColumns(withTenant, u.names)
+			if !heldWithTenant {
+				continue
+			}
+			referenced = withTenant
+		}
 		l.unique = &u
+		l.referenced = referenced
 		l.byUnique = make([]int, len(u.names))
 		for i, name := range u.names {
-			l.byUnique[i] = slices.Index(ref.Referenced, name)
+			l.byUnique[i] = slices.Index(referenced, name)
 		}
 		return l, nil
 	}
-	err = fmt.Errorf("quarrymem: relation %q: references %s (%s), which is neither its key nor a unique constraint its resources declare",
-		ref.Relation, ref.Table, quotedNames(ref.Referenced))
+	err = fmt.Errorf("quarrymem: relation %q: references %s (%s), which is neither its key nor a unique constraint its resources declare%s",
+		ref.Relation, ref.Table, quotedNames(ref.Referenced), withTenantText(ref.Tenant))
 	return nil, err
 }
 
@@ -157,7 +174,7 @@ func (l *referenceLookup) unchanged(rec, old *record) bool {
 // delete; nil for none, and for one of another tenant when the reference
 // holds the tenant.
 func (l *referenceLookup) named(w *write, rec *record) (*record, error) {
-	values := valuesAt(rec, l.columns[:len(l.ref.Columns)])
+	values := valuesAt(rec, l.columns[:len(l.referenced)])
 	row, err := l.find(w, values)
 	if err != nil || row == nil {
 		return nil, err
@@ -170,7 +187,7 @@ func (l *referenceLookup) named(w *write, rec *record) (*record, error) {
 }
 
 // find is the row of the target holding values in the referenced columns,
-// in ref.Referenced's order; nil for none. A value the target's column
+// in l.referenced's order; nil for none. A value the target's column
 // cannot hold is held by no row.
 func (l *referenceLookup) find(w *write, values core.Key) (*record, error) {
 	rows := w.rows(l.target.name)
@@ -207,7 +224,7 @@ func (l *referenceLookup) find(w *write, values core.Key) (*record, error) {
 }
 
 // keyProbe is the probe of the target's row keyed by values, in
-// ref.Referenced's order; false when a key column cannot hold its value,
+// l.referenced's order; false when a key column cannot hold its value,
 // which no row then holds.
 func (l *referenceLookup) keyProbe(values core.Key) (*record, bool) {
 	key := make(core.Key, len(l.byKey))
@@ -239,24 +256,83 @@ func (l *referenceLookup) sameTenant(rec, row *record) (bool, error) {
 	if l.tenant < 0 {
 		return true, nil
 	}
-	theirs := row.value(l.targetTenant)
-	if isNull(theirs) {
-		return false, nil
-	}
-	ownerType := []core.TypeInfo{l.owner.columns[l.tenant].typ}
-	ours, err := core.KeyTextOf(ownerType, core.Key{rec.value(l.tenant)})
+	tenants := tenantPositions{referenced: l.target, referencing: l.owner, referencedAt: l.targetTenant, referencingAt: l.tenant}
+	same, err := tenants.same(row, rec)
 	if err != nil {
-		err = fmt.Errorf("quarrymem: relation %q: tenant column of %s: %w", l.ref.Relation, l.owner.name, err)
+		err = fmt.Errorf("quarrymem: relation %q: %w", l.ref.Relation, err)
 		return false, err
 	}
-	targetType := []core.TypeInfo{l.target.columns[l.targetTenant].typ}
-	held, err := core.KeyTextOf(targetType, core.Key{theirs})
-	if err != nil {
-		err = fmt.Errorf("quarrymem: relation %q: tenant column of %s: %w", l.ref.Relation, l.target.name, err)
-		return false, err
-	}
-	same := ours == held
 	return same, nil
+}
+
+// tenantPair are the tenant columns a foreign key pairs when it holds a
+// reference within one tenant: the referenced table's and the referencing
+// table's. It pairs none unless both are set.
+type tenantPair struct {
+	referenced, referencing string
+}
+
+// positions are p's columns' positions in referenced and referencing, the
+// tables whose tenant columns p names.
+func (p tenantPair) positions(referenced, referencing *tableDef) (tenantPositions, error) {
+	tenants := tenantPositions{referencedAt: -1, referencingAt: -1}
+	if p.referenced == "" || p.referencing == "" {
+		return tenants, nil
+	}
+	referencedAt, ok := referenced.index[p.referenced]
+	if !ok {
+		err := fmt.Errorf("quarrymem: table %q: tenant column %q is no column of the table", referenced.name, p.referenced)
+		return tenantPositions{}, err
+	}
+	referencingAt, ok := referencing.index[p.referencing]
+	if !ok {
+		err := fmt.Errorf("quarrymem: table %q: tenant column %q is no column of the table", referencing.name, p.referencing)
+		return tenantPositions{}, err
+	}
+	tenants = tenantPositions{referenced: referenced, referencing: referencing, referencedAt: referencedAt, referencingAt: referencingAt}
+	return tenants, nil
+}
+
+// tenantPositions are a tenantPair's columns in the tables it pairs, at
+// -1 when it pairs none.
+type tenantPositions struct {
+	referenced, referencing     *tableDef
+	referencedAt, referencingAt int
+}
+
+// same reports whether referencing, a row of the referencing table, holds
+// the tenant row, a row of the referenced table, holds, each read as its
+// column's type holds it; true when the pair pairs no tenants, false when
+// either is NULL.
+func (t tenantPositions) same(row, referencing *record) (bool, error) {
+	if t.referencedAt < 0 {
+		return true, nil
+	}
+	theirs, err := tenantText(t.referenced, t.referencedAt, row)
+	if err != nil || theirs == "" {
+		return false, err
+	}
+	ours, err := tenantText(t.referencing, t.referencingAt, referencing)
+	if err != nil || ours == "" {
+		return false, err
+	}
+	same := ours == theirs
+	return same, nil
+}
+
+// tenantText is the text of rec's tenant, in def's column at; empty for
+// NULL.
+func tenantText(def *tableDef, at int, rec *record) (string, error) {
+	value := rec.value(at)
+	if isNull(value) {
+		return "", nil
+	}
+	text, err := core.KeyTextOf([]core.TypeInfo{def.columns[at].typ}, core.Key{value})
+	if err != nil {
+		err = fmt.Errorf("tenant column of %s: %w", def.name, err)
+		return "", err
+	}
+	return text, nil
 }
 
 // violation is the *core.ConstraintError of a write of table's resource
@@ -353,13 +429,13 @@ func carriedOut(children []*core.RelationSchema, in incomingReference) bool {
 // them, paired by position.
 func (u *updater) restrictRewritten(ctx context.Context, replaced, changed []*record) error {
 	for _, in := range u.db.catalog.referencedBy(u.def.name) {
-		at, err := u.def.positions(in.ref.Referenced)
-		if err != nil {
-			err = fmt.Errorf("quarrymem: relation %q of %s: %w", in.ref.Relation, in.owner, err)
-			return err
-		}
 		lookup, err := u.incomingLookup(in)
 		if err != nil {
+			return err
+		}
+		at, err := u.def.positions(lookup.referenced)
+		if err != nil {
+			err = fmt.Errorf("quarrymem: relation %q of %s: %w", in.ref.Relation, in.owner, err)
 			return err
 		}
 		var left []*record
@@ -430,7 +506,8 @@ func (u *updater) restrictNamed(ctx context.Context, def *tableDef, rows []*reco
 		return err
 	}
 	rel := &core.RelationSchema{Kind: core.HasMany, JoinTable: in.owner, SourceColumns: in.ref.Columns, OwnerKey: in.ref.Referenced}
-	named, err := u.referenced(ctx, def, rows, owner, rel)
+	pair := tenantPair{referenced: in.ref.Tenant, referencing: in.tenant}
+	named, err := u.referenced(ctx, def, rows, owner, rel, pair)
 	if err != nil {
 		return err
 	}
@@ -449,4 +526,15 @@ func quotedNames(names []string) string {
 	}
 	joined := strings.Join(quoted, ", ")
 	return joined
+}
+
+// withTenantText is how a refusal of a reference within one tenant names
+// the target's tenant column its constraint may hold: empty when it holds
+// none.
+func withTenantText(tenant string) string {
+	if tenant == "" {
+		return ""
+	}
+	text := " alone or with " + tenant
+	return text
 }
