@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/ashtonian/pkg/compare/quarry/client/quarryclient/v0.24.1...quarry/client/quarryclient/v0.25.0) (2026-12-04)
+
+
+### Features
+
+* **quarry:** upsert, a create that merges or skips the rows that conflict ([#543](https://github.com/ashtonian/pkg/issues/543)) ([d9e003e](https://github.com/ashtonian/pkg/commit/d9e003ec9220f6e2cdcce29b6276e875b0e26c52)), refs [#501](https://github.com/ashtonian/pkg/issues/501)
+
 ## [0.24.1](https://github.com/ashtonian/pkg/compare/quarry/client/quarryclient/v0.24.0...quarry/client/quarryclient/v0.24.1) (2026-12-03)
 
 

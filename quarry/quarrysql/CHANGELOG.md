@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.25.0](https://github.com/ashtonian/pkg/compare/quarry/quarrysql/v0.24.1...quarry/quarrysql/v0.25.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** The connections of Open's database are the statement cache's, wrapping the driver's. A type assertion on sql.Conn.Raw's connection for one of modernc.org/sqlite's own interfaces (NewBackup, Serialize, FileControl, DBStatus) takes the driver's connection from its Unwrap() driver.Conn first; sqlite.Limit unwraps it itself.
+
+### Features
+
+* **quarry:** sqlc and quarry in one transaction, a guide and a runnable example ([#556](https://github.com/ashtonian/pkg/issues/556)) ([4b0ee80](https://github.com/ashtonian/pkg/commit/4b0ee80af7ea3b36a9500b0b5f230866412eedad)), refs [#500](https://github.com/ashtonian/pkg/issues/500)
+* **quarry:** typed query catalogs, a SQLite statement cache and $every ([#541](https://github.com/ashtonian/pkg/issues/541)) ([75c0080](https://github.com/ashtonian/pkg/commit/75c00809b7b61cd4b62702df969d7e979a8005af)), refs [#480](https://github.com/ashtonian/pkg/issues/480)
+
 ## [0.24.1](https://github.com/ashtonian/pkg/compare/quarry/quarrysql/v0.24.0...quarry/quarrysql/v0.24.1) (2026-12-03)
 
 
