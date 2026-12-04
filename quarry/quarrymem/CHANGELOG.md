@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.25.0](https://github.com/ashtonian/pkg/compare/quarry/quarrymem/v0.24.1...quarry/quarrymem/v0.25.0) (2026-12-04)
+
+
+### Features
+
+* **quarry:** typed query catalogs, a SQLite statement cache and $every ([#541](https://github.com/ashtonian/pkg/issues/541)) ([75c0080](https://github.com/ashtonian/pkg/commit/75c00809b7b61cd4b62702df969d7e979a8005af)), refs [#505](https://github.com/ashtonian/pkg/issues/505)
+* **quarry:** upsert, a create that merges or skips the rows that conflict ([#543](https://github.com/ashtonian/pkg/issues/543)) ([d9e003e](https://github.com/ashtonian/pkg/commit/d9e003ec9220f6e2cdcce29b6276e875b0e26c52)), refs [#501](https://github.com/ashtonian/pkg/issues/501)
+
+
+### Performance Improvements
+
+* **quarry:** compile only what needs T for each row type; compile the corpus once ([#555](https://github.com/ashtonian/pkg/issues/555)) ([f287d23](https://github.com/ashtonian/pkg/commit/f287d23e4094e850b50f7f965590157069c390cd))
+
 ## [0.24.1](https://github.com/ashtonian/pkg/compare/quarry/quarrymem/v0.24.0...quarry/quarrymem/v0.24.1) (2026-12-03)
 
 

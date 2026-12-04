@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/ashtonian/pkg/compare/quarry/quarrypgx/v0.24.1...quarry/quarrypgx/v0.25.0) (2026-12-04)
+
+
+### Features
+
+* **quarry:** sqlc and quarry in one transaction, a guide and a runnable example ([#556](https://github.com/ashtonian/pkg/issues/556)) ([4b0ee80](https://github.com/ashtonian/pkg/commit/4b0ee80af7ea3b36a9500b0b5f230866412eedad)), refs [#500](https://github.com/ashtonian/pkg/issues/500)
+
 ## [0.24.1](https://github.com/ashtonian/pkg/compare/quarry/quarrypgx/v0.24.0...quarry/quarrypgx/v0.24.1) (2026-12-03)
 
 

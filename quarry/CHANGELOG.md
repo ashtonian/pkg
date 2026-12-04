@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.25.0](https://github.com/ashtonian/pkg/compare/quarry/v0.24.1...quarry/v0.25.0) (2026-12-04)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** The connections of Open's database are the statement cache's, wrapping the driver's. A type assertion on sql.Conn.Raw's connection for one of modernc.org/sqlite's own interfaces (NewBackup, Serialize, FileControl, DBStatus) takes the driver's connection from its Unwrap() driver.Conn first; sqlite.Limit unwraps it itself.
+
+### Features
+
+* **quarry:** quarryopenapi, the routes as an OpenAPI 3.1 document ([#544](https://github.com/ashtonian/pkg/issues/544)) ([1112974](https://github.com/ashtonian/pkg/commit/1112974add37b99d9c672c2ee6838849b66d2b35)), refs [#499](https://github.com/ashtonian/pkg/issues/499)
+* **quarry:** sqlc and quarry in one transaction, a guide and a runnable example ([#556](https://github.com/ashtonian/pkg/issues/556)) ([4b0ee80](https://github.com/ashtonian/pkg/commit/4b0ee80af7ea3b36a9500b0b5f230866412eedad)), refs [#500](https://github.com/ashtonian/pkg/issues/500)
+* **quarry:** typed query catalogs, a SQLite statement cache and $every ([#541](https://github.com/ashtonian/pkg/issues/541)) ([75c0080](https://github.com/ashtonian/pkg/commit/75c00809b7b61cd4b62702df969d7e979a8005af)), refs [#505](https://github.com/ashtonian/pkg/issues/505) [#480](https://github.com/ashtonian/pkg/issues/480) [#508](https://github.com/ashtonian/pkg/issues/508)
+* **quarry:** upsert, a create that merges or skips the rows that conflict ([#543](https://github.com/ashtonian/pkg/issues/543)) ([d9e003e](https://github.com/ashtonian/pkg/commit/d9e003ec9220f6e2cdcce29b6276e875b0e26c52)), refs [#501](https://github.com/ashtonian/pkg/issues/501)
+
+
+### Performance Improvements
+
+* **quarry:** compile only what needs T for each row type; compile the corpus once ([#555](https://github.com/ashtonian/pkg/issues/555)) ([f287d23](https://github.com/ashtonian/pkg/commit/f287d23e4094e850b50f7f965590157069c390cd))
+
 ## [0.24.1](https://github.com/ashtonian/pkg/compare/quarry/v0.24.0...quarry/v0.24.1) (2026-12-03)
 
 

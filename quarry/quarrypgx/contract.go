@@ -7,9 +7,9 @@ import "github.com/ashtonian/pkg/quarry/internal/backend"
 
 const releaseMajor = 0 // x-release-please-major
 
-const releaseMinor = 24 // x-release-please-minor
+const releaseMinor = 25 // x-release-please-minor
 
-const releasePatch = 1 // x-release-please-patch
+const releasePatch = 0 // x-release-please-patch
 
 // This module runs on quarry's internal contract, which changes between
 // releases, so a build that pairs it with another release of quarry fails
