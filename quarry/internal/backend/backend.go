@@ -244,6 +244,10 @@ type Reference struct {
 type Unique struct {
 	Name    string
 	Columns []string
+	// LiveOn is the deleted column of a constraint among the live rows
+	// alone (quarry.LiveUnique), whose index is partial on it being NULL;
+	// empty for one over every row.
+	LiveOn string
 }
 
 // Violation is a statement's violation of a constraint as its driver

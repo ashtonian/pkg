@@ -66,10 +66,12 @@ LEFT JOIN resolved ON resolved.of_type = cols.of_type`
 // foreign key ('f'), its name, its columns, the table it references, by
 // the name the parameters give it where they name it and as the search
 // path shows it otherwise, the referenced columns, paired in order, and
-// its ON DELETE action (pg_constraint.confdeltype). An index over an
-// expression or over some of the rows (a partial index) holds no
-// constraint a resource declares, and is left out. PostgreSQL and
-// CockroachDB answer it alike.
+// its ON DELETE action (pg_constraint.confdeltype). A unique index's row
+// ends with its predicate as the database renders it (pg_get_expr), empty
+// for an index over every row: scanConstraints keeps a partial index only
+// where it is over the rows a column holds NULL in (backend.LiveColumn).
+// An index over an expression holds no constraint a resource declares,
+// and is left out. PostgreSQL and CockroachDB answer it alike.
 const constraintsSQL = `WITH named AS (
 	SELECT n.name, to_regclass(n.quoted) AS rel
 	FROM unnest($1::text[], $2::text[]) AS n (name, quoted)
@@ -82,11 +84,11 @@ SELECT named.name, 'u', c.relname::text, i.indisprimary,
 		WHERE k.ord <= i.indnkeyatts
 		ORDER BY k.ord
 	),
-	'', ARRAY[]::text[], ''
+	'', ARRAY[]::text[], '', COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '')
 FROM named
 JOIN pg_catalog.pg_index AS i ON i.indrelid = named.rel
 JOIN pg_catalog.pg_class AS c ON c.oid = i.indexrelid
-WHERE i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL
+WHERE i.indisunique AND i.indexprs IS NULL
 UNION ALL
 SELECT named.name, 'f', con.conname::text, false,
 	ARRAY(
@@ -105,7 +107,7 @@ SELECT named.name, 'f', con.conname::text, false,
 		JOIN pg_catalog.pg_attribute AS a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
 		ORDER BY k.ord
 	),
-	con.confdeltype::text
+	con.confdeltype::text, ''
 FROM named
 JOIN pg_catalog.pg_constraint AS con ON con.conrelid = named.rel AND con.contype = 'f'
 ORDER BY 1, 2, 3`
@@ -171,15 +173,16 @@ func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string
 }
 
 // scanConstraints adds the rows of constraintsSQL to constraints: each
-// unique index and foreign key to its table's.
+// foreign key to its table's, and each unique index, but a partial one
+// over other rows than those a column holds NULL in.
 func scanConstraints(rows filter.Rows, constraints map[string]backend.TableConstraints) error {
 	for rows.Next() {
 		var (
-			table, kind, name, referenced, action string
-			primary                               bool
-			columns, referencedColumns            []string
+			table, kind, name, referenced, action, predicate string
+			primary                                          bool
+			columns, referencedColumns                       []string
 		)
-		err := rows.Scan(&table, &kind, &name, &primary, &columns, &referenced, &referencedColumns, &action)
+		err := rows.Scan(&table, &kind, &name, &primary, &columns, &referenced, &referencedColumns, &action, &predicate)
 		if err != nil {
 			return err
 		}
@@ -187,9 +190,18 @@ func scanConstraints(rows filter.Rows, constraints map[string]backend.TableConst
 		if kind == "f" {
 			fk := backend.ForeignKey{Name: name, Columns: columns, Referenced: referenced, ReferencedColumns: referencedColumns, OnDelete: deleteAction(action)}
 			c.Foreign = append(c.Foreign, fk)
-		} else {
-			c.Unique = append(c.Unique, backend.UniqueIndex{Name: name, Primary: primary, Columns: columns})
+			constraints[table] = c
+			continue
 		}
+		index := backend.UniqueIndex{Name: name, Primary: primary, Columns: columns}
+		if predicate != "" {
+			liveOn, live := backend.LiveColumn(predicate)
+			if !live {
+				continue
+			}
+			index.LiveOn = liveOn
+		}
+		c.Unique = append(c.Unique, index)
 		constraints[table] = c
 	}
 	err := rows.Err()

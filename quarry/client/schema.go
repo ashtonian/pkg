@@ -89,6 +89,9 @@ type Schema struct {
 type UniqueSchema struct {
 	Name   string   `json:"name"`
 	Fields []string `json:"fields"`
+	// Live marks a constraint among the live rows alone: a soft-deleted
+	// row's values are free for another row to take.
+	Live bool `json:"live,omitempty"`
 }
 
 // WriteSchema is a resource's multi-row write bounds.

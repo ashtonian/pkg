@@ -117,7 +117,8 @@ func (c *catalog) lookupOf(owner *tableDef, tenant string, ref backend.Reference
 		return l, nil
 	}
 	for _, u := range target.uniques {
-		if !backend.SameColumns(ref.Referenced, u.names) {
+		// A foreign key cannot reference a partial index.
+		if u.liveOn != "" || !backend.SameColumns(ref.Referenced, u.names) {
 			continue
 		}
 		l.unique = &u

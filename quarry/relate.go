@@ -737,14 +737,16 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 }
 
 // holdsUnique reports whether columns, in any order, are r's key or a
-// unique constraint r declares (Unique): a key a foreign key can
-// reference, and the memory provider looks a row up by.
+// unique constraint r declares over every row (Unique): a key a foreign
+// key can reference, and the memory provider looks a row up by. A
+// constraint among the live rows alone (LiveUnique) is a partial index,
+// which no foreign key can reference.
 func (r *declaration) holdsUnique(columns []string) bool {
 	if backend.SameColumns(columns, r.pk) {
 		return true
 	}
 	for _, u := range r.writes.uniques {
-		if backend.SameColumns(columns, u.columns) {
+		if !u.live && backend.SameColumns(columns, u.columns) {
 			return true
 		}
 	}

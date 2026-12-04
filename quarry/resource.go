@@ -716,7 +716,7 @@ func (r *resourceCore) descriptor() *backend.Resource {
 		Schema:         r.filterSchema,
 		PatchRelations: r.patchRelations(),
 		Computed:       r.readExprs != nil,
-		Unique:         r.writes.uniqueConstraints(),
+		Unique:         r.writes.uniqueConstraints(r.deleted),
 		References:     r.references(),
 	}
 	if r.dialect != nil {

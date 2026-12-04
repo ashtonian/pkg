@@ -253,6 +253,12 @@ func TestDefine_RefusesWriteDeclarations(t *testing.T) {
 			return err
 		}, `Unique constraint "u" names the key's columns, which the key holds unique already`},
 		{"two constraints of one set of columns", define(quarry.Unique("a", "title", "kind"), quarry.Unique("b", "kind", "title")), `Unique constraints "a" and "b" name the same columns`},
+		{"a live constraint without a deleted column", func() error {
+			_, err := quarry.Define[written]("rows", quarry.LiveUnique("u", "stamp"))
+			return err
+		}, `LiveUnique constraint "u": the resource declares no deleted column (DeletedColumn), so every row is live: declare it with Unique`},
+		{"a live constraint of no field", define(quarry.LiveUnique("u", "nope")), `LiveUnique constraint "u": column "nope" is not a column of the resource`},
+		{"a live and a plain constraint of one set of columns", define(quarry.Unique("a", "tenant_id", "kind"), quarry.LiveUnique("b", "kind", "tenant_id")), `Unique constraints "a" and "b" name the same columns`},
 		{"a negative limit", define(quarry.WriteLimits(quarry.Limits{MaxRows: -1})), `WriteLimits: MaxRows -1 and MaxParameters 0 must not be negative`},
 		{"an operation not served", define(quarry.Operations(quarry.OperationQuery)), `Operations: the resource serves no "query" operation`},
 		{"a restore of a resource without a deleted column", func() error {

@@ -824,7 +824,7 @@ func (s checkSubject) judge(resource string, read backend.CatalogRead) (*checkVe
 	constraints, judged := read.Constraints[s.table]
 	if judged {
 		for _, u := range s.unique {
-			refusal := uniqueRefusal(resource, s.table, u, constraints.Unique)
+			refusal := uniqueRefusal(resource, s.table, u, constraints.Unique, read.FoldName)
 			if refusal != nil {
 				refusals = append(refusals, refusal)
 			}
@@ -1082,21 +1082,48 @@ func describeForeignKey(fk backend.ForeignKey) string {
 // uniqueRefusal is the *DeclarationError of u, a unique constraint
 // resource declares of table, when no index of indexes, table's unique
 // indexes, holds it: one over its columns, in any order, named as it is or
-// unnamed (UniqueIndex.Name); nil when one does.
-func uniqueRefusal(resource, table string, u backend.Unique, indexes []backend.UniqueIndex) error {
+// unnamed (UniqueIndex.Name), over every row for a constraint over every
+// row, and partial on its deleted column being NULL for one among the live
+// rows (Unique.LiveOn), that column's name folded by fold, where the
+// database folds names (backend.CatalogRead.FoldName); nil when one does.
+func uniqueRefusal(resource, table string, u backend.Unique, indexes []backend.UniqueIndex, fold func(string) string) error {
+	if fold == nil {
+		fold = func(name string) string { return name }
+	}
+	sameRows := func(index backend.UniqueIndex) bool {
+		same := fold(index.LiveOn) == fold(u.LiveOn)
+		return same
+	}
 	for _, index := range indexes {
 		named := index.Name == "" || index.Name == u.Name
-		if named && backend.SameColumns(index.Columns, u.Columns) {
+		if named && backend.SameColumns(index.Columns, u.Columns) && sameRows(index) {
 			return nil
 		}
 	}
-	declared := fmt.Sprintf("Unique(%q, %s)", u.Name, quotedList(u.Columns))
+	option := "Unique"
+	if u.LiveOn != "" {
+		option = "LiveUnique"
+	}
+	declared := fmt.Sprintf("%s(%q, %s)", option, u.Name, quotedList(u.Columns))
 	held := make([]string, len(indexes))
 	var database string
 	for i, index := range indexes {
 		held[i] = describeIndex(index)
-		if index.Name != "" && index.Name == u.Name {
+		over := index.Name == u.Name || index.Name == "" && backend.SameColumns(index.Columns, u.Columns)
+		if index.Name != "" && index.Name == u.Name && !backend.SameColumns(index.Columns, u.Columns) {
 			database = "its unique index " + u.Name + " is over (" + strings.Join(index.Columns, ", ") + ")"
+			continue
+		}
+		if !over || database != "" {
+			continue
+		}
+		switch {
+		case u.LiveOn == "" && index.LiveOn != "":
+			database = "its unique index " + held[i] + " holds among the rows " + index.LiveOn + " is NULL in alone: declare it with LiveUnique"
+		case u.LiveOn != "" && index.LiveOn == "":
+			database = "its unique index " + held[i] + " holds over every row: a constraint among the live rows alone is a unique index partial on " + u.LiveOn + " IS NULL"
+		case u.LiveOn != "":
+			database = "its unique index " + held[i] + " is partial on another column than the deleted column " + u.LiveOn
 		}
 	}
 	if database == "" && len(held) == 0 {
@@ -1119,6 +1146,9 @@ func describeIndex(index backend.UniqueIndex) string {
 	}
 	if index.Primary {
 		described += ", the key"
+	}
+	if index.LiveOn != "" {
+		described += " where " + index.LiveOn + " IS NULL"
 	}
 	return described
 }

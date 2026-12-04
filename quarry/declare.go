@@ -260,21 +260,53 @@ func Unique(name string, columns ...string) ResourceOption {
 	return unique
 }
 
-// uniqueConstraint is a declared unique constraint (Unique).
+// LiveUnique declares a unique constraint, as Unique does, that holds among
+// the live rows alone: a soft-deleted row's values of columns are free for
+// another row to take, and restoring a row whose values a live row has
+// taken since is a conflict. The table holds it as a unique index partial
+// on the deleted column being NULL:
+//
+//	CREATE UNIQUE INDEX widgets_name ON widgets (tenant_id, name) WHERE deleted_at IS NULL;
+//
+// Define refuses it on a resource without a deleted column (DeletedColumn),
+// whose every row is live, and refuses what it refuses of Unique. A foreign
+// key cannot reference a partial index, so no relation references it.
+func LiveUnique(name string, columns ...string) ResourceOption {
+	unique := func(c *resourceConfig) {
+		c.uniques = append(c.uniques, uniqueConstraint{name: name, columns: slices.Clone(columns), live: true})
+	}
+	return unique
+}
+
+// uniqueConstraint is a declared unique constraint (Unique, LiveUnique).
 type uniqueConstraint struct {
 	name    string
 	columns []string
+	// live is a constraint among the live rows alone (LiveUnique).
+	live bool
+}
+
+// option is the option that declares u, as an error names it.
+func (u uniqueConstraint) option() string {
+	if u.live {
+		return "LiveUnique"
+	}
+	return "Unique"
 }
 
 // uniqueConstraints are w's unique constraints as a resource's descriptor
-// declares them (backend.Resource.Unique).
-func (w writeDeclaration) uniqueConstraints() []backend.Unique {
+// declares them (backend.Resource.Unique), deleted being the resource's
+// deleted column, which a live constraint's index is partial on.
+func (w writeDeclaration) uniqueConstraints(deleted string) []backend.Unique {
 	if len(w.uniques) == 0 {
 		return nil
 	}
 	uniques := make([]backend.Unique, len(w.uniques))
 	for i, u := range w.uniques {
 		uniques[i] = backend.Unique{Name: u.name, Columns: slices.Clone(u.columns)}
+		if u.live {
+			uniques[i].LiveOn = deleted
+		}
 	}
 	return uniques
 }
@@ -665,10 +697,11 @@ func (r *declaration) serverMembers() map[string]string {
 	return members
 }
 
-// checkUniques checks the declared unique constraints against r's columns.
-// A violation is named by its constraint's columns where the database
-// reports no name (SQLite), so no two constraints, the key included, name
-// the same columns.
+// checkUniques checks the declared unique constraints against r's columns,
+// and a live one (LiveUnique) against its deleted column. A violation is
+// named by its constraint's columns where the database reports no name
+// (SQLite), so no two constraints, the key included, name the same
+// columns, live or not.
 func (r *declaration) checkUniques(decls []uniqueConstraint) ([]uniqueConstraint, error) {
 	names := map[string]bool{}
 	covered := map[string]string{}
@@ -676,16 +709,20 @@ func (r *declaration) checkUniques(decls []uniqueConstraint) ([]uniqueConstraint
 	covered[strings.Join(keyColumns, ",")] = ""
 	for _, u := range decls {
 		if !core.IsIdentifier(u.name) {
-			err := fmt.Errorf("Unique constraint name %q is not a SQL identifier", u.name)
+			err := fmt.Errorf("%s constraint name %q is not a SQL identifier", u.option(), u.name)
 			return nil, err
 		}
 		if names[u.name] {
-			err := fmt.Errorf("Unique constraint %q is declared twice", u.name)
+			err := fmt.Errorf("%s constraint %q is declared twice", u.option(), u.name)
 			return nil, err
 		}
 		names[u.name] = true
+		if u.live && r.deleted == "" {
+			err := fmt.Errorf("LiveUnique constraint %q: the resource declares no deleted column (DeletedColumn), so every row is live: declare it with Unique", u.name)
+			return nil, err
+		}
 		if len(u.columns) == 0 {
-			err := fmt.Errorf("Unique constraint %q names no column", u.name)
+			err := fmt.Errorf("%s constraint %q names no column", u.option(), u.name)
 			return nil, err
 		}
 		seen := map[string]bool{}
@@ -693,18 +730,18 @@ func (r *declaration) checkUniques(decls []uniqueConstraint) ([]uniqueConstraint
 			_, ok := r.tableColumns[column]
 			switch {
 			case !ok:
-				err := fmt.Errorf("Unique constraint %q: column %q is not a column of the resource", u.name, column)
+				err := fmt.Errorf("%s constraint %q: column %q is not a column of the resource", u.option(), u.name, column)
 				return nil, err
 			case seen[column]:
-				err := fmt.Errorf("Unique constraint %q names column %q twice", u.name, column)
+				err := fmt.Errorf("%s constraint %q names column %q twice", u.option(), u.name, column)
 				return nil, err
 			case r.computed(column):
-				err := fmt.Errorf("Unique constraint %q: column %q is computed (ReadExpr)", u.name, column)
+				err := fmt.Errorf("%s constraint %q: column %q is computed (ReadExpr)", u.option(), u.name, column)
 				return nil, err
 			}
 			t := r.storedTypeInfo(column)
 			if !core.IsKeyType(t.Type) {
-				err := fmt.Errorf("Unique constraint %q: column %q holds %s values; a unique constraint's columns hold scalars, which every provider compares alike", u.name, column, t.Type)
+				err := fmt.Errorf("%s constraint %q: column %q holds %s values; a unique constraint's columns hold scalars, which every provider compares alike", u.option(), u.name, column, t.Type)
 				return nil, err
 			}
 			seen[column] = true
@@ -714,7 +751,7 @@ func (r *declaration) checkUniques(decls []uniqueConstraint) ([]uniqueConstraint
 		other, taken := covered[signature]
 		switch {
 		case taken && other == "":
-			err := fmt.Errorf("Unique constraint %q names the key's columns, which the key holds unique already", u.name)
+			err := fmt.Errorf("%s constraint %q names the key's columns, which the key holds unique already", u.option(), u.name)
 			return nil, err
 		case taken:
 			err := fmt.Errorf("Unique constraints %q and %q name the same columns", other, u.name)

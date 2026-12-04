@@ -124,6 +124,12 @@ const (
 	// conflict with it, or with the key, reported alike by every provider,
 	// and its declaration checked against the catalog.
 	UniqueConstraints Capability = "Unique constraints and conflicts (`quarry.Unique`, `quarry.ErrConflict`)"
+	// LiveUniqueConstraints is a unique constraint among the live rows
+	// alone: a soft-deleted row's values free for another row, a restore
+	// that would duplicate a live row's refused, an upsert conflicting
+	// with live rows alone, and its partial index checked against the
+	// catalog.
+	LiveUniqueConstraints Capability = "Unique constraints among the live rows alone (`quarry.LiveUnique`)"
 	// References is a belongs-to's foreign key: a write naming no row of
 	// the target, or another tenant's, refused, and a hard delete of a row
 	// one names restricted, by the schema's foreign key on a SQL provider,
@@ -282,6 +288,7 @@ func capabilityTables() []capabilityTable {
 			{capability: Versions},
 			{capability: WriteLimits},
 			{capability: UniqueConstraints},
+			{capability: LiveUniqueConstraints},
 			{capability: References},
 		}...)},
 		{name: "capabilities-scopes", header: "Scope", rows: []capabilityRow{

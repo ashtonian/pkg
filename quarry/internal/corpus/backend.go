@@ -580,8 +580,9 @@ type sqlTable struct {
 	columns []sqlColumn
 	key     []string
 	// unique are the table's unique constraints, created on a SQL engine
-	// (CONSTRAINT name UNIQUE), held on Memory by the resources that
-	// declare them (quarry.Unique).
+	// (CONSTRAINT name UNIQUE, or a partial unique index for one among the
+	// live rows alone), held on Memory by the resources that declare them
+	// (quarry.Unique, quarry.LiveUnique).
 	unique []sqlUnique
 	// foreign are the table's foreign keys, created on a SQL engine
 	// (CONSTRAINT name FOREIGN KEY), whose ON DELETE the has-many
@@ -590,10 +591,13 @@ type sqlTable struct {
 	foreign []sqlForeign
 }
 
-// sqlUnique is a unique constraint of a fixture table.
+// sqlUnique is a unique constraint of a fixture table; liveOn is the
+// deleted column of one among the live rows alone, whose unique index is
+// partial on it being NULL.
 type sqlUnique struct {
 	name    string
 	columns []string
+	liveOn  string
 }
 
 // sqlForeign is a foreign key of a fixture table: its columns reference
@@ -731,7 +735,13 @@ func (b sqlBackend) create(t testing.TB, db *sql.DB, tables ...sqlTable) {
 		if len(table.key) > 0 {
 			defs = append(defs, "PRIMARY KEY ("+b.quoteIdents(table.key)+")")
 		}
+		var partial []string
 		for _, u := range table.unique {
+			if u.liveOn != "" {
+				partial = append(partial, "CREATE UNIQUE INDEX "+b.dialect.QuoteIdent(u.name)+" ON "+b.dialect.QuoteIdent(table.name)+
+					" ("+b.quoteIdents(u.columns)+") WHERE "+b.dialect.QuoteIdent(u.liveOn)+" IS NULL")
+				continue
+			}
 			defs = append(defs, "CONSTRAINT "+b.dialect.QuoteIdent(u.name)+" UNIQUE ("+b.quoteIdents(u.columns)+")")
 		}
 		for _, fk := range table.foreign {
@@ -743,6 +753,9 @@ func (b sqlBackend) create(t testing.TB, db *sql.DB, tables ...sqlTable) {
 			stmt += cockroachManualStatistics
 		}
 		dbtest.Exec(t, db, stmt)
+		for _, index := range partial {
+			dbtest.Exec(t, db, index)
+		}
 	}
 }
 

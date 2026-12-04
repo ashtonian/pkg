@@ -95,6 +95,7 @@ func sqlCases() []sqlCase {
 		{name: "CatalogCheck_ReadsOnlyWhatIsNew", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogIncremental},
 		{name: "CatalogCheck_RefusesWhatTheSchemaContradicts", only: []Kind{Postgres, Cockroach}, run: catalogRefusals},
 		{name: "CatalogCheck_RefusesAUniqueTheSchemaLacks", only: []Kind{SQLite, Postgres, Cockroach}, covers: []Capability{UniqueConstraints}, run: catalogUniqueRefusals},
+		{name: "CatalogCheck_MatchesALiveUniqueToItsPartialIndex", only: []Kind{SQLite, Postgres, Cockroach}, covers: []Capability{LiveUniqueConstraints}, run: catalogLiveUniques},
 		{name: "CatalogCheck_HoldsTheReferences", only: []Kind{SQLite, Postgres, Cockroach}, covers: []Capability{References}, run: catalogHoldsTheReferences},
 		{name: "CatalogCheck_RetriesAFailedRead", only: []Kind{Postgres, Cockroach}, run: catalogRetry},
 
@@ -110,6 +111,8 @@ func sqlCases() []sqlCase {
 
 		{name: "Create_ComposesTheRow", covers: []Capability{Creates, Lifecycle, Stamps, Tenants}, run: createComposesTheRow},
 		{name: "Create_Conflicts", covers: []Capability{UniqueConstraints}, run: createConflicts},
+		{name: "LiveUnique_ConflictsWithLiveRowsAlone", covers: []Capability{LiveUniqueConstraints, SoftDeletes, Restores}, run: liveUniqueConflicts},
+		{name: "LiveUnique_UpsertsConflictWithLiveRowsAlone", covers: []Capability{LiveUniqueConstraints, Upserts}, run: liveUniqueUpserts},
 		{name: "Create_GeneratesKeys", covers: []Capability{GeneratedKeys}, run: createGeneratesKeys},
 		{name: "Create_BindsEachResourcesDependencies", run: createBindsEachResourcesDependencies},
 		{name: "Create_HoldsThePolicy", covers: []Capability{CreatePolicies, Memberships}, run: createHoldsThePolicy},

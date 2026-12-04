@@ -437,11 +437,15 @@ type SchemaResponse struct {
 }
 
 // UniqueSchemaResponse is the JSON representation of a unique constraint
-// (Unique): its name, and the members a row holds its values in, in its
-// column order. The tenant column, which the scope fills, is none.
+// (Unique, LiveUnique): its name, and the members a row holds its values
+// in, in its column order. The tenant column, which the scope fills, is
+// none.
 type UniqueSchemaResponse struct {
 	Name   string   `json:"name"`
 	Fields []string `json:"fields"`
+	// Live marks a constraint among the live rows alone (LiveUnique): a
+	// soft-deleted row's values are free for another row to take.
+	Live bool `json:"live,omitempty"`
 }
 
 // WriteSchemaResponse is the JSON representation of a resource's
@@ -888,7 +892,7 @@ func (e registryEntry) uniqueResponses() []UniqueSchemaResponse {
 			}
 			fields = append(fields, member)
 		}
-		uniques[i] = UniqueSchemaResponse{Name: u.name, Fields: fields}
+		uniques[i] = UniqueSchemaResponse{Name: u.name, Fields: fields, Live: u.live}
 	}
 	return uniques
 }

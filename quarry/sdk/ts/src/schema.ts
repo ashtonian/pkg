@@ -99,6 +99,9 @@ export interface ResourceSchema {
 export interface UniqueSchema {
   name: string;
   fields: string[];
+  /** A constraint among the live rows alone: a soft-deleted row's values
+   *  are free for another row to take. Absent for one over every row. */
+  live?: boolean;
 }
 
 /** A resource's multi-row write bounds (mirrors Go quarry.WriteSchemaResponse). */

@@ -209,8 +209,9 @@ type rowMerge struct {
 // checkConflict resolves option, a create's OnConflict, refusing it
 // before any row is composed: an undeclared target, one no row's values
 // decide a conflict on or that reaches past the tenant
-// (checkConflictTarget), Revive without a deleted column, and a member
-// MergeMembers names that the resource lacks.
+// (checkConflictTarget), Revive without a deleted column or on a target
+// among the live rows alone (LiveUnique), which no deleted row conflicts
+// on, and a member MergeMembers names that the resource lacks.
 func (r *resourceCore) checkConflict(option conflictOption) (conflictTarget, error) {
 	target, err := r.conflictTarget(option.target)
 	if err != nil {
@@ -223,6 +224,11 @@ func (r *resourceCore) checkConflict(option conflictOption) (conflictTarget, err
 	resolution := option.resolution
 	if resolution.revive && r.deleted == "" {
 		err = fmt.Errorf("quarry: %s: Revive: the resource declares no deleted column (DeletedColumn): %w", r.table, ErrUnsupported)
+		return conflictTarget{}, err
+	}
+	liveTarget := target.unique != nil && target.unique.live
+	if resolution.revive && liveTarget {
+		err = fmt.Errorf("quarry: %s: Revive: conflict target %s holds among the live rows alone (LiveUnique), so no deleted row conflicts on it: %w", r.table, target.name, ErrUnsupported)
 		return conflictTarget{}, err
 	}
 	err = r.checkMergeMembers(resolution)
