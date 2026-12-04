@@ -1,8 +1,9 @@
 //go:build unit
 
-package quarry
+package quarry_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
 // maxStencilsPerRowType bounds the functions the compiler stencils for each
@@ -54,13 +57,15 @@ func TestStencilsPerRowType(t *testing.T) {
 // that carry type arguments.
 func stencilsIn(t *testing.T, pkg string) []string {
 	t.Helper()
-	list := exec.CommandContext(t.Context(), "go", "list", "-export", "-f", "{{.Export}}", pkg)
-	listed, err := list.Output()
-	require.NoError(t, err, "go list -export %s", pkg)
+	listed := quarrytest.GoOutput(t, "list", "-export", "-f", "{{.Export}}", pkg)
 	archive := strings.TrimSpace(string(listed))
 	require.NotEmpty(t, archive, "go list -export %s names no archive", pkg)
 	nm := exec.CommandContext(t.Context(), "go", "tool", "nm", archive)
 	symbols, err := nm.Output()
+	exitErr, exited := errors.AsType[*exec.ExitError](err)
+	if exited {
+		t.Fatalf("go tool nm %s: %v: %s", archive, err, exitErr.Stderr)
+	}
 	require.NoError(t, err, "go tool nm %s", archive)
 	const module = "github.com/ashtonian/pkg/quarry"
 	const probe = module + "/internal/stencilprobe"
