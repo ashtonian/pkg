@@ -1,47 +1,47 @@
-# Mapping from PostgREST, django-filter and ent
+# Mapping from PostgREST, django-filter, ent and sqlc
 
 [Package overview](../README.md)
 
-This page maps quarry's request grammar onto three tools a reader may already know: its filter operators, flat parameters, list parameters, sorting, keyset paging, relation predicates and patches. The three are different kinds of tool. PostgREST serves a PostgreSQL schema over HTTP with a URL grammar of its own. django-filter turns query parameters into Django ORM lookups, and Django REST framework (DRF), its usual companion, supplies the ordering, search and pagination django-filter leaves out, so this page cites DRF where django-filter has no counterpart. ent is a Go ORM: its predicates and builders are Go code, not a wire format.
+This page maps quarry's request grammar onto four tools a reader may already know: its filter operators, flat parameters, list parameters, sorting, keyset paging, relation predicates and patches. The four are different kinds of tool. PostgREST serves a PostgreSQL schema over HTTP with a URL grammar of its own. django-filter turns query parameters into Django ORM lookups, and Django REST framework (DRF), its usual companion, supplies the ordering, search and pagination django-filter leaves out, so this page cites DRF where django-filter has no counterpart. ent is a Go ORM: its predicates and builders are Go code, not a wire format. sqlc generates Go from SQL written in advance: a query's conditions, order and page are fixed when its code is generated, so a condition a client chooses at run time takes a query per choice or one of the workarounds [sqlc and quarry](sqlc.md#mapping-sqlcs-workarounds) maps. Its requests for dynamic queries ([sqlc#3414](https://github.com/sqlc-dev/sqlc/issues/3414)) and a dynamic `ORDER BY` ([sqlc#2061](https://github.com/sqlc-dev/sqlc/issues/2061)) are open.
 
-Every cell about another tool comes from the [sources](#sources) at the end: the PostgREST 16 documentation, django-filter 26.2 over Django 6.1's lookups, DRF 3.18 and ent v0.14.6. A dash means those sources show no counterpart, not that custom code (a PostgREST function, a django-filter `method`, an ent `sql.P` predicate) cannot build one. The quarry side is the code's: [filter grammar](queries.md#filter-grammar), [HTTP contract](http-errors.md#request-parameters), [relations](relations.md) and [patches](patches.md) hold the full rules.
+Every cell about another tool comes from the [sources](#sources) at the end: the PostgREST 16 documentation, django-filter 26.2 over Django 6.1's lookups, DRF 3.18, ent v0.14.6 and sqlc v1.31.1. A sqlc cell is the SQL a fixed query carries, on PostgreSQL unless it names another engine, `@f` being sqlc's shorthand for the parameter `sqlc.arg(f)`; sqlc v1.31.1 generated code for each. A dash means those sources show no counterpart, not that custom code (a PostgREST function, a django-filter `method`, an ent `sql.P` predicate) cannot build one. The quarry side is the code's: [filter grammar](queries.md#filter-grammar), [HTTP contract](http-errors.md#request-parameters), [relations](relations.md) and [patches](patches.md) hold the full rules.
 
 ## Filter operators
 
-A quarry operator is a JSON key in the `filter` document (`{"price":{"$gte":10}}`) or, for most comparisons, a flat query parameter (`price_gte=10`); both compile to the same filter. In the flat column `f` stands for any filterable field. PostgREST writes the operator in the value (`price=gte.10`), django-filter in the parameter name after a double underscore (`price__gte=10`, one filter per lookup the `FilterSet` declares), and ent as a generated Go predicate (`user.AgeGTE(10)`). The ent cells use the names ent generates: for its `start` example's `User`, with `Name` and `Age` fields and a `Cars` edge, and for the predicates guide's `Pet` and its `Owner` edge.
+A quarry operator is a JSON key in the `filter` document (`{"price":{"$gte":10}}`) or, for most comparisons, a flat query parameter (`price_gte=10`); both compile to the same filter. In the flat column `f` stands for any filterable field. PostgREST writes the operator in the value (`price=gte.10`), django-filter in the parameter name after a double underscore (`price__gte=10`, one filter per lookup the `FilterSet` declares), ent as a generated Go predicate (`user.AgeGTE(10)`), and sqlc in a fixed query's SQL (`price >= @price`). The ent cells use the names ent generates: for its `start` example's `User`, with `Name` and `Age` fields and a `Cars` edge, and for the predicates guide's `Pet` and its `Owner` edge.
 
 A row is every operator the grammar reads: those a field may declare (`filter.Operators`, by type `filter.OperatorsFor`) and the relation predicates and logical operators. `TestDocTables` renders the first two columns from the code, so an operator added to the grammar adds a row whose other cells must be written before the test passes.
 
 <!-- BEGIN rendered mapping-operators: edit the code, then go test -tags=unit -run TestDocTables -update -->
 
-| Operator | Flat parameter | PostgREST | django-filter | ent |
-|---|---|---|---|---|
-| `$eq` | `f` | `f=eq.v` | `exact`, the default: `f=v` (`exact` is never added to the name) | `user.NameEQ(v)`, or `user.Name(v)` |
-| `$ne` | `f_ne` | `f=neq.v` | `exact` with `exclude=True` | `user.NameNEQ(v)` |
-| `$gt` | `f_gt` | `f=gt.v` | `gt`: `f__gt=v` | `user.AgeGT(v)` |
-| `$gte` | `f_gte` | `f=gte.v` | `gte`: `f__gte=v`; `range` for both bounds, inclusive | `user.AgeGTE(v)` |
-| `$lt` | `f_lt` | `f=lt.v` | `lt`: `f__lt=v` | `user.AgeLT(v)` |
-| `$lte` | `f_lte` | `f=lte.v` | `lte`: `f__lte=v` | `user.AgeLTE(v)` |
-| `$in` | `f_in` | `f=in.(a,b)` | `in` through a `BaseInFilter`: `f__in=a,b` | `user.NameIn(a, b)` |
-| `$nin` | `f_nin` | `f=not.in.(a,b)` | `in` with `exclude=True` | `user.NameNotIn(a, b)` |
-| `$like` | `f_like` | `f=like.a*`, `*` standing for `%` | — (no pattern lookup): `startswith`, `endswith`, `contains`, or `regex` | `sql.Like` in a custom predicate; `user.NameHasPrefix`, `user.NameHasSuffix`, `user.NameContains` |
-| `$ilike` | `f_ilike` | `f=ilike.a*` | `istartswith`, `iendswith`, `icontains`, `iexact`, or `iregex` | `user.NameEqualFold`, `user.NameContainsFold` |
-| `$contains` | `f_contains` | string: `f=like.*x*`; otherwise `cs` (`@>`): `f=cs.{a,b}` on an array | string: `contains`; `JSONField` and PostgreSQL's `ArrayField`: `contains` (`@>`) | string: `user.NameContains(x)`; JSON: `sqljson.ValueContains` |
-| `$has_key` | — | — (the operator table has no `?`) | `JSONField`'s `has_key`; also `has_keys`, `has_any_keys` | `sqljson.HasKey` |
-| `$null` | `f_null` | `f=is.null` | `isnull` through a `BooleanFilter`: `f__isnull=true` | `user.NameIsNil()`, on an optional field |
-| `$not_null` | `f_not_null` | `f=is.not_null`, or `f=not.is.null` | `f__isnull=false` | `user.NameNotNil()` |
-| `$exists` | — | `$exists: true` is `is.not_null`, `false` is `is.null` | `isnull`, reversed | `NotNil` / `IsNil` |
-| `$near` | — | — (no geo operator) | GeoDjango `dwithin` or `distance_lte` | — |
-| `$within` | — | — | GeoDjango `coveredby`, which counts the boundary as quarry does; `within` | — |
-| `$intersects` | — | — | GeoDjango `intersects` | — |
-| `$some` | — | array: `f=ov.{a,b}` is `{"$some":{"$in":["a","b"]}}`; relation: an embed with filters, made `!inner` or tested `r=not.is.null` | relation: a lookup through it, `r__field=v`; array: `ArrayField`'s `overlap` | relation: `user.HasCarsWith(…)`; array elements: — |
-| `$none` | — | relation: `r=is.null` on an embed with filters, an anti-join | relation: `exclude=True` on a lookup through it | `user.Not(user.HasCarsWith(…))` |
-| `$every` | — | — | — | — |
-| `$is` | — | to-one: an `!inner` embed with filters | a lookup through the foreign key: `fk__field=v` | `pet.HasOwnerWith(user.Name(v))` |
-| `$is_not` | — | to-one: `r=is.null` on an embed | `exclude=True` on that lookup | `pet.Not(pet.HasOwnerWith(…))` |
-| `$and` | — | separate parameters, or `and=(…)` | separate filters, applied one after another | `user.And(…)` |
-| `$or` | — | `or=(age.lt.18,age.gt.21)`; across relations, `not.is.null` / `is.null` of filtered embeds inside it, an aliased embed per set of conditions | — on the wire: OR-ed `Q` objects in a filter's `method`; a `MultipleChoiceFilter` ORs its choices unless `conjoined=True` | `user.Or(…)` |
-| `$not` | — | `not.` before any operator, `not.and=(…)` | `exclude=True`; a negated `Q` in a `method` | `user.Not(…)` |
+| Operator | Flat parameter | PostgREST | django-filter | ent | sqlc |
+|---|---|---|---|---|---|
+| `$eq` | `f` | `f=eq.v` | `exact`, the default: `f=v` (`exact` is never added to the name) | `user.NameEQ(v)`, or `user.Name(v)` | `f = @f` in the query's `WHERE` |
+| `$ne` | `f_ne` | `f=neq.v` | `exact` with `exclude=True` | `user.NameNEQ(v)` | `f <> @f` |
+| `$gt` | `f_gt` | `f=gt.v` | `gt`: `f__gt=v` | `user.AgeGT(v)` | `f > @f` |
+| `$gte` | `f_gte` | `f=gte.v` | `gte`: `f__gte=v`; `range` for both bounds, inclusive | `user.AgeGTE(v)` | `f >= @f` |
+| `$lt` | `f_lt` | `f=lt.v` | `lt`: `f__lt=v` | `user.AgeLT(v)` | `f < @f` |
+| `$lte` | `f_lte` | `f=lte.v` | `lte`: `f__lte=v` | `user.AgeLTE(v)` | `f <= @f` |
+| `$in` | `f_in` | `f=in.(a,b)` | `in` through a `BaseInFilter`: `f__in=a,b` | `user.NameIn(a, b)` | PostgreSQL: `f = ANY(@fs::text[])`; SQLite and MySQL: `f IN (sqlc.slice('fs'))`, its text rewritten on each call with one `?` per element |
+| `$nin` | `f_nin` | `f=not.in.(a,b)` | `in` with `exclude=True` | `user.NameNotIn(a, b)` | `NOT (f = ANY(@fs::text[]))`; `f NOT IN (sqlc.slice('fs'))`, which matches no row for an empty list (`NOT IN (NULL)`) |
+| `$like` | `f_like` | `f=like.a*`, `*` standing for `%` | — (no pattern lookup): `startswith`, `endswith`, `contains`, or `regex` | `sql.Like` in a custom predicate; `user.NameHasPrefix`, `user.NameHasSuffix`, `user.NameContains` | `f LIKE @pattern` |
+| `$ilike` | `f_ilike` | `f=ilike.a*` | `istartswith`, `iendswith`, `icontains`, `iexact`, or `iregex` | `user.NameEqualFold`, `user.NameContainsFold` | `f ILIKE @pattern` (PostgreSQL) |
+| `$contains` | `f_contains` | string: `f=like.*x*`; otherwise `cs` (`@>`): `f=cs.{a,b}` on an array | string: `contains`; `JSONField` and PostgreSQL's `ArrayField`: `contains` (`@>`) | string: `user.NameContains(x)`; JSON: `sqljson.ValueContains` | string: `strpos(f, @part) > 0`; array: `f @> @fs::text[]`; jsonb: `f @> @doc::jsonb` |
+| `$has_key` | — | — (the operator table has no `?`) | `JSONField`'s `has_key`; also `has_keys`, `has_any_keys` | `sqljson.HasKey` | `f ? @key::text` on jsonb |
+| `$null` | `f_null` | `f=is.null` | `isnull` through a `BooleanFilter`: `f__isnull=true` | `user.NameIsNil()`, on an optional field | `f IS NULL` |
+| `$not_null` | `f_not_null` | `f=is.not_null`, or `f=not.is.null` | `f__isnull=false` | `user.NameNotNil()` | `f IS NOT NULL` |
+| `$exists` | — | `$exists: true` is `is.not_null`, `false` is `is.null` | `isnull`, reversed | `NotNil` / `IsNil` | `IS NOT NULL` / `IS NULL` |
+| `$near` | — | — (no geo operator) | GeoDjango `dwithin` or `distance_lte` | — | PostGIS: `ST_DWithin(f, @point::geography, @meters::float8)`, the geography parameter an `interface{}` until an override types it |
+| `$within` | — | — | GeoDjango `coveredby`, which counts the boundary as quarry does; `within` | — | PostGIS: `ST_CoveredBy(f, @area::geography)` |
+| `$intersects` | — | — | GeoDjango `intersects` | — | PostGIS: `ST_Intersects(f, @shape::geography)` |
+| `$some` | — | array: `f=ov.{a,b}` is `{"$some":{"$in":["a","b"]}}`; relation: an embed with filters, made `!inner` or tested `r=not.is.null` | relation: a lookup through it, `r__field=v`; array: `ArrayField`'s `overlap` | relation: `user.HasCarsWith(…)`; array elements: — | relation: `EXISTS (SELECT 1 FROM r WHERE r.owner_id = t.id AND …)`; array: `@v::text = ANY(f)`, and overlap `f && @fs::text[]`; another element condition takes `unnest(f)`, whose column sqlc's analyzer reports missing |
+| `$none` | — | relation: `r=is.null` on an embed with filters, an anti-join | relation: `exclude=True` on a lookup through it | `user.Not(user.HasCarsWith(…))` | relation: `NOT EXISTS (…)` |
+| `$every` | — | — | — | — | relation: `NOT EXISTS (… AND (…) IS NOT TRUE)`, so a row whose condition is unknown fails it |
+| `$is` | — | to-one: an `!inner` embed with filters | a lookup through the foreign key: `fk__field=v` | `pet.HasOwnerWith(user.Name(v))` | to-one: `EXISTS` on the owner's key, or a `JOIN` |
+| `$is_not` | — | to-one: `r=is.null` on an embed | `exclude=True` on that lookup | `pet.Not(pet.HasOwnerWith(…))` | to-one: `NOT EXISTS` on the owner's key |
+| `$and` | — | separate parameters, or `and=(…)` | separate filters, applied one after another | `user.And(…)` | `AND` |
+| `$or` | — | `or=(age.lt.18,age.gt.21)`; across relations, `not.is.null` / `is.null` of filtered embeds inside it, an aliased embed per set of conditions | — on the wire: OR-ed `Q` objects in a filter's `method`; a `MultipleChoiceFilter` ORs its choices unless `conjoined=True` | `user.Or(…)` | `OR` |
+| `$not` | — | `not.` before any operator, `not.and=(…)` | `exclude=True`; a negated `Q` in a `method` | `user.Not(…)` | `NOT (…)` |
 
 <!-- END rendered mapping-operators -->
 
@@ -55,7 +55,7 @@ A flat parameter is a field's name, alone for `$eq` or followed by the operator'
 - A field whose own name ends like a suffix (`email_like`) is that field; the exact name wins.
 - The flat form has no `$or`, `$not`, `$some`, `$none`, `$every`, `$is`, `$is_not`, `$has_key`, `$exists` or geo operator; those take the `filter` document. A relation field takes its key comparisons flat (`commands=c1`).
 
-PostgREST's form is the nearest: one parameter per condition. django-filter names each lookup in the parameter (`price__gte`) and reads only the filters its `FilterSet` declares; it treats an empty value as no filter. ent has no wire form.
+PostgREST's form is the nearest: one parameter per condition. django-filter names each lookup in the parameter (`price__gte`) and reads only the filters its `FilterSet` declares; it treats an empty value as no filter. ent and sqlc have no wire form.
 
 ## Semantics that differ
 
@@ -79,19 +79,19 @@ A list endpoint reads the `filter.Param*` parameters ([request parameters](http-
 
 <!-- BEGIN rendered mapping-list-parameters: edit the code, then go test -tags=unit -run TestDocTables -update -->
 
-| Parameter | PostgREST | django-filter and DRF | ent |
-|---|---|---|---|
-| `filter` | — : a parameter per condition, with `or=(…)` and `and=(…)` for logic | — : a parameter per declared filter | predicates in Go: `Query().Where(…)` |
-| `sort` | `order=f.desc,g`, with `nullsfirst` / `nullslast` | DRF's `OrderingFilter`: `ordering=-f,g`; django-filter's `OrderingFilter`, CSV, named by the attribute it is declared as | `Order(ent.Asc(user.FieldName))`, `Order(user.ByName(sql.OrderDesc()))` |
-| `cursor` | — : `limit` and `offset`, or a `Range` header | DRF's `CursorPagination` (`cursor_query_param`) | — : `Limit` and `Offset`; the entgql extension's Relay `after` / `before` |
-| `page_size` | `limit=n`, or `Range: 0-19` with `Range-Unit: items` | DRF's `page_size_query_param` (off unless set), or `limit` under `LimitOffsetPagination` | `Limit(n)`; entgql `first` / `last` |
-| `include_total` | `Prefer: count=exact`, `planned` or `estimated`; the total follows the `/` of `Content-Range` | DRF's page-number and limit-offset pages carry `count` | `Count(ctx)`, a query of its own |
-| `include_deleted` | — | — | — |
-| `search` | `fts`, `plfts` (`plainto_tsquery`, quarry's `SearchLanguage` search), `phfts` or `wfts` on a `tsvector` column, with a language: `fts(french)` | DRF's `SearchFilter`: `search=` (renamed by `SEARCH_PARAM`), `icontains` by default, every term required | — : a custom predicate |
-| `facets` | aggregates, disabled by default (`db-aggregates-enabled`): `select=count(),category` groups by `category` | — | `GroupBy(user.FieldName).Aggregate(ent.Count())` |
-| `fields` | `select=first_name,age`, which narrows the query and can rename and cast | — | `Select(pet.FieldName)` |
-| `include` | embedding, `select=*,actors(*)`: the related rows themselves | — | eager loading, `With<Edge>(…)`: one more query per edge |
-| `expand` | embedding with its own columns and limit: `select=*,actors(name)&actors.limit=20` | nested serializers or `Meta.depth`, with `prefetch_related` a query per relation; `expand=` is the third-party drf-flex-fields | eager loading with a column list, `With<Edge>(func(q) { q.Select(…) })`; a `Limit` there limits the edge's one query, not each owner |
+| Parameter | PostgREST | django-filter and DRF | ent | sqlc |
+|---|---|---|---|---|
+| `filter` | — : a parameter per condition, with `or=(…)` and `and=(…)` for logic | — : a parameter per declared filter | predicates in Go: `Query().Where(…)` | — : the `WHERE` clause is fixed; an optional condition takes `(sqlc.narg('f')::text IS NULL OR f = sqlc.narg('f'))`, one per field and operator ([sqlc#3414](https://github.com/sqlc-dev/sqlc/issues/3414), open) |
+| `sort` | `order=f.desc,g`, with `nullsfirst` / `nullslast` | DRF's `OrderingFilter`: `ordering=-f,g`; django-filter's `OrderingFilter`, CSV, named by the attribute it is declared as | `Order(ent.Asc(user.FieldName))`, `Order(user.ByName(sql.OrderDesc()))` | — : `ORDER BY` is fixed; `CASE WHEN @asc::bool THEN f END ASC, CASE WHEN NOT @asc::bool THEN f END DESC` per sortable field ([sqlc#2061](https://github.com/sqlc-dev/sqlc/issues/2061), open) |
+| `cursor` | — : `limit` and `offset`, or a `Range` header | DRF's `CursorPagination` (`cursor_query_param`) | — : `Limit` and `Offset`; the entgql extension's Relay `after` / `before` | — : a keyset predicate written for one order, `(f, id) > (@f::bigint, @id::text)`, with its `ORDER BY` and `LIMIT` |
+| `page_size` | `limit=n`, or `Range: 0-19` with `Range-Unit: items` | DRF's `page_size_query_param` (off unless set), or `limit` under `LimitOffsetPagination` | `Limit(n)`; entgql `first` / `last` | `LIMIT @page_size` |
+| `include_total` | `Prefer: count=exact`, `planned` or `estimated`; the total follows the `/` of `Content-Range` | DRF's page-number and limit-offset pages carry `count` | `Count(ctx)`, a query of its own | a `count(*)` query of its own (`:one`), repeating the filter |
+| `include_deleted` | — | — | — | — : `deleted_at IS NULL` written into each query |
+| `search` | `fts`, `plfts` (`plainto_tsquery`, quarry's `SearchLanguage` search), `phfts` or `wfts` on a `tsvector` column, with a language: `fts(french)` | DRF's `SearchFilter`: `search=` (renamed by `SEARCH_PARAM`), `icontains` by default, every term required | — : a custom predicate | `doc @@ plainto_tsquery('english', @query)` on a `tsvector` column |
+| `facets` | aggregates, disabled by default (`db-aggregates-enabled`): `select=count(),category` groups by `category` | — | `GroupBy(user.FieldName).Aggregate(ent.Count())` | a `GROUP BY` query with `count(*)` per facet |
+| `fields` | `select=first_name,age`, which narrows the query and can rename and cast | — | `Select(pet.FieldName)` | — : a query's select list is fixed, each list generating a row struct of its own |
+| `include` | embedding, `select=*,actors(*)`: the related rows themselves | — | eager loading, `With<Edge>(…)`: one more query per edge | a query of the page's related keys: `product_id = ANY(@product_ids::text[])` |
+| `expand` | embedding with its own columns and limit: `select=*,actors(name)&actors.limit=20` | nested serializers or `Meta.depth`, with `prefetch_related` a query per relation; `expand=` is the third-party drf-flex-fields | eager loading with a column list, `With<Edge>(func(q) { q.Select(…) })`; a `Limit` there limits the edge's one query, not each owner | `sqlc.embed(reviews)` in a `JOIN`: the related model in each result row, a row per pair; or a query of the related rows by the page's keys |
 
 <!-- END rendered mapping-list-parameters -->
 
@@ -109,37 +109,37 @@ What quarry does with each, where it differs:
 
 `sort=-price,name`: comma-separated fields, `-` for descending, `+` or nothing for ascending. A field must be tagged `quarry:"sort"` (E2079 otherwise) and named once (E2079 for a second mention), and a sort names at most `SortSchema.MaxFields` fields, 3 by default (E2081); blank items (`sort=a,,b`) name nothing and count toward no limit. Without `sort`, or with one naming no field (`sort=,`), the field tagged `sort_default` orders the list. The key's columns the sort does not name are appended, so every sort is a total order a cursor can resume.
 
-| | quarry | PostgREST | DRF / django-filter | ent |
-|---|---|---|---|---|
-| Syntax | `sort=-price,name` | `order=price.desc,name` | `ordering=-price,name` | `Order(user.ByAge(sql.OrderDesc()), user.ByName())` |
-| NULLs | Fixed: greatest, so last ascending and first descending | `nullsfirst` / `nullslast` per column | — | `sql.OrderNullsFirst()` |
-| Strings | By code point on every backend | The column's collation | The column's collation | The column's collation |
-| Related rows | A relation field is not sortable | A to-one embed's column: `order=directors(last_name).desc` | — | An edge's field or count: `post.ByAuthorField(user.FieldName)`, `user.ByPostsCount()` |
-| JSON members | A declared path tagged `sort` | `order=json_data->>age.desc` | — | — |
+| | quarry | PostgREST | DRF / django-filter | ent | sqlc |
+|---|---|---|---|---|---|
+| Syntax | `sort=-price,name` | `order=price.desc,name` | `ordering=-price,name` | `Order(user.ByAge(sql.OrderDesc()), user.ByName())` | `ORDER BY price DESC, name`, fixed per query |
+| NULLs | Fixed: greatest, so last ascending and first descending | `nullsfirst` / `nullslast` per column | — | `sql.OrderNullsFirst()` | `NULLS FIRST` / `NULLS LAST`, fixed per query |
+| Strings | By code point on every backend | The column's collation | The column's collation | The column's collation | The column's collation |
+| Related rows | A relation field is not sortable | A to-one embed's column: `order=directors(last_name).desc` | — | An edge's field or count: `post.ByAuthorField(user.FieldName)`, `user.ByPostsCount()` | A joined table's column |
+| JSON members | A declared path tagged `sort` | `order=json_data->>age.desc` | — | — | `ORDER BY attrs->>'age'` |
 
 ## Paging
 
 quarry pages by keyset only. `page_size` sets the page (the resource's default, 50 unless `quarry.PageSize` says otherwise; a size above its maximum, 1000 by default, is clamped; zero, a negative or a non-integer is E2067). Each page's `page_info` carries `start_cursor` and `end_cursor` toward the pages that exist, with `has_prev_page` and `has_next_page`, and `cursor` takes either one back. The next page seeks past the last row's key rather than counting rows, so with an index on the sort's columns it costs the same at any depth, and rows inserted or deleted before the cursor neither repeat nor skip a row. A cursor is opaque, capped at 4 KiB, and refused with E2082 under another sort, key or release generation ([lists and keyset pagination](queries.md#lists-and-keyset-pagination)). There is no offset, page number or `Range`: `offset` and `limit` are E2071 like any unknown parameter.
 
-| | quarry | PostgREST | DRF | ent |
-|---|---|---|---|---|
-| Offset | — | `limit` / `offset`, `Range: 10-` | `LimitOffsetPagination`, `PageNumberPagination` | `Limit`, `Offset` |
-| Cursor | Keyset under any allowed sort, both directions | — | `CursorPagination`: an opaque cursor, forward and reverse only, needing a unique, unchanging ordering (`-created` by default) | entgql's Relay connections |
-| Page size | `page_size`, clamped to the maximum | `limit`, or the `Range` header; the server may return fewer | `page_size_query_param`, `max_page_size` | `Limit` |
-| Total | `include_total=exact` or `estimated` | `Prefer: count=exact`, `planned` or `estimated` in `Content-Range` | `count` on page-number and limit-offset pages | `Count` |
+| | quarry | PostgREST | DRF | ent | sqlc |
+|---|---|---|---|---|---|
+| Offset | — | `limit` / `offset`, `Range: 10-` | `LimitOffsetPagination`, `PageNumberPagination` | `Limit`, `Offset` | `LIMIT @page_size OFFSET @skip` |
+| Cursor | Keyset under any allowed sort, both directions | — | `CursorPagination`: an opaque cursor, forward and reverse only, needing a unique, unchanging ordering (`-created` by default) | entgql's Relay connections | — : a keyset predicate written for one order |
+| Page size | `page_size`, clamped to the maximum | `limit`, or the `Range` header; the server may return fewer | `page_size_query_param`, `max_page_size` | `Limit` | `LIMIT @page_size` |
+| Total | `include_total=exact` or `estimated` | `Prefer: count=exact`, `planned` or `estimated` in `Content-Range` | `count` on page-number and limit-offset pages | `Count` | A `count(*)` query of its own |
 
 ## Relations
 
 quarry filters by related rows through relations a model declares over definitions (`quarry.Related` with `HasMany`, `BelongsTo` or `ManyToMany`), or pair tables a `relation:"…"` tag declares ([relations](relations.md), [pair tables](pair-tables.md)). Each predicate compiles to one correlated `EXISTS` / `NOT EXISTS`, so a row matches once however many related rows it has, and related rows are held to the request's tenant and live rows.
 
-| Request | quarry | PostgREST | django-filter | ent |
-|---|---|---|---|---|
-| A related row matches every condition | `{"commands":{"$some":{"status":"pending","attempts":{"$gt":2}}}}` | `select=*,commands()&commands.status=eq.pending&commands.attempts=gt.2&commands=not.is.null`, or the embed `!inner` | Both lookups in one filter's `filter()` call, through a `method` | `HasCommandsWith(command.Status("pending"), command.AttemptsGT(2))` |
-| Every related row matches | `{"commands":{"$every":{"status":"done"}}}`, a command its filter is unknown on failing it | — | — | — |
-| No related row matches | `{"commands":{"$none":{"status":"failed"}}}` | The same filtered embed tested `commands=is.null` | `exclude=True`, whose conditions need not hold for one row | `Not(HasCommandsWith(…))` |
-| Has any / has none | `{"commands":{"$null":false}}` / `{"commands":{"$null":true}}` | `commands=not.is.null` / `commands=is.null` | `commands__isnull=false` / `true` | `HasCommands()` / `Not(HasCommands())` |
-| A related key | `{"commands":"c1"}`, flat `commands=c1`, `$in`, `$ne`, `$nin` | `commands.id=eq.c1` on an `!inner` embed | `commands=c1` (`ModelMultipleChoiceFilter`) | `HasCommandsWith(command.ID(c1))` |
-| OR across relations | `{"$or":[{"tags":"red"},{"commands":{"$some":{…}}}]}` | `or=(tags.not.is.null,commands.not.is.null)` over filtered empty embeds | A `method` | `Or(HasTagsWith(…), HasCommandsWith(…))` |
+| Request | quarry | PostgREST | django-filter | ent | sqlc |
+|---|---|---|---|---|---|
+| A related row matches every condition | `{"commands":{"$some":{"status":"pending","attempts":{"$gt":2}}}}` | `select=*,commands()&commands.status=eq.pending&commands.attempts=gt.2&commands=not.is.null`, or the embed `!inner` | Both lookups in one filter's `filter()` call, through a `method` | `HasCommandsWith(command.Status("pending"), command.AttemptsGT(2))` | `EXISTS (SELECT 1 FROM commands c WHERE c.device_id = d.id AND c.status = 'pending' AND c.attempts > 2)` |
+| Every related row matches | `{"commands":{"$every":{"status":"done"}}}`, a command its filter is unknown on failing it | — | — | — | `NOT EXISTS (… AND (c.status = 'done') IS NOT TRUE)` |
+| No related row matches | `{"commands":{"$none":{"status":"failed"}}}` | The same filtered embed tested `commands=is.null` | `exclude=True`, whose conditions need not hold for one row | `Not(HasCommandsWith(…))` | `NOT EXISTS (…)` of the filtered subquery |
+| Has any / has none | `{"commands":{"$null":false}}` / `{"commands":{"$null":true}}` | `commands=not.is.null` / `commands=is.null` | `commands__isnull=false` / `true` | `HasCommands()` / `Not(HasCommands())` | `EXISTS` / `NOT EXISTS` of the related rows |
+| A related key | `{"commands":"c1"}`, flat `commands=c1`, `$in`, `$ne`, `$nin` | `commands.id=eq.c1` on an `!inner` embed | `commands=c1` (`ModelMultipleChoiceFilter`) | `HasCommandsWith(command.ID(c1))` | `EXISTS (… AND c.id = @id)` |
+| OR across relations | `{"$or":[{"tags":"red"},{"commands":{"$some":{…}}}]}` | `or=(tags.not.is.null,commands.not.is.null)` over filtered empty embeds | A `method` | `Or(HasTagsWith(…), HasCommandsWith(…))` | `EXISTS (…) OR EXISTS (…)` |
 
 quarry allows two levels (`devices → commands → receipts`, E2074 beyond) and 8 relation predicates per filter (E2089 beyond). A relation predicate's cost (8 indexed, 80 not) counts against `MaxCost`. Related rows come back as keys (`include`) or, one hop from the page and capped per owner and per page, as rows beside the page's own (`expand`); deeper rows are read through the target's own list.
 
@@ -149,33 +149,33 @@ A quarry patch is RFC 7396 JSON Merge Patch (`application/merge-patch+json`, or 
 
 <!-- BEGIN rendered mapping-patch-operations: edit the code, then go test -tags=unit -run TestDocTables -update -->
 
-| Operation | quarry | PostgREST | DRF | ent |
-|---|---|---|---|---|
-| `add` | A field: sets it, as `replace` does. A document member under a declared pattern (`/attrs/*`): sets the member, siblings kept; its parent must be an object. A native array's end (`/tags/-`) under a declared element path (`/tags/*`): appends, as `array_append` does. A `Writable()` relation: adds keys | — : a `PATCH` body sets whole columns | — : a partial update sets whole fields | An edge: `AddGroups(g1, g2)` |
-| `remove` | A field: NULL, or a slice's or map's empty value; a nullable field only. A document member: deletes it, and it must exist. A relation: removes keys | — : a `PATCH` body sets whole columns | — : a partial update sets whole fields | A field: `ClearPhone()`; an edge: `RemoveGroup(g2)` |
-| `replace` | Sets a field, an existing document member, or a relation's whole set | A `PATCH` body | `partial=True`: the fields given | `SetAge(30)` |
-| `move` | Applies to a Go value (`ApplyValidatedPatch`); E2070 in SQL | — | — | — |
-| `copy` | Applies to a Go value; E2070 in SQL | — | — | — |
-| `test` | Applies to a Go value; E2068 in SQL, where the update's target or policy is the condition (`quarry.ByFilter`, `RowUpdate.Policy`) | The `PATCH`'s filters | — | `.Where(todo.Version(v))` on an update of one row; a failed condition is `ent.IsNotFound` |
-| `array_append` | Appends one element to a native array in one statement, a missing or NULL array starting empty; an `add` at the array's end (`/tags/-`) is the same append | — | — | `AppendInts([]int{1})`, on a JSON array field |
+| Operation | quarry | PostgREST | DRF | ent | sqlc |
+|---|---|---|---|---|---|
+| `add` | A field: sets it, as `replace` does. A document member under a declared pattern (`/attrs/*`): sets the member, siblings kept; its parent must be an object. A native array's end (`/tags/-`) under a declared element path (`/tags/*`): appends, as `array_append` does. A `Writable()` relation: adds keys | — : a `PATCH` body sets whole columns | — : a partial update sets whole fields | An edge: `AddGroups(g1, g2)` | A field: `SET f = @f`. A document member: `jsonb_set(f, ARRAY[@member::text], @value::jsonb)`. An array's end: `array_append(f, @v)`. Each in a query of its own, or behind a per-column flag |
+| `remove` | A field: NULL, or a slice's or map's empty value; a nullable field only. A document member: deletes it, and it must exist. A relation: removes keys | — : a `PATCH` body sets whole columns | — : a partial update sets whole fields | A field: `ClearPhone()`; an edge: `RemoveGroup(g2)` | A field: `SET f = NULL` in a query of its own, since `coalesce(sqlc.narg('f'), f)` reads NULL as keep. A document member: `f - @member::text`. A relation: a `DELETE` of the pair row |
+| `replace` | Sets a field, an existing document member, or a relation's whole set | A `PATCH` body | `partial=True`: the fields given | `SetAge(30)` | `SET f = @f`; for a partial update, per column, `coalesce(sqlc.narg('f'), f)` or `CASE WHEN @set_f::bool THEN @f ELSE f END` |
+| `move` | Applies to a Go value (`ApplyValidatedPatch`); E2070 in SQL | — | — | — | — |
+| `copy` | Applies to a Go value; E2070 in SQL | — | — | — | — |
+| `test` | Applies to a Go value; E2068 in SQL, where the update's target or policy is the condition (`quarry.ByFilter`, `RowUpdate.Policy`) | The `PATCH`'s filters | — | `.Where(todo.Version(v))` on an update of one row; a failed condition is `ent.IsNotFound` | A condition in the `UPDATE`'s `WHERE` (`version = @version`), `:execrows` returning 0 when it fails |
+| `array_append` | Appends one element to a native array in one statement, a missing or NULL array starting empty; an `add` at the array's end (`/tags/-`) is the same append | — | — | `AppendInts([]int{1})`, on a JSON array field | `SET f = array_append(f, @v::text)` |
 
 <!-- END rendered mapping-patch-operations -->
 
-| Form | quarry | PostgREST | DRF | ent |
-|---|---|---|---|---|
-| Merge patch | Members set, `null` clears; an object merges into a stored document in SQL, a nested `null` deleting its key, siblings kept | A `PATCH` body sets the columns it names | `partial=True` | A `Set…` or `Clear…` per field |
-| One patch, many rows | `BuildUpdate` with `quarry.ByIDs`, `quarry.ByKeys` or `quarry.ByFilter`; over HTTP the SDK's `patchMany` sends `PATCH /{resource}?id[]=…` | `PATCH` with filters: every matching row | — : `ListSerializer` supports no multiple update by default | `Update().Where(…)` |
-| Different patches per row, all or nothing | `BuildUpdateBatch`: a `RowUpdate` per key, each with an optional narrowing `Policy` such as a revision; one missing or stale target writes nothing (`ErrUpdateBatchTargets`) ([varied native update batches](operations.md#varied-native-update-batches)) | — | — : a custom `ListSerializer` update | — |
-| Relation membership | `{"tags":["red","blue"]}` replaces the set, JSON Patch `add` / `remove` on `/tags` change it ([change membership](relations.md#change-membership)) | — | — | `AddGroups`, `RemoveGroup` |
-| A counter or stamp the server moves | `quarry.Increment`, `quarry.Stamp`, `quarry.StampSQL` | — | — | `AddVersion(1)` |
-| Insert | `Create` of one row or a batch of at most `MaxRows`, all or nothing: each row composed with its defaults, key, tenant, stamps and relation pairs, held to the scope's policy ([creates](writes.md#creates)) | `POST` of an object or an array | `create`; `many=True` creates a list | `Create()`, `CreateBulk()` |
-| Replace | `Replace` of one row from a `PUT` body, the row whole: a member it leaves out is reset, a member the replace holds is left out or carries its stored value ([replaces](writes.md#replaces)) | `PUT` for one row, an upsert | `update` (`PUT`); `partial_update` (`PATCH`) takes every field as optional | — |
-| Delete, restore | `Delete` by key or by filter, over HTTP one row or a batch's `id[]`: soft on a resource with a `DeletedColumn`, which `Restore` brings back, or hard, with the row's pairs and each has-many's `OnDelete` ([deletes](writes.md#deletes)) | `DELETE` with filters | `destroy` of one row, 204 | `Delete().Where(…)` |
-| Upsert | — : a create of a key that exists is 409 E2093 | `POST` (`Prefer: resolution=merge-duplicates`, `on_conflict`), `PUT` for one row | — : a `PUT` of a missing row is 404 | `OnConflict()` |
+| Form | quarry | PostgREST | DRF | ent | sqlc |
+|---|---|---|---|---|---|
+| Merge patch | Members set, `null` clears; an object merges into a stored document in SQL, a nested `null` deleting its key, siblings kept | A `PATCH` body sets the columns it names | `partial=True` | A `Set…` or `Clear…` per field | `coalesce(sqlc.narg('f'), f)` per column, which cannot set NULL |
+| One patch, many rows | `BuildUpdate` with `quarry.ByIDs`, `quarry.ByKeys` or `quarry.ByFilter`; over HTTP the SDK's `patchMany` sends `PATCH /{resource}?id[]=…` | `PATCH` with filters: every matching row | — : `ListSerializer` supports no multiple update by default | `Update().Where(…)` | `UPDATE … WHERE id = ANY(@ids::text[])` |
+| Different patches per row, all or nothing | `BuildUpdateBatch`: a `RowUpdate` per key, each with an optional narrowing `Policy` such as a revision; one missing or stale target writes nothing (`ErrUpdateBatchTargets`) ([varied native update batches](operations.md#varied-native-update-batches)) | — | — : a custom `ListSerializer` update | — | A query per row on one transaction (`Queries.WithTx`) |
+| Relation membership | `{"tags":["red","blue"]}` replaces the set, JSON Patch `add` / `remove` on `/tags` change it ([change membership](relations.md#change-membership)) | — | — | `AddGroups`, `RemoveGroup` | `INSERT` / `DELETE` of the pair row |
+| A counter or stamp the server moves | `quarry.Increment`, `quarry.Stamp`, `quarry.StampSQL` | — | — | `AddVersion(1)` | `SET version = version + 1`, `now()` |
+| Insert | `Create` of one row or a batch of at most `MaxRows`, all or nothing: each row composed with its defaults, key, tenant, stamps and relation pairs, held to the scope's policy ([creates](writes.md#creates)) | `POST` of an object or an array | `create`; `many=True` creates a list | `Create()`, `CreateBulk()` | `INSERT … RETURNING *`; `:copyfrom` for a batch on pgx |
+| Replace | `Replace` of one row from a `PUT` body, the row whole: a member it leaves out is reset, a member the replace holds is left out or carries its stored value ([replaces](writes.md#replaces)) | `PUT` for one row, an upsert | `update` (`PUT`); `partial_update` (`PATCH`) takes every field as optional | — | `UPDATE … SET` every column |
+| Delete, restore | `Delete` by key or by filter, over HTTP one row or a batch's `id[]`: soft on a resource with a `DeletedColumn`, which `Restore` brings back, or hard, with the row's pairs and each has-many's `OnDelete` ([deletes](writes.md#deletes)) | `DELETE` with filters | `destroy` of one row, 204 | `Delete().Where(…)` | `DELETE`, or `UPDATE … SET deleted_at = NULL` |
+| Upsert | — : a create of a key that exists is 409 E2093 | `POST` (`Prefer: resolution=merge-duplicates`, `on_conflict`), `PUT` for one row | — : a `PUT` of a missing row is 404 | `OnConflict()` | `INSERT … ON CONFLICT (id) DO UPDATE` |
 
 ## Gaps
 
-What quarry refuses that one of the others accepts:
+What quarry refuses that one of the others accepts. sqlc runs whatever SQL a query holds, so a fixed query can do each of these; quarry refuses them as requests a client shapes:
 
 - **Offset paging.** `offset`, `limit`, a `Range` header or a page number: keyset cursors only, so a client cannot jump to page N.
 - **Request-chosen NULL placement, sorts on related rows or counts, more than 3 sort fields** (by default): PostgREST's `nullsfirst` and to-one embed columns, ent's `ByPostsCount` and `OrderNullsFirst`.
@@ -189,6 +189,7 @@ What quarry refuses that one of the others accepts:
 
 What quarry offers that the cited documentation of the others does not:
 
+- **Requests shaped at run time.** One resource answers every filter, sort, page, facet and field mask its schema allows, where sqlc generates code for each query written in advance and the optional-condition and `CASE` sort workarounds grow with the fields ([sqlc and quarry](sqlc.md#mapping-sqlcs-workarounds)).
 - **One grammar on every transport.** A JSON filter document, flat parameters and a `POST` body compile to one validated filter, held to a schema the server publishes (`exchange.SchemaRoutes`), with a stable error code per failure; a misspelt field is an error, never an unfiltered list.
 - **Relation predicates written where they apply.** `$some` holds every predicate on one related row wherever it stands under `$and`, `$or` and `$not`, two relations deep, without the embed per set of conditions PostgREST declares in `select` (aliased for a second set on one relation), and unlike django-filter, which applies each filter in a `filter()` call of its own.
 - **Element conditions** on scalar arrays and arrays of objects (`{"items":{"$some":{"sku":"a","qty":{"$gt":2}}}}`, [array elements](queries.md#array-elements)).
@@ -204,4 +205,5 @@ Fetched 2026-11-23.
 - django-filter 26.2: [filter reference](https://django-filter.readthedocs.io/en/stable/ref/filters.html), [FilterSet reference](https://django-filter.readthedocs.io/en/stable/ref/filterset.html), [usage](https://django-filter.readthedocs.io/en/stable/guide/usage.html), [tips](https://django-filter.readthedocs.io/en/stable/guide/tips.html), [DRF integration](https://django-filter.readthedocs.io/en/stable/guide/rest_framework.html); its source at the 26.2 tag for how a `FilterSet` applies its filters: [`filterset.py`](https://github.com/carltongibson/django-filter/blob/26.2/django_filters/filterset.py) (`filter_queryset`) and [`filters.py`](https://github.com/carltongibson/django-filter/blob/26.2/django_filters/filters.py) (`Filter.filter`).
 - Django 6.1, whose lookups django-filter's `lookup_expr` names: [field lookups](https://docs.djangoproject.com/en/stable/ref/models/querysets/#field-lookups), [making queries](https://docs.djangoproject.com/en/stable/topics/db/queries/) (relations, multi-valued relations, `Q` objects, `JSONField`), [PostgreSQL fields](https://docs.djangoproject.com/en/stable/ref/contrib/postgres/fields/) (`ArrayField`), [GeoDjango lookups](https://docs.djangoproject.com/en/stable/ref/contrib/gis/geoquerysets/).
 - Django REST framework 3.18: [filtering](https://www.django-rest-framework.org/api-guide/filtering/) (`SearchFilter`, `OrderingFilter`), [pagination](https://www.django-rest-framework.org/api-guide/pagination/), [serializers](https://www.django-rest-framework.org/api-guide/serializers/) (partial and multiple updates); [generic views](https://www.django-rest-framework.org/api-guide/generic-views/) (`update`, `partial_update`, `destroy`, and `PUT` of a missing object answered 404), fetched 2026-12-01.
+- sqlc v1.31.1, its documentation at the release's tag, fetched 2026-12-03: [macros](https://github.com/sqlc-dev/sqlc/blob/v1.31.1/docs/reference/macros.md) (`sqlc.arg`, `sqlc.narg`, `sqlc.slice`, `sqlc.embed`), [naming parameters](https://github.com/sqlc-dev/sqlc/blob/v1.31.1/docs/howto/named_parameters.md) (`@`, `coalesce(sqlc.narg(…))`, the `CASE WHEN @set_name::bool` update), [select](https://github.com/sqlc-dev/sqlc/blob/v1.31.1/docs/howto/select.md) (`= ANY($1::int[])`, `sqlc.slice`), [query annotations](https://github.com/sqlc-dev/sqlc/blob/v1.31.1/docs/reference/query-annotations.md) (`:execrows`, `:copyfrom`), [transactions](https://github.com/sqlc-dev/sqlc/blob/v1.31.1/docs/howto/transactions.md) (`WithTx`); the open requests [sqlc#3414](https://github.com/sqlc-dev/sqlc/issues/3414), [sqlc#2061](https://github.com/sqlc-dev/sqlc/issues/2061) and the unanswered discussion [sqlc#364](https://github.com/sqlc-dev/sqlc/discussions/364). Each sqlc cell's SQL was generated with sqlc v1.31.1 against a PostgreSQL schema with PostGIS, and the `sqlc.slice` forms against SQLite.
 - ent v0.14.6: [predicates](https://entgo.io/docs/predicates), [paging and ordering](https://entgo.io/docs/paging), [CRUD](https://entgo.io/docs/crud) (update, upsert, delete, field selection), [eager loading](https://entgo.io/docs/eager-load), [aggregation](https://entgo.io/docs/aggregate), [entgql pagination](https://entgo.io/docs/tutorial-todo-gql-paginate); the generated predicates and order options of the [`start` example](https://github.com/ent/ent/blob/v0.14.6/examples/start/ent/user/where.go) and, for `IsNil` / `NotNil`, [`entcpkg`](https://github.com/ent/ent/blob/v0.14.6/examples/entcpkg/ent/user/where.go).

@@ -149,8 +149,8 @@ func (p *Provider) transactOnce(ctx context.Context, attempt int, fn func(ctx co
 // Tx is a transaction resources run in (Resource.In): one Provider.Begin
 // began, or an application's own that a provider package wraps
 // (quarrysql.Tx, quarrypgx.Tx), so that the application's SQL and quarry's
-// statements commit together. An update in it runs under a savepoint, so a
-// failed update leaves the transaction as it was and usable. A Tx is used
+// statements commit together. A write in it runs under a savepoint, so a
+// failed write leaves the transaction as it was and usable. A Tx is used
 // by one goroutine at a time, as the transaction under it is.
 type Tx struct {
 	provider string

@@ -248,9 +248,9 @@ func TestDocTables(t *testing.T) {
 		{File: "docs/patches.md", Name: "patch-operations", Header: []string{"Type", "Default operations"}, Rows: patchOperationRows},
 		{File: "docs/schema-configuration.md", Name: "parser-options", Header: []string{"Option", "Type", "Default", "Description"}, Rows: parserOptionRows},
 		{File: "docs/http-errors.md", Name: "error-codes", Header: []string{"Code", "HTTP", "Meaning"}, Rows: errorCodeRows},
-		{File: "docs/grammar-mapping.md", Name: "mapping-operators", Header: []string{"Operator", "Flat parameter", "PostgREST", "django-filter", "ent"}, Rows: mappingOperatorRows},
-		{File: "docs/grammar-mapping.md", Name: "mapping-list-parameters", Header: []string{"Parameter", "PostgREST", "django-filter and DRF", "ent"}, Rows: mappingListParameterRows},
-		{File: "docs/grammar-mapping.md", Name: "mapping-patch-operations", Header: []string{"Operation", "quarry", "PostgREST", "DRF", "ent"}, Rows: mappingPatchOperationRows},
+		{File: "docs/grammar-mapping.md", Name: "mapping-operators", Header: []string{"Operator", "Flat parameter", "PostgREST", "django-filter", "ent", "sqlc"}, Rows: mappingOperatorRows},
+		{File: "docs/grammar-mapping.md", Name: "mapping-list-parameters", Header: []string{"Parameter", "PostgREST", "django-filter and DRF", "ent", "sqlc"}, Rows: mappingListParameterRows},
+		{File: "docs/grammar-mapping.md", Name: "mapping-patch-operations", Header: []string{"Operation", "quarry", "PostgREST", "DRF", "ent", "sqlc"}, Rows: mappingPatchOperationRows},
 	}
 	for _, table := range tables {
 		t.Run(table.Name, func(t *testing.T) {
@@ -425,7 +425,7 @@ func mappingOperatorRows(t *testing.T, kept doctable.Kept) [][]string {
 	var rows [][]string
 	for _, op := range grammarOperators(t) {
 		key := "`$" + string(op) + "`"
-		rows = append(rows, []string{key, flatParameter(op), kept.Cell(key, 2), kept.Cell(key, 3), kept.Cell(key, 4)})
+		rows = append(rows, []string{key, flatParameter(op), kept.Cell(key, 2), kept.Cell(key, 3), kept.Cell(key, 4), kept.Cell(key, 5)})
 	}
 	return rows
 }
@@ -481,7 +481,7 @@ func mappingListParameterRows(t *testing.T, kept doctable.Kept) [][]string {
 	}) {
 		require.True(t, filter.IsListParam(name), "filter.Param* %q is no list parameter", name)
 		key := "`" + name + "`"
-		rows = append(rows, []string{key, kept.Cell(key, 1), kept.Cell(key, 2), kept.Cell(key, 3)})
+		rows = append(rows, []string{key, kept.Cell(key, 1), kept.Cell(key, 2), kept.Cell(key, 3), kept.Cell(key, 4)})
 	}
 	return rows
 }
@@ -492,7 +492,7 @@ func mappingPatchOperationRows(_ *testing.T, kept doctable.Kept) [][]string {
 	var rows [][]string
 	for _, op := range patch.Ops() {
 		key := "`" + string(op) + "`"
-		rows = append(rows, []string{key, kept.Cell(key, 1), kept.Cell(key, 2), kept.Cell(key, 3), kept.Cell(key, 4)})
+		rows = append(rows, []string{key, kept.Cell(key, 1), kept.Cell(key, 2), kept.Cell(key, 3), kept.Cell(key, 4), kept.Cell(key, 5)})
 	}
 	return rows
 }

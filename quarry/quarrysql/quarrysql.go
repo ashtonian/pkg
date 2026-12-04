@@ -353,7 +353,7 @@ func mainFile(ctx context.Context, db *sql.DB, reader bool) (string, error) {
 
 // Tx is tx, a transaction the application began on the provider's
 // database, as one a resource runs in (quarry.Resource.In), so that the
-// application's statements and quarry's commit together. An update in it
+// application's statements and quarry's commit together. A write in it
 // runs under a savepoint. Commit or roll back tx itself, or through the
 // returned Tx. database/sql begins tx in the mode the connection string
 // names: an update that reads before it writes holds its targets only if

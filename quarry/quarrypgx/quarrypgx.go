@@ -297,10 +297,12 @@ func checkCollation(ctx context.Context, name string, pool *pgxpool.Pool, c filt
 
 // Tx is tx, a transaction the application began on the provider's pool, as
 // one a resource runs in (quarry.Resource.In), so that the application's
-// statements and quarry's commit together. An update in it runs under a
+// statements and quarry's commit together. A write in it runs under a
 // savepoint and is never run again (Retries): its quarry.ErrSerialization
 // reaches the application, whose transaction is the unit to run again.
-// Commit or roll back tx itself, or through the returned Tx.
+// Commit through the returned Tx, whose Commit reports a COMMIT that went
+// unanswered as quarry.ErrCommitUnknown, as the provider's own transactions
+// do; tx's own Commit returns pgx's error alone. Roll back through either.
 func Tx(tx pgx.Tx) *quarry.Tx {
 	joinable := sqlexec.NewTx(pgxconn.NewTx(tx, savepoint))
 	wrapped := quarry.NewTx(backend.Transaction{Provider: Name, Tx: joinable})

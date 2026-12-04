@@ -35,8 +35,12 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make release-merge` | Merges the open release PR: `make release-pr-check`'s check, then a signed merge commit of the head it passed onto the main it read, pushed atomically under a lease on each, once GitHub shows the release PR at that head ([Releases](#releases)) |
 | `make cookbook-check` | The [config cookbook](config/examples/cookbook), a module of runnable recipes |
 | `make cookbook-integration` | The cookbook's database tests: the settings-store recipe on SQLite, and on PostgreSQL through `COOKBOOK_POSTGRES_DSN` (`make cookbook-postgres-up` starts a server; see the [cookbook's README](config/examples/cookbook/README.md#build-run-and-test)) |
-| `make quarry-example-check` | The [Quarry server example](quarry/examples/server), a module of its own, against the quarry working tree: its generated query catalogs regenerated and compared (`make quarry-catalog-check`), its OpenAPI client regenerated from its `openapi.json` and compared (`make quarry-openapi-client-check`), tidy, vet, `go fix -diff`, staticcheck, golangci-lint ([every issue](#lint-baseline)) and its tagged tests under race, the README's walkthrough among them, on SQLite and the memory provider, and on PostgreSQL and CockroachDB through `QUARRY_POSTGRES_DSN` and `QUARRY_COCKROACH_DSN` (`make quarry-postgres-up` and `make quarry-cockroach-up` start the servers) |
-| `make vulncheck` | [govulncheck](https://go.dev/doc/security/vuln/) over every published module, in the workspace, and over each program kept out of it (the cookbook, the Quarry server and Gin examples, the release tooling) on its own `go.mod`, against the vulnerability database as it stands: it fails on a vulnerability the code calls, in a dependency or in the pinned toolchain's standard library, not on one in a package the code never reaches. The nightly workflow runs it |
+| `make quarry-example-check` | Both Quarry examples, modules of their own, against the quarry working tree, on SQLite and on the servers `QUARRY_POSTGRES_DSN` and `QUARRY_COCKROACH_DSN` name (`make quarry-postgres-up` and `make quarry-cockroach-up` start them): `make quarry-server-example-check` and `make quarry-sqlc-example-check` |
+| `make quarry-server-example-check` | The [Quarry server example](quarry/examples/server): its generated query catalogs regenerated and compared (`make quarry-catalog-check`), its OpenAPI client regenerated from its `openapi.json` and compared (`make quarry-openapi-client-check`), tidy, vet, `go fix -diff`, staticcheck, golangci-lint ([every issue](#lint-baseline)) and its tagged tests under race, the README's walkthrough among them, on SQLite and the memory provider, and on PostgreSQL and CockroachDB |
+| `make quarry-sqlc-example-check` | The [Quarry sqlc example](quarry/examples/sqlc): tidy, vet, `go fix -diff`, staticcheck, golangci-lint ([every issue](#lint-baseline)) and its integration tests under race, quarry and sqlc in one transaction on SQLite and on PostgreSQL |
+| `make quarry-sqlc-generate` | Regenerates the sqlc example's committed query code from its `sqlc.yaml` and SQL with the pinned sqlc (`SQLC`); sqlc's PostgreSQL parser is cgo, so it needs a C compiler |
+| `make quarry-sqlc-generate-check` | Fails when the sqlc example's committed code differs from what the pinned sqlc generates (`sqlc diff`), as CI's `quarry-sqlc` job runs it; `make quarry-sqlc-generate` fixes it |
+| `make vulncheck` | [govulncheck](https://go.dev/doc/security/vuln/) over every published module, in the workspace, and over each program kept out of it (the cookbook, the Quarry server, sqlc and Gin examples, the release tooling) on its own `go.mod`, against the vulnerability database as it stands: it fails on a vulnerability the code calls, in a dependency or in the pinned toolchain's standard library, not on one in a package the code never reaches. The nightly workflow runs it |
 | `make ci` | All of the above |
 
 | Make variable | Default | Description |
@@ -94,9 +98,9 @@ Release checks run per module: each reads only its module's tree, its own script
 archive tooling, so a change runs the checks of the modules it touches (the cookbook's with
 either config module; a nested module such as `quarry/client` or `quarry/client/quarryclient` is its
 own module, not part of its parent's archive or replacement), and shared build files, workflow, tooling, manifests and unknown
-paths run all of them. The Quarry server example's check is not one of them: it runs in the
+paths run all of them. The Quarry examples' checks are not among them: they run in the
 `quarry-example` job, which needs database servers, whenever a file of quarry's changes, its Go
-client's and the resource client's included, since it replaces them with the working tree too. The documentation check reads every module, in the workspace or not, so a change to any of them runs it. The suites run once each:
+client's and the resource client's included, since the examples replace them with the working tree too. The documentation check reads every module, in the workspace or not, so a change to any of them runs it. The suites run once each:
 
 - Ubuntu runs the reached packages' race tests (quarry's unit tests as below) on the newest
   Go 1.27 patch release; macOS runs only the modules with platform code (config, process,
@@ -142,11 +146,13 @@ client's and the resource client's included, since it replaces them with the wor
 - The settings-store recipe's database tests run on SQLite and PostgreSQL 19, in their own
   job (`cookbook-postgres`), so the recipe's PostgreSQL behaviour runs on a real server
   without a service container in the modules job, which runs on every change.
-- The Quarry server example's checks run in their own job (`quarry-example`), on PostgreSQL
+- The Quarry examples' checks run in their own job (`quarry-example`), on PostgreSQL
   and CockroachDB servers the Makefile's up targets start, with `QUARRY_REQUIRE_PG=1` and
-  `QUARRY_REQUIRE_COCKROACH=1`, so its README's walkthrough runs on all four providers. With
-  both servers up, the job also runs `make test-quarry-cross-server`, which the
-  single-server jobs skip.
+  `QUARRY_REQUIRE_COCKROACH=1`, so the server example's README walkthrough runs on all four
+  providers and the sqlc example's tests on SQLite and PostgreSQL. With both servers up, the
+  job also runs `make test-quarry-cross-server`, which the single-server jobs skip.
+- The sqlc example's generated code is regenerated with the pinned sqlc and compared in its
+  own job (`quarry-sqlc`), when its `sqlc.yaml`, SQL or generated code change.
 - The SDK runs every check on its Node.js floor, then only its runtime tests and packed
   consumer on the newest LTS.
 - Unit tests replay passing results across runs and runners: setup gives every tracked file
@@ -323,14 +329,15 @@ findings introduced since the merge base with `origin/main`. Run `make lint LINT
 to include existing findings. CI fetches full history for this comparison.
 
 The modules kept out of the workspace have no baseline. `make lint-cookbook`,
-`make quarry-example-check` (both build tags), `make tool-check` and `make docs-check` run
-golangci-lint over every issue in the cookbook, the Quarry server example, tools/modarchive
+`make quarry-example-check` (each example's build tags), `make tool-check` and `make docs-check` run
+golangci-lint over every issue in the cookbook, the Quarry server and sqlc examples, tools/modarchive
 and tools/doccheck (`GOLANGCI_LINT_EVERY`), so the jobs that run them fetch no history. A
 change to `.lint-overlay.json`, `.lint-toolchain.lock.json` or `tools/lint-toolchain` runs
 all four, as it runs `make lint` over every package. To reproduce or fix one of their
 findings, run the launcher from that module's directory outside the workspace:
 `GOWORK=off GOTOOLCHAIN=go1.27.4 <repository>/tools/lint-toolchain run --new-from-merge-base= ./...`,
-adding `--build-tags=unit,integration` for the server example and `--fix` to apply
+adding `--build-tags=unit,integration` for the server example, `--build-tags=integration` for the
+sqlc example, and `--fix` to apply
 stmtlint's rewrites. Read each rewrite before keeping it: `--fix` names a value it extracts
 after the call that made it (`getenv`, `uString`), so rename it to say what the value is.
 
@@ -499,7 +506,7 @@ each pinned block in `<!-- x-release-please-start-version -->` and
 of its package, so each release moves the pin; `make release-please-check`
 fails on a pin outside the markers.
 A module that replaces in-repo modules with their working trees, such as
-`quarry/examples/server`, builds against what those trees require, so `go mod
+`quarry/examples/server` and `quarry/examples/sqlc`, builds against what those trees require, so `go mod
 tidy` raises its requirement to theirs. Where a release moves the trees'
 requirement (the provider modules' `quarry` line), the replacing module marks
 its own requirement `// x-release-please-version` and is a `generic` extra file
