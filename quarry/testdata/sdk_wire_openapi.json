@@ -1,0 +1,5882 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "SDK wire fixture",
+    "version": "1"
+  },
+  "paths": {
+    "/schemas": {
+      "get": {
+        "tags": [
+          "schemas"
+        ],
+        "summary": "List every resource's schema document",
+        "operationId": "listSchemas",
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every schema document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchemaList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ListSchemas400"
+          },
+          "500": {
+            "$ref": "#/components/responses/ListSchemas500"
+          }
+        }
+      }
+    },
+    "/schemas/{resource}": {
+      "get": {
+        "tags": [
+          "schemas"
+        ],
+        "summary": "Get a resource's schema document",
+        "operationId": "getSchema",
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resource",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "wire_items",
+                "wire_parts",
+                "wire_stock"
+              ]
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Withholds an unchanged answer: 304 while it names the target's state, or is \"*\".",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Holds the request to the row's state an ETag names, or \"*\" for any (412 otherwise).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The schema document.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store for a resource whose document depends on the request's view.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "The document's revision.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchemaDocument"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "If-None-Match names the document's revision: it is unchanged.",
+            "headers": {
+              "Cache-Control": {
+                "description": "no-store for a resource whose document depends on the request's view.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "The document's revision.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/GetSchema400"
+          },
+          "404": {
+            "$ref": "#/components/responses/GetSchema404"
+          },
+          "412": {
+            "$ref": "#/components/responses/GetSchema412"
+          },
+          "422": {
+            "$ref": "#/components/responses/GetSchema422"
+          },
+          "500": {
+            "$ref": "#/components/responses/GetSchema500"
+          }
+        }
+      }
+    },
+    "/wire_items": {
+      "get": {
+        "tags": [
+          "wire_items"
+        ],
+        "summary": "List wire_items",
+        "description": "A page of rows the filter matches, in the sort's order, under the field mask; with page_size=0, the facets or the total alone.",
+        "operationId": "listWireItem",
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "A JSON filter, ANDed with the flat filters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireItemFilter"
+                }
+              }
+            }
+          },
+          {
+            "name": "id",
+            "in": "query",
+            "description": "Filters id by $eq; given more than once, by $in of every value.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "id_ne",
+            "in": "query",
+            "description": "Filters id by $ne.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id_in",
+            "in": "query",
+            "description": "Filters id by $in of the comma-separated values.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "id_nin",
+            "in": "query",
+            "description": "Filters id by $nin of the comma-separated values.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "id_like",
+            "in": "query",
+            "description": "Filters id by $like.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id_ilike",
+            "in": "query",
+            "description": "Filters id by $ilike.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id_contains",
+            "in": "query",
+            "description": "Filters id by $contains.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "labels",
+            "in": "query",
+            "description": "Filters labels by $eq; given more than once, by $in of every value.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "labels_ne",
+            "in": "query",
+            "description": "Filters labels by $ne.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "labels_contains",
+            "in": "query",
+            "description": "Filters labels by $contains.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "labels_null",
+            "in": "query",
+            "description": "Filters labels by $null.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "labels_not_null",
+            "in": "query",
+            "description": "Filters labels by $not_null.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "description": "Filters name by $eq; given more than once, by $in of every value.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "alpha",
+                  "bravo",
+                  "charlie",
+                  "delta",
+                  "echo"
+                ]
+              }
+            }
+          },
+          {
+            "name": "name_ne",
+            "in": "query",
+            "description": "Filters name by $ne.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "alpha",
+                "bravo",
+                "charlie",
+                "delta",
+                "echo"
+              ]
+            }
+          },
+          {
+            "name": "name_in",
+            "in": "query",
+            "description": "Filters name by $in of the comma-separated values.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "alpha",
+                  "bravo",
+                  "charlie",
+                  "delta",
+                  "echo"
+                ]
+              }
+            }
+          },
+          {
+            "name": "name_like",
+            "in": "query",
+            "description": "Filters name by $like.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "parts",
+            "in": "query",
+            "description": "Filters parts by $eq; given more than once, by $in of every value.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "parts_ne",
+            "in": "query",
+            "description": "Filters parts by $ne.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "parts_in",
+            "in": "query",
+            "description": "Filters parts by $in of the comma-separated values.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "parts_nin",
+            "in": "query",
+            "description": "Filters parts by $nin of the comma-separated values.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "parts_null",
+            "in": "query",
+            "description": "Filters parts by $null.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "parts_not_null",
+            "in": "query",
+            "description": "Filters parts by $not_null.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "tags",
+            "in": "query",
+            "description": "Filters tags by $eq; given more than once, by $in of every value.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "tags_ne",
+            "in": "query",
+            "description": "Filters tags by $ne.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tags_in",
+            "in": "query",
+            "description": "Filters tags by $in of the comma-separated values.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "tags_nin",
+            "in": "query",
+            "description": "Filters tags by $nin of the comma-separated values.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "tags_null",
+            "in": "query",
+            "description": "Filters tags by $null.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "tags_not_null",
+            "in": "query",
+            "description": "Filters tags by $not_null.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "description": "The sort fields, each descending after a \"-\".",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 3
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A page_info cursor: the page before or after.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "description": "Rows per page; above the resource's maximum, its maximum. 0 asks for the facets or the total alone.",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "include_total",
+            "in": "query",
+            "description": "Counts the rows the list matches in page_info.total_count.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "exact",
+                "estimated"
+              ]
+            }
+          },
+          {
+            "name": "facets",
+            "in": "query",
+            "description": "The fields whose counts the page carries in facets.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "description": "The members each row carries.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "description": "The relations whose related keys the answer carries in _relations.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "expand",
+            "in": "query",
+            "description": "The relations whose related keys and rows the answer carries in _relations and _expanded.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "fields[parts]",
+            "in": "query",
+            "description": "The members each expanded row of the relation carries.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "id",
+                  "item_id",
+                  "state"
+                ]
+              }
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Withholds an unchanged answer: 304 while it names the target's state, or is \"*\".",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireItemPage"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "If-None-Match is \"*\": the list is withheld."
+          },
+          "400": {
+            "$ref": "#/components/responses/List400"
+          },
+          "412": {
+            "$ref": "#/components/responses/List412"
+          },
+          "422": {
+            "$ref": "#/components/responses/List422"
+          },
+          "500": {
+            "$ref": "#/components/responses/List500"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "wire_items"
+        ],
+        "summary": "Create wire_items",
+        "description": "One row, or a JSON array of rows as one batch. With on_conflict and resolution, a row whose key or unique value is held already is merged into or left as it is.",
+        "operationId": "createWireItem",
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "on_conflict",
+            "in": "query",
+            "description": "The conflict target, given with resolution: a unique constraint's name, or $key for the key.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "$key"
+              ]
+            }
+          },
+          {
+            "name": "resolution",
+            "in": "query",
+            "description": "What a row whose target is held already does, given with on_conflict: merge into the held row, or skip it.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "skip",
+                "merge"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WireItemCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WireItemCreateBatch"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The create merged into or left a row it names, or names none.",
+            "headers": {
+              "ETag": {
+                "description": "The row's state, for If-Match and If-None-Match.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireItemCreated"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The create made every row it names. Under Prefer: return=minimal it has no body.",
+            "headers": {
+              "ETag": {
+                "description": "The row's state, for If-Match and If-None-Match.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Location": {
+                "description": "The created row's URL, when the create made one row.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireItemCreated"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "ETag": {
+                "description": "The row's state, for If-Match and If-None-Match.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Create400"
+          },
+          "409": {
+            "$ref": "#/components/responses/Create409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Create412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Create422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Create500"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "wire_items"
+        ],
+        "summary": "Delete wire_items by key",
+        "description": "Deletes every row the id[] keys name; a key that names none is a failed entry.",
+        "operationId": "deleteManyWireItem",
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id[]",
+            "in": "query",
+            "description": "The key of each row, the parameter repeated.",
+            "required": true,
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows as they were.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireItemDeleted"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/DeleteMany400"
+          },
+          "409": {
+            "$ref": "#/components/responses/DeleteMany409"
+          },
+          "412": {
+            "$ref": "#/components/responses/DeleteMany412"
+          },
+          "422": {
+            "$ref": "#/components/responses/DeleteMany422"
+          },
+          "500": {
+            "$ref": "#/components/responses/DeleteMany500"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "wire_items"
+        ],
+        "summary": "Patch wire_items by key",
+        "description": "One patch of every row the id[] keys name; a key that names none is a failed entry.",
+        "operationId": "updateManyWireItem",
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "id[]",
+            "in": "query",
+            "description": "The key of each row, the parameter repeated.",
+            "required": true,
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireItemMergePatch"
+              }
+            },
+            "application/json-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireItemJSONPatch"
+              }
+            },
+            "application/merge-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireItemMergePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The rows as the write left them.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireItemUpdated"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/UpdateMany400"
+          },
+          "409": {
+            "$ref": "#/components/responses/UpdateMany409"
+          },
+          "412": {
+            "$ref": "#/components/responses/UpdateMany412"
+          },
+          "422": {
+            "$ref": "#/components/responses/UpdateMany422"
+          },
+          "500": {
+            "$ref": "#/components/responses/UpdateMany500"
+          }
+        }
+      }
+    },
+    "/wire_items/query": {
+      "post": {
+        "tags": [
+          "wire_items"
+        ],
+        "summary": "List wire_items by a JSON body",
+        "description": "A list whose parameters are one JSON document, for a filter too long for a URL. Its cursors continue on either transport.",
+        "operationId": "queryWireItem",
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireItemListBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A page of rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireItemPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Query400"
+          },
+          "412": {
+            "$ref": "#/components/responses/Query412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Query422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Query500"
+          }
+        }
+      }
+    },
+    "/wire_items/{id}": {
+      "get": {
+        "tags": [
+          "wire_items"
+        ],
+        "summary": "Get one of wire_items",
+        "description": "One row by its key, with the related keys and rows the request includes and expands.",
+        "operationId": "getWireItem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "description": "The members each row carries.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "include",
+            "in": "query",
+            "description": "The relations whose related keys the answer carries in _relations.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "expand",
+            "in": "query",
+            "description": "The relations whose related keys and rows the answer carries in _relations and _expanded.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "fields[parts]",
+            "in": "query",
+            "description": "The members each expanded row of the relation carries.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "id",
+                  "item_id",
+                  "state"
+                ]
+              }
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Withholds an unchanged answer: 304 while it names the target's state, or is \"*\".",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Holds the request to the row's state an ETag names, or \"*\" for any (412 otherwise).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The row.",
+            "headers": {
+              "ETag": {
+                "description": "The row's state, for If-Match and If-None-Match.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireItemRow"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "If-None-Match names the row's state: it is unchanged.",
+            "headers": {
+              "ETag": {
+                "description": "The row's state, for If-Match and If-None-Match.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Get400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Get404"
+          },
+          "412": {
+            "$ref": "#/components/responses/Get412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Get422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Get500"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "wire_items"
+        ],
+        "summary": "Replace one of wire_items",
+        "description": "The row whole: a writable member the body leaves out resets to its default, or to null.",
+        "operationId": "replaceWireItem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Holds the request to the row's state an ETag names, or \"*\" for any (412 otherwise).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireItemReplace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The rows as the write left them.",
+            "headers": {
+              "ETag": {
+                "description": "The row's state, for If-Match and If-None-Match.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireItemUpdated"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "ETag": {
+                "description": "The row's state, for If-Match and If-None-Match.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Replace400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Replace404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Replace409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Replace412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Replace422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Replace500"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "wire_items"
+        ],
+        "summary": "Delete one of wire_items",
+        "description": "Deletes the row: soft-deletes it where the resource keeps deleted rows.",
+        "operationId": "deleteWireItem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Holds the request to the row's state an ETag names, or \"*\" for any (412 otherwise).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows as they were.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireItemDeleted"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Delete400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Delete404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Delete409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Delete412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Delete422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Delete500"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "wire_items"
+        ],
+        "summary": "Patch one of wire_items",
+        "description": "A JSON Merge Patch, or a JSON Patch, of the row.",
+        "operationId": "updateWireItem",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Holds the request to the row's state an ETag names, or \"*\" for any (412 otherwise).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireItemMergePatch"
+              }
+            },
+            "application/json-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireItemJSONPatch"
+              }
+            },
+            "application/merge-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireItemMergePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The rows as the write left them.",
+            "headers": {
+              "ETag": {
+                "description": "The row's state, for If-Match and If-None-Match.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireItemUpdated"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "ETag": {
+                "description": "The row's state, for If-Match and If-None-Match.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Update400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Update404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Update409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Update412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Update422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Update500"
+          }
+        }
+      }
+    },
+    "/wire_stock": {
+      "get": {
+        "tags": [
+          "wire_stock"
+        ],
+        "summary": "List wire_stock",
+        "description": "A page of rows the filter matches, in the sort's order, under the field mask; with page_size=0, the facets or the total alone.",
+        "operationId": "listWireStock",
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "description": "A JSON filter, ANDed with the flat filters.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireStockFilter"
+                }
+              }
+            }
+          },
+          {
+            "name": "sku",
+            "in": "query",
+            "description": "Filters sku by $eq; given more than once, by $in of every value.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "sku_gt",
+            "in": "query",
+            "description": "Filters sku by $gt.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sku_gte",
+            "in": "query",
+            "description": "Filters sku by $gte.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sku_lt",
+            "in": "query",
+            "description": "Filters sku by $lt.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sku_lte",
+            "in": "query",
+            "description": "Filters sku by $lte.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sku_in",
+            "in": "query",
+            "description": "Filters sku by $in of the comma-separated values.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "warehouse_id",
+            "in": "query",
+            "description": "Filters warehouse_id by $eq; given more than once, by $in of every value.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "warehouse_id_gt",
+            "in": "query",
+            "description": "Filters warehouse_id by $gt.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "warehouse_id_gte",
+            "in": "query",
+            "description": "Filters warehouse_id by $gte.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "warehouse_id_lt",
+            "in": "query",
+            "description": "Filters warehouse_id by $lt.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "warehouse_id_lte",
+            "in": "query",
+            "description": "Filters warehouse_id by $lte.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "warehouse_id_in",
+            "in": "query",
+            "description": "Filters warehouse_id by $in of the comma-separated values.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "description": "A page_info cursor: the page before or after.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "description": "Rows per page; above the resource's maximum, its maximum. 0 asks for the facets or the total alone.",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 0
+            }
+          },
+          {
+            "name": "include_total",
+            "in": "query",
+            "description": "Counts the rows the list matches in page_info.total_count.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "exact",
+                "estimated"
+              ]
+            }
+          },
+          {
+            "name": "include_deleted",
+            "in": "query",
+            "description": "Lists soft-deleted rows too.",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "facets",
+            "in": "query",
+            "description": "The fields whose counts the page carries in facets.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "description": "The members each row carries.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "qty",
+                  "sku",
+                  "warehouse_id"
+                ]
+              }
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Withholds an unchanged answer: 304 while it names the target's state, or is \"*\".",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireStockPage"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "If-None-Match is \"*\": the list is withheld."
+          },
+          "400": {
+            "$ref": "#/components/responses/List400"
+          },
+          "412": {
+            "$ref": "#/components/responses/List412"
+          },
+          "422": {
+            "$ref": "#/components/responses/List422"
+          },
+          "500": {
+            "$ref": "#/components/responses/List500"
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "wire_stock"
+        ],
+        "summary": "Create wire_stock",
+        "description": "One row, or a JSON array of rows as one batch. With on_conflict and resolution, a row whose key or unique value is held already is merged into or left as it is.",
+        "operationId": "createWireStock",
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "on_conflict",
+            "in": "query",
+            "description": "The conflict target, given with resolution: a unique constraint's name, or $key for the key.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "$key"
+              ]
+            }
+          },
+          {
+            "name": "resolution",
+            "in": "query",
+            "description": "What a row whose target is held already does, given with on_conflict: merge into the held row, or skip it.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "skip",
+                "merge"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/WireStockCreate"
+                  },
+                  {
+                    "$ref": "#/components/schemas/WireStockCreateBatch"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The create merged into or left a row it names, or names none.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireStockCreated"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "The create made every row it names. Under Prefer: return=minimal it has no body.",
+            "headers": {
+              "Location": {
+                "description": "The created row's URL, when the create made one row.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireStockCreated"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Create400"
+          },
+          "409": {
+            "$ref": "#/components/responses/Create409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Create412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Create422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Create500"
+          }
+        }
+      }
+    },
+    "/wire_stock/query": {
+      "post": {
+        "tags": [
+          "wire_stock"
+        ],
+        "summary": "List wire_stock by a JSON body",
+        "description": "A list whose parameters are one JSON document, for a filter too long for a URL. Its cursors continue on either transport.",
+        "operationId": "queryWireStock",
+        "parameters": [
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireStockListBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "A page of rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireStockPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Query400"
+          },
+          "412": {
+            "$ref": "#/components/responses/Query412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Query422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Query500"
+          }
+        }
+      }
+    },
+    "/wire_stock/{warehouse_id}/{sku}": {
+      "get": {
+        "tags": [
+          "wire_stock"
+        ],
+        "summary": "Get one of wire_stock",
+        "description": "One row by its key, with the related keys and rows the request includes and expands.",
+        "operationId": "getWireStock",
+        "parameters": [
+          {
+            "name": "warehouse_id",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sku",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "description": "The members each row carries.",
+            "style": "form",
+            "explode": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "qty",
+                  "sku",
+                  "warehouse_id"
+                ]
+              }
+            }
+          },
+          {
+            "name": "If-None-Match",
+            "in": "header",
+            "description": "Withholds an unchanged answer: 304 while it names the target's state, or is \"*\".",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Holds the request to the row's state an ETag names, or \"*\" for any (412 otherwise).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The row.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireStockRow"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "If-None-Match names the row's state: it is unchanged."
+          },
+          "400": {
+            "$ref": "#/components/responses/Get400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Get404"
+          },
+          "412": {
+            "$ref": "#/components/responses/Get412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Get422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Get500"
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "wire_stock"
+        ],
+        "summary": "Replace one of wire_stock",
+        "description": "The row whole: a writable member the body leaves out resets to its default, or to null.",
+        "operationId": "replaceWireStock",
+        "parameters": [
+          {
+            "name": "warehouse_id",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sku",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Holds the request to the row's state an ETag names, or \"*\" for any (412 otherwise).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireStockReplace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The rows as the write left them.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireStockUpdated"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Replace400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Replace404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Replace409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Replace412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Replace422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Replace500"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "wire_stock"
+        ],
+        "summary": "Delete one of wire_stock",
+        "description": "Deletes the row: soft-deletes it where the resource keeps deleted rows.",
+        "operationId": "deleteWireStock",
+        "parameters": [
+          {
+            "name": "warehouse_id",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sku",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Holds the request to the row's state an ETag names, or \"*\" for any (412 otherwise).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows as they were.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireStockDeleted"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Delete400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Delete404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Delete409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Delete412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Delete422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Delete500"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "wire_stock"
+        ],
+        "summary": "Patch one of wire_stock",
+        "description": "A JSON Merge Patch, or a JSON Patch, of the row.",
+        "operationId": "updateWireStock",
+        "parameters": [
+          {
+            "name": "warehouse_id",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sku",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "description": "Holds the request to the row's state an ETag names, or \"*\" for any (412 otherwise).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireStockMergePatch"
+              }
+            },
+            "application/json-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireStockJSONPatch"
+              }
+            },
+            "application/merge-patch+json": {
+              "schema": {
+                "$ref": "#/components/schemas/WireStockMergePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The rows as the write left them.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireStockUpdated"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Update400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Update404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Update409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Update412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Update422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Update500"
+          }
+        }
+      }
+    },
+    "/wire_stock/{warehouse_id}/{sku}/restore": {
+      "post": {
+        "tags": [
+          "wire_stock"
+        ],
+        "summary": "Restore one of wire_stock",
+        "description": "Un-deletes a soft-deleted row.",
+        "operationId": "restoreWireStock",
+        "parameters": [
+          {
+            "name": "warehouse_id",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sku",
+            "in": "path",
+            "description": "The key column's text; text the column cannot hold names no row (404).",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "description": "return=minimal answers without the rows (204, or 201 with no body); handling=strict refuses a preference the route does not apply (E2102).",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The rows as the write left them.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WireStockUpdated"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "As 200, under Prefer: return=minimal.",
+            "headers": {
+              "Preference-Applied": {
+                "description": "The return preference the answer applied.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Restore400"
+          },
+          "404": {
+            "$ref": "#/components/responses/Restore404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Restore409"
+          },
+          "412": {
+            "$ref": "#/components/responses/Restore412"
+          },
+          "422": {
+            "$ref": "#/components/responses/Restore422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Restore500"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Code": {
+        "description": "The codes quarry answers:\n- E2061: query too expensive\n- E2062: invalid array value\n- E2063: input too large\n- E2064: operation not allowed\n- E2065: sort value too large to page\n- E2066: too many operations\n- E2067: invalid list parameter\n- E2068: test op cannot compile to SQL\n- E2070: patch operation cannot compile to SQL\n- E2071: unknown field\n- E2072: invalid operator\n- E2073: value type mismatch\n- E2074: depth exceeded\n- E2075: invalid patch operation\n- E2076: patch field not found\n- E2077: patch value invalid\n- E2078: schema not found\n- E2079: sort field not allowed\n- E2081: sort field limit exceeded\n- E2082: invalid cursor\n- E2083: invalid relation\n- E2084: patch policy forbidden\n- E2085: patch policy value violation\n- E2086: invalid JSON\n- E2087: invalid enum value\n- E2088: array too large\n- E2089: max conditions exceeded\n- E2090: required member missing\n- E2091: member not writable\n- E2092: member differs from the stored value\n- E2093: a unique value or the key is held already\n- E2094: precondition failed\n- E2095: precondition required\n- E2096: too many rows in a create batch\n- E2097: rows of a batch share a key or unique value\n- E2098: the request reaches too many rows\n- E2099: a reference refuses the write\n- E2100: a check constraint refuses the row\n- E2101: no row with this key\n- E2102: preference not applied\n- E2103: conflict target not scoped to the tenant\n- E2104: conflict target holds a server-filled column\n- E2112: invalid geo coordinates\n- E2113: invalid distance value\n- E2114: invalid geo polygon\n- E2115: geo operator not supported by dialect\n- E2116: invalid UUID\n- E2117: patch verb not allowed on relation field\n- E2118: relation patch value must be array\n- E2119: relation patch values exceed maximum\n- E2120: schema encoding failed\n- E2121: schema view failed\n- E2122: tenant scope unbound",
+        "type": "string",
+        "enum": [
+          "E2061",
+          "E2062",
+          "E2063",
+          "E2064",
+          "E2065",
+          "E2066",
+          "E2067",
+          "E2068",
+          "E2070",
+          "E2071",
+          "E2072",
+          "E2073",
+          "E2074",
+          "E2075",
+          "E2076",
+          "E2077",
+          "E2078",
+          "E2079",
+          "E2081",
+          "E2082",
+          "E2083",
+          "E2084",
+          "E2085",
+          "E2086",
+          "E2087",
+          "E2088",
+          "E2089",
+          "E2090",
+          "E2091",
+          "E2092",
+          "E2093",
+          "E2094",
+          "E2095",
+          "E2096",
+          "E2097",
+          "E2098",
+          "E2099",
+          "E2100",
+          "E2101",
+          "E2102",
+          "E2103",
+          "E2104",
+          "E2112",
+          "E2113",
+          "E2114",
+          "E2115",
+          "E2116",
+          "E2117",
+          "E2118",
+          "E2119",
+          "E2120",
+          "E2121",
+          "E2122"
+        ]
+      },
+      "CreateIndexes": {
+        "description": "The position in the create's body of each row the create made, merged into or left.",
+        "type": "object",
+        "properties": {
+          "created": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "existing": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "updated": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "integer",
+              "minimum": 0
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "created",
+          "updated",
+          "existing"
+        ]
+      },
+      "FacetBucket": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "key": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "key",
+          "count"
+        ]
+      },
+      "Failure": {
+        "description": "A key of a batch that matched no row the scope reaches.",
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "code",
+          "error"
+        ]
+      },
+      "PageInfo": {
+        "type": "object",
+        "properties": {
+          "end_cursor": {
+            "description": "The cursor of the page after, for a cursor parameter.",
+            "type": "string"
+          },
+          "has_next_page": {
+            "type": "boolean"
+          },
+          "has_prev_page": {
+            "type": "boolean"
+          },
+          "start_cursor": {
+            "description": "The cursor of the page before, for a cursor parameter.",
+            "type": "string"
+          },
+          "total_count": {
+            "description": "The rows the list matches, under include_total.",
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "total_count_estimated": {
+            "description": "Present, true, when total_count is an estimate.",
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "has_next_page",
+          "has_prev_page"
+        ]
+      },
+      "Problem": {
+        "description": "A refused request: its code, a message for people, and where in the request the problem is.",
+        "type": "object",
+        "properties": {
+          "code": {
+            "description": "What went wrong: one of Code's for quarry's own refusals, or the application's own code.",
+            "type": "string",
+            "pattern": "^E[0-9]{4}$"
+          },
+          "details": {
+            "type": "object"
+          },
+          "index": {
+            "description": "The patch operation or batch row the problem is at.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string"
+          },
+          "path": {
+            "description": "The member, field or JSON Pointer the problem is at.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "code",
+          "message"
+        ]
+      },
+      "SchemaDocument": {
+        "description": "A resource's native schema document: its filter, sort, search, patch, create and replace grammars and bounds.",
+        "type": "object",
+        "properties": {
+          "create": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "fields": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "data_type": {
+                      "type": "string"
+                    },
+                    "default": {},
+                    "elem": {
+                      "type": "string"
+                    },
+                    "enum_values": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "key": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "data_type": {
+                            "type": "string"
+                          },
+                          "number_kind": {
+                            "type": "string"
+                          },
+                          "wire": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "max_items": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64",
+                      "minimum": -9223372036854775808,
+                      "maximum": 9223372036854775807
+                    },
+                    "max_length": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64",
+                      "minimum": -9223372036854775808,
+                      "maximum": 9223372036854775807
+                    },
+                    "maximum": {
+                      "type": "string"
+                    },
+                    "min_items": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64",
+                      "minimum": -9223372036854775808,
+                      "maximum": 9223372036854775807
+                    },
+                    "min_length": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64",
+                      "minimum": -9223372036854775808,
+                      "maximum": 9223372036854775807
+                    },
+                    "minimum": {
+                      "type": "string"
+                    },
+                    "nullable": {
+                      "type": "boolean"
+                    },
+                    "number_kind": {
+                      "type": "string"
+                    },
+                    "relation": {
+                      "type": "boolean"
+                    },
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "wire": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "max_relation_values": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              },
+              "refused": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "filter": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "fields": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "data_type": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    },
+                    "elem": {
+                      "type": "string"
+                    },
+                    "element": {
+                      "type": [
+                        "object",
+                        "null"
+                      ]
+                    },
+                    "elements": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "additionalProperties": {
+                        "type": [
+                          "object",
+                          "null"
+                        ]
+                      }
+                    },
+                    "enum_values": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "expand_limit": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": -9223372036854775808,
+                      "maximum": 9223372036854775807
+                    },
+                    "expandable": {
+                      "type": "boolean"
+                    },
+                    "facetable": {
+                      "type": "boolean"
+                    },
+                    "geo_config": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "srid": {
+                          "type": "integer",
+                          "format": "int64",
+                          "minimum": -9223372036854775808,
+                          "maximum": 9223372036854775807
+                        },
+                        "storage_type": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "includable": {
+                      "type": "boolean"
+                    },
+                    "indexed": {
+                      "type": "boolean"
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "number_kind": {
+                      "type": "string"
+                    },
+                    "operators": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "range_facet": {
+                      "type": "boolean"
+                    },
+                    "relation": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string"
+                        },
+                        "target": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "searchable": {
+                      "type": "boolean"
+                    },
+                    "wire": {
+                      "type": "string"
+                    },
+                    "writable": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "key": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "key_source": {
+            "type": "string"
+          },
+          "list": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "default_page_size": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              },
+              "max_expand_rows": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              },
+              "max_page_size": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              }
+            }
+          },
+          "mask": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "fields": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "operations": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "patch": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "max_operations": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              },
+              "max_relation_values": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              },
+              "paths": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "allowed_ops": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "data_type": {
+                      "type": "string"
+                    },
+                    "elem": {
+                      "type": "string"
+                    },
+                    "enum_values": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "key": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "data_type": {
+                            "type": "string"
+                          },
+                          "number_kind": {
+                            "type": "string"
+                          },
+                          "wire": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "max_items": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64",
+                      "minimum": -9223372036854775808,
+                      "maximum": 9223372036854775807
+                    },
+                    "max_length": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64",
+                      "minimum": -9223372036854775808,
+                      "maximum": 9223372036854775807
+                    },
+                    "maximum": {
+                      "type": "string"
+                    },
+                    "min_items": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64",
+                      "minimum": -9223372036854775808,
+                      "maximum": 9223372036854775807
+                    },
+                    "min_length": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64",
+                      "minimum": -9223372036854775808,
+                      "maximum": 9223372036854775807
+                    },
+                    "minimum": {
+                      "type": "string"
+                    },
+                    "nullable": {
+                      "type": "boolean"
+                    },
+                    "number_kind": {
+                      "type": "string"
+                    },
+                    "relation": {
+                      "type": "boolean"
+                    },
+                    "wire": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "replace": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "fields": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "data_type": {
+                      "type": "string"
+                    },
+                    "default": {},
+                    "elem": {
+                      "type": "string"
+                    },
+                    "enum_values": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "key": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "data_type": {
+                            "type": "string"
+                          },
+                          "number_kind": {
+                            "type": "string"
+                          },
+                          "wire": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "max_items": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64",
+                      "minimum": -9223372036854775808,
+                      "maximum": 9223372036854775807
+                    },
+                    "max_length": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64",
+                      "minimum": -9223372036854775808,
+                      "maximum": 9223372036854775807
+                    },
+                    "maximum": {
+                      "type": "string"
+                    },
+                    "min_items": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64",
+                      "minimum": -9223372036854775808,
+                      "maximum": 9223372036854775807
+                    },
+                    "min_length": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64",
+                      "minimum": -9223372036854775808,
+                      "maximum": 9223372036854775807
+                    },
+                    "minimum": {
+                      "type": "string"
+                    },
+                    "nullable": {
+                      "type": "boolean"
+                    },
+                    "number_kind": {
+                      "type": "string"
+                    },
+                    "relation": {
+                      "type": "boolean"
+                    },
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "wire": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              "held": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "max_relation_values": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              },
+              "refused": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "resource": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "search": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "fields": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "language": {
+                "type": "string"
+              },
+              "member": {
+                "type": "string"
+              },
+              "mode": {
+                "type": "string"
+              },
+              "param": {
+                "type": "string"
+              }
+            }
+          },
+          "sort": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "default_dir": {
+                "type": "string"
+              },
+              "default_field": {
+                "type": "string"
+              },
+              "fields": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "indexed": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "max_fields": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              }
+            }
+          },
+          "tenancy": {
+            "type": "string"
+          },
+          "unique": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "fields": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "version": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "write": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "max_rows": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              }
+            }
+          }
+        }
+      },
+      "SchemaList": {
+        "type": "object",
+        "properties": {
+          "schemas": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchemaDocument"
+            }
+          }
+        },
+        "required": [
+          "schemas"
+        ]
+      },
+      "WireItem": {
+        "description": "A row of wire_items as an answer writes it. Every member is optional: a field mask leaves members out.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "labels": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "unit/si~v": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "x-quarry": {
+          "resource": "wire_items",
+          "schema": "/schemas/wire_items",
+          "key": [
+            "id"
+          ],
+          "facetable": [
+            "name"
+          ],
+          "relations": {
+            "parts": {
+              "kind": "has_many",
+              "target": "wire_parts",
+              "expandable": true,
+              "expand_limit": 2
+            },
+            "tags": {
+              "kind": "many_to_many",
+              "includable": true
+            }
+          }
+        }
+      },
+      "WireItemCreate": {
+        "description": "A row a create of wire_items writes.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "labels": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "enum": [
+              "alpha",
+              "bravo",
+              "charlie",
+              "delta",
+              "echo"
+            ]
+          },
+          "unit/si~v": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "id"
+        ]
+      },
+      "WireItemCreateBatch": {
+        "description": "The rows a create of wire_items writes at once.",
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/WireItemCreate"
+        },
+        "maxItems": 500
+      },
+      "WireItemCreated": {
+        "description": "The rows of wire_items a create made, merged into and left.",
+        "type": "object",
+        "properties": {
+          "created": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireItem"
+            }
+          },
+          "existing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireItem"
+            }
+          },
+          "indexes": {
+            "$ref": "#/components/schemas/CreateIndexes"
+          },
+          "updated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireItem"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "created"
+        ]
+      },
+      "WireItemDeleted": {
+        "description": "The rows of wire_items as they were, and the keys of a batch that matched none.",
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireItem"
+            }
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Failure"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "deleted"
+        ]
+      },
+      "WireItemFilter": {
+        "description": "A filter of wire_items: each member a field's condition, or $and, $or and $not combining filters. A view of the resource may declare fields this document does not.",
+        "type": "object",
+        "properties": {
+          "$and": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireItemFilter",
+              "minProperties": 1
+            },
+            "minItems": 1
+          },
+          "$not": {
+            "$ref": "#/components/schemas/WireItemFilter",
+            "minProperties": 1
+          },
+          "$or": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireItemFilter",
+              "minProperties": 1
+            },
+            "minItems": 1
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "$contains": {
+                    "type": "string"
+                  },
+                  "$eq": {
+                    "type": "string"
+                  },
+                  "$ilike": {
+                    "type": "string",
+                    "pattern": "^([^\\\\]|\\\\[\\s\\S])*$"
+                  },
+                  "$in": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "$like": {
+                    "type": "string",
+                    "pattern": "^([^\\\\]|\\\\[\\s\\S])*$"
+                  },
+                  "$ne": {
+                    "type": "string"
+                  },
+                  "$nin": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "minProperties": 1
+              }
+            ]
+          },
+          "labels": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "array"
+                    ]
+                  },
+                  {
+                    "type": "object",
+                    "propertyNames": {
+                      "not": {
+                        "enum": [
+                          "$eq",
+                          "$ne",
+                          "$gt",
+                          "$gte",
+                          "$lt",
+                          "$lte",
+                          "$in",
+                          "$nin",
+                          "$like",
+                          "$ilike",
+                          "$contains",
+                          "$has_key",
+                          "$null",
+                          "$not_null",
+                          "$exists",
+                          "$near",
+                          "$within",
+                          "$intersects",
+                          "$some",
+                          "$none",
+                          "$every",
+                          "$is",
+                          "$is_not",
+                          "$and",
+                          "$or",
+                          "$not"
+                        ]
+                      }
+                    },
+                    "not": {
+                      "propertyNames": {
+                        "pattern": "^\\$"
+                      },
+                      "minProperties": 1
+                    }
+                  }
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "$contains": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "$eq": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "$exists": {
+                    "type": "boolean"
+                  },
+                  "$has_key": {
+                    "type": "string"
+                  },
+                  "$ne": {
+                    "not": {
+                      "type": "null"
+                    }
+                  },
+                  "$not_null": {
+                    "type": "boolean"
+                  },
+                  "$null": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false,
+                "minProperties": 1
+              }
+            ]
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "alpha",
+                  "bravo",
+                  "charlie",
+                  "delta",
+                  "echo"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "$eq": {
+                    "type": "string",
+                    "enum": [
+                      "alpha",
+                      "bravo",
+                      "charlie",
+                      "delta",
+                      "echo"
+                    ]
+                  },
+                  "$in": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "alpha",
+                        "bravo",
+                        "charlie",
+                        "delta",
+                        "echo"
+                      ]
+                    }
+                  },
+                  "$like": {
+                    "type": "string",
+                    "pattern": "^([^\\\\]|\\\\[\\s\\S])*$"
+                  },
+                  "$ne": {
+                    "type": "string",
+                    "enum": [
+                      "alpha",
+                      "bravo",
+                      "charlie",
+                      "delta",
+                      "echo"
+                    ]
+                  }
+                },
+                "additionalProperties": false,
+                "minProperties": 1
+              }
+            ]
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "$eq": {
+                    "type": "string"
+                  },
+                  "$every": {
+                    "$ref": "#/components/schemas/WirePartsFilter",
+                    "minProperties": 1
+                  },
+                  "$exists": {
+                    "type": "boolean"
+                  },
+                  "$in": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "$ne": {
+                    "type": "string"
+                  },
+                  "$nin": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "$none": {
+                    "$ref": "#/components/schemas/WirePartsFilter"
+                  },
+                  "$not_null": {
+                    "type": "boolean"
+                  },
+                  "$null": {
+                    "type": "boolean"
+                  },
+                  "$some": {
+                    "$ref": "#/components/schemas/WirePartsFilter"
+                  }
+                },
+                "additionalProperties": false,
+                "minProperties": 1
+              }
+            ]
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "$eq": {
+                    "type": "string"
+                  },
+                  "$exists": {
+                    "type": "boolean"
+                  },
+                  "$in": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "$ne": {
+                    "type": "string"
+                  },
+                  "$nin": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "$not_null": {
+                    "type": "boolean"
+                  },
+                  "$null": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false,
+                "minProperties": 1
+              }
+            ]
+          }
+        },
+        "additionalProperties": true
+      },
+      "WireItemJSONPatch": {
+        "description": "A JSON Patch of a row of wire_items: each operation on a path that takes it.",
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "enum": [
+                "add",
+                "remove",
+                "replace"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "enum": [
+                "/labels",
+                "/name",
+                "/unit~1si~0v"
+              ]
+            },
+            "value": {
+              "description": "The value the path takes, of the path's type; a relation's keys for its add and remove."
+            }
+          },
+          "required": [
+            "op",
+            "path"
+          ]
+        },
+        "maxItems": 50
+      },
+      "WireItemListBody": {
+        "description": "A list of wire_items as one JSON document, the list parameters as its members.",
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "expand": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "facets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fields[parts]": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "id",
+                "item_id",
+                "state"
+              ]
+            }
+          },
+          "filter": {
+            "$ref": "#/components/schemas/WireItemFilter"
+          },
+          "include": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "include_total": {
+            "type": "string",
+            "enum": [
+              "exact",
+              "estimated"
+            ]
+          },
+          "page_size": {
+            "description": "Rows per page, at most the resource's maximum; 0 for the facets or the total alone.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "sort": {
+            "description": "The sort fields, comma-separated, each descending after a \"-\".",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WireItemMergePatch": {
+        "description": "A JSON Merge Patch of a row of wire_items: each member written, null clearing one that takes a remove.",
+        "type": "object",
+        "properties": {
+          "labels": {},
+          "name": {
+            "type": "string",
+            "enum": [
+              "alpha",
+              "bravo",
+              "charlie",
+              "delta",
+              "echo"
+            ]
+          },
+          "unit/si~v": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "WireItemPage": {
+        "description": "A page of wire_items: its rows, the cursors either side, and what the request includes, expands and facets.",
+        "type": "object",
+        "properties": {
+          "_expanded": {
+            "type": "object",
+            "properties": {
+              "parts": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/WireParts"
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "_relations": {
+            "type": "object",
+            "properties": {
+              "parts": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "tags": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "_truncated": {
+            "type": "object",
+            "properties": {
+              "parts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "facets": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/FacetBucket"
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireItem"
+            }
+          },
+          "page_info": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "page_info"
+        ]
+      },
+      "WireItemReplace": {
+        "description": "A row of wire_items whole, as a replace writes it: a writable member left out resets. id are held: each may be left out or carry its stored value.",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "labels": {
+            "type": [
+              "object",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "enum": [
+              "alpha",
+              "bravo",
+              "charlie",
+              "delta",
+              "echo"
+            ]
+          },
+          "unit/si~v": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ]
+      },
+      "WireItemRow": {
+        "description": "A row of wire_items, with the related keys and rows the request includes and expands.",
+        "type": "object",
+        "properties": {
+          "_expanded": {
+            "type": "object",
+            "properties": {
+              "parts": {
+                "type": "object",
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/WireParts"
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "_relations": {
+            "type": "object",
+            "properties": {
+              "parts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "tags": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "additionalProperties": true
+          },
+          "_truncated": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WireItem"
+          }
+        ]
+      },
+      "WireItemUpdated": {
+        "description": "The rows of wire_items as the write left them, and the keys of a batch that matched none.",
+        "type": "object",
+        "properties": {
+          "failed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Failure"
+            }
+          },
+          "updated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireItem"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "updated"
+        ]
+      },
+      "WireParts": {
+        "description": "A row of wire_parts as an answer writes it. Every member is optional: a field mask leaves members out.",
+        "type": "object",
+        "x-quarry": {
+          "resource": "wire_parts",
+          "schema": "/schemas/wire_parts",
+          "key": [
+            "id"
+          ]
+        }
+      },
+      "WirePartsFilter": {
+        "description": "A filter of wire_parts: each member a field's condition, or $and, $or and $not combining filters.",
+        "type": "object",
+        "properties": {
+          "$and": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WirePartsFilter",
+              "minProperties": 1
+            },
+            "minItems": 1
+          },
+          "$not": {
+            "$ref": "#/components/schemas/WirePartsFilter",
+            "minProperties": 1
+          },
+          "$or": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WirePartsFilter",
+              "minProperties": 1
+            },
+            "minItems": 1
+          },
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "$contains": {
+                    "type": "string"
+                  },
+                  "$eq": {
+                    "type": "string"
+                  },
+                  "$ilike": {
+                    "type": "string",
+                    "pattern": "^([^\\\\]|\\\\[\\s\\S])*$"
+                  },
+                  "$in": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "$like": {
+                    "type": "string",
+                    "pattern": "^([^\\\\]|\\\\[\\s\\S])*$"
+                  },
+                  "$ne": {
+                    "type": "string"
+                  },
+                  "$nin": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "minProperties": 1
+              }
+            ]
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "$contains": {
+                    "type": "string"
+                  },
+                  "$eq": {
+                    "type": "string"
+                  },
+                  "$ilike": {
+                    "type": "string",
+                    "pattern": "^([^\\\\]|\\\\[\\s\\S])*$"
+                  },
+                  "$in": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "$like": {
+                    "type": "string",
+                    "pattern": "^([^\\\\]|\\\\[\\s\\S])*$"
+                  },
+                  "$ne": {
+                    "type": "string"
+                  },
+                  "$nin": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "minProperties": 1
+              }
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "worn"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "$contains": {
+                    "type": "string",
+                    "enum": [
+                      "ok",
+                      "worn"
+                    ]
+                  },
+                  "$eq": {
+                    "type": "string",
+                    "enum": [
+                      "ok",
+                      "worn"
+                    ]
+                  },
+                  "$ilike": {
+                    "type": "string",
+                    "pattern": "^([^\\\\]|\\\\[\\s\\S])*$"
+                  },
+                  "$in": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "ok",
+                        "worn"
+                      ]
+                    }
+                  },
+                  "$like": {
+                    "type": "string",
+                    "pattern": "^([^\\\\]|\\\\[\\s\\S])*$"
+                  },
+                  "$ne": {
+                    "type": "string",
+                    "enum": [
+                      "ok",
+                      "worn"
+                    ]
+                  },
+                  "$nin": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "ok",
+                        "worn"
+                      ]
+                    }
+                  }
+                },
+                "additionalProperties": false,
+                "minProperties": 1
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "WireStock": {
+        "description": "A row of wire_stock as an answer writes it. Every member is optional: a field mask leaves members out.",
+        "type": "object",
+        "properties": {
+          "qty": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "sku": {
+            "type": "string"
+          },
+          "warehouse_id": {
+            "type": "string"
+          }
+        },
+        "x-quarry": {
+          "resource": "wire_stock",
+          "schema": "/schemas/wire_stock",
+          "key": [
+            "warehouse_id",
+            "sku"
+          ]
+        }
+      },
+      "WireStockCreate": {
+        "description": "A row a create of wire_stock writes.",
+        "type": "object",
+        "properties": {
+          "qty": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "sku": {
+            "type": "string"
+          },
+          "warehouse_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "sku",
+          "warehouse_id"
+        ]
+      },
+      "WireStockCreateBatch": {
+        "description": "The rows a create of wire_stock writes at once.",
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/WireStockCreate"
+        },
+        "maxItems": 500
+      },
+      "WireStockCreated": {
+        "description": "The rows of wire_stock a create made, merged into and left.",
+        "type": "object",
+        "properties": {
+          "created": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireStock"
+            }
+          },
+          "existing": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireStock"
+            }
+          },
+          "indexes": {
+            "$ref": "#/components/schemas/CreateIndexes"
+          },
+          "updated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireStock"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "created"
+        ]
+      },
+      "WireStockDeleted": {
+        "description": "The rows of wire_stock as they were, and the keys of a batch that matched none.",
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireStock"
+            }
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Failure"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "deleted"
+        ]
+      },
+      "WireStockFilter": {
+        "description": "A filter of wire_stock: each member a field's condition, or $and, $or and $not combining filters.",
+        "type": "object",
+        "properties": {
+          "$and": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireStockFilter",
+              "minProperties": 1
+            },
+            "minItems": 1
+          },
+          "$not": {
+            "$ref": "#/components/schemas/WireStockFilter",
+            "minProperties": 1
+          },
+          "$or": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireStockFilter",
+              "minProperties": 1
+            },
+            "minItems": 1
+          },
+          "sku": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "$eq": {
+                    "type": "string"
+                  },
+                  "$gt": {
+                    "type": "string"
+                  },
+                  "$gte": {
+                    "type": "string"
+                  },
+                  "$in": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "$lt": {
+                    "type": "string"
+                  },
+                  "$lte": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false,
+                "minProperties": 1
+              }
+            ]
+          },
+          "warehouse_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "$eq": {
+                    "type": "string"
+                  },
+                  "$gt": {
+                    "type": "string"
+                  },
+                  "$gte": {
+                    "type": "string"
+                  },
+                  "$in": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "$lt": {
+                    "type": "string"
+                  },
+                  "$lte": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false,
+                "minProperties": 1
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "WireStockJSONPatch": {
+        "description": "A JSON Patch of a row of wire_stock: each operation on a path that takes it.",
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "op": {
+              "type": "string",
+              "enum": [
+                "replace"
+              ]
+            },
+            "path": {
+              "type": "string",
+              "enum": [
+                "/qty"
+              ]
+            },
+            "value": {
+              "description": "The value the path takes, of the path's type; a relation's keys for its add and remove."
+            }
+          },
+          "required": [
+            "op",
+            "path"
+          ]
+        },
+        "maxItems": 50
+      },
+      "WireStockListBody": {
+        "description": "A list of wire_stock as one JSON document, the list parameters as its members.",
+        "type": "object",
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "expand": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "facets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "qty",
+                "sku",
+                "warehouse_id"
+              ]
+            }
+          },
+          "filter": {
+            "$ref": "#/components/schemas/WireStockFilter"
+          },
+          "include": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "include_deleted": {
+            "type": "boolean"
+          },
+          "include_total": {
+            "type": "string",
+            "enum": [
+              "exact",
+              "estimated"
+            ]
+          },
+          "page_size": {
+            "description": "Rows per page, at most the resource's maximum; 0 for the facets or the total alone.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "sort": {
+            "description": "The sort fields, comma-separated, each descending after a \"-\".",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "WireStockMergePatch": {
+        "description": "A JSON Merge Patch of a row of wire_stock: each member written, null clearing one that takes a remove.",
+        "type": "object",
+        "properties": {
+          "qty": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          }
+        },
+        "additionalProperties": false
+      },
+      "WireStockPage": {
+        "description": "A page of wire_stock: its rows, the cursors either side, and what the request includes, expands and facets.",
+        "type": "object",
+        "properties": {
+          "_expanded": {
+            "type": "object",
+            "additionalProperties": false
+          },
+          "_relations": {
+            "type": "object",
+            "additionalProperties": false
+          },
+          "_truncated": {
+            "type": "object",
+            "additionalProperties": false
+          },
+          "facets": {
+            "type": "object",
+            "additionalProperties": false
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireStock"
+            }
+          },
+          "page_info": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "items",
+          "page_info"
+        ]
+      },
+      "WireStockReplace": {
+        "description": "A row of wire_stock whole, as a replace writes it: a writable member left out resets. sku, warehouse_id are held: each may be left out or carry its stored value.",
+        "type": "object",
+        "properties": {
+          "qty": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "sku": {
+            "type": "string"
+          },
+          "warehouse_id": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "qty"
+        ]
+      },
+      "WireStockRow": {
+        "description": "A row of wire_stock, with the related keys and rows the request includes and expands.",
+        "type": "object",
+        "properties": {
+          "_expanded": {
+            "type": "object",
+            "additionalProperties": false
+          },
+          "_relations": {
+            "type": "object",
+            "additionalProperties": false
+          },
+          "_truncated": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/WireStock"
+          }
+        ]
+      },
+      "WireStockUpdated": {
+        "description": "The rows of wire_stock as the write left them, and the keys of a batch that matched none.",
+        "type": "object",
+        "properties": {
+          "failed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Failure"
+            }
+          },
+          "updated": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WireStock"
+            }
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "updated"
+        ]
+      }
+    },
+    "responses": {
+      "Create400": {
+        "description": "Refused:\n- E2102: preference not applied",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2102"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Create409": {
+        "description": "Refused:\n- E2093: a unique value or the key is held already\n- E2099: a reference refuses the write",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2093",
+                    "E2099"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Create412": {
+        "description": "Refused:\n- E2094: precondition failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2094"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Create422": {
+        "description": "Refused:\n- E2063: input too large\n- E2064: operation not allowed\n- E2066: too many operations\n- E2067: invalid list parameter\n- E2068: test op cannot compile to SQL\n- E2070: patch operation cannot compile to SQL\n- E2074: depth exceeded\n- E2075: invalid patch operation\n- E2076: patch field not found\n- E2077: patch value invalid\n- E2084: patch policy forbidden\n- E2085: patch policy value violation\n- E2086: invalid JSON\n- E2090: required member missing\n- E2091: member not writable\n- E2096: too many rows in a create batch\n- E2097: rows of a batch share a key or unique value\n- E2100: a check constraint refuses the row\n- E2103: conflict target not scoped to the tenant\n- E2104: conflict target holds a server-filled column\n- E2117: patch verb not allowed on relation field\n- E2118: relation patch value must be array\n- E2119: relation patch values exceed maximum",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2063",
+                    "E2064",
+                    "E2066",
+                    "E2067",
+                    "E2068",
+                    "E2070",
+                    "E2074",
+                    "E2075",
+                    "E2076",
+                    "E2077",
+                    "E2084",
+                    "E2085",
+                    "E2086",
+                    "E2090",
+                    "E2091",
+                    "E2096",
+                    "E2097",
+                    "E2100",
+                    "E2103",
+                    "E2104",
+                    "E2117",
+                    "E2118",
+                    "E2119"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Create500": {
+        "description": "Refused:\n- E2122: tenant scope unbound",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2122"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Delete400": {
+        "description": "Refused:\n- E2102: preference not applied",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2102"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Delete404": {
+        "description": "Refused:\n- E2101: no row with this key",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2101"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Delete409": {
+        "description": "Refused:\n- E2099: a reference refuses the write",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2099"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Delete412": {
+        "description": "Refused:\n- E2094: precondition failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2094"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Delete422": {
+        "description": "Refused:\n- E2067: invalid list parameter",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2067"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Delete500": {
+        "description": "Refused:\n- E2122: tenant scope unbound",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2122"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "DeleteMany400": {
+        "description": "Refused:\n- E2102: preference not applied",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2102"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "DeleteMany409": {
+        "description": "Refused:\n- E2099: a reference refuses the write",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2099"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "DeleteMany412": {
+        "description": "Refused:\n- E2094: precondition failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2094"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "DeleteMany422": {
+        "description": "Refused:\n- E2067: invalid list parameter\n- E2098: the request reaches too many rows",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2067",
+                    "E2098"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "DeleteMany500": {
+        "description": "Refused:\n- E2122: tenant scope unbound",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2122"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Get400": {
+        "description": "Refused:\n- E2102: preference not applied",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2102"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Get404": {
+        "description": "Refused:\n- E2101: no row with this key",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2101"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Get412": {
+        "description": "Refused:\n- E2094: precondition failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2094"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Get422": {
+        "description": "Refused:\n- E2067: invalid list parameter\n- E2071: unknown field\n- E2083: invalid relation",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2067",
+                    "E2071",
+                    "E2083"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Get500": {
+        "description": "Refused:\n- E2122: tenant scope unbound",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2122"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "GetSchema400": {
+        "description": "Refused:\n- E2102: preference not applied",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2102"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "GetSchema404": {
+        "description": "Refused:\n- E2078: schema not found",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2078"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "GetSchema412": {
+        "description": "Refused:\n- E2094: precondition failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2094"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "GetSchema422": {
+        "description": "Refused:\n- E2067: invalid list parameter",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2067"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "GetSchema500": {
+        "description": "Refused:\n- E2120: schema encoding failed\n- E2121: schema view failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2120",
+                    "E2121"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "List400": {
+        "description": "Refused:\n- E2102: preference not applied\n- E2112: invalid geo coordinates\n- E2113: invalid distance value\n- E2114: invalid geo polygon\n- E2115: geo operator not supported by dialect\n- E2116: invalid UUID",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2102",
+                    "E2112",
+                    "E2113",
+                    "E2114",
+                    "E2115",
+                    "E2116"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "List412": {
+        "description": "Refused:\n- E2094: precondition failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2094"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "List422": {
+        "description": "Refused:\n- E2061: query too expensive\n- E2062: invalid array value\n- E2063: input too large\n- E2065: sort value too large to page\n- E2067: invalid list parameter\n- E2071: unknown field\n- E2072: invalid operator\n- E2073: value type mismatch\n- E2074: depth exceeded\n- E2079: sort field not allowed\n- E2081: sort field limit exceeded\n- E2082: invalid cursor\n- E2083: invalid relation\n- E2086: invalid JSON\n- E2087: invalid enum value\n- E2088: array too large\n- E2089: max conditions exceeded",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2061",
+                    "E2062",
+                    "E2063",
+                    "E2065",
+                    "E2067",
+                    "E2071",
+                    "E2072",
+                    "E2073",
+                    "E2074",
+                    "E2079",
+                    "E2081",
+                    "E2082",
+                    "E2083",
+                    "E2086",
+                    "E2087",
+                    "E2088",
+                    "E2089"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "List500": {
+        "description": "Refused:\n- E2122: tenant scope unbound",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2122"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "ListSchemas400": {
+        "description": "Refused:\n- E2102: preference not applied",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2102"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "ListSchemas500": {
+        "description": "Refused:\n- E2120: schema encoding failed\n- E2121: schema view failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2120",
+                    "E2121"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Query400": {
+        "description": "Refused:\n- E2102: preference not applied\n- E2112: invalid geo coordinates\n- E2113: invalid distance value\n- E2114: invalid geo polygon\n- E2115: geo operator not supported by dialect\n- E2116: invalid UUID",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2102",
+                    "E2112",
+                    "E2113",
+                    "E2114",
+                    "E2115",
+                    "E2116"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Query412": {
+        "description": "Refused:\n- E2094: precondition failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2094"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Query422": {
+        "description": "Refused:\n- E2061: query too expensive\n- E2062: invalid array value\n- E2063: input too large\n- E2065: sort value too large to page\n- E2067: invalid list parameter\n- E2071: unknown field\n- E2072: invalid operator\n- E2073: value type mismatch\n- E2074: depth exceeded\n- E2079: sort field not allowed\n- E2081: sort field limit exceeded\n- E2082: invalid cursor\n- E2083: invalid relation\n- E2086: invalid JSON\n- E2087: invalid enum value\n- E2088: array too large\n- E2089: max conditions exceeded",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2061",
+                    "E2062",
+                    "E2063",
+                    "E2065",
+                    "E2067",
+                    "E2071",
+                    "E2072",
+                    "E2073",
+                    "E2074",
+                    "E2079",
+                    "E2081",
+                    "E2082",
+                    "E2083",
+                    "E2086",
+                    "E2087",
+                    "E2088",
+                    "E2089"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Query500": {
+        "description": "Refused:\n- E2122: tenant scope unbound",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2122"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Replace400": {
+        "description": "Refused:\n- E2102: preference not applied",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2102"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Replace404": {
+        "description": "Refused:\n- E2101: no row with this key",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2101"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Replace409": {
+        "description": "Refused:\n- E2092: member differs from the stored value\n- E2093: a unique value or the key is held already\n- E2099: a reference refuses the write",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2092",
+                    "E2093",
+                    "E2099"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Replace412": {
+        "description": "Refused:\n- E2094: precondition failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2094"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Replace422": {
+        "description": "Refused:\n- E2063: input too large\n- E2064: operation not allowed\n- E2066: too many operations\n- E2067: invalid list parameter\n- E2068: test op cannot compile to SQL\n- E2070: patch operation cannot compile to SQL\n- E2074: depth exceeded\n- E2075: invalid patch operation\n- E2076: patch field not found\n- E2077: patch value invalid\n- E2084: patch policy forbidden\n- E2085: patch policy value violation\n- E2086: invalid JSON\n- E2090: required member missing\n- E2091: member not writable\n- E2100: a check constraint refuses the row\n- E2117: patch verb not allowed on relation field\n- E2118: relation patch value must be array\n- E2119: relation patch values exceed maximum",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2063",
+                    "E2064",
+                    "E2066",
+                    "E2067",
+                    "E2068",
+                    "E2070",
+                    "E2074",
+                    "E2075",
+                    "E2076",
+                    "E2077",
+                    "E2084",
+                    "E2085",
+                    "E2086",
+                    "E2090",
+                    "E2091",
+                    "E2100",
+                    "E2117",
+                    "E2118",
+                    "E2119"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Replace500": {
+        "description": "Refused:\n- E2122: tenant scope unbound",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2122"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Restore400": {
+        "description": "Refused:\n- E2102: preference not applied",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2102"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Restore404": {
+        "description": "Refused:\n- E2101: no row with this key",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2101"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Restore409": {
+        "description": "Refused:\n- E2093: a unique value or the key is held already",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2093"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Restore412": {
+        "description": "Refused:\n- E2094: precondition failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2094"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Restore422": {
+        "description": "Refused:\n- E2067: invalid list parameter\n- E2100: a check constraint refuses the row",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2067",
+                    "E2100"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Restore500": {
+        "description": "Refused:\n- E2122: tenant scope unbound",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2122"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Update400": {
+        "description": "Refused:\n- E2102: preference not applied",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2102"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Update404": {
+        "description": "Refused:\n- E2101: no row with this key",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2101"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Update409": {
+        "description": "Refused:\n- E2093: a unique value or the key is held already\n- E2099: a reference refuses the write",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2093",
+                    "E2099"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Update412": {
+        "description": "Refused:\n- E2094: precondition failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2094"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Update422": {
+        "description": "Refused:\n- E2063: input too large\n- E2064: operation not allowed\n- E2066: too many operations\n- E2067: invalid list parameter\n- E2068: test op cannot compile to SQL\n- E2070: patch operation cannot compile to SQL\n- E2074: depth exceeded\n- E2075: invalid patch operation\n- E2076: patch field not found\n- E2077: patch value invalid\n- E2084: patch policy forbidden\n- E2085: patch policy value violation\n- E2086: invalid JSON\n- E2100: a check constraint refuses the row\n- E2117: patch verb not allowed on relation field\n- E2118: relation patch value must be array\n- E2119: relation patch values exceed maximum",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2063",
+                    "E2064",
+                    "E2066",
+                    "E2067",
+                    "E2068",
+                    "E2070",
+                    "E2074",
+                    "E2075",
+                    "E2076",
+                    "E2077",
+                    "E2084",
+                    "E2085",
+                    "E2086",
+                    "E2100",
+                    "E2117",
+                    "E2118",
+                    "E2119"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "Update500": {
+        "description": "Refused:\n- E2122: tenant scope unbound",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2122"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "UpdateMany400": {
+        "description": "Refused:\n- E2102: preference not applied",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2102"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "UpdateMany409": {
+        "description": "Refused:\n- E2093: a unique value or the key is held already\n- E2099: a reference refuses the write",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2093",
+                    "E2099"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "UpdateMany412": {
+        "description": "Refused:\n- E2094: precondition failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2094"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "UpdateMany422": {
+        "description": "Refused:\n- E2063: input too large\n- E2064: operation not allowed\n- E2066: too many operations\n- E2067: invalid list parameter\n- E2068: test op cannot compile to SQL\n- E2070: patch operation cannot compile to SQL\n- E2074: depth exceeded\n- E2075: invalid patch operation\n- E2076: patch field not found\n- E2077: patch value invalid\n- E2084: patch policy forbidden\n- E2085: patch policy value violation\n- E2086: invalid JSON\n- E2098: the request reaches too many rows\n- E2100: a check constraint refuses the row\n- E2117: patch verb not allowed on relation field\n- E2118: relation patch value must be array\n- E2119: relation patch values exceed maximum",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2063",
+                    "E2064",
+                    "E2066",
+                    "E2067",
+                    "E2068",
+                    "E2070",
+                    "E2074",
+                    "E2075",
+                    "E2076",
+                    "E2077",
+                    "E2084",
+                    "E2085",
+                    "E2086",
+                    "E2098",
+                    "E2100",
+                    "E2117",
+                    "E2118",
+                    "E2119"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "UpdateMany500": {
+        "description": "Refused:\n- E2122: tenant scope unbound",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2122"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "wire_items"
+    },
+    {
+      "name": "wire_stock"
+    },
+    {
+      "name": "schemas",
+      "description": "Each resource's native schema document."
+    }
+  ]
+}

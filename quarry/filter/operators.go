@@ -86,6 +86,18 @@ func ParseOperator(key string) (FilterOperator, bool) {
 	return d.op, ok
 }
 
+// OperatorKeys are the keys ParseOperator reads, each "$" and an
+// operator's name, logical and relation operators included, in the
+// operator table's order. An object holding one is an operator object,
+// never a document a JSON field equals.
+func OperatorKeys() []string {
+	keys := make([]string, len(operatorTable))
+	for i, d := range operatorTable {
+		keys[i] = "$" + string(d.op)
+	}
+	return keys
+}
+
 // fieldOperators are the operators some field type takes, in table order:
 // the names filter_ops and GeneratorOptions.DefaultFilterOps may use.
 var fieldOperators = func() []FilterOperator {

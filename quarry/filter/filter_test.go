@@ -286,6 +286,60 @@ func TestFlatParamFields(t *testing.T) {
 	}
 }
 
+// OperatorKeys are exactly the keys ParseOperator reads: each names its
+// operator, and a key no operator has is not among them.
+func TestOperatorKeys_AreTheKeysParseOperatorReads(t *testing.T) {
+	keys := filter.OperatorKeys()
+	require.NotEmpty(t, keys)
+	seen := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		assert.False(t, seen[key], "%s is listed once", key)
+		seen[key] = true
+		op, ok := filter.ParseOperator(key)
+		require.True(t, ok, key)
+		assert.Equal(t, "$"+string(op), key)
+	}
+	for _, key := range []string{"$eq", "$and", "$or", "$not", "$some", "$every", "$is_not", "$near"} {
+		assert.True(t, seen[key], "%s is an operator key", key)
+	}
+	for _, key := range []string{"$bogus", "eq", "$", ""} {
+		_, ok := filter.ParseOperator(key)
+		assert.False(t, ok, key)
+		assert.False(t, seen[key], key)
+	}
+}
+
+// FlatParam names the parameter QueryParamParser reads as the operator on
+// the field, and none for an operator no flat parameter applies.
+func TestFlatParam_IsTheParameterTheParserReads(t *testing.T) {
+	schema := testSchema()
+	for _, tt := range []struct {
+		field string
+		op    filter.FilterOperator
+		want  string
+	}{
+		{"status", filter.OpEq, "status"},
+		{"status", filter.OpNe, "status_ne"},
+		{"status", filter.OpIn, "status_in"},
+		{"status", filter.OpNotNull, "status_not_null"},
+		{"status", filter.OpHasKey, ""},
+		{"status", filter.OpSome, ""},
+	} {
+		t.Run(string(tt.op), func(t *testing.T) {
+			param, ok := filter.FlatParam(tt.field, tt.op)
+			assert.Equal(t, tt.want, param)
+			assert.Equal(t, tt.want != "", ok)
+			if !ok {
+				return
+			}
+			field, op, read := schema.FlatParamField(param)
+			assert.True(t, read)
+			assert.Equal(t, tt.field, field)
+			assert.Equal(t, tt.op, op)
+		})
+	}
+}
+
 func TestQueryParamParser_IgnoresReserved(t *testing.T) {
 	qp := queryParams(t, testSchema())
 	ast, err := qp.Parse(url.Values{"sort": {"-name"}, "page_size": {"10"}, "cursor": {"abc"}, "include_total": {"exact"}, "filter": {"{}"}})

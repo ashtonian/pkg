@@ -40,6 +40,16 @@ type Route struct {
 	// whole before the route does, to transcode it, reads at most one byte
 	// more, so the route still refuses it.
 	BodyLimit int
+	// Tagged reports that the route names a row's state with an entity-tag
+	// (WithTagger): a one-row answer sends it as ETag, a get answers 304
+	// to an If-None-Match naming it, and a one-row write holds If-Match and
+	// If-None-Match to it. False for a schema route, whose document's
+	// revision is its tag whatever the options.
+	Tagged bool
+	// RequiresPrecondition reports that the route refuses a one-row write
+	// without If-Match, 428 E2095 (RequirePreconditions): set on the item
+	// routes of replace, update and delete.
+	RequiresPrecondition bool
 	// Serve answers one request. A Response with no error is the answer,
 	// or the problem a refusal is answered with. An error with no Response
 	// is the application's to answer: its own error from the scope
@@ -236,7 +246,12 @@ func (r *routes[T]) table(item string) []Route {
 		if !r.serves[op] {
 			return
 		}
-		route := Route{Operation: op, Method: method, Path: path, Params: params, BodyLimit: body, Serve: r.serve(write, serve)}
+		// A one-row write but a restore names the state it read (required).
+		requires := r.require && write && params != nil && op != quarry.OperationRestore
+		route := Route{
+			Operation: op, Method: method, Path: path, Params: params, BodyLimit: body,
+			Tagged: r.tagger != nil, RequiresPrecondition: requires, Serve: r.serve(write, serve),
+		}
 		table = append(table, route)
 	}
 	add(quarry.OperationList, "GET", "", nil, 0, false, (*routes[T]).list)
@@ -523,8 +538,8 @@ func (r *routes[T]) create(ctx context.Context, req Request, scope quarry.Scope)
 	}
 	made, err := tagging(ctx, r.res, r.tagger, r.creating(rows, scope, createOpts))
 	if errors.Is(err, quarry.ErrConflictTarget) {
-		err = core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s declares no unique constraint %q", r.res.Table(), req.Query.Get(onConflictParam)),
-			core.WithParameter(onConflictParam), core.WithCause(err))
+		err = core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s declares no unique constraint %q", r.res.Table(), req.Query.Get(ParamOnConflict)),
+			core.WithParameter(ParamOnConflict), core.WithCause(err))
 	}
 	if err != nil {
 		return Response{}, err
@@ -537,15 +552,15 @@ func (r *routes[T]) create(ctx context.Context, req Request, scope quarry.Scope)
 	return created, nil
 }
 
-// The parameters a create reads: on_conflict names the conflict target, a
-// declared unique constraint or keyConflictTarget for the key, and
-// resolution what the create does with a row that conflicts on it.
+// The parameters a create reads: ParamOnConflict names the conflict
+// target, a declared unique constraint or quarry.KeyConflict for the key,
+// and ParamResolution what the create does with a row that conflicts on
+// it, ResolutionMerge or ResolutionSkip.
 const (
-	onConflictParam   = "on_conflict"
-	resolutionParam   = "resolution"
-	keyConflictTarget = quarry.KeyConflict
-	resolutionMerge   = "merge"
-	resolutionSkip    = "skip"
+	ParamOnConflict = "on_conflict"
+	ParamResolution = "resolution"
+	ResolutionMerge = "merge"
+	ResolutionSkip  = "skip"
 )
 
 // createOptions are the options a create's parameters name: OnConflict of
@@ -555,41 +570,41 @@ const (
 // combination is E2067, before anything runs.
 func (r *routes[T]) createOptions(req Request) ([]quarry.CreateOption, error) {
 	for _, name := range slices.Sorted(maps.Keys(req.Query)) {
-		if name != onConflictParam && name != resolutionParam {
-			err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s %s reads no %q parameter, only %s and %s", req.Method, collectionTarget, name, onConflictParam, resolutionParam),
+		if name != ParamOnConflict && name != ParamResolution {
+			err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s %s reads no %q parameter, only %s and %s", req.Method, collectionTarget, name, ParamOnConflict, ParamResolution),
 				core.WithParameter(name))
 			return nil, err
 		}
 	}
-	targets := req.Query[onConflictParam]
-	resolutions := req.Query[resolutionParam]
+	targets := req.Query[ParamOnConflict]
+	resolutions := req.Query[ParamResolution]
 	if len(targets) == 0 && len(resolutions) == 0 {
 		return nil, nil
 	}
 	if len(targets) != 1 || targets[0] == "" {
-		err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s names one conflict target: a unique constraint's name, or %s for the key", onConflictParam, keyConflictTarget),
-			core.WithParameter(onConflictParam))
+		err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s names one conflict target: a unique constraint's name, or %s for the key", ParamOnConflict, quarry.KeyConflict),
+			core.WithParameter(ParamOnConflict))
 		return nil, err
 	}
 	if len(resolutions) != 1 {
-		err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s names one resolution, %s or %s, beside %s", resolutionParam, resolutionMerge, resolutionSkip, onConflictParam),
-			core.WithParameter(resolutionParam))
+		err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s names one resolution, %s or %s, beside %s", ParamResolution, ResolutionMerge, ResolutionSkip, ParamOnConflict),
+			core.WithParameter(ParamResolution))
 		return nil, err
 	}
 	var resolution quarry.ConflictResolution
 	switch resolutions[0] {
-	case resolutionSkip:
+	case ResolutionSkip:
 		resolution = quarry.SkipExisting()
-	case resolutionMerge:
+	case ResolutionMerge:
 		if !r.serves[quarry.OperationUpdate] {
 			err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s serves no update, which a merge into an existing row is", r.res.Table()),
-				core.WithParameter(resolutionParam))
+				core.WithParameter(ParamResolution))
 			return nil, err
 		}
 		resolution = quarry.MergeExisting()
 	default:
-		err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s is %s or %s, not %q", resolutionParam, resolutionMerge, resolutionSkip, resolutions[0]),
-			core.WithParameter(resolutionParam))
+		err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s is %s or %s, not %q", ParamResolution, ResolutionMerge, ResolutionSkip, resolutions[0]),
+			core.WithParameter(ParamResolution))
 		return nil, err
 	}
 	onConflict := quarry.OnConflict(targets[0], resolution)
@@ -890,16 +905,16 @@ type batchKeys struct {
 // a batch has no one row's state to compare.
 func (r *routes[T]) batch(req Request) (batchKeys, error) {
 	for _, name := range slices.Sorted(maps.Keys(req.Query)) {
-		if name != idsParam {
-			err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s %s reads no %q parameter, only %s", req.Method, collectionTarget, name, idsParam),
+		if name != ParamIDs {
+			err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s %s reads no %q parameter, only %s", req.Method, collectionTarget, name, ParamIDs),
 				core.WithParameter(name))
 			return batchKeys{}, err
 		}
 	}
-	ids := req.Query[idsParam]
+	ids := req.Query[ParamIDs]
 	if len(ids) == 0 {
-		err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s %s names its rows by %s", req.Method, collectionTarget, idsParam),
-			core.WithParameter(idsParam))
+		err := core.NewError(filter.ECodeInvalidListParam, fmt.Sprintf("%s %s names its rows by %s", req.Method, collectionTarget, ParamIDs),
+			core.WithParameter(ParamIDs))
 		return batchKeys{}, err
 	}
 	refused := collectionPrecondition(req)
@@ -925,8 +940,9 @@ func (r *routes[T]) batch(req Request) (batchKeys, error) {
 	return targets, nil
 }
 
-// idsParam is the parameter a batch route names its rows by.
-const idsParam = "id[]"
+// ParamIDs is the parameter a batch route names its rows by, one key's
+// text per value.
+const ParamIDs = "id[]"
 
 // keyText is key's canonical text, by which two spellings of one key are
 // told one.
