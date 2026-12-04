@@ -680,7 +680,8 @@ func (u *upsertRun) mergeBatch(ctx context.Context, exec backend.Executor, batch
 
 // mergeAlone writes the merge of create row at, one no update batch
 // writes (rowMerge.alone), into its existing row, of key, by an update of
-// its own, which reports it in Updated when it wrote a column or a pair.
+// its own, which reports it in Updated when it wrote the row: a column or
+// a membership.
 func (u *upsertRun) mergeAlone(ctx context.Context, exec backend.Executor, at int, key Key, byKey map[string]int) error {
 	upsert := u.composed.upsert
 	req, err := u.r.composeUpdate(upsert.merges[at].patch, ByKeys(key), u.scope, []UpdateOption{upsert.update})
@@ -700,11 +701,7 @@ func (u *upsertRun) mergeAlone(ctx context.Context, exec backend.Executor, at in
 	if err != nil {
 		return err
 	}
-	unchanged := outcomeAsIs
-	if res.relationRows > 0 {
-		unchanged = outcomeUpdated
-	}
-	err = u.keep(res.unchanged, byKey, unchanged)
+	err = u.keep(res.unchanged, byKey, outcomeAsIs)
 	return err
 }
 

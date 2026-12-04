@@ -712,7 +712,6 @@ func (r *resourceCore) descriptor() *backend.Resource {
 		TableColumns:   table,
 		Tenant:         r.tenant,
 		Deleted:        r.deleted,
-		Version:        r.writes.version,
 		Schema:         r.filterSchema,
 		PatchRelations: r.patchRelations(),
 		Computed:       r.readExprs != nil,

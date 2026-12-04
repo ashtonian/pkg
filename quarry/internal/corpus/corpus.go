@@ -159,6 +159,9 @@ func sqlCases() []sqlCase {
 		{name: "ReplacePlan_ResetsWhatTheBodyLeavesOut", sqlOnly: "runs the statements BuildReplace compiles on the database itself", covers: []Capability{SQLBuilders, Replaces, Lifecycle, Stamps}, run: replacedBy(byPlan, replaceResetsWhatTheBodyLeavesOut)},
 		{name: "ReplacePlan_SkipsWhatItLeaves", sqlOnly: "runs the statements BuildReplace compiles on the database itself", covers: []Capability{SQLBuilders, Replaces, SkipUnchanged}, run: replacedBy(byPlan, replaceSkipsWhatItLeaves)},
 
+		{name: "MembershipWrites_StampTheOwner", covers: []Capability{RelationWrites, Lifecycle, Versions, Stamps}, run: membershipWritesStampTheOwner},
+		{name: "MembershipWrites_LeaveWhatTheyDoNotMove", covers: []Capability{RelationWrites, Lifecycle, Versions, SkipUnchanged}, run: membershipWritesLeaveWhatTheyDoNotMove},
+		{name: "MembershipWrites_StampOnlyTheRowsThatMove", covers: []Capability{RelationWrites, Lifecycle, Versions}, run: membershipWritesStampOnlyTheRowsThatMove},
 		{name: "Version_MovesWithEachWrite", covers: []Capability{Versions}, run: versionMovesWithEachWrite},
 		{name: "ForUpdate_LocksTheRows", covers: []Capability{LockingReads}, run: forUpdateLocksTheRows},
 		{name: "ForUpdate_HoldsOtherWriters", only: []Kind{Postgres, Cockroach}, covers: []Capability{LockingReads}, run: forUpdateHoldsOtherWriters},

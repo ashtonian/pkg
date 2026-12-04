@@ -272,7 +272,7 @@ func runIntegerTenantKeys(t *testing.T, b sqlBackend) {
 		require.NoError(t, err)
 		res, err = devices.Update(t.Context(), p, quarry.ByID(2), quarry.Scope{Tenant: "1"})
 		require.NoError(t, err)
-		require.Len(t, res.Unchanged, 1)
+		require.Len(t, res.Changed, 1, "its memberships moved")
 		assert.Equal(t, int64(1), res.RelationRows, "only tenant 1's tag 20 is paired")
 		var pairs [][]any
 		for _, row := range normalizeInts(t, b.tableRows(t, db, "device_tags", "device_id", "tag_id", "tenant_id")) {

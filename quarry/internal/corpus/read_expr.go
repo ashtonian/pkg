@@ -211,17 +211,23 @@ func runReadExpr(t *testing.T, b sqlBackend) {
 			return res
 		}
 		res := update(t, `{"groups":[30]}`, quarry.ByID(1))
-		assert.Empty(t, res.Changed, "a relation-only patch writes no column")
-		require.Len(t, res.Unchanged, 1)
-		assert.Equal(t, []int64{30}, res.Unchanged[0].GroupIDs, "the pairs the patch left, not the ones Owner read")
+		assert.Empty(t, res.Unchanged)
+		require.Len(t, res.Changed, 1, "its memberships moved")
+		assert.Equal(t, []int64{30}, res.Changed[0].GroupIDs, "the pairs the patch left, not the ones Owner read")
 		assert.Equal(t, int64(3), res.RelationRows, "10 and 20 removed, 30 added")
 
 		res = update(t, `{"name":"a","groups":[20]}`, quarry.ByIDs(1, 4), quarry.SkipUnchanged())
-		require.Len(t, res.Changed, 1)
-		require.Len(t, res.Unchanged, 1)
-		assert.Equal(t, 4, res.Changed[0].ID, "d is renamed")
-		assert.Equal(t, 1, res.Unchanged[0].ID, "a is already a")
-		for _, row := range slices.Concat(res.Changed, res.Unchanged) {
+		assert.Empty(t, res.Unchanged)
+		assert.ElementsMatch(t, []int{1, 4}, quarrytest.ItemIDs(res.Changed, computedAccountID), "a's memberships moved, though it is already a; d is renamed")
+		for _, row := range res.Changed {
+			assert.Equal(t, []int64{20}, row.GroupIDs, "account %d", row.ID)
+		}
+
+		res = update(t, `{"name":"a","groups":[20]}`, quarry.ByIDs(1, 4), quarry.SkipUnchanged())
+		assert.Empty(t, res.Changed, "neither a column nor a membership moves")
+		assert.ElementsMatch(t, []int{1, 4}, quarrytest.ItemIDs(res.Unchanged, computedAccountID))
+		assert.Zero(t, res.RelationRows)
+		for _, row := range res.Unchanged {
 			assert.Equal(t, []int64{20}, row.GroupIDs, "account %d", row.ID)
 		}
 	})
@@ -331,8 +337,8 @@ func readExprUpdateRereadsAfterRelationChanges(t *testing.T, engine Engine) {
 		last := statements[len(statements)-1]
 		assert.True(t, strings.HasPrefix(last, reread), "the reread follows the relation statements: %s", last)
 		assert.Contains(t, last, `"accounts"."tenant_id" = `)
-		require.Len(t, res.Unchanged, 1)
-		assert.Equal(t, []int64{30}, res.Unchanged[0].GroupIDs, "the pairs the relation statements left")
+		require.Len(t, res.Changed, 1, "its memberships moved")
+		assert.Equal(t, []int64{30}, res.Changed[0].GroupIDs, "the pairs the relation statements left")
 	}, hooked())
 }
 

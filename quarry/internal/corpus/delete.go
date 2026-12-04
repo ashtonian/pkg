@@ -385,7 +385,7 @@ func buildDeleteAndRestoreDescribeWhatRuns(t *testing.T, engine Engine) {
 // parameter types its plan describes; the provider's own stages, the wait
 // for a connection and the transaction's statements, are no plan's. A
 // stage compiled once the rows before it are known (an include, an
-// update's relations, version and reread) is described once and without
+// update's relations, touch and reread) is described once and without
 // parameters, and stands for every statement of it that ran in a row; a
 // write's statement bound to the rows its first statement (current, lock)
 // locked is described without parameters too. The description carries none
@@ -401,7 +401,7 @@ func describesWhatRan(t *testing.T, described quarry.PlanDescription, op quarry.
 		providerOwn := slices.Contains(providers, s.Name)
 		return providerOwn
 	})
-	compiledLate := []quarry.StageName{quarry.StageInclude, quarry.StageRelations, quarry.StageVersion, quarry.StageReread}
+	compiledLate := []quarry.StageName{quarry.StageInclude, quarry.StageRelations, quarry.StageTouch, quarry.StageReread}
 	boundToLocked := []quarry.StageName{quarry.StageConflict, quarry.StageOwner, quarry.StageDelete}
 	locks := false
 	ran := 0

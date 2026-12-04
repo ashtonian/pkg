@@ -660,12 +660,14 @@ func buildUpdateStamps(t *testing.T, engine Engine) {
 			assert.WithinDuration(t, time.Now(), *got[0].UpdatedAt, time.Minute, "the database clock")
 		}
 
+		later := at.Add(time.Hour)
 		rel, err := r.ParseMergePatch([]byte(`{"tags":["blue"]}`))
 		require.NoError(t, err)
-		got = ownerRows(t, b, db, r, rel, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"}, quarry.Stamp("updated_at", at.Add(time.Hour)))
-		require.Len(t, got, 1)
-		require.NotNil(t, got[0].UpdatedAt)
-		assert.True(t, at.Equal(*got[0].UpdatedAt), "a relation change alone writes no column, so it stamps none")
+		res, err := r.Update(t.Context(), rel, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"}, quarry.Stamp("updated_at", later))
+		require.NoError(t, err)
+		require.Len(t, res.Changed, 1, "a relation change that moves a membership writes the row")
+		require.NotNil(t, res.Changed[0].UpdatedAt)
+		assert.True(t, later.Equal(*res.Changed[0].UpdatedAt), "and stamps it: %v", *res.Changed[0].UpdatedAt)
 	})
 }
 
@@ -736,8 +738,8 @@ func buildUpdateRelationsChangeOnlyTheRowsTheOwnerMatched(t *testing.T, engine E
 
 		res, err := applyUpdate(t, r, false, p, quarry.ByIDs("g1", "h1", "g3"), quarry.Scope{Tenant: "t1"})
 		require.NoError(t, err)
-		assert.Empty(t, res.Changed)
-		assert.Equal(t, []string{"g1"}, sortedIDs(res.Unchanged, gadgetID), "h1 is t2's, g3 is deleted")
+		assert.Equal(t, []string{"g1"}, sortedIDs(res.Changed, gadgetID), "h1 is t2's, g3 is deleted; g1's memberships moved")
+		assert.Empty(t, res.Unchanged)
 		assert.Equal(t, int64(3), res.RelationRows, "red out of g1, blue and green in")
 		assert.Equal(t, []string{"g1:blue@t1", "g1:green@t1", "h1:red@t2"}, tagPairs(t, b, db), "the requested h1 is not the matched one")
 
@@ -830,7 +832,8 @@ func buildUpdateRelationChangeLocksItsOwners(t *testing.T, engine Engine) {
 
 	res, err := scoped.Update(ctx, p, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"g1"}, sortedIDs(res.Unchanged, gadgetID))
+	assert.Equal(t, []string{"g1"}, sortedIDs(res.Changed, gadgetID), "red became blue: its memberships moved")
+	assert.Empty(t, res.Unchanged)
 	require.NoError(t, tx.Commit(ctx))
 	assert.Equal(t, []string{"g1:blue@t1", "h1:red@t2"}, tagPairs(t, b, db))
 }
@@ -1075,18 +1078,21 @@ func skipUnchangedWritesOnlyRowsThePatchChanges(t *testing.T, engine Engine) {
 }
 
 // SkipUnchanged with relations, on each backend: the junction says what a
-// relation patch changed.
+// relation patch changed, and a row whose memberships it moved is written,
+// stamped and counted, whatever its columns.
 func skipUnchangedRelations(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		t.Run("a relation-only patch selects every owner, and the junction says what changed", func(t *testing.T) {
 			r, db := loadNotes(t, b)
 			for _, tc := range []struct {
-				body    string
-				changes int64
-				tags    []string
+				body               string
+				changes            int64
+				tags               []string
+				changed, unchanged []string
+				version            int64
 			}{
-				{`{"tags":["red"]}`, 0, []string{"n1:red"}},
-				{`{"tags":["blue"]}`, 2, []string{"n1:blue"}},
+				{`{"tags":["red"]}`, 0, []string{"n1:red"}, nil, []string{"n1"}, 1},
+				{`{"tags":["blue"]}`, 2, []string{"n1:blue"}, []string{"n1"}, nil, 2},
 			} {
 				if b.engine != Memory {
 					plan := quarrytest.SkipUpdate(t, r, tc.body, quarry.ByID("n1"))
@@ -1094,27 +1100,40 @@ func skipUnchangedRelations(t *testing.T, engine Engine) {
 					assert.True(t, plan.Writes)
 				}
 				res := skipApply(t, r, tc.body, quarry.ByID("n1"))
-				assert.Empty(t, res.Changed, "a relation change moves no column")
-				require.Equal(t, []string{"n1"}, sortedIDs(res.Unchanged, noteID))
+				assert.Equal(t, tc.changed, sortedIDs(res.Changed, noteID), "a moved membership writes the row: %s", tc.body)
+				assert.Equal(t, tc.unchanged, sortedIDs(res.Unchanged, noteID), tc.body)
 				assert.Equal(t, tc.changes, res.RelationRows, tc.body)
 				assert.Equal(t, tc.tags, noteTags(t, b, db))
-				assert.Equal(t, int64(1), storedNote(t, b, db, r, "n1").Version, "a relation change moves no column")
+				assert.Equal(t, tc.version, storedNote(t, b, db, r, "n1").Version, "counted when a membership moved: %s", tc.body)
 			}
 		})
 
 		t.Run("unchanged columns still change relations, for the rows Current reads", func(t *testing.T) {
-			r, db := loadNotes(t, b)
-			if b.engine != Memory {
-				plan := quarrytest.SkipUpdate(t, r, `{"title":"one","tags":["blue"]}`, quarry.ByIDs("n1", "n2"))
-				require.NotNil(t, plan.Current)
+			for _, tc := range []struct {
+				name, body         string
+				changed, unchanged []string
+				changes            int64
+				tags               []string
+				n1Version          int64
+			}{
+				{"a moved membership writes a row whose columns stay", `{"title":"one","tags":["blue"]}`, []string{"n1", "n2"}, nil, 3, []string{"n1:blue", "n2:blue"}, 2},
+				{"a held membership leaves it", `{"title":"one","tags":["red"]}`, []string{"n2"}, []string{"n1"}, 1, []string{"n1:red", "n2:red"}, 1},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					r, db := loadNotes(t, b)
+					if b.engine != Memory {
+						plan := quarrytest.SkipUpdate(t, r, tc.body, quarry.ByIDs("n1", "n2"))
+						require.NotNil(t, plan.Current)
+					}
+					res := skipApply(t, r, tc.body, quarry.ByIDs("n1", "n2"))
+					assert.Equal(t, tc.changed, sortedIDs(res.Changed, noteID), "n1 already reads one")
+					assert.Equal(t, tc.unchanged, sortedIDs(res.Unchanged, noteID))
+					assert.Equal(t, tc.changes, res.RelationRows)
+					assert.Equal(t, tc.tags, noteTags(t, b, db))
+					assert.Equal(t, tc.n1Version, storedNote(t, b, db, r, "n1").Version)
+					assert.Equal(t, int64(2), storedNote(t, b, db, r, "n2").Version)
+				})
 			}
-			res := skipApply(t, r, `{"title":"one","tags":["blue"]}`, quarry.ByIDs("n1", "n2"))
-			assert.Equal(t, []string{"n2"}, sortedIDs(res.Changed, noteID), "n1 already reads one")
-			assert.Equal(t, []string{"n1"}, sortedIDs(res.Unchanged, noteID))
-			assert.Equal(t, int64(3), res.RelationRows, "red out of n1, blue into both")
-			assert.Equal(t, []string{"n1:blue", "n2:blue"}, noteTags(t, b, db))
-			assert.Equal(t, int64(1), storedNote(t, b, db, r, "n1").Version)
-			assert.Equal(t, int64(2), storedNote(t, b, db, r, "n2").Version)
 		})
 
 		t.Run("an empty patch is a scoped read", func(t *testing.T) {

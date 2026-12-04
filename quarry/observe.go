@@ -66,7 +66,7 @@ const (
 	StageLock                = core.StageLock
 	StageOwner               = core.StageOwner
 	StageRelations           = core.StageRelations
-	StageVersion             = core.StageVersion
+	StageTouch               = core.StageTouch
 	StageReread              = core.StageReread
 	StageInsert              = core.StageInsert
 	StageDelete              = core.StageDelete
@@ -161,8 +161,9 @@ func describeBound(name StageName, b sqlplan.Bound) StageDescription {
 
 // Describe describes the update's stages in the order Update runs them:
 // current or lock, whichever the plan has, conflict when it has it, then
-// owner; then, for a patch that changes relations, relations, version for
-// a resource with a version column (VersionColumn), and reread for one
+// owner; then, for a patch that changes relations, relations, touch when
+// the update stamps or counts the rows it writes (UpdatedAt,
+// VersionColumn, a call's Stamp or Increment), and reread for a resource
 // with computed columns. Conflict and owner are compiled once the first
 // statement's rows are known when the plan has one, and the last three
 // once Owner's are, so each of those is described without parameters,
@@ -181,8 +182,8 @@ func (p *UpdatePlan) Describe() PlanDescription {
 	stages = append(stages, describeBound(StageOwner, p.compiled.Owner))
 	if p.HasRelations() {
 		stages = append(stages, core.DescribeStage(StageRelations, "", nil))
-		if p.versioned {
-			stages = append(stages, core.DescribeStage(StageVersion, "", nil))
+		if p.touches {
+			stages = append(stages, core.DescribeStage(StageTouch, "", nil))
 		}
 		if p.computed {
 			stages = append(stages, core.DescribeStage(StageReread, "", nil))

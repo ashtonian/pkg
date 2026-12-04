@@ -35,6 +35,9 @@ type ComposedPatch struct {
 	increments    []string
 	preconditions []Precondition
 	relations     []RelationPatchOp
+	// touch marks the update of a row whose memberships moved (Touch): it
+	// writes the row with nothing of its own to assign.
+	touch bool
 }
 
 // stampedColumn is a column an update stamps: at, or the later of at and
@@ -71,12 +74,12 @@ func ComposePatch(p *ParsedPatch, opts ...PatchSQLOption) (*ComposedPatch, error
 
 // Columns are the columns the update assigns, in the order BuildPatchSQL's
 // SET clause assigns them: the patch's, first-touched, then the sets, the
-// stamps and the increments. None when the update assigns no column of its
-// own (an empty patch, or one of relation operations or stamped and
-// counted columns alone, without a set), which stamps and counts nothing
-// either.
+// stamps and the increments. None when the update does not write the row:
+// an empty patch, or one of relation operations or stamped and counted
+// columns alone, without a set, which stamps and counts nothing either. A
+// Touch's are its stamps and increments.
 func (c *ComposedPatch) Columns() []string {
-	if !c.Assigns() {
+	if !c.writes() {
 		return nil
 	}
 	out := make([]string, 0, len(c.columns)+len(c.sets)+len(c.stamps)+len(c.increments))
@@ -93,11 +96,46 @@ func (c *ComposedPatch) Columns() []string {
 	return out
 }
 
-// Assigns reports whether the update assigns a column of its own: one the
-// patch writes, or a set (Columns).
+// Assigns reports whether the update assigns a column (Columns): one the
+// patch writes or a set, beside the stamps and counters, or a Touch's
+// stamps and counters.
 func (c *ComposedPatch) Assigns() bool {
-	assigns := len(c.columns) > 0 || len(c.sets) > 0
+	if !c.writes() {
+		return false
+	}
+	assigns := len(c.columns)+len(c.sets)+len(c.stamps)+len(c.increments) > 0
 	return assigns
+}
+
+// writes reports whether the update writes the row, so that its stamps and
+// counters apply: it assigns a column of its own, one the patch writes or
+// a set, or it is a Touch.
+func (c *ComposedPatch) writes() bool {
+	writes := len(c.columns) > 0 || len(c.sets) > 0 || c.touch
+	return writes
+}
+
+// written are the stamps and the counters the update writes: none unless
+// it writes the row (writes).
+func (c *ComposedPatch) written() ([]stampedColumn, []string) {
+	if !c.writes() {
+		return nil, nil
+	}
+	return c.stamps, c.increments
+}
+
+// Touch is the update of a row whose relation memberships the patch moves
+// and whose columns it does not write: a membership is part of the row a
+// read answers, so its change is a write of the row. It assigns the
+// stamps and the counters alone, the stamps at the instant the patch's
+// are, so the row is stamped and counted as a write of its columns would
+// stamp and count it. A patch composed without stamps or counters has a
+// Touch that assigns nothing (Assigns): the row is written, and nothing
+// of it changes. Its preconditions, relation operations and change
+// predicate are none.
+func (c *ComposedPatch) Touch() *ComposedPatch {
+	touch := &ComposedPatch{stamps: c.stamps, increments: c.increments, touch: true}
+	return touch
 }
 
 // Preconditions are what the stored row must hold for the patch's member
@@ -239,10 +277,10 @@ func compose(p *ParsedPatch, cfg *patchSQLConfig) (*ComposedPatch, error) {
 		return compare
 	})
 	c.preconditions = f.preconditions
-	if c.Assigns() {
-		c.stamps = composeStamps(cfg)
-		c.increments = slices.Clone(cfg.increments)
-	}
+	// A patch that writes no column keeps its stamps and counters too: they
+	// are its Touch's, which writes a row whose memberships it moves.
+	c.stamps = composeStamps(cfg)
+	c.increments = slices.Clone(cfg.increments)
 	return c, nil
 }
 

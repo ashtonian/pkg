@@ -304,7 +304,8 @@ func isNilSlice(v any) bool {
 // resource's observer, its stages reported as OperationReplace. A row
 // whose columns the replace leaves as they are counts as written unless
 // SkipUnchanged, which reports it Unchanged and leaves its stamps and
-// version, so its ETag does not move. Members the body named that the
+// version, so its ETag does not move, unless the replace moves its
+// relation memberships: that writes the row. Members the body named that the
 // replace does not write are compared with the stored row once the row is
 // locked, before anything is written: one that differs is E2092 and
 // nothing is written. A key the scope reaches no row of is ErrNotFound: a
@@ -387,7 +388,7 @@ func (p *ReplacePlan[T]) Judge(targets []T) error {
 // and ctx passed to the DefaultFuncs of the members it resets. Run it in
 // one transaction: Current, Lock and Conflict when the plan has them, then
 // Judge of the rows Current returned, then Owner, then, for the keys of the
-// rows Owner and Current returned, Relations, Bump and Reread (UpdatePlan);
+// rows Owner and Current returned, Relations, Touch and Reread (UpdatePlan);
 // a plan without Current judges Owner's rows before Relations. Neither
 // Current nor Owner returning a row is ErrNotFound: a replace never
 // creates one. The SQL is the provider's dialect's, typed as BuildList's

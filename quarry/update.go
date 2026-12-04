@@ -122,7 +122,8 @@ type UpdatePlan struct {
 	// Assigns reports an Owner that is an UPDATE: the rows it returns are
 	// the ones the update wrote (UpdateResult.Changed). An Owner that is a
 	// SELECT, of a patch that changes relations alone or nothing, returns
-	// the targets as it leaves them (UpdateResult.Unchanged).
+	// the targets as they stand, unchanged unless Relations moves their
+	// memberships (Touch).
 	Assigns bool
 	// MaxRows is the most rows a ByFilter target may hold (Limits), zero
 	// for a target of keys, which BuildUpdate bounds itself. Current or
@@ -142,11 +143,11 @@ type UpdatePlan struct {
 	// computed reports a resource with computed columns, whose rows an
 	// update of relations reads again (Describe).
 	computed bool
-	// versioned reports a resource with a version column, which an update
-	// of relations moves on the rows whose pairs it changed (Describe).
-	versioned bool
+	// touches reports a patch of relations whose touch writes a stamp or a
+	// counter of the rows whose memberships it moves (Describe).
+	touches bool
 	// req and dialect are what the statements rendered once Owner's rows
-	// are known (Relations, Bump, Reread) are compiled from, and
+	// are known (Relations, Touch, Reread) are compiled from, and
 	// ownerKeys normalizes their keys as the executor's sink does.
 	req       backend.UpdateRequest
 	dialect   filter.Dialect
@@ -243,10 +244,10 @@ func (p *UpdatePlan) HasRelations() bool {
 // unchanged: never the requested keys, which may name a row the scope
 // does not admit. Each statement's affected rows are the junction rows it
 // deleted or inserted (UpdateResult.RelationRows). None when the patch
-// changes no relation (HasRelations) or there are no owners. On a resource
-// with a version column, render an unchanged row's statements apart from
-// the others': a row whose pairs they changed was changed after all, and
-// Bump moves its version.
+// changes no relation (HasRelations) or there are no owners. Render each
+// unchanged row's statements apart from the others', so their affected
+// rows say whether its memberships moved: a row whose did was written
+// after all (UpdateResult.Changed), and Touch writes it.
 func (p *UpdatePlan) Relations(owners []Key) ([]Statement, error) {
 	if !p.HasRelations() || len(owners) == 0 {
 		return nil, nil
@@ -266,30 +267,34 @@ func (p *UpdatePlan) Relations(owners []Key) ([]Statement, error) {
 	return stmts, nil
 }
 
-// Bump is the statement that moves the version column (VersionColumn) of
-// owners one up, RETURNING Columns, run once Relations has: owners are the
-// keys of the unchanged rows whose pairs Relations changed, which the
-// update changed after all (UpdateResult.Changed). Nil without a version
-// column or owners.
-func (p *UpdatePlan) Bump(owners []Key) (*Statement, error) {
-	if len(owners) == 0 {
+// Touch is the statement that writes owners, RETURNING Columns, run once
+// Relations has: owners are the keys of the unchanged rows whose
+// memberships Relations moved, which the update changed after all
+// (UpdateResult.Changed). A membership is part of the row a read answers,
+// so its change writes the row as a write of its columns does: the
+// UpdatedAt stamp past the row's own (update stamps), the version one up,
+// and the call's stamps and increments. Nil when the update stamps and
+// counts nothing, or there are no owners: the rows are changed all the
+// same, as Owner or Current returned them.
+func (p *UpdatePlan) Touch(owners []Key) (*Statement, error) {
+	if !p.touches || len(owners) == 0 {
 		return nil, nil
 	}
 	keys, err := p.ownerKeys(owners)
 	if err != nil {
 		return nil, err
 	}
-	bump, err := sqlplan.Bump(p.dialect, p.req, keys)
-	if err != nil || bump == nil {
+	touch, err := sqlplan.Touch(p.dialect, p.req, p.compiled, keys)
+	if err != nil || touch == nil {
 		return nil, err
 	}
-	stmt := new(Statement(*bump))
+	stmt := new(Statement(*touch))
 	return stmt, nil
 }
 
 // Reread is the statement that reads the rows of owners again once
-// Relations and Bump have run, as Columns, its rows replacing the ones
-// Owner, Current and Bump returned, in no particular order: a computed
+// Relations and Touch have run, as Columns, its rows replacing the ones
+// Owner, Current and Touch returned, in no particular order: a computed
 // column (ReadExpr) may read the pairs Relations changed, which Owner read
 // before. Read the changed rows and the unchanged apart, to keep them
 // apart. The rows are held to the update's tenant alone: Owner has
@@ -361,7 +366,7 @@ func (r *resourceCore) updatePlan(compiled *sqlplan.Update, req backend.UpdateRe
 		table:     r.table,
 		operation: req.Op(),
 		computed:  req.Resource.Computed,
-		versioned: req.Resource.Version != "",
+		touches:   compiled.Touches(),
 		req:       req,
 		dialect:   r.dialect,
 		ownerKeys: r.ownerKeys,
@@ -446,16 +451,20 @@ func (r *resourceCore) composeUpdateOf(p *patch.ParsedPatch, keys []Key, targetF
 }
 
 // UpdateResult is what Update and UpdateBatch report: the target rows the
-// scope admits, as the update left them, split by whether it wrote their
-// columns, and how many junction rows its membership changes touched. No
-// row in either means the target is not found.
+// scope admits, as the update left them, split by whether it wrote them,
+// and how many junction rows its membership changes touched. No row in
+// either means the target is not found.
 type UpdateResult[T any] struct {
-	// Changed are the rows whose columns the update wrote, stamped and
-	// counted: emit a per-row event for these.
+	// Changed are the rows the update wrote, stamped and counted: those
+	// whose columns it wrote, and those whose relation memberships it
+	// moved, a membership being part of the row a read answers. Emit a
+	// per-row event for these.
 	Changed []T
-	// Unchanged are the target rows whose columns it left: the rows a
-	// SkipUnchanged update matched and left as they were, and every row of
-	// an update that assigns no column (an empty or a relation-only patch).
+	// Unchanged are the target rows it left as they were: the rows a
+	// SkipUnchanged update matched and left, and every row of an update that
+	// assigns no column whose memberships it moved none of (an empty patch,
+	// or relation operations that add held memberships and remove absent
+	// ones).
 	Unchanged []T
 	// RelationRows is how many junction rows the relation statements
 	// deleted and inserted: zero when no membership changed.

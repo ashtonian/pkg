@@ -119,10 +119,11 @@ const (
 	StageLock      StageName = "lock"
 	StageOwner     StageName = "owner"
 	StageRelations StageName = "relations"
-	// StageVersion moves the version column of the rows whose memberships
-	// an update changed and whose columns it did not write.
-	StageVersion StageName = "version"
-	StageReread  StageName = "reread"
+	// StageTouch writes the rows whose memberships an update moved and
+	// whose columns it did not write: their UpdatedAt stamp, their version
+	// and the call's stamps and counters (patch.ComposedPatch.Touch).
+	StageTouch  StageName = "touch"
+	StageReread StageName = "reread"
 	// StageInsert inserts a create's rows: one statement per chunk of rows
 	// on a SQL provider, one stage for all of them on the memory provider.
 	StageInsert StageName = "insert"
