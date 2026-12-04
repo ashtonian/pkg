@@ -164,6 +164,15 @@ func (d *Definition[T]) Schema() *SchemaResponse {
 	return doc
 }
 
+// FilterSchema is a copy of the filter schema a resource bound from d
+// alone parses requests by, with no provider: it has no relation fields,
+// which a Model declares (Model.FilterSchema). Changing it changes nothing
+// d declares.
+func (d *Definition[T]) FilterSchema() *filter.ResourceSchema {
+	schema := d.decl.filterSchema.Clone()
+	return schema
+}
+
 // declaration is everything of a resource that neither T nor a provider
 // decides at run time: the schemas, the columns and the options, checked by
 // define. A Definition holds one and never changes it; a Model holds a copy
