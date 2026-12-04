@@ -410,10 +410,11 @@ type SchemaResponse struct {
 	Tenancy Tenancy               `json:"tenancy,omitempty"`
 	Filter  *FilterSchemaResponse `json:"filter,omitempty"`
 	Patch   *PatchSchemaResponse  `json:"patch,omitempty"`
-	// Create is a create body's members, absent when it has none.
+	// Create is a create body's members, those it writes and those it
+	// refuses; absent when it neither writes nor refuses one.
 	Create *BodySchemaResponse `json:"create,omitempty"`
-	// Replace is a replace body's members: the patch paths' fields. Absent
-	// when it has none.
+	// Replace is a replace body's members: the patch paths' fields, and
+	// the members it holds. Absent when it neither writes nor holds one.
 	Replace *ReplaceSchemaResponse `json:"replace,omitempty"`
 	Sort    *SortSchemaResponse    `json:"sort,omitempty"`
 	Search  *SearchSchemaResponse  `json:"search,omitempty"`
@@ -995,18 +996,27 @@ func valueSchemaToResponse(p *patch.PathSchema) ValueSchemaResponse {
 // createBody is the document's create section: the create schema's
 // fields a create writes, and the members it refuses: those a response
 // carries that it does not write, and the schema's own it does not
-// (checkCreateMembers). Nil when it has no field.
+// (checkCreateMembers). Nil when it neither writes nor refuses a member: a
+// resource whose server fills every column still refuses those a
+// response carries.
 func (e registryEntry) createBody() *BodySchemaResponse {
-	tagged := func(_ string, p *patch.PathSchema) bool { return p.Required }
-	body := bodySchemaToResponse(e.create, e.constantDefaults(), tagged)
-	if body == nil {
+	if e.create == nil {
 		return nil
+	}
+	body := &BodySchemaResponse{Fields: map[string]*BodyFieldResponse{}, MaxRelationValues: e.create.MaxRelationValues}
+	tagged := func(_ string, p *patch.PathSchema) bool { return p.Required }
+	written := bodySchemaToResponse(e.create, e.constantDefaults(), tagged)
+	if written != nil {
+		body = written
 	}
 	refused := unwrittenMembers(e.create)
 	for member := range memberColumns(e.mask) {
 		if !writesMember(e.create, member) {
 			refused[member] = true
 		}
+	}
+	if len(body.Fields) == 0 && len(refused) == 0 {
+		return nil
 	}
 	body.Refused = slices.Sorted(maps.Keys(refused))
 	return body
@@ -1016,9 +1026,13 @@ func (e registryEntry) createBody() *BodySchemaResponse {
 // fields a replace writes, each required as replaceResets requires it;
 // the members a response carries that it does not write, held from a
 // column and refused from none; and the schema's own no response carries
-// that it does not write, refused (clientReplace). Nil when it has no
-// field.
+// that it does not write, refused (clientReplace). Nil when it neither
+// writes nor holds a member: a resource that writes no member still holds
+// those a response carries, which a replace compares.
 func (e registryEntry) replaceBody() *ReplaceSchemaResponse {
+	if e.patch == nil {
+		return nil
+	}
 	carried := memberColumns(e.mask)
 	var defaulted map[string]bool
 	if e.writes != nil {
@@ -1029,11 +1043,13 @@ func (e registryEntry) replaceBody() *ReplaceSchemaResponse {
 		requires := replaceRequires(p, responds, defaulted[p.SQLColumn])
 		return requires
 	}
-	body := bodySchemaToResponse(e.patch, e.constantDefaults(), required)
-	if body == nil {
-		return nil
+	replace := &ReplaceSchemaResponse{
+		BodySchemaResponse: BodySchemaResponse{Fields: map[string]*BodyFieldResponse{}, MaxRelationValues: e.patch.MaxRelationValues},
 	}
-	replace := &ReplaceSchemaResponse{BodySchemaResponse: *body}
+	body := bodySchemaToResponse(e.patch, e.constantDefaults(), required)
+	if body != nil {
+		replace.BodySchemaResponse = *body
+	}
 	refused := unwrittenMembers(e.patch)
 	for member, column := range carried {
 		if writesMember(e.patch, member) {
@@ -1045,6 +1061,9 @@ func (e registryEntry) replaceBody() *ReplaceSchemaResponse {
 			continue
 		}
 		replace.Held = append(replace.Held, member)
+	}
+	if len(replace.Fields) == 0 && len(replace.Held) == 0 {
+		return nil
 	}
 	slices.Sort(replace.Held)
 	replace.Refused = slices.Sorted(maps.Keys(refused))
