@@ -126,7 +126,7 @@ jobs:
               "cookbook-postgres": {"paths": ["config/examples/cookbook/go.mod", "config/examples/cookbook/go.sum", "config/examples/cookbook/internal/pgtest/**", "config/examples/cookbook/settingsstore/**"], "go": ["./config"]},
               "quarry-sdk": ["quarry/sdk/**", "quarry/testdata/**", "quarry/examples/server/README.md", "tools/check-quarry-sdk-*", "tools/check-pnpm.mjs"],
               "quarry-benchmarks": {"paths": ["tools/bench-quarry.sh"], "go": ["./quarry", "./quarry/core", "./quarry/filter", "./quarry/internal/jsonkeys", "./quarry/quarrycrdb", "./quarry/quarryhttp", "./quarry/quarrymem", "./quarry/quarrypgx", "./quarry/quarrysql"]},
-              "minimum-go": {"go": ["./httpx/...", "./httpx/oauth2/...", "./httpx/codec/msgpack/...", "./httpx/codec/proto/...", "./httpx/compress/brotli/...", "./gitx/..."]},
+              "minimum-go": {"go": ["./httpx/...", "./httpx/oauth2/...", "./httpx/codec/msgpack/...", "./httpx/codec/proto/...", "./httpx/compress/brotli/..."]},
               "modules": ["**"],
               "lint": {"paths": [".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"], "go": ["./..."]}
             }
@@ -176,7 +176,6 @@ jobs:
               "config/examples/quickstart/main.go": ["./config"],
               "config/kongprovider/examples/**": ["./config/kongprovider"],
               "httpx/examples/quickstart/main.go": ["./httpx"],
-              "gitx/README.md": ["./gitx/cmd/mergeinserts"],
               "quarry/testdata/filter_conformance.json": ["./quarry/filter", "./quarry/client", "./quarry/quarrygen", "./quarry/quarryopenapi"],
               "quarry/testdata/patch_conformance.json": ["./quarry/client", "./quarry/quarrygen", "./quarry/quarryopenapi"],
               "quarry/testdata/create_conformance.json": ["./quarry/client", "./quarry/quarryopenapi"],
@@ -250,8 +249,6 @@ jobs:
         run: make test-native-integration
       - name: Config tests
         run: make test-config
-      - name: gitx tests
-        run: make test-gitx
       - name: JSON value tests
         run: make test-jsonvalue
       - name: Gowalker tests
@@ -612,7 +609,7 @@ jobs:
         run: make vulncheck
   minimum-go:
     needs: scope
-    name: httpx and gitx (go 1.26)
+    name: httpx (go 1.26)
     if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"minimum-go"')
     permissions:
       contents: read
@@ -638,16 +635,6 @@ jobs:
             "$GITHUB_WORKSPACE/httpx/codec/msgpack" \
             "$GITHUB_WORKSPACE/httpx/codec/proto" "$GITHUB_WORKSPACE/httpx/compress/brotli")
           GOWORK="$workspace/go.work" make test-httpx-unit test-httpx-integration
-      - name: Test gitx at its minimum Go version
-        # The workspace's go line is newer than gitx's floor, so the module is tested on its own.
-        env:
-          GOTOOLCHAIN: local
-          GOWORK: off
-        working-directory: gitx
-        run: |
-          go version | grep -F ' go1.26.'
-          go vet ./...
-          go test -race -count=1 ./...
   modules:
     needs: scope
     name: module archives, examples and release tooling

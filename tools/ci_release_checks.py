@@ -24,7 +24,6 @@ from pathlib import Path
 LINT_CONFIG = (".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain")
 # Make targets in the order release-check runs them, with the trees each reads.
 CHECKS = {
-    "gitx-release-check": ("gitx/",),
     "config-release-check": ("config/",),
     "kongprovider-release-check": ("config/kongprovider/",),
     "native-release-check": ("process/", "state/", "onepassword/", "tools/check-native-release.sh"),
@@ -40,8 +39,8 @@ CHECKS = {
     "release-please-check": ("tools/release-please/", "tools/check-pnpm"),
     # The documentation check reads every module's Markdown, API and comments,
     # the workspace's and those kept out of it, and its allow list.
-    "docs-check": ("config/", "gitx/", "gowalker/", "httpx/", "jsonvalue/", "onepassword/", "quarry/", "process/",
-                   "state/", ".doccheck.json"),
+    "docs-check": ("config/", "gowalker/", "httpx/", "jsonvalue/", "onepassword/", "quarry/", "process/", "state/",
+                   ".doccheck.json"),
 }
 # Modules nested in another module's directory are not part of its archive,
 # nor of a replacement by its directory.

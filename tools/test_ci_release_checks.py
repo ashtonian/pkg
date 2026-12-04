@@ -116,7 +116,7 @@ class ReleaseChecks(unittest.TestCase):
             # The examples' checks run in a job of their own (quarry-example).
             ("quarry/examples/server/server.go", "quarry/examples/server/go.mod"): ["docs-check"],
             ("quarry/examples/sqlc/fleet/fleet.go", "quarry/examples/sqlc/go.mod"): ["docs-check"],
-            ("gitx/merge.go", "jsonvalue/value.go"): ["gitx-release-check", "jsonvalue-release-check", "docs-check"],
+            ("gowalker/walker.go", "jsonvalue/value.go"): ["jsonvalue-release-check", "gowalker-release-check", "docs-check"],
             (".doccheck.json",): ["docs-check"],
             ("httpx/examples/gin/main.go",): ["httpx-release-check", "docs-check"],
             ("tools/release-please/first-parent.mjs",): ["release-please-check"],
@@ -248,8 +248,8 @@ class Selections(unittest.TestCase):
     """What each job checks, for acceptance to compare a push with its pull request."""
 
     def test_the_modules_job_checks_its_release_checks(self):
-        jobs, checks, chosen = ci.measure(["test", "modules"], ["gitx/merge.go"], {"test": ["x"], "modules": "all"})
-        self.assertEqual(chosen, {"test": ["x"], "modules": ["gitx-release-check", "docs-check"]})
+        jobs, checks, chosen = ci.measure(["test", "modules"], ["jsonvalue/value.go"], {"test": ["x"], "modules": "all"})
+        self.assertEqual(chosen, {"test": ["x"], "modules": ["jsonvalue-release-check", "docs-check"]})
 
     def test_lint_holds_the_cookbook_when_it_lints_it(self):
         _, _, chosen = ci.measure(["modules"], ["config/examples/cookbook/main.go"], {"modules": "all"})
@@ -294,7 +294,7 @@ class Scope(unittest.TestCase):
         def patterns(modules):
             return [f"./{module}/..." for module in modules]
         self.assertEqual(SCOPE_JOBS["test-darwin"]["go"], patterns(make_list("NATIVE_MODULES") + make_list("CONFIG_MODULES")))
-        self.assertEqual(SCOPE_JOBS["minimum-go"]["go"], patterns(make_list("HTTPX_MODULES") + ["gitx"]))
+        self.assertEqual(SCOPE_JOBS["minimum-go"]["go"], patterns(make_list("HTTPX_MODULES")))
         cockroach = make_list("QUARRY_COCKROACH_MODULES")
         self.assertEqual(SCOPE_JOBS["quarry-postgres"]["go"], patterns([m for m in make_list("QUARRY_MODULES") if m not in cockroach]))
         self.assertEqual(SCOPE_JOBS["quarry-cockroach"]["go"], patterns(cockroach))
@@ -479,7 +479,7 @@ class Make(unittest.TestCase):
         # A nested module's packages belong to it, not to the module around it.
         listed = f"{MODULE_PATH}/config/kongprovider {MODULE_PATH}/quarry"
         self.assertTrue(self.recipe("test-config", listed).endswith(f" {MODULE_PATH}/config/kongprovider"))
-        self.assertEqual(self.recipe("test-gitx", f"{MODULE_PATH}/quarry"), 'echo "no covered packages in gitx"')
+        self.assertEqual(self.recipe("test-jsonvalue", f"{MODULE_PATH}/quarry"), 'echo "no covered packages in jsonvalue"')
         self.assertEqual(self.recipe("test-quarry-unit", f"{MODULE_PATH}/quarry {MODULE_PATH}/quarry/filter"),
                          f"go test -tags=unit {MODULE_PATH}/quarry {MODULE_PATH}/quarry/filter")
         # A full scope lists each module's path/...
