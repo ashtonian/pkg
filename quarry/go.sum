@@ -2,12 +2,16 @@ github.com/ashtonian/pkg/gowalker v0.10.0 h1:t02FUxGfYgBiaB8MZ8L/+ZnGaErpnmxFo6Z
 github.com/ashtonian/pkg/gowalker v0.10.0/go.mod h1:xJM4ID4zwmfvussuRaLJMGn+3bUeNGLlETMCdOfmn0o=
 github.com/ashtonian/pkg/jsonvalue v0.1.0 h1:6eMnJyohNfMXkzFqD6etKKMv5+fNStyE3+4bagbKcvI=
 github.com/ashtonian/pkg/jsonvalue v0.1.0/go.mod h1:bt3GZ4sYHK2uHQXRc+/msoqE1lVvyeLF3rz6m5QjP5M=
-github.com/ashtonian/pkg/quarry/client v0.24.0 h1:mtdVE85ZwdV31LlN9s8+rMENRYyCca5d1bwYd70Ay/E=
-github.com/ashtonian/pkg/quarry/client v0.24.0/go.mod h1:7s8Hs14U91DTPr+5bDIFp6bKlbCPBtKMx0JveNiQMTU=
+github.com/ashtonian/pkg/quarry/client v0.24.1 h1:C4DNq/mUfAAYp7LUfgMkFC/KLOPREf6YCRpPDAY4C5M=
+github.com/ashtonian/pkg/quarry/client v0.24.1/go.mod h1:7s8Hs14U91DTPr+5bDIFp6bKlbCPBtKMx0JveNiQMTU=
+github.com/dlclark/regexp2 v1.11.0 h1:G/nrcoOa7ZXlpoa/91N3X7mM3r8eIlMBBJZvsz/mxKI=
+github.com/dlclark/regexp2 v1.11.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
 github.com/evanphx/json-patch/v5 v5.9.11 h1:/8HVnzMq13/3x9TPvjG08wUGqBTmZBsCWzjTM0wiaDU=
 github.com/evanphx/json-patch/v5 v5.9.11/go.mod h1:3j+LviiESTElxA4p3EMKAB9HXj3/XEtnUf6OZxqIQTM=
 github.com/google/uuid v1.6.0 h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=
 github.com/google/uuid v1.6.0/go.mod h1:TIyPZe4MgqvfeYDBFedMoGGpEw/LqOeaOT+nhxU+yHo=
+github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 h1:1EYB5IzjZawrrnELUi78f9fPu57HuXjmddZPjrls/28=
+github.com/santhosh-tekuri/jsonschema/v6 v6.0.3/go.mod h1:JXeL+ps8p7/KNMjDQk3TCwPpBy0wYklyWTfbkIzdIFU=
 github.com/shopspring/decimal v1.6.0 h1:DcTwjCj4tJPLuGZYsR9W0hyX9pQwMIkdo26Ig1T9xX4=
 github.com/shopspring/decimal v1.6.0/go.mod h1:gawqmDU56v4yIKSwfBSFip1HdCCXN8/+DMd9qYNcwME=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
@@ -18,3 +22,5 @@ github.com/vmihailenco/tagparser/v2 v2.0.0 h1:y09buUbR+b5aycVFQs/g70pqKVZNBmxwAh
 github.com/vmihailenco/tagparser/v2 v2.0.0/go.mod h1:Wri+At7QHww0WTrCBeu4J6bNtoV6mEfg5OIWRZA9qds=
 go.yaml.in/yaml/v3 v3.0.6 h1:zcDfvjXEqTQmpjniUBLc91xYJMB2c4QOFxEF/LCEckM=
 go.yaml.in/yaml/v3 v3.0.6/go.mod h1:HVTZu1O7/Vkt2N+BFy8Zza+lnLsABggaTM2ZpNIGuKg=
+golang.org/x/text v0.14.0 h1:ScX5w1eTa3QqT8oi6+ziP7dTV1S2+ALU0bI+0zXKWiQ=
+golang.org/x/text v0.14.0/go.mod h1:18ZOQIKpY8NJVqYksKHtTdi31H5itFRjB5/qKTNYzSU=

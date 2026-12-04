@@ -363,7 +363,8 @@ cookbook-postgres-down:
 	docker rm -f $(COOKBOOK_PG_NAME)
 
 ## quarry-example-check: check the example's generated query catalogs
-## (quarry-catalog-check), then vet, go fix -diff, staticcheck, golangci-lint
+## (quarry-catalog-check) and OpenAPI client (quarry-openapi-client-check),
+## then vet, go fix -diff, staticcheck, golangci-lint
 ## (every issue) and test the Quarry server example, a module outside the
 ## workspace, against the Quarry working tree. Its tests, the
 ## README's walkthrough among them, run on SQLite and the memory provider, and
@@ -371,8 +372,19 @@ cookbook-postgres-down:
 ## (quarry-postgres-up, quarry-cockroach-up); those legs skip without them,
 ## unless QUARRY_REQUIRE_PG=1 and QUARRY_REQUIRE_COCKROACH=1, as CI's
 ## quarry-example job runs it.
-quarry-example-check: quarry-catalog-check
+quarry-example-check: quarry-catalog-check quarry-openapi-client-check
 	cd $(QUARRY_EXAMPLE) && GOWORK=off go mod tidy -diff && GOWORK=off go vet -tags=unit,integration ./... && GOWORK=off $(GOFIX) -diff -tags=unit,integration ./... && GOWORK=off $(STATICCHECK) -tags=unit,integration ./... && GOWORK=off $(GOLANGCI_LINT_EVERY) --build-tags=unit,integration ./... && GOWORK=off go test $(RACE) -tags=unit,integration -count=1 ./...
+
+.PHONY: quarry-openapi-client-check
+## quarry-openapi-client-check: regenerate the Quarry server example's
+## OpenAPI client (internal/productsapi) from its openapi.json into a
+## temporary directory and fail when it differs from the committed one
+## (refresh it with go generate ./internal/productsapi there). The example's
+## tests hold openapi.json to the document the server serves.
+quarry-openapi-client-check:
+	cd $(QUARRY_EXAMPLE) && scratch=$$(mktemp -d) && trap 'rm -rf "$$scratch"' EXIT && \
+		GOWORK=off go tool oapi-codegen -config internal/productsapi/oapi-codegen.yaml -o "$$scratch/client.gen.go" openapi.json && \
+		diff -u internal/productsapi/client.gen.go "$$scratch/client.gen.go"
 
 .PHONY: quarry-catalog-check
 ## quarry-catalog-check: regenerate the Quarry server example's query catalogs

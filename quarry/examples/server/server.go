@@ -16,6 +16,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/exchange/rowtag"
 	"github.com/ashtonian/pkg/quarry/patch"
 	"github.com/ashtonian/pkg/quarry/quarryhttp"
+	"github.com/ashtonian/pkg/quarry/quarryopenapi"
 )
 
 // The example's own error codes. Quarry's catalog (quarry.Codes) holds the
@@ -65,13 +66,21 @@ type server struct {
 	binding *quarryhttp.Binding
 }
 
-// Schema discovery's routes and the readiness probe, logged at trace:
-// clients and orchestrators poll them.
+// Schema discovery's routes, the OpenAPI document's and the readiness
+// probe, logged at trace: clients and orchestrators poll them.
 const (
 	schemaRoute  = "GET /api/schemas/{resource}"
 	schemasRoute = "GET /api/schemas"
+	openAPIRoute = "GET /openapi.json"
 	readyRoute   = "GET /readyz"
 )
+
+// apiVersion is the version of the API the OpenAPI document describes,
+// which a change a client must adapt to increments.
+const apiVersion = "1"
+
+// bearerScheme names the bearer token in the OpenAPI document.
+const bearerScheme = "bearer"
 
 // newServer serves the routes on cat, resources of db's provider, to the
 // requests whose bearer token tokens verifies, each request under
@@ -137,8 +146,21 @@ func newServer(db database, cat catalog, tokens *tokens, log *slog.Logger, reque
 		err = fmt.Errorf("mounting the schema routes: %w", err)
 		return nil, err
 	}
+	doc, err := openAPIDocument(reg, cat, products, schemas)
+	if err != nil {
+		return nil, err
+	}
+	openAPI, err := quarryopenapi.Handler(doc)
+	if err != nil {
+		err = fmt.Errorf("serving the OpenAPI document: %w", err)
+		return nil, err
+	}
+	// The document describes the API's shape, which every tenant shares, so
+	// a client generator reads it without a token.
+	mux.Handle(openAPIRoute, openAPI)
 	mux.HandleFunc(readyRoute, s.ready)
-	logged := requestLog{log: log, newID: newRequestID, routes: mux, traceRoutes: map[string]bool{schemaRoute: true, schemasRoute: true, readyRoute: true}}
+	traceRoutes := map[string]bool{schemaRoute: true, schemasRoute: true, openAPIRoute: true, readyRoute: true}
+	logged := requestLog{log: log, newID: newRequestID, routes: mux, traceRoutes: traceRoutes}
 	handler := logged.wrap(s.withDeadline(mux))
 	return handler, nil
 }
@@ -190,6 +212,52 @@ func (s *server) unauthenticated(w http.ResponseWriter, r *http.Request, err err
 	}
 	w.Header().Set("WWW-Authenticate", challenge)
 	s.send(w, r, http.StatusUnauthorized, client.Error{Code: codeUnauthenticated, Message: message})
+}
+
+// openAPIDocument is the OpenAPI document of the routes newServer mounts:
+// the products' and schema discovery's, each answering the example's own
+// refusals beside quarry's, and needing a bearer token.
+func openAPIDocument(reg *quarry.SchemaRegistry, cat catalog, products, schemas []exchange.Route) (*quarryopenapi.Document, error) {
+	info := quarryopenapi.Info{
+		Title:       "quarry server example",
+		Description: "A tenant's products, served by quarry/exchange through quarryhttp. Every request but this document's and the readiness probe's carries a bearer token naming its tenant.",
+		Version:     apiVersion,
+	}
+	doc, err := quarryopenapi.Build(info, reg,
+		quarryopenapi.Resource(productsPath, cat.products, products),
+		quarryopenapi.Schemas("/api", schemas),
+		quarryopenapi.Refusals(apiRefusals()...),
+	)
+	if err != nil {
+		err = fmt.Errorf("OpenAPI document: %w", err)
+		return nil, err
+	}
+	doc.Components.SecuritySchemes = map[string]*quarryopenapi.SecurityScheme{
+		bearerScheme: {Type: "http", Scheme: "bearer", Description: "A token the server signs, naming its holder's tenant and role."},
+	}
+	doc.Security = []quarryopenapi.SecurityRequirement{{bearerScheme: {}}}
+	return doc, nil
+}
+
+// apiRefusals are the refusals the example answers on every API route
+// beside quarry's: authenticate's, and fail's.
+func apiRefusals() []quarryopenapi.Refusal {
+	text := &quarryopenapi.Schema{Type: quarryopenapi.Types{"string"}}
+	refusals := []quarryopenapi.Refusal{
+		{
+			Status: http.StatusUnauthorized, Code: codeUnauthenticated, Message: "the request carries no bearer token, or one that does not verify",
+			Headers: map[string]*quarryopenapi.Header{"WWW-Authenticate": {Required: true, Schema: text}},
+		},
+		{Status: http.StatusBadRequest, Code: codeBadRequest, Message: "the request body could not be read"},
+		{Status: http.StatusInternalServerError, Code: codeInternal, Message: "internal error"},
+		{Status: http.StatusInternalServerError, Code: codeCommitUnknown, Message: "the database did not answer the commit, which may have been applied"},
+		{
+			Status: http.StatusServiceUnavailable, Code: codeSerialization, Message: "the database aborted the request to keep transactions serializable; nothing was kept",
+			Headers: map[string]*quarryopenapi.Header{"Retry-After": {Schema: text}},
+		},
+		{Status: http.StatusGatewayTimeout, Code: codeTimeout, Message: "the request did not finish within its deadline"},
+	}
+	return refusals
 }
 
 // errNoPrincipal is a route served to a request authenticate did not

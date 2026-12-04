@@ -61,11 +61,12 @@ export interface ResourceSchema {
   filter?: FilterSchema;
   patch?: PatchSchema;
   /**
-   * A create body's members. It describes the declaration whichever verbs
-   * `operations` serves; absent when the body has none.
+   * A create body's members, those it writes and those it refuses. It
+   * describes the declaration whichever verbs `operations` serves; absent
+   * when it neither writes nor refuses one.
    */
   create?: BodySchema;
-  /** A replace body's members: the patch paths' fields. Absent when it has none. */
+  /** A replace body's members: the patch paths' fields, and the members it holds. Absent when it neither writes nor holds one. */
   replace?: ReplaceBodySchema;
   sort?: SortSchema;
   search?: SearchSchema;

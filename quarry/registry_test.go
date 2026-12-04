@@ -144,6 +144,59 @@ func TestSchemaRegistry_WritableFromTags(t *testing.T) {
 	assert.Empty(t, resp.KeySource)
 }
 
+// A resource that writes no member still serves a replace, which holds
+// each member a response carries: its schema document states them, as the
+// parser accepts them, and a schema without a resource holds none.
+func TestSchemaRegistry_StatesWhatAReplaceWritingNothingHolds(t *testing.T) {
+	type Owner struct {
+		ID   string `json:"id"   db:"id"   quarry:"filter,sort"`
+		Name string `json:"name" db:"name" quarry:"filter,sort"`
+	}
+	res := quarry.MustNew[Owner](onSQLite, "owners", quarry.PrimaryKey("id", "name"))
+	reg := quarry.NewSchemaRegistry()
+	require.NoError(t, quarry.RegisterResource(reg, res))
+	resp := reg.SchemaFor("owners")
+	require.NotNil(t, resp.Replace)
+	assert.Empty(t, resp.Replace.Fields)
+	assert.Equal(t, []string{"id", "name"}, resp.Replace.Held)
+	for _, body := range []string{`{}`, `{"id":"a"}`, `{"id":"a","name":"b"}`} {
+		_, err := res.ParseReplace([]byte(body))
+		require.NoError(t, err, body)
+	}
+	_, err := res.ParseReplace([]byte(`{"other":1}`))
+	require.Error(t, err, "a member the section neither writes, refuses nor holds")
+
+	type Bare struct {
+		ID string `json:"id" quarry:"filter"`
+	}
+	bare := quarry.NewSchemaRegistry(core.WithSQLTableName("bare"))
+	quarry.MustRegister[Bare](bare)
+	assert.Nil(t, bare.SchemaFor("bare").Replace)
+}
+
+// A resource whose server fills every column writes no member at a
+// create, and refuses each a response carries: its schema document states
+// them, as the parser refuses them.
+func TestSchemaRegistry_StatesWhatACreateWritingNothingRefuses(t *testing.T) {
+	type Stamp struct {
+		ID   int64  `json:"id"   db:"id"   quarry:"filter,sort"`
+		Note string `json:"note" db:"note"`
+	}
+	res := quarry.MustNew[Stamp](onSQLite, "stamps", quarry.DatabaseKeys(), quarry.DatabaseDefault("note"))
+	reg := quarry.NewSchemaRegistry()
+	require.NoError(t, quarry.RegisterResource(reg, res))
+	resp := reg.SchemaFor("stamps")
+	require.NotNil(t, resp.Create)
+	assert.Empty(t, resp.Create.Fields)
+	assert.Equal(t, []string{"id", "note"}, resp.Create.Refused)
+	_, err := res.ParseCreate([]byte(`{}`))
+	require.NoError(t, err)
+	for _, member := range resp.Create.Refused {
+		_, err := res.ParseCreate([]byte(`{"` + member + `":1}`))
+		requireFieldCode(t, err, quarry.ECodeMemberNotWritable, member)
+	}
+}
+
 func TestSchemaRegistrySnapshotOwnership(t *testing.T) {
 	r := quarry.NewSchemaRegistry(core.WithSQLTableName("items"))
 	quarry.MustRegister[registrySnapshotEntity](r)

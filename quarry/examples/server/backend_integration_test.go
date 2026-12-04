@@ -189,6 +189,7 @@ func serverOn(t *testing.T, db *store) *apiServer {
 	require.NoError(t, err)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
+	validateExchanges(t, srv)
 	api := &apiServer{Server: srv}
 	editor := api.as(t, acmeEditor())
 	return editor

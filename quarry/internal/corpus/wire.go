@@ -34,6 +34,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/quarryhttp"
+	"github.com/ashtonian/pkg/quarry/quarryopenapi"
 )
 
 // The wire fixture the SDKs are held to: the requests a client sends and
@@ -224,24 +225,42 @@ func wireDB(t *testing.T, b sqlBackend) *quarry.Provider {
 	return p
 }
 
-// wireMounts are the routes quarry/exchange builds for wire_items,
-// wire_stock and the schema documents, as a quarry server mounts them.
-// wire_items' rows are tagged by digest (rowtag.Digest); wire_stock's,
-// keyed by two columns and soft-deleted, carry no tag. A request whose
-// X-Wire-View is "env" sees wire_items through a view declaring the path
-// labels.env, in its lists, its facets and its schema document alike.
-func wireMounts(t *testing.T, p *quarry.Provider) []exchangetest.Mount {
-	t.Helper()
+// wireAPI is what the fixture's server serves: wire_items and wire_stock's
+// routes and the schema routes, built by quarry/exchange, and the registry
+// the schema routes serve. wire_items' rows are tagged by digest
+// (rowtag.Digest); wire_stock's, keyed by two columns and soft-deleted,
+// carry no tag. A request whose X-Wire-View is "env" sees wire_items
+// through a view declaring the path labels.env, in its lists, its facets
+// and its schema document alike.
+type wireAPI struct {
+	reg          *quarry.SchemaRegistry
+	items        *quarry.Resource[wireItem]
+	stock        *quarry.Resource[wireStock]
+	itemRoutes   []exchange.Route
+	stockRoutes  []exchange.Route
+	schemaRoutes []exchange.Route
+}
+
+// The prefixes the fixture's server mounts its routes at.
+const (
+	wireItemsPrefix   = "/wire_items"
+	wireStockPrefix   = "/wire_stock"
+	wireSchemasPrefix = ""
+)
+
+// newWireAPI builds the fixture's routes on p.
+func newWireAPI(tb testing.TB, p *quarry.Provider) wireAPI {
+	tb.Helper()
 	itemsDef := quarry.MustDefine[wireItem]("wire_items")
 	partsDef := quarry.MustDefine[wirePart]("wire_parts")
 	model := quarry.MustModel(quarry.Related(itemsDef, "parts", quarry.HasMany(partsDef, "item_id", quarry.Indexed(), quarry.Expandable(), quarry.ExpandLimit(wirePartsPerOwner), quarry.OnDelete(quarry.Orphan))))
-	bound := quarrytest.BindModel(t, model, p)
+	bound := quarrytest.BindModel(tb, model, p)
 	items := quarry.Of(bound, itemsDef)
 	parts := quarry.Of(bound, partsDef)
 	stock := quarry.MustNew[wireStock](p, "wire_stock", quarry.PrimaryKey("warehouse_id", "sku"), quarry.DeletedColumn("deleted_at"))
 	env := filter.PathDecl{Path: "labels.env", Type: core.FieldTypeString, Sort: true, Facet: &filter.FacetSchema{Type: filter.FacetTerms}}
 	envItems, err := items.WithPaths(env)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	view := func(ctx context.Context) (*quarry.Resource[wireItem], error) {
 		picked := ctx.Value(wireViewKey{})
 		if picked == "env" {
@@ -250,27 +269,51 @@ func wireMounts(t *testing.T, p *quarry.Provider) []exchangetest.Mount {
 		return items, nil
 	}
 	reg := quarry.NewSchemaRegistry()
-	require.NoError(t, quarry.RegisterResourceViews(reg, items, view))
-	require.NoError(t, quarry.RegisterResource(reg, parts))
-	require.NoError(t, quarry.RegisterResource(reg, stock))
+	require.NoError(tb, quarry.RegisterResourceViews(reg, items, view))
+	require.NoError(tb, quarry.RegisterResource(reg, parts))
+	require.NoError(tb, quarry.RegisterResource(reg, stock))
 
 	scopeOf := func(context.Context, exchange.Request) (quarry.Scope, error) {
 		return quarry.Scope{}, nil
 	}
 	digest, err := rowtag.Digest(items)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	itemRoutes, err := exchange.Routes(items, scopeOf, exchange.WithTagger[wireItem](digest), exchange.WithViews(view))
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	stockRoutes, err := exchange.Routes(stock, scopeOf)
-	require.NoError(t, err)
+	require.NoError(tb, err)
 	schemaRoutes, err := exchange.SchemaRoutes(reg)
-	require.NoError(t, err)
+	require.NoError(tb, err)
+	api := wireAPI{reg: reg, items: items, stock: stock, itemRoutes: itemRoutes, stockRoutes: stockRoutes, schemaRoutes: schemaRoutes}
+	return api
+}
+
+// wireMounts are the fixture's routes, as a quarry server mounts them.
+func wireMounts(t *testing.T, p *quarry.Provider) []exchangetest.Mount {
+	t.Helper()
+	api := newWireAPI(t, p)
 	mounts := []exchangetest.Mount{
-		{Prefix: "/wire_items", Routes: inWireView(itemRoutes)},
-		{Prefix: "/wire_stock", Routes: stockRoutes},
-		{Prefix: "", Routes: inWireView(schemaRoutes)},
+		{Prefix: wireItemsPrefix, Routes: inWireView(api.itemRoutes)},
+		{Prefix: wireStockPrefix, Routes: api.stockRoutes},
+		{Prefix: wireSchemasPrefix, Routes: inWireView(api.schemaRoutes)},
 	}
 	return mounts
+}
+
+// WireDocument is the OpenAPI document of the routes the SDK wire fixture
+// (testdata/sdk_wire.json) was recorded through, built on p, which may be a
+// provider that compiles statements without a database: the document
+// every recorded request and answer is held to.
+func WireDocument(tb testing.TB, p *quarry.Provider) *quarryopenapi.Document {
+	tb.Helper()
+	api := newWireAPI(tb, p)
+	doc, err := quarryopenapi.Build(quarryopenapi.Info{Title: "SDK wire fixture", Version: "1"}, api.reg,
+		quarryopenapi.Resource(wireItemsPrefix, api.items, api.itemRoutes),
+		quarryopenapi.Resource(wireStockPrefix, api.stock, api.stockRoutes),
+		quarryopenapi.Schemas(wireSchemasPrefix, api.schemaRoutes),
+	)
+	require.NoError(tb, err)
+	return doc
 }
 
 // wireServer serves wireMounts on p through quarryhttp with opts, as a

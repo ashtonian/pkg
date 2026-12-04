@@ -1,0 +1,6 @@
+# The client oapi-codegen generates from the OpenAPI document the server
+# serves (../../openapi.json): its models and a client of every operation.
+package: productsapi
+generate:
+  models: true
+  client: true

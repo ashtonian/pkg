@@ -735,6 +735,7 @@ func TestServer_ServesEveryRouteItsREADMEDocuments(t *testing.T) {
 			{"POST /api/products/{id}/restore", http.MethodPost, "/api/products/p14/restore", "", http.StatusOK},
 			{"GET /api/schemas/{resource}", http.MethodGet, "/api/schemas/products", "", http.StatusOK},
 			{"GET /api/schemas", http.MethodGet, "/api/schemas", "", http.StatusOK},
+			{"GET /openapi.json", http.MethodGet, "/openapi.json", "", http.StatusOK},
 			{"GET /readyz", http.MethodGet, "/readyz", "", http.StatusOK},
 		}
 		routes := make([]string, len(requests))
