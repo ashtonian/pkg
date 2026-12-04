@@ -72,8 +72,9 @@ class TestCache(unittest.TestCase):
 
     def test_tests_with_outside_state_always_rerun(self):
         recipes = rules()
-        # gitx's tests run the installed git, whose version no cache key holds.
-        self.assertIn(RERUN, recipes["test-gitx"])
+        # quarry's client tests read quarry/testdata, outside both modules, which
+        # no test cache key holds.
+        self.assertIn(RERUN, recipes["test-quarry-client"])
         for target, recipe in recipes.items():
             if re.search(r",integration\)", recipe):
                 with self.subTest(target=target):

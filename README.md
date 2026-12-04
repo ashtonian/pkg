@@ -10,7 +10,6 @@ its own dependencies, version, changelog and releases.
 | [process](process/README.md) | `github.com/ashtonian/pkg/process` | Bounded native subprocesses with owned descendant cleanup and separate output caps. |
 | [onepassword](onepassword/README.md) | `github.com/ashtonian/pkg/onepassword` | Complete bounded read-only native vault observations and exact selected-ID batches. |
 | [state](state/README.md) | `github.com/ashtonian/pkg/state` | Durable bounded controller documents, canonical JSON identities and local lifetime locks. |
-| [gitx](gitx/README.md) | `github.com/ashtonian/pkg/gitx` | Git-side plumbing for a repository's own checks: tracked-file listing, a conflict-marker check and a markdown merge driver that keeps both sides' insertions. |
 | [quarry](quarry/README.md) | `github.com/ashtonian/pkg/quarry` | Struct tags to validated HTTP filters, sorts, keyset pages and patches, compiled to PostgreSQL/SQLite plans; the TypeScript SDK. |
 | [quarry client](quarry/client/README.md) | `github.com/ashtonian/pkg/quarry/client` | The Go client of a quarry server, standard library only: typed request builders and the answers' types (pages, patch answers, coded errors, schema documents). |
 | [quarry resource client](quarry/client/quarryclient/README.md) | `github.com/ashtonian/pkg/quarry/client/quarryclient` | Sends quarry's requests over an httpx client and decodes the answers: lists with a POST fallback, page walks, facets, patches, schemas, coded errors, and the application's own routes. |
@@ -29,7 +28,6 @@ go get github.com/ashtonian/pkg/config@latest
 go get github.com/ashtonian/pkg/httpx@latest
 go get github.com/ashtonian/pkg/gowalker@latest
 go get github.com/ashtonian/pkg/jsonvalue@latest
-go get github.com/ashtonian/pkg/gitx@latest
 go get github.com/ashtonian/pkg/process@latest
 go get github.com/ashtonian/pkg/state@latest
 go get github.com/ashtonian/pkg/onepassword@latest
@@ -38,8 +36,8 @@ go get github.com/ashtonian/pkg/quarry/client@latest
 go get github.com/ashtonian/pkg/quarry/client/quarryclient@latest
 ```
 
-Process, state, onepassword, quarry and its clients, gowalker, jsonvalue, config and its Kong provider require **Go 1.27 or later**; gitx and httpx
-require **Go 1.26 or later**. Install only the modules you need. Add the Kong provider for Kong CLI integration;
+Process, state, onepassword, quarry and its clients, gowalker, jsonvalue, config and its Kong provider require **Go 1.27 or later**; httpx
+requires **Go 1.26 or later**. Install only the modules you need. Add the Kong provider for Kong CLI integration;
 add httpx's MessagePack, protobuf or Brotli module only for that wire format.
 
 ## httpx

@@ -9,7 +9,6 @@ The repository's `go.work` ties the published modules together, so a change to o
 | Command | What it runs |
 |---|---|
 | `make test-native-unit` / `make test-native-integration` / `make native-release-check` | Process/state/1Password tagged race tests and fresh candidate-archive consumers |
-| `make test-gitx` | gitx race tests: real scratch repositories, in-memory trees and a rebase through the installed driver |
 | `make test-jsonvalue` / `make jsonvalue-release-check` | JSON replacement race tests / fresh module-archive consumer and README example |
 | `make test` | Every published module's tests, race detector on, in every package; both httpx build tags. The unit targets replay unchanged packages' passing results ([test cache](#test-cache)); the rest pass `-count=1` |
 | `make test-httpx-unit` / `make test-httpx-integration` | httpx unit or real HTTP integration lane |
@@ -25,7 +24,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make quarry-sdk-registry-check` | Registry readiness and retries: a version that appears late, never appears, or fails otherwise, through scripted pnpm and through the real pnpm against a loopback registry; integrity checks and the bounds' configuration |
 | `make lint` / `make lint-cookbook` | actionlint over every workflow (`make lint-workflows` alone), gofmt over every tracked Go file, then `go vet`, [`go fix -diff`](#gofmt-and-go-fix), staticcheck and golangci-lint ([new issues only](#lint-baseline)) over the published modules, tagged ones in one pass with both tags / `go vet`, `go fix -diff`, staticcheck and golangci-lint ([every issue](#lint-baseline)) over the cookbook |
 | `make fix` | Applies what `make lint`'s gofmt and `go fix -diff` report |
-| `make release-check` | Every module as a consumer gets it, without the race detector: gitx and config standalone builds plus the module archive checks below. `RELEASE_CHECKS='quarry-release-check'` runs a subset |
+| `make release-check` | Every module as a consumer gets it, without the race detector: config and Kong provider standalone builds plus the module archive checks below. `RELEASE_CHECKS='quarry-release-check'` runs a subset |
 | `make gowalker-release-check` | Gowalker archive downloaded into a fresh consumer, its tests, the README quick start and complete usage examples |
 | `make httpx-release-check` | Five module ZIPs downloaded by fresh consumers, both tagged lanes, Gin integration and benchmark smoke tests |
 | `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries; for a module that opts in, every Go file in a code map, every export named and every option in a table row ([doccheck](https://github.com/ashtonian/ci/tree/main/doccheck), at the release `DOCCHECK` pins, with the allow list `.doccheck.json`); and quarry's guide tables rendered from its code, its capability matrix included, against the code (`TestDocTables`, `TestCapabilityMatrix`) |
@@ -72,7 +71,7 @@ unvalidated. The scope lists the workspace's packages with
   package, macOS for the platform modules, the PostgreSQL legs for quarry, and for the
   cookbook's settings-store recipe when the recipe, its database fixture or the cookbook's
   dependencies change or a change reaches the config package, the server example's job for
-  any file of quarry's but its Go client's, Go 1.26 for httpx and gitx, the SDK job for the
+  any file of quarry's but its Go client's, Go 1.26 for httpx, the SDK job for the
   SDK, the corpora in `quarry/testdata` or its check scripts.
   Their test and lint targets cover only the reached packages (`PACKAGES`), and of those
   only the ones with a file under the target's build tags, as a `path/...` pattern does: go
@@ -138,7 +137,7 @@ client's and the resource client's included, since the examples replace them wit
   the floor's build check; the cookbook lints there whenever its check runs or lint covers
   every package. Staticcheck and golangci-lint run on Go 1.27.4, the first 1.27 release whose export data
   keeps generic methods in declaration order; on earlier ones its facts about methods are
-  misattributed (golang/go#82106). httpx and gitx run their tests on Go 1.26, their floor.
+  misattributed (golang/go#82106). httpx runs its tests on Go 1.26, its floor.
 - Quarry's SQLite integration runs beside PostgreSQL 17 and 18.
 - The CockroachDB provider's integration tests, its corpus and workload among them, run in
   their own job (`quarry-cockroach`) under the race detector, on the single node
@@ -240,7 +239,8 @@ files outside the module, not what a subprocess such as `go list` or `git` reads
 network, a database or the clock.
 
 The unit targets take `UNIT_TEST_COUNT` and replay; every other `go test` passes `-count=1`:
-the integration targets (processes, servers, PostgreSQL), `test-gitx` (the installed git),
+the integration targets (processes, servers, PostgreSQL), `test-quarry-client` (the
+corpora in `quarry/testdata`, outside its modules),
 the release checks and module ZIP consumers (archives and the dependency versions their
 go.mod requires), and the cookbook, example and tooling checks. `tools/test_ci_test_cache.py`
 fails the change-scope job when a `go test` in the Makefile passes neither, when a release

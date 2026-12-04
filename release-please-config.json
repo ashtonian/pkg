@@ -197,16 +197,6 @@
       "component": "jsonvalue",
       "initial-version": "0.1.0"
     },
-    "gitx": {
-      "component": "gitx",
-      "initial-version": "0.1.0",
-      "extra-files": [
-        {
-          "type": "generic",
-          "path": "README.md"
-        }
-      ]
-    },
     "process": {
       "component": "process",
       "initial-version": "0.1.0"
