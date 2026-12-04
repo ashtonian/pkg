@@ -74,13 +74,14 @@ CockroachDB reads PostgreSQL's SQL, and `filter.CockroachDialect` renders what i
 
 ## Reader handles
 
-A SQL provider opened with a reader runs every read outside a transaction there: `List`, `ListPartial`, `Facets`, `Get`, `GetPartial` and `GetMany`, their includes and expansions, and a one-snapshot list's transaction (`quarry.OneSnapshot`). The rest runs on the provider's database, the writer: every write, every request in a transaction the resource runs in (`Resource.In`, `Provider.Transact`), the application's own statements (`Resource.QueryStatement`), the catalog check, and a read that asks for the writer with `quarry.Primary()`. Writes are never sent to the reader, so its sessions can refuse every write, and the split is per request, never per statement: a list's page, total, facets and includes read on one handle.
+A SQL provider opened with a reader runs every read outside a transaction there: `List`, `ListPartial`, `Facets`, `Get`, `GetPartial` and `GetMany`, their includes and expansions, and a one-snapshot list's transaction (`quarry.OneSnapshot`). The rest runs on the provider's database, the writer: every write, every request in a transaction the resource runs in (`Resource.In`, `Provider.Transact`), the application's own statements (`Resource.QueryStatement`), the catalog check, and a read that asks for the writer with `quarry.Primary()`, which `Facets` takes as a list does. Writes are never sent to the reader, so its sessions can refuse every write, and the split is per request, never per statement: a list's page, total, facets and includes read on one handle.
 
 ```go
 db, err := quarrypgx.Open(ctx, cfg) // cfg.Reader.DSN names the replica; reader.dsn in configuration
-page, err := devices.List(ctx, req, scope)                       // on the replica
-_, err = devices.Update(ctx, patch, quarry.ByKey(key), scope)    // on the primary
-row, err := devices.Get(ctx, nil, key, scope, quarry.Primary())  // on the primary: sees the update
+page, err := devices.List(ctx, req, scope)                           // on the replica
+_, err = devices.Update(ctx, patch, quarry.ByKey(key), scope)        // on the primary
+row, err := devices.Get(ctx, nil, key, scope, quarry.Primary())      // on the primary: sees the update
+counts, err := devices.Facets(ctx, facets, scope, quarry.Primary())  // on the primary: counts the update
 ```
 
 - **SQLite** opens a second pool on the same file, `query_only` and `DEFERRED` (`reader_max_open_conns`, or `quarrysql.Reader` on a pool the application opens). It reads what the writer committed, so it never lags; in WAL mode its reads and the writer's transactions never wait for each other ([reader pool](../quarrysql/README.md#sqlite-configuration)).

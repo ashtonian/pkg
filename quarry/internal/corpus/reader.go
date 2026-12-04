@@ -31,9 +31,9 @@ type readerItem struct {
 // handle that refuses every write (Variant.Reader), a list, its includes
 // and total, facets, a get and a one-snapshot list outside a transaction
 // run on the reader, every stage of theirs, a pool's acquire included,
-// reported as the reader's; a read that asks for the writer (Primary), a
-// read in a transaction, and every write run on the writer, and the
-// writes succeed, which on the reader they would not.
+// reported as the reader's; a read that asks for the writer (Primary),
+// facets among them, a read in a transaction, and every write run on the
+// writer, and the writes succeed, which on the reader they would not.
 func readerServesReadsOutsideATransaction(t *testing.T, engine Engine) {
 	recorder := &stageRecorder{}
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
@@ -78,6 +78,10 @@ func readerServesReadsOutsideATransaction(t *testing.T, engine Engine) {
 		require.NoError(t, err)
 		on(t, false, "a list on the writer")
 
+		_, err = r.Facets(ctx, facets, scope, quarry.Primary())
+		require.NoError(t, err)
+		on(t, false, "facets on the writer")
+
 		q := r.Query()
 		primary := quarry.Primary()
 		snapshot := quarry.OneSnapshot()
@@ -106,6 +110,11 @@ func readerServesReadsOutsideATransaction(t *testing.T, engine Engine) {
 		require.NoError(t, err)
 		assert.Equal(t, "renamed", row.Item.Name, "the writer serves the caller's own last write")
 		on(t, false, "a get on the writer")
+
+		counted, err := r.Facets(ctx, facets, scope, quarry.Primary())
+		require.NoError(t, err)
+		assert.Contains(t, counted["name"], filter.FacetBucket{Key: "renamed", Count: 1}, "the writer counts the caller's own last write")
+		on(t, false, "facets on the writer after a write")
 
 		err = r.Provider().Transact(ctx, func(ctx context.Context, tx *quarry.Tx) error {
 			in, err := r.In(tx)

@@ -208,8 +208,8 @@ func OneSnapshot() ReadOption {
 	return oneSnapshot
 }
 
-// Primary reads a list, a get, a count or an existence check on the
-// provider's writer, not the reader handle it was opened with
+// Primary reads a list, its facets, a get, a count or an existence check
+// on the provider's writer, not the reader handle it was opened with
 // (quarrysql.Reader, quarrypgx.Reader, quarrycrdb.Reader): a read that
 // must see the caller's own last write, which a replica may not have
 // applied yet. A read in a transaction (In), or on a provider without a
@@ -444,9 +444,13 @@ func (r *resourceCore) list(ctx context.Context, reads backend.Reader, list back
 
 // Facets composes a facets request (ParseFacets) under scope s, as
 // BuildFacets does, and counts the rows it matches by each facet it names;
-// nil when it names none. It reads on the provider's reader when it was
-// opened with one.
-func (a *resourceAPI) Facets(ctx context.Context, req *ListRequest, s Scope) (map[string][]filter.FacetBucket, error) {
+// nil when it names none. It takes a list's options and reads where a list
+// would: outside a transaction on the provider's reader when it was opened
+// with one, unless it asks for the writer (Primary), so a count that must
+// see the caller's own last write sees it. Its counts are one statement,
+// which reads one snapshot whatever OneSnapshot asks, and carry no total
+// for ExactBelow to count.
+func (a *resourceAPI) Facets(ctx context.Context, req *ListRequest, s Scope, opts ...ListOption) (map[string][]filter.FacetBucket, error) {
 	r := a.core
 	err := r.ready(ctx, s)
 	if err != nil {
@@ -456,7 +460,8 @@ func (a *resourceAPI) Facets(ctx context.Context, req *ListRequest, s Scope) (ma
 	if err != nil {
 		return nil, err
 	}
-	results, err := r.reads.Facets(ctx, list)
+	reads := r.listOptions(&list, opts)
+	results, err := reads.Facets(ctx, list)
 	if err != nil {
 		return nil, err
 	}
