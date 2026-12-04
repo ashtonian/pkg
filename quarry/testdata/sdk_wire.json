@@ -2749,7 +2749,7 @@
             {
               "version": 2,
               "resource": "wire_parts",
-              "revision": "5488b546a8ca5ffc250e9cf22ea277a9",
+              "revision": "2b0e84083d4221ab5ddb45bd465e4fa0",
               "key": [
                 "id"
               ],
@@ -2831,6 +2831,15 @@
                   "state"
                 ],
                 "max_relation_values": 1000
+              },
+              "replace": {
+                "fields": {},
+                "max_relation_values": 1000,
+                "held": [
+                  "id",
+                  "item_id",
+                  "state"
+                ]
               },
               "mask": {
                 "fields": [

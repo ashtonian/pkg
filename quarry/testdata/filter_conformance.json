@@ -3,7 +3,7 @@
     "conf_bare": {
       "version": 2,
       "resource": "conf_bare",
-      "revision": "aac8a86293d8459395329e30c73a3c2d",
+      "revision": "83a6f2c5dd3c0213c64df64211a3c1e9",
       "key": [
         "id"
       ],
@@ -52,6 +52,13 @@
         },
         "max_relation_values": 1000
       },
+      "replace": {
+        "fields": {},
+        "max_relation_values": 1000,
+        "held": [
+          "id"
+        ]
+      },
       "mask": {
         "fields": [
           "id"
@@ -69,7 +76,7 @@
     "conf_entities": {
       "version": 2,
       "resource": "conf_entities",
-      "revision": "b19de76005f06e7d11b3612f96357b2c",
+      "revision": "d14bd12f0f2c371bb0ef12e4a7977c73",
       "key": [
         "id"
       ],
@@ -568,6 +575,38 @@
         ],
         "max_relation_values": 1000
       },
+      "replace": {
+        "fields": {},
+        "max_relation_values": 1000,
+        "held": [
+          "active",
+          "addr",
+          "at",
+          "big",
+          "blob",
+          "count",
+          "created",
+          "day",
+          "dims",
+          "id",
+          "key",
+          "lines",
+          "live",
+          "mac",
+          "meta",
+          "name",
+          "note",
+          "price",
+          "ratio",
+          "score",
+          "serial",
+          "span",
+          "spot",
+          "status",
+          "subnet",
+          "tags"
+        ]
+      },
       "sort": {
         "fields": {
           "count": {},
@@ -619,7 +658,7 @@
     "owners": {
       "version": 2,
       "resource": "owners",
-      "revision": "7b0ef9dfbab3b4413b8bb9632e0e6f20",
+      "revision": "9615a75cb6d7d8a242367baf814640af",
       "key": [
         "id"
       ],
@@ -674,6 +713,14 @@
         ],
         "max_relation_values": 1000
       },
+      "replace": {
+        "fields": {},
+        "max_relation_values": 1000,
+        "held": [
+          "id",
+          "name"
+        ]
+      },
       "mask": {
         "fields": [
           "id",
@@ -692,7 +739,7 @@
     "parts": {
       "version": 2,
       "resource": "parts",
-      "revision": "795d6d11278450bca260935362709825",
+      "revision": "9c53f51edc5186a88a448ea28712612b",
       "key": [
         "id"
       ],
@@ -750,6 +797,14 @@
           "state"
         ],
         "max_relation_values": 1000
+      },
+      "replace": {
+        "fields": {},
+        "max_relation_values": 1000,
+        "held": [
+          "id",
+          "state"
+        ]
       },
       "mask": {
         "fields": [

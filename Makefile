@@ -378,11 +378,12 @@ cookbook-postgres-down:
 quarry-example-check: quarry-server-example-check quarry-sqlc-example-check
 
 ## quarry-server-example-check: check the server example's generated query
-## catalogs (quarry-catalog-check), then tidy, vet, go fix -diff, staticcheck,
+## catalogs (quarry-catalog-check) and OpenAPI client
+## (quarry-openapi-client-check), then tidy, vet, go fix -diff, staticcheck,
 ## golangci-lint (every issue) and test it under race. Its tests, the
 ## README's walkthrough among them, run on SQLite and the memory provider, and
 ## on PostgreSQL and CockroachDB (quarry-example-check).
-quarry-server-example-check: quarry-catalog-check
+quarry-server-example-check: quarry-catalog-check quarry-openapi-client-check
 	cd $(QUARRY_EXAMPLE) && GOWORK=off go mod tidy -diff && GOWORK=off go vet -tags=unit,integration ./... && GOWORK=off $(GOFIX) -diff -tags=unit,integration ./... && GOWORK=off $(STATICCHECK) -tags=unit,integration ./... && GOWORK=off $(GOLANGCI_LINT_EVERY) --build-tags=unit,integration ./... && GOWORK=off go test $(RACE) -tags=unit,integration -count=1 ./...
 
 ## quarry-sqlc-example-check: tidy, vet, go fix -diff, staticcheck,
@@ -403,6 +404,17 @@ quarry-sqlc-generate:
 ## diff), as CI's quarry-sqlc job runs it; fix it with quarry-sqlc-generate.
 quarry-sqlc-generate-check:
 	cd $(QUARRY_SQLC_EXAMPLE) && $(SQLC) diff
+
+.PHONY: quarry-openapi-client-check
+## quarry-openapi-client-check: regenerate the Quarry server example's
+## OpenAPI client (internal/productsapi) from its openapi.json into a
+## temporary directory and fail when it differs from the committed one
+## (refresh it with go generate ./internal/productsapi there). The example's
+## tests hold openapi.json to the document the server serves.
+quarry-openapi-client-check:
+	cd $(QUARRY_EXAMPLE) && scratch=$$(mktemp -d) && trap 'rm -rf "$$scratch"' EXIT && \
+		GOWORK=off go tool oapi-codegen -config internal/productsapi/oapi-codegen.yaml -o "$$scratch/client.gen.go" openapi.json && \
+		diff -u internal/productsapi/client.gen.go "$$scratch/client.gen.go"
 
 .PHONY: quarry-catalog-check
 ## quarry-catalog-check: regenerate the Quarry server example's query catalogs

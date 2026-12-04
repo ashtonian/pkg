@@ -281,6 +281,24 @@ func (s *ResourceSchema) FlatParamField(param string) (field string, op FilterOp
 	return "", "", false
 }
 
+// FlatParam is the flat query parameter that applies op to field, as
+// QueryParamParser reads one: the field's own name for $eq, and the name
+// with op's suffix otherwise (price, $gte: price_gte). ok is false for an
+// operator no flat parameter applies ($has_key, $exists, $some, $near…).
+// The parameter filters field only where FlatParamField reads it so: a
+// field whose own name is the parameter takes it first.
+func FlatParam(field string, op FilterOperator) (param string, ok bool) {
+	if op == OpEq {
+		return field, true
+	}
+	d, known := operatorDefs[op]
+	if !known || d.suffix == "" {
+		return "", false
+	}
+	param = field + d.suffix
+	return param, true
+}
+
 // flatReadings are the field and operator pairs a flat parameter key may
 // mean, in the order they are tried: the key itself as $eq, then the key
 // less each operator suffix it ends with, longest suffix first.

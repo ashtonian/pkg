@@ -57,9 +57,11 @@ type Schema struct {
 	Tenancy string        `json:"tenancy,omitempty"`
 	Filter  *FilterSchema `json:"filter,omitempty"`
 	Patch   *PatchSchema  `json:"patch,omitempty"`
-	// Create is a create body's members, absent when it has none.
+	// Create is a create body's members, those it writes and those it
+	// refuses; absent when it neither writes nor refuses one.
 	Create *BodySchema `json:"create,omitempty"`
-	// Replace is a replace body's members, absent when it has none.
+	// Replace is a replace body's members, those it writes and those it
+	// holds; absent when it neither writes nor holds one.
 	Replace *ReplaceSchema `json:"replace,omitempty"`
 	Sort    *SortSchema    `json:"sort,omitempty"`
 	Search  *SearchSchema  `json:"search,omitempty"`
