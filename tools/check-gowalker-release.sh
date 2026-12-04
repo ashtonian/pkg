@@ -6,11 +6,8 @@ repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 module=github.com/ashtonian/pkg/gowalker
-(
-  cd "$repo_root/tools/modarchive"
-  GOWORK=off go run . -out "$tmp/proxy" \
-    -manifest "$repo_root/.release-please-manifest.json" "$repo_root/gowalker"
-) > "$tmp/module.tsv"
+GOWORK=off go run "${MODARCHIVE:?the pinned modarchive, which make exports: run this through make}" -out "$tmp/proxy" \
+  -manifest "$repo_root/.release-please-manifest.json" "$repo_root/gowalker" > "$tmp/module.tsv"
 IFS=$'\t' read -r module version source < "$tmp/module.tsv"
 
 # -trimpath keeps the scratch module cache's path out of build cache keys,

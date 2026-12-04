@@ -12,11 +12,8 @@ scratch=$(mktemp -d)
 trap 'chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
 client_module=github.com/ashtonian/pkg/quarry/client
 module=$client_module/quarryclient
-(
-  cd "$repo_root/tools/modarchive"
-  GOWORK=off go run . -out "$scratch/proxy" \
-    -manifest "$repo_root/.release-please-manifest.json" "$repo_root/quarry/client" "$repo_root/quarry/client/quarryclient"
-) > "$scratch/modules.tsv"
+GOWORK=off go run "${MODARCHIVE:?the pinned modarchive, which make exports: run this through make}" -out "$scratch/proxy" \
+  -manifest "$repo_root/.release-please-manifest.json" "$repo_root/quarry/client" "$repo_root/quarry/client/quarryclient" > "$scratch/modules.tsv"
 version=$(awk -F '\t' -v module="$module" '$1 == module {print $2}' "$scratch/modules.tsv")
 client_version=$(awk -F '\t' -v module="$client_module" '$1 == module {print $2}' "$scratch/modules.tsv")
 if [[ -z $version || $version != "$client_version" ]]; then

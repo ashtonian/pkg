@@ -3,11 +3,8 @@ set -euo pipefail
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
-(
-  cd "$repo_root/tools/modarchive"
-  GOWORK=off go run . -out "$scratch/proxy" -manifest "$repo_root/.release-please-manifest.json" \
-    "$repo_root/process" "$repo_root/state" "$repo_root/onepassword"
-) > "$scratch/modules.tsv"
+GOWORK=off go run "${MODARCHIVE:?the pinned modarchive, which make exports: run this through make}" -out "$scratch/proxy" -manifest "$repo_root/.release-please-manifest.json" \
+  "$repo_root/process" "$repo_root/state" "$repo_root/onepassword" > "$scratch/modules.tsv"
 # -trimpath keeps the scratch module cache's path out of build cache keys,
 # so the consumer's dependencies hit the shared build cache.
 export GOWORK=off GOTOOLCHAIN=local GOFLAGS='-mod=mod -modcacherw -trimpath'

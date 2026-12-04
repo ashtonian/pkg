@@ -10,12 +10,9 @@ httpx_module=github.com/ashtonian/pkg/httpx
 
 # The manifest holds each module's version. Before its first public release,
 # 0.0.0 is a bootstrap marker and the candidate version is 0.1.0.
-(
-  cd "$repo_root/tools/modarchive"
-  GOWORK=off go run . -out "$tmp/proxy" \
-    -manifest "$repo_root/.release-please-manifest.json" \
-    "${modules[@]/#/$repo_root/}"
-) > "$tmp/modules.tsv"
+GOWORK=off go run "${MODARCHIVE:?the pinned modarchive, which make exports: run this through make}" -out "$tmp/proxy" \
+  -manifest "$repo_root/.release-please-manifest.json" \
+  "${modules[@]/#/$repo_root/}" > "$tmp/modules.tsv"
 
 httpx_version=$(awk -F '\t' -v module="$httpx_module" '$1 == module { print $2 }' "$tmp/modules.tsv")
 if [[ -z $httpx_version ]]; then

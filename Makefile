@@ -51,15 +51,20 @@ ACTIONLINT := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellch
 # calls, in its dependencies and in the pinned toolchain's standard library.
 GOVULNCHECK := GOTOOLCHAIN=go1.27.4 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
 # The programs kept out of the workspace, each with a dependency graph of its
-# own: the examples a consumer copies and the release tooling CI runs.
-VULNCHECK_PROGRAMS := $(COOKBOOK) $(QUARRY_EXAMPLE) $(QUARRY_SQLC_EXAMPLE) httpx/examples/gin tools/doccheck tools/modarchive
+# own: the examples a consumer copies.
+VULNCHECK_PROGRAMS := $(COOKBOOK) $(QUARRY_EXAMPLE) $(QUARRY_SQLC_EXAMPLE) httpx/examples/gin
+# The repository tools, released from github.com/ashtonian/ci and pinned here
+# as module@version. docs-check runs doccheck; the release scripts archive
+# with modarchive, which make exports to them.
+DOCCHECK := github.com/ashtonian/ci/doccheck@v0.1.0
+export MODARCHIVE := github.com/ashtonian/ci/modarchive@v0.1.0
 # Empty: golangci-lint reports only the issues on lines changed since the merge
 # base with origin/main (.lint-overlay.json). 1: every issue.
 LINT_ALL ?=
 GOLANGCI_LINT := GOTOOLCHAIN=go1.27.4 $(LINT_TOOLCHAIN) run$(if $(LINT_ALL), --new-from-merge-base=)
-# The cookbook, the Quarry server example and the doccheck and modarchive
-# tools, kept out of the workspace, are held to every issue whatever LINT_ALL
-# says: each conforms in full, and the jobs that check them fetch no merge base.
+# The cookbook and the Quarry server and sqlc examples, kept out of the
+# workspace, are held to every issue whatever LINT_ALL says: each conforms in
+# full, and the jobs that check them fetch no merge base.
 GOLANGCI_LINT_EVERY := GOTOOLCHAIN=go1.27.4 $(LINT_TOOLCHAIN) run --new-from-merge-base=
 # The race build instruments every package, modernc.org/sqlite included, at
 # about five times the SQLite-backed suites' time. Excluding one package
@@ -104,7 +109,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-quarry-unit test-quarry-integration quarry-postgres-up quarry-postgres-down test-quarry-cockroach test-quarry-cross-server quarry-cockroach-up quarry-cockroach-down test-quarry-sdk quarry-sdk-release-check quarry-sdk-registry-check quarry-release-check test-quarry-client quarry-client-release-check quarryclient-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check quarry-example-check quarry-server-example-check quarry-sqlc-example-check quarry-sqlc-generate quarry-sqlc-generate-check vulncheck cookbook-integration cookbook-postgres-up cookbook-postgres-down tool-check release-please-check release-pr-check release-merge ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gitx test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-quarry-unit test-quarry-integration quarry-postgres-up quarry-postgres-down test-quarry-cockroach test-quarry-cross-server quarry-cockroach-up quarry-cockroach-down test-quarry-sdk quarry-sdk-release-check quarry-sdk-registry-check quarry-release-check test-quarry-client quarry-client-release-check quarryclient-release-check lint release-check gitx-release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check quarry-example-check quarry-server-example-check quarry-sqlc-example-check quarry-sqlc-generate quarry-sqlc-generate-check vulncheck cookbook-integration cookbook-postgres-up cookbook-postgres-down release-please-check release-pr-check release-merge ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -429,11 +434,6 @@ quarry-catalog-check:
 quarry-sdk-registry-check:
 	node --test tools/check-quarry-sdk-registry.test.mjs
 
-## tool-check: release tooling is a development module, never published: tidy,
-## vet, go fix -diff, test, staticcheck and golangci-lint (every issue)
-tool-check:
-	cd tools/modarchive && GOWORK=off go mod tidy -diff && GOWORK=off go vet ./... && GOWORK=off $(GOFIX) -diff ./... && GOWORK=off go test $(RACE) -count=1 ./... && GOWORK=off $(STATICCHECK) ./... && GOWORK=off $(GOLANGCI_LINT_EVERY) ./...
-
 ## vulncheck: govulncheck over every published module, in the workspace, and over each
 ## program kept out of it on its own go.mod, against the vulnerability database as it
 ## stands: it fails on a vulnerability the code calls, not on one in a package it never
@@ -445,12 +445,11 @@ vulncheck:
 	set -e; for m in $(VULNCHECK_PROGRAMS); do echo "vulncheck: $$m"; (cd $$m && GOWORK=off $(GOVULNCHECK) ./...); done
 
 ## docs-check: every module's Markdown, in the workspace or not, against its code: Go identifiers,
-## relative links and anchors, code maps (tools/doccheck); and quarry's guide tables against the
-## code they render from: its operator, option and error tables (TestDocTables) and its capability
-## matrix (TestCapabilityMatrix), which needs no database. tools/doccheck is first tidied, vetted,
-## tested and held to staticcheck and golangci-lint (every issue).
+## relative links and anchors, code maps (doccheck, with the allow list .doccheck.json); and quarry's
+## guide tables against the code they render from: its operator, option and error tables
+## (TestDocTables) and its capability matrix (TestCapabilityMatrix), which needs no database.
 docs-check:
-	cd tools/doccheck && GOWORK=off go mod tidy -diff && GOWORK=off go vet ./... && GOWORK=off $(GOFIX) -diff ./... && GOWORK=off go test $(RACE) -count=1 ./... && GOWORK=off $(STATICCHECK) ./... && GOWORK=off $(GOLANGCI_LINT_EVERY) ./... && GOWORK=off go run . -root ../..
+	GOWORK=off go run $(DOCCHECK) -root . -allow .doccheck.json
 	cd quarry && go test -tags=unit -count=1 -run '^TestDocTables$$' . && go test -tags=integration -count=1 -run '^TestCapabilityMatrix$$' ./internal/corpus/
 
 ## release-please-check: the release workflow's runner (first-parent notes and their release-please wiring),
@@ -481,4 +480,4 @@ release-merge:
 		GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node release-merge.mjs --repo $(GITHUB_REPO) $(if $(RELEASE_MERGE_DRY_RUN),--dry-run)
 
 ## ci: everything CI runs
-ci: lint lint-cookbook test release-check quarry-sdk-release-check quarry-sdk-registry-check cookbook-check quarry-example-check quarry-sqlc-generate-check tool-check release-please-check docs-check vulncheck
+ci: lint lint-cookbook test release-check quarry-sdk-release-check quarry-sdk-registry-check cookbook-check quarry-example-check quarry-sqlc-generate-check release-please-check docs-check vulncheck
