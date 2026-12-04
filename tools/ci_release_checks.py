@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Select the release checks a change requires, from go-ci-actions scope's result.
 
-Each release check reads only its module's tree, its own script, the archive
-tooling and the trees of the modules it archives beside its own, with every
-other dependency at the version its go.mod requires, and the checks that lint
-a module kept out of the workspace read the lint toolchain's configuration, so
-a change runs the checks of the module trees it touches. The scope selects the
+Each release check reads only its module's tree, its own script and the trees
+of the modules it archives beside its own, with every other dependency, and the
+archive tool the Makefile pins, at the version pinned, so a change runs the
+checks of the module trees it touches. The scope selects the
 jobs; this narrows the modules job to those checks, drops it when none is
 selected, and adds lint when the cookbook check runs, since the cookbook lints
 with it.
@@ -20,9 +19,8 @@ import json
 import os
 from pathlib import Path
 
-ARCHIVE_TOOLING = "tools/modarchive/"
-# The lint toolchain's inputs. The lint job lints every package with them, and
-# tool-check and docs-check lint the tools they check outside the workspace.
+# The lint toolchain's inputs. The lint job lints every package with them and
+# the quarry-example job its examples; no release check lints.
 LINT_CONFIG = (".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain")
 # Make targets in the order release-check runs them, with the trees each reads.
 CHECKS = {
@@ -38,13 +36,12 @@ CHECKS = {
     "quarryclient-release-check": ("quarry/client/quarryclient/", "tools/check-quarryclient-release.sh"),
     # The cookbook replaces both config modules with their working trees.
     "cookbook-check": ("config/",),
-    "tool-check": (ARCHIVE_TOOLING, *LINT_CONFIG),
     # With the pnpm contract every pnpm project keeps, which it runs and tests.
     "release-please-check": ("tools/release-please/", "tools/check-pnpm"),
     # The documentation check reads every module's Markdown, API and comments,
-    # the workspace's and those kept out of it.
+    # the workspace's and those kept out of it, and its allow list.
     "docs-check": ("config/", "gitx/", "gowalker/", "httpx/", "jsonvalue/", "onepassword/", "quarry/", "process/",
-                   "state/", "tools/doccheck/", "tools/modarchive/", *LINT_CONFIG),
+                   "state/", ".doccheck.json"),
 }
 # Modules nested in another module's directory are not part of its archive,
 # nor of a replacement by its directory.
@@ -60,9 +57,10 @@ ARCHIVED = {
     "quarry-release-check": {"quarry/client/": ("quarry/client/quarryclient/",)},
     "quarryclient-release-check": {"quarry/client/": ("quarry/client/quarryclient/",)},
 }
-# Prose outside every module, and the scripts only their own job runs: the
-# quarry benchmarks' and the SDK's.
-UNCHECKED = {"CONTRIBUTING.md", "README.md", "tools/bench-quarry.sh"}
+# What no release check reads: prose outside every module, the scripts only
+# their own job runs (the quarry benchmarks' and the SDK's), and the lint
+# toolchain's inputs.
+UNCHECKED = {"CONTRIBUTING.md", "README.md", "tools/bench-quarry.sh", *LINT_CONFIG}
 SDK_TOOLING = "tools/check-quarry-sdk-"
 # Jobs that validate a change, as ci.yml names them. quarry-benchmarks records
 # main's benchmarks and validates nothing, so acceptance does not require it.
@@ -89,7 +87,7 @@ def release_checks(paths):
         if path in UNCHECKED or path.startswith(SDK_TOOLING):
             continue
         owners = [check for check in CHECKS if reads(check, path)]
-        if not owners or path.startswith(ARCHIVE_TOOLING):
+        if not owners:
             # Shared build files, workflow, tooling, manifests and unknown paths.
             return list(CHECKS)
         selected.update(owners)

@@ -67,8 +67,8 @@ def ignored(path):
 
 def tracked_dirs(name):
     """The directories holding a tracked file of this name, outside those
-    doccheck's walk skips (tools/doccheck/check.go skipDir): test fixtures,
-    vendored code, node_modules, and hidden or _-prefixed directories."""
+    doccheck's walk skips: test fixtures, vendored code, node_modules, and
+    hidden or _-prefixed directories."""
     tracked = subprocess.check_output(["git", "ls-files", "-z", "--", f"*{name}"], cwd=ROOT).decode().split("\0")
     dirs = [PurePosixPath(p).parent for p in tracked if PurePosixPath(p).name == name]
     skipped = ("testdata", "vendor", "node_modules")
@@ -117,7 +117,7 @@ class ReleaseChecks(unittest.TestCase):
             ("quarry/examples/server/server.go", "quarry/examples/server/go.mod"): ["docs-check"],
             ("quarry/examples/sqlc/fleet/fleet.go", "quarry/examples/sqlc/go.mod"): ["docs-check"],
             ("gitx/merge.go", "jsonvalue/value.go"): ["gitx-release-check", "jsonvalue-release-check", "docs-check"],
-            ("tools/doccheck/check.go",): ["docs-check"],
+            (".doccheck.json",): ["docs-check"],
             ("httpx/examples/gin/main.go",): ["httpx-release-check", "docs-check"],
             ("tools/release-please/first-parent.mjs",): ["release-please-check"],
             ("tools/check-pnpm.mjs", "tools/check-pnpm.test.mjs"): ["release-please-check"],
@@ -137,7 +137,7 @@ class ReleaseChecks(unittest.TestCase):
             with self.subTest(module=module):
                 self.assertTrue(ci.reads("docs-check", f"{module}/README.md"))
         for tree in ci.CHECKS["docs-check"]:
-            if tree in ci.LINT_CONFIG:
+            if not tree.endswith("/"):
                 continue
             with self.subTest(tree=tree):
                 self.assertTrue(any(f"{m}/".startswith(tree) for m in modules), f"{tree} holds no module")
@@ -145,7 +145,7 @@ class ReleaseChecks(unittest.TestCase):
     def test_shared_unknown_or_unavailable_inputs_run_every_release_check(self):
         every = list(ci.CHECKS)
         for path in ("Makefile", "go.work", ".github/workflows/ci.yml", "tools/ci_release_checks.py",
-                     "tools/modarchive/main.go", ".release-please-manifest.json", "new-module/go.mod"):
+                     ".release-please-manifest.json", "new-module/go.mod"):
             with self.subTest(path=path):
                 self.assertEqual(ci.release_checks(["quarry/list.go", path]), every)
         self.assertEqual(ci.release_checks(None), every)
@@ -153,8 +153,8 @@ class ReleaseChecks(unittest.TestCase):
 
     def test_lint_configuration_runs_every_lint(self):
         # Every package's lint, the cookbook's with it (the scope selects lint
-        # by its own paths, so "all"), and the checks that lint the modules
-        # kept out of the workspace: tool-check, docs-check and quarry-example.
+        # by its own paths, so "all"), and the examples' (quarry-example); no
+        # release check lints, so the modules job does not run.
         paths = [".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"]
         self.assertCountEqual(ci.LINT_CONFIG, paths)
         self.assertCountEqual(SCOPE_JOBS["lint"]["paths"], paths)
@@ -163,7 +163,7 @@ class ReleaseChecks(unittest.TestCase):
                 self.assertTrue(ignored(path))
                 self.assertTrue(selects(SCOPE_JOBS["quarry-example"], path))
                 jobs, checks = ci.plan(["modules", "lint", "quarry-example"], [path])
-                self.assertEqual((jobs, checks), (["quarry-example", "modules", "lint"], ["tool-check", "docs-check"]))
+                self.assertEqual((jobs, checks), (["quarry-example", "lint"], []))
                 self.assertTrue(ci.lints_cookbook(checks, {"lint": "all"}))
         # new-from-merge-base needs main's history in the lint job's checkout.
         self.assertIn("fetch-depth: 0", job("lint"))
@@ -174,8 +174,7 @@ class ReleaseChecks(unittest.TestCase):
         self.assertIn(every, MAKEFILE)
         for target, module, tags in (("lint-cookbook", "$(COOKBOOK)", ""),
                                      ("quarry-server-example-check", "$(QUARRY_EXAMPLE)", " --build-tags=unit,integration"),
-                                     ("quarry-sqlc-example-check", "$(QUARRY_SQLC_EXAMPLE)", " --build-tags=integration"),
-                                     ("tool-check", "tools/modarchive", ""), ("docs-check", "tools/doccheck", "")):
+                                     ("quarry-sqlc-example-check", "$(QUARRY_SQLC_EXAMPLE)", " --build-tags=integration")):
             with self.subTest(target=target):
                 recipe = re.split(rf"\n{target}:[^\n]*\n\t", MAKEFILE, maxsplit=1)[1].split("\n", 1)[0]
                 self.assertTrue(recipe.startswith(f"cd {module} && "), recipe)
@@ -185,9 +184,7 @@ class ReleaseChecks(unittest.TestCase):
         lock = json.loads((ROOT / ".lint-toolchain.lock.json").read_text())
         pin = job("lint").split("uses: ashtonian/golangci-lint@", 1)[1].split("\n", 1)[0]
         self.assertTrue(pin.endswith(f" # {lock['version']}"), pin)
-        for name in ("modules", "quarry-example"):
-            with self.subTest(job=name):
-                self.assertIn(f"uses: ashtonian/golangci-lint@{pin}\n", job(name))
+        self.assertIn(f"uses: ashtonian/golangci-lint@{pin}\n", job("quarry-example"))
 
 
 class Plan(unittest.TestCase):

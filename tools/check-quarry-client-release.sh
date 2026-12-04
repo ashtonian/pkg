@@ -8,11 +8,8 @@ repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 scratch=$(mktemp -d)
 trap 'chmod -R u+w "$scratch" 2>/dev/null; rm -rf "$scratch"' EXIT
 module=github.com/ashtonian/pkg/quarry/client
-(
-  cd "$repo_root/tools/modarchive"
-  GOWORK=off go run . -out "$scratch/proxy" \
-    -manifest "$repo_root/.release-please-manifest.json" "$repo_root/quarry/client"
-) > "$scratch/module.tsv"
+GOWORK=off go run "${MODARCHIVE:?the pinned modarchive, which make exports: run this through make}" -out "$scratch/proxy" \
+  -manifest "$repo_root/.release-please-manifest.json" "$repo_root/quarry/client" > "$scratch/module.tsv"
 IFS=$'\t' read -r module version source < "$scratch/module.tsv"
 
 # -trimpath keeps the scratch module cache's path out of build cache keys,

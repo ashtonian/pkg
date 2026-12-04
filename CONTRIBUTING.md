@@ -28,8 +28,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make release-check` | Every module as a consumer gets it, without the race detector: gitx and config standalone builds plus the module archive checks below. `RELEASE_CHECKS='quarry-release-check'` runs a subset |
 | `make gowalker-release-check` | Gowalker archive downloaded into a fresh consumer, its tests, the README quick start and complete usage examples |
 | `make httpx-release-check` | Five module ZIPs downloaded by fresh consumers, both tagged lanes, Gin integration and benchmark smoke tests |
-| `make tool-check` | The module archive tooling: tidy, vet, `go fix -diff`, its tests under race, staticcheck and golangci-lint ([every issue](#lint-baseline)) |
-| `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries; for a module that opts in, every Go file in a code map, every export named and every option in a table row ([tools/doccheck](tools/doccheck/README.md)); and quarry's guide tables rendered from its code, its capability matrix included, against the code (`TestDocTables`, `TestCapabilityMatrix`). First tools/doccheck's own tidy, vet, `go fix -diff`, tests under race, staticcheck and golangci-lint ([every issue](#lint-baseline)) |
+| `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries; for a module that opts in, every Go file in a code map, every export named and every option in a table row ([doccheck](https://github.com/ashtonian/ci/tree/main/doccheck), at the release `DOCCHECK` pins, with the allow list `.doccheck.json`); and quarry's guide tables rendered from its code, its capability matrix included, against the code (`TestDocTables`, `TestCapabilityMatrix`) |
 | `make release-please-check` | The release workflow's release-please runner: first-parent release notes and their release-please wiring, the [release-notes check](#releases) of a pull request's commits ([tools/release-please](tools/release-please/README.md)), and the repository's pnpm contract |
 | `make release-pr-check` | The open release PR's merge into main, as `origin` has both now: release-please's build on main's head, its commits made by GitHub for release-please's account, releasing something, and holding the `go.work.sum` lines its release requires. It changes nothing: `make release-merge` runs the same check ([Releases](#releases)); it reads GitHub's API with `GITHUB_TOKEN`, else `gh auth token`'s |
 | `make release-merge` | Merges the open release PR: `make release-pr-check`'s check, then a signed merge commit of the head it passed onto the main it read, pushed atomically under a lease on each, once GitHub shows the release PR at that head ([Releases](#releases)) |
@@ -40,7 +39,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make quarry-sqlc-example-check` | The [Quarry sqlc example](quarry/examples/sqlc): tidy, vet, `go fix -diff`, staticcheck, golangci-lint ([every issue](#lint-baseline)) and its integration tests under race, quarry and sqlc in one transaction on SQLite and on PostgreSQL |
 | `make quarry-sqlc-generate` | Regenerates the sqlc example's committed query code from its `sqlc.yaml` and SQL with the pinned sqlc (`SQLC`); sqlc's PostgreSQL parser is cgo, so it needs a C compiler |
 | `make quarry-sqlc-generate-check` | Fails when the sqlc example's committed code differs from what the pinned sqlc generates (`sqlc diff`), as CI's `quarry-sqlc` job runs it; `make quarry-sqlc-generate` fixes it |
-| `make vulncheck` | [govulncheck](https://go.dev/doc/security/vuln/) over every published module, in the workspace, and over each program kept out of it (the cookbook, the Quarry server, sqlc and Gin examples, the release tooling) on its own `go.mod`, against the vulnerability database as it stands: it fails on a vulnerability the code calls, in a dependency or in the pinned toolchain's standard library, not on one in a package the code never reaches. The nightly workflow runs it |
+| `make vulncheck` | [govulncheck](https://go.dev/doc/security/vuln/) over every published module, in the workspace, and over each program kept out of it (the cookbook, the Quarry server, sqlc and Gin examples) on its own `go.mod`, against the vulnerability database as it stands: it fails on a vulnerability the code calls, in a dependency or in the pinned toolchain's standard library, not on one in a package the code never reaches. The nightly workflow runs it |
 | `make ci` | All of the above |
 
 | Make variable | Default | Description |
@@ -49,6 +48,8 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `RELEASE_CHECKS` | every module's release check | The checks `make release-check` runs |
 | `LINT_TOOLCHAIN` | `$(CURDIR)/tools/lint-toolchain` | Path to the launcher that verifies the pinned release and composes the lint configuration |
 | `LINT_ALL` | empty | Empty: golangci-lint in `make lint` reports only the issues on lines changed since the merge base with `origin/main`. `1`: every issue. The modules kept out of the workspace are held to every issue either way |
+| `DOCCHECK` | `github.com/ashtonian/ci/doccheck@v0.1.0` | The [doccheck](https://github.com/ashtonian/ci/tree/main/doccheck) release `make docs-check` runs, as `module@version` |
+| `MODARCHIVE` | `github.com/ashtonian/ci/modarchive@v0.1.0` | The [modarchive](https://github.com/ashtonian/ci/tree/main/modarchive) release the module archive checks run, as `module@version`; make exports it to their scripts, which refuse to run without it |
 | `RELEASE_MERGE_DRY_RUN` | empty | Empty: `make release-merge` merges the release PR its check passes. `1`: it prints the `git commit-tree` and `git push` commands instead |
 | `UNIT_TEST_COUNT` | empty | `go test`'s count flag for the unit targets: `test-native-unit`, `test-jsonvalue`, `test-gowalker`, `test-config`, `test-httpx-unit`, `test-quarry-unit`, `test-quarry-race` and `test-quarry-race-all`. Empty: a package replays its last passing result, shown `(cached)`, while its test binary and what its tests read are unchanged ([test cache](#test-cache)). `-count=1` reruns every test, as the nightly run does. Every other target passes `-count=1` itself |
 
@@ -83,8 +84,8 @@ unvalidated. The scope lists the workspace's packages with
 `go-ignore` lists what no workspace Go code reads: `CONTRIBUTING.md`, the root `README.md`,
 changelogs, the Markdown guides in `config/docs`, `gowalker/docs` and `httpx/docs` (quarry's
 are read by quarry's tests, which render their tables from the code), the SDK, the release-please manifest and configuration, the release, SDK and
-benchmark scripts, the local database script (`tools/db-up.sh`, which `tools/test_ci_db_up.py` checks), the lint toolchain's inputs, and the modules outside the workspace (the cookbook, the Gin example, httpx's
-benchmarks, the Quarry server example, and the archive, documentation and release tooling), whose own checks read them.
+benchmark scripts, the local database script (`tools/db-up.sh`, which `tools/test_ci_db_up.py` checks), the lint toolchain's inputs, doccheck's allow list (`.doccheck.json`), the release-please runner, and the modules outside the workspace (the cookbook, the Gin example, httpx's
+benchmarks and the Quarry examples), whose own checks read them.
 Changes to the lint overlay, release pin or installer run lint over every package. A module manifest
 (`go.mod`, `go.sum`), `go.work`, `go.work.sum` or any other file no package owns reaches
 every package; workflows, the Makefile and the CI scripts run every job. So do explicit
@@ -328,12 +329,11 @@ The lint target uses the same packages and build tags as vet and staticcheck. It
 findings introduced since the merge base with `origin/main`. Run `make lint LINT_ALL=1`
 to include existing findings. CI fetches full history for this comparison.
 
-The modules kept out of the workspace have no baseline. `make lint-cookbook`,
-`make quarry-example-check` (each example's build tags), `make tool-check` and `make docs-check` run
-golangci-lint over every issue in the cookbook, the Quarry server and sqlc examples, tools/modarchive
-and tools/doccheck (`GOLANGCI_LINT_EVERY`), so the jobs that run them fetch no history. A
-change to `.lint-overlay.json`, `.lint-toolchain.lock.json` or `tools/lint-toolchain` runs
-all four, as it runs `make lint` over every package. To reproduce or fix one of their
+The modules kept out of the workspace have no baseline. `make lint-cookbook` and
+`make quarry-example-check` (each example's build tags) run golangci-lint over every issue in
+the cookbook and the Quarry server and sqlc examples (`GOLANGCI_LINT_EVERY`), so the jobs that
+run them fetch no history. A change to `.lint-overlay.json`, `.lint-toolchain.lock.json` or
+`tools/lint-toolchain` runs both, as it runs `make lint` over every package. To reproduce or fix one of their
 findings, run the launcher from that module's directory outside the workspace:
 `GOWORK=off GOTOOLCHAIN=go1.27.4 <repository>/tools/lint-toolchain run --new-from-merge-base= ./...`,
 adding `--build-tags=unit,integration` for the server example, `--build-tags=integration` for the
@@ -345,8 +345,8 @@ after the call that made it (`getenv`, `uString`), so rename it to say what the 
 
 `make lint` fails on any tracked Go file `gofmt -l` lists, and on any rewrite `go fix -diff`
 proposes for the packages and tags it vets. Unlike the baseline's linters, both judge all
-code, not only changed lines. `make lint-cookbook`, `make quarry-example-check`,
-`make tool-check` and `make docs-check` run `go fix -diff` over their modules too. Both tools
+code, not only changed lines. `make lint-cookbook` and `make quarry-example-check` run
+`go fix -diff` over their modules too. Both tools
 come from Go 1.27.4, the release staticcheck and golangci-lint run on, so a newer
 toolchain's fixers reach the code only when the Makefile's `GOFIX` moves to it.
 
@@ -370,9 +370,9 @@ Read a fixer's rewrite before keeping it: `make fix` applies them as `go fix` wr
 ## Versioning
 
 httpx tests require `-tags=unit` or `-tags=integration`; plain `go test ./...`
-skips them. The Gin example, comparison benchmarks and release tooling keep
-separate development modules outside the default workspace. The archive
-check tests them against candidate releases without local replacements.
+skips them. The Gin example and comparison benchmarks keep separate
+development modules outside the default workspace. The archive check tests
+them against candidate releases without local replacements.
 
 Every module is tagged with its directory as the prefix, as Go expects for a module below a repository's root: `config/vX.Y.Z`, `config/kongprovider/vX.Y.Z`, `httpx/codec/msgpack/vX.Y.Z`. `release-please-config.json` lists every released module under `packages`, keyed by its directory. Versions follow [semantic versioning](https://semver.org); while a module is at `v0`, a minor version may change its API. Each module's `CHANGELOG.md` lists what changed.
 

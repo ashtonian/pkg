@@ -12,11 +12,8 @@ quarry_module=github.com/ashtonian/pkg/quarry
 # the proxy serves its archive of the working tree too.
 # check-quarry-client-release.sh validates the client module itself.
 client_module=$quarry_module/client
-(
-  cd "$repo_root/tools/modarchive"
-  GOWORK=off go run . -out "$scratch/proxy" \
-    -manifest "$repo_root/.release-please-manifest.json" "${modules[@]/#/$repo_root/}" "$repo_root/quarry/client"
-) > "$scratch/modules.tsv"
+GOWORK=off go run "${MODARCHIVE:?the pinned modarchive, which make exports: run this through make}" -out "$scratch/proxy" \
+  -manifest "$repo_root/.release-please-manifest.json" "${modules[@]/#/$repo_root/}" "$repo_root/quarry/client" > "$scratch/modules.tsv"
 
 # -trimpath keeps the scratch module cache's path out of build cache keys,
 # so the consumer's dependencies hit the shared build cache.

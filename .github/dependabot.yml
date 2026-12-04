@@ -32,8 +32,6 @@ updates:
       - /quarry/quarrypgx
       - /quarry/quarrysql
       - /state
-      - /tools/doccheck
-      - /tools/modarchive
     schedule:
       interval: weekly
     cooldown:
