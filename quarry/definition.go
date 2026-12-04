@@ -120,6 +120,42 @@ func (d *Definition[T]) StructFields(t reflect.Type) (*core.StructFields, error)
 // Table is the table the definition declares.
 func (d *Definition[T]) Table() string { return d.decl.table }
 
+// TenantColumnName is the column TenantColumn named; "" for a definition
+// without one. A resource bound from d reports the same
+// (Resource.TenantColumnName).
+func (d *Definition[T]) TenantColumnName() string {
+	column := d.decl.TenantColumnName()
+	return column
+}
+
+// DeletedColumnName is the column DeletedColumn named; "" for a definition
+// whose deletes remove rows.
+func (d *Definition[T]) DeletedColumnName() string {
+	column := d.decl.DeletedColumnName()
+	return column
+}
+
+// CreatedAtColumnName is the column CreatedAt named; "" for a definition
+// that keeps no creation stamp.
+func (d *Definition[T]) CreatedAtColumnName() string {
+	column := d.decl.CreatedAtColumnName()
+	return column
+}
+
+// UpdatedAtColumnName is the column UpdatedAt named; "" for a definition
+// that keeps no update stamp.
+func (d *Definition[T]) UpdatedAtColumnName() string {
+	column := d.decl.UpdatedAtColumnName()
+	return column
+}
+
+// VersionColumnName is the column VersionColumn named; "" for a definition
+// that keeps no version.
+func (d *Definition[T]) VersionColumnName() string {
+	column := d.decl.VersionColumnName()
+	return column
+}
+
 // AnyDefinition is a *Definition[T] of any row type T: a relation's
 // target, a Model's member, and what For names. It is sealed: only a
 // Definition is one.

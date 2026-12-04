@@ -584,11 +584,60 @@ func (a *resourceAPI) PrimaryKeyColumns() []string {
 	return primaryKeyColumns
 }
 
-// TenantColumnName is the tenant column; "" for a resource without tenants.
-func (a *resourceAPI) TenantColumnName() string { return a.core.tenant }
+// TenantColumnName is the column TenantColumn named, which holds each
+// row's tenant; "" for a resource without one (Global, or no tenancy).
+func (r *declaration) TenantColumnName() string { return r.tenant }
 
-// DeletedColumnName is the soft-delete column; "" without soft delete.
-func (a *resourceAPI) DeletedColumnName() string { return a.core.deleted }
+// DeletedColumnName is the column DeletedColumn named, which a soft delete
+// stamps; "" for a resource whose deletes remove rows.
+func (r *declaration) DeletedColumnName() string { return r.deleted }
+
+// CreatedAtColumnName is the column CreatedAt named, which a create stamps;
+// "" for a resource that keeps no creation stamp.
+func (r *declaration) CreatedAtColumnName() string { return r.writes.createdAt }
+
+// UpdatedAtColumnName is the column UpdatedAt named, which every write of a
+// row stamps; "" for a resource that keeps no update stamp.
+func (r *declaration) UpdatedAtColumnName() string { return r.writes.updatedAt }
+
+// VersionColumnName is the column VersionColumn named, which counts a
+// row's writes; "" for a resource that keeps no version.
+func (r *declaration) VersionColumnName() string { return r.writes.version }
+
+// TenantColumnName is the column TenantColumn named; "" for a resource
+// without one (Definition.TenantColumnName).
+func (a *resourceAPI) TenantColumnName() string {
+	column := a.core.TenantColumnName()
+	return column
+}
+
+// DeletedColumnName is the column DeletedColumn named; "" for a resource
+// whose deletes remove rows.
+func (a *resourceAPI) DeletedColumnName() string {
+	column := a.core.DeletedColumnName()
+	return column
+}
+
+// CreatedAtColumnName is the column CreatedAt named; "" for a resource
+// that keeps no creation stamp.
+func (a *resourceAPI) CreatedAtColumnName() string {
+	column := a.core.CreatedAtColumnName()
+	return column
+}
+
+// UpdatedAtColumnName is the column UpdatedAt named; "" for a resource
+// that keeps no update stamp.
+func (a *resourceAPI) UpdatedAtColumnName() string {
+	column := a.core.UpdatedAtColumnName()
+	return column
+}
+
+// VersionColumnName is the column VersionColumn named; "" for a resource
+// that keeps no version.
+func (a *resourceAPI) VersionColumnName() string {
+	column := a.core.VersionColumnName()
+	return column
+}
 
 // ColumnSQLType returns the SQL type a column is read and written as: its
 // declaration (ColumnType), or, for a value type that declares none, the

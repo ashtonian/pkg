@@ -89,6 +89,53 @@ func TestDefinition_BindsResourcesOfTheirOwn(t *testing.T) {
 	assert.ErrorContains(t, err, "quarry: tickets: no provider")
 }
 
+// roleColumns are the accessors a Definition and a Resource share for the
+// column of each scoping and lifecycle role.
+type roleColumns interface {
+	TenantColumnName() string
+	DeletedColumnName() string
+	CreatedAtColumnName() string
+	UpdatedAtColumnName() string
+	VersionColumnName() string
+}
+
+// A definition and a resource bound from it name each role's column as
+// the declaration named it, and none for a role it does not declare,
+// without allocating.
+func TestDefinition_ReportsTheColumnOfEachRole(t *testing.T) {
+	declared := quarry.MustDefine[issue]("tickets", issueOptions(quarry.VersionColumn("version"))...)
+	bound, err := declared.Bind(onPostgres)
+	require.NoError(t, err)
+	bare := quarry.MustDefine[issue]("tickets")
+	bareBound, err := bare.Bind(onPostgres)
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		role   string
+		column func(roleColumns) string
+		want   string
+	}{
+		{"TenantColumn", roleColumns.TenantColumnName, "tenant_id"},
+		{"DeletedColumn", roleColumns.DeletedColumnName, "deleted_at"},
+		{"CreatedAt", roleColumns.CreatedAtColumnName, "created_at"},
+		{"UpdatedAt", roleColumns.UpdatedAtColumnName, "updated_at"},
+		{"VersionColumn", roleColumns.VersionColumnName, "version"},
+	} {
+		t.Run(tt.role, func(t *testing.T) {
+			for name, r := range map[string]roleColumns{"definition": declared, "resource": bound} {
+				assert.Equal(t, tt.want, tt.column(r), "%s declaring it", name)
+			}
+			for name, r := range map[string]roleColumns{"definition": bare, "resource": bareBound} {
+				assert.Empty(t, tt.column(r), "%s declaring none", name)
+			}
+			var r roleColumns = bound
+			allocs := testing.AllocsPerRun(100, func() {
+				_ = tt.column(r)
+			})
+			assert.Zero(t, allocs)
+		})
+	}
+}
+
 // Bind takes what has effects, which a definition declares it needs and
 // never holds: it refuses a dependency the definition needs and is not
 // given, one it does not declare, and one given nil or twice.

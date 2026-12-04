@@ -230,6 +230,25 @@ A row's `UpdatedAt` stamp strictly increases with each write of it, whatever ord
 
 With the clock frozen at `t`, a create stamps `t` and three updates `t+1µs`, `t+2µs` and `t+3µs`; with the clock behind the stored stamp, the next write stamps the stored stamp plus a microsecond; with the clock ahead, the clock's reading. A stored stamp the SQLite or memory provider cannot read as RFC 3339 text, such as a row another program wrote as `2026-12-01 12:00:00`, fails the write (`quarry_stamp: stored stamp: invalid timestamp, expected RFC 3339`) rather than stamp it out of order.
 
+### Role columns
+
+A definition and every resource bound from it name the column each scoping and lifecycle role is declared on, as its option named it, and `""` for a role the declaration leaves out; a declared column is a SQL identifier, never empty. A layer built on a resource, such as one that derives an ETag from the update stamp, reads a row's version, or decides whether deleted rows exist, reads them there rather than being configured with them again, so the two cannot disagree:
+
+| Option | `Definition[T]` and `Resource[T]` method |
+|---|---|
+| `quarry.TenantColumn(column)` | `Definition.TenantColumnName` |
+| `quarry.DeletedColumn(column)` | `Definition.DeletedColumnName` |
+| `quarry.CreatedAt(column)` | `Definition.CreatedAtColumnName` |
+| `quarry.UpdatedAt(column)` | `Definition.UpdatedAtColumnName` |
+| `quarry.VersionColumn(column)` | `Definition.VersionColumnName` |
+
+Each returns a string `Define` fixed and allocates nothing, so a request path may call it freely. The table is `Definition.Table`, and a resource's key columns are `Resource.PrimaryKeyColumns`, a copy.
+
+```go
+updated := devices.UpdatedAtColumnName() // "updated_at"
+version := devices.VersionColumnName()   // "": Devices declares no VersionColumn
+```
+
 ### Defaults
 
 A default fills a member a create body leaves out, and a replace resets an absent optional member to it:
