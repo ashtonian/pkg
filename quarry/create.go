@@ -45,7 +45,9 @@ type CreateResult[T any] struct {
 // GeneratedKeys, the database's under DatabaseKeys), the tenant from
 // s.Tenant, the CreatedAt and UpdatedAt columns at the resource clock's
 // time (or a call's Stamp), and NULL for every other column, the
-// soft-delete column included. A tenant-scoped resource needs s.Tenant
+// soft-delete column included. The clock is read once for every row, and
+// the DefaultFuncs and the KeyGenerator read that instant from their
+// context (WriteTime). A tenant-scoped resource needs s.Tenant
 // (ErrTenantRequired), which its tenant column must hold
 // (ErrTenantInvalid), and one that declares neither TenantColumn nor
 // Global refuses it (ErrTenantUnbound); Governance or IncludeDeleted is
@@ -298,14 +300,16 @@ func (r *resourceCore) composeCreate(ctx context.Context, rows []*CreateRequest,
 			return composedCreate{}, err
 		}
 	}
-	scope, err := r.bindUpdateScope(s)
+	now := r.cfg.Now()
+	scope, err := r.bindUpdateScope(s, now)
 	if err != nil {
 		return composedCreate{}, err
 	}
-	stamps, err := r.createStamps(cfg.stamps, scope.now)
+	stamps, err := r.createStamps(cfg.stamps, now)
 	if err != nil {
 		return composedCreate{}, err
 	}
+	inWrite := withWriteTime(ctx, now)
 	columns := r.insertColumns(stamps)
 	req := backend.InsertRequest{
 		Resource:      r.desc,
@@ -319,7 +323,7 @@ func (r *resourceCore) composeCreate(ctx context.Context, rows []*CreateRequest,
 	relations := newCreateRelations(len(rows))
 	for i, row := range rows {
 		var values createRow
-		values, err = r.createValues(ctx, row, scope.tenant, stamps)
+		values, err = r.createValues(inWrite, row, scope.tenant, stamps)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: create row %d: %w", r.table, i, err)
 			return composedCreate{}, err

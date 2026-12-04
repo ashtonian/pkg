@@ -36,11 +36,36 @@ type boundDefault struct {
 
 // DefaultFunc computes a GeneratedDefault column's value for each row a
 // create fills or a replace resets, from the write's context: a value
-// derived from the request, or one from a dependency the application
-// injects. Its value is held to what a server patch of the column takes
-// when the write runs; an error, or a value the field does not take, fails
-// the write as the server's error.
+// derived from the request, the write's instant (WriteTime), or one from a
+// dependency the application injects. Its value is held to what a server
+// patch of the column takes when the write runs; an error, or a value the
+// field does not take, fails the write as the server's error.
 type DefaultFunc func(ctx context.Context) (any, error)
+
+// writeTimeKey is the context key of a write's instant (WriteTime).
+type writeTimeKey struct{}
+
+// WriteTime is the instant the write ctx belongs to read the resource
+// clock at (WithClock), and true; the zero time and false for a context no
+// write gave. Quarry reads the clock once per write and gives the instant,
+// unrounded, to every DefaultFunc and KeyGenerator call the write makes: a
+// create, each row of a batch and an upsert's inserted rows alike stamp
+// CreatedAt and UpdatedAt with it (unless the call stamps UpdatedAt
+// itself, Stamp or StampSQL), and a replace stamps UpdatedAt with it, or
+// one step past the stamp the row holds when that is later. A default that
+// stamps "now" reads it here, rather than a clock of its own that would
+// disagree with the row's stamps.
+func WriteTime(ctx context.Context) (time.Time, bool) {
+	at, ok := ctx.Value(writeTimeKey{}).(time.Time)
+	return at, ok
+}
+
+// withWriteTime is ctx carrying at, the instant of the write it belongs to
+// (WriteTime).
+func withWriteTime(ctx context.Context, at time.Time) context.Context {
+	inWrite := context.WithValue(ctx, writeTimeKey{}, at)
+	return inWrite
+}
 
 // WithKeyGenerator gives a definition that declares GeneratedKeys its
 // KeyGenerator, which makes each created row's key. Bind refuses a nil g,

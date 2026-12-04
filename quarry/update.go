@@ -342,7 +342,8 @@ func (a *resourceAPI) BuildUpdate(p patch.Input, target Target, s Scope, opts ..
 	if err != nil {
 		return nil, err
 	}
-	req, err := r.composeUpdate(p, target, s, opts)
+	now := r.cfg.Now()
+	req, err := r.composeUpdate(p, target, s, opts, now)
 	if err != nil {
 		return nil, err
 	}
@@ -374,12 +375,12 @@ func (r *resourceCore) updatePlan(compiled *sqlplan.Update, req backend.UpdateRe
 	return plan
 }
 
-// composeUpdate composes p for target under scope s (BuildUpdate) as the
-// provider's executor runs it: the target's keys as the key columns hold
-// them, the WHERE's filter (updateFilter), the scope its relations are
-// reached under, the options, and the catalog its statements are typed by
-// (composeList).
-func (r *resourceCore) composeUpdate(body patch.Input, target Target, s Scope, opts []UpdateOption) (backend.UpdateRequest, error) {
+// composeUpdate composes p for target under scope s at now, the write's
+// reading of the resource clock (BuildUpdate), as the provider's executor
+// runs it: the target's keys as the key columns hold them, the WHERE's
+// filter (updateFilter), the scope its relations are reached under, the
+// options, and the catalog its statements are typed by (composeList).
+func (r *resourceCore) composeUpdate(body patch.Input, target Target, s Scope, opts []UpdateOption, now time.Time) (backend.UpdateRequest, error) {
 	p, err := patch.Prepare(body, r.patchSchema, r.cfg)
 	if err != nil {
 		return backend.UpdateRequest{}, err
@@ -397,7 +398,7 @@ func (r *resourceCore) composeUpdate(body patch.Input, target Target, s Scope, o
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	scope, err := r.bindUpdateScope(s)
+	scope, err := r.bindUpdateScope(s, now)
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
@@ -582,25 +583,27 @@ func (s updateScope) relations() filter.RelationScope {
 }
 
 // bindUpdateScope is the updateScope every statement of one update binds,
-// Update's and UpdateBatch's alike. An update writes live rows of one
-// tenant, so IncludeDeleted is ErrWriteScope, as Governance is
+// Update's and UpdateBatch's alike, at now. An update writes live rows of
+// one tenant, so IncludeDeleted is ErrWriteScope, as Governance is
 // (bindWriteScope).
-func (r *resourceCore) bindUpdateScope(s Scope) (updateScope, error) {
+func (r *resourceCore) bindUpdateScope(s Scope, now time.Time) (updateScope, error) {
 	if s.IncludeDeleted {
 		err := fmt.Errorf("quarry: %s: %w", r.table, ErrWriteScope)
 		return updateScope{}, err
 	}
-	scope, err := r.bindWriteScope(s)
+	scope, err := r.bindWriteScope(s, now)
 	return scope, err
 }
 
 // bindWriteScope is the updateScope of a write that reaches one tenant's
 // rows, live ones unless the caller sets includeDeleted: Governance is
 // ErrWriteScope; the tenant is bound as bindTenant binds it, so a tenant
-// on a resource that declares no tenancy is ErrTenantUnbound. The clock is
-// read once: Owner and Current split one set of rows, so a policy token
-// (`now-1h`) must admit the same rows in each.
-func (r *resourceCore) bindWriteScope(s Scope) (updateScope, error) {
+// on a resource that declares no tenancy is ErrTenantUnbound. now is the
+// write's one reading of the resource clock: Owner and Current split one
+// set of rows, so a policy token (`now-1h`) must admit the same rows in
+// each, and what the write computes from the instant before it composes
+// its statements (WriteTime) must be what they stamp.
+func (r *resourceCore) bindWriteScope(s Scope, now time.Time) (updateScope, error) {
 	if s.Governance != nil {
 		err := fmt.Errorf("quarry: %s: %w", r.table, ErrWriteScope)
 		return updateScope{}, err
@@ -609,7 +612,7 @@ func (r *resourceCore) bindWriteScope(s Scope) (updateScope, error) {
 	if err != nil {
 		return updateScope{}, err
 	}
-	scope := updateScope{tenant: tenant, policy: s.Policy, related: s.Related, now: r.cfg.Now()}
+	scope := updateScope{tenant: tenant, policy: s.Policy, related: s.Related, now: now}
 	return scope, nil
 }
 
@@ -775,7 +778,8 @@ func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, opts []Update
 		err = fmt.Errorf("quarry: %s: the update batch holds %d rows, more than %d: %w", r.table, len(rows), limits.MaxRows, ErrTooManyRows)
 		return backend.UpdateBatchRequest{}, err
 	}
-	common, err := r.bindUpdateScope(scope)
+	now := r.cfg.Now()
+	common, err := r.bindUpdateScope(scope, now)
 	if err != nil {
 		return backend.UpdateBatchRequest{}, err
 	}

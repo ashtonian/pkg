@@ -256,8 +256,22 @@ A default fills a member a create body leaves out, and a replace resets an absen
 | Option | Value | In the schema document |
 |---|---|---|
 | `quarry.Default(column, value)` | `value`, held when `Define` runs to what a server patch of the column takes: type, `enum`, bounds and document schema (`ServerMergePatchMap`) | The member's `default`, in `create` and `replace` |
-| `quarry.GeneratedDefault(column)` | `fn(ctx)` of the `quarry.DefaultFunc` `Bind` is given (`WithDefaultFunc(column, fn)`), for each row a create fills or a replace resets, such as a value derived from the request's context or from a dependency; checked when the write runs | No `default` |
+| `quarry.GeneratedDefault(column)` | `fn(ctx)` of the `quarry.DefaultFunc` `Bind` is given (`WithDefaultFunc(column, fn)`), for each row a create fills or a replace resets, such as a value derived from the request's context, the write's instant (`quarry.WriteTime`) or a dependency; checked when the write runs | No `default` |
 | `quarry.DatabaseDefault(column)` | The database's default on create, read back with the row | No member: the resource never writes the column |
+
+`quarry.WriteTime(ctx)` is the instant the write `ctx` belongs to read the resource clock at, and true; false for a context no write gave, such as a `DefaultFunc` an application calls itself. A write reads the clock once and gives every `DefaultFunc` and `KeyGenerator` call it makes that instant, unrounded: a create's rows, a batch's every row and an upsert's inserted rows are stamped `CreatedAt` and `UpdatedAt` with it (unless the call stamps `UpdatedAt` itself), and a replace stamps `UpdatedAt` with it, or a step past the row's stamp where that is later ([update stamps](#update-stamps)). A default that stamps "now" reads it rather than a clock of its own, so a created row's `submitted_at` and `created_at` agree on every provider, at whatever precision the columns store:
+
+```go
+submitted := func(ctx context.Context) (any, error) {
+	at, ok := quarry.WriteTime(ctx)
+	if !ok {
+		return nil, errors.New("submitted_at: no write's instant in the context")
+	}
+	return at, nil
+}
+samples, err := quarry.MustDefine[Sample]("samples", quarry.CreatedAt("created_at"), quarry.GeneratedDefault("submitted_at")).
+	Bind(provider, quarry.WithClock(clock.Now), quarry.WithDefaultFunc("submitted_at", submitted))
+```
 
 `Default` and `GeneratedDefault` take a field a writability word writes that is not `required`. `DatabaseDefault` takes a column the resource never writes: a field with no writability word that is not the key (see `DatabaseKeys`), tenant, soft-delete, a lifecycle or a computed column. A database default on a column the resource writes is never consulted, since quarry always sends that column, so every provider stores the same row. A column has one default; a second is refused, naming both options. `Bind` refuses `DatabaseDefault` on the memory provider.
 

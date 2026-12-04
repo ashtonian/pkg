@@ -684,7 +684,8 @@ func (u *upsertRun) mergeBatch(ctx context.Context, exec backend.Executor, batch
 // a membership.
 func (u *upsertRun) mergeAlone(ctx context.Context, exec backend.Executor, at int, key Key, byKey map[string]int) error {
 	upsert := u.composed.upsert
-	req, err := u.r.composeUpdate(upsert.merges[at].patch, ByKeys(key), u.scope, []UpdateOption{upsert.update})
+	now := u.r.cfg.Now()
+	req, err := u.r.composeUpdate(upsert.merges[at].patch, ByKeys(key), u.scope, []UpdateOption{upsert.update}, now)
 	if err != nil {
 		err = batchRowError(err, at)
 		return err
@@ -789,7 +790,8 @@ func (u *upsertRun) result() rowsCreate {
 // resolving the same rows lock them in one order and neither waits on a
 // lock the other holds. It is a get's read (OperationGet).
 func (r *resourceCore) composeConflictRead(s Scope, upsert *composedUpsert, values []Key) (backend.ListRequest, error) {
-	scope, err := r.bindUpdateScope(s)
+	now := r.cfg.Now()
+	scope, err := r.bindUpdateScope(s, now)
 	if err != nil {
 		return backend.ListRequest{}, err
 	}

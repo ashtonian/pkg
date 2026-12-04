@@ -424,13 +424,15 @@ func (r *resourceCore) buildReplace(ctx context.Context, req *ReplaceRequest, ke
 // composeReplaceUpdate composes req over the row of key under s as the
 // update Replace runs (composeReplace, composeUpdate), reported under
 // OperationReplace, and judged (backend.UpdateRequest.Judged) when the
-// body named members the replace does not write.
+// body named members the replace does not write. The DefaultFuncs of the
+// members it resets read the instant the update stamps from (WriteTime).
 func (r *resourceCore) composeReplaceUpdate(ctx context.Context, req *ReplaceRequest, key Key, s Scope, opts []UpdateOption) (backend.UpdateRequest, error) {
-	parsed, err := r.composeReplace(ctx, req)
+	now := r.cfg.Now()
+	parsed, err := r.composeReplace(withWriteTime(ctx, now), req)
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	update, err := r.composeUpdate(parsed, ByKey(key), s, opts)
+	update, err := r.composeUpdate(parsed, ByKey(key), s, opts, now)
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}

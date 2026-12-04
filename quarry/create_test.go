@@ -3,11 +3,14 @@
 package quarry_test
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -303,6 +306,95 @@ func TestBuildCreate_RefusesBeforeAnyStatement(t *testing.T) {
 		_, isParse := errors.AsType[*core.Error](err)
 		assert.False(t, isParse, "the server's error, not the request's")
 	})
+}
+
+// steppingClock is a resource clock that moves a second and a nanosecond
+// at each reading, and keeps the readings.
+type steppingClock struct {
+	next     time.Time
+	readings []time.Time
+}
+
+func (c *steppingClock) now() time.Time {
+	at := c.next
+	c.next = c.next.Add(time.Second + time.Nanosecond)
+	c.readings = append(c.readings, at)
+	return at
+}
+
+// writeTimes is a KeyGenerator and a DefaultFunc that keep the instant each
+// call's context carries (WriteTime), the zero time for none.
+type writeTimes struct {
+	seen []time.Time
+	keys int
+}
+
+func (w *writeTimes) read(ctx context.Context) error {
+	at, ok := quarry.WriteTime(ctx)
+	if !ok {
+		err := errors.New("the context belongs to no write")
+		return err
+	}
+	w.seen = append(w.seen, at)
+	return nil
+}
+
+func (w *writeTimes) NewKey(ctx context.Context) (quarry.Key, error) {
+	err := w.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w.keys++
+	key := quarry.Key{fmt.Sprintf("k-%d", w.keys)}
+	return key, nil
+}
+
+func (w *writeTimes) note(ctx context.Context) (any, error) {
+	err := w.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return "noted", nil
+}
+
+// A write reads its clock once, and its KeyGenerator and DefaultFuncs read
+// that instant from their context, unrounded: every row of a create, and
+// the members a replace resets, at the instant the write stamps. A context
+// no write gave carries none.
+func TestWriteTime_IsTheInstantTheWriteStamps(t *testing.T) {
+	_, ok := quarry.WriteTime(t.Context())
+	assert.False(t, ok, "a context no write gave")
+
+	clock := &steppingClock{next: time.Date(2026, 12, 1, 9, 0, 0, 123456789, time.UTC)}
+	times := &writeTimes{}
+	r := issues(t, quarry.GeneratedKeys(), quarry.GeneratedDefault("note"),
+		quarry.WithKeyGenerator(times), quarry.WithDefaultFunc("note", times.note), quarry.WithClock(clock.now))
+	t1 := quarry.Scope{Tenant: "t1"}
+
+	rows, err := r.ParseCreateBatch([]byte(`[{"title":"one"},{"title":"two"},{"title":"three"}]`))
+	require.NoError(t, err)
+	created, err := r.BuildCreate(t.Context(), rows, t1)
+	require.NoError(t, err)
+	require.NotEmpty(t, clock.readings)
+	at := clock.readings[len(clock.readings)-1]
+	assert.Len(t, times.seen, 6, "a key and a default for each row")
+	for i, seen := range times.seen {
+		assert.True(t, at.Equal(seen), "call %d read %v, not the write's %v", i, seen, at)
+	}
+	require.Len(t, created.Inserts, 1)
+	assert.Contains(t, fmt.Sprint(created.Inserts[0].Args), core.FormatTimestamp(at), "the rows' stamps are the instant")
+
+	times.seen = nil
+	replace, err := r.ParseReplace([]byte(`{"title":"t","state":"open"}`))
+	require.NoError(t, err)
+	replaced, err := r.BuildReplace(t.Context(), replace, quarry.Key{"k-1"}, t1)
+	require.NoError(t, err)
+	at = clock.readings[len(clock.readings)-1]
+	require.Len(t, times.seen, 1, "the reset member's default")
+	assert.True(t, at.Equal(times.seen[0]), "the replace's instant, not %v", times.seen[0])
+	owner, err := replaced.Owner(nil)
+	require.NoError(t, err)
+	assert.Contains(t, fmt.Sprint(owner.Args), core.FormatTimestamp(at), "the update stamps from the instant")
 }
 
 // A request's validators hold a create body as they hold a patch, each

@@ -334,6 +334,135 @@ func createBindsEachResourcesDependencies(t *testing.T, engine Engine) {
 	})
 }
 
+// writeTimed is a row of wt_items, whose submitted_at a GeneratedDefault
+// fills with the write's instant (quarry.WriteTime).
+type writeTimed struct {
+	ID          string    `json:"id"           db:"id"           quarry:"filter,sort"`
+	Name        string    `json:"name"         db:"name"         quarry:"patch,required"`
+	SubmittedAt time.Time `json:"submitted_at" db:"submitted_at" quarry:"patch"`
+	CreatedAt   time.Time `json:"created_at"   db:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"   db:"updated_at"`
+}
+
+func writeTimedTable() sqlTable {
+	table := sqlTable{name: "wt_items", key: []string{"id"}, columns: []sqlColumn{
+		column[string]("id"), column[string]("name").required(), column[time.Time]("submitted_at").required(),
+		column[time.Time]("created_at").required(), column[time.Time]("updated_at").required(),
+	}}
+	return table
+}
+
+// tickingClock is a resource clock that moves a second and a nanosecond at
+// each reading, finer than PostgreSQL's and CockroachDB's microseconds.
+type tickingClock struct {
+	next time.Time
+}
+
+func (c *tickingClock) now() time.Time {
+	at := c.next
+	c.next = c.next.Add(time.Second + time.Nanosecond)
+	return at
+}
+
+// createDefaultsReadTheWriteTime: a GeneratedDefault function reads the
+// write's instant from its context, the one reading of the resource clock
+// the write stamps its rows with: a create's row, each row of a batch, an
+// upsert's inserted row, and a replace's reset member, whose UpdatedAt
+// stamp is that instant while it is past the row's stamp. Each stored
+// default equals the row's stamps at whatever precision the provider
+// stores them, and a later write's instant is its own.
+func createDefaultsReadTheWriteTime(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		b.create(t, db, writeTimedTable())
+		ctx := t.Context()
+		clock := &tickingClock{next: time.Date(2026, 12, 1, 9, 0, 0, 123456789, time.UTC)}
+		var seen []time.Time
+		submitted := func(ctx context.Context) (any, error) {
+			at, ok := quarry.WriteTime(ctx)
+			if !ok {
+				err := errors.New("the context belongs to no write")
+				return nil, err
+			}
+			seen = append(seen, at)
+			return at, nil
+		}
+		r := quarry.MustNew[writeTimed](p, "wt_items", quarry.CreatedAt("created_at"), quarry.UpdatedAt("updated_at"),
+			quarry.GeneratedDefault("submitted_at"), quarry.WithDefaultFunc("submitted_at", submitted), quarry.WithClock(clock.now))
+		require.NoError(t, p.Check(ctx))
+		scope := quarry.Scope{}
+		// write runs a write whose default function is called calls times,
+		// and returns the one instant every call read.
+		write := func(t *testing.T, calls int, run func() error) time.Time {
+			t.Helper()
+			seen = nil
+			require.NoError(t, run())
+			require.Len(t, seen, calls)
+			at := seen[0]
+			for i, read := range seen {
+				assert.True(t, at.Equal(read), "call %d read %v, not the write's instant %v", i, read, at)
+			}
+			return at
+		}
+		stampedAt := func(t *testing.T, rows []writeTimed, at time.Time) {
+			t.Helper()
+			for _, row := range rows {
+				assert.True(t, row.SubmittedAt.Equal(row.CreatedAt), "%s: submitted at %v, created at %v", row.ID, row.SubmittedAt, row.CreatedAt)
+				assert.True(t, row.SubmittedAt.Equal(row.UpdatedAt), "%s: submitted at %v, updated at %v", row.ID, row.SubmittedAt, row.UpdatedAt)
+				assert.WithinDuration(t, at, row.SubmittedAt, time.Microsecond, "%s: the write's instant as the column stores it", row.ID)
+				stored, err := r.Get(ctx, nil, quarry.Key{row.ID}, scope)
+				require.NoError(t, err)
+				assert.Equal(t, row, stored.Item, "%s: as stored", row.ID)
+			}
+		}
+
+		var one quarry.CreateResult[writeTimed]
+		single := write(t, 1, func() error {
+			var err error
+			one, err = r.Create(ctx, batch(t, r, `[{"id":"a","name":"one"}]`), scope)
+			return err
+		})
+		stampedAt(t, one.Created, single)
+
+		var three quarry.CreateResult[writeTimed]
+		batched := write(t, 3, func() error {
+			var err error
+			three, err = r.Create(ctx, batch(t, r, `[{"id":"b","name":"two"},{"id":"c","name":"three"},{"id":"d","name":"four"}]`), scope)
+			return err
+		})
+		require.Len(t, three.Created, 3)
+		stampedAt(t, three.Created, batched)
+		assert.True(t, batched.After(single), "a later write's instant is its own")
+
+		var upserted quarry.CreateResult[writeTimed]
+		inserted := write(t, 2, func() error {
+			var err error
+			upserted, err = r.Create(ctx, batch(t, r, `[{"id":"a","name":"again"},{"id":"e","name":"five"}]`), scope,
+				quarry.OnConflict(quarry.KeyConflict, quarry.SkipExisting()))
+			return err
+		})
+		require.Len(t, upserted.Created, 1)
+		assert.Equal(t, "e", upserted.Created[0].ID)
+		stampedAt(t, upserted.Created, inserted)
+		assert.Equal(t, one.Created, upserted.Existing, "the existing row keeps its instant")
+
+		var replaced quarry.UpdateResult[writeTimed]
+		reset := write(t, 1, func() error {
+			req, err := r.ParseReplace([]byte(`{"name":"renamed"}`))
+			if err != nil {
+				return err
+			}
+			replaced, err = r.Replace(ctx, req, quarry.Key{"a"}, scope)
+			return err
+		})
+		require.Len(t, replaced.Changed, 1)
+		row := replaced.Changed[0]
+		assert.True(t, row.SubmittedAt.Equal(row.UpdatedAt), "submitted at %v, updated at %v", row.SubmittedAt, row.UpdatedAt)
+		assert.WithinDuration(t, reset, row.SubmittedAt, time.Microsecond)
+		assert.Equal(t, one.Created[0].CreatedAt, row.CreatedAt, "a replace leaves the creation stamp")
+	})
+}
+
 // createdSerial is a row of cr_serials, whose key the database fills.
 type createdSerial struct {
 	ID       int64  `json:"id"   db:"id"   quarry:"filter,sort"`

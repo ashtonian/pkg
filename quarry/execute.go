@@ -537,7 +537,8 @@ func (r *resourceCore) update(ctx context.Context, p patch.Input, target Target,
 	if err != nil {
 		return rowsUpdate{}, err
 	}
-	req, err := r.composeUpdate(p, target, s, opts)
+	now := r.cfg.Now()
+	req, err := r.composeUpdate(p, target, s, opts, now)
 	if err != nil {
 		return rowsUpdate{}, err
 	}
