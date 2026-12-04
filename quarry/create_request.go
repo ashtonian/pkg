@@ -71,7 +71,8 @@ type CreateRequest struct {
 // so no item route would reach the row, and client.ItemPath refuses the
 // value alike. A `null` member clears a nullable field. A member left out
 // takes its default at the create (Default, GeneratedDefault), or NULL.
-func (r *resourceCore) ParseCreate(body []byte, opts ...PatchOption) (*CreateRequest, error) {
+func (a *resourceAPI) ParseCreate(body []byte, opts ...PatchOption) (*CreateRequest, error) {
+	r := a.core
 	members, err := r.decodeMembers(body, "create")
 	if err != nil {
 		return nil, err
@@ -254,7 +255,8 @@ func (r *resourceCore) checkRequired(members map[string]any) error {
 // element's error carrying its index. An array of more elements than the
 // resource's MaxRows (WriteLimits) is E2096, refused as the element past
 // the bound is read.
-func (r *resourceCore) ParseCreateBatch(body []byte, opts ...PatchOption) ([]*CreateRequest, error) {
+func (a *resourceAPI) ParseCreateBatch(body []byte, opts ...PatchOption) ([]*CreateRequest, error) {
+	r := a.core
 	cfg := r.cfg.Effective()
 	if cfg.MaxInputSize > 0 && len(body) > cfg.MaxInputSize {
 		err := core.NewError(patch.ECodeInputTooLarge, fmt.Sprintf("input size %d exceeds maximum %d bytes", len(body), cfg.MaxInputSize))
@@ -288,7 +290,7 @@ func (r *resourceCore) ParseCreateBatch(body []byte, opts ...PatchOption) ([]*Cr
 			err = core.NewError(patch.ECodeInvalidJSON, "a create batch is a JSON array of objects", core.WithIndex(i), core.WithCause(err))
 			return nil, err
 		}
-		req, err = r.ParseCreate(element, opts...)
+		req, err = a.ParseCreate(element, opts...)
 		if err != nil {
 			err = batchRowError(err, i)
 			return nil, err
@@ -324,7 +326,8 @@ func batchRowError(err error, i int) error {
 // read no further than its limit (core.ParserConfig's PatchBodyLimit), and
 // a longer one is E2063; another media type is E2086. A read that fails is
 // a *BodyReadError.
-func (r *resourceCore) ParseCreateRequest(contentType string, body io.Reader, opts ...PatchOption) ([]*CreateRequest, error) {
+func (a *resourceAPI) ParseCreateRequest(contentType string, body io.Reader, opts ...PatchOption) ([]*CreateRequest, error) {
+	r := a.core
 	media, _, err := mime.ParseMediaType(contentType)
 	if err != nil || media != httpjson.MediaType {
 		err = core.NewError(patch.ECodeInvalidJSON, "a create body is "+httpjson.MediaType, core.WithParameter("content-type"))
@@ -337,10 +340,10 @@ func (r *resourceCore) ParseCreateRequest(contentType string, body io.Reader, op
 	trimmed := bytes.TrimLeft(data, " \t\r\n")
 	if len(trimmed) > 0 && trimmed[0] == '[' {
 		var reqs []*CreateRequest
-		reqs, err = r.ParseCreateBatch(data, opts...)
+		reqs, err = a.ParseCreateBatch(data, opts...)
 		return reqs, err
 	}
-	req, err := r.ParseCreate(data, opts...)
+	req, err := a.ParseCreate(data, opts...)
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +357,17 @@ func (r *resourceCore) ParseCreateRequest(contentType string, body io.Reader, op
 // ClientKeys, each taken from row as it is, none left to a default. A
 // value its field does not take is refused as a body's would be.
 func (r *Resource[T]) ServerCreate(row T) (*CreateRequest, error) {
-	rv := reflect.ValueOf(row)
+	members, err := r.core.serverCreateMembers(reflect.ValueOf(&row).Elem())
+	if err != nil {
+		return nil, err
+	}
+	req, err := r.ServerCreateMap(members)
+	return req, err
+}
+
+// serverCreateMembers are the members ServerCreate takes from row, a T, by
+// their JSON names (ServerCreateMap).
+func (r *resourceCore) serverCreateMembers(rv reflect.Value) (map[string]any, error) {
 	members := map[string]any{}
 	for _, schema := range []*patch.PatchSchema{r.createSchema, r.serverPatchSchema} {
 		for key, ps := range schema.Paths() {
@@ -375,8 +388,7 @@ func (r *Resource[T]) ServerCreate(row T) (*CreateRequest, error) {
 			}
 		}
 	}
-	req, err := r.ServerCreateMap(members)
-	return req, err
+	return members, nil
 }
 
 // ServerCreateMap is a create the server makes of values, a body's members
@@ -385,7 +397,8 @@ func (r *Resource[T]) ServerCreate(row T) (*CreateRequest, error) {
 // takes. A member left out takes its default at the create, or NULL; a
 // required member or a key column under ClientKeys left out is E2090, and
 // a member no write sets E2091.
-func (r *resourceCore) ServerCreateMap(values map[string]any) (*CreateRequest, error) {
+func (a *resourceAPI) ServerCreateMap(values map[string]any) (*CreateRequest, error) {
+	r := a.core
 	bodyMembers := map[string]any{}
 	serverMembers := map[string]any{}
 	for name, value := range values {

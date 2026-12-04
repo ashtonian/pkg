@@ -114,9 +114,9 @@ var scannerType = reflect.TypeFor[sql.Scanner]()
 // RowScanner builds the scanner for rows of a statement over Columns. A
 // ScanJSON column the resource does not read is an error.
 func (r *Resource[T]) RowScanner(opts ...ScanOption) (*RowScanner[T], error) {
-	rules, err := r.rowRules(opts...)
+	rules, err := r.core.rowRules(opts...)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", r.table, err)
+		err = fmt.Errorf("quarry: %s: %w", r.core.table, err)
 		return nil, err
 	}
 	scanner := &RowScanner[T]{rules: &rules}
@@ -128,19 +128,19 @@ func (r *Resource[T]) RowScanner(opts ...ScanOption) (*RowScanner[T], error) {
 // (UpdatePlan.Lock, DeletePlan.Lock), whose rows' keys the plan's later
 // statements are rendered for (UpdatePlan.Owner, DeletePlan.Owner).
 func (r *Resource[T]) KeyScanner() (*KeyScanner[T], error) {
-	rules, err := r.rowRulesOver(r.pk)
+	rules, err := r.core.rowRulesOver(r.core.pk)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", r.table, err)
+		err = fmt.Errorf("quarry: %s: %w", r.core.table, err)
 		return nil, err
 	}
-	scanner := &KeyScanner[T]{r: r, rows: &RowScanner[T]{rules: &rules}}
+	scanner := &KeyScanner[T]{core: r.core, rows: &RowScanner[T]{rules: &rules}}
 	return scanner, nil
 }
 
 // KeyScanner reads rows of a resource's key columns as their keys
 // (Resource.KeyScanner). It is safe for concurrent use, as RowScanner is.
 type KeyScanner[T any] struct {
-	r    *Resource[T]
+	core *resourceCore
 	rows *RowScanner[T]
 }
 
@@ -151,7 +151,7 @@ func (s *KeyScanner[T]) Scan(scan func(dest ...any) error) (Key, error) {
 	if err != nil {
 		return nil, err
 	}
-	key, err := s.r.Key(item)
+	key, err := s.core.keyOf(reflect.ValueOf(item))
 	return key, err
 }
 

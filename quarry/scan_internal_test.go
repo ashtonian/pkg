@@ -127,9 +127,10 @@ func TestScanRowsOver_RowsShareNoDocumentMemory(t *testing.T) {
 	for _, mode := range []handOver{asString, asReusedBytes, asScanBytes} {
 		t.Run(mode.String(), func(t *testing.T) {
 			driver := newFakeDriver(mode)
-			items, err := r.scanRowsOver(&docRows{driver: driver, rows: result}, nil, 0)
+			scanned, err := r.core.scanRowsOver(&docRows{driver: driver, rows: result}, nil, 0)
 			require.NoError(t, err)
 			driver.clobber()
+			items := typedRows[scannedDocRow](scanned)
 			require.Len(t, items, 4)
 			assert.JSONEq(t, `{"n":1,"note":"the longest document of the result"}`, string(items[0].Raw))
 			assert.Equal(t, []string{"x", "y", "w"}, items[0].Tags)
@@ -146,9 +147,9 @@ func TestScanRowsOver_RowsShareNoDocumentMemory(t *testing.T) {
 	}
 
 	failing := [][]any{{"a", `{"n":1}`, `["x"]`, text}, {"b", `{"n":`, `[]`, text}}
-	items, err := r.scanRowsOver(&docRows{driver: newFakeDriver(asString), rows: failing}, nil, 0)
+	scanned, err := r.core.scanRowsOver(&docRows{driver: newFakeDriver(asString), rows: failing}, nil, 0)
 	require.ErrorContains(t, err, "column raw")
-	assert.Nil(t, items)
+	assert.Nil(t, typedRows[scannedDocRow](scanned))
 }
 
 type rawDocRow struct {
@@ -176,7 +177,7 @@ func TestScanRowsOver_AllocatesOnlyTheRowsValues(t *testing.T) {
 			result[i] = rawDocText()
 		}
 		allocs := testing.AllocsPerRun(20, func() {
-			_, err := r.scanRowsOver(&docRows{driver: newFakeDriver(asString), rows: result}, nil, n)
+			_, err := r.core.scanRowsOver(&docRows{driver: newFakeDriver(asString), rows: result}, nil, n)
 			if err != nil {
 				scanErr = err
 			}

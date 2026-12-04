@@ -38,15 +38,16 @@ const (
 // PatchBodyLimit): MaxInputSize, the size the patch parsers hold a body to,
 // or 1 MiB when MaxInputSize is unlimited, and a longer one is E2063. A
 // read that fails is a *BodyReadError.
-func (r *resourceCore) ParsePatchRequest(contentType string, body io.Reader, opts ...PatchOption) (*patch.ParsedPatch, error) {
+func (a *resourceAPI) ParsePatchRequest(contentType string, body io.Reader, opts ...PatchOption) (*patch.ParsedPatch, error) {
+	r := a.core
 	var grammar func([]byte, ...PatchOption) (*patch.ParsedPatch, error)
 	media, _, err := mime.ParseMediaType(contentType)
 	if err == nil {
 		switch media {
 		case MediaTypeMergePatch, httpjson.MediaType:
-			grammar = r.ParseMergePatch
+			grammar = a.ParseMergePatch
 		case MediaTypeJSONPatch:
-			grammar = r.ParsePatch
+			grammar = a.ParsePatch
 		}
 	}
 	if grammar == nil {
@@ -103,7 +104,8 @@ func (r *resourceCore) readBody(body io.Reader, limit int, request string) ([]by
 // member, or a member of the wrong JSON type, is E2067, so a misspelt member
 // cannot widen a list. Flat field filters do not apply: a body has filter.
 // A read that fails is a *BodyReadError, not a request error.
-func (r *resourceCore) ParseListBody(body io.Reader) (*ListRequest, error) {
+func (a *resourceAPI) ParseListBody(body io.Reader) (*ListRequest, error) {
+	r := a.core
 	data, err := r.readBody(body, r.cfg.ListBodyLimit(), "list")
 	if err != nil {
 		return nil, err
@@ -124,7 +126,7 @@ func (r *resourceCore) ParseListBody(body io.Reader) (*ListRequest, error) {
 			return nil, err
 		}
 	}
-	listBody, err := r.ParseListInput(in)
+	listBody, err := a.ParseListInput(in)
 	return listBody, err
 }
 
@@ -219,10 +221,11 @@ func (r *resourceCore) listMember(in *ListInput, name string, raw json.RawMessag
 // ParseListBody. The query string carries only the parameters the endpoint
 // reads itself (AcceptParams), so one request cannot carry two filters, and
 // the body is application/json; anything else is E2067.
-func (r *resourceCore) ParseListPost(query url.Values, contentType string, body io.Reader) (*ListRequest, error) {
+func (a *resourceAPI) ParseListPost(query url.Values, contentType string, body io.Reader) (*ListRequest, error) {
+	r := a.core
 	for _, name := range slices.Sorted(maps.Keys(query)) {
 		switch {
-		case r.Accepts(name):
+		case a.Accepts(name):
 			continue
 		case name == r.searchParam:
 			err := listParamError(name, fmt.Sprintf("a POST list takes its search in the body member %q, not the query parameter %q", filter.ParamSearch, name))
@@ -236,13 +239,14 @@ func (r *resourceCore) ParseListPost(query url.Values, contentType string, body 
 		err = listParamError("content-type", "a POST list body is application/json")
 		return nil, err
 	}
-	listPost, err := r.ParseListBody(body)
+	listPost, err := a.ParseListBody(body)
 	return listPost, err
 }
 
 // Accepts reports whether the endpoint reads query parameter name itself
 // (AcceptParams), so ParseList leaves it alone.
-func (r *resourceCore) Accepts(name string) bool {
+func (a *resourceAPI) Accepts(name string) bool {
+	r := a.core
 	accepts := slices.Contains(r.accepted, name)
 	return accepts
 }

@@ -103,7 +103,8 @@ type heldMember struct {
 // A writable member no response carries — a Writable relation T has no
 // field of, a patch column the resource does not read (ReadColumns) — is
 // not part of what the client read, so leaving it out keeps it as stored.
-func (r *resourceCore) ParseReplace(body []byte, opts ...PatchOption) (*ReplaceRequest, error) {
+func (a *resourceAPI) ParseReplace(body []byte, opts ...PatchOption) (*ReplaceRequest, error) {
+	r := a.core
 	members, err := r.decodeMembers(body, "replace")
 	if err != nil {
 		return nil, err
@@ -116,7 +117,8 @@ func (r *resourceCore) ParseReplace(body []byte, opts ...PatchOption) (*ReplaceR
 // ParseReplace validates it, read no further than its limit
 // (core.ParserConfig's PatchBodyLimit), a longer one E2063; another media
 // type is E2086. A read that fails is a *BodyReadError.
-func (r *resourceCore) ParseReplaceRequest(contentType string, body io.Reader, opts ...PatchOption) (*ReplaceRequest, error) {
+func (a *resourceAPI) ParseReplaceRequest(contentType string, body io.Reader, opts ...PatchOption) (*ReplaceRequest, error) {
+	r := a.core
 	media, _, err := mime.ParseMediaType(contentType)
 	if err != nil || media != httpjson.MediaType {
 		err = core.NewError(patch.ECodeInvalidJSON, "a replace body is "+httpjson.MediaType, core.WithParameter("content-type"))
@@ -126,7 +128,7 @@ func (r *resourceCore) ParseReplaceRequest(contentType string, body io.Reader, o
 	if err != nil {
 		return nil, err
 	}
-	req, err := r.ParseReplace(data, opts...)
+	req, err := a.ParseReplace(data, opts...)
 	return req, err
 }
 
@@ -248,7 +250,13 @@ func replaceRequires(p *patch.PathSchema, responds, defaulted bool) bool {
 // whose operations allow no remove is held to the stored NULL, as
 // ParseReplace holds a client's null (E2064 where a value is stored).
 func (r *Resource[T]) ServerReplace(row T) (*ReplaceRequest, error) {
-	rv := reflect.ValueOf(row)
+	rv := reflect.ValueOf(&row).Elem()
+	req, err := r.core.serverReplace(rv)
+	return req, err
+}
+
+// serverReplace is ServerReplace of row, a T.
+func (r *resourceCore) serverReplace(rv reflect.Value) (*ReplaceRequest, error) {
 	req := &ReplaceRequest{schema: r.patchSchema}
 	for key, ps := range r.serverPatchSchema.Paths() {
 		name, err := core.ParsePointer(key)
@@ -303,31 +311,43 @@ func isNilSlice(v any) bool {
 // replace never creates a row. A conditional replace runs in the caller's
 // own transaction after a get with ForUpdate (Provider.Transact).
 func (r *Resource[T]) Replace(ctx context.Context, req *ReplaceRequest, key Key, s Scope, opts ...UpdateOption) (UpdateResult[T], error) {
-	err := r.ready(ctx, s)
+	replaced, err := r.core.replace(ctx, req, key, s, opts)
 	if err != nil {
 		return UpdateResult[T]{}, err
+	}
+	res := typedUpdate[T](replaced)
+	return res, nil
+}
+
+// replace is Replace's result.
+func (r *resourceCore) replace(ctx context.Context, req *ReplaceRequest, key Key, s Scope, opts []UpdateOption) (rowsUpdate, error) {
+	err := r.ready(ctx, s)
+	if err != nil {
+		return rowsUpdate{}, err
 	}
 	update, err := r.composeReplaceUpdate(ctx, req, key, s, opts)
 	if err != nil {
-		return UpdateResult[T]{}, err
+		return rowsUpdate{}, err
 	}
-	sink := &updateSink[T]{r: r, keys: 1}
+	sink := &updateSink{r: r, keys: 1}
 	if update.Judged {
-		sink.judge = func(targets []T) error {
+		sink.judge = func(targets rowSlice) error {
 			judged := r.judgeHeld(req.held, targets)
 			return judged
 		}
 	}
 	err = r.exec.Update(ctx, update, sink)
 	if err != nil {
-		return UpdateResult[T]{}, err
+		return rowsUpdate{}, err
 	}
-	result := sink.result()
-	if len(result.Changed) == 0 && len(result.Unchanged) == 0 {
+	replaced := sink.result()
+	changed := replaced.changed.len()
+	unchanged := replaced.unchanged.len()
+	if changed == 0 && unchanged == 0 {
 		err = fmt.Errorf("quarry: %s: replace: %w", r.table, ErrNotFound)
-		return UpdateResult[T]{}, err
+		return rowsUpdate{}, err
 	}
-	return result, nil
+	return replaced, nil
 }
 
 // ReplacePlan is a replace compiled for its resource's provider
@@ -336,7 +356,7 @@ func (r *Resource[T]) Replace(ctx context.Context, req *ReplaceRequest, key Key,
 // it does not write (Judge).
 type ReplacePlan[T any] struct {
 	*UpdatePlan
-	r    *Resource[T]
+	core *resourceCore
 	held []heldMember
 }
 
@@ -358,7 +378,7 @@ func (p *ReplacePlan[T]) Judges() bool {
 // Relations; then roll back on its error. A plan that judges nothing
 // (Judges) passes every row.
 func (p *ReplacePlan[T]) Judge(targets []T) error {
-	err := p.r.judgeHeld(p.held, targets)
+	err := p.core.judgeHeld(p.held, rowsOf(targets))
 	return err
 }
 
@@ -374,6 +394,16 @@ func (p *ReplacePlan[T]) Judge(targets []T) error {
 // is by the catalog the provider's checks have read; a provider that
 // compiles no SQL refuses it (ErrUnsupported).
 func (r *Resource[T]) BuildReplace(ctx context.Context, req *ReplaceRequest, key Key, s Scope, opts ...UpdateOption) (*ReplacePlan[T], error) {
+	update, err := r.core.buildReplace(ctx, req, key, s, opts)
+	if err != nil {
+		return nil, err
+	}
+	plan := &ReplacePlan[T]{UpdatePlan: update, core: r.core, held: req.held}
+	return plan, nil
+}
+
+// buildReplace is the update BuildReplace's plan runs.
+func (r *resourceCore) buildReplace(ctx context.Context, req *ReplaceRequest, key Key, s Scope, opts []UpdateOption) (*UpdatePlan, error) {
 	err := r.provider.supports(r.table, backend.SQLBuilders)
 	if err != nil {
 		return nil, err
@@ -386,7 +416,7 @@ func (r *Resource[T]) BuildReplace(ctx context.Context, req *ReplaceRequest, key
 	if err != nil {
 		return nil, err
 	}
-	plan := &ReplacePlan[T]{UpdatePlan: r.updatePlan(compiled, update), r: r, held: req.held}
+	plan := r.updatePlan(compiled, update)
 	return plan, nil
 }
 
@@ -473,43 +503,51 @@ func (r *resourceCore) resetValue(ctx context.Context, ps *patch.PathSchema) (an
 // when a member held, one the body named that the replace does not write,
 // differs from the stored value (sameStoredValue): E2092, naming the first
 // in member order.
-func (r *Resource[T]) judgeHeld(held []heldMember, targets []T) error {
+func (r *resourceCore) judgeHeld(held []heldMember, targets rowSlice) error {
+	for i := range targets.len() {
+		err := r.judgeRow(held, targets.at(i))
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// judgeRow is judgeHeld of one row.
+func (r *resourceCore) judgeRow(held []heldMember, row reflect.Value) error {
 	codec := r.cfg.GetCodec()
-	for _, row := range targets {
-		rv := reflect.ValueOf(row)
-		for _, m := range held {
-			stored, err := r.columnValue(rv, m.column)
-			if err != nil {
-				return err
-			}
-			storedJSON, err := codec.Encode(stored)
-			if err != nil {
-				err = fmt.Errorf("quarry: %s: member %s: stored value: %w", r.table, m.name, err)
-				return err
-			}
-			sentJSON, err := codec.Encode(m.value)
-			if err != nil {
-				err = fmt.Errorf("quarry: %s: member %s: %w", r.table, m.name, err)
-				return err
-			}
-			same, err := sameStoredValue(r.columnTypeInfo(m.column), storedJSON, sentJSON)
-			if err != nil {
-				err = fmt.Errorf("quarry: %s: member %s: %w", r.table, m.name, err)
-				return err
-			}
-			if same {
-				continue
-			}
-			pointer := core.FormatPointer(m.name)
-			if m.clears {
-				refused := core.NewError(patch.ECodeOpNotAllowed, fmt.Sprintf("member %q is null, which clears the stored value, and its operations allow no remove", m.name),
-					core.WithPath(pointer), core.WithField(m.name))
-				return refused
-			}
-			refused := core.NewError(ECodeStoredValueDiffers, fmt.Sprintf("member %q is not written by a replace, and its value is not the stored one", m.name),
+	for _, m := range held {
+		stored, err := r.columnValue(row, m.column)
+		if err != nil {
+			return err
+		}
+		storedJSON, err := codec.Encode(stored)
+		if err != nil {
+			err = fmt.Errorf("quarry: %s: member %s: stored value: %w", r.table, m.name, err)
+			return err
+		}
+		sentJSON, err := codec.Encode(m.value)
+		if err != nil {
+			err = fmt.Errorf("quarry: %s: member %s: %w", r.table, m.name, err)
+			return err
+		}
+		same, err := sameStoredValue(r.columnTypeInfo(m.column), storedJSON, sentJSON)
+		if err != nil {
+			err = fmt.Errorf("quarry: %s: member %s: %w", r.table, m.name, err)
+			return err
+		}
+		if same {
+			continue
+		}
+		pointer := core.FormatPointer(m.name)
+		if m.clears {
+			refused := core.NewError(patch.ECodeOpNotAllowed, fmt.Sprintf("member %q is null, which clears the stored value, and its operations allow no remove", m.name),
 				core.WithPath(pointer), core.WithField(m.name))
 			return refused
 		}
+		refused := core.NewError(ECodeStoredValueDiffers, fmt.Sprintf("member %q is not written by a replace, and its value is not the stored one", m.name),
+			core.WithPath(pointer), core.WithField(m.name))
+		return refused
 	}
 	return nil
 }

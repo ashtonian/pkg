@@ -386,31 +386,31 @@ const (
 // upsertRun is one run of a create with OnConflict inside its transaction
 // (Resource.upsert): each row's outcome and the row it reports, built
 // afresh for each attempt of the transaction.
-type upsertRun[T any] struct {
-	r        *Resource[T]
+type upsertRun struct {
+	r        *resourceCore
 	composed composedCreate
 	scope    Scope
 	outcomes []upsertOutcome
-	rows     []T
+	rows     rowSlice
 	// found are the existing rows of the rows that conflicted, by position.
-	found     map[int]T
+	found     map[int]reflect.Value
 	relations int64
 }
 
-func newUpsertRun[T any](r *Resource[T], composed composedCreate, s Scope) *upsertRun[T] {
+func newUpsertRun(r *resourceCore, composed composedCreate, s Scope) *upsertRun {
 	n := len(composed.req.Rows)
-	run := &upsertRun[T]{r: r, composed: composed, scope: s, outcomes: make([]upsertOutcome, n), rows: make([]T, n), found: map[int]T{}}
+	run := &upsertRun{r: r, composed: composed, scope: s, outcomes: make([]upsertOutcome, n), rows: newRowSlice(r.rowsType, n, n), found: map[int]reflect.Value{}}
 	return run
 }
 
 // upsert runs a create with OnConflict (Create) in one transaction
 // (backend.Executor.Atomic), afresh on each attempt.
-func (r *Resource[T]) upsert(ctx context.Context, composed composedCreate, s Scope) (CreateResult[T], error) {
+func (r *resourceCore) upsert(ctx context.Context, composed composedCreate, s Scope) (rowsCreate, error) {
 	if len(composed.req.Rows) == 0 {
-		empty := CreateResult[T]{Indexes: &CreateIndexes{}}
+		empty := rowsCreate{indexes: &CreateIndexes{}}
 		return empty, nil
 	}
-	var result CreateResult[T]
+	var result rowsCreate
 	err := r.exec.Atomic(ctx, r.table, func(ctx context.Context, exec backend.Executor) error {
 		run := newUpsertRun(r, composed, s)
 		runErr := run.execute(ctx, exec)
@@ -421,7 +421,7 @@ func (r *Resource[T]) upsert(ctx context.Context, composed composedCreate, s Sco
 		return nil
 	})
 	if err != nil {
-		return CreateResult[T]{}, err
+		return rowsCreate{}, err
 	}
 	return result, nil
 }
@@ -433,7 +433,7 @@ func (r *Resource[T]) upsert(ctx context.Context, composed composedCreate, s Sco
 // inserted once more; one that conflicts again and is still not found is
 // a *ConstraintError matching ErrConflict, as a plain create's conflict
 // is.
-func (u *upsertRun[T]) execute(ctx context.Context, exec backend.Executor) error {
+func (u *upsertRun) execute(ctx context.Context, exec backend.Executor) error {
 	pending := u.insertOrder()
 	for range 2 {
 		if len(pending) == 0 {
@@ -457,7 +457,8 @@ func (u *upsertRun[T]) execute(ctx context.Context, exec backend.Executor) error
 	}
 	if !u.composed.upsert.resolution.merge {
 		for at, row := range u.found {
-			u.rows[at], u.outcomes[at] = row, outcomeExisting
+			u.rows.at(at).Set(row)
+			u.outcomes[at] = outcomeExisting
 		}
 		return nil
 	}
@@ -471,7 +472,7 @@ func (u *upsertRun[T]) execute(ctx context.Context, exec backend.Executor) error
 // insert rows of the same values in opposite orders would each wait on
 // the other; inserting in one order, as every create on the target does,
 // makes one wait for the other instead.
-func (u *upsertRun[T]) insertOrder() []int {
+func (u *upsertRun) insertOrder() []int {
 	identities := u.composed.upsert.identities
 	order := make([]int, len(identities))
 	for i := range order {
@@ -486,7 +487,7 @@ func (u *upsertRun[T]) insertOrder() []int {
 
 // insert inserts the rows at positions, skipping those that conflict on
 // the target, and returns the positions of the rows it skipped.
-func (u *upsertRun[T]) insert(ctx context.Context, exec backend.Executor, positions []int) ([]int, error) {
+func (u *upsertRun) insert(ctx context.Context, exec backend.Executor, positions []int) ([]int, error) {
 	part := u.composed.subset(positions)
 	sink := newCreateSink(u.r, part)
 	err := exec.Insert(ctx, part.req, sink)
@@ -501,7 +502,8 @@ func (u *upsertRun[T]) insert(ctx context.Context, exec backend.Executor, positi
 			conflicted = append(conflicted, at)
 			continue
 		}
-		u.rows[at], u.outcomes[at] = sink.created[j], outcomeCreated
+		u.rows.at(at).Set(sink.created.at(j))
+		u.outcomes[at] = outcomeCreated
 	}
 	return conflicted, nil
 }
@@ -525,7 +527,7 @@ func reindex(err error, positions []int) {
 // positions, which conflicted, by their values of the target, under the
 // create's scope (composeConflictRead), and keeps each in found. It
 // returns the positions of the rows whose existing row it did not read.
-func (u *upsertRun[T]) lockExisting(ctx context.Context, exec backend.Executor, positions []int) ([]int, error) {
+func (u *upsertRun) lockExisting(ctx context.Context, exec backend.Executor, positions []int) ([]int, error) {
 	if len(positions) == 0 {
 		return nil, nil
 	}
@@ -549,7 +551,8 @@ func (u *upsertRun[T]) lockExisting(ctx context.Context, exec backend.Executor, 
 		if err != nil {
 			return nil, err
 		}
-		for _, item := range page.Items {
+		for i := range page.rows.len() {
+			item := page.rows.at(i)
 			var id string
 			id, err = u.r.targetIdentity(upsert.target, item)
 			if err != nil {
@@ -573,7 +576,7 @@ func (u *upsertRun[T]) lockExisting(ctx context.Context, exec backend.Executor, 
 // conflict is the error of create row at, which conflicted on the target
 // but whose existing row the scope does not reach: the *ConstraintError a
 // plain create's conflict on it is, matching ErrConflict.
-func (u *upsertRun[T]) conflict(at int) error {
+func (u *upsertRun) conflict(at int) error {
 	target := u.composed.upsert.target
 	v := backend.Violation{Kind: core.ConstraintUnique, Columns: slices.Clone(target.columns)}
 	if target.unique != nil {
@@ -589,16 +592,17 @@ func (u *upsertRun[T]) conflict(at int) error {
 // its existing row in one update batch with SkipUnchanged, reporting a row
 // the batch changed, or the restore brought back, in Updated, and every
 // other in Existing.
-func (u *upsertRun[T]) merge(ctx context.Context, exec backend.Executor) error {
+func (u *upsertRun) merge(ctx context.Context, exec backend.Executor) error {
 	upsert := u.composed.upsert
 	positions := slices.Sorted(maps.Keys(u.found))
 	for _, at := range positions {
-		err := u.r.judgeHeld(upsert.merges[at].held, []T{u.found[at]})
+		err := u.r.judgeRow(upsert.merges[at].held, u.found[at])
 		if err != nil {
 			err = batchRowError(err, at)
 			return err
 		}
-		u.rows[at], u.outcomes[at] = u.found[at], outcomeExisting
+		u.rows.at(at).Set(u.found[at])
+		u.outcomes[at] = outcomeExisting
 	}
 	byKey := make(map[string]int, len(positions))
 	keys := make([]Key, len(positions))
@@ -608,7 +612,7 @@ func (u *upsertRun[T]) merge(ctx context.Context, exec backend.Executor) error {
 			return err
 		}
 		byKey[id] = at
-		keys[i], err = u.r.Key(u.found[at])
+		keys[i], err = u.r.keyOf(u.found[at])
 		if err != nil {
 			return err
 		}
@@ -646,7 +650,7 @@ func (u *upsertRun[T]) merge(ctx context.Context, exec backend.Executor) error {
 
 // mergeBatch writes batch, the merges an update batch writes, in one
 // update batch (UpdateBatch with SkipUnchanged).
-func (u *upsertRun[T]) mergeBatch(ctx context.Context, exec backend.Executor, batch []RowUpdate, byKey map[string]int) error {
+func (u *upsertRun) mergeBatch(ctx context.Context, exec backend.Executor, batch []RowUpdate, byKey map[string]int) error {
 	if len(batch) == 0 {
 		return nil
 	}
@@ -654,54 +658,54 @@ func (u *upsertRun[T]) mergeBatch(ctx context.Context, exec backend.Executor, ba
 	if err != nil {
 		return err
 	}
-	sink := &batchSink[T]{r: u.r}
+	sink := &batchSink{r: u.r}
 	err = exec.UpdateBatch(ctx, req, sink)
 	if err != nil {
 		return err
 	}
-	u.relations += sink.res.RelationRows
-	err = u.keep(sink.res.Changed, byKey, outcomeUpdated)
+	u.relations += sink.res.relationRows
+	err = u.keep(sink.res.changed, byKey, outcomeUpdated)
 	if err != nil {
 		return err
 	}
-	err = u.keep(sink.res.Unchanged, byKey, outcomeAsIs)
+	err = u.keep(sink.res.unchanged, byKey, outcomeAsIs)
 	return err
 }
 
 // mergeAlone writes the merge of create row at, one no update batch
 // writes (rowMerge.alone), into its existing row, of key, by an update of
 // its own, which reports it in Updated when it wrote a column or a pair.
-func (u *upsertRun[T]) mergeAlone(ctx context.Context, exec backend.Executor, at int, key Key, byKey map[string]int) error {
+func (u *upsertRun) mergeAlone(ctx context.Context, exec backend.Executor, at int, key Key, byKey map[string]int) error {
 	upsert := u.composed.upsert
 	req, err := u.r.composeUpdate(upsert.merges[at].patch, ByKeys(key), u.scope, []UpdateOption{upsert.update})
 	if err != nil {
 		err = batchRowError(err, at)
 		return err
 	}
-	sink := &updateSink[T]{r: u.r, keys: len(req.Keys)}
+	sink := &updateSink{r: u.r, keys: len(req.Keys)}
 	err = exec.Update(ctx, req, sink)
 	if err != nil {
 		err = batchRowError(err, at)
 		return err
 	}
 	res := sink.result()
-	u.relations += res.RelationRows
-	err = u.keep(res.Changed, byKey, outcomeUpdated)
+	u.relations += res.relationRows
+	err = u.keep(res.changed, byKey, outcomeUpdated)
 	if err != nil {
 		return err
 	}
 	unchanged := outcomeAsIs
-	if res.RelationRows > 0 {
+	if res.relationRows > 0 {
 		unchanged = outcomeUpdated
 	}
-	err = u.keep(res.Unchanged, byKey, unchanged)
+	err = u.keep(res.unchanged, byKey, unchanged)
 	return err
 }
 
 // revive restores the existing rows of keys, at positions, that are
 // soft-deleted (Restore, which leaves a live row unchanged), reporting
 // each it brought back in Updated as the restore left it.
-func (u *upsertRun[T]) revive(ctx context.Context, exec backend.Executor, positions []int, keys []Key, byKey map[string]int) error {
+func (u *upsertRun) revive(ctx context.Context, exec backend.Executor, positions []int, keys []Key, byKey map[string]int) error {
 	var deleted []Key
 	for i, at := range positions {
 		gone, err := u.r.softDeleted(u.found[at])
@@ -719,22 +723,23 @@ func (u *upsertRun[T]) revive(ctx context.Context, exec backend.Executor, positi
 	if err != nil {
 		return err
 	}
-	sink := &updateSink[T]{r: u.r, keys: len(target.ids)}
+	sink := &updateSink{r: u.r, keys: len(target.ids)}
 	err = exec.Update(ctx, req, sink)
 	if err != nil {
 		return err
 	}
 	res := sink.result()
-	u.relations += res.RelationRows
-	err = u.keep(res.Changed, byKey, outcomeUpdated)
+	u.relations += res.relationRows
+	err = u.keep(res.changed, byKey, outcomeUpdated)
 	return err
 }
 
 // keep reports rows, rows a write of the existing rows returned, at the
 // positions of their keys (byKey), as the write left them, and as outcome
 // unless it is outcomeAsIs, which keeps the position's.
-func (u *upsertRun[T]) keep(rows []T, byKey map[string]int, outcome upsertOutcome) error {
-	for _, row := range rows {
+func (u *upsertRun) keep(rows rowSlice, byKey map[string]int, outcome upsertOutcome) error {
+	for i := range rows.len() {
+		row := rows.at(i)
 		id, err := u.r.rowKey(row)
 		if err != nil {
 			return err
@@ -744,7 +749,7 @@ func (u *upsertRun[T]) keep(rows []T, byKey map[string]int, outcome upsertOutcom
 			err = fmt.Errorf("quarry: %s: a merge returned a row no create row conflicted with", u.r.table)
 			return err
 		}
-		u.rows[at] = row
+		u.rows.at(at).Set(row)
 		if outcome != outcomeAsIs {
 			u.outcomes[at] = outcome
 		}
@@ -754,20 +759,20 @@ func (u *upsertRun[T]) keep(rows []T, byKey map[string]int, outcome upsertOutcom
 
 // result is the run's rows by outcome, each in the order of its requests,
 // with their positions.
-func (u *upsertRun[T]) result() CreateResult[T] {
+func (u *upsertRun) result() rowsCreate {
 	indexes := &CreateIndexes{}
-	res := CreateResult[T]{RelationRows: u.relations, Indexes: indexes}
+	res := rowsCreate{relationRows: u.relations, indexes: indexes}
 	for at, outcome := range u.outcomes {
-		row := u.rows[at]
+		row := u.rows.at(at)
 		switch outcome {
 		case outcomeCreated:
-			res.Created = append(res.Created, row)
+			res.created.push(row)
 			indexes.Created = append(indexes.Created, at)
 		case outcomeUpdated:
-			res.Updated = append(res.Updated, row)
+			res.updated.push(row)
 			indexes.Updated = append(indexes.Updated, at)
 		case outcomeExisting:
-			res.Existing = append(res.Existing, row)
+			res.existing.push(row)
 			indexes.Existing = append(indexes.Existing, at)
 		}
 	}
@@ -816,7 +821,7 @@ func (r *resourceCore) composeConflictRead(s Scope, upsert *composedUpsert, valu
 // create row's: its key's for KeyConflict, otherwise its values of the
 // unique constraint's columns as the database holds them, "" when one is
 // NULL.
-func (r *Resource[T]) targetIdentity(target conflictTarget, row T) (string, error) {
+func (r *resourceCore) targetIdentity(target conflictTarget, row reflect.Value) (string, error) {
 	if target.unique == nil {
 		id, err := r.rowKey(row)
 		return id, err
@@ -831,11 +836,10 @@ func (r *Resource[T]) targetIdentity(target conflictTarget, row T) (string, erro
 
 // storedColumns are row's values of columns as the database holds them
 // (core.StorageValue).
-func (r *Resource[T]) storedColumns(row T, columns []string) (map[string]any, error) {
-	rv := reflect.ValueOf(row)
+func (r *resourceCore) storedColumns(row reflect.Value, columns []string) (map[string]any, error) {
 	stored := make(map[string]any, len(columns))
 	for _, column := range columns {
-		value, err := r.columnValue(rv, column)
+		value, err := r.columnValue(row, column)
 		if err != nil {
 			return nil, err
 		}
@@ -850,7 +854,7 @@ func (r *Resource[T]) storedColumns(row T, columns []string) (map[string]any, er
 
 // softDeleted reports whether row holds a value in the resource's deleted
 // column: whether a list reads it only with IncludeDeleted.
-func (r *Resource[T]) softDeleted(row T) (bool, error) {
+func (r *resourceCore) softDeleted(row reflect.Value) (bool, error) {
 	stored, err := r.storedColumns(row, []string{r.deleted})
 	if err != nil {
 		return false, err

@@ -210,6 +210,27 @@ func TestServerCreate_WritesTheServersFields(t *testing.T) {
 	requireFieldCode(t, err, quarry.ECodeRequiredMember, "title")
 }
 
+// A create of no rows makes nothing and reaches no database: its result
+// holds no rows as an empty slice, as a create's result always holds its
+// rows, never nil.
+func TestCreate_OfNoRowsHoldsAnEmptyResult(t *testing.T) {
+	r := issues(t)
+	for _, tt := range []struct {
+		name string
+		rows []*quarry.CreateRequest
+	}{
+		{"nil", nil},
+		{"empty", []*quarry.CreateRequest{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			res, err := r.Create(t.Context(), tt.rows, quarry.Scope{Tenant: "t1"})
+			require.NoError(t, err)
+			assert.NotNil(t, res.Created)
+			assert.Empty(t, res.Created)
+		})
+	}
+}
+
 // A create is refused before any statement is compiled: another resource's
 // request, a scope that widens past the tenant's live rows or names no
 // tenant, more rows than MaxRows, and two rows of one key or one declared

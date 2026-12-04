@@ -15,14 +15,16 @@ import (
 
 // Operations are the verbs the resource serves a client (Operations), in
 // the order its schema document lists them.
-func (r *resourceCore) Operations() []Operation {
+func (a *resourceAPI) Operations() []Operation {
+	r := a.core
 	ops := slices.Clone(r.writes.operations)
 	return ops
 }
 
 // ListBodyLimit is the most bytes ParseListPost reads of a list body
 // (core.ParserConfig.ListBodyLimit); a longer one is E2063.
-func (r *resourceCore) ListBodyLimit() int {
+func (a *resourceAPI) ListBodyLimit() int {
+	r := a.core
 	limit := r.cfg.ListBodyLimit()
 	return limit
 }
@@ -31,18 +33,20 @@ func (r *resourceCore) ListBodyLimit() int {
 // to (core.ParserConfig.PatchBodyLimit); a longer one is E2063. A binding
 // that reads a body whole before quarry does, to transcode it from another
 // encoding, bounds its read by these.
-func (r *resourceCore) WriteBodyLimit() int {
+func (a *resourceAPI) WriteBodyLimit() int {
+	r := a.core
 	limit := r.cfg.PatchBodyLimit()
 	return limit
 }
 
 // VersionColumnName is the column VersionColumn named, or "" for a
 // resource that keeps no version.
-func (r *resourceCore) VersionColumnName() string { return r.writes.version }
+func (a *resourceAPI) VersionColumnName() string { return a.core.writes.version }
 
 // WritableRelations are the names of the many-to-many relations a patch
 // changes the memberships of (Writable), sorted.
-func (r *resourceCore) WritableRelations() []string {
+func (a *resourceAPI) WritableRelations() []string {
+	r := a.core
 	var names []string
 	for key, path := range r.patchSchema.Paths() {
 		rel := path.Relation
@@ -60,7 +64,8 @@ func (r *resourceCore) WritableRelations() []string {
 // ByKey's is, the text ParseKey reads back as the same key. An item URL
 // carries them, a path segment each. A key its columns cannot hold is
 // ErrKeyInvalid.
-func (r *resourceCore) KeyTexts(key Key) ([]string, error) {
+func (a *resourceAPI) KeyTexts(key Key) ([]string, error) {
+	r := a.core
 	kc := r.keyColumns()
 	normalized, err := kc.normalize(key)
 	if err != nil {
@@ -81,7 +86,7 @@ func (r *resourceCore) KeyTexts(key Key) ([]string, error) {
 // ColumnValue is item's value of column: its field's value as a write
 // binds it. A column the resource does not hold is an error.
 func (r *Resource[T]) ColumnValue(item T, column string) (any, error) {
-	v, err := r.columnValue(reflect.ValueOf(item), column)
+	v, err := r.core.columnValue(reflect.ValueOf(item), column)
 	return v, err
 }
 
@@ -96,8 +101,13 @@ func (r *Resource[T]) ColumnValue(item T, column string) (any, error) {
 // no two states append the same bytes. The encoding may change in any
 // release.
 func (r *Resource[T]) AppendState(dst []byte, item T) ([]byte, error) {
+	state, err := r.core.appendState(dst, reflect.ValueOf(item))
+	return state, err
+}
+
+// appendState is AppendState of item, a T.
+func (r *resourceCore) appendState(dst []byte, rv reflect.Value) ([]byte, error) {
 	codec := r.cfg.GetCodec()
-	rv := reflect.ValueOf(item)
 	for _, column := range r.stateColumns() {
 		v, err := r.columnValue(rv, column)
 		if err != nil {
