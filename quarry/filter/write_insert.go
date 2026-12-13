@@ -12,11 +12,9 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 )
 
-// InsertRows reads rows back as one document, a JSON array of an object
-// per row keyed by column, through json_populate_recordset over the
-// table's row type: each value converted by its column's own type, so the
-// statement binds one parameter and its text names the columns alone,
-// whatever the rows' number (pgInsertRows).
+// InsertRows binds one JSON array. Each row carries the values read
+// through the table type and, for declared JSON columns, the documents
+// to store verbatim. The SQL is independent of the batch size.
 func (d PostgresDialect) InsertRows(table string, columns []string, types []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error) {
 	insertRows, err := pgInsertRows(d, table, columns, types, rows, exprs, bind)
 	return insertRows, err
@@ -26,7 +24,7 @@ func (d PostgresDialect) InsertRows(table string, columns []string, types []core
 func (PostgresDialect) InsertParams(int, int) int { return 1 }
 
 // ReturnsInsertOrder reports true: an INSERT … SELECT over
-// json_populate_recordset returns its rows in the document's order.
+// the input array returns its rows in the document's order.
 func (PostgresDialect) ReturnsInsertOrder() bool { return true }
 
 // InsertRows is PostgresDialect.InsertRows: CockroachDB reads the same
@@ -43,23 +41,31 @@ func (CockroachDialect) InsertParams(int, int) int { return 1 }
 // ranges and promises no order of the rows RETURNING reports.
 func (CockroachDialect) ReturnsInsertOrder() bool { return false }
 
-// pgInsertRows renders rows as the SELECT an INSERT INTO table (columns)
-// writes: the columns of json_populate_recordset(NULL::table, document),
-// the document a JSON array of an object per row holding each column's
-// value (pgRecordValue), and then exprs. The row type is the table's, so
-// each value is read by its column's type, a domain's or an enum's
-// included, as an assignment reads it. A document written to a column that
-// keeps text (postgresFamily.keepsText) is its JSON text, as an update
-// binds it.
+// json_populate_recordset turns a JSON null into SQL NULL. CockroachDB
+// also interprets a JSON string as the text of another document. Keep
+// declared JSON columns in a separate object and read them with ->, where
+// only an absent member is SQL NULL.
 func pgInsertRows(d postgresFamily, table string, columns []string, types []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error) {
-	asText := make([]bool, len(columns))
+	var records, documents []insertMember
+	selected := make([]string, len(columns), len(columns)+len(exprs))
 	for j, column := range columns {
 		keeps, err := d.keepsText(table, column)
 		if err != nil {
 			err = fmt.Errorf("column %s: %w", column, err)
 			return "", err
 		}
-		asText[j] = keeps
+		name, err := json.Marshal(column)
+		if err != nil {
+			return "", err
+		}
+		member := insertMember{index: j, column: column, name: name, kind: types[j], text: keeps}
+		if types[j].SQLType.IsJSON() && !keeps {
+			documents = append(documents, member)
+			selected[j] = "src.doc -> 1 -> " + d.QuoteLiteral(column)
+			continue
+		}
+		records = append(records, member)
+		selected[j] = "rec." + d.QuoteIdent(column)
 	}
 	var doc strings.Builder
 	doc.WriteByte('[')
@@ -71,37 +77,70 @@ func pgInsertRows(d postgresFamily, table string, columns []string, types []core
 		if i > 0 {
 			doc.WriteByte(',')
 		}
-		doc.WriteByte('{')
-		for j, column := range columns {
-			value, err := pgRecordValue(row[j], types[j])
-			if err == nil && asText[j] {
-				value, err = textMember(value)
-			}
-			if err != nil {
-				err = fmt.Errorf("insert row %d: column %s: %w", i, column, err)
-				return "", err
-			}
-			name, err := json.Marshal(column)
-			if err != nil {
-				return "", err
-			}
-			if j > 0 {
-				doc.WriteByte(',')
-			}
-			doc.Write(name)
-			doc.WriteByte(':')
-			doc.Write(value)
+		if len(documents) != 0 {
+			doc.WriteByte('[')
 		}
-		doc.WriteByte('}')
+		err := writeInsertObject(&doc, row, records, false)
+		if err != nil {
+			err = fmt.Errorf("insert row %d: %w", i, err)
+			return "", err
+		}
+		if len(documents) != 0 {
+			doc.WriteByte(',')
+			err = writeInsertObject(&doc, row, documents, true)
+			if err != nil {
+				err = fmt.Errorf("insert row %d: %w", i, err)
+				return "", err
+			}
+			doc.WriteByte(']')
+		}
 	}
 	doc.WriteByte(']')
-	selected := make([]string, len(columns), len(columns)+len(exprs))
-	for i, column := range columns {
-		selected[i] = d.QuoteIdent(column)
-	}
 	selected = append(selected, exprs...)
-	source := "SELECT " + strings.Join(selected, ", ") + " FROM json_populate_recordset(NULL::" + quoteTable(d, table) + ", " + bind(doc.String()) + "::json)"
+	param := bind(doc.String()) + "::json"
+	rowType := "NULL::" + quoteTable(d, table)
+	from := "json_populate_recordset(" + rowType + ", " + param + ") AS rec"
+	if len(documents) != 0 {
+		from = "json_array_elements(" + param + ") AS src(doc) CROSS JOIN LATERAL json_populate_record(" + rowType + ", src.doc -> 0) AS rec"
+	}
+	source := "SELECT " + strings.Join(selected, ", ") + " FROM " + from
 	return source, nil
+}
+
+type insertMember struct {
+	index  int
+	column string
+	name   []byte
+	kind   core.TypeInfo
+	text   bool
+}
+
+func writeInsertObject(doc *strings.Builder, row []any, members []insertMember, omitNull bool) error {
+	doc.WriteByte('{')
+	comma := false
+	for _, member := range members {
+		stored := row[member.index]
+		if omitNull && stored == nil {
+			continue
+		}
+		value, err := pgRecordValue(stored, member.kind)
+		if err == nil && member.text {
+			value, err = textMember(value)
+		}
+		if err != nil {
+			err = fmt.Errorf("column %s: %w", member.column, err)
+			return err
+		}
+		if comma {
+			doc.WriteByte(',')
+		}
+		doc.Write(member.name)
+		doc.WriteByte(':')
+		doc.Write(value)
+		comma = true
+	}
+	doc.WriteByte('}')
+	return nil
 }
 
 // pgRecordValue is stored, a value of a column of type t in its storage

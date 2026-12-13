@@ -118,3 +118,37 @@ func TestInsertRows_WritesEachStorageForm(t *testing.T) {
 		})
 	}
 }
+
+func TestInsertRows_JSONColumnsBindOneParameterAcrossBatchSizes(t *testing.T) {
+	const column = "owner's data"
+	catalog := core.Catalog{"docs": {
+		"id":   {Type: "text", Base: "text"},
+		column: {Type: "jsonb", Base: "jsonb"},
+	}}
+	columns := []string{"id", column}
+	types := []core.TypeInfo{
+		{Type: core.FieldTypeString},
+		{Type: core.FieldTypeJSON, SQLType: core.SQLJSONB},
+	}
+	rows := [][]any{{"first", "null"}, {"second", nil}, {"third", `"null"`}}
+	for _, d := range []filter.Dialect{filter.PostgresDialect{}, filter.CockroachDialect{}.WithCatalog(catalog)} {
+		t.Run(d.Name(), func(t *testing.T) {
+			var statement string
+			for i := range rows {
+				var args []any
+				bind := func(v any) string {
+					args = append(args, v)
+					return "$1"
+				}
+				query, err := d.InsertRows("docs", columns, types, rows[:i+1], nil, bind)
+				require.NoError(t, err)
+				require.Len(t, args, 1)
+				if i == 0 {
+					statement = query
+					assert.Contains(t, statement, "'owner''s data'")
+				}
+				assert.Equal(t, statement, query)
+			}
+		})
+	}
+}
