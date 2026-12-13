@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.26.0](https://github.com/ashtonian/pkg/compare/quarry/quarrypgx/v0.25.0...quarry/quarrypgx/v0.26.0) (2026-12-13)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** UpdatePlan.Bump is UpdatePlan.Touch, and StageVersion is StageTouch: a StatementError and a Stage name the statement "touch", which was "version". It now runs on any resource whose updates stamp or count, not only one with a VersionColumn, and an application running the plan itself renders each unchanged row's relation statements on their own whatever the resource declares. A relation-only patch that moves a membership reports the row in UpdateResult.Changed, where it was Unchanged, and an upsert's merge that only moves a membership stamps and counts the row it reports Updated.
+
+### Bug Fixes
+
+* **quarry:** nine gaps a resource layer found running on quarry ([#546](https://github.com/ashtonian/pkg/issues/546)–[#554](https://github.com/ashtonian/pkg/issues/554)) ([#561](https://github.com/ashtonian/pkg/issues/561)) ([6a37d5c](https://github.com/ashtonian/pkg/commit/6a37d5ce949235040d6e9ee4b196c1fb4444fea3)), refs [#547](https://github.com/ashtonian/pkg/issues/547)
+
 ## [0.25.0](https://github.com/ashtonian/pkg/compare/quarry/quarrypgx/v0.24.1...quarry/quarrypgx/v0.25.0) (2026-12-04)
 
 
