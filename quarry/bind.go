@@ -46,11 +46,11 @@ type DefaultFunc func(ctx context.Context) (any, error)
 // writeTimeKey is the context key of a write's instant (WriteTime).
 type writeTimeKey struct{}
 
-// WriteTime is the instant the write ctx belongs to read the resource
-// clock at (WithClock), and true; the zero time and false for a context no
-// write gave. Quarry reads the clock once per write and gives the instant,
-// unrounded, to every DefaultFunc and KeyGenerator call the write makes: a
-// create, each row of a batch and an upsert's inserted rows alike stamp
+// WriteTime returns the resource clock's instant (WithClock) for a create
+// or replace, and true. Outside a write it returns the zero time and false.
+// Each DefaultFunc and KeyGenerator in the call receives the same unrounded
+// instant. An upsert reads the clock separately for updates to existing rows.
+// A create, each row of a batch and an upsert's inserted rows alike stamp
 // CreatedAt and UpdatedAt with it (unless the call stamps UpdatedAt
 // itself, Stamp or StampSQL), and a replace stamps UpdatedAt with it, or
 // one step past the stamp the row holds when that is later. A default that
