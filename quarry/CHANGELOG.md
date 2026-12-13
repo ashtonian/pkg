@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.26.0](https://github.com/ashtonian/pkg/compare/quarry/v0.25.0...quarry/v0.26.0) (2026-12-13)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** a field tagged facet or include without filter, which Define accepted, now fails it; add filter to the tag.
+* **quarry:** UpdatePlan.Bump is UpdatePlan.Touch, and StageVersion is StageTouch: a StatementError and a Stage name the statement "touch", which was "version". It now runs on any resource whose updates stamp or count, not only one with a VersionColumn, and an application running the plan itself renders each unchanged row's relation statements on their own whatever the resource declares. A relation-only patch that moves a membership reports the row in UpdateResult.Changed, where it was Unchanged, and an upsert's merge that only moves a membership stamps and counts the row it reports Updated.
+
+### Features
+
+* **quarry:** nine gaps a resource layer found running on quarry ([#546](https://github.com/ashtonian/pkg/issues/546)–[#554](https://github.com/ashtonian/pkg/issues/554)) ([#561](https://github.com/ashtonian/pkg/issues/561)) ([6a37d5c](https://github.com/ashtonian/pkg/commit/6a37d5ce949235040d6e9ee4b196c1fb4444fea3)), refs [#562](https://github.com/ashtonian/pkg/issues/562) [#550](https://github.com/ashtonian/pkg/issues/550) [#548](https://github.com/ashtonian/pkg/issues/548) [#549](https://github.com/ashtonian/pkg/issues/549) [#551](https://github.com/ashtonian/pkg/issues/551) [#547](https://github.com/ashtonian/pkg/issues/547) [#553](https://github.com/ashtonian/pkg/issues/553) [#552](https://github.com/ashtonian/pkg/issues/552)
+
 ## [0.25.0](https://github.com/ashtonian/pkg/compare/quarry/v0.24.1...quarry/v0.25.0) (2026-12-04)
 
 

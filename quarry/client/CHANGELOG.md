@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.0](https://github.com/ashtonian/pkg/compare/quarry/client/v0.25.0...quarry/client/v0.26.0) (2026-12-13)
+
+
+### Features
+
+* **quarry:** nine gaps a resource layer found running on quarry ([#546](https://github.com/ashtonian/pkg/issues/546)–[#554](https://github.com/ashtonian/pkg/issues/554)) ([#561](https://github.com/ashtonian/pkg/issues/561)) ([6a37d5c](https://github.com/ashtonian/pkg/commit/6a37d5ce949235040d6e9ee4b196c1fb4444fea3)), refs [#550](https://github.com/ashtonian/pkg/issues/550)
+
 ## [0.25.0](https://github.com/ashtonian/pkg/compare/quarry/client/v0.24.1...quarry/client/v0.25.0) (2026-12-04)
 
 
