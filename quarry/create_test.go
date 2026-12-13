@@ -206,10 +206,13 @@ func TestBuildCreate_TakesTheKeyANamedRowGivesOrTheGenerators(t *testing.T) {
 	assert.Equal(t, made+1, keys.n, "a key the row holds is its own")
 
 	stock, err := quarry.New[stockRow](onPostgres, "stock_rows", quarry.PrimaryKey("warehouse_id", "sku"),
-		quarry.TenantColumn("tenant_id"), quarry.ClientOrGeneratedKeys(), quarry.WithKeyGenerator(pairKeys{}))
+		quarry.TenantColumn("tenant_id"), quarry.ClientOrGeneratedKeys(), quarry.WithKeyGenerator(pairKeys{}),
+		quarry.Unique("stock_sku", "sku"))
 	require.NoError(t, err)
-	_, err = stock.ParseCreate([]byte(`{"qty":1}`))
+	unnamed, err := stock.ParseCreate([]byte(`{"qty":1}`))
 	require.NoError(t, err)
+	_, err = stock.BuildCreate(ctx, []*quarry.CreateRequest{unnamed}, t1, quarry.OnConflict("stock_sku", quarry.SkipExisting()))
+	requireFieldCode(t, err, quarry.ECodeConflictTargetUnscoped, "")
 	_, err = stock.ParseCreate([]byte(`{"warehouse_id":"w1","sku":"a","qty":1}`))
 	require.NoError(t, err)
 	_, err = stock.ParseCreate([]byte(`{"warehouse_id":"w1","qty":1}`))

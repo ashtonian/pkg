@@ -23,8 +23,8 @@ const (
 	ECodeConflictTargetUnscoped = core.CodeConflictTargetUnscoped
 	// ECodeConflictTargetFilled is an OnConflict target holding a column
 	// the server or the database fills: the key under GeneratedKeys or
-	// DatabaseKeys, or a DatabaseDefault column. A row's value of it is
-	// unknown before the insert, or never held, so it decides no conflict.
+	// DatabaseKeys, part of a generated key under ClientOrGeneratedKeys,
+	// or a DatabaseDefault column.
 	ECodeConflictTargetFilled = core.CodeConflictTargetFilled
 )
 
@@ -142,25 +142,34 @@ func (r *resourceCore) conflictTarget(name string) (conflictTarget, error) {
 	return target, nil
 }
 
-// checkConflictTarget refuses a target no row's values decide a conflict
-// on, a column of it filled by the server or the database (E2104), and a
-// tenant-scoped resource's target that does not hold the tenant column
-// (E2103).
-func (r *resourceCore) checkConflictTarget(t conflictTarget) error {
-	bodyKeys := r.writes.keys.bodyNames()
+// checkConflictTarget refuses server-filled target columns (E2104) and
+// targets that reach past the tenant (E2103).
+func (r *resourceCore) checkConflictTarget(t conflictTarget, rows []*CreateRequest) error {
+	scoped := r.tenant == "" || slices.Contains(t.columns, r.tenant)
+	serverKeys := !r.writes.keys.bodyNames()
+	if scoped && len(r.optionalKey) > 1 && !r.targetHoldsKey(t) {
+		// Only a whole key can distinguish a generated key collision
+		// from a conflict with a different row. Each body names all
+		// key members or none, so the first member tells us which.
+		serverKeys = slices.ContainsFunc(rows, func(row *CreateRequest) bool {
+			_, named := row.members[r.optionalKey[0]]
+			generated := !named
+			return generated
+		})
+	}
 	for _, column := range t.columns {
-		keyFilled := !bodyKeys && column != r.tenant && slices.Contains(r.pk, column)
+		keyFilled := serverKeys && column != r.tenant && slices.Contains(r.pk, column)
 		def, defaulted := r.writes.defaults[column]
 		databaseFilled := defaulted && def.kind == defaultDatabase
 		if !keyFilled && !databaseFilled {
 			continue
 		}
 		err := core.NewError(ECodeConflictTargetFilled,
-			fmt.Sprintf("conflict target %s holds column %s, which the server or the database fills, so no row's value of it decides a conflict", t.name, column),
+			fmt.Sprintf("conflict target %s holds column %s, which the server or the database fills for at least one row", t.name, column),
 			conflictTargetDetail(t)...)
 		return err
 	}
-	if r.tenant == "" || slices.Contains(t.columns, r.tenant) {
+	if scoped {
 		return nil
 	}
 	err := core.NewError(ECodeConflictTargetUnscoped,
@@ -221,12 +230,12 @@ type rowMerge struct {
 // (checkConflictTarget), Revive without a deleted column or on a target
 // among the live rows alone (LiveUnique), which no deleted row conflicts
 // on, and a member MergeMembers names that the resource lacks.
-func (r *resourceCore) checkConflict(option conflictOption) (conflictTarget, error) {
+func (r *resourceCore) checkConflict(option conflictOption, rows []*CreateRequest) (conflictTarget, error) {
 	target, err := r.conflictTarget(option.target)
 	if err != nil {
 		return conflictTarget{}, err
 	}
-	err = r.checkConflictTarget(target)
+	err = r.checkConflictTarget(target, rows)
 	if err != nil {
 		return conflictTarget{}, err
 	}

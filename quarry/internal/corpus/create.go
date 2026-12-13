@@ -306,11 +306,11 @@ func createGeneratesKeys(t *testing.T, engine Engine) {
 	})
 }
 
-// fixedKey gives every key the one value it holds.
-type fixedKey string
+// fixedKey gives every row the same key.
+type fixedKey quarry.Key
 
 func (k fixedKey) NewKey(context.Context) (quarry.Key, error) {
-	key := quarry.Key{string(k)}
+	key := quarry.Key(k)
 	return key, nil
 }
 
@@ -356,7 +356,7 @@ func createNamesOrGeneratesKeys(t *testing.T, engine Engine) {
 		require.True(t, ok, "%v", err)
 		assert.Equal(t, quarry.ECodeDuplicateBatchRows.String(), pe.Code, pe.Message)
 		assert.Equal(t, []string{"auto-1", "auto-2", "i0", "named"}, f.ids(t), "nothing is kept")
-		repeating := bindCreatedItems[createdItem](t, f.p, []quarry.Option{quarry.ClientOrGeneratedKeys(), quarry.WithKeyGenerator(fixedKey("i0"))})
+		repeating := bindCreatedItems[createdItem](t, f.p, []quarry.Option{quarry.ClientOrGeneratedKeys(), quarry.WithKeyGenerator(fixedKey{"i0"})})
 		_, err = repeating.Create(t.Context(), batch(t, repeating, `[{"name":"held"}]`), t1)
 		keyConflict(t, err)
 
@@ -379,12 +379,44 @@ func createNamesOrGeneratesKeys(t *testing.T, engine Engine) {
 		assert.Equal(t, &quarry.CreateIndexes{Created: []int{1}, Existing: []int{0}}, retried.Indexes)
 		assert.Equal(t, []string{"auto-1", "i0", "named"}, r.ids(t))
 
-		repeating = bindCreatedItems[createdItem](t, r.p, []quarry.Option{quarry.ClientOrGeneratedKeys(), quarry.WithKeyGenerator(fixedKey("i0")), tenantKey})
+		repeating = bindCreatedItems[createdItem](t, r.p, []quarry.Option{quarry.ClientOrGeneratedKeys(), quarry.WithKeyGenerator(fixedKey{"i0"}), tenantKey})
 		_, err = repeating.Create(t.Context(), batch(t, repeating, `[{"name":"held"}]`), t1, onTenantKey)
 		keyConflict(t, err)
 		stored, err := r.items.Get(ctx, nil, quarry.Key{"i0"}, t1)
 		require.NoError(t, err)
 		assert.Equal(t, "zero", stored.Item.Name, "the stored row is no generated row's to resolve")
+	})
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		type stock struct {
+			WarehouseID string `json:"warehouse_id" db:"warehouse_id"`
+			SKU         string `json:"sku"          db:"sku"`
+			Qty         int64  `json:"qty"          db:"qty" quarry:"patch"`
+		}
+		p, db := b.open(t)
+		table := stockTable()
+		const bySKU = "stock_sku"
+		table.unique = []sqlUnique{{name: bySKU, columns: []string{"sku"}}}
+		b.load(t, db, table, [][]any{{"east", "a", int64(1)}})
+		items := quarry.MustNew[stock](p, table.name, quarry.PrimaryKey("warehouse_id", "sku"),
+			quarry.ClientOrGeneratedKeys(), quarry.WithKeyGenerator(fixedKey{"west", "a"}), quarry.Unique(bySKU, "sku"))
+		ctx := t.Context()
+		require.NoError(t, p.Check(ctx))
+		scope := quarry.Scope{}
+		merge := quarry.OnConflict(bySKU, quarry.MergeExisting())
+		mixed := batch(t, items, `[{"warehouse_id":"east","sku":"b","qty":2},{"qty":3}]`)
+		_, err := items.Create(ctx, mixed, scope, merge)
+		requireParseCode(t, err, quarry.ECodeConflictTargetFilled)
+		stored, err := items.Get(ctx, nil, quarry.Key{"east", "a"}, scope)
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), stored.Item.Qty, "the generated SKU must not select another warehouse's row")
+		_, err = items.Get(ctx, nil, quarry.Key{"east", "b"}, scope)
+		require.ErrorIs(t, err, quarry.ErrNotFound)
+
+		named := batch(t, items, `[{"warehouse_id":"east","sku":"a","qty":4}]`)
+		retried, err := items.Create(ctx, named, scope, merge)
+		require.NoError(t, err)
+		require.Len(t, retried.Updated, 1)
+		assert.Equal(t, int64(4), retried.Updated[0].Qty)
 	})
 }
 

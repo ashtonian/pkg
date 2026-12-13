@@ -297,7 +297,7 @@ func (r *resourceCore) composeCreate(ctx context.Context, rows []*CreateRequest,
 	}
 	var target conflictTarget
 	if cfg.conflict != nil {
-		target, err = r.checkConflict(*cfg.conflict)
+		target, err = r.checkConflict(*cfg.conflict, rows)
 		if err != nil {
 			return composedCreate{}, err
 		}

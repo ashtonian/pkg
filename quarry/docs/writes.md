@@ -121,7 +121,7 @@ res, err := devices.Create(ctx, rows, scope,
 Refused before any statement, beside a plain create's refusals:
 
 - A target the resource does not declare is `quarry.ErrConflictTarget` (422 E2067 naming `on_conflict` over HTTP).
-- A target holding a column the server or the database fills is E2104: the key under `GeneratedKeys` or `DatabaseKeys`, or a `DatabaseDefault` column. No row's value of it is known before the insert, so it decides no conflict. Under `ClientOrGeneratedKeys` the key is a target: a row that names its key is resolved against the row holding it, and a row whose key the generator made conflicts with none, so a stored row holding that key fails the create as a plain create's conflict does.
+- A target that includes a key column under `GeneratedKeys` or `DatabaseKeys`, or a `DatabaseDefault` column, is E2104. Under `ClientOrGeneratedKeys`, a target that includes only part of a composite key is E2104 if it respects the tenant scope and any row leaves its key to the generator. A generated value could otherwise select another row for the merge. When the target includes the entire key, only rows that supply their keys can resolve a conflict. A generated key that already exists fails as it would on a plain create.
 - On a tenant-scoped resource, a target that does not hold the tenant column is E2103, since another tenant's row could hold the row's values: the constraint spans tenants. This refuses `KeyConflict` too where the key does not hold the tenant column. Each error names the constraint in `details.constraint`, the key's none.
 - Two rows with one value of the target are E2097, as two of the key or of any declared `Unique` are.
 
