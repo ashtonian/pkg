@@ -36,12 +36,12 @@ const catalogSQL = `WITH named (name, schema, tbl) AS (
 	SELECT value ->> '$[0]', value ->> '$[1]', value ->> '$[2]' FROM json_each(?1)
 ),
 present AS (
-	SELECT named.name, named.schema, named.tbl,
+	SELECT named.name, named.tbl,
 		coalesce(named.schema, (
 			SELECT t.schema FROM pragma_table_list(named.tbl) AS t
 			JOIN pragma_database_list AS d ON d.name = t.schema
 			ORDER BY d.name <> 'temp', d.seq LIMIT 1
-		)) AS resolved
+		)) AS schema
 	FROM named
 	WHERE EXISTS (SELECT 1 FROM pragma_table_list(named.tbl) AS t WHERE named.schema IS NULL OR t.schema = named.schema)
 )
@@ -49,7 +49,7 @@ SELECT present.name, 'c', col.name, '', NULL, col.cid, 0, ''
 FROM present
 JOIN pragma_table_xinfo(present.tbl, present.schema) AS col
 UNION ALL
-SELECT present.name, 'i', coalesce(il.name, ''), coalesce(il.origin, ''), ii.name, coalesce(ii.seqno, 0), coalesce(il.partial, 0), coalesce(present.resolved, '')
+SELECT present.name, 'i', coalesce(il.name, ''), coalesce(il.origin, ''), ii.name, coalesce(ii.seqno, 0), coalesce(il.partial, 0), coalesce(present.schema, '')
 FROM present
 LEFT JOIN pragma_index_list(present.tbl, present.schema) AS il ON il."unique"
 LEFT JOIN pragma_index_info(il.name, present.schema) AS ii
@@ -225,9 +225,9 @@ func indexPredicate(statement string) (string, bool) {
 			if !keyword {
 				return "", false
 			}
+			// SQLite needs no space before a quoted identifier.
 			after := rest[len("WHERE")]
-			separated := after == ' ' || after == '\t' || after == '\n' || after == '\r' || after == '('
-			if !separated {
+			if !strings.ContainsRune(" \t\n\r\f(\"`[", rune(after)) {
 				return "", false
 			}
 			predicate := rest[len("WHERE"):]

@@ -137,7 +137,7 @@ It judges the columns the resource reads from its table, but for those it comput
 
 A column the table lacks is not judged: the statements that name it fail, naming it.
 
-It refuses a unique constraint the resource declares (`Unique`) that no unique index of its table holds: one over the constraint's columns, in any order, with no predicate and over no expression, named as the constraint is, or with no name where the database keeps none (SQLite keeps no name of a `UNIQUE` clause's index, nor of the key's). The refusal is a `*DeclarationError` naming what the table holds:
+It refuses a unique constraint the resource declares (`Unique`) that no unique index of its table holds: one over the constraint's columns, in any order, with no predicate and over no expression, named as the constraint is, or with no name where the database keeps none (SQLite keeps no name of a `UNIQUE` clause's index, nor of the key's). A `LiveUnique` requires a partial unique index over the declared columns whose predicate holds exactly when the deleted column is NULL. A mismatch raises a `*DeclarationError` naming what the table holds:
 
 ```
 quarry: items: declares Unique("items_sku", "sku"), which table items does not hold: no unique index of its holds it; it holds items_pkey (id), the key
