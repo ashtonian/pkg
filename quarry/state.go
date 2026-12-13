@@ -86,15 +86,15 @@ func (r *Resource[T]) ColumnValue(item T, column string) (any, error) {
 	return v, err
 }
 
-// AppendState appends item's state to dst: each column a get answers (the
-// columns the resource reads whose field encodes as a JSON member), in
-// column order, as its name and its stored text, the text two values have
+// AppendState appends the read columns of item that encode as JSON members
+// and are not tagged quarry:"server". Each contributes its name and stored
+// text in column order. The stored text is what two values have
 // in common exactly when the column holds them equal (a timestamp's
 // instant, a number's value, a document whatever its member order and
 // spacing; Replace compares values so). Two rows a database holds alike
 // append the same bytes on every provider, so a digest of them names the
 // row's state (quarry/exchange/rowtag). Each part is length-prefixed, so
-// no two states append the same bytes. The encoding may change in any
+// different covered values append different bytes. The encoding may change in any
 // release.
 func (r *Resource[T]) AppendState(dst []byte, item T) ([]byte, error) {
 	state, err := r.core.appendState(dst, reflect.ValueOf(item))
@@ -126,7 +126,7 @@ func (r *resourceCore) appendState(dst []byte, rv reflect.Value) ([]byte, error)
 }
 
 // stateColumns are the columns AppendState writes: those the resource
-// reads whose field encodes as a JSON member, in column order.
+// reads that encode as JSON members and lack the server tag, in column order.
 func (r *declaration) stateColumns() []string {
 	visible := make(map[string]bool, len(r.maskable))
 	for _, f := range r.maskable {
@@ -136,7 +136,7 @@ func (r *declaration) stateColumns() []string {
 	}
 	columns := make([]string, 0, len(r.read))
 	for _, column := range r.read {
-		if visible[column] {
+		if visible[column] && !r.columnFields[column].Tags().Quarry.Server {
 			columns = append(columns, column)
 		}
 	}

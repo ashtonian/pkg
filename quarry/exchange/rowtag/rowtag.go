@@ -120,8 +120,8 @@ type DigestTagger[T any] struct {
 }
 
 // Digest is the tagger naming a row's state by a digest of it: SHA-256,
-// cut to 128 bits and written in unpadded base64url, of every column a get
-// answers, server fields included, each as the column holds it
+// cut to 128 bits and written in unpadded base64url, of the read columns
+// that encode as JSON members and lack the quarry:"server" tag
 // (quarry.Resource.AppendState), and of the related keys of each Writable
 // many-to-many relation the scope may relate, sorted. It reads those keys
 // beside the row (quarry.IncludeKeys), at most WithMaxKeys a relation; a

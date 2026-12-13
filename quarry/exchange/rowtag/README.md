@@ -18,7 +18,7 @@ routes, err := exchange.Routes(res, scopeOf, exchange.WithTagger(byVersion))
 ## Choosing one
 
 - **`Version`** names a row by its version column (`quarry.VersionColumn`) in decimal. Every write that changes the row, its memberships of `Writable` relations included, moves it, so it reads nothing beside the row's columns: a write's answer is tagged from the row it returned, with no read. A key deleted and created again starts again at 1, so a tag of the row the key held before matches the new row's. Where keys are reused, tag with `Digest`.
-- **`Digest`** names a row by SHA-256, cut to 128 bits and written in unpadded base64url, of every column a get answers (server fields included, each as the column holds it, `quarry.Resource.AppendState`) and of the sorted related keys of each `Writable` many-to-many the scope may relate. It needs no version column and tells a recreated row from its predecessor, at the cost of reading each `Writable` relation's keys beside the row (`quarry.IncludeKeys`) for every tag it gives. Two reads of one state name it alike on every provider. The encoding the digest covers may change in any release, which changes every tag once: clients holding a tag read the row again.
+- **`Digest`** names a row by SHA-256, cut to 128 bits and written in unpadded base64url, of the read columns that encode as JSON members and lack the `quarry:"server"` tag (`quarry.Resource.AppendState`) and of the sorted related keys of each `Writable` many-to-many the scope may relate. It needs no version column. It reads each `Writable` relation's keys beside the row (`quarry.IncludeKeys`). A recreated row with identical covered values and keys gets the same tag. Two reads of one state name it alike on every provider. The encoding the digest covers may change in any release, which changes every tag once: clients holding a tag read the row again.
 
 ## Configuration
 
@@ -57,7 +57,7 @@ The corpus holds both taggers to the state they name on every engine (`internal/
 
 ## Security
 
-A tag is a digest or a counter: it reveals nothing of the row's content beyond whether two states are equal. `Digest` covers server fields too, so a change a client cannot see still changes the tag, and a client never writes over a state it did not read.
+A change confined to fields marked `quarry:"server"` or `json:"-"` leaves the digest unchanged. A matching `If-Match` still permits a write and `If-None-Match` can still yield 304. The server tag restricts writes, so a response can still expose that field. Omit it from the response or use `Version` or a custom tagger when such a change must invalidate a cached representation or a conditional write. An ordinary read-only column such as an update timestamp still contributes to the digest.
 
 ## Code Map
 
