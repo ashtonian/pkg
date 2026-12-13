@@ -12,7 +12,7 @@ import type { FieldError, Problem } from "./index.js";
 import type { PatchInput, PatchResult } from "./patch/types.js";
 import type { CreateResult } from "./rows.js";
 import { KEY_CONFLICT, type ResourceSchema, SCHEMA_VERSION } from "./schema.js";
-import { type Call, exchange, fakeServer, isNoRows, json, noRows, page, related, replay, schema, wire, type WireCall, type WireItem, type WireStock } from "./wire.testing.js";
+import { type Call, exchange, fakeServer, isNoRows, json, noRows, page, related, replay, schema, wire, type WireCall, type WireItem, type WireNote, type WireStock } from "./wire.testing.js";
 
 interface Held {
   signal: AbortSignal;
@@ -605,6 +605,22 @@ describe("schema", () => {
     expect(schema.filter?.fields["name"]?.writable).toEqual(["create", "replace", "update"]);
     expect(schema.create?.fields["id"]).toMatchObject({ data_type: "string", required: true });
     expect(Object.keys(schema.replace?.fields ?? {})).not.toContain("id");
+  });
+
+  // wire_notes' create may name the key or leave it to the server: its
+  // document says so, its create body's key member is optional, and one
+  // batch takes rows of both.
+  it("reads a key a create may name or leave to the server", async () => {
+    const server = replay(exchange("schema_optional_key"), exchange("create_optional_key"));
+    const notes = client(server.fetch).resource<WireNote>("wire_notes");
+    const doc = await notes.schema();
+    expect(doc).toEqual(exchange("schema_optional_key").response.body);
+    expect(doc.key_source).toBe("client_or_generated");
+    expect(doc.create?.fields["id"]).toMatchObject({ data_type: "string" });
+    expect(doc.create?.fields["id"]?.required).toBeUndefined();
+    const created = await notes.createMany([{ id: "named", text: "named by the client" }, { text: "keyed by the server" }]);
+    expect(created).toStrictEqual(exchange("create_optional_key").response.body);
+    expect(created.created.map((note) => note.id)).toEqual(["named", "note-1"]);
   });
 
   it("sends the recorded schema requests and reads their answers", async () => {

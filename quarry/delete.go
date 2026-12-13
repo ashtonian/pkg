@@ -333,7 +333,8 @@ func (r *resourceCore) composeDelete(target Target, s Scope, cfg deleteConfig) (
 		err = fmt.Errorf("quarry: %s: a hard delete writes no column, so it stamps none", r.table)
 		return composedDelete{}, err
 	}
-	scope, err := r.bindWriteScope(s)
+	now := r.cfg.Now()
+	scope, err := r.bindWriteScope(s, now)
 	if err != nil {
 		return composedDelete{}, err
 	}
@@ -356,7 +357,8 @@ func (r *resourceCore) composeDelete(target Target, s Scope, cfg deleteConfig) (
 // stamps: the deleted column and the declared UpdatedAt at one instant,
 // the version counted.
 func (r *resourceCore) composeSoftDelete(keys []Key, targetFilter *filter.FilterAST, maxRows int, s Scope, call writeConfig) (backend.UpdateRequest, error) {
-	scope, err := r.bindUpdateScope(s)
+	now := r.cfg.Now()
+	scope, err := r.bindUpdateScope(s, now)
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
@@ -394,7 +396,8 @@ func (r *resourceCore) composeRestore(target Target, s Scope, opts []UpdateOptio
 	if err != nil {
 		return backend.UpdateRequest{}, keyTarget{}, err
 	}
-	scope, err := r.bindWriteScope(s)
+	now := r.cfg.Now()
+	scope, err := r.bindWriteScope(s, now)
 	if err != nil {
 		return backend.UpdateRequest{}, keyTarget{}, err
 	}
@@ -445,7 +448,7 @@ func (r *resourceCore) deletes(tables map[string]backend.TableDelete) {
 	if seen {
 		return
 	}
-	table := backend.TableDelete{Pairs: r.deletePairs()}
+	table := backend.TableDelete{Tenant: r.tenant, Pairs: r.deletePairs()}
 	var cascades []string
 	for _, name := range slices.Sorted(maps.Keys(r.children)) {
 		rel := r.filterSchema.Fields[name].Relation

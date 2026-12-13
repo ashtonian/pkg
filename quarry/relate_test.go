@@ -159,13 +159,15 @@ func TestNewModel_RefusesADeleteRuleItCannotCarryOut(t *testing.T) {
 
 // Unenforced is a belongs-to's, the counterpart of a has-many's
 // OnDelete(Orphan). An enforced belongs-to references a key a foreign key
-// can: the target's key or a unique constraint it declares. A has-many
+// can: the target's key or a unique constraint it declares, which may hold
+// the target's tenant column when the reference pairs the tenants. A has-many
 // over the same columns pairs with it, and the two agree on whether the
 // schema enforces their foreign key.
 func TestNewModel_HoldsABelongsToToItsForeignKey(t *testing.T) {
 	devices := quarry.MustDefine[quarrytest.RelDevice]("devices", quarry.TenantColumn("tenant_id"))
 	commands := quarry.MustDefine[quarrytest.RelCommand]("commands", quarry.TenantColumn("tenant_id"))
 	named := quarry.MustDefine[quarrytest.RelDevice]("devices", quarry.TenantColumn("tenant_id"), quarry.Unique("devices_name", "name"))
+	tenantNamed := quarry.MustDefine[quarrytest.RelDevice]("devices", quarry.TenantColumn("tenant_id"), quarry.Unique("devices_tenant_name", "tenant_id", "name"))
 	inverse := func(onDelete ...quarry.RelationOption) quarry.ModelRelation {
 		related := quarry.Related(devices, "commands", quarry.HasMany(commands, "device_id", onDelete...))
 		return related
@@ -184,6 +186,10 @@ func TestNewModel_HoldsABelongsToToItsForeignKey(t *testing.T) {
 		},
 		"an enforced belongs-to of a column no constraint holds unique": {
 			rels: []quarry.ModelRelation{quarry.Related(commands, "device", quarry.BelongsTo(devices, "status", quarry.References("name")))},
+			want: `quarry: commands: relation "device" references devices (name), which is neither its key nor a unique constraint it declares (Unique) alone or with tenant_id; a foreign key references a unique key: declare it, or declare the relation Unenforced`,
+		},
+		"a policy-scoped belongs-to of a unique constraint holding the tenant": {
+			rels: []quarry.ModelRelation{quarry.Related(commands, "device", quarry.BelongsTo(tenantNamed, "status", quarry.References("name"), quarry.PolicyScoped()))},
 			want: `quarry: commands: relation "device" references devices (name), which is neither its key nor a unique constraint it declares (Unique); a foreign key references a unique key: declare it, or declare the relation Unenforced`,
 		},
 		"an enforced belongs-to and an Orphan has-many": {
@@ -202,9 +208,10 @@ func TestNewModel_HoldsABelongsToToItsForeignKey(t *testing.T) {
 	}
 
 	for name, rels := range map[string][]quarry.ModelRelation{
-		"an Unenforced belongs-to of a column no constraint holds unique": {quarry.Related(commands, "device", quarry.BelongsTo(devices, "status", quarry.References("name"), quarry.Unenforced()))},
-		"an enforced belongs-to of a declared unique constraint":          {quarry.Related(commands, "device", quarry.BelongsTo(named, "status", quarry.References("name")))},
-		"an Unenforced belongs-to and an Orphan has-many":                 {quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id", quarry.Unenforced())), inverse(quarry.OnDelete(quarry.Orphan))},
+		"an Unenforced belongs-to of a column no constraint holds unique":  {quarry.Related(commands, "device", quarry.BelongsTo(devices, "status", quarry.References("name"), quarry.Unenforced()))},
+		"an enforced belongs-to of a declared unique constraint":           {quarry.Related(commands, "device", quarry.BelongsTo(named, "status", quarry.References("name")))},
+		"a belongs-to within the tenant of a unique constraint holding it": {quarry.Related(commands, "device", quarry.BelongsTo(tenantNamed, "status", quarry.References("name")))},
+		"an Unenforced belongs-to and an Orphan has-many":                  {quarry.Related(commands, "device", quarry.BelongsTo(devices, "device_id", quarry.Unenforced())), inverse(quarry.OnDelete(quarry.Orphan))},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := quarry.NewModel(rels...)

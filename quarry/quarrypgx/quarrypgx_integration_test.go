@@ -717,12 +717,13 @@ func TestUpdate_ChangesTheScopesTargetsAndTheirRelations(t *testing.T) {
 
 	only, err := c.products.Update(ctx, mergePatch(t, c.products, `{"labels":[]}`), quarry.ByID(c.ids["b"]), c.scopeA)
 	require.NoError(t, err)
-	assert.Empty(t, only.Changed, "a relation-only patch writes no column")
-	require.Len(t, only.Unchanged, 1, "and returns its owner")
+	require.Len(t, only.Changed, 1, "a relation-only patch that moves a membership writes its owner")
+	assert.Empty(t, only.Unchanged)
 	assert.Equal(t, int64(1), only.RelationRows, "red removed")
 	assert.Empty(t, labels(t, c, "b", c.tenantA))
 	again, err := c.products.Update(ctx, mergePatch(t, c.products, `{"labels":[]}`), quarry.ByID(c.ids["b"]), c.scopeA)
 	require.NoError(t, err)
+	assert.Empty(t, again.Changed)
 	require.Len(t, again.Unchanged, 1)
 	assert.Zero(t, again.RelationRows, "no membership changed")
 
@@ -822,26 +823,30 @@ func TestUpdate_SkipUnchanged(t *testing.T) {
 
 			t.Run("columns and relations", func(t *testing.T) {
 				c, ctx, r := setup(t)
-				got := guarded(t, ctx, c, r, `{"price":50,"labels":["red","sale"]}`, quarry.ByIDs(c.ids["a"], c.ids["b"], c.ids["d"], c.ids["g"]))
-				require.Len(t, got.Changed, 1, "b changed")
-				require.Len(t, got.Unchanged, 1, "a already cost 50; d is deleted, g is B's")
-				assert.Equal(t, []string{"b"}, c.names(got.Changed[0].ID))
-				assert.Equal(t, []string{"a"}, c.names(got.Unchanged[0].ID))
-				assert.Equal(t, 50.0, got.Changed[0].Price)
-				assert.Equal(t, int64(2), got.Changed[0].Version)
-				assert.NotNil(t, got.Changed[0].UpdatedAt)
-				assert.Equal(t, int64(1), got.Unchanged[0].Version, "the unchanged row keeps its version")
-				assert.Nil(t, got.Unchanged[0].UpdatedAt, "and its stamp")
+				body := `{"price":50,"labels":["red","sale"]}`
+				got := guarded(t, ctx, c, r, body, quarry.ByIDs(c.ids["a"], c.ids["b"], c.ids["d"], c.ids["g"]))
+				require.Len(t, got.Changed, 2, "b's price moved, and a's memberships though it already cost 50; d is deleted, g is B's")
+				assert.Empty(t, got.Unchanged)
+				for _, row := range got.Changed {
+					assert.InDelta(t, 50.0, row.Price, 0, "%v", c.names(row.ID))
+					assert.Equal(t, int64(2), row.Version, "%v", c.names(row.ID))
+					assert.NotNil(t, row.UpdatedAt, "%v", c.names(row.ID))
+				}
 				assert.Equal(t, int64(3), got.RelationRows, "a's blue removed, a's and b's sale added")
-				assert.Equal(t, []string{"red", "sale"}, labels(t, c, "a", c.tenantA), "the unchanged row's memberships change too")
+				assert.Equal(t, []string{"red", "sale"}, labels(t, c, "a", c.tenantA))
 				assert.Equal(t, []string{"red", "sale"}, labels(t, c, "b", c.tenantA))
 				assert.Equal(t, []string{"green"}, labels(t, c, "a", c.tenantB), "another tenant's pair stays")
 
+				again := guarded(t, ctx, c, r, body, quarry.ByIDs(c.ids["a"], c.ids["b"]))
+				assert.Empty(t, again.Changed, "neither a column nor a membership moves")
+				require.Len(t, again.Unchanged, 2)
+				assert.Zero(t, again.RelationRows)
+				for _, row := range again.Unchanged {
+					assert.Equal(t, int64(2), row.Version, "the unchanged row keeps its version: %v", c.names(row.ID))
+				}
 				var version int64
-				var stamped bool
-				require.NoError(t, c.pool.QueryRow(ctx, `SELECT version, updated_at IS NOT NULL FROM products WHERE id = $1`, c.ids["a"]).Scan(&version, &stamped))
-				assert.Equal(t, int64(1), version, "the stored unchanged row was not written")
-				assert.False(t, stamped)
+				require.NoError(t, c.pool.QueryRow(ctx, `SELECT version FROM products WHERE id = $1`, c.ids["a"]).Scan(&version))
+				assert.Equal(t, int64(2), version, "the stored unchanged row was not written")
 
 				assert.Zero(t, guarded(t, ctx, c, r, `{"price":50}`, quarry.ByID(c.ids["g"])), "another tenant's row is not found")
 			})
@@ -859,14 +864,13 @@ func TestUpdate_SkipUnchanged(t *testing.T) {
 				counted := countedProducts(c.provider)
 				got := updateIn(t, ctx, c.pool, inTx, counted, mergePatch(t, counted, `{"price":50,"labels":["red"]}`),
 					quarry.ByIDs(c.ids["a"], c.ids["b"]), c.scopeA, quarry.Increment("version"), quarry.SkipUnchanged())
-				require.Len(t, got.Changed, 1)
-				require.Len(t, got.Unchanged, 1)
-				assert.Equal(t, []string{"b"}, c.names(got.Changed[0].ID))
-				assert.Equal(t, []string{"a"}, c.names(got.Unchanged[0].ID))
-				assert.Equal(t, int64(1), got.Unchanged[0].LabelCount, "a's count is read after its blue pair went")
-				assert.Equal(t, int64(1), got.Changed[0].LabelCount)
-				assert.Equal(t, int64(2), got.Changed[0].Version, "the reread keeps the changed side's write")
-				assert.Equal(t, int64(1), got.RelationRows)
+				require.Len(t, got.Changed, 2, "b's price moved, and a's memberships")
+				assert.Empty(t, got.Unchanged)
+				for _, row := range got.Changed {
+					assert.Equal(t, int64(1), row.LabelCount, "the count is read after the relation statements: %v", c.names(row.ID))
+					assert.Equal(t, int64(2), row.Version, "the reread keeps the write, a's touch included: %v", c.names(row.ID))
+				}
+				assert.Equal(t, int64(1), got.RelationRows, "a's blue removed")
 			})
 		})
 	}

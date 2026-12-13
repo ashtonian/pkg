@@ -366,46 +366,31 @@ func (r *countedRows) Next() bool {
 
 // relate sends what an update that changes relations sends once its
 // targets are split: the membership changes for the keys of the rows the
-// owner statement returned, then, for a resource with computed columns,
-// the rereads of the changed and the unchanged rows apart, so each row
-// keeps its side of the split and a column over a relation's pairs reads
-// them as the update left them. No membership change sends nothing,
-// rereads included. A constraint a membership change violates is
-// reported as violation reports it.
+// owner statement returned, then the touch of the rows whose memberships
+// they moved, then, for a resource with computed columns, the rereads of
+// the changed and the unchanged rows apart, so each row keeps its side of
+// the split and a column over a relation's pairs reads them as the update
+// left them. A constraint a statement violates is reported as violation
+// reports it.
 //
-// On a resource with a version column (backend.Resource.Version) each
-// owner's changes are statements of their own, so the rows each changes
-// say whose pairs changed without reading a pair's key back; the version
-// of each such owner whose columns Owner did not write, and so did not
-// move, then moves (sqlplan.Bump), and it is a changed row from then on.
+// A membership is part of the row a read answers, so a change of one is a
+// write of the row, as a write of its columns is. The changed rows' columns
+// were written, so their membership changes go together. Each unchanged
+// row's are statements of its own, so the rows each changes say whether
+// its memberships moved without reading a pair back: a row whose did is
+// changed from then on (backend.UpdateSink.Moved), and the touch writes it
+// (sqlplan.Touch), stamping and counting it as Owner stamps and counts the
+// rows it writes, in the round trip after the membership changes, the
+// first that knows which rows they moved. A row whose memberships none of
+// its statements moved stays unchanged and is not written.
 func (e executor) relate(ctx context.Context, tx Conn, op backend.Request, req backend.UpdateRequest, plan *sqlplan.Update, sink backend.UpdateSink, violation func(backend.Violation) error) error {
 	changed, unchanged, err := sink.Keys()
 	if err != nil {
 		return err
 	}
-	if req.Resource.Version == "" {
-		var steps []Step
-		steps, err = e.relationSteps(req, plan, slices.Concat(changed, unchanged), sink.RelationRows, violation)
-		if err != nil || len(steps) == 0 {
-			return err
-		}
-		var rereads []Step
-		rereads, err = e.rereadSteps(req, plan, changed, unchanged, sink)
-		if err != nil {
-			return err
-		}
-		steps = append(steps, rereads...)
-		err = tx.Send(ctx, op, steps...)
+	steps, err := e.relationSteps(req, plan, changed, sink.RelationRows, violation)
+	if err != nil {
 		return err
-	}
-	var steps []Step
-	for _, owner := range changed {
-		var ownerSteps []Step
-		ownerSteps, err = e.relationSteps(req, plan, []core.Key{owner}, sink.RelationRows, violation)
-		if err != nil {
-			return err
-		}
-		steps = append(steps, ownerSteps...)
 	}
 	moved := make([]bool, len(unchanged))
 	for i, owner := range unchanged {
@@ -425,27 +410,45 @@ func (e executor) relate(ctx context.Context, tx Conn, op backend.Request, req b
 	if len(steps) == 0 {
 		return nil
 	}
+	if len(unchanged) == 0 {
+		// Every owner is changed already: no row's side of the split waits
+		// on its membership changes, so the rereads go with them.
+		var rereads []Step
+		rereads, err = e.rereadSteps(req, plan, changed, nil, sink)
+		if err != nil {
+			return err
+		}
+		steps = append(steps, rereads...)
+		err = tx.Send(ctx, op, steps...)
+		return err
+	}
 	err = tx.Send(ctx, op, steps...)
 	if err != nil {
 		return err
 	}
-	var bumped, left []core.Key
+	var touched, left []core.Key
 	for i, owner := range unchanged {
 		if moved[i] {
-			bumped = append(bumped, owner)
+			touched = append(touched, owner)
 			continue
 		}
 		left = append(left, owner)
 	}
-	bump, err := sqlplan.Bump(e.dialect, req, bumped)
+	err = sink.Moved(touched)
+	if err != nil {
+		return err
+	}
+	touch, err := sqlplan.Touch(e.dialect, req, plan, touched)
 	if err != nil {
 		return err
 	}
 	var after []Step
-	if bump != nil {
-		after = append(after, rowsStep(core.StageVersion, *bump, sink.Bumped))
+	if touch != nil {
+		touchStep := rowsStep(core.StageTouch, *touch, sink.Touched)
+		touchStep.Violation = violation
+		after = append(after, touchStep)
 	}
-	rereads, err := e.rereadSteps(req, plan, slices.Concat(changed, bumped), left, sink)
+	rereads, err := e.rereadSteps(req, plan, slices.Concat(changed, touched), left, sink)
 	if err != nil {
 		return err
 	}

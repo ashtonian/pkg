@@ -338,9 +338,11 @@ type passResult struct {
 // faceted, and, past the cursor, offered to a bounded selection of the
 // first limit plus one rows in walk order, so the page's memory is bounded
 // by the limit and no row is sorted that the page does not hold. Each
-// row's sort keys are read to their canonical values once. A page in the
-// table's key order that facets nothing and counts no filter or search reads from
-// the cursor on and stops once it holds its rows (keyOrdered).
+// row's sort keys are read to their canonical values once. A filter whose
+// conjuncts name values of the key or of an index reads only the rows they
+// name (tableDef.accessFor), in O(log n) a value. Otherwise, a page in the
+// table's key order that facets nothing and counts no filter or search
+// reads from the cursor on and stops once it holds its rows (keyOrdered).
 func (l *lister) pass(ctx context.Context) (passResult, error) {
 	err := ctx.Err()
 	if err != nil {
@@ -362,7 +364,13 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 		return res, nil
 	}
 	keyed := l.q.byKey != nil
-	ordered := !keyed && l.keyOrdered()
+	path := scanAccess()
+	if !keyed && l.q.filter != nil {
+		path = l.def.accessFor(l.lookup.view, t.Len(), filterConjuncts(l.def, l.q.filter.Root))
+	}
+	// A path reaches its rows in no walk order, so only a scan stops at
+	// the page's rows.
+	ordered := !keyed && path.scan && l.keyOrdered()
 	// A pass that only counts stops at its count's bound, and one of no
 	// filter or search reads no row: its count is the table's size.
 	countsOnly := !l.paged && len(l.facets) == 0
@@ -390,6 +398,11 @@ func (l *lister) pass(ctx context.Context) (passResult, error) {
 		}
 	case sized:
 		res.count = int64(t.Len())
+	case !path.scan:
+		err = path.each(l.def, t, visit)
+		if err != nil {
+			return passResult{}, err
+		}
 	case ordered:
 		l.walkKey(t, visit)
 		res.count = int64(t.Len())

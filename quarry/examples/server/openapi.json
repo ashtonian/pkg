@@ -3808,6 +3808,9 @@
                     "null"
                   ]
                 },
+                "live": {
+                  "type": "boolean"
+                },
                 "name": {
                   "type": "string"
                 }

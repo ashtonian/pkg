@@ -2,6 +2,9 @@ package backend
 
 import (
 	"context"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ashtonian/pkg/quarry/core"
 )
@@ -71,8 +74,9 @@ func (r CatalogRead) Column(table, column string) (core.CatalogColumn, bool) {
 // TableConstraints are the constraints of one table a check judges.
 type TableConstraints struct {
 	// Unique are the table's unique indexes over its own columns, the
-	// key's included; an index over an expression, or over some of the
-	// rows (a partial index), is none.
+	// key's included; an index over an expression is none, and so is a
+	// partial index, but for one over the rows a column holds NULL in
+	// (UniqueIndex.LiveOn).
 	Unique []UniqueIndex
 	// Foreign are the table's foreign keys, in the order the catalog lists
 	// them.
@@ -106,4 +110,126 @@ type UniqueIndex struct {
 	// Columns are its columns, in index order.
 	Columns []string
 	Primary bool
+	// LiveOn is the column a partial index's predicate holds NULL
+	// (LiveColumn), as the predicate names it; empty for an index over
+	// every row.
+	LiveOn string
+}
+
+// LiveColumn is the column predicate, a partial index's as the database
+// renders or keeps it, holds NULL, false for any other predicate:
+// "deleted_at IS NULL" as PostgreSQL and CockroachDB render it, with or
+// without enclosing parentheses, and as SQLite keeps it, the column bare
+// or quoted ("…", `…` or […]) and ISNULL for IS NULL. A qualified column,
+// a comment, or a predicate of more than that one test is none.
+func LiveColumn(predicate string) (string, bool) {
+	p := strings.TrimSpace(predicate)
+	for enclosed(p) {
+		p = strings.TrimSpace(p[1 : len(p)-1])
+	}
+	column, rest, ok := leadingIdentifier(p)
+	if !ok {
+		return "", false
+	}
+	words := strings.Fields(rest)
+	isNull := len(words) == 2 && strings.EqualFold(words[0], "IS") && strings.EqualFold(words[1], "NULL")
+	isNullWord := len(words) == 1 && strings.EqualFold(words[0], "ISNULL")
+	if !isNull && !isNullWord {
+		return "", false
+	}
+	return column, true
+}
+
+// enclosed reports whether p is one parenthesized expression: its first
+// parenthesis closes at its last character. Quoted text holds no
+// parenthesis.
+func enclosed(p string) bool {
+	if !strings.HasPrefix(p, "(") || !strings.HasSuffix(p, ")") {
+		return false
+	}
+	depth := 0
+	var quote byte
+	for i := 0; i < len(p); i++ {
+		c := p[i]
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '"' || c == '`' || c == '\'':
+			quote = c
+		case c == '[':
+			quote = ']'
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+			if depth == 0 && i < len(p)-1 {
+				return false
+			}
+		}
+	}
+	balanced := depth == 0 && quote == 0
+	return balanced
+}
+
+// leadingIdentifier is the identifier p starts with, unquoted, and the
+// text after it: bare (a letter or underscore, then letters, digits,
+// underscores and dollar signs), or quoted in double quotes or backticks,
+// each doubled inside to stand for itself, or in brackets.
+func leadingIdentifier(p string) (string, string, bool) {
+	if p == "" {
+		return "", "", false
+	}
+	switch p[0] {
+	case '"', '`':
+		identifier, rest, ok := quotedIdentifier(p, p[0])
+		return identifier, rest, ok
+	case '[':
+		end := strings.IndexByte(p, ']')
+		if end < 2 {
+			return "", "", false
+		}
+		identifier, rest := p[1:end], p[end+1:]
+		return identifier, rest, true
+	}
+	end := strings.IndexFunc(p, func(r rune) bool {
+		part := r == '_' || r == '$' || unicode.IsLetter(r) || unicode.IsDigit(r)
+		ends := !part
+		return ends
+	})
+	if end < 0 {
+		end = len(p)
+	}
+	first, _ := utf8.DecodeRuneInString(p)
+	if end == 0 || unicode.IsDigit(first) || first == '$' {
+		return "", "", false
+	}
+	identifier, rest := p[:end], p[end:]
+	return identifier, rest, true
+}
+
+// quotedIdentifier is the identifier p starts with, quoted in quote, a
+// doubled quote inside standing for itself, and the text after it.
+func quotedIdentifier(p string, quote byte) (string, string, bool) {
+	var b strings.Builder
+	for i := 1; i < len(p); i++ {
+		if p[i] != quote {
+			b.WriteByte(p[i])
+			continue
+		}
+		doubled := i+1 < len(p) && p[i+1] == quote
+		if doubled {
+			b.WriteByte(quote)
+			i++
+			continue
+		}
+		identifier := b.String()
+		if identifier == "" {
+			return "", "", false
+		}
+		rest := p[i+1:]
+		return identifier, rest, true
+	}
+	return "", "", false
 }

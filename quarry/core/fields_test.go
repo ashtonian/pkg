@@ -283,6 +283,8 @@ func TestStructFields_RefuseCapabilityAliases(t *testing.T) {
 
 // A field is written one way: patch, create or server. required needs a
 // client body that carries the field, so it goes beside patch or create.
+// facet and include work through the field's filter schema, so each goes
+// beside filter.
 func TestStructFields_ReadWritability(t *testing.T) {
 	for _, tc := range []struct {
 		tag  string
@@ -298,6 +300,10 @@ func TestStructFields_ReadWritability(t *testing.T) {
 		{tag: "patch,server", err: "quarry tag names patch and server"},
 		{tag: "required", err: "quarry tag capability required needs patch or create"},
 		{tag: "server,required", err: "quarry tag capability required needs patch or create"},
+		{tag: "filter,facet,include", want: core.Capabilities{Filter: true, Facet: true, Include: true}},
+		{tag: "create,facet", err: "quarry tag capability facet needs filter"},
+		{tag: "sort,include", err: "quarry tag capability include needs filter"},
+		{tag: "sort,search", want: core.Capabilities{Sort: true, Search: true}},
 	} {
 		t.Run(tc.tag, func(t *testing.T) {
 			typ := reflect.StructOf([]reflect.StructField{{

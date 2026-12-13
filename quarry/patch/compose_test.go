@@ -51,7 +51,8 @@ func storedRow(values map[string]any) patch.StoredRow {
 
 // A composed update assigns its columns in the order BuildPatchSQL's SET
 // clause does, and none, the stamp and counters included, when the patch
-// assigns no column of its own.
+// assigns no column of its own. Its Touch, the write of a row whose
+// memberships it moves, assigns the stamp and counters alone.
 func TestComposedPatch_ColumnsAreTheSetClauses(t *testing.T) {
 	at := time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC)
 	opts := []patch.PatchSQLOption{patch.WithAutoTimestamp("updated_at"), patch.WithTimeFunc(func() time.Time { return at }), patch.WithIncrement("version")}
@@ -78,6 +79,22 @@ func TestComposedPatch_ColumnsAreTheSetClauses(t *testing.T) {
 	write, err := serverOnly.Apply(storedRow(nil))
 	require.NoError(t, err)
 	assert.Equal(t, patch.RowWrite{}, write, "an update assigning nothing writes nothing")
+
+	touch := serverOnly.Touch()
+	assert.Equal(t, []string{"updated_at", "version"}, touch.Columns())
+	assert.True(t, touch.Assigns())
+	assert.Empty(t, touch.RelationOps())
+	assert.Empty(t, touch.Preconditions())
+	touched, err := touch.SQL(filter.SQLiteDialect{})
+	require.NoError(t, err)
+	assert.Equal(t, `"updated_at" = ?1, "version" = "version" + 1`, touched.SetClause)
+	write, err = touch.Apply(storedRow(map[string]any{"updated_at": nil, "version": int64(3)}))
+	require.NoError(t, err)
+	assert.Equal(t, []any{"2026-11-27T12:00:00.000000000Z", int64(4)}, write.Values)
+
+	unstamped, err := patch.ComposePatch(composeParse(t, `[{"op":"replace","path":"/version","value":9}]`))
+	require.NoError(t, err)
+	assert.False(t, unstamped.Touch().Assigns(), "a touch with nothing to stamp or count assigns nothing")
 }
 
 // A set is a column the update assigns as its own change: an update whose

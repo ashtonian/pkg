@@ -238,6 +238,15 @@
     "$.create.fields.sku.required": [
       "boolean"
     ],
+    "$.create.fields.text": [
+      "object"
+    ],
+    "$.create.fields.text.data_type": [
+      "string"
+    ],
+    "$.create.fields.text.required": [
+      "boolean"
+    ],
     "$.create.fields.unit/si~v": [
       "object"
     ],
@@ -434,6 +443,15 @@
       "string"
     ],
     "$.replace.fields.qty.required": [
+      "boolean"
+    ],
+    "$.replace.fields.text": [
+      "object"
+    ],
+    "$.replace.fields.text.data_type": [
+      "string"
+    ],
+    "$.replace.fields.text.required": [
       "boolean"
     ],
     "$.replace.fields.unit/si~v": [

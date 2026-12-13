@@ -253,7 +253,8 @@ type Schemas struct {
 	// (ParseServerMergePatch).
 	ServerPatch *patch.PatchSchema
 	// Create holds a create body's members: the `quarry:"patch"` and
-	// `quarry:"create"` fields, and the key columns under ClientKeys.
+	// `quarry:"create"` fields, and the key columns under ClientKeys and
+	// ClientOrGeneratedKeys.
 	Create *patch.PatchSchema
 }
 

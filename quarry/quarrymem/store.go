@@ -173,10 +173,19 @@ func (s *snapshot) rows(table string) *tree {
 	return bTreeG
 }
 
+func (s *snapshot) builtIndex(ref indexRef) *tree {
+	t := s.indexes[ref]
+	return t
+}
+
 // view is what a read reads rows from: a published snapshot, or a write in
-// progress, whose reads see its own writes.
+// progress, whose reads see its own writes. builtIndex is the index ref
+// names of the rows the view holds, nil until a write builds it (indexTree):
+// every write of a table's rows changes each of its indexes with them, so
+// an index a view holds names exactly the rows the view holds.
 type view interface {
 	rows(table string) *tree
+	builtIndex(ref indexRef) *tree
 }
 
 // store holds the rows: the published snapshot, which every read loads
@@ -251,6 +260,15 @@ func (w *write) rows(table string) *tree {
 	}
 	bTreeG := w.base.tables[table]
 	return bTreeG
+}
+
+func (w *write) builtIndex(ref indexRef) *tree {
+	t, ok := w.copiedIndexes[ref]
+	if ok {
+		return t
+	}
+	base := w.base.indexes[ref]
+	return base
 }
 
 // mutable is def's table for the write to change: a copy of the

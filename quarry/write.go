@@ -96,11 +96,12 @@ func (o updateOption) applyUpdate(c *updateConfig) { o(c) }
 func (c updateConfig) applyUpdate(to *updateConfig) { *to = c }
 
 // Stamp sets column to at on every row the write writes: an update's
-// rows whose columns it writes, and a soft delete's rows; a hard delete
-// writes no column and refuses it. A later Stamp or StampSQL of the same
-// column replaces it; each column is stamped once. A Stamp of the
-// UpdatedAt column replaces the resource clock's time for the call. The
-// key, tenant, soft-delete and CreatedAt columns are quarry's and refused.
+// rows whose columns or relation memberships it writes, and a soft
+// delete's rows; a hard delete writes no column and refuses it. A later
+// Stamp or StampSQL of the same column replaces it; each column is
+// stamped once. A Stamp of the UpdatedAt column replaces the resource
+// clock's time for the call. The key, tenant, soft-delete and CreatedAt
+// columns are quarry's and refused.
 func Stamp(column string, at time.Time) WriteOption {
 	stamp := writeOption(func(c *writeConfig) { c.stamp(callStamp{column: column, at: at}) })
 	return stamp
@@ -123,10 +124,11 @@ func WithLimits(l Limits) WriteOption {
 }
 
 // Increment sets column, an integer column, to one more than it holds on
-// every update that writes a column: a counter the server moves, whatever
-// the patch says. The statement's RETURNING reports the moved value. Each
-// Increment adds a column; it composes with the stamps. The key, tenant,
-// soft-delete and lifecycle columns are refused.
+// every row an update writes, its columns or its relation memberships: a
+// counter the server moves, whatever the patch says. The statement's
+// RETURNING reports the moved value. Each Increment adds a column; it
+// composes with the stamps. The key, tenant, soft-delete and lifecycle
+// columns are refused.
 func Increment(column string) UpdateOption {
 	increment := updateOption(func(c *updateConfig) { c.increments = append(c.increments, column) })
 	return increment
@@ -135,7 +137,8 @@ func Increment(column string) UpdateOption {
 // SkipUnchanged updates only the target rows the patch's columns change: the
 // UPDATE's WHERE also requires one of them to read back other than it does,
 // so a row the patch leaves as it is keeps its stamps and its counters,
-// and RETURNING reports only the rows that changed.
+// and RETURNING reports only the rows that changed. A row whose relation
+// memberships the patch moves is changed all the same (UpdatePlan.Touch).
 // UpdatePlan.Current, run first, reads every target row, changed or not. A
 // patch that assigns no column is unaffected: its Owner returns every
 // target row already.

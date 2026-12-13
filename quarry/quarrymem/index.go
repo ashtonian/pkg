@@ -10,16 +10,22 @@ import (
 )
 
 // indexDef is an index a table keeps: of a unique constraint its
-// resources declare (quarry.Unique), or of a foreign key's columns, by
-// which a delete finds the rows that name a row it removes
-// (tableDef.foreignKeys). names are its columns by name, columns their
-// positions in the table's columns, both in the index's order.
+// resources declare (quarry.Unique, quarry.LiveUnique), or of a foreign
+// key's columns, by which a delete finds the rows that name a row it
+// removes (tableDef.foreignKeys). names are its columns by name, columns
+// their positions in the table's columns, both in the index's order.
 type indexDef struct {
 	// name is a unique constraint's name, empty for a foreign key's index.
 	name    string
 	names   []string
 	columns []int
 	unique  bool
+	// liveOn names the deleted column of a constraint among the live rows
+	// alone, as the SQL providers' partial index on it being NULL holds
+	// it, and liveAt is its position; liveOn is empty for an index over
+	// every row.
+	liveOn string
+	liveAt int
 }
 
 // uniqueOf is u, a unique constraint a resource declares, over d's
@@ -31,6 +37,15 @@ func (d *tableDef) uniqueOf(u backend.Unique) (indexDef, error) {
 		return indexDef{}, err
 	}
 	def := indexDef{name: u.Name, names: slices.Clone(u.Columns), columns: at, unique: true}
+	if u.LiveOn == "" {
+		return def, nil
+	}
+	liveAt, held := d.index[u.LiveOn]
+	if !held {
+		err := fmt.Errorf("quarrymem: table %q: unique constraint %q: deleted column %q is no column of the table", d.name, u.Name, u.LiveOn)
+		return indexDef{}, err
+	}
+	def.liveOn, def.liveAt = u.LiveOn, liveAt
 	return def, nil
 }
 
@@ -101,6 +116,15 @@ func (ix indexDef) ref(table string) indexRef {
 	return columns
 }
 
+// rows are the rows ix holds over, as an error names them.
+func (ix indexDef) rows() string {
+	if ix.liveOn == "" {
+		return "over every row"
+	}
+	rows := "among the rows " + ix.liveOn + " is NULL in alone"
+	return rows
+}
+
 // describe names ix in an error.
 func (ix indexDef) describe() string {
 	if ix.unique {
@@ -118,10 +142,18 @@ func (ix indexDef) describe() string {
 // orders after every entry it is the prefix of (compareKeys): the entries
 // before it that hold the values are the rows that do, the one row a
 // unique index allows. NULLs are distinct, as in SQL, so a row with one
-// has no entry, and a foreign key holding one names no row.
+// has no entry, and a foreign key holding one names no row. A constraint
+// among the live rows alone has no entry of a deleted row, as its partial
+// index has none: a write that deletes a row frees its values, and one
+// that restores it takes them back, or conflicts.
 
-// entry is rec's entry in ix, false when an indexed column of rec is NULL.
+// entry is rec's entry in ix, false when an indexed column of rec is NULL
+// or ix holds among the live rows alone and rec is deleted.
 func (ix indexDef) entry(def *tableDef, rec *record) (*record, bool, error) {
+	deleted := ix.liveOn != "" && !isNull(rec.value(ix.liveAt))
+	if deleted {
+		return nil, false, nil
+	}
 	keys := make([]core.Scalar, 0, len(ix.columns)+len(rec.keys))
 	for _, at := range ix.columns {
 		c := def.columns[at]

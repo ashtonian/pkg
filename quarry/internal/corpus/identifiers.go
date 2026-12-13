@@ -180,7 +180,7 @@ func runReservedIdentifiers(t *testing.T, b sqlBackend) {
 		require.NoError(t, err)
 		res, err = users.Update(t.Context(), parsed, quarry.ByID(int64(1)), quarry.Scope{Tenant: "1"})
 		require.NoError(t, err)
-		require.Len(t, res.Unchanged, 1)
+		require.Len(t, res.Changed, 1, "its memberships moved")
 		assert.Equal(t, int64(2), res.RelationRows, "20 removed, 21 added")
 		var pairs []int64
 		for _, row := range b.tableRows(t, db, "grant", "user", "table") {

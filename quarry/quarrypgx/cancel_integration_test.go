@@ -324,10 +324,11 @@ func TestList_OneSnapshotCancelledMidList(t *testing.T) {
 // An update's statements run in one transaction on one connection, so the
 // row locks its Current statement takes hold through every later send: a
 // guarded update whose membership changes wait still holds the target its
-// owner statement left unchanged, and another transaction cannot take it.
-// This is what keeps the changed and unchanged split exact, and why a pooler
-// that cannot hold a transaction (PgBouncer's statement mode) refuses the
-// update's BEGIN.
+// owner statement left unchanged, and another transaction cannot take it,
+// until its relation statements have moved that target's memberships and
+// its touch has written it. This is what keeps the changed and unchanged
+// split exact, and why a pooler that cannot hold a transaction (PgBouncer's
+// statement mode) refuses the update's BEGIN.
 func TestUpdate_CurrentLocksHoldAcrossItsSends(t *testing.T) {
 	c := newCatalog(t)
 	ctx := testContext(t)
@@ -353,8 +354,8 @@ func TestUpdate_CurrentLocksHoldAcrossItsSends(t *testing.T) {
 
 	release()
 	require.NoError(t, result(t, ctx, done))
-	assert.Equal(t, []string{"b"}, c.names(productIDs(res.Changed)...))
-	assert.Equal(t, []string{"a"}, c.names(productIDs(res.Unchanged)...))
+	assert.ElementsMatch(t, []string{"a", "b"}, c.names(productIDs(res.Changed)...), "b's name and a's labels moved")
+	assert.Empty(t, res.Unchanged)
 	assert.Equal(t, []string{"new"}, labels(t, c, "a", c.tenantA))
 	assert.Equal(t, []string{"new"}, labels(t, c, "b", c.tenantA))
 }

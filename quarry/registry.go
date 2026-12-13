@@ -399,7 +399,9 @@ type SchemaResponse struct {
 	// and for a resource that serves none (Operations()).
 	Operations []Operation `json:"operations,omitempty"`
 	// KeySource is where a created row's key comes from: "client" (the
-	// create body names it), "generated" or "database". Absent for a
+	// create body names it), "generated" (the KeyGenerator makes it),
+	// "client_or_generated" (the create body names it, or the KeyGenerator
+	// makes it for a body that names none) or "database". Absent for a
 	// schema registered without a resource (Register).
 	KeySource KeySource `json:"key_source,omitempty"`
 	// Tenancy is whose rows the resource holds: "tenant" (each row is one
@@ -437,11 +439,15 @@ type SchemaResponse struct {
 }
 
 // UniqueSchemaResponse is the JSON representation of a unique constraint
-// (Unique): its name, and the members a row holds its values in, in its
-// column order. The tenant column, which the scope fills, is none.
+// (Unique, LiveUnique): its name, and the members a row holds its values
+// in, in its column order. The tenant column, which the scope fills, is
+// none.
 type UniqueSchemaResponse struct {
 	Name   string   `json:"name"`
 	Fields []string `json:"fields"`
+	// Live marks a constraint among the live rows alone (LiveUnique): a
+	// soft-deleted row's values are free for another row to take.
+	Live bool `json:"live,omitempty"`
 }
 
 // WriteSchemaResponse is the JSON representation of a resource's
@@ -506,9 +512,9 @@ type FilterFieldResponse struct {
 	// replace and update for a `quarry:"patch"` field or a writable
 	// relation, update alone for one whose operations allow no replace,
 	// which no body writes whole, create alone for a `quarry:"create"`
-	// field and for a key a create body names (ClientKeys). Absent for a
-	// field no client writes, and on an element's fields, which are
-	// written with their field.
+	// field and for a key a create body names (ClientKeys,
+	// ClientOrGeneratedKeys). Absent for a field no client writes, and on
+	// an element's fields, which are written with their field.
 	Writable   []Operation `json:"writable,omitempty"`
 	EnumValues []string    `json:"enum_values,omitempty"`
 	// RangeFacet reports that bucket keys are declared range labels.
@@ -612,7 +618,9 @@ type ReplaceSchemaResponse struct {
 type BodyFieldResponse struct {
 	ValueSchemaResponse
 	// Required reports a member the body must name (E2090): a field tagged
-	// `quarry:"required"`; in a create body a key it names (ClientKeys);
+	// `quarry:"required"`; in a create body a key it names under
+	// ClientKeys, not under ClientOrGeneratedKeys, whose body may leave the
+	// key to the server;
 	// in a replace body a member a response carries that declares no
 	// default and whose field holds no NULL or allows no remove, which the
 	// replace could not reset to NULL.
@@ -888,7 +896,7 @@ func (e registryEntry) uniqueResponses() []UniqueSchemaResponse {
 			}
 			fields = append(fields, member)
 		}
-		uniques[i] = UniqueSchemaResponse{Name: u.name, Fields: fields}
+		uniques[i] = UniqueSchemaResponse{Name: u.name, Fields: fields, Live: u.live}
 	}
 	return uniques
 }

@@ -108,25 +108,38 @@ func CompileInsert(untyped filter.Dialect, req backend.InsertRequest) (*Insert, 
 // columns, " ON CONFLICT (columns) DO NOTHING", which names the columns
 // rather than the constraint, since PostgreSQL's ON CONSTRAINT names a
 // constraint and not a unique index, which the catalog check accepts
-// alike; "" for none. Columns no unique constraint of res, nor its key,
-// holds are an error: the database would have no constraint to infer.
+// alike; "" for none. A constraint among the live rows alone
+// (backend.Unique.LiveOn) is a partial index, which the database infers
+// from the columns only with its predicate, so the clause carries it:
+// " ON CONFLICT (columns) WHERE deleted_at IS NULL DO NOTHING". Columns no
+// unique constraint of res, nor its key, holds are an error: the database
+// would have no constraint to infer.
 func onConflict(d filter.Dialect, res *backend.Resource, columns []string) (string, error) {
 	if columns == nil {
 		return "", nil
-	}
-	held := backend.SameColumns(columns, res.Key) || slices.ContainsFunc(res.Unique, func(u backend.Unique) bool {
-		same := backend.SameColumns(columns, u.Columns)
-		return same
-	})
-	if !held {
-		err := fmt.Errorf("quarry: %s: an insert skips conflicts on %s, which neither the key nor a unique constraint holds", res.Table, strings.Join(columns, ", "))
-		return "", err
 	}
 	quoted := make([]string, len(columns))
 	for i, column := range columns {
 		quoted[i] = d.QuoteIdent(column)
 	}
-	clause := " ON CONFLICT (" + strings.Join(quoted, ", ") + ") DO NOTHING"
+	target := "(" + strings.Join(quoted, ", ") + ")"
+	if backend.SameColumns(columns, res.Key) {
+		clause := " ON CONFLICT " + target + " DO NOTHING"
+		return clause, nil
+	}
+	at := slices.IndexFunc(res.Unique, func(u backend.Unique) bool {
+		same := backend.SameColumns(columns, u.Columns)
+		return same
+	})
+	if at < 0 {
+		err := fmt.Errorf("quarry: %s: an insert skips conflicts on %s, which neither the key nor a unique constraint holds", res.Table, strings.Join(columns, ", "))
+		return "", err
+	}
+	liveOn := res.Unique[at].LiveOn
+	if liveOn != "" {
+		target += " WHERE " + d.QuoteIdent(liveOn) + " IS NULL"
+	}
+	clause := " ON CONFLICT " + target + " DO NOTHING"
 	return clause, nil
 }
 

@@ -1276,6 +1276,7 @@ type SchemaDocument struct {
 	Tenancy *string `json:"tenancy,omitempty"`
 	Unique  *[]struct {
 		Fields *[]string `json:"fields"`
+		Live   *bool     `json:"live,omitempty"`
 		Name   *string   `json:"name,omitempty"`
 	} `json:"unique"`
 	Version *int64 `json:"version,omitempty"`

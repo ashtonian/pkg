@@ -39,10 +39,6 @@ func (a *resourceAPI) WriteBodyLimit() int {
 	return limit
 }
 
-// VersionColumnName is the column VersionColumn named, or "" for a
-// resource that keeps no version.
-func (a *resourceAPI) VersionColumnName() string { return a.core.writes.version }
-
 // WritableRelations are the names of the many-to-many relations a patch
 // changes the memberships of (Writable), sorted.
 func (a *resourceAPI) WritableRelations() []string {

@@ -490,7 +490,10 @@ func replaceNeverCreates(t *testing.T, engine Engine, by replaceBy) {
 
 // replaceSkipsWhatItLeaves: under SkipUnchanged a replace that writes the
 // stored values reports the row Unchanged and leaves its stamp, so its
-// ETag does not move; one that changes a column is Changed and stamped.
+// ETag does not move; one that changes a column, or that writes the stored
+// columns and moves a membership, is Changed and stamped, by the call's
+// Stamp or a microsecond past the stamp the row holds under the fixture's
+// clock, which reads that stamp.
 func replaceSkipsWhatItLeaves(t *testing.T, engine Engine, by replaceBy) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		f := openReplaces(t, b)
@@ -503,6 +506,16 @@ func replaceSkipsWhatItLeaves(t *testing.T, engine Engine, by replaceBy) {
 		assert.Empty(t, res.Changed)
 		require.Len(t, res.Unchanged, 1)
 		assert.True(t, createClock.Equal(res.Unchanged[0].UpdatedAt), "the stamp stays: %v", res.Unchanged[0].UpdatedAt)
+
+		retagged := `{"name":"zero","sku":"held","state":"open","rank":1,"tags":["red","blue"]}`
+		res, err = items.Replace(t.Context(), f.parseReplace(t, retagged), quarry.Key{"i0"}, t1, quarry.SkipUnchanged())
+		require.NoError(t, err)
+		assert.Empty(t, res.Unchanged)
+		require.Len(t, res.Changed, 1, "a membership moved")
+		stepped := createClock.Add(time.Microsecond)
+		assert.True(t, stepped.Equal(res.Changed[0].UpdatedAt), "stamped past the held stamp: %v", res.Changed[0].UpdatedAt)
+		assert.True(t, stepped.Equal(f.get(t, "i0").UpdatedAt), "as stored")
+		assert.Equal(t, []string{"i0:blue@t1", "i0:red@t1"}, f.pairs(t, b))
 
 		res, err = items.Replace(t.Context(), f.parseReplace(t, `{"name":"zero","sku":"held","state":"open"}`), quarry.Key{"i0"}, t1, quarry.SkipUnchanged(), quarry.Stamp("updated_at", later))
 		require.NoError(t, err)

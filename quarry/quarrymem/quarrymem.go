@@ -412,39 +412,14 @@ func checkHolds(t core.TypeInfo, v any) error {
 }
 
 // probe is a record holding key alone, for a lookup by key in the table's
-// tree: each value normalized as its column's type (core.NormalizeKey).
+// tree: each value normalized as its column's type (tableDef.scalarsAt).
 func (def *tableDef) probe(key quarry.Key) (*record, error) {
-	normalized, err := core.NormalizeKey(def.keyTypes(), key)
-	if err != nil {
-		return nil, err
-	}
-	keys, err := def.normalizedKey(normalized)
+	keys, err := def.scalarsAt(def.key, key)
 	if err != nil {
 		return nil, err
 	}
 	rec := &record{keys: keys}
 	return rec, nil
-}
-
-// normalizedKey is the key a row holding normalized, the values of the
-// first len(normalized) key columns each normalized as its column's type
-// (core.NormalizeKey), is keyed by: each in its storage form, read as
-// keyOf reads a written row's.
-func (def *tableDef) normalizedKey(normalized core.Key) ([]core.Scalar, error) {
-	keys := make([]core.Scalar, len(normalized))
-	for i, v := range normalized {
-		c := def.columns[def.key[i]]
-		stored, err := core.StorageValue(c.typ, v)
-		if err != nil {
-			err = fmt.Errorf("key column %s: %w", c.name, err)
-			return nil, err
-		}
-		keys[i], err = keyScalar(c, stored)
-		if err != nil {
-			return nil, err
-		}
-	}
-	return keys, nil
 }
 
 // Txn is a transaction of the application's own: it holds the writer from
@@ -560,8 +535,8 @@ func (t *Txn) Delete(_ context.Context, table string, keys ...quarry.Key) error 
 	return err
 }
 
-// apply runs apply, a write that checks every row before it writes any,
-// in the transaction. ErrRowLimit ends the transaction.
+// A constraint can fail after earlier rows and indexes have changed.
+// Restore the whole call unless ErrRowLimit ends the transaction.
 func (t *Txn) apply(apply func(*write) error) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -569,10 +544,14 @@ func (t *Txn) apply(apply func(*write) error) error {
 	if err != nil {
 		return err
 	}
+	saved := t.w.savepoint()
 	err = apply(t.w)
-	if errors.Is(err, ErrRowLimit) {
+	switch {
+	case errors.Is(err, ErrRowLimit):
 		t.w.abort()
 		t.settled()
+	case err != nil:
+		t.w.restore(saved)
 	}
 	return err
 }

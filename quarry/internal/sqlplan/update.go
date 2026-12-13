@@ -46,7 +46,10 @@ type Update struct {
 	// preconditions are the operations Conflict judges (ConflictError).
 	preconditions []patch.Precondition
 	relations     []patch.RelationPatchOp
-	table         string
+	// touch writes a row whose memberships the relations move and whose
+	// columns Owner did not write (Touch); nil when it assigns nothing.
+	touch *patch.ComposedPatch
+	table string
 }
 
 // ConflictError is the failure of an update whose Conflict statement
@@ -68,6 +71,15 @@ func (u *Update) ConflictError(op int64) error {
 func (u *Update) HasRelations() bool {
 	hasRelations := len(u.relations) > 0
 	return hasRelations
+}
+
+// Touches reports whether a row whose memberships the update moves, and
+// whose columns Owner did not write, takes a statement of its own (Touch):
+// the patch changes relations, and the update stamps or counts the rows
+// it writes.
+func (u *Update) Touches() bool {
+	touches := u.touch != nil
+	return touches
 }
 
 // CompileUpdate compiles req for d: the patch's SET clause, then a WHERE of
@@ -124,6 +136,10 @@ func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, 
 	}
 	locked := order + bound + lock
 	plan := &Update{relations: set.RelationOps, table: res.Table, MaxRows: req.MaxRows, Judged: req.Judged}
+	touch := update.Touch()
+	if len(set.RelationOps) > 0 && touch.Assigns() {
+		plan.touch = touch
+	}
 	switch {
 	case set.SetClause != "":
 		// where's root is a group, which renders parenthesized, or one
@@ -296,7 +312,7 @@ func reread(untyped filter.Dialect, res *backend.Resource, catalog core.Catalog,
 	if err != nil {
 		return nil, err
 	}
-	where, args, err := ownersWhere(d, res, tenant, owners)
+	where, args, err := ownersWhere(d, res, tenant, owners, 0)
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: reread: %w", res.Table, err)
 		return nil, err
@@ -308,17 +324,21 @@ func reread(untyped filter.Dialect, res *backend.Resource, catalog core.Catalog,
 	return stmt, nil
 }
 
-// Bump is the statement that moves the version column
-// (backend.Resource.Version) of the rows of the update's tenant with keys
-// owners one up, RETURNING the resource's Columns: an update runs it once
-// its relation statements have changed the pairs of owners whose columns
-// it did not write, which its own increment moved. Nil without a version
-// column or owners.
-func Bump(untyped filter.Dialect, req backend.UpdateRequest, owners []core.Key) (*Statement, error) {
-	res := req.Resource
-	if res.Version == "" || len(owners) == 0 {
+// Touch is the statement that writes the rows of the update's tenant with
+// keys owners, rows whose memberships the relation statements moved and
+// whose columns Owner did not write: the patch's touch
+// (patch.ComposedPatch.Touch), its stamps and counters alone, RETURNING
+// the resource's Columns. An update runs it after its relation statements,
+// in their transaction, so a membership change writes its row as a column
+// write does: the UpdatedAt stamp past the row's own, by the rule Owner
+// stamps it by, and the version one up. Nil when the update stamps and
+// counts nothing (Touches) or there are no owners: the rows are written
+// all the same, and nothing of them changes.
+func Touch(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, owners []core.Key) (*Statement, error) {
+	if plan.touch == nil || len(owners) == 0 {
 		return nil, nil
 	}
+	res := req.Resource
 	d, err := Typed(untyped, req.Catalog, res)
 	if err != nil {
 		return nil, err
@@ -327,25 +347,32 @@ func Bump(untyped filter.Dialect, req backend.UpdateRequest, owners []core.Key) 
 	if err != nil {
 		return nil, err
 	}
-	where, args, err := ownersWhere(d, res, req.Relations.Tenant, owners)
+	set, err := plan.touch.SQL(d, patch.WithTable(res.Table))
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: version: %w", res.Table, err)
+		err = fmt.Errorf("quarry: %s: touch: %w", res.Table, err)
 		return nil, err
 	}
-	version := d.QuoteIdent(res.Version)
+	where, args, err := ownersWhere(d, res, req.Relations.Tenant, owners, set.ParamCount)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: touch: %w", res.Table, err)
+		return nil, err
+	}
+	// The SET clause's placeholders come first, then the WHERE's.
+	bound := slices.Concat(set.Args, args)
 	stmt := &Statement{
-		SQL:  "UPDATE " + d.QuoteIdent(res.Table) + " SET " + version + " = " + version + " + 1 WHERE " + where + " RETURNING " + sql.Projection,
-		Args: args,
+		SQL:  "UPDATE " + d.QuoteIdent(res.Table) + " SET " + set.SetClause + " WHERE " + where + " RETURNING " + sql.Projection,
+		Args: bound,
 	}
 	return stmt, nil
 }
 
 // ownersWhere is the WHERE that holds res's rows to tenant's with keys
-// owners, compiled for d. It reads no deleted column or policy: the owners
-// are rows the write already reached.
-func ownersWhere(d filter.Dialect, res *backend.Resource, tenant any, owners []core.Key) (string, []any, error) {
+// owners, compiled for d with its placeholders after offset ones. It reads
+// no deleted column or policy: the owners are rows the write already
+// reached.
+func ownersWhere(d filter.Dialect, res *backend.Resource, tenant any, owners []core.Key, offset int) (string, []any, error) {
 	base := filter.BuildBaseConstraints(res.Tenant, tenant, "", false)
-	where, args, err := keysWhere(d, res, base, owners, 0)
+	where, args, err := keysWhere(d, res, base, owners, offset)
 	return where, args, err
 }
 

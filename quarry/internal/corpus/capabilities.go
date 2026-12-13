@@ -81,10 +81,13 @@ const (
 	Existence Capability = "Existence by key, as a get finds the row (`Resource.Exists`)"
 	// Creates is a created row's composition: its request's members, its
 	// defaults, its tenant and its stamps.
-	Creates         Capability = "Rows from a create body or the server's, with their defaults (`Resource.Create`)"
-	CreateBatches   Capability = "Batches of rows, refused whole before any statement (`Resource.ParseCreateBatch`)"
-	GeneratedKeys   Capability = "Keys a generator gives (`quarry.GeneratedKeys`)"
-	CreateRelations Capability = "The pairs of a created row's many-to-many relations"
+	Creates       Capability = "Rows from a create body or the server's, with their defaults (`Resource.Create`)"
+	CreateBatches Capability = "Batches of rows, refused whole before any statement (`Resource.ParseCreateBatch`)"
+	GeneratedKeys Capability = "Keys a generator gives (`quarry.GeneratedKeys`)"
+	// NamedOrGeneratedKeys is a created row's key named by its request or
+	// given by the generator, one batch mixing both.
+	NamedOrGeneratedKeys Capability = "Keys a create names or a generator gives (`quarry.ClientOrGeneratedKeys`)"
+	CreateRelations      Capability = "The pairs of a created row's many-to-many relations"
 	// CreatePolicies is a create held to its scope's policy: its rows read
 	// back with their pairs, and refused unless the policy admits each.
 	CreatePolicies Capability = "Rows the scope's policy admits, read back with their pairs (`quarry.Scope.Policy`)"
@@ -124,6 +127,12 @@ const (
 	// conflict with it, or with the key, reported alike by every provider,
 	// and its declaration checked against the catalog.
 	UniqueConstraints Capability = "Unique constraints and conflicts (`quarry.Unique`, `quarry.ErrConflict`)"
+	// LiveUniqueConstraints is a unique constraint among the live rows
+	// alone: a soft-deleted row's values free for another row, a restore
+	// that would duplicate a live row's refused, an upsert conflicting
+	// with live rows alone, and its partial index checked against the
+	// catalog.
+	LiveUniqueConstraints Capability = "Unique constraints among the live rows alone (`quarry.LiveUnique`)"
 	// References is a belongs-to's foreign key: a write naming no row of
 	// the target, or another tenant's, refused, and a hard delete of a row
 	// one names restricted, by the schema's foreign key on a SQL provider,
@@ -253,6 +262,7 @@ func capabilityTables() []capabilityTable {
 			{capability: Creates},
 			{capability: CreateBatches},
 			{capability: GeneratedKeys},
+			{capability: NamedOrGeneratedKeys},
 			{capability: CreateRelations},
 			{capability: CreatePolicies},
 			{capability: Upserts},
@@ -282,6 +292,7 @@ func capabilityTables() []capabilityTable {
 			{capability: Versions},
 			{capability: WriteLimits},
 			{capability: UniqueConstraints},
+			{capability: LiveUniqueConstraints},
 			{capability: References},
 		}...)},
 		{name: "capabilities-scopes", header: "Scope", rows: []capabilityRow{

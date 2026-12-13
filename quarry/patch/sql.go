@@ -406,7 +406,8 @@ func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResu
 	if err != nil {
 		return nil, err
 	}
-	for _, stamp := range c.stamps {
+	stamps, increments := c.written()
+	for _, stamp := range stamps {
 		var value string
 		value, err = b.stamp(stamp)
 		if err != nil {
@@ -415,7 +416,7 @@ func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResu
 		}
 		b.assignments = append(b.assignments, ColumnAssignment{Column: stamp.column, Expression: value})
 	}
-	for _, col := range c.increments {
+	for _, col := range increments {
 		b.assignments = append(b.assignments, ColumnAssignment{Column: col, Expression: d.QuoteIdent(col) + " + 1"})
 	}
 
