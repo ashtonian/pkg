@@ -136,7 +136,11 @@ func (r *declaration) stateColumns() []string {
 	}
 	columns := make([]string, 0, len(r.read))
 	for _, column := range r.read {
-		if visible[column] && !r.columnFields[column].Tags().Quarry.Server {
+		if !visible[column] {
+			continue
+		}
+		tags := r.columnFields[column].Tags()
+		if !tags.Quarry.Server {
 			columns = append(columns, column)
 		}
 	}
