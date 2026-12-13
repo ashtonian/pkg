@@ -148,6 +148,45 @@ func TestList_ReadsTheLiveRowsALiveUniqueIndexNames(t *testing.T) {
 	assert.Greater(t, manyChecks, fewChecks, "the checks of a list of every row over 10 rows and over 10,000")
 }
 
+func TestTxn_RejectedPutKeepsRowsAndIndexes(t *testing.T) {
+	ctx := t.Context()
+	db, r := badges(t, 10, quarry.Unique("badges_code_key", "code"))
+	txn, err := db.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, txn.Rollback(ctx)) })
+	scoped, err := r.In(quarrymem.Tx(txn))
+	require.NoError(t, err)
+	err = txn.Put(ctx, "badges", badgeRow("prior", "held", "earlier", nil))
+	require.NoError(t, err)
+	err = txn.Put(ctx, "badges",
+		badgeRow("extra", "free", "first", nil),
+		badgeRow("b00000", "C00001", "second", nil))
+	require.ErrorIs(t, err, quarry.ErrConflict)
+
+	check := func(phase string, resource *quarry.Resource[badge]) {
+		t.Helper()
+		scope := quarry.Scope{Tenant: badgeTenant}
+		for _, tc := range []struct {
+			filter string
+			want   []string
+		}{
+			{`{"code":"C00000"}`, []string{"b00000"}},
+			{`{"name":"n00000"}`, []string{"b00000"}},
+			{`{"code":"held"}`, []string{"prior"}},
+			{`{"code":"free"}`, []string{}},
+			{`{"name":"first"}`, []string{}},
+		} {
+			t.Run(phase+"/"+tc.filter, func(t *testing.T) {
+				ids, _ := listedBy(t, resource, quarry.ListInput{Filter: tc.filter}, scope, badgeID)
+				assert.Equal(t, tc.want, ids)
+			})
+		}
+	}
+	check("in transaction", scoped)
+	require.NoError(t, txn.Commit(ctx))
+	check("after commit", r)
+}
+
 // A list whose filter holds a foreign key's columns to values reads the
 // rows the key's index names.
 func TestList_ReadsTheRowsAForeignKeyIndexNames(t *testing.T) {

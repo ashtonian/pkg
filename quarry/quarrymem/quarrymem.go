@@ -535,8 +535,8 @@ func (t *Txn) Delete(_ context.Context, table string, keys ...quarry.Key) error 
 	return err
 }
 
-// apply runs apply, a write that checks every row before it writes any,
-// in the transaction. ErrRowLimit ends the transaction.
+// A constraint can fail after earlier rows and indexes have changed.
+// Restore the whole call unless ErrRowLimit ends the transaction.
 func (t *Txn) apply(apply func(*write) error) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -544,10 +544,14 @@ func (t *Txn) apply(apply func(*write) error) error {
 	if err != nil {
 		return err
 	}
+	saved := t.w.savepoint()
 	err = apply(t.w)
-	if errors.Is(err, ErrRowLimit) {
+	switch {
+	case errors.Is(err, ErrRowLimit):
 		t.w.abort()
 		t.settled()
+	case err != nil:
+		t.w.restore(saved)
 	}
 	return err
 }
