@@ -470,3 +470,30 @@ func TestBuildUpdate_BoundsItsTargets(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 5, plan.MaxRows)
 }
+
+func TestDefine_JSONDefaultUsesStoredKeySpelling(t *testing.T) {
+	type record struct {
+		ID     string         `json:"id" db:"id"`
+		Values map[int]string `json:"values" db:"values" quarry:"patch"`
+	}
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{"canonical", `{"1":"one"}`, ""},
+		{"alternate", `{"01":"one"}`, "does not preserve its decoded key spelling"},
+		{"collision", `{"1":"one","01":"another"}`, "both encode as"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := json.RawMessage(tc.raw)
+			_, err := quarry.Define[record]("records", quarry.ColumnType("values", core.SQLJSONB), quarry.Default("values", doc))
+			if tc.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, `Default column "values"`)
+			require.ErrorContains(t, err, tc.want)
+		})
+	}
+}
