@@ -451,6 +451,70 @@ func TestClient_RefusesWhatItCannotSend(t *testing.T) {
 	check(t, 0, len(rec.sent()), "requests sent")
 }
 
+// requestPathsPath holds paths below a request's target and what each
+// sends, or that it is refused before anything is sent; the TypeScript SDK
+// holds its request paths to the same file.
+const requestPathsPath = "../../testdata/request_paths.json"
+
+// Every path of testdata/request_paths.json is sent below Do's target as
+// the file says, or refused before anything is sent.
+func TestClient_DoSendsAPathBelowItsTargetOrRefusesIt(t *testing.T) {
+	var corpus struct {
+		Cases []struct {
+			Name    string `json:"name"`
+			Path    string `json:"path"`
+			Sent    string `json:"sent"`
+			Refused bool   `json:"refused"`
+		} `json:"cases"`
+	}
+	err := json.Unmarshal(readCorpus(t, requestPathsPath), &corpus)
+	must(t, err)
+	for _, c := range corpus.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			var paths []string
+			var mu sync.Mutex
+			srv, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				paths = append(paths, r.URL.EscapedPath())
+				mu.Unlock()
+				w.WriteHeader(http.StatusNoContent)
+			})
+			api := newAPI(t, srv, Config{BaseURL: "/v1"})
+			devices := newClient[device, device, devicePatch](t, api, "devices")
+			call := Call{Path: c.Path}
+			belowBase := api.Do(t.Context(), http.MethodPost, call, nil)
+			belowCollection := devices.Do(t.Context(), http.MethodPost, nil, call, nil)
+			belowRow := devices.Do(t.Context(), http.MethodPost, Key{"d1"}, call, nil)
+			sends := []struct {
+				target string
+				err    error
+			}{
+				{"/v1", belowBase},
+				{"/v1/devices", belowCollection},
+				{"/v1/devices/d1", belowRow},
+			}
+			var want []string
+			for _, send := range sends {
+				if c.Refused {
+					if send.err == nil {
+						t.Errorf("%s: path %q was sent", send.target, c.Path)
+					}
+					continue
+				}
+				must(t, send.err, send.target)
+				sent := send.target
+				if c.Sent != "" {
+					sent += "/" + c.Sent
+				}
+				want = append(want, sent)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			checkDeep(t, want, paths, "paths sent")
+		})
+	}
+}
+
 // A call's header fields are sent beside the ones the call sets, each
 // value as given.
 func TestClient_DoSendsTheCallsHeader(t *testing.T) {
