@@ -25,10 +25,26 @@ predicate, but safe replay and body availability still apply.
 `ErrDestinationRefused` is never retried, including with a custom predicate.
 
 Automatic replay is allowed for GET, HEAD, OPTIONS, TRACE, PUT and DELETE,
-or a request carrying `Idempotency-Key`. POST/PATCH without that key are
-sent once unless you explicitly select `WithRetryNonIdempotent`. A key is
-only safe when the server actually deduplicates it; httpx cannot make an
-arbitrary write idempotent.
+a request carrying `Idempotency-Key`, or a request whose context declares it
+replay-safe. POST/PATCH without either are sent once unless you explicitly
+select `WithRetryNonIdempotent`, which covers every request through the
+transport. A key is only safe when the server actually deduplicates it;
+httpx cannot make an arbitrary write idempotent.
+
+`WithReplaySafe(ctx)` declares one request safe to replay, for a POST whose
+repetition the server makes harmless, such as a search or list sent as a
+body because its criteria do not fit in a URL:
+
+```go
+req, err := http.NewRequestWithContext(httpx.WithReplaySafe(ctx), http.MethodPost, searchURL, body)
+```
+
+The declaration is a context value, so it holds for every request made with
+that context or one derived from it: derive it for the one request rather
+than for a whole operation. A token refresh the request starts is a request
+of its own and does not inherit it. Like a key, the declaration grants
+permission to replay; it deduplicates nothing, so a write it declares runs
+once per attempt.
 
 A request's `GetBody` supplies a fresh body per attempt. Without it, retry
 records bytes as the first attempt sends them and only replays if the whole
@@ -37,8 +53,8 @@ pipe while the transport cannot cancel it. Larger or incompletely consumed
 streams are sent once.
 
 These rules control whether httpx may replay a request; they do not verify
-the server's behavior. `WithRetryNonIdempotent` grants permission to replay
-and provides no deduplication. `WithMaxReplayBytes` bounds recording only;
+the server's behavior. `WithRetryNonIdempotent` and `WithReplaySafe` grant
+permission to replay and provide no deduplication. `WithMaxReplayBytes` bounds recording only;
 it does not limit uploads or bodies replayed through `GetBody`.
 
 Backoff is exponential with jitter above or below the computed delay, capped

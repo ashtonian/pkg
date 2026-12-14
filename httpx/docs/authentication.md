@@ -74,8 +74,10 @@ authentication, and an empty successful `Refresh` result is rejected.
 One callback runs at a time. Concurrent expiry checks and 401 responses join
 that work. Each caller waits with its own context, so a canceled waiter returns
 without blocking on the refresh callback or canceling other live waiters.
-Shared work retains the first waiter's context values, has its own configured
-timeout, and is canceled when every waiter leaves or the source closes. A later
+Shared work retains the first waiter's context values, except a
+[`WithReplaySafe`](resilience.md#retries) declaration, since the refresh is a
+request of its own; it has its own configured timeout, and is canceled when
+every waiter leaves or the source closes. A later
 caller waits for an abandoned callback to finish before starting another.
 The callback and `WithOnRefresh` observer must not call back into their source.
 
