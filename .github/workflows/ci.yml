@@ -186,6 +186,7 @@ jobs:
               "quarry/testdata/request_paths.json": ["./quarry/client/quarryclient"],
               "quarry/testdata/schema_document.json": ["./quarry/client"],
               "quarry/testdata/expand_conformance.json": ["./quarry/client"],
+              "quarry/testdata/no_rows_conformance.json": ["./quarry/client"],
               "quarry/testdata/client_requests.json": ["./quarry/client", "./quarry/quarrypgx", "./quarry/quarrysql"],
               "quarry/core/code.go": ["./quarry/client"],
               "quarry/go.mod": ["./quarry/quarrygen"],

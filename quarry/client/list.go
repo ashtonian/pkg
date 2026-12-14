@@ -2,7 +2,6 @@ package client
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -62,8 +61,9 @@ type ListParams[T any] struct {
 	PageSize int
 	// NoRows asks for no rows, only the facets and the total
 	// (page_size=0), so the server reads no page. It needs Facets or
-	// IncludeTotal, and a PageSize, Cursor, Sort, Include, Fields or Expand
-	// beside it is E2067, since each shapes rows.
+	// IncludeTotal, and a PageSize, Cursor, Sort, Include, Fields, Expand or
+	// ExpandFields beside it shapes rows: Values and Body refuse each as the
+	// server does, with E2067 naming the parameter.
 	NoRows bool
 	// IncludeTotal asks for the number of matching rows, counted
 	// (TotalExact) or, on a large population, the database's estimate
@@ -98,21 +98,59 @@ type ListParams[T any] struct {
 	ExpandFields map[string][]string
 }
 
-// ErrRowsAndNoRows is a ListParams that sets NoRows beside a PageSize: it
-// asks for rows and for none.
-var ErrRowsAndNoRows = errors.New("client: a list for no rows has no page size")
+// checkNoRows refuses a list for no rows (NoRows) as quarry's list
+// parsing does: beside a parameter that shapes rows, naming the first in
+// the server's order, or asking for neither facets nor a total. A name
+// list names something when either transport sends it (wireNames).
+func (p ListParams[T]) checkNoRows() error {
+	if !p.NoRows {
+		return nil
+	}
+	shaping := []struct {
+		name  string
+		named bool
+	}{
+		{paramPageSize, p.PageSize != 0},
+		{paramCursor, p.Cursor != ""},
+		{paramSort, p.Sort.String() != ""},
+		{paramInclude, wireNames(p.Include) != nil},
+		{paramFields, wireNames(p.Fields) != nil},
+		{paramExpand, wireNames(p.Expand) != nil || len(expandMasks(p.ExpandFields)) > 0},
+	}
+	for _, param := range shaping {
+		if param.named {
+			refused := noRowsError(param.name, fmt.Sprintf("page_size=0 asks for no rows, and %s shapes rows", param.name))
+			return refused
+		}
+	}
+	facets := wireNames(p.Facets)
+	if facets == nil && p.IncludeTotal == "" {
+		refused := noRowsError(paramPageSize, "page_size=0 asks for no rows, and needs facets or include_total to answer anything")
+		return refused
+	}
+	return nil
+}
+
+// noRowsError is the server's refusal of a list for no rows, naming
+// param, as it answers it.
+func noRowsError(param, message string) *Error {
+	refused := &Error{Code: CodeInvalidListParam, Message: message, Details: map[string]any{"parameter": param}}
+	return refused
+}
 
 // Values encodes p as query parameters. It fails with the filter's error
-// (Cond.Err), and with ErrRowsAndNoRows.
+// (Cond.Err), and with the *Error the server answers a list for no rows it
+// refuses (NoRows).
 func (p ListParams[T]) Values() (url.Values, error) {
-	if p.NoRows && p.PageSize != 0 {
-		return nil, ErrRowsAndNoRows
+	err := p.checkNoRows()
+	if err != nil {
+		return nil, err
 	}
 	q := url.Values{}
 	if !p.Filter.IsZero() {
-		doc, err := json.Marshal(p.Filter)
-		if err != nil {
-			err = fmt.Errorf("client: encode filter: %w", err)
+		doc, filterErr := json.Marshal(p.Filter)
+		if filterErr != nil {
+			err = fmt.Errorf("client: encode filter: %w", filterErr)
 			return nil, err
 		}
 		q.Set(paramFilter, string(doc))
@@ -144,8 +182,9 @@ func (p ListParams[T]) Values() (url.Values, error) {
 // (fields[relation]); zero members are left out, and NoRows is page_size
 // 0. It fails as Values does.
 func (p ListParams[T]) Body() ([]byte, error) {
-	if p.NoRows && p.PageSize != 0 {
-		return nil, ErrRowsAndNoRows
+	err := p.checkNoRows()
+	if err != nil {
+		return nil, err
 	}
 	var b struct {
 		Filter         json.RawMessage `json:"filter,omitempty"`
@@ -161,12 +200,12 @@ func (p ListParams[T]) Body() ([]byte, error) {
 		Expand         []string        `json:"expand,omitempty"`
 	}
 	if !p.Filter.IsZero() {
-		doc, err := json.Marshal(p.Filter)
-		if err != nil {
-			err = fmt.Errorf("client: encode filter: %w", err)
+		filterDoc, filterErr := json.Marshal(p.Filter)
+		if filterErr != nil {
+			err = fmt.Errorf("client: encode filter: %w", filterErr)
 			return nil, err
 		}
-		b.Filter = doc
+		b.Filter = filterDoc
 	}
 	b.Sort, b.Cursor = p.Sort.String(), p.Cursor
 	if p.PageSize != 0 || p.NoRows {
@@ -176,7 +215,8 @@ func (p ListParams[T]) Body() ([]byte, error) {
 	b.IncludeTotal, b.IncludeDeleted, b.Search = p.IncludeTotal, p.IncludeDeleted, p.Search
 	b.Facets, b.Include, b.Fields, b.Expand = wireNames(p.Facets), wireNames(p.Include), wireNames(p.Fields), wireNames(p.Expand)
 	doc, err := json.Marshal(b)
-	if err != nil || len(p.ExpandFields) == 0 {
+	masks := expandMasks(p.ExpandFields)
+	if err != nil || len(masks) == 0 {
 		return doc, err
 	}
 	// A mask's member is named by its relation, so it has no struct field.
@@ -186,13 +226,10 @@ func (p ListParams[T]) Body() ([]byte, error) {
 		err = fmt.Errorf("client: encode list body: %w", err)
 		return nil, err
 	}
-	for relation, fields := range p.ExpandFields {
-		if len(fields) == 0 {
-			continue
-		}
-		mask, err := json.Marshal(wireNames(fields))
-		if err != nil {
-			err = fmt.Errorf("client: encode fields of %s: %w", relation, err)
+	for relation, fields := range masks {
+		mask, maskErr := json.Marshal(fields)
+		if maskErr != nil {
+			err = fmt.Errorf("client: encode fields of %s: %w", relation, maskErr)
 			return nil, err
 		}
 		members[expandFieldsParam(relation)] = mask
@@ -201,16 +238,31 @@ func (p ListParams[T]) Body() ([]byte, error) {
 	return body, marshalErr
 }
 
-// wireNames are names as either transport carries them: each element split
-// at its commas, as the server splits a query's value, so Body names what
-// Values' query names and the transport a client picks by URL length
-// never changes the request.
+// wireNames are names as either transport carries them: the query's value,
+// the elements joined by commas, split at its commas as the server splits
+// it, so Body names what Values' query names and the transport a client
+// picks by URL length never changes the request. Names that join to
+// nothing are nil: neither transport sends them.
 func wireNames(names []string) []string {
-	var out []string
-	for _, name := range names {
-		out = append(out, strings.Split(name, ",")...)
+	joined := strings.Join(names, ",")
+	if joined == "" {
+		return nil
 	}
-	return out
+	split := strings.Split(joined, ",")
+	return split
+}
+
+// expandMasks are the expanded relations' masks either transport sends, by
+// relation: those whose names are sent (wireNames).
+func expandMasks(masks map[string][]string) map[string][]string {
+	sent := map[string][]string{}
+	for relation, fields := range masks {
+		names := wireNames(fields)
+		if names != nil {
+			sent[relation] = names
+		}
+	}
+	return sent
 }
 
 func setNonEmpty(q url.Values, name, value string) {

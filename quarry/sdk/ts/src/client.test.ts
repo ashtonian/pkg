@@ -7,7 +7,7 @@ import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { type Client, createClient } from "./client.js";
 // ApiError and the problem types come through the package's public entry points.
 import { ApiError, NonFiniteNumberError, ResponseError, SchemaResourceError, SchemaValidationError, SchemaVersionError, UnencodableValueError } from "./core/index.js";
-import type { FacetResult, IncludeTotal, ListResult, PageInfo } from "./filter/types.js";
+import type { FacetResult, IncludeTotal, ListOptions, ListResult, PageInfo } from "./filter/types.js";
 import type { FieldError, Problem } from "./index.js";
 import type { PatchInput, PatchResult } from "./patch/types.js";
 import type { CreateResult } from "./rows.js";
@@ -308,12 +308,74 @@ describe("list transport", () => {
     expect(server.calls[1]?.url.searchParams.getAll("id[]")).toEqual(["a", "b"]);
   });
 
-  it("refuses a list for no rows with a page size before sending", async () => {
+  // testdata/no_rows_conformance.json is the server's verdict on lists for
+  // no rows beside each list parameter (Go TestEmitNoRowsConformance), and
+  // quarry/client's ListParams refuses by it too.
+  interface NoRowsCase {
+    name: string;
+    no_rows?: boolean;
+    page_size?: number;
+    cursor?: string;
+    sort?: string;
+    include?: string[];
+    fields?: string[];
+    expand?: string[];
+    expand_fields?: Record<string, string[]>;
+    facets?: string[];
+    include_total?: IncludeTotal;
+    error?: { code: string; message: string; parameter: string };
+  }
+  const noRowsCases = (JSON.parse(readFileSync(new URL("../../../testdata/no_rows_conformance.json", import.meta.url), "utf8")) as { cases: NoRowsCase[] }).cases;
+
+  it.each(noRowsCases)("refuses a list for no rows as the server does, on either transport: $name", async (c) => {
+    const opts: ListOptions<WireItem> = {};
+    if (c.no_rows) opts.noRows = true;
+    if (c.page_size) opts.pageSize = c.page_size;
+    if (c.cursor) opts.cursor = c.cursor;
+    if (c.sort) opts.sort = c.sort;
+    if (c.include) opts.include = c.include;
+    if (c.fields) opts.fields = c.fields;
+    if (c.expand) opts.expand = c.expand;
+    if (c.expand_fields) opts.expandFields = c.expand_fields;
+    if (c.facets) opts.facets = c.facets;
+    if (c.include_total) opts.includeTotal = c.include_total;
+    const server = fakeServer((call) => json(isNoRows(call) ? noRows() : page(0)));
+    const items = client(server.fetch).resource<WireItem>("items", { schema: "wire_items" });
+    const sends = [() => items.list(opts), () => items.list(opts, { method: "POST" })];
+    for (const send of sends) {
+      if (c.error) {
+        await expect(send()).rejects.toMatchObject({ name: "SchemaValidationError", code: c.error.code, field: c.error.parameter, detail: c.error.message });
+        continue;
+      }
+      await send();
+    }
+    expect(server.calls).toHaveLength(c.error ? 0 : sends.length);
+  });
+
+  // The rule needs no schema, so a validating client refuses before it
+  // fetches one.
+  it("refuses facets of no field as a list for no rows asking for nothing, validation on or off", async () => {
+    const server = fakeServer(() => json(noRows()));
+    const refusal = { code: "E2067", field: "page_size", detail: "page_size=0 asks for no rows, and needs facets or include_total to answer anything" };
+    for (const validating of [false, true]) {
+      const items = client(server.fetch, validating).resource<WireItem>("items", { schema: "wire_items" });
+      await expect(items.facets([])).rejects.toMatchObject(refusal);
+      await expect(items.facets(["" as "name"])).rejects.toMatchObject(refusal);
+      await expect(items.list({ noRows: true })).rejects.toMatchObject(refusal);
+    }
+    expect(server.calls).toHaveLength(0);
+  });
+
+  // A name list whose names join to nothing is sent on neither transport,
+  // so beside noRows it shapes no rows.
+  it("sends no name list whose names join to nothing, on either transport", async () => {
     const server = fakeServer(() => json(noRows()));
     const items = client(server.fetch).resource<WireItem>("items", { schema: "wire_items" });
-    await expect(items.list({ noRows: true, pageSize: 5, includeTotal: "exact" })).rejects.toBeInstanceOf(RangeError);
-    await items.list({ noRows: true, includeTotal: "exact" });
-    expect(server.calls.map((c) => c.url.searchParams.get(p("ParamPageSize")))).toEqual(["0"]);
+    const blank: ListOptions<WireItem> = { noRows: true, includeTotal: "exact", include: [""] as never, fields: [""], expand: [""], expandFields: { parts: [""] }, facets: [""] as never };
+    await items.list(blank);
+    await items.list(blank, { method: "POST" });
+    expect(server.calls[0]?.url.search).toBe("?page_size=0&include_total=exact");
+    expect(server.calls[1]?.body).toEqual({ page_size: 0, include_total: "exact" });
   });
 
   // The Go side (TestFilterConformance_ThroughBothListTransports) holds that

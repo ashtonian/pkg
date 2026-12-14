@@ -79,10 +79,36 @@ function encodeSort<T>(sort: SortField<T>[] | string): string {
 // Query parameters the server's list handler reads (filter.Param*). Zero
 // members (an empty sort or name list, page size 0) are left out, so the
 // server applies its defaults, as the Go client does.
-// checkRows throws when opts asks for rows and for none.
+// sendsNames reports whether either transport sends names: whether they
+// join to any text (wireNames).
+function sendsNames(names: readonly string[] | undefined): names is readonly string[] {
+  return names !== undefined && wireNames(names).length > 0;
+}
+
+// checkRows throws the server's refusal of a list for no rows before
+// anything is sent (Go quarry's checkNoRows, client.ListParams): beside a
+// member that shapes rows, the first in the server's order, then one
+// asking for neither facets nor a total. It needs no schema, so it holds
+// whatever validateBeforeSend; testdata/no_rows_conformance.json holds it
+// to the server's verdict.
 function checkRows<T>(opts: ListOptions<T>): void {
-  if (opts.noRows && opts.pageSize) {
-    throw new RangeError(`a list for no rows (noRows) has no pageSize, got ${String(opts.pageSize)}`);
+  if (!opts.noRows) return;
+  const sort = opts.sort === undefined ? "" : encodeSort(opts.sort);
+  const shaping: [string, boolean][] = [
+    ["page_size", Boolean(opts.pageSize)],
+    ["cursor", Boolean(opts.cursor)],
+    ["sort", sort !== ""],
+    ["include", sendsNames(opts.include)],
+    ["fields", sendsNames(opts.fields)],
+    ["expand", sendsNames(opts.expand) || expandMasks(opts).length > 0],
+  ];
+  for (const [param, named] of shaping) {
+    if (named) {
+      throw new SchemaValidationError(param, Code.InvalidListParam, `page_size=0 asks for no rows, and ${param} shapes rows`);
+    }
+  }
+  if (!sendsNames(opts.facets) && !opts.includeTotal) {
+    throw new SchemaValidationError("page_size", Code.InvalidListParam, "page_size=0 asks for no rows, and needs facets or include_total to answer anything");
   }
 }
 
@@ -113,7 +139,7 @@ function buildListQuery<T>(opts: ListOptions<T>, filter: Encoded<unknown> | unde
   if (opts.search) {
     params.set("search", opts.search);
   }
-  if (opts.facets && opts.facets.length > 0) {
+  if (sendsNames(opts.facets)) {
     params.set("facets", opts.facets.join(","));
   }
   for (const [param, names] of projectionParams(opts)) {
@@ -133,16 +159,17 @@ interface Projection {
 
 // projectionParams are p's parameters (Go filter.ParamInclude, ParamFields,
 // ParamExpand and ExpandFieldsParam), each with the names it lists: those
-// that name one, so the server applies its defaults to the others.
+// either transport sends (sendsNames), so the server applies its defaults
+// to the others.
 function projectionParams(p: Projection): [string, readonly string[]][] {
   const params: [string, readonly string[]][] = [];
-  if (p.include && p.include.length > 0) {
+  if (sendsNames(p.include)) {
     params.push(["include", p.include]);
   }
-  if (p.fields && p.fields.length > 0) {
+  if (sendsNames(p.fields)) {
     params.push(["fields", p.fields]);
   }
-  if (p.expand && p.expand.length > 0) {
+  if (sendsNames(p.expand)) {
     params.push(["expand", p.expand]);
   }
   for (const [relation, fields] of expandMasks(p)) {
@@ -167,13 +194,13 @@ function expandFieldsParam(relation: string): string {
 }
 
 // expandMasks are the expanded relations' masks a request sends: those
-// naming a field, as the other name lists are sent only when they do.
+// either transport sends (sendsNames), as for the other name lists.
 function expandMasks(p: Projection): [string, readonly string[]][] {
   // The names by relation, as the wire carries them whatever X types them by.
   const masks: Readonly<Record<string, readonly string[] | undefined>> = p.expandFields ?? {};
   const sent: [string, readonly string[]][] = [];
   for (const [relation, fields] of Object.entries(masks)) {
-    if (fields !== undefined && fields.length > 0) sent.push([relation, fields]);
+    if (sendsNames(fields)) sent.push([relation, fields]);
   }
   return sent;
 }
@@ -193,7 +220,7 @@ function buildListBody<T>(opts: ListOptions<T>, filter: Encoded<unknown> | undef
   if (opts.includeTotal) body["include_total"] = opts.includeTotal;
   if (opts.includeDeleted) body["include_deleted"] = true;
   if (opts.search) body["search"] = opts.search;
-  if (opts.facets && opts.facets.length > 0) body["facets"] = wireNames(opts.facets);
+  if (sendsNames(opts.facets)) body["facets"] = wireNames(opts.facets);
   for (const [param, names] of projectionParams(opts)) body[param] = wireNames(names);
   return body;
 }
@@ -1411,6 +1438,7 @@ export function createClient(cfg: ClientConfig): Client {
       async function facets(fields: FacetableField<C>[], opts: FacetOptions<C> = {}, reqOpts?: RequestOptions): Promise<FacetResult> {
         const filter = encodeFilter(opts.filter);
         const listOpts: ListOptions<C> = { facets: fields, noRows: true };
+        checkRows(listOpts);
         if (opts.search !== undefined) listOpts.search = opts.search;
         if (validate) {
           await validated((reads) => validateRequest(name, listOpts, filter, reqOpts, reads), reqOpts?.signal);
