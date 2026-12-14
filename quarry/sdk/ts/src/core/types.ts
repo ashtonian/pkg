@@ -131,7 +131,9 @@ export interface ResourceSendOptions<K extends ResourceKey = KeyValue, B = unkno
   key?: K;
   /** A path below the collection, or below the row `key` names: one or more
    *  segments, sent as given, so escape a dynamic one with
-   *  `encodeURIComponent`. Slashes at either end are ignored. */
+   *  `encodeURIComponent`, which leaves `.` and `..` as they are. Slashes at
+   *  either end are ignored; a path {@link Client.request} refuses is a
+   *  `RangeError` before sending. */
   path?: string;
 }
 

@@ -821,6 +821,45 @@ describe("request", () => {
     expect(server.calls).toHaveLength(1);
   });
 
+  // testdata/request_paths.json holds paths below a request's target and
+  // what each sends, or that it is refused before anything is sent. Go's
+  // quarryclient holds Call.Path to the same file.
+  interface RequestPathCase {
+    name: string;
+    path: string;
+    sent?: string;
+    refused?: boolean;
+  }
+  const requestPaths = (JSON.parse(readFileSync(new URL("../../../testdata/request_paths.json", import.meta.url), "utf8")) as { cases: RequestPathCase[] }).cases;
+
+  it.each(requestPaths)("sends a path below its target, or refuses it: $name", async ({ path, sent, refused }) => {
+    const server = fakeServer(() => json({}));
+    const c = createClient({ baseURL: "https://api.test/v1", fetch: server.fetch });
+    const forms = [
+      { call: () => c.request("POST", path), target: "https://api.test/v1" },
+      { call: () => c.resource<WireItem>("items").request("POST", { path }), target: "https://api.test/v1/items" },
+      { call: () => c.resource<WireItem>("items").request("POST", { key: "a", path }), target: "https://api.test/v1/items/a" },
+    ];
+    for (const form of forms) {
+      if (refused) {
+        await expect(form.call()).rejects.toBeInstanceOf(RangeError);
+        continue;
+      }
+      await form.call();
+      expect(server.calls.at(-1)?.url.href).toBe(sent === "" ? form.target : `${form.target}/${sent ?? ""}`);
+    }
+    expect(server.calls).toHaveLength(refused ? 0 : forms.length);
+  });
+
+  it("refuses a resource path or schema prefix no request path may be", () => {
+    const c = createClient({ baseURL: "https://api.test/v1", fetch: fakeServer(() => json({})).fetch });
+    expect(() => c.resource("items/../admin")).toThrow(RangeError);
+    expect(() => c.resource("items?x=1")).toThrow(RangeError);
+    expect(() => c.resource("shop/%2e%2e")).toThrow(RangeError);
+    expect(() => createClient({ baseURL: "https://api.test", schemaPrefix: "meta/../x" })).toThrow(RangeError);
+    expect(() => createClient({ baseURL: "https://api.test", schemaPrefix: "meta\tx" })).toThrow(RangeError);
+  });
+
   it("sends a call's headers over the client's", async () => {
     const server = fakeServer(() => json({}));
     const c = createClient({ baseURL: "https://api.test", fetch: server.fetch, headers: { Authorization: "Bearer t" } });

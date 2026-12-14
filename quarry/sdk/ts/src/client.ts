@@ -204,6 +204,59 @@ function trimSlashes(s: string): string {
   return s.replace(/^\/+|\/+$/g, "");
 }
 
+// A "%" that is not the start of an escaped byte, which percent-decoding
+// refuses.
+const MALFORMED_ESCAPE = /%(?![0-9a-fA-F]{2})/;
+
+// controlCharacter is the first ASCII control character in s, which URL
+// parsing strips or refuses, or undefined.
+function controlCharacter(s: string): string | undefined {
+  for (const c of s) {
+    const code = c.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f) return c;
+  }
+  return undefined;
+}
+
+// isDotSegment reports whether URL parsing resolves segment as "." or "..":
+// either spelt with dots or with their escape, %2e, in any case.
+function isDotSegment(segment: string): boolean {
+  const dots = segment.replace(/%2e/gi, ".");
+  return dots === "." || dots === "..";
+}
+
+// pathBelow is p, a path below a URL the client builds (named by what in
+// its refusals), as escaped path text without the slashes at either end,
+// as Go quarryclient's pathBelow takes one. A query or fragment would
+// change the URL's structure, and a "." or ".." segment, escaped or not,
+// which URL parsing resolves, its target: "items/../admin" is "/admin". A
+// control character and a "%" that escapes no byte are refused rather than
+// left to the URL parser.
+function pathBelow(p: string, what: string): string {
+  const trimmed = trimSlashes(p);
+  if (trimmed === "") return "";
+  const refuse = (reason: string) => new RangeError(`${what} ${JSON.stringify(p)} ${reason}`);
+  if (trimmed.includes("?") || trimmed.includes("#")) {
+    throw refuse("holds a query or fragment; send parameters in query");
+  }
+  const control = controlCharacter(trimmed);
+  if (control !== undefined) {
+    throw refuse(`holds the control character ${JSON.stringify(control)}; escape it`);
+  }
+  for (const segment of trimmed.split("/")) {
+    if (segment === "") {
+      throw refuse("has an empty segment");
+    }
+    if (isDotSegment(segment)) {
+      throw refuse(`has the segment ${JSON.stringify(segment)}, which URL parsing resolves to another path`);
+    }
+    if (MALFORMED_ESCAPE.test(segment)) {
+      throw refuse(`has the segment ${JSON.stringify(segment)}, whose "%" escapes no byte`);
+    }
+  }
+  return trimmed;
+}
+
 // joinURL joins a base URL and path segments with exactly one slash between
 // each, leaving out empty segments.
 function joinURL(base: string, ...segments: string[]): string {
@@ -539,7 +592,8 @@ export interface ClientConfig {
    *  `{schemaPrefix}/schemas/{resource}` and `{schemaPrefix}/schemas`.
    *  Unset, they are beside the collections, `{baseURL}/schemas/{resource}`,
    *  where quarry's example server mounts them. Leading and trailing
-   *  slashes are ignored. */
+   *  slashes are ignored; a prefix {@link Client.request} would refuse as a
+   *  path throws a `RangeError` from `createClient`. */
   schemaPrefix?: string;
   /** Validate filters, sorts, and patches against the server schema before sending. */
   validateBeforeSend?: boolean;
@@ -768,7 +822,8 @@ export interface Client {
   /** Create a typed resource handle for a collection path below `baseURL`;
    *  `K` is its rows' key type and `C` the declaration of its
    *  capabilities, the row type unless given ({@link Resource}). An empty
-   *  path throws a `RangeError`. */
+   *  path, or one {@link Client.request} would refuse, throws a
+   *  `RangeError`. */
   resource<T, K extends ResourceKey = KeyValue, C = T>(this: void, path: string, opts?: ResourceOptions): Resource<T, K, C>;
 
   /** Fetch schemas for all registered resources. Populates the schema
@@ -788,7 +843,11 @@ export interface Client {
   /**
    * Send `method` to `path` below `baseURL` (slashes at either end ignored,
    * dynamic segments escaped by the caller) for a route the server serves
-   * beside quarry's, any a generated SDK binds.
+   * beside quarry's, any a generated SDK binds. A path with a query or
+   * fragment, an empty segment, a `.` or `..` segment spelt with dots or
+   * escaped (`%2e`), which URL parsing resolves to another path, a control
+   * character or a `%` that escapes no byte throws `RangeError` before
+   * sending.
    * The request takes the client's headers, timeout and `fetch`; its body is
    * encoded as every payload is, refusing a value JSON would write as null before
    * anything is sent; a non-2xx is an {@link ApiError} read as the resource
@@ -816,7 +875,7 @@ export interface Client {
  */
 export function createClient(cfg: ClientConfig): Client {
   const fetchFn = cfg.fetch ?? globalThis.fetch;
-  const schemaPrefix = trimSlashes(cfg.schemaPrefix ?? "");
+  const schemaPrefix = pathBelow(cfg.schemaPrefix ?? "", "schemaPrefix");
   const validate = cfg.validateBeforeSend ?? false;
   const timeoutMs = cfg.timeout ?? 30_000;
   const maxURLLength = cfg.maxURLLength;
@@ -1144,7 +1203,7 @@ export function createClient(cfg: ClientConfig): Client {
 
   return {
     resource<T, K extends ResourceKey = KeyValue, C = T>(path: string, resourceOpts: ResourceOptions = {}): Resource<T, K, C> {
-      const collection = trimSlashes(path);
+      const collection = pathBelow(path, "resource path");
       if (collection === "") {
         throw new RangeError(`resource path must name a collection, got ${JSON.stringify(path)}`);
       }
@@ -1363,7 +1422,8 @@ export function createClient(cfg: ClientConfig): Client {
       // or off, it sends the same request.
       async function request<R = unknown, B = unknown>(method: string, opts: ResourceSendOptions<K, B, R> = {}, reqOpts?: RequestOptions): Promise<R> {
         const item = opts.key === undefined ? "" : itemPath(keyValues(opts.key));
-        return sendRequest(method, joinURL(collectionURL, item, opts.path ?? ""), opts, reqOpts);
+        const below = pathBelow(opts.path ?? "", "request path");
+        return sendRequest(method, joinURL(collectionURL, item, below), opts, reqOpts);
       }
 
       return { list, listAll, get, create, createMany, replace, patch, patchMany, delete: deleteRow, deleteMany, restore, facets, schema, validator, request };
@@ -1393,7 +1453,7 @@ export function createClient(cfg: ClientConfig): Client {
     },
 
     async request<R = unknown, B = unknown>(method: string, path: string, opts: SendOptions<B, R> = {}, reqOpts?: RequestOptions): Promise<R> {
-      return sendRequest(method, joinURL(cfg.baseURL, path), opts, reqOpts);
+      return sendRequest(method, joinURL(cfg.baseURL, pathBelow(path, "request path")), opts, reqOpts);
     },
   };
 }

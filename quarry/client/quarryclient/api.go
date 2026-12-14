@@ -105,9 +105,12 @@ func baseURL(text string) (string, error) {
 
 // pathBelow is a path below the base URL, as escaped path text, without the
 // slashes at either end. A query or fragment would change the URL's
-// structure, and a "." or ".." segment, which URL parsing drops, its target.
-// A control character, which URL parsing refuses, would fail every request
-// at the transport instead of here.
+// structure, and a "." or ".." segment, spelt with dots or their escape
+// (%2e), its target: URL parsing in a proxy, a server's router or a
+// browser resolves either. A control character, which URL parsing
+// refuses, would fail every request at the transport instead of here. The
+// TypeScript SDK refuses the same paths, and both are held to quarry's
+// testdata/request_paths.json.
 func pathBelow(p string) (string, error) {
 	trimmed := strings.Trim(p, "/")
 	if trimmed == "" {
@@ -123,17 +126,17 @@ func pathBelow(p string) (string, error) {
 		return "", err
 	}
 	for segment := range strings.SplitSeq(trimmed, "/") {
-		switch segment {
-		case "":
+		if segment == "" {
 			err := errors.New("a path has no empty segment")
 			return "", err
-		case ".", "..":
-			err := fmt.Errorf("a path has no %q segment", segment)
-			return "", err
 		}
-		_, err := url.PathUnescape(segment)
+		unescaped, err := url.PathUnescape(segment)
 		if err != nil {
 			err = fmt.Errorf("segment %q: %w", segment, err)
+			return "", err
+		}
+		if unescaped == "." || unescaped == ".." {
+			err = fmt.Errorf("a path has no %q segment", segment)
 			return "", err
 		}
 	}
@@ -361,9 +364,10 @@ func (a *API) Schemas(ctx context.Context) (client.SchemaList, error) {
 // application serves beside them.
 type Call struct {
 	// Path is below the call's target (the base URL, a collection or a row),
-	// sent as given: escape a dynamic segment of it with url.PathEscape.
-	// Slashes at either end are ignored; a query, a fragment and "." or
-	// ".." segments are refused.
+	// sent as given: escape a dynamic segment of it with url.PathEscape,
+	// which leaves "." and ".." as they are. Slashes at either end are
+	// ignored; a query, a fragment, an empty segment and a "." or ".."
+	// segment, spelt with dots or escaped (%2e), are refused.
 	Path string
 	// Query is the request's query string.
 	Query url.Values
