@@ -100,7 +100,8 @@ const DefaultMaxKeys = 10_000
 type DigestOption func(*digestConfig)
 
 type digestConfig struct {
-	maxKeys int
+	maxKeys       int
+	excludeServer bool
 }
 
 // WithMaxKeys caps the related keys of each Writable relation Digest
@@ -112,23 +113,36 @@ func WithMaxKeys(n int) DigestOption {
 	return withMaxKeys
 }
 
+// ExcludeServerFields leaves the fields tagged quarry:"server" out of the
+// digest, so a change confined to them keeps the row's tag. Use it only
+// where the responses the tag names leave those fields out: quarry/exchange
+// sends them, so behind its routes a client revalidating after such a
+// change gets 304 for a body that changed, and a write under that tag's
+// If-Match passes.
+func ExcludeServerFields() DigestOption {
+	exclude := func(c *digestConfig) { c.excludeServer = true }
+	return exclude
+}
+
 // DigestTagger tags a row with a digest of its state.
 type DigestTagger[T any] struct {
 	res       *quarry.Resource[T]
 	relations []string
 	reads     []quarry.GetOption
+	state     []quarry.StateOption
 }
 
 // Digest is the tagger naming a row's state by a digest of it: SHA-256,
 // cut to 128 bits and written in unpadded base64url, of every column a get
-// answers, server fields included, each as the column holds it
-// (quarry.Resource.AppendState), and of the related keys of each Writable
-// many-to-many relation the scope may relate, sorted. It reads those keys
-// beside the row (quarry.IncludeKeys), at most WithMaxKeys a relation; a
-// row relating more has no tag (exchange.ErrNoTag). Two reads of one state
-// name it alike on every provider. The encoding the digest covers may
-// change in any release, which changes every tag once. It reads a Writable
-// relation clients may not include as well; one IncludeKeys cannot read
+// answers, server fields included unless ExcludeServerFields, each as the
+// column holds it (quarry.Resource.AppendState), and of the related keys
+// of each Writable many-to-many relation the scope may relate, sorted. It
+// reads those keys beside the row (quarry.IncludeKeys), at most
+// WithMaxKeys a relation; a row relating more has no tag
+// (exchange.ErrNoTag). Two reads of one state name it alike on every
+// provider. The encoding the digest covers may change in any release,
+// which changes every tag once. It reads a Writable relation clients may
+// not include as well; one IncludeKeys cannot read
 // (quarry.Resource.CheckIncludeKeys) is refused.
 func Digest[T any](res *quarry.Resource[T], opts ...DigestOption) (*DigestTagger[T], error) {
 	if res == nil {
@@ -150,6 +164,9 @@ func Digest[T any](res *quarry.Resource[T], opts ...DigestOption) (*DigestTagger
 		return nil, err
 	}
 	tagger := &DigestTagger[T]{res: res, relations: relations}
+	if cfg.excludeServer {
+		tagger.state = []quarry.StateOption{quarry.OmitServerFields()}
+	}
 	if len(relations) > 0 {
 		tagger.reads = []quarry.GetOption{quarry.IncludeKeys(cfg.maxKeys, relations...)}
 	}
@@ -164,7 +181,7 @@ const digestBytes = 16
 
 // Tag is the digest of row's state.
 func (d *DigestTagger[T]) Tag(row quarry.Row[T]) (string, error) {
-	state, err := d.res.AppendState(nil, row.Item)
+	state, err := d.res.AppendState(nil, row.Item, d.state...)
 	if err != nil {
 		return "", err
 	}
