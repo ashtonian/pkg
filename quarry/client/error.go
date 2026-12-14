@@ -107,9 +107,8 @@ type ErrorResponse struct {
 	// makes its body a problem document whatever its members.
 	ContentType string
 	// URL is the URL that answered, which a problem's relative type and
-	// instance resolve against; empty leaves them as sent. Leave its query
-	// out: a query or fragment reference resolved against it keeps that
-	// query, and a type so resolved is the Code.
+	// instance resolve against without its credentials, query and
+	// fragment; empty leaves them as sent.
 	URL  string
 	Body []byte
 }
