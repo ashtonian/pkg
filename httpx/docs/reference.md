@@ -258,7 +258,7 @@ With the `Chain` API, pass `WithRetryHook` / `WithCacheHook` explicitly: only `N
 |--------|------|---------|-------------|
 | `WithMaxResponseBytes(n)` | `int64` | `DefaultMaxResponseBytes` (10 MiB) | Largest body `Get` / `Post` / `Put` / `Patch` / `Do` / `DecodeResponse` / `DecodeProblem` read; must be >= 1 |
 | `WithProblemErrors()` | — | off | Typed request helpers return `*Problem` for accepted non-2xx problem responses; HEAD and other media types retain default behavior |
-| `WithProblemMediaTypes(types...)` | `...string` | `application/problem+json` always accepted | Additional exact JSON media types for problem decoding; no wildcards or parameters; does not itself enable typed problem errors |
+| `WithProblemMediaTypes(types...)` | `...string` | `application/problem+json` always accepted | Additional exact JSON media types for problem decoding; no wildcards or parameters; does not itself enable typed problem errors. A `+json` type is a problem type; an `application/json` document is a problem only when its `type` is an absolute URI or its `title` is a string beside an integer HTTP `status`, else `ErrNotProblem` with the body replayable |
 | `WithResponseCodecs(codecs...)` | `...Codec` | every registered codec | The codecs a typed request helper advertises in its automatic `Accept`, in this order, and may decode a success with; other media types return `ErrNoCodec`. Repeated options add; empty, nil or duplicate media types are `ErrInvalidConfig`. `DecodeResponse` and `DecodeProblem` ignore it |
 
 By default, typed request helpers decode only 2xx representations; non-2xx responses, HEAD, 204 and 205 return zero `T`, the live response and a nil error. `DecodeResponse` instead decodes the supplied body with the supplied codec regardless of status or content type; the caller chooses when to call it. A larger body returns `ErrResponseTooLarge` and the response still reads the whole body (close it). After decoding, `resp.Body` holds the bytes read; after a body read error the helper returns the response with that error, and `resp.Body` replays the bytes received before failing the same way. `T` decodes through a `*T`, as `DecodeResponse(resp, codec, &v)` does: JSON `null` leaves a pointer `T` nil, and the protobuf codec allocates the message for `Do[*pb.Msg]`. Response media types match case-insensitively, ignoring parameters. The automatic `Accept` is set on a copy of the request, never on the caller's. `Post` / `Put` / `Patch` encode a non-`io.Reader` body as JSON.
@@ -300,7 +300,7 @@ httpx defines sentinels, not E-codes; match them with `errors.Is`.
 | `ErrTokenSourceClosed` | a closed token source | Stop using the source or construct an owned replacement |
 | `ErrCacheCapacity` | `MemoryCache.Set` | Increase the deliberate storage limit or reduce entry size |
 | `ErrCacheDisabled` | cache observer after uncertain storage mutation | Repair and purge/switch the durable namespace before replacing the transport |
-| `ErrNotProblem` | `DecodeProblem` | Inspect the untouched body using the API's own error format |
+| `ErrNotProblem` | `DecodeProblem` | Inspect the body using the API's own error format: untouched for an unselected media type, replaying the bytes read for an `application/json` document that is no problem |
 | `ErrProblemExtensionNotFound` | `Problem.Extension` | Handle an absent optional member |
 
 None of these sentinels is retried by the default retry predicate. A later

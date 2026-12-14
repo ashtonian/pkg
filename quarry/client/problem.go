@@ -59,8 +59,9 @@ func isProblemStandardMember(name string) bool {
 // as application/problem+json, or a JSON object that is unmistakably one,
 // its type an absolute URI or its title a string beside an HTTP status. A
 // lone status or a bare-word type is common in other error envelopes, so
-// neither is enough. The TypeScript SDK holds the same rule
-// (sdk/ts/src/core/problem.ts), and both replay testdata/error_bodies.json.
+// neither is enough. The TypeScript SDK (sdk/ts/src/core/problem.ts) and
+// httpx's DecodeProblem, for application/json, hold the same rule, and all
+// three replay testdata/error_bodies.json.
 func isProblem(contentType string, members map[string]json.RawMessage) bool {
 	if isProblemMediaType(contentType) {
 		return true
