@@ -336,20 +336,14 @@ func (a *API) refused(r request, resp *http.Response) error {
 	return err
 }
 
-// answeredURL is the URL resp answered, the last of any redirects, without
-// its credentials, query and fragment: a problem's relative URIs resolve
-// against it, and the query holds filter and search text, which no error
-// carries.
+// answeredURL is the URL resp answered, the last of any redirects, which a
+// problem's relative URIs resolve against (client.ErrorResponse.URL).
 func answeredURL(r request, resp *http.Response) string {
 	if resp.Request == nil || resp.Request.URL == nil {
 		path := r.path()
 		return path
 	}
-	answered := *resp.Request.URL
-	answered.User = nil
-	answered.RawQuery, answered.ForceQuery = "", false
-	answered.Fragment, answered.RawFragment = "", ""
-	text := answered.String()
+	text := resp.Request.URL.String()
 	return text
 }
 

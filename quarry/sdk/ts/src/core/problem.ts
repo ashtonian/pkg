@@ -9,13 +9,13 @@ export const PROBLEM_MEDIA_TYPE = "application/problem+json";
  * `extensions`. All of it is server-supplied, untrusted text.
  */
 export interface Problem {
-  /** The problem type URI, resolved against the response URL; `"about:blank"` when absent or empty. */
+  /** The problem type URI, resolved against the response URL without its query and fragment; `"about:blank"` when absent or empty. */
   readonly type: string;
   readonly title?: string;
   /** The status the document states. Advisory: `ApiError.status` is the response's. */
   readonly status?: number;
   readonly detail?: string;
-  /** URI of this occurrence, resolved against the response URL. */
+  /** URI of this occurrence, resolved against the response URL without its query and fragment. */
   readonly instance?: string;
   readonly extensions: Readonly<Record<string, unknown>>;
 }
@@ -64,15 +64,18 @@ function isHTTPStatus(value: unknown): value is number {
 
 /**
  * Reads a problem document. Relative `type` and `instance` URIs resolve
- * against `responseURL`, which an empty string leaves unresolved.
+ * against `responseURL` without its credentials, query and fragment, as Go's
+ * `quarry/client` and httpx resolve them; an empty string leaves them
+ * unresolved.
  */
 export function readProblem(doc: Record<string, unknown>, responseURL: string): Problem {
   // fromEntries defines members, so one named "__proto__" stays an ordinary member.
   const extensions = Object.fromEntries(Object.entries(doc).filter(([name]) => !STANDARD_MEMBERS.has(name)));
-  // An empty type would resolve to the response URL, query string included.
+  const base = resolutionBase(responseURL);
+  // An empty type would resolve to the response URL itself.
   const type = stringMember(doc, "type");
   const problem: Mutable<Problem> = {
-    type: type ? resolveReference(type, responseURL) : "about:blank",
+    type: type ? resolveReference(type, base) : "about:blank",
     extensions,
   };
   const title = stringMember(doc, "title");
@@ -82,7 +85,7 @@ export function readProblem(doc: Record<string, unknown>, responseURL: string): 
   const detail = stringMember(doc, "detail");
   if (detail !== undefined) problem.detail = detail;
   const instance = stringMember(doc, "instance");
-  if (instance !== undefined && instance !== "") problem.instance = resolveReference(instance, responseURL);
+  if (instance !== undefined && instance !== "") problem.instance = resolveReference(instance, base);
   return problem;
 }
 
@@ -108,6 +111,26 @@ export function problemFieldErrors(problem: Problem): FieldError[] {
 function stringMember(doc: Record<string, unknown>, name: string): string | undefined {
   const value = doc[name];
   return typeof value === "string" ? value : undefined;
+}
+
+// The URL a problem's relative URIs resolve against: the response URL without
+// its credentials, query and fragment. A fragment-only reference resolved
+// against the whole URL keeps its query, which holds the list's filter and
+// search text, and that URI becomes the error's code. A URL that does not
+// parse stays as it is, which resolveReference then leaves references as sent.
+function resolutionBase(responseURL: string): string {
+  if (responseURL === "") return "";
+  let url: URL;
+  try {
+    url = new URL(responseURL);
+  } catch {
+    return responseURL;
+  }
+  url.username = "";
+  url.password = "";
+  url.search = "";
+  url.hash = "";
+  return url.href;
 }
 
 function resolveReference(reference: string, base: string): string {

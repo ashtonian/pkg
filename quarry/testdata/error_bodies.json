@@ -219,6 +219,23 @@
       }
     },
     {
+      "name": "relative URIs resolve against the answer's URL without its credentials, query and fragment",
+      "status": 403,
+      "content_type": "application/problem+json",
+      "url": "https://ana:secret@api.example.com/v1/items?filter=%7B%22owner%22%3A%22ana%22%7D#top",
+      "body": {"type": "#out-of-credit", "instance": "#msg-abc", "detail": "Your balance is 30."},
+      "want": {
+        "code": "https://api.example.com/v1/items#out-of-credit",
+        "message": "Your balance is 30.",
+        "problem": {
+          "type": "https://api.example.com/v1/items#out-of-credit",
+          "instance": "https://api.example.com/v1/items#msg-abc",
+          "detail": "Your balance is 30.",
+          "extensions": {}
+        }
+      }
+    },
+    {
       "name": "URIs stay as sent without the answer's URL, and an empty instance is dropped",
       "status": 403,
       "content_type": "application/problem+json",

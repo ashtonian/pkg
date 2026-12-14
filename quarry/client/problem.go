@@ -15,16 +15,16 @@ const ProblemMediaType = "application/problem+json"
 // is dropped, as the RFC requires; every other member is kept, as sent, in
 // Extensions. All of it is server-supplied, untrusted text.
 type Problem struct {
-	// Type is the problem type URI, resolved against the answer's URL;
-	// "about:blank" when absent or empty.
+	// Type is the problem type URI, resolved against the answer's URL
+	// without its credentials, query and fragment; "about:blank" when
+	// absent or empty.
 	Type  string
 	Title string
 	// Status is the status the document states, 0 for none. It is
 	// advisory: Error.Status is the answer's.
 	Status int
 	Detail string
-	// Instance is the URI of this occurrence, resolved against the
-	// answer's URL.
+	// Instance is the URI of this occurrence, resolved as Type is.
 	Instance string
 	// Extensions are the members beside the five the RFC defines, by name.
 	Extensions map[string]json.RawMessage
@@ -130,7 +130,8 @@ func httpStatus(members map[string]json.RawMessage) (int, bool) {
 }
 
 // readProblem is the problem document members hold. Relative type and
-// instance URIs resolve against base, which empty leaves them as sent.
+// instance URIs resolve against base (resolveReference), which empty
+// leaves them as sent.
 func readProblem(members map[string]json.RawMessage, base string) *Problem {
 	problem := &Problem{Type: aboutBlank, Extensions: map[string]json.RawMessage{}}
 	for name, raw := range members {
@@ -155,8 +156,11 @@ func readProblem(members map[string]json.RawMessage, base string) *Problem {
 	return problem
 }
 
-// resolveReference is ref resolved against base, or ref as sent when base
-// is empty or either does not parse.
+// resolveReference is ref resolved against base without its credentials,
+// query and fragment, or ref as sent when base is empty or either does not
+// parse. A fragment-only reference resolved against the whole URL keeps its
+// query, which holds a list's filter and search text, and that URI becomes
+// the Code.
 func resolveReference(ref, base string) string {
 	if base == "" {
 		return ref
@@ -165,6 +169,9 @@ func resolveReference(ref, base string) string {
 	if err != nil {
 		return ref
 	}
+	baseURL.User = nil
+	baseURL.RawQuery, baseURL.ForceQuery = "", false
+	baseURL.Fragment, baseURL.RawFragment = "", ""
 	refURL, err := url.Parse(ref)
 	if err != nil {
 		return ref
