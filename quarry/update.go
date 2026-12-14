@@ -169,7 +169,7 @@ type UpdatePlan struct {
 // when none returned a row, as the update then writes nothing. A plan with
 // neither takes no keys and refuses them.
 func (p *UpdatePlan) Owner(locked []Key) (*Statement, error) {
-	stmt, err := p.bound(p.compiled.Owner, locked)
+	stmt, err := boundStatement(p.compiled.Owner, locked, p.ownerKeys)
 	return stmt, err
 }
 
@@ -185,7 +185,7 @@ func (p *UpdatePlan) Conflict(locked []Key) (*Statement, error) {
 	if p.compiled.Conflict == nil {
 		return nil, nil
 	}
-	stmt, err := p.bound(*p.compiled.Conflict, locked)
+	stmt, err := boundStatement(*p.compiled.Conflict, locked, p.ownerKeys)
 	return stmt, err
 }
 
@@ -194,13 +194,6 @@ func (p *UpdatePlan) Conflict(locked []Key) (*Statement, error) {
 func (p *UpdatePlan) HasConflict() bool {
 	hasConflict := p.compiled.Conflict != nil
 	return hasConflict
-}
-
-// bound is b rendered for the plan's locked keys (sqlplan.Bound.For):
-// nil for a Keyed statement without them, which writes nothing.
-func (p *UpdatePlan) bound(b sqlplan.Bound, locked []Key) (*Statement, error) {
-	stmt, err := boundStatement(b, locked, p.ownerKeys)
-	return stmt, err
 }
 
 // boundStatement is b rendered for locked, normalized by normalize: nil for
