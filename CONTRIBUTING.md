@@ -106,9 +106,11 @@ client's and the resource client's included, since the examples replace them wit
   Go 1.27 patch release; macOS runs only the modules with platform code (config, process,
   state, 1Password).
 - Quarry's unit tests run without the race detector, then under it only the tests that run
-  quarry code on several goroutines: files tagged `concurrency`. Quarry starts no goroutines
-  of its own, so no other test can fail under race; racing the rest would add minutes of
-  instrumented compiling and matrix suites to every pull request. A unit test file that
+  quarry code on several goroutines: files tagged `concurrency`. Quarry's one goroutine of
+  its own is the catalog check's read, whose tests carry the tag; another test that starts
+  a read waits for it as one caller does, so it can fail under race only for a race in the
+  read, which the tagged tests exercise. Racing the rest would add minutes of instrumented
+  compiling and matrix suites to every pull request. A unit test file that
   starts goroutines or calls `t.Parallel` carries the tag; `tools/test_ci_quarry_race.py`
   fails the change-scope job when one does not. The nightly run races every quarry test.
 - Lint runs actionlint v1.7.12 over every workflow. A workflow that does not parse, or that
