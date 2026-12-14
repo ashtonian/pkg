@@ -38,7 +38,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make quarry-sqlc-example-check` | The [Quarry sqlc example](quarry/examples/sqlc): tidy, vet, `go fix -diff`, staticcheck, golangci-lint ([every issue](#lint-baseline)) and its integration tests under race, quarry and sqlc in one transaction on SQLite and on PostgreSQL |
 | `make quarry-sqlc-generate` | Regenerates the sqlc example's committed query code from its `sqlc.yaml` and SQL with the pinned sqlc (`SQLC`); sqlc's PostgreSQL parser is cgo, so it needs a C compiler |
 | `make quarry-sqlc-generate-check` | Fails when the sqlc example's committed code differs from what the pinned sqlc generates (`sqlc diff`), as CI's `quarry-sqlc` job runs it; `make quarry-sqlc-generate` fixes it |
-| `make vulncheck` | [govulncheck](https://go.dev/doc/security/vuln/) over every published module, in the workspace, and over each program kept out of it (the cookbook, the Quarry server, sqlc and Gin examples) on its own `go.mod`, against the vulnerability database as it stands: it fails on a vulnerability the code calls, in a dependency or in the pinned toolchain's standard library, not on one in a package the code never reaches. The nightly workflow runs it |
+| `make vulncheck` | [govulncheck](https://go.dev/doc/security/vuln/) over every published module, in the workspace, and over each program kept out of it (the cookbook, the Quarry server, sqlc and Gin examples) on its own `go.mod`, against the vulnerability database as it stands: it fails on a vulnerability the code calls, in a dependency or in the standard library of the Go that runs it (the nightly job sets up the latest stable release), not on one in a package the code never reaches. The nightly workflow runs it |
 | `make ci` | All of the above |
 
 | Make variable | Default | Description |
@@ -206,7 +206,8 @@ every quarry unit test under the race detector, every unit test rerun (`UNIT_TES
 rather than replayed from the [test cache](#test-cache), and the benchmarks. Its `govulncheck`
 job runs `make vulncheck` every night whether main moved or not: the change scope does not gate
 it, since a vulnerability is published against code that has not changed. A failure names the
-advisory and the call path to it, and the fix is the module bump its "Fixed in" line gives. It is the test
+advisory and the call path to it, and the fix is the module bump its "Fixed in" line gives; a
+standard-library advisory clears once the Go release that fixes it is out. It is the test
 cache's backstop: a result a replay hid fails there, and it records no results of its own for
 pull requests to replay. A scheduled run selects nothing when the last
 green scheduled run was on the same commit; a dispatched one always runs everything. Its failure is a regression that scoping or the targeted race run let through, or a

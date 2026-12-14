@@ -48,8 +48,11 @@ WAZERO := env -u GOOS -u GOARCH go run github.com/tetratelabs/wazero/cmd/wazero@
 # installed, or none, so a run's result would depend on the host.
 ACTIONLINT := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellcheck= -pyflakes=
 # govulncheck reports the known vulnerabilities (vuln.go.dev) a module's code
-# calls, in its dependencies and in the pinned toolchain's standard library.
-GOVULNCHECK := GOTOOLCHAIN=go1.27.4 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
+# calls, in its dependencies and in the standard library of the Go that runs
+# it. It runs on the toolchain go selects, not the analyzers' pin: the nightly
+# job sets up the latest stable release, the one a build of these modules gets,
+# so a standard-library advisory clears once its fix is released.
+GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 # The programs kept out of the workspace, each with a dependency graph of its
 # own: the examples a consumer copies.
 VULNCHECK_PROGRAMS := $(COOKBOOK) $(QUARRY_EXAMPLE) $(QUARRY_SQLC_EXAMPLE) httpx/examples/gin
