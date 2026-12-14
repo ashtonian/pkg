@@ -233,7 +233,7 @@ func (b sqlBackend) openSeam(t testing.TB, settle time.Duration) *seam {
 		v.ContainmentMaxValues = d.ContainmentMaxValues
 	}
 	p, db := b.opener.Open(t, v)
-	s := newSeam(p, db)
+	s := newSeam(t, p, db)
 	return s
 }
 

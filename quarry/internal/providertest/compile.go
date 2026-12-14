@@ -26,11 +26,18 @@ var ErrNoDatabase = errors.New("providertest: a compile-only provider has no dat
 // fails with ErrNoDatabase where a statement would be sent. Its name is
 // d's, as the provider package for d names its providers, and a wrapped
 // transaction of that name, with none under it, runs as its database
-// does.
+// does. A nil d panics: Compile builds package-level fixtures, which have
+// no test to fail.
 func Compile(d filter.Dialect) *quarry.Provider {
+	if d == nil {
+		panic("providertest: Compile: nil dialect")
+	}
 	p := sqlexec.Provider(sqlexec.Config{Name: d.Name(), Dialect: d, DB: noDatabase{}, Settle: quarry.DefaultSettleTimeout})
 	p.DB = compiling{DB: p.DB}
-	provider := quarry.NewProvider(p)
+	provider, err := quarry.NewProvider(p)
+	if err != nil {
+		panic(err)
+	}
 	return provider
 }
 

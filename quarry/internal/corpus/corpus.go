@@ -112,6 +112,7 @@ func sqlCases() []sqlCase {
 		{name: "Create_PreservesJSONNull", covers: []Capability{Creates}, run: createPreservesJSONNull},
 		{name: "Create_StampsTheDatabaseEvaluates", covers: []Capability{DatabaseStamps}, run: createStampsTheDatabaseEvaluates},
 		{name: "Create_TakesTheDatabasesKeys", covers: []Capability{DatabaseFills, CreateRelations}, run: createTakesTheDatabasesKeys},
+		{name: "Create_ReadsBackTheDatabasesDefaults", covers: []Capability{DatabaseFills, Upserts}, run: createReadsBackTheDatabasesDefaults},
 		{name: "Create_WritesThePairs", covers: []Capability{CreateRelations, CreateBatches}, run: createWritesThePairs},
 		{name: "Create_OnConflictSkips", covers: []Capability{Upserts, UniqueConstraints, Tenants}, run: createOnConflictSkips},
 		{name: "Create_OnConflictMerges", covers: []Capability{Upserts, Stamps, SkipUnchanged, ReplaceHolds}, run: createOnConflictMerges},

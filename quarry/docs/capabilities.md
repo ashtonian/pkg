@@ -10,13 +10,13 @@ What each provider runs of what a request can ask. Every cell says what the prov
 | experimental | The provider runs it under a contract that may still change. |
 | unsupported | The provider refuses it before anything runs, and the linked cases assert the refusal. |
 
-The matrix is rendered from the code. The corpus declares each row and the providers that do not implement it (`capabilities.go`), and each case the rows it executes; a case asserting a refusal asks that declaration whether to expect one, so a row cannot claim what a provider does not do. `TestCapabilityMatrix` holds every field type and JSON Patch operation to a row and renders the tables below, and `make docs-check` runs it: a row no case covers on a provider, a renamed row and a renamed or moved case each fail it until the tables are rewritten (`go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/`, in the quarry module).
+The matrix is rendered from the code. The corpus declares each row and the providers that do not implement it (`capabilities.go`), and each case the rows it executes; a case asserting a refusal asks that declaration whether to expect one, so a row cannot claim what a provider does not do. `TestCapabilityMatrix` holds every field type and JSON Patch operation to a row and renders the tables below, and `make docs-check` runs it: a row no case covers on a provider, a renamed row and a renamed or moved case each fail it until the tables are rewritten (`go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update`, in the quarry module).
 
 ## Filters by type
 
 Each type's row is the operators it takes, as the [type capabilities](queries.md#type-capabilities) table lists them; relation filters take the target key's ([relations](relations.md)). Where the providers' answers differ in order or folding, the type capabilities section says how.
 
-<!-- BEGIN rendered capabilities-filters: edit the code, then go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/ -->
+<!-- BEGIN rendered capabilities-filters: edit the code, then go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update -->
 
 | Type | SQLite | PostgreSQL | CockroachDB |
 |---|---|---|---|
@@ -46,7 +46,7 @@ Each type's row is the operators it takes, as the [type capabilities](queries.md
 
 A list's filters, sorts and pages ([lists and keyset pagination](queries.md#lists-and-keyset-pagination)), its search and facets ([search and facets](queries.md#search-and-facets)), its includes and expansions ([relations](relations.md)) and its field mask ([field mask](queries.md#field-mask)). Every provider searches by substring alike on ASCII and Latin-1 text: a row whose searched field holds the query as one string, case folded, LIKE's metacharacters matching themselves. Stemmed full-text search (`quarry.SearchLanguage`) is PostgreSQL's and CockroachDB's alone; how each folds case outside Latin-1 is [below](#search-folds). How each provider holds a list to one snapshot, and what it refuses for one, and the facets CockroachDB refuses, are in [choosing a provider](providers.md#capabilities).
 
-<!-- BEGIN rendered capabilities-lists: edit the code, then go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/ -->
+<!-- BEGIN rendered capabilities-lists: edit the code, then go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update -->
 
 | List | SQLite | PostgreSQL | CockroachDB |
 |---|---|---|---|
@@ -77,7 +77,7 @@ A list's filters, sorts and pages ([lists and keyset pagination](queries.md#list
 
 Substring search compares each character lower-cased, as `$ilike` does ([string operators](queries.md#type-capabilities)). SQLite's `quarry_fold` lower-cases by Unicode's simple mapping (`core.FoldText`), one code point to one, and CockroachDB by its `lower()`, the same mapping, so they find the same rows for every query. PostgreSQL's `ILIKE` lower-cases by the searched column's collation, the database's default unless the column declares one: the corpus server's `en_US.utf8` and `pg_c_utf8` agree with Go on every row below; `"C"` lower-cases ASCII letters alone, so `éclair` does not find `Éclair`, and a database or column collated `"C"` loses the identity on Latin-1 text too; ICU lower-cases by Unicode's full, context-sensitive mapping, `İstanbul` to `i̇stanbul`, which `istanbul` does not find, and a final `Σ` to `ς`, so `οδος` finds `ΟΔΟΣ`. Each row is what a query finds among `İstanbul`, `istanbul`, `ΟΔΟΣ`, `οδος`, `STRAẞE`, `straße`, `ſtar`, `Kelvin` with the Kelvin sign (U+212A), `kelvin` and `Éclair`, a subtest of [SearchFolds](../internal/corpus/search.go) on each provider and, on PostgreSQL, under each collation.
 
-<!-- BEGIN rendered capabilities-search-folds: edit the code, then go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/ -->
+<!-- BEGIN rendered capabilities-search-folds: edit the code, then go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update -->
 
 | Query | SQLite, CockroachDB | PostgreSQL, `en_US.utf8`, the database's default | PostgreSQL, `pg_c_utf8` | PostgreSQL, `"C"` | PostgreSQL, `"und-x-icu"` |
 |---|---|---|---|---|---|
@@ -96,7 +96,7 @@ Substring search compares each character lower-cased, as `$ilike` does ([string 
 
 A get reads rows by key on the list executor ([gets](queries.md#gets)), so each row here holds on an engine as its list counterpart does.
 
-<!-- BEGIN rendered capabilities-gets: edit the code, then go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/ -->
+<!-- BEGIN rendered capabilities-gets: edit the code, then go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update -->
 
 | Get | SQLite | PostgreSQL | CockroachDB |
 |---|---|---|---|
@@ -111,7 +111,7 @@ A get reads rows by key on the list executor ([gets](queries.md#gets)), so each 
 
 A resource's creates ([creates](writes.md#creates)). A create composes every row before any statement, so a batch the limits or its own duplicates refuse is refused alike everywhere; the providers chunk the rows into statements.
 
-<!-- BEGIN rendered capabilities-creates: edit the code, then go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/ -->
+<!-- BEGIN rendered capabilities-creates: edit the code, then go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update -->
 
 | Create | SQLite | PostgreSQL | CockroachDB |
 |---|---|---|---|
@@ -121,7 +121,7 @@ A resource's creates ([creates](writes.md#creates)). A create composes every row
 | Keys a create names or a generator gives (`quarry.ClientOrGeneratedKeys`) | implemented: [Create_NamesOrGeneratesKeys](../internal/corpus/create.go) | implemented: [Create_NamesOrGeneratesKeys](../internal/corpus/create.go) | implemented: [Create_NamesOrGeneratesKeys](../internal/corpus/create.go) |
 | The pairs of a created row's many-to-many relations | implemented: [Create_InTheCallersTransaction](../internal/corpus/create.go), [Create_RereadsComputedColumns](../internal/corpus/create.go), [Create_TakesTheDatabasesKeys](../internal/corpus/create.go), [Create_WritesThePairs](../internal/corpus/create.go), [Create_OnConflictWritesThePairs](../internal/corpus/upsert.go) | implemented: [Create_InTheCallersTransaction](../internal/corpus/create.go), [Create_RereadsComputedColumns](../internal/corpus/create.go), [Create_TakesTheDatabasesKeys](../internal/corpus/create.go), [Create_WritesThePairs](../internal/corpus/create.go), [Create_OnConflictWritesThePairs](../internal/corpus/upsert.go) | implemented: [Create_InTheCallersTransaction](../internal/corpus/create.go), [Create_RereadsComputedColumns](../internal/corpus/create.go), [Create_TakesTheDatabasesKeys](../internal/corpus/create.go), [Create_WritesThePairs](../internal/corpus/create.go), [Create_OnConflictWritesThePairs](../internal/corpus/upsert.go) |
 | Rows the scope's policy admits, read back with their pairs (`quarry.Scope.Policy`) | implemented: [Create_HoldsThePolicy](../internal/corpus/create.go), [Create_OnConflictHidesNoRow](../internal/corpus/upsert.go) | implemented: [Create_HoldsThePolicy](../internal/corpus/create.go), [Create_OnConflictHidesNoRow](../internal/corpus/upsert.go) | implemented: [Create_HoldsThePolicy](../internal/corpus/create.go), [Create_OnConflictHidesNoRow](../internal/corpus/upsert.go) |
-| Rows that conflict on the key or a unique constraint left or merged (`quarry.OnConflict`) | implemented: [LiveUnique_UpsertsConflictWithLiveRowsAlone](../internal/corpus/live_unique.go), [Create_NamesOrGeneratesKeys](../internal/corpus/create.go), [Create_OnConflictSkips](../internal/corpus/upsert.go), [Create_OnConflictMerges](../internal/corpus/upsert.go), [Create_OnConflictHidesNoRow](../internal/corpus/upsert.go), [Create_OnConflictRefusesBeforeAnyStatement](../internal/corpus/upsert.go), [Create_OnConflictResolvesRaces](../internal/corpus/upsert.go), [Create_OnConflictTakesAsManyStatements](../internal/corpus/upsert.go), [Create_OnConflictWritesThePairs](../internal/corpus/upsert.go) | implemented: [LiveUnique_UpsertsConflictWithLiveRowsAlone](../internal/corpus/live_unique.go), [Create_NamesOrGeneratesKeys](../internal/corpus/create.go), [Create_OnConflictSkips](../internal/corpus/upsert.go), [Create_OnConflictMerges](../internal/corpus/upsert.go), [Create_OnConflictHidesNoRow](../internal/corpus/upsert.go), [Create_OnConflictRefusesBeforeAnyStatement](../internal/corpus/upsert.go), [Create_OnConflictResolvesRaces](../internal/corpus/upsert.go), [Create_OnConflictInsertsInTheTargetsOrder](../internal/corpus/upsert.go), [Create_OnConflictTakesAsManyStatements](../internal/corpus/upsert.go), [Create_OnConflictWritesThePairs](../internal/corpus/upsert.go) | implemented: [LiveUnique_UpsertsConflictWithLiveRowsAlone](../internal/corpus/live_unique.go), [Create_NamesOrGeneratesKeys](../internal/corpus/create.go), [Create_OnConflictSkips](../internal/corpus/upsert.go), [Create_OnConflictMerges](../internal/corpus/upsert.go), [Create_OnConflictHidesNoRow](../internal/corpus/upsert.go), [Create_OnConflictRefusesBeforeAnyStatement](../internal/corpus/upsert.go), [Create_OnConflictResolvesRaces](../internal/corpus/upsert.go), [Create_OnConflictTakesAsManyStatements](../internal/corpus/upsert.go), [Create_OnConflictWritesThePairs](../internal/corpus/upsert.go) |
+| Rows that conflict on the key or a unique constraint left or merged (`quarry.OnConflict`) | implemented: [LiveUnique_UpsertsConflictWithLiveRowsAlone](../internal/corpus/live_unique.go), [Create_NamesOrGeneratesKeys](../internal/corpus/create.go), [Create_ReadsBackTheDatabasesDefaults](../internal/corpus/create.go), [Create_OnConflictSkips](../internal/corpus/upsert.go), [Create_OnConflictMerges](../internal/corpus/upsert.go), [Create_OnConflictHidesNoRow](../internal/corpus/upsert.go), [Create_OnConflictRefusesBeforeAnyStatement](../internal/corpus/upsert.go), [Create_OnConflictResolvesRaces](../internal/corpus/upsert.go), [Create_OnConflictTakesAsManyStatements](../internal/corpus/upsert.go), [Create_OnConflictWritesThePairs](../internal/corpus/upsert.go) | implemented: [LiveUnique_UpsertsConflictWithLiveRowsAlone](../internal/corpus/live_unique.go), [Create_NamesOrGeneratesKeys](../internal/corpus/create.go), [Create_ReadsBackTheDatabasesDefaults](../internal/corpus/create.go), [Create_OnConflictSkips](../internal/corpus/upsert.go), [Create_OnConflictMerges](../internal/corpus/upsert.go), [Create_OnConflictHidesNoRow](../internal/corpus/upsert.go), [Create_OnConflictRefusesBeforeAnyStatement](../internal/corpus/upsert.go), [Create_OnConflictResolvesRaces](../internal/corpus/upsert.go), [Create_OnConflictInsertsInTheTargetsOrder](../internal/corpus/upsert.go), [Create_OnConflictTakesAsManyStatements](../internal/corpus/upsert.go), [Create_OnConflictWritesThePairs](../internal/corpus/upsert.go) | implemented: [LiveUnique_UpsertsConflictWithLiveRowsAlone](../internal/corpus/live_unique.go), [Create_NamesOrGeneratesKeys](../internal/corpus/create.go), [Create_ReadsBackTheDatabasesDefaults](../internal/corpus/create.go), [Create_OnConflictSkips](../internal/corpus/upsert.go), [Create_OnConflictMerges](../internal/corpus/upsert.go), [Create_OnConflictHidesNoRow](../internal/corpus/upsert.go), [Create_OnConflictRefusesBeforeAnyStatement](../internal/corpus/upsert.go), [Create_OnConflictResolvesRaces](../internal/corpus/upsert.go), [Create_OnConflictTakesAsManyStatements](../internal/corpus/upsert.go), [Create_OnConflictWritesThePairs](../internal/corpus/upsert.go) |
 
 <!-- END rendered capabilities-creates -->
 
@@ -129,7 +129,7 @@ A resource's creates ([creates](writes.md#creates)). A create composes every row
 
 A resource's replaces ([replaces](writes.md#replaces)). A replace composes into one patch and runs as an update by key does, so it reaches what an update reaches, under the same floor; the members it holds to the stored row are compared in Go under the row's lock, alike on every provider.
 
-<!-- BEGIN rendered capabilities-replaces: edit the code, then go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/ -->
+<!-- BEGIN rendered capabilities-replaces: edit the code, then go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update -->
 
 | Replace | SQLite | PostgreSQL | CockroachDB |
 |---|---|---|---|
@@ -142,7 +142,7 @@ A resource's replaces ([replaces](writes.md#replaces)). A replace composes into 
 
 A resource's deletes ([deletes](writes.md#deletes)). A soft delete composes into an update that stamps the deleted column, so it reaches what an update reaches, under the same floor; a hard delete removes the rows and their `Writable` pairs. What a hard delete does to a has-many's rows is the schema's foreign key, held to the declared rule by the catalog check.
 
-<!-- BEGIN rendered capabilities-deletes: edit the code, then go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/ -->
+<!-- BEGIN rendered capabilities-deletes: edit the code, then go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update -->
 
 | Delete | SQLite | PostgreSQL | CockroachDB |
 |---|---|---|---|
@@ -156,7 +156,7 @@ A resource's deletes ([deletes](writes.md#deletes)). A soft delete composes into
 
 A resource's restores ([restores](writes.md#restores)): an update that clears the deleted column of the target's rows, deleted or not, under the rest of the scope.
 
-<!-- BEGIN rendered capabilities-restores: edit the code, then go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/ -->
+<!-- BEGIN rendered capabilities-restores: edit the code, then go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update -->
 
 | Restore | SQLite | PostgreSQL | CockroachDB |
 |---|---|---|---|
@@ -168,7 +168,7 @@ A resource's restores ([restores](writes.md#restores)): an update that clears th
 
 A resource's updates ([resource updates](patches.md#resource-updates)). An update composes into one statement per row, which `move`, `copy`, `test` and a write of a native array's element other than an `add` at its end do not compile to, so every provider refuses them (E2070, E2068: [SQL compilation](patches.md#sql-compilation)).
 
-<!-- BEGIN rendered capabilities-updates: edit the code, then go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/ -->
+<!-- BEGIN rendered capabilities-updates: edit the code, then go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update -->
 
 | Update | SQLite | PostgreSQL | CockroachDB |
 |---|---|---|---|
@@ -200,7 +200,7 @@ A resource's updates ([resource updates](patches.md#resource-updates)). An updat
 
 What a request's `quarry.Scope` holds a list or a write to: its tenant, its deleted rows and the server's policies ([policy constraints](queries.md#policy-constraints)).
 
-<!-- BEGIN rendered capabilities-scopes: edit the code, then go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/ -->
+<!-- BEGIN rendered capabilities-scopes: edit the code, then go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update -->
 
 | Scope | SQLite | PostgreSQL | CockroachDB |
 |---|---|---|---|
@@ -216,7 +216,7 @@ What a request's `quarry.Scope` holds a list or a write to: its tenant, its dele
 
 A resource runs in a transaction its provider began, or in the application's own that the provider package wraps (`Resource.In`). What each provider's transactions isolate is in [choosing a provider](providers.md#capabilities).
 
-<!-- BEGIN rendered capabilities-transactions: edit the code, then go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/ -->
+<!-- BEGIN rendered capabilities-transactions: edit the code, then go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update -->
 
 | Transaction | SQLite | PostgreSQL | CockroachDB |
 |---|---|---|---|
@@ -231,7 +231,7 @@ A resource runs in a transaction its provider began, or in the application's own
 
 A route names a row's state with its tagger for `ETag`, and holds a write to the `If-Match` and `If-None-Match` its request names, against the state the write replaces, read under `ForUpdate` in the write's transaction ([exchange](../exchange/README.md)).
 
-<!-- BEGIN rendered capabilities-conditions: edit the code, then go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/ -->
+<!-- BEGIN rendered capabilities-conditions: edit the code, then go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update -->
 
 | Condition | SQLite | PostgreSQL | CockroachDB |
 |---|---|---|---|
@@ -240,17 +240,17 @@ A route names a row's state with its tagger for `ETag`, and holds a write to the
 
 <!-- END rendered capabilities-conditions -->
 
-## Operations that need SQL
+## Application SQL and database-filled columns
 
-The operations that hand the application SQL, or run SQL of its own or the database's: every provider runs them. What a provider's database cannot do it refuses with a `*quarry.UnsupportedError` naming the operation (`errors.Is(err, quarry.ErrUnsupported)`), as SQLite refuses stemmed full-text search, above.
+The operations that hand the application the SQL a request runs (the builders), run SQL the application writes (its statements and computed columns), and leave columns for the database to fill. What a provider's database cannot do it refuses with a `*quarry.UnsupportedError` naming the operation (`errors.Is(err, quarry.ErrUnsupported)`), as SQLite refuses stemmed full-text search, above.
 
-<!-- BEGIN rendered capabilities-sql: edit the code, then go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/ -->
+<!-- BEGIN rendered capabilities-sql: edit the code, then go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update -->
 
 | Operation | SQLite | PostgreSQL | CockroachDB |
 |---|---|---|---|
 | SQL builders (`Resource.BuildList`, `Resource.BuildFacets`, `Resource.IncludeQueries`, `Resource.Page`, `Resource.PagePointers`, `Resource.ListQuery`, `Resource.BuildGet`, `Resource.BuildExists`, `Resource.BuildCount`, `Resource.BuildCreate`, `Resource.BuildUpdate`, `Resource.BuildReplace`, `Resource.BuildUpdateBatch`, `Resource.BuildDelete`, `Resource.BuildRestore`) | implemented: [SQLBuilders_CompileEveryVerb](../internal/corpus/capabilities.go), [BuildDeleteAndRestore_DescribeWhatRuns](../internal/corpus/delete.go), [BuildReplace_DescribesWhatRuns](../internal/corpus/verb_plans.go), [ReplacePlan_ByTheServer](../internal/corpus/verb_plans.go), [ReplacePlan_HoldsWhatItDoesNotWrite](../internal/corpus/verb_plans.go), [ReplacePlan_HoldsANullItCannotClear](../internal/corpus/verb_plans.go), [ReplacePlan_KeepsWhatNoResponseCarries](../internal/corpus/verb_plans.go), [ReplacePlan_LeavesWhatOnlyItsPatchesWrite](../internal/corpus/verb_plans.go), [ReplacePlan_NeverCreates](../internal/corpus/verb_plans.go), [ReplacePlan_ResetsWhatTheBodyLeavesOut](../internal/corpus/verb_plans.go), [ReplacePlan_SkipsWhatItLeaves](../internal/corpus/verb_plans.go), [BuildGet_DescribesWhatRuns](../internal/corpus/verb_plans.go) | implemented: [SQLBuilders_CompileEveryVerb](../internal/corpus/capabilities.go), [BuildDeleteAndRestore_DescribeWhatRuns](../internal/corpus/delete.go), [BuildReplace_DescribesWhatRuns](../internal/corpus/verb_plans.go), [ReplacePlan_ByTheServer](../internal/corpus/verb_plans.go), [ReplacePlan_HoldsWhatItDoesNotWrite](../internal/corpus/verb_plans.go), [ReplacePlan_HoldsANullItCannotClear](../internal/corpus/verb_plans.go), [ReplacePlan_KeepsWhatNoResponseCarries](../internal/corpus/verb_plans.go), [ReplacePlan_LeavesWhatOnlyItsPatchesWrite](../internal/corpus/verb_plans.go), [ReplacePlan_NeverCreates](../internal/corpus/verb_plans.go), [ReplacePlan_ResetsWhatTheBodyLeavesOut](../internal/corpus/verb_plans.go), [ReplacePlan_SkipsWhatItLeaves](../internal/corpus/verb_plans.go), [BuildGet_DescribesWhatRuns](../internal/corpus/verb_plans.go) | implemented: [SQLBuilders_CompileEveryVerb](../internal/corpus/capabilities.go), [BuildDeleteAndRestore_DescribeWhatRuns](../internal/corpus/delete.go), [BuildReplace_DescribesWhatRuns](../internal/corpus/verb_plans.go), [ReplacePlan_ByTheServer](../internal/corpus/verb_plans.go), [ReplacePlan_HoldsWhatItDoesNotWrite](../internal/corpus/verb_plans.go), [ReplacePlan_HoldsANullItCannotClear](../internal/corpus/verb_plans.go), [ReplacePlan_KeepsWhatNoResponseCarries](../internal/corpus/verb_plans.go), [ReplacePlan_LeavesWhatOnlyItsPatchesWrite](../internal/corpus/verb_plans.go), [ReplacePlan_NeverCreates](../internal/corpus/verb_plans.go), [ReplacePlan_ResetsWhatTheBodyLeavesOut](../internal/corpus/verb_plans.go), [ReplacePlan_SkipsWhatItLeaves](../internal/corpus/verb_plans.go), [BuildGet_DescribesWhatRuns](../internal/corpus/verb_plans.go) |
 | The application's own statements (`Resource.QueryStatement`) | implemented: [QueryStatement_ScansItsRows](../internal/corpus/capabilities.go) | implemented: [QueryStatement_ScansItsRows](../internal/corpus/capabilities.go) | implemented: [QueryStatement_ScansItsRows](../internal/corpus/capabilities.go) |
 | Computed columns (`quarry.ReadExpr`) | implemented: [Create_RereadsComputedColumns](../internal/corpus/create.go), [ReadExpr](../internal/corpus/read_expr.go), [ReadExpr_RelationIncludesCompileTheTargetsPolicy](../internal/corpus/read_expr.go), [ReadExpr_UpdateRereadsAfterRelationChanges](../internal/corpus/read_expr.go) | implemented: [Create_RereadsComputedColumns](../internal/corpus/create.go), [ReadExpr](../internal/corpus/read_expr.go), [ReadExpr_RelationIncludesCompileTheTargetsPolicy](../internal/corpus/read_expr.go), [ReadExpr_UpdateRereadsAfterRelationChanges](../internal/corpus/read_expr.go) | implemented: [Create_RereadsComputedColumns](../internal/corpus/create.go), [ReadExpr](../internal/corpus/read_expr.go), [ReadExpr_RelationIncludesCompileTheTargetsPolicy](../internal/corpus/read_expr.go), [ReadExpr_UpdateRereadsAfterRelationChanges](../internal/corpus/read_expr.go) |
-| Columns the database fills (`quarry.DatabaseKeys`, `quarry.DatabaseDefault`) | implemented: [Create_TakesTheDatabasesKeys](../internal/corpus/create.go), [Create_OnConflictWritesThePairs](../internal/corpus/upsert.go) | implemented: [Create_TakesTheDatabasesKeys](../internal/corpus/create.go), [Create_OnConflictWritesThePairs](../internal/corpus/upsert.go) | implemented: [Create_TakesTheDatabasesKeys](../internal/corpus/create.go), [Create_OnConflictWritesThePairs](../internal/corpus/upsert.go) |
+| Columns the database fills (`quarry.DatabaseKeys`, `quarry.DatabaseDefault`) | implemented: [Create_TakesTheDatabasesKeys](../internal/corpus/create.go), [Create_ReadsBackTheDatabasesDefaults](../internal/corpus/create.go), [Create_OnConflictWritesThePairs](../internal/corpus/upsert.go) | implemented: [Create_TakesTheDatabasesKeys](../internal/corpus/create.go), [Create_ReadsBackTheDatabasesDefaults](../internal/corpus/create.go), [Create_OnConflictWritesThePairs](../internal/corpus/upsert.go) | implemented: [Create_TakesTheDatabasesKeys](../internal/corpus/create.go), [Create_ReadsBackTheDatabasesDefaults](../internal/corpus/create.go), [Create_OnConflictWritesThePairs](../internal/corpus/upsert.go) |
 
 <!-- END rendered capabilities-sql -->

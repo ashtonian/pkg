@@ -25,7 +25,7 @@ type existsRow struct {
 // columns: the statement a SQL provider runs selects nothing else, under
 // the floor a get's does, and counts nothing.
 func TestExists_SelectsTheKeysColumnsAlone(t *testing.T) {
-	p := NewProvider(backend.Provider{Name: "sqlite", Dialect: filter.SQLiteDialect{}})
+	p := newTestProvider(t, backend.Provider{Name: "sqlite", Dialect: filter.SQLiteDialect{}})
 	rows, err := New[existsRow](p, "exists_rows", PrimaryKey("region", "id"), TenantColumn("tenant_id"))
 	require.NoError(t, err)
 	list, target, err := rows.core.composeExists(Key{"eu", "a"}, Scope{Tenant: "t1"})

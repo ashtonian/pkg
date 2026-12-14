@@ -20,7 +20,7 @@ A provider is the database every resource built on it runs on, chosen once at st
 
 Every provider runs the same requests through the same resource API, and quarry's database corpus ([`internal/corpus`](../internal/corpus/)) holds each to the same assertions: `TestCorpus` in [`quarrysql`](../quarrysql/corpus_integration_test.go), [`quarrypgx`](../quarrypgx/corpus_integration_test.go) and [`quarrycrdb`](../quarrycrdb/corpus_integration_test.go). Its database workload, `TestWorkload` in the same three, holds them to the same answers on a seeded catalog, and their plans to structural budgets ([database workload](operations.md#database-workload)). An operation a provider does not support is refused before anything runs, with an `*quarry.UnsupportedError` naming the provider and the operation (`errors.Is(err, quarry.ErrUnsupported)`).
 
-The [capability matrix](capabilities.md) lists what each provider runs and refuses: the filters of each type, a list's capabilities, each update and patch operation, scopes and policies, transactions and the operations that need SQL, every cell linking the corpus cases that execute it on that provider. How each provider runs them, and what the corpus does not hold:
+The [capability matrix](capabilities.md) lists what each provider runs and refuses: the filters of each type, a list's capabilities, each update and patch operation, scopes and policies, transactions, application SQL and database-filled columns, every cell linking the corpus cases that execute it on that provider. How each provider runs them, and what the corpus does not hold:
 
 | | SQLite | PostgreSQL | CockroachDB |
 |---|---|---|---|

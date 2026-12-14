@@ -78,7 +78,7 @@ func checkedItems(t *testing.T, reader backend.CatalogReader) *Resource[checkedI
 // whose catalog reader is reader.
 func checkedItemsIn(t *testing.T, reader backend.CatalogReader, name string, dialect filter.Dialect) *Resource[checkedItem] {
 	t.Helper()
-	p := NewProvider(backend.Provider{Name: name, Dialect: dialect, Catalog: reader})
+	p := newTestProvider(t, backend.Provider{Name: name, Dialect: dialect, Catalog: reader})
 	items, err := New[checkedItem](p, "items")
 	require.NoError(t, err)
 	return items
@@ -518,7 +518,7 @@ func TestCheck_JudgesDeleteRules(t *testing.T) {
 			if !tt.unread {
 				reader.unique = map[string]backend.TableConstraints{"kids": {Foreign: tt.foreign}}
 			}
-			p := NewProvider(backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
+			p := newTestProvider(t, backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
 			owners, err := Define[ruleOwner]("owners", PrimaryKey("region", "id"))
 			require.NoError(t, err)
 			kids, err := Define[ruleKid]("kids")
@@ -625,7 +625,7 @@ func TestCheck_JudgesReferences(t *testing.T) {
 			if !tt.unread {
 				reader.unique = map[string]backend.TableConstraints{"kids": {Foreign: tt.foreign}}
 			}
-			p := NewProvider(backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
+			p := newTestProvider(t, backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
 			owners, err := Define[refOwner]("owners", TenantColumn("tenant_id"))
 			require.NoError(t, err)
 			kids, err := Define[refKid]("kids", TenantColumn("tenant_id"))
@@ -740,7 +740,7 @@ func TestCheck_JudgesDeclaredUniques(t *testing.T) {
 			if !tt.unread {
 				reader.unique = map[string]backend.TableConstraints{"items": {Unique: tt.indexes}}
 			}
-			p := NewProvider(backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
+			p := newTestProvider(t, backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
 			_, err := New[uniqueChecked](p, "items", tt.declared...)
 			require.NoError(t, err)
 

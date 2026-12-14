@@ -27,11 +27,14 @@ type seam struct {
 // newSeam is the provider of p, a provider's backend, whose database keeps
 // each descriptor the root package declares (declaring), and the handle db
 // on its database.
-func newSeam(p backend.Provider, db *sql.DB) *seam {
+func newSeam(t testing.TB, p backend.Provider, db *sql.DB) *seam {
+	t.Helper()
 	declared := &declarations{resources: map[string]*backend.Resource{}}
 	exec := p.DB
 	p.DB = declaring{DB: exec, declared: declared}
-	s := &seam{p: quarry.NewProvider(p), db: db, exec: exec, declared: declared}
+	provider, err := quarry.NewProvider(p)
+	require.NoError(t, err)
+	s := &seam{p: provider, db: db, exec: exec, declared: declared}
 	return s
 }
 

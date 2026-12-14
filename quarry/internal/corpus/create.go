@@ -599,8 +599,7 @@ type createdSerial struct {
 
 // createTakesTheDatabasesKeys: under DatabaseKeys each row comes back with
 // the key the database gave it, in the requests' order, and its pairs are
-// written for that key. A provider that fills no column refuses the
-// declaration.
+// written for that key.
 func createTakesTheDatabasesKeys(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		p, db := b.open(t)
@@ -642,6 +641,62 @@ func createTakesTheDatabasesKeys(t *testing.T, engine Engine) {
 		}
 		slices.Sort(pairs)
 		assert.Equal(t, []string{"a:red", "c:blue", "c:red"}, pairs, "each row's pairs written for the key the database gave it")
+	})
+}
+
+// createdDraft is a row whose state the database fills (DatabaseDefault).
+type createdDraft struct {
+	ID    string `json:"id"    db:"id"    quarry:"filter,sort"`
+	Name  string `json:"name"  db:"name"  quarry:"filter,patch"`
+	State string `json:"state" db:"state"`
+}
+
+func createdDraftState(d createdDraft) string {
+	state := d.ID + ":" + d.Name + ":" + d.State
+	return state
+}
+
+// createReadsBackTheDatabasesDefaults: under DatabaseDefault a create sends
+// the column no value, and each row comes back with what the database's
+// default stored. A merge on conflict and an update never write the
+// column, so each returns the value the database holds, as a get does.
+func createReadsBackTheDatabasesDefaults(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		ctx := t.Context()
+		p, db := b.open(t)
+		dbtest.Exec(t, db, "CREATE TABLE cr_drafts (id TEXT PRIMARY KEY, name TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'draft')")
+		drafts := quarry.MustNew[createdDraft](p, "cr_drafts", quarry.DatabaseDefault("state"))
+		require.NoError(t, p.Check(ctx))
+		var all quarry.Scope
+
+		res, err := drafts.Create(ctx, batch(t, drafts, `[{"id":"a","name":"one"},{"id":"b","name":"two"}]`), all)
+		require.NoError(t, err)
+		created := quarrytest.ItemIDs(res.Created, createdDraftState)
+		assert.Equal(t, []string{"a:one:draft", "b:two:draft"}, created, "each row as the database's default filled it")
+		var stored []string
+		for _, row := range b.tableRows(t, db, "cr_drafts", "id", "state") {
+			stored = append(stored, columnText(t, row[0])+":"+columnText(t, row[1]))
+		}
+		slices.Sort(stored)
+		assert.Equal(t, []string{"a:draft", "b:draft"}, stored)
+
+		dbtest.Exec(t, db, "UPDATE cr_drafts SET state = 'published' WHERE id = 'a'")
+		mergeKey := quarry.OnConflict(quarry.KeyConflict, quarry.MergeExisting())
+		res, err = drafts.Create(ctx, batch(t, drafts, `[{"id":"a","name":"uno"}]`), all, mergeKey)
+		require.NoError(t, err)
+		merged := quarrytest.ItemIDs(res.Updated, createdDraftState)
+		assert.Equal(t, []string{"a:uno:published"}, merged, "a merge leaves the column as the database holds it")
+
+		rename, err := drafts.ParseMergePatch([]byte(`{"name":"dos"}`))
+		require.NoError(t, err)
+		updated, err := applyUpdate(t, drafts, false, rename, quarry.ByID("b"), all)
+		require.NoError(t, err)
+		changed := quarrytest.ItemIDs(updated.Changed, createdDraftState)
+		assert.Equal(t, []string{"b:dos:draft"}, changed, "an update leaves the column as the database holds it")
+
+		got, err := drafts.Get(ctx, nil, quarry.Key{"a"}, all)
+		require.NoError(t, err)
+		assert.Equal(t, "a:uno:published", createdDraftState(got.Item), "a get reads what the database holds")
 	})
 }
 

@@ -37,8 +37,13 @@ type Provider struct {
 }
 
 // NewProvider is for quarry's provider packages, which open a provider for
-// an application (quarrysql.New, quarrypgx.New, quarrycrdb.New).
-func NewProvider(p backend.Provider) *Provider {
+// an application (quarrysql.New, quarrypgx.New, quarrycrdb.New). A
+// provider without a dialect is refused: every statement compiles for one.
+func NewProvider(p backend.Provider) (*Provider, error) {
+	if p.Dialect == nil {
+		err := fmt.Errorf("quarry: provider %q: nil dialect", p.Name)
+		return nil, err
+	}
 	provider := &Provider{name: p.Name, dialect: p.Dialect, db: p.DB, reads: p.Reader, requireTenancy: p.RequireTenancy}
 	if provider.reads == nil {
 		provider.reads = p.DB
@@ -46,7 +51,7 @@ func NewProvider(p backend.Provider) *Provider {
 	if p.Catalog != nil {
 		provider.catalog = newCatalog(p.Name, p.Catalog)
 	}
-	return provider
+	return provider, nil
 }
 
 // Name is the provider's name in configuration: sqlite, postgres or

@@ -20,8 +20,10 @@ import (
 )
 
 // matrixUpdate is the command, run in the quarry module, that rewrites the
-// capability matrix, as each of its tables' opening line names it.
-const matrixUpdate = "go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/"
+// capability matrix, as each of its tables' opening line names it. -update
+// follows the package: go test hands the test binary every argument after
+// a flag it does not know, the package included.
+const matrixUpdate = "go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update"
 
 // kindTitle is the matrix's column heading for an engine of kind k: the
 // provider it is.

@@ -28,7 +28,7 @@ type cachedView struct{}
 // build each once: every request is answered the encoding its cache keeps,
 // and the two agree on the revision.
 func TestEncodedSchema_ConcurrentFirstRequestsBuildOnce(t *testing.T) {
-	items, err := New[cachedItem](compiling(filter.SQLiteDialect{}), "items")
+	items, err := New[cachedItem](compiling(t, filter.SQLiteDialect{}), "items")
 	require.NoError(t, err)
 	view, err := items.WithPaths()
 	require.NoError(t, err)
@@ -77,7 +77,7 @@ func TestEncodedSchema_ConcurrentFirstRequestsBuildOnce(t *testing.T) {
 // pooled state of their own: every row reads as its own driver wrote it,
 // after every goroutine's scans and with each driver's buffer overwritten.
 func TestRowScanner_ConcurrentScansShareNoState(t *testing.T) {
-	r := MustNew[scannedDocRow](compiling(filter.SQLiteDialect{}), "scanned_docs")
+	r := MustNew[scannedDocRow](compiling(t, filter.SQLiteDialect{}), "scanned_docs")
 	scanner, err := r.RowScanner()
 	require.NoError(t, err)
 	text := core.FormatTimestamp(time.Date(2026, time.January, 1, 3, 0, 0, 0, time.UTC))

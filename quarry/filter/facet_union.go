@@ -175,7 +175,7 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 		cfg       *FacetSchema
 		bucketCol string // column name in the base CTE projection (scalar facets only)
 		// list facets count each distinct element of an array column once
-		// per row, as FacetCount does.
+		// per row, as FacetKeys keys a row's elements.
 		list bool
 		// order orders a scalar terms facet's values as their type does,
 		// projected beside the bucket; "" where the bucket's text does.

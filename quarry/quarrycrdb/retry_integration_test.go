@@ -201,7 +201,8 @@ func declaredAccounts(t *testing.T, pool *pgxpool.Pool, opts ...quarrycrdb.Optio
 	require.NoError(t, err)
 	declared := &declaredOn{DB: bp.DB}
 	bp.DB = declared
-	p := quarry.NewProvider(bp)
+	p, err := quarry.NewProvider(bp)
+	require.NoError(t, err)
 	r := quarry.MustNew[account](p, "accounts")
 	checked(t, r)
 	require.NotNil(t, declared.res, "the root package declares each resource it binds")
