@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.28.0](https://github.com/ashtonian/pkg/compare/quarry/client/quarryclient/v0.27.0...quarry/client/quarryclient/v0.28.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** github.com/ashtonian/pkg/quarry/quarrymem gets no release past its deprecated one. Use quarrysql with the default :memory: DSN, or a WAL database file where reads must run beside a write.
+
+### Features
+
+* **quarry:** remove the quarrymem provider ([#576](https://github.com/ashtonian/pkg/issues/576)) ([68c95a1](https://github.com/ashtonian/pkg/commit/68c95a194366d98d3d51bfbcfc0ab651f7fa1514))
+
 ## [0.27.0](https://github.com/ashtonian/pkg/compare/quarry/client/quarryclient/v0.26.1...quarry/client/quarryclient/v0.27.0) (2026-12-14)
 
 

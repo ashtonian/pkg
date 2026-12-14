@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.28.0](https://github.com/ashtonian/pkg/compare/quarry/v0.27.0...quarry/v0.28.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** removed from quarry/filter: CompileFilterAt, CompiledFilter.EvaluateAt, ColumnPositions, PositionRow, CompileLookup, CompileLookupAt, ColumnTypes, ResolveMemberships, MembershipLookup, RelationLookup, MatchLookupRow, ResolveOption, ResolveRelationScope, ResolveInclude, ResolveExpansion, ResolveRelationFacet, IncludeLookup, IncludePair, VisibleTargets, DocumentElements, DecodeArray, NewFacetCounts, FacetCount (Add, Merge, Result), CompareKeyValues, CheckStoredOperand, SortValue.Scalar, WhereKeyIn, WhereNotNull, LookupOpKeyIn, LookupOpNotNull and LookupCond.Keys; from quarry/filter/filtertest: Lookups; from quarry/core: IntervalScalar and CompareDecimalTexts. A store outside SQL evaluates a filter with Evaluate, compares keys with KeyValueOrder or core.CompareCanonical, and counts facets with FacetKeys and FacetBuckets.
+* **quarry:** core.ConstraintError (quarry.ConstraintError) has no Relation field.
+* **quarry:** github.com/ashtonian/pkg/quarry/quarrymem gets no release past its deprecated one. Use quarrysql with the default :memory: DSN, or a WAL database file where reads must run beside a write.
+
+### Features
+
+* **quarry:** remove the quarrymem provider ([#576](https://github.com/ashtonian/pkg/issues/576)) ([68c95a1](https://github.com/ashtonian/pkg/commit/68c95a194366d98d3d51bfbcfc0ab651f7fa1514))
+
 ## [0.27.0](https://github.com/ashtonian/pkg/compare/quarry/v0.26.1...quarry/v0.27.0) (2026-12-14)
 
 
