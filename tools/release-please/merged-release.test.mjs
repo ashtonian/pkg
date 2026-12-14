@@ -53,10 +53,14 @@ test('a pushed commit waits only for the release PR it merged', async t => {
     { name: 'a number that names no pull request', answers: [() => 404], want: undefined, reads: 1 },
     { name: 'a release PR GitHub shows merged as another commit', answers: [() => pull(), () => pull({ merged: true, merge: other })], want: undefined, reads: 2 },
     { name: 'a release PR GitHub shows merged as the commit', answers: [() => pull(), sha => pull({ merged: true, merge: sha })], want: NUMBER, reads: 2 },
+    // GitHub's own failure passes; the wait reads again.
+    { name: 'a release PR GitHub shows merged as the commit after a failed read', answers: [() => pull(), () => 502, sha => pull({ merged: true, merge: sha })], want: NUMBER, reads: 3, waited: INTERVAL_MS },
+    // make release-merge takes the labels off a release PR it replaces.
+    { name: 'a release PR that loses its labels while it waits', answers: [() => pull(), () => pull(), () => pull({ labels: [] })], want: undefined, reads: 3, waited: INTERVAL_MS },
     {
       name: 'a release PR GitHub shows merged as the commit on the third read',
       labels: [LABEL, 'release'],
-      answers: [() => pull({ labels: [LABEL, 'release'] }), () => pull(), () => pull(), sha => pull({ merged: true, merge: sha })],
+      answers: [() => pull({ labels: [LABEL, 'release'] }), () => pull({ labels: [LABEL, 'release'] }), () => pull({ labels: [LABEL, 'release'] }), sha => pull({ labels: [LABEL, 'release'], merged: true, merge: sha })],
       want: NUMBER,
       reads: 4,
       waited: 2 * INTERVAL_MS,
@@ -68,7 +72,7 @@ test('a pushed commit waits only for the release PR it merged', async t => {
       const { apiUrl, requests } = await fakeApi(t, () => {
         const answer = tt.answers[Math.min(requests.length, tt.answers.length) - 1]?.(sha);
         if (answer === undefined) return { status: 500, body: {} };
-        if (answer === 404) return { status: 404, body: {} };
+        if (answer === 404 || answer === 502) return { status: answer, body: {} };
         return { body: answer };
       });
       let clock = 0;
