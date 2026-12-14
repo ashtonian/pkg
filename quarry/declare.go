@@ -9,6 +9,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/jsonkeys"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -761,6 +762,19 @@ func (r *declaration) defaultDocument(member string, d columnDefault) (json.RawM
 	if err != nil {
 		err = fmt.Errorf("Default column %q: encoding the value: %w", d.column, err)
 		return nil, err
+	}
+	// The schema publishes the original document. A patch may normalize
+	// keys that the row scanner would reject in that document.
+	if r.sqlTypes[d.column].IsJSON() {
+		field := r.columnFields[d.column]
+		keys, checkErr := jsonkeys.ValidatorFor(field.Type())
+		if checkErr == nil {
+			checkErr = keys.Validate(doc)
+		}
+		if checkErr != nil {
+			err = fmt.Errorf("Default column %q: %w", d.column, checkErr)
+			return nil, err
+		}
 	}
 	raw := json.RawMessage(doc)
 	return raw, nil

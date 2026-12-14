@@ -1011,6 +1011,53 @@ func createStoresValuesAsAnUpdateDoes(t *testing.T, engine Engine) {
 	})
 }
 
+// SQL NULL, the JSON null document and a JSON string must round-trip
+// together, including a JSON null default on a NOT NULL column.
+func createPreservesJSONNull(t *testing.T, engine Engine) {
+	type nullableDocument struct {
+		ID       string          `json:"id" db:"id" quarry:"filter"`
+		Raw      json.RawMessage `json:"raw" db:"raw" quarry:"patch"`
+		Required json.RawMessage `json:"required" db:"required" quarry:"patch"`
+	}
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		raw := column[json.RawMessage]("raw")
+		raw.kind.SQLType = core.SQLJSONB
+		required := column[json.RawMessage]("required").holding(Postgres, "JSON").required()
+		required.kind.SQLType = core.SQLJSON
+		b.create(t, db, sqlTable{name: "cr_nullable", key: []string{"id"}, columns: []sqlColumn{column[string]("id"), raw, required}})
+		ctx := t.Context()
+		null := json.RawMessage(`null`)
+		withDefault, err := quarry.New[nullableDocument](p, "cr_nullable",
+			quarry.ColumnType("raw", core.SQLJSONB), quarry.Default("raw", null),
+			quarry.ColumnType("required", core.SQLJSON), quarry.Default("required", null))
+		require.NoError(t, err)
+		var requests []*quarry.CreateRequest
+		for _, values := range []map[string]any{
+			{"id": "default"},
+			{"id": "sql-null", "raw": nil},
+			{"id": "explicit", "raw": null},
+			{"id": "string", "raw": json.RawMessage(`"null"`)},
+			{"id": "array", "raw": json.RawMessage(`[null]`)},
+		} {
+			request, makeErr := withDefault.ServerCreateMap(values)
+			require.NoError(t, makeErr)
+			requests = append(requests, request)
+		}
+		batchResult, err := withDefault.Create(ctx, requests, quarry.Scope{})
+		require.NoError(t, err)
+		require.Len(t, batchResult.Created, len(requests))
+		for i, wantRaw := range []json.RawMessage{null, nil, null, json.RawMessage(`"null"`), json.RawMessage(`[null]`)} {
+			item := batchResult.Created[i]
+			assert.Equal(t, null, item.Required, "NOT NULL document")
+			assert.Equal(t, wantRaw, item.Raw, "created %s", item.ID)
+			saved, getErr := withDefault.Get(ctx, nil, quarry.Key{item.ID}, quarry.Scope{})
+			require.NoError(t, getErr)
+			assert.Equal(t, wantRaw, saved.Item.Raw, "stored %s", item.ID)
+		}
+	})
+}
+
 // assertSameDoc holds got to want member by member: the raw document by
 // its JSON, and each timestamp by its instant, whatever zone a driver
 // reads an array's elements in.

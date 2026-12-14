@@ -32,6 +32,8 @@ A list body travels to the collection's `/query` ([the same request as a POST bo
 - `ParseCreateRequest(contentType, body)` reads an HTTP body of `application/json`: an object is a create of one row and an array a batch. The body is read no further than `PatchBodyLimit` (E2063); another media type is E2086, and a read that fails is a `*BodyReadError`.
 - The server makes a create of its own with `ServerCreate(row)`, every field a create body or the server writes taken from `row` as it is, none left to a default, or with `ServerCreateMap(values)`, a body's members by their JSON names, the `server` fields among them, a member left out taking its default. Each value is refused as a body's would be. A field whose `patch_ops` allow no `replace` is written by neither: `ServerCreate` leaves it to its default, and `ServerCreateMap` refuses it (E2091).
 
+For a `json.RawMessage` field declared with `ColumnType` as `core.SQLJSON` or `core.SQLJSONB`, `ServerCreateMap` distinguishes a nil member (SQL NULL) from a present `json.RawMessage("null")` (the JSON document null). An omitted member takes its declared default. A JSON null satisfies a database NOT NULL constraint.
+
 The body parsers take `PatchOption`s, as `ParseMergePatch` does: a policy (`WithPatchConstraints`) and the request's validators (`WithPatchValidators`), each member of the body one operation ([policy](patches.md#policy)). A request is its resource's: a create of another resource's request, over the same table or not, is `quarry.ErrForeign`.
 
 ### A key the client names or the server makes
