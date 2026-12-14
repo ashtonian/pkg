@@ -253,6 +253,9 @@ type declaration struct {
 	// estimateThreshold is the estimate below which an estimated total is
 	// counted (EstimateThreshold).
 	estimateThreshold int64
+	// totals are the totals a list request may ask for and the rows their
+	// counts read (EstimatedTotalsOnly, TotalsUpTo).
+	totals listTotals
 	// tenantColumn is the tenant column's type, nil without one: each
 	// resource bound from the declaration roots a tenant graph of its own
 	// at it (newTenantNode).
@@ -337,6 +340,14 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 		err := fmt.Errorf("quarry: %s: EstimateThreshold %d is negative", table, cfg.estimateThreshold)
 		return nil, err
 	}
+	if cfg.totalsUpTo != nil && *cfg.totalsUpTo < 1 {
+		err := fmt.Errorf("quarry: %s: TotalsUpTo(%d): a total's bound is at least 1", table, *cfg.totalsUpTo)
+		return nil, err
+	}
+	totals := listTotals{estimatedOnly: cfg.estimatedTotalsOnly}
+	if cfg.totalsUpTo != nil {
+		totals.upTo = *cfg.totalsUpTo
+	}
 	if cfg.global && cfg.tenant != "" {
 		err := fmt.Errorf("quarry: %s: Global and TenantColumn(%q) exclude each other: a global resource's rows belong to no tenant", table, cfg.tenant)
 		return nil, err
@@ -361,6 +372,7 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 		maxPageSize:       cfg.maxPage,
 		maxExpand:         cfg.maxExpandRows,
 		estimateThreshold: cfg.estimateThreshold,
+		totals:            totals,
 		accepted:          slices.Clone(cfg.accepted),
 	}
 	createKeys := cfg.keys.bodyColumns(cfg.pk, cfg.tenant)

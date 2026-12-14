@@ -712,6 +712,9 @@ type PageInfo struct {
 	// TotalCount The rows the list matches, under include_total.
 	TotalCount *int64 `json:"total_count,omitempty"`
 
+	// TotalCountAtLeast Present, true, when the resource's bound on a count (list.totals_up_to) stopped total_count: the list matches total_count rows or more.
+	TotalCountAtLeast *bool `json:"total_count_at_least,omitempty"`
+
 	// TotalCountEstimated Present, true, when total_count is an estimate.
 	TotalCountEstimated *bool `json:"total_count_estimated,omitempty"`
 }
@@ -1049,10 +1052,12 @@ type ProductListBody struct {
 	Fields *[]ProductListBodyFields `json:"fields,omitempty"`
 
 	// Filter A filter of products: each member a field's condition, or $and, $or and $not combining filters.
-	Filter         *ProductFilter               `json:"filter,omitempty"`
-	Include        *[]string                    `json:"include,omitempty"`
-	IncludeDeleted *bool                        `json:"include_deleted,omitempty"`
-	IncludeTotal   *ProductListBodyIncludeTotal `json:"include_total,omitempty"`
+	Filter         *ProductFilter `json:"filter,omitempty"`
+	Include        *[]string      `json:"include,omitempty"`
+	IncludeDeleted *bool          `json:"include_deleted,omitempty"`
+
+	// IncludeTotal Counts the rows the list matches in page_info.total_count.
+	IncludeTotal *ProductListBodyIncludeTotal `json:"include_total,omitempty"`
 
 	// PageSize Rows per page, at most the resource's maximum; 0 for the facets or the total alone.
 	PageSize *int `json:"page_size,omitempty"`
@@ -1067,7 +1072,7 @@ type ProductListBodyFacets string
 // ProductListBodyFields defines model for ProductListBody.Fields.
 type ProductListBodyFields string
 
-// ProductListBodyIncludeTotal defines model for ProductListBody.IncludeTotal.
+// ProductListBodyIncludeTotal Counts the rows the list matches in page_info.total_count.
 type ProductListBodyIncludeTotal string
 
 // ProductMergePatch A JSON Merge Patch of a row of products: each member written, null clearing one that takes a remove.
@@ -1195,9 +1200,11 @@ type SchemaDocument struct {
 	Key       *[]string `json:"key"`
 	KeySource *string   `json:"key_source,omitempty"`
 	List      *struct {
-		DefaultPageSize *int64 `json:"default_page_size,omitempty"`
-		MaxExpandRows   *int64 `json:"max_expand_rows,omitempty"`
-		MaxPageSize     *int64 `json:"max_page_size,omitempty"`
+		DefaultPageSize *int64    `json:"default_page_size,omitempty"`
+		MaxExpandRows   *int64    `json:"max_expand_rows,omitempty"`
+		MaxPageSize     *int64    `json:"max_page_size,omitempty"`
+		Totals          *[]string `json:"totals"`
+		TotalsUpTo      *int64    `json:"totals_up_to,omitempty"`
 	} `json:"list"`
 	Mask *struct {
 		Fields *[]string `json:"fields"`

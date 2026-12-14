@@ -267,11 +267,13 @@ func ListWithTotal(t Total) ListOption {
 	return listOption
 }
 
-// ListCountUpTo bounds the total at n: CountSQL reads at most n rows of the
-// matched population, so a population of n rows or more counts n, and a
-// count of a large population costs at most n rows. It needs an exact
-// total (TotalExact), which no estimate stands in for; an n below 1 is an
-// error.
+// ListCountUpTo bounds the total's count at n: CountSQL reads at most n
+// rows of the matched population, so a population of n rows or more counts
+// n, and a count of a large population costs at most n rows. It needs a
+// total (ListWithTotal). Under TotalEstimated it bounds the count alone:
+// EstimateSQL plans the whole population, which reads no row, and CountSQL
+// is the bounded count a caller runs in the estimate's place. An n below 1
+// is an error.
 func ListCountUpTo(n int64) ListOption {
 	listOption := func(c *listConfig) { c.countUpTo = n }
 	return listOption
@@ -428,6 +430,15 @@ func (c *ComposedList) Total() Total { return c.total }
 // population of more counts this many. 0 counts every row.
 func (c *ComposedList) CountUpTo() int64 { return c.countUpTo }
 
+// CountAtLeast reports whether a count of n that CountSQL read stopped at
+// its bound (ListCountUpTo), so the population holds n rows or more
+// (PageInfo.TotalCountAtLeast): a population of exactly the bound reads
+// the same n as a larger one.
+func (c *ComposedList) CountAtLeast(n int64) bool {
+	atLeast := c.countUpTo > 0 && n >= c.countUpTo
+	return atLeast
+}
+
 // Facets are the fields the request counts the matched population by.
 func (c *ComposedList) Facets() []string {
 	facets := slices.Clone(c.facets)
@@ -480,8 +491,8 @@ func (lq *ListQuery) Compose(opts ...ListOption) (*ComposedList, error) {
 		err := fmt.Errorf("composing a list: total %q is none of %q and %q", cfg.total, TotalExact, TotalEstimated)
 		return nil, err
 	}
-	if cfg.countUpTo != 0 && (cfg.countUpTo < 1 || cfg.total != TotalExact) {
-		err := fmt.Errorf("composing a list: a count up to %d: the bound must be at least 1, on an exact total, not %q", cfg.countUpTo, cfg.total)
+	if cfg.countUpTo != 0 && (cfg.countUpTo < 1 || cfg.total == TotalNone) {
+		err := fmt.Errorf("composing a list: a count up to %d: the bound must be at least 1, on a total", cfg.countUpTo)
 		return nil, err
 	}
 

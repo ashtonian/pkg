@@ -198,6 +198,7 @@ func sqlCases() []sqlCase {
 		{name: "Exists_AgreesWithGet", covers: []Capability{Existence, Tenants, SoftDeletes, FieldPolicies, ProviderTx}, run: existsAgreesWithGet},
 		{name: "Count_IsTheListsTotal", covers: []Capability{Counts, Totals, Tenants, SoftDeletes, FieldPolicies}, run: countIsTheListsTotal},
 		{name: "Count_UpToStopsAtItsBound", covers: []Capability{Counts}, run: countUpToStopsAtItsBound},
+		{name: "Totals_BoundedByTheResource", covers: []Capability{Totals, Counts}, run: totalsBoundedByTheResource},
 		{name: "Get_ReportsTheGetOperation", covers: []Capability{Gets}, run: getReportsTheGetOperation},
 
 		{name: "ArrayMatrix", covers: []Capability{filterOn(core.FieldTypeArray)}, run: arrayMatrix},

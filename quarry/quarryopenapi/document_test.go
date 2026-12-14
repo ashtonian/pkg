@@ -185,6 +185,65 @@ func TestBuild_DescribesEveryRoute(t *testing.T) {
 	}
 }
 
+// include_total offers the totals the schema document names, as a query
+// parameter and as a list body's member alike, and states the most rows a
+// count reads where the resource bounds it.
+func TestBuild_IncludeTotalOffersTheResourcesTotals(t *testing.T) {
+	scopeOf := func(context.Context, exchange.Request) (quarry.Scope, error) {
+		return quarry.Scope{}, nil
+	}
+	for _, tt := range []struct {
+		name  string
+		opts  []quarry.Option
+		enum  []any
+		bound string
+	}{
+		{name: "every total, counted whole", enum: []any{"exact", "estimated"}},
+		{
+			name: "estimated alone, counted up to a bound", opts: []quarry.Option{quarry.EstimatedTotalsOnly(), quarry.TotalsUpTo(1000)},
+			enum: []any{"estimated"}, bound: "A count reads at most 1000 rows, so a counted total of 1000 means 1000 or more.",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := providertest.Compile(filter.SQLiteDialect{})
+			owners, err := quarry.New[docOwner](p, "doc_owners", append([]quarry.Option{quarry.PrimaryKey("id", "name")}, tt.opts...)...)
+			require.NoError(t, err)
+			reg := quarry.NewSchemaRegistry()
+			require.NoError(t, quarry.RegisterResource(reg, owners))
+			routes, err := exchange.Routes(owners, scopeOf)
+			require.NoError(t, err)
+			doc, err := quarryopenapi.Build(quarryopenapi.Info{Title: "owners", Version: "1"}, reg, quarryopenapi.Resource("/api/owners", owners, routes))
+			require.NoError(t, err)
+			requireValidOpenAPI(t, doc)
+
+			list := operation(doc, "GET", "/api/owners")
+			require.NotNil(t, list)
+			at := slices.IndexFunc(list.Parameters, func(p *quarryopenapi.Parameter) bool {
+				named := p.In == "query" && p.Name == filter.ParamIncludeTotal
+				return named
+			})
+			require.GreaterOrEqual(t, at, 0)
+			param := list.Parameters[at]
+			body := doc.Components.Schemas["DocOwnerListBody"]
+			require.NotNil(t, body)
+			member := body.Properties[filter.ParamIncludeTotal]
+			require.NotNil(t, member)
+			for where, got := range map[string]struct {
+				enum        []any
+				description string
+			}{"the parameter": {param.Schema.Enum, param.Description}, "the body member": {member.Enum, member.Description}} {
+				assert.Equal(t, tt.enum, got.enum, where)
+				assert.True(t, strings.HasPrefix(got.description, "Counts the rows the list matches in page_info.total_count."), where)
+				if tt.bound == "" {
+					assert.NotContains(t, got.description, "at most", where)
+					continue
+				}
+				assert.True(t, strings.HasSuffix(got.description, tt.bound), "%s: %s", where, got.description)
+			}
+		})
+	}
+}
+
 // The validation the tests rely on refuses what the OpenAPI schema
 // refuses: another version, an operation with no responses, a schema
 // keyword of the wrong type.

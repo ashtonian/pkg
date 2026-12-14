@@ -566,6 +566,32 @@ func (b *builder) conflictParameters(r *resource) []*Parameter {
 	return params
 }
 
+// totalsSchema is include_total's schema: the totals r's lists answer
+// (ListSchema.Totals), or both for a document without list bounds.
+func totalsSchema(r *resource) *Schema {
+	totals := []string{string(filter.TotalExact), string(filter.TotalEstimated)}
+	if r.doc.List != nil && len(r.doc.List.Totals) > 0 {
+		totals = make([]string, len(r.doc.List.Totals))
+		for i, t := range r.doc.List.Totals {
+			totals[i] = string(t)
+		}
+	}
+	schema := &Schema{Type: Types{"string"}, Enum: enumOf(totals)}
+	return schema
+}
+
+// totalsDescription is include_total's description: where the total goes,
+// and the most rows its count reads (ListSchema.TotalsUpTo).
+func totalsDescription(r *resource) string {
+	description := "Counts the rows the list matches in page_info.total_count."
+	if r.doc.List == nil || r.doc.List.TotalsUpTo == 0 {
+		return description
+	}
+	bound := r.doc.List.TotalsUpTo
+	description = fmt.Sprintf("%s A count reads at most %d rows, so a counted total of %d means %d or more.", description, bound, bound, bound)
+	return description
+}
+
 // listParameters are a GET list's query parameters: the JSON filter, the
 // flat filters, and the list parameters.
 func (b *builder) listParameters(r *resource, softDelete bool) ([]*Parameter, error) {
@@ -601,7 +627,7 @@ func (b *builder) listParameters(r *resource, softDelete bool) ([]*Parameter, er
 	params = append(params,
 		&Parameter{Name: filter.ParamCursor, In: "query", Description: "A page_info cursor: the page before or after.", Schema: &Schema{Type: Types{"string"}}},
 		&Parameter{Name: filter.ParamPageSize, In: "query", Description: "Rows per page; above the resource's maximum, its maximum. 0 asks for the facets or the total alone.", Schema: pageSize},
-		&Parameter{Name: filter.ParamIncludeTotal, In: "query", Description: "Counts the rows the list matches in page_info.total_count.", Schema: &Schema{Type: Types{"string"}, Enum: []any{string(filter.TotalExact), string(filter.TotalEstimated)}}},
+		&Parameter{Name: filter.ParamIncludeTotal, In: "query", Description: totalsDescription(r), Schema: totalsSchema(r)},
 	)
 	if softDelete {
 		params = append(params, &Parameter{Name: filter.ParamIncludeDeleted, In: "query", Description: "Lists soft-deleted rows too.", Schema: &Schema{Type: Types{"boolean"}}})

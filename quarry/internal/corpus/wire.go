@@ -249,7 +249,8 @@ func wireDB(t *testing.T, b sqlBackend) *quarry.Provider {
 // wire_notes' routes and the schema routes, built by quarry/exchange, and
 // the registry the schema routes serve. wire_items' rows are tagged by
 // digest (rowtag.Digest); wire_stock's, keyed by two columns and
-// soft-deleted, carry no tag; the server numbers the keys of the
+// soft-deleted, carry no tag, and its totals count at most two of its
+// three rows (TotalsUpTo); the server numbers the keys of the
 // wire_notes rows that name none, from one for each server. A request
 // whose X-Wire-View is "env" sees wire_items through a view declaring the
 // path labels.env, in its lists, its facets and its schema document alike.
@@ -281,7 +282,7 @@ func newWireAPI(tb testing.TB, p *quarry.Provider) wireAPI {
 	bound := quarrytest.BindModel(tb, model, p)
 	items := quarry.Of(bound, itemsDef)
 	parts := quarry.Of(bound, partsDef)
-	stock := quarry.MustNew[wireStock](p, "wire_stock", quarry.PrimaryKey("warehouse_id", "sku"), quarry.DeletedColumn("deleted_at"))
+	stock := quarry.MustNew[wireStock](p, "wire_stock", quarry.PrimaryKey("warehouse_id", "sku"), quarry.DeletedColumn("deleted_at"), quarry.TotalsUpTo(2))
 	notes := quarry.MustNew[wireNote](p, "wire_notes", quarry.ClientOrGeneratedKeys(), quarry.WithKeyGenerator(wireNoteKeys{n: &atomic.Int64{}}))
 	env := filter.PathDecl{Path: "labels.env", Type: core.FieldTypeString, Sort: true, Facet: &filter.FacetSchema{Type: filter.FacetTerms}}
 	envItems, err := items.WithPaths(env)
@@ -518,6 +519,13 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 	estimated.Set(filter.ParamIncludeTotal, string(filter.TotalEstimated))
 	rec.record("list_estimated", listGET(estimated))
 	require.JSONEq(t, string(wire.Exchanges["list_total"].Response.Body), string(wire.Exchanges["list_estimated"].Response.Body))
+	// wire_stock's three rows count two, its bound, which the total
+	// reports as at least that many.
+	bounded := url.Values{filter.ParamPageSize: {"1"}, filter.ParamIncludeTotal: {string(filter.TotalExact)}}
+	rec.record("list_total_at_least", exchangetest.Request{Method: http.MethodGet, Path: wireStockPrefix, Query: bounded})
+	var stockPage filter.Page[wireStock]
+	require.NoError(t, json.Unmarshal(wire.Exchanges["list_total_at_least"].Response.Body, &stockPage))
+	require.Equal(t, filter.PageInfo{HasNextPage: true, EndCursor: stockPage.PageInfo.EndCursor, TotalCount: new(int64(2)), TotalCountAtLeast: true}, stockPage.PageInfo)
 	body := json.RawMessage(`{"filter":` + wireNotEcho + `,"sort":"-name","page_size":` + pageSize + `,"include_total":"exact"}`)
 	rec.record("list_post", exchangetest.Request{Method: http.MethodPost, Path: "/wire_items/query", ContentType: "application/json", Body: body})
 
@@ -623,7 +631,7 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 	require.Equal(t, []string{
 		"create", "create_conflict", "create_many", "create_optional_key", "create_upsert", "create_upsert_created", "create_upsert_existing", "delete", "delete_composite_key", "delete_many", "error", "facets", "facets_post",
 		"get", "get_expanded", "get_masked", "get_not_found", "get_not_modified", "list_backward", "list_empty", "list_estimated", "list_expanded", "list_expanded_post",
-		"list_masked", "list_post", "list_total", "list_view", "patch", "patch_composite_key", "patch_many", "patch_minimal",
+		"list_masked", "list_post", "list_total", "list_total_at_least", "list_view", "patch", "patch_composite_key", "patch_many", "patch_minimal",
 		"preference_refused", "replace", "replace_stale", "restore_composite_key", "schema", "schema_not_found", "schema_not_modified", "schema_optional_key",
 		"schema_view", "schemas",
 	}, slices.Sorted(maps.Keys(wire.Exchanges)))

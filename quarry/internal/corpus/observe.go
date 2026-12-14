@@ -390,7 +390,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 
 		bounded, err := r.Count(t.Context(), req, execScope(), quarry.UpTo(1))
 		require.NoError(t, err)
-		assert.Equal(t, quarry.RowCount{N: 1}, bounded)
+		assert.Equal(t, quarry.RowCount{N: 1, AtLeast: true}, bounded)
 		stages = rec.take(t)
 		assert.Equal(t, on([]string{"count"}, []string{"acquire", "count"}), stageNames(stages))
 		of(t, r, stages, "exec_items", quarry.OperationCount)

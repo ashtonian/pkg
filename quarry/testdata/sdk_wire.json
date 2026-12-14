@@ -22,7 +22,8 @@
     "start_cursor",
     "end_cursor",
     "total_count",
-    "total_count_estimated"
+    "total_count_estimated",
+    "total_count_at_least"
   ],
   "page_size": 2,
   "sort": "name",
@@ -1676,6 +1677,43 @@
         }
       }
     },
+    "list_total_at_least": {
+      "request": {
+        "method": "GET",
+        "path": "/wire_stock",
+        "query": {
+          "include_total": [
+            "exact"
+          ],
+          "page_size": [
+            "1"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "items": [
+            {
+              "warehouse_id": "w1",
+              "sku": "a",
+              "qty": 0
+            }
+          ],
+          "page_info": {
+            "has_next_page": true,
+            "has_prev_page": false,
+            "end_cursor": "gqFnzgAAAAOhcIGhZpKDoW6sd2FyZWhvdXNlX2lkoXaidzGhZKNhc2ODoW6jc2t1oXahYaFko2FzYw",
+            "total_count": 2,
+            "total_count_at_least": true
+          }
+        }
+      }
+    },
     "list_view": {
       "request": {
         "method": "GET",
@@ -1987,14 +2025,14 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"8e00c7eefd7e6c8d1194d9d40f2888e4\"",
+          "ETag": "\"253584410b30efcbffb2203efa162d33\"",
           "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_items",
-          "revision": "8e00c7eefd7e6c8d1194d9d40f2888e4",
+          "revision": "253584410b30efcbffb2203efa162d33",
           "key": [
             "id"
           ],
@@ -2218,7 +2256,11 @@
           "list": {
             "default_page_size": 50,
             "max_page_size": 1000,
-            "max_expand_rows": 500
+            "max_expand_rows": 500,
+            "totals": [
+              "exact",
+              "estimated"
+            ]
           },
           "write": {
             "max_rows": 500,
@@ -2252,13 +2294,13 @@
         "method": "GET",
         "path": "/schemas/wire_items",
         "header": {
-          "If-None-Match": "\"8e00c7eefd7e6c8d1194d9d40f2888e4\""
+          "If-None-Match": "\"253584410b30efcbffb2203efa162d33\""
         }
       },
       "response": {
         "status": 304,
         "header": {
-          "ETag": "\"8e00c7eefd7e6c8d1194d9d40f2888e4\"",
+          "ETag": "\"253584410b30efcbffb2203efa162d33\"",
           "Vary": "Prefer"
         }
       }
@@ -2271,14 +2313,14 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"4ea37ac2af1273c145d7c3f411924538\"",
+          "ETag": "\"68224f2c72b53f1be614cb4b2f05b22d\"",
           "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_notes",
-          "revision": "4ea37ac2af1273c145d7c3f411924538",
+          "revision": "68224f2c72b53f1be614cb4b2f05b22d",
           "key": [
             "id"
           ],
@@ -2364,7 +2406,11 @@
           "list": {
             "default_page_size": 50,
             "max_page_size": 1000,
-            "max_expand_rows": 500
+            "max_expand_rows": 500,
+            "totals": [
+              "exact",
+              "estimated"
+            ]
           },
           "write": {
             "max_rows": 500,
@@ -2384,14 +2430,14 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"76cc5cc8eb1fa98b9acae32990efd363\"",
+          "ETag": "\"98db2e347ac0a36f5c25ab8c6516e38b\"",
           "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_items",
-          "revision": "76cc5cc8eb1fa98b9acae32990efd363",
+          "revision": "98db2e347ac0a36f5c25ab8c6516e38b",
           "key": [
             "id"
           ],
@@ -2638,7 +2684,11 @@
           "list": {
             "default_page_size": 50,
             "max_page_size": 1000,
-            "max_expand_rows": 500
+            "max_expand_rows": 500,
+            "totals": [
+              "exact",
+              "estimated"
+            ]
           },
           "write": {
             "max_rows": 500,
@@ -2663,7 +2713,7 @@
             {
               "version": 2,
               "resource": "wire_items",
-              "revision": "8e00c7eefd7e6c8d1194d9d40f2888e4",
+              "revision": "253584410b30efcbffb2203efa162d33",
               "key": [
                 "id"
               ],
@@ -2887,7 +2937,11 @@
               "list": {
                 "default_page_size": 50,
                 "max_page_size": 1000,
-                "max_expand_rows": 500
+                "max_expand_rows": 500,
+                "totals": [
+                  "exact",
+                  "estimated"
+                ]
               },
               "write": {
                 "max_rows": 500,
@@ -2897,7 +2951,7 @@
             {
               "version": 2,
               "resource": "wire_notes",
-              "revision": "4ea37ac2af1273c145d7c3f411924538",
+              "revision": "68224f2c72b53f1be614cb4b2f05b22d",
               "key": [
                 "id"
               ],
@@ -2983,7 +3037,11 @@
               "list": {
                 "default_page_size": 50,
                 "max_page_size": 1000,
-                "max_expand_rows": 500
+                "max_expand_rows": 500,
+                "totals": [
+                  "exact",
+                  "estimated"
+                ]
               },
               "write": {
                 "max_rows": 500,
@@ -2993,7 +3051,7 @@
             {
               "version": 2,
               "resource": "wire_parts",
-              "revision": "8e29836ae336e344f0771af1b0ba6c09",
+              "revision": "a1bd3e9ba1ccb2e51e2de5c10bf7c2d8",
               "key": [
                 "id"
               ],
@@ -3095,7 +3153,11 @@
               "list": {
                 "default_page_size": 50,
                 "max_page_size": 1000,
-                "max_expand_rows": 500
+                "max_expand_rows": 500,
+                "totals": [
+                  "exact",
+                  "estimated"
+                ]
               },
               "write": {
                 "max_rows": 500,
@@ -3105,7 +3167,7 @@
             {
               "version": 2,
               "resource": "wire_stock",
-              "revision": "367687789901d7eba5f150af9317612f",
+              "revision": "fd3cbac9b6e8ec3760e99d0f95ffb4e9",
               "key": [
                 "warehouse_id",
                 "sku"
@@ -3212,7 +3274,12 @@
               "list": {
                 "default_page_size": 50,
                 "max_page_size": 1000,
-                "max_expand_rows": 500
+                "max_expand_rows": 500,
+                "totals": [
+                  "exact",
+                  "estimated"
+                ],
+                "totals_up_to": 2
               },
               "write": {
                 "max_rows": 500,

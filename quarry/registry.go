@@ -48,10 +48,10 @@ type registryEntry struct {
 	// their fields (Resource.maskable); nil for a schema registered without
 	// one (Register).
 	mask map[string]maskField
-	// list is a registered resource's list bounds, which are positive; zero
-	// for a schema registered without one (Register). A value, so a view's
-	// entry, built per request, allocates nothing.
-	list ListSchemaResponse
+	// list is a registered resource's list bounds, which are positive, and
+	// its totals; zero for a schema registered without one (Register). A
+	// value, so a view's entry, built per request, allocates nothing.
+	list listBounds
 	// tenancy is a registered resource's Tenancy; empty for a schema
 	// registered without one (Register).
 	tenancy Tenancy
@@ -80,9 +80,24 @@ func declarationEntry(d *declaration, doc *documentCache) registryEntry {
 	e.create = d.createSchema
 	e.writes = d.writes.document
 	e.mask = d.maskable
-	e.list = ListSchemaResponse{DefaultPageSize: d.pageSize, MaxPageSize: d.maxPageSize, MaxExpandRows: d.maxExpand}
+	e.list = listBounds{pageSize: d.pageSize, maxPageSize: d.maxPageSize, maxExpand: d.maxExpand, totals: d.totals}
 	e.tenancy = d.tenancy()
 	return e
+}
+
+// listBounds is what a registered resource's schema document states of
+// its lists (ListSchemaResponse).
+type listBounds struct {
+	pageSize, maxPageSize, maxExpand int
+	totals                           listTotals
+}
+
+func (b listBounds) response() *ListSchemaResponse {
+	list := &ListSchemaResponse{
+		DefaultPageSize: b.pageSize, MaxPageSize: b.maxPageSize, MaxExpandRows: b.maxExpand,
+		Totals: b.totals.offered(), TotalsUpTo: b.totals.upTo,
+	}
+	return list
 }
 
 // documentWrites is what a resource's schema document states of its
@@ -482,6 +497,15 @@ type ListSchemaResponse struct {
 	// page too large to carry one row of each expansion per item is E2067 on
 	// page_size.
 	MaxExpandRows int `json:"max_expand_rows"`
+	// Totals are the include_total values a list request may give: exact
+	// and estimated, or estimated alone (EstimatedTotalsOnly), where exact
+	// is E2067 on include_total.
+	Totals []filter.Total `json:"totals"`
+	// TotalsUpTo is the most rows a total's count reads (TotalsUpTo): a
+	// counted total_count of TotalsUpTo means that many or more. An
+	// estimate is the planner's and unbounded. Absent when counts read
+	// every row.
+	TotalsUpTo int64 `json:"totals_up_to,omitempty"`
 }
 
 // MaskSchemaResponse is the JSON representation of a resource's field
@@ -848,9 +872,8 @@ func (e registryEntry) response() *SchemaResponse {
 	if fields != nil {
 		resp.Mask = &MaskSchemaResponse{Fields: fields}
 	}
-	if e.list != (ListSchemaResponse{}) {
-		list := e.list
-		resp.List = &list
+	if e.list != (listBounds{}) {
+		resp.List = e.list.response()
 	}
 	if e.writes != nil {
 		resp.Operations = slices.Clone(e.writes.operations)

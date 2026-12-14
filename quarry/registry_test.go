@@ -702,7 +702,7 @@ type schemaDocPart struct {
 func schemaDocument(t *testing.T) *quarry.SchemaResponse {
 	t.Helper()
 	entities, err := quarry.Define[schemaDocEntity]("doc_entities", quarry.TenantColumn("tenant_id"),
-		quarry.Default("status", "active"), quarry.Unique("doc_entities_code", "tenant_id", "code"))
+		quarry.Default("status", "active"), quarry.Unique("doc_entities_code", "tenant_id", "code"), quarry.TotalsUpTo(10_000))
 	require.NoError(t, err)
 	parts, err := quarry.Define[schemaDocPart]("doc_parts", quarry.TenantColumn("tenant_id"))
 	require.NoError(t, err)

@@ -408,7 +408,7 @@ func (r *routes[T]) counted(ctx context.Context, lr *quarry.ListRequest, scope q
 	}
 	page := &filter.Page[T]{
 		Items:    []T{},
-		PageInfo: filter.PageInfo{TotalCount: &count.N, TotalCountEstimated: count.Estimated},
+		PageInfo: filter.PageInfo{TotalCount: &count.N, TotalCountEstimated: count.Estimated, TotalCountAtLeast: count.AtLeast},
 	}
 	return page, nil
 }

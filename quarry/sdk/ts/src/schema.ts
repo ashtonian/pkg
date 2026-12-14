@@ -2,7 +2,7 @@
 // This file imports from sub-packages to compose the full resource schema.
 
 import type { ResourceOperation } from "./core/types.js";
-import type { FilterSchema, SearchSchema, SortSchema } from "./filter/types.js";
+import type { FilterSchema, IncludeTotal, SearchSchema, SortSchema } from "./filter/types.js";
 import type { BodySchema, PatchSchema, ReplaceBodySchema } from "./patch/types.js";
 
 /** The schema document format this client reads (Go `quarry.SchemaVersion`). */
@@ -138,6 +138,13 @@ export interface ListSchema {
    * E2067 on `page_size`.
    */
   max_expand_rows: number;
+  /** The `include_total` values a list may give; another is E2067 on
+   *  `include_total`. */
+  totals: IncludeTotal[];
+  /** The most rows the count behind a total reads: a `total_count` of
+   *  this many is flagged `page_info.total_count_at_least`. Absent when a
+   *  count reads every matching row. */
+  totals_up_to?: number;
 }
 
 /** Throws `RangeError` for list bounds no quarry server sends, under which a

@@ -3,7 +3,7 @@
     "conf_bare": {
       "version": 2,
       "resource": "conf_bare",
-      "revision": "57711149b6bf95122277405b2cc382d2",
+      "revision": "a6c9119a5dd3384287392316a83ab6e0",
       "key": [
         "id"
       ],
@@ -67,7 +67,11 @@
       "list": {
         "default_page_size": 50,
         "max_page_size": 1000,
-        "max_expand_rows": 500
+        "max_expand_rows": 500,
+        "totals": [
+          "exact",
+          "estimated"
+        ]
       },
       "write": {
         "max_rows": 500,
@@ -77,7 +81,7 @@
     "conf_entities": {
       "version": 2,
       "resource": "conf_entities",
-      "revision": "c5c472baca7cf29bf37d4b37e10359ac",
+      "revision": "fc08d54442334c1c5883b5136161385e",
       "key": [
         "id"
       ],
@@ -650,7 +654,11 @@
       "list": {
         "default_page_size": 50,
         "max_page_size": 1000,
-        "max_expand_rows": 500
+        "max_expand_rows": 500,
+        "totals": [
+          "exact",
+          "estimated"
+        ]
       },
       "write": {
         "max_rows": 500,
@@ -660,7 +668,7 @@
     "owners": {
       "version": 2,
       "resource": "owners",
-      "revision": "efed36a8386f9c04a02e1950bf5255d8",
+      "revision": "c8bf32544c7ed2e6877987169795f5fa",
       "key": [
         "id"
       ],
@@ -732,7 +740,11 @@
       "list": {
         "default_page_size": 50,
         "max_page_size": 1000,
-        "max_expand_rows": 500
+        "max_expand_rows": 500,
+        "totals": [
+          "exact",
+          "estimated"
+        ]
       },
       "write": {
         "max_rows": 500,
@@ -742,7 +754,7 @@
     "parts": {
       "version": 2,
       "resource": "parts",
-      "revision": "71faf6ae7def8784c88b1dcea6bcd060",
+      "revision": "a32667ecb34ae8fcd4a3b6f46e560af3",
       "key": [
         "id"
       ],
@@ -818,7 +830,11 @@
       "list": {
         "default_page_size": 50,
         "max_page_size": 1000,
-        "max_expand_rows": 500
+        "max_expand_rows": 500,
+        "totals": [
+          "exact",
+          "estimated"
+        ]
       },
       "write": {
         "max_rows": 500,

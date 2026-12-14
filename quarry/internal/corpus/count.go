@@ -76,9 +76,9 @@ func countIsTheListsTotal(t *testing.T, engine Engine) {
 }
 
 // UpTo bounds a count: it reads at most n rows, so a population of n or
-// more counts n and a smaller one counts itself, counted exactly whatever
-// total the request asks for. Its statement carries the bound, and a bound
-// below 1 is refused before anything runs.
+// more counts n, reported AtLeast, and a smaller one counts itself,
+// counted exactly whatever total the request asks for. Its statement
+// carries the bound, and a bound below 1 is refused before anything runs.
 func countUpToStopsAtItsBound(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		p, _ := loadGadgets(t, b)
@@ -89,12 +89,13 @@ func countUpToStopsAtItsBound(t *testing.T, engine Engine) {
 		for _, tc := range []struct {
 			upTo, want int64
 		}{{1, 1}, {2, 2}, {3, 3}, {5, 3}} {
+			want := quarry.RowCount{N: tc.want, AtLeast: tc.want == tc.upTo}
 			count, err := r.Count(t.Context(), nil, scope, quarry.UpTo(tc.upTo))
 			require.NoError(t, err)
-			assert.Equal(t, quarry.RowCount{N: tc.want}, count, "up to %d", tc.upTo)
+			assert.Equal(t, want, count, "up to %d", tc.upTo)
 			counted, err := r.Count(t.Context(), estimated, scope, quarry.UpTo(tc.upTo))
 			require.NoError(t, err)
-			assert.Equal(t, quarry.RowCount{N: tc.want}, counted, "an estimated total up to %d is counted", tc.upTo)
+			assert.Equal(t, want, counted, "an estimated total up to %d is counted", tc.upTo)
 		}
 		for _, n := range []int64{0, -1} {
 			_, err = r.Count(t.Context(), nil, scope, quarry.UpTo(n))

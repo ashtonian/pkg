@@ -31,8 +31,9 @@ type ListRequest struct {
 	// (NoRows); pageSize stays the default the list composes with.
 	noRows bool
 	total  filter.Total
-	// countUpTo is the most rows a count reads (UpTo), set by Count alone;
-	// 0 counts every row.
+	// countUpTo is the most rows a count of the request reads: the
+	// resource's TotalsUpTo for a request its parsers read, or Count's
+	// UpTo; 0 counts every row.
 	countUpTo      int64
 	includeDeleted bool
 	search         string
@@ -203,7 +204,10 @@ type ListInput struct {
 	NoRows bool
 	// IncludeTotal asks for the matched population's size, counted
 	// (filter.TotalExact) or estimated (filter.TotalEstimated); the zero
-	// value asks for none, and another value is E2067.
+	// value asks for none, and another value is E2067, as is TotalExact
+	// on a resource that answers estimated totals alone
+	// (EstimatedTotalsOnly). A count reads at most the resource's
+	// TotalsUpTo rows.
 	IncludeTotal   filter.Total
 	IncludeDeleted bool
 	Search         string
@@ -224,8 +228,9 @@ type ListInput struct {
 // flat filters, bounded as one expression, sort, cursor, page size, the total,
 // deleted rows, search, facets, includes, the field mask and the expansions
 // with their field masks. A negative page size, a total neither exact nor
-// estimated, deleted rows of a resource without them, or search on a
-// resource without search fields is E2067; a
+// estimated, an exact total of a resource that answers estimated totals
+// alone (EstimatedTotalsOnly), deleted rows of a resource without them, or
+// search on a resource without search fields is E2067; a
 // field filter, facet, include, expansion or field mask name that names no
 // field it can serve is E2071 (an include or expansion that is no such
 // relation, E2083). The expansions are bounded as parseExpand bounds them.
@@ -239,7 +244,7 @@ func (a *resourceAPI) ParseListInput(in ListInput) (*ListRequest, error) {
 func (r *resourceCore) parseListInputAt(in ListInput, now time.Time) (*ListRequest, error) {
 	req := &ListRequest{
 		cursor: in.Cursor, pageSize: r.pageSize,
-		total: in.IncludeTotal, includeDeleted: in.IncludeDeleted,
+		total: in.IncludeTotal, countUpTo: r.totals.upTo, includeDeleted: in.IncludeDeleted,
 		now: now, schema: r.filterSchema,
 	}
 	switch {
@@ -251,6 +256,10 @@ func (r *resourceCore) parseListInputAt(in ListInput, now time.Time) (*ListReque
 	}
 	if !in.IncludeTotal.Known() {
 		err := listParamError(filter.ParamIncludeTotal, fmt.Sprintf("include_total must be %s or %s, got %q", filter.TotalExact, filter.TotalEstimated, in.IncludeTotal))
+		return nil, err
+	}
+	if !r.totals.accepts(in.IncludeTotal) {
+		err := listParamError(filter.ParamIncludeTotal, fmt.Sprintf("%s answers estimated totals alone: include_total must be %s, got %q", r.table, filter.TotalEstimated, in.IncludeTotal))
 		return nil, err
 	}
 	if in.NoRows {
@@ -639,6 +648,32 @@ func listNames(names []string, check func(name string) error) ([]string, error) 
 	return out, nil
 }
 
+// listTotals are the totals a resource's list requests may ask for
+// (EstimatedTotalsOnly) and the most rows their counts read (TotalsUpTo).
+type listTotals struct {
+	estimatedOnly bool
+	// upTo is the most rows a total's count reads; 0 counts every row.
+	upTo int64
+}
+
+// accepts reports whether a request may ask for total: none, or one the
+// resource answers.
+func (t listTotals) accepts(total filter.Total) bool {
+	accepted := total != filter.TotalExact || !t.estimatedOnly
+	return accepted
+}
+
+// offered are the include_total values a request may give, as the schema
+// document's list.totals names them.
+func (t listTotals) offered() []filter.Total {
+	if t.estimatedOnly {
+		estimated := []filter.Total{filter.TotalEstimated}
+		return estimated
+	}
+	both := []filter.Total{filter.TotalExact, filter.TotalEstimated}
+	return both
+}
+
 func listParamError(param, msg string) *core.Error {
 	paramError := core.NewError(filter.ECodeInvalidListParam, msg, core.WithParameter(param))
 	return paramError
@@ -719,7 +754,8 @@ type ListPlan struct {
 	Fragment string
 	// Count is the matched population's size — filter, policy and search,
 	// no cursor — when the request asked for it: a count's own statement,
-	// which reads at most UpTo's bound of rows when the count has one.
+	// which reads at most the count's bound of rows when it has one
+	// (TotalsUpTo, UpTo).
 	Count *Statement
 	// Estimate reads the planner's estimate of Count's population, when the
 	// request asks for an estimated total and the dialect estimates
@@ -872,7 +908,7 @@ func (r *resourceCore) composeListOf(req *ListRequest, s Scope, target *filter.P
 	if len(req.facets) > 0 {
 		opts = append(opts, filter.ListFacets(req.facets...))
 	}
-	if req.countUpTo > 0 {
+	if req.countUpTo > 0 && req.total != filter.TotalNone {
 		opts = append(opts, filter.ListCountUpTo(req.countUpTo))
 	}
 	lq, err := newListQuery(r.filterSchema, r.sortSchema, r.searchSchema, r.dialect, r.cfg)

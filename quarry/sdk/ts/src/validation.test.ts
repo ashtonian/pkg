@@ -168,7 +168,7 @@ describe("expansion validation", () => {
   describe("a page's share of the expanded rows", () => {
     const bounded = new SchemaValidator({
       version: SCHEMA_VERSION, resource: "owners",
-      list: { default_page_size: 50, max_page_size: 200, max_expand_rows: 500 },
+      list: { default_page_size: 50, max_page_size: 200, max_expand_rows: 500, totals: ["exact", "estimated"] },
       filter: { fields: {
         children: { ...relation("has_many", "children"), expandable: true, expand_limit: 20 },
         parent: { ...relation("belongs_to", "owners"), expandable: true, expand_limit: 1 },
@@ -203,7 +203,7 @@ describe("expansion validation", () => {
         { default_page_size: 50, max_page_size: 200, max_expand_rows: 0 },
         { default_page_size: 1.5, max_page_size: 200, max_expand_rows: 500 },
       ]) {
-        expect(() => new SchemaValidator({ version: SCHEMA_VERSION, resource: "owners", list }))
+        expect(() => new SchemaValidator({ version: SCHEMA_VERSION, resource: "owners", list: { ...list, totals: ["exact"] } }))
           .toThrow(new RangeError(`the schema document of owners bounds its lists with default_page_size ${String(list.default_page_size)}, max_page_size ${String(list.max_page_size)} and max_expand_rows ${String(list.max_expand_rows)}; a quarry server's are positive, the default at most the maximum`));
       }
     });
@@ -224,7 +224,7 @@ describe("expansion validation", () => {
         for (const [name, limit] of Object.entries(c.relations)) {
           fields[name] = { ...relation("has_many", "items"), name, expandable: true, expand_limit: limit };
         }
-        const v = new SchemaValidator({ version: SCHEMA_VERSION, resource: "owners", list: c.list, filter: { fields } });
+        const v = new SchemaValidator({ version: SCHEMA_VERSION, resource: "owners", list: { ...c.list, totals: ["exact"] }, filter: { fields } });
         for (const name of Object.keys(c.relations)) {
           if (c.error === undefined) {
             expect(v.expandPerItem(name, c.expand, c.page_size), name).toBe(c.per_item?.[name]);

@@ -86,6 +86,11 @@ type PageInfo struct {
 	// TotalCountEstimated is a TotalCount the database estimated, which
 	// only TotalEstimated asks for; false for a count.
 	TotalCountEstimated bool `json:"total_count_estimated,omitempty"`
+	// TotalCountAtLeast is a counted TotalCount the resource's bound
+	// stopped at (ListSchema.TotalsUpTo): the list matches TotalCount rows
+	// or more. False for a count of every matching row and for an
+	// estimate.
+	TotalCountAtLeast bool `json:"total_count_at_least,omitempty"`
 }
 
 // FacetBucket is one value of a faceted field and the number of matched

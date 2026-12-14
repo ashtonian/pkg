@@ -98,6 +98,15 @@ describe("list", () => {
     expect(res.page_info.total_count_estimated).toBeUndefined();
   });
 
+  it("reads a total the resource's bound stopped at as at least that many", async () => {
+    const recorded = exchange<ListResult<WireStock>>("list_total_at_least");
+    const stock = client(replay(recorded).fetch).resource<WireStock, [string, string]>("wire_stock");
+    const res = await stock.list({ pageSize: 1, includeTotal: "exact" });
+    expect(res).toEqual(recorded.response.body);
+    expect(res.page_info).toMatchObject({ total_count: 2, total_count_at_least: true });
+    expect(related["wire_stock"]?.list).toMatchObject({ totals: ["exact", "estimated"], totals_up_to: 2 });
+  });
+
   it("holds its totals and page info to the server's", () => {
     const totals: Record<IncludeTotal, true> = { exact: true, estimated: true };
     expect(Object.keys(totals).toSorted()).toEqual(wire.totals.toSorted());
@@ -108,6 +117,7 @@ describe("list", () => {
       end_cursor: true,
       total_count: true,
       total_count_estimated: true,
+      total_count_at_least: true,
     };
     expect(Object.keys(members).toSorted()).toEqual(wire.page_info.toSorted());
   });

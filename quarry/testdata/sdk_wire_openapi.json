@@ -2583,7 +2583,7 @@
           {
             "name": "include_total",
             "in": "query",
-            "description": "Counts the rows the list matches in page_info.total_count.",
+            "description": "Counts the rows the list matches in page_info.total_count. A count reads at most 2 rows, so a counted total of 2 means 2 or more.",
             "schema": {
               "type": "string",
               "enum": [
@@ -3515,6 +3515,10 @@
             "format": "int64",
             "minimum": 0
           },
+          "total_count_at_least": {
+            "description": "Present, true, when the resource's bound on a count (list.totals_up_to) stopped total_count: the list matches total_count rows or more.",
+            "type": "boolean"
+          },
           "total_count_estimated": {
             "description": "Present, true, when total_count is an estimate.",
             "type": "boolean"
@@ -3868,6 +3872,21 @@
                 "maximum": 9223372036854775807
               },
               "max_page_size": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              },
+              "totals": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "totals_up_to": {
                 "type": "integer",
                 "format": "int64",
                 "minimum": -9223372036854775808,
@@ -4856,6 +4875,7 @@
             }
           },
           "include_total": {
+            "description": "Counts the rows the list matches in page_info.total_count.",
             "type": "string",
             "enum": [
               "exact",
@@ -5322,6 +5342,7 @@
             }
           },
           "include_total": {
+            "description": "Counts the rows the list matches in page_info.total_count.",
             "type": "string",
             "enum": [
               "exact",
@@ -5919,6 +5940,7 @@
             "type": "boolean"
           },
           "include_total": {
+            "description": "Counts the rows the list matches in page_info.total_count. A count reads at most 2 rows, so a counted total of 2 means 2 or more.",
             "type": "string",
             "enum": [
               "exact",

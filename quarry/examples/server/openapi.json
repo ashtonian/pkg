@@ -2123,6 +2123,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "total_count_at_least": {
+            "description": "Present, true, when the resource's bound on a count (list.totals_up_to) stopped total_count: the list matches total_count rows or more.",
+            "type": "boolean"
+          },
           "total_count_estimated": {
             "description": "Present, true, when total_count is an estimate.",
             "type": "boolean"
@@ -2893,6 +2897,7 @@
             "type": "boolean"
           },
           "include_total": {
+            "description": "Counts the rows the list matches in page_info.total_count.",
             "enum": [
               "exact",
               "estimated"
@@ -3404,6 +3409,21 @@
                 "type": "integer"
               },
               "max_page_size": {
+                "format": "int64",
+                "maximum": 9223372036854776000,
+                "minimum": -9223372036854776000,
+                "type": "integer"
+              },
+              "totals": {
+                "items": {
+                  "type": "string"
+                },
+                "type": [
+                  "array",
+                  "null"
+                ]
+              },
+              "totals_up_to": {
                 "format": "int64",
                 "maximum": 9223372036854776000,
                 "minimum": -9223372036854776000,

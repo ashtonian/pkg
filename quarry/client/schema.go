@@ -207,8 +207,9 @@ func listNames(names []string) []string {
 	return out
 }
 
-// ListSchema is a resource's list bounds: the page sizes and the related
-// rows its expansions share (ListParams.PageSize, ListParams.Expand). A
+// ListSchema is a resource's list bounds: the page sizes, the related
+// rows its expansions share (ListParams.PageSize, ListParams.Expand) and
+// the totals it answers (ListParams.IncludeTotal). A
 // quarry server's are positive, the default page size at most the maximum;
 // decoding a Schema refuses others, under which a page's share of the
 // expanded rows is no number.
@@ -222,6 +223,15 @@ type ListSchema struct {
 	// together, shared evenly among them (ExpandPerItem); a page too large
 	// to carry one row of each per item is E2067 on page_size.
 	MaxExpandRows int `json:"max_expand_rows"`
+	// Totals are the ListParams.IncludeTotal values the resource answers:
+	// TotalExact and TotalEstimated, or TotalEstimated alone, where
+	// TotalExact is E2067 on include_total.
+	Totals []Total `json:"totals"`
+	// TotalsUpTo is the most rows a total's count reads: a counted
+	// PageInfo.TotalCount of TotalsUpTo means that many or more. An
+	// estimate (PageInfo.TotalCountEstimated) is unbounded. Zero when
+	// counts read every row.
+	TotalsUpTo int64 `json:"totals_up_to,omitempty"`
 }
 
 // check refuses bounds no quarry server sends, those of resource's document.

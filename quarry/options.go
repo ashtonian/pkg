@@ -26,6 +26,10 @@ type resourceConfig struct {
 	sqlTypes          []columnType
 	readExprs         []columnExpr
 	customize         []func(Schemas) error
+	// estimatedTotalsOnly is EstimatedTotalsOnly, and totalsUpTo
+	// TotalsUpTo's bound, nil for none.
+	estimatedTotalsOnly bool
+	totalsUpTo          *int64
 	// search is the search mode SearchSubstring or SearchLanguage chose;
 	// nil keeps the generated schema's.
 	search *searchMode
@@ -139,6 +143,34 @@ const DefaultEstimateThreshold = 10_000
 func EstimateThreshold(n int64) ResourceOption {
 	estimateThreshold := func(c *resourceConfig) { c.estimateThreshold = n }
 	return estimateThreshold
+}
+
+// EstimatedTotalsOnly refuses a list request's include_total=exact with
+// E2067 on include_total, so no request counts the resource's rows exactly
+// on demand; include_total=estimated is answered as without it. The
+// schema document's list.totals names the values a request may give. Only
+// PostgreSQL estimates (Dialect.EstimateRows): every other provider counts
+// an estimated total, so bound that count with TotalsUpTo. It holds every
+// request a parser of the resource reads, Query's included; a count the
+// server asks for itself (Count of a nil request) is exact.
+func EstimatedTotalsOnly() ResourceOption {
+	estimatedTotalsOnly := func(c *resourceConfig) { c.estimatedTotalsOnly = true }
+	return estimatedTotalsOnly
+}
+
+// TotalsUpTo bounds the count of every total a list request asks for at n
+// rows, n at least 1: an exact total, and the count an estimated total
+// runs in the estimate's place (below EstimateThreshold on PostgreSQL, and
+// always on every other provider). A population of n rows or more counts
+// n, so a total of n reads as n or more, and a count of a large population
+// costs at most n rows. An estimate at or above the threshold is the
+// planner's and unbounded. The schema document's list.totals_up_to states
+// n. It holds every request a parser of the resource reads, Query's and
+// Count's of a parsed request included; Count of a nil request counts every
+// row, and Count's UpTo replaces it for one count.
+func TotalsUpTo(n int64) ResourceOption {
+	totalsUpTo := func(c *resourceConfig) { c.totalsUpTo = &n }
+	return totalsUpTo
 }
 
 // DefaultMaxExpandRows is the most related rows one page of a list
