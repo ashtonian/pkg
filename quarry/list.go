@@ -269,6 +269,12 @@ func (r *resourceCore) parseListInputAt(in ListInput, now time.Time) (*ListReque
 		err := listParamError(filter.ParamSearch, r.table+" has no search fields")
 		return nil, err
 	}
+	if req.search != "" {
+		err := filter.CheckSearchQuery(r.searchSchema, req.search, r.cfg)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	var err error
 	req.filter, err = r.parseListFilter(in.Filter, in.FieldFilters, req.now)

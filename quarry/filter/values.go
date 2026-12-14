@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ashtonian/pkg/quarry/core"
 )
@@ -74,7 +75,7 @@ func (p *FilterParser) normalizeValue(field *FieldSchema, op FilterOperator, val
 func (p *FilterParser) normalizeOperand(field *FieldSchema, op FilterOperator, value any) (any, error) {
 	switch {
 	case op == OpHasKey:
-		operand, err := p.normalizeText(field, value, false)
+		operand, err := p.normalizeText(field, value, textKey)
 		return operand, err
 	case core.IsDocument(field.DataType):
 		operand, err := p.normalizeDocument(field, value)
@@ -83,10 +84,10 @@ func (p *FilterParser) normalizeOperand(field *FieldSchema, op FilterOperator, v
 		operand, err := p.normalizeElements(field, value)
 		return operand, err
 	case op == OpContains:
-		operand, err := p.normalizeText(field, value, false)
+		operand, err := p.normalizeText(field, value, textSubstring)
 		return operand, err
 	case op == OpLike || op == OpILike:
-		operand, err := p.normalizeText(field, value, true)
+		operand, err := p.normalizeText(field, value, textPattern)
 		return operand, err
 	case op == OpIn || op == OpNin:
 		arr, ok := core.AnySlice(value)
@@ -116,17 +117,33 @@ func (p *FilterParser) normalizeOperand(field *FieldSchema, op FilterOperator, v
 	return operand, err
 }
 
-// normalizeText returns a `$contains` substring or a `$like` / `$ilike`
-// pattern. Enum and custom validators do not apply: the value is a
-// fragment, not a field value.
-func (p *FilterParser) normalizeText(field *FieldSchema, value any, pattern bool) (any, error) {
+// textOperand is what a text operand is matched as.
+type textOperand int
+
+const (
+	// textKey is a `$has_key` member name.
+	textKey textOperand = iota
+	// textSubstring is a string's `$contains` substring.
+	textSubstring
+	// textPattern is a `$like` / `$ilike` pattern.
+	textPattern
+)
+
+// normalizeText returns a `$has_key` name, a `$contains` substring or a
+// `$like` / `$ilike` pattern, the last two held to MaxPatternLength. Enum
+// and custom validators do not apply: the value is a fragment, not a field
+// value.
+func (p *FilterParser) normalizeText(field *FieldSchema, value any, kind textOperand) (any, error) {
 	stored, _, err := core.StoredValue(value)
 	var v any
 	if err == nil {
 		v, err = core.NormalizeScalar(core.FieldTypeString, reflect.Invalid, stored)
 	}
-	if err == nil && pattern {
-		s, _ := v.(string) // FieldTypeString normalizes to a string
+	s, _ := v.(string) // FieldTypeString normalizes to a string
+	if err == nil && kind != textKey {
+		err = checkPatternLength(s, p.config)
+	}
+	if err == nil && kind == textPattern {
 		err = checkLike(s)
 	}
 	if err != nil {
@@ -134,6 +151,18 @@ func (p *FilterParser) normalizeText(field *FieldSchema, value any, pattern bool
 		return nil, err
 	}
 	return v, nil
+}
+
+// checkPatternLength refuses text longer than config's MaxPatternLength
+// characters (core.ParserConfig says why).
+func checkPatternLength(text string, config *core.ParserConfig) error {
+	limit := config.Effective().MaxPatternLength
+	length := utf8.RuneCountInString(text)
+	if length <= limit {
+		return nil
+	}
+	err := fmt.Errorf("text of %d characters exceeds maximum %d", length, limit)
+	return err
 }
 
 // normalizeDocument returns a JSON field's `$eq` / `$ne` / `$contains`

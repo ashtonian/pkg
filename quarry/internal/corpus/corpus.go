@@ -293,6 +293,9 @@ func sqlCases() []sqlCase {
 
 		{name: "QuoteLiteral_ReadsAsItself", run: quoteLiteralReadsAsItself},
 
+		{name: "PatternLength_AtTheBound", covers: []Capability{filterOn(core.FieldTypeString), Search}, run: patternLengthAtTheBound},
+		{name: "PatternLength_AtTheConfiguredMaximum", only: []Kind{SQLite}, run: patternLengthAtTheConfiguredMaximum},
+
 		{name: "DocumentDepth_LeavesOtherTenantsLists", covers: []Capability{Tenants, JSONPaths}, run: documentDepthLeavesOtherTenantsLists},
 		{name: "DocumentDepth_RefusedBeforeAnyWrite", covers: []Capability{Creates, Replaces, MergePatch, patchOp(patch.PatchOpReplace), patchOp(patch.PatchOpAdd), JSONPaths}, run: documentDepthRefusedBeforeAnyWrite},
 

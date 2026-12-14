@@ -332,6 +332,7 @@ var parserOptions = []parserOption{
 	{"`WithMaxConditions(n)`", core.WithMaxConditions, core.WithMaxConditions(7)},
 	{"`WithMaxArraySize(n)`", core.WithMaxArraySize, core.WithMaxArraySize(7)},
 	{"`WithMaxDocumentDepth(n)`", core.WithMaxDocumentDepth, core.WithMaxDocumentDepth(7)},
+	{"`WithMaxPatternLength(n)`", core.WithMaxPatternLength, core.WithMaxPatternLength(7)},
 	{"`WithMaxPatchCopyBytes(n)`", core.WithMaxPatchCopyBytes, core.WithMaxPatchCopyBytes(7)},
 	{"`WithCodec(c)`", core.WithCodec, core.WithCodec(core.StdlibJSON{})},
 	{"`WithGeneratorOptions(o...)`", core.WithGeneratorOptions, core.WithGeneratorOptions(core.WithSQLTableName("t"))},

@@ -395,9 +395,10 @@ func nameFilter(size int) string {
 	return s
 }
 
-// searchBody is a list body of size bytes: {"search":"xx…"}.
+// searchBody is a list body of size bytes: {"search":"x"}, padded with
+// whitespace before its closing brace.
 func searchBody(size int) string {
-	body := `{"search":"` + strings.Repeat("x", size-len(`{"search":""}`)) + `"}`
+	body := `{"search":"x"` + strings.Repeat(" ", size-len(`{"search":"x"}`)) + `}`
 	return body
 }
 
