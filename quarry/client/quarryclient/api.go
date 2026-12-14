@@ -196,6 +196,10 @@ type request struct {
 	contentType string
 	// header holds the fields a Call adds beside Accept and Content-Type.
 	header http.Header
+	// replaySafe declares the request safe for httpx's RetryTransport to
+	// send again whatever its method (httpx.WithReplaySafe): a read sent
+	// as a POST.
+	replaySafe bool
 }
 
 // path is the request's URL without its query, as errors name it: a query
@@ -231,7 +235,11 @@ func (a *API) call(ctx context.Context, r request, out any, shape shape) (http.H
 	if r.body != nil {
 		body = bytes.NewReader(r.body)
 	}
-	req, err := http.NewRequestWithContext(ctx, r.method, r.url, body)
+	reqCtx := ctx
+	if r.replaySafe {
+		reqCtx = httpx.WithReplaySafe(ctx)
+	}
+	req, err := http.NewRequestWithContext(reqCtx, r.method, r.url, body)
 	if err != nil {
 		err = r.failed(err)
 		return nil, err
