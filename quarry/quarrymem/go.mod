@@ -1,3 +1,5 @@
+// Deprecated: quarrymem gets no further releases. Use quarrysql, whose
+// default database is SQLite in memory.
 module github.com/ashtonian/pkg/quarry/quarrymem
 
 go 1.27.0
