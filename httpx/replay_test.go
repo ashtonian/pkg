@@ -65,22 +65,29 @@ func TestRetryReplaysOnlySafeRequests(t *testing.T) {
 		name     string
 		method   string
 		key      string
+		declared bool
 		opts     []RetryOption
 		attempts int
 	}{
-		{"POST is sent once", http.MethodPost, "", nil, 1},
-		{"PATCH is sent once", http.MethodPatch, "", nil, 1},
-		{"POST with Idempotency-Key is retried", http.MethodPost, "k-1", nil, 3},
-		{"POST retried when explicitly allowed", http.MethodPost, "", []RetryOption{WithRetryNonIdempotent()}, 3},
-		{"GET is retried", http.MethodGet, "", nil, 3},
-		{"PUT is retried", http.MethodPut, "", nil, 3},
-		{"DELETE is retried", http.MethodDelete, "", nil, 3},
+		{"POST is sent once", http.MethodPost, "", false, nil, 1},
+		{"PATCH is sent once", http.MethodPatch, "", false, nil, 1},
+		{"POST with Idempotency-Key is retried", http.MethodPost, "k-1", false, nil, 3},
+		{"POST retried when explicitly allowed", http.MethodPost, "", false, []RetryOption{WithRetryNonIdempotent()}, 3},
+		{"POST declared replay-safe is retried", http.MethodPost, "", true, nil, 3},
+		{"PATCH declared replay-safe is retried", http.MethodPatch, "", true, nil, 3},
+		{"GET is retried", http.MethodGet, "", false, nil, 3},
+		{"PUT is retried", http.MethodPut, "", false, nil, 3},
+		{"DELETE is retried", http.MethodDelete, "", false, nil, 3},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			up := &scriptedUpstream{statuses: []int{http.StatusServiceUnavailable}}
 			rt := fastRetry(up, tt.opts...)
-			req, _ := http.NewRequest(tt.method, "https://api.example.com/things", strings.NewReader("payload"))
+			ctx := t.Context()
+			if tt.declared {
+				ctx = WithReplaySafe(ctx)
+			}
+			req, _ := http.NewRequestWithContext(ctx, tt.method, "https://api.example.com/things", strings.NewReader("payload"))
 			if tt.key != "" {
 				req.Header.Set(IdempotencyKeyHeader, tt.key)
 			}
@@ -99,6 +106,39 @@ func TestRetryReplaysOnlySafeRequests(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A token refresh is a request of its own: one a replay-safe request
+// starts does not inherit the declaration, so a refresh sent as a POST
+// through a retrying client is sent once.
+func TestTokenRefreshDoesNotInheritReplaySafe(t *testing.T) {
+	refreshUpstream := &scriptedUpstream{statuses: []int{http.StatusServiceUnavailable}}
+	refreshClient := &http.Client{Transport: fastRetry(refreshUpstream)}
+	refresh := func(ctx context.Context) (string, time.Time, error) {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://auth.example.com/token", strings.NewReader("grant"))
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		resp, err := refreshClient.Do(req)
+		if err != nil {
+			return "", time.Time{}, err
+		}
+		_ = resp.Body.Close()
+		return "fresh", time.Time{}, nil
+	}
+	source := must(NewTokenSource("", time.Time{}, refresh))
+	ctx := WithReplaySafe(t.Context())
+	token, _, err := source.Token(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if token != "fresh" {
+		t.Fatalf("token = %q, want the refreshed one", token)
+	}
+	got := refreshUpstream.attempts()
+	if got != 1 {
+		t.Fatalf("refresh attempts = %d, want 1: the refresh inherited the request's declaration", got)
 	}
 }
 

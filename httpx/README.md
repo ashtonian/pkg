@@ -21,7 +21,7 @@ Choose the behaviors your client needs and enable their layers individually.
 | Pattern | What httpx handles |
 |---|---|
 | [Retries and backoff](docs/resilience.md#retries) | Transient transport errors and HTTP 429/502/503/504; bounded exponential backoff, jitter and `Retry-After`. |
-| [Request replay rules](docs/resilience.md#retries) | Idempotent methods, an idempotency key or explicit opt-in, plus a replayable body. Write safety depends on the server's contract; an opt-in does not deduplicate requests. |
+| [Request replay rules](docs/resilience.md#retries) | Idempotent methods, an idempotency key, a per-request declaration (`WithReplaySafe`) or explicit opt-in, plus a replayable body. Write safety depends on the server's contract; an opt-in does not deduplicate requests. |
 | [Circuit breaking](docs/resilience.md#circuit-breakers) | Fail fast for a repeatedly failing origin, then probe for recovery; independent state per scheme/host/port. |
 | [Slow-request hedging](docs/resilience.md#hedging) | Start an overlapping attempt after a delay and cancel losers. GET by default; the first HTTP response wins, including an error status. |
 | [Rate and concurrency limits](docs/resilience.md#rate-versus-concurrency) | Per-origin rate/burst budgets and optional waiting; cap in-flight requests through the response body's lifetime. |
