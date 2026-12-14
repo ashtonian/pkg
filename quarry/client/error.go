@@ -78,8 +78,9 @@ const (
 )
 
 // Error is a refused request: the HTTP status and the error body a quarry
-// server answers with (quarryhttp's). Match it with errors.As, and its code
-// with errors.Is.
+// server answers with (quarryhttp's), or the RFC 9457 problem document a
+// server whose envelope is one answers with. Match it with errors.As, and
+// its code with errors.Is.
 type Error struct {
 	// Status is the answer's HTTP status; the body does not carry it.
 	Status  int    `json:"-"`
@@ -91,31 +92,77 @@ type Error struct {
 	// about; a pointer, so operation 0 is told from none.
 	Index   *int           `json:"index,omitempty"`
 	Details map[string]any `json:"details,omitempty"`
+	// Problem is the problem document the answer was, when it was one;
+	// nil otherwise.
+	Problem *Problem `json:"-"`
+	// FieldErrors are the entries of the problem's errors extension.
+	FieldErrors []FieldError `json:"-"`
 }
 
-// DecodeError reads the answer to a refused request: its HTTP status and
-// body. A body in quarry's shape, a JSON object whose code and message are
-// strings, fills the Error. Any other body (a proxy's HTML page, an empty
-// one, another JSON document) leaves it the status alone, with no Code. The
-// optional members are read one by one, so a path, index or details of
-// another JSON type is left out rather than losing the code.
+// ErrorResponse is the answer to a refused request, as DecodeErrorResponse
+// reads it.
+type ErrorResponse struct {
+	Status int
+	// ContentType is the answer's Content-Type field: application/problem+json
+	// makes its body a problem document whatever its members.
+	ContentType string
+	// URL is the URL that answered, which a problem's relative type and
+	// instance resolve against; empty leaves them as sent. Leave its query
+	// out: a query or fragment reference resolved against it keeps that
+	// query, and a type so resolved is the Code.
+	URL  string
+	Body []byte
+}
+
+// DecodeError reads the answer to a refused request from its HTTP status
+// and body alone: DecodeErrorResponse of an answer whose Content-Type and
+// URL are unknown, so a problem document is recognized by its members and
+// its URIs stay as sent.
 func DecodeError(status int, body []byte) *Error {
-	refused := &Error{Status: status}
+	refused := DecodeErrorResponse(ErrorResponse{Status: status, Body: body})
+	return refused
+}
+
+// DecodeErrorResponse reads the answer to a refused request. A body in
+// quarry's shape, a JSON object whose code and message are strings, fills
+// the Error's Code, Message, Path, Index and Details. An RFC 9457 problem
+// document is kept as Problem, with the object entries of its errors
+// extension as FieldErrors: a body sent as application/problem+json, or a
+// JSON object whose type is an absolute URI or whose title is a string
+// beside an integer HTTP status. A problem not also in quarry's shape takes
+// its Code from its code extension, else its type (none for about:blank),
+// and its Message from its detail, else its title. Any other body (a
+// proxy's HTML page, an empty one, another JSON document) leaves the Error
+// the status alone, with no Code. The optional members are read one by
+// one, so a path, index or details of another JSON type is left out rather
+// than losing the code. The TypeScript SDK reads the same bodies alike:
+// both replay quarry's testdata/error_bodies.json.
+func DecodeErrorResponse(r ErrorResponse) *Error {
+	refused := &Error{Status: r.Status}
 	var members map[string]json.RawMessage
-	err := json.Unmarshal(body, &members)
-	if err != nil {
+	err := json.Unmarshal(r.Body, &members)
+	// null decodes to a nil map without an error.
+	if err != nil || members == nil {
 		return refused
+	}
+	if isProblem(r.ContentType, members) {
+		refused.Problem = readProblem(members, r.URL)
+		refused.FieldErrors = problemFieldErrors(refused.Problem)
 	}
 	var code, message string
-	if !decodeMember(members, "code", &code) || !decodeMember(members, "message", &message) {
+	if decodeMember(members, "code", &code) && decodeMember(members, "message", &message) {
+		refused.Code, refused.Message = Code(code), message
+		decodeMember(members, "path", &refused.Path)
+		decodeMember(members, "details", &refused.Details)
+		var index int
+		if decodeMember(members, "index", &index) {
+			refused.Index = &index
+		}
 		return refused
 	}
-	refused.Code, refused.Message = Code(code), message
-	decodeMember(members, "path", &refused.Path)
-	decodeMember(members, "details", &refused.Details)
-	var index int
-	if decodeMember(members, "index", &index) {
-		refused.Index = &index
+	if refused.Problem != nil {
+		refused.Code = problemCode(refused.Problem)
+		refused.Message = problemMessage(refused.Problem)
 	}
 	return refused
 }

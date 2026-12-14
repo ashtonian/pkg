@@ -367,112 +367,68 @@ describe("relation filters", () => {
 });
 
 describe("errors", () => {
-  function problemResponse(doc: unknown, status: number): Response {
-    return new Response(JSON.stringify(doc), { status, headers: { "Content-Type": "application/problem+json; charset=utf-8" } });
+  // testdata/error_bodies.json holds refused requests' answers and what each
+  // reads as. Go's client.DecodeErrorResponse replays it too, so both
+  // clients read one server's errors alike. A want message of "" is a body
+  // that states none, which this client reads as the status text.
+  interface ErrorBodyCase {
+    name: string;
+    status: number;
+    content_type?: string;
+    url?: string;
+    body?: unknown;
+    text?: string;
+    want: {
+      code: string;
+      message: string;
+      path?: string;
+      index?: number;
+      details?: Record<string, unknown>;
+      problem?: Problem;
+      field_errors?: FieldError[];
+    };
+  }
+  const errorBodies = (JSON.parse(readFileSync(new URL("../../../testdata/error_bodies.json", import.meta.url), "utf8")) as { cases: ErrorBodyCase[] }).cases;
+
+  function errorAnswer(c: ErrorBodyCase): Response {
+    const text = c.text ?? (c.body === undefined ? null : JSON.stringify(c.body));
+    const headers: Record<string, string> = c.content_type === undefined ? {} : { "Content-Type": c.content_type };
+    const res = new Response(text, { status: c.status, headers });
+    // A constructed Response has no URL; one fetch resolves has the URL that answered.
+    if (c.url !== undefined) Object.defineProperty(res, "url", { value: c.url });
+    return res;
   }
 
-  // The RFC 9457 §3 validation example, with code extensions.
-  const validation = {
-    type: "https://example.net/validation-error",
-    title: "Your request is not valid.",
-    status: 422,
-    detail: "2 members are invalid",
-    code: "E2077",
-    errors: [
-      { detail: "must be a positive integer", pointer: "#/age" },
-      { detail: "must be 'green', 'red' or 'blue'", pointer: "#/profile/color", code: "E2087" },
-    ],
-  };
-  const parseBody = exchange<{ code: string; message: string }>("error").response.body;
-  const validationProblem: Problem = {
-    type: validation.type,
-    title: validation.title,
-    status: 422,
-    detail: validation.detail,
-    extensions: { code: "E2077", errors: validation.errors },
-  };
-  const validationErrors: FieldError[] = [
-    { detail: "must be a positive integer", pointer: "#/age" },
-    { detail: "must be 'green', 'red' or 'blue'", pointer: "#/profile/color", code: "E2087" },
-  ];
+  it.each(errorBodies)("reads $name", async (c) => {
+    const err = await client(fakeServer(() => errorAnswer(c)).fetch).resource<WireItem>("items", { schema: "wire_items" }).list().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    const refused = err as ApiError;
+    expect(refused.status).toBe(c.status);
+    expect(refused.code).toBe(c.want.code);
+    expect(refused.message).toBe(c.want.message === "" ? `HTTP ${String(c.status)}` : c.want.message);
+    expect(refused.problem).toEqual(c.want.problem);
+    expect(refused.errors).toEqual(c.want.field_errors ?? []);
+    for (const member of ["path", "index", "details"] as const) {
+      if (c.want[member] !== undefined) expect(refused.body[member]).toEqual(c.want[member]);
+    }
+  });
 
+  const parseBody = exchange<{ code: string; message: string }>("error").response.body;
   const cases: { name: string; response: () => Response; want: Record<string, unknown> }[] = [
     {
-      name: "a parse error body",
+      name: "the parse error body the server answered",
       response: () => json(parseBody, 422),
       want: { status: 422, code: "E2071", message: parseBody.message, body: parseBody, problem: undefined, errors: [] },
     },
     {
-      name: "an RFC 9457 problem with field errors",
-      response: () => problemResponse(validation, 422),
-      want: {
-        status: 422,
-        code: "E2077",
-        message: "2 members are invalid",
-        body: { code: "E2077", message: "2 members are invalid" },
-        problem: validationProblem,
-        errors: validationErrors,
-      },
-    },
-    {
-      name: "a problem without a code extension, by its type and title",
-      response: () => problemResponse({ type: "https://example.com/probs/out-of-credit", title: "You do not have enough credit." }, 403),
-      want: { status: 403, code: "https://example.com/probs/out-of-credit", message: "You do not have enough credit.", errors: [] },
-    },
-    {
-      name: "an about:blank problem recognized by its title and status",
-      response: () => json({ title: "Not Found", status: 404 }, 404),
-      want: { status: 404, code: "", message: "Not Found", problem: { type: "about:blank", title: "Not Found", status: 404, extensions: {} } },
-    },
-    {
-      name: "a problem recognized by its absolute type",
-      response: () => json({ type: "https://example.com/probs/out-of-credit", detail: "Your balance is 30." }, 403),
-      want: { status: 403, code: "https://example.com/probs/out-of-credit", message: "Your balance is 30." },
-    },
-    {
-      name: "JSON whose type is a bare word, not as a problem",
-      response: () => json({ type: "error", error: { message: "bad" } }, 400),
-      want: { status: 400, code: "", message: "HTTP 400", problem: undefined },
-    },
-    {
-      name: "JSON with only a status, not as a problem",
-      response: () => json({ timestamp: "2026-11-20T00:00:00Z", status: 500, error: "Internal Server Error", path: "/items" }, 500),
-      want: { status: 500, code: "", message: "HTTP 500", problem: undefined },
-    },
-    {
-      name: "a problem with an empty type as about:blank",
-      response: () => problemResponse({ type: "", title: "Bad Request" }, 400),
-      want: { status: 400, code: "", message: "Bad Request", problem: { type: "about:blank", title: "Bad Request" } },
-    },
-    {
-      name: "a parse error body sent as a problem",
-      response: () => problemResponse(parseBody, 422),
-      want: { code: "E2071", message: parseBody.message, body: parseBody, problem: { type: "about:blank", extensions: parseBody } },
-    },
-    {
-      name: "a non-JSON body",
+      name: "a non-JSON body, by its status text",
       response: () => new Response("<html>bad gateway</html>", { status: 502, statusText: "Bad Gateway" }),
       want: { status: 502, code: "", message: "Bad Gateway", problem: undefined, errors: [] },
     },
     {
-      name: "an empty body",
+      name: "an empty body, by its status text",
       response: () => new Response(null, { status: 503, statusText: "Service Unavailable" }),
       want: { status: 503, code: "", message: "Service Unavailable", problem: undefined, errors: [] },
-    },
-    {
-      name: "an empty body without a status text",
-      response: () => new Response(null, { status: 500 }),
-      want: { status: 500, code: "", message: "HTTP 500", problem: undefined },
-    },
-    {
-      name: "JSON in neither shape",
-      response: () => json({ error: "boom" }, 500),
-      want: { status: 500, code: "", message: "HTTP 500", problem: undefined },
-    },
-    {
-      name: "a problem document that is not an object",
-      response: () => problemResponse(["not", "a", "problem"], 400),
-      want: { status: 400, code: "", message: "HTTP 400", problem: undefined },
     },
   ];
 
