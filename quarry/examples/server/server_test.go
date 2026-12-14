@@ -222,22 +222,47 @@ func TestServe_AnAddressInUseIsNoListening(t *testing.T) {
 }
 
 // A failure no route codes is answered by what the database said of the
-// request's transaction: an abort to keep transactions serializable kept
-// nothing, so it may be sent again (503 with Retry-After, WARN); an
-// unanswered COMMIT may have been applied (500 of its own code, ERROR);
-// anything else is a server fault. No answer carries the cause's text.
+// request's transaction, whatever the request's context says: an abort to
+// keep transactions serializable kept nothing, so it may be sent again
+// (503 with Retry-After, WARN); an unanswered COMMIT may have been applied
+// (500 of its own code, ERROR), and is logged even when its settle outran
+// the request's deadline or its client left. Only then does the context
+// decide: a deadline that passed is 504, a client that left gets no
+// answer. Anything else is a server fault. No answer carries the cause's
+// text.
 func TestServer_FailAnswersTheDatabasesVerdict(t *testing.T) {
+	serialization := fmt.Errorf("quarry: products: owner: %w: ERROR: could not serialize access (SQLSTATE 40001)", quarry.ErrSerialization)
+	commitUnknown := fmt.Errorf("quarry: products: commit: %w: unexpected EOF", quarry.ErrCommitUnknown)
+	fault := errors.New("quarry: products: owner: SQLSTATE XX000")
+	live := func(ctx context.Context) context.Context { return ctx }
+	expired := func(ctx context.Context) context.Context {
+		ctx, cancel := context.WithDeadline(ctx, time.Unix(0, 0))
+		t.Cleanup(cancel)
+		return ctx
+	}
+	left := func(ctx context.Context) context.Context {
+		ctx, cancel := context.WithCancel(ctx)
+		cancel()
+		return ctx
+	}
 	for _, tc := range []struct {
 		name       string
+		ctx        func(context.Context) context.Context
 		err        error
-		status     int
+		status     int // 0: no answer is written
 		code       string
 		retryAfter string
-		level      string
+		level, msg string
 	}{
-		{"serialization", fmt.Errorf("quarry: products: owner: %w: ERROR: could not serialize access (SQLSTATE 40001)", quarry.ErrSerialization), http.StatusServiceUnavailable, codeSerialization, serializationRetryAfter, "WARN"},
-		{"commit unknown", fmt.Errorf("quarry: products: commit: %w: unexpected EOF", quarry.ErrCommitUnknown), http.StatusInternalServerError, codeCommitUnknown, "", "ERROR"},
-		{"server fault", errors.New("quarry: products: owner: SQLSTATE XX000"), http.StatusInternalServerError, codeInternal, "", "ERROR"},
+		{"serialization", live, serialization, http.StatusServiceUnavailable, codeSerialization, serializationRetryAfter, "WARN", "transaction aborted to keep transactions serializable"},
+		{"commit unknown", live, commitUnknown, http.StatusInternalServerError, codeCommitUnknown, "", "ERROR", "commit outcome unknown"},
+		{"server fault", live, fault, http.StatusInternalServerError, codeInternal, "", "ERROR", "request failed"},
+		{"serialization past the deadline", expired, serialization, http.StatusServiceUnavailable, codeSerialization, serializationRetryAfter, "WARN", "transaction aborted to keep transactions serializable"},
+		{"commit unknown past the deadline", expired, commitUnknown, http.StatusInternalServerError, codeCommitUnknown, "", "ERROR", "commit outcome unknown"},
+		{"server fault past the deadline", expired, fault, http.StatusGatewayTimeout, codeTimeout, "", "WARN", "request deadline exceeded"},
+		{"serialization after the client left", left, serialization, 0, "", "", "WARN", "transaction aborted to keep transactions serializable"},
+		{"commit unknown after the client left", left, commitUnknown, 0, "", "", "ERROR", "commit outcome unknown"},
+		{"server fault after the client left", left, fault, 0, "", "", "DEBUG", "request cancelled"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
@@ -246,16 +271,24 @@ func TestServer_FailAnswersTheDatabasesVerdict(t *testing.T) {
 			require.NoError(t, err)
 			s.binding = binding
 			rec := httptest.NewRecorder()
-			s.fail(rec, httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/api/products/p03", nil), tc.err)
+			ctx := tc.ctx(t.Context())
+			s.fail(rec, httptest.NewRequestWithContext(ctx, http.MethodPatch, "/api/products/p03", nil), tc.err)
+			entries := logEntries(t, &logs)
+			require.Len(t, entries, 1)
+			assert.Equal(t, tc.level, entries[0]["level"])
+			assert.Equal(t, tc.msg, entries[0]["msg"])
+			if tc.status == 0 {
+				assert.Equal(t, true, entries[0]["client_left"])
+				assert.Empty(t, rec.Header(), "no answer to a client that left")
+				assert.Empty(t, rec.Body.Bytes())
+				return
+			}
 			assert.Equal(t, tc.status, rec.Code)
 			assert.Equal(t, tc.retryAfter, rec.Header().Get("Retry-After"))
 			var answer map[string]any
 			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &answer), rec.Body.String())
 			assert.Equal(t, tc.code, answer["code"])
 			assert.NotContains(t, rec.Body.String(), "SQLSTATE", "no internals")
-			entries := logEntries(t, &logs)
-			require.Len(t, entries, 1)
-			assert.Equal(t, tc.level, entries[0]["level"])
 		})
 	}
 }

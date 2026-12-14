@@ -20,16 +20,28 @@ schemas, err := exchange.SchemaRoutes(registry)
 err = binding.Mount(mux, "/api", schemas)
 ```
 
-The error handler answers what no route answers: the scope function's error, and a failure no request is to blame for. It reads why work stopped from the request's context, which carries the request's deadline:
+The error handler answers what no route answers: the scope function's error, the database's verdict on the request's transaction, and a failure no request is to blame for. It reads the database's verdict first, then why work stopped from the request's context, which carries the request's deadline. The order matters: a COMMIT settles past the request's deadline and its client's leaving (the provider's `settle_timeout`), so a commit whose outcome is unknown often ends after the deadline, and answering it as a timeout invites a client to repeat a write that may have been applied:
 
 ```go
 func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	ctx := r.Context()
+	clientLeft := errors.Is(ctx.Err(), context.Canceled) // no one reads an answer
 	switch {
 	case errors.Is(err, errUnauthenticated):
 		s.send(w, r, http.StatusUnauthorized, client.Error{Code: "E4010", Message: "authentication required"})
-	case errors.Is(ctx.Err(), context.Canceled):
-		s.log.DebugContext(ctx, "request cancelled", slog.Any("error", err)) // no one reads an answer
+	case errors.Is(err, quarry.ErrCommitUnknown):
+		s.log.ErrorContext(ctx, "commit outcome unknown", slog.Any("error", err))
+		if !clientLeft {
+			s.send(w, r, http.StatusInternalServerError, client.Error{Code: "E5002", Message: "the commit may have been applied; read before sending the request again"})
+		}
+	case errors.Is(err, quarry.ErrSerialization):
+		s.log.WarnContext(ctx, "transaction aborted to keep transactions serializable", slog.Any("error", err))
+		if !clientLeft {
+			w.Header().Set("Retry-After", "1")
+			s.send(w, r, http.StatusServiceUnavailable, client.Error{Code: "E5005", Message: "nothing was kept; send the request again"})
+		}
+	case clientLeft:
+		s.log.DebugContext(ctx, "request cancelled", slog.Any("error", err))
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		s.log.WarnContext(ctx, "request deadline exceeded", slog.Any("error", err))
 		s.send(w, r, http.StatusGatewayTimeout, client.Error{Code: "E5004", Message: "the request did not finish within its deadline"})

@@ -154,7 +154,7 @@ On every engine, the corpus (`internal/corpus/conditional.go`) holds `Conditiona
 
 ## Operations
 
-- **A 500 with no body, or the application's own 500,** is an error a route left to the application: the scope function's, or a failure no request is to blame for. The binding's error handler receives it; check its log entry. A context that ended (`context.Canceled`) is a client that left, not a fault.
+- **A 500 with no body, or the application's own 500,** is an error a route left to the application: the scope function's, or a failure no request is to blame for. The binding's error handler receives it; check its log entry. A context that ended (`context.Canceled`) is a client that left, not a fault, unless the error matches `quarry.ErrCommitUnknown`: a `COMMIT` settles past the request's cancellation and deadline, so its unknown outcome is the database's verdict whatever the context says, and the write may have been applied.
 - **A route answers 404 for a row the client can read elsewhere**: E2101 covers a row outside the request's scope as well as one that does not exist. Check the scope `scopeOf` gives the request (the tenant), and the key's text: an integer column reads decimal digits only.
 - **Every conditional write is 412**: the client's `If-Match` names a tag the tagger no longer gives. A tagger whose encoding changed (`rowtag.Digest` across a release that changes what it covers) changes every tag once; clients read the row again. A tagger that reads a relation cut at its cap gives no tag (`ErrNoTag`), so its rows send no `ETag` and `If-Match` holds only as `*`: raise `rowtag.WithMaxKeys`.
 - **A batch is 422 E2098**: it names more rows than `quarry.WriteLimits` `MaxRows` allows; split it, or raise the limit.

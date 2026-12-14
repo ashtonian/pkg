@@ -325,22 +325,45 @@ type readyAnswer struct {
 }
 
 // fail answers what a route left to the application: the routes answer
-// every error quarry codes, so err is the request's context ending, a body
-// the client did not finish sending, the database's verdict on the
-// request's transaction, or a server fault. A request that ran out of time
-// is 504, and one whose client left gets no answer, since no one reads it;
-// neither is a server fault. A body the client did not finish sending is a
-// bad request. A transaction the database aborted to keep transactions
-// serializable kept nothing and may succeed if sent again: 503 with
-// Retry-After, logged at WARN. A COMMIT that went unanswered may have been
-// applied, so the client reads before it sends the request again: a 500 of
-// its own code. Anything else is logged and answered as a 500 without
-// internals.
+// every error quarry codes, so err is the database's verdict on the
+// request's transaction, the request's context ending, a body the client
+// did not finish sending, or a server fault.
+//
+// The database's verdict comes first, whatever the context says: a COMMIT
+// settles past the request's deadline and its client's leaving, so an
+// unanswered one is reported as such even then. A COMMIT that went
+// unanswered may have been applied, so the client reads before it sends
+// the request again: a 500 of its own code, logged at ERROR. A transaction
+// the database aborted to keep transactions serializable kept nothing and
+// may succeed if sent again: 503 with Retry-After, logged at WARN. Either
+// is logged whether or not the client is still there to answer.
+//
+// Then the context: a request that ran out of time is 504, and one whose
+// client left gets no answer, since no one reads it; neither is a server
+// fault. A body the client did not finish sending is a bad request.
+// Anything else is logged and answered as a 500 without internals.
 func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	ctx := r.Context()
 	attrs := []any{slog.String("method", r.Method), slog.String("path", r.URL.Path), slog.Any("error", err)}
+	clientLeft := errors.Is(ctx.Err(), context.Canceled)
+	if clientLeft {
+		attrs = append(attrs, slog.Bool("client_left", true))
+	}
 	switch {
-	case errors.Is(ctx.Err(), context.Canceled):
+	case errors.Is(err, quarry.ErrCommitUnknown):
+		s.log.ErrorContext(ctx, "commit outcome unknown", attrs...)
+		if clientLeft {
+			return
+		}
+		s.send(w, r, http.StatusInternalServerError, client.Error{Code: codeCommitUnknown, Message: "the database did not answer the commit, which may have been applied; read before sending the request again"})
+	case errors.Is(err, quarry.ErrSerialization):
+		s.log.WarnContext(ctx, "transaction aborted to keep transactions serializable", attrs...)
+		if clientLeft {
+			return
+		}
+		w.Header().Set("Retry-After", serializationRetryAfter)
+		s.send(w, r, http.StatusServiceUnavailable, client.Error{Code: codeSerialization, Message: "the database aborted the request to keep transactions serializable; nothing was kept, so it may be sent again"})
+	case clientLeft:
 		s.log.DebugContext(ctx, "request cancelled", attrs...)
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		s.log.WarnContext(ctx, "request deadline exceeded", attrs...)
@@ -348,13 +371,6 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	case isBodyReadError(err):
 		s.log.WarnContext(ctx, "reading request body", attrs...)
 		s.send(w, r, http.StatusBadRequest, client.Error{Code: codeBadRequest, Message: "the request body could not be read"})
-	case errors.Is(err, quarry.ErrSerialization):
-		s.log.WarnContext(ctx, "transaction aborted to keep transactions serializable", attrs...)
-		w.Header().Set("Retry-After", serializationRetryAfter)
-		s.send(w, r, http.StatusServiceUnavailable, client.Error{Code: codeSerialization, Message: "the database aborted the request to keep transactions serializable; nothing was kept, so it may be sent again"})
-	case errors.Is(err, quarry.ErrCommitUnknown):
-		s.log.ErrorContext(ctx, "commit outcome unknown", attrs...)
-		s.send(w, r, http.StatusInternalServerError, client.Error{Code: codeCommitUnknown, Message: "the database did not answer the commit, which may have been applied; read before sending the request again"})
 	default:
 		s.log.ErrorContext(ctx, "request failed", attrs...)
 		s.send(w, r, http.StatusInternalServerError, client.Error{Code: codeInternal, Message: "internal error"})
