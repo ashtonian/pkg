@@ -43,13 +43,15 @@ function isGoSpace(c: number): boolean {
     (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000;
 }
 
-/** names as either transport carries them: each element split at its
- *  commas, as the server splits a query's value, so a list's POST body
- *  names what its query names and the transport never changes the
- *  request (Go client wireNames). */
+/** names as either transport carries them: the query's value, the
+ *  elements joined by commas, split at its commas as the server splits it,
+ *  so a list's POST body names what its query names and the transport
+ *  never changes the request (Go client wireNames). Names that join to
+ *  nothing are none: neither transport sends them. */
 export function wireNames(names: readonly string[]): string[] {
-  const split = names.flatMap((name) => name.split(","));
-  return split;
+  const joined = names.join(",");
+  if (joined === "") return [];
+  return joined.split(",");
 }
 
 /** text trimmed as the server's Go strings.TrimSpace trims a name or a

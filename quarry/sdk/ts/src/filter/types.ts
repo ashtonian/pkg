@@ -214,10 +214,11 @@ export interface ListOptions<X> {
   /** `page_size`; 0 or unset is the server's default. */
   pageSize?: number;
   /** `page_size=0` — no rows, only the facets and the total, so the server
-   *  reads no page. It needs `facets` or `includeTotal`; beside a
-   *  `pageSize` it throws `RangeError` before sending, and the server
-   *  refuses `cursor`, `sort`, `include`, `fields` and `expand` beside it
-   *  (E2067), since each shapes rows. */
+   *  reads no page. It needs `facets` or `includeTotal`, and a `pageSize`,
+   *  `cursor`, `sort`, `include`, `fields`, `expand` or `expandFields`
+   *  beside it shapes rows: the client throws the server's refusal of
+   *  each before sending, a `SchemaValidationError` of E2067 naming the
+   *  parameter, whatever `validateBeforeSend`. */
   noRows?: boolean;
   /** `include_total` — populate `page_info.total_count`: counted, or the
    *  database's estimate of a large population (see {@link IncludeTotal}). */

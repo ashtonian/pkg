@@ -1196,6 +1196,7 @@ type SchemaDocument struct {
 	KeySource *string   `json:"key_source,omitempty"`
 	List      *struct {
 		DefaultPageSize *int64 `json:"default_page_size,omitempty"`
+		DeletedRows     *bool  `json:"deleted_rows,omitempty"`
 		MaxExpandRows   *int64 `json:"max_expand_rows,omitempty"`
 		MaxPageSize     *int64 `json:"max_page_size,omitempty"`
 	} `json:"list"`

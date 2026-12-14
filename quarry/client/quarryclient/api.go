@@ -105,9 +105,12 @@ func baseURL(text string) (string, error) {
 
 // pathBelow is a path below the base URL, as escaped path text, without the
 // slashes at either end. A query or fragment would change the URL's
-// structure, and a "." or ".." segment, which URL parsing drops, its target.
-// A control character, which URL parsing refuses, would fail every request
-// at the transport instead of here.
+// structure, and a "." or ".." segment, spelt with dots or their escape
+// (%2e), its target: URL parsing in a proxy, a server's router or a
+// browser resolves either. A control character, which URL parsing
+// refuses, would fail every request at the transport instead of here. The
+// TypeScript SDK refuses the same paths, and both are held to quarry's
+// testdata/request_paths.json.
 func pathBelow(p string) (string, error) {
 	trimmed := strings.Trim(p, "/")
 	if trimmed == "" {
@@ -123,17 +126,17 @@ func pathBelow(p string) (string, error) {
 		return "", err
 	}
 	for segment := range strings.SplitSeq(trimmed, "/") {
-		switch segment {
-		case "":
+		if segment == "" {
 			err := errors.New("a path has no empty segment")
 			return "", err
-		case ".", "..":
-			err := fmt.Errorf("a path has no %q segment", segment)
-			return "", err
 		}
-		_, err := url.PathUnescape(segment)
+		unescaped, err := url.PathUnescape(segment)
 		if err != nil {
 			err = fmt.Errorf("segment %q: %w", segment, err)
+			return "", err
+		}
+		if unescaped == "." || unescaped == ".." {
+			err = fmt.Errorf("a path has no %q segment", segment)
 			return "", err
 		}
 	}
@@ -175,6 +178,9 @@ func withQuery(target string, q url.Values) string {
 const (
 	jsonMediaType      = "application/json"
 	jsonPatchMediaType = "application/json-patch+json"
+	// acceptMediaTypes are the answers a call reads: JSON, and an RFC 9457
+	// problem document for a refused request.
+	acceptMediaTypes = jsonMediaType + ", " + client.ProblemMediaType
 	// discardBytes bounds what a call that reads no answer drains before
 	// closing it: enough for the connection to be reused after a typical
 	// answer, too little for an unexpected stream to hold the call.
@@ -235,7 +241,7 @@ func (a *API) call(ctx context.Context, r request, out any, shape shape) (http.H
 			req.Header.Add(name, value)
 		}
 	}
-	req.Header.Set("Accept", jsonMediaType)
+	req.Header.Set("Accept", acceptMediaTypes)
 	if r.body != nil {
 		req.Header.Set("Content-Type", r.contentType)
 	}
@@ -302,18 +308,35 @@ func notJSON(resp *http.Response, err error) string {
 	return "decoding the answer"
 }
 
-// refused is the *client.Error a non-2xx answer's body holds. A body past
-// the bound, or one that fails to read, leaves the status alone.
+// refused is the *client.Error a non-2xx answer's body holds: quarry's
+// error body or an RFC 9457 problem document. A body past the bound, or one
+// that fails to read, leaves the status alone.
 func (a *API) refused(r request, resp *http.Response) error {
 	data, readErr := httpx.ReadAtMost(resp.Body, a.maxBytes)
 	readErr = errors.Join(readErr, resp.Body.Close())
-	answer := client.DecodeError(resp.StatusCode, data)
+	answer := client.DecodeErrorResponse(client.ErrorResponse{
+		Status:      resp.StatusCode,
+		ContentType: resp.Header.Get("Content-Type"),
+		URL:         answeredURL(r, resp),
+		Body:        data,
+	})
 	if readErr != nil {
 		err := fmt.Errorf("resource: %s %s: %w (reading its body: %w)", r.method, r.path(), answer, readErr)
 		return err
 	}
 	err := fmt.Errorf("resource: %s %s: %w", r.method, r.path(), answer)
 	return err
+}
+
+// answeredURL is the URL resp answered, the last of any redirects, which a
+// problem's relative URIs resolve against (client.ErrorResponse.URL).
+func answeredURL(r request, resp *http.Response) string {
+	if resp.Request == nil || resp.Request.URL == nil {
+		path := r.path()
+		return path
+	}
+	text := resp.Request.URL.String()
+	return text
 }
 
 // Schemas is the schema document of every resource the server registers,
@@ -335,9 +358,10 @@ func (a *API) Schemas(ctx context.Context) (client.SchemaList, error) {
 // application serves beside them.
 type Call struct {
 	// Path is below the call's target (the base URL, a collection or a row),
-	// sent as given: escape a dynamic segment of it with url.PathEscape.
-	// Slashes at either end are ignored; a query, a fragment and "." or
-	// ".." segments are refused.
+	// sent as given: escape a dynamic segment of it with url.PathEscape,
+	// which leaves "." and ".." as they are. Slashes at either end are
+	// ignored; a query, a fragment, an empty segment and a "." or ".."
+	// segment, spelt with dots or escaped (%2e), are refused.
 	Path string
 	// Query is the request's query string.
 	Query url.Values

@@ -2,7 +2,6 @@ package client
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/url"
 	"strconv"
@@ -62,8 +61,9 @@ type ListParams[T any] struct {
 	PageSize int
 	// NoRows asks for no rows, only the facets and the total
 	// (page_size=0), so the server reads no page. It needs Facets or
-	// IncludeTotal, and a PageSize, Cursor, Sort, Include, Fields or Expand
-	// beside it is E2067, since each shapes rows.
+	// IncludeTotal, and a PageSize, Cursor, Sort, Include, Fields, Expand or
+	// ExpandFields beside it shapes rows: Values and Body refuse each as the
+	// server does, with E2067 naming the parameter.
 	NoRows bool
 	// IncludeTotal asks for the number of matching rows, counted
 	// (TotalExact) or, on a large population, the database's estimate
@@ -98,40 +98,130 @@ type ListParams[T any] struct {
 	ExpandFields map[string][]string
 }
 
-// ErrRowsAndNoRows is a ListParams that sets NoRows beside a PageSize: it
-// asks for rows and for none.
-var ErrRowsAndNoRows = errors.New("client: a list for no rows has no page size")
+// listFilter is a list's filter, which its row type types (Cond[T]).
+type listFilter interface {
+	IsZero() bool
+	json.Marshaler
+}
+
+// listWire is a list request as either transport sends it: ListParams'
+// members, the filter left to encode. Values and Body build it and leave
+// the rest to it, so the work that does not need T is compiled once rather
+// than for each row type: quarry's Query[T] instantiates ListParams for
+// every row type an application binds, and quarry's TestStencilsPerRowType
+// bounds what each costs. Each builds it in place for the same reason: a
+// method of ListParams that built it would be compiled per row type too.
+type listWire struct {
+	filter         listFilter
+	sort           string
+	cursor         string
+	pageSize       int
+	noRows         bool
+	includeTotal   Total
+	includeDeleted bool
+	search         string
+	facets         []string
+	include        []string
+	fields         []string
+	expand         []string
+	expandFields   map[string][]string
+}
+
+// checkNoRows refuses a list for no rows (NoRows) as quarry's list
+// parsing does: beside a parameter that shapes rows, naming the first in
+// the server's order, or asking for neither facets nor a total. A name
+// list names something when either transport sends it (wireNames).
+func (w listWire) checkNoRows() error {
+	if !w.noRows {
+		return nil
+	}
+	shaping := []struct {
+		name  string
+		named bool
+	}{
+		{paramPageSize, w.pageSize != 0},
+		{paramCursor, w.cursor != ""},
+		{paramSort, w.sort != ""},
+		{paramInclude, wireNames(w.include) != nil},
+		{paramFields, wireNames(w.fields) != nil},
+		{paramExpand, wireNames(w.expand) != nil || len(expandMasks(w.expandFields)) > 0},
+	}
+	for _, param := range shaping {
+		if param.named {
+			refused := noRowsError(param.name, fmt.Sprintf("page_size=0 asks for no rows, and %s shapes rows", param.name))
+			return refused
+		}
+	}
+	facets := wireNames(w.facets)
+	if facets == nil && w.includeTotal == "" {
+		refused := noRowsError(paramPageSize, "page_size=0 asks for no rows, and needs facets or include_total to answer anything")
+		return refused
+	}
+	return nil
+}
+
+// noRowsError is the server's refusal of a list for no rows, naming
+// param, as it answers it.
+func noRowsError(param, message string) *Error {
+	refused := &Error{Code: CodeInvalidListParam, Message: message, Details: map[string]any{"parameter": param}}
+	return refused
+}
+
+// filterDocument is the filter's JSON, nil for none.
+func (w listWire) filterDocument() ([]byte, error) {
+	if w.filter.IsZero() {
+		return nil, nil
+	}
+	doc, err := json.Marshal(w.filter)
+	if err != nil {
+		err = fmt.Errorf("client: encode filter: %w", err)
+		return nil, err
+	}
+	return doc, nil
+}
 
 // Values encodes p as query parameters. It fails with the filter's error
-// (Cond.Err), and with ErrRowsAndNoRows.
+// (Cond.Err), and with the *Error the server answers a list for no rows it
+// refuses (NoRows).
 func (p ListParams[T]) Values() (url.Values, error) {
-	if p.NoRows && p.PageSize != 0 {
-		return nil, ErrRowsAndNoRows
+	w := listWire{
+		filter: p.Filter, sort: p.Sort.String(), cursor: p.Cursor, pageSize: p.PageSize, noRows: p.NoRows,
+		includeTotal: p.IncludeTotal, includeDeleted: p.IncludeDeleted, search: p.Search,
+		facets: p.Facets, include: p.Include, fields: p.Fields, expand: p.Expand, expandFields: p.ExpandFields,
+	}
+	q, err := w.values()
+	return q, err
+}
+
+// values is Values' query.
+func (w listWire) values() (url.Values, error) {
+	err := w.checkNoRows()
+	if err != nil {
+		return nil, err
+	}
+	doc, err := w.filterDocument()
+	if err != nil {
+		return nil, err
 	}
 	q := url.Values{}
-	if !p.Filter.IsZero() {
-		doc, err := json.Marshal(p.Filter)
-		if err != nil {
-			err = fmt.Errorf("client: encode filter: %w", err)
-			return nil, err
-		}
+	if doc != nil {
 		q.Set(paramFilter, string(doc))
 	}
-	setNonEmpty(q, paramSort, p.Sort.String())
-	setNonEmpty(q, paramCursor, p.Cursor)
-	if p.PageSize != 0 {
-		q.Set(paramPageSize, strconv.Itoa(p.PageSize))
+	setNonEmpty(q, paramSort, w.sort)
+	setNonEmpty(q, paramCursor, w.cursor)
+	if w.pageSize != 0 {
+		q.Set(paramPageSize, strconv.Itoa(w.pageSize))
 	}
-	if p.NoRows {
+	if w.noRows {
 		q.Set(paramPageSize, "0")
 	}
-	setNonEmpty(q, paramIncludeTotal, string(p.IncludeTotal))
-	if p.IncludeDeleted {
+	setNonEmpty(q, paramIncludeTotal, string(w.includeTotal))
+	if w.includeDeleted {
 		q.Set(paramIncludeDeleted, "true")
 	}
-	setNonEmpty(q, paramSearch, p.Search)
-	setNonEmpty(q, paramFacets, strings.Join(p.Facets, ","))
-	rows := GetParams{Include: p.Include, Fields: p.Fields, Expand: p.Expand, ExpandFields: p.ExpandFields}
+	setNonEmpty(q, paramSearch, w.search)
+	setNonEmpty(q, paramFacets, strings.Join(w.facets, ","))
+	rows := GetParams{Include: w.include, Fields: w.fields, Expand: w.expand, ExpandFields: w.expandFields}
 	rows.setOn(q)
 	return q, nil
 }
@@ -144,8 +234,24 @@ func (p ListParams[T]) Values() (url.Values, error) {
 // (fields[relation]); zero members are left out, and NoRows is page_size
 // 0. It fails as Values does.
 func (p ListParams[T]) Body() ([]byte, error) {
-	if p.NoRows && p.PageSize != 0 {
-		return nil, ErrRowsAndNoRows
+	w := listWire{
+		filter: p.Filter, sort: p.Sort.String(), cursor: p.Cursor, pageSize: p.PageSize, noRows: p.NoRows,
+		includeTotal: p.IncludeTotal, includeDeleted: p.IncludeDeleted, search: p.Search,
+		facets: p.Facets, include: p.Include, fields: p.Fields, expand: p.Expand, expandFields: p.ExpandFields,
+	}
+	body, err := w.body()
+	return body, err
+}
+
+// body is Body's document.
+func (w listWire) body() ([]byte, error) {
+	err := w.checkNoRows()
+	if err != nil {
+		return nil, err
+	}
+	filterDoc, err := w.filterDocument()
+	if err != nil {
+		return nil, err
 	}
 	var b struct {
 		Filter         json.RawMessage `json:"filter,omitempty"`
@@ -160,23 +266,17 @@ func (p ListParams[T]) Body() ([]byte, error) {
 		Fields         []string        `json:"fields,omitempty"`
 		Expand         []string        `json:"expand,omitempty"`
 	}
-	if !p.Filter.IsZero() {
-		doc, err := json.Marshal(p.Filter)
-		if err != nil {
-			err = fmt.Errorf("client: encode filter: %w", err)
-			return nil, err
-		}
-		b.Filter = doc
-	}
-	b.Sort, b.Cursor = p.Sort.String(), p.Cursor
-	if p.PageSize != 0 || p.NoRows {
-		size := p.PageSize
+	b.Filter = filterDoc
+	b.Sort, b.Cursor = w.sort, w.cursor
+	if w.pageSize != 0 || w.noRows {
+		size := w.pageSize
 		b.PageSize = &size
 	}
-	b.IncludeTotal, b.IncludeDeleted, b.Search = p.IncludeTotal, p.IncludeDeleted, p.Search
-	b.Facets, b.Include, b.Fields, b.Expand = wireNames(p.Facets), wireNames(p.Include), wireNames(p.Fields), wireNames(p.Expand)
+	b.IncludeTotal, b.IncludeDeleted, b.Search = w.includeTotal, w.includeDeleted, w.search
+	b.Facets, b.Include, b.Fields, b.Expand = wireNames(w.facets), wireNames(w.include), wireNames(w.fields), wireNames(w.expand)
 	doc, err := json.Marshal(b)
-	if err != nil || len(p.ExpandFields) == 0 {
+	masks := expandMasks(w.expandFields)
+	if err != nil || len(masks) == 0 {
 		return doc, err
 	}
 	// A mask's member is named by its relation, so it has no struct field.
@@ -186,13 +286,10 @@ func (p ListParams[T]) Body() ([]byte, error) {
 		err = fmt.Errorf("client: encode list body: %w", err)
 		return nil, err
 	}
-	for relation, fields := range p.ExpandFields {
-		if len(fields) == 0 {
-			continue
-		}
-		mask, err := json.Marshal(wireNames(fields))
-		if err != nil {
-			err = fmt.Errorf("client: encode fields of %s: %w", relation, err)
+	for relation, fields := range masks {
+		mask, maskErr := json.Marshal(fields)
+		if maskErr != nil {
+			err = fmt.Errorf("client: encode fields of %s: %w", relation, maskErr)
 			return nil, err
 		}
 		members[expandFieldsParam(relation)] = mask
@@ -201,16 +298,31 @@ func (p ListParams[T]) Body() ([]byte, error) {
 	return body, marshalErr
 }
 
-// wireNames are names as either transport carries them: each element split
-// at its commas, as the server splits a query's value, so Body names what
-// Values' query names and the transport a client picks by URL length
-// never changes the request.
+// wireNames are names as either transport carries them: the query's value,
+// the elements joined by commas, split at its commas as the server splits
+// it, so Body names what Values' query names and the transport a client
+// picks by URL length never changes the request. Names that join to
+// nothing are nil: neither transport sends them.
 func wireNames(names []string) []string {
-	var out []string
-	for _, name := range names {
-		out = append(out, strings.Split(name, ",")...)
+	joined := strings.Join(names, ",")
+	if joined == "" {
+		return nil
 	}
-	return out
+	split := strings.Split(joined, ",")
+	return split
+}
+
+// expandMasks are the expanded relations' masks either transport sends, by
+// relation: those whose names are sent (wireNames).
+func expandMasks(masks map[string][]string) map[string][]string {
+	sent := map[string][]string{}
+	for relation, fields := range masks {
+		names := wireNames(fields)
+		if names != nil {
+			sent[relation] = names
+		}
+	}
+	return sent
 }
 
 func setNonEmpty(q url.Values, name, value string) {

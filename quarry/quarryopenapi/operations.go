@@ -51,7 +51,7 @@ func (b *builder) describeResource(p Part, r *resource) error {
 		if err != nil {
 			return err
 		}
-		op, err := b.resourceOperation(p, r, kind, route)
+		op, err := b.resourceOperation(r, kind, route)
 		if err != nil {
 			err = fmt.Errorf("%s %s: %w", route.Method, route.Path, err)
 			return err
@@ -66,14 +66,14 @@ func (b *builder) describeResource(p Part, r *resource) error {
 }
 
 // resourceOperation is the operation of route, of kind, on r.
-func (b *builder) resourceOperation(p Part, r *resource, kind routeKind, route exchange.Route) (*Operation, error) {
+func (b *builder) resourceOperation(r *resource, kind routeKind, route exchange.Route) (*Operation, error) {
 	op := &Operation{Tags: []string{r.table}, OperationID: kind.operationID(r.name), Responses: make(map[string]*Response)}
 	op.Parameters = append(op.Parameters, pathParameters(route.Params)...)
 	op.Parameters = append(op.Parameters, preferHeader(kind.writes()))
 	var err error
 	switch kind {
 	case kindList, kindQuery:
-		err = b.list(op, p, r, kind)
+		err = b.list(op, r, kind)
 	case kindGet:
 		err = b.get(op, r, route)
 	case kindCreate:
@@ -98,7 +98,7 @@ func (b *builder) resourceOperation(p Part, r *resource, kind routeKind, route e
 }
 
 // list describes a list, by GET or by the POST of its body (kind).
-func (b *builder) list(op *Operation, p Part, r *resource, kind routeKind) error {
+func (b *builder) list(op *Operation, r *resource, kind routeKind) error {
 	page, err := b.pageRef(r)
 	if err != nil {
 		return err
@@ -107,7 +107,7 @@ func (b *builder) list(op *Operation, p Part, r *resource, kind routeKind) error
 	if kind == kindQuery {
 		op.Summary = "List " + r.table + " by a JSON body"
 		op.Description = "A list whose parameters are one JSON document, for a filter too long for a URL. Its cursors continue on either transport."
-		body, err := b.listBodyRef(r, p.softDelete)
+		body, err := b.listBodyRef(r)
 		if err != nil {
 			return err
 		}
@@ -116,7 +116,7 @@ func (b *builder) list(op *Operation, p Part, r *resource, kind routeKind) error
 	}
 	op.Summary = "List " + r.table
 	op.Description = "A page of rows the filter matches, in the sort's order, under the field mask; with page_size=0, the facets or the total alone."
-	params, err := b.listParameters(r, p.softDelete)
+	params, err := b.listParameters(r)
 	if err != nil {
 		return err
 	}
@@ -382,9 +382,9 @@ func (b *builder) rowRef(r *resource) (*Schema, error) {
 	return ref, err
 }
 
-func (b *builder) listBodyRef(r *resource, softDelete bool) (*Schema, error) {
+func (b *builder) listBodyRef(r *resource) (*Schema, error) {
 	ref, err := b.ref(r.name+suffixListBody, func() (*Schema, error) {
-		schema, err := b.listBodySchema(r, softDelete)
+		schema, err := b.listBodySchema(r)
 		return schema, err
 	})
 	return ref, err
@@ -583,7 +583,7 @@ func (b *builder) conflictParameters(r *resource) []*Parameter {
 
 // listParameters are a GET list's query parameters: the JSON filter, the
 // flat filters, and the list parameters.
-func (b *builder) listParameters(r *resource, softDelete bool) ([]*Parameter, error) {
+func (b *builder) listParameters(r *resource) ([]*Parameter, error) {
 	filterName, err := b.filterName(r.table)
 	if err != nil {
 		return nil, err
@@ -618,7 +618,7 @@ func (b *builder) listParameters(r *resource, softDelete bool) ([]*Parameter, er
 		&Parameter{Name: filter.ParamPageSize, In: "query", Description: "Rows per page; above the resource's maximum, its maximum. 0 asks for the facets or the total alone.", Schema: pageSize},
 		&Parameter{Name: filter.ParamIncludeTotal, In: "query", Description: "Counts the rows the list matches in page_info.total_count.", Schema: &Schema{Type: Types{"string"}, Enum: []any{string(filter.TotalExact), string(filter.TotalEstimated)}}},
 	)
-	if softDelete {
+	if r.keepsDeletedRows() {
 		params = append(params, &Parameter{Name: filter.ParamIncludeDeleted, In: "query", Description: "Lists soft-deleted rows too.", Schema: &Schema{Type: Types{"boolean"}}})
 	}
 	search := r.doc.Search

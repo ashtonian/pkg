@@ -659,7 +659,7 @@ func nameEnum(given []string, open bool) *Schema {
 
 // listBodySchema is a list's body, the POST of its query (quarry's
 // ParseListBody): the list parameters as members.
-func (b *builder) listBodySchema(r *resource, softDelete bool) (*Schema, error) {
+func (b *builder) listBodySchema(r *resource) (*Schema, error) {
 	filterName, err := b.filterName(r.table)
 	if err != nil {
 		return nil, err
@@ -674,7 +674,7 @@ func (b *builder) listBodySchema(r *resource, softDelete bool) (*Schema, error) 
 		filter.ParamInclude:      nameEnum(r.relations(false), open),
 		filter.ParamExpand:       nameEnum(r.relations(true), open),
 	}
-	if softDelete {
+	if r.keepsDeletedRows() {
 		properties[filter.ParamIncludeDeleted] = &Schema{Type: Types{"boolean"}}
 	}
 	search := r.doc.Search
