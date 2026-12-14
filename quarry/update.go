@@ -446,7 +446,7 @@ func (r *resourceCore) composeUpdateOf(p *patch.ParsedPatch, keys []Key, targetF
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	req := backend.UpdateRequest{Resource: r.desc, Where: where, Keys: keys, Relations: scope.relations(), Patch: p, Options: options, MaxRows: maxRows, Catalog: r.provider.typing()}
+	req := backend.UpdateRequest{Resource: r.desc, Where: where, Keys: keys, Relations: scope.relations(), Patch: p, Options: options, MaxRows: maxRows, Catalog: r.provider.typing(), KeyConstraint: r.provider.keyConstraint(r.table)}
 	return req, nil
 }
 
@@ -838,7 +838,7 @@ func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, opts []Update
 		}
 		batch[i] = backend.BatchRow{Key: row.Key, Patch: row.Patch, Where: where}
 	}
-	req := backend.UpdateBatchRequest{Resource: r.desc, Rows: batch, Relations: common.relations(), MaxParameters: limits.MaxParameters, Options: options, Catalog: r.provider.typing()}
+	req := backend.UpdateBatchRequest{Resource: r.desc, Rows: batch, Relations: common.relations(), MaxParameters: limits.MaxParameters, Options: options, Catalog: r.provider.typing(), KeyConstraint: r.provider.keyConstraint(r.table)}
 	return req, nil
 }
 

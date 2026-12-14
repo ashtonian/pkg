@@ -176,6 +176,13 @@ type catalog struct {
 	// Check named that the database has (awaitTables), so it grows to the
 	// database's tables at most.
 	columns atomic.Pointer[core.Catalog]
+	// keys are the names of the tables' key constraints, by table, as the
+	// latest read of each that found a named one found it, which name a
+	// write's violation of its key (backend.UpdateRequest.KeyConstraint):
+	// never nil, replaced as columns is, and bounded as it is. A table
+	// whose constraints no read found, as under a provider's
+	// SkipCatalogCheck, has none.
+	keys atomic.Pointer[map[string]string]
 	// tableFlights are the reads of tables no resource names under way
 	// (awaitTables), by table, each removed as its read ends: no more than
 	// the tables being read.
@@ -191,6 +198,7 @@ func newCatalog(provider string, reader backend.CatalogReader) *catalog {
 		tableFlights: map[string]*catalogFlight{},
 	}
 	c.columns.Store(&core.Catalog{})
+	c.keys.Store(&map[string]string{})
 	return c
 }
 
@@ -310,6 +318,33 @@ func (p *Provider) typing() core.Catalog {
 	}
 	columns := *p.catalog.columns.Load()
 	return columns
+}
+
+// keyConstraint is the name of table's key constraint as the provider's
+// catalog reads found it (catalog.keys): "" for a provider that reads no
+// catalog, and for a table no read found a named one of.
+func (p *Provider) keyConstraint(table string) string {
+	if p.catalog == nil {
+		return ""
+	}
+	keys := *p.catalog.keys.Load()
+	key := keys[table]
+	return key
+}
+
+// keyConstraints are held, the key constraints earlier reads found, with
+// the named key constraint of each table of constraints, one read's: a new
+// map, so a request holding held keeps it as it was.
+func keyConstraints(held map[string]string, constraints map[string]backend.TableConstraints) map[string]string {
+	keys := maps.Clone(held)
+	for table, c := range constraints {
+		for _, index := range c.Unique {
+			if index.Primary && index.Name != "" {
+				keys[table] = index.Name
+			}
+		}
+	}
+	return keys
 }
 
 // resourceCheck is one resource's check, shared by every view of it (In,
@@ -634,6 +669,8 @@ func (c *catalog) settle(f *catalogFlight, read backend.CatalogRead, err error, 
 	if err == nil {
 		merged := c.columns.Load().Merged(read.Columns)
 		c.columns.Store(&merged)
+		keys := keyConstraints(*c.keys.Load(), read.Constraints)
+		c.keys.Store(&keys)
 	}
 	f.held = panicked != nil && f.left
 	if !f.held {

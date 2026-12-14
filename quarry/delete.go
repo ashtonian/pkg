@@ -332,7 +332,7 @@ func (r *resourceCore) composeDelete(target Target, s Scope, cfg deleteConfig) (
 	}
 	hard := backend.DeleteRequest{
 		Resource: r.desc, Where: where, Keys: keys.keys, Relations: scope.relations(), MaxRows: maxRows,
-		Catalog: r.provider.typing(), Pairs: r.deletePairs(),
+		Catalog: r.provider.typing(), KeyConstraint: r.provider.keyConstraint(r.table), Pairs: r.deletePairs(),
 	}
 	composed := composedDelete{hard: &hard, keys: keys}
 	return composed, nil

@@ -315,6 +315,7 @@ func (r *resourceCore) composeCreate(ctx context.Context, rows []*CreateRequest,
 		RelationScope: scope.relations(),
 		MaxParameters: limits.MaxParameters,
 		Catalog:       r.provider.typing(),
+		KeyConstraint: r.provider.keyConstraint(r.table),
 	}
 	written := make([]map[string]any, len(rows))
 	generated := make([]bool, len(rows))

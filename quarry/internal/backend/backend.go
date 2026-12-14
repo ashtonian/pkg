@@ -178,7 +178,7 @@ type Violation struct {
 // constraint (Unique) or the key it violates, each found by the database's
 // name for it or, where the database reports columns and no name, by its
 // columns: primary is the database's name of the key's constraint, "" when
-// it is not known, as on a provider whose catalog was not read. A
+// it is not known (UpdateRequest.KeyConstraint). A
 // violation of anything else names what the database reports. index is
 // the row of the write's batch that violated it, -1 when it is not known.
 func (r *Resource) ConstraintError(v Violation, primary string, index int) *core.ConstraintError {
@@ -408,6 +408,13 @@ type UpdateRequest struct {
 	MaxPairs int
 	// Catalog types the update's statements (ListRequest.Catalog).
 	Catalog core.Catalog
+	// KeyConstraint is the database's name of Resource.Table's key
+	// constraint, as the provider's catalog check found it: a violation the
+	// database names by its constraint and not its columns (PostgreSQL,
+	// CockroachDB) is a violation of the key when it names this one
+	// (Resource.ConstraintError). Empty where no read found one, as under
+	// a provider's SkipCatalogCheck.
+	KeyConstraint string
 	// Operation is the operation the update's stages are reported under:
 	// a replace's (core.OperationReplace), or core.OperationUpdate when it
 	// is empty.
@@ -563,6 +570,8 @@ type UpdateBatchRequest struct {
 	Options       UpdateOptions
 	// Catalog types the batch's statements (ListRequest.Catalog).
 	Catalog core.Catalog
+	// KeyConstraint names the key's constraint (UpdateRequest.KeyConstraint).
+	KeyConstraint string
 }
 
 // BatchRow is one row of an update batch: its key, its column patch, and
@@ -612,6 +621,8 @@ type InsertRequest struct {
 	MaxParameters int
 	// Catalog types the insert's statements (ListRequest.Catalog).
 	Catalog core.Catalog
+	// KeyConstraint names the key's constraint (UpdateRequest.KeyConstraint).
+	KeyConstraint string
 	// SkipConflicts are the columns of the key or of a unique constraint
 	// the resource declares (Resource.Unique), in declared order: a row
 	// whose values of them a row of the table holds is skipped, ON
@@ -746,6 +757,8 @@ type DeleteRequest struct {
 	MaxRows int
 	// Catalog types the delete's statements (ListRequest.Catalog).
 	Catalog core.Catalog
+	// KeyConstraint names the key's constraint (UpdateRequest.KeyConstraint).
+	KeyConstraint string
 	// Pairs are the many-to-many relations whose pairs the delete removes
 	// for the rows it deletes, before it deletes them: those the
 	// resource's patches write (quarry.Writable), in field order. A pair

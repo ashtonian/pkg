@@ -197,7 +197,7 @@ func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink ba
 		return err
 	}
 	op := e.request(req.Resource.Table, req.Op())
-	violation := e.violation(req.Resource, -1)
+	violation := e.violation(req.Resource, req.KeyConstraint, -1)
 	transactErr := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
 		// An attempt the provider runs again starts from an empty sink.
 		if op.Attempt > 1 {
@@ -509,7 +509,7 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 	op := e.request(req.Resource.Table, core.OperationUpdateBatch)
 	// A chunk's rows are in key order, not the batch's, so no violation
 	// names its row.
-	violation := e.violation(req.Resource, -1)
+	violation := e.violation(req.Resource, req.KeyConstraint, -1)
 	transactErr := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
 		if op.Attempt > 1 {
 			sink.Reset()
@@ -588,7 +588,7 @@ func (e executor) Insert(ctx context.Context, req backend.InsertRequest, sink ba
 			insertedErr := sink.Inserted(first, rows)
 			return insertedErr
 		})
-		steps[i].Violation = e.violation(req.Resource, index)
+		steps[i].Violation = e.violation(req.Resource, req.KeyConstraint, index)
 	}
 	transactErr := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
 		if op.Attempt > 1 {
@@ -638,7 +638,7 @@ func (e executor) afterInsertSteps(req backend.InsertRequest, sink backend.Inser
 	if err != nil {
 		return nil, err
 	}
-	violation := e.violation(req.Resource, -1)
+	violation := e.violation(req.Resource, req.KeyConstraint, -1)
 	steps := make([]Step, 0, len(relations)+1)
 	for _, stmt := range relations {
 		steps = append(steps, Step{Name: core.StageRelations, SQL: stmt.SQL, Args: stmt.Args, Changed: sink.RelationRows, Violation: violation})
@@ -717,7 +717,7 @@ func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink ba
 			return attemptErr
 		}
 		deleteStep := rowsStep(core.StageDelete, owner, sink.Deleted)
-		deleteStep.Violation = e.violation(req.Resource, -1)
+		deleteStep.Violation = e.violation(req.Resource, req.KeyConstraint, -1)
 		steps = append(steps, deleteStep)
 		attemptErr = tx.Send(ctx, op, steps...)
 		if attemptErr != nil {

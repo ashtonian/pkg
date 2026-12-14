@@ -22,6 +22,11 @@ type seam struct {
 	db       *sql.DB
 	exec     backend.DB
 	declared *declarations
+	// catalog is the provider's catalog reader, nil for one that reads
+	// none, and keys the key constraints it found, by table (keyConstraint).
+	catalog backend.CatalogReader
+	keysMu  sync.Mutex
+	keys    map[string]string
 }
 
 // newSeam is the provider of p, a provider's backend, whose database keeps
@@ -34,8 +39,32 @@ func newSeam(t testing.TB, p backend.Provider, db *sql.DB) *seam {
 	p.DB = declaring{DB: exec, declared: declared}
 	provider, err := quarry.NewProvider(p)
 	require.NoError(t, err)
-	s := &seam{p: provider, db: db, exec: exec, declared: declared}
+	s := &seam{p: provider, db: db, exec: exec, declared: declared, catalog: p.Catalog, keys: map[string]string{}}
 	return s
+}
+
+// keyConstraint is the name of table's key constraint, which a write
+// request a case builds carries as the root package's requests carry it
+// (backend.UpdateRequest.KeyConstraint): read through the provider's
+// catalog reader on the first call for table, and "" for a provider that
+// reads no catalog.
+func (s *seam) keyConstraint(t testing.TB, table string) string {
+	t.Helper()
+	s.keysMu.Lock()
+	defer s.keysMu.Unlock()
+	key, read := s.keys[table]
+	if read || s.catalog == nil {
+		return key
+	}
+	found, err := s.catalog.ReadCatalog(t.Context(), table, []string{table})
+	require.NoError(t, err)
+	for _, index := range found.Constraints[table].Unique {
+		if index.Primary {
+			key = index.Name
+		}
+	}
+	s.keys[table] = key
+	return key
 }
 
 // descriptor is the descriptor of the resource last declared on table: a

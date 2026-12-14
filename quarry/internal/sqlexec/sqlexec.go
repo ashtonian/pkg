@@ -13,7 +13,6 @@ package sqlexec
 import (
 	"context"
 	"errors"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -65,8 +64,7 @@ type Catalog interface {
 // Provider is the backend.Provider of the SQL provider cfg describes.
 func Provider(cfg Config) backend.Provider {
 	observing := backend.NewObserving(cfg.Name, cfg.Observer)
-	keys := &keyConstraints{}
-	e := executor{observing: observing, conn: cfg.DB, dialect: cfg.Dialect, settle: cfg.Settle, keys: keys, attempt: 1}
+	e := executor{observing: observing, conn: cfg.DB, dialect: cfg.Dialect, settle: cfg.Settle, attempt: 1}
 	db := database{executor: e, db: cfg.DB}
 	if cfg.Catalog != nil {
 		db.txCatalog = cfg.TxCatalog
@@ -79,64 +77,24 @@ func Provider(cfg Config) backend.Provider {
 		p.Reader = reader
 	}
 	if cfg.Catalog != nil {
-		p.Catalog = catalogReader{observing: observing, catalog: cfg.Catalog, keys: keys}
+		p.Catalog = catalogReader{observing: observing, catalog: cfg.Catalog}
 	}
 	return p
 }
 
 // catalogReader reads a database's catalog for the root package
 // (backend.CatalogReader): each read a request of operation check,
-// reported to the provider's observer as its other requests are. It keeps
-// the name of each table's key constraint the read finds (keys).
+// reported to the provider's observer as its other requests are.
 type catalogReader struct {
 	// observing is nil for a provider without an observer.
 	observing *backend.Observing
 	catalog   Catalog
-	keys      *keyConstraints
 }
 
 func (c catalogReader) ReadCatalog(ctx context.Context, table string, tables []string) (backend.CatalogRead, error) {
 	op := c.observing.Request(table, core.OperationCheck)
 	read, err := c.catalog.ReadCatalog(ctx, op, tables)
-	if err != nil {
-		return backend.CatalogRead{}, err
-	}
-	c.keys.keep(read.Constraints)
-	return read, nil
-}
-
-// keyConstraints are the names of the tables' key constraints, by table,
-// as the provider's catalog reads found them: a database that reports the
-// name of the constraint a write violated and not its columns
-// (PostgreSQL, CockroachDB) tells a violation of the key from one of
-// another unique constraint by it (backend.Resource.ConstraintError). It
-// holds an entry per table a read found a key of, so it grows no larger
-// than the schema; a table never read, as under SkipCatalogCheck, has
-// none.
-type keyConstraints struct {
-	names sync.Map // table → string
-}
-
-// keep records the key constraint of each table of constraints that has
-// a named one.
-func (k *keyConstraints) keep(constraints map[string]backend.TableConstraints) {
-	for table, c := range constraints {
-		for _, index := range c.Unique {
-			if index.Primary && index.Name != "" {
-				k.names.Store(table, index.Name)
-			}
-		}
-	}
-}
-
-// of is the name of table's key constraint, "" when no read found one.
-func (k *keyConstraints) of(table string) string {
-	name, ok := k.names.Load(table)
-	if !ok {
-		return ""
-	}
-	held := name.(string)
-	return held
+	return read, err
 }
 
 // NewTx is tx, a transaction of the application's own a provider package
@@ -152,26 +110,25 @@ func NewTx(tx Tx) backend.Tx {
 
 // executor runs composed requests on conn, compiled for dialect, each
 // write settling within settle (execute.go), and reports their stages to
-// observer as provider's. keys are the tables' key constraints its catalog
-// reads found, which name a violation of the key.
+// observer as provider's.
 type executor struct {
 	// observing is nil for a provider without an observer.
 	observing *backend.Observing
 	conn      Conn
 	dialect   filter.Dialect
 	settle    time.Duration
-	keys      *keyConstraints
 	// attempt is the attempt of the transaction conn is (Begin), which
 	// every request reports; 1 outside one.
 	attempt int
 }
 
 // violation is how a statement of a write of res reports a constraint it
-// violates (Step.Violation): as res's *core.ConstraintError, of the batch
+// violates (Step.Violation): as res's *core.ConstraintError, key naming
+// its key's constraint (backend.UpdateRequest.KeyConstraint), of the batch
 // row index, -1 when the statement wrote several.
-func (e executor) violation(res *backend.Resource, index int) func(backend.Violation) error {
+func (e executor) violation(res *backend.Resource, key string, index int) func(backend.Violation) error {
 	violation := func(v backend.Violation) error {
-		err := res.ConstraintError(v, e.keys.of(res.Table), index)
+		err := res.ConstraintError(v, key, index)
 		return err
 	}
 	return violation
@@ -243,7 +200,7 @@ func (d database) Join(tx backend.Tx) (backend.Executor, error) {
 	if inTx == nil {
 		return joined, nil
 	}
-	reader := catalogReader{observing: d.observing, catalog: inTx, keys: d.keys}
+	reader := catalogReader{observing: d.observing, catalog: inTx}
 	reading := catalogTx{executor: joined, catalogReader: reader}
 	return reading, nil
 }
