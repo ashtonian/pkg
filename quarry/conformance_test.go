@@ -643,6 +643,9 @@ func listInputs() []listCase {
 		{Name: "err_facets_not_facetable", Input: url.Values{filter.ParamFacets: {"name"}}},
 		{Name: "err_facets_unknown", Input: url.Values{filter.ParamFacets: {"nope"}}},
 		{Name: "err_search_without_search_fields", Input: url.Values{filter.ParamSearch: {"drill"}}},
+		// The list route checks search before the filter, so a validating
+		// client reports the same first fault.
+		{Name: "err_search_before_an_unknown_filter_field", Input: url.Values{filter.ParamSearch: {"drill"}, filter.ParamFilter: {`{"colour":"red"}`}}},
 		{Name: "search_blank", Input: url.Values{filter.ParamSearch: {"  "}}},
 		{Name: "sort_and_filter", Input: url.Values{filter.ParamSort: {"-count"}, filter.ParamFilter: {`{"status":"active"}`}}},
 		{Name: "err_sort_too_many_fields", Input: url.Values{filter.ParamSort: {"name,count,created,id"}}},

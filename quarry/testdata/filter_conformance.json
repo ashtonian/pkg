@@ -3600,6 +3600,19 @@
       "errorCode": "E2067"
     },
     {
+      "name": "err_search_before_an_unknown_filter_field",
+      "input": {
+        "filter": [
+          "{\"colour\":\"red\"}"
+        ],
+        "search": [
+          "drill"
+        ]
+      },
+      "valid": false,
+      "errorCode": "E2067"
+    },
+    {
       "name": "search_blank",
       "input": {
         "search": [

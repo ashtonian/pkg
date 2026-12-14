@@ -1242,8 +1242,15 @@ export function createClient(cfg: ClientConfig): Client {
 
   // validateRequest checks a list's or a facet request's members against
   // name's schema, related schemas included, as the server would.
+  // validateRequest checks a list in the order quarry's list route parses
+  // it (quarry/list.go), so a list with several faults is refused with the
+  // server's first: search, the filter, sort, include, facets, the field
+  // mask, the expansions, then whether the resource serves facets at all.
   async function validateRequest<T>(name: string, opts: ListOptions<T>, filter: Encoded<Record<string, unknown>> | undefined, reqOpts: RequestOptions | undefined, reads: SchemaReads): Promise<void> {
     const v = validatorFor(await fetchSchema(name, reqOpts, reads));
+    if (opts.search !== undefined && trimSpace(opts.search) !== "" && !v.isSearchEnabled()) {
+      throw new SchemaValidationError("search", Code.InvalidListParam, "this resource has no search fields");
+    }
     if (filter) {
       v.validateFilter(filter.value, await relatedSchemas(v, filter.value, reqOpts, reads));
     }
@@ -1270,9 +1277,6 @@ export function createClient(cfg: ClientConfig): Client {
           validatorFor(await fetchSchema(target, reqOpts)).validateExpandFields(relation, fields);
         }
       }));
-    }
-    if (opts.search !== undefined && trimSpace(opts.search) !== "" && !v.isSearchEnabled()) {
-      throw new SchemaValidationError("search", Code.InvalidListParam, "this resource has no search fields");
     }
     if (opts.facets) {
       v.validateFacetsServed(opts.facets);
