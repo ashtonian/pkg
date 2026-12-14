@@ -1242,6 +1242,46 @@ describe("validation before sending", () => {
     expect(server.calls.filter(isNoRows)).toHaveLength(1);
   });
 
+  // exchange serves a list's facets only to a resource whose operations name
+  // them, refusing any other after the list parses (E2067 on facets), and
+  // the OpenAPI document offers them by the same list.
+  it("refuses facets of a resource whose operations do not serve them, after the list's other checks", async () => {
+    const operations = (schema.operations ?? []).filter((op) => op !== "facets");
+    const unfaceted = { ...schema, operations };
+    const server = fakeServer((call) => {
+      if (call.url.pathname.includes("/schemas/")) return json(unfaceted);
+      return json(isNoRows(call) ? noRows() : page(0));
+    });
+    const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
+    const refusal = { code: "E2067", field: "facets", detail: `${schema.resource} serves no facets` };
+    await expect(items.facets(["name"])).rejects.toMatchObject(refusal);
+    await expect(items.list({ facets: ["name"] })).rejects.toMatchObject(refusal);
+    await expect(items.list({ facets: ["nope"] })).rejects.toMatchObject({ code: "E2071", field: "nope" });
+    await expect(items.list({ facets: ["name"], fields: ["nope"] })).rejects.toMatchObject({ code: "E2071", field: "nope" });
+    await expect(items.list({ facets: [" "] })).resolves.toBeDefined();
+    await expect(items.list()).resolves.toBeDefined();
+    expect(server.calls.filter((call) => !call.url.pathname.includes("/schemas/"))).toHaveLength(2);
+
+    const v = await items.validator();
+    expect(v.serves("facets")).toBe(false);
+    expect(v.serves("list")).toBe(true);
+    expect(v.facetableFields()).toEqual([]);
+  });
+
+  it("takes a document that lists no operations to serve every one", async () => {
+    const unlisted: ResourceSchema = { ...schema };
+    delete unlisted.operations;
+    const server = fakeServer((call) => {
+      if (call.url.pathname.includes("/schemas/")) return json(unlisted);
+      return json(isNoRows(call) ? noRows() : page(0));
+    });
+    const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
+    await expect(items.facets(["name"])).resolves.toEqual({});
+    const v = await items.validator();
+    expect(v.serves("facets")).toBe(true);
+    expect(v.facetableFields()).toContain("name");
+  });
+
   it("validates an expansion and each mask against its target's schema", async () => {
     const server = facetServer();
     const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
