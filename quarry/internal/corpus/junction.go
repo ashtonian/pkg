@@ -128,8 +128,7 @@ func relationE2EPatchReplaceAddRemoveAtomic(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db, b := widgetDB(t, b)
 		_, ps := widgetSchema(t)
-		d, ok := b.dialect.(patch.RelationDialect)
-		require.True(t, ok, "%T renders relation patches", b.dialect)
+		d := b.dialect
 		parser := patch.NewParser(ps, nil)
 		statements := func(t *testing.T, op patch.RawPatchOp) []patch.RenderedRelationStatement {
 			t.Helper()

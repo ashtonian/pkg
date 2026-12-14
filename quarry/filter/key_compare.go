@@ -308,7 +308,7 @@ func pgKeyInRead(d postgresFamily, table string, read func(column string) string
 // key column, under names: each column's values one array parameter typed
 // as the column (pgColumnTyped), unnested in step. No other column of the
 // table is read back, so no other column reaches the statement's scope.
-func (s keySetOn) pgRows(d Dialect, alias string, names []string, bind func(any) string) (string, error) {
+func (s keySetOn) pgRows(d postgresFamily, alias string, names []string, bind func(any) string) (string, error) {
 	arrays, quoted := make([]string, len(s.fields)), make([]string, len(s.fields))
 	for i, f := range s.fields {
 		array, err := pgColumnArray(f, s.position(i))
@@ -334,7 +334,7 @@ func (s keySetOn) pgRows(d Dialect, alias string, names []string, bind func(any)
 // names. No row of table is populated (jsonb_populate_recordset), which
 // would run every other column's input as well, and fail on a NOT NULL
 // domain the row leaves out before any default applies.
-func pgColumnTyped(d Dialect, table, column, param string, array bool) (string, error) {
+func pgColumnTyped(d postgresFamily, table, column, param string, array bool) (string, error) {
 	null := "(NULL::" + quoteTable(d, table) + ")." + d.QuoteIdent(column)
 	// CockroachDB cannot decode a domain parameter. Infer from its base
 	// type; the destination column still applies the domain's constraints.

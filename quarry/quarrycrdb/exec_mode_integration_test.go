@@ -248,7 +248,7 @@ func TestCockroachDialect_RendersWhatNeedsAColumnsTypeOnlyByACatalog(t *testing.
 		built, err := filter.NewSQLBuilder(filters, d).Build(ast)
 		return built, err
 	}
-	set := func(t *testing.T, d patch.SQLDialect, body string) (*patch.PatchSQLResult, error) {
+	set := func(t *testing.T, d filter.Dialect, body string) (*patch.PatchSQLResult, error) {
 		t.Helper()
 		parsed, err := patch.NewParser(patches, nil).Parse([]byte(body))
 		require.NoError(t, err)

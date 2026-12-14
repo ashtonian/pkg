@@ -49,11 +49,9 @@
 // writes, stamps and counts only those rows.
 //
 // patch names no database: SQL whose form differs between databases is a
-// method of the dialect it compiles for, [SQLDialect] for a SET clause and
-// its preconditions and [RelationDialect] for membership statements, so a
-// SQL provider is one type implementing them. The set is sealed: both embed
-// the module's internal dialect kind, so the quarry/filter dialects implement
-// them, and a new provider is a type there.
+// method of the quarry/filter dialect it compiles for (filter.Dialect), a
+// SET clause, its preconditions and membership statements alike, so a SQL
+// provider is one type in quarry/filter.
 //
 // # Policy Enforcement
 //

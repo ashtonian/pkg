@@ -83,7 +83,7 @@ func (SQLiteDialect) pairSpelling() pairSpelling { return spellingsFirst }
 // key index serves the correlation, and no other column of the junction
 // reaches the statement. The rows are not numbered: ordering by the
 // owners' values costs less (ownerRows.order).
-func pgOwners(d Dialect, r *pairRead) (ownerRows, error) {
+func pgOwners(d postgresFamily, r *pairRead) (ownerRows, error) {
 	alias := r.pairs.names.owners
 	set, err := r.sources()
 	if err != nil {
@@ -113,7 +113,7 @@ func pgOwners(d Dialect, r *pairRead) (ownerRows, error) {
 // order: the pairs within the cap come in their rows' keys' order, which
 // is the pairs' own wherever a pair spells its row's key byte for byte,
 // and the pair past the cap after them, where Scan cuts it.
-func pgInclude(d Dialect, r *pairRead) (string, error) {
+func pgInclude(d postgresFamily, r *pairRead) (string, error) {
 	owners, err := pgOwners(d, r)
 	if err != nil {
 		return "", err
@@ -160,7 +160,7 @@ func pgInclude(d Dialect, r *pairRead) (string, error) {
 // tenant reads joins the owners. The rows come in their keys' order: a
 // has-many's pairs' own, any other relation's the target rows' keys', as
 // pgInclude's.
-func pgExpand(d Dialect, r *pairRead) (string, error) {
+func pgExpand(d postgresFamily, r *pairRead) (string, error) {
 	owners, err := pgOwners(d, r)
 	if err != nil {
 		return "", err

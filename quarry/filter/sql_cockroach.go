@@ -226,6 +226,11 @@ func (d CockroachDialect) AssignedParam(table, column, param string) (string, er
 // reaches past an override.
 type postgresFamily interface {
 	Dialect
+	// AssignedParam and MemberDocument are the write SQL's (quarry's
+	// internal/sqlwrite), which the family's key sets and merges read
+	// through too.
+	AssignedParam(table, column, param string) (string, error)
+	MemberDocument(expr string) (string, error)
 	containmentMaxValues() int
 	// memberIn holds where the string, boolean or number member at p, a
 	// jsonb path, equals one of members, bound as one array: True exactly

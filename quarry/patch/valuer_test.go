@@ -53,7 +53,7 @@ func TestPatch_ADatabaseValueColumnBindsTheValue(t *testing.T) {
 	require.Len(t, parsed.Operations, 1)
 	assert.Equal(t, amount{text: "200"}, parsed.Operations[0].Value)
 
-	for _, dialect := range []patch.SQLDialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
+	for _, dialect := range []filter.Dialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
 		built, err := patch.BuildPatchSQL(parsed, dialect)
 		require.NoError(t, err)
 		require.Len(t, built.Args, 1, dialect.Name())
@@ -97,7 +97,7 @@ func TestPatch_AnSQLNullColumnClearsToNull(t *testing.T) {
 	remove, err := patch.NewParser(schema, nil).Parse([]byte(`[{"op":"remove","path":"/score"}]`))
 	require.NoError(t, err)
 	for body, parsed := range map[string]*patch.ParsedPatch{"merge null": merge, "remove": remove} {
-		for _, dialect := range []patch.SQLDialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
+		for _, dialect := range []filter.Dialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
 			built, err := patch.BuildPatchSQL(parsed, dialect)
 			require.NoError(t, err, body)
 			assert.Equal(t, `"score" = NULL`, built.SetClause, "%s %s", dialect.Name(), body)

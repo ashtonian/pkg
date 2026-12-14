@@ -26,6 +26,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
+	"github.com/ashtonian/pkg/quarry/internal/sqlwrite"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -140,12 +141,9 @@ type sqlStateError interface {
 	SQLState() string
 }
 
-// sqlDialect compiles for a backend and writes a value as its provider
-// binds it.
-type sqlDialect interface {
-	filter.Dialect
-	MarshalValue(value any, t core.TypeInfo) (any, error)
-}
+// sqlDialect compiles a backend's reads and its writes, patches and
+// inserts among them, and binds a value as its provider does.
+type sqlDialect = sqlwrite.Dialect
 
 // sqlBackend is one database every family runs on: the engine that opens
 // it, the dialect that compiles for it, what a case asks of it, and how a

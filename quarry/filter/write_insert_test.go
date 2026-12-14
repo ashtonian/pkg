@@ -11,7 +11,18 @@ import (
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/sqlwrite"
 )
+
+// insertDialects are the dialects that insert a bound document, CockroachDB's
+// typed by catalog.
+func insertDialects(t *testing.T, catalog core.Catalog) []sqlwrite.Dialect {
+	t.Helper()
+	cockroach, err := sqlwrite.Of(filter.CockroachDialect{}.WithCatalog(catalog))
+	require.NoError(t, err)
+	dialects := []sqlwrite.Dialect{filter.PostgresDialect{}, cockroach}
+	return dialects
+}
 
 // An insert's document refuses what it cannot carry, naming the row and the
 // column: a row of another width than the columns, bytes (what a Valuer
@@ -28,7 +39,7 @@ func TestInsertRows_RefusesWhatTheDocumentCannotCarry(t *testing.T) {
 	integer := core.TypeInfo{Type: core.FieldTypeInt}
 	document := core.TypeInfo{Type: core.FieldTypeObject}
 	bind := func(any) string { return "$1" }
-	for _, d := range []filter.Dialect{filter.PostgresDialect{}, filter.CockroachDialect{}.WithCatalog(catalog)} {
+	for _, d := range insertDialects(t, catalog) {
 		t.Run(d.Name(), func(t *testing.T) {
 			for _, tt := range []struct {
 				name    string
@@ -72,8 +83,9 @@ func TestInsertRows_RefusesWhatTheDocumentCannotCarry(t *testing.T) {
 		})
 	}
 	t.Run("a table CockroachDB's catalog lacks", func(t *testing.T) {
-		d := filter.CockroachDialect{}.WithCatalog(catalog)
-		_, err := d.InsertRows("absent", []string{"id"}, []core.TypeInfo{text}, [][]any{{"a"}}, nil, bind)
+		d, err := sqlwrite.Of(filter.CockroachDialect{}.WithCatalog(catalog))
+		require.NoError(t, err)
+		_, err = d.InsertRows("absent", []string{"id"}, []core.TypeInfo{text}, [][]any{{"a"}}, nil, bind)
 		require.ErrorIs(t, err, core.ErrCatalogUnchecked)
 		assert.ErrorContains(t, err, "column id: ")
 	})
@@ -102,7 +114,7 @@ func TestInsertRows_WritesEachStorageForm(t *testing.T) {
 		{Type: core.FieldTypeString},
 	}
 	rows := [][]any{{`{"a":1}`, []byte(`{"b":2}`), `["x","y"]`, `[1,2]`, []byte{0, 1}, nil}}
-	for _, d := range []filter.Dialect{filter.PostgresDialect{}, filter.CockroachDialect{}.WithCatalog(catalog)} {
+	for _, d := range insertDialects(t, catalog) {
 		t.Run(d.Name(), func(t *testing.T) {
 			var bound []any
 			bind := func(v any) string {
@@ -131,7 +143,7 @@ func TestInsertRows_JSONColumnsBindOneParameterAcrossBatchSizes(t *testing.T) {
 		{Type: core.FieldTypeJSON, SQLType: core.SQLJSONB},
 	}
 	rows := [][]any{{"first", "null"}, {"second", nil}, {"third", `"null"`}}
-	for _, d := range []filter.Dialect{filter.PostgresDialect{}, filter.CockroachDialect{}.WithCatalog(catalog)} {
+	for _, d := range insertDialects(t, catalog) {
 		t.Run(d.Name(), func(t *testing.T) {
 			var statement string
 			for i := range rows {

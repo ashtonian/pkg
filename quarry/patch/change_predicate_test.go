@@ -18,7 +18,7 @@ func TestBuildPatchSQL_ChangePredicateSQL(t *testing.T) {
 	stamps := []patch.PatchSQLOption{patch.WithAutoTimestampSQL("updated_at", "NOW()"), patch.WithIncrement("version"), patch.WithChangePredicate()}
 	for _, tc := range []struct {
 		name     string
-		dialect  patch.SQLDialect
+		dialect  filter.Dialect
 		patch    string
 		set, cmp string
 	}{
@@ -74,7 +74,7 @@ var placeholderRe = regexp.MustCompile(`[$?][0-9]+`)
 // binds no argument of its own.
 func TestBuildPatchSQL_ChangePredicateReusesPlaceholders(t *testing.T) {
 	p := patchtest.ChangePatch(t, `{"name":"n","rank":2,"doc":{"a":{"b":1},"c":null},"tags":["x"]}`)
-	for _, d := range []patch.SQLDialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
+	for _, d := range []filter.Dialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
 		for _, start := range []int{0, 4} {
 			plain, err := patch.BuildPatchSQL(p, d, patch.WithStartParam(start))
 			require.NoError(t, err)

@@ -263,7 +263,7 @@ type KeyColumn struct {
 
 // PairRows is what a relation insert without a target table selects its
 // pairs from: every owner key crossed with every value key, each set bound
-// as one parameter and read back as rows (patch.RelationDialect.RelationRows).
+// as one parameter and read back as rows (a dialect's RelationRows).
 type PairRows struct {
 	// Sources and Targets are the expressions the select list writes the
 	// pair table's source and target columns from, in column order, and

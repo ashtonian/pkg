@@ -9,6 +9,8 @@ import (
 
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/sqlwrite"
 )
 
 // RenderedRelationStatement is one DELETE or INSERT emitted for a
@@ -67,7 +69,7 @@ const relationTarget = "target__"
 //	remove:               DELETE FROM j AS pairs__ WHERE <source in owners> [AND tenant = t] AND <target in values>
 //
 // A set of keys is the row value of its columns IN / NOT IN the keys,
-// bound as one parameter (RelationDialect.KeyIn): each column and each
+// bound as one parameter (filter.Dialect.KeyIn): each column and each
 // key's value compare as a filter compares the column's type
 // (RelationSchema.SourceTypes, TargetTypes), so a decimal stored as "1.50"
 // is the pair of 1.5. Each op value is a target key: a scalar for a
@@ -83,8 +85,7 @@ const relationTarget = "target__"
 // see stay, and a value spelling a case-insensitive key otherwise than its
 // row does names the row alike on both.
 // Without one, the insert reads the owners and the values as the rows the
-// dialect renders for them (RelationDialect.RelationRows), each key typed as
-// its column.
+// dialect renders for them, each key typed as its column.
 //
 // No owners need no statements. An operation it cannot render is an error: a
 // relation whose columns do not pair or are not typed
@@ -92,7 +93,7 @@ const relationTarget = "target__"
 // RenderRelationOpOptions.TenantValue (or Unscoped), an add or remove with
 // no values, a null value, a key of another length than its columns, or a
 // value its column's type cannot hold.
-func RenderRelationOp(op RelationPatchOp, d RelationDialect, ownerKeys []core.Key, opts RenderRelationOpOptions) ([]RenderedRelationStatement, error) {
+func RenderRelationOp(op RelationPatchOp, dialect filter.Dialect, ownerKeys []core.Key, opts RenderRelationOpOptions) ([]RenderedRelationStatement, error) {
 	if op.Schema == nil {
 		err := errors.New("patch: relation patch op has nil schema")
 		return nil, err
@@ -115,6 +116,10 @@ func RenderRelationOp(op RelationPatchOp, d RelationDialect, ownerKeys []core.Ke
 		return nil, err
 	}
 	values, err := op.targetKeys()
+	if err != nil {
+		return nil, err
+	}
+	d, err := sqlwrite.Of(dialect)
 	if err != nil {
 		return nil, err
 	}
@@ -314,46 +319,10 @@ func (op RelationPatchOp) checkStored() error {
 	return err
 }
 
-// RelationDialect is the dialect a relation patch's statements are written
-// for, and what a SQL provider implements for them beside SQLDialect: key
-// columns compared as filters compare their types, and the rows an insert
-// without a target table pairs (filter.Dialect is one).
-type RelationDialect interface {
-	SQLDialect
-	// KeyIn renders the key columns of table, qualified by alias and typed
-	// by types, as a row IN keys (NOT IN when member is false), the keys
-	// bound as one parameter.
-	KeyIn(table, alias string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error)
-	// KeyOperand renders what a key column, read as expr and typed t,
-	// compares by.
-	KeyOperand(expr string, t core.TypeInfo) string
-	// EquatedKey renders key column c, typed t, as a statement reads it
-	// where it equates c with other, before KeyOperand: on CockroachDB a
-	// CITEXT column equated with a column of another type reads as a
-	// STRING (filter.Dialect.EquatedKey).
-	EquatedKey(c, other core.KeyColumn, t core.TypeInfo) (string, error)
-	// RelationRows renders the rows an insert into rel.JoinTable selects
-	// when no target table holds the values: owners, keys of
-	// rel.SourceColumns, crossed with values, keys of rel.TargetColumns,
-	// each set bound as one parameter whatever its size, and each key read
-	// back as its column's type. tenant, when not nil, is the tenant of
-	// rel.TenantColumn every pair is written for. The result names what
-	// the select list writes each column from, which the statement repeats
-	// (core.PairRows), and the conditions the statement's own are ANDed
-	// after.
-	RelationRows(rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error)
-	// RelationPairRows renders the rows an insert into rel.JoinTable
-	// selects for pairs, each a key of rel.SourceColumns followed by one of
-	// rel.TargetColumns, bound as one set whatever its size, as
-	// RelationRows renders its own: the pairs of owners that each relate
-	// their own targets, which a create writes.
-	RelationPairRows(rel *core.RelationSchema, pairs []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error)
-}
-
 // relationRenderer renders one membership change's statements.
 type relationRenderer struct {
 	rel            *core.RelationSchema
-	d              RelationDialect
+	d              sqlwrite.Dialect
 	opts           RenderRelationOpOptions
 	owners, values []core.Key
 	hasTenant      bool
@@ -374,7 +343,7 @@ type RelationPairs struct {
 // RenderRelationPairs renders the one statement that writes pairs, every
 // owner with each of its own targets, ON CONFLICT DO NOTHING: an add of
 // each owner's values, for owners that do not share them. The pairs bind
-// as one set (RelationDialect.RelationPairRows), so the statement's
+// as one set, so the statement's
 // parameters do not grow with the pairs. Through a target table
 // (RelationSchema.TargetTable) a pair is written only for a visible target
 // row, with the owner row's and the target row's keys as they hold them,
@@ -388,7 +357,7 @@ type RelationPairs struct {
 //
 // No pair needs no statement, and the rendered statement is empty. It
 // refuses what RenderRelationOp refuses of an add.
-func RenderRelationPairs(p RelationPairs, d RelationDialect, opts RenderRelationOpOptions) (RenderedRelationStatement, error) {
+func RenderRelationPairs(p RelationPairs, dialect filter.Dialect, opts RenderRelationOpOptions) (RenderedRelationStatement, error) {
 	rel := p.Schema
 	if rel == nil {
 		err := errors.New("patch: relation pairs have nil schema")
@@ -432,6 +401,10 @@ func RenderRelationPairs(p RelationPairs, d RelationDialect, opts RenderRelation
 		err = fmt.Errorf("patch: relation %s: pairs: %w", p.Field, err)
 		return RenderedRelationStatement{}, err
 	}
+	d, err := sqlwrite.Of(dialect)
+	if err != nil {
+		return RenderedRelationStatement{}, err
+	}
 	r := relationRenderer{rel: rel, d: d, opts: opts, hasTenant: rel.TenantColumn != "" && !opts.Unscoped}
 	st, err := r.insertPairs(pairs)
 	if err != nil {
@@ -444,7 +417,7 @@ func RenderRelationPairs(p RelationPairs, d RelationDialect, opts RenderRelation
 // statement accumulates one statement's arguments, numbering placeholders
 // as they are bound.
 type statement struct {
-	d    RelationDialect
+	d    sqlwrite.Dialect
 	args []any
 }
 
@@ -455,7 +428,7 @@ func (s *statement) bind(v any) string {
 }
 
 // tenant binds tenant, the value every pair's tenant column holds, as the
-// dialect binds a column value of its Go type (SQLDialect.MarshalValue):
+// dialect binds a column value of its Go type (filter.Dialect.MarshalValue):
 // on PostgreSQL its text, which the column's type reads.
 func (s *statement) tenant(tenant any) (string, error) {
 	if tenant == nil {
@@ -472,7 +445,7 @@ func (s *statement) tenant(tenant any) (string, error) {
 }
 
 // in is the membership of columns of table, each qualified by alias and
-// typed by types, in keys, bound as one parameter (RelationDialect.KeyIn).
+// typed by types, in keys, bound as one parameter (filter.Dialect.KeyIn).
 func (s *statement) in(table, alias string, columns []string, types []core.TypeInfo, keys []core.Key, member bool) (string, error) {
 	keyIn, err := s.d.KeyIn(table, alias, columns, types, keys, member, s.bind)
 	return keyIn, err
@@ -480,9 +453,9 @@ func (s *statement) in(table, alias string, columns []string, types []core.TypeI
 
 // equatedOperand is what key column c, typed t, compares by where a
 // statement equates it with other: c read as the dialect reads it against
-// other (RelationDialect.EquatedKey), compared as its type compares
-// (RelationDialect.KeyOperand).
-func equatedOperand(d RelationDialect, c, other core.KeyColumn, t core.TypeInfo) (string, error) {
+// other (filter.Dialect.EquatedKey), compared as its type compares
+// (filter.Dialect.KeyOperand).
+func equatedOperand(d sqlwrite.Dialect, c, other core.KeyColumn, t core.TypeInfo) (string, error) {
 	read, err := d.EquatedKey(c, other, t)
 	if err != nil {
 		return "", err
@@ -503,7 +476,7 @@ func keyColumns(table string, column func(string) string, columns []string) []co
 // equatedRows are the operands of key columns left and right, typed by
 // types, position by position, as a statement equating the two compares
 // them (equatedOperand).
-func equatedRows(d RelationDialect, left, right []core.KeyColumn, types []core.TypeInfo) ([]string, []string, error) {
+func equatedRows(d sqlwrite.Dialect, left, right []core.KeyColumn, types []core.TypeInfo) ([]string, []string, error) {
 	lo, ro := make([]string, len(left)), make([]string, len(right))
 	for i := range left {
 		l, err := equatedOperand(d, left[i], right[i], types[i])
@@ -644,7 +617,7 @@ const relationOwner = "owner__"
 //	WHERE <owner__.key in owners> [AND owner__.tenant = t] AND <target__.key in values> <visible>
 //
 // so every key is compared with a column and binds as its type. Without one,
-// the owners and values are rows of their own (RelationDialect.RelationRows).
+// the owners and values are rows of their own (sqlwrite.Dialect.RelationRows).
 func (r relationRenderer) insert() (RenderedRelationStatement, error) {
 	rel := r.rel
 	s := &statement{d: r.d}
@@ -751,7 +724,7 @@ func (r relationRenderer) insertRows(s *statement, sb *strings.Builder, rows cor
 
 // insertPairs is insert for pairs, each an owner's key followed by one of
 // its targets' (RenderRelationPairs). Without a target table the pairs are
-// the rows the dialect renders for them (RelationDialect.RelationPairRows);
+// the rows the dialect renders for them (sqlwrite.Dialect.RelationPairRows);
 // through one they are joined with the owner rows and the visible target
 // rows, whose keys the pairs are written with.
 func (r relationRenderer) insertPairs(pairs []core.Key) (RenderedRelationStatement, error) {
@@ -863,7 +836,7 @@ func pairedColumns(table string, columns, exprs []string) []core.KeyColumn {
 
 // equalities equate key columns left and right, typed by types, position
 // by position, as a statement equating them compares them (equatedRows).
-func equalities(d RelationDialect, left, right []core.KeyColumn, types []core.TypeInfo) ([]string, error) {
+func equalities(d sqlwrite.Dialect, left, right []core.KeyColumn, types []core.TypeInfo) ([]string, error) {
 	l, rr, err := equatedRows(d, left, right, types)
 	if err != nil {
 		return nil, err
@@ -914,7 +887,7 @@ func (p newPair) selectList() string {
 // equating them compares them (equatedOperand): a decimal stored as "1.50"
 // in a text column is the key 1.5, which the table's unique key, comparing
 // what is stored, would take as a second pair. Empty when every column
-// compares as it is stored (RelationDialect.KeyOperand), where ON CONFLICT
+// compares as it is stored (filter.Dialect.KeyOperand), where ON CONFLICT
 // alone keeps a pair once.
 func (r relationRenderer) held(pair newPair) (string, error) {
 	rel := r.rel

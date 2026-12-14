@@ -36,7 +36,7 @@ func TestBuildPatchSQL_ArrayAppend(t *testing.T) {
 
 	cases := []struct {
 		name        string
-		dialect     SQLDialect
+		dialect     filter.Dialect
 		wantClause  string
 		wantContain []string
 	}{

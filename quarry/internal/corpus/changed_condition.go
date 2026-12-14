@@ -11,7 +11,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 )
 
-// A column's changed condition (filter.Dialect.ChangedCondition) is one
+// A column's changed condition (sqlwrite.Dialect.ChangedCondition) is one
 // operand: ANDed beside a tenant predicate in an UPDATE's WHERE, it
 // changes the tenant's row and leaves another tenant's that holds the
 // same value.

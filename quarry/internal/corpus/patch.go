@@ -32,29 +32,14 @@ import (
 // The cases of patch's SQL (patch.BuildPatchSQL), each statement executed on
 // the engine and the row it leaves read back.
 
-// patchDialect compiles a backend's filters and its patches.
-type patchDialect interface {
-	sqlDialect
-	patch.RelationDialect
-}
-
-// patchDialectOf is b's dialect as patch compiles for it.
-func patchDialectOf(t testing.TB, b sqlBackend) patchDialect {
-	t.Helper()
-	d, ok := b.dialect.(patchDialect)
-	require.True(t, ok, "%T compiles no patch", b.dialect)
-	return d
-}
-
 // patchDialectOn is b's dialect as patch compiles a write of db's tables
 // for it, typed by their catalog (sqlBackend.typed) as a provider's update
 // is: the tables must exist, and each patch rendered for it names the one
 // it writes (patch.WithTable).
-func patchDialectOn(t testing.TB, b sqlBackend, db *sql.DB) patchDialect {
+func patchDialectOn(t testing.TB, b sqlBackend, db *sql.DB) sqlDialect {
 	t.Helper()
 	typed := b.typed(t, db)
-	d := patchDialectOf(t, typed)
-	return d
+	return typed.dialect
 }
 
 // changeTable is the things table the change cases patch on an engine.
@@ -513,7 +498,7 @@ func docTablesOn(engine Kind) []docTable {
 // onDocTables runs fn on a fresh database of b for each document column
 // b's engine holds a document in, its docs table created, for the dialect
 // its catalog types: a patch fn renders names the table (docsTable).
-func onDocTables(t *testing.T, engine Engine, fn func(t *testing.T, db *sql.DB, d patchDialect, table docTable)) {
+func onDocTables(t *testing.T, engine Engine, fn func(t *testing.T, db *sql.DB, d sqlDialect, table docTable)) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		for _, table := range docTablesOn(b.engine) {
 			t.Run(table.name, func(t *testing.T) {
@@ -657,7 +642,7 @@ func memberCases() []memberCase {
 // member name holding a double quote or a backslash refuses the case
 // naming one, and its merge patch writes what json-patch does.
 func buildPatchSQLMembers(t *testing.T, engine Engine) {
-	onDocTables(t, engine, func(t *testing.T, db *sql.DB, d patchDialect, table docTable) {
+	onDocTables(t, engine, func(t *testing.T, db *sql.DB, d sqlDialect, table docTable) {
 		parser := patch.NewParser(memberSchema(table.storage), nil)
 		for _, tc := range memberCases() {
 			t.Run(tc.name, func(t *testing.T) {
@@ -813,7 +798,7 @@ func wideMergeCase(t *testing.T) mergeCase {
 // stored document, cross-checked against the document path's
 // jsonmerge.Apply.
 func buildPatchSQLMerge(t *testing.T, engine Engine) {
-	onDocTables(t, engine, func(t *testing.T, db *sql.DB, d patchDialect, table docTable) {
+	onDocTables(t, engine, func(t *testing.T, db *sql.DB, d sqlDialect, table docTable) {
 		for _, tc := range mergeCases(t) {
 			t.Run(tc.name, func(t *testing.T) {
 				resetDoc(t, db, table, tc.start)
@@ -853,7 +838,7 @@ func decodeDoc(t *testing.T, s string) any {
 // on reads as the member (dialect.SQLiteMinVersion).
 func buildPatchSQLSQLiteWritesAQuoteOrBackslashInAMember(t *testing.T, engine Engine) {
 	b := sqlBackendOf(engine)
-	db, d := b.db(t), patchDialectOf(t, b)
+	db, d := b.db(t), b.dialect
 	ctx := t.Context()
 	_, err := db.ExecContext(ctx, `CREATE TABLE docs (id INTEGER PRIMARY KEY, doc TEXT)`)
 	require.NoError(t, err)
@@ -908,7 +893,7 @@ func buildPatchSQLSQLiteWritesAQuoteOrBackslashInAMember(t *testing.T, engine En
 // PostgreSQL holds an array column in its own typed array.
 func arrayAppendKeepsElementTypes(t *testing.T, engine Engine) {
 	b := sqlBackendOf(engine)
-	d := patchDialectOf(t, b)
+	d := b.dialect
 	ts := time.Date(2026, 9, 30, 12, 0, 0, 0, time.UTC)
 	id := uuid.MustParse("0190a5b4-7c1e-7d8a-9b2c-3d4e5f6a7b8c")
 	for _, tc := range []struct {
@@ -1133,7 +1118,7 @@ func assertRankedVisit(t *testing.T, want, got patchtest.RankedVisit, what strin
 // documents, and the label a member of them is named.
 type labelDocs struct {
 	db      *sql.DB
-	d       patchDialect
+	d       sqlDialect
 	label   string
 	storage core.SQLType
 	path    filter.JSONStorage
@@ -1156,7 +1141,7 @@ type labelDocs struct {
 // too (BuildPatchSQL_SQLiteWritesAQuoteOrBackslashInAMember).
 func pathLabelsReachTheMemberEncodingJSONNames(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		docs := labelDocs{db: b.db(t), d: patchDialectOf(t, b), label: `it's a.b[0]$<&>`, storage: core.SQLJSON, path: filter.StorageText}
+		docs := labelDocs{db: b.db(t), d: b.dialect, label: `it's a.b[0]$<&>`, storage: core.SQLJSON, path: filter.StorageText}
 		create := `CREATE TABLE docs (id INTEGER PRIMARY KEY, doc TEXT)`
 		if b.postgresFamily() {
 			docs.label, docs.storage, docs.path = `q"u\o'te a.b[0]$<&>`, core.SQLJSONB, filter.StorageJSONB

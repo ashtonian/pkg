@@ -57,7 +57,7 @@ func loadApplySeed(t *testing.T, b sqlBackend, db *sql.DB) {
 // to a Go value or executed on the database.
 func applierAgreesWithTheDatabase(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		d := patchDialectOf(t, b)
+		d := b.dialect
 		gen := core.NewSchemaGenerator()
 		schema := patchtest.MemberPatchSchema(t, gen)
 		applier, err := patch.NewApplier[patchtest.ApplyRow](gen, nil)
@@ -134,7 +134,7 @@ func applierAgreesWithTheDatabase(t *testing.T, engine Engine) {
 // one.
 func applierFailingMemberOperationAgreesWithTheDatabase(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		d := patchDialectOf(t, b)
+		d := b.dialect
 		gen := core.NewSchemaGenerator()
 		schema := patchtest.MemberPatchSchema(t, gen)
 		applier, err := patch.NewApplier[patchtest.ApplyRow](gen, nil)
@@ -227,7 +227,7 @@ type rawMemberRow struct {
 // database agree.
 func applierMergesIntoARawMessageMember(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		d := patchDialectOf(t, b)
+		d := b.dialect
 		for name, gen := range map[string]*core.SchemaGenerator{
 			"undeclared": core.NewSchemaGenerator(),
 			"declared":   core.NewSchemaGenerator(core.WithColumnTypes(map[string]core.SQLType{"doc": core.SQLJSONB})),
