@@ -1249,9 +1249,10 @@ export function createClient(cfg: ClientConfig): Client {
   async function validateRequest<T>(name: string, opts: ListOptions<T>, filter: Encoded<Record<string, unknown>> | undefined, reqOpts: RequestOptions | undefined, reads: SchemaReads): Promise<void> {
     const v = validatorFor(await fetchSchema(name, reqOpts, reads));
     // A document that predates totals or deleted_rows says nothing of that
-    // parameter: the server judges it.
+    // parameter: the server judges it. include_total is checked when it is
+    // sent, as listQuery and listBody send it.
     const totals = v.answeredTotals();
-    if (opts.includeTotal !== undefined && totals !== undefined && !totals.includes(opts.includeTotal)) {
+    if (opts.includeTotal && totals !== undefined && !totals.includes(opts.includeTotal)) {
       throw new SchemaValidationError("include_total", Code.InvalidListParam, `include_total must be ${totals.join(" or ")} on this resource, got ${JSON.stringify(opts.includeTotal)}`);
     }
     if (opts.includeDeleted === true && v.keepsDeletedRows() === false) {

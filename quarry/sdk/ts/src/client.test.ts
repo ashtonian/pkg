@@ -1475,6 +1475,21 @@ describe("validation before sending", () => {
     expect(sent).toHaveLength(c.refused ? 0 : 1);
   });
 
+  // An empty includeTotal from an untyped caller is never sent, so the
+  // server lists without a total and the client does not refuse it.
+  it("leaves an empty includeTotal unchecked, as it is never sent", async () => {
+    const document: ResourceSchema = { ...schema, list: { default_page_size: 50, max_page_size: 1000, max_expand_rows: 500, totals: ["estimated"] } };
+    const server = fakeServer((call) => {
+      if (call.url.pathname.includes("/schemas/")) return json(document);
+      return json(page(0));
+    });
+    const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
+    await expect(items.list({ includeTotal: "" as IncludeTotal })).resolves.toBeDefined();
+    const sent = server.calls.filter((call) => !call.url.pathname.includes("/schemas/"));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.url.searchParams.has("include_total")).toBe(false);
+  });
+
   it("validates an expansion and each mask against its target's schema", async () => {
     const server = facetServer();
     const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
