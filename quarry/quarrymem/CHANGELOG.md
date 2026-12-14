@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.1](https://github.com/ashtonian/pkg/compare/quarry/quarrymem/v0.26.0...quarry/quarrymem/v0.26.1) (2026-12-14)
+
+
+### Miscellaneous Chores
+
+* **quarry/quarrymem:** Synchronize quarry versions
+
 ## [0.26.0](https://github.com/ashtonian/pkg/compare/quarry/quarrymem/v0.25.0...quarry/quarrymem/v0.26.0) (2026-12-13)
 
 
