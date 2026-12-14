@@ -477,12 +477,18 @@ func dialectError(what, path string, err error) error {
 }
 
 // storageError is err, from writing the value at path as its column stores
-// it, as the write's error: a value no provider stores
-// (core.ErrIntegerBeyondStorage) is the request's E2077 naming path, before
-// any statement runs; anything else is the server's.
+// it, as the write's error: a value no provider stores is the request's,
+// naming path, before any statement runs, E2077 for an integer
+// (core.ErrIntegerBeyondStorage) and E2074 for a document
+// (core.ErrDocumentBeyondStorage); anything else is the server's.
 func storageError(path string, err error) error {
 	if errors.Is(err, core.ErrIntegerBeyondStorage) {
 		err = core.NewError(ECodePatchValueInvalid, fmt.Sprintf("value for %s: %v", path, err),
+			core.WithPath(path), core.WithCause(err))
+		return err
+	}
+	if errors.Is(err, core.ErrDocumentBeyondStorage) {
+		err = core.NewError(ECodePathTooDeep, fmt.Sprintf("value for %s: %v", path, err),
 			core.WithPath(path), core.WithCause(err))
 		return err
 	}

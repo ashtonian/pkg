@@ -144,7 +144,7 @@ All known codes describe permanent failures and are listed below; retry and cata
 | E2071 | 422 | Unknown filter field |
 | E2072 | 422 | Operator not allowed |
 | E2073 | 422 | Value does not fit the field |
-| E2074 | 422 | `MaxDepth` exceeded |
+| E2074 | 422 | `MaxDepth` or `MaxDocumentDepth` exceeded |
 | E2075 | 422 | Invalid JSON Patch operation or pointer |
 | E2076 | 422 | Patch path not in the schema |
 | E2077 | 422 | Patch value invalid |

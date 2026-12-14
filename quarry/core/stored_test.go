@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 	"uuid"
@@ -224,4 +225,38 @@ func TestStorageValue(t *testing.T) {
 	require.Error(t, err, "the driver's own text is no RFC 3339 timestamp")
 	_, err = StorageValue(timestamps, []string{"yesterday"})
 	require.ErrorContains(t, err, "timestamp element 0")
+}
+
+// SQLite's JSON functions read no document nested past 1,000 levels,
+// arrays and objects alike, so no row stores one; brackets inside a string
+// nest nothing.
+func TestStorageValue_BoundsDocumentDepth(t *testing.T) {
+	nested := func(depth int, open, closing string) string {
+		text := strings.Repeat(open, depth) + "1" + strings.Repeat(closing, depth)
+		return text
+	}
+	for _, tt := range []struct {
+		name string
+		t    TypeInfo
+		text string
+		ok   bool
+	}{
+		{"arrays at the bound", TypeInfo{Type: FieldTypeJSON}, nested(1000, "[", "]"), true},
+		{"objects at the bound", TypeInfo{Type: FieldTypeObject}, nested(1000, `{"k":`, "}"), true},
+		{"arrays past it", TypeInfo{Type: FieldTypeJSON}, nested(1001, "[", "]"), false},
+		{"objects past it", TypeInfo{Type: FieldTypeObject}, nested(1001, `{"k":`, "}"), false},
+		{"an array column past it", TypeInfo{Type: FieldTypeArray}, nested(1001, "[", "]"), false},
+		{"brackets in a string", TypeInfo{Type: FieldTypeJSON}, `["` + strings.Repeat(`[{\"`, 2000) + `"]`, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			stored, err := StorageValue(tt.t, json.RawMessage(tt.text))
+			if tt.ok {
+				require.NoError(t, err)
+				assert.Equal(t, tt.text, stored)
+				return
+			}
+			require.ErrorIs(t, err, ErrDocumentBeyondStorage)
+			assert.Nil(t, stored)
+		})
+	}
 }

@@ -76,14 +76,22 @@ func (f stepFailure) options(at ...core.ErrorOption) []core.ErrorOption {
 }
 
 // valueChecker is what checks values against a schema's paths: the codec
-// values decode with and the schema's relation value limit.
+// values decode with, the schema's relation value limit and the
+// configuration's document depth (core.ParserConfig.MaxDocumentDepth).
 type valueChecker struct {
 	codec             core.Codec
 	maxRelationValues int
+	maxDocumentDepth  int
 }
 
-func newValueChecker(schema *PatchSchema, codec core.Codec) valueChecker {
-	checker := valueChecker{codec: codec, maxRelationValues: schema.MaxRelationValues}
+// newValueChecker is the checker of schema's values under config, which
+// Effective has filled in.
+func newValueChecker(schema *PatchSchema, config *core.ParserConfig) valueChecker {
+	checker := valueChecker{
+		codec:             config.GetCodec(),
+		maxRelationValues: schema.MaxRelationValues,
+		maxDocumentDepth:  config.MaxDocumentDepth,
+	}
 	return checker
 }
 
@@ -197,6 +205,12 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 				stepFailures := []stepFailure{*tooMany}
 				return nil, stepFailures
 			}
+		} else {
+			tooDeep := c.documentDepth(ps, op, normalized, depth)
+			if tooDeep != nil {
+				stepFailures := []stepFailure{*tooDeep}
+				return nil, stepFailures
+			}
 		}
 		checked := normalized
 		if op == PatchOpTest {
@@ -221,6 +235,39 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 	}
 	return value, nil
 }
+
+// documentDepth refuses, with E2074, a value whose path holds a document or
+// an array where it would nest that field's document deeper than
+// maxDocumentDepth, arrays and objects alike: SQLite's JSON functions read
+// no document past their own depth, so a deeper one stored would fail every
+// statement that reads the column through them. The value starts as many
+// levels below its field as its path, a depth tokens deep, names members,
+// and an appended element one level further down. A path of any other type
+// holds a value its type keeps from nesting.
+func (c valueChecker) documentDepth(ps *PathSchema, op PatchOp, value any, depth int) *stepFailure {
+	nests := depth > 1 || documentType(ps.DataType) || ps.DataType == core.FieldTypeArray
+	if !nests {
+		return nil
+	}
+	below := depth - 1
+	if op == PatchOpArrayAppend {
+		below = depth
+	}
+	within, err := documentWithin(value, c.maxDocumentDepth-below)
+	if err != nil {
+		failure := &stepFailure{code: ECodePatchValueInvalid, cause: err}
+		return failure
+	}
+	if within {
+		return nil
+	}
+	cause := fmt.Errorf("%w: the field's document would nest deeper than %d levels", errDocumentTooDeep, c.maxDocumentDepth)
+	failure := &stepFailure{code: ECodePathTooDeep, cause: cause}
+	return failure
+}
+
+// errDocumentTooDeep is the cause of a value refused by MaxDocumentDepth.
+var errDocumentTooDeep = errors.New("document nested past MaxDocumentDepth")
 
 // boundFailures keeps an operation's first maxOperationFailures failures,
 // the first carrying how many there were (DetailFailureCount).

@@ -293,6 +293,9 @@ func sqlCases() []sqlCase {
 
 		{name: "QuoteLiteral_ReadsAsItself", run: quoteLiteralReadsAsItself},
 
+		{name: "DocumentDepth_LeavesOtherTenantsLists", covers: []Capability{Tenants, JSONPaths}, run: documentDepthLeavesOtherTenantsLists},
+		{name: "DocumentDepth_RefusedBeforeAnyWrite", covers: []Capability{Creates, Replaces, MergePatch, patchOp(patch.PatchOpReplace), patchOp(patch.PatchOpAdd), JSONPaths}, run: documentDepthRefusedBeforeAnyWrite},
+
 		{name: "ArrayAppendKeepsElementTypes", only: []Kind{SQLite}, run: arrayAppendKeepsElementTypes},
 		{name: "BuildPatchSQL_ChangePredicate", run: buildPatchSQLChangePredicate},
 		{name: "BuildPatchSQL_FoldsOrderedOps", run: buildPatchSQLFoldsOrderedOps},

@@ -113,7 +113,9 @@ Default operations per type. `remove` follows nullability: it is dropped for non
 
 <!-- END rendered patch-operations -->
 
-A merge patch is bounded like the JSON Patch it stands for: a member nested `d` objects deep is a `d`-segment pointer (`MaxDepth`, E2074), and each top-level member and each nested object that merges counts as one operation against `MaxOperations` (E2066). Scalar and array members do not count — however many an object holds, they compile to one bound value.
+A merge patch is bounded like the JSON Patch it stands for: a member nested `d` objects deep is a `d`-segment pointer (`MaxDepth`, E2074), and each top-level member and each nested object that merges counts as one operation against `MaxOperations` (E2066). Scalar and array members count toward neither — however many an object holds, they compile to one bound value, and an array replaces whole rather than merging.
+
+Every value a patch or a body writes is also bounded by `MaxDocumentDepth` (default 64, at most 1,000): the document it leaves at its field nests at most that many levels, arrays and objects alike, or the operation is refused with E2074 naming its path before any SQL is built. That covers a merge patch member (an array inside a merging object counts here, at the depth the merge places it), a JSON Patch `add`, `replace`, `test` and `array_append` value, and each member of a create or replace body. A value starts as many levels below its field as its path names members (`/attrs/a/b` starts two down), and an appended element one further. SQLite's JSON functions read no document nested more than 1,000 levels, so a deeper one stored would fail every filter, `$contains`, path sort, path facet and merge that reads the column, for every tenant whose list scans the row. As a second line, the value a SQLite update binds whole and every created row's value are held to 1,000 levels in their stored form (`core.ErrDocumentBeyondStorage`, the same E2074), which matters only to a parser built directly with a `MaxDocumentDepth` that `Validate` would refuse.
 
 ### Appending to an array
 
@@ -398,7 +400,7 @@ JSON Patch `test` checks the supplied document shape; missing struct members are
 | `WithTimeFunc(fn)` | `func() time.Time` | `time.Now().UTC` | Clock for `WithAutoTimestamp` |
 | `WithChangePredicate()` | — | off | Also render `PatchSQLResult.ChangePredicate`: true for a row the patch's columns change, over the SET clause's own placeholders and without the timestamp or increments; [Skipping unchanged rows](#skipping-unchanged-rows) defines its comparisons, each the dialect's `ChangedCondition`, or `ChangedDocumentCondition` for a document whose members the patch writes |
 
-Parsers take a `*core.ParserConfig` (`MaxDepth` — pointer segments, and merge-patch nesting; `MaxInputSize`; codec; see [schema/configuration](schema-configuration.md)); `PatchSchema.MaxOperations` (default `50`) bounds operations per patch, merge patches counted as above (E2066), and `PatchSchema.MaxRelationValues` (default `1000`) the keys of one relation operation (E2119).
+Parsers take a `*core.ParserConfig` (`MaxDepth` — pointer segments, and merge-patch nesting; `MaxDocumentDepth` — the nesting of the document a value leaves at its field; `MaxInputSize`; codec; see [schema/configuration](schema-configuration.md)); `PatchSchema.MaxOperations` (default `50`) bounds operations per patch, merge patches counted as above (E2066), and `PatchSchema.MaxRelationValues` (default `1000`) the keys of one relation operation (E2119).
 
 ## Policy
 
