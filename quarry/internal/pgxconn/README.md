@@ -87,6 +87,7 @@ No error quotes a DSN or a password. Statement text comes only from the executor
 | `contract.go` | The compile-time check that the quarry it builds against is its own release |
 | `commit_test.go` | Which failed statements are `quarry.ErrSerialization`, and which failed `COMMIT`s `quarry.ErrCommitUnknown` |
 | `again_test.go` | Which failures a write and a one-snapshot list run again, that the retry hears so from a failed attempt alone, and a batch's `COMMIT` marked by its outcome, a hand-rolled batch standing in for a connection lost while it is in flight |
+| `pool_test.go` | A DSN's session parameters, the server-side bounds among them, passed to every connection the pool opens, from a URL and from a keyword/value string |
 | `retry_test.go` | The retry's attempts while the transport says each may run again, one attempt retrying nothing, the jitter's waits within each bound, no attempt or wait under a done context, and the bound's doubling to its maximum |
 | `settle_test.go` | `TestTransaction_SettlesAsItsOwnerDoes`: a transaction the provider began commits and rolls back past its caller's cancellation, keeping its values, within the settle timeout; the application's under the context it gives |
 | `savepoint_test.go` | `TestTransaction_SavepointStages`: the statements a write's savepoint in a transaction sends as the write succeeds, fails or panics, the database refuses a statement, or the observer panics at each of the savepoint's stages, held to the same cases as quarrysql's (`providertest.SavepointStages`) |
