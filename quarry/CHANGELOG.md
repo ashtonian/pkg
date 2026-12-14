@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.1](https://github.com/ashtonian/pkg/compare/quarry/v0.26.0...quarry/v0.26.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **quarry:** preserve JSON documents on insert and validate constant defaults ([#570](https://github.com/ashtonian/pkg/issues/570)) ([a7c7d8a](https://github.com/ashtonian/pkg/commit/a7c7d8aa0e011a6620dd268c550e0749d3c23b55))
+
 ## [0.26.0](https://github.com/ashtonian/pkg/compare/quarry/v0.25.0...quarry/v0.26.0) (2026-12-13)
 
 
