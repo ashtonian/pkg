@@ -318,7 +318,9 @@ func newResourceConfig() resourceConfig {
 }
 
 // define is Define's declaration without what depends on T: rowType is T,
-// and generate generates the schemas T's struct tags declare.
+// and generate generates the schemas T's struct tags declare. A refusal
+// names the resource's table once, here; the phases name what they
+// refuse within it.
 func define(table string, rowType reflect.Type, generate schemaGenerator, opts []ResourceOption) (*declaration, error) {
 	cfg := newResourceConfig()
 	for _, opt := range opts {
@@ -328,38 +330,89 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 		err := fmt.Errorf("quarry: resource table %q is not a SQL identifier", table)
 		return nil, err
 	}
-	if cfg.pageSize <= 0 || cfg.maxPage < cfg.pageSize {
-		err := fmt.Errorf("quarry: %s: page size %d must be positive and at most the maximum %d", table, cfg.pageSize, cfg.maxPage)
+	r, err := declareResource(table, rowType, generate, cfg)
+	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", table, err)
 		return nil, err
+	}
+	return r, nil
+}
+
+// declareResource runs define's phases in order, each over what the ones
+// before it resolved, and stops at the first refusal: the options, the
+// schemas T's struct tags generate, T's columns, the schemas as the
+// options shape them, the columns a request reads, how each column is
+// stored, what a request's fields name, and the writes.
+func declareResource(table string, rowType reflect.Type, generate schemaGenerator, cfg resourceConfig) (*declaration, error) {
+	err := checkResourceConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	r := newDeclaration(table, rowType, cfg)
+	err = r.generateSchemas(cfg, generate)
+	if err != nil {
+		return nil, err
+	}
+	walk, err := r.resolveColumns(cfg)
+	if err != nil {
+		return nil, err
+	}
+	err = r.resolveSchemas(cfg)
+	if err != nil {
+		return nil, err
+	}
+	err = r.resolveReads(cfg, walk)
+	if err != nil {
+		return nil, err
+	}
+	err = r.resolveStorage(cfg)
+	if err != nil {
+		return nil, err
+	}
+	err = r.resolveQueryFields()
+	if err != nil {
+		return nil, err
+	}
+	r.writes, err = r.declareWrites(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// checkResourceConfig refuses options that contradict each other or set a
+// limit out of its range.
+func checkResourceConfig(cfg resourceConfig) error {
+	if cfg.pageSize <= 0 || cfg.maxPage < cfg.pageSize {
+		err := fmt.Errorf("page size %d must be positive and at most the maximum %d", cfg.pageSize, cfg.maxPage)
+		return err
 	}
 	if cfg.maxExpandRows <= 0 {
-		err := fmt.Errorf("quarry: %s: MaxExpandRows %d is not positive", table, cfg.maxExpandRows)
-		return nil, err
+		err := fmt.Errorf("MaxExpandRows %d is not positive", cfg.maxExpandRows)
+		return err
 	}
 	if cfg.estimateThreshold < 0 {
-		err := fmt.Errorf("quarry: %s: EstimateThreshold %d is negative", table, cfg.estimateThreshold)
-		return nil, err
+		err := fmt.Errorf("EstimateThreshold %d is negative", cfg.estimateThreshold)
+		return err
 	}
 	if cfg.totalsUpTo != nil && *cfg.totalsUpTo < 1 {
-		err := fmt.Errorf("quarry: %s: TotalsUpTo(%d): a total's bound is at least 1", table, *cfg.totalsUpTo)
-		return nil, err
+		err := fmt.Errorf("TotalsUpTo(%d): a total's bound is at least 1", *cfg.totalsUpTo)
+		return err
 	}
+	if cfg.global && cfg.tenant != "" {
+		err := fmt.Errorf("Global and TenantColumn(%q) exclude each other: a global resource's rows belong to no tenant", cfg.tenant)
+		return err
+	}
+	return nil
+}
+
+// newDeclaration is the declaration of what cfg states outright, before
+// any phase resolves the rest.
+func newDeclaration(table string, rowType reflect.Type, cfg resourceConfig) *declaration {
 	totals := listTotals{estimatedOnly: cfg.estimatedTotalsOnly}
 	if cfg.totalsUpTo != nil {
 		totals.upTo = *cfg.totalsUpTo
 	}
-	if cfg.global && cfg.tenant != "" {
-		err := fmt.Errorf("quarry: %s: Global and TenantColumn(%q) exclude each other: a global resource's rows belong to no tenant", table, cfg.tenant)
-		return nil, err
-	}
-	tableOptions := func(pc *core.ParserConfig) {
-		types := make(map[string]core.SQLType, len(cfg.sqlTypes))
-		for _, declaration := range cfg.sqlTypes {
-			types[declaration.column] = declaration.t
-		}
-		pc.GeneratorOpts = append(pc.GeneratorOpts, core.WithSQLTableName(table), core.WithColumnTypes(types))
-	}
-	parserOpts := slices.Concat(cfg.parserOpts, []core.Option{tableOptions})
 	r := &declaration{
 		rowType:           rowType,
 		rowsType:          reflect.SliceOf(rowType),
@@ -375,29 +428,28 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 		totals:            totals,
 		accepted:          slices.Clone(cfg.accepted),
 	}
-	createKeys := cfg.keys.bodyColumns(cfg.pk, cfg.tenant)
-	err := r.generateSchemas(parserOpts, generate, createKeys)
+	return r
+}
+
+// resolveColumns resolves T's columns from the fields the generator walks,
+// and refuses an option naming a column T lacks or a writability tag on a
+// column quarry writes itself. It returns the walk, whose fields a list's
+// mask names (resolveReads).
+func (r *declaration) resolveColumns(cfg resourceConfig) (*core.StructFields, error) {
+	walk, err := r.gen.StructFields(r.rowType)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
-	walk, err := r.gen.StructFields(rowType)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
 		return nil, err
 	}
 	order, fieldsByColumn, err := resourceColumns(r.gen, walk)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
 		return nil, err
 	}
 	columns := make(map[string]reflect.Type, len(order))
 	for name, f := range fieldsByColumn {
 		columns[name] = f.Type()
 	}
-	err = checkKeyColumns(cfg.pk, columns, rowType)
+	err = checkKeyColumns(cfg.pk, columns, r.rowType)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
 		return nil, err
 	}
 	for _, c := range []struct{ option, column string }{{"tenant", cfg.tenant}, {"deleted", cfg.deleted}} {
@@ -406,180 +458,164 @@ func define(table string, rowType reflect.Type, generate schemaGenerator, opts [
 		}
 		_, ok := columns[c.column]
 		if !ok {
-			err = fmt.Errorf("quarry: %s: %s column %q is not a column of %s", table, c.option, c.column, gowalker.TypeText(rowType))
+			err = fmt.Errorf("%s column %q is not a column of %s", c.option, c.column, gowalker.TypeText(r.rowType))
 			return nil, err
 		}
 	}
 	err = checkDeletedColumn(cfg, columns[cfg.deleted])
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
 		return nil, err
 	}
 	r.columnOrder = order
 	r.columnFields = fieldsByColumn
+	r.tableColumns = columns
 	err = r.checkWritableColumns(cfg)
 	if err != nil {
 		return nil, err
 	}
 	err = r.optionalKeyMembers(cfg.keys)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
 		return nil, err
 	}
-	err = r.setSearchMode(cfg.search)
+	return walk, nil
+}
+
+// resolveSchemas shapes the generated schemas as the options declare them
+// (search mode, CustomizeSchemas), adds the system fields and the key, and
+// resolves the column facts the schemas carry: the enums, the tenant
+// column's type and the documents' scalars.
+func (r *declaration) resolveSchemas(cfg resourceConfig) error {
+	err := r.setSearchMode(cfg.search)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
+		return err
 	}
 	err = r.customizeSchemas(cfg.customize)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: customizing schemas: %w", table, err)
-		return nil, err
+		err = fmt.Errorf("customizing schemas: %w", err)
+		return err
 	}
 	err = r.checkSearchLanguage()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	r.enums, err = enumColumns(r.gen, fieldsByColumn)
+	r.enums, err = enumColumns(r.gen, r.columnFields)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
+		return err
 	}
-	r.filterSchema.SystemFields = systemFields(table, cfg, columns, fieldsByColumn, r.enums)
+	r.filterSchema.SystemFields = systemFields(r.table, cfg, r.tableColumns, r.columnFields, r.enums)
 	err = checkSystemFields(r.filterSchema.SystemFields)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
+		return err
 	}
 	r.filterSchema.PrimaryKey = slices.Clone(cfg.pk)
 	r.setSearchParam()
 	err = r.checkQueryParams(r.filterSchema)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
+		return err
 	}
 	if cfg.tenant != "" {
-		r.tenantColumn, err = newTenantColumn(table, cfg.tenant, columns[cfg.tenant])
+		r.tenantColumn, err = newTenantColumn(r.table, cfg.tenant, r.tableColumns[cfg.tenant])
 		if err != nil {
-			err = fmt.Errorf("quarry: %s: %w", table, err)
-			return nil, err
+			return err
 		}
 	}
-	r.tableColumns = columns
-	r.scalars, err = scalarColumns(r.gen, fieldsByColumn)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
+	r.scalars, err = scalarColumns(r.gen, r.columnFields)
+	return err
+}
 
-	read, err := readColumns(table, cfg, columns)
+// resolveReads resolves the columns a request reads (ReadColumns), those
+// it reads through an expression (ReadExpr) and those it may only query by
+// (QueryOnlyColumns), what a request may learn of each, and the fields a
+// list's mask may name; walk is T's walk (resolveColumns).
+func (r *declaration) resolveReads(cfg resourceConfig, walk *core.StructFields) error {
+	read, err := readColumns(cfg, r.tableColumns)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	r.readExprs, err = newComputedColumns(table, cfg, columns, read)
+	r.readExprs, err = newComputedColumns(r.table, cfg, r.tableColumns, read)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	err = r.readExprs.checkDocuments(r.filterSchema, r.sortSchema)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	err = r.checkComputedPatches()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	err = r.checkIdentityPatches()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	err = r.checkRequiredWrites()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	for _, name := range order {
+	for _, name := range r.columnOrder {
 		if read == nil || read[name] {
 			r.read = append(r.read, name)
 		}
 	}
-	queryOnly, err := queryOnlyColumns(table, cfg, columns, read)
+	queryOnly, err := queryOnlyColumns(cfg, r.tableColumns, read)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	r.access = columnAccesses(columns, read, queryOnly)
-	r.maskable, err = maskableFields(r.gen, walk, fieldsByColumn, r.access)
+	r.access = columnAccesses(r.tableColumns, read, queryOnly)
+	r.maskable, err = maskableFields(r.gen, walk, r.columnFields, r.access)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
+		return err
 	}
 	err = checkRowMembers(walk.Type())
+	return err
+}
+
+// resolveStorage resolves the database type each column is stored as
+// (sqlTypes) and refuses a read column no row scan can fill.
+func (r *declaration) resolveStorage(cfg resourceConfig) error {
+	var err error
+	r.sqlTypes, err = sqlTypes(cfg, r.tableColumns, r.enums)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", table, err)
-		return nil, err
-	}
-	r.sqlTypes, err = sqlTypes(table, cfg, columns)
-	if err != nil {
-		return nil, err
-	}
-	// A value type owns its SQL representation unless an explicit
-	// declaration stores the value as a JSON document instead.
-	for name, typ := range columns {
-		implied, ok := core.ImpliedSQLType(core.TypeOf(typ))
-		if !ok {
-			continue
-		}
-		_, declared := r.sqlTypes[name]
-		if declared {
-			continue
-		}
-		if r.sqlTypes == nil {
-			r.sqlTypes = make(map[string]core.SQLType)
-		}
-		r.sqlTypes[name] = implied
-	}
-	// A database enum's column declares no ColumnType (core.FieldType
-	// refuses one), so its field's storage tag is its declaration.
-	for name := range r.enums {
-		if r.sqlTypes == nil {
-			r.sqlTypes = make(map[string]core.SQLType)
-		}
-		r.sqlTypes[name] = core.SQLEnum
+		return err
 	}
 	err = r.checkScannable()
-	if err != nil {
-		return nil, err
-	}
+	return err
+}
 
-	err = r.checkUnreadColumns(r.filterSchema.Fields, sortKeys(r.sortSchema), searchFields(r.searchSchema))
+// resolveQueryFields refuses a field a request sorts, filters, facets or
+// searches by over a column it may not learn (checkUnreadColumns), and a
+// relation of a relation tag that correlates on a column the resource
+// does not store, or groups related keys by other columns than its key;
+// then it gives each relation the fields it correlates by.
+func (r *declaration) resolveQueryFields() error {
+	err := r.checkUnreadColumns(r.filterSchema.Fields, sortKeys(r.sortSchema), searchFields(r.searchSchema))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for _, f := range r.filterSchema.Fields {
-		if f.Relation != nil && f.RelatedBy == nil {
-			owner := f.Relation.OwnerColumns()
-			for _, c := range owner {
-				_, ok := columns[c]
-				if !ok {
-					err = fmt.Errorf("quarry: %s: relation %q correlates on %q, which is not a column of %s", table, f.ExternalName, c, gowalker.TypeText(rowType))
-					return nil, err
-				}
-				if r.computed(c) {
-					err = computedCorrelation(table, f.ExternalName, c)
-					return nil, err
-				}
-			}
-			if (f.Includable || f.Facetable) && !slices.Equal(owner, r.pk) {
-				err = fmt.Errorf("quarry: %s: relation %q: an include or facet groups related keys by the owner's key (%s), and the relation correlates on %s",
-					table, f.ExternalName, strings.Join(r.pk, ", "), strings.Join(owner, ", "))
-				return nil, err
-			}
-			f.RelatedBy = r.correlationFields(owner)
+		if f.Relation == nil || f.RelatedBy != nil {
+			continue
 		}
+		owner := f.Relation.OwnerColumns()
+		for _, c := range owner {
+			_, ok := r.tableColumns[c]
+			if !ok {
+				err = fmt.Errorf("relation %q correlates on %q, which is not a column of %s", f.ExternalName, c, gowalker.TypeText(r.rowType))
+				return err
+			}
+			if r.computed(c) {
+				err = computedCorrelation(f.ExternalName, c)
+				return err
+			}
+		}
+		if (f.Includable || f.Facetable) && !slices.Equal(owner, r.pk) {
+			err = fmt.Errorf("relation %q: an include or facet groups related keys by the owner's key (%s), and the relation correlates on %s",
+				f.ExternalName, strings.Join(r.pk, ", "), strings.Join(owner, ", "))
+			return err
+		}
+		f.RelatedBy = r.correlationFields(owner)
 	}
-	r.writes, err = r.declareWrites(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return r, nil
+	return nil
 }
 
 // bind is the resource core of d on provider p (Definition.Bind,

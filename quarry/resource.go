@@ -120,11 +120,7 @@ func (r *declaration) checkSearchLanguage() error {
 		return nil
 	}
 	err := filter.CheckSearchLanguage(r.searchSchema.Language)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", r.table, err)
-		return err
-	}
-	return nil
+	return err
 }
 
 // checkSearchSupport refuses a search the provider cannot run: stemmed full
@@ -209,7 +205,7 @@ func (r *resourceCore) declare(desc *backend.Resource) {
 
 // readColumns is the ReadColumns set, checked to be distinct columns of T
 // that include every key column; nil reads every column.
-func readColumns(table string, cfg resourceConfig, columns map[string]reflect.Type) (map[string]bool, error) {
+func readColumns(cfg resourceConfig, columns map[string]reflect.Type) (map[string]bool, error) {
 	if cfg.read == nil {
 		return nil, nil
 	}
@@ -217,18 +213,18 @@ func readColumns(table string, cfg resourceConfig, columns map[string]reflect.Ty
 	for _, name := range cfg.read {
 		_, ok := columns[name]
 		if !ok {
-			err := fmt.Errorf("quarry: %s: read column %q is not a column of the resource", table, name)
+			err := fmt.Errorf("read column %q is not a column of the resource", name)
 			return nil, err
 		}
 		if read[name] {
-			err := fmt.Errorf("quarry: %s: read column %q is listed twice", table, name)
+			err := fmt.Errorf("read column %q is listed twice", name)
 			return nil, err
 		}
 		read[name] = true
 	}
 	for _, column := range cfg.pk {
 		if !read[column] {
-			err := fmt.Errorf("quarry: %s: the read columns omit the key column %q", table, column)
+			err := fmt.Errorf("the read columns omit the key column %q", column)
 			return nil, err
 		}
 	}
@@ -237,7 +233,7 @@ func readColumns(table string, cfg resourceConfig, columns map[string]reflect.Ty
 
 // queryOnlyColumns is the QueryOnlyColumns set, checked to be distinct
 // columns of T that the resource does not read; read nil reads every column.
-func queryOnlyColumns(table string, cfg resourceConfig, columns map[string]reflect.Type, read map[string]bool) (map[string]bool, error) {
+func queryOnlyColumns(cfg resourceConfig, columns map[string]reflect.Type, read map[string]bool) (map[string]bool, error) {
 	if len(cfg.queryOnly) == 0 {
 		return nil, nil
 	}
@@ -245,15 +241,15 @@ func queryOnlyColumns(table string, cfg resourceConfig, columns map[string]refle
 	for _, name := range cfg.queryOnly {
 		_, ok := columns[name]
 		if !ok {
-			err := fmt.Errorf("quarry: %s: query-only column %q is not a column of the resource", table, name)
+			err := fmt.Errorf("query-only column %q is not a column of the resource", name)
 			return nil, err
 		}
 		if out[name] {
-			err := fmt.Errorf("quarry: %s: query-only column %q is listed twice", table, name)
+			err := fmt.Errorf("query-only column %q is listed twice", name)
 			return nil, err
 		}
 		if read == nil || read[name] {
-			err := fmt.Errorf("quarry: %s: query-only column %q is read; QueryOnlyColumns names columns ReadColumns leaves out", table, name)
+			err := fmt.Errorf("query-only column %q is read; QueryOnlyColumns names columns ReadColumns leaves out", name)
 			return nil, err
 		}
 		out[name] = true
@@ -277,26 +273,52 @@ func searchFields(ss *filter.SearchSchema) []filter.SearchField {
 	return ss.Fields
 }
 
-// sqlTypes validates declarations against their column's Go representation.
-func sqlTypes(table string, cfg resourceConfig, columns map[string]reflect.Type) (map[string]core.SQLType, error) {
-	if len(cfg.sqlTypes) == 0 {
-		return nil, nil
+// sqlTypes are the database types the columns are stored as: each one a
+// column declares (ColumnType), checked by declaredSQLTypes; the one a
+// value type implies where none is declared, since a value type owns its
+// SQL representation unless a declaration stores it as a JSON document;
+// and a database enum's (storage:"enum"), whose column declares no
+// ColumnType (core.FieldType refuses one).
+func sqlTypes(cfg resourceConfig, columns map[string]reflect.Type, enums map[string]*core.Enum) (map[string]core.SQLType, error) {
+	types, err := declaredSQLTypes(cfg, columns)
+	if err != nil {
+		return nil, err
 	}
+	for name, typ := range columns {
+		implied, ok := core.ImpliedSQLType(core.TypeOf(typ))
+		if !ok {
+			continue
+		}
+		_, declared := types[name]
+		if declared {
+			continue
+		}
+		types[name] = implied
+	}
+	for name := range enums {
+		types[name] = core.SQLEnum
+	}
+	return types, nil
+}
+
+// declaredSQLTypes are the types the columns declare (ColumnType), each
+// checked against its column's Go representation.
+func declaredSQLTypes(cfg resourceConfig, columns map[string]reflect.Type) (map[string]core.SQLType, error) {
 	out := make(map[string]core.SQLType, len(cfg.sqlTypes))
 	for _, decl := range cfg.sqlTypes {
 		name, t := decl.column, decl.t
 		ft, ok := columns[name]
 		if !ok {
-			err := fmt.Errorf("quarry: %s: column type for %q, which is not a column of the resource", table, name)
+			err := fmt.Errorf("column type for %q, which is not a column of the resource", name)
 			return nil, err
 		}
 		_, dup := out[name]
 		if dup {
-			err := fmt.Errorf("quarry: %s: column %q has its type declared twice", table, name)
+			err := fmt.Errorf("column %q has its type declared twice", name)
 			return nil, err
 		}
 		if !t.Valid() {
-			err := fmt.Errorf("quarry: %s: column %q declares type %q, which has no read rule", table, name, t)
+			err := fmt.Errorf("column %q declares type %q, which has no read rule", name, t)
 			return nil, err
 		}
 		for ft.Kind() == reflect.Pointer {
@@ -307,7 +329,6 @@ func sqlTypes(table string, cfg resourceConfig, columns map[string]reflect.Type)
 			// A value type scans the text its declaration reads.
 			err := core.CheckValueStorage(name, info, t)
 			if err != nil {
-				err = fmt.Errorf("quarry: %s: %w", table, err)
 				return nil, err
 			}
 			out[name] = t
@@ -316,31 +337,31 @@ func sqlTypes(table string, cfg resourceConfig, columns map[string]reflect.Type)
 		switch {
 		case t.IsJSON():
 			if !jsonRepresentableType(ft) {
-				err := fmt.Errorf("quarry: %s: column %q declares %s with unsupported JSON type %s", table, name, t, gowalker.TypeText(ft))
+				err := fmt.Errorf("column %q declares %s with unsupported JSON type %s", name, t, gowalker.TypeText(ft))
 				return nil, err
 			}
 		case t == core.SQLInt32Array:
 			matched := ft.Kind() != reflect.Slice || ft.Elem().Kind() != reflect.Int32
 			if matched {
-				err := fmt.Errorf("quarry: %s: column %q is %s, read into a slice of int32, not %s", table, name, t, gowalker.TypeText(ft))
+				err := fmt.Errorf("column %q is %s, read into a slice of int32, not %s", name, t, gowalker.TypeText(ft))
 				return nil, err
 			}
 		case t == core.SQLUUIDArray:
 			matched := ft.Kind() != reflect.Slice || !core.IsUUIDType(ft.Elem())
 			if matched {
-				err := fmt.Errorf("quarry: %s: column %q is %s, read into a slice of UUIDs, not %s", table, name, t, gowalker.TypeText(ft))
+				err := fmt.Errorf("column %q is %s, read into a slice of UUIDs, not %s", name, t, gowalker.TypeText(ft))
 				return nil, err
 			}
 		case t.IsArray():
 			matched := ft.Kind() != reflect.Slice || ft.Elem().Kind() != reflect.String
 			if matched {
-				err := fmt.Errorf("quarry: %s: column %q is %s, read into a slice of strings, not %s", table, name, t, gowalker.TypeText(ft))
+				err := fmt.Errorf("column %q is %s, read into a slice of strings, not %s", name, t, gowalker.TypeText(ft))
 				return nil, err
 			}
 		default:
 			kind := ft.Kind()
 			if kind != reflect.String {
-				err := fmt.Errorf("quarry: %s: column %q is %s, read into a string, not %s", table, name, t, gowalker.TypeText(ft))
+				err := fmt.Errorf("column %q is %s, read into a string, not %s", name, t, gowalker.TypeText(ft))
 				return nil, err
 			}
 		}
@@ -491,7 +512,7 @@ func (r *declaration) checkUnreadColumns(fields map[string]*filter.FieldSchema, 
 	for _, name := range slices.Sorted(maps.Keys(keys)) {
 		err := r.admits(keys[name].RowColumn(), columnRead)
 		if err != nil {
-			err = fmt.Errorf("quarry: %s: sort key %q: %w", r.table, name, err)
+			err = fmt.Errorf("sort key %q: %w", name, err)
 			return err
 		}
 	}
@@ -514,14 +535,14 @@ func (r *declaration) checkUnreadColumns(fields map[string]*filter.FieldSchema, 
 		}
 		err := r.admits(f.RowColumn(), need)
 		if err != nil {
-			err = fmt.Errorf("quarry: %s: %s %q: %w", r.table, capability, name, err)
+			err = fmt.Errorf("%s %q: %w", capability, name, err)
 			return err
 		}
 	}
 	for _, f := range search {
 		err := r.admits(f.RowColumn(), columnQueryOnly)
 		if err != nil {
-			err = fmt.Errorf("quarry: %s: search field %q: %w", r.table, f.Name, err)
+			err = fmt.Errorf("search field %q: %w", f.Name, err)
 			return err
 		}
 	}
@@ -542,7 +563,7 @@ func (r *declaration) checkRelation(name string, rs *core.RelationSchema, target
 	for _, c := range rs.OwnerColumns() {
 		err := r.admits(c, need)
 		if err != nil {
-			err = fmt.Errorf("quarry: %s: relation %q: %w", r.table, name, err)
+			err = fmt.Errorf("relation %q: %w", name, err)
 			return err
 		}
 	}
@@ -550,7 +571,7 @@ func (r *declaration) checkRelation(name string, rs *core.RelationSchema, target
 		for _, c := range rs.SourceColumns {
 			err := target.admits(c, need)
 			if err != nil {
-				err = fmt.Errorf("quarry: %s: relation %q: %w", r.table, name, err)
+				err = fmt.Errorf("relation %q: %w", name, err)
 				return err
 			}
 		}
@@ -913,7 +934,7 @@ func (r *declaration) checkIdentityPatches() error {
 		for path, ps := range schema.Paths() {
 			err := r.checkIdentityWrite(ps.SQLColumn)
 			if err != nil {
-				err = fmt.Errorf("quarry: %s: patch path %s: %w", r.table, path, err)
+				err = fmt.Errorf("patch path %s: %w", path, err)
 				return err
 			}
 		}
@@ -933,7 +954,7 @@ func (r *declaration) checkRequiredWrites() error {
 			if !ps.Required || writesWhole(ps) {
 				continue
 			}
-			err := fmt.Errorf("quarry: %s: path %s is required, but its operations %v allow no replace, so no create or replace body can write it", r.table, path, ps.AllowedOps)
+			err := fmt.Errorf("path %s is required, but its operations %v allow no replace, so no create or replace body can write it", path, ps.AllowedOps)
 			return err
 		}
 	}
@@ -1132,6 +1153,7 @@ func (r *resourceCore) pathSchemas(decls []filter.PathDecl) (*filter.ResourceSch
 	}
 	err = r.readExprs.checkDocuments(fs, ss)
 	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", r.table, err)
 		return nil, nil, err
 	}
 	// The resource's own fields were checked when it was built.
@@ -1149,14 +1171,25 @@ func (r *resourceCore) pathSchemas(decls []filter.PathDecl) (*filter.ResourceSch
 	}
 	err = r.checkUnreadColumns(added, addedKeys, nil)
 	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", r.table, err)
 		return nil, nil, err
 	}
 	return fs, ss, nil
 }
 
-// generateSchemas builds the parser configuration from opts, and from it
-// the schemas T's struct tags declare (generate).
-func (r *declaration) generateSchemas(opts []core.Option, generate schemaGenerator, createKeys []string) error {
+// generateSchemas builds the parser configuration from the resource's
+// parser options, its table and the column types it declares, and from it
+// the schemas T's struct tags declare (generate), the create schema
+// holding the key columns a create body carries.
+func (r *declaration) generateSchemas(rc resourceConfig, generate schemaGenerator) error {
+	tableOptions := func(pc *core.ParserConfig) {
+		types := make(map[string]core.SQLType, len(rc.sqlTypes))
+		for _, declaration := range rc.sqlTypes {
+			types[declaration.column] = declaration.t
+		}
+		pc.GeneratorOpts = append(pc.GeneratorOpts, core.WithSQLTableName(r.table), core.WithColumnTypes(types))
+	}
+	opts := slices.Concat(rc.parserOpts, []core.Option{tableOptions})
 	cfg := core.DefaultConfig()
 	for _, opt := range opts {
 		opt(cfg)
@@ -1172,6 +1205,7 @@ func (r *declaration) generateSchemas(opts []core.Option, generate schemaGenerat
 	}
 	cfg = cfg.Effective()
 	gen := core.NewSchemaGenerator(cfg.GeneratorOpts...)
+	createKeys := rc.keys.bodyColumns(rc.pk, rc.tenant)
 	s, err := generate(gen, createKeys)
 	if err != nil {
 		return err

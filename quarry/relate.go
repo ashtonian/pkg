@@ -308,6 +308,7 @@ func (r *declaration) relation(name string, rel Relation, target *declaration, o
 	}
 	err = r.checkRelationKeys(name, rs, target)
 	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", r.table, err)
 		return nil, err
 	}
 	// The source columns hold the owner's columns, the target columns the
@@ -327,7 +328,8 @@ func (r *declaration) relation(name string, rel Relation, target *declaration, o
 	}
 	for _, c := range rs.OwnerColumns() {
 		if r.computed(c) {
-			err = computedCorrelation(r.table, name, c)
+			err = computedCorrelation(name, c)
+			err = fmt.Errorf("quarry: %s: %w", r.table, err)
 			return nil, err
 		}
 	}
@@ -407,6 +409,7 @@ func (r *declaration) relation(name string, rel Relation, target *declaration, o
 	}
 	err = r.checkRelation(name, rs, target, rel.includable || rel.facetable || rel.expandable)
 	if err != nil {
+		err = fmt.Errorf("quarry: %s: %w", r.table, err)
 		return nil, err
 	}
 	field := &filter.FieldSchema{
@@ -555,12 +558,12 @@ func (r *declaration) checkRelationKeys(name string, rs *core.RelationSchema, ta
 	}
 	for _, c := range columns {
 		if !c.ok {
-			err := fmt.Errorf("quarry: %s: relation %q: %q is not a column of %s", r.table, name, c.name, c.table)
+			err := fmt.Errorf("relation %q: %q is not a column of %s", name, c.name, c.table)
 			return err
 		}
 		info := core.TypeOf(c.typ)
 		if !core.IsKeyType(info.Type) {
-			err := fmt.Errorf("quarry: %s: relation %q: %s.%s is %s; a relation correlates on scalar keys", r.table, name, c.table, c.name, info.Type)
+			err := fmt.Errorf("relation %q: %s.%s is %s; a relation correlates on scalar keys", name, c.table, c.name, info.Type)
 			return err
 		}
 	}
@@ -575,8 +578,8 @@ func (r *declaration) checkRelationKeys(name string, rs *core.RelationSchema, ta
 		kind := keyKind(o)
 		fieldType := keyKind(s)
 		if kind != fieldType {
-			err := fmt.Errorf("quarry: %s: relation %q: %s.%s is %s and %s.%s, its pair, is %s; paired columns hold one kind of key",
-				r.table, name, r.table, owner, o, target.table, source, s)
+			err := fmt.Errorf("relation %q: %s.%s is %s and %s.%s, its pair, is %s; paired columns hold one kind of key",
+				name, r.table, owner, o, target.table, source, s)
 			return err
 		}
 	}

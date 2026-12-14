@@ -71,19 +71,19 @@ func newComputedColumns(table string, cfg resourceConfig, columns map[string]ref
 	for _, d := range cfg.readExprs {
 		switch {
 		case columns[d.column] == nil:
-			err := c.errorf(d.column, "is not a column of the resource")
+			err := computedError(d.column, "is not a column of the resource")
 			return nil, err
 		case c.has(d.column):
-			err := c.errorf(d.column, "is declared twice")
+			err := computedError(d.column, "is declared twice")
 			return nil, err
 		case d.expr == nil:
-			err := c.errorf(d.column, "has no expression")
+			err := computedError(d.column, "has no expression")
 			return nil, err
 		case slices.Contains(cfg.pk, d.column), d.column == cfg.tenant, d.column == cfg.deleted:
-			err := c.errorf(d.column, "is the key, tenant or deleted column, which a table holds itself")
+			err := computedError(d.column, "is the key, tenant or deleted column, which a table holds itself")
 			return nil, err
 		case read != nil && !read[d.column]:
-			err := c.errorf(d.column, "is not read (ReadColumns)")
+			err := computedError(d.column, "is not read (ReadColumns)")
 			return nil, err
 		}
 		c.columns = append(c.columns, d)
@@ -91,23 +91,27 @@ func newComputedColumns(table string, cfg resourceConfig, columns map[string]ref
 	return c, nil
 }
 
-func (c *computedColumns) errorf(column, format string, args ...any) error {
-	err := fmt.Errorf("quarry: %s: computed column %q: %w", c.table, column, fmt.Errorf(format, args...))
+// computedError refuses what a declaration or a write does with the
+// computed column column. It names the column; its caller names the
+// resource.
+func computedError(column, format string, args ...any) error {
+	reason := fmt.Errorf(format, args...)
+	err := fmt.Errorf("computed column %q: %w", column, reason)
 	return err
 }
 
-// writeError refuses an update that writes a computed column: there is no
-// stored column to write.
-func (c *computedColumns) writeError(column, how string) error {
-	err := c.errorf(column, "%s; an update writes the table's own columns", how)
+// computedWriteError refuses an update that writes the computed column
+// column, as how says: there is no stored column to write.
+func computedWriteError(column, how string) error {
+	err := computedError(column, "%s; an update writes the table's own columns", how)
 	return err
 }
 
 // computedCorrelation refuses a relation, declared by a model (Related) or
 // a relation tag, that correlates on a computed column: the related rows' subquery
 // compares a stored column with it.
-func computedCorrelation(table, relation, column string) error {
-	err := fmt.Errorf("quarry: %s: relation %q correlates on computed column %q", table, relation, column)
+func computedCorrelation(relation, column string) error {
+	err := fmt.Errorf("relation %q correlates on computed column %q", relation, column)
 	return err
 }
 
@@ -135,14 +139,14 @@ func (c *computedColumns) checkDocuments(fs *filter.ResourceSchema, ss *filter.S
 		if f.Path != nil {
 			column := f.RowColumn()
 			if c.has(column) {
-				err := c.errorf(column, "declares document paths, which read a stored document")
+				err := computedError(column, "declares document paths, which read a stored document")
 				return err
 			}
 			continue
 		}
 		column := f.RowColumn()
 		if c.has(column) && f.Elements != nil {
-			err := c.errorf(column, "declares element members, which read a stored document")
+			err := computedError(column, "declares element members, which read a stored document")
 			return err
 		}
 	}
@@ -155,7 +159,7 @@ func (c *computedColumns) checkDocuments(fs *filter.ResourceSchema, ss *filter.S
 		}
 		column := f.RowColumn()
 		if c.has(column) {
-			err := c.errorf(column, "declares document sort paths, which read a stored document")
+			err := computedError(column, "declares document sort paths, which read a stored document")
 			return err
 		}
 	}
@@ -200,7 +204,7 @@ func (r *declaration) checkComputedPatches() error {
 		for path, ps := range schema.Paths() {
 			column := ps.SQLColumn
 			if r.computed(column) {
-				err := r.readExprs.writeError(column, "is patched at "+path)
+				err := computedWriteError(column, "is patched at "+path)
 				return err
 			}
 		}

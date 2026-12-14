@@ -259,7 +259,7 @@ func (r *declaration) checkScannable() error {
 		f := r.columnFields[name]
 		err := f.CheckWritable()
 		if err != nil {
-			err = fmt.Errorf("quarry: %s: column %s: %w", r.table, name, err)
+			err = fmt.Errorf("column %s: %w", name, err)
 			return err
 		}
 		err = jsonkeys.CheckDecodable(f.Type())
@@ -269,7 +269,7 @@ func (r *declaration) checkScannable() error {
 		storage, declared := r.sqlTypes[name]
 		matched := declared && storage.IsJSON() || !scans(f.Type())
 		if matched {
-			err = fmt.Errorf("quarry: %s: column %s: %w", r.table, name, err)
+			err = fmt.Errorf("column %s: %w", name, err)
 			return err
 		}
 		if r.undecodable == nil {
