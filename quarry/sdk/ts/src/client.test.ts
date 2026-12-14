@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { type Client, createClient } from "./client.js";
 // ApiError and the problem types come through the package's public entry points.
-import { ApiError, NonFiniteNumberError, ResponseError, SchemaResourceError, SchemaValidationError, SchemaVersionError, UnencodableValueError } from "./core/index.js";
+import { ApiError, NonFiniteNumberError, ResponseError, ResponseTooLargeError, SchemaResourceError, SchemaValidationError, SchemaVersionError, UnencodableValueError } from "./core/index.js";
 import type { FacetResult, IncludeTotal, ListOptions, ListResult, PageInfo } from "./filter/types.js";
 import type { FieldError, Problem } from "./index.js";
 import type { PatchInput, PatchResult } from "./patch/types.js";
@@ -1223,6 +1223,73 @@ describe("2xx responses without a JSON body", () => {
     expect(err).toBeInstanceOf(ResponseError);
     expect(err).toBeInstanceOf(ApiError);
     expect(err).toMatchObject({ status, code: "", url: "https://api.test/items/a" });
+  });
+});
+
+describe("response bodies past maxResponseBytes", () => {
+  // streamed is an answer whose body is a JSON string of bytes bytes, sent
+  // in chunks of at most chunk bytes, and how much of it was pulled and
+  // whether the client cancelled the rest.
+  function streamed(bytes: number, status: number, chunk: number) {
+    const body = new TextEncoder().encode(JSON.stringify("a".repeat(bytes - 2)));
+    const seen = { pulled: 0, cancelled: false };
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (seen.pulled >= body.length) {
+          controller.close();
+          return;
+        }
+        const next = body.subarray(seen.pulled, seen.pulled + chunk);
+        seen.pulled += next.length;
+        controller.enqueue(next);
+      },
+      cancel() {
+        seen.cancelled = true;
+      },
+    }, { highWaterMark: 0 });
+    const response = new Response(stream, { status, headers: { "Content-Type": "application/json" } });
+    return { response, seen };
+  }
+
+  function bounded(response: Response, maxResponseBytes?: number) {
+    const cfg = maxResponseBytes === undefined ? {} : { maxResponseBytes };
+    return createClient({ baseURL: "https://api.test", fetch: () => Promise.resolve(response), ...cfg });
+  }
+
+  it("reads a 2xx body of the bound", async () => {
+    const { response, seen } = streamed(64, 200, 10);
+    await expect(bounded(response, 64).request("GET", "x")).resolves.toBe("a".repeat(62));
+    expect(seen.cancelled).toBe(false);
+  });
+
+  it("rejects a 2xx body past the bound with a ResponseTooLargeError, reading no more of it", async () => {
+    const { response, seen } = streamed(65, 200, 10);
+    const err = await bounded(response, 64).request("GET", "x").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ResponseTooLargeError);
+    expect(err).toBeInstanceOf(ResponseError);
+    expect(err).toMatchObject({ status: 200, code: "", url: "https://api.test/x", limit: 64 });
+    expect(seen.cancelled).toBe(true);
+    expect(seen.pulled).toBeLessThanOrEqual(70);
+  });
+
+  it("reads a refused request's body past the bound as no body, the bound its cause", async () => {
+    const { response, seen } = streamed(65, 422, 10);
+    const err = await bounded(response, 64).resource<WireItem>("items").list().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).not.toBeInstanceOf(ResponseError);
+    expect(err).toMatchObject({ status: 422, code: "" });
+    expect((err as ApiError).cause).toBeInstanceOf(ResponseTooLargeError);
+    expect(seen.cancelled).toBe(true);
+  });
+
+  it("bounds a body at 10 MiB by default, as Go quarryclient does", async () => {
+    const { response, seen } = streamed(10 * 1024 * 1024 + 1, 200, 1024 * 1024);
+    await expect(bounded(response).request("GET", "x")).rejects.toMatchObject({ name: "ResponseTooLargeError", limit: 10 * 1024 * 1024 });
+    expect(seen.cancelled).toBe(true);
+  });
+
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5, 2 ** 53])("refuses a bound of %s", (maxResponseBytes) => {
+    expect(() => createClient({ baseURL: "https://api.test", maxResponseBytes })).toThrow(RangeError);
   });
 });
 
