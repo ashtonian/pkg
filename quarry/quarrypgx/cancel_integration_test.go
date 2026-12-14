@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/quarrypgx"
 )
 
 // These tests hold a statement where the test decides, in a lock or a
@@ -388,4 +390,126 @@ func TestUpdate_DeadlineInAPolicySubquery(t *testing.T) {
 	_, err := o.products.Update(ctx, mergePatch(t, o.products, `{"labels":["after"]}`), quarry.ByID(c.ids["a"]), c.scopeA)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"after"}, labels(t, c, "a", c.tenantA))
+}
+
+// A COMMIT cancelled while its deferred triggers run fails with 57014,
+// and PostgreSQL rolls the transaction back before it commits: the
+// caller's transaction gets that refusal as it is, not
+// quarry.ErrCommitUnknown, and the update is not kept.
+func TestTx_CommitCancelledInADeferredTriggerIsRefused(t *testing.T) {
+	c := newCatalog(t)
+	ctx := testContext(t)
+	o := c.observed(t, 1)
+	for _, stmt := range []string{
+		`CREATE FUNCTION sleep_at_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				PERFORM pg_sleep(3600);
+				RETURN NULL;
+			END $$`,
+		`CREATE CONSTRAINT TRIGGER sleep_at_commit AFTER UPDATE ON products DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION sleep_at_commit()`,
+	} {
+		_, err := c.pool.Exec(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+	appTx, err := o.pool.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = appTx.Rollback(context.WithoutCancel(ctx)) })
+	tx := quarrypgx.Tx(appTx)
+	scoped, err := o.products.In(tx)
+	require.NoError(t, err)
+	_, err = scoped.Update(ctx, mergePatch(t, o.products, `{"name":"renamed"}`), quarry.ByID(c.ids["a"]), c.scopeA)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- tx.Commit(ctx)
+	}()
+	sleeping := o.await(t, ctx, c, "wait_event = 'PgSleep'", 1)
+	var cancelled bool
+	require.NoError(t, c.pool.QueryRow(ctx, `SELECT pg_cancel_backend($1)`, sleeping[0]).Scan(&cancelled))
+	require.True(t, cancelled)
+	err = result(t, ctx, done)
+	require.NotErrorIs(t, err, quarry.ErrCommitUnknown)
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	require.True(t, ok, "the database's error is under the commit's: %v", err)
+	assert.Equal(t, "57014", pgErr.Code)
+	assert.Equal(t, "a", c.name(t, ctx, "a"), "the update is not kept")
+}
+
+// A transaction the provider began settles past its caller's cancellation,
+// as a write's own transaction does: Commit and Rollback under a context
+// that has ended still send their COMMIT and ROLLBACK, so the handler's
+// decision stands and the connection goes back to the pool in use.
+func TestBegin_SettlesPastTheCallersCancellation(t *testing.T) {
+	tests := []struct {
+		name   string
+		settle func(*quarry.Tx, context.Context) error
+		want   string
+	}{
+		{"commit", (*quarry.Tx).Commit, "renamed"},
+		{"rollback", (*quarry.Tx).Rollback, "a"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newCatalog(t)
+			ctx := testContext(t)
+			o := c.observed(t, 1)
+			callerCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			tx, err := o.products.Provider().Begin(callerCtx)
+			require.NoError(t, err)
+			scoped, err := o.products.In(tx)
+			require.NoError(t, err)
+			_, err = scoped.Update(callerCtx, mergePatch(t, o.products, `{"name":"renamed"}`), quarry.ByID(c.ids["a"]), c.scopeA)
+			require.NoError(t, err)
+			began := o.await(t, ctx, c, "true", 1)
+
+			cancel()
+			err = tt.settle(tx, callerCtx)
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, c.name(t, ctx, "a"))
+			assert.Equal(t, began, o.await(t, ctx, c, "state = 'idle'", 1), "the connection is kept")
+		})
+	}
+}
+
+// Provider.Transact commits once fn returns nil, whatever fn's context does
+// since: a deadline that ends after fn's last write keeps what fn wrote.
+func TestTransact_CommitsPastTheCallersCancellation(t *testing.T) {
+	c := newCatalog(t)
+	ctx := testContext(t)
+	o := c.observed(t, 1)
+	callerCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	err := o.products.Provider().Transact(callerCtx, func(ctx context.Context, tx *quarry.Tx) error {
+		scoped, err := o.products.In(tx)
+		if err != nil {
+			return err
+		}
+		_, err = scoped.Update(ctx, mergePatch(t, o.products, `{"name":"renamed"}`), quarry.ByID(c.ids["a"]), c.scopeA)
+		cancel()
+		return err
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "renamed", c.name(t, ctx, "a"))
+}
+
+// The settle timeout bounds the COMMIT of a transaction the provider began,
+// here run out before the COMMIT is sent: the commit fails with the
+// deadline, its outcome known since pgx sent nothing, and the pool discards
+// the connection pgx closed.
+func TestBegin_CommitBoundedBySettleTimeout(t *testing.T) {
+	c := newCatalog(t)
+	ctx := testContext(t)
+	o := c.observed(t, 1)
+	p := provider(t, ctx, o.pool, quarrypgx.SettleTimeout(time.Nanosecond))
+	tx, err := p.Begin(ctx)
+	require.NoError(t, err)
+	began := o.await(t, ctx, c, "true", 1)
+
+	err = tx.Commit(ctx)
+	require.ErrorIs(t, err, context.DeadlineExceeded, "the commit's settle timeout")
+	require.NotErrorIs(t, err, quarry.ErrCommitUnknown)
+	require.NoError(t, tx.Rollback(ctx), "a rollback after the commit does nothing")
+	o.await(t, ctx, c, fmt.Sprintf("pid = %d", began[0]), 0)
 }

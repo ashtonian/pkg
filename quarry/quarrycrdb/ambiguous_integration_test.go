@@ -205,3 +205,37 @@ func TestUpdate_StopsAtAnAmbiguousCommit(t *testing.T) {
 	assert.Equal(t, int64(5), balance, "the COMMIT ran")
 	assert.Equal(t, int64(2), version, "once")
 }
+
+// CockroachDB answers a COMMIT its transaction or statement timeout cuts
+// short with 57014 whether or not the commit took, so the caller's
+// transaction gets quarry.ErrCommitUnknown, CockroachDB's 57014 under it.
+// Here the transaction timeout has run out before the COMMIT, which
+// CockroachDB answers without running it, so nothing was kept; its answer
+// alone could not say so.
+func TestTx_CommitCutShortByTheTransactionTimeoutIsUnknown(t *testing.T) {
+	l := newLedger(t)
+	r := accounts(t, l.pool)
+	ctx := crdbtest.Context(t)
+	appTx, err := l.pool.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = appTx.Rollback(context.WithoutCancel(ctx)) })
+	tx := quarrycrdb.Tx(appTx)
+	scoped, err := r.In(tx)
+	require.NoError(t, err)
+	_, err = scoped.Update(ctx, balancePatch(t, scoped, 5).Patch, quarry.ByID("a"), quarry.Scope{}, quarry.Increment("version"))
+	require.NoError(t, err)
+	// CockroachDB checks a statement against the transaction timeout in
+	// force as the statement starts, so the timeout set here applies from
+	// the COMMIT on, by which the transaction has run for longer.
+	_, err = appTx.Exec(ctx, `SET LOCAL transaction_timeout = '1us'`)
+	require.NoError(t, err)
+
+	err = tx.Commit(ctx)
+	require.ErrorIs(t, err, quarry.ErrCommitUnknown)
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	require.True(t, ok, "the database's error is under the sentinel: %v", err)
+	assert.Equal(t, "57014", pgErr.Code)
+	balance, version := l.balance(t, "a")
+	assert.Equal(t, int64(10), balance, "the COMMIT never ran")
+	assert.Equal(t, int64(1), version)
+}

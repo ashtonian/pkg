@@ -57,7 +57,7 @@ On PostgreSQL 17 or later, the database selected by the environment (the `db` an
 ```bash
 docker run -d --name quarry-example-pg -e POSTGRES_PASSWORD=example -p 127.0.0.1:5432:5432 postgres:18
 QUARRY_SERVER_DB_PROVIDER=postgres \
-QUARRY_SERVER_DB_POSTGRES_DSN='postgres://postgres:example@127.0.0.1:5432/postgres?sslmode=disable' \
+QUARRY_SERVER_DB_POSTGRES_DSN='postgres://postgres:example@127.0.0.1:5432/postgres?sslmode=disable&statement_timeout=6s&idle_in_transaction_session_timeout=6s' \
 ./server --addr 127.0.0.1:8080
 ```
 
@@ -66,9 +66,11 @@ On CockroachDB, one insecure node for a local trial:
 ```bash
 docker run -d --name quarry-example-crdb -p 127.0.0.1:26257:26257 cockroachdb/cockroach:v26.4.1 start-single-node --insecure
 QUARRY_SERVER_DB_PROVIDER=cockroachdb \
-QUARRY_SERVER_DB_COCKROACHDB_DSN='postgresql://root@127.0.0.1:26257/defaultdb?sslmode=disable' \
+QUARRY_SERVER_DB_COCKROACHDB_DSN='postgresql://root@127.0.0.1:26257/defaultdb?sslmode=disable&statement_timeout=6s&idle_in_transaction_session_timeout=6s' \
 ./server --addr 127.0.0.1:8080
 ```
+
+Each DSN bounds the server's side of a request just above `request_timeout` (`5s`): `statement_timeout` ends a statement the server is still running for a request the client has given up on, and `idle_in_transaction_session_timeout` ends a session left in an open transaction, releasing its locks ([server-side bounds](../../docs/operations.md#server-side-bounds)). Raise them with `request_timeout`. The settle timeout (`settle_timeout`, `10s`) bounds each `COMMIT` on both databases. PostgreSQL lifts `statement_timeout` before it commits, so it never cuts a `COMMIT` short. CockroachDB times a `COMMIT` by it too and answers one it cuts short with `57014` whether or not the commit took effect, which the server answers as `E5002` (the outcome unknown), as it answers a `COMMIT` the settle timeout cuts short: the client reads the rows back before it sends the request again.
 
 Startup creates the `suppliers` and `products` tables when they are missing, with indexes that lead with the tenant (on PostgreSQL a GIN index and on CockroachDB an inverted index on `labels`, the index its `indexed` tag declares), checks the resources against the tables (`Provider.Check`), and then inserts the demonstration rows they do not hold, so a database that persists — PostgreSQL, CockroachDB, or SQLite at a file path such as `QUARRY_SERVER_DB_SQLITE_DSN=./products.db` — keeps the changes made to them across restarts. It alters no table it finds: a `products` table from before the `version` and `deleted_at` columns stops startup, before any row is written, with `quarry: products: table products: column version: the table has no such column` and the same for `deleted_at` (`quarry.ErrColumnNotFound`); drop the table, or add the two columns, and start again. On PostgreSQL 14 to 16 add `QUARRY_SERVER_DB_POSTGRES_COLLATION=C`.
 
@@ -357,7 +359,7 @@ The item route derives from the resource's key: products, keyed by `id`, are `/a
 
 Suppliers have no route: they are registered for schema discovery, so a client reads the relation target's fields to build a `supplier` filter, and declare `quarry.Operations()`, so their document offers no verb.
 
-`E4001` (a request body the client did not finish sending), `E4010` (no bearer token, or one that does not verify or has expired), `E5001` (internal error), `E5002` (the COMMIT went unanswered and may have been applied), `E5003` (the database does not answer), `E5004` (the request timeout expired) and `E5005` (the database aborted the request's transaction to keep transactions serializable; nothing was kept) are the example's own codes: quarry's catalog holds the codes its routes answer, and whether a request is authenticated, or the server failed, is the application's to say. Every other code is quarry's ([HTTP contract](../../docs/http-errors.md)).
+`E4001` (a request body the client did not finish sending), `E4010` (no bearer token, or one that does not verify or has expired), `E5001` (internal error), `E5002` (the COMMIT's outcome is unknown, so it may have been applied), `E5003` (the database does not answer), `E5004` (the request timeout expired) and `E5005` (the database aborted the request's transaction to keep transactions serializable; nothing was kept) are the example's own codes: quarry's catalog holds the codes its routes answer, and whether a request is authenticated, or the server failed, is the application's to say. Every other code is quarry's ([HTTP contract](../../docs/http-errors.md)).
 
 ## OpenAPI
 
@@ -418,7 +420,7 @@ SIGINT or SIGTERM stops new requests and drains active requests for the configur
 | `--config` | none | path | none | Settings file, YAML (`.yaml`, `.yml`) or JSON (`.json`); it must exist when named. A change to it, or SIGHUP, reloads the settings, and `log_level` applies live |
 | `--log-level` | `QUARRY_SERVER_LOG_LEVEL` | string | `warn` | Minimum log level: `trace`, `debug`, `info`, `warn` or `error`; the `starting` and `log level changed` entries are written at any level |
 | `--addr` | `QUARRY_SERVER_ADDR` | string | `127.0.0.1:8080` | HTTP listen address |
-| `--request-timeout` | `QUARRY_SERVER_REQUEST_TIMEOUT` | duration, positive | `5s` | Deadline on each request's context, which its database work runs under; a request that outlives it is 504 `E5004` |
+| `--request-timeout` | `QUARRY_SERVER_REQUEST_TIMEOUT` | duration, positive | `5s` | Deadline on each request's context, which its database work runs under; a request that outlives it is 504 `E5004`. It bounds the client's wait: set the database's `statement_timeout` just above it in the DSN, as the [Quick Start](#quick-start)'s DSNs do |
 | `--shutdown-grace` | `QUARRY_SERVER_SHUTDOWN_GRACE` | duration, positive | `10s` | Drain active requests before forced connection closure |
 | `--read-header-timeout` | `QUARRY_SERVER_READ_HEADER_TIMEOUT` | duration, positive | `5s` | Bound header reads |
 | `--read-timeout` | `QUARRY_SERVER_READ_TIMEOUT` | duration, positive | `10s` | Bound request reads |
@@ -445,8 +447,8 @@ The database settings sit under `db`: the provider's name, then each provider's 
 | `db.sqlite.no_foreign_keys` | `QUARRY_SERVER_DB_SQLITE_NO_FOREIGN_KEYS` | bool | `false` | Open connections that enforce no foreign key; the catalog check then refuses every has-many whose `OnDelete` is not `Orphan` |
 | `db.sqlite.reader_max_open_conns` | `QUARRY_SERVER_DB_SQLITE_READER_MAX_OPEN_CONNS` | int, at least 0 | `0` | Connections of a read-only pool on the database's file that lists, facets and gets outside a transaction read on; 0 opens none. Pays off on a file in WAL mode; refused for an in-memory database |
 | `db.sqlite.statement_cache_size` | `QUARRY_SERVER_DB_SQLITE_STATEMENT_CACHE_SIZE` | int, at least 0 | `128` | Prepared statements each SQLite connection, the writer's and the reader's, keeps for the next run of the same SQL, the least recently run finalized to keep another; 0 keeps none |
-| `db.postgres.dsn` | `QUARRY_SERVER_DB_POSTGRES_DSN` | string, secret | none | A `postgres://` URL or a keyword/value string, without `pool_*` parameters; required on `postgres`. Redacted in the startup entry |
-| `db.postgres.settle_timeout` | `QUARRY_SERVER_DB_POSTGRES_SETTLE_TIMEOUT` | duration, positive | `10s` | Bound on each statement that settles an update's transaction: commit, rollback, savepoint release |
+| `db.postgres.dsn` | `QUARRY_SERVER_DB_POSTGRES_DSN` | string, secret | none | A `postgres://` URL or a keyword/value string, without `pool_*` parameters; required on `postgres`. Set `statement_timeout` and `idle_in_transaction_session_timeout` in it just above `request_timeout`, as the [Quick Start](#quick-start)'s does; PostgreSQL's `statement_timeout` does not bound a `COMMIT`, which `settle_timeout` alone bounds. Redacted in the startup entry |
+| `db.postgres.settle_timeout` | `QUARRY_SERVER_DB_POSTGRES_SETTLE_TIMEOUT` | duration, positive | `10s` | Bound on each statement that settles an update's transaction, or a transaction the provider began (`Provider.Begin`, `Provider.Transact`): commit, rollback, savepoint release. PostgreSQL's `statement_timeout` never cuts a `COMMIT` short, so this alone bounds it |
 | `db.postgres.catalog_timeout` | `QUARRY_SERVER_DB_POSTGRES_CATALOG_TIMEOUT` | duration, positive | `5s` | Bound on the startup read of the catalog that checks the resources' declared column types, unique constraints and has-many rules, its wait for a connection included |
 | `db.postgres.skip_catalog_check` | `QUARRY_SERVER_DB_POSTGRES_SKIP_CATALOG_CHECK` | bool | `false` | Read no constraint, for a role that may not read `pg_index`, `pg_class` or `pg_constraint`: no declared unique constraint or has-many rule is checked |
 | `db.postgres.collation` | `QUARRY_SERVER_DB_POSTGRES_COLLATION` | string | `pg_c_utf8` | Code-point collation strings sort and compare under: `pg_c_utf8` (PostgreSQL 17+) or `C` (14 to 16) |
@@ -469,8 +471,8 @@ The database settings sit under `db`: the provider's name, then each provider's 
 | `db.postgres.reader.max_conn_idle_time` | `QUARRY_SERVER_DB_POSTGRES_READER_MAX_CONN_IDLE_TIME` | duration, positive | `30m` | Idle time after which the reader's pool closes a connection |
 | `db.postgres.reader.health_check_period` | `QUARRY_SERVER_DB_POSTGRES_READER_HEALTH_CHECK_PERIOD` | duration, positive | `1m` | How often the reader's pool checks idle connections |
 | `db.postgres.reader.connect_timeout` | `QUARRY_SERVER_DB_POSTGRES_READER_CONNECT_TIMEOUT` | duration, positive | `5s` | Bound on opening one of the reader's connections, TLS and authentication included |
-| `db.cockroachdb.dsn` | `QUARRY_SERVER_DB_COCKROACHDB_DSN` | string, secret | none | A `postgresql://`, `cockroach://`, `cockroachdb://` or `crdb://` URL or a keyword/value string, without `pool_*` parameters; required on `cockroachdb`. Redacted in the startup entry |
-| `db.cockroachdb.settle_timeout` | `QUARRY_SERVER_DB_COCKROACHDB_SETTLE_TIMEOUT` | duration, positive | `10s` | Bound on each statement that settles an update's transaction: commit, rollback, savepoint release |
+| `db.cockroachdb.dsn` | `QUARRY_SERVER_DB_COCKROACHDB_DSN` | string, secret | none | A `postgresql://`, `cockroach://`, `cockroachdb://` or `crdb://` URL or a keyword/value string, without `pool_*` parameters; required on `cockroachdb`. Set `statement_timeout` and `idle_in_transaction_session_timeout` in it just above `request_timeout`, as the [Quick Start](#quick-start)'s does; CockroachDB's `statement_timeout` bounds a `COMMIT` too, and a `COMMIT` it cuts short is answered `E5002` (the outcome unknown), as one `settle_timeout` cuts short is. Redacted in the startup entry |
+| `db.cockroachdb.settle_timeout` | `QUARRY_SERVER_DB_COCKROACHDB_SETTLE_TIMEOUT` | duration, positive | `10s` | Bound on each statement that settles an update's transaction, or a transaction the provider began (`Provider.Begin`, `Provider.Transact`): commit, rollback, savepoint release. CockroachDB's `statement_timeout` bounds a `COMMIT` too, so whichever of the two is shorter ends a slow `COMMIT`, which is answered `E5002` (the outcome unknown) either way |
 | `db.cockroachdb.catalog_timeout` | `QUARRY_SERVER_DB_COCKROACHDB_CATALOG_TIMEOUT` | duration, positive | `5s` | Bound on the startup read of the catalog that checks the resources' declared column types, unique constraints and has-many rules, its wait for a connection included |
 | `db.cockroachdb.skip_catalog_check` | `QUARRY_SERVER_DB_COCKROACHDB_SKIP_CATALOG_CHECK` | bool | `false` | Read no constraint, for a role that may not read `pg_index`, `pg_class` or `pg_constraint`: no declared unique constraint or has-many rule is checked |
 | `db.cockroachdb.containment_max_values` | `QUARRY_SERVER_DB_COCKROACHDB_CONTAINMENT_MAX_VALUES` | int | `0` | Largest `$in` set a JSONB path compares in a form an inverted index serves; 0 is quarry's default, negative compares none |

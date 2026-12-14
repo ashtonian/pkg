@@ -41,7 +41,7 @@ func TestCommitOutcome_SaysWhetherTheCommitMayHaveTaken(t *testing.T) {
 		{"the settle timeout run out in flight", context.DeadlineExceeded, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := commitOutcome(tc.err)
+			err := commitOutcome(tc.err, nil)
 			require.ErrorIs(t, err, tc.err)
 			assert.Equal(t, tc.unknown, errors.Is(err, quarry.ErrCommitUnknown))
 			assert.Equal(t, tc.serialization, errors.Is(err, quarry.ErrSerialization))
@@ -53,7 +53,53 @@ func TestCommitOutcome_SaysWhetherTheCommitMayHaveTaken(t *testing.T) {
 			}
 		})
 	}
-	require.NoError(t, commitOutcome(nil))
+	require.NoError(t, commitOutcome(nil, nil))
+}
+
+// committedTx is a pgx.Tx whose COMMIT ends with err.
+type committedTx struct {
+	pgx.Tx
+	err error
+}
+
+func (c committedTx) Commit(context.Context) error { return c.err }
+
+// Which SQLSTATEs leave a COMMIT's outcome unknown is the database's own
+// (Config.CommitUnknown): CockroachDB answers a COMMIT its statement or
+// transaction timeout cut short with 57014 whether or not the commit took,
+// where PostgreSQL's 57014 at COMMIT is a cancel during the deferred
+// triggers, which rolled the transaction back. 40003 is unknown on both.
+func TestTransaction_CommitReadsTheDatabasesUnknownSQLSTATEs(t *testing.T) {
+	postgres := Config{}
+	cockroach := Config{CommitUnknown: []string{"57014"}}
+	for _, tc := range []struct {
+		name          string
+		cfg           Config
+		err           error
+		unknown       bool
+		serialization bool
+	}{
+		{"a cancel on CockroachDB", cockroach, refusal("57014"), true, false},
+		{"a cancel on PostgreSQL", postgres, refusal("57014"), false, false},
+		{"an ambiguous result on CockroachDB", cockroach, refusal("40003"), true, false},
+		{"an ambiguous result on PostgreSQL", postgres, refusal("40003"), true, false},
+		{"a serialization failure on CockroachDB", cockroach, refusal("40001"), false, true},
+		{"a constraint violation on CockroachDB", cockroach, refusal("23505"), false, false},
+		{"a success on CockroachDB", cockroach, nil, false, false},
+		{"a success on PostgreSQL", postgres, nil, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tx := NewTx(committedTx{err: tc.err}, tc.cfg)
+			err := tx.Commit(t.Context())
+			if tc.err == nil {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, tc.err)
+			assert.Equal(t, tc.unknown, errors.Is(err, quarry.ErrCommitUnknown))
+			assert.Equal(t, tc.serialization, errors.Is(err, quarry.ErrSerialization))
+		})
+	}
 }
 
 // A statement's failure carries the sentinel its SQLSTATE means, under the

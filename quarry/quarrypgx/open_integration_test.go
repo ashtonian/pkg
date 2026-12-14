@@ -75,6 +75,23 @@ func TestOpen_PoolRunsResources(t *testing.T) {
 	assert.Equal(t, "edited", page.Items[0].Body)
 }
 
+// A session parameter the DSN names, here the server-side bounds on a
+// statement and on a transaction left idle, is set on every connection the
+// pool opens.
+func TestOpen_DSNSetsSessionParameters(t *testing.T) {
+	dsn := serverDSN(t) + "&statement_timeout=6s&idle_in_transaction_session_timeout=7s"
+	chosen, err := quarryprovider.Open(pgtest.Context(t), quarrypgx.Name, quarrypgx.Choice(configOn(t, dsn)))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, chosen.Close()) })
+	opened, ok := chosen.(*quarrypgx.Database)
+	require.True(t, ok, "the opened database is the provider's own, for its pool")
+	var statement, idle string
+	err = opened.Pool().QueryRow(t.Context(), `SELECT current_setting('statement_timeout'), current_setting('idle_in_transaction_session_timeout')`).Scan(&statement, &idle)
+	require.NoError(t, err)
+	assert.Equal(t, "6s", statement)
+	assert.Equal(t, "7s", idle)
+}
+
 // Open opens the reader's pool beside the writer's, with limits of its own:
 // the provider writes on the writer, and reads on a reader whose sessions
 // refuse every write; Ping covers both pools, and Close closes both.

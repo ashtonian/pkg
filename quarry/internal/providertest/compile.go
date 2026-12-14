@@ -63,7 +63,7 @@ func (noDatabase) Snapshot(context.Context, backend.Request, time.Duration, func
 	return ErrNoDatabase
 }
 
-func (noDatabase) Begin(context.Context, backend.Request) (sqlexec.Tx, error) {
+func (noDatabase) Begin(context.Context, backend.Request, time.Duration) (sqlexec.Tx, error) {
 	return nil, ErrNoDatabase
 }
 
