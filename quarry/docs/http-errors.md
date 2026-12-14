@@ -111,7 +111,7 @@ Patch validation can return joined parse errors. `errors.As` returns the first; 
 
 ### RFC 9457 problem details
 
-The TypeScript SDK also reads RFC 9457 problem documents (`application/problem+json`), so a server whose envelope is one keeps quarry's codes and per-member failures by mapping a `*core.Error` onto it:
+Both clients read RFC 9457 problem documents (`application/problem+json`) as well as quarry's body, and ask for them (`Accept: application/json, application/problem+json`), so a server whose envelope is one keeps quarry's codes and per-member failures by mapping a `*core.Error` onto it:
 
 | Problem member | From |
 |---|---|
@@ -120,7 +120,7 @@ The TypeScript SDK also reads RFC 9457 problem documents (`application/problem+j
 | `code` (extension) | `Code` |
 | `errors` (extension) | One `{"pointer": Path, "detail": Message, "code": Code}` per joined patch failure; `Path` is the member's JSON Pointer |
 
-`type` names the server's own problem type; `about:blank`, with `title` set to the status phrase, is valid when it has none. The SDK takes `ApiError.code` from the `code` extension, else from `type`, and `ApiError.errors` from the `errors` entries ([client errors](../sdk/ts/README.md#errors)).
+`type` names the server's own problem type; `about:blank`, with `title` set to the status phrase, is valid when it has none. A body is a problem when it is sent as `application/problem+json`, or when it is a JSON object whose `type` is an absolute URI or whose `title` is a string beside an integer HTTP `status`. A problem not also in quarry's shape takes its code from the `code` extension, else from `type` (none for `about:blank`), and its message from `detail`, else `title`; the `errors` entries are its field errors. The Go client keeps them as `client.Error`'s `Code`, `Message`, `Problem` and `FieldErrors` (`client.DecodeErrorResponse`, which `quarryclient` uses; [Go client errors](../client/README.md#decoding)), and the TypeScript SDK as `ApiError`'s `code`, `message`, `problem` and `errors` ([client errors](../sdk/ts/README.md#errors)). Both replay [`testdata/error_bodies.json`](../testdata/error_bodies.json), which holds answers of each kind and what each reads as.
 
 exchange's routes answer quarry's own body, `client.Error`, for servers that have no envelope. A server that answers RFC 9457 has a problem writer for all its errors, not only quarry's: authentication, not-found and internal failures share its `type` URIs, `instance` and extension members. It serves each route with its binding's `Read`, then `Route.Serve`, and writes an answer whose body is a `client.Error` through that writer with the mapping above, every other answer through the binding's `Send`; a quarry-specific problem writer would answer in a second, inconsistent dialect.
 

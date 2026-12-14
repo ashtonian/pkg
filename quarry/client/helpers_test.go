@@ -42,6 +42,9 @@ const (
 	filterConformancePath = "../testdata/filter_conformance.json"
 	patchConformancePath  = "../testdata/patch_conformance.json"
 	clientRequestsPath    = "../testdata/client_requests.json"
+	// errorBodiesPath holds refused requests' answers and what each reads
+	// as, which the TypeScript SDK replays too.
+	errorBodiesPath       = "../testdata/error_bodies.json"
 	expandConformancePath = "../testdata/expand_conformance.json"
 	// createConformancePath and replaceConformancePath are quarry's write
 	// corpora (write_conformance_test.go).

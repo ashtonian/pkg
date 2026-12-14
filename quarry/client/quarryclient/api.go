@@ -175,6 +175,9 @@ func withQuery(target string, q url.Values) string {
 const (
 	jsonMediaType      = "application/json"
 	jsonPatchMediaType = "application/json-patch+json"
+	// acceptMediaTypes are the answers a call reads: JSON, and an RFC 9457
+	// problem document for a refused request.
+	acceptMediaTypes = jsonMediaType + ", " + client.ProblemMediaType
 	// discardBytes bounds what a call that reads no answer drains before
 	// closing it: enough for the connection to be reused after a typical
 	// answer, too little for an unexpected stream to hold the call.
@@ -235,7 +238,7 @@ func (a *API) call(ctx context.Context, r request, out any, shape shape) (http.H
 			req.Header.Add(name, value)
 		}
 	}
-	req.Header.Set("Accept", jsonMediaType)
+	req.Header.Set("Accept", acceptMediaTypes)
 	if r.body != nil {
 		req.Header.Set("Content-Type", r.contentType)
 	}
@@ -302,18 +305,41 @@ func notJSON(resp *http.Response, err error) string {
 	return "decoding the answer"
 }
 
-// refused is the *client.Error a non-2xx answer's body holds. A body past
-// the bound, or one that fails to read, leaves the status alone.
+// refused is the *client.Error a non-2xx answer's body holds: quarry's
+// error body or an RFC 9457 problem document. A body past the bound, or one
+// that fails to read, leaves the status alone.
 func (a *API) refused(r request, resp *http.Response) error {
 	data, readErr := httpx.ReadAtMost(resp.Body, a.maxBytes)
 	readErr = errors.Join(readErr, resp.Body.Close())
-	answer := client.DecodeError(resp.StatusCode, data)
+	answer := client.DecodeErrorResponse(client.ErrorResponse{
+		Status:      resp.StatusCode,
+		ContentType: resp.Header.Get("Content-Type"),
+		URL:         answeredURL(r, resp),
+		Body:        data,
+	})
 	if readErr != nil {
 		err := fmt.Errorf("resource: %s %s: %w (reading its body: %w)", r.method, r.path(), answer, readErr)
 		return err
 	}
 	err := fmt.Errorf("resource: %s %s: %w", r.method, r.path(), answer)
 	return err
+}
+
+// answeredURL is the URL resp answered, the last of any redirects, without
+// its credentials, query and fragment: a problem's relative URIs resolve
+// against it, and the query holds filter and search text, which no error
+// carries.
+func answeredURL(r request, resp *http.Response) string {
+	if resp.Request == nil || resp.Request.URL == nil {
+		path := r.path()
+		return path
+	}
+	answered := *resp.Request.URL
+	answered.User = nil
+	answered.RawQuery, answered.ForceQuery = "", false
+	answered.Fragment, answered.RawFragment = "", ""
+	text := answered.String()
+	return text
 }
 
 // Schemas is the schema document of every resource the server registers,

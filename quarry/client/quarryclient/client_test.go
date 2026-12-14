@@ -250,6 +250,39 @@ func TestClient_ARefusedRequestIsItsStatusAndCode(t *testing.T) {
 	checkErrorIs(t, err, httpx.ErrResponseTooLarge)
 }
 
+// A server whose errors are RFC 9457 problems, mapping quarry's codes as
+// docs/http-errors.md describes, is asked for them and keeps its codes and
+// field errors; a relative problem type resolves against the URL that
+// answered, without its query.
+func TestClient_ARefusedRequestAnsweredWithAProblemKeepsItsCode(t *testing.T) {
+	var accept atomic.Value
+	srv, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		accept.Store(r.Header.Get("Accept"))
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"type":"/probs/conflict","title":"Conflict","status":409,"detail":"a row with this key exists","code":"E2093","errors":[{"pointer":"/id","detail":"a row with this key exists","code":"E2093"}]}`))
+	})
+	devices := newClient[device, device, devicePatch](t, newAPI(t, srv, Config{BaseURL: "/api"}), "devices")
+	_, err := devices.Create(t.Context(), device{ID: "d1"})
+	checkErrorIs(t, err, client.CodeConflict)
+	refused := errorAs[*client.Error](t, err)
+	check(t, http.StatusConflict, refused.Status)
+	check(t, "a row with this key exists", refused.Message)
+	checkDeep(t, []client.FieldError{{Pointer: "/id", Detail: "a row with this key exists", Code: client.CodeConflict}}, refused.FieldErrors)
+	if refused.Problem == nil {
+		t.Fatal("the problem document is not kept")
+	}
+	check(t, srv.URL+"/probs/conflict", refused.Problem.Type)
+	check(t, jsonMediaType+", "+client.ProblemMediaType, accept.Load().(string), "the Accept field")
+
+	// A fragment reference keeps its base's query when it resolves.
+	srv, _ = serve(t, answer(http.StatusBadRequest, client.ProblemMediaType, `{"type":"#bad-search","title":"Bad Request"}`))
+	devices = newClient[device, device, devicePatch](t, newAPI(t, srv, Config{}), "devices")
+	_, err = devices.List(t.Context(), client.ListParams[device]{Search: "secret-text"})
+	refused = errorAs[*client.Error](t, err)
+	check(t, client.Code(srv.URL+"/devices#bad-search"), refused.Code, "the code a fragment type resolves to")
+}
+
 // A walk ends at the page without a next page, at the caller's break, or
 // with a *ResponseError where the server's cursors would not advance.
 func TestClient_PagesEndsAWalkItsCursorsWouldNotEnd(t *testing.T) {
@@ -432,7 +465,7 @@ func TestClient_DoSendsTheCallsHeader(t *testing.T) {
 	sent := got.Load().(http.Header)
 	checkDeep(t, []string{`"t1"`}, sent.Values("If-Match"))
 	checkDeep(t, []string{"return=minimal", "handling=strict"}, sent.Values("Prefer"))
-	check(t, jsonMediaType, sent.Get("Accept"))
+	check(t, acceptMediaTypes, sent.Get("Accept"))
 	check(t, jsonMediaType, sent.Get("Content-Type"))
 }
 
