@@ -16,7 +16,7 @@ runs:
       with:
         package_json_file: ${{ inputs.root }}/quarry/sdk/ts/package.json
     # package.json's engines floor, exactly: every check runs here.
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: '22.13.0'
         cache: pnpm
@@ -43,7 +43,7 @@ runs:
       shell: bash
       run: make -C "${{ inputs.root }}" quarry-sdk-release-check
     # The newest LTS repeats only what the runtime decides, on the same build.
-    - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
       with:
         node-version: 'lts/*'
     - name: Corpora and runtime tests on the newest LTS
