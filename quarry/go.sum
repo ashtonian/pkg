@@ -1,9 +1,9 @@
-github.com/ashtonian/pkg/gowalker v0.10.0 h1:t02FUxGfYgBiaB8MZ8L/+ZnGaErpnmxFo6ZVb26lS+g=
-github.com/ashtonian/pkg/gowalker v0.10.0/go.mod h1:xJM4ID4zwmfvussuRaLJMGn+3bUeNGLlETMCdOfmn0o=
-github.com/ashtonian/pkg/jsonvalue v0.1.0 h1:6eMnJyohNfMXkzFqD6etKKMv5+fNStyE3+4bagbKcvI=
-github.com/ashtonian/pkg/jsonvalue v0.1.0/go.mod h1:bt3GZ4sYHK2uHQXRc+/msoqE1lVvyeLF3rz6m5QjP5M=
-github.com/ashtonian/pkg/quarry/client v0.24.1 h1:C4DNq/mUfAAYp7LUfgMkFC/KLOPREf6YCRpPDAY4C5M=
-github.com/ashtonian/pkg/quarry/client v0.24.1/go.mod h1:7s8Hs14U91DTPr+5bDIFp6bKlbCPBtKMx0JveNiQMTU=
+github.com/ashtonian/pkg/gowalker v0.10.1 h1:no+BVIKoeimLH0U3SBJWzl54Vfr1kg0eVb6iyLeA93g=
+github.com/ashtonian/pkg/gowalker v0.10.1/go.mod h1:xJM4ID4zwmfvussuRaLJMGn+3bUeNGLlETMCdOfmn0o=
+github.com/ashtonian/pkg/jsonvalue v0.1.1 h1:i/H8UUL+qUQTSj/XJo6Q0SklhqPMiyT82LA5HOxr3+E=
+github.com/ashtonian/pkg/jsonvalue v0.1.1/go.mod h1:bt3GZ4sYHK2uHQXRc+/msoqE1lVvyeLF3rz6m5QjP5M=
+github.com/ashtonian/pkg/quarry/client v0.27.0 h1:627nJJrqPseqI27sPOBGL7v/9eDsHu1H6qO2sOx1QfI=
+github.com/ashtonian/pkg/quarry/client v0.27.0/go.mod h1:7s8Hs14U91DTPr+5bDIFp6bKlbCPBtKMx0JveNiQMTU=
 github.com/dlclark/regexp2 v1.11.0 h1:G/nrcoOa7ZXlpoa/91N3X7mM3r8eIlMBBJZvsz/mxKI=
 github.com/dlclark/regexp2 v1.11.0/go.mod h1:DHkYz0B9wPfa6wondMfaivmHpzrQ3v9q8cnmRbL6yW8=
 github.com/evanphx/json-patch/v5 v5.9.11 h1:/8HVnzMq13/3x9TPvjG08wUGqBTmZBsCWzjTM0wiaDU=

@@ -3,7 +3,7 @@ module github.com/ashtonian/pkg/quarry/client/quarryclient
 go 1.27.0
 
 require (
-	github.com/ashtonian/pkg/httpx v0.6.0
+	github.com/ashtonian/pkg/httpx v0.6.1
 	// quarry/client and this module release together at one version, which
 	// release-please writes here as it releases them.
 	github.com/ashtonian/pkg/quarry/client v0.27.0 // x-release-please-version
