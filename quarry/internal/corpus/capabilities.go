@@ -135,9 +135,8 @@ const (
 	LiveUniqueConstraints Capability = "Unique constraints among the live rows alone (`quarry.LiveUnique`)"
 	// References is a belongs-to's foreign key: a write naming no row of
 	// the target, or another tenant's, refused, and a hard delete of a row
-	// one names restricted, by the schema's foreign key on a SQL provider,
-	// held to the declaration by the catalog check, and by the provider
-	// itself on memory.
+	// one names restricted, by the schema's foreign key, held to the
+	// declaration by the catalog check.
 	References    Capability = "The rows a belongs-to names held to exist, in the writer's tenant (`quarry.BelongsTo`, `quarry.Unenforced`)"
 	Tenants       Capability = "Tenants (`quarry.TenantColumn`)"
 	SoftDeletes   Capability = "Soft-deleted rows (`quarry.DeletedColumn`)"
@@ -145,7 +144,7 @@ const (
 	Memberships   Capability = "Membership policies"
 	RawPolicies   Capability = "Raw SQL policies (`filter.PolicyConstraint.RawSQL`)"
 	ProviderTx    Capability = "The provider's (`Provider.Begin`, `Resource.In`)"
-	ApplicationTx Capability = "The application's own (`quarrysql.Tx`, `quarrypgx.Tx`, `quarrycrdb.Tx`, `quarrymem.Tx`)"
+	ApplicationTx Capability = "The application's own (`quarrysql.Tx`, `quarrypgx.Tx`, `quarrycrdb.Tx`)"
 	LockingReads  Capability = "Locking reads (`quarry.ForUpdate`)"
 	Transact      Capability = "Transactions run again on a serialization failure (`Provider.Transact`)"
 	// RowTags is a row's state named for its ETag: alike for every read
@@ -206,8 +205,7 @@ func refusedBy(ks ...Kind) map[Kind]Support {
 	return support
 }
 
-// capabilityTables are the matrix's tables, in the guide's order. The
-// Memory engine evaluates no SQL, so it refuses what needs SQL.
+// capabilityTables are the matrix's tables, in the guide's order.
 func capabilityTables() []capabilityTable {
 	var filters []capabilityRow
 	for _, ft := range fieldTypes() {
@@ -242,7 +240,7 @@ func capabilityTables() []capabilityTable {
 			{capability: EstimatedTotals},
 			{capability: Counts},
 			{capability: Search},
-			{capability: LanguageSearch, needs: backend.LanguageSearch, support: refusedBy(SQLite, Memory)},
+			{capability: LanguageSearch, needs: backend.LanguageSearch, support: refusedBy(SQLite)},
 			{capability: Facets},
 			{capability: RelationFacets},
 			{capability: PathFacets},
@@ -286,7 +284,7 @@ func capabilityTables() []capabilityTable {
 			{capability: Batches},
 			{capability: SkipUnchanged},
 			{capability: Stamps},
-			{capability: DatabaseStamps, needs: backend.StampSQL, support: refusedBy(Memory)},
+			{capability: DatabaseStamps, needs: backend.StampSQL},
 			{capability: Counters},
 			{capability: Lifecycle},
 			{capability: Versions},
@@ -300,7 +298,7 @@ func capabilityTables() []capabilityTable {
 			{capability: SoftDeletes},
 			{capability: FieldPolicies},
 			{capability: Memberships},
-			{capability: RawPolicies, support: refusedBy(Memory)},
+			{capability: RawPolicies},
 		}},
 		{name: "capabilities-transactions", header: "Transaction", rows: []capabilityRow{
 			{capability: ProviderTx},
@@ -313,10 +311,10 @@ func capabilityTables() []capabilityTable {
 			{capability: ConditionalWrites},
 		}},
 		{name: "capabilities-sql", header: "Operation", rows: []capabilityRow{
-			{capability: SQLBuilders, needs: backend.SQLBuilders, support: refusedBy(Memory)},
-			{capability: Statements, needs: backend.Query, support: refusedBy(Memory)},
-			{capability: ComputedColumns, needs: backend.ComputedColumns, support: refusedBy(Memory)},
-			{capability: DatabaseFills, needs: backend.DatabaseDefaults, support: refusedBy(Memory)},
+			{capability: SQLBuilders, needs: backend.SQLBuilders},
+			{capability: Statements, needs: backend.Query},
+			{capability: ComputedColumns, needs: backend.ComputedColumns},
+			{capability: DatabaseFills, needs: backend.DatabaseDefaults},
 		}},
 	}
 	return tables

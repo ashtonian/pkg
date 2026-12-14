@@ -87,16 +87,9 @@ func facetCounts(t *testing.T, db *sql.DB, dialect filter.Dialect, schema *filte
 	return counts
 }
 
-// facetQuery runs reqs over schema's whole table on db in one facet query:
-// on the Memory engine, counts them as its lists do.
+// facetQuery runs reqs over schema's whole table on db in one facet query.
 func facetQuery(t *testing.T, db *sql.DB, dialect filter.Dialect, schema *filter.ResourceSchema, reqs []filter.FacetRequest) []filter.FacetResult {
 	t.Helper()
-	store, ok := asStore(db)
-	if ok {
-		results, err := store.Facets(t.Context(), schema, nil, reqs, filter.RelationScope{})
-		require.NoError(t, err)
-		return results
-	}
 	q, err := filter.BuildFacetQuery(schema, dialect, "1=1", nil, reqs)
 	require.NoError(t, err)
 	query := queryFacets(t, db, q.SQL, q.Args...)
@@ -234,17 +227,9 @@ func tenantFacets(t *testing.T, b sqlBackend, db *sql.DB, reqs ...filter.FacetRe
 }
 
 // facetsOfTenant runs reqs over the rows of schema's table on db whose
-// tenant_id is tenant, relations held to scope: on the Memory engine, as
-// its lists count facets under the tenant's filter.
+// tenant_id is tenant, relations held to scope.
 func facetsOfTenant(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.ResourceSchema, tenant string, scope filter.RelationScope, reqs ...filter.FacetRequest) []filter.FacetResult {
 	t.Helper()
-	if b.engine == Memory {
-		column := &filter.FieldSchema{ExternalName: "tenant_id", Table: schema.Name, Column: "tenant_id", DataType: core.FieldTypeString}
-		f := filter.NewParsedFilter(&filter.FilterAST{Root: &filter.FilterNode{Field: column, Op: filter.OpEq, Value: tenant}})
-		results, err := storeOf(t, db).Facets(t.Context(), schema, f, reqs, scope)
-		require.NoError(t, err)
-		return results
-	}
 	typed := b.typed(t, db)
 	q, err := filter.BuildFacetQuery(schema, typed.dialect, schema.Name+".tenant_id = "+b.dialect.Placeholder(1), []any{tenant}, reqs,
 		filter.WithFacetRelationScope(scope))
@@ -425,8 +410,7 @@ func buildFacetQueryRelationFacetNumbersTieByValue(t *testing.T, engine Engine) 
 // A relation facet groups its string keys by code point, as includes name
 // them, whatever the junction column's collation: a case-insensitive
 // column's "Red" and "red" are two keys. The column is NOCASE on SQLite and
-// of a nondeterministic case-insensitive ICU collation on PostgreSQL; the
-// memory provider compares by code point alone.
+// of a nondeterministic case-insensitive ICU collation on PostgreSQL.
 func buildFacetQueryRelationFacetKeysByCodePoint(t *testing.T, engine Engine) {
 	b := sqlBackendOf(engine)
 	if b.engine != Postgres {
@@ -445,14 +429,10 @@ func buildFacetQueryRelationFacetKeysByCodePoint(t *testing.T, engine Engine) {
 }
 
 // relationFacetKeysByCodePoint counts a relation facet over a junction
-// column of the type tagType creates, which compares case-insensitively on
-// a SQL engine.
+// column of the type tagType creates, which compares case-insensitively.
 func relationFacetKeysByCodePoint(t *testing.T, b sqlBackend, tagType func(*testing.T, sqlBackend, *sql.DB) string) {
 	db := b.db(t)
-	tag := column[string]("tag").required()
-	if b.engine != Memory {
-		tag = tag.holding(b.engine, tagType(t, b, db))
-	}
+	tag := column[string]("tag").required().holding(b.engine, tagType(t, b, db))
 	b.load(t, db, sqlTable{name: "items", key: []string{"id"}, columns: []sqlColumn{column[string]("id")}}, [][]any{{"a"}, {"b"}, {"c"}})
 	b.load(t, db, sqlTable{name: "item_tags", columns: []sqlColumn{column[string]("item_id").required(), tag}}, [][]any{{"a", "Red"}, {"b", "red"}, {"c", "red"}})
 	schema := &filter.ResourceSchema{
@@ -477,10 +457,6 @@ func relationFacetKeysByCodePoint(t *testing.T, b sqlBackend, tagType func(*test
 // from.
 func relationFacets(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.ResourceSchema, reqs []filter.FacetRequest) []filter.FacetResult {
 	t.Helper()
-	if b.engine == Memory {
-		facets := facetQuery(t, db, b.dialect, schema, reqs)
-		return facets
-	}
 	typed := b.typed(t, db)
 	q, err := filter.BuildFacetQuery(schema, typed.dialect, "1=1", nil, reqs, filter.WithFacetRelationScope(filter.RelationScope{}))
 	require.NoError(t, err)
@@ -520,12 +496,10 @@ func buildFacetQueryRelationFacetsOwnKeyEach(t *testing.T, engine Engine) {
 		b.load(t, db, sqlTable{name: "doc_tags", columns: []sqlColumn{text("doc_id"), text("tag")}}, [][]any{{"d1", "red"}, {"d2", "red"}})
 		b.load(t, db, sqlTable{name: "doc_labels", columns: []sqlColumn{text("doc_code"), text("label")}}, [][]any{{"d2", "one"}, {"c2", "two"}, {"c2", "three"}, {"d1", "none"}})
 		reqs := []filter.FacetRequest{{Field: "tags"}, {Field: "labels"}}
-		if b.engine != Memory {
-			typed := b.typed(t, db)
-			q, err := filter.BuildFacetQuery(schema, typed.dialect, "1=1", nil, reqs, filter.WithFacetRelationScope(filter.RelationScope{}))
-			require.NoError(t, err)
-			assert.Contains(t, q.SQL, `"docs"."id" AS __owner_pk, "docs"."code" AS __owner_pk_1`)
-		}
+		typed := b.typed(t, db)
+		q, err := filter.BuildFacetQuery(schema, typed.dialect, "1=1", nil, reqs, filter.WithFacetRelationScope(filter.RelationScope{}))
+		require.NoError(t, err)
+		assert.Contains(t, q.SQL, `"docs"."id" AS __owner_pk, "docs"."code" AS __owner_pk_1`)
 
 		got := bucketCounts(relationFacets(t, b, db, schema, reqs))
 		assert.Equal(t, map[string]int64{"red": 2}, got["tags"])
@@ -569,7 +543,6 @@ func buildFacetQueryRelationFacetTargetKeyOfSeveralColumns(t *testing.T, engine 
 			{"sqlite", filter.SQLiteDialect{}, `json_array(`, `GROUP BY (CAST("j"."warehouse_id" AS TEXT) COLLATE BINARY), (CAST("j"."sku" AS TEXT) COLLATE BINARY)`},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
-				b.sqlOnly(t, "asserts the facet statement's SQL")
 				q, err := build(tt.dialect)
 				require.NoError(t, err)
 				assert.Contains(t, q.SQL, tt.want)
@@ -593,8 +566,7 @@ func buildFacetQueryRelationFacetTargetKeyOfSeveralColumns(t *testing.T, engine 
 }
 
 // A list column's terms facet counts each distinct element once per row,
-// the rows holding it, as memory backends count it: a repeated element is
-// one row, an absent list none.
+// the rows holding it: a repeated element is one row, an absent list none.
 func buildFacetQueryRoundTripListElements(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
@@ -620,12 +592,7 @@ func buildFacetQueryRoundTripListElements(t *testing.T, engine Engine) {
 		}
 
 		schema.Fields["tags"].FacetSchema = &filter.FacetSchema{Type: filter.FacetTypeRange, Ranges: []filter.FacetRange{{Key: "0+", Min: new(float64(0))}}}
-		var err error
-		if b.engine == Memory {
-			_, err = storeOf(t, db).Facets(t.Context(), schema, nil, []filter.FacetRequest{{Field: "tags"}}, filter.RelationScope{})
-		} else {
-			_, err = filter.BuildFacetQuery(schema, b.dialect, "1=1", nil, []filter.FacetRequest{{Field: "tags"}})
-		}
+		_, err := filter.BuildFacetQuery(schema, b.dialect, "1=1", nil, []filter.FacetRequest{{Field: "tags"}})
 		require.Error(t, err, "a range facet over a list is refused")
 	})
 }

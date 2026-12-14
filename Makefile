@@ -6,7 +6,7 @@ NATIVE_MODULES := process state onepassword
 # quarry and its provider modules, which release together at one version;
 # quarry/internal/pgxconn is the pgx transport the PostgreSQL and CockroachDB
 # providers share.
-QUARRY_MODULES := quarry quarry/internal/pgxconn quarry/quarrypgx quarry/quarrycrdb quarry/quarrysql quarry/quarrymem
+QUARRY_MODULES := quarry quarry/internal/pgxconn quarry/quarrypgx quarry/quarrycrdb quarry/quarrysql
 # The modules whose integration tests run on CockroachDB, in its own CI job;
 # the rest run on SQLite and PostgreSQL.
 QUARRY_COCKROACH_MODULES := quarry/quarrycrdb
@@ -38,9 +38,6 @@ STATICCHECK := GOTOOLCHAIN=go1.27.4 go run honnef.co/go/tools/cmd/staticcheck@v0
 GOFIX := GOTOOLCHAIN=go1.27.4 go fix -embedlit=false -omitzero=false -stditerators=false
 GOFMT = $(shell GOTOOLCHAIN=go1.27.4 go env GOROOT)/bin/gofmt
 LINT_TOOLCHAIN ?= $(CURDIR)/tools/lint-toolchain
-# wazero runs the memory provider's tests as a WASI module. It is built for the
-# host: go test's -exec runs it with the GOOS and GOARCH of the test build.
-WAZERO := env -u GOOS -u GOARCH go run github.com/tetratelabs/wazero/cmd/wazero@v1.12.0
 # actionlint checks every workflow: its YAML, its expressions and the contexts
 # they read, reusable workflows' inputs, secrets and permissions, and runner
 # labels, the self-hosted ones from .github/actionlint.yaml. Its shellcheck and
@@ -118,7 +115,7 @@ LINT_TAGS := unit,integration
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
 ## the test cache cannot see: processes it starts, servers, files outside
 ## its module.
-test: test-native-unit test-native-integration test-jsonvalue test-gowalker test-config test-httpx-unit test-httpx-integration test-quarry-race-all test-quarry-wasip1 test-quarry-integration test-quarry-client test-quarry-sdk
+test: test-native-unit test-native-integration test-jsonvalue test-gowalker test-config test-httpx-unit test-httpx-integration test-quarry-race-all test-quarry-integration test-quarry-client test-quarry-sdk
 
 test-native-unit:
 	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),$(NATIVE_MODULES),unit)
@@ -148,7 +145,7 @@ test-httpx-unit:
 test-httpx-integration:
 	$(call scoped,go test $(RACE) -count=1,$(HTTPX_MODULES),integration)
 
-.PHONY: test-quarry-race test-quarry-race-all test-quarry-wasip1 lint-cookbook lint-workflows fix
+.PHONY: test-quarry-race test-quarry-race-all lint-cookbook lint-workflows fix
 
 ## test-quarry-unit: quarry unit tests, without the race detector.
 test-quarry-unit:
@@ -164,16 +161,6 @@ test-quarry-race:
 ## test-quarry-race-all: every quarry unit test under the race detector.
 test-quarry-race-all:
 	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),$(QUARRY_MODULES),unit)
-
-## test-quarry-wasip1: the memory provider's unit tests built for GOOS=wasip1
-## GOARCH=wasm and run under wazero with no directory preopened, so a test that
-## reaches the filesystem fails: the provider needs no filesystem and no driver.
-## wasm has no preemption, so a goroutine that spins hangs the run: go test
-## kills it a minute past -timeout.
-test-quarry-wasip1: export GOOS := wasip1
-test-quarry-wasip1: export GOARCH := wasm
-test-quarry-wasip1:
-	$(call scoped,go test -exec '$(WAZERO) run' $(UNIT_TEST_COUNT) -timeout=5m,quarry/quarrymem,unit)
 
 # SQLite always runs. Supply QUARRY_POSTGRES_DSN and QUARRY_POSTGIS_DSN for SQL parity.
 test-quarry-integration:
@@ -384,8 +371,8 @@ quarry-example-check: quarry-server-example-check quarry-sqlc-example-check
 ## catalogs (quarry-catalog-check) and OpenAPI client
 ## (quarry-openapi-client-check), then tidy, vet, go fix -diff, staticcheck,
 ## golangci-lint (every issue) and test it under race. Its tests, the
-## README's walkthrough among them, run on SQLite and the memory provider, and
-## on PostgreSQL and CockroachDB (quarry-example-check).
+## README's walkthrough among them, run on SQLite, and on PostgreSQL and
+## CockroachDB (quarry-example-check).
 quarry-server-example-check: quarry-catalog-check quarry-openapi-client-check
 	cd $(QUARRY_EXAMPLE) && GOWORK=off go mod tidy -diff && GOWORK=off go vet -tags=unit,integration ./... && GOWORK=off $(GOFIX) -diff -tags=unit,integration ./... && GOWORK=off $(STATICCHECK) -tags=unit,integration ./... && GOWORK=off $(GOLANGCI_LINT_EVERY) --build-tags=unit,integration ./... && GOWORK=off go test $(RACE) -tags=unit,integration -count=1 ./...
 

@@ -156,7 +156,7 @@ func forUpdateLocksTheRows(t *testing.T, engine Engine) {
 // another transaction's write of it until the first ends: a write of its
 // columns, and a change of its memberships alone, since the owner row is
 // the lock unit of its pairs. A row it read without ForUpdate holds
-// neither. (SQLite and memory hold every other writer off for a write
+// neither. (SQLite holds every other writer off for a write
 // transaction's life.)
 func forUpdateHoldsOtherWriters(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {

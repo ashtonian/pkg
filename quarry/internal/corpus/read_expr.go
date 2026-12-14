@@ -5,7 +5,6 @@ package corpus
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -22,30 +21,7 @@ import (
 )
 
 func readExpr(t *testing.T, engine Engine) {
-	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		if !b.supports(ComputedColumns) {
-			requireComputedRefused(t, b)
-			return
-		}
-		runReadExpr(t, b)
-	})
-}
-
-// requireComputedRefused holds the Memory engine to its refusal of
-// computed columns: it evaluates no SQL expression, so each resource that
-// reads one (ReadExpr) is refused as it is built, with the typed
-// capability error.
-func requireComputedRefused(t *testing.T, b sqlBackend) {
-	t.Helper()
-	p, _ := b.open(t)
-	_, groups := quarry.New[quarrytest.AccessGroup](p, "access_groups", quarry.TenantColumn("tenant_id"), quarry.ReadExpr("size", quarry.SQL(quarrytest.GroupSizeExpr)))
-	_, accounts := quarry.New[quarrytest.ComputedAccount](p, "accounts", quarry.TenantColumn("tenant_id"), quarry.ReadExpr("member_count", quarry.SQL(quarrytest.MemberCountExpr)))
-	for _, err := range []error{groups, accounts} {
-		require.ErrorIs(t, err, quarry.ErrUnsupported)
-		unsupported, ok := errors.AsType[*quarry.UnsupportedError](err)
-		require.True(t, ok, "%v", err)
-		assert.Equal(t, "computed columns", unsupported.Capability)
-	}
+	runOn(t, engine, runReadExpr)
 }
 
 // runReadExpr serves the computed resources on b: SQLite and PostgreSQL
@@ -258,10 +234,6 @@ func keysOf[T any](t *testing.T, db *sql.DB, r *quarry.Resource[T], filterJSON s
 // table lacks.
 func readExprRelationIncludesCompileTheTargetsPolicy(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		if !b.supports(ComputedColumns) {
-			requireComputedRefused(t, b)
-			return
-		}
 		scope := quarry.Scope{Tenant: "t1", Related: map[string]*filter.PolicyConstraints{
 			"accounts": {Constraints: []*filter.PolicyConstraint{{Field: "member_count", Operator: filter.OpGte, Value: 1}}},
 		}}
@@ -297,10 +269,6 @@ func readExprRelationIncludesCompileTheTargetsPolicy(t *testing.T, engine Engine
 // application's transaction, whose statements every engine reports.
 func readExprUpdateRereadsAfterRelationChanges(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		if !b.supports(ComputedColumns) {
-			requireComputedRefused(t, b)
-			return
-		}
 		provider, db := b.open(t)
 		dbtest.Exec(t, db, quarrytest.ComputedAccountFixture()...)
 		_, accounts, _, _ := quarrytest.NewComputedResources(t, provider)

@@ -4,7 +4,6 @@
   "quarry/quarrycrdb": "0.26.1",
   "quarry/internal/pgxconn": "0.26.1",
   "quarry/quarrysql": "0.26.1",
-  "quarry/quarrymem": "0.26.1",
   "quarry/client": "0.26.1",
   "quarry/client/quarryclient": "0.26.1",
   "config": "0.14.1",

@@ -43,22 +43,6 @@ func execFixture(timestamp string) []string {
 	return stmts
 }
 
-// loadExecRows writes execFixture's rows to the Memory engine's store,
-// whose resources declared the tables. A memory table holds no CHECK
-// constraint.
-func loadExecRows(t *testing.T, db *sql.DB) {
-	t.Helper()
-	store := storeOf(t, db)
-	gone := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	require.NoError(t, store.Put(t.Context(), "exec_items",
-		map[string]any{"id": "e1", "tenant_id": "t1", "name": "one", "version": int64(1)},
-		map[string]any{"id": "e2", "tenant_id": "t1", "name": "two", "version": int64(1)},
-		map[string]any{"id": "e3", "tenant_id": "t1", "name": "gone", "version": int64(1), "deleted_at": gone},
-		map[string]any{"id": "f1", "tenant_id": "t2", "name": "other", "version": int64(1)},
-	))
-	require.NoError(t, store.Put(t.Context(), "exec_tags", map[string]any{"item_id": "e1", "tag_id": "red", "tenant_id": "t1"}))
-}
-
 // loadExecDocs loads exec_docs: d1, named "one", holds a document execDoc
 // cannot decode.
 func loadExecDocs(t *testing.T, b sqlBackend, db *sql.DB) {
@@ -93,44 +77,22 @@ type execFailure struct {
 }
 
 // execFailureOf is the executor contract's failing update on r's database
-// db: on a SQL engine, e1's rename with a membership write exec_tags'
-// CHECK constraint refuses, which fails the relations statement; on the
-// Memory engine, which holds no constraint, the rename of exec_docs' d1,
-// whose stored document fails to scan as the changed row is read.
+// db: e1's rename with a membership write exec_tags' CHECK constraint
+// refuses, which fails the relations statement.
 func execFailureOf(t *testing.T, b sqlBackend, r *quarry.Resource[quarrytest.ExecItem], db *sql.DB) execFailure {
 	t.Helper()
-	if b.engine != Memory {
-		renaming, err := r.ParseMergePatch([]byte(`{"name":"renamed","tags":["forbidden"]}`))
-		require.NoError(t, err)
-		failure := execFailure{
-			run: func(t *testing.T, tx *quarry.Tx) error {
-				scoped, err := r.In(tx)
-				require.NoError(t, err)
-				_, err = scoped.Update(t.Context(), renaming, quarry.ByID("e1"), execScope(), quarry.Increment("version"))
-				return err
-			},
-			statement: "relations",
-			name: func(t *testing.T) string {
-				name := columnOf(t, b, db, "exec_items", "name", "id", "e1")[0]
-				return name
-			},
-		}
-		return failure
-	}
-	docs := quarry.MustNew[execDoc](r.Provider(), "exec_docs")
-	loadExecDocs(t, b, db)
-	renaming, err := docs.ParseMergePatch([]byte(`{"name":"renamed"}`))
+	renaming, err := r.ParseMergePatch([]byte(`{"name":"renamed","tags":["forbidden"]}`))
 	require.NoError(t, err)
 	failure := execFailure{
 		run: func(t *testing.T, tx *quarry.Tx) error {
-			scoped, err := docs.In(tx)
+			scoped, err := r.In(tx)
 			require.NoError(t, err)
-			_, err = scoped.Update(t.Context(), renaming, quarry.ByID("d1"), quarry.Scope{})
+			_, err = scoped.Update(t.Context(), renaming, quarry.ByID("e1"), execScope(), quarry.Increment("version"))
 			return err
 		},
-		statement: "owner",
+		statement: "relations",
 		name: func(t *testing.T) string {
-			name := columnOf(t, b, db, "exec_docs", "name", "id", "d1")[0]
+			name := columnOf(t, b, db, "exec_items", "name", "id", "e1")[0]
 			return name
 		},
 	}
@@ -190,22 +152,12 @@ func execPanics(p *quarry.Provider) *quarry.Resource[execPanicItem] {
 	return panics
 }
 
-// callerTx runs fn in a transaction of the application's own: on a SQL
-// engine, on one of db's connections, as the engine's provider takes one
-// (Engine.CallerTx); on the Memory engine, one its store begins
-// (Store.Begin). x reads and writes in that transaction beside the
-// resources fn runs there. The transaction is rolled back after fn unless
-// fn settled it.
+// callerTx runs fn in a transaction of the application's own, on one of
+// db's connections, as the engine's provider takes one (Engine.CallerTx).
+// x reads and writes in that transaction beside the resources fn runs
+// there. The transaction is rolled back after fn unless fn settled it.
 func callerTx(t *testing.T, b sqlBackend, db *sql.DB, fn func(tx *quarry.Tx, x inTx)) {
 	t.Helper()
-	if b.engine == Memory {
-		txn, err := storeOf(t, db).Begin(t.Context())
-		require.NoError(t, err)
-		tx := txn.Tx()
-		defer func() { require.NoError(t, tx.Rollback(t.Context())) }()
-		fn(tx, inTx{t: t, store: txn})
-		return
-	}
 	conn, err := db.Conn(t.Context())
 	require.NoError(t, err)
 	defer func() { require.NoError(t, conn.Close()) }()
@@ -217,57 +169,27 @@ func callerTx(t *testing.T, b sqlBackend, db *sql.DB, fn func(tx *quarry.Tx, x i
 }
 
 // inTx is what a case reads and writes in the application's own
-// transaction beside the resources it runs there: on a SQL engine through
-// the statements it sends there, on the Memory engine through the store's
-// transaction.
+// transaction beside the resources it runs there, through the statements
+// it sends there.
 type inTx struct {
 	t     *testing.T
 	query func(stmt string) ([]string, error)
-	store StoreTx
 }
 
 // values is column, as text, of each of table's rows whose by column holds
-// key, in text order, read under ctx on the Memory engine; a SQL engine
-// reads it with the statements the transaction runs under its own.
-func (x inTx) values(ctx context.Context, table, column, by, key string) []string {
+// key, in text order.
+func (x inTx) values(table, column, by, key string) []string {
 	x.t.Helper()
-	if x.store == nil {
-		values := x.run("SELECT " + column + " FROM " + table + " WHERE " + by + " = '" + key + "' ORDER BY " + column)
-		return values
-	}
-	rows, err := x.store.Rows(ctx, table)
-	require.NoError(x.t, err)
-	var out []string
-	for _, row := range rows {
-		s := fmt.Sprint(row[by])
-		if s == key {
-			out = append(out, fmt.Sprint(row[column]))
-		}
-	}
-	slices.Sort(out)
-	return out
+	values := x.run("SELECT " + column + " FROM " + table + " WHERE " + by + " = '" + key + "' ORDER BY " + column)
+	return values
 }
 
 // set writes value to column of table's row id, as the application's own
-// write, under ctx on the Memory engine, and returns the ids of the rows it
-// wrote.
-func (x inTx) set(ctx context.Context, table, column, id, value string) []string {
+// write, and returns the ids of the rows it wrote.
+func (x inTx) set(table, column, id, value string) []string {
 	x.t.Helper()
-	if x.store == nil {
-		values := x.run("UPDATE " + table + " SET " + column + " = '" + value + "' WHERE id = '" + id + "' RETURNING id")
-		return values
-	}
-	rows, err := x.store.Rows(ctx, table)
-	require.NoError(x.t, err)
-	for _, row := range rows {
-		if row["id"] == id {
-			row[column] = value
-			require.NoError(x.t, x.store.Put(ctx, table, row))
-			written := []string{id}
-			return written
-		}
-	}
-	return nil
+	written := x.run("UPDATE " + table + " SET " + column + " = '" + value + "' WHERE id = '" + id + "' RETURNING id")
+	return written
 }
 
 func (x inTx) run(stmt string) []string {
@@ -337,11 +259,6 @@ func executorContract(t *testing.T, engine Engine) {
 func openExec(t *testing.T, b sqlBackend) (*quarry.Resource[quarrytest.ExecItem], *sql.DB) {
 	t.Helper()
 	p, db := b.open(t)
-	if b.engine == Memory {
-		r := quarrytest.ExecItems(p)
-		loadExecRows(t, db)
-		return r, db
-	}
 	dbtest.Exec(t, db, execFixture(b.columnType(core.TypeInfo{Type: core.FieldTypeTimestamp}))...)
 	r := quarrytest.ExecItems(p)
 	require.NoError(t, p.Check(t.Context()), "the contract's resource agrees with the catalog")
@@ -387,17 +304,6 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 	// or deletion.
 	stored := func(t *testing.T, r *quarry.Resource[quarrytest.ExecItem], db *sql.DB, id string) quarrytest.ExecItem {
 		t.Helper()
-		if b.engine == Memory {
-			var got []quarrytest.ExecItem
-			for _, row := range b.tableRows(t, db, "exec_items", "id", "tenant_id", "name", "version") {
-				if row[0] == id {
-					got = append(got, quarrytest.ExecItem{ID: id, TenantID: columnText(t, row[1]), Name: columnText(t, row[2]), Version: asInt64(t, row[3])})
-				}
-			}
-			require.Len(t, got, 1)
-			stored := got[0]
-			return stored
-		}
 		got := quarrytest.ResourceRows(t, r, quarry.Statement{
 			SQL:  `SELECT ` + quarrytest.JoinColumns(r.Columns()) + ` FROM "exec_items" WHERE "exec_items"."id" = ` + d.Placeholder(1),
 			Args: []any{id},
@@ -462,7 +368,6 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 	}
 
 	t.Run("a membership change that fails undoes the row change", func(t *testing.T) {
-		b.sqlOnly(t, "refuses a membership write by a CHECK constraint; a memory relation write fails only past MaxRows (quarrymem's ErrRowLimit tests)")
 		r, db := setup(t)
 		res, err := update(t.Context(), t, r, `{"name":"renamed","tags":["forbidden"]}`, quarry.ByID("e1"))
 		assert.Equal(t, "relations", statementOf(t, err), "every provider names the statement that failed")
@@ -475,7 +380,6 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 	// statement, and a list's include over a dropped junction table, or its
 	// expansion of a dropped table's rows, once the page has read.
 	t.Run("a statement that fails is named", func(t *testing.T) {
-		b.sqlOnly(t, "fails statements on tables dropped after the check, where a memory resource declares its own")
 		r, db := setup(t)
 		on := func(table string) *quarry.Resource[execMissing] {
 			resource := quarry.MustNew[execMissing](r.Provider(), table, quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
@@ -571,13 +475,13 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 	t.Run("in the caller's transaction an update commits with the caller's own statements", func(t *testing.T) {
 		r, db := setup(t)
 		callerTx(t, b, db, func(tx *quarry.Tx, x inTx) {
-			assert.Equal(t, []string{"e2"}, x.set(t.Context(), "exec_items", "name", "e2", "by the application"))
+			assert.Equal(t, []string{"e2"}, x.set("exec_items", "name", "e2", "by the application"))
 			scoped, err := r.In(tx)
 			require.NoError(t, err)
 			res, err := update(t.Context(), t, scoped, `{"name":"renamed","tags":["blue"]}`, quarry.ByID("e1"))
 			require.NoError(t, err)
 			assert.Equal(t, []string{"e1"}, sortedIDs(res.Changed, execItemID))
-			assert.Equal(t, []string{"renamed"}, x.values(t.Context(), "exec_items", "name", "id", "e1"), "the update is visible in the transaction")
+			assert.Equal(t, []string{"renamed"}, x.values("exec_items", "name", "id", "e1"), "the update is visible in the transaction")
 			require.NoError(t, tx.Commit(t.Context()))
 		})
 		assert.Equal(t, "renamed", stored(t, r, db, "e1").Name)
@@ -656,7 +560,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 			require.NoError(t, err)
 			_, err = scoped.Update(t.Context(), renaming, quarry.ByID("d1"), quarry.Scope{})
 			assert.Equal(t, "owner", statementOf(t, err))
-			assert.Equal(t, []string{"one"}, x.values(t.Context(), "exec_docs", "name", "id", "d1"), "the caller's transaction is usable and keeps nothing")
+			assert.Equal(t, []string{"one"}, x.values("exec_docs", "name", "id", "d1"), "the caller's transaction is usable and keeps nothing")
 		})
 	})
 
@@ -664,7 +568,6 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 	// transaction, which stays usable; one that ends once every statement has
 	// run leaves the update finished and reported so.
 	t.Run("a cancellation in the caller's transaction is reported as what it left", func(t *testing.T) {
-		b.sqlOnly(t, "cancels as a statement hook sees each SQL statement sent (dbtest.OnStatement)")
 		for _, tc := range []struct {
 			name    string
 			trigger string
@@ -687,11 +590,8 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 					scoped, err := r.In(tx)
 					require.NoError(t, err)
 					_, err = scoped.Update(ctx, renaming, quarry.ByID("e1"), execScope())
-					// The update's context is cancelled: what it left is read without
-					// its cancellation.
-					read := context.WithoutCancel(ctx)
-					name := x.values(read, "exec_items", "name", "id", "e1")
-					tags := x.values(read, "exec_tags", "tag_id", "item_id", "e1")
+					name := x.values("exec_items", "name", "id", "e1")
+					tags := x.values("exec_tags", "tag_id", "item_id", "e1")
 					if tc.applied {
 						require.NoError(t, err)
 						assert.Equal(t, []string{"renamed"}, name)
@@ -712,7 +612,6 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 	// provider begins take no deadline, so the savepoint path is the one
 	// every provider shows.
 	t.Run("each statement that settles the update runs under the settle timeout", func(t *testing.T) {
-		b.sqlOnly(t, "times the SQL statements that settle an update (the savepoint's release)")
 		const bound = time.Hour
 		p, db := b.openSettling(t, bound)
 		dbtest.Exec(t, db, execFixture(timestamp)...)
@@ -773,20 +672,15 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 		// write would wait for it.
 		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
-		if b.engine == Memory {
-			rows := storeRows(t, execPanicTable(), [][]any{execPanicRow()})
-			require.NoError(t, storeOf(t, db).Put(ctx, "exec_panics", rows...), "nothing holds the writer")
-		} else {
-			_, err = db.ExecContext(ctx, `UPDATE exec_panics SET name = name WHERE id = 'p1'`)
-			require.NoError(t, err, "nothing holds the connection or the row")
-		}
+		_, err = db.ExecContext(ctx, `UPDATE exec_panics SET name = name WHERE id = 'p1'`)
+		require.NoError(t, err, "nothing holds the connection or the row")
 		assert.Equal(t, []string{"one"}, columnOf(t, b, db, "exec_panics", "name", "id", "p1"))
 
 		callerTx(t, b, db, func(tx *quarry.Tx, x inTx) {
 			scoped, err := panics.In(tx)
 			require.NoError(t, err)
 			assert.PanicsWithValue(t, execPanicked, updating(scoped))
-			assert.Equal(t, []string{"one"}, x.values(t.Context(), "exec_panics", "name", "id", "p1"), "the caller's transaction is usable and keeps nothing")
+			assert.Equal(t, []string{"one"}, x.values("exec_panics", "name", "id", "p1"), "the caller's transaction is usable and keeps nothing")
 		})
 	})
 
@@ -802,7 +696,7 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 	// do not ensure.
 	t.Run("updates naming the same rows in opposite orders do not deadlock", func(t *testing.T) {
 		if b.engine != Postgres {
-			t.Skip("only PostgreSQL locks rows: SQLite's write transactions and the memory engine's writer serialize")
+			t.Skip("only PostgreSQL locks rows: SQLite's write transactions serialize")
 		}
 		for _, tc := range []struct {
 			name string

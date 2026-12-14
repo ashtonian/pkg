@@ -79,13 +79,6 @@ func buildGetDescribesWhatRuns(t *testing.T, engine Engine) {
 		t1 := execScope()
 		e1 := quarry.Key{"e1"}
 		recorder.take(t)
-		if !b.supports(SQLBuilders) {
-			_, err := r.BuildGet(nil, []quarry.Key{e1}, t1)
-			require.ErrorIs(t, err, quarry.ErrUnsupported)
-			_, err = r.BuildExists(e1, t1)
-			require.ErrorIs(t, err, quarry.ErrUnsupported)
-			return
-		}
 		statements := &sentStatements{}
 		ctx := dbtest.OnStatement(t.Context(), statements.record)
 		req, err := r.ParseGet(url.Values{filter.ParamInclude: {"tags"}})
@@ -170,11 +163,6 @@ func buildReplaceDescribesWhatRuns(t *testing.T, engine Engine) {
 			return req
 		}
 		recorder.take(t)
-		if !b.supports(SQLBuilders) {
-			_, err := r.BuildReplace(t.Context(), parsed(t, `{"name":"x"}`), e1, t1)
-			require.ErrorIs(t, err, quarry.ErrUnsupported)
-			return
-		}
 		statements := &sentStatements{}
 		ctx := dbtest.OnStatement(t.Context(), statements.record)
 		for _, tc := range []struct {

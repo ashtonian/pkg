@@ -10,7 +10,6 @@ import (
 	"math"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -186,8 +185,7 @@ type codedItem struct {
 // default collation and walks the list by the declared codec, forwards and
 // backwards at every page size, holding each walk to the order the cursor
 // comparator gives the codes (filter.CompareKeyValues): code points, not
-// the collation the column's own ORDER BY follows. The Memory engine walks
-// the codec's resource.
+// the collation the column's own ORDER BY follows.
 func runCodedWalks(t *testing.T, b sqlBackend) {
 	// Codes whose code-point order (A B a b z é) is not a collation's
 	// (a A b B é z).
@@ -197,7 +195,7 @@ func runCodedWalks(t *testing.T, b sqlBackend) {
 	code := sorts.Fields["code"]
 	require.Equal(t, core.FieldTypeString, code.DataType, "the codec sorts as the string it declares")
 	table := code.Table
-	p, db := b.open(t)
+	_, db := b.open(t)
 	ids := make([]int64, len(codedSeeds))
 	rows := make([][]any, len(codedSeeds))
 	for i, s := range codedSeeds {
@@ -222,15 +220,10 @@ func runCodedWalks(t *testing.T, b sqlBackend) {
 		Fields: map[string]*filter.FieldSchema{},
 	}
 	id := func(r codedItem) int64 { return r.ID }
-	var w listWalk[codedItem]
-	if b.engine == Memory {
-		w = resourceWalk(quarry.MustNew[codedItem](p, table, quarry.PageSize(1, len(codedSeeds))), id)
-	} else {
-		w = queryWalk(mustListQuery(t, schema, sorts, b.dialect), func(t *testing.T, res *filter.ListResult) []codedItem {
-			query := queryCoded(t, db, table, res)
-			return query
-		}, id)
-	}
+	w := queryWalk(mustListQuery(t, schema, sorts, b.dialect), func(t *testing.T, res *filter.ListResult) []codedItem {
+		query := queryCoded(t, db, table, res)
+		return query
+	}, id)
 	w.check(t, "code", want)
 	descending := slices.Clone(want)
 	slices.Reverse(descending)
@@ -688,11 +681,9 @@ func sqliteMeasureOrder() []int64 {
 	return order
 }
 
-// measureDB is a database a document column's float path pages on: b's,
-// with p the provider on it.
+// measureDB is a database a document column's float path pages on: b's.
 type measureDB struct {
 	b       sqlBackend
-	p       *quarry.Provider
 	db      *sql.DB
 	dialect filter.Dialect
 }
@@ -701,56 +692,26 @@ type measureDB struct {
 // declared as b declares a document.
 func measuresOn(t *testing.T, b sqlBackend) measureDB {
 	t.Helper()
-	p, db := b.open(t)
-	m := measureDB{b: b, p: p, db: db, dialect: b.dialect}
+	_, db := b.open(t)
+	m := measureDB{b: b, db: db, dialect: b.dialect}
 	return m
 }
 
-// measureItem is a measure as a resource lists it, its doc's paths
-// measureSchema's: the Memory engine, which compiles no list, walks it.
-type measureItem struct {
-	ID  int64           `json:"id"  db:"id"`
-	Doc json.RawMessage `json:"doc" db:"doc" paths:"n:float:filter+sort+facet;ns:[]float:filter+facet"`
-}
-
-// measureWalk walks the stored measures by the float path n, whose sort
-// is named n on a SQL engine and doc.n on the Memory engine's resource.
-func measureWalk(t *testing.T, m measureDB) (w listWalk[quarrytest.MeasureRow], n string) {
+// measureWalk walks the stored measures by the float path n.
+func measureWalk(t *testing.T, m measureDB) listWalk[quarrytest.MeasureRow] {
 	t.Helper()
 	id := func(r quarrytest.MeasureRow) int64 { return r.ID }
-	if m.b.engine != Memory {
-		lq := mustListQuery(t, measureSchema(), quarrytest.MeasureSorts(), m.dialect)
-		w = queryWalk(lq, func(t *testing.T, res *filter.ListResult) []quarrytest.MeasureRow {
-			query := queryMeasures(t, m.db, res)
-			return query
-		}, id)
-		return w, "n"
-	}
-	items := resourceWalk(quarry.MustNew[measureItem](m.p, "measures", quarry.PageSize(1, len(quarrytest.MeasureSeeds()))),
-		func(r measureItem) int64 { return r.ID })
-	page := func(t *testing.T, sort string, limit int, cursor string) *filter.Page[quarrytest.MeasureRow] {
-		t.Helper()
-		p := items.page(t, sort, limit, cursor)
-		rows := make([]quarrytest.MeasureRow, len(p.Items))
-		for i, it := range p.Items {
-			rows[i] = quarrytest.MeasureRow{ID: it.ID, Doc: string(it.Doc)}
-		}
-		measured := &filter.Page[quarrytest.MeasureRow]{Items: rows, PageInfo: p.PageInfo}
-		return measured
-	}
-	walk := listWalk[quarrytest.MeasureRow]{page: page, id: id}
-	return walk, "doc.n"
+	lq := mustListQuery(t, measureSchema(), quarrytest.MeasureSorts(), m.dialect)
+	w := queryWalk(lq, func(t *testing.T, res *filter.ListResult) []quarrytest.MeasureRow {
+		query := queryMeasures(t, m.db, res)
+		return query
+	}, id)
+	return w
 }
 
-// storedMeasures are the measures as the database reads them back: the
-// seeds as the Memory engine, which reads nothing back outside a list,
-// was given them.
+// storedMeasures are the measures as the database reads them back.
 func storedMeasures(t *testing.T, m measureDB) []quarrytest.MeasureRow {
 	t.Helper()
-	if m.b.engine == Memory {
-		measures := quarrytest.MeasureSeeds()
-		return measures
-	}
 	measures := queryMeasures(t, m.db, &filter.ListResult{Fragment: "ORDER BY measures.id"})
 	return measures
 }
@@ -762,11 +723,11 @@ func storedMeasures(t *testing.T, m measureDB) []quarrytest.MeasureRow {
 func runPathNumberWalks(t *testing.T, m measureDB, want []int64) {
 	t.Helper()
 	storeMeasures(t, m)
-	w, n := measureWalk(t, m)
-	w.check(t, n, want)
+	w := measureWalk(t, m)
+	w.check(t, "n", want)
 	descending := slices.Clone(want)
 	slices.Reverse(descending)
-	w.check(t, "-"+n, descending)
+	w.check(t, "-n", descending)
 }
 
 // storeMeasures stores the seeds in a measures table.
@@ -816,8 +777,7 @@ func queryMeasures(t *testing.T, db *sql.DB, res *filter.ListResult) []quarrytes
 }
 
 // runPathNumberFilters holds filter.Evaluate to the database over the
-// seeds: each filter is True on exactly the rows its statement selects, or
-// on the Memory engine its list.
+// seeds: each filter is True on exactly the rows its statement selects.
 func runPathNumberFilters(t *testing.T, m measureDB, filters []string) {
 	t.Helper()
 	storeMeasures(t, m)
@@ -847,17 +807,6 @@ func runPathNumberFilters(t *testing.T, m measureDB, filters []string) {
 func selectedMeasures(t *testing.T, m measureDB, schema *filter.ResourceSchema, ast *filter.FilterAST) []int64 {
 	t.Helper()
 	var selected []int64
-	if m.b.engine == Memory {
-		ids, err := m.b.filterIDs(t, m.db, schema)(t, filter.NewParsedFilter(ast))
-		require.NoError(t, err)
-		for _, id := range ids {
-			n, err := strconv.ParseInt(id, 10, 64)
-			require.NoError(t, err)
-			selected = append(selected, n)
-		}
-		slices.Sort(selected)
-		return selected
-	}
 	lq := mustListQuery(t, schema, quarrytest.MeasureSorts(), m.dialect)
 	res, err := lq.Build(filter.ListFilterAST(ast), filter.ListLimit(len(quarrytest.MeasureSeeds())))
 	require.NoError(t, err)
@@ -868,7 +817,7 @@ func selectedMeasures(t *testing.T, m measureDB, schema *filter.ResourceSchema, 
 }
 
 // runPathNumberFacets holds the terms facets of n and ns to the statement's
-// count, or the Memory engine's, and to Go's count of the rows the database
+// count, and to Go's count of the rows the database
 // reads back (filter.FacetKeys, filter.FacetBuckets): a member beyond the
 // bound is in no bucket.
 func runPathNumberFacets(t *testing.T, m measureDB) {
@@ -949,12 +898,11 @@ func visitTable() sqlTable {
 // runNullableWrappers holds a database and Evaluate to one meaning of a
 // wrapper column: a range compares its value, $null its NULL, a sort orders
 // NULL greatest and a keyset walk visits every row once, and the soft-delete
-// floor admits exactly the rows whose deleted_at is NULL. A SQL engine runs
-// the list statements ListQuery compiles; the Memory engine lists the
-// visits' resource.
+// floor admits exactly the rows whose deleted_at is NULL, through the list
+// statements ListQuery compiles.
 func runNullableWrappers(t *testing.T, b sqlBackend) {
 	t.Helper()
-	p, db := b.open(t)
+	_, db := b.open(t)
 	visits := seededVisits()
 	b.load(t, db, visitTable(), recordRows(t, visitTable(), visits))
 
@@ -969,7 +917,7 @@ func runNullableWrappers(t *testing.T, b sqlBackend) {
 	assert.Equal(t, reflect.Int64, ss.Fields["score"].NumberKind, "a sort key ranges as its value's kind")
 	assert.True(t, ss.Fields["score"].Nullable)
 	floor := filter.ComposeConstraints(filter.RepositoryScope{DeleteColumn: "deleted_at"}, nil, nil)
-	list := visitLists(t, b, p, db, fs, ss, len(visits))
+	list := visitLists(t, b, db, fs, ss)
 
 	t.Run("filters", func(t *testing.T) {
 		for _, tt := range []struct {
@@ -1040,22 +988,10 @@ func runNullableWrappers(t *testing.T, b sqlBackend) {
 // limit after cursor (from the start without one).
 type visitList func(t *testing.T, filter string, policy *filter.PolicyConstraints, sort string, limit int, cursor string) *filter.Page[visit]
 
-// visitLists lists the visits on db: through the statements ListQuery
-// compiles of fs and ss on a SQL engine, through a resource of visit on
-// p, at most rows a page, on the Memory engine.
-func visitLists(t *testing.T, b sqlBackend, p *quarry.Provider, db *sql.DB, fs *filter.ResourceSchema, ss *filter.SortSchema, rows int) visitList {
+// visitLists lists the visits on db through the statements ListQuery
+// compiles of fs and ss.
+func visitLists(t *testing.T, b sqlBackend, db *sql.DB, fs *filter.ResourceSchema, ss *filter.SortSchema) visitList {
 	t.Helper()
-	if b.engine == Memory {
-		visits := quarry.MustNew[visit](p, "visits", quarry.PageSize(1, rows))
-		lists := func(t *testing.T, f string, policy *filter.PolicyConstraints, sort string, limit int, cursor string) *filter.Page[visit] {
-			t.Helper()
-			req, err := visits.ParseListInput(quarry.ListInput{Filter: f, Sort: sort, PageSize: limit, Cursor: cursor})
-			require.NoError(t, err)
-			lists := listPage(t, visits, req, quarry.Scope{Policy: policy})
-			return lists
-		}
-		return lists
-	}
 	lq := mustListQuery(t, fs, ss, b.dialect)
 	lists := func(t *testing.T, f string, policy *filter.PolicyConstraints, sort string, limit int, cursor string) *filter.Page[visit] {
 		t.Helper()

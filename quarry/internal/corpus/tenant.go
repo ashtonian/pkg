@@ -44,7 +44,6 @@ func runTenantKeyGraph(t *testing.T, b sqlBackend) {
 		text := column[string](name).required()
 		return text
 	}
-	untenanted := func(d quarrytest.UntenantedDevice) int { return d.ID }
 
 	t.Run("an owner without a tenant binds a depth-two integer column and its pair tables", func(t *testing.T) {
 		p, db := setup(t,
@@ -71,10 +70,10 @@ func runTenantKeyGraph(t *testing.T, b sqlBackend) {
 		bound := quarrytest.BindModel(t, model, p)
 		devices := quarry.Of(bound, devicesDef)
 
-		assert.Equal(t, []int{1}, tenantIDs(t, b, db, devices, quarrytest.DepthTwoFilter, "1", untenanted))
-		assert.Equal(t, []int{1, 2}, tenantIDs(t, b, db, devices, quarrytest.DepthTwoFilter, "2", untenanted), "tenant 2's error log on device 1's command is tenant 2's")
-		assert.Equal(t, []int{1}, tenantIDs(t, b, db, devices, `{"tags":20}`, "1", untenanted))
-		assert.Equal(t, []int{2}, tenantIDs(t, b, db, devices, `{"tags":20}`, "2", untenanted))
+		assert.Equal(t, []int{1}, tenantIDs(t, db, devices, quarrytest.DepthTwoFilter, "1"))
+		assert.Equal(t, []int{1, 2}, tenantIDs(t, db, devices, quarrytest.DepthTwoFilter, "2"), "tenant 2's error log on device 1's command is tenant 2's")
+		assert.Equal(t, []int{1}, tenantIDs(t, db, devices, `{"tags":20}`, "1"))
+		assert.Equal(t, []int{2}, tenantIDs(t, db, devices, `{"tags":20}`, "2"))
 	})
 
 	t.Run("integer columns of different widths bind the tenant both hold", func(t *testing.T) {
@@ -89,15 +88,7 @@ func runTenantKeyGraph(t *testing.T, b sqlBackend) {
 		bound := quarrytest.BindModel(t, model, p)
 		devices := quarry.Of(bound, devicesDef)
 
-		graphID := func(d quarrytest.GraphDevice[int64]) int { return d.ID }
-		assert.Equal(t, []int{1}, tenantIDs(t, b, db, devices, `{"commands":{"$some":{"status":"sent"}}}`, "1", graphID))
-		if b.engine == Memory {
-			req, err := devices.ParseListInput(quarry.ListInput{})
-			require.NoError(t, err)
-			_, err = devices.List(t.Context(), req, quarry.Scope{Tenant: "3000000000"})
-			assert.ErrorIs(t, err, quarry.ErrTenantInvalid, "commands.tenant_id cannot hold it")
-			return
-		}
+		assert.Equal(t, []int{1}, tenantIDs(t, db, devices, `{"commands":{"$some":{"status":"sent"}}}`, "1"))
 		quarrytest.Checked(t, devices.Provider())
 		_, err := devices.BuildList(nil, quarry.Scope{Tenant: "3000000000"})
 		assert.ErrorIs(t, err, quarry.ErrTenantInvalid, "commands.tenant_id cannot hold it")
@@ -117,9 +108,8 @@ func runTenantKeyGraph(t *testing.T, b sqlBackend) {
 		devices := quarry.Of(bound, devicesDef)
 
 		upper := strings.ToUpper(tenant1)
-		graphID := func(d quarrytest.GraphDevice[uuid.UUID]) int { return d.ID }
-		assert.Equal(t, []int{1}, tenantIDs(t, b, db, devices, `{"commands":{"$some":{"status":"sent"}}}`, upper, graphID))
-		assert.Equal(t, []int{2}, tenantIDs(t, b, db, devices, `{"commands":{"$none":{"status":"sent"}}}`, upper, graphID),
+		assert.Equal(t, []int{1}, tenantIDs(t, db, devices, `{"commands":{"$some":{"status":"sent"}}}`, upper))
+		assert.Equal(t, []int{2}, tenantIDs(t, db, devices, `{"commands":{"$none":{"status":"sent"}}}`, upper),
 			"tenant 2's command on device 2 is not tenant 1's")
 	})
 }
@@ -130,17 +120,12 @@ type fixtureTable struct {
 	rows  [][]any
 }
 
-// tenantIDs is the ids of the rows r lists for filterJSON in tenant, each
-// read by id: on the Memory engine, its page's items; on a SQL engine, the
+// tenantIDs is the ids of the rows r lists for filterJSON in tenant: the
 // rows of BuildList's page statement, whose first column is the id.
-func tenantIDs[T any](t *testing.T, b sqlBackend, db *sql.DB, r *quarry.Resource[T], filterJSON, tenant string, id func(T) int) []int {
+func tenantIDs[T any](t *testing.T, db *sql.DB, r *quarry.Resource[T], filterJSON, tenant string) []int {
 	t.Helper()
 	req, err := r.ParseListInput(quarry.ListInput{Filter: filterJSON})
 	require.NoError(t, err)
-	if b.engine == Memory {
-		iDs := quarrytest.ItemIDs(listPage(t, r, req, quarry.Scope{Tenant: tenant}).Items, id)
-		return iDs
-	}
 	quarrytest.Checked(t, r.Provider())
 	plan, err := r.BuildList(req, quarry.Scope{Tenant: tenant})
 	require.NoError(t, err)

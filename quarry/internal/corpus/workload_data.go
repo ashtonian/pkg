@@ -276,16 +276,12 @@ func wlIndexes(engine Kind) []string {
 }
 
 // wlSeed creates the catalog's tables and indexes on b, writes every row
-// and gathers the statistics each planner reads. On the Memory engine the
-// resources have declared their tables, and the pair table is declared to
-// the store.
+// and gathers the statistics each planner reads.
 func wlSeed(t testing.TB, b sqlBackend, db *sql.DB) {
 	t.Helper()
 	productTable, supplierTable, tagTable, pairTable := wlTables()
 	b.create(t, db, productTable, supplierTable, tagTable, pairTable)
-	if b.engine != Memory {
-		dbtest.Exec(t, db, wlIndexes(b.engine)...)
-	}
+	dbtest.Exec(t, db, wlIndexes(b.engine)...)
 
 	var suppliers, tags [][]any
 	countries := wlCountries()
@@ -322,13 +318,9 @@ func wlSeed(t testing.TB, b sqlBackend, db *sql.DB) {
 }
 
 // insertMany writes rows into table as insert does, wlInsertRowsAtOnce
-// rows a statement on a SQL engine.
+// rows a statement.
 func (b sqlBackend) insertMany(t testing.TB, db *sql.DB, table sqlTable, rows [][]any) {
 	t.Helper()
-	if b.engine == Memory {
-		b.insert(t, db, table, rows...)
-		return
-	}
 	names := make([]string, len(table.columns))
 	for i, c := range table.columns {
 		names[i] = c.name

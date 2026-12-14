@@ -83,7 +83,7 @@ async function load(commits = [], unreleased = []) {
 // manifest version for its latest release, and the group's next version for
 // its first tag. That holds for a module joining a released group and for
 // the group's first release, when no module of it has a tag.
-const GROUP = ['quarry', 'quarry/client', 'quarry/client/quarryclient', 'quarry/internal/pgxconn', 'quarry/quarrycrdb', 'quarry/quarrymem', 'quarry/quarrypgx', 'quarry/quarrysql'];
+const GROUP = ['quarry', 'quarry/client', 'quarry/client/quarryclient', 'quarry/internal/pgxconn', 'quarry/quarrycrdb', 'quarry/quarrypgx', 'quarry/quarrysql'];
 const firstReleases = [
   { name: 'every module released before', unreleased: [] },
   { name: 'quarry/quarrycrdb joining the group', unreleased: ['quarry/quarrycrdb'] },
@@ -119,7 +119,7 @@ async function releasesTheGroup(unreleased) {
   const releasedNow = Object.keys(released).filter(path => manifestAfter[path] !== released[path]).sort();
   assert.deepEqual(releasedNow, GROUP);
   for (const path of releasedNow) assert.equal(manifestAfter[path], next, path);
-  for (const path of ['quarry/internal/pgxconn', 'quarry/quarrycrdb', 'quarry/quarrymem', 'quarry/quarrypgx', 'quarry/quarrysql']) {
+  for (const path of ['quarry/internal/pgxconn', 'quarry/quarrycrdb', 'quarry/quarrypgx', 'quarry/quarrysql']) {
     assert.equal(parseGoMod(content(`${path}/go.mod`), `${path}/go.mod`).requires.get('github.com/ashtonian/pkg/quarry'), `v${next}`, path);
   }
   for (const path of ['quarry/quarrycrdb', 'quarry/quarrypgx']) {

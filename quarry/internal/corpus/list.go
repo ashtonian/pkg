@@ -166,8 +166,8 @@ func listGoverned(t *testing.T, b sqlBackend, r *quarry.Resource[quarrytest.GovD
 }
 
 // listRelated lists filterJSON under scope on r's provider, b's, including
-// and faceting relations; on a SQL engine its plan counts and facets in
-// statements of their own.
+// and faceting relations; its plan counts and facets in statements of
+// their own.
 func listRelated[T any](t *testing.T, b sqlBackend, r *quarry.Resource[T], filterJSON string, scope quarry.Scope, relations []string) governedResult {
 	t.Helper()
 	q := url.Values{
@@ -179,13 +179,11 @@ func listRelated[T any](t *testing.T, b sqlBackend, r *quarry.Resource[T], filte
 	}
 	req, err := r.ParseList(q)
 	require.NoError(t, err)
-	if b.engine != Memory {
-		quarrytest.Checked(t, r.Provider())
-		plan, err := r.BuildList(req, scope)
-		require.NoError(t, err)
-		require.NotNil(t, plan.Count)
-		require.NotNil(t, plan.Facets)
-	}
+	quarrytest.Checked(t, r.Provider())
+	plan, err := r.BuildList(req, scope)
+	require.NoError(t, err)
+	require.NotNil(t, plan.Count)
+	require.NotNil(t, plan.Facets)
 	page := listPage(t, r, req, scope)
 
 	res := governedResult{includes: map[string]map[string][]string{}, facets: map[string]map[string]int64{}}

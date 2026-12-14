@@ -139,7 +139,7 @@ func rowScannerStorage(t *testing.T, engine Engine) {
 
 // A row that cannot hold what a column stores fails the read. A timestamp
 // column holding text that is no timestamp is SQLite's alone: PostgreSQL's
-// column refuses it, and the Memory engine's Put.
+// column refuses it.
 func rowScannerRefusesWhatTheRowCannotHold(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -169,9 +169,8 @@ func rowScannerRefusesWhatTheRowCannotHold(t *testing.T, engine Engine) {
 	})
 }
 
-// readRows is every row of r's table, keyed by id, in key order: on the
-// Memory engine, as its lists page them; on a SQL engine, as a SELECT of
-// r's columns scans them.
+// readRows is every row of r's table, keyed by id, in key order, as a
+// SELECT of r's columns scans them.
 func readRows[T any](t *testing.T, b sqlBackend, r *quarry.Resource[T], table string) []T {
 	t.Helper()
 	rows, err := readAll(t, b, r, table)
@@ -182,13 +181,6 @@ func readRows[T any](t *testing.T, b sqlBackend, r *quarry.Resource[T], table st
 // readAll is readRows with the read's error.
 func readAll[T any](t *testing.T, b sqlBackend, r *quarry.Resource[T], table string) ([]T, error) {
 	t.Helper()
-	if b.engine == Memory {
-		page, err := r.List(t.Context(), nil, quarry.Scope{})
-		if err != nil {
-			return nil, err
-		}
-		return page.Items, nil
-	}
 	query, err := r.QueryStatement(t.Context(), quarry.Statement{SQL: `SELECT ` + quarrytest.JoinColumns(r.Columns()) + ` FROM ` + b.dialect.QuoteIdent(table) + ` ORDER BY "id"`})
 	return query, err
 }

@@ -249,16 +249,6 @@ func conflictOf(t *testing.T, err error, statement string) conflict {
 	return got
 }
 
-// batchIndex is the row index a provider reports of a violation by the
-// row at of a statement of several: the memory provider's own, -1 on a
-// SQL provider, whose database reports none.
-func (b sqlBackend) batchIndex(at int) int {
-	if b.engine == Memory {
-		return at
-	}
-	return -1
-}
-
 // insertReturnsTheRows: an insert hands the sink every row it wrote, as
 // stored, and the table holds them.
 func insertReturnsTheRows(t *testing.T, engine Engine) {
@@ -299,8 +289,8 @@ func insertConflicts(t *testing.T, engine Engine) {
 		}{
 			{"a held key", [][]any{{"w1", "z", "again"}}, at(key, 0)},
 			{"a held unique value", [][]any{{"w9", "a", "again"}}, at(sku, 0)},
-			{"the batch's own key", [][]any{{"w8", "y", "eight"}, {"w8", "x", "again"}}, at(key, b.batchIndex(1))},
-			{"the batch's own unique value", [][]any{{"w8", "y", "eight"}, {"w9", "y", "nine"}}, at(sku, b.batchIndex(1))},
+			{"the batch's own key", [][]any{{"w8", "y", "eight"}, {"w8", "x", "again"}}, at(key, -1)},
+			{"the batch's own unique value", [][]any{{"w8", "y", "eight"}, {"w9", "y", "nine"}}, at(sku, -1)},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				req := insertRequest(t, s, catalog, tc.rows...)
@@ -316,7 +306,7 @@ func insertConflicts(t *testing.T, engine Engine) {
 // statements as the parameter budget allows, each an insert stage of the
 // create: one for 500 rows on PostgreSQL and CockroachDB, which bind a
 // chunk as one document, and on SQLite as many as the rows a budget's
-// parameters hold take; the memory provider writes them in one part.
+// parameters hold take.
 func insertChunksAtTheParameterBudget(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		recorder := &stageRecorder{}
@@ -476,9 +466,7 @@ func updateUniqueConflicts(t *testing.T, engine Engine) {
 		assert.Equal(t, []string{"w1=a", "w2=b"}, skus(t), "nothing is written")
 
 		_, err = r.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{"w1"}, Patch: toC}, {Key: quarry.Key{"w2"}, Patch: toC}}, quarry.Scope{})
-		batch := want
-		batch.Index = b.batchIndex(1)
-		assert.Equal(t, batch, conflictOf(t, err, "owner"), "the batch's own rows")
+		assert.Equal(t, want, conflictOf(t, err, "owner"), "the batch's own rows")
 		assert.Equal(t, []string{"w1=a", "w2=b"}, skus(t), "nothing is written")
 
 		t.Run("a unique column shifted, row by row", func(t *testing.T) {

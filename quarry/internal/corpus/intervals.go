@@ -71,9 +71,6 @@ func intervalGridLayouts(engine Kind) []intervalGridLayout {
 		return indexes
 	}
 	switch engine {
-	case Memory:
-		layouts := []intervalGridLayout{{name: "store", indexes: func(string) []string { return nil }}}
-		return layouts
 	case Cockroach:
 		layouts := []intervalGridLayout{
 			{name: "expression indexes", indexes: advised},
@@ -113,10 +110,8 @@ func intervalGridSQL(t *testing.T, engine Engine) {
 				table.name = fmt.Sprintf("interval_grid_%d", i)
 				b.create(t, db, table)
 				b.insert(t, db, table, intervalGridRows(sample)...)
-				if b.engine != Memory {
-					statements := append(layout.indexes(table.name), analyzeStatement(b.engine, table.name))
-					dbtest.Exec(t, db, statements...)
-				}
+				statements := append(layout.indexes(table.name), analyzeStatement(b.engine, table.name))
+				dbtest.Exec(t, db, statements...)
 				resource := quarry.MustNew[quarrytest.NetworkEvent](provider, table.name)
 				runIntervalGrid(t, b, db, resource, sample)
 			})
@@ -371,9 +366,6 @@ func skipUnchangedIntervalsCompareStoredText(t *testing.T, engine Engine) {
 		assert.Empty(t, res.Changed, "the row holds what the patch writes")
 		require.Len(t, res.Unchanged, 1)
 
-		if b.engine == Memory {
-			return
-		}
 		// PostgreSQL's and CockroachDB's default IntervalStyle writes the
 		// stored fields; SQLite holds the canonical text.
 		read := "retention::text"

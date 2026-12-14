@@ -225,14 +225,8 @@ type amount struct {
 func float32SetMembersMatchEquality(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		p, db := b.open(t)
-		rows := [][]any{{"a", float64(float32(0.1))}, {"b", 0.25}}
-		others := []string{"b"}
-		// The Memory engine's column holds float32s, and no double that no
-		// float32 is.
-		if b.engine != Memory {
-			rows = append(rows, []any{"c", 0.1})
-			others = append(others, "c")
-		}
+		rows := [][]any{{"a", float64(float32(0.1))}, {"b", 0.25}, {"c", 0.1}}
+		others := []string{"b", "c"}
 		b.load(t, db, sqlTable{name: "amounts", key: []string{"id"}, columns: []sqlColumn{
 			column[string]("id").required(), column[float32]("v").holding(Postgres, "double precision").holding(Cockroach, "FLOAT8").holding(SQLite, "REAL"),
 		}}, rows)
@@ -397,10 +391,6 @@ func sqlTextValuesSQL(t *testing.T, engine Engine) {
 			t.Helper()
 			query, err := resource.ParseList(url.Values{"filter": {filterJSON}, "sort": {sort}})
 			require.NoError(t, err)
-			if b.engine == Memory {
-				items := listPage(t, resource, query, quarry.Scope{}).Items
-				return items
-			}
 			quarrytest.Checked(t, resource.Provider())
 			plan, err := resource.BuildList(query, quarry.Scope{})
 			require.NoError(t, err)
@@ -477,17 +467,10 @@ func sqlTextValuesSQL(t *testing.T, engine Engine) {
 		patch, err := resource.ParseMergePatch([]byte(`{"at":"07:15:00.250000","retention":"PT90M","actor_ip":"::ffff:10.0.0.9",
 			"network":"10.1.0.0/16","device":"0800.2b01.0205","allowed_ips":["2001:0db8:0:0:0:0:0:2"],"spans":["P1W","PT3600S"]}`))
 		require.NoError(t, err)
-		var updated []quarrytest.NetworkEvent
-		if b.engine == Memory {
-			res, err := applyUpdate(t, resource, false, patch, quarry.ByID("b"), quarry.Scope{})
-			require.NoError(t, err)
-			updated = res.Changed
-		} else {
-			quarrytest.Checked(t, resource.Provider())
-			update, err := resource.BuildUpdate(patch, quarry.ByID("b"), quarry.Scope{})
-			require.NoError(t, err)
-			updated = planOwnerRows(t, db, resource, update)
-		}
+		quarrytest.Checked(t, resource.Provider())
+		update, err := resource.BuildUpdate(patch, quarry.ByID("b"), quarry.Scope{})
+		require.NoError(t, err)
+		updated := planOwnerRows(t, db, resource, update)
 		require.Len(t, updated, 1)
 		wire, err = json.Marshal(updated[0])
 		require.NoError(t, err)
@@ -692,10 +675,6 @@ func setsMatchAsEqualityMatchesUnderAffinity(t *testing.T, engine Engine) {
 func timestamps(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		switch b.engine {
-		case Memory:
-			provider, db := b.open(t)
-			runTimestamps(t, b, provider, db)
-			return
 		case Postgres, Cockroach:
 			provider, db := b.open(t)
 			var zone, style string
@@ -861,25 +840,18 @@ func runExactIntegers(t *testing.T, b sqlBackend) {
 		r, db := setup(t)
 		parsed, err := r.ParseMergePatch([]byte(`{"big": 9007199254740993}`))
 		require.NoError(t, err)
-		if b.engine == Memory {
-			res, err := applyUpdate(t, r, false, parsed, quarry.ByID(1), quarry.Scope{})
-			require.NoError(t, err)
-			require.Len(t, res.Changed, 1)
-			assert.Equal(t, int64(9007199254740993), res.Changed[0].Big)
-		} else {
-			typed := patchDialectOn(t, b, db)
-			res, err := patch.BuildPatchSQL(parsed, typed, patch.WithTable("numeric_entities"))
-			require.NoError(t, err)
-			// PostgreSQL and CockroachDB bind the integer's text, SQLite
-			// the integer.
-			bound := any(int64(9007199254740993))
-			if b.postgresFamily() {
-				bound = "9007199254740993"
-			}
-			require.Equal(t, []any{bound}, res.Args)
-			_, err = db.ExecContext(t.Context(), "UPDATE numeric_entities SET "+res.SetClause+" WHERE id = 1", res.Args...)
-			require.NoError(t, err)
+		typed := patchDialectOn(t, b, db)
+		res, err := patch.BuildPatchSQL(parsed, typed, patch.WithTable("numeric_entities"))
+		require.NoError(t, err)
+		// PostgreSQL and CockroachDB bind the integer's text, SQLite the
+		// integer.
+		bound := any(int64(9007199254740993))
+		if b.postgresFamily() {
+			bound = "9007199254740993"
 		}
+		require.Equal(t, []any{bound}, res.Args)
+		_, err = db.ExecContext(t.Context(), "UPDATE numeric_entities SET "+res.SetClause+" WHERE id = 1", res.Args...)
+		require.NoError(t, err)
 		stored := map[int64]int64{}
 		for _, row := range b.tableRows(t, db, "numeric_entities", "id", "big") {
 			stored[asInt64(t, row[0])] = asInt64(t, row[1])

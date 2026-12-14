@@ -114,9 +114,7 @@ func liveUniqueConflicts(t *testing.T, engine Engine) {
 		require.NoError(t, err, "a deleted row's code is free")
 
 		_, err = f.badges.Create(ctx, batch(t, f.badges, `[{"id":"n2","code":"Z","name":"free"},{"id":"n3","code":"A","name":"live b1's"}]`), t1)
-		inserted := want
-		inserted.Index = b.batchIndex(1)
-		assert.Equal(t, inserted, conflictOf(t, err, "insert"), "a live row's code is taken")
+		assert.Equal(t, want, conflictOf(t, err, "insert"), "a live row's code is taken")
 
 		_, err = f.badges.Update(ctx, f.patch(t, `{"code":"D"}`), quarry.ByID("b3"), t1)
 		require.NoError(t, err, "an update may take a deleted row's code")

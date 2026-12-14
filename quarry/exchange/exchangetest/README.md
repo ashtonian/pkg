@@ -2,7 +2,7 @@
 
 Holds a binding to quarry's HTTP contract. An exchange is a request as a client sends it and the answer it got, in the form `testdata/sdk_wire.json` records them; `Record` records one through a binding, and `Check` replays a sequence of them through a binding in one encoding and compares each answer with the recorded one. A binding for another router, or one that speaks another encoding, is held this way to what [`quarry/exchange`](../README.md) answers. `Router` is a binding over route tables with no HTTP stack, the contract alone; `Handler` adapts any `net/http` handler.
 
-quarry runs `Check` over every recorded exchange of `testdata/sdk_wire.json` on SQLite, PostgreSQL, CockroachDB and the memory provider, through `Router`, quarryhttp in JSON, and quarryhttp with `HexJSON` in both encodings.
+quarry runs `Check` over every recorded exchange of `testdata/sdk_wire.json` on SQLite, PostgreSQL and CockroachDB, through `Router`, quarryhttp in JSON, and quarryhttp with `HexJSON` in both encodings.
 
 ## Quick Start
 

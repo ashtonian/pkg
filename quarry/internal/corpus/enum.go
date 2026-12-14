@@ -21,7 +21,7 @@ import (
 
 // levelKeyed is a row keyed by a level, a label of a database enum
 // (storage:"enum"): PostgreSQL and CockroachDB hold it in an enum type,
-// SQLite and the memory provider as text. Its tag lists levelLabels.
+// SQLite as text. Its tag lists levelLabels.
 type levelKeyed struct {
 	Key string `json:"key" db:"key" storage:"enum" enum:"low,medium,high,'it''s urgent'"`
 	N   int64  `json:"n"   db:"n"   quarry:"patch"`
@@ -67,9 +67,7 @@ func levelType(t *testing.T, db *sql.DB, b sqlBackend, typeName string) {
 }
 
 // levelColumn is a column name holding levels: on PostgreSQL and
-// CockroachDB of the enum type typeName (levelType), and on SQLite and the
-// memory provider of text, the memory provider's declared with the enum's
-// labels, as a resource declares it.
+// CockroachDB of the enum type typeName (levelType), and on SQLite of text.
 func levelColumn(t *testing.T, name, typeName string) sqlColumn {
 	t.Helper()
 	c := sqlColumn{name: name, kind: core.TypeInfo{Type: core.FieldTypeString, SQLType: core.SQLEnum, Enum: levelEnum(t)}}

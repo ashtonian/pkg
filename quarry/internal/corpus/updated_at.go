@@ -144,10 +144,8 @@ func updatedAtStepsPastTheStoredStamp(t *testing.T, engine Engine) {
 		require.Len(t, restored.Changed, 1)
 		assertStamped(t, ahead.Add(4*time.Microsecond), restored.Changed[0], "a restore")
 
-		if b.supports(DatabaseStamps) {
-			// A literal every SQL database assigns to its timestamp column.
-			assertStamped(t, stampedAt, rename(t, "s2", quarry.StampSQL("updated_at", "'2026-12-01T12:00:00.000000000Z'")), "a call's StampSQL")
-		}
+		// A literal every SQL database assigns to its timestamp column.
+		assertStamped(t, stampedAt, rename(t, "s2", quarry.StampSQL("updated_at", "'2026-12-01T12:00:00.000000000Z'")), "a call's StampSQL")
 	})
 }
 
@@ -156,8 +154,8 @@ func updatedAtStepsPastTheStoredStamp(t *testing.T, engine Engine) {
 // the greater (#519). The writer whose clock read earlier writes second:
 // on PostgreSQL and CockroachDB its UPDATE waits for the row the first
 // holds locked in an open transaction and evaluates the stamp on the
-// version it then locks; SQLite and memory hold every other writer off
-// for a write transaction's life, so it writes once the first commits.
+// version it then locks; SQLite holds every other writer off for a write
+// transaction's life, so it writes once the first commits.
 func updatedAtOrdersWritersByTheRow(t *testing.T, engine Engine) {
 	stampedAt := stampedStart()
 	early := stampedAt.Add(3 * time.Second)

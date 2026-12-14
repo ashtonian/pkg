@@ -7,28 +7,25 @@
 // write policy, and schema discovery, each for the tenant a bearer token
 // names. It runs on the database its db settings name, which
 // quarryprovider opens among the providers the binary links (quarrysql,
-// quarrypgx, quarrycrdb, quarrymem): an in-memory SQLite database by
-// default, PostgreSQL, CockroachDB, or the memory provider, which holds the
-// rows in the process. It is a module of its own, outside the repository's
-// Go workspace; from its directory:
+// quarrypgx, quarrycrdb): an in-memory SQLite database by default,
+// PostgreSQL or CockroachDB. It is a module of its own, outside the
+// repository's Go workspace; from its directory:
 //
 //	export QUARRY_SERVER_AUTH_SIGNING_KEY=$(openssl rand -hex 32)
 //	GOWORK=off go run . --addr 127.0.0.1:8080 &
 //	TOKEN=$(GOWORK=off go run . token --tenant acme --user ana --role editor)
 //	curl -H "Authorization: Bearer $TOKEN" '127.0.0.1:8080/api/products?category=books&sort=-price&page_size=2'
 //
-// On PostgreSQL, CockroachDB or the memory provider:
+// On PostgreSQL or CockroachDB:
 //
 //	QUARRY_SERVER_DB_PROVIDER=postgres QUARRY_SERVER_DB_POSTGRES_DSN='postgres://user:password@127.0.0.1:5432/app' GOWORK=off go run .
 //	QUARRY_SERVER_DB_PROVIDER=cockroachdb QUARRY_SERVER_DB_COCKROACHDB_DSN='postgresql://root@127.0.0.1:26257/app?sslmode=disable' GOWORK=off go run .
-//	QUARRY_SERVER_DB_PROVIDER=memory GOWORK=off go run .
 package main
 
 import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -49,7 +46,6 @@ import (
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb"
-	"github.com/ashtonian/pkg/quarry/quarrymem"
 	"github.com/ashtonian/pkg/quarry/quarrypgx"
 	"github.com/ashtonian/pkg/quarry/quarryprovider"
 	"github.com/ashtonian/pkg/quarry/quarrysql"
@@ -81,11 +77,10 @@ type serverSettings struct {
 // dbSettings name the provider the server runs on, and set up each provider
 // it links; Open uses the named provider's settings alone.
 type dbSettings struct {
-	Provider  string            `koanf:"provider" default:"sqlite" validate:"oneof=sqlite postgres cockroachdb memory" desc:"Database quarry runs on: sqlite, postgres, cockroachdb or memory"`
+	Provider  string            `koanf:"provider" default:"sqlite" validate:"oneof=sqlite postgres cockroachdb" desc:"Database quarry runs on: sqlite, postgres or cockroachdb"`
 	SQLite    quarrysql.Config  `koanf:"sqlite"`
 	Postgres  quarrypgx.Config  `koanf:"postgres"`
 	Cockroach quarrycrdb.Config `koanf:"cockroachdb"`
-	Memory    quarrymem.Config  `koanf:"memory"`
 }
 
 // authSettings verify the API's bearer tokens and sign those the token
@@ -362,17 +357,15 @@ type store struct {
 // as their clock, creates the tables that are missing, checks the
 // resources against the database's catalog, so a declaration the schema
 // contradicts stops the server before it serves, and then seeds the
-// rows. The resources come first: on the memory provider they declare the
-// tables the seed writes. The check comes before the rows, so a table it
-// refuses gets none.
+// rows. The check comes before the rows, so a table it refuses gets none.
 func openDB(ctx context.Context, cfg dbSettings, now func() time.Time) (*store, error) {
 	db, err := quarryprovider.Open(ctx, cfg.Provider,
-		quarrysql.Choice(cfg.SQLite), quarrypgx.Choice(cfg.Postgres), quarrycrdb.Choice(cfg.Cockroach), quarrymem.Choice(cfg.Memory))
+		quarrysql.Choice(cfg.SQLite), quarrypgx.Choice(cfg.Postgres), quarrycrdb.Choice(cfg.Cockroach))
 	if err != nil {
 		return nil, err
 	}
 	cat, err := newCatalog(db.Provider(), now)
-	var seeds seeder
+	var seeds sqlSeeder
 	if err == nil {
 		seeds, err = seederOf(db)
 	}
@@ -574,18 +567,10 @@ const (
 	pgxProductInsert  = `INSERT INTO products (id, tenant_id, supplier_id, name, category, price, labels, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) ON CONFLICT (id) DO NOTHING`
 )
 
-// seeder gives a provider's database the demonstration's tables, then
-// the suppliers and products they do not hold, so a database that
-// persists keeps the changes made to them across restarts. The memory
-// provider's database starts empty on every start, its tables declared by
-// the resources: its seeder creates none and puts every row.
-type seeder interface {
-	createTables(ctx context.Context) error
-	insertRows(ctx context.Context) error
-}
-
-// seederOf is the seeder of db's provider.
-func seederOf(db quarryprovider.Database) (seeder, error) {
+// seederOf seeds db's provider: the demonstration's tables, then the
+// suppliers and products they do not hold, so a database that persists
+// keeps the changes made to them across restarts.
+func seederOf(db quarryprovider.Database) (sqlSeeder, error) {
 	switch opened := db.(type) {
 	case *quarrysql.Database:
 		s := sqlSeeder{schema: sqliteSeed(), exec: sqliteExec(opened.DB())}
@@ -596,56 +581,9 @@ func seederOf(db quarryprovider.Database) (seeder, error) {
 	case *quarrycrdb.Database:
 		s := sqlSeeder{schema: cockroachSeed(), exec: poolExec(opened.Pool())}
 		return s, nil
-	case *quarrymem.Database:
-		s := memorySeeder{db: opened}
-		return s, nil
 	}
 	err := fmt.Errorf("seeding: provider %s: no schema for it", db.Provider().Name())
-	return nil, err
-}
-
-// memorySeeder seeds the memory provider's tables.
-type memorySeeder struct {
-	db *quarrymem.Database
-}
-
-func (memorySeeder) createTables(context.Context) error { return nil }
-
-func (m memorySeeder) insertRows(ctx context.Context) error {
-	err := memorySeed(ctx, m.db)
-	return err
-}
-
-// memorySeed puts the suppliers and products into the memory provider's
-// tables, each value as the application would bind it to SQL: the labels
-// as their JSON text, the creation time as a time.Time, each product at its
-// first version and live.
-func memorySeed(ctx context.Context, db *quarrymem.Database) error {
-	seededSuppliers := seedSuppliers()
-	suppliers := make([]quarrymem.Row, len(seededSuppliers))
-	for i, s := range seededSuppliers {
-		suppliers[i] = quarrymem.Row{"id": s.id, "tenant_id": s.tenant, "name": s.name, "country": s.country}
-	}
-	err := db.Put(ctx, "suppliers", suppliers...)
-	if err != nil {
-		err = fmt.Errorf("seeding suppliers: %w", err)
-		return err
-	}
-	seededProducts := seedProducts()
-	products := make([]quarrymem.Row, len(seededProducts))
-	for i, p := range seededProducts {
-		products[i] = quarrymem.Row{
-			"id": seedID(i), "tenant_id": p.tenant, "supplier_id": p.supplier, "name": p.name, "category": p.category,
-			"price": p.price, "labels": json.RawMessage(p.labels), "created_at": seedCreatedAt(i),
-			"version": int64(1), "deleted_at": nil,
-		}
-	}
-	err = db.Put(ctx, "products", products...)
-	if err != nil {
-		err = fmt.Errorf("seeding products: %w", err)
-		return err
-	}
-	return nil
+	return sqlSeeder{}, err
 }
 
 // execFunc runs one statement.

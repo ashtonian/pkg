@@ -141,17 +141,10 @@ func composeConstraints(t *testing.T, engine Engine) {
 	})
 }
 
-// policyIDs are the ids of the items pc admits on db: through a list
-// query's statement on a SQL engine, as the Memory engine's lists evaluate
-// the policy on that engine. A missing tenant is never a request error.
+// policyIDs are the ids of the items pc admits on db, through a list
+// query's statement. A missing tenant is never a request error.
 func policyIDs(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.ResourceSchema, pc *filter.PolicyConstraints) []int64 {
 	t.Helper()
-	if b.engine == Memory {
-		ast, err := filter.ApplyPolicyConstraints(schema, nil, pc)
-		require.NoError(t, err)
-		iDs := b.selectedInts(t, db, schema, ast, "id")
-		return iDs
-	}
 	res, err := mustListQuery(t, schema, nil, b.dialect).Build(filter.ListPolicy(pc))
 	require.NoError(t, err)
 	iDs := dbtest.QueryRows[int64](t, db, "SELECT items.id FROM items "+res.Fragment, res.Args...)

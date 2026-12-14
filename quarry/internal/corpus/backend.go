@@ -41,22 +41,19 @@ const (
 	// reads PostgreSQL's SQL with the differences filter.CockroachDialect
 	// renders.
 	Cockroach Kind = "cockroachdb"
-	// Memory is a database of the memory provider, which holds its own
-	// tables and runs no SQL.
-	Memory Kind = "memory"
 )
 
 // kinds are the kinds of engine Run takes, each a column of the capability
 // matrix.
 func kinds() []Kind {
-	all := []Kind{SQLite, Postgres, Cockroach, Memory}
+	all := []Kind{SQLite, Postgres, Cockroach}
 	return all
 }
 
 // Engine is a database a provider package runs the corpus on: what kind of
 // database it is, and how a case opens one. The corpus imports no provider
 // and no driver; the provider's TestCorpus supplies the functions, Open and
-// CallerTx on a SQL engine, OpenStore on Memory. A provider is opened as
+// CallerTx among them. A provider is opened as
 // its backend (backend.Provider), which the corpus builds the provider its
 // resources run on from (quarry.NewProvider), as the provider package's
 // own constructor does, so a case can run a request through the executor
@@ -75,10 +72,6 @@ type Engine struct {
 	// transaction is rolled back after fn unless fn settled it, and fn's
 	// error is returned.
 	CallerTx func(ctx context.Context, conn *sql.Conn, fn func(tx *quarry.Tx, query func(stmt string) ([]string, error)) error) error
-	// OpenStore opens a fresh Memory database for one case, as v asks: the
-	// backend of the provider resources run on there, and the database's
-	// own tables, which the case's fixtures are written to.
-	OpenStore func(t testing.TB, v Variant) (backend.Provider, Store)
 	// SimpleQuery runs query over PostgreSQL's simple protocol on conn and
 	// returns the first column of each row as text: args written into the
 	// text as literals by the driver, or, with none, the text as written,
@@ -116,8 +109,7 @@ type Variant struct {
 	// QueryExecMode selects pgx's parameter protocol; empty keeps its default.
 	QueryExecMode string
 	// Observer is told of every stage the provider runs (quarrysql.Observer,
-	// quarrypgx.Observer, quarrycrdb.Observer, quarrymem.Observer); nil for
-	// none.
+	// quarrypgx.Observer, quarrycrdb.Observer); nil for none.
 	Observer quarry.Observer
 	// MaxConns caps the PostgreSQL provider's pool at that many
 	// connections; 0 for the pool's default. SQLite's in-memory database
@@ -133,8 +125,7 @@ type Variant struct {
 	SkipCatalogCheck bool
 	// RequireTenancy opens a provider that refuses a resource declaring
 	// neither TenantColumn nor Global (quarrysql.RequireTenancy,
-	// quarrypgx.RequireTenancy, quarrycrdb.RequireTenancy,
-	// quarrymem.RequireTenancy).
+	// quarrypgx.RequireTenancy, quarrycrdb.RequireTenancy).
 	RequireTenancy bool
 	// Reader opens a SQL provider with a reader handle on the same
 	// database, one that refuses every write (quarrysql.Reader on a
@@ -162,9 +153,6 @@ type sqlDialect interface {
 // table there declares, binds and holds each kind of value, following
 // core.TypeOf's storage model. A family's own variants (a collation, the
 // PostGIS server, another column type for a kind) are sqlBackendOptions.
-// The Memory engine has no dialect: its resources and fixtures declare its
-// tables, and its fixtures are written through its Store, which a case
-// reaches through the same calls.
 type sqlBackend struct {
 	engine  Kind
 	opener  Engine
@@ -187,7 +175,6 @@ func sqlBackendOf(engine Engine, opts ...sqlBackendOption) sqlBackend {
 		b.dialect = filter.PostgresDialect{}
 	case Cockroach:
 		b.dialect = filter.CockroachDialect{}
-	case Memory:
 	default:
 		panic("corpus: no engine " + string(engine.Kind))
 	}
@@ -237,24 +224,15 @@ func (b sqlBackend) openSettling(t testing.TB, settle time.Duration) (*quarry.Pr
 // test's own statements.
 func (b sqlBackend) openSeam(t testing.TB, settle time.Duration) *seam {
 	t.Helper()
-	var p backend.Provider
-	var db *sql.DB
-	if b.engine == Memory {
-		require.False(t, b.variant.PostGIS || len(b.variant.SessionParams) > 0 || b.variant.Reader, "the memory engine has no PostGIS server, session parameters or reader")
-		var store Store
-		p, store = b.opener.OpenStore(t, b.variant)
-		db = storeDB(t, store)
-	} else {
-		v := b.variant
-		v.Settle = settle
-		switch d := b.dialect.(type) {
-		case filter.PostgresDialect:
-			v.Collation, v.ContainmentMaxValues = d.Collation, d.ContainmentMaxValues
-		case filter.CockroachDialect:
-			v.ContainmentMaxValues = d.ContainmentMaxValues
-		}
-		p, db = b.opener.Open(t, v)
+	v := b.variant
+	v.Settle = settle
+	switch d := b.dialect.(type) {
+	case filter.PostgresDialect:
+		v.Collation, v.ContainmentMaxValues = d.Collation, d.ContainmentMaxValues
+	case filter.CockroachDialect:
+		v.ContainmentMaxValues = d.ContainmentMaxValues
 	}
+	p, db := b.opener.Open(t, v)
 	s := newSeam(p, db)
 	return s
 }
@@ -579,15 +557,10 @@ type sqlTable struct {
 	name    string
 	columns []sqlColumn
 	key     []string
-	// unique are the table's unique constraints, created on a SQL engine
-	// (CONSTRAINT name UNIQUE, or a partial unique index for one among the
-	// live rows alone), held on Memory by the resources that declare them
-	// (quarry.Unique, quarry.LiveUnique).
+	// unique are the table's unique constraints (CONSTRAINT name UNIQUE,
+	// or a partial unique index for one among the live rows alone).
 	unique []sqlUnique
-	// foreign are the table's foreign keys, created on a SQL engine
-	// (CONSTRAINT name FOREIGN KEY), whose ON DELETE the has-many
-	// relations that reach the table carry out on Memory
-	// (quarry.OnDelete).
+	// foreign are the table's foreign keys (CONSTRAINT name FOREIGN KEY).
 	foreign []sqlForeign
 }
 
@@ -712,17 +685,10 @@ func (b sqlBackend) placeholder(n int, c sqlColumn) string {
 	return ph
 }
 
-// create creates tables in db: on the Memory engine, declares each no
-// resource has declared to its store. A CockroachDB table gathers no
-// statistics of its own (cockroachManualStatistics).
+// create creates tables in db. A CockroachDB table gathers no statistics
+// of its own (cockroachManualStatistics).
 func (b sqlBackend) create(t testing.TB, db *sql.DB, tables ...sqlTable) {
 	t.Helper()
-	if b.engine == Memory {
-		for _, table := range tables {
-			require.NoError(t, storeOf(t, db).Declare(table.name, storeColumns(table), table.key), "declaring %s", table.name)
-		}
-		return
-	}
 	for _, table := range tables {
 		defs := make([]string, 0, len(table.columns)+1)
 		for _, c := range table.columns {
@@ -777,14 +743,9 @@ func (b sqlBackend) quoteIdents(names []string) string {
 	return quoteIdents
 }
 
-// insert writes rows into table, each a value per column in table's order:
-// on the Memory engine, through its store.
+// insert writes rows into table, each a value per column in table's order.
 func (b sqlBackend) insert(t testing.TB, db *sql.DB, table sqlTable, rows ...[]any) {
 	t.Helper()
-	if b.engine == Memory {
-		require.NoError(t, storeOf(t, db).Put(t.Context(), table.name, storeRows(t, table, rows)...), "writing %s", table.name)
-		return
-	}
 	b = b.typed(t, db)
 	names := make([]string, len(table.columns))
 	phs := make([]string, len(table.columns))
@@ -808,38 +769,9 @@ func (b sqlBackend) insert(t testing.TB, db *sql.DB, table sqlTable, rows ...[]a
 }
 
 // filterIDs is a filtertest backend over schema's table in db: the ids of
-// the rows each filter's WHERE selects there, compiled for b's dialect
-// typed by db's tables as they stand (sqlBackend.typed).
-func (b sqlBackend) filterIDs(t testing.TB, db *sql.DB, schema *filter.ResourceSchema) filtertest.Backend {
-	t.Helper()
-	if b.engine == Memory {
-		filterIDs := func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
-			filterIDs, err := storeOf(t, db).Select(t.Context(), schema, f, filter.RelationScope{}, "id")
-			return filterIDs, err
-		}
-		return filterIDs
-	}
-	filterIDs := b.selectedIDs(t, db, schema)
-	return filterIDs
-}
-
-// scopedIDs is filterIDs with schema's relations held to scope.
-func (b sqlBackend) scopedIDs(t testing.TB, db *sql.DB, schema *filter.ResourceSchema, scope filter.RelationScope) filtertest.Backend {
-	t.Helper()
-	if b.engine == Memory {
-		scopedIDs := func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
-			scopedIDs, err := storeOf(t, db).Select(t.Context(), schema, f, scope, "id")
-			return scopedIDs, err
-		}
-		return scopedIDs
-	}
-	scopedIDs := b.selectedIDs(t, db, schema, filter.WithRelationScope(scope))
-	return scopedIDs
-}
-
-// selectedIDs is the ids of the rows of schema's table in db each filter's
-// WHERE selects, compiled with opts for b's dialect typed by db's tables.
-func (b sqlBackend) selectedIDs(t testing.TB, db *sql.DB, schema *filter.ResourceSchema, opts ...filter.SQLBuilderOption) filtertest.Backend {
+// the rows each filter's WHERE selects there, compiled with opts for b's
+// dialect typed by db's tables as they stand (sqlBackend.typed).
+func (b sqlBackend) filterIDs(t testing.TB, db *sql.DB, schema *filter.ResourceSchema, opts ...filter.SQLBuilderOption) filtertest.Backend {
 	t.Helper()
 	typed := b.typed(t, db)
 	selectedIDs := func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
@@ -853,46 +785,43 @@ func (b sqlBackend) selectedIDs(t testing.TB, db *sql.DB, schema *filter.Resourc
 	return selectedIDs
 }
 
+// scopedIDs is filterIDs with schema's relations held to scope.
+func (b sqlBackend) scopedIDs(t testing.TB, db *sql.DB, schema *filter.ResourceSchema, scope filter.RelationScope) filtertest.Backend {
+	t.Helper()
+	scopedIDs := b.filterIDs(t, db, schema, filter.WithRelationScope(scope))
+	return scopedIDs
+}
+
 // selectedInts is the integer column of each row of schema's table ast
-// selects in db, in ascending order, nil for none: on a SQL engine, under
-// the WHERE the SQL builder compiles from it; on the Memory engine, as its
-// lists select rows.
+// selects in db, in ascending order, nil for none, under the WHERE the SQL
+// builder compiles from it.
 func (b sqlBackend) selectedInts(t *testing.T, db *sql.DB, schema *filter.ResourceSchema, ast *filter.FilterAST, column string) []int64 {
 	t.Helper()
-	if b.engine != Memory {
-		typed := b.typed(t, db)
-		res, err := filter.NewSQLBuilder(schema, typed.dialect).Build(ast)
-		require.NoError(t, err)
-		selectedInts := dbtest.QueryRows[int64](t, db, "SELECT "+column+" FROM "+schema.Name+" WHERE "+res.Where+" ORDER BY "+column, res.Args...)
-		return selectedInts
-	}
-	texts, err := storeOf(t, db).Select(t.Context(), schema, filter.NewParsedFilter(ast), filter.RelationScope{}, column)
+	typed := b.typed(t, db)
+	res, err := filter.NewSQLBuilder(schema, typed.dialect).Build(ast)
 	require.NoError(t, err)
-	var out []int64
-	for _, text := range texts {
-		n, err := strconv.ParseInt(text, 10, 64)
-		require.NoError(t, err, "column %s holds %q", column, text)
-		out = append(out, n)
-	}
-	slices.Sort(out)
-	return out
+	selectedInts := dbtest.QueryRows[int64](t, db, "SELECT "+column+" FROM "+schema.Name+" WHERE "+res.Where+" ORDER BY "+column, res.Args...)
+	return selectedInts
 }
 
 // includeOf is the targets field's relation pairs owners with on db: the
-// rows of the include statement on a SQL engine, as the Memory engine's
-// lists include them on that engine.
+// rows of the include statement.
 func (b sqlBackend) includeOf(t *testing.T, db *sql.DB, field *filter.FieldSchema, owners []core.Key, opts ...filter.IncludeQueryOption) filter.IncludeRows {
 	t.Helper()
-	if b.engine == Memory {
-		rows, err := storeOf(t, db).Include(t.Context(), field, owners, opts...)
-		require.NoError(t, err)
-		return rows
-	}
 	typed := b.typed(t, db)
 	q, err := filter.BuildIncludeQuery(field, typed.dialect, owners, opts...)
 	require.NoError(t, err)
 	includeOf := includeRows(t, db, q)
 	return includeOf
+}
+
+// tableRows are the named columns of each of table's rows in db, in the
+// order of the columns, as a SELECT of them reads them. Their order is the
+// engine's: a caller compares them as a set.
+func (b sqlBackend) tableRows(t *testing.T, db *sql.DB, table string, columns ...string) [][]any {
+	t.Helper()
+	tableRows := dbtest.QueryRows[[]any](t, db, "SELECT "+b.quoteIdents(columns)+" FROM "+b.dialect.QuoteIdent(table))
+	return tableRows
 }
 
 // columnOf is column, as text, of table's rows whose by column holds key
@@ -910,8 +839,8 @@ func columnOf(t *testing.T, b sqlBackend, db *sql.DB, table, column, by, key str
 	return out
 }
 
-// columnText is a text or integer column's value, as a driver or the Memory
-// engine's store returns it, as text.
+// columnText is a text or integer column's value, as a driver returns it,
+// as text.
 func columnText(t *testing.T, v any) string {
 	t.Helper()
 	switch s := v.(type) {

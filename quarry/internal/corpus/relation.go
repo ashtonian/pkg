@@ -113,12 +113,7 @@ func seedRelDB(t *testing.T, b sqlBackend, db *sql.DB) {
 	widgets, tags := relWidgets(), relWidgetTags()
 	b.create(t, db, widgets, tags)
 	for _, s := range relSeeds() {
-		// The Memory engine keys widgets by the resource's key, the id
-		// alone, so it holds tenant A's "shared" only; tenant B's pair
-		// still names it.
-		if b.engine != Memory || s.tenant == "A" {
-			b.insert(t, db, widgets, []any{s.tenant, s.id, s.status})
-		}
+		b.insert(t, db, widgets, []any{s.tenant, s.id, s.status})
 		for _, tag := range s.tags {
 			b.insert(t, db, tags, []any{s.tenant, s.id, tag})
 		}
@@ -136,28 +131,13 @@ func runRelationAlgebra(t *testing.T, b sqlBackend) {
 	p := relParser(t, provider)
 	seedRelDB(t, b, db)
 
-	var lq *filter.ListQuery
-	if b.engine != Memory {
-		quarrytest.Checked(t, provider)
-		var err error
-		lq, err = p.ListQuery()
-		require.NoError(t, err)
-	}
-	scope := quarry.Scope{Tenant: "A", Policy: tenantA()}
+	quarrytest.Checked(t, provider)
+	lq, err := p.ListQuery()
+	require.NoError(t, err)
 	// list lists tenant A's widgets doc admits, with their count and
-	// facets: through the resource's lists on the Memory engine, through
-	// the list query's statements on a SQL engine.
+	// facets, through the list query's statements.
 	list := func(t *testing.T, doc string, facets ...string) ([]string, int64, map[string]map[string]int64) {
 		t.Helper()
-		if b.engine == Memory {
-			req, err := p.ParseListInput(quarry.ListInput{Filter: doc, PageSize: 50, IncludeTotal: filter.TotalExact, Facets: facets})
-			require.NoError(t, err)
-			page := listPage(t, p, req, scope)
-			require.NotNil(t, page.PageInfo.TotalCount)
-			itemIDs := quarrytest.ItemIDs(page.Items, func(w relWidget) string { return w.ID })
-			counts := pageCounts(page.Facets)
-			return itemIDs, *page.PageInfo.TotalCount, counts
-		}
 		res, err := lq.Build(
 			filter.ListFilter(doc), filter.ListPolicy(tenantA()), filter.ListRelationScope(filter.RelationScope{Tenant: "A"}),
 			filter.ListLimit(100), filter.ListWithTotal(filter.TotalExact), filter.ListFacets(facets...))
@@ -181,13 +161,6 @@ func runRelationAlgebra(t *testing.T, b sqlBackend) {
 	}
 
 	t.Run("missing tenant fails closed", func(t *testing.T) {
-		if b.engine == Memory {
-			req, err := p.ParseListInput(quarry.ListInput{Filter: `{"tags":"red"}`})
-			require.NoError(t, err)
-			_, err = p.List(t.Context(), req, quarry.Scope{Policy: tenantA()})
-			require.ErrorIs(t, err, filter.ErrRelationTenantRequired)
-			return
-		}
 		_, err := lq.Build(filter.ListFilter(`{"tags":"red"}`), filter.ListPolicy(tenantA()))
 		require.Error(t, err)
 	})
@@ -336,7 +309,6 @@ func runCompositeKeyRelations(t *testing.T, b sqlBackend) {
 	})
 
 	t.Run("resolved outside SQL", func(t *testing.T) {
-		b.sqlOnly(t, "holds lookups answered in memory to the SQL each lookup renders (sqlMembershipLookup)")
 		store, lookups := resolvedStores(t, db, b, "crx_bins", "crx_stock", "crx_moves", "crx_tags", "crx_stock_tags")
 		assertResolvedFilters(t, store, lookups, g.stock,
 			`{"moves":{"$some":{"code":"in"}}}`, `{"moves":{"$none":{}}}`, `{"tags":{"$some":{"label":"Blue"}}}`,
@@ -440,7 +412,6 @@ func runCompositeKeyRelations(t *testing.T, b sqlBackend) {
 		assert.ElementsMatch(t, []filter.FacetBucket{{Key: `["1","a"]`, Count: 2}, {Key: `["2","a"]`, Count: 1}, {Key: `["2","b"]`, Count: 1}}, page.Facets["stock"])
 
 		t.Run("resolved outside SQL", func(t *testing.T) {
-			b.sqlOnly(t, "holds lookups answered in memory to the SQL each lookup renders (sqlMembershipLookup)")
 			store, lookups := resolvedStores(t, db, b, "crx_tags", "crx_stock_tags")
 			assertResolvedFilters(t, store, lookups, tags, `{"stock":{"$null":false}}`, `{"stock":{"$null":true}}`)
 			assertResolvedIncludes(t, lookups, tags, "stock")
@@ -729,8 +700,7 @@ func relationCases() []relationCase {
 	return cases
 }
 
-// runRelationCases lists each case: through the resource's lists on the
-// Memory engine, through BuildList's statement on a SQL engine.
+// runRelationCases lists each case through BuildList's statement.
 func runRelationCases(t *testing.T, b sqlBackend, r quarrytest.RelResources, db *sql.DB) {
 	t.Helper()
 	for _, tc := range relationCases() {
@@ -738,9 +708,9 @@ func runRelationCases(t *testing.T, b sqlBackend, r quarrytest.RelResources, db 
 			q := url.Values{filter.ParamFilter: {tc.filter}, filter.ParamPageSize: {"50"}}
 			var got []string
 			if tc.assets {
-				got = relationList(t, b, r.Assets, db, q, quarry.Scope{Tenant: "t1"}, func(a quarrytest.RelAsset) string { return a.ID })
+				got = relationList(t, r.Assets, db, q, quarry.Scope{Tenant: "t1"})
 			} else {
-				got = relationList(t, b, r.Devices, db, q, quarrytest.RelationScopeT1(), func(d quarrytest.RelDevice) string { return d.ID })
+				got = relationList(t, r.Devices, db, q, quarrytest.RelationScopeT1())
 			}
 			slices.Sort(got)
 			assert.Equal(t, tc.want, got)
@@ -748,17 +718,12 @@ func runRelationCases(t *testing.T, b sqlBackend, r quarrytest.RelResources, db 
 	}
 }
 
-// relationList is the ids of the rows r lists for q under s: on the Memory
-// engine, its page's items; on a SQL engine, the rows of BuildList's page
-// statement.
-func relationList[T any](t *testing.T, b sqlBackend, r *quarry.Resource[T], db *sql.DB, q url.Values, s quarry.Scope, id func(T) string) []string {
+// relationList is the ids of the rows r lists for q under s: the rows of
+// BuildList's page statement.
+func relationList[T any](t *testing.T, r *quarry.Resource[T], db *sql.DB, q url.Values, s quarry.Scope) []string {
 	t.Helper()
 	req, err := r.ParseList(q)
 	require.NoError(t, err)
-	if b.engine == Memory {
-		itemIDs := quarrytest.ItemIDs(listPage(t, r, req, s).Items, id)
-		return itemIDs
-	}
 	quarrytest.Checked(t, r.Provider())
 	plan, err := r.BuildList(req, s)
 	require.NoError(t, err)
@@ -962,13 +927,6 @@ func runRelationIncludes(t *testing.T, b sqlBackend, r quarrytest.RelResources, 
 	_, err = r.Devices.ParseList(url.Values{filter.ParamInclude: {"type"}})
 	require.Error(t, err, "a belongs-to is not includable")
 
-	if b.engine == Memory {
-		page := listPage(t, r.Devices, req, quarrytest.RelationScopeT1())
-		assert.Equal(t, want, page.Relations)
-		_, err = r.Devices.List(t.Context(), req, quarry.Scope{Tenant: "t1"})
-		assert.ErrorIs(t, err, filter.ErrRelatedPolicyRequired, "a policy-scoped include needs the target's policy")
-		return
-	}
 	quarrytest.Checked(t, r.Devices.Provider())
 	plan, err := r.Devices.BuildList(req, quarrytest.RelationScopeT1())
 	require.NoError(t, err)
@@ -1004,10 +962,6 @@ func runRelationFacets(t *testing.T, b sqlBackend, r quarrytest.RelResources, db
 		"commands":     {"c1": 1, "c2": 1, "c3": 1},
 		"tags":         {"red": 1},
 		"shared_types": {"pt": 1, "t1x": 1},
-	}
-	if b.engine == Memory {
-		assert.Equal(t, want, pageCounts(listPage(t, r.Devices, req, quarrytest.RelationScopeT1()).Facets))
-		return
 	}
 	quarrytest.Checked(t, r.Devices.Provider())
 	plan, err := r.Devices.BuildList(req, quarrytest.RelationScopeT1())
@@ -1077,26 +1031,10 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r quarrytest.RelResour
 	}
 
 	t.Run("relation filter", func(t *testing.T) {
-		if b.engine == Memory {
-			assert.Empty(t, relationList(t, b, r.Devices, db, url.Values{filter.ParamFilter: {`{"type":{"$is":{}}}`}}, unknown("device_types"), func(d quarrytest.RelDevice) string { return d.ID }))
-			return
-		}
 		plan := list(t, r.Devices, url.Values{filter.ParamFilter: {`{"type":{"$is":{}}}`}}, unknown("device_types"))
 		assert.Empty(t, ids(t, plan.Page.SQL, plan.Page.Args), plan.Page.SQL)
 	})
-	// page is the Memory engine's page of t1's devices for q.
-	page := func(t *testing.T, q url.Values) *filter.Page[quarrytest.RelDevice] {
-		t.Helper()
-		req, err := r.Devices.ParseList(q)
-		require.NoError(t, err)
-		page := listPage(t, r.Devices, req, unknown("device_types"))
-		return page
-	}
 	t.Run("include", func(t *testing.T) {
-		if b.engine == Memory {
-			assert.Empty(t, page(t, url.Values{filter.ParamInclude: {"shared_types"}}).Relations["shared_types"])
-			return
-		}
 		plan := list(t, r.Devices, url.Values{filter.ParamInclude: {"shared_types"}}, unknown("device_types"))
 		queries, err := r.Devices.IncludeQueries(plan, []quarry.Key{{"d1"}, {"d2"}, {"d3"}, {"d4"}})
 		require.NoError(t, err)
@@ -1104,10 +1042,6 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r quarrytest.RelResour
 		assert.Empty(t, dbtest.QueryRows[[]any](t, db, queries[0].SQL, queries[0].Args...), queries[0].SQL)
 	})
 	t.Run("facet", func(t *testing.T) {
-		if b.engine == Memory {
-			assert.Empty(t, page(t, url.Values{filter.ParamFacets: {"shared_types"}}).Facets["shared_types"])
-			return
-		}
 		plan := list(t, r.Devices, url.Values{filter.ParamFacets: {"shared_types"}}, unknown("device_types"))
 		require.NotNil(t, plan.Facets)
 		assert.Empty(t, dbtest.QueryRows[[]any](t, db, plan.Facets.SQL, plan.Facets.Args...), plan.Facets.SQL)
@@ -1120,15 +1054,6 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r quarrytest.RelResour
 	boundAssets := quarrytest.BindModel(t, assetsModel, r.Assets.Provider())
 	assets := quarry.Of(boundAssets, assetsDef)
 	t.Run("aliased relation filter", func(t *testing.T) {
-		if b.engine == Memory {
-			assetIDs := func(t *testing.T, s quarry.Scope) []string {
-				assetIDs := relationList(t, b, assets, db, url.Values{filter.ParamFilter: {`{"parent":{"$is":{}}}`}}, s, func(a quarrytest.RelAsset) string { return a.ID })
-				return assetIDs
-			}
-			assert.Equal(t, []string{"a2"}, assetIDs(t, quarry.Scope{Tenant: "t1", Related: map[string]*filter.PolicyConstraints{"assets": {}}}), "an empty policy admits every parent")
-			assert.Empty(t, assetIDs(t, unknown("assets")))
-			return
-		}
 		all := list(t, assets, url.Values{filter.ParamFilter: {`{"parent":{"$is":{}}}`}}, quarry.Scope{Tenant: "t1", Related: map[string]*filter.PolicyConstraints{"assets": {}}})
 		assert.Equal(t, []string{"a2"}, ids(t, all.Page.SQL, all.Page.Args), "an empty policy admits every parent")
 		plan := list(t, assets, url.Values{filter.ParamFilter: {`{"parent":{"$is":{}}}`}}, unknown("assets"))
@@ -1140,11 +1065,6 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r quarrytest.RelResour
 		raw := quarry.Scope{Tenant: "t1", Related: map[string]*filter.PolicyConstraints{
 			"assets": {Constraints: []*filter.PolicyConstraint{{RawSQL: "assets.name = $1", RawArgs: []any{"root"}}}},
 		}}
-		if !b.supports(RawPolicies) {
-			_, err = assets.List(t.Context(), req, raw)
-			assert.ErrorIs(t, err, quarry.ErrUnsupported, "raw policy SQL runs on no table of a provider that runs no SQL")
-			return
-		}
 		quarrytest.Checked(t, assets.Provider())
 		_, err = assets.BuildList(req, raw)
 		assert.ErrorContains(t, err, "raw SQL cannot be applied to the aliased relation table")

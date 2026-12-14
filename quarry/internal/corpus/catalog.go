@@ -23,8 +23,8 @@ import (
 // The catalog check (quarry.Provider.Check): PostgreSQL's and CockroachDB's
 // catalogs declare each column's type, and a resource is checked against
 // them once, by Check or by its first request, a declaration the schema
-// contradicts refused for the resource's life. SQLite and the memory
-// provider have no catalog to check against.
+// contradicts refused for the resource's life. SQLite has no catalog to
+// check against.
 
 // undeclaredLevel reads a level column as text: it declares no enum.
 type undeclaredLevel struct {
@@ -496,17 +496,5 @@ func catalogBuildersBeforeCheck(t *testing.T, engine Engine) {
 		ns, err = listedBy(t, related)
 		require.NoError(t, err)
 		assert.Equal(t, []int64{1, 3}, ns)
-	})
-}
-
-// catalogNothingToCheck: on the memory provider, which holds its tables
-// itself, Check reads nothing and returns nil.
-func catalogNothingToCheck(t *testing.T, engine Engine) {
-	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		recorder := &stageRecorder{}
-		p, _ := b.with(observing(recorder)).open(t)
-		quarry.MustNew[leveled](p, "cc_levels", quarry.PrimaryKey("n"))
-		require.NoError(t, p.Check(t.Context()))
-		assert.Empty(t, recorder.take(t))
 	})
 }

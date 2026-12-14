@@ -34,8 +34,6 @@ func kindTitle(k Kind) string {
 		return "PostgreSQL"
 	case Cockroach:
 		return "CockroachDB"
-	case Memory:
-		return "Memory"
 	}
 	return ""
 }
@@ -115,7 +113,7 @@ func CheckCapabilityMatrix(t *testing.T) {
 	})
 
 	t.Run("capabilities-search-folds", func(t *testing.T) {
-		header := []string{"Query", "SQLite, CockroachDB, memory"}
+		header := []string{"Query", "SQLite, CockroachDB"}
 		for _, c := range searchCollations() {
 			name := "`" + c.name + "`"
 			if c.name == defaultCollation {

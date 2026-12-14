@@ -124,8 +124,7 @@ func spellingPairMark(t *testing.T, b sqlBackend, db *sql.DB, table, owner, key 
 // owner. Where the cap counts rows (spellingShape.countsRows) they are
 // exact; where it counts spellings, an owner's rows fall short of the cap
 // while the owner is reported truncated, and none is named twice. Facets
-// bucket the pairs by the junction's spelling. The memory provider
-// compares keys byte for byte, so no spelling names another row there.
+// bucket the pairs by the junction's spelling.
 func relationReadsTargetKeySpellings(t *testing.T, engine Engine) {
 	runInExecModes(t, engine, func(t *testing.T, b sqlBackend) {
 		for _, s := range spellingShapes(b.engine) {
@@ -220,8 +219,7 @@ func relationReadsTargetKeySpellings(t *testing.T, engine Engine) {
 // the values name, whatever the junction's column compares, a replace
 // leaves the pairs of the rows it keeps where they are, and a key no row
 // has pairs nothing. Lists, includes and facets then read the pairs as
-// written. The memory provider compares keys byte for byte, so no spelling
-// names another row there.
+// written.
 func relationWritesTargetKeySpelling(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		for _, s := range spellingShapes(b.engine) {

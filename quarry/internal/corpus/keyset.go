@@ -28,7 +28,7 @@ import (
 )
 
 // A column with a linguistic collation still walks in code-point order —
-// the order the memory backend and filters use — page after page, under
+// the order the cursor comparator uses — page after page, under
 // either code-point collation on PostgreSQL (pg_c_utf8, the default, and
 // "C" for PostgreSQL 14–16) and as a plain STRING on CockroachDB, and a
 // string range filter seeks in the same order.
@@ -84,9 +84,9 @@ func keysetWalkLinguisticCollationWalksByCodePoint(t *testing.T, engine Engine) 
 				cursor = string(page.PageInfo.EndCursor)
 			}
 			assert.Equal(t, []string{"A", "B", "a", "b", "z", "é"}, walked)
-			memory, err := filter.CompareKeyValues(filter.CursorKey{DataType: core.FieldTypeString}, "B", "a")
+			compared, err := filter.CompareKeyValues(filter.CursorKey{DataType: core.FieldTypeString}, "B", "a")
 			require.NoError(t, err)
-			assert.Negative(t, memory, "memory orders the same way")
+			assert.Negative(t, compared, "the cursor comparator orders the same way")
 
 			q, err := lq.Build(filter.ListFilter(`{"name":{"$gt":"b"}}`), filter.ListSort("name"))
 			require.NoError(t, err)
@@ -230,15 +230,6 @@ func runTrackWalks(t *testing.T, b sqlBackend) {
 	b.load(t, db, trackTable(), rows)
 	p, err := quarry.New[trackItem](prov, "track_items")
 	require.NoError(t, err)
-	if b.engine == Memory {
-		// No statement to page by hand: the resource's lists walk.
-		walkOrders(t, walker[trackItem]{resource: p, id: func(it trackItem) string {
-			id := trackSuffix(it.ID)
-			return id
-		}}, trackOrders())
-		return
-	}
-
 	for sortParam, want := range trackOrders() {
 		t.Run("sort="+sortParam, func(t *testing.T) {
 			forward, lastStart := walkTrack(t, b.dialect, p, sortParam, "", false)
@@ -570,7 +561,7 @@ type eventRow struct {
 // breaking the ties.
 func integrationCursorWalkNoLossNoDup(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		p, db := b.open(t)
+		_, db := b.open(t)
 		table := sqlTable{name: "events", key: []string{"id"}, columns: []sqlColumn{column[int64]("id"), column[string]("created_at").required()}}
 		b.load(t, db, table, recordRows(t, table, []eventRow{
 			{1, "2026-01-01T00:00:00Z"},
@@ -599,9 +590,6 @@ func integrationCursorWalkNoLossNoDup(t *testing.T, engine Engine) {
 			query := queryEvents(t, db, res)
 			return query
 		}, id)
-		if b.engine == Memory {
-			w = resourceWalk(quarry.MustNew[eventRow](p, "events", quarry.PageSize(2, 5)), id)
-		}
 		for _, sort := range []string{"-created_at", "created_at"} {
 			t.Run(sort, func(t *testing.T) {
 				got, _ := w.walk(t, sort, 2, "", false, 5)
@@ -650,10 +638,10 @@ func walkItemTable() sqlTable {
 
 // Six rows with one name walk as six rows two at a time: the key breaks
 // every tie. A cursor whose key value the key's type cannot hold is E2082
-// before any statement exists, or on the Memory engine any row is read.
+// before any statement exists.
 func listQueryKeyBreaksTies(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		p, db := b.open(t)
+		_, db := b.open(t)
 		rows := make([][]any, 6)
 		for i := range rows {
 			rows[i] = []any{int64(i + 1), "x"}
@@ -665,31 +653,14 @@ func listQueryKeyBreaksTies(t *testing.T, engine Engine) {
 		ss, err := filter.GenerateSortSchema[walkItem](g)
 		require.NoError(t, err)
 
-		var (
-			w     listWalk[walkItem]
-			after func(cursor string) error
-		)
-		if b.engine == Memory {
-			items := quarry.MustNew[walkItem](p, "walk_items", quarry.PageSize(2, 6))
-			w = resourceWalk(items, func(it walkItem) int64 { return it.ID })
-			after = func(cursor string) error {
-				req, err := items.ParseListInput(quarry.ListInput{Sort: "name", Cursor: cursor})
-				if err != nil {
-					return err
-				}
-				_, err = items.List(t.Context(), req, quarry.Scope{})
-				return err
-			}
-		} else {
-			_, err = filter.NewListQuery(fs, ss, b.dialect)
-			require.ErrorContains(t, err, "declares no key", "a generated schema declares no key until its resource does")
-			fs.PrimaryKey = []string{"id"}
-			lq := mustListQuery(t, fs, ss, b.dialect)
-			w = walkItemList(db, lq)
-			after = func(cursor string) error {
-				_, err := lq.Build(filter.ListSort("name"), filter.ListCursor(cursor))
-				return err
-			}
+		_, err = filter.NewListQuery(fs, ss, b.dialect)
+		require.ErrorContains(t, err, "declares no key", "a generated schema declares no key until its resource does")
+		fs.PrimaryKey = []string{"id"}
+		lq := mustListQuery(t, fs, ss, b.dialect)
+		w := walkItemList(db, lq)
+		after := func(cursor string) error {
+			_, err := lq.Build(filter.ListSort("name"), filter.ListCursor(cursor))
+			return err
 		}
 
 		seen, _ := w.walk(t, "name", 2, "", false, 6)
@@ -717,15 +688,10 @@ type stockItem struct {
 // cursor minted under another key is E2082.
 func listQueryCompositeKeyBreaksTies(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		p, db := b.open(t)
+		_, db := b.open(t)
 		rows := []stockItem{{"w1", "a", 5}, {"w1", "b", 5}, {"w2", "a", 5}, {"w2", "b", 1}, {"w3", "a", 1}}
 		b.load(t, db, stockTable(), recordRows(t, stockTable(), rows))
-		var page func(sort string, size int, cursor string) (*filter.Page[stockItem], error)
-		if b.engine == Memory {
-			page = stockPages(t, quarry.MustNew[stockItem](p, "stock_items", quarry.PrimaryKey("warehouse_id", "sku"), quarry.PageSize(1, len(rows))))
-		} else {
-			page = stockStatements(t, b, db)
-		}
+		page := stockStatements(t, b, db)
 		mustPage := func(sort string, size int, cursor string) *filter.Page[stockItem] {
 			pg, err := page(sort, size, cursor)
 			require.NoError(t, err)
@@ -824,20 +790,6 @@ func stockStatements(t *testing.T, b sqlBackend, db *sql.DB) func(sort string, s
 		return statements, err
 	}
 	return statements
-}
-
-// stockPages pages stock_items through items, as its provider lists them.
-func stockPages(t *testing.T, items *quarry.Resource[stockItem]) func(sort string, size int, cursor string) (*filter.Page[stockItem], error) {
-	t.Helper()
-	pages := func(sort string, size int, cursor string) (*filter.Page[stockItem], error) {
-		req, err := items.ParseListInput(quarry.ListInput{Sort: sort, PageSize: size, Cursor: cursor})
-		if err != nil {
-			return nil, err
-		}
-		pages, err := items.List(t.Context(), req, quarry.Scope{})
-		return pages, err
-	}
-	return pages
 }
 
 // A text key the column declares NOCASE still walks by code point, every
