@@ -7,34 +7,34 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 )
 
-// Preference is one preference of a Prefer header field (RFC 7240 §2):
+// preference is one preference of a Prefer header field (RFC 7240 §2):
 // its token, its value, and its parameters, in the order the field gave
 // them. Name is lower-case, as tokens compare without regard to case; a
 // value is unquoted. Raw is the preference's text as the field spelled it,
 // which a refusal names.
-type Preference struct {
+type preference struct {
 	Name   string
 	Value  string
-	Params []PreferenceParam
+	Params []preferenceParam
 	Raw    string
 	// Malformed is a preference whose text the grammar does not read: an
 	// unterminated quoted string, or a name that is no token.
 	Malformed bool
 }
 
-// PreferenceParam is a preference's parameter, its name lower-case and its
+// preferenceParam is a preference's parameter, its name lower-case and its
 // value unquoted.
-type PreferenceParam struct {
+type preferenceParam struct {
 	Name  string
 	Value string
 }
 
-// Preferences reads every preference of values, the request's Prefer
+// parsePreferences reads every preference of values, the request's Prefer
 // field values, as RFC 7240 §2 writes them: several fields, comma lists,
 // a value after "=", parameters after ";", and quoted strings, inside
 // which a comma or a semicolon is text. Empty list elements are skipped.
-func Preferences(values []string) []Preference {
-	var prefs []Preference
+func parsePreferences(values []string) []preference {
+	var prefs []preference
 	for _, value := range values {
 		for _, element := range splitOutsideQuotes(value, ',') {
 			raw := strings.TrimSpace(element)
@@ -49,8 +49,8 @@ func Preferences(values []string) []Preference {
 }
 
 // parsePreference reads one list element of a Prefer field.
-func parsePreference(raw string) Preference {
-	pref := Preference{Raw: raw}
+func parsePreference(raw string) preference {
+	pref := preference{Raw: raw}
 	parts := splitOutsideQuotes(raw, ';')
 	name, value, ok := nameValue(parts[0])
 	if !ok {
@@ -68,7 +68,7 @@ func parsePreference(raw string) Preference {
 			pref.Malformed = true
 			return pref
 		}
-		pref.Params = append(pref.Params, PreferenceParam{Name: paramName, Value: paramValue})
+		pref.Params = append(pref.Params, preferenceParam{Name: paramName, Value: paramValue})
 	}
 	return pref
 }
@@ -196,7 +196,7 @@ type preferences struct {
 func readPreferences(req Request, write bool) preferences {
 	var p preferences
 	var strict, lenient bool
-	for _, pref := range Preferences(req.header("Prefer")) {
+	for _, pref := range parsePreferences(req.header("Prefer")) {
 		p.sent = true
 		switch {
 		case pref.Malformed:

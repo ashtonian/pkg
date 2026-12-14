@@ -454,7 +454,7 @@ func (d SQLiteDialect) geoCondition(field *FieldSchema, op FilterOperator, value
 		if op != OpNear {
 			break
 		}
-		meters, err := ParseDistance(v.Distance)
+		meters, err := parseDistance(v.Distance)
 		if err != nil {
 			return "", err
 		}

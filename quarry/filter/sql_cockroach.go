@@ -622,7 +622,7 @@ func (d CockroachDialect) geoCondition(field *FieldSchema, op FilterOperator, va
 		if op != OpNear {
 			break
 		}
-		meters, err := ParseDistance(v.Distance)
+		meters, err := parseDistance(v.Distance)
 		if err != nil {
 			return "", err
 		}

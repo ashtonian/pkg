@@ -23,12 +23,12 @@ var relativeTimeUnits = map[string]time.Duration{
 	"M": 30 * 24 * time.Hour,
 }
 
-// ResolveRelativeTime resolves a `now` / `now±N<unit>` token against now.
+// resolveRelativeTime resolves a `now` / `now±N<unit>` token against now.
 // isToken reports whether s has the token shape at all; err is non-nil when
 // a token-shaped value cannot be resolved because its offset overflows the
 // ±292-year range of time.Duration. Recognition and resolution are one step
 // so a token can never validate and then fail to resolve.
-func ResolveRelativeTime(s string, now time.Time) (t time.Time, isToken bool, err error) {
+func resolveRelativeTime(s string, now time.Time) (t time.Time, isToken bool, err error) {
 	m := relativeTimePattern.FindStringSubmatch(s)
 	if m == nil {
 		return time.Time{}, false, nil

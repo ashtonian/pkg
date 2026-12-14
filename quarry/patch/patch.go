@@ -515,7 +515,7 @@ func checkNullability(ps *PathSchema, op PatchOp, value any, depth int) error {
 		reason += " and cannot be removed"
 	}
 	if mustHoldElement(ps.GoType, ps.Bounds) {
-		err := NewConstraintError(core.ConstraintMinItems, strconv.Itoa(*ps.Bounds.MinItems), reason)
+		err := newConstraintError(core.ConstraintMinItems, strconv.Itoa(*ps.Bounds.MinItems), reason)
 		return err
 	}
 	err := errors.New(reason)

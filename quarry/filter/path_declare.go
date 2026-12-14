@@ -260,7 +260,7 @@ func structPaths(g *core.SchemaGenerator, t reflect.Type, prefix []string, want 
 				return nil, nil, err
 			}
 			if want == core.CapabilityFilter && caps.Facet {
-				fs, err := ParseFacetTag(tags.Facet)
+				fs, err := parseFacetTag(tags.Facet)
 				if err != nil {
 					err = fmt.Errorf("member %s: facet:%q: %w", d.Path, tags.Facet, err)
 					return nil, nil, err

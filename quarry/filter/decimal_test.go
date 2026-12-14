@@ -164,10 +164,6 @@ func TestDecimal_KeyValueOrder(t *testing.T) {
 	}
 	_, err = order.Read("cheap")
 	assert.Error(t, err)
-
-	got, err := filter.CursorValue(decimal.RequireFromString("1.50"))
-	require.NoError(t, err)
-	assert.Equal(t, "1.5", got)
 }
 
 func TestDecimal_ValidateCursor(t *testing.T) {

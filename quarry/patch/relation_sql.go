@@ -100,7 +100,7 @@ func RenderRelationOp(op RelationPatchOp, d RelationDialect, ownerKeys []core.Ke
 	if len(ownerKeys) == 0 {
 		return nil, nil
 	}
-	err := op.Check()
+	err := op.check()
 	if err != nil {
 		return nil, err
 	}
@@ -114,7 +114,7 @@ func RenderRelationOp(op RelationPatchOp, d RelationDialect, ownerKeys []core.Ke
 		err = fmt.Errorf("patch: relation %s: owner keys: %w", op.Field, err)
 		return nil, err
 	}
-	values, err := op.TargetKeys()
+	values, err := op.targetKeys()
 	if err != nil {
 		return nil, err
 	}
@@ -167,11 +167,10 @@ func (opts RenderRelationOpOptions) check(field string, rel *core.RelationSchema
 	return nil
 }
 
-// Check refuses a membership change no store applies: one without a valid
+// check refuses a membership change no store applies: one without a valid
 // relation schema (core.RelationSchema.Check), an add or a remove of no
-// value, and an unknown verb. RenderRelationOp refuses them, and a store
-// that writes pairs itself holds its changes to the same rule.
-func (op RelationPatchOp) Check() error {
+// value, and an unknown verb. RenderRelationOp refuses them.
+func (op RelationPatchOp) check() error {
 	if op.Schema == nil {
 		err := errors.New("patch: relation patch op has nil schema")
 		return err
@@ -195,10 +194,10 @@ func (op RelationPatchOp) Check() error {
 	return nil
 }
 
-// TargetKeys are op's values as keys of its relation's target columns, each
+// targetKeys are op's values as keys of its relation's target columns, each
 // normalized to its column's type (core.NormalizeKey): the targets a
 // replace or an add pairs, and a remove unpairs.
-func (op RelationPatchOp) TargetKeys() ([]core.Key, error) {
+func (op RelationPatchOp) targetKeys() ([]core.Key, error) {
 	if op.Schema == nil {
 		err := errors.New("patch: relation patch op has nil schema")
 		return nil, err
@@ -415,7 +414,7 @@ func RenderRelationPairs(p RelationPairs, d RelationDialect, opts RenderRelation
 		}
 		op := RelationPatchOp{Field: p.Field, Schema: rel, Verb: RelationVerbAdd, Values: p.Targets[i]}
 		var targets []core.Key
-		targets, err = op.TargetKeys()
+		targets, err = op.targetKeys()
 		if err != nil {
 			return RenderedRelationStatement{}, err
 		}

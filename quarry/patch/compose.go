@@ -153,9 +153,9 @@ func (c *ComposedPatch) RelationOps() []RelationPatchOp {
 	return relationOps
 }
 
-// Empty reports an update that writes nothing: it assigns no column and
+// empty reports an update that writes nothing: it assigns no column and
 // changes no relation.
-func (c *ComposedPatch) Empty() bool {
+func (c *ComposedPatch) empty() bool {
 	empty := !c.Assigns() && len(c.relations) == 0
 	return empty
 }

@@ -72,12 +72,12 @@ func TestOperators_EveryTypeOperatorIsDeclarable(t *testing.T) {
 	for ft := range typeOperators {
 		for _, relation := range []bool{false, true} {
 			for _, op := range OperatorsFor(ft, relation) {
-				assert.True(t, IsValidOperator(op), "%s on %s (relation %v)", op, ft, relation)
+				assert.True(t, isValidOperator(op), "%s on %s (relation %v)", op, ft, relation)
 			}
 		}
 	}
 	for _, op := range []FilterOperator{OpAnd, OpOr, OpNot, OpIs, OpIsNot, OpRawSQL, OpMember, OpUnknown, "regex"} {
-		assert.False(t, IsValidOperator(op), op)
+		assert.False(t, isValidOperator(op), op)
 	}
 	assert.NotSame(t, &Operators()[0], &Operators()[0], "a caller cannot write the table")
 }
@@ -104,12 +104,12 @@ func TestGenerateFilterSchema_ArrayElementOperators(t *testing.T) {
 // Every operator has one `$` key, and the grammar reads each.
 func TestParseOperator(t *testing.T) {
 	for _, d := range operatorTable {
-		op, ok := ParseOperator("$" + string(d.op))
+		op, ok := parseOperator("$" + string(d.op))
 		assert.True(t, ok, d.op)
 		assert.Equal(t, d.op, op)
 	}
 	for _, key := range []string{"eq", "$regex", "$raw_sql", "$member", "$unknown", ""} {
-		_, ok := ParseOperator(key)
+		_, ok := parseOperator(key)
 		assert.False(t, ok, key)
 	}
 }
@@ -156,4 +156,27 @@ func TestDocListsTheOperatorTable(t *testing.T) {
 		cmp := len(b.suffix) - len(a.suffix)
 		return cmp
 	}))
+}
+
+// OperatorKeys are exactly the keys parseOperator reads: each names its
+// operator, and a key no operator has is not among them.
+func TestOperatorKeys_AreTheKeysTheGrammarReads(t *testing.T) {
+	keys := OperatorKeys()
+	require.NotEmpty(t, keys)
+	seen := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		assert.False(t, seen[key], "%s is listed once", key)
+		seen[key] = true
+		op, ok := parseOperator(key)
+		require.True(t, ok, key)
+		assert.Equal(t, "$"+string(op), key)
+	}
+	for _, key := range []string{"$eq", "$and", "$or", "$not", "$some", "$every", "$is_not", "$near"} {
+		assert.True(t, seen[key], "%s is an operator key", key)
+	}
+	for _, key := range []string{"$bogus", "eq", "$", ""} {
+		_, ok := parseOperator(key)
+		assert.False(t, ok, key)
+		assert.False(t, seen[key], key)
+	}
 }

@@ -25,10 +25,10 @@ type FacetRequest struct {
 	Limit int
 }
 
-// TermsLimit is the bucket count a terms or relation facet on a field
+// termsLimit is the bucket count a terms or relation facet on a field
 // configured by cfg keeps for r: r's Limit, else cfg's, else
 // DefaultTermsLimit.
-func (r FacetRequest) TermsLimit(cfg *FacetSchema) int {
+func (r FacetRequest) termsLimit(cfg *FacetSchema) int {
 	if r.Limit > 0 {
 		return r.Limit
 	}
@@ -344,7 +344,7 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 		b.WriteString("' AS facet_field, ")
 
 		if m.field.Relation != nil || m.cfg.Type == FacetTerms {
-			limit := m.req.TermsLimit(m.cfg)
+			limit := m.req.termsLimit(m.cfg)
 			// The branch's buckets: k, c and, where the key's text does not
 			// order the values, o, which does.
 			var in strings.Builder

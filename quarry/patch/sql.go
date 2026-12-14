@@ -357,7 +357,7 @@ func (c *ComposedPatch) SQL(d SQLDialect, opts ...PatchSQLOption) (*PatchSQLResu
 
 // render is the update's SQL for d, its placeholders after cfg.startParam.
 func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResult, error) {
-	if c.Empty() {
+	if c.empty() {
 		empty := &PatchSQLResult{Empty: true}
 		return empty, nil
 	}

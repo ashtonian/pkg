@@ -165,7 +165,7 @@ func (p *FilterParser) parseNode(raw map[string]any, depth int) (*FilterNode, er
 	// statement caches and pg_stat_statements key on.
 	for _, key := range slices.Sorted(maps.Keys(raw)) {
 		value := raw[key]
-		op, ok := ParseOperator(key)
+		op, ok := parseOperator(key)
 		if ok && isLogical(op) {
 			node, err := p.parseLogical(op, value, depth)
 			if err != nil {
@@ -260,7 +260,7 @@ func (p *FilterParser) parseFieldCondition(fieldName string, value any, depth in
 		return fieldCondition, err
 	}
 
-	if !field.AllowsOperator(OpEq) {
+	if !field.allowsOperator(OpEq) {
 		err := core.NewError(ECodeInvalidOperator, fmt.Sprintf("operator 'eq' not allowed on field '%s'", field.ExternalName),
 			core.WithField(field.ExternalName))
 		return nil, err
@@ -287,13 +287,13 @@ func (p *FilterParser) parseOperatorObject(field *FieldSchema, obj map[string]an
 				core.WithField(field.ExternalName))
 			return nil, err
 		}
-		op, ok := ParseOperator(key)
+		op, ok := parseOperator(key)
 		if !ok {
 			err := core.NewError(ECodeInvalidOperator, fmt.Sprintf("unknown operator '%s'", key),
 				core.WithField(field.ExternalName))
 			return nil, err
 		}
-		if !field.AllowsOperator(op) {
+		if !field.allowsOperator(op) {
 			err := core.NewError(ECodeInvalidOperator, fmt.Sprintf("operator '%s' not allowed on field '%s'", op, field.ExternalName),
 				core.WithField(field.ExternalName))
 			return nil, err
@@ -366,7 +366,7 @@ func hasOperatorKeys(obj map[string]any) bool {
 	}
 	dollars := true
 	for key := range obj {
-		_, ok := ParseOperator(key)
+		_, ok := parseOperator(key)
 		if ok {
 			return true
 		}

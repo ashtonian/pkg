@@ -105,8 +105,8 @@ func (n *node) number() any {
 	return nil
 }
 
-// Text is the JSON text the Document was read from.
-func (d *Document) Text() string {
+// jsonText is the JSON text the Document was read from.
+func (d *Document) jsonText() string {
 	text := d.data[:d.text]
 	return text
 }
@@ -214,7 +214,7 @@ func (d *Document) decoded(i uint32) (any, error) {
 		return nil, nil
 	}
 	if i == 0 {
-		decoded, err := decodeJSON(d.Text())
+		decoded, err := decodeJSON(d.jsonText())
 		return decoded, err
 	}
 	switch n.kind {

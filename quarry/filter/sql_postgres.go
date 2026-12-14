@@ -655,7 +655,7 @@ func pgGeoCondition(d postgresFamily, field *FieldSchema, op FilterOperator, val
 		if op != OpNear {
 			break
 		}
-		meters, err := ParseDistance(v.Distance)
+		meters, err := parseDistance(v.Distance)
 		if err != nil {
 			return "", err
 		}

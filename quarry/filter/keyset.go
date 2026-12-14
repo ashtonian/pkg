@@ -137,7 +137,7 @@ func (p CursorPlan) Token(reverse bool, get func(column string) (any, error)) (*
 	return token, nil
 }
 
-// CursorValue reduces a value of a key of no scalar type (a codec's) to the
+// canonicalCursorValue reduces a value of a key of no scalar type (a codec's) to the
 // canonical form a token carries and SQL binds: nil, string, bool, int64,
 // uint64 or float64, NaN and the infinities included, which a float column
 // may hold. The value is read
@@ -147,7 +147,7 @@ func (p CursorPlan) Token(reverse bool, get func(column string) (any, error)) (*
 // stores), and text-marshalling types such as uuid.UUID their text.
 // Anything else cannot resume a page and is an error, never an omitted
 // cursor.
-func CursorValue(v any) (any, error) {
+func canonicalCursorValue(v any) (any, error) {
 	v, null, err := core.StoredValue(v)
 	if err != nil {
 		err = fmt.Errorf("cursor: %w", err)
@@ -255,7 +255,7 @@ type KeyValueOrder struct {
 	key CursorKey
 	// t is the type of the key's values (CursorKey.valueType).
 	t core.TypeInfo
-	// codec reports a key of no scalar type, read through CursorValue.
+	// codec reports a key of no scalar type, read through canonicalCursorValue.
 	codec bool
 }
 
@@ -309,7 +309,8 @@ func (o *KeyValueOrder) Value(v SortValue) any {
 // canonical form as it is, any other normalized once, a date key's
 // time.Time as its day, a decimal key's INTEGER or REAL as its canonical
 // text); a path's member read from the column's document in its member
-// type, unboxed; a codec's through CursorValue. NULL and a path's absent
+// type, unboxed; a codec's as the scalar its Valuer or text form reduces
+// to. NULL and a path's absent
 // member are NULL: a JSON number beyond core.MaxDecimalDigits digits is no
 // number member, as the SQL reads it.
 func (o *KeyValueOrder) Read(raw any) (SortValue, error) {
@@ -360,9 +361,9 @@ func (o *KeyValueOrder) member(raw any) (SortValue, error) {
 }
 
 // codecValue is raw, a codec key's value, as the scalar it reduces to
-// (CursorValue).
+// (canonicalCursorValue).
 func (o *KeyValueOrder) codecValue(raw any) (SortValue, error) {
-	held, err := CursorValue(raw)
+	held, err := canonicalCursorValue(raw)
 	if err != nil || held == nil {
 		return SortValue{}, err
 	}
@@ -447,7 +448,7 @@ func (k CursorKey) valueType() core.TypeInfo {
 // backward seek.
 func effectiveDirection(k CursorKey, reverse bool) SortDirection {
 	if reverse {
-		direction := ReverseDirection(k.Direction)
+		direction := reverseDirection(k.Direction)
 		return direction
 	}
 	return k.Direction
@@ -893,7 +894,7 @@ func ValidateCursor(token *PageToken, keys []CursorKey) error {
 // on which a page may end, is kept, and an integer above int64, which no
 // column holds (core.ErrIntegerBeyondStorage), is an error.
 func cursorKeyValue(k CursorKey, raw any) (any, error) {
-	v, err := CursorValue(raw)
+	v, err := canonicalCursorValue(raw)
 	switch {
 	case err != nil:
 		return nil, err
@@ -934,8 +935,8 @@ func cursorKeyValue(k CursorKey, raw any) (any, error) {
 // --- Tokens ---
 
 // CursorField is one keyset component of a PageToken: the API sort-field
-// name, the boundary row's canonical value (see CursorValue), and the
-// presentation direction.
+// name, the boundary row's canonical value (as CursorPlan.Token mints it),
+// and the presentation direction.
 type CursorField struct {
 	Name      string        `msgpack:"n" json:"name"`
 	Value     any           `msgpack:"v" json:"value"`
@@ -1000,8 +1001,8 @@ func EncodeCursor(token *PageToken) (string, error) {
 }
 
 // DecodeCursor decodes an opaque cursor to a PageToken whose values are
-// canonical (see CursorValue); a token carrying any other value type is
-// rejected as malformed.
+// canonical (as CursorPlan.Token mints them); a token carrying any other
+// value type is rejected as malformed.
 func DecodeCursor(encoded string) (*PageToken, error) {
 	invalid := func(msg string, cause error) error {
 		err := core.NewError(ECodeInvalidCursor, msg, core.WithCause(cause))
@@ -1036,7 +1037,7 @@ func DecodeCursor(encoded string) (*PageToken, error) {
 			err = invalid("invalid cursor data", fmt.Errorf("field %q holds %s", f.Name, gowalker.TypeText(reflect.TypeOf(f.Value))))
 			return nil, err
 		}
-		v, err := CursorValue(f.Value)
+		v, err := canonicalCursorValue(f.Value)
 		if err != nil {
 			err = invalid("invalid cursor data", err)
 			return nil, err
@@ -1187,8 +1188,8 @@ func CursorValueByTag(entity any, tagKey, tagValue string) (any, error) {
 	return cursorValueByTag, nil
 }
 
-// ReverseDirection returns the opposite sort direction.
-func ReverseDirection(d SortDirection) SortDirection {
+// reverseDirection returns the opposite sort direction.
+func reverseDirection(d SortDirection) SortDirection {
 	if d == SortDesc {
 		return SortAsc
 	}

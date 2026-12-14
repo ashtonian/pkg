@@ -158,6 +158,6 @@ func floatBound(text string, bits int, unbounded float64) float64 {
 }
 
 func constraintFailure(name, limit, format string, args ...any) error {
-	err := NewConstraintError(name, limit, fmt.Sprintf(format, args...))
+	err := newConstraintError(name, limit, fmt.Sprintf(format, args...))
 	return err
 }

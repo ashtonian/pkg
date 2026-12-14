@@ -5,7 +5,6 @@ package filter_test
 import (
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"testing"
 
@@ -15,101 +14,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// --- ParseDistance ---
-
-func TestParseDistance(t *testing.T) {
-	tests := []struct {
-		input   string
-		meters  float64
-		wantErr bool
-	}{
-		{"500m", 500, false},
-		{"5km", 5000, false},
-		{"3mi", 4828.032, false},
-		{"100ft", 30.48, false},
-		{"50yd", 45.72, false},
-		{"1.5km", 1500, false},
-		{"0.5mi", 804.672, false},
-		// Errors.
-		{"", 0, true},
-		{"km", 0, true},
-		{"5", 0, true},
-		{"-5km", 0, true},
-		{"0km", 0, true},
-		{"5parsecs", 0, true},
-		{"50000000km", 0, true}, // exceeds Earth circumference
-	}
-	for _, tt := range tests {
-		t.Run(tt.input, func(t *testing.T) {
-			got, err := filter.ParseDistance(tt.input)
-			if tt.wantErr {
-				assert.Error(t, err)
-				return
-			}
-			require.NoError(t, err)
-			assert.InDelta(t, tt.meters, got, 0.01)
-		})
-	}
-}
-
-// --- ValidateGeoPoint ---
-
-func TestValidateGeoPoint(t *testing.T) {
-	assert.NoError(t, filter.ValidateGeoPoint(0, 0))
-	assert.NoError(t, filter.ValidateGeoPoint(90, 180))
-	assert.NoError(t, filter.ValidateGeoPoint(-90, -180))
-	assert.NoError(t, filter.ValidateGeoPoint(40.7128, -74.0060))
-
-	assert.Error(t, filter.ValidateGeoPoint(91, 0))
-	assert.Error(t, filter.ValidateGeoPoint(-91, 0))
-	assert.Error(t, filter.ValidateGeoPoint(0, 181))
-	assert.Error(t, filter.ValidateGeoPoint(0, -181))
-	assert.Error(t, filter.ValidateGeoPoint(math.NaN(), 0))
-	assert.Error(t, filter.ValidateGeoPoint(0, math.Inf(1)))
-}
-
-// --- ValidateGeoBoundingBox ---
-
-func TestValidateGeoBoundingBox(t *testing.T) {
-	valid := &filter.GeoBoundingBox{
-		TopLeft:     filter.GeoPoint{Lat: 40.80, Lon: -74.10},
-		BottomRight: filter.GeoPoint{Lat: 40.65, Lon: -73.70},
-	}
-	assert.NoError(t, filter.ValidateGeoBoundingBox(valid))
-
-	inverted := &filter.GeoBoundingBox{
-		TopLeft:     filter.GeoPoint{Lat: 40.65, Lon: -74.10},
-		BottomRight: filter.GeoPoint{Lat: 40.80, Lon: -73.70},
-	}
-	assert.Error(t, filter.ValidateGeoBoundingBox(inverted))
-
-	badCoord := &filter.GeoBoundingBox{
-		TopLeft:     filter.GeoPoint{Lat: 91, Lon: 0},
-		BottomRight: filter.GeoPoint{Lat: 40, Lon: 0},
-	}
-	assert.Error(t, filter.ValidateGeoBoundingBox(badCoord))
-}
-
-// --- ValidateGeoPolygon ---
-
-func TestValidateGeoPolygon(t *testing.T) {
-	valid := &filter.GeoPolygon{Points: []filter.GeoPoint{
-		{Lat: 40.77, Lon: -73.98},
-		{Lat: 40.73, Lon: -74.02},
-		{Lat: 40.71, Lon: -73.95},
-	}}
-	assert.NoError(t, filter.ValidateGeoPolygon(valid))
-
-	tooFew := &filter.GeoPolygon{Points: []filter.GeoPoint{
-		{Lat: 40.77, Lon: -73.98},
-		{Lat: 40.73, Lon: -74.02},
-	}}
-	assert.Error(t, filter.ValidateGeoPolygon(tooFew))
-
-	tooMany := &filter.GeoPolygon{Points: make([]filter.GeoPoint, 101)}
-	assert.Error(t, filter.ValidateGeoPolygon(tooMany))
-}
 
 // --- Geo Schema ---
 

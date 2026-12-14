@@ -423,9 +423,9 @@ func errorCodeRows(_ *testing.T, kept doctable.Kept) [][]string {
 
 // mappingOperatorRows is a row per operator of the filter grammar: its flat
 // parameter, and its counterparts in prose.
-func mappingOperatorRows(t *testing.T, kept doctable.Kept) [][]string {
+func mappingOperatorRows(_ *testing.T, kept doctable.Kept) [][]string {
 	var rows [][]string
-	for _, op := range grammarOperators(t) {
+	for _, op := range grammarOperators() {
 		key := "`$" + string(op) + "`"
 		rows = append(rows, []string{key, flatParameter(op), kept.Cell(key, 2), kept.Cell(key, 3), kept.Cell(key, 4), kept.Cell(key, 5)})
 	}
@@ -433,25 +433,13 @@ func mappingOperatorRows(t *testing.T, kept doctable.Kept) [][]string {
 }
 
 // grammarOperators are the operators the filter grammar reads, in the order
-// its vocabulary is documented: those a field may declare (Operators), then
-// those only the grammar names, the relation predicates and logical
-// operators. The latter are filter's FilterOperator constants ParseOperator
-// reads, so an operator added to the grammar is a row of the table.
-func grammarOperators(t *testing.T) []filter.FilterOperator {
-	ops := filter.Operators()
-	declared := doctable.DeclaredConstants(t, "filter", func(_ string, typ ast.Expr) bool {
-		ident, ok := typ.(*ast.Ident)
-		keep := ok && ident.Name == "FilterOperator"
-		return keep
-	})
-	for _, op := range ops {
-		require.Contains(t, declared, string(op), "operator %s has no FilterOperator constant", op)
-	}
-	for _, name := range declared {
-		op, ok := filter.ParseOperator("$" + name)
-		if ok && !slices.Contains(ops, op) {
-			ops = append(ops, op)
-		}
+// its vocabulary is documented (filter.OperatorKeys): those a field may
+// declare, then the relation predicates and the logical operators.
+func grammarOperators() []filter.FilterOperator {
+	keys := filter.OperatorKeys()
+	ops := make([]filter.FilterOperator, len(keys))
+	for i, key := range keys {
+		ops[i] = filter.FilterOperator(strings.TrimPrefix(key, "$"))
 	}
 	return ops
 }

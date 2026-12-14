@@ -30,8 +30,8 @@ const (
 	// T, up to nine fractional digits, Z or a ±hh:mm offset.
 	patternTimestamp = `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$`
 	// patternRelativeTime is a filter's relative instant, now or now±N
-	// in seconds, minutes, hours, days, weeks or 30-day months
-	// (filter.ResolveRelativeTime).
+	// in seconds, minutes, hours, days, weeks or 30-day months, as the
+	// filter grammar resolves one.
 	patternRelativeTime = `^now([-+][0-9]+[smhdwM])?$`
 	// patternDate is a civil date, YYYY-MM-DD (core.ParseDate).
 	patternDate = `^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$`

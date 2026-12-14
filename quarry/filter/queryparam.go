@@ -128,7 +128,7 @@ func NewQueryParamParser(schema *ResourceSchema, opts ...QueryParamOption) (*Que
 // (QueryParamAccept, quarry.AcceptParams, a resource's search parameter)
 // with an *AcceptedParamError when the list grammar reads it already: a
 // list parameter (IsListParam), or a flat filter on a request field of
-// schema, suffix forms included (FlatParamField: price_gte filters price).
+// schema, suffix forms included (price_gte filters price).
 // Skipped, such a parameter would drop the filter it carries and widen the
 // list without a word. A nil schema is an error.
 func CheckAcceptedParam(schema *ResourceSchema, name string) error {
@@ -140,7 +140,7 @@ func CheckAcceptedParam(schema *ResourceSchema, name string) error {
 		accepted := &AcceptedParamError{Param: name}
 		return accepted
 	}
-	field, _, ok := schema.FlatParamField(name)
+	field, _, ok := schema.flatParamField(name)
 	if ok {
 		accepted := &AcceptedParamError{Param: name, Field: field}
 		return accepted
@@ -266,12 +266,12 @@ func FlatParamFields(key string) []string {
 	return names
 }
 
-// FlatParamField is the request field a flat query parameter filters and
+// flatParamField is the request field a flat query parameter filters and
 // the operator it applies, as QueryParamParser reads it: the first of
 // FlatParamFields that names a request field (RequestField), with $eq for
 // the parameter itself and its suffix's operator otherwise (price_gte:
 // price, $gte). ok is false when it filters none.
-func (s *ResourceSchema) FlatParamField(param string) (field string, op FilterOperator, ok bool) {
+func (s *ResourceSchema) flatParamField(param string) (field string, op FilterOperator, ok bool) {
 	for name, op := range flatReadings(param) {
 		_, isField := s.RequestField(name)
 		if isField {
@@ -285,7 +285,7 @@ func (s *ResourceSchema) FlatParamField(param string) (field string, op FilterOp
 // QueryParamParser reads one: the field's own name for $eq, and the name
 // with op's suffix otherwise (price, $gte: price_gte). ok is false for an
 // operator no flat parameter applies ($has_key, $exists, $some, $near…).
-// The parameter filters field only where FlatParamField reads it so: a
+// The parameter filters field only where QueryParamParser reads it so: a
 // field whose own name is the parameter takes it first.
 func FlatParam(field string, op FilterOperator) (param string, ok bool) {
 	if op == OpEq {
@@ -325,13 +325,13 @@ func suffixField(key, suffix string) (string, bool) {
 	return field, matched
 }
 
-// splitFieldOp is the field and operator key filters (FlatParamField): a
+// splitFieldOp is the field and operator key filters (flatParamField): a
 // field named like a suffix form ("email_like") is that field, and
 // "a_not_null" is (a, not_null) when a exists, (a_not, null) when only
 // a_not does. A key that filters no field names its first suffix split, or
 // itself, as the unknown field.
 func (p *QueryParamParser) splitFieldOp(key string) (string, FilterOperator) {
-	field, op, ok := p.schema.FlatParamField(key)
+	field, op, ok := p.schema.flatParamField(key)
 	if ok {
 		return field, op
 	}
