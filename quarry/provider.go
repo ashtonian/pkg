@@ -39,8 +39,9 @@ type Provider struct {
 // NewProvider is for quarry's provider packages, which open a provider for
 // an application (quarrysql.New, quarrypgx.New, quarrycrdb.New) from the
 // parts cfg names, internal to quarry. A provider without a dialect or a
-// database is refused: every statement compiles for the one and runs on
-// the other.
+// database is refused, as is one whose timeouts are not positive
+// (sqlexec.Config.Validate): every statement compiles for the one and runs
+// on the other.
 func NewProvider(cfg sqlexec.Config) (*Provider, error) {
 	if cfg.Dialect == nil {
 		err := fmt.Errorf("quarry: provider %q: nil dialect", cfg.Name)
@@ -48,6 +49,11 @@ func NewProvider(cfg sqlexec.Config) (*Provider, error) {
 	}
 	if cfg.DB == nil {
 		err := fmt.Errorf("quarry: provider %q: nil database", cfg.Name)
+		return nil, err
+	}
+	err := cfg.Validate()
+	if err != nil {
+		err = fmt.Errorf("quarry: provider %q: %w", cfg.Name, err)
 		return nil, err
 	}
 	db := sqlexec.Open(cfg)

@@ -39,7 +39,7 @@ func Refusing(d filter.Dialect, verdict error) *quarry.Provider {
 	if d == nil {
 		panic("providertest: nil dialect")
 	}
-	cfg := sqlexec.Config{Name: d.Name(), Dialect: d, DB: sqlexectest.NoDatabase{Verdict: verdict}, Settle: quarry.DefaultSettleTimeout}
+	cfg := sqlexec.Config{Name: d.Name(), Dialect: d, DB: sqlexectest.NoDatabase{Verdict: verdict}, Settle: quarry.DefaultSettleTimeout, CatalogTimeout: quarry.DefaultCatalogTimeout}
 	provider, err := quarry.NewProvider(cfg)
 	if err != nil {
 		panic(err)

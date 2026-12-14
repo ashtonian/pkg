@@ -242,8 +242,8 @@ func newProvider(ctx context.Context, db *sql.DB, need string, opts []Option) (*
 	return provider, err
 }
 
-// newBackend is the sqlexec.Config New opens the provider from over db, requiring SQLite
-// need.
+// newBackend is the configuration New opens the provider from
+// (sqlexec.Config): over db, requiring SQLite need.
 func newBackend(ctx context.Context, db *sql.DB, need string, opts []Option) (sqlexec.Config, error) {
 	if db == nil {
 		err := errors.New("quarrysql: nil database")
@@ -253,13 +253,15 @@ func newBackend(ctx context.Context, db *sql.DB, need string, opts []Option) (sq
 	for _, opt := range opts {
 		opt(&o)
 	}
+	cfg := sqlexec.Config{
+		Name: Name, Dialect: filter.SQLiteDialect{}, Settle: o.settle, CatalogTimeout: o.catalog, Observer: o.observer, RequireTenancy: o.requireTenancy,
+	}
+	err := cfg.Validate()
+	if err != nil {
+		err = fmt.Errorf("quarrysql: %w", err)
+		return sqlexec.Config{}, err
+	}
 	switch {
-	case o.settle <= 0:
-		err := fmt.Errorf("quarrysql: settle timeout %s: must be positive", o.settle)
-		return sqlexec.Config{}, err
-	case o.catalog <= 0:
-		err := fmt.Errorf("quarrysql: catalog timeout %s: must be positive", o.catalog)
-		return sqlexec.Config{}, err
 	case o.readerSet && o.reader == nil:
 		err := errors.New("quarrysql: reader: nil database")
 		return sqlexec.Config{}, err
@@ -275,7 +277,7 @@ func newBackend(ctx context.Context, db *sql.DB, need string, opts []Option) (sq
 	if err != nil {
 		return sqlexec.Config{}, err
 	}
-	cfg := sqlexec.Config{Name: Name, Dialect: filter.SQLiteDialect{}, DB: database{db: db}, Settle: o.settle, Observer: o.observer}
+	cfg.DB = database{db: db}
 	if o.readerSet {
 		err = checkReader(ctx, db, o.reader, need)
 		if err != nil {
@@ -284,7 +286,7 @@ func newBackend(ctx context.Context, db *sql.DB, need string, opts []Option) (sq
 		cfg.Reader = database{db: o.reader}
 	}
 	if !o.skip {
-		cfg.Catalog = catalog{on: database{db: db}, timeout: o.catalog}
+		cfg.Catalog = catalog{on: database{db: db}}
 		// A transaction holding a pool's only connection (max_open_conns
 		// 1, the default) would wait out a read on the database, so a
 		// request in it reads its check there, which a failed read leaves
@@ -296,11 +298,10 @@ func newBackend(ctx context.Context, db *sql.DB, need string, opts []Option) (sq
 			if stats.MaxOpenConnections != 1 {
 				return nil
 			}
-			c := catalog{on: tx, timeout: o.catalog}
+			c := catalog{on: tx}
 			return c
 		}
 	}
-	cfg.RequireTenancy = o.requireTenancy
 	return cfg, nil
 }
 

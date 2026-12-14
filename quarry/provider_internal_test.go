@@ -27,19 +27,21 @@ func compiling(t testing.TB, d filter.Dialect) *Provider {
 }
 
 // newTestProvider is NewProvider of cfg on a database that sends nothing
-// and answers every statement with errNoDatabase, which the test requires
-// it to accept.
+// and answers every statement with errNoDatabase, under the default
+// timeouts, which the test requires it to accept.
 func newTestProvider(t testing.TB, cfg sqlexec.Config) *Provider {
 	t.Helper()
 	cfg.DB = sqlexectest.NoDatabase{Verdict: errNoDatabase}
 	cfg.Settle = DefaultSettleTimeout
+	cfg.CatalogTimeout = DefaultCatalogTimeout
 	provider, err := NewProvider(cfg)
 	require.NoError(t, err)
 	return provider
 }
 
-// A provider without a dialect or a database is refused as it is made, not
-// when its first statement compiles or is sent.
+// A provider without a dialect or a database, or whose timeouts are not
+// positive, is refused as it is made, not when its first statement
+// compiles or is sent.
 func TestNewProvider_RefusesMissingParts(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -48,6 +50,8 @@ func TestNewProvider_RefusesMissingParts(t *testing.T) {
 	}{
 		{"a nil dialect", sqlexec.Config{Name: "sqlite", DB: sqlexectest.NoDatabase{}}, `provider "sqlite": nil dialect`},
 		{"a nil database", sqlexec.Config{Name: "sqlite", Dialect: filter.SQLiteDialect{}}, `provider "sqlite": nil database`},
+		{"no settle timeout", sqlexec.Config{Name: "sqlite", Dialect: filter.SQLiteDialect{}, DB: sqlexectest.NoDatabase{}, CatalogTimeout: DefaultCatalogTimeout}, `provider "sqlite": settle timeout 0s: must be positive`},
+		{"no catalog timeout", sqlexec.Config{Name: "sqlite", Dialect: filter.SQLiteDialect{}, DB: sqlexectest.NoDatabase{}, Settle: DefaultSettleTimeout}, `provider "sqlite": catalog timeout 0s: must be positive`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			provider, err := NewProvider(tt.cfg)

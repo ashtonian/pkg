@@ -8,7 +8,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
@@ -92,20 +91,16 @@ ORDER BY named.name, fk.id, fk.seq`
 // column type a resource could contradict, so a column has none, and it
 // compares column names ignoring ASCII case, as the read keys them.
 type catalog struct {
-	on      sqlexec.Sender
-	timeout time.Duration
+	on sqlexec.Sender
 }
 
 // ReadCatalog reads tables' columns and unique indexes, the stage
 // core.StageCatalog of op, then their foreign keys, the stage
-// core.StageConstraints, sent
-// together, bounded by the catalog timeout, a deadline of its own: ctx
-// carries no cancellation (sqlexec.Catalog). An index SQLite names
+// core.StageConstraints, sent together within ctx's deadline, the
+// catalog timeout (sqlexec.Catalog). An index SQLite names
 // itself, a UNIQUE or PRIMARY KEY clause's, has no name, nor has a
 // foreign key: SQLite keeps none of the clause's.
 func (c catalog) ReadCatalog(ctx context.Context, op backend.Request, tables []string) (backend.CatalogRead, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
-	defer cancel()
 	named, err := namedTables(tables)
 	if err != nil {
 		return backend.CatalogRead{}, err

@@ -111,7 +111,7 @@ func followerAccounts(t *testing.T) (scoped *quarry.Resource[ledgerAccount], sen
 	sent = &[]string{}
 	transport := recording{sent: sent}
 	p, err := quarry.NewProvider(sqlexec.Config{
-		Name: Name, Dialect: filter.CockroachDialect{}, DB: transport, Settle: quarry.DefaultSettleTimeout, Catalog: accountsCatalog{},
+		Name: Name, Dialect: filter.CockroachDialect{}, DB: transport, Settle: quarry.DefaultSettleTimeout, CatalogTimeout: quarry.DefaultCatalogTimeout, Catalog: accountsCatalog{},
 	})
 	require.NoError(t, err)
 	r, err := quarry.New[ledgerAccount](p, "accounts", quarry.DeletedColumn("deleted_at"))

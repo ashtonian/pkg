@@ -13,6 +13,7 @@ package sqlexec
 
 import (
 	"context"
+	"fmt"
 	"sync/atomic"
 	"time"
 
@@ -36,9 +37,13 @@ type Config struct {
 	// snapshot of its own or in a read-only transaction of the reader's
 	// (Conn.Snapshot). Nothing is written on it.
 	Reader Conn
-	// Settle bounds each statement that settles an update (Settle); it
-	// must be positive.
-	Settle time.Duration
+	// Settle bounds each statement that settles an update (Settle), and
+	// CatalogTimeout each read of the catalog (Database.Catalog,
+	// Executor.TxCatalog), the read's only bound: a check's read answers
+	// every request waiting on it, so its context carries no caller's
+	// cancellation. Both must be positive (Validate).
+	Settle         time.Duration
+	CatalogTimeout time.Duration
 	// Observer is told of every stage; nil for none.
 	Observer core.Observer
 	// Catalog reads the database's catalog for the root package's check
@@ -66,10 +71,25 @@ type Config struct {
 	OnBind func(res *backend.Resource)
 }
 
+// Validate refuses a configuration whose settle or catalog timeout is not
+// positive, as each provider package refuses its options before it sends a
+// statement.
+func (c Config) Validate() error {
+	if c.Settle <= 0 {
+		err := fmt.Errorf("settle timeout %s: must be positive", c.Settle)
+		return err
+	}
+	if c.CatalogTimeout <= 0 {
+		err := fmt.Errorf("catalog timeout %s: must be positive", c.CatalogTimeout)
+		return err
+	}
+	return nil
+}
+
 // Catalog reads the catalog of a provider's database: the columns of
 // tables and, unless the provider skips them, their constraints, a stage
-// of op (core.StageCatalog), bounded by the provider's catalog timeout
-// (backend.CatalogReader).
+// of op (core.StageCatalog), within ctx's deadline, the catalog timeout
+// (Config.CatalogTimeout) (backend.CatalogReader).
 type Catalog interface {
 	ReadCatalog(ctx context.Context, op backend.Request, tables []string) (backend.CatalogRead, error)
 }
@@ -84,9 +104,11 @@ type Database struct {
 	reader Executor
 	db     DB
 	// catalog is nil for a provider that reads no catalog, and txCatalog
-	// is Config.TxCatalog, nil then too.
-	catalog   backend.CatalogReader
-	txCatalog func(tx Tx) Catalog
+	// is Config.TxCatalog, nil then too; catalogTimeout bounds each read
+	// of either.
+	catalog        backend.CatalogReader
+	txCatalog      func(tx Tx) Catalog
+	catalogTimeout time.Duration
 	// onBind is Config.OnBind, nil outside tests.
 	onBind func(res *backend.Resource)
 }
@@ -103,8 +125,9 @@ func Open(cfg Config) *Database {
 		d.reader = reader
 	}
 	if cfg.Catalog != nil {
-		d.catalog = catalogReader{observing: observing, catalog: cfg.Catalog}
+		d.catalog = catalogReader{observing: observing, catalog: cfg.Catalog, timeout: cfg.CatalogTimeout}
 		d.txCatalog = cfg.TxCatalog
+		d.catalogTimeout = cfg.CatalogTimeout
 	}
 	return d
 }
@@ -187,20 +210,24 @@ func (d *Database) Join(t Transaction) Executor {
 	if inTx == nil {
 		return joined
 	}
-	joined.txCatalog = catalogReader{observing: d.writer.observing, catalog: inTx}
+	joined.txCatalog = catalogReader{observing: d.writer.observing, catalog: inTx, timeout: d.catalogTimeout}
 	return joined
 }
 
 // catalogReader reads a database's catalog for the root package
 // (backend.CatalogReader): each read a request of operation check,
-// reported to the provider's observer as its other requests are.
+// reported to the provider's observer as its other requests are, and
+// bounded by the catalog timeout.
 type catalogReader struct {
 	// observing is nil for a provider without an observer.
 	observing *backend.Observing
 	catalog   Catalog
+	timeout   time.Duration
 }
 
 func (c catalogReader) ReadCatalog(ctx context.Context, table string, tables []string) (backend.CatalogRead, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
 	op := c.observing.Request(table, core.OperationCheck)
 	read, err := c.catalog.ReadCatalog(ctx, op, tables)
 	return read, err

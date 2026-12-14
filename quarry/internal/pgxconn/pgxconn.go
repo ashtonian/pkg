@@ -56,13 +56,9 @@ type Config struct {
 	// Retry runs each transaction of the database's own, a write's
 	// (Transact) or a one-snapshot read's (Snapshot); nil runs each once.
 	Retry Retry
-	// CatalogTimeout bounds each read of the database's catalog
-	// (ReadCatalog), the read's only bound: its context carries no
-	// cancellation (backend.CatalogReader). It must be positive.
-	CatalogTimeout time.Duration
-	// SkipConstraints reads the catalog's columns alone, which the
-	// dialect types parameters by, and no constraint, so the check judges
-	// none (quarrypgx.SkipCatalogCheck, quarrycrdb.SkipCatalogCheck).
+	// SkipConstraints reads the catalog's columns and enums alone, which
+	// the check still judges and the dialect types parameters by, and no
+	// constraint, so the check judges none (Settings.SkipConstraints).
 	SkipConstraints bool
 	// CommitUnknown are the SQLSTATEs, besides 40003 (statement completion
 	// unknown), with which the database answers a COMMIT whose outcome it

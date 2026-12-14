@@ -33,7 +33,6 @@ package quarrycrdb
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -78,17 +77,8 @@ const DefaultMaxAttempts = 5
 type Option func(*config)
 
 type config struct {
+	pgxconn.Settings
 	dialect filter.CockroachDialect
-	settle  time.Duration
-	catalog time.Duration
-	// skipConstraints is SkipCatalogCheck's.
-	skipConstraints bool
-	requireTenancy  bool
-	retry           quarry.RetryPolicy
-	observer        quarry.Observer
-	// reader is Reader's pool, readerSet whether Reader was given.
-	reader    *pgxpool.Pool
-	readerSet bool
 }
 
 // ContainmentMaxValues bounds the `$in` sets a JSONB path, or a `$some` of
@@ -109,7 +99,7 @@ func ContainmentMaxValues(n int) Option {
 // the application's transaction (Tx) run under the context it gives. It
 // must be positive; the default is quarry.DefaultSettleTimeout.
 func SettleTimeout(d time.Duration) Option {
-	settleTimeout := func(cfg *config) { cfg.settle = d }
+	settleTimeout := func(cfg *config) { cfg.Settle = d }
 	return settleTimeout
 }
 
@@ -120,7 +110,7 @@ func SettleTimeout(d time.Duration) Option {
 // caller waiting on it, whatever the context of the one that started it.
 // It must be positive; the default is quarry.DefaultCatalogTimeout.
 func CatalogTimeout(d time.Duration) Option {
-	option := func(cfg *config) { cfg.catalog = d }
+	option := func(cfg *config) { cfg.CatalogTimeout = d }
 	return option
 }
 
@@ -131,7 +121,7 @@ func CatalogTimeout(d time.Duration) Option {
 // backing off from quarry.DefaultRetryBackoff to
 // quarry.DefaultRetryBackoffMax.
 func Retries(p quarry.RetryPolicy) Option {
-	retries := func(cfg *config) { cfg.retry = p }
+	retries := func(cfg *config) { cfg.Retry = p }
 	return retries
 }
 
@@ -146,7 +136,7 @@ func Retries(p quarry.RetryPolicy) Option {
 // declared constraint is still named by it. The check still reads the
 // columns, which type the parameters CockroachDB cannot type itself, and judges the enums resources declare.
 func SkipCatalogCheck() Option {
-	option := func(cfg *config) { cfg.skipConstraints = true }
+	option := func(cfg *config) { cfg.SkipConstraints = true }
 	return option
 }
 
@@ -158,7 +148,7 @@ func SkipCatalogCheck() Option {
 // Without it a resource may declare neither, as a single-tenant
 // application's do.
 func RequireTenancy() Option {
-	option := func(cfg *config) { cfg.requireTenancy = true }
+	option := func(cfg *config) { cfg.RequireTenancy = true }
 	return option
 }
 
@@ -174,7 +164,7 @@ func RequireTenancy() Option {
 // cost of one check a stage. A typed nil pointer is an observer, not none
 // (quarry.Observer).
 func Observer(o quarry.Observer) Option {
-	observer := func(cfg *config) { cfg.observer = o }
+	observer := func(cfg *config) { cfg.Observer = o }
 	return observer
 }
 
@@ -194,7 +184,7 @@ func Observer(o quarry.Observer) Option {
 // pool is the application's, and stays open and owned by it. The stages
 // that run on it report quarry.Stage.Reader.
 func Reader(pool *pgxpool.Pool) Option {
-	reader := func(cfg *config) { cfg.reader, cfg.readerSet = pool, true }
+	reader := func(cfg *config) { cfg.Reader, cfg.ReaderSet = pool, true }
 	return reader
 }
 
@@ -211,83 +201,29 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*quarry.Provi
 	return provider, err
 }
 
-// newBackend is the sqlexec.Config New opens the provider from over pool.
+// newBackend is the configuration New opens the provider from
+// (sqlexec.Config): over pool, as opts configure it.
 func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (sqlexec.Config, error) {
-	if pool == nil {
-		err := errors.New("quarrycrdb: nil pool")
-		return sqlexec.Config{}, err
-	}
-	cfg := config{
-		settle:  quarry.DefaultSettleTimeout,
-		catalog: quarry.DefaultCatalogTimeout,
-		retry:   quarry.RetryPolicy{MaxAttempts: DefaultMaxAttempts, Backoff: quarry.DefaultRetryBackoff, MaxBackoff: quarry.DefaultRetryBackoffMax},
-	}
+	cfg := config{Settings: pgxconn.Settings{
+		Settle:         quarry.DefaultSettleTimeout,
+		CatalogTimeout: quarry.DefaultCatalogTimeout,
+		Retry:          quarry.RetryPolicy{MaxAttempts: DefaultMaxAttempts, Backoff: quarry.DefaultRetryBackoff, MaxBackoff: quarry.DefaultRetryBackoffMax},
+	}}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	if cfg.settle <= 0 {
-		err := fmt.Errorf("quarrycrdb: settle timeout %s: must be positive", cfg.settle)
-		return sqlexec.Config{}, err
+	spec := pgxconn.Spec{
+		Transport: transportConfig(),
+		Label:     "quarrycrdb",
+		Product:   pgxconn.ProductCockroachDB,
+		Dialect:   cfg.dialect,
+		CheckServer: func(_ context.Context, label string, _ *pgxpool.Pool, product string) error {
+			err := onlyCockroachDB(label, product)
+			return err
+		},
 	}
-	if cfg.catalog <= 0 {
-		err := fmt.Errorf("quarrycrdb: catalog timeout %s: must be positive", cfg.catalog)
-		return sqlexec.Config{}, err
-	}
-	err := cfg.retry.Check()
-	if err != nil {
-		err = fmt.Errorf("quarrycrdb: %w", err)
-		return sqlexec.Config{}, err
-	}
-	if cfg.readerSet {
-		err = pgxconn.ReaderPool("quarrycrdb", pool, cfg.reader)
-		if err != nil {
-			return sqlexec.Config{}, err
-		}
-	}
-	product, err := pgxconn.CheckServer(ctx, pool, "quarrycrdb", pgxconn.ProductCockroachDB)
-	if err != nil {
-		return sqlexec.Config{}, err
-	}
-	err = onlyCockroachDB("quarrycrdb", product)
-	if err != nil {
-		return sqlexec.Config{}, err
-	}
-	dbConfig := transportConfig()
-	dbConfig.Retry = pgxconn.Retrying("quarrycrdb", cfg.retry)
-	dbConfig.CatalogTimeout = cfg.catalog
-	dbConfig.SkipConstraints = cfg.skipConstraints
-	db := pgxconn.NewDB(pool, dbConfig)
-	sqlConfig := sqlexec.Config{
-		Name: Name, Dialect: cfg.dialect, DB: db, Settle: cfg.settle, Observer: cfg.observer, Catalog: db,
-	}
-	if cfg.readerSet {
-		var reader pgxconn.DB
-		reader, err = openReader(ctx, cfg)
-		if err != nil {
-			return sqlexec.Config{}, err
-		}
-		sqlConfig.Reader = reader
-	}
-	sqlConfig.RequireTenancy = cfg.requireTenancy
-	return sqlConfig, nil
-}
-
-// openReader checks the server of cfg's reader handle, as New checks its
-// own, and returns it as the database reads run on, under cfg's retry
-// policy.
-func openReader(ctx context.Context, cfg config) (pgxconn.DB, error) {
-	product, err := pgxconn.CheckServer(ctx, cfg.reader, "quarrycrdb: reader", pgxconn.ProductCockroachDB)
-	if err != nil {
-		return pgxconn.DB{}, err
-	}
-	err = onlyCockroachDB("quarrycrdb: reader", product)
-	if err != nil {
-		return pgxconn.DB{}, err
-	}
-	readerConfig := transportConfig()
-	readerConfig.Retry = pgxconn.Retrying("quarrycrdb", cfg.retry)
-	reader := pgxconn.NewDB(cfg.reader, readerConfig)
-	return reader, nil
+	sqlConfig, err := pgxconn.Assemble(ctx, pool, spec, cfg.Settings)
+	return sqlConfig, err
 }
 
 // onlyCockroachDB refuses a server product other than CockroachDB, beyond

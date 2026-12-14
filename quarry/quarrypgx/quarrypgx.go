@@ -66,17 +66,8 @@ const DefaultMaxAttempts = 1
 type Option func(*config)
 
 type config struct {
+	pgxconn.Settings
 	dialect filter.PostgresDialect
-	settle  time.Duration
-	catalog time.Duration
-	// skipConstraints is SkipCatalogCheck's.
-	skipConstraints bool
-	requireTenancy  bool
-	retry           quarry.RetryPolicy
-	observer        quarry.Observer
-	// reader is Reader's pool, readerSet whether Reader was given.
-	reader    *pgxpool.Pool
-	readerSet bool
 }
 
 // Collation is the code-point collation string sorts, keyset seeks and
@@ -105,7 +96,7 @@ func ContainmentMaxValues(n int) Option {
 // the application's transaction (Tx) run under the context it gives. It
 // must be positive; the default is quarry.DefaultSettleTimeout.
 func SettleTimeout(d time.Duration) Option {
-	settleTimeout := func(cfg *config) { cfg.settle = d }
+	settleTimeout := func(cfg *config) { cfg.Settle = d }
 	return settleTimeout
 }
 
@@ -116,7 +107,7 @@ func SettleTimeout(d time.Duration) Option {
 // caller waiting on it, whatever the context of the one that started it.
 // It must be positive; the default is quarry.DefaultCatalogTimeout.
 func CatalogTimeout(d time.Duration) Option {
-	option := func(cfg *config) { cfg.catalog = d }
+	option := func(cfg *config) { cfg.CatalogTimeout = d }
 	return option
 }
 
@@ -131,7 +122,7 @@ func CatalogTimeout(d time.Duration) Option {
 // declared constraint is still named by it. The check still reads the
 // columns and judges the enums resources declare.
 func SkipCatalogCheck() Option {
-	option := func(cfg *config) { cfg.skipConstraints = true }
+	option := func(cfg *config) { cfg.SkipConstraints = true }
 	return option
 }
 
@@ -146,7 +137,7 @@ func SkipCatalogCheck() Option {
 // quarry.DefaultRetryBackoff to quarry.DefaultRetryBackoffMax when the
 // policy allows more.
 func Retries(p quarry.RetryPolicy) Option {
-	retries := func(cfg *config) { cfg.retry = p }
+	retries := func(cfg *config) { cfg.Retry = p }
 	return retries
 }
 
@@ -158,7 +149,7 @@ func Retries(p quarry.RetryPolicy) Option {
 // Without it a resource may declare neither, as a single-tenant
 // application's do.
 func RequireTenancy() Option {
-	option := func(cfg *config) { cfg.requireTenancy = true }
+	option := func(cfg *config) { cfg.RequireTenancy = true }
 	return option
 }
 
@@ -174,7 +165,7 @@ func RequireTenancy() Option {
 // the cost of one check a stage. A typed nil pointer is an observer, not
 // none (quarry.Observer).
 func Observer(o quarry.Observer) Option {
-	observer := func(cfg *config) { cfg.observer = o }
+	observer := func(cfg *config) { cfg.Observer = o }
 	return observer
 }
 
@@ -191,7 +182,7 @@ func Observer(o quarry.Observer) Option {
 // and New's own. pool is the application's, and stays open and owned by
 // it. The stages that run on it report quarry.Stage.Reader.
 func Reader(pool *pgxpool.Pool) Option {
-	reader := func(cfg *config) { cfg.reader, cfg.readerSet = pool, true }
+	reader := func(cfg *config) { cfg.Reader, cfg.ReaderSet = pool, true }
 	return reader
 }
 
@@ -209,87 +200,42 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*quarry.Provi
 	return provider, err
 }
 
-// newBackend is the sqlexec.Config New opens the provider from over pool.
+// newBackend is the configuration New opens the provider from
+// (sqlexec.Config): over pool, as opts configure it.
 func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (sqlexec.Config, error) {
-	if pool == nil {
-		err := errors.New("quarrypgx: nil pool")
-		return sqlexec.Config{}, err
-	}
-	cfg := config{
-		settle:  quarry.DefaultSettleTimeout,
-		catalog: quarry.DefaultCatalogTimeout,
-		retry:   quarry.RetryPolicy{MaxAttempts: DefaultMaxAttempts, Backoff: quarry.DefaultRetryBackoff, MaxBackoff: quarry.DefaultRetryBackoffMax},
-	}
+	cfg := config{Settings: pgxconn.Settings{
+		Settle:         quarry.DefaultSettleTimeout,
+		CatalogTimeout: quarry.DefaultCatalogTimeout,
+		Retry:          quarry.RetryPolicy{MaxAttempts: DefaultMaxAttempts, Backoff: quarry.DefaultRetryBackoff, MaxBackoff: quarry.DefaultRetryBackoffMax},
+	}}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	switch {
-	case cfg.settle <= 0:
-		err := fmt.Errorf("quarrypgx: settle timeout %s: must be positive", cfg.settle)
-		return sqlexec.Config{}, err
-	case cfg.catalog <= 0:
-		err := fmt.Errorf("quarrypgx: catalog timeout %s: must be positive", cfg.catalog)
-		return sqlexec.Config{}, err
-	case cfg.dialect.Collation != filter.CollationPgCUTF8 && cfg.dialect.Collation != filter.CollationC:
-		err := fmt.Errorf("quarrypgx: collation %d: no such collation", cfg.dialect.Collation)
-		return sqlexec.Config{}, err
+	spec := pgxconn.Spec{
+		Transport:    transportConfig(),
+		Label:        "quarrypgx",
+		Product:      pgxconn.ProductPostgreSQL,
+		Dialect:      cfg.dialect,
+		CheckOptions: cfg.checkCollationName,
+		// A product quarry does not know is left to the collation check.
+		CheckServer: func(ctx context.Context, label string, pool *pgxpool.Pool, _ string) error {
+			err := checkCollation(ctx, label, pool, cfg.dialect.Collation)
+			return err
+		},
 	}
-	retryErr := cfg.retry.Check()
-	if retryErr != nil {
-		err := fmt.Errorf("quarrypgx: %w", retryErr)
-		return sqlexec.Config{}, err
-	}
-	if cfg.readerSet {
-		err := pgxconn.ReaderPool("quarrypgx", pool, cfg.reader)
-		if err != nil {
-			return sqlexec.Config{}, err
-		}
-	}
-	// A product quarry does not know is left to the collation check.
-	_, err := pgxconn.CheckServer(ctx, pool, "quarrypgx", pgxconn.ProductPostgreSQL)
-	if err != nil {
-		return sqlexec.Config{}, err
-	}
-	err = checkCollation(ctx, "quarrypgx", pool, cfg.dialect.Collation)
-	if err != nil {
-		return sqlexec.Config{}, err
-	}
-	dbConfig := transportConfig()
-	dbConfig.Retry = pgxconn.Retrying("quarrypgx", cfg.retry)
-	dbConfig.CatalogTimeout = cfg.catalog
-	dbConfig.SkipConstraints = cfg.skipConstraints
-	db := pgxconn.NewDB(pool, dbConfig)
-	sqlConfig := sqlexec.Config{
-		Name: Name, Dialect: cfg.dialect, DB: db, Settle: cfg.settle, Observer: cfg.observer, Catalog: db,
-	}
-	if cfg.readerSet {
-		var reader pgxconn.DB
-		reader, err = openReader(ctx, cfg)
-		if err != nil {
-			return sqlexec.Config{}, err
-		}
-		sqlConfig.Reader = reader
-	}
-	sqlConfig.RequireTenancy = cfg.requireTenancy
-	return sqlConfig, nil
+	sqlConfig, err := pgxconn.Assemble(ctx, pool, spec, cfg.Settings)
+	return sqlConfig, err
 }
 
-// openReader checks the server of cfg's reader handle, as New checks its
-// own, and returns it as the database reads run on, under cfg's retry
-// policy.
-func openReader(ctx context.Context, cfg config) (pgxconn.DB, error) {
-	_, err := pgxconn.CheckServer(ctx, cfg.reader, "quarrypgx: reader", pgxconn.ProductPostgreSQL)
-	if err != nil {
-		return pgxconn.DB{}, err
+// checkCollationName refuses a collation the dialect has none of
+// (Collation).
+func (cfg config) checkCollationName() error {
+	c := cfg.dialect.Collation
+	if c == filter.CollationPgCUTF8 || c == filter.CollationC {
+		return nil
 	}
-	err = checkCollation(ctx, "quarrypgx: reader", cfg.reader, cfg.dialect.Collation)
-	if err != nil {
-		return pgxconn.DB{}, err
-	}
-	readerConfig := transportConfig()
-	readerConfig.Retry = pgxconn.Retrying("quarrypgx", cfg.retry)
-	reader := pgxconn.NewDB(cfg.reader, readerConfig)
-	return reader, nil
+	err := fmt.Errorf("quarrypgx: collation %d: no such collation", c)
+	return err
 }
 
 // checkCollation refuses a collation the database cannot compare its
