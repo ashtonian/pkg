@@ -140,14 +140,17 @@ func (k routeKind) codes(requires bool) []core.Code {
 	case kindGet:
 		codes = append(codes, quarry.ECodeNotFound, filter.ECodeUnknownField, filter.ECodeInvalidRelation)
 	case kindCreate:
-		codes = append(codes, patch.Codes()...)
+		// A create's document nests no deeper than a merge patch may.
+		codes = append(codes, documentCodes()...)
 		codes = append(codes, written...)
-		codes = append(codes, quarry.ECodeRequiredMember, quarry.ECodeMemberNotWritable, quarry.ECodeTooManyCreateRows,
+		codes = append(codes, patch.ECodePathTooDeep, quarry.ECodeRequiredMember, quarry.ECodeMemberNotWritable, quarry.ECodeTooManyCreateRows,
 			quarry.ECodeDuplicateBatchRows, quarry.ECodeConflictTargetUnscoped, quarry.ECodeConflictTargetFilled)
 	case kindReplace:
-		codes = append(codes, patch.Codes()...)
+		// A null member that would clear a stored value its operations
+		// allow no remove of is E2064.
+		codes = append(codes, documentCodes()...)
 		codes = append(codes, written...)
-		codes = append(codes, quarry.ECodeNotFound, quarry.ECodeRequiredMember, quarry.ECodeMemberNotWritable, quarry.ECodeStoredValueDiffers)
+		codes = append(codes, patch.ECodeOpNotAllowed, quarry.ECodeNotFound, quarry.ECodeRequiredMember, quarry.ECodeMemberNotWritable, quarry.ECodeStoredValueDiffers)
 	case kindUpdateOne:
 		codes = append(codes, patch.Codes()...)
 		codes = append(codes, written...)
@@ -168,6 +171,19 @@ func (k routeKind) codes(requires bool) []core.Code {
 	}
 	sorted := sortedCodes(codes)
 	return sorted
+}
+
+// documentCodes are what a document written whole raises, a create's or a
+// replace's: each member is written by replace, so neither a JSON Patch's
+// own refusals (an operation it does not know, a test or a move no SQL
+// expresses, a verb no relation takes) nor the bound on a patch's
+// operations applies.
+func documentCodes() []core.Code {
+	codes := []core.Code{
+		patch.ECodeInputTooLarge, patch.ECodeInvalidJSON, patch.ECodePatchFieldNotFound, patch.ECodePatchValueInvalid,
+		patch.ECodePatchPolicyForbidden, patch.ECodePatchPolicyValue, patch.ECodeRelationValueInvalid, patch.ECodeRelationPatchTooLarge,
+	}
+	return codes
 }
 
 // sortedCodes are codes in order, each once.

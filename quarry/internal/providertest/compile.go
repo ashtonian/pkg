@@ -2,8 +2,9 @@
 
 // Package providertest is what every provider's tests share without a
 // database: a provider that compiles statements for a dialect and runs none
-// (Compile), which every test lane builds, and a provider Config as its
-// default tags describe it (Defaults).
+// (Compile), which every test lane builds, one whose database refuses every
+// statement with the verdict a test names (Refusing), and a provider Config
+// as its default tags describe it (Defaults).
 package providertest
 
 import (
@@ -28,7 +29,16 @@ var ErrNoDatabase = errors.New("providertest: a compile-only provider has no dat
 // transaction of that name, with none under it, runs as its database
 // does.
 func Compile(d filter.Dialect) *quarry.Provider {
-	p := sqlexec.Provider(sqlexec.Config{Name: d.Name(), Dialect: d, DB: noDatabase{}, Settle: quarry.DefaultSettleTimeout})
+	provider := Refusing(d, ErrNoDatabase)
+	return provider
+}
+
+// Refusing is a Compile provider for d whose database answers every
+// statement with verdict, for a test of what a caller makes of a database's
+// refusal, such as a *core.ConstraintError, that only a database with rows
+// would otherwise give.
+func Refusing(d filter.Dialect, verdict error) *quarry.Provider {
+	p := sqlexec.Provider(sqlexec.Config{Name: d.Name(), Dialect: d, DB: noDatabase{verdict: verdict}, Settle: quarry.DefaultSettleTimeout})
 	p.DB = compiling{DB: p.DB}
 	provider := quarry.NewProvider(p)
 	return provider
@@ -42,24 +52,27 @@ type compiling struct {
 
 func (c compiling) Join(backend.Tx) (backend.Executor, error) { return c.DB, nil }
 
-type noDatabase struct{}
-
-func (noDatabase) Send(context.Context, backend.Request, ...sqlexec.Step) error {
-	return ErrNoDatabase
+// noDatabase answers every statement with verdict.
+type noDatabase struct {
+	verdict error
 }
 
-func (noDatabase) Transact(context.Context, backend.Request, time.Duration, func(sqlexec.Conn, backend.Request) error) error {
-	return ErrNoDatabase
+func (n noDatabase) Send(context.Context, backend.Request, ...sqlexec.Step) error {
+	return n.verdict
 }
 
-func (noDatabase) Snapshot(context.Context, backend.Request, time.Duration, func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
-	return ErrNoDatabase
+func (n noDatabase) Transact(context.Context, backend.Request, time.Duration, func(sqlexec.Conn, backend.Request) error) error {
+	return n.verdict
 }
 
-func (noDatabase) Begin(context.Context, backend.Request) (sqlexec.Tx, error) {
-	return nil, ErrNoDatabase
+func (n noDatabase) Snapshot(context.Context, backend.Request, time.Duration, func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
+	return n.verdict
 }
 
-func (noDatabase) Attempts(context.Context, backend.Request, func(backend.Request) (bool, error)) error {
-	return ErrNoDatabase
+func (n noDatabase) Begin(context.Context, backend.Request) (sqlexec.Tx, error) {
+	return nil, n.verdict
+}
+
+func (n noDatabase) Attempts(context.Context, backend.Request, func(backend.Request) (bool, error)) error {
+	return n.verdict
 }
