@@ -517,13 +517,18 @@ type FilterFieldResponse struct {
 	// an element's fields, which are written with their field.
 	Writable   []Operation `json:"writable,omitempty"`
 	EnumValues []string    `json:"enum_values,omitempty"`
-	// RangeFacet reports that bucket keys are declared range labels.
+	// RangeFacet reports that a Facetable field's bucket keys are declared
+	// range labels.
 	RangeFacet bool `json:"range_facet,omitempty"`
 	// NumberKind is a numeric field's Go kind, or its array element's.
 	NumberKind string `json:"number_kind,omitempty"`
-	Facetable  bool   `json:"facetable,omitempty"`
-	Searchable bool   `json:"searchable,omitempty"`
-	Includable bool   `json:"includable,omitempty"`
+	// Facetable reports a field a list may count its rows by (`facets`):
+	// declared facetable on a resource whose operations include facets, or
+	// list none (SchemaResponse.Operations), so a client offers only facets
+	// the list route takes.
+	Facetable  bool `json:"facetable,omitempty"`
+	Searchable bool `json:"searchable,omitempty"`
+	Includable bool `json:"includable,omitempty"`
 	// Expandable reports a relation whose related rows a list may carry
 	// beside their keys (`expand`), each the row of the relation's target
 	// resource (Relation.Target), whose schema lists the names the
@@ -852,7 +857,8 @@ func (e registryEntry) response() *SchemaResponse {
 	resp.Tenancy = e.tenancy
 	if e.filter != nil {
 		writes := newBodyWrites(e.patch, e.create)
-		resp.Filter = filterSchemaToResponse(e.filter, writes)
+		facets := servesFacets(resp.Operations)
+		resp.Filter = filterSchemaToResponse(e.filter, writes, facets)
 		resp.Key = slices.Clone(e.filter.PrimaryKey)
 	}
 	if e.patch != nil {
@@ -901,14 +907,25 @@ func (e registryEntry) uniqueResponses() []UniqueSchemaResponse {
 	return uniques
 }
 
+// servesFacets reports whether a document listing operations serves a
+// list's facets, as a client reads it: a document that lists none is
+// served by the application's own code, which quarry's routes leave every
+// verb to.
+func servesFacets(operations []Operation) bool {
+	served := len(operations) == 0 || slices.Contains(operations, OperationFacets)
+	return served
+}
+
 // filterSchemaToResponse lists the fields a request filter may name
 // (RequestFields): its filter fields and the key, so a client validating
 // against the document accepts what the parser accepts, each with the
-// verbs that take it from a client (writes).
-func filterSchemaToResponse(s *filter.ResourceSchema, writes bodyWrites) *FilterSchemaResponse {
+// verbs that take it from a client (writes). A field is facetable only
+// where the resource serves facets (facets), as the list route refuses
+// them elsewhere.
+func filterSchemaToResponse(s *filter.ResourceSchema, writes bodyWrites, facets bool) *FilterSchemaResponse {
 	fields := make(map[string]*FilterFieldResponse, len(s.Fields)+1)
 	for name, f := range s.RequestFields() {
-		field := filterFieldToResponse(f)
+		field := filterFieldToResponse(f, facets)
 		field.Writable = writes.of(f)
 		fields[name] = field
 	}
@@ -916,22 +933,25 @@ func filterSchemaToResponse(s *filter.ResourceSchema, writes bodyWrites) *Filter
 	return schemaToResponse
 }
 
-func filterFieldsToResponse(in map[string]*filter.FieldSchema) map[string]*FilterFieldResponse {
+func filterFieldsToResponse(in map[string]*filter.FieldSchema, facets bool) map[string]*FilterFieldResponse {
 	fields := make(map[string]*FilterFieldResponse, len(in))
 	for key, f := range in {
-		fields[key] = filterFieldToResponse(f)
+		fields[key] = filterFieldToResponse(f, facets)
 	}
 	return fields
 }
 
-func filterFieldToResponse(f *filter.FieldSchema) *FilterFieldResponse {
+// filterFieldToResponse is f as the document lists it; facets reports
+// whether its resource serves facets, without which f is not facetable.
+func filterFieldToResponse(f *filter.FieldSchema, facets bool) *FilterFieldResponse {
+	facetable := f.Facetable && facets
 	resp := &FilterFieldResponse{
 		Name: f.ExternalName, Label: f.Label, Description: f.Description,
 		DataType: f.DataType, Wire: f.Wire, Operators: f.EffectiveOperators(), Indexed: f.Indexed,
-		EnumValues: slices.Clone(f.EnumValues), Facetable: f.Facetable,
+		EnumValues: slices.Clone(f.EnumValues), Facetable: facetable,
 		Searchable: f.Searchable, Includable: f.Includable, Expandable: f.Expandable, ExpandLimit: f.ExpandLimit,
 	}
-	if f.FacetSchema != nil && f.FacetSchema.Type == filter.FacetTypeRange {
+	if facetable && f.FacetSchema != nil && f.FacetSchema.Type == filter.FacetTypeRange {
 		resp.RangeFacet = true
 	}
 	if f.NumberKind != reflect.Invalid {
@@ -955,11 +975,11 @@ func filterFieldToResponse(f *filter.FieldSchema) *FilterFieldResponse {
 		}
 	}
 	if f.Elements != nil {
-		resp.Elements = filterFieldsToResponse(f.Elements.Fields)
+		resp.Elements = filterFieldsToResponse(f.Elements.Fields, facets)
 	}
 	resp.Elem = f.Elem
 	if f.Element != nil {
-		resp.Element = filterFieldToResponse(f.Element)
+		resp.Element = filterFieldToResponse(f.Element, facets)
 	}
 	return resp
 }
