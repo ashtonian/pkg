@@ -101,7 +101,8 @@ class DBUp(unittest.TestCase):
                                           " -e POSTGRES_DB=quarry -p 127.0.0.1:55499:5432 db:1"), calls[0])
         self.assertIn("exec c0ffee pg_isready -q -t 1 -h 127.0.0.1 -U quarry -d quarry", calls)
         _, calls = self.run_script(engine="cockroachdb", extra=("--memory", "2g"))
-        self.assertTrue(calls[0].endswith(" --memory 2g -p 127.0.0.1:55499:26257 db:1 start-single-node --insecure"
+        self.assertTrue(calls[0].endswith(" --memory 2g -e COCKROACH_SKIP_ENABLING_DIAGNOSTIC_REPORTING=true"
+                                          " -p 127.0.0.1:55499:26257 db:1 start-single-node --insecure"
                                           " --cache=.25 --max-sql-memory=.25"), calls[0])
         self.assertIn("exec c0ffee cockroach sql --insecure --host=127.0.0.1:26257 -e CREATE DATABASE IF NOT EXISTS quarry",
                       calls)
