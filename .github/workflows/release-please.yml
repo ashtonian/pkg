@@ -92,7 +92,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # Node.js alone: the release commit checks import nothing of release-please.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 'lts/*'
       - env:
@@ -126,7 +126,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 'lts/*'
       - id: select
@@ -236,7 +236,7 @@ jobs:
           bash tooling/tools/check-quarry-sdk-release.sh "artifacts/ashtonian-quarry-$version.tgz"
           git -C source rev-parse HEAD > artifacts/source-commit.txt
       - name: Retain the verified package
-        uses: ashtonian/go-ci-actions/upload-artifact@bce6e33ae161eb86700b850a61f8b0a217caf76c # v1.14.0
+        uses: ashtonian/go-ci-actions/upload-artifact@32a1eeec10ffbfb7cc876c349beaa1389645803b # v1.14.1
         with:
           name: quarry-sdk-${{ github.run_id }}-${{ github.run_attempt }}
           path: artifacts/
@@ -315,7 +315,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 'lts/*'
       - env:
