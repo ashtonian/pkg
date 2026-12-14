@@ -3,8 +3,6 @@ package quarry
 import (
 	"context"
 	"fmt"
-	"maps"
-	"slices"
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
@@ -122,14 +120,9 @@ func (p *DeletePlan) Owner(locked []Key) (*Statement, error) {
 // soft-deletes the target's live rows (DeletePlan.Soft); otherwise the
 // statements that remove the target's rows and their pairs, under the
 // floor a list in s reads (the tenant, live rows unless
-// s.IncludeDeleted, s.Policy). A provider that compiles no SQL refuses it
-// (ErrUnsupported). Its refusals are Delete's.
+// s.IncludeDeleted, s.Policy). Its refusals are Delete's.
 func (a *resourceAPI) BuildDelete(target Target, s Scope, opts ...DeleteOption) (*DeletePlan, error) {
 	r := a.core
-	err := r.provider.supports(r.table, backend.SQLBuilders)
-	if err != nil {
-		return nil, err
-	}
 	cfg := newDeleteConfig(opts)
 	composed, err := r.composeDelete(target, s, cfg)
 	if err != nil {
@@ -163,8 +156,7 @@ func (a *resourceAPI) BuildDelete(target Target, s Scope, opts ...DeleteOption) 
 // a list in s reads (the tenant, live rows, s.Policy), so a row deleted
 // already is missing. Hard, or a resource without a deleted column,
 // deletes them: their pairs of each Writable many-to-many first, then the
-// rows, which the database's foreign keys then hold (OnDelete; the memory
-// provider carries each has-many's rule out itself); under
+// rows, which the database's foreign keys then hold (OnDelete); under
 // s.IncludeDeleted it purges soft-deleted rows too.
 //
 // A ByFilter target that matches more rows than its MaxRows (Limits)
@@ -240,14 +232,9 @@ func (r *resourceCore) delete(ctx context.Context, target Target, s Scope, opts 
 // it: the update that clears the deleted column of the target's rows,
 // deleted or not, stamps UpdatedAt and counts the version, guarded by its
 // change predicate, so a live row is read (UpdatePlan.Current) and left
-// unchanged. A provider that compiles no SQL refuses it (ErrUnsupported).
-// Its refusals are Restore's.
+// unchanged. Its refusals are Restore's.
 func (a *resourceAPI) BuildRestore(target Target, s Scope, opts ...UpdateOption) (*UpdatePlan, error) {
 	r := a.core
-	err := r.provider.supports(r.table, backend.SQLBuilders)
-	if err != nil {
-		return nil, err
-	}
 	req, _, err := r.composeRestore(target, s, opts)
 	if err != nil {
 		return nil, err
@@ -345,9 +332,8 @@ func (r *resourceCore) composeDelete(target Target, s Scope, cfg deleteConfig) (
 	}
 	hard := backend.DeleteRequest{
 		Resource: r.desc, Where: where, Keys: keys.keys, Relations: scope.relations(), MaxRows: maxRows,
-		Catalog: r.provider.typing(), Tables: map[string]backend.TableDelete{},
+		Catalog: r.provider.typing(), Pairs: r.deletePairs(),
 	}
-	r.deletes(hard.Tables)
 	composed := composedDelete{hard: &hard, keys: keys}
 	return composed, nil
 }
@@ -437,33 +423,6 @@ func (r *resourceCore) deletePairs() []*core.RelationSchema {
 		}
 	}
 	return pairs
-}
-
-// deletes adds to tables what a hard delete of r's rows removes with them
-// and does to the rows that reference them (backend.TableDelete), then
-// the same of each table a has-many's Cascade carries the delete into,
-// each table once. An Orphan relation asks nothing of a delete.
-func (r *resourceCore) deletes(tables map[string]backend.TableDelete) {
-	_, seen := tables[r.table]
-	if seen {
-		return
-	}
-	table := backend.TableDelete{Tenant: r.tenant, Pairs: r.deletePairs()}
-	var cascades []string
-	for _, name := range slices.Sorted(maps.Keys(r.children)) {
-		rel := r.filterSchema.Fields[name].Relation
-		if rel.OnDelete == core.DeleteOrphan {
-			continue
-		}
-		table.Children = append(table.Children, rel)
-		if rel.OnDelete == core.DeleteCascade {
-			cascades = append(cascades, name)
-		}
-	}
-	tables[r.table] = table
-	for _, name := range cascades {
-		r.children[name].deletes(tables)
-	}
 }
 
 // requireAll refuses a delete of keys whose rows, found under its lock,

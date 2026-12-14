@@ -108,8 +108,7 @@ func Stamp(column string, at time.Time) WriteOption {
 }
 
 // StampSQL is Stamp with expr, trusted server SQL the database evaluates
-// such as NOW(): the database's clock. A provider that evaluates no SQL
-// refuses it (ErrUnsupported).
+// such as NOW(): the database's clock.
 func StampSQL(column, expr string) WriteOption {
 	stampSQL := writeOption(func(c *writeConfig) { c.stamp(callStamp{column: column, sql: expr}) })
 	return stampSQL
@@ -162,8 +161,7 @@ func (r *resourceCore) limits(call Limits) (Limits, error) {
 // stamps are the stamps of an update at now: the declared UpdatedAt column
 // first, at the later of now and one step past the stamp each row holds
 // (stampStep) unless the call stamps it, then the call's other stamps,
-// each checked against the resource. A StampSQL on a provider that
-// evaluates no SQL is ErrUnsupported.
+// each checked against the resource.
 func (r *resourceCore) stamps(calls []callStamp, now time.Time) ([]backend.Stamp, error) {
 	var stamps []backend.Stamp
 	updatedAt := r.writes.updatedAt
@@ -218,12 +216,6 @@ func (r *resourceCore) checkStamp(s callStamp) error {
 	if s.sql == "" && s.at.IsZero() {
 		err = fmt.Errorf("quarry: %s: stamp column %q has no time", r.table, s.column)
 		return err
-	}
-	if s.sql != "" {
-		err = r.provider.supports(r.table, backend.StampSQL)
-		if err != nil {
-			return err
-		}
 	}
 	return nil
 }

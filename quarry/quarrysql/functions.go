@@ -228,8 +228,8 @@ func DecimalFloat32(v driver.Value) (driver.Value, error) {
 // PostgreSQL orders the values, or nil (SQL NULL) for NULL. Any other
 // value, text that is no network value or a BLOB, is an error, which fails
 // the statement: a network key column holds its values' text, and a key
-// that read another value as NULL would order it apart from the memory
-// provider and PostgreSQL. It is exported for a SQLite driver other than
+// that read another value as NULL would order it apart from core.NetworkKey
+// and PostgreSQL. It is exported for a SQLite driver other than
 // modernc.org/sqlite to register under NetworkKeyFunc.
 func NetworkKey(v driver.Value) (driver.Value, error) {
 	if v == nil {

@@ -853,8 +853,7 @@ func createHoldsThePolicy(t *testing.T, engine Engine) {
 
 // createStampsTheDatabaseEvaluates: a create stamped by StampSQL writes
 // the expression's value, which the database evaluates, and the resource
-// clock's time to CreatedAt; a provider that evaluates no SQL refuses it
-// before anything runs.
+// clock's time to CreatedAt.
 func createStampsTheDatabaseEvaluates(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		f := openCreates(t, b)

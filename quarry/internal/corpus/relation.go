@@ -731,7 +731,7 @@ func relationList[T any](t *testing.T, r *quarry.Resource[T], db *sql.DB, q url.
 	return iDs
 }
 
-// runRelationMemberships answers each case the way a memory backend does:
+// runRelationMemberships answers each case as the Go evaluator does:
 // filter.ResolveMemberships turns its relation predicates into memberships of
 // the owner's correlation field, here answered by the database itself, and
 // the resolved filter — comparisons on the owner's columns only — must select

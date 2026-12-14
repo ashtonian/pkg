@@ -109,10 +109,9 @@ func BenchmarkKeysetWalk(b *testing.B) {
 }
 
 // BenchmarkKeysetWalkCanonical is BenchmarkKeysetWalk over each row's key
-// read once (filter.KeyValueOrder), as quarrymem's walk reads a row's
-// sort keys: a key whose canonical text orders as its values compares by
-// code point, where BenchmarkKeysetWalk parses a timestamp's, a date's or
-// a UUID's two texts on every comparison.
+// read once (filter.KeyValueOrder): a key whose canonical text orders as
+// its values compares by code point, where BenchmarkKeysetWalk parses a
+// timestamp's, a date's or a UUID's two texts on every comparison.
 func BenchmarkKeysetWalkCanonical(b *testing.B) {
 	const rows = 1000
 	for _, w := range keysetWalks(rows) {

@@ -53,8 +53,8 @@ type CursorKey struct {
 // composite key's columns, in key order. A tie-breaker without a name is
 // none. The tie-breakers inherit the primary direction so a
 // uniform-direction list keeps native row-value comparison available. SQL
-// repositories get this from ListQuery.Build; the memory repository calls it
-// directly so every backend walks one key list.
+// backends get this from ListQuery.Build; a backend that walks rows in Go
+// calls it directly so every backend walks one key list.
 func Keyset(sort *SortResult, tieBreakers ...CursorKey) []CursorKey {
 	var keys []CursorKey
 	if sort != nil {
@@ -511,7 +511,7 @@ func keyDecimal(d Dialect, k CursorKey) DecimalOperand {
 }
 
 // keyExpr is a key's ordering expression: text keys (codePointKey) order
-// by code point, as filters and the memory backend compare; decimals order
+// by code point, as filters, Evaluate and cursors compare; decimals order
 // through Dialect.DecimalOrder; network values as core.NetworkKey orders
 // them (networkKey); a database enum's labels by position (enumKey); and
 // a float or decimal column's NaN after +Infinity (Dialect.nanLast).

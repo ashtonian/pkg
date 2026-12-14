@@ -33,8 +33,8 @@ const microsPerDay = 24 * microsPerHour
 // arithmetic. The days are written big-endian with the sign bit flipped,
 // the microseconds big-endian.
 //
-// It is the one equality and order of interval values: CompareCanonical and
-// the memory provider compare them by it, SQLite compares an interval
+// It is the one equality and order of interval values: CompareCanonical
+// compares them by it, SQLite compares an interval
 // column through it (parse_interval_key, which quarrysql registers),
 // PostgreSQL compares the column itself and CockroachDB its DECIMAL cast,
 // the same total in seconds, and quarry's corpus holds every provider to

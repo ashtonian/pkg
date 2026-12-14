@@ -16,8 +16,8 @@ const StorageEnum = "enum"
 // Enum is a database enum's labels in the order its type declares them,
 // which orders the enum's values on every provider: by their label's
 // position, not by their text. PostgreSQL and CockroachDB order an enum
-// column so themselves; SQLite and the memory provider, which hold the
-// labels as text, order by the position Enum gives each. Its labels are
+// column so themselves; SQLite, which holds the labels as text, orders by
+// the position Enum gives each. Its labels are
 // fixed when it is built, so a TypeInfo holds it by pointer.
 type Enum struct {
 	labels    []string

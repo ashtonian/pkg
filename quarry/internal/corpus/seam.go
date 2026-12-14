@@ -66,22 +66,12 @@ func (d *declarations) of(table string) *backend.Resource {
 }
 
 // declaring is a provider's database that keeps each descriptor the root
-// package declares, which it hands on to a database that holds its tables
-// itself (backend.Declarer): the root package declares every resource's to
-// a database that declares this way.
+// package declares to it (backend.Declarer).
 type declaring struct {
 	backend.DB
 	declared *declarations
 }
 
-func (d declaring) Declare(res *backend.Resource) error {
-	inner, holds := d.DB.(backend.Declarer)
-	if holds {
-		err := inner.Declare(res)
-		if err != nil {
-			return err
-		}
-	}
+func (d declaring) Declare(res *backend.Resource) {
 	d.declared.keep(res)
-	return nil
 }

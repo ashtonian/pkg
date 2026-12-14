@@ -49,7 +49,8 @@ func Typed(untyped filter.Dialect, catalog core.Catalog, res *backend.Resource) 
 }
 
 // sqlOf is the SQL text res's statements are compiled around, which the
-// root package renders for a provider with a dialect.
+// root package renders for the provider's dialect; a descriptor built
+// without it is refused.
 func sqlOf(res *backend.Resource) (*backend.SQLResource, error) {
 	if res.SQL == nil {
 		err := fmt.Errorf("quarry: %s: the resource has no SQL for a dialect", res.Table)

@@ -1396,8 +1396,8 @@ func TestPolicy_ServerFieldsKeepTheirTypes(t *testing.T) {
 	assert.ErrorIs(t, err, filter.ErrPolicyInvalid, "a name no column has still fails closed")
 }
 
-// serverFieldRows are serverFieldFixture's rows as a memory backend holds
-// them, by column.
+// serverFieldRows are serverFieldFixture's rows by column, as a backend
+// that evaluates filters in Go (filter.Evaluate) holds them.
 func serverFieldRows() []map[string]any {
 	rows := []map[string]any{
 		{"id": 1, "owner_id": 7, "region_code": "eu", "title": "alpha", "folder_id": 1},
@@ -1408,10 +1408,10 @@ func serverFieldRows() []map[string]any {
 	return rows
 }
 
-// TestPolicyServerFields_Memory evaluates the policy the SQLite and
-// PostgreSQL cases run over the same rows, with the reference evaluator, as
-// a memory backend does.
-func TestPolicyServerFields_Memory(t *testing.T) {
+// TestPolicyServerFields_Evaluate evaluates the policy the SQLite and
+// PostgreSQL cases run over the same rows with the reference evaluator
+// (filter.Evaluate), as a backend that evaluates filters in Go does.
+func TestPolicyServerFields_Evaluate(t *testing.T) {
 	docs := quarrytest.ServerFieldDocuments(t, onPostgres)
 	ast, err := filter.ApplyPolicyConstraints(docs.FilterSchema(), nil, quarrytest.OwnerEUPolicy().Policy)
 	require.NoError(t, err)

@@ -242,7 +242,7 @@ A route names a row's state with its tagger for `ETag`, and holds a write to the
 
 ## Operations that need SQL
 
-The operations that hand the application SQL, or run SQL of its own or the database's: every provider runs them. Stemmed full-text search, above, is the one operation a provider lacks: SQLite refuses it with a `*quarry.UnsupportedError` naming the operation (`errors.Is(err, quarry.ErrUnsupported)`).
+The operations that hand the application SQL, or run SQL of its own or the database's: every provider runs them. What a provider's database cannot do it refuses with a `*quarry.UnsupportedError` naming the operation (`errors.Is(err, quarry.ErrUnsupported)`), as SQLite refuses stemmed full-text search, above.
 
 <!-- BEGIN rendered capabilities-sql: edit the code, then go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/ -->
 

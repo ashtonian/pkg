@@ -74,9 +74,9 @@ import (
 // see takes a restart, as a change of provider does. SQLite declares no
 // column type a resource could contradict, so its check finds the tables
 // and their columns, comparing names as SQLite does, ignoring ASCII case,
-// and judges the unique constraints and foreign keys alone. The memory
-// provider holds its tables itself, checks nothing, and Check returns
-// nil; so does a SQLite provider opened with quarrysql.SkipCatalogCheck.
+// and judges the unique constraints and foreign keys alone. A SQLite
+// provider opened with quarrysql.SkipCatalogCheck checks nothing, and
+// Check returns nil.
 //
 // tables are tables no resource names whose columns statements compare,
 // a policy's membership lookup tables (filter.PolicyConstraints.LookupTables):
@@ -913,11 +913,11 @@ func onDeleteRefusal(resource, owner, ownerTenant, field string, rel *core.Relat
 // foreign key the connection enforces that references ref.Table's
 // Referenced columns from its Columns, paired in any order, and pairs the
 // tenant columns too when the reference holds the tenant (ref.Tenant),
-// so the schema refuses what the memory provider refuses; without the
+// so the schema refuses a row naming another tenant's; without the
 // inverse has-many, whose OnDelete judges its ON DELETE, it must restrict
-// a delete, as the memory provider does. An Unenforced reference needs
-// none the connection enforces from its columns, whatever else it pairs,
-// since any would refuse a write.
+// a delete. An Unenforced reference needs none the connection enforces
+// from its columns, whatever else it pairs, since any would refuse a
+// write.
 func referenceRefusal(resource, owner, ownerTenant string, ref backend.Reference, read backend.CatalogRead) error {
 	constraints, judged := read.Constraints[owner]
 	if !judged {

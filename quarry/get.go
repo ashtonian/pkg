@@ -280,20 +280,15 @@ func (p *GetPlan) read() plannedRead {
 // keys than the resource's maximum page size is ErrTooManyRows, a key its
 // columns cannot hold ErrKeyInvalid, a request another resource parsed
 // ErrForeign. The SQL is the provider's dialect's, typed as BuildList's
-// is by the catalog the provider's checks have read; a provider that
-// compiles no SQL refuses it (ErrUnsupported).
+// is by the catalog the provider's checks have read.
 func (a *resourceAPI) BuildGet(req *GetRequest, keys []Key, s Scope, opts ...GetOption) (*GetPlan, error) {
 	r := a.core
-	err := r.provider.supports(r.table, backend.SQLBuilders)
-	if err != nil {
-		return nil, err
-	}
 	var expanded []string
 	if req != nil {
 		expanded = req.Expand()
 	}
 	if len(expanded) > 0 {
-		err = fmt.Errorf("quarry: %s: BuildGet: the get request expands %s, whose rows Get and GetMany read", r.table, strings.Join(expanded, ", "))
+		err := fmt.Errorf("quarry: %s: BuildGet: the get request expands %s, whose rows Get and GetMany read", r.table, strings.Join(expanded, ", "))
 		return nil, err
 	}
 	get, target, err := r.composeGet(req, keys, s)
@@ -466,7 +461,7 @@ func (r *resourceCore) keyTarget(keys []Key, what string) (keyTarget, error) {
 	seen := make(map[string]bool, len(keys))
 	for i, key := range keys {
 		normalized, err := kc.requested(key)
-		if err == nil && r.dialect != nil {
+		if err == nil {
 			normalized, err = kc.stored(r.dialect, normalized)
 		}
 		var id string

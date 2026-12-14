@@ -270,8 +270,7 @@ var errNotMember = errors.New("is no member of the model")
 // is bound with the BindOptions among opts, which every member takes,
 // such as the clock (WithClock), and with For's for it; Bind refuses a
 // member's options as Definition.Bind does, and For naming a definition m
-// does not hold. On a provider whose database holds its tables itself
-// (the memory provider), it declares them there.
+// does not hold.
 func (m *Model) Bind(p *Provider, opts ...ModelBindOption) (*Resources, error) {
 	var given modelBindOptions
 	for _, opt := range opts {
@@ -323,18 +322,12 @@ func (m *Model) Bind(p *Provider, opts ...ModelBindOption) (*Resources, error) {
 				field := c.filterSchema.Fields[r.name]
 				c.expansions[r.name] = c.newExpansion(field, target)
 			}
-			if r.rel.kind == core.HasMany {
-				c.children[r.name] = target
-			}
 		}
 	}
 	rs := &Resources{members: bound, byDecl: make(map[*declaration]any, len(m.members))}
 	for i, member := range m.members {
 		c := bound[i]
-		err := c.declare(c.desc)
-		if err != nil {
-			return nil, err
-		}
+		c.declare(c.desc)
 		rs.byDecl[member.def.definition()] = member.def.resourceOf(c)
 	}
 	return rs, nil

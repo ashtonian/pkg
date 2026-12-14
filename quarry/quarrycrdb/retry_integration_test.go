@@ -215,9 +215,8 @@ type declaredOn struct {
 	res *backend.Resource
 }
 
-func (d *declaredOn) Declare(res *backend.Resource) error {
+func (d *declaredOn) Declare(res *backend.Resource) {
 	d.res = res
-	return nil
 }
 
 // keptKeys is a write's sink: the keys of the rows handed it since it was

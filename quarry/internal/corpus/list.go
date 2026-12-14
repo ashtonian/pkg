@@ -29,8 +29,8 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
-// governedTables are the fixture's tables, each with its rows: the memory
-// store's and the databases'.
+// governedTables are the fixture's tables, each with its rows: the Go
+// store's (governedMemory) and the databases'.
 func governedTables() []govTable {
 	text := func(name string) sqlColumn {
 		text := column[string](name).required()

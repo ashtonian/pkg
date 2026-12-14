@@ -64,8 +64,8 @@ var ErrTenantRequired = errors.New("a tenant-scoped resource needs Scope.Tenant"
 var ErrTenantUnbound = errors.New("a resource that declares neither TenantColumn nor Global serves no Scope.Tenant")
 
 // ErrTenancyUndeclared is a resource that declares neither TenantColumn
-// nor Global, bound on a provider opened to require tenancy (quarrysql,
-// quarrypgx, quarrycrdb and quarrymem's RequireTenancy): Bind,
+// nor Global, bound on a provider opened to require tenancy (quarrysql's,
+// quarrypgx's and quarrycrdb's RequireTenancy): Bind,
 // Model.Bind and New refuse it, so a multi-tenant application fails at
 // startup rather than serve a table whose tenancy it never declared.
 var ErrTenancyUndeclared = errors.New("declares neither TenantColumn nor Global, and the provider requires tenancy")
@@ -121,10 +121,9 @@ var ErrConflict = core.ErrConflict
 // constraint (core.ConstraintError): a unique constraint the resource
 // declares, which every provider names by the declared name and columns,
 // the key, or a constraint the database reports. Each provider classifies
-// its own: the SQL providers by SQLSTATE 23505, 23503 and 23514 on
-// PostgreSQL and CockroachDB and by SQLite's constraint messages, the
-// memory provider by the unique indexes it keeps for each declared
-// Unique. errors.As finds it under the *StatementError naming the stage.
+// its own: by SQLSTATE 23505, 23503 and 23514 on PostgreSQL and
+// CockroachDB and by SQLite's constraint messages. errors.As finds it
+// under the *StatementError naming the stage.
 type ConstraintError = core.ConstraintError
 
 // ConstraintKind is the kind of constraint a write violated
@@ -205,20 +204,22 @@ var ErrBindOptionMissing = errors.New("the definition needs a bind option it was
 // WithDefaultFunc for a column with no GeneratedDefault.
 var ErrBindOptionUndeclared = errors.New("a bind option the definition does not declare")
 
-// ErrUnsupported is an operation the resource's provider does not support,
-// refused before anything runs and never approximated: a Query, a search,
-// a StampSQL stamp, a computed column (ReadExpr), or a SQL builder (BuildList,
-// Page, IncludeQueries, ListQuery, BuildUpdate, …) on a provider that
-// compiles no SQL. *UnsupportedError names the provider and the operation;
-// errors.Is matches this under it. The SQL providers support every
-// operation, but for the PostgreSQL provider's one-snapshot list
+// ErrUnsupported is an operation the resource's provider, or its
+// declaration, does not support, refused before anything runs and never
+// approximated: stemmed search (SearchLanguage) on SQLite, a key or facet
+// the dialect cannot compare, a write in a CockroachDB follower read
+// (quarrycrdb.FollowerRead), the PostgreSQL provider's one-snapshot list
 // (OneSnapshot) on a connection through PgBouncer in statement pooling
-// mode, which holds no transaction.
+// mode, which holds no transaction, a restore or Revive on a resource
+// without a deleted column, a Revive on a LiveUnique conflict target, and
+// a BuildCreate under OnConflict. *UnsupportedError names the provider
+// and the operation where a provider refuses it; errors.Is matches this
+// under it.
 var ErrUnsupported = errors.New("not supported by the provider")
 
 // UnsupportedError is an operation a provider does not support
 // (ErrUnsupported): Provider is the provider's name, Capability the
-// operation, such as search or StampSQL.
+// operation, such as language search.
 type UnsupportedError struct {
 	Provider   string
 	Capability string

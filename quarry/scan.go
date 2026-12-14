@@ -166,7 +166,7 @@ func (r *resourceCore) rowRules(opts ...ScanOption) (rowRules, error) {
 // rowRulesOver are the rules of a scan of rows over columns, a subsequence
 // of the columns the resource reads (backend.ListRequest.Columns).
 func (r *resourceCore) rowRulesOver(columns []string, opts ...ScanOption) (rowRules, error) {
-	d := r.provider.storage
+	d := r.provider.dialect
 	var cfg scanConfig
 	for _, opt := range opts {
 		opt(&cfg)

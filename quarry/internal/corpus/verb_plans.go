@@ -70,8 +70,7 @@ func rowKeys[T any](r *quarry.Resource[T], rows []T) ([]quarry.Key, error) {
 // GetMany run, and BuildExists the one Exists runs: each plan describes
 // the stages its verb reports, on SQLite its statements are the ones the
 // database ran, and its includes are what IncludeQueries compiles for the
-// rows' keys. ForUpdate's rows are read under the dialect's row lock. A
-// provider that compiles no SQL refuses both.
+// rows' keys. ForUpdate's rows are read under the dialect's row lock.
 func buildGetDescribesWhatRuns(t *testing.T, engine Engine) {
 	recorder := &stageRecorder{}
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
@@ -148,8 +147,7 @@ func buildGetDescribesWhatRuns(t *testing.T, engine Engine) {
 // one naming a member it holds to the stored row, which the plan judges
 // (Judges) and reads first (Current), and one SkipUnchanged leaves as
 // stored. On SQLite its statements, Relations' for the rows Replace
-// returned among them, are the ones the database ran. A provider that
-// compiles no SQL refuses it.
+// returned among them, are the ones the database ran.
 func buildReplaceDescribesWhatRuns(t *testing.T, engine Engine) {
 	recorder := &stageRecorder{}
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {

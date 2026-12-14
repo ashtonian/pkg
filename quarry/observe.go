@@ -7,14 +7,13 @@ import (
 
 // Observer is told of each stage a provider runs (core.Observer). A
 // provider takes one when it is opened (quarrysql.Observer,
-// quarrypgx.Observer, quarrycrdb.Observer, quarrymem.Observer) and reports
-// to it the stages of every resource's requests on it, in a transaction
-// (In) or not, so no resource can be left unobserved, and the begin,
-// commit and rollback of every transaction it begins (Provider.Begin). A
-// transaction the application began and wrapped (quarrysql.Tx, quarrypgx.Tx,
-// quarrycrdb.Tx, quarrymem.Tx), or a follower read
-// (quarrycrdb.FollowerRead), settles without the provider, so its commit
-// and rollback are not reported.
+// quarrypgx.Observer, quarrycrdb.Observer) and reports to it the stages of
+// every resource's requests on it, in a transaction (In) or not, so no
+// resource can be left unobserved, and the begin, commit and rollback of
+// every transaction it begins (Provider.Begin). A transaction the
+// application began and wrapped (quarrysql.Tx, quarrypgx.Tx,
+// quarrycrdb.Tx), or a follower read (quarrycrdb.FollowerRead), settles
+// without the provider, so its commit and rollback are not reported.
 type Observer = core.Observer
 
 // Stage is one stage a provider runs (core.Stage).

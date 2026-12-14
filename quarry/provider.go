@@ -10,30 +10,24 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/backend"
 )
 
-// Provider is the database an application's resources run on, opened by
-// one of quarry's provider packages: SQLite by quarrysql.New, PostgreSQL by
-// quarrypgx.New, or whichever a setting names by quarryprovider.Open. An
-// application opens one at startup and builds every resource on it
-// (New); a resource composes its requests and hands them to the
-// provider's executor, which runs them on its database for the resource's
-// whole life. Providers are alternatives with one API: quarry never moves
-// data, cursors or plans from one provider to another, and never layers
-// one on another. An operation a provider does not support is refused
-// before anything runs (ErrUnsupported). A Provider is safe for concurrent
-// use.
+// Provider is the database an application's resources run on, opened by one
+// of quarry's provider packages: SQLite by quarrysql.New, PostgreSQL by
+// quarrypgx.New, CockroachDB by quarrycrdb.New, or whichever a setting
+// names by quarryprovider.Open. An application opens one at startup and
+// builds every resource on it (New); a resource composes its requests and
+// hands them to the provider's executor, which runs them on its database
+// for the resource's whole life. Providers are alternatives with one API:
+// quarry never moves data, cursors or plans from one provider to another,
+// and never layers one on another. An operation a provider does not
+// support, such as stemmed search on SQLite, is refused before anything
+// runs (ErrUnsupported). A Provider is safe for concurrent use.
 type Provider struct {
 	name    string
 	dialect filter.Dialect
-	// storage is how the database stores the values a row scan reads back:
-	// the dialect's, unless the provider names its own.
-	storage backend.Storage
 	db      backend.DB
 	// reads runs the reads outside a transaction: the reader handle the
 	// provider was opened with, or db (backend.Provider.Reader).
 	reads backend.Reader
-	// capabilities are the operations the provider supports; the others
-	// are refused (supports).
-	capabilities backend.Capabilities
 	// requireTenancy refuses a resource that declares no tenancy at Bind
 	// (backend.Provider.RequireTenancy).
 	requireTenancy bool
@@ -45,28 +39,14 @@ type Provider struct {
 // NewProvider is for quarry's provider packages, which open a provider for
 // an application (quarrysql.New, quarrypgx.New).
 func NewProvider(p backend.Provider) *Provider {
-	provider := &Provider{name: p.Name, dialect: p.Dialect, storage: p.Storage, db: p.DB, reads: p.Reader, capabilities: p.Capabilities, requireTenancy: p.RequireTenancy}
+	provider := &Provider{name: p.Name, dialect: p.Dialect, db: p.DB, reads: p.Reader, requireTenancy: p.RequireTenancy}
 	if provider.reads == nil {
 		provider.reads = p.DB
-	}
-	if provider.storage == nil && p.Dialect != nil {
-		provider.storage = p.Dialect
 	}
 	if p.Catalog != nil {
 		provider.catalog = newCatalog(p.Name, p.Catalog)
 	}
 	return provider
-}
-
-// supports refuses capability, one the provider lacks, with an
-// *UnsupportedError for table's resource.
-func (p *Provider) supports(table string, capability backend.Capabilities) error {
-	if p.capabilities.Has(capability) {
-		return nil
-	}
-	unsupported := &UnsupportedError{Provider: p.name, Capability: capability.String()}
-	err := fmt.Errorf("quarry: %s: %w", table, unsupported)
-	return err
 }
 
 // Name is the provider's name in configuration: sqlite or postgres.
@@ -107,8 +87,8 @@ func (p *Provider) begin(ctx context.Context, attempt int) (*Tx, error) {
 // the transaction that another run would repeat. A commit whose outcome is
 // unknown (ErrCommitUnknown) is never run again. Each run's stages,
 // those of the requests fn makes in tx included, report its number
-// (Stage.Attempt). SQLite and memory run fn once: their writer holds every
-// other writer off. A panic in fn rolls the transaction back and panics on.
+// (Stage.Attempt). SQLite runs fn once: its writer holds every other
+// writer off. A panic in fn rolls the transaction back and panics on.
 func (p *Provider) Transact(ctx context.Context, fn func(ctx context.Context, tx *Tx) error) error {
 	err := p.db.Attempts(ctx, func(attempt int) (bool, error) {
 		err := p.transactOnce(ctx, attempt, fn)

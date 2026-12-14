@@ -334,14 +334,9 @@ func (p *UpdatePlan) Reread(owners []Key) (*Statement, error) {
 // the SQL is the provider's dialect's, typed as BuildList's is by the
 // catalog the provider's checks have read, and refused as BuildList is
 // with ErrCatalogUnchecked on CockroachDB before Provider.Check has read
-// the resource's tables; a provider that compiles no SQL refuses it
-// (ErrUnsupported).
+// the resource's tables.
 func (a *resourceAPI) BuildUpdate(p patch.Input, target Target, s Scope, opts ...UpdateOption) (*UpdatePlan, error) {
 	r := a.core
-	err := r.provider.supports(r.table, backend.SQLBuilders)
-	if err != nil {
-		return nil, err
-	}
 	now := r.cfg.Now()
 	req, err := r.composeUpdate(p, target, s, opts, now)
 	if err != nil {
@@ -739,13 +734,9 @@ func (kc keyColumns) checkTargets(want, keys []Key) error {
 // column cannot hold ErrKeyInvalid; relation changes and identity-column
 // writes fail before a plan is returned. Each statement binds at most the
 // batch's MaxParameters, the dialect's budget when zero. UpdateBatch runs
-// the plan; a provider that compiles no SQL refuses it (ErrUnsupported).
+// the plan.
 func (a *resourceAPI) BuildUpdateBatch(rows []RowUpdate, scope Scope, opts ...UpdateOption) (*UpdateBatchPlan, error) {
 	r := a.core
-	err := r.provider.supports(r.table, backend.SQLBuilders)
-	if err != nil {
-		return nil, err
-	}
 	req, err := r.composeBatch(rows, scope, opts)
 	if err != nil {
 		return nil, err
@@ -798,7 +789,7 @@ func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, opts []Update
 		// As the database holds the key, so the rows Current returns check
 		// against it and two keys it holds equal are one row's.
 		normalized, err := key.requested(row.Key)
-		if err == nil && r.dialect != nil {
+		if err == nil {
 			normalized, err = key.stored(r.dialect, normalized)
 		}
 		if err != nil {

@@ -51,7 +51,7 @@ type Dialect interface {
 	CTEMaterializeHint() string
 
 	// CodePointOrder returns expr under code-point (bytewise) collation, the
-	// order string comparisons, keyset walks and the memory backend share; a
+	// order string comparisons, keyset walks and Evaluate share; a
 	// column's linguistic collation would order "B" before "a".
 	CodePointOrder(expr string) string
 

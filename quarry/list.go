@@ -751,10 +751,9 @@ type ListPlan struct {
 // binding parameters CockroachDB types itself, so call Provider.Check once
 // every resource is bound, then build. A nil req is a first page
 // with no filter; a request another resource parsed, a WithPaths view's or
-// its base's included, is ErrForeign. A provider that compiles no SQL
-// refuses it (ErrUnsupported). A request that expands relations (Expand)
-// is refused: List and ListPartial read an expansion's rows, which
-// BuildList compiles no statement for.
+// its base's included, is ErrForeign. A request that expands relations
+// (Expand) is refused: List and ListPartial read an expansion's rows,
+// which BuildList compiles no statement for.
 func (a *resourceAPI) BuildList(req *ListRequest, s Scope) (*ListPlan, error) {
 	r := a.core
 	expansions := req.expansions()
@@ -768,10 +767,6 @@ func (a *resourceAPI) BuildList(req *ListRequest, s Scope) (*ListPlan, error) {
 
 // buildList is BuildList of every request, its expansions left unread.
 func (r *resourceCore) buildList(req *ListRequest, s Scope) (*ListPlan, error) {
-	err := r.provider.supports(r.table, backend.SQLBuilders)
-	if err != nil {
-		return nil, err
-	}
 	list, err := r.composeList(req, s)
 	if err != nil {
 		return nil, err
@@ -1161,14 +1156,9 @@ func (a *resourceAPI) ParseSort(sortParam string) (*filter.SortResult, error) {
 // typed as BuildList's are, by the catalog the provider's checks have read
 // when it is called, and on CockroachDB it is ErrCatalogUnchecked until
 // Provider.Check has read the resource's tables. The error is otherwise
-// filter.NewListQuery's, for a key the list cannot end its keyset on, or
-// ErrUnsupported on a provider that compiles no SQL.
+// filter.NewListQuery's, for a key the list cannot end its keyset on.
 func (a *resourceAPI) ListQuery() (*filter.ListQuery, error) {
 	r := a.core
-	err := r.provider.supports(r.table, backend.SQLBuilders)
-	if err != nil {
-		return nil, err
-	}
 	typed, err := sqlplan.Typed(r.dialect, r.provider.typing(), r.desc)
 	if err != nil {
 		return nil, err

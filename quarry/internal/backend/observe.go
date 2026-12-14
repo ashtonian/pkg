@@ -120,8 +120,8 @@ func (op Request) RunSpan(ctx context.Context, name core.StageName, relation str
 }
 
 // Settle runs end, which settles what the request holds (a transaction's
-// commit or rollback, a savepoint's release or rollback, the memory
-// provider's writer), as the stage name, reported as Run reports it. When
+// commit or rollback, a savepoint's release or rollback), as the stage
+// name, reported as Run reports it. When
 // the observer panics before end runs, undo runs in its place as the panic
 // unwinds, so a panicking observer leaves nothing held: the rollback for a
 // commit, end itself for a rollback.

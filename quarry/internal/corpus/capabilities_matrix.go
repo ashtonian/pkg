@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry/core"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/doctable"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
@@ -84,23 +83,15 @@ func CheckCapabilityMatrix(t *testing.T) {
 		}
 	})
 
-	t.Run("each operation a provider may lack is a row", func(t *testing.T) {
-		for i := range 8 {
-			lacked := backend.Capabilities(1) << i
-			if !backend.AllCapabilities.Has(lacked) {
+	t.Run("each operation ProviderCapabilities calls is one row's", func(t *testing.T) {
+		calledBy := map[string]Capability{}
+		for _, row := range rows {
+			if row.needs == "" {
 				continue
 			}
-			var named []Capability
-			for _, row := range rows {
-				if row.needs == lacked {
-					named = append(named, row.capability)
-				}
-			}
-			assert.Len(t, named, 1, "the rows that are %s", lacked)
-		}
-		for _, row := range rows {
-			assert.True(t, row.needs == 0 || backend.AllCapabilities.Has(row.needs) && row.needs&(row.needs-1) == 0,
-				"%q needs one operation a provider may lack", row.capability)
+			first, called := calledBy[row.needs]
+			assert.False(t, called, "%q and %q both call %s", first, row.capability, row.needs)
+			calledBy[row.needs] = row.capability
 		}
 	})
 

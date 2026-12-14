@@ -58,7 +58,7 @@ func CompileDelete(untyped filter.Dialect, req backend.DeleteRequest) (*Delete, 
 	table := d.QuoteIdent(res.Table)
 	plan := &Delete{MaxRows: req.MaxRows}
 	lock := d.RowLock()
-	pairs := req.Pairs()
+	pairs := req.Pairs
 	ordersLocks := lock != "" && (len(req.Keys) != 1 || len(pairs) > 0)
 	if ordersLocks || req.MaxRows > 0 {
 		var order, bound string

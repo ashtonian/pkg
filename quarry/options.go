@@ -218,8 +218,8 @@ func AcceptParams(names ...string) ResourceOption {
 // SearchSubstring searches by substring, the default: a row matches when
 // one of its search fields holds the query as one string, both lowercased
 // by Unicode's simple mapping, with LIKE's metacharacters matching
-// themselves, on every provider. It has no index on SQLite or memory, which
-// scan the rows a list's filter leaves; PostgreSQL's and CockroachDB's
+// themselves, on every provider. It has no index on SQLite, which scans
+// the rows a list's filter leaves; PostgreSQL's and CockroachDB's
 // trigram index (`USING gin (<column> gin_trgm_ops)`) serves it. New
 // refuses it on a resource with no search fields.
 func SearchSubstring() ResourceOption {
@@ -230,8 +230,8 @@ func SearchSubstring() ResourceOption {
 // SearchLanguage searches by stemmed full text under the text search
 // configuration lang ("english", or schema-qualified as
 // "pg_catalog.simple"): to_tsvector @@ plainto_tsquery, every query word
-// required, on PostgreSQL and CockroachDB. New refuses it on SQLite and
-// memory (ErrUnsupported), on a resource with no search fields, and for a
+// required, on PostgreSQL and CockroachDB. New refuses it on SQLite
+// (ErrUnsupported), on a resource with no search fields, and for a
 // lang that is no (schema-qualified) identifier.
 func SearchLanguage(lang string) ResourceOption {
 	searchLanguage := func(c *resourceConfig) { c.search = &searchMode{language: lang} }

@@ -322,8 +322,7 @@ func deleteStagesUnderItsOperation(t *testing.T, engine Engine) {
 // the stages the verb reports: a soft delete's as the update it runs,
 // under OperationDelete; a hard delete's as its lock, where the dialect
 // takes row locks, its pairs' removal and its DELETE; a restore's as its
-// guarded update, under OperationRestore. A provider that compiles no SQL
-// refuses both.
+// guarded update, under OperationRestore.
 func buildDeleteAndRestoreDescribeWhatRuns(t *testing.T, engine Engine) {
 	recorder := &stageRecorder{}
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {

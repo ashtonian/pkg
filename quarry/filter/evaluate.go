@@ -257,7 +257,7 @@ func columnArrayValue(f *FieldSchema, v any) (any, bool, error) {
 }
 
 // DecodeArray reads text, the JSON text of array column f's value as
-// SQLite and the memory store hold one, into the Document a filter, a facet
+// SQLite holds one, into the Document a filter, a facet
 // and ColumnValue read its elements from without decoding it again: each
 // element is the value ColumnValue normalizes it to, a NULL element none,
 // laid out with no pointer for the collector to scan. A store decodes each

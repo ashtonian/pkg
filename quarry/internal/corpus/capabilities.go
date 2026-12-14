@@ -14,7 +14,6 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
@@ -178,11 +177,11 @@ func patchOp(op patch.PatchOp) Capability {
 // capabilityRow is a capability and what each engine does with it.
 type capabilityRow struct {
 	capability Capability
-	// needs is the operation a provider may lack that the capability is
-	// (backend.Capabilities): an engine whose provider lacks it refuses it
-	// with a *quarry.UnsupportedError naming it, which ProviderCapabilities
-	// asserts.
-	needs backend.Capabilities
+	// needs names the operation ProviderCapabilities calls for the row,
+	// as a *quarry.UnsupportedError names it: an engine that refuses the
+	// capability refuses each call with one, and every other engine runs
+	// each call.
+	needs string
 	// support is what the engines it names do; every other engine
 	// implements the capability.
 	support map[Kind]Support
@@ -240,7 +239,7 @@ func capabilityTables() []capabilityTable {
 			{capability: EstimatedTotals},
 			{capability: Counts},
 			{capability: Search},
-			{capability: LanguageSearch, needs: backend.LanguageSearch, support: refusedBy(SQLite)},
+			{capability: LanguageSearch, needs: "language search", support: refusedBy(SQLite)},
 			{capability: Facets},
 			{capability: RelationFacets},
 			{capability: PathFacets},
@@ -284,7 +283,7 @@ func capabilityTables() []capabilityTable {
 			{capability: Batches},
 			{capability: SkipUnchanged},
 			{capability: Stamps},
-			{capability: DatabaseStamps, needs: backend.StampSQL},
+			{capability: DatabaseStamps, needs: "StampSQL"},
 			{capability: Counters},
 			{capability: Lifecycle},
 			{capability: Versions},
@@ -311,10 +310,10 @@ func capabilityTables() []capabilityTable {
 			{capability: ConditionalWrites},
 		}},
 		{name: "capabilities-sql", header: "Operation", rows: []capabilityRow{
-			{capability: SQLBuilders, needs: backend.SQLBuilders},
-			{capability: Statements, needs: backend.Query},
-			{capability: ComputedColumns, needs: backend.ComputedColumns},
-			{capability: DatabaseFills, needs: backend.DatabaseDefaults},
+			{capability: SQLBuilders, needs: "SQL builders"},
+			{capability: Statements, needs: "Query"},
+			{capability: ComputedColumns, needs: "computed columns"},
+			{capability: DatabaseFills, needs: "database defaults"},
 		}},
 	}
 	return tables
@@ -387,10 +386,10 @@ type call struct {
 	err  error
 }
 
-// Each operation a provider may lack (capabilityRow.needs) on each
-// backend: an engine the matrix says runs it runs every call of it, and
-// one it says refuses it refuses each with a *quarry.UnsupportedError
-// naming the operation, before anything runs.
+// Each operation a row calls (capabilityRow.needs) on each backend: an
+// engine the matrix says runs it runs every call of it, and one it says
+// refuses it refuses each with a *quarry.UnsupportedError naming the
+// operation, before anything runs.
 func providerCapabilities(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		calls := map[Capability]func(t *testing.T) []call{
@@ -422,11 +421,11 @@ func providerCapabilities(t *testing.T, engine Engine) {
 		held := 0
 		for _, table := range engine.matrix.tables {
 			for _, row := range table.rows {
-				if row.needs == 0 {
+				if row.needs == "" {
 					continue
 				}
 				held++
-				t.Run(row.needs.String(), func(t *testing.T) {
+				t.Run(row.needs, func(t *testing.T) {
 					run, ok := calls[row.capability]
 					require.True(t, ok, "no calls of %q", row.capability)
 					for _, c := range run(t) {
@@ -437,7 +436,7 @@ func providerCapabilities(t *testing.T, engine Engine) {
 						require.ErrorIs(t, c.err, quarry.ErrUnsupported, c.name)
 						unsupported, ok := errors.AsType[*quarry.UnsupportedError](c.err)
 						require.True(t, ok, "%s: %v", c.name, c.err)
-						assert.Equal(t, row.needs.String(), unsupported.Capability, c.name)
+						assert.Equal(t, row.needs, unsupported.Capability, c.name)
 					}
 				})
 			}

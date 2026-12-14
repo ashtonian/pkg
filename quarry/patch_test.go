@@ -144,8 +144,9 @@ type TestDeviceTimestamped struct {
 
 // The direct-apply fast path must coerce JSON RFC 3339 strings into
 // time.Time / *time.Time targets — this is how every timestamp column
-// arrives from a merge-patch body, and the memory repositories apply
-// patches through this path (SQL backends coerce in the database).
+// arrives from a merge-patch body, and ApplyPatch and ApplyValidatedPatch
+// apply a patch to a Go value through this path (an update coerces in the
+// database).
 func TestApplyPatch_DirectPathCoercesRFC3339Timestamps(t *testing.T) {
 	tp, err := quarry.New[TestDeviceTimestamped](onPostgres, "test_device_timestampeds")
 	if err != nil {
@@ -621,7 +622,7 @@ func applyShape(t *testing.T, p *quarry.Resource[shapeEntity], body string, targ
 }
 
 // A fixed-size array takes exactly its length: anything else would be cut
-// or zero-filled in memory while SQL stored what was sent.
+// or zero-filled in the Go array while SQL stored what was sent.
 func TestPatchShapes_FixedArray(t *testing.T) {
 	p := shapeParser(t)
 	for _, body := range []string{

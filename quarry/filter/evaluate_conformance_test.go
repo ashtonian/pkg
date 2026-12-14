@@ -126,7 +126,8 @@ func TestEvaluateArrayConformance(t *testing.T) {
 		}))
 	})
 	// An array column held as its JSON text, as SQLite holds one, and as
-	// the Document the memory store reads the text into (DecodeArray).
+	// the Document a store that evaluates in Go reads the text into
+	// (DecodeArray).
 	t.Run("JSON text", func(t *testing.T) {
 		filtertest.RunArrays(t, schema, evaluateOver(filtertest.ArrayRecords(), func(r filtertest.ArrayRecord) (string, filter.Row) {
 			columnRow := byColumn(map[string]any{"id": r.ID, "doc": r.Doc,
@@ -429,8 +430,9 @@ func storedText(t *testing.T, schema *filter.ResourceSchema, field string, v any
 	return stored
 }
 
-// decodedArray is v, a value of schema's array field, as the memory store
-// holds it: its stored text read once (filter.DecodeArray). NULL is nil.
+// decodedArray is v, a value of schema's array field, as a store that
+// evaluates in Go holds it: its stored text read once
+// (filter.DecodeArray). NULL is nil.
 func decodedArray(t *testing.T, schema *filter.ResourceSchema, field string, v any) any {
 	t.Helper()
 	text, isText := storedText(t, schema, field, v).(string)

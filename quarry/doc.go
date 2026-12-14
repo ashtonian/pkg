@@ -13,9 +13,9 @@
 // # Provider and Resource
 //
 // A Provider is the database every resource built on it runs on: SQLite
-// (quarrysql), PostgreSQL (quarrypgx), CockroachDB (quarrycrdb) or the
-// process's memory (quarrymem), one API on each, which
-// quarryprovider opens from the application's configuration at startup.
+// (quarrysql), PostgreSQL (quarrypgx) or CockroachDB (quarrycrdb), one API
+// on each, which quarryprovider opens from the application's configuration
+// at startup.
 // A Resource combines filter, patch, sort, and search parsing for a table
 // on its provider, and runs what it parses there:
 //
@@ -34,9 +34,9 @@
 // A resource composes each request it runs (the scope's floor and policy,
 // the keyset and cursor, an update's target and options) and hands it to
 // its provider's executor, which runs it and hands the rows back for the
-// resource to scan into its type; the SQL providers compile it to their
-// dialect. An operation the provider does not support is refused before
-// anything runs (ErrUnsupported).
+// resource to scan into its type, compiled to the provider's dialect. An
+// operation the provider does not support, such as stemmed search on
+// SQLite, is refused before anything runs (ErrUnsupported).
 //
 // # SchemaRegistry
 //

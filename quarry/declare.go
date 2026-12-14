@@ -151,9 +151,7 @@ func ClientOrGeneratedKeys() ResourceOption {
 
 // DatabaseKeys makes the key columns' database defaults (an identity
 // column, gen_random_uuid()) fill each created row's key, read back with
-// the row, and a create body naming a key column refused. Bind refuses it on
-// a provider whose database has no defaults, the memory provider
-// (ErrUnsupported).
+// the row, and a create body naming a key column refused.
 func DatabaseKeys() ResourceOption {
 	databaseKeys := func(c *resourceConfig) { c.keys = keySource{source: KeySourceDatabase} }
 	return databaseKeys
@@ -291,10 +289,9 @@ func GeneratedDefault(column string) ResourceOption {
 // database's default on create, and reads the value back with the row.
 // Define refuses a column a client or the server writes, the key (see
 // DatabaseKeys), the tenant, soft-delete or a lifecycle column, a computed
-// column, and a column with another default. Bind refuses it on a provider
-// whose database has no defaults, the memory provider (ErrUnsupported).
-// A database default on a column the resource writes is never consulted:
-// quarry always sends that column, so every provider stores the same row.
+// column, and a column with another default. A database default on a column
+// the resource writes is never consulted: quarry always sends that column,
+// so every provider stores the same row.
 func DatabaseDefault(column string) ResourceOption {
 	def := func(c *resourceConfig) {
 		c.defaults = append(c.defaults, columnDefault{column: column, kind: defaultDatabase})
@@ -493,30 +490,6 @@ func (w writeDeclaration) lifecycleColumns() map[string]string {
 		}
 	}
 	return columns
-}
-
-// databaseFills reports whether a create leaves a column to the database:
-// DatabaseKeys, or a DatabaseDefault.
-func (w writeDeclaration) databaseFills() bool {
-	source := w.keys.kind()
-	if source == KeySourceDatabase {
-		return true
-	}
-	for _, d := range w.defaults {
-		if d.kind == defaultDatabase {
-			return true
-		}
-	}
-	return false
-}
-
-// checkSupport refuses a declaration provider p cannot carry out.
-func (w writeDeclaration) checkSupport(p *Provider, table string) error {
-	if !w.databaseFills() {
-		return nil
-	}
-	err := p.supports(table, backend.DatabaseDefaults)
-	return err
 }
 
 // declareWrites checks the write declarations of cfg against r: the

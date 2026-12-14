@@ -11,6 +11,6 @@ import (
 // what a resource builds; internal/providertest.Compile is its counterpart
 // for the package's external tests, which can import a provider package.
 func compiling(d filter.Dialect) *Provider {
-	provider := NewProvider(backend.Provider{Name: d.Name(), Dialect: d, Capabilities: backend.AllCapabilities})
+	provider := NewProvider(backend.Provider{Name: d.Name(), Dialect: d})
 	return provider
 }

@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"iter"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/ashtonian/pkg/quarry/core"
@@ -31,23 +30,17 @@ import (
 
 // Provider is what a provider package hands the root package
 // (quarry.NewProvider): the provider's name in configuration, the dialect its
-// SQL compiles for (nil for a provider that compiles none), its database,
-// and the operations it supports.
+// SQL compiles for, and its database.
 type Provider struct {
 	Name    string
 	Dialect filter.Dialect
-	// Storage is how the provider's database stores the values a row scan
-	// reads back; nil is the Dialect's. A provider without a dialect whose
-	// rows hold values as text sets it.
-	Storage Storage
 	DB      DB
 	// Reader runs the reads outside a transaction, lists, facets and gets,
 	// on the provider's reader handle (quarrysql.Reader, quarrypgx.Reader,
 	// quarrycrdb.Reader); nil reads them on DB. Everything else, and every
 	// read in a transaction or that asks for the writer (quarry.Primary),
 	// runs on DB.
-	Reader       Reader
-	Capabilities Capabilities
+	Reader Reader
 	// Catalog reads the database's catalog; nil for a database quarry
 	// reads none of (CatalogReader).
 	Catalog CatalogReader
@@ -74,71 +67,6 @@ type Reader interface {
 type Storage interface {
 	Name() string
 	StoresAsText(t core.FieldType) bool
-}
-
-// Capabilities is a set of the operations a provider may lack. The root
-// package refuses an operation its provider lacks (quarry.ErrUnsupported)
-// before the request reaches the provider's executor, and never
-// approximates it.
-type Capabilities uint8
-
-const (
-	// SQLBuilders compiles a resource's requests to SQL for the caller:
-	// quarry.Resource's BuildList, BuildFacets, IncludeQueries, BuildCreate,
-	// BuildUpdate, BuildUpdateBatch, Page and PagePointers. It needs a
-	// Dialect.
-	SQLBuilders Capabilities = 1 << iota
-	// Query runs a statement of the application's own (quarry.Resource.QueryStatement).
-	Query
-	// LanguageSearch narrows a list or a facets request by stemmed
-	// full-text search (filter.SearchModeLanguage). Substring search needs
-	// no capability: every provider has it.
-	LanguageSearch
-	// ComputedColumns reads a column through an expression (quarry.ReadExpr).
-	ComputedColumns
-	// StampSQL stamps an update or a create with an expression the
-	// database evaluates (quarry.StampSQL).
-	StampSQL
-	// DatabaseDefaults fills a column a create leaves out with the
-	// database's default and reads it back (quarry.DatabaseKeys,
-	// quarry.DatabaseDefault).
-	DatabaseDefaults
-)
-
-// AllCapabilities is every capability, as the SQL providers declare.
-const AllCapabilities = SQLBuilders | Query | LanguageSearch | ComputedColumns | StampSQL | DatabaseDefaults
-
-// Has reports whether c holds every capability in want.
-func (c Capabilities) Has(want Capabilities) bool {
-	ok := c&want == want
-	return ok
-}
-
-// String names c's capabilities, in declaration order: the name
-// quarry.UnsupportedError gives the one a provider lacks.
-func (c Capabilities) String() string {
-	names := []struct {
-		capability Capabilities
-		name       string
-	}{
-		{SQLBuilders, "SQL builders"},
-		{Query, "Query"},
-		{LanguageSearch, "language search"},
-		{ComputedColumns, "computed columns"},
-		{StampSQL, "StampSQL"},
-		{DatabaseDefaults, "database defaults"},
-	}
-	var held []string
-	for _, n := range names {
-		if c.Has(n.capability) {
-			held = append(held, n.name)
-		}
-	}
-	if len(held) == 0 {
-		return "no capability"
-	}
-	joined := strings.Join(held, ", ")
-	return joined
 }
 
 // Transaction is a transaction a provider package wraps for the root
@@ -174,9 +102,8 @@ type Resource struct {
 	Key      []string
 	KeyTypes []core.TypeInfo
 	// TableColumns are every column of the resource's type, in field
-	// order, each with its type and the storage it declares: the table a
-	// provider that holds its own rows declares (Declarer). Columns are
-	// among them.
+	// order, each with its type and the storage it declares: the columns
+	// the catalog check and an insert type. Columns are among them.
 	TableColumns []Column
 	// Tenant and Deleted are the tenant and soft-delete columns, "" for
 	// none.
@@ -196,15 +123,15 @@ type Resource struct {
 	Computed bool
 	// Unique are the unique constraints the resource declares
 	// (quarry.Unique), which the application's migrations create: the
-	// memory provider keeps an index for each, and every provider names a
-	// violation by them (ConstraintError).
+	// catalog check requires each, and every provider names a violation
+	// by them (ConstraintError).
 	Unique []Unique
 	// References are the belongs-to relations the resource declares, by
 	// field name: the rows its rows name, which an enforced reference's
 	// foreign key holds.
 	References []Reference
-	// SQL is the SQL text the resource's statements are compiled around;
-	// nil on a provider without a dialect.
+	// SQL is the SQL text the resource's statements are compiled around,
+	// which the root package renders for the provider's dialect.
 	SQL *SQLResource
 }
 
@@ -223,9 +150,8 @@ type Reference struct {
 	// holds none.
 	Tenant string
 	// Enforced reports a reference the schema's foreign key holds, one
-	// that is not quarry.Unenforced: the memory provider refuses a write
-	// naming no row, or a row of another tenant, and the catalog check
-	// requires the foreign key.
+	// that is not quarry.Unenforced: the catalog check requires the
+	// foreign key.
 	Enforced bool
 	// Inverse reports that the model declares the has-many over the same
 	// columns (core.RelationSchema.Inverse), whose OnDelete decides what
@@ -344,23 +270,17 @@ type Column struct {
 	Type core.TypeInfo
 }
 
-// Declarer is a provider's database that holds its tables itself rather
-// than reading a schema the application created: the root package declares
-// each resource's table to it as the resource is bound (quarry.New,
-// quarry.Definition.Bind, quarry.Model.Bind), its relations' pair tables
-// included.
-// Declare declares res's table, with its key and every column of
-// TableColumns, and the pair table of each many-to-many relation its
-// Schema or PatchRelations hold, whose rows are keyed by every column.
-// It is idempotent: a table already declared gains the columns it lacks.
-// Resources on one table must agree on its key and on every column's
-// type; a disagreement is refused and declares nothing.
+// Declarer is a provider's database that learns the descriptor of each
+// resource bound to its provider (quarry.New, quarry.Definition.Bind,
+// quarry.Model.Bind), as the binding completes: a test that runs a request
+// no resource sends yet runs it against the descriptor the root package
+// built, as a resource would.
 type Declarer interface {
-	Declare(res *Resource) error
+	Declare(res *Resource)
 }
 
-// SQLResource is the SQL text a resource's descriptor carries for a
-// provider with a dialect, rendered once for that dialect.
+// SQLResource is the SQL text a resource's descriptor carries, rendered
+// once for the provider's dialect.
 type SQLResource struct {
 	// Projection selects Columns, each table-qualified and quoted, a
 	// computed column through its expression, each under its own name.
@@ -764,42 +684,13 @@ type DeleteRequest struct {
 	MaxRows int
 	// Catalog types the delete's statements (ListRequest.Catalog).
 	Catalog core.Catalog
-	// Tables are what deleting a table's rows removes with them and does
-	// to the rows that reference them, by table: the resource's own
-	// table's, and each table a cascade (core.DeleteCascade) reaches from
-	// it. Every provider removes the resource's own table's pairs (Pairs);
-	// the memory provider carries every table's rules out, and the SQL
-	// providers leave them to the schema's foreign keys, which the catalog
-	// check holds to the declared rules.
-	Tables map[string]TableDelete
-}
-
-// Pairs are the many-to-many relations whose pairs the delete removes for
-// the rows it deletes, before it deletes them (TableDelete.Pairs of the
-// resource's table). A pair table's tenant column holds Relations.Tenant.
-func (r DeleteRequest) Pairs() []*core.RelationSchema {
-	pairs := r.Tables[r.Resource.Table].Pairs
-	return pairs
-}
-
-// TableDelete is what deleting rows of one table removes with them and
-// does to the rows that reference them.
-type TableDelete struct {
-	// Tenant is the table's tenant column, "" for a global table. A
-	// has-many whose TenantColumn is set pairs it with that column: the
-	// rows referencing a deleted row are its tenant's, as the foreign key
-	// that pairs the tenants reaches them.
-	Tenant string
-	// Pairs are the table's many-to-many relations a deleted row's pairs
-	// are removed from: those its resource's patches write
-	// (quarry.Writable), in field order.
+	// Pairs are the many-to-many relations whose pairs the delete removes
+	// for the rows it deletes, before it deletes them: those the
+	// resource's patches write (quarry.Writable), in field order. A pair
+	// table's tenant column holds Relations.Tenant. What the delete does to
+	// the rows of a has-many is the schema's foreign keys', which the
+	// catalog check holds to the declared OnDelete.
 	Pairs []*core.RelationSchema
-	// Children are the table's has-many relations whose OnDelete acts on
-	// the rows, every one but an Orphan, in name order: the rows of each
-	// JoinTable whose SourceColumns hold a deleted row's OwnerColumns
-	// refuse the delete, are deleted as rows of their own table are, or
-	// are set to NULL, by its OnDelete.
-	Children []*core.RelationSchema
 }
 
 // LockSink keeps the keys of the rows a write's first statement locks:
