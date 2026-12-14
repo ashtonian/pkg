@@ -15,7 +15,10 @@ GOWORK=off go test -tags=integration -race -count=1 ./...
 ```
 
 Unit tests use scripted transports and `testing/synctest` for time-based
-contracts. Integration tests exercise real HTTP/TLS servers, redirects,
+contracts. `TestDecodeProblemReadsQuarrysErrorBodies` replays
+`quarry/testdata/error_bodies.json`, the error answers quarry's clients read,
+so httpx recognises problems by the same rule; a module archive does not carry
+that file, so the test skips outside the repository. Integration tests exercise real HTTP/TLS servers, redirects,
 body lifetime, cache/retry composition and compression. The quick start is
 compiled as part of the module and tested against a real local API.
 

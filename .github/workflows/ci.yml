@@ -182,7 +182,7 @@ jobs:
               "quarry/testdata/sdk_wire.json": ["./quarry/client", "./quarry/client/quarryclient", "./quarry/quarrypgx", "./quarry/quarrysql"],
               "quarry/testdata/sdk_wire_openapi.json": ["./quarry/quarryopenapi"],
               "quarry/testdata/error_codes.json": ["./quarry/client"],
-              "quarry/testdata/error_bodies.json": ["./quarry/client"],
+              "quarry/testdata/error_bodies.json": ["./quarry/client", "./httpx"],
               "quarry/testdata/request_paths.json": ["./quarry/client/quarryclient"],
               "quarry/testdata/schema_document.json": ["./quarry/client"],
               "quarry/testdata/expand_conformance.json": ["./quarry/client"],

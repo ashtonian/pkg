@@ -200,19 +200,32 @@ if errors.As(err, &problem) {
 `Extensions`, preserving numeric precision and application-specific schemas.
 `Extension(name, target)` explicitly decodes one; a missing member returns
 `ErrProblemExtensionNotFound`. Standard members with incompatible types are
-ignored. Missing `type` defaults to `about:blank`. HTTP status codes in `Status`
-are advisory; always use `resp.StatusCode` for the transport outcome. Relative
-type and instance URIs resolve against `resp.Request.URL` when available.
-Nothing fetches those URIs.
+ignored. A missing or empty `type` is `about:blank`. HTTP status codes in
+`Status` are advisory; always use `resp.StatusCode` for the transport outcome.
+Relative type and instance URIs resolve against `resp.Request.URL` when
+available, without its credentials, query and fragment, so neither reaches the
+problem or its `Error()`. Nothing fetches those URIs.
 
 `DecodeProblem(resp, opts...)` also works with ordinary `client.Do` responses
 and decodes regardless of status. The default media type is
 `application/problem+json`, including parameters. Accept a known vendor JSON
-type or an API's `application/json` problem format explicitly with
+type or an API's `application/json` problems explicitly with
 `WithProblemMediaTypes(...)`; this option alone does not enable typed errors.
+A vendor `+json` type is a problem type: every document sent as it is a
+problem. `application/json` names no format, and the same API, or a gateway in
+front of it, often sends other JSON errors as it, so a document sent as
+`application/json` is a problem only when it is recognisably one: its `type`
+an absolute URI, or its `title` a string beside an integer HTTP `status`. A
+lone `status` or a bare-word `type` is common in other error formats, so
+neither is enough. Any other `application/json` document returns
+`ErrNotProblem` after the bounded read, its body replaying the bytes read.
+quarry's Go and TypeScript clients recognise problems by the same rule, and
+all three replay `quarry/testdata/error_bodies.json`.
+
 Unselected media types return `ErrNotProblem` without reading or closing the
-body. With `WithProblemErrors`, those responses retain the default nil-error
-behavior; HEAD responses are also left alone. Inspect their status and body.
+body. With `WithProblemErrors`, those responses, and `application/json`
+documents that are not problems, retain the default nil-error behavior; HEAD
+responses are also left alone. Inspect their status and body.
 
 Both paths use the same bounded read and body-retention rules as
 `DecodeResponse`. A malformed or oversized document returns a decode error,
