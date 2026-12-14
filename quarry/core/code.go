@@ -83,6 +83,7 @@ const (
 	CodeSchemaEncodingFailed   Code = "E2120"
 	CodeSchemaViewFailed       Code = "E2121"
 	CodeTenantUnbound          Code = "E2122"
+	CodeUnsupportedMediaType   Code = "E2123"
 )
 
 // codeMessages is each code's default message: the catalog of codes.
@@ -140,6 +141,7 @@ var codeMessages = map[Code]string{ //nolint:gochecknoglobals // the catalog, re
 	CodeSchemaEncodingFailed:   "schema encoding failed",
 	CodeSchemaViewFailed:       "schema view failed",
 	CodeTenantUnbound:          "tenant scope unbound",
+	CodeUnsupportedMediaType:   "unsupported media type",
 }
 
 // Codes returns every code in order. The table is the catalog: a code

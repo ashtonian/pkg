@@ -55,6 +55,7 @@ func TestSettings_ExplicitFlagsOverrideEnvironmentWithoutMaskingIt(t *testing.T)
 	assert.Equal(t, 10*time.Second, settings.ReadTimeout)
 	assert.Equal(t, 10*time.Second, settings.WriteTimeout)
 	assert.Equal(t, 60*time.Second, settings.IdleTimeout)
+	assert.Equal(t, "127.0.0.1:2112", settings.MetricsAddr)
 }
 
 // With no settings the database is in-memory SQLite; the environment

@@ -53,6 +53,19 @@ The body travels in a `POST` to `{collection}/query`, a route of its own beside 
 
 One row is `{collection}/{item}`, for its get, replace, patch, delete and restore: a path segment per key column, in the order of the schema document's `key`, each value escaped on its own, so a value holding `/` keeps it, as `%2F`, in its segment. A one-column key is one segment, `/api/products/p01`; the key `("w1", "a/b")` of a resource keyed `(warehouse_id, sku)` is `/api/stock/w1/a%2Fb`, routed as `/api/stock/{warehouse_id}/{sku}`. The item routes read each segment, unescaped on its own, as its column's text (`Resource.ParseKey`): an integer column's as decimal digits, a float's as a JSON number, a bool's as `strconv.ParseBool` reads it, and any other column's as its value's text. A router routes no path of another number of segments, and a text its column cannot hold is `quarry.ErrNoSuchKey`, answered 404 E2101 as a row the scope does not reach is. A value that is empty, `.` or `..` has no URL, since URL parsing drops dot segments, escaped or not, so a client's create naming one is E2077 on its key member ([creates](writes.md#reading-a-create-body)). A created row's `Location` is its item URL, built the same way (`Resource.KeyTexts`). A client builds the path with `client.ItemPath(key...)` in Go and `resource.patch(key, input)` in the TypeScript SDK, each writing a value as `ParseKey` reads it. A batch's `id[]` holds one value per row, so the batch routes are served for a one-column key only; each value is read with `ParseKey`, and one that names no row the scope reaches is a `failed` entry with E2101. An application handler that passes a request's text straight to `quarry.ByIDs` gets the server's error, `quarry.ErrKeyInvalid`, when its column cannot hold it: read keys with `ParseKey` first.
 
+### Body media types
+
+A route reads a body in the media types its `Content-Type` may name: a create (`POST {collection}`), a replace (`PUT`) and a list query (`POST {collection}/query`) read `application/json`; a patch (`PATCH`) reads `application/merge-patch+json` or `application/json` as a merge patch and `application/json-patch+json` as a JSON Patch ([reading a patch request](patches.md#reading-a-patch-request)). A body in another type, or one whose request names none, is refused unread with 415 E2123 (RFC 9110 §15.5.16): `details.accept` lists the types the route reads, in the order it prefers them, and the answer sends them as `Accept`, and as `Accept-Patch` to a `PATCH` (RFC 5789 §2.2) or `Accept-Post` to a `POST`:
+
+```
+POST /api/products  Content-Type: text/plain
+415 Accept: application/json
+    Accept-Post: application/json
+    {"code":"E2123","message":"a create body is application/json","details":{"accept":["application/json"]}}
+```
+
+A binding that carries another encoding to JSON (`quarryhttp.WithCodec`) adds each type it reads as one of the route's to those fields, after the route's; `details.accept` keeps the route's JSON types. An empty body keeps the type its request names, so an empty `application/json` body is refused as JSON (E2086), not as a type the route does not read. A handler of the application's own that calls `ParseCreateRequest`, `ParseReplaceRequest`, `ParsePatchRequest` or `ParseListPost` and answers with `exchange.Problem(err)` gets `Accept`; it sets the answer's `ResponseHeader.Accepted.Method` to the request's method to send `Accept-Patch` or `Accept-Post` too, as the routes do.
+
 ## Handler responsibilities
 
 An application that writes its own list handler rather than serving `exchange.Routes` takes on what the list route does. `ParseRequestFilter(q)` ANDs the JSON `filter` with flat field parameters and applies limits to the combined filter. It does not parse every list option or execute a query. Your handler validates page size/booleans, selects policy from authenticated context, passes sort/search/cursor options, and executes the plan. `Resource.ParseList` checks every `fields` name, but neither `fields` nor `include_deleted` takes effect by itself: the service drops the members the mask leaves out when it writes the rows ([field mask](queries.md#field-mask)), and grants deleted rows through `Scope.IncludeDeleted`. Neither is an authorization control.
@@ -185,6 +198,7 @@ All known codes describe permanent failures and are listed below; retry and cata
 | E2120 | 500 | A schema discovery handler could not encode its document |
 | E2121 | 500 | A schema discovery handler's view function failed (`quarry.RegisterResourceViews`) |
 | E2122 | 500 | A scope names a tenant on a resource that declares neither `quarry.TenantColumn` nor `quarry.Global` (`quarry.ErrTenantUnbound`): the server's configuration, answered with the catalog message alone and the error going to the binding's reporter |
+| E2123 | 415 | A request body whose `Content-Type` names a media type its route does not read, or names none: a create's, a replace's or a list query's other than `application/json`, a patch's other than `application/merge-patch+json`, `application/json-patch+json` or `application/json`. `details.accept` lists the types the route reads, and the answer sends them as `Accept`, and as `Accept-Patch` to a `PATCH` or `Accept-Post` to a `POST` ([body media types](#body-media-types)) |
 
 <!-- END rendered error-codes -->
 

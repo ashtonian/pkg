@@ -1371,6 +1371,9 @@ type Create409 = Problem
 // Create412 A refused request: its code, a message for people, and where in the request the problem is.
 type Create412 = Problem
 
+// Create415 A refused request: its code, a message for people, and where in the request the problem is.
+type Create415 = Problem
+
 // Create422 A refused request: its code, a message for people, and where in the request the problem is.
 type Create422 = Problem
 
@@ -1527,6 +1530,9 @@ type Query401 = Problem
 // Query412 A refused request: its code, a message for people, and where in the request the problem is.
 type Query412 = Problem
 
+// Query415 A refused request: its code, a message for people, and where in the request the problem is.
+type Query415 = Problem
+
 // Query422 A refused request: its code, a message for people, and where in the request the problem is.
 type Query422 = Problem
 
@@ -1553,6 +1559,9 @@ type Replace409 = Problem
 
 // Replace412 A refused request: its code, a message for people, and where in the request the problem is.
 type Replace412 = Problem
+
+// Replace415 A refused request: its code, a message for people, and where in the request the problem is.
+type Replace415 = Problem
 
 // Replace422 A refused request: its code, a message for people, and where in the request the problem is.
 type Replace422 = Problem
@@ -1608,6 +1617,9 @@ type Update409 = Problem
 // Update412 A refused request: its code, a message for people, and where in the request the problem is.
 type Update412 = Problem
 
+// Update415 A refused request: its code, a message for people, and where in the request the problem is.
+type Update415 = Problem
+
 // Update422 A refused request: its code, a message for people, and where in the request the problem is.
 type Update422 = Problem
 
@@ -1631,6 +1643,9 @@ type UpdateMany409 = Problem
 
 // UpdateMany412 A refused request: its code, a message for people, and where in the request the problem is.
 type UpdateMany412 = Problem
+
+// UpdateMany415 A refused request: its code, a message for people, and where in the request the problem is.
+type UpdateMany415 = Problem
 
 // UpdateMany422 A refused request: its code, a message for people, and where in the request the problem is.
 type UpdateMany422 = Problem
@@ -6413,6 +6428,12 @@ type UpdateManyProductResponse401Headers struct {
 	WWWAuthenticate string
 }
 
+// UpdateManyProductResponse415Headers the declared response headers of an HTTP 415 response for UpdateManyProduct
+type UpdateManyProductResponse415Headers struct {
+	Accept      *string
+	AcceptPatch *string
+}
+
 // UpdateManyProductResponse503Headers the declared response headers of an HTTP 503 response for UpdateManyProduct
 type UpdateManyProductResponse503Headers struct {
 	RetryAfter *string
@@ -6431,6 +6452,8 @@ type UpdateManyProductResponse struct {
 	JSON409 *UpdateMany409
 	// JSON412 the response for an HTTP 412 `application/json` response
 	JSON412 *UpdateMany412
+	// JSON415 the response for an HTTP 415 `application/json` response
+	JSON415 *UpdateMany415
 	// JSON422 the response for an HTTP 422 `application/json` response
 	JSON422 *UpdateMany422
 	// JSON500 the response for an HTTP 500 `application/json` response
@@ -6445,6 +6468,8 @@ type UpdateManyProductResponse struct {
 	Headers204 *UpdateManyProductResponse204Headers
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *UpdateManyProductResponse401Headers
+	// Headers415 the parsed response headers for an HTTP 415 response
+	Headers415 *UpdateManyProductResponse415Headers
 	// Headers503 the parsed response headers for an HTTP 503 response
 	Headers503 *UpdateManyProductResponse503Headers
 }
@@ -6472,6 +6497,11 @@ func (r UpdateManyProductResponse) GetJSON409() *UpdateMany409 {
 // GetJSON412 returns the response for an HTTP 412 `application/json` response
 func (r UpdateManyProductResponse) GetJSON412() *UpdateMany412 {
 	return r.JSON412
+}
+
+// GetJSON415 returns the response for an HTTP 415 `application/json` response
+func (r UpdateManyProductResponse) GetJSON415() *UpdateMany415 {
+	return r.JSON415
 }
 
 // GetJSON422 returns the response for an HTTP 422 `application/json` response
@@ -6547,6 +6577,12 @@ type CreateProductResponse401Headers struct {
 	WWWAuthenticate string
 }
 
+// CreateProductResponse415Headers the declared response headers of an HTTP 415 response for CreateProduct
+type CreateProductResponse415Headers struct {
+	Accept     *string
+	AcceptPost *string
+}
+
 // CreateProductResponse503Headers the declared response headers of an HTTP 503 response for CreateProduct
 type CreateProductResponse503Headers struct {
 	RetryAfter *string
@@ -6567,6 +6603,8 @@ type CreateProductResponse struct {
 	JSON409 *Create409
 	// JSON412 the response for an HTTP 412 `application/json` response
 	JSON412 *Create412
+	// JSON415 the response for an HTTP 415 `application/json` response
+	JSON415 *Create415
 	// JSON422 the response for an HTTP 422 `application/json` response
 	JSON422 *Create422
 	// JSON500 the response for an HTTP 500 `application/json` response
@@ -6583,6 +6621,8 @@ type CreateProductResponse struct {
 	Headers204 *CreateProductResponse204Headers
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *CreateProductResponse401Headers
+	// Headers415 the parsed response headers for an HTTP 415 response
+	Headers415 *CreateProductResponse415Headers
 	// Headers503 the parsed response headers for an HTTP 503 response
 	Headers503 *CreateProductResponse503Headers
 }
@@ -6615,6 +6655,11 @@ func (r CreateProductResponse) GetJSON409() *Create409 {
 // GetJSON412 returns the response for an HTTP 412 `application/json` response
 func (r CreateProductResponse) GetJSON412() *Create412 {
 	return r.JSON412
+}
+
+// GetJSON415 returns the response for an HTTP 415 `application/json` response
+func (r CreateProductResponse) GetJSON415() *Create415 {
+	return r.JSON415
 }
 
 // GetJSON422 returns the response for an HTTP 422 `application/json` response
@@ -6671,6 +6716,12 @@ type QueryProductResponse401Headers struct {
 	WWWAuthenticate string
 }
 
+// QueryProductResponse415Headers the declared response headers of an HTTP 415 response for QueryProduct
+type QueryProductResponse415Headers struct {
+	Accept     *string
+	AcceptPost *string
+}
+
 // QueryProductResponse503Headers the declared response headers of an HTTP 503 response for QueryProduct
 type QueryProductResponse503Headers struct {
 	RetryAfter *string
@@ -6687,6 +6738,8 @@ type QueryProductResponse struct {
 	JSON401 *Query401
 	// JSON412 the response for an HTTP 412 `application/json` response
 	JSON412 *Query412
+	// JSON415 the response for an HTTP 415 `application/json` response
+	JSON415 *Query415
 	// JSON422 the response for an HTTP 422 `application/json` response
 	JSON422 *Query422
 	// JSON500 the response for an HTTP 500 `application/json` response
@@ -6697,6 +6750,8 @@ type QueryProductResponse struct {
 	JSON504 *Query504
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *QueryProductResponse401Headers
+	// Headers415 the parsed response headers for an HTTP 415 response
+	Headers415 *QueryProductResponse415Headers
 	// Headers503 the parsed response headers for an HTTP 503 response
 	Headers503 *QueryProductResponse503Headers
 }
@@ -6719,6 +6774,11 @@ func (r QueryProductResponse) GetJSON401() *Query401 {
 // GetJSON412 returns the response for an HTTP 412 `application/json` response
 func (r QueryProductResponse) GetJSON412() *Query412 {
 	return r.JSON412
+}
+
+// GetJSON415 returns the response for an HTTP 415 `application/json` response
+func (r QueryProductResponse) GetJSON415() *Query415 {
+	return r.JSON415
 }
 
 // GetJSON422 returns the response for an HTTP 422 `application/json` response
@@ -7044,6 +7104,12 @@ type UpdateProductResponse401Headers struct {
 	WWWAuthenticate string
 }
 
+// UpdateProductResponse415Headers the declared response headers of an HTTP 415 response for UpdateProduct
+type UpdateProductResponse415Headers struct {
+	Accept      *string
+	AcceptPatch *string
+}
+
 // UpdateProductResponse503Headers the declared response headers of an HTTP 503 response for UpdateProduct
 type UpdateProductResponse503Headers struct {
 	RetryAfter *string
@@ -7064,6 +7130,8 @@ type UpdateProductResponse struct {
 	JSON409 *Update409
 	// JSON412 the response for an HTTP 412 `application/json` response
 	JSON412 *Update412
+	// JSON415 the response for an HTTP 415 `application/json` response
+	JSON415 *Update415
 	// JSON422 the response for an HTTP 422 `application/json` response
 	JSON422 *Update422
 	// JSON500 the response for an HTTP 500 `application/json` response
@@ -7078,6 +7146,8 @@ type UpdateProductResponse struct {
 	Headers204 *UpdateProductResponse204Headers
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *UpdateProductResponse401Headers
+	// Headers415 the parsed response headers for an HTTP 415 response
+	Headers415 *UpdateProductResponse415Headers
 	// Headers503 the parsed response headers for an HTTP 503 response
 	Headers503 *UpdateProductResponse503Headers
 }
@@ -7110,6 +7180,11 @@ func (r UpdateProductResponse) GetJSON409() *Update409 {
 // GetJSON412 returns the response for an HTTP 412 `application/json` response
 func (r UpdateProductResponse) GetJSON412() *Update412 {
 	return r.JSON412
+}
+
+// GetJSON415 returns the response for an HTTP 415 `application/json` response
+func (r UpdateProductResponse) GetJSON415() *Update415 {
+	return r.JSON415
 }
 
 // GetJSON422 returns the response for an HTTP 422 `application/json` response
@@ -7178,6 +7253,11 @@ type ReplaceProductResponse401Headers struct {
 	WWWAuthenticate string
 }
 
+// ReplaceProductResponse415Headers the declared response headers of an HTTP 415 response for ReplaceProduct
+type ReplaceProductResponse415Headers struct {
+	Accept *string
+}
+
 // ReplaceProductResponse503Headers the declared response headers of an HTTP 503 response for ReplaceProduct
 type ReplaceProductResponse503Headers struct {
 	RetryAfter *string
@@ -7198,6 +7278,8 @@ type ReplaceProductResponse struct {
 	JSON409 *Replace409
 	// JSON412 the response for an HTTP 412 `application/json` response
 	JSON412 *Replace412
+	// JSON415 the response for an HTTP 415 `application/json` response
+	JSON415 *Replace415
 	// JSON422 the response for an HTTP 422 `application/json` response
 	JSON422 *Replace422
 	// JSON500 the response for an HTTP 500 `application/json` response
@@ -7212,6 +7294,8 @@ type ReplaceProductResponse struct {
 	Headers204 *ReplaceProductResponse204Headers
 	// Headers401 the parsed response headers for an HTTP 401 response
 	Headers401 *ReplaceProductResponse401Headers
+	// Headers415 the parsed response headers for an HTTP 415 response
+	Headers415 *ReplaceProductResponse415Headers
 	// Headers503 the parsed response headers for an HTTP 503 response
 	Headers503 *ReplaceProductResponse503Headers
 }
@@ -7244,6 +7328,11 @@ func (r ReplaceProductResponse) GetJSON409() *Replace409 {
 // GetJSON412 returns the response for an HTTP 412 `application/json` response
 func (r ReplaceProductResponse) GetJSON412() *Replace412 {
 	return r.JSON412
+}
+
+// GetJSON415 returns the response for an HTTP 415 `application/json` response
+func (r ReplaceProductResponse) GetJSON415() *Replace415 {
+	return r.JSON415
 }
 
 // GetJSON422 returns the response for an HTTP 422 `application/json` response
@@ -8238,6 +8327,13 @@ func ParseUpdateManyProductResponse(rsp *http.Response) (*UpdateManyProductRespo
 		}
 		response.JSON412 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 415:
+		var dest UpdateMany415
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON415 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
 		var dest UpdateMany422
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
@@ -8299,6 +8395,23 @@ func ParseUpdateManyProductResponse(rsp *http.Response) (*UpdateManyProductRespo
 			headers.WWWAuthenticate = value
 		}
 		response.Headers401 = &headers
+	case rsp.StatusCode == 415:
+		var headers UpdateManyProductResponse415Headers
+		if values := rsp.Header.Values("Accept"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Accept", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.Accept = &value
+		}
+		if values := rsp.Header.Values("Accept-Patch"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Accept-Patch", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.AcceptPatch = &value
+		}
+		response.Headers415 = &headers
 	case rsp.StatusCode == 503:
 		var headers UpdateManyProductResponse503Headers
 		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {
@@ -8372,6 +8485,13 @@ func ParseCreateProductResponse(rsp *http.Response) (*CreateProductResponse, err
 			return nil, err
 		}
 		response.JSON412 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 415:
+		var dest Create415
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON415 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
 		var dest Create422
@@ -8472,6 +8592,23 @@ func ParseCreateProductResponse(rsp *http.Response) (*CreateProductResponse, err
 			headers.WWWAuthenticate = value
 		}
 		response.Headers401 = &headers
+	case rsp.StatusCode == 415:
+		var headers CreateProductResponse415Headers
+		if values := rsp.Header.Values("Accept"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Accept", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.Accept = &value
+		}
+		if values := rsp.Header.Values("Accept-Post"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Accept-Post", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.AcceptPost = &value
+		}
+		response.Headers415 = &headers
 	case rsp.StatusCode == 503:
 		var headers CreateProductResponse503Headers
 		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {
@@ -8529,6 +8666,13 @@ func ParseQueryProductResponse(rsp *http.Response) (*QueryProductResponse, error
 		}
 		response.JSON412 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 415:
+		var dest Query415
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON415 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
 		var dest Query422
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
@@ -8570,6 +8714,23 @@ func ParseQueryProductResponse(rsp *http.Response) (*QueryProductResponse, error
 			headers.WWWAuthenticate = value
 		}
 		response.Headers401 = &headers
+	case rsp.StatusCode == 415:
+		var headers QueryProductResponse415Headers
+		if values := rsp.Header.Values("Accept"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Accept", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.Accept = &value
+		}
+		if values := rsp.Header.Values("Accept-Post"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Accept-Post", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.AcceptPost = &value
+		}
+		response.Headers415 = &headers
 	case rsp.StatusCode == 503:
 		var headers QueryProductResponse503Headers
 		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {
@@ -8907,6 +9068,13 @@ func ParseUpdateProductResponse(rsp *http.Response) (*UpdateProductResponse, err
 		}
 		response.JSON412 = &dest
 
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 415:
+		var dest Update415
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON415 = &dest
+
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
 		var dest Update422
 		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
@@ -8982,6 +9150,23 @@ func ParseUpdateProductResponse(rsp *http.Response) (*UpdateProductResponse, err
 			headers.WWWAuthenticate = value
 		}
 		response.Headers401 = &headers
+	case rsp.StatusCode == 415:
+		var headers UpdateProductResponse415Headers
+		if values := rsp.Header.Values("Accept"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Accept", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.Accept = &value
+		}
+		if values := rsp.Header.Values("Accept-Patch"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Accept-Patch", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.AcceptPatch = &value
+		}
+		response.Headers415 = &headers
 	case rsp.StatusCode == 503:
 		var headers UpdateProductResponse503Headers
 		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {
@@ -9055,6 +9240,13 @@ func ParseReplaceProductResponse(rsp *http.Response) (*ReplaceProductResponse, e
 			return nil, err
 		}
 		response.JSON412 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 415:
+		var dest Replace415
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON415 = &dest
 
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 422:
 		var dest Replace422
@@ -9131,6 +9323,16 @@ func ParseReplaceProductResponse(rsp *http.Response) (*ReplaceProductResponse, e
 			headers.WWWAuthenticate = value
 		}
 		response.Headers401 = &headers
+	case rsp.StatusCode == 415:
+		var headers ReplaceProductResponse415Headers
+		if values := rsp.Header.Values("Accept"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Accept", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.Accept = &value
+		}
+		response.Headers415 = &headers
 	case rsp.StatusCode == 503:
 		var headers ReplaceProductResponse503Headers
 		if values := rsp.Header.Values("Retry-After"); len(values) > 0 {

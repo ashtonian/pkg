@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"mime"
 	"reflect"
 	"slices"
 
@@ -116,12 +115,11 @@ func (a *resourceAPI) ParseReplace(body []byte, opts ...PatchOption) (*ReplaceRe
 // ParseReplaceRequest validates a replace body by its media type: JSON, as
 // ParseReplace validates it, read no further than its limit
 // (core.ParserConfig's PatchBodyLimit), a longer one E2063; another media
-// type is E2086. A read that fails is a *BodyReadError.
+// type is E2123. A read that fails is a *BodyReadError.
 func (a *resourceAPI) ParseReplaceRequest(contentType string, body io.Reader, opts ...PatchOption) (*ReplaceRequest, error) {
 	r := a.core
-	media, _, err := mime.ParseMediaType(contentType)
-	if err != nil || media != httpjson.MediaType {
-		err = core.NewError(patch.ECodeInvalidJSON, "a replace body is "+httpjson.MediaType, core.WithParameter("content-type"))
+	_, err := requestMedia(contentType, "replace", httpjson.MediaType)
+	if err != nil {
 		return nil, err
 	}
 	data, err := r.readBody(body, r.cfg.PatchBodyLimit(), "replace")

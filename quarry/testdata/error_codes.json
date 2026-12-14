@@ -263,5 +263,10 @@
     "code": "E2122",
     "status": 500,
     "message": "tenant scope unbound"
+  },
+  {
+    "code": "E2123",
+    "status": 415,
+    "message": "unsupported media type"
   }
 ]

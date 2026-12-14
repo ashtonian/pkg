@@ -26,7 +26,8 @@ import (
 // written as it is, its length known. Header fields add to what the
 // application set before: Vary's values join its own, and a Cache-Control
 // it set is kept, since it knows what an answer depends on and how long it
-// holds. A problem whose
+// holds. A 415's accepted media types (exchange.Accepted) are sent with
+// each type a codec reads as one of them after the route's. A problem whose
 // details do not encode is answered without them, reported as
 // ErrUnencodableDetails; any other body that does not encode goes to the
 // error handler, nothing written, as is an answer with no HTTP status (an
@@ -42,7 +43,9 @@ func (b *Binding) Send(w http.ResponseWriter, r *http.Request, res exchange.Resp
 	if len(b.codecs) > 0 {
 		header.Add("Vary", "Accept")
 	}
-	for name, value := range res.Header.All() {
+	sent := res.Header
+	sent.Accepted.Media = b.accepted(sent.Accepted.Media)
+	for name, value := range sent.All() {
 		switch name {
 		case "Vary":
 			header.Add(name, value)
@@ -76,6 +79,24 @@ func (b *Binding) Send(w http.ResponseWriter, r *http.Request, res exchange.Resp
 	if err != nil {
 		b.reportError(r, fmt.Errorf("quarryhttp: writing %d response: %w", res.Status, err))
 	}
+}
+
+// accepted is media, the types a route reads a body in, then each type a
+// codec reads as one of them, codec by codec.
+func (b *Binding) accepted(media []string) []string {
+	if len(media) == 0 || len(b.codecs) == 0 {
+		return media
+	}
+	all := slices.Clone(media)
+	for _, c := range b.codecs {
+		for _, jsonMedia := range media {
+			carried, ok := c.carrying(jsonMedia)
+			if ok {
+				all = append(all, carried)
+			}
+		}
+	}
+	return all
 }
 
 // sendText writes text, an answer in JSON already, as it is: nothing is

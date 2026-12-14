@@ -53,7 +53,7 @@ func TestServer_ASerializationFailureMaySendAgain(t *testing.T) {
 		require.NoError(t, err, stmt)
 	}
 	var logs bytes.Buffer
-	h, err := newServer(db, db.catalog, testTokens(t), newLogger(&logs, slog.LevelDebug), 5*time.Second, rand.Text)
+	h, err := newServer(db, db.catalog, testTokens(t), newLogger(&logs, slog.LevelDebug), 5*time.Second, rand.Text, testMetricsOnly(t))
 	require.NoError(t, err)
 	patch := func(body string) *httptest.ResponseRecorder {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, "/api/products/p03", strings.NewReader(body))

@@ -90,7 +90,7 @@ func (b *builder) resourceOperation(p Part, r *resource, kind routeKind, route e
 	if err != nil {
 		return nil, err
 	}
-	err = b.refusals(op, kind, route.RequiresPrecondition)
+	err = b.refusals(op, kind, route)
 	if err != nil {
 		return nil, err
 	}
@@ -340,7 +340,7 @@ func (b *builder) describeSchemas(p Part) error {
 			op.Summary = "List every resource's schema document"
 			op.Responses[statusOK] = &Response{Description: "Every schema document.", Content: jsonContent(RefTo(componentSchemaList))}
 		}
-		err = b.refusals(op, kind, false)
+		err = b.refusals(op, kind, route)
 		if err != nil {
 			return err
 		}
@@ -423,7 +423,7 @@ func writeHeaders(tagged bool) map[string]*Header {
 	return headers
 }
 
-// refusals adds the refusals a route of kind answers to op, quarry's
+// refusals adds the refusals route, of kind, answers to op, quarry's
 // (routeKind.codes, each answered with exchange.Status) and the
 // application's (Refusals): a response per status, each a component the
 // routes of kind share, whose problem's code is one of those the status
@@ -431,11 +431,14 @@ func writeHeaders(tagged bool) map[string]*Header {
 // adding a status of its own (428), so every route of a kind shares each
 // status's component; one that would answer a status with other codes is
 // refused rather than described by another route's.
-func (b *builder) refusals(op *Operation, kind routeKind, requires bool) error {
+func (b *builder) refusals(op *Operation, kind routeKind, route exchange.Route) error {
 	byStatus := make(map[int][]Refusal)
-	for _, code := range kind.codes(requires) {
+	for _, code := range kind.codes(route.RequiresPrecondition) {
 		status := exchange.Status(code)
 		refusal := Refusal{Status: status, Code: code.String(), Message: code.ErrorMessage()}
+		if code == quarry.ECodeUnsupportedMediaType {
+			refusal.Headers = acceptHeaders(route.Method)
+		}
 		byStatus[status] = append(byStatus[status], refusal)
 	}
 	for _, refusal := range b.applicationRefusals {
@@ -457,6 +460,18 @@ func (b *builder) refusals(op *Operation, kind routeKind, requires bool) error {
 		op.Responses[text] = &Response{Ref: "#/components/responses/" + name}
 	}
 	return nil
+}
+
+// acceptHeaders are the fields a 415 (E2123) to a request of method
+// lists the media types its route reads in, named as exchange sends them
+// (exchange.Accepted).
+func acceptHeaders(method string) map[string]*Header {
+	sent := exchange.ResponseHeader{Accepted: exchange.Accepted{Method: method, Media: []string{mediaJSON}}}
+	headers := make(map[string]*Header)
+	for name := range sent.All() {
+		headers[name] = &Header{Description: "The media types the route reads a request body in.", Schema: &Schema{Type: Types{"string"}}}
+	}
+	return headers
 }
 
 // problemResponse is the refusal of a request with one of refusals'

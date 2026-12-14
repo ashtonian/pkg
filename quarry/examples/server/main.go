@@ -37,6 +37,7 @@ import (
 	"os"
 	"os/signal"
 	"runtime/debug"
+	"sync"
 	"syscall"
 	"time"
 
@@ -46,6 +47,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb"
 	"github.com/ashtonian/pkg/quarry/quarrypgx"
@@ -64,6 +66,7 @@ type serverSettings struct {
 	LogLevel          string        `koanf:"log_level" default:"warn" validate:"oneof=trace debug info warn error" desc:"Minimum log level: trace, debug, info, warn or error; applied live on a reload"`
 	RequestTimeout    time.Duration `koanf:"request_timeout" default:"5s" validate:"gt=0" desc:"Deadline per request; its database work runs under it"`
 	Addr              string        `koanf:"addr" default:"127.0.0.1:8080" validate:"required" desc:"HTTP listen address"`
+	MetricsAddr       string        `koanf:"metrics_addr" default:"127.0.0.1:2112" validate:"required" desc:"Listen address of the Prometheus metrics endpoint (GET /metrics), apart from the API's"`
 	ShutdownGrace     time.Duration `koanf:"shutdown_grace" default:"10s" validate:"gt=0" desc:"Time to drain in-flight requests on shutdown"`
 	ReadHeaderTimeout time.Duration `koanf:"read_header_timeout" default:"5s" validate:"gt=0" desc:"HTTP header read deadline"`
 	ReadTimeout       time.Duration `koanf:"read_timeout" default:"10s" validate:"gt=0" desc:"HTTP request read deadline"`
@@ -200,7 +203,8 @@ func version() string {
 }
 
 // run runs the command args name: token prints a token to stdout; serve
-// serves until ctx ends. now is the clock tokens expire by.
+// serves until ctx ends. now is the clock tokens expire by, the resources
+// stamp rows by and the metrics time stages by.
 func run(ctx context.Context, stop context.CancelFunc, args []string, stdout io.Writer, level *slog.LevelVar, log *slog.Logger, now func() time.Time) error {
 	c, parsed, err := parseCommandLine(args)
 	if err != nil {
@@ -289,7 +293,15 @@ func (c *serveCommand) run(ctx context.Context, stop context.CancelFunc, parsed 
 	if startup.Auth.SigningKey == "" {
 		log.WarnContext(ctx, "auth.signing_key is unset: every /api request is refused")
 	}
-	db, err := openDB(ctx, startup.DB, now)
+	reg, err := newRegistry()
+	if err != nil {
+		return err
+	}
+	m, err := newMetrics(reg, now)
+	if err != nil {
+		return err
+	}
+	db, err := openDB(ctx, startup.DB, now, m.stages)
 	if err != nil {
 		return err
 	}
@@ -297,38 +309,74 @@ func (c *serveCommand) run(ctx context.Context, stop context.CancelFunc, parsed 
 	// has drained the requests that use the database.
 	defer func() { err = errors.Join(err, db.Close()) }()
 	log.InfoContext(ctx, "database opened", slog.String("provider", db.Provider().Name()))
-	handler, err := newServer(db, db.catalog, verifier, log, startup.RequestTimeout, rand.Text)
+	err = registerDatabase(reg, db.Database)
 	if err != nil {
 		return err
 	}
-	err = serve(ctx, stop, startup, handler, log)
+	handler, err := newServer(db, db.catalog, verifier, log, startup.RequestTimeout, rand.Text, m)
+	if err != nil {
+		return err
+	}
+	metricsHandler := newMetricsHandler(reg, log, startup.RequestTimeout)
+	endpoints := []endpoint{
+		{name: endpointAPI, addr: startup.Addr, handler: handler},
+		{name: endpointMetrics, addr: startup.MetricsAddr, handler: metricsHandler},
+	}
+	err = serve(ctx, stop, startup, log, endpoints...)
 	return err
 }
 
-// serve listens on settings.Addr and serves handler until ctx ends, then
-// drains for the shutdown grace and closes what is left.
-func serve(ctx context.Context, stop context.CancelFunc, settings *serverSettings, handler http.Handler, log *slog.Logger) (err error) {
-	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "tcp", settings.Addr)
+// The endpoints serve runs, as its entries name them.
+const (
+	endpointAPI     = "api"
+	endpointMetrics = "metrics"
+)
+
+// endpoint is an address serve listens on and the handler it serves there.
+type endpoint struct {
+	name    string
+	addr    string
+	handler http.Handler
+}
+
+// serve listens on every endpoint's address, all of them before it serves
+// any, so an address in use fails startup with nothing served, and serves
+// each endpoint's handler until ctx ends. It then drains the endpoints in
+// order within one shutdown grace, the API first so metrics are scraped
+// while its requests drain, and closes what is left.
+func serve(ctx context.Context, stop context.CancelFunc, settings *serverSettings, log *slog.Logger, endpoints ...endpoint) (err error) {
+	listeners, err := listen(ctx, endpoints)
 	if err != nil {
-		err = fmt.Errorf("listening on %s: %w", settings.Addr, err)
 		return err
 	}
-	srv := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: settings.ReadHeaderTimeout,
-		ReadTimeout:       settings.ReadTimeout,
-		WriteTimeout:      settings.WriteTimeout,
-		IdleTimeout:       settings.IdleTimeout,
+	servers := make([]*http.Server, len(endpoints))
+	for i, e := range endpoints {
+		servers[i] = &http.Server{
+			Handler:           e.handler,
+			ReadHeaderTimeout: settings.ReadHeaderTimeout,
+			ReadTimeout:       settings.ReadTimeout,
+			WriteTimeout:      settings.WriteTimeout,
+			IdleTimeout:       settings.IdleTimeout,
+		}
 	}
-	// Close also terminates active connections if graceful shutdown expires.
-	defer func() { err = errors.Join(err, srv.Close()) }()
-	serveErr := make(chan error, 1)
-	go func() { serveErr <- srv.Serve(ln) }()
-	log.InfoContext(ctx, "listening", slog.String("addr", ln.Addr().String()))
+	serveErrs := make(chan error, len(servers))
+	var serving sync.WaitGroup
+	// Close also terminates active connections if graceful shutdown
+	// expires, and every Serve returns before serve does.
+	defer func() {
+		for _, srv := range servers {
+			err = errors.Join(err, srv.Close())
+		}
+		serving.Wait()
+	}()
+	for i, srv := range servers {
+		ln := listeners[i]
+		serving.Go(func() { serveErrs <- srv.Serve(ln) })
+		log.InfoContext(ctx, "listening", slog.String("endpoint", endpoints[i].name), slog.String("addr", ln.Addr().String()))
+	}
 
 	select {
-	case err = <-serveErr:
+	case err = <-serveErrs:
 		return err
 	case <-ctx.Done():
 	}
@@ -336,16 +384,39 @@ func serve(ctx context.Context, stop context.CancelFunc, settings *serverSetting
 	log.InfoContext(ctx, "shutting down", slog.String("grace", settings.ShutdownGrace.String()))
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), settings.ShutdownGrace)
 	defer cancel()
-	err = srv.Shutdown(shutdownCtx)
-	if err != nil {
-		err = fmt.Errorf("shutting down: %w", err)
-		return err
+	for i, srv := range servers {
+		err = srv.Shutdown(shutdownCtx)
+		if err != nil {
+			err = fmt.Errorf("shutting down the %s endpoint: %w", endpoints[i].name, err)
+			return err
+		}
 	}
-	err = <-serveErr
-	if !errors.Is(err, http.ErrServerClosed) {
-		return err
+	for range servers {
+		err = <-serveErrs
+		if !errors.Is(err, http.ErrServerClosed) {
+			return err
+		}
 	}
 	return nil
+}
+
+// listen binds each endpoint's address, in order. When one cannot be
+// bound, it closes those it bound.
+func listen(ctx context.Context, endpoints []endpoint) ([]net.Listener, error) {
+	var lc net.ListenConfig
+	listeners := make([]net.Listener, 0, len(endpoints))
+	for _, e := range endpoints {
+		ln, err := lc.Listen(ctx, "tcp", e.addr)
+		if err != nil {
+			err = fmt.Errorf("listening on %s: %w", e.addr, err)
+			for _, bound := range listeners {
+				err = errors.Join(err, bound.Close())
+			}
+			return nil, err
+		}
+		listeners = append(listeners, ln)
+	}
+	return listeners, nil
 }
 
 // store is the database the server runs on and the resources, built on it
@@ -355,14 +426,17 @@ type store struct {
 	catalog
 }
 
-// openDB opens the database cfg names, builds the resources on it with now
+// openDB opens the database cfg names, its provider reporting each stage
+// it runs to observer (nil for none), builds the resources on it with now
 // as their clock, creates the tables that are missing, checks the
 // resources against the database's catalog, so a declaration the schema
 // contradicts stops the server before it serves, and then seeds the
 // rows. The check comes before the rows, so a table it refuses gets none.
-func openDB(ctx context.Context, cfg dbSettings, now func() time.Time) (*store, error) {
+func openDB(ctx context.Context, cfg dbSettings, now func() time.Time, observer quarry.Observer) (*store, error) {
 	db, err := quarryprovider.Open(ctx, cfg.Provider,
-		quarrysql.Choice(cfg.SQLite), quarrypgx.Choice(cfg.Postgres), quarrycrdb.Choice(cfg.Cockroach))
+		quarrysql.Choice(cfg.SQLite, quarrysql.Observer(observer)),
+		quarrypgx.Choice(cfg.Postgres, quarrypgx.Observer(observer)),
+		quarrycrdb.Choice(cfg.Cockroach, quarrycrdb.Observer(observer)))
 	if err != nil {
 		return nil, err
 	}

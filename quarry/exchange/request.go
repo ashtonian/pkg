@@ -5,6 +5,7 @@ import (
 	"io"
 	"iter"
 	"net/url"
+	"strings"
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
@@ -81,6 +82,33 @@ type ResponseHeader struct {
 	// binding adds (Accept, when it speaks several encodings). It is read,
 	// never written, since answers share it.
 	Vary []string
+	// Accepted is what a 415 (E2123) names: the media types the route
+	// reads the refused body in.
+	Accepted Accepted
+}
+
+// Accepted is the media types a route reads a request's body in, which
+// a 415 (E2123) names, sent as Accept (RFC 9110 §15.5.16) and as the
+// refused request's method's own field: Accept-Patch (RFC 5789 §2.2) for
+// PATCH, Accept-Post for POST. A binding that carries other encodings to
+// JSON adds the types it reads to Media before it sends them.
+type Accepted struct {
+	// Method is the refused request's method.
+	Method string
+	// Media are the types, in the order the route prefers them.
+	Media []string
+}
+
+// field is the field that names a's types beside Accept, for a's method;
+// "" for a method that has none.
+func (a Accepted) field() string {
+	switch a.Method {
+	case "PATCH":
+		return "Accept-Patch"
+	case "POST":
+		return "Accept-Post"
+	}
+	return ""
 }
 
 // All is each field h sends, by its name in HTTP, and its value: Vary once
@@ -94,6 +122,16 @@ func (h ResponseHeader) All() iter.Seq2[string, string] {
 			{"Cache-Control", h.CacheControl},
 		} {
 			if field.value != "" && !yield(field.name, field.value) {
+				return
+			}
+		}
+		if len(h.Accepted.Media) > 0 {
+			listed := strings.Join(h.Accepted.Media, ", ")
+			if !yield("Accept", listed) {
+				return
+			}
+			field := h.Accepted.field()
+			if field != "" && !yield(field, listed) {
 				return
 			}
 		}

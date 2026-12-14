@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"mime"
 	"net/http"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/exchange"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/reqbody"
 )
 
 // ErrNoPathValue is a request whose route holds no value for one of the
@@ -27,13 +27,14 @@ var ErrNoPathValue = errors.New("no path value")
 // parameters (r.PathValue), as ServeMux unescaped them; its query string,
 // refused whole as E2067 when any of it does not decode
 // (exchange.ParseQuery); its header fields; and, for a route that reads a
-// body, the body as JSON text. A body in a codec's media type is read
-// whole, to one byte past the route's BodyLimit (E2063 past it), and
-// carried to JSON text, E2086 when it does not decode; any other body is
-// passed as it is, for the route to read in the media type it names or to
-// refuse. A codec's body that could not be read to its end reaches the
-// route as a body whose read fails with the same error, so the route
-// reports it as it reports a JSON body's (*quarry.BodyReadError).
+// body, the body as JSON text with the media type it names, an empty body
+// included. A body in a codec's media type is read whole, to one byte past
+// the route's BodyLimit (E2063 past it), and carried to JSON text, E2086
+// when it does not decode; any other body is passed as it is, for the
+// route to read in the media type it names or to refuse (E2123). A codec's
+// body that could not be read to its end reaches the route as a body whose
+// read fails with the same error, so the route reports it as it reports a
+// JSON body's (*quarry.BodyReadError).
 func (b *Binding) Read(r *http.Request, route exchange.Route) (exchange.Request, error) {
 	params := make([]string, len(route.Params))
 	for i, name := range route.Params {
@@ -55,23 +56,35 @@ func (b *Binding) Read(r *http.Request, route exchange.Route) (exchange.Request,
 		Query:      query,
 		Header:     r.Header,
 	}
-	if route.BodyLimit == 0 || r.Body == nil || r.Body == http.NoBody {
+	if route.BodyLimit == 0 {
 		return req, nil
 	}
+	// An empty body keeps its media type, so the route refuses it in the
+	// grammar the client named rather than as a type it does not read.
 	contentType := r.Header.Get("Content-Type")
+	empty := r.Body == nil || r.Body == http.NoBody
 	carried, jsonMedia, ok := b.codecReading(contentType)
 	if !ok {
 		req.Media = contentType
-		req.Body = r.Body
+		if !empty {
+			req.Body = r.Body
+		}
 		return req, nil
 	}
 	req.Media = jsonMedia
-	data, err := io.ReadAll(io.LimitReader(r.Body, int64(route.BodyLimit)+1))
+	if empty {
+		return req, nil
+	}
+	data, err := reqbody.Read(r.Body, route.BodyLimit)
+	if errors.Is(err, reqbody.ErrTooLarge) {
+		err = core.NewError(filter.ECodeInputTooLarge, fmt.Sprintf("the body exceeds maximum %d bytes", route.BodyLimit))
+		return exchange.Request{}, err
+	}
 	if err != nil {
 		req.Body = failedBody{err: fmt.Errorf("reading a %s body: %w", carried.media, err)}
 		return req, nil
 	}
-	text, err := transcode(data, carried, route.BodyLimit)
+	text, err := transcode(data, carried)
 	if err != nil {
 		return exchange.Request{}, err
 	}
@@ -122,13 +135,8 @@ func (b *Binding) codecReading(contentType string) (codec, string, bool) {
 	return codec{}, "", false
 }
 
-// transcode is the JSON text of data, a document in c's encoding read to
-// one byte past limit.
-func transcode(data []byte, c codec, limit int) ([]byte, error) {
-	if len(data) > limit {
-		err := core.NewError(filter.ECodeInputTooLarge, fmt.Sprintf("the body exceeds maximum %d bytes", limit))
-		return nil, err
-	}
+// transcode is the JSON text of data, a document in c's encoding.
+func transcode(data []byte, c codec) ([]byte, error) {
 	var text json.RawMessage
 	err := c.Decode(data, &text)
 	if err != nil {

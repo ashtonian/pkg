@@ -419,6 +419,10 @@ func TestEveryCodeIsAnsweredWithItsStatus(t *testing.T) {
 			res := served(t, routes, "GET", "", Request{Header: header})
 			return res
 		},
+		quarry.ECodeUnsupportedMediaType: func() Response {
+			res := served(t, routes, "POST", "", Request{Media: "text/plain", Body: strings.NewReader(`{"id":1}`)})
+			return res
+		},
 		quarry.ECodeSchemaEncodingFailed: func() Response {
 			res, err := schemaFailed(ResponseHeader{}, fmt.Errorf("encoding items: %w", quarry.ECodeSchemaEncodingFailed))
 			require.Error(t, err, "the failure comes back for the binding to report")
@@ -475,9 +479,10 @@ func TestCodes_TheGrammarsListTheCatalog(t *testing.T) {
 		quarry.ECodeConflictTargetUnscoped, quarry.ECodeConflictTargetFilled,
 	}
 	replace := []quarry.Code{quarry.ECodeStoredValueDiffers}
+	bodies := []quarry.Code{quarry.ECodeUnsupportedMediaType}
 	store := []quarry.Code{quarry.ECodeConflict, quarry.ECodeTooManyRows, quarry.ECodeReferenceViolated, quarry.ECodeCheckViolated, quarry.ECodeNotFound, quarry.ECodeTenantUnbound}
 	protocol := []quarry.Code{ECodePreconditionFailed, ECodePreconditionRequired, ECodePreferenceRefused}
-	listed := slices.Concat(filter.Codes(), patch.Codes(), discovery, create, replace, store, protocol)
+	listed := slices.Concat(filter.Codes(), patch.Codes(), discovery, create, replace, bodies, store, protocol)
 	for _, code := range listed {
 		assert.Contains(t, catalog, code, "listed and not in the catalog")
 	}
