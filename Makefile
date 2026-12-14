@@ -456,8 +456,11 @@ release-pr-check:
 
 ## release-merge: merge the open release PR (tools/release-please/release-merge.mjs): release-pr-check's check, then
 ## a signed merge commit "<title> (#N)" of the head it passed onto the main it read, pushed in one atomic push that
-## moves main to it and deletes the release branch, each under a lease on the commit the check read. It merges
-## nothing the check refuses, when GitHub shows the release PR at another head, or when either ref has moved.
+## moves main to it and keeps the release branch, each under a lease on the commit the check read, then the wait for
+## GitHub to show the release PR merged. It merges nothing the check refuses, when GitHub shows the release PR at
+## another head, while a workflow run that rebuilds the release PR is to come, when main has moved, or when the
+## release branch had moved by the time the push read origin's refs. Should GitHub close the release PR unmerged, or
+## follow a rebuild that releases the same, it lands the release on that merge under the release PR's notes.
 ## RELEASE_MERGE_DRY_RUN=1 prints the commit and push commands instead of running them.
 release-merge:
 	node tools/check-pnpm.mjs

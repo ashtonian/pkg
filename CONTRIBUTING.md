@@ -30,7 +30,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries; for a module that opts in, every Go file in a code map, every export named and every option in a table row ([doccheck](https://github.com/ashtonian/ci/tree/main/doccheck), at the release `DOCCHECK` pins, with the allow list `.doccheck.json`); and quarry's guide tables rendered from its code, its capability matrix included, against the code (`TestDocTables`, `TestCapabilityMatrix`) |
 | `make release-please-check` | The release workflow's release-please runner: first-parent release notes and their release-please wiring, the [release-notes check](#releases) of a pull request's commits ([tools/release-please](tools/release-please/README.md)), and the repository's pnpm contract |
 | `make release-pr-check` | The open release PR's merge into main, as `origin` has both now: release-please's build on main's head, its commits made by GitHub for release-please's account, releasing something, and holding the `go.work.sum` lines its release requires. It changes nothing: `make release-merge` runs the same check ([Releases](#releases)); it reads GitHub's API with `GITHUB_TOKEN`, else `gh auth token`'s |
-| `make release-merge` | Merges the open release PR: `make release-pr-check`'s check, then a signed merge commit of the head it passed onto the main it read, pushed atomically under a lease on each, once GitHub shows the release PR at that head ([Releases](#releases)) |
+| `make release-merge` | Merges the open release PR: `make release-pr-check`'s check, then a signed merge commit of the head it passed onto the main it read, pushed atomically under a lease on each, once GitHub shows the release PR at that head and no workflow run that rebuilds it is to come; it waits for GitHub to show the release PR merged, and lands the release itself should GitHub close the release PR unmerged or follow a rebuild that releases the same ([Releases](#releases)) |
 | `make cookbook-check` | The [config cookbook](config/examples/cookbook), a module of runnable recipes |
 | `make cookbook-integration` | The cookbook's database tests: the settings-store recipe on SQLite, and on PostgreSQL through `COOKBOOK_POSTGRES_DSN` (`make cookbook-postgres-up` starts a server; see the [cookbook's README](config/examples/cookbook/README.md#build-run-and-test)) |
 | `make quarry-example-check` | Both Quarry examples, modules of their own, against the quarry working tree, on SQLite and on the servers `QUARRY_POSTGRES_DSN` and `QUARRY_COCKROACH_DSN` name (`make quarry-postgres-up` and `make quarry-cockroach-up` start them): `make quarry-server-example-check` and `make quarry-sqlc-example-check` |
@@ -437,31 +437,49 @@ release-please finds a merged release PR by to tag it, and merges that head
 onto the main the check read, and nothing else. It makes the merge commit
 itself, signed with your commit-signing key: `git commit-tree -S -p <main>
 -p <head> -m "<title> (#<N>)" <head>^{tree}`, the title being the one
-release-please gave the build. It pushes that commit in one atomic push that
-moves main to it and deletes the release branch, each under a lease on the
-commit the check read: `git push --atomic
---force-with-lease=refs/heads/main:<main>
+release-please gave the build. It refuses while a `release-pr` run, or a
+`release-please` run of a push to main, has yet to complete, since that
+`release-pr` run would rebuild the release PR as the merge lands. It then
+pushes the merge in one atomic push that moves main to it and keeps the
+release branch at the head, each under a lease on the commit the check read:
+`git push --atomic --force-with-lease=refs/heads/main:<main>
 --force-with-lease=refs/heads/release-please--branches--main:<head> origin
-<merge>:refs/heads/main :refs/heads/release-please--branches--main`. GitHub
-refuses the whole push if either ref has moved since the check, so a push to
+<merge>:refs/heads/main <head>:refs/heads/release-please--branches--main`.
+GitHub refuses the whole push if main has moved since the check, or the
+release branch had by the time the push read GitHub's refs, so a push to
 main, or a rebuild of the release PR, in the seconds between merges nothing,
 and the release is never merged with commits its notes do not name; run it
-again once `release-pr` has rebuilt the release PR. GitHub marks the release
-PR merged by the push, as that merge commit, a few seconds after it lands
-(the push must delete the branch: one that moves the branch to the merge
-closes the release PR unmerged). `make release-merge` waits for that, up to
-two minutes, and the `release-please` run the push starts waits for it too
-before it creates releases, since release-please tags only a release PR GitHub
-shows merged. GitHub can close the release PR on a push it then refuses,
-having seen its branch's deletion; `make release-merge` reopens it. GitHub's
-own merge (`gh pr merge`, the web interface) can do none of this: it takes a
-precondition on the release PR's head alone, none on main, so it can merge
-the release PR onto a push that landed after the check. Merging needs push
-access to main, a git identity (`user.name`, `user.email`) and a
-commit-signing key (`user.signingkey`, and `gpg.format ssh` for an SSH key); GitHub shows the merge Verified once that key is
-registered with your account as a signing key. `RELEASE_MERGE_DRY_RUN=1`
-prints the two commands instead, and `make release-pr-check` runs the check
-alone. A release PR merged by hand behind a push to main is caught after
+again once `release-pr` has rebuilt the release PR. A rebuild landing within
+the push itself is not refused, since the push sends nothing for the branch;
+the refusal while `release-pr` runs keeps its rebuilds out of that second or
+two. GitHub marks the
+release PR merged by the push, as that merge commit, a second or two after it
+lands, then deletes the branch, as the repository deletes merged branches.
+The push leaves the branch because GitHub takes in a push that merges a pull
+request and deletes its branch in either order, and taking the deletion
+first it closes the pull request unmerged for good (#588). `make
+release-merge` waits for GitHub to show the release PR merged, up to two
+minutes, and the `release-please` run the push starts waits for it too before
+it creates releases, since release-please tags only a release PR GitHub shows
+merged. Should GitHub still leave the release PR unmerged, closed (its branch
+deleted by something else first) or following a rebuild that landed with the
+push and holds the merge's tree, `make release-merge` lands the release on
+the merge with nothing more in it, while main is still at the merge: a
+second signed merge, onto the first, of a head main lacks with the first's
+tree. For a closed release PR that head is a new release PR's, with the
+closed one's title, description and labels, since GitHub reopens no pull
+request whose head is in its base. Anything else it leaves for a person,
+naming the merge. GitHub's own merge (`gh pr merge`, the web
+interface) can do none of this: it takes a precondition on the release PR's
+head alone, none on main, so it can merge the release PR onto a push that
+landed after the check. Merging needs push access to main, a git identity
+(`user.name`, `user.email`), a commit-signing key (`user.signingkey`, and
+`gpg.format ssh` for an SSH key; GitHub shows the merge Verified once that key
+is registered with your account as a signing key), and a `GITHUB_TOKEN`
+(`gh auth token`'s through make) that can read Actions runs and, for a closed
+release PR, open pull requests and label them. `RELEASE_MERGE_DRY_RUN=1`
+prints the two commands instead, refusing as the merge does while a rebuild
+is to come, and `make release-pr-check` runs the check alone. A release PR merged by hand behind a push to main is caught after
 tagging by `release-sums` (below). The [release-please
 README](tools/release-please/README.md#operations) lists what each of
 `make release-merge`'s errors means and what to do.
