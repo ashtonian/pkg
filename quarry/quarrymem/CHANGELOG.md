@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.0](https://github.com/ashtonian/pkg/compare/quarry/quarrymem/v0.26.1...quarry/quarrymem/v0.27.0) (2026-12-14)
+
+
+### Bug Fixes
+
+* **quarry/quarrymem:** deprecate quarrymem in favour of SQLite in memory ([#574](https://github.com/ashtonian/pkg/issues/574)) ([71e97d1](https://github.com/ashtonian/pkg/commit/71e97d1de82d9eb9d1f0a0cd18e7613db5c06897))
+
 ## [0.26.1](https://github.com/ashtonian/pkg/compare/quarry/quarrymem/v0.26.0...quarry/quarrymem/v0.26.1) (2026-12-14)
 
 
