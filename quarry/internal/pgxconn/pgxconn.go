@@ -12,8 +12,8 @@
 // reported to the provider's observer (backend.Request). The two databases
 // speak one wire protocol and answer these statements alike, so the
 // providers differ only in their dialect, their settings, whether they run
-// a transaction of their own again (Config.Retry) and what they wrap around
-// the executor.
+// a transaction of their own again (Config.Retry) and CockroachDB's follower
+// reads.
 package pgxconn
 
 import (

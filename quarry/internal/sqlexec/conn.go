@@ -87,6 +87,10 @@ type Conn interface {
 	// or, from a provider that runs a transaction of its own again
 	// (quarrycrdb), the attempt's, whose Attempt is 2 on, apply then
 	// running once per attempt and discarding what an earlier one kept.
+	// Every write the executor runs enters here, a composition of several
+	// (Atomic) once for all of them, and no read does, so a connection that
+	// takes no writes (a CockroachDB follower read) refuses them here,
+	// before anything is sent.
 	Transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(tx Conn, op backend.Request) error) error
 	// Snapshot runs read with every statement it sends reading one
 	// snapshot of the database. read sends what it must read before it can

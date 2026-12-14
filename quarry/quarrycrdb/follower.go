@@ -31,25 +31,25 @@ const followerReadCapability = "writes in a follower read"
 // at the default settings; a positive staleness reads that long ago,
 // truncated to whole microseconds and 1µs at least, and one shorter than
 // the closed timestamp goes to the leaseholder.
-// Rows written since are not seen. A write in it, an update, update
-// batch, insert or delete, is refused before anything is sent, with a
-// *quarry.UnsupportedError (quarry.ErrUnsupported); CockroachDB refuses any write and locking read in
-// it (25006). The transaction is not bound to ctx's cancellation: roll it
-// back, or commit it, when the reads are done.
+// Rows written since are not seen. Every write in it, from any of a
+// resource's write verbs, is refused before anything is sent, with a
+// *quarry.UnsupportedError (quarry.ErrUnsupported); CockroachDB refuses any
+// write and locking read in it (25006). The transaction is not bound to
+// ctx's cancellation: roll it back, or commit it, when the reads are done.
 func FollowerRead(ctx context.Context, pool *pgxpool.Pool, staleness time.Duration) (*quarry.Tx, error) {
-	follower, err := beginFollowerRead(ctx, pool, staleness)
+	tx, err := beginFollowerRead(ctx, pool, staleness)
 	if err != nil {
 		return nil, err
 	}
-	followerRead := quarry.NewTx(backend.Transaction{Provider: Name, Tx: follower})
-	return followerRead, nil
+	follower := followerRead(tx)
+	return follower, nil
 }
 
 // beginFollowerRead begins FollowerRead's transaction.
-func beginFollowerRead(ctx context.Context, pool *pgxpool.Pool, staleness time.Duration) (followerTx, error) {
+func beginFollowerRead(ctx context.Context, pool *pgxpool.Pool, staleness time.Duration) (sqlexec.Tx, error) {
 	if staleness < 0 {
 		err := fmt.Errorf("quarrycrdb: follower read staleness %s: must not be negative", staleness)
-		return followerTx{}, err
+		return nil, err
 	}
 	begin := "BEGIN TRANSACTION AS OF SYSTEM TIME follower_read_timestamp()"
 	if staleness > 0 {
@@ -63,48 +63,29 @@ func beginFollowerRead(ctx context.Context, pool *pgxpool.Pool, staleness time.D
 	tx, err := db.BeginTx(ctx, unobserved, pgx.TxOptions{BeginQuery: begin})
 	if err != nil {
 		err = fmt.Errorf("quarrycrdb: follower read: %w", err)
-		return followerTx{}, err
+		return nil, err
 	}
-	follower := followerTx{Tx: sqlexec.NewTx(tx)}
-	return follower, nil
+	return tx, nil
 }
 
-// followerTx is a follower read's transaction, which a resource joins
-// read-only (database.Join).
-type followerTx struct {
-	backend.Tx
+// followerRead is tx, a follower read's transaction, as the transaction a
+// resource runs in (quarry.Resource.In), its writes refused (readOnly).
+func followerRead(tx sqlexec.Tx) *quarry.Tx {
+	refusing := sqlexec.NewTx(readOnly{Tx: tx})
+	follower := quarry.NewTx(backend.Transaction{Provider: Name, Tx: refusing})
+	return follower
 }
 
-// readOnly is the executor of a follower read: its reads run, its writes
-// are refused before anything is sent.
+// readOnly is a follower read's transaction: its reads run, and its writes
+// are refused before anything is sent. Every write the SQL executor runs,
+// a composition of several (Atomic) included, enters through Transact
+// (sqlexec.Conn), so refusing it there refuses them all.
 type readOnly struct {
-	backend.Executor
+	sqlexec.Tx
 }
 
-func (readOnly) Update(_ context.Context, req backend.UpdateRequest, _ backend.UpdateSink) error {
-	err := refused(req.Resource.Table)
-	return err
-}
-
-func (readOnly) UpdateBatch(_ context.Context, req backend.UpdateBatchRequest, _ backend.BatchSink) error {
-	err := refused(req.Resource.Table)
-	return err
-}
-
-func (readOnly) Insert(_ context.Context, req backend.InsertRequest, _ backend.InsertSink) error {
-	err := refused(req.Resource.Table)
-	return err
-}
-
-func (readOnly) Delete(_ context.Context, req backend.DeleteRequest, _ backend.DeleteSink) error {
-	err := refused(req.Resource.Table)
-	return err
-}
-
-// refused is a write in a follower read to table's resource, refused as the
-// capability the read lacks.
-func refused(table string) error {
+func (readOnly) Transact(_ context.Context, op backend.Request, _ time.Duration, _ func(sqlexec.Conn, backend.Request) error) error {
 	unsupported := &quarry.UnsupportedError{Provider: Name, Capability: followerReadCapability}
-	err := fmt.Errorf("quarry: %s: %w", table, unsupported)
+	err := fmt.Errorf("quarry: %s: %w", op.Table, unsupported)
 	return err
 }

@@ -249,7 +249,6 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 		sqlConfig.Reader = reader
 	}
 	p := sqlexec.Provider(sqlConfig)
-	p.DB = database{DB: p.DB}
 	p.RequireTenancy = cfg.requireTenancy
 	return p, nil
 }
@@ -294,27 +293,4 @@ func Tx(tx pgx.Tx) *quarry.Tx {
 	joinable := sqlexec.NewTx(pgxconn.NewTx(tx, savepoint))
 	wrapped := quarry.NewTx(backend.Transaction{Provider: Name, Tx: joinable})
 	return wrapped
-}
-
-// database is the provider's database: sqlexec's executor over the pool,
-// whose transactions of its own the transport runs again under the retry
-// policy (pgxconn.Config.Retry), and which runs nothing in a follower read
-// that writes. Begin's and Tx's transactions join the executor as sqlexec
-// does, without retries.
-type database struct {
-	backend.DB
-}
-
-func (d database) Join(tx backend.Tx) (backend.Executor, error) {
-	follower, isFollower := tx.(followerTx)
-	if !isFollower {
-		db, err := d.DB.Join(tx)
-		return db, err
-	}
-	exec, err := d.DB.Join(follower.Tx)
-	if err != nil {
-		return nil, err
-	}
-	refusing := readOnly{Executor: exec}
-	return refusing, nil
 }
