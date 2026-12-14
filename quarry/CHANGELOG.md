@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.0](https://github.com/ashtonian/pkg/compare/quarry/v0.26.1...quarry/v0.27.0) (2026-12-14)
+
+
+### Features
+
+* **quarry:** let rowtag.Digest leave server fields out on request ([#573](https://github.com/ashtonian/pkg/issues/573)) ([c1bc782](https://github.com/ashtonian/pkg/commit/c1bc78207052911c86ad7d8eb62c16238c112470)), refs [#565](https://github.com/ashtonian/pkg/issues/565)
+
 ## [0.26.1](https://github.com/ashtonian/pkg/compare/quarry/v0.26.0...quarry/v0.26.1) (2026-12-14)
 
 
