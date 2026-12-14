@@ -120,8 +120,10 @@ test('the release PR is merged whichever order GitHub handles main and its branc
 // the release branch, and with landOn also lands that push on main's head
 // after the merge.
 function onMergeLanding(fixture, { landOn = false } = {}) {
+  // As on a host whose name git makes no identity from, as CI's.
+  fixture.remoteGit('config', 'user.useConfigOnly', 'true');
   const once = path.join(fixture.remote, 'landed-once');
-  const after = landOn ? `x=$(git commit-tree "$new^{tree}" -p "$new" -m 'feat(core): after the release'); git update-ref refs/heads/main "$x"; ` : '';
+  const after = landOn ? `x=$(git -c user.name=another -c user.email=another@example.com commit-tree "$new^{tree}" -p "$new" -m 'feat(core): after the release'); git update-ref refs/heads/main "$x"; ` : '';
   fs.writeFileSync(path.join(fixture.remote, 'hooks', 'post-receive'), `#!/bin/sh
 while read old new ref; do
   if [ "$ref" = refs/heads/main ] && [ ! -e ${once} ]; then touch ${once}; git update-ref -d ${RELEASE_REF}; ${after}fi
