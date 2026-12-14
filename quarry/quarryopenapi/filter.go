@@ -29,8 +29,8 @@ const (
 	geoPoints      = "points"
 	// geoMinPoints is the fewest points a polygon has.
 	geoMinPoints = 3
-	// patternDistance is a distance with its unit, as filter.ParseDistance
-	// reads one: "5km", "500m", "3mi".
+	// patternDistance is a distance with its unit, as the filter grammar's
+	// $near reads one: "5km", "500m", "3mi".
 	patternDistance = `^\s*([0-9]+(\.[0-9]*)?|\.[0-9]+)([mM]|[kK][mM]|[mM][iI]|[fF][tT]|[yY][dD])\s*$`
 )
 

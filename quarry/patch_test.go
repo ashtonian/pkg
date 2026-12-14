@@ -979,7 +979,7 @@ func TestValidateOperations_TypedNilTimestamp(t *testing.T) {
 			require.NoError(t, parseErr)
 			assert.Nil(t, built.Operations[0].Value)
 			assert.Equal(t, wire.AffectedPaths, built.AffectedPaths)
-			for _, dialect := range []patch.SQLDialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
+			for _, dialect := range []filter.Dialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
 				builtSQL, sqlErr := patch.BuildPatchSQL(built, dialect)
 				require.NoError(t, sqlErr)
 				wireSQL, sqlErr := patch.BuildPatchSQL(wire, dialect)

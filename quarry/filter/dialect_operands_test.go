@@ -10,6 +10,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/sqlwrite"
 )
 
 // topLevelOr reports whether sql has an OR outside every parenthesis and
@@ -56,7 +57,7 @@ func TestChangedCondition_IsOneOperandUnderAnd(t *testing.T) {
 		{Type: core.FieldTypeArray, Elem: core.FieldTypeMACAddr},
 		{},
 	}
-	for _, d := range []filter.Dialect{filter.PostgresDialect{}, filter.CockroachDialect{}, filter.SQLiteDialect{}} {
+	for _, d := range []sqlwrite.Dialect{filter.PostgresDialect{}, filter.CockroachDialect{}, filter.SQLiteDialect{}} {
 		for _, typ := range types {
 			t.Run(d.Name()+" "+string(typ.Type)+" "+string(typ.Elem), func(t *testing.T) {
 				changed, err := d.ChangedCondition(`"name"`, d.Placeholder(2), typ)

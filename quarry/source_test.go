@@ -55,13 +55,14 @@ func TestTransportFreePackages_ImportNoNetHTTP(t *testing.T) {
 }
 
 // The packages around the provider contract import across it in one
-// direction. internal/backend, the contract every provider runs on, imports
-// filter, patch, core and the standard library alone, and reaches neither
-// the SQL compiler nor the SQL executor, so the contract depends on
-// neither. The root package composes requests and compiles the SQL
-// builders' statements through internal/sqlplan, and never reaches the
-// executor; the executor compiles through internal/sqlplan, and neither
-// reaches the root package.
+// direction. internal/backend, the requests and sinks the root package and
+// the SQL executor share, imports filter, patch, core and the standard
+// library alone, and reaches neither the SQL compiler nor the SQL
+// executor, so the contract depends on neither. The root package composes
+// requests, compiles the SQL builders' statements through internal/sqlplan
+// and runs every request on the SQL executor (internal/sqlexec); the
+// executor compiles through internal/sqlplan, and neither reaches the root
+// package.
 func TestLayout_PackagesImportAcrossTheContract(t *testing.T) {
 	const (
 		root     = "github.com/ashtonian/pkg/quarry"
@@ -79,7 +80,6 @@ func TestLayout_PackagesImportAcrossTheContract(t *testing.T) {
 	}
 	for pkg, forbidden := range map[string][]string{
 		backend: {root, sqlplan, sqlexec},
-		root:    {sqlexec},
 		sqlplan: {root, sqlexec},
 		sqlexec: {root},
 	} {
@@ -87,7 +87,7 @@ func TestLayout_PackagesImportAcrossTheContract(t *testing.T) {
 			assert.NotContains(t, listed[pkg].Deps, f, "%s reaches %s", pkg, f)
 		}
 	}
-	assert.Subset(t, listed[root].Imports, []string{backend, sqlplan}, "the root package composes through internal/backend and compiles through internal/sqlplan")
+	assert.Subset(t, listed[root].Imports, []string{backend, sqlplan, sqlexec}, "the root package composes through internal/backend, compiles through internal/sqlplan and runs on internal/sqlexec")
 	assert.Contains(t, listed[sqlexec].Imports, sqlplan, "the SQL executor compiles through internal/sqlplan")
 }
 

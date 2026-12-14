@@ -164,7 +164,7 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 				err = fmt.Errorf("field %s: facet:%q on a field without the facet capability", field.GoName(), tags.Facet)
 				return nil, err
 			}
-			facetSchema, err := ParseFacetTag(tags.Facet)
+			facetSchema, err := parseFacetTag(tags.Facet)
 			if err != nil {
 				err = fmt.Errorf("field %s: facet:%q: %w", field.GoName(), tags.Facet, err)
 				return nil, err

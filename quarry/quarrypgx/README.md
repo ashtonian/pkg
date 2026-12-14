@@ -84,7 +84,7 @@ sequenceDiagram
 
 ## Configuration
 
-`Config` is what `Open` opens, loaded through [`github.com/ashtonian/pkg/config`](../../config/README.md) (its `koanf` names and defaults) or built in code. `Open` checks every setting whichever way it was built, and refuses one out of range naming it; its errors never quote a DSN. The pool settings, `max_conns` to `connect_timeout`, are fields of an embedded struct both pgx providers share: configuration reads them as keys of `Config` itself, as below, and code sets them by assignment (`cfg.MaxConns = 20`), since a composite literal outside quarry cannot name the embedded type. The reader's, under `reader`, are its DSN and the same pool settings, its own: configuration defaults them as the pool's, and code built without configuration sets each (`cfg.Reader.DSN`, `cfg.Reader.MaxConns`, …), or `Open` refuses the first it finds out of range.
+`Config` is what `Open` opens, loaded through [`github.com/ashtonian/pkg/config`](../../config/README.md) (its `koanf` names and defaults) or built in code. `Open` checks every setting whichever way it was built, and refuses one out of range naming it; its errors never quote a DSN. The provider settings, `settle_timeout`, `catalog_timeout`, `skip_catalog_check`, `retry_backoff` and `retry_backoff_max`, and the pool settings, `max_conns` to `connect_timeout`, are fields of two embedded structs both pgx providers share: configuration reads them as keys of `Config` itself, as below, and code sets them by assignment (`cfg.SettleTimeout = 5 * time.Second`, `cfg.MaxConns = 20`), since a composite literal outside quarry cannot name the embedded types. The reader's, under `reader`, are its DSN and the same pool settings, its own: configuration defaults them as the pool's, and code built without configuration sets each (`cfg.Reader.DSN`, `cfg.Reader.MaxConns`, …), or `Open` refuses the first it finds out of range.
 
 | Setting | Type | Default | Description |
 |---|---|---|---|
@@ -280,7 +280,7 @@ QUARRY_POSTGRES_DSN=postgres://… QUARRY_PGBOUNCER_TRANSACTION_DSN=postgres://�
 ## API Reference
 
 - `Open(ctx, cfg Config, opts ...Option) (*Database, error)` — checks `cfg`, opens a pool on `cfg.DSN` with its limits, one on `cfg.Reader.DSN` with its own when it is set, and the provider on them (`New` and `Reader`, configured by `cfg` and then `opts`) under `ctx`; a failure closes the pools.
-- `Database` — `Provider()` (the provider to build resources on), `Pool()` (the `*pgxpool.Pool`, for the application's schema, its own statements and a transaction it shares with quarry), `Reader()` (the reader's pool, nil without one), `Ping(ctx)` (a readiness probe of both), `Close()`: the pgx transport's, the same on `quarrycrdb.Database`.
+- `Database` — `Provider()` (the provider to build resources on), `Pool()` (the `*pgxpool.Pool`, for the application's schema, its own statements and a transaction it shares with quarry), `Reader()` (the reader's pool, nil without one), `Ping(ctx)` (a readiness probe of both), `Close()`: the pools are the pgx transport's (`pgxconn.Pools`), the same on `quarrycrdb.Database`.
 - `Choice(cfg Config, opts ...Option) quarryprovider.Choice` — this provider by its name, opened from `cfg` and `opts` (`Open`), for `quarryprovider.Open` to choose among the providers a binary links.
 - `New(ctx, pool *pgxpool.Pool, opts ...Option) (*quarry.Provider, error)` — the PostgreSQL provider over pool, which stays the application's to close.
 - `Tx(tx pgx.Tx) *quarry.Tx` — the application's own transaction on the provider's pool, for `Resource.In`; commit or roll back tx itself, or through the returned `Tx`.
@@ -293,9 +293,9 @@ QUARRY_POSTGRES_DSN=postgres://… QUARRY_PGBOUNCER_TRANSACTION_DSN=postgres://�
 | File | Responsibility |
 |------|----------------|
 | `go.mod`, `contract.go` | The module, which requires quarry at its own release, and the compile-time check that the quarry it builds against is that release ([versions](#versions)) |
-| `open.go` | `Config`, `Open` and its checks, the pools' configuration, the reader's included, `Database`, `Choice` |
-| `quarrypgx.go` | `New` and its server and collation checks, the reader's (`Reader`), `Option`s, `Tx`, over the pgx transport ([`internal/pgxconn`](../internal/pgxconn/README.md)), and what every pgx handle of the provider's shares (`transportConfig`) |
-| `export_test.go` | `NewBackend`: the provider's `backend.Provider`, which the corpus drives below the root package |
+| `open.go` | `Config` (the provider and pool settings embedded from `quarry/internal/pgxconn`, and the reader's), `Open` and its checks, the pools' configuration, the reader's included, `Database`, `Choice` |
+| `quarrypgx.go` | `New`, which assembles the provider through the pgx transport ([`internal/pgxconn`](../internal/pgxconn/README.md), `pgxconn.Assemble`) from the settings the `Option`s set (`pgxconn.Settings`) and what is PostgreSQL's own: the dialect and its collation's checks, of the name before any statement and of the server's support on the pool and the reader's (`checkCollation`), and what every pgx handle of the provider's shares (`transportConfig`); `Tx` |
+| `export_test.go` | `NewBackend`: the provider's `sqlexec.Config`, which the corpus opens the provider from and drives below the root package |
 | `imports_test.go` | No HTTP stack linked (`net/http`) |
 | `corpus_integration_test.go` | `TestCorpus`: quarry's database corpus (`internal/corpus`) on PostgreSQL, as `quarrysql`'s runs it on SQLite |
 | `workload_integration_test.go` | `TestWorkload` and `BenchmarkWorkload`: the corpus's database workload on PostgreSQL, its plans, custom and from the plan cache, and its requests' allocations held to their budgets ([database workload](../docs/operations.md#database-workload)) |

@@ -44,7 +44,7 @@ func (o *Observing) Request(table string, name core.Operation) Request {
 }
 
 // Request is one request a provider runs: the table its failures name
-// (quarry.StatementFailed), and what each stage it reports to its
+// (StatementFailed), and what each stage it reports to its
 // provider's observer carries.
 type Request struct {
 	// Table is the resource's; empty for a transaction's own begin,

@@ -26,9 +26,9 @@ type ConstraintError struct {
 	detail     string
 }
 
-// NewConstraintError is a constraint's failure with detail, the
+// newConstraintError is a constraint's failure with detail, the
 // value-specific diagnostic, as its text.
-func NewConstraintError(constraint, limit, detail string) *ConstraintError {
+func newConstraintError(constraint, limit, detail string) *ConstraintError {
 	constraintError := &ConstraintError{Constraint: constraint, Limit: limit, detail: detail}
 	return constraintError
 }

@@ -61,7 +61,7 @@ func TestDecodeDocument_ReadsAsEncodingJSON(t *testing.T) {
 					continue
 				}
 				require.NoError(t, err, name)
-				assert.Equal(t, text, doc.Text(), name)
+				assert.Equal(t, text, doc.jsonText(), name)
 				assert.Equal(t, canonicalNumbers(want), entryTree(t, &doc, doc.top()), name)
 			}
 		})
@@ -127,7 +127,7 @@ func TestDecodeDocumentString_SharesText(t *testing.T) {
 	escaped := `{"a":"x\ny","n":1.50}`
 	doc, err = DecodeDocumentString(escaped)
 	require.NoError(t, err)
-	assert.Equal(t, escaped, doc.Text())
+	assert.Equal(t, escaped, doc.jsonText())
 	i, ok := doc.path([]string{"a"})
 	require.True(t, ok)
 	assert.Equal(t, "x\ny", doc.str(&doc.nodes[i]))

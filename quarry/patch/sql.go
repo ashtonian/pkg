@@ -1,7 +1,6 @@
 package patch
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -9,7 +8,8 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/quarry/core"
-	"github.com/ashtonian/pkg/quarry/internal/dialect"
+	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/sqlwrite"
 )
 
 // PatchSQLResult holds the generated SQL SET clause and arguments.
@@ -185,7 +185,7 @@ func WithStartParam(n int) PatchSQLOption {
 
 // WithTable names the table whose columns the SET clause writes, so the
 // dialect binds each value written whole as the table's column takes it
-// (SQLDialect.AssignedParam). Without it each binds as the database types
+// (the dialect's write SQL). Without it each binds as the database types
 // it, and a dialect that must be told a column's type
 // (filter.CockroachDialect) refuses the write.
 func WithTable(table string) PatchSQLOption {
@@ -219,7 +219,7 @@ func WithAutoTimestampAt(col string, at time.Time) PatchSQLOption {
 // is a positive whole number of microseconds; on a column coarser than
 // that (timestamptz(3)) it must be the column's resolution, or the
 // database rounds the stamp back to the one it holds. It renders as
-// SQLDialect.MonotonicStamp, and ComposedPatch.Apply computes it alike
+// the dialect's monotonic stamp, and ComposedPatch.Apply computes it alike
 // (core.StampAfter).
 func WithMonotonicTimestamp(col string, at time.Time, step time.Duration) PatchSQLOption {
 	patchSQLOption := func(c *patchSQLConfig) {
@@ -331,13 +331,17 @@ func (cfg *patchSQLConfig) now() time.Time {
 // type does not make its parent an object (E2070). Apply those through the typed document path instead. What the
 // composition refuses is refused before anything is rendered, so a patch
 // every store refuses is refused alike whatever dialect it is rendered for.
-func BuildPatchSQL(patch *ParsedPatch, dialect SQLDialect, opts ...PatchSQLOption) (*PatchSQLResult, error) {
+func BuildPatchSQL(patch *ParsedPatch, dialect filter.Dialect, opts ...PatchSQLOption) (*PatchSQLResult, error) {
 	cfg := newPatchSQLConfig(opts)
 	c, err := compose(patch, cfg)
 	if err != nil {
 		return nil, err
 	}
-	patchSQL, err := c.render(dialect, cfg)
+	d, err := sqlwrite.Of(dialect)
+	if err != nil {
+		return nil, err
+	}
+	patchSQL, err := c.render(d, cfg)
 	return patchSQL, err
 }
 
@@ -345,10 +349,14 @@ func BuildPatchSQL(patch *ParsedPatch, dialect SQLDialect, opts ...PatchSQLOptio
 // WithTable and WithChangePredicate: BuildPatchSQL's result for the patch
 // and the options it was composed with. The composition options are
 // ComposePatch's, and SQL refuses them.
-func (c *ComposedPatch) SQL(d SQLDialect, opts ...PatchSQLOption) (*PatchSQLResult, error) {
+func (c *ComposedPatch) SQL(dialect filter.Dialect, opts ...PatchSQLOption) (*PatchSQLResult, error) {
 	cfg := newPatchSQLConfig(opts)
 	if len(cfg.sets) > 0 || len(cfg.stamps) > 0 || len(cfg.increments) > 0 || cfg.timeFunc != nil {
 		err := errors.New("patch: ComposedPatch.SQL takes no composition option; pass WithAutoTimestamp, WithAutoTimestampSQL, WithIncrement and WithTimeFunc to ComposePatch")
+		return nil, err
+	}
+	d, err := sqlwrite.Of(dialect)
+	if err != nil {
 		return nil, err
 	}
 	sql, err := c.render(d, cfg)
@@ -356,8 +364,8 @@ func (c *ComposedPatch) SQL(d SQLDialect, opts ...PatchSQLOption) (*PatchSQLResu
 }
 
 // render is the update's SQL for d, its placeholders after cfg.startParam.
-func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResult, error) {
-	if c.Empty() {
+func (c *ComposedPatch) render(d sqlwrite.Dialect, cfg *patchSQLConfig) (*PatchSQLResult, error) {
+	if c.empty() {
 		empty := &PatchSQLResult{Empty: true}
 		return empty, nil
 	}
@@ -440,7 +448,7 @@ func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResu
 
 // changedSQL is the null-safe condition, one operand, that col written as
 // w reads back other than it does: set to NULL, that col holds a value.
-func changedSQL(d SQLDialect, col string, w columnWrite) (string, error) {
+func changedSQL(d sqlwrite.Dialect, col string, w columnWrite) (string, error) {
 	switch {
 	case w.members:
 		sql, err := d.ChangedDocumentCondition(col, w.expr)
@@ -458,7 +466,7 @@ func changedSQL(d SQLDialect, col string, w columnWrite) (string, error) {
 }
 
 // dialectError is err, which the dialect returned rendering what of the
-// operation at path: a refusal (SQLDialect) as that path's E2070, anything
+// operation at path: a refusal (sqlwrite.Dialect) as that path's E2070, anything
 // else wrapped with what and path.
 func dialectError(what, path string, err error) error {
 	if !errors.Is(err, core.CodeOpNotSQLCompilable) {
@@ -588,105 +596,11 @@ func checkSQLCompilable(op *PatchOperation) error {
 	return nil
 }
 
-// SQLDialect is the dialect BuildPatchSQL and RenderPreconditions write a
-// patch's SQL for, and what a SQL provider implements for it: placeholders
-// and quoting, value binding for composite types, and one method per piece
-// of SQL whose form differs between databases. patch decides what a patch
-// writes; the dialect decides how its database spells it, so a new provider
-// is one type and patch names no database. The quarry/filter dialects
-// implement it: PostgreSQL over jsonb and native arrays, SQLite over JSON
-// text.
-//
-// Every method that binds takes bind, which appends one argument and
-// returns its placeholder; a method binds in the order its SQL reads, so
-// SQL text and arguments are built together and cannot disagree. A member
-// is a JSON Pointer's tokens below the column, each an object member's
-// name, never an array index, and valid UTF-8 without U+0000, which
-// neither database holds in text: ParsePatch refuses a path holding it as
-// E2075 (core.CheckText). doc is the expression MemberDocument renders, or
-// one SetMember or RemoveMember returned for it.
-//
-// A method refuses what its database cannot write or test with a
-// *core.Error whose Code is core.CodeOpNotSQLCompilable and whose
-// Message says why: BuildPatchSQL reports it as the operation's E2070,
-// naming its path, so the patch can be applied with ApplyValidatedPatch
-// instead. Any other error is a failure to render the statement.
-type SQLDialect interface {
-	dialect.Dialect
-
-	// MarshalValue converts a value to the form the dialect binds for a
-	// column of type t: a PostgreSQL TEXT[] column takes a Go slice, a
-	// SQLite array column JSON text. Requiring it in the signature makes
-	// the wrong binding uncompilable instead of a runtime "malformed array
-	// literal".
-	MarshalValue(value any, t core.TypeInfo) (any, error)
-
-	// AssignedParam is param, the placeholder of a value written whole to
-	// column of table (WithTable; "" when unnamed), as the database must be
-	// told it is typed to take it: the quarry/filter dialect a catalog types
-	// casts what its database types otherwise (filter.Dialect.WithCatalog),
-	// and refuses a table its catalog lacks, "" included, with an error
-	// wrapping core.ErrCatalogUnchecked; any other dialect returns param.
-	AssignedParam(table, column, param string) (string, error)
-
-	// ChangedCondition is the null-safe condition, one operand a caller
-	// may AND or OR, that column, written whole, set to expr reads back
-	// other than it does; t is the column's type and declared storage as the patch's
-	// path declares them. expr is never the NULL literal. A false
-	// "changed" costs a write, a false "unchanged" drops one, so a type
-	// whose equality is coarser than what a read returns compares by that.
-	ChangedCondition(column, expr string, t core.TypeInfo) (string, error)
-	// ChangedDocumentCondition is ChangedCondition for a JSON document
-	// column whose members the patch writes over the stored document:
-	// doc is the document the member methods built from MemberDocument's,
-	// so it has the type MemberDocument reads the column as, whatever JSON
-	// type, or text, the column is declared.
-	ChangedDocumentCondition(column, doc string) (string, error)
-
-	// MergePatch merges the RFC 7396 patch object into the JSON document
-	// column doc, read as MemberDocument reads it, whatever JSON type, or
-	// text, the column is: patch members replace, nested objects merge,
-	// nulls delete, and a target that is not an object, NULL included,
-	// merges as {} (RFC 7396 §2).
-	MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error)
-
-	// ArrayAppend appends element, a value of the array's element type t,
-	// to the native array expression array, a NULL array as an empty one,
-	// so the first append to a fresh column yields a one-element array.
-	// array is column of table, or appends to it already rendered
-	// (WithTable; table "" when unnamed), so a dialect typed by its
-	// database's catalog appends as the column's type takes it, and refuses
-	// a table its catalog lacks as AssignedParam does.
-	ArrayAppend(table, column, array string, element any, t core.TypeInfo, bind func(any) string) (string, error)
-
-	// MemberDocument is the JSON document column expression expr holds,
-	// as the member methods read and write it.
-	MemberDocument(expr string) (string, error)
-	// SetMember sets member of doc to value, a JSON text, whether or not
-	// the member exists; its parent must be an object, which a
-	// precondition holds the row to (IsObject).
-	SetMember(doc string, member []string, value json.RawMessage, bind func(any) string) (string, error)
-	// RemoveMember removes member from doc.
-	RemoveMember(doc string, member []string, bind func(any) string) (string, error)
-	// HasMember is true of a row whose doc holds member, and never NULL.
-	HasMember(doc string, member []string, bind func(any) string) (string, error)
-	// IsObject is true of a row whose doc's member, or doc itself when
-	// member is empty, is an object, and never NULL.
-	IsObject(doc string, member []string, bind func(any) string) (string, error)
-
-	// MonotonicStamp is the expression that stamps column, a timestamp
-	// column's quoted name, with the later of bound, the stamp's time as
-	// the column takes it (AssignedParam), and the stamp the row holds
-	// plus step; bound for a row that holds NULL. step is a positive whole
-	// number of microseconds (WithMonotonicTimestamp).
-	MonotonicStamp(column, bound string, step time.Duration) (string, error)
-}
-
 // setBuilder accumulates SET clauses and their bound arguments. Placeholders
 // are numbered as they are bound, so Args is always in placeholder order.
 // table is the table the clauses write (WithTable), "" when unnamed.
 type setBuilder struct {
-	dialect     SQLDialect
+	dialect     sqlwrite.Dialect
 	table       string
 	next        int
 	assignments []ColumnAssignment
@@ -704,7 +618,7 @@ func (b *setBuilder) bind(v any) string {
 // canonical text, which SQLite compares as text and pgx binds to
 // timestamptz, bound as the column takes it; or, for a monotonic stamp,
 // the later of that time and the stored stamp plus its step
-// (SQLDialect.MonotonicStamp).
+// (sqlwrite.Dialect.MonotonicStamp).
 func (b *setBuilder) stamp(s stampedColumn) (string, error) {
 	if s.sql != "" {
 		return s.sql, nil
@@ -725,7 +639,7 @@ func (b *setBuilder) stamp(s stampedColumn) (string, error) {
 }
 
 // assigned binds v, the value column is written whole, as the column takes
-// it (SQLDialect.AssignedParam).
+// it (sqlwrite.Dialect.AssignedParam).
 func (b *setBuilder) assigned(column string, v any) (string, error) {
 	ph := b.bind(v)
 	typed, err := b.dialect.AssignedParam(b.table, column, ph)
@@ -741,9 +655,9 @@ func (b *setBuilder) assigned(column string, v any) (string, error) {
 type columnWrite struct {
 	expr string
 	// schema is the path schema of a column written whole, which it is
-	// compared as (SQLDialect.ChangedCondition). members marks a document
+	// compared as (sqlwrite.Dialect.ChangedCondition). members marks a document
 	// whose members are written over the stored one, compared as such
-	// (SQLDialect.ChangedDocumentCondition).
+	// (sqlwrite.Dialect.ChangedDocumentCondition).
 	schema  *PathSchema
 	members bool
 }

@@ -117,7 +117,7 @@ func relationOp(tenant, guarded bool, verb patch.RelationVerb, values []any) (pa
 // relationDB is the database relation statements execute on.
 type relationDB struct {
 	db      *sql.DB
-	dialect patchDialect
+	dialect sqlDialect
 	tables  []string
 }
 
@@ -253,7 +253,7 @@ func renderRelationOpWritesThePairColumnsAlone(t *testing.T, engine Engine) {
 				PRIMARY KEY (owner_id, day, tenant_id))`,
 			`INSERT INTO dated_pairs (owner_id, day, tenant_id) VALUES ('o1', '2026-01-01', 't1')`)
 		b = b.typed(t, db)
-		d := patchDialectOf(t, b)
+		d := b.dialect
 		rel := &core.RelationSchema{
 			JoinTable: "dated_pairs", SourceColumns: []string{"owner_id"}, TargetColumns: []string{"day"}, TenantColumn: "tenant_id",
 			SourceTypes: []core.TypeInfo{{Type: core.FieldTypeString}}, TargetTypes: []core.TypeInfo{{Type: core.FieldTypeDate}},
@@ -287,7 +287,7 @@ func renderRelationOpFindsKeysByTheirColumnsText(t *testing.T, engine Engine) {
 			`CREATE TABLE dated_text_pairs (owner_id TEXT NOT NULL, day TEXT NOT NULL, note TEXT NOT NULL DEFAULT 'added', PRIMARY KEY (owner_id, day))`,
 			`INSERT INTO dated_text_pairs VALUES ('1', '2026-01-01', 'dropped'), ('1', '2026-01-02', 'kept')`)
 		b = b.typed(t, db)
-		d := patchDialectOf(t, b)
+		d := b.dialect
 		rel := &core.RelationSchema{
 			JoinTable: "dated_text_pairs", SourceColumns: []string{"owner_id"}, TargetColumns: []string{"day"},
 			SourceTypes: []core.TypeInfo{{Type: core.FieldTypeInt, NumberKind: reflect.Int64}}, TargetTypes: []core.TypeInfo{{Type: core.FieldTypeDate}},

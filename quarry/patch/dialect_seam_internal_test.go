@@ -14,16 +14,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry/core"
-	"github.com/ashtonian/pkg/quarry/internal/dialect"
+	"github.com/ashtonian/pkg/quarry/filter"
 )
 
 // providerDialect is a SQL provider whose write SQL differs from every
-// built-in dialect's: each method marks what it renders. It implements
-// RelationDialect over the internal dialect kind, as a new provider in the
-// module does, so a patch compiled for it is written through those methods
-// alone. It cannot write a member named "nope", test one named
-// "untestable" or compare a decimal, and refuses them as a provider does.
-type providerDialect struct{ dialect.SQLite }
+// built-in dialect's: each method marks what it renders. It overrides a
+// quarry/filter dialect's every write method (sqlwrite.Dialect) and the key
+// methods membership statements read, so a patch compiled for it is
+// written through those methods alone. It cannot write a member named
+// "nope", test one named "untestable" or compare a decimal, and refuses
+// them as a provider does.
+type providerDialect struct{ filter.SQLiteDialect }
 
 func refused(what string) error {
 	err := core.NewError(core.CodeOpNotSQLCompilable, "the provider cannot "+what)

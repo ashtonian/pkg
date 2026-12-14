@@ -15,7 +15,7 @@ import (
 // expand, query, current, conflict, lock, owner, relations, reread, insert
 // or delete, or a snapshot's begin, snapshot (its transaction's check) or
 // commit. The provider reports a failed step as
-// quarry.StatementFailed(op.Table, step.Name, step.Relation, err), err
+// backend.StatementFailed(op.Table, step.Name, step.Relation, err), err
 // reported as step's Violation reports it where the provider finds a
 // constraint violation in it (Violated).
 type Step struct {
@@ -56,7 +56,7 @@ func Violated(report func(backend.Violation) error, err error, classify func(err
 
 // Sender sends statements: a Conn, or the read a Conn holds one snapshot
 // for (Conn.Snapshot). op is the request whose statements they are: every
-// failure the provider reports names its table (quarry.StatementFailed),
+// failure the provider reports names its table (backend.StatementFailed),
 // and every statement is a stage of it (backend.Request.Start).
 type Sender interface {
 	// Send runs steps in order and stops at the first that fails. A
@@ -214,11 +214,11 @@ type DB interface {
 	// (Settle) where a COMMIT can go unanswered (pgxconn), and without a
 	// bound on SQLite, whose COMMIT runs in process and cannot be
 	// interrupted safely. A failure names the stage it failed at
-	// (quarry.StatementFailed), and leaves nothing held, as does a panic of
+	// (backend.StatementFailed), and leaves nothing held, as does a panic of
 	// op's observer.
 	Begin(ctx context.Context, op backend.Request, settle time.Duration) (Tx, error)
 	// Attempts runs attempt, an application's transaction from its begin to
-	// its end (backend.DB.Attempts), under the policy the database runs its
+	// its end (Database.Attempts), under the policy the database runs its
 	// own transactions again by: again while attempt says another run may
 	// pass and the policy allows one, each run op's copy with its number as
 	// Attempt. A database without a policy runs it once.
@@ -227,7 +227,7 @@ type DB interface {
 
 // Tx is a transaction a caller holds and settles. Rollback of a
 // transaction already settled does nothing and returns nil. Commit's and
-// Rollback's errors are the causes (backend.Tx): a COMMIT whose outcome is
+// Rollback's errors are the causes (Transaction): a COMMIT whose outcome is
 // unknown wraps quarry.ErrCommitUnknown.
 type Tx interface {
 	Conn

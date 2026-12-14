@@ -8,6 +8,8 @@ import (
 
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/sqlwrite"
 )
 
 // A Precondition is what one JSON Patch operation on a member of a JSON
@@ -33,9 +35,13 @@ type Precondition struct {
 // the first that does not, or NULL when all hold. Both use the same
 // placeholders, which bind binds and returns. A precondition naming no
 // member is an error: BuildPatchSQL makes none.
-func RenderPreconditions(d SQLDialect, pre []Precondition, bind func(any) string) (all, firstUnmet string, err error) {
+func RenderPreconditions(dialect filter.Dialect, pre []Precondition, bind func(any) string) (all, firstUnmet string, err error) {
 	if len(pre) == 0 {
 		return "", "", nil
+	}
+	d, err := sqlwrite.Of(dialect)
+	if err != nil {
+		return "", "", err
 	}
 	conds := make([]string, len(pre))
 	var unmet strings.Builder
@@ -63,7 +69,7 @@ func RenderPreconditions(d SQLDialect, pre []Precondition, bind func(any) string
 // member is read by object keys only: PostgreSQL's #> would index an array
 // with a token that reads as an integer, which documentPaths refuses where
 // an array can stand, and SQLite's quoted labels never index one.
-func (p Precondition) condition(d SQLDialect, bind func(any) string) (string, error) {
+func (p Precondition) condition(d sqlwrite.Dialect, bind func(any) string) (string, error) {
 	doc, err := d.MemberDocument(d.QuoteIdent(p.Column))
 	if err != nil {
 		return "", err

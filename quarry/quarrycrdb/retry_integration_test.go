@@ -22,6 +22,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
+	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb/internal/crdbtest"
 )
@@ -192,32 +193,22 @@ func bindLabelledAccounts(t *testing.T, p *quarry.Provider, opts []quarry.Resour
 }
 
 // declaredAccounts is the accounts resource on a provider over pool,
-// checked against the catalog, with the database its provider runs
-// requests on and the descriptor the root package declared to it, for a
-// test of a write no resource sends yet.
-func declaredAccounts(t *testing.T, pool *pgxpool.Pool, opts ...quarrycrdb.Option) (*quarry.Resource[account], backend.DB, *backend.Resource) {
+// checked against the catalog, with an executor on the provider's
+// database and the descriptor the root package built for the resource
+// (sqlexec.Config.OnBind), for a test of a write no resource sends yet.
+func declaredAccounts(t *testing.T, pool *pgxpool.Pool, opts ...quarrycrdb.Option) (*quarry.Resource[account], sqlexec.Executor, *backend.Resource) {
 	t.Helper()
-	bp, err := quarrycrdb.NewBackend(crdbtest.Context(t), pool, opts...)
+	cfg, err := quarrycrdb.NewBackend(crdbtest.Context(t), pool, opts...)
 	require.NoError(t, err)
-	declared := &declaredOn{DB: bp.DB}
-	bp.DB = declared
-	p, err := quarry.NewProvider(bp)
+	var declared *backend.Resource
+	cfg.OnBind = func(res *backend.Resource) { declared = res }
+	p, err := quarry.NewProvider(cfg)
 	require.NoError(t, err)
 	r := quarry.MustNew[account](p, "accounts")
 	checked(t, r)
-	require.NotNil(t, declared.res, "the root package declares each resource it binds")
-	return r, declared.DB, declared.res
-}
-
-// declaredOn is a provider's database that keeps the descriptor the root
-// package last declared to it (backend.Declarer).
-type declaredOn struct {
-	backend.DB
-	res *backend.Resource
-}
-
-func (d *declaredOn) Declare(res *backend.Resource) {
-	d.res = res
+	require.NotNil(t, declared, "the root package hands OnBind each resource it binds")
+	exec := sqlexec.Open(cfg).Writer()
+	return r, exec, declared
 }
 
 // keptKeys is a write's sink: the keys of the rows handed it since it was

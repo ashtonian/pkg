@@ -153,9 +153,9 @@ func (c *ComposedPatch) RelationOps() []RelationPatchOp {
 	return relationOps
 }
 
-// Empty reports an update that writes nothing: it assigns no column and
+// empty reports an update that writes nothing: it assigns no column and
 // changes no relation.
-func (c *ComposedPatch) Empty() bool {
+func (c *ComposedPatch) empty() bool {
 	empty := !c.Assigns() && len(c.relations) == 0
 	return empty
 }
@@ -183,7 +183,7 @@ type columnChange struct {
 	// field a failure to render reports (fieldPath).
 	ops []*PatchOperation
 	// schema is the path schema a column written whole is compared as
-	// (SQLDialect.ChangedCondition); members are compared as a document.
+	// (sqlwrite.Dialect.ChangedCondition); members are compared as a document.
 	schema *PathSchema
 	// value is what changeSet writes, nil for NULL, bound as base's path
 	// declares it; stored is its storage form, computed once.

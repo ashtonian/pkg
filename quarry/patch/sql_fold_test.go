@@ -120,7 +120,7 @@ func TestBuildPatchSQL_AnAddAtAnArraysEndAppends(t *testing.T) {
 			require.NoError(t, err)
 			appended, err := parser.Parse([]byte(tc.appended))
 			require.NoError(t, err)
-			for _, d := range []patch.SQLDialect{filter.SQLiteDialect{}, filter.PostgresDialect{}} {
+			for _, d := range []filter.Dialect{filter.SQLiteDialect{}, filter.PostgresDialect{}} {
 				want, err := patch.BuildPatchSQL(appended, d)
 				require.NoError(t, err)
 				got, err := patch.BuildPatchSQL(end, d)
@@ -169,7 +169,7 @@ func TestParse_AnAddAtAnArraysEndIsHeldToTheArraysElement(t *testing.T) {
 			parsed, err := parser.Parse([]byte(body))
 			require.NoError(t, err, "a uint64 holds the value")
 			refusals := map[string]error{}
-			for _, d := range []patch.SQLDialect{filter.SQLiteDialect{}, filter.PostgresDialect{}} {
+			for _, d := range []filter.Dialect{filter.SQLiteDialect{}, filter.PostgresDialect{}} {
 				_, refusals[fmt.Sprintf("%T", d)] = patch.BuildPatchSQL(parsed, d)
 			}
 			update, err := patch.ComposePatch(parsed)

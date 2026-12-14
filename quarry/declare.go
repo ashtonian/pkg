@@ -522,28 +522,23 @@ func (r *declaration) declareWrites(cfg resourceConfig) (writeDeclaration, error
 	w := writeDeclaration{createdAt: cfg.createdAt, updatedAt: cfg.updatedAt, version: cfg.version, keys: cfg.keys}
 	err := r.checkLifecycleColumns(w)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", r.table, err)
 		return writeDeclaration{}, err
 	}
 	w.defaults, err = r.checkDefaults(cfg.defaults, w)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", r.table, err)
 		return writeDeclaration{}, err
 	}
 	w.uniques, err = r.checkUniques(cfg.uniques)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", r.table, err)
 		return writeDeclaration{}, err
 	}
 	err = cfg.limits.check("WriteLimits")
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", r.table, err)
 		return writeDeclaration{}, err
 	}
 	w.limits = cfg.limits.over(Limits{MaxRows: DefaultMaxRows, MaxPairs: DefaultMaxPairs})
 	w.operations, err = checkOperations(cfg.operations, cfg.operationsNamed, r.deleted != "")
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", r.table, err)
 		return writeDeclaration{}, err
 	}
 	w.document = r.documentWrites(w)
@@ -598,7 +593,7 @@ func (r *declaration) checkWritableColumns(cfg resourceConfig) error {
 		if way == "" {
 			continue
 		}
-		err := fmt.Errorf("quarry: %s: "+format, r.table, column, way)
+		err := fmt.Errorf(format, column, way)
 		return err
 	}
 	return nil

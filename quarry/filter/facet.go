@@ -154,11 +154,11 @@ func FacetMap(results []FacetResult) map[string][]FacetBucket {
 	return m
 }
 
-// ParseFacetTag parses the `facet` struct tag: "terms", "terms:<limit>"
+// parseFacetTag parses the `facet` struct tag: "terms", "terms:<limit>"
 // or "range:<lo>-<hi>,...,<lo>+". A terms limit is at least 1 and has no
 // cap, as a struct tag is not request input; ranges are finite, each
 // minimum below its maximum, and none overlaps another.
-func ParseFacetTag(tag string) (*FacetSchema, error) {
+func parseFacetTag(tag string) (*FacetSchema, error) {
 	if tag == "" {
 		return nil, nil
 	}

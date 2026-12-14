@@ -186,7 +186,7 @@ func (r *storedRow) document(column string) (any, error) {
 // stamp is the stored value s stamps its column with: its time's
 // canonical text, or for a monotonic stamp (WithMonotonicTimestamp) the
 // later of it and the stored stamp plus its step (core.StampAfter), as
-// SQLDialect.MonotonicStamp renders it.
+// sqlwrite.Dialect.MonotonicStamp renders it.
 func (r *storedRow) stamp(s stampedColumn) (string, error) {
 	if s.sql != "" {
 		err := fmt.Errorf("patch: column %s is stamped by the SQL expression %s, which only a database evaluates", s.column, s.sql)

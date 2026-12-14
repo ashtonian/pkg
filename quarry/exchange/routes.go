@@ -278,7 +278,7 @@ type handler[T any] func(in *routes[T], ctx context.Context, req Request, scope 
 // serve is a route's Serve: the request's scope (scopeOf), then its
 // answer (answer), or the problem quarry codes for answer's error. A
 // problem is sent with what the preferences set on every response; h's
-// answers set it themselves (Found, Created…).
+// answers set it themselves (Found, answerCreate…).
 func (r *routes[T]) serve(write bool, h handler[T]) func(ctx context.Context, req Request) (Response, error) {
 	serve := func(ctx context.Context, req Request) (Response, error) {
 		scope, err := r.scopeOf(ctx, req)
@@ -379,7 +379,7 @@ func (r *routes[T]) list(ctx context.Context, req Request, scope quarry.Scope) (
 	if err != nil {
 		return Response{}, err
 	}
-	listed := Listed(req, page)
+	listed := answerList(req, page)
 	return listed, nil
 }
 
@@ -551,7 +551,7 @@ func (r *routes[T]) create(ctx context.Context, req Request, scope quarry.Scope)
 	if err != nil {
 		return Response{}, err
 	}
-	created := Created(req, made.result, location, made.etag)
+	created := answerCreate(req, made.result, location, made.etag)
 	return created, nil
 }
 
@@ -703,7 +703,7 @@ func (r *routes[T]) replace(ctx context.Context, req Request, scope quarry.Scope
 	if err != nil {
 		return Response{}, err
 	}
-	updated := Updated(req, written.result, nil, written.etag)
+	updated := answerUpdate(req, written.result, nil, written.etag)
 	return updated, nil
 }
 
@@ -763,7 +763,7 @@ func (r *routes[T]) updateOne(ctx context.Context, req Request, scope quarry.Sco
 	if err != nil {
 		return Response{}, err
 	}
-	updated := Updated(req, written.result, nil, written.etag)
+	updated := answerUpdate(req, written.result, nil, written.etag)
 	return updated, nil
 }
 
@@ -791,7 +791,7 @@ func (r *routes[T]) updateMany(ctx context.Context, req Request, scope quarry.Sc
 	if err != nil {
 		return Response{}, err
 	}
-	updated := Updated(req, res, failed, "")
+	updated := answerUpdate(req, res, failed, "")
 	return updated, nil
 }
 
@@ -816,7 +816,7 @@ func (r *routes[T]) deleteOne(ctx context.Context, req Request, scope quarry.Sco
 	if err != nil {
 		return Response{}, err
 	}
-	deleted := Deleted(req, res, nil)
+	deleted := answerDelete(req, res, nil)
 	return deleted, nil
 }
 
@@ -836,7 +836,7 @@ func (r *routes[T]) deleteMany(ctx context.Context, req Request, scope quarry.Sc
 	if err != nil {
 		return Response{}, err
 	}
-	deleted := Deleted(req, res, failed)
+	deleted := answerDelete(req, res, failed)
 	return deleted, nil
 }
 
@@ -864,7 +864,7 @@ func (r *routes[T]) restore(ctx context.Context, req Request, scope quarry.Scope
 	if err != nil {
 		return Response{}, err
 	}
-	updated := Updated(req, written.result, nil, written.etag)
+	updated := answerUpdate(req, written.result, nil, written.etag)
 	return updated, nil
 }
 

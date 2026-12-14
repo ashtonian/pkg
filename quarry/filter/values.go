@@ -325,7 +325,7 @@ func (p *FilterParser) normalizeScalar(field *FieldSchema, value any) (any, erro
 	if field.DataType == core.FieldTypeTimestamp {
 		s, ok := value.(string)
 		if ok {
-			resolved, isToken, err := ResolveRelativeTime(s, p.now())
+			resolved, isToken, err := resolveRelativeTime(s, p.now())
 			if err != nil {
 				return nil, err
 			}

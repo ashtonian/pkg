@@ -422,5 +422,5 @@ SQL text comes from the resource's compiled plans, never from request strings, a
 | [`drivers_test.go`](drivers_test.go) | The [supported SQLite](#supported-sqlite) check: the required driver's release and the constructs the minimum is for |
 | [`savepoint_internal_test.go`](savepoint_internal_test.go) | `TestOpenTx_SavepointStages`: the statements a write's savepoint in a transaction sends as the write succeeds, fails or panics, the database refuses a statement, or the observer panics at each of the savepoint's stages, held to the same cases as `pgxconn`'s (`providertest.SavepointStages`) |
 | [`violation_internal_test.go`](violation_internal_test.go) | The violations `modernc.org/sqlite`'s errors report, and SQLite's messages without a result code, classified |
-| [`export_test.go`](export_test.go) | `NewBackend`: the provider's `backend.Provider`, which the corpus drives below the root package |
+| [`export_test.go`](export_test.go) | `NewBackend`: the provider's `sqlexec.Config`, which the corpus opens the provider from and drives below the root package |
 | [`imports_test.go`](imports_test.go) | No HTTP stack linked (`net/http`) |

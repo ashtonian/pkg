@@ -8,6 +8,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
 )
 
 // Provider is the database an application's resources run on, opened by one
@@ -24,12 +25,11 @@ import (
 type Provider struct {
 	name    string
 	dialect filter.Dialect
-	db      backend.DB
-	// reads runs the reads outside a transaction: the reader handle the
-	// provider was opened with, or db (backend.Provider.Reader).
-	reads backend.Reader
+	// db runs every request: on its writer, its reader handle
+	// (sqlexec.Database.Reader) or a transaction it joins.
+	db *sqlexec.Database
 	// requireTenancy refuses a resource that declares no tenancy at Bind
-	// (backend.Provider.RequireTenancy).
+	// (sqlexec.Config.RequireTenancy).
 	requireTenancy bool
 	// catalog checks the resources against the database's catalog
 	// (Check); nil for a database quarry reads no catalog of.
@@ -37,19 +37,30 @@ type Provider struct {
 }
 
 // NewProvider is for quarry's provider packages, which open a provider for
-// an application (quarrysql.New, quarrypgx.New, quarrycrdb.New). A
-// provider without a dialect is refused: every statement compiles for one.
-func NewProvider(p backend.Provider) (*Provider, error) {
-	if p.Dialect == nil {
-		err := fmt.Errorf("quarry: provider %q: nil dialect", p.Name)
+// an application (quarrysql.New, quarrypgx.New, quarrycrdb.New) from the
+// parts cfg names, internal to quarry. A provider without a dialect or a
+// database is refused, as is one whose timeouts are not positive
+// (sqlexec.Config.Validate): every statement compiles for the one and runs
+// on the other.
+func NewProvider(cfg sqlexec.Config) (*Provider, error) {
+	if cfg.Dialect == nil {
+		err := fmt.Errorf("quarry: provider %q: nil dialect", cfg.Name)
 		return nil, err
 	}
-	provider := &Provider{name: p.Name, dialect: p.Dialect, db: p.DB, reads: p.Reader, requireTenancy: p.RequireTenancy}
-	if provider.reads == nil {
-		provider.reads = p.DB
+	if cfg.DB == nil {
+		err := fmt.Errorf("quarry: provider %q: nil database", cfg.Name)
+		return nil, err
 	}
-	if p.Catalog != nil {
-		provider.catalog = newCatalog(p.Name, p.Catalog)
+	err := cfg.Validate()
+	if err != nil {
+		err = fmt.Errorf("quarry: provider %q: %w", cfg.Name, err)
+		return nil, err
+	}
+	db := sqlexec.Open(cfg)
+	provider := &Provider{name: cfg.Name, dialect: cfg.Dialect, db: db, requireTenancy: cfg.RequireTenancy}
+	reader := db.Catalog()
+	if reader != nil {
+		provider.catalog = newCatalog(cfg.Name, reader)
 	}
 	return provider, nil
 }
@@ -71,7 +82,7 @@ func (p *Provider) Begin(ctx context.Context) (*Tx, error) {
 	return begun, err
 }
 
-// begin begins the attempt-th run of a transaction (backend.DB.Begin).
+// begin begins the attempt-th run of a transaction (sqlexec.Database.Begin).
 func (p *Provider) begin(ctx context.Context, attempt int) (*Tx, error) {
 	tx, err := p.db.Begin(ctx, attempt)
 	if err != nil {
@@ -149,14 +160,15 @@ type Tx struct {
 	// began is the provider that began the transaction; nil for one a
 	// provider package wrapped, whose database the driver cannot name.
 	began *Provider
-	tx    backend.Tx
+	tx    sqlexec.Transaction
 }
 
 // NewTx is for quarry's provider packages, which wrap an application's
-// transaction (quarrysql.Tx, quarrypgx.Tx, quarrycrdb.Tx).
-func NewTx(t backend.Transaction) *Tx {
-	tx := &Tx{provider: t.Provider, tx: t.Tx}
-	return tx
+// transaction (quarrysql.Tx, quarrypgx.Tx, quarrycrdb.Tx): tx, the
+// transport's, on a database of the provider named provider.
+func NewTx(provider string, tx sqlexec.Tx) *Tx {
+	wrapped := &Tx{provider: provider, tx: sqlexec.NewTransaction(tx)}
+	return wrapped
 }
 
 // Commit commits the transaction. A failure is a *StatementError of the
@@ -167,7 +179,7 @@ func NewTx(t backend.Transaction) *Tx {
 func (tx *Tx) Commit(ctx context.Context) error {
 	err := tx.tx.Commit(ctx)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", tx.provider, StatementFailed("", StageCommit, "", err))
+		err = fmt.Errorf("quarry: %s: %w", tx.provider, backend.StatementFailed("", StageCommit, "", err))
 		return err
 	}
 	return nil
@@ -181,7 +193,7 @@ func (tx *Tx) Commit(ctx context.Context) error {
 func (tx *Tx) Rollback(ctx context.Context) error {
 	err := tx.tx.Rollback(ctx)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", tx.provider, StatementFailed("", StageRollback, "", err))
+		err = fmt.Errorf("quarry: %s: %w", tx.provider, backend.StatementFailed("", StageRollback, "", err))
 		return err
 	}
 	return nil

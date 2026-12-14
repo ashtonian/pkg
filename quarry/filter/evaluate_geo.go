@@ -57,7 +57,7 @@ func geoPredicate(op FilterOperator, value any) (func(geo.Point) bool, error) {
 		if op != OpNear {
 			break
 		}
-		meters, err := ParseDistance(v.Distance)
+		meters, err := parseDistance(v.Distance)
 		if err != nil {
 			return nil, err
 		}

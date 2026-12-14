@@ -58,7 +58,7 @@ func TestPaths_Declared(t *testing.T) {
 		assert.Equal(t, want.segs, f.Path.Segments, name)
 		assert.Equal(t, want.storage, f.Path.Storage, name)
 		assert.Equal(t, want.indexed, f.Indexed, name)
-		assert.True(t, f.AllowsOperator(filter.OpNull), "%s: a path can be absent", name)
+		assert.Contains(t, f.EffectiveOperators(), filter.OpNull, "%s: a path can be absent", name)
 	}
 	assert.NotContains(t, s.Fields, "doc.skip", "an untagged member is not a path")
 	assert.NotContains(t, s.Fields, "doc.dims", "a nested struct is a step, not a path")
@@ -182,7 +182,7 @@ func TestPaths_ScalarStorage(t *testing.T) {
 	f := s.Fields["price"]
 	assert.Equal(t, core.FieldTypeFloat, f.DataType)
 	assert.Nil(t, f.Path)
-	assert.True(t, f.AllowsOperator(filter.OpGt))
+	assert.Contains(t, f.EffectiveOperators(), filter.OpGt)
 }
 
 func TestPaths_WithPathsIsARequestView(t *testing.T) {

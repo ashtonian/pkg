@@ -248,7 +248,7 @@ func (p *FilterParser) parseElementCondition(elem *FieldSchema, obj map[string]a
 		value := obj[key]
 		var node *FilterNode
 		var err error
-		op, _ := ParseOperator(key)
+		op, _ := parseOperator(key)
 		switch op {
 		case OpAnd, OpOr:
 			node, err = p.parseElementLogical(elem, op, value, depth)

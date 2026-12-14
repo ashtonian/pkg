@@ -2,14 +2,16 @@
 // placeholder, identifier and literal rules of PostgreSQL, CockroachDB and
 // SQLite.
 // filter's dialects embed a kind and add their SQL as methods, which
-// filter.Dialect and the interfaces patch consumes name: SQL differs by
-// database only there. A kind is also what a DSN names (KindOfDSN), which
-// quarryprovider holds to the provider its configuration selects.
+// filter.Dialect and, for writes, internal/sqlwrite.Dialect name: SQL
+// differs by database only there. A kind is also what a DSN names
+// (KindOfDSN), which quarryprovider holds to the provider its
+// configuration selects.
 //
 // The set is closed. Dialect has an unexported method, so only this
 // package's Postgres, Cockroach and SQLite, and the types embedding them,
 // implement it. A new SQL provider is a kind here and a type in filter
-// implementing filter.Dialect.
+// implementing sqlwrite.Dialect, filter.Dialect with the SQL a write
+// renders.
 package dialect
 
 import (

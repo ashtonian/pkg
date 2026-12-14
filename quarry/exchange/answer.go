@@ -38,11 +38,11 @@ func Found(req Request, row any, etag string) Response {
 	return res
 }
 
-// Listed answers a list: 200 with page, a filter.Page whose items may be
+// answerList answers a list: 200 with page, a filter.Page whose items may be
 // masked (quarry.Resource.ListPartial). A list has no tag, so If-Match
 // holds only as "*", and If-None-Match: * withholds it: 304 for a GET,
 // 412 for the POST of its query.
-func Listed(req Request, page any) Response {
+func answerList(req Request, page any) Response {
 	h, _ := answerHeader(req, false)
 	res := evaluated(req, h, "", Response{Status: statusOK, Header: h, Body: page})
 	return res
@@ -69,7 +69,7 @@ func evaluated(req Request, h ResponseHeader, etag string, answer Response) Resp
 	return answer
 }
 
-// Created answers a create: 201 with {"created": [...]} (client.CreateAnswer),
+// answerCreate answers a create: 201 with {"created": [...]} (client.CreateAnswer),
 // and for one row its ETag, etag, and when it created it its Location,
 // location, each when not "". A create that names a conflict target
 // (quarry.OnConflict, its result's Indexes set) answers {"created",
@@ -80,7 +80,7 @@ func evaluated(req Request, h ResponseHeader, etag string, answer Response) Resp
 // still sent. A create of no rows, an empty batch, made nothing, which 201
 // would claim it did (RFC 9110 §15.3.2): it is 200 with {"created": []},
 // or 204 under return=minimal.
-func Created[T any](req Request, res quarry.CreateResult[T], location, etag string) Response {
+func answerCreate[T any](req Request, res quarry.CreateResult[T], location, etag string) Response {
 	h, p := answerHeader(req, true)
 	rows := len(res.Created) + len(res.Updated) + len(res.Existing)
 	if rows == 1 {
@@ -109,13 +109,13 @@ func Created[T any](req Request, res quarry.CreateResult[T], location, etag stri
 	return created
 }
 
-// Updated answers a write that leaves its rows in place, a patch, a
+// answerUpdate answers a write that leaves its rows in place, a patch, a
 // replace or a restore: 200 with {"updated": [...], "failed": [...]}
 // (client.PatchAnswer), the rows as the write left them and, for a batch,
 // the keys that matched none; and for one row its ETag, etag, when not "".
 // Under Prefer: return=minimal it is 204 with no body, the ETag still
 // sent.
-func Updated[T any](req Request, res quarry.UpdateResult[T], failed []client.Failure, etag string) Response {
+func answerUpdate[T any](req Request, res quarry.UpdateResult[T], failed []client.Failure, etag string) Response {
 	h, p := answerHeader(req, true)
 	rows := slices.Concat(res.Changed, res.Unchanged)
 	if len(rows) == 1 && len(failed) == 0 {
@@ -130,11 +130,11 @@ func Updated[T any](req Request, res quarry.UpdateResult[T], failed []client.Fai
 	return updated
 }
 
-// Deleted answers a delete: 200 with {"deleted": [...], "failed": [...]}
+// answerDelete answers a delete: 200 with {"deleted": [...], "failed": [...]}
 // (client.DeleteAnswer), the rows as they were and, for a batch, the keys
 // that matched none. A deleted row has no ETag. Under Prefer:
 // return=minimal it is 204 with no body.
-func Deleted[T any](req Request, res quarry.DeleteResult[T], failed []client.Failure) Response {
+func answerDelete[T any](req Request, res quarry.DeleteResult[T], failed []client.Failure) Response {
 	h, p := answerHeader(req, true)
 	if p.minimal {
 		minimal := Response{Status: statusNoContent, Header: h}

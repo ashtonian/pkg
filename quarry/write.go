@@ -205,7 +205,8 @@ func (r *resourceCore) checkStamp(s callStamp) error {
 		return err
 	}
 	if r.computed(s.column) {
-		err := r.readExprs.writeError(s.column, "is stamped")
+		err := computedWriteError(s.column, "is stamped")
+		err = fmt.Errorf("quarry: %s: %w", r.table, err)
 		return err
 	}
 	err := r.checkServerWrite(s.column, r.writes.updatedAt)
@@ -231,7 +232,8 @@ func (r *resourceCore) increments(calls []string) ([]string, error) {
 			return nil, err
 		}
 		if r.computed(col) {
-			err := r.readExprs.writeError(col, "is incremented")
+			err := computedWriteError(col, "is incremented")
+			err = fmt.Errorf("quarry: %s: %w", r.table, err)
 			return nil, err
 		}
 		err := r.checkServerWrite(col, "")

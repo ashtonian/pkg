@@ -13,16 +13,18 @@ import (
 // the type of each column of the tables the application created and the
 // constraints its migrations created: the root package checks what each
 // resource declares of its columns and its unique constraints against it
-// (quarry.Provider.Check). Every provider has one (Provider.Catalog) but
-// a SQLite provider opened with quarrysql.SkipCatalogCheck, which reads
-// no catalog and has nothing to check.
+// (quarry.Provider.Check). Every provider has one
+// (internal/sqlexec.Database.Catalog) but a SQLite provider opened with
+// quarrysql.SkipCatalogCheck, which reads no catalog and has nothing to
+// check.
 //
-// The executor of a joined transaction (DB.Join) is one too where the
-// provider reads the catalog in the transaction a request runs in: where
-// the transaction may hold the one connection a read on the database
-// would wait for (SQLite), and a failed read leaves it as it was, as a
-// failed statement does not on PostgreSQL. A request in that transaction
-// reads there, for itself alone, under its own ctx.
+// A transaction's executor has one too where the provider reads the
+// catalog in the transaction a request runs in
+// (internal/sqlexec.Executor.TxCatalog): where the transaction may hold
+// the one connection a read on the database would wait for (SQLite), and a
+// failed read leaves it as it was, as a failed statement does not on
+// PostgreSQL. A request in that transaction reads there, for itself alone,
+// under its own ctx.
 type CatalogReader interface {
 	// ReadCatalog reads the columns of tables, by the names the
 	// resources' statements quote, and their constraints unless the
@@ -34,7 +36,7 @@ type CatalogReader interface {
 	// since one read answers every caller waiting on it and ctx, the
 	// starting caller's, carries its values but not its cancellation
 	// (context.WithoutCancel). A table the database lacks is absent from
-	// the read; a failure is the stage's (quarry.StatementFailed).
+	// the read; a failure is the stage's (StatementFailed).
 	ReadCatalog(ctx context.Context, table string, tables []string) (CatalogRead, error)
 }
 

@@ -57,8 +57,9 @@ func writeItemsTable() sqlTable {
 
 // openWrites opens a fresh database on b whose write_items holds w1 (SKU
 // a, "one") and w2 (SKU b, "two"), with the resource over it checked, as
-// main checks it before serving: the seam, the resource, and what the
-// requests it hands the executor are typed by.
+// main checks it before serving: the seam, its key constraint read
+// (seam.keyConstraint), the resource, and what the requests it hands the
+// executor are typed by.
 func openWrites(t *testing.T, b sqlBackend) (*seam, *quarry.Resource[writeItem], core.Catalog) {
 	t.Helper()
 	s := b.openSeam(t, quarry.DefaultSettleTimeout)
@@ -66,6 +67,7 @@ func openWrites(t *testing.T, b sqlBackend) (*seam, *quarry.Resource[writeItem],
 	b.load(t, s.db, writeItemsTable(), [][]any{{"w1", "a", "one"}, {"w2", "b", "two"}})
 	require.NoError(t, s.p.Check(t.Context()))
 	catalog := b.catalog(t, s.db)
+	s.keyConstraint(t, "write_items")
 	return s, r, catalog
 }
 
@@ -73,7 +75,7 @@ func openWrites(t *testing.T, b sqlBackend) (*seam, *quarry.Resource[writeItem],
 // write_items, each a key, a SKU and a name.
 func insertRequest(t *testing.T, s *seam, catalog core.Catalog, rows ...[]any) backend.InsertRequest {
 	t.Helper()
-	req := backend.InsertRequest{Resource: s.descriptor(t, "write_items"), Columns: []string{"id", "sku", "name"}, Rows: rows, Catalog: catalog}
+	req := backend.InsertRequest{Resource: s.descriptor(t, "write_items"), Columns: []string{"id", "sku", "name"}, Rows: rows, Catalog: catalog, KeyConstraint: s.keyConstraint(t, "write_items")}
 	return req
 }
 
@@ -368,7 +370,7 @@ func deleteRequest(t *testing.T, s *seam, catalog core.Catalog, r *quarry.Resour
 	t.Helper()
 	parsed, err := r.ParseFilterMap(f)
 	require.NoError(t, err)
-	req := backend.DeleteRequest{Resource: s.descriptor(t, "write_items"), Where: parsed.AST(), Catalog: catalog}
+	req := backend.DeleteRequest{Resource: s.descriptor(t, "write_items"), Where: parsed.AST(), Catalog: catalog, KeyConstraint: s.keyConstraint(t, "write_items")}
 	for _, k := range keys {
 		req.Keys = append(req.Keys, core.Key{k})
 	}
@@ -383,11 +385,10 @@ func writesInTheCallersTransaction(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		s, r, catalog := openWrites(t, b)
 		ctx := t.Context()
-		tx, err := s.exec.Begin(ctx, 1)
+		tx, err := s.database.Begin(ctx, 1)
 		require.NoError(t, err)
 		defer func() { require.NoError(t, tx.Rollback(ctx)) }()
-		in, err := s.exec.Join(tx)
-		require.NoError(t, err)
+		in := s.database.Join(tx)
 
 		first := insertRequest(t, s, catalog, []any{"w3", "c", "three"})
 		require.NoError(t, in.Insert(ctx, first, newWrittenRows(first.Resource)))

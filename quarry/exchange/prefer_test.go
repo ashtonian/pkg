@@ -21,32 +21,32 @@ func TestPreferences_ReadsTheGrammar(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		values []string
-		want   []Preference
+		want   []preference
 	}{
 		{"none", nil, nil},
-		{"a token", []string{"respond-async"}, []Preference{{Name: "respond-async", Raw: "respond-async"}}},
-		{"a value, its name lower-cased", []string{"Return=minimal"}, []Preference{{Name: "return", Value: "minimal", Raw: "Return=minimal"}}},
-		{"spaces around the value", []string{"wait = 10"}, []Preference{{Name: "wait", Value: "10", Raw: "wait = 10"}}},
-		{"a list and fields", []string{"return=minimal, handling=strict", " ,respond-async"}, []Preference{
+		{"a token", []string{"respond-async"}, []preference{{Name: "respond-async", Raw: "respond-async"}}},
+		{"a value, its name lower-cased", []string{"Return=minimal"}, []preference{{Name: "return", Value: "minimal", Raw: "Return=minimal"}}},
+		{"spaces around the value", []string{"wait = 10"}, []preference{{Name: "wait", Value: "10", Raw: "wait = 10"}}},
+		{"a list and fields", []string{"return=minimal, handling=strict", " ,respond-async"}, []preference{
 			{Name: "return", Value: "minimal", Raw: "return=minimal"},
 			{Name: "handling", Value: "strict", Raw: "handling=strict"},
 			{Name: "respond-async", Raw: "respond-async"},
 		}},
-		{"a quoted value holding a comma and a semicolon", []string{`foo="a,b;c", bar`}, []Preference{
+		{"a quoted value holding a comma and a semicolon", []string{`foo="a,b;c", bar`}, []preference{
 			{Name: "foo", Value: "a,b;c", Raw: `foo="a,b;c"`},
 			{Name: "bar", Raw: "bar"},
 		}},
-		{"an escaped quote", []string{`foo="a\"b"`}, []Preference{{Name: "foo", Value: `a"b`, Raw: `foo="a\"b"`}}},
-		{"parameters", []string{`foo; a=1; B="x y"`}, []Preference{
-			{Name: "foo", Params: []PreferenceParam{{Name: "a", Value: "1"}, {Name: "b", Value: "x y"}}, Raw: `foo; a=1; B="x y"`},
+		{"an escaped quote", []string{`foo="a\"b"`}, []preference{{Name: "foo", Value: `a"b`, Raw: `foo="a\"b"`}}},
+		{"parameters", []string{`foo; a=1; B="x y"`}, []preference{
+			{Name: "foo", Params: []preferenceParam{{Name: "a", Value: "1"}, {Name: "b", Value: "x y"}}, Raw: `foo; a=1; B="x y"`},
 		}},
-		{"an unterminated quote", []string{`foo="a`}, []Preference{{Raw: `foo="a`, Malformed: true}}},
-		{"a name that is no token", []string{`fo o=1`}, []Preference{{Raw: `fo o=1`, Malformed: true}}},
-		{"a value that is no token", []string{`foo=a b`}, []Preference{{Raw: `foo=a b`, Malformed: true}}},
-		{"text after a quoted value", []string{`foo="a"b`}, []Preference{{Raw: `foo="a"b`, Malformed: true}}},
+		{"an unterminated quote", []string{`foo="a`}, []preference{{Raw: `foo="a`, Malformed: true}}},
+		{"a name that is no token", []string{`fo o=1`}, []preference{{Raw: `fo o=1`, Malformed: true}}},
+		{"a value that is no token", []string{`foo=a b`}, []preference{{Raw: `foo=a b`, Malformed: true}}},
+		{"text after a quoted value", []string{`foo="a"b`}, []preference{{Raw: `foo="a"b`, Malformed: true}}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			got := Preferences(tt.values)
+			got := parsePreferences(tt.values)
 			assert.Equal(t, tt.want, got)
 		})
 	}

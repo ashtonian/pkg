@@ -25,7 +25,7 @@ import (
 // transaction that holds one (on PostgreSQL at REPEATABLE READ or
 // stricter), or the list asks for one snapshot, which the connection holds
 // for every statement (Conn.Snapshot).
-func (e executor) List(ctx context.Context, req backend.ListRequest, sink backend.ListSink) error {
+func (e Executor) List(ctx context.Context, req backend.ListRequest, sink backend.ListSink) error {
 	plan, err := sqlplan.CompileList(e.dialect, req)
 	if err != nil {
 		return err
@@ -95,7 +95,7 @@ func (e executor) List(ctx context.Context, req backend.ListRequest, sink backen
 // (backend.ListSink.Keys), each handing its related keys to the sink, then
 // the expansions' (expand <field>), each handing the sink its related rows
 // and then their keys; none for a page without rows.
-func (e executor) includeSteps(req backend.ListRequest, sink backend.ListSink) ([]Step, error) {
+func (e Executor) includeSteps(req backend.ListRequest, sink backend.ListSink) ([]Step, error) {
 	owners, err := sink.Keys()
 	if err != nil {
 		return nil, err
@@ -162,7 +162,7 @@ func includeStep(q filter.IncludeQuery, sink backend.ListSink) Step {
 
 // Facets sends the facet statement the list compiles to; a request naming
 // no facets compiles to none and sends nothing.
-func (e executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter.FacetResult, error) {
+func (e Executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter.FacetResult, error) {
 	plan, err := sqlplan.CompileList(e.dialect, req)
 	if err != nil || plan.Facets == nil {
 		return nil, err
@@ -176,7 +176,7 @@ func (e executor) Facets(ctx context.Context, req backend.ListRequest) ([]filter
 	return results, nil
 }
 
-func (e executor) Query(ctx context.Context, req backend.QueryRequest, sink backend.QuerySink) error {
+func (e Executor) Query(ctx context.Context, req backend.QueryRequest, sink backend.QuerySink) error {
 	op := e.request(req.Resource.Table, core.OperationQuery)
 	err := e.conn.Send(ctx, op, rowsStep(core.StageQuery, sqlplan.Statement{SQL: req.SQL, Args: req.Args}, sink.Rows))
 	return err
@@ -191,13 +191,13 @@ func (e executor) Query(ctx context.Context, req backend.QueryRequest, sink back
 // first statement locked and no other. A patch that changes relation
 // memberships changes them for the keys of the rows Owner returned
 // (changed, then unchanged), never the requested keys (relate).
-func (e executor) Update(ctx context.Context, req backend.UpdateRequest, sink backend.UpdateSink) error {
+func (e Executor) Update(ctx context.Context, req backend.UpdateRequest, sink backend.UpdateSink) error {
 	plan, err := sqlplan.CompileUpdate(e.dialect, req)
 	if err != nil {
 		return err
 	}
 	op := e.request(req.Resource.Table, req.Op())
-	violation := e.violation(req.Resource, -1)
+	violation := e.violation(req.Resource, req.KeyConstraint, -1)
 	transactErr := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
 		// An attempt the provider runs again starts from an empty sink.
 		if op.Attempt > 1 {
@@ -384,7 +384,7 @@ func (r *countedRows) Next() bool {
 // rows it writes, in the round trip after the membership changes, the
 // first that knows which rows they moved. A row whose memberships none of
 // its statements moved stays unchanged and is not written.
-func (e executor) relate(ctx context.Context, tx Conn, op backend.Request, req backend.UpdateRequest, plan *sqlplan.Update, sink backend.UpdateSink, violation func(backend.Violation) error) error {
+func (e Executor) relate(ctx context.Context, tx Conn, op backend.Request, req backend.UpdateRequest, plan *sqlplan.Update, sink backend.UpdateSink, violation func(backend.Violation) error) error {
 	changed, unchanged, err := sink.Keys()
 	if err != nil {
 		return err
@@ -463,7 +463,7 @@ func (e executor) relate(ctx context.Context, tx Conn, op backend.Request, req b
 
 // relationSteps are the membership changes for owners, each statement's
 // rows changed counted by counted.
-func (e executor) relationSteps(req backend.UpdateRequest, plan *sqlplan.Update, owners []core.Key, counted func(int64), violation func(backend.Violation) error) ([]Step, error) {
+func (e Executor) relationSteps(req backend.UpdateRequest, plan *sqlplan.Update, owners []core.Key, counted func(int64), violation func(backend.Violation) error) ([]Step, error) {
 	relations, err := sqlplan.Relations(e.dialect, req, plan, owners)
 	if err != nil {
 		return nil, err
@@ -477,7 +477,7 @@ func (e executor) relationSteps(req backend.UpdateRequest, plan *sqlplan.Update,
 
 // rereadSteps read the changed and the unchanged rows again apart, for a
 // resource with computed columns; none for one without.
-func (e executor) rereadSteps(req backend.UpdateRequest, plan *sqlplan.Update, changed, unchanged []core.Key, sink backend.UpdateSink) ([]Step, error) {
+func (e Executor) rereadSteps(req backend.UpdateRequest, plan *sqlplan.Update, changed, unchanged []core.Key, sink backend.UpdateSink) ([]Step, error) {
 	rereadChanged, err := sqlplan.Reread(e.dialect, req, plan, changed)
 	if err != nil {
 		return nil, err
@@ -501,7 +501,7 @@ func (e executor) rereadSteps(req backend.UpdateRequest, plan *sqlplan.Update, c
 // and each chunk's rows must be exactly its keys (backend.BatchSink.Check),
 // or nothing is written; every Owner then goes. A batch of no rows sends
 // nothing.
-func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchRequest, sink backend.BatchSink) error {
+func (e Executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchRequest, sink backend.BatchSink) error {
 	plan, err := sqlplan.CompileBatch(e.dialect, req)
 	if err != nil || len(plan.Chunks) == 0 {
 		return err
@@ -509,7 +509,7 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 	op := e.request(req.Resource.Table, core.OperationUpdateBatch)
 	// A chunk's rows are in key order, not the batch's, so no violation
 	// names its row.
-	violation := e.violation(req.Resource, -1)
+	violation := e.violation(req.Resource, req.KeyConstraint, -1)
 	transactErr := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
 		if op.Attempt > 1 {
 			sink.Reset()
@@ -568,7 +568,7 @@ func (e executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 // unless every row is read back (backend.InsertSink.Admitted); otherwise
 // for a resource whose computed columns may read the pairs. An insert of
 // no rows sends nothing.
-func (e executor) Insert(ctx context.Context, req backend.InsertRequest, sink backend.InsertSink) error {
+func (e Executor) Insert(ctx context.Context, req backend.InsertRequest, sink backend.InsertSink) error {
 	if len(req.Rows) == 0 {
 		return nil
 	}
@@ -588,7 +588,7 @@ func (e executor) Insert(ctx context.Context, req backend.InsertRequest, sink ba
 			insertedErr := sink.Inserted(first, rows)
 			return insertedErr
 		})
-		steps[i].Violation = e.violation(req.Resource, index)
+		steps[i].Violation = e.violation(req.Resource, req.KeyConstraint, index)
 	}
 	transactErr := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
 		if op.Attempt > 1 {
@@ -622,7 +622,7 @@ func (e executor) Insert(ctx context.Context, req backend.InsertRequest, sink ba
 // alone when it skips conflicts (backend.InsertRequest.SkipConflicts). An
 // insert with neither pairs nor a policy sends nothing more, and asks its
 // sink for no key.
-func (e executor) afterInsertSteps(req backend.InsertRequest, sink backend.InsertSink) ([]Step, error) {
+func (e Executor) afterInsertSteps(req backend.InsertRequest, sink backend.InsertSink) ([]Step, error) {
 	if !req.HasPairs() && req.Admit == nil {
 		return nil, nil
 	}
@@ -638,7 +638,7 @@ func (e executor) afterInsertSteps(req backend.InsertRequest, sink backend.Inser
 	if err != nil {
 		return nil, err
 	}
-	violation := e.violation(req.Resource, -1)
+	violation := e.violation(req.Resource, req.KeyConstraint, -1)
 	steps := make([]Step, 0, len(relations)+1)
 	for _, stmt := range relations {
 		steps = append(steps, Step{Name: core.StageRelations, SQL: stmt.SQL, Args: stmt.Args, Changed: sink.RelationRows, Violation: violation})
@@ -649,12 +649,20 @@ func (e executor) afterInsertSteps(req backend.InsertRequest, sink backend.Inser
 	return steps, nil
 }
 
-// Atomic runs compose in one transaction, or under a savepoint of the one
-// the executor runs in (Conn.Transact), once per attempt, its requests on
-// the transaction joined (join): each sends its statements there directly,
-// under no savepoint of its own, so the composition costs one transaction's
-// begin and commit whatever its requests.
-func (e executor) Atomic(ctx context.Context, table string, compose func(ctx context.Context, exec backend.Executor) error) error {
+// Atomic runs compose, requests a caller composes from what earlier ones
+// returned, as one write of table's: in one transaction, or under one
+// savepoint of the transaction the executor runs in (Conn.Transact),
+// settled once compose returns. compose runs its requests on exec, the
+// transaction joined (join): each sends its statements there directly,
+// under no savepoint of its own, so the composition costs one
+// transaction's begin and commit whatever its requests. An error compose
+// returns, a request's included, means nothing any of them wrote is kept,
+// unless errors.Is(err, quarry.ErrCommitUnknown). The begin and the
+// settling of the transaction or savepoint are stages of a transaction
+// request of table (core.OperationTransaction). A provider that runs its
+// own transactions again (CockroachDB) runs compose again from the start,
+// exec reporting the attempt (backend.Request.Attempt).
+func (e Executor) Atomic(ctx context.Context, table string, compose func(ctx context.Context, exec Executor) error) error {
 	op := e.request(table, core.OperationTransaction)
 	err := e.conn.Transact(ctx, op, e.settle, func(tx Conn, op backend.Request) error {
 		exec := e.in(join(tx), op.Attempt)
@@ -674,7 +682,7 @@ func (e executor) Atomic(ctx context.Context, table string, compose func(ctx con
 // into the sink's relation rows. A foreign key that restricts the delete
 // is a violation of the resource's (core.ConstraintReference). The sink
 // judges the deleted rows last, and its refusal rolls the delete back.
-func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink backend.DeleteSink) error {
+func (e Executor) Delete(ctx context.Context, req backend.DeleteRequest, sink backend.DeleteSink) error {
 	plan, err := sqlplan.CompileDelete(e.dialect, req)
 	if err != nil {
 		return err
@@ -717,7 +725,7 @@ func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink ba
 			return attemptErr
 		}
 		deleteStep := rowsStep(core.StageDelete, owner, sink.Deleted)
-		deleteStep.Violation = e.violation(req.Resource, -1)
+		deleteStep.Violation = e.violation(req.Resource, req.KeyConstraint, -1)
 		steps = append(steps, deleteStep)
 		attemptErr = tx.Send(ctx, op, steps...)
 		if attemptErr != nil {

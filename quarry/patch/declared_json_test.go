@@ -252,7 +252,7 @@ func TestDeclaredJSONReplacementPreservesCustomCodecs(t *testing.T) {
 						parsed, err = p.Parse([]byte(`[{"op":"replace","path":"/value","value":` + tt.wire + `}]`))
 					}
 					require.NoError(t, err)
-					for _, dialect := range []patch.SQLDialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
+					for _, dialect := range []filter.Dialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
 						plan, err := patch.BuildPatchSQL(parsed, dialect)
 						require.NoError(t, err)
 						require.Len(t, plan.Args, 1)

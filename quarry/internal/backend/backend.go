@@ -1,22 +1,21 @@
-// Package backend is the contract between quarry's root package and the
-// SQL executor its providers share (internal/sqlexec). The root package
-// composes every request (filter.ComposedList for a list; an update's
-// filter, keys, patch and options) over the resource's descriptor
-// (Resource), whose SQL text it renders for the provider's dialect, scans
-// every row into the resource's type and builds every page and result. The
-// executor (Executor) compiles each request to SQL through internal/sqlplan,
-// sends its statements over the transport of the provider's module
-// (quarrysql, quarrypgx, quarrycrdb) and hands every result's rows to a
-// sink the root package implements (ListSink, UpdateSink, BatchSink,
-// InsertSink, DeleteSink, QuerySink), so it never imports the root package.
-// Each request runs as a Request whose stages the executor and the
-// transport report to the observer the provider was opened with
+// Package backend is the contract between quarry's root package and the SQL
+// executor its providers share (internal/sqlexec). The root package composes
+// every request (filter.ComposedList for a list; an update's filter, keys,
+// patch and options) over the resource's descriptor (Resource), whose SQL
+// text it renders for the provider's dialect, scans every row into the
+// resource's type and builds every page and result. The executor
+// (internal/sqlexec.Executor) compiles each request to SQL through
+// internal/sqlplan, sends its statements over the transport of the
+// provider's module (quarrysql, quarrypgx, quarrycrdb) and hands every
+// result's rows to a sink the root package implements (ListSink, UpdateSink,
+// BatchSink, InsertSink, DeleteSink, QuerySink), so it never imports the
+// root package. Each request runs as a Request whose stages the executor and
+// the transport report to the observer the provider was opened with
 // (Observing). The package imports filter, patch and core alone, and is
 // internal so that only quarry's own packages open a provider.
 package backend
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"iter"
@@ -27,47 +26,6 @@ import (
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
-
-// Provider is what a provider package hands the root package
-// (quarry.NewProvider): the provider's name in configuration, the dialect its
-// SQL compiles for, and its database.
-type Provider struct {
-	Name    string
-	Dialect filter.Dialect
-	DB      DB
-	// Reader runs the reads outside a transaction, lists, facets and gets,
-	// on the provider's reader handle (quarrysql.Reader, quarrypgx.Reader,
-	// quarrycrdb.Reader); nil reads them on DB. Everything else, and every
-	// read in a transaction or that asks for the writer (quarry.Primary),
-	// runs on DB.
-	Reader Reader
-	// Catalog reads the database's catalog; nil for a database quarry
-	// reads none of (CatalogReader).
-	Catalog CatalogReader
-	// RequireTenancy refuses every resource built on the provider that
-	// declares neither a tenant column nor rows of no tenant
-	// (quarry.ErrTenancyUndeclared), as each provider package's
-	// RequireTenancy option asks.
-	RequireTenancy bool
-}
-
-// Reader is the part of an Executor that reads: what a provider's reader
-// handle runs (Provider.Reader). Every Executor is one.
-type Reader interface {
-	List(ctx context.Context, req ListRequest, sink ListSink) error
-	// Facets counts the rows the request matches by each facet it names;
-	// nil when it names none.
-	Facets(ctx context.Context, req ListRequest) ([]filter.FacetResult, error)
-}
-
-// Transaction is a transaction a provider package wraps for the root
-// package (quarry.NewTx): the name of the provider it belongs to and the
-// transaction. A resource runs in it once its provider's database joins it
-// (DB.Join).
-type Transaction struct {
-	Provider string
-	Tx       Tx
-}
 
 // Rows are one result's rows as a provider reads them.
 type Rows interface {
@@ -178,7 +136,7 @@ type Violation struct {
 // constraint (Unique) or the key it violates, each found by the database's
 // name for it or, where the database reports columns and no name, by its
 // columns: primary is the database's name of the key's constraint, "" when
-// it is not known, as on a provider whose catalog was not read. A
+// it is not known (UpdateRequest.KeyConstraint). A
 // violation of anything else names what the database reports. index is
 // the row of the write's batch that violated it, -1 when it is not known.
 func (r *Resource) ConstraintError(v Violation, primary string, index int) *core.ConstraintError {
@@ -259,15 +217,6 @@ func (r *Resource) Tables() iter.Seq[string] {
 type Column struct {
 	Name string
 	Type core.TypeInfo
-}
-
-// Declarer is a provider's database that learns the descriptor of each
-// resource bound to its provider (quarry.New, quarry.Definition.Bind,
-// quarry.Model.Bind), as the binding completes: a test that runs a request
-// no resource sends yet runs it against the descriptor the root package
-// built, as a resource would.
-type Declarer interface {
-	Declare(res *Resource)
 }
 
 // SQLResource is the SQL text a resource's descriptor carries, rendered
@@ -408,6 +357,13 @@ type UpdateRequest struct {
 	MaxPairs int
 	// Catalog types the update's statements (ListRequest.Catalog).
 	Catalog core.Catalog
+	// KeyConstraint is the database's name of Resource.Table's key
+	// constraint, as the provider's catalog check found it: a violation the
+	// database names by its constraint and not its columns (PostgreSQL,
+	// CockroachDB) is a violation of the key when it names this one
+	// (Resource.ConstraintError). Empty where no read found one, as under
+	// a provider's SkipCatalogCheck.
+	KeyConstraint string
 	// Operation is the operation the update's stages are reported under:
 	// a replace's (core.OperationReplace), or core.OperationUpdate when it
 	// is empty.
@@ -563,6 +519,8 @@ type UpdateBatchRequest struct {
 	Options       UpdateOptions
 	// Catalog types the batch's statements (ListRequest.Catalog).
 	Catalog core.Catalog
+	// KeyConstraint names the key's constraint (UpdateRequest.KeyConstraint).
+	KeyConstraint string
 }
 
 // BatchRow is one row of an update batch: its key, its column patch, and
@@ -612,6 +570,8 @@ type InsertRequest struct {
 	MaxParameters int
 	// Catalog types the insert's statements (ListRequest.Catalog).
 	Catalog core.Catalog
+	// KeyConstraint names the key's constraint (UpdateRequest.KeyConstraint).
+	KeyConstraint string
 	// SkipConflicts are the columns of the key or of a unique constraint
 	// the resource declares (Resource.Unique), in declared order: a row
 	// whose values of them a row of the table holds is skipped, ON
@@ -746,6 +706,8 @@ type DeleteRequest struct {
 	MaxRows int
 	// Catalog types the delete's statements (ListRequest.Catalog).
 	Catalog core.Catalog
+	// KeyConstraint names the key's constraint (UpdateRequest.KeyConstraint).
+	KeyConstraint string
 	// Pairs are the many-to-many relations whose pairs the delete removes
 	// for the rows it deletes, before it deletes them: those the
 	// resource's patches write (quarry.Writable), in field order. A pair
@@ -889,84 +851,6 @@ type BatchSink interface {
 	// Reset discards every part the sink kept, for an executor that runs
 	// the batch again from its start (UpdateSink.Reset).
 	Reset()
-}
-
-// Executor runs composed requests. A list's or a facets request's reads
-// may run in whatever order and round trips the executor chooses, each in
-// its own snapshot unless it runs in a transaction that holds one. A list
-// that asks for one snapshot (ListRequest.Snapshot) reads every part from
-// one: outside a transaction, in a read of the executor's own that holds
-// one; in a transaction, there when the transaction holds one snapshot for
-// its life, and otherwise it is refused with quarry.ErrSnapshotIsolation
-// before any of its rows reach the sink. An update or a batch runs in one
-// transaction, or under a savepoint of the transaction the executor runs
-// in, settled only once every row has scanned: an error means nothing it
-// wrote is kept, unless errors.Is(err, quarry.ErrCommitUnknown). An insert
-// and a delete run alike. A write the database refuses for violating a
-// constraint fails with a *core.ConstraintError under the failed stage's
-// error (Resource.ConstraintError). Under a
-// savepoint the transaction keeps what it wrote before, unless the
-// database aborted it whole, as CockroachDB's 40001 does once it has read
-// or written.
-type Executor interface {
-	Reader
-	Query(ctx context.Context, req QueryRequest, sink QuerySink) error
-	Update(ctx context.Context, req UpdateRequest, sink UpdateSink) error
-	UpdateBatch(ctx context.Context, req UpdateBatchRequest, sink BatchSink) error
-	// Insert inserts the request's rows; a request of no rows writes
-	// nothing.
-	Insert(ctx context.Context, req InsertRequest, sink InsertSink) error
-	Delete(ctx context.Context, req DeleteRequest, sink DeleteSink) error
-	// Atomic runs compose, requests a caller composes from what earlier
-	// ones returned, as one write of table's: in one transaction, or under
-	// one savepoint of the transaction the executor runs in, settled once
-	// compose returns. compose runs its requests on exec, which runs each
-	// in that transaction directly, under no savepoint of its own: an error
-	// compose returns, a request's included, means nothing any of them
-	// wrote is kept, unless errors.Is(err, quarry.ErrCommitUnknown). The
-	// begin and the settling of the transaction or savepoint are stages of
-	// a transaction request of table (core.OperationTransaction). A
-	// provider that runs its own transactions again (CockroachDB) runs
-	// compose again from the start, exec reporting the attempt
-	// (Request.Attempt).
-	Atomic(ctx context.Context, table string, compose func(ctx context.Context, exec Executor) error) error
-}
-
-// DB is a provider's database, which runs requests outside a transaction.
-type DB interface {
-	Executor
-	// Begin begins a transaction the caller settles (quarry.Provider.Begin),
-	// the attempt-th run of an application's transaction (Attempts; 1 for
-	// one that never runs again): its begin, commit and rollback, and every
-	// request in it (Join), report that attempt (Request.Attempt). The
-	// transaction is not bound to ctx's cancellation: it lasts until Commit
-	// or Rollback. A failure names the stage it failed at
-	// (quarry.StatementFailed): the begin, or PostgreSQL's acquire.
-	Begin(ctx context.Context, attempt int) (Tx, error)
-	// Attempts runs attempt, an application's transaction from its Begin
-	// to its end (quarry.Provider.Transact), again while attempt says
-	// another run may pass, under the policy the database runs its own
-	// transactions again by (CockroachDB's retry policy), each run handed
-	// its number from 1; a database with none runs it once.
-	Attempts(ctx context.Context, attempt func(n int) (again bool, err error)) error
-	// Join is the executor that runs requests in tx, a transaction Begin
-	// began or a provider package wrapped (Transaction), configured as the
-	// database is: a resource in a transaction (quarry.Resource.In) runs as
-	// its provider runs, whichever of the provider's transactions it is.
-	Join(tx Tx) (Executor, error)
-}
-
-// Tx is a transaction a caller holds and settles. Requests run in it
-// through the executor its provider's database joins to it (DB.Join),
-// configured as that database is. Rollback of a transaction already
-// settled does nothing and returns nil. Commit's and Rollback's errors are
-// the causes, the commit's or the rollback's stage's end, which quarry.Tx
-// names (quarry.StatementFailed): sqlexec, which reports those stages for
-// the SQL providers, cannot. A COMMIT whose outcome is unknown wraps
-// quarry.ErrCommitUnknown.
-type Tx interface {
-	Commit(ctx context.Context) error
-	Rollback(ctx context.Context) error
 }
 
 // Compose is p composed under o's writes beyond the patch: the sets, the

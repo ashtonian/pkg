@@ -75,9 +75,9 @@ var operatorDefs = func() map[FilterOperator]operatorDef {
 	return m
 }()
 
-// ParseOperator returns the operator a JSON grammar key names ("$gte"),
+// parseOperator returns the operator a JSON grammar key names ("$gte"),
 // logical operators and relation predicates included.
-func ParseOperator(key string) (FilterOperator, bool) {
+func parseOperator(key string) (FilterOperator, bool) {
 	name, ok := strings.CutPrefix(key, "$")
 	if !ok {
 		return "", false
@@ -86,7 +86,7 @@ func ParseOperator(key string) (FilterOperator, bool) {
 	return d.op, ok
 }
 
-// OperatorKeys are the keys ParseOperator reads, each "$" and an
+// OperatorKeys are the operator keys of the JSON grammar, each "$" and an
 // operator's name, logical and relation operators included, in the
 // operator table's order. An object holding one is an operator object,
 // never a document a JSON field equals.
@@ -121,11 +121,11 @@ func Operators() []FilterOperator {
 	return operators
 }
 
-// IsValidOperator reports whether op is an operator a field may declare
+// isValidOperator reports whether op is an operator a field may declare
 // (Operators); whether it applies to a given field depends on its type.
-func IsValidOperator(op FilterOperator) bool {
-	isValidOperator := slices.Contains(fieldOperators, op)
-	return isValidOperator
+func isValidOperator(op FilterOperator) bool {
+	valid := slices.Contains(fieldOperators, op)
+	return valid
 }
 
 // querySuffixes are the flat query-parameter suffixes, longest first, so a
@@ -154,7 +154,7 @@ func parseOperatorList(names []string) ([]FilterOperator, error) {
 			continue
 		}
 		op := FilterOperator(name)
-		if !IsValidOperator(op) {
+		if !isValidOperator(op) {
 			err := fmt.Errorf("unknown filter operator %q", name)
 			return nil, err
 		}

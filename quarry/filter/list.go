@@ -689,7 +689,7 @@ func (c *ComposedList) Compile(d Dialect) (*ListResult, error) {
 			return nil, err
 		}
 	}
-	popWhere, popArgs, err := AndSearch(search, d, population.Where, population.Args, 0, c.search)
+	popWhere, popArgs, err := andSearch(search, d, population.Where, population.Args, 0, c.search)
 	if err != nil {
 		return nil, err
 	}

@@ -479,7 +479,7 @@ func Example_patches() {
 		panic(err)
 	}
 	fmt.Println(mergeBody)
-	for _, d := range []patch.SQLDialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
+	for _, d := range []filter.Dialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
 		set, buildErr := patch.BuildPatchSQL(merge, d)
 		if buildErr != nil {
 			panic(buildErr)

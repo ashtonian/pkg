@@ -17,6 +17,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
 )
 
 // checkedItem is a row of the items table checkingProvider's reads find.
@@ -45,7 +46,7 @@ type scriptedReader struct {
 	unenforced bool
 }
 
-func (s *scriptedReader) ReadCatalog(ctx context.Context, _ string, tables []string) (backend.CatalogRead, error) {
+func (s *scriptedReader) ReadCatalog(ctx context.Context, _ backend.Request, tables []string) (backend.CatalogRead, error) {
 	s.mu.Lock()
 	s.reads++
 	n := s.reads
@@ -67,17 +68,16 @@ func (s *scriptedReader) ReadCatalog(ctx context.Context, _ string, tables []str
 
 // checkedItems is the items resource on a PostgreSQL provider whose
 // catalog reader is reader.
-func checkedItems(t *testing.T, reader backend.CatalogReader) *Resource[checkedItem] {
+func checkedItems(t *testing.T, reader sqlexec.Catalog) *Resource[checkedItem] {
 	t.Helper()
-	items := checkedItemsIn(t, reader, "postgres", filter.PostgresDialect{})
+	items := checkedItemsIn(t, sqlexec.Config{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
 	return items
 }
 
-// checkedItemsIn is the items resource on the provider name, of dialect,
-// whose catalog reader is reader.
-func checkedItemsIn(t *testing.T, reader backend.CatalogReader, name string, dialect filter.Dialect) *Resource[checkedItem] {
+// checkedItemsIn is the items resource on the provider cfg describes.
+func checkedItemsIn(t *testing.T, cfg sqlexec.Config) *Resource[checkedItem] {
 	t.Helper()
-	p := newTestProvider(t, backend.Provider{Name: name, Dialect: dialect, Catalog: reader})
+	p := newTestProvider(t, cfg)
 	items, err := New[checkedItem](p, "items")
 	require.NoError(t, err)
 	return items
@@ -163,15 +163,12 @@ func TestCheck_AReadOutlivesTheCallerThatStartedIt(t *testing.T) {
 	})
 }
 
-// observedReader reads the catalog as a SQL provider does: each read a
-// request of operation check, its catalog stage reported to the observer
-// observing holds, finding the tables heldCatalog holds.
-type observedReader struct {
-	observing *backend.Observing
-}
+// observedReader reads the catalog as a SQL provider does: its catalog
+// stage a stage of the read's request, reported to the provider's
+// observer, finding the tables heldCatalog holds.
+type observedReader struct{}
 
-func (r observedReader) ReadCatalog(ctx context.Context, table string, tables []string) (backend.CatalogRead, error) {
-	op := r.observing.Request(table, core.OperationCheck)
+func (observedReader) ReadCatalog(ctx context.Context, op backend.Request, tables []string) (backend.CatalogRead, error) {
 	var read backend.CatalogRead
 	err := op.Run(ctx, core.StageCatalog, func(context.Context) error {
 		read = backend.CatalogRead{Columns: heldCatalog(tables...)}
@@ -234,8 +231,7 @@ func TestCheck_APanicNoCallerTakesReachesTheNextCaller(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				errObserverPanicked := errors.New("an observer that panics")
 				observer := &panicsAtCheck{at: tt.at, release: make(chan struct{}), value: errObserverPanicked}
-				reader := observedReader{observing: backend.NewObserving(tt.provider, observer)}
-				items := checkedItemsIn(t, reader, tt.provider, tt.dialect)
+				items := checkedItemsIn(t, sqlexec.Config{Name: tt.provider, Dialect: tt.dialect, Catalog: observedReader{}, Observer: observer})
 				if tt.at > 1 {
 					require.NoError(t, items.core.ready(t.Context(), Scope{}))
 				}
@@ -416,7 +412,7 @@ func TestCheck_ALookupTableIsReadOnDemandOnceAndKept(t *testing.T) {
 			columns := heldCatalog(tables...)
 			return columns, nil
 		}}
-		items := checkedItemsIn(t, reader, "cockroachdb", filter.CockroachDialect{})
+		items := checkedItemsIn(t, sqlexec.Config{Name: "cockroachdb", Dialect: filter.CockroachDialect{}, Catalog: reader})
 		require.NoError(t, items.core.ready(t.Context(), Scope{}))
 		starting, cancel := context.WithCancel(context.WithValue(t.Context(), traceKey{}, "trace-1"))
 		var started error
@@ -465,7 +461,7 @@ func TestCheck_ALookupTableNotFoundIsReadAgain(t *testing.T) {
 		columns := heldCatalog(tables...)
 		return columns, nil
 	}}
-	items := checkedItemsIn(t, reader, "cockroachdb", filter.CockroachDialect{})
+	items := checkedItemsIn(t, sqlexec.Config{Name: "cockroachdb", Dialect: filter.CockroachDialect{}, Catalog: reader})
 	require.NoError(t, items.core.ready(t.Context(), Scope{}))
 
 	err := items.core.ready(t.Context(), lookingUp("grants"))
@@ -587,7 +583,7 @@ func TestCheck_JudgesDeleteRules(t *testing.T) {
 			if !tt.unread {
 				reader.unique = map[string]backend.TableConstraints{"kids": {Foreign: tt.foreign}}
 			}
-			p := newTestProvider(t, backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
+			p := newTestProvider(t, sqlexec.Config{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
 			owners, err := Define[ruleOwner]("owners", PrimaryKey("region", "id"))
 			require.NoError(t, err)
 			kids, err := Define[ruleKid]("kids")
@@ -694,7 +690,7 @@ func TestCheck_JudgesReferences(t *testing.T) {
 			if !tt.unread {
 				reader.unique = map[string]backend.TableConstraints{"kids": {Foreign: tt.foreign}}
 			}
-			p := newTestProvider(t, backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
+			p := newTestProvider(t, sqlexec.Config{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
 			owners, err := Define[refOwner]("owners", TenantColumn("tenant_id"))
 			require.NoError(t, err)
 			kids, err := Define[refKid]("kids", TenantColumn("tenant_id"))
@@ -809,7 +805,7 @@ func TestCheck_JudgesDeclaredUniques(t *testing.T) {
 			if !tt.unread {
 				reader.unique = map[string]backend.TableConstraints{"items": {Unique: tt.indexes}}
 			}
-			p := newTestProvider(t, backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
+			p := newTestProvider(t, sqlexec.Config{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
 			_, err := New[uniqueChecked](p, "items", tt.declared...)
 			require.NoError(t, err)
 
@@ -825,4 +821,33 @@ func TestCheck_JudgesDeclaredUniques(t *testing.T) {
 			assert.Equal(t, "items", declaration.Table)
 		})
 	}
+}
+
+// A refusal is the resource's verdict for its life: Check returns it, and
+// so do every later Check and every request of the resource, none of which
+// reads the catalog again. What a refusal says is the judging's
+// (verdict_internal_test.go).
+func TestCheck_ARefusalIsKeptForTheResourcesLife(t *testing.T) {
+	text := core.CatalogColumn{Type: "text", Base: "text"}
+	reader := &scriptedReader{
+		read: func(context.Context, int, []string) (core.Catalog, error) {
+			held := core.Catalog{"items": {"id": text, "sku": text, "name": text}}
+			return held, nil
+		},
+		unique: map[string]backend.TableConstraints{"items": {}},
+	}
+	p := newTestProvider(t, sqlexec.Config{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
+	items, err := New[uniqueChecked](p, "items", Unique("items_sku", "sku"))
+	require.NoError(t, err)
+	want := `quarry: items: declares Unique("items_sku", "sku"), which table items does not hold: it holds no unique index`
+
+	err = p.Check(t.Context())
+	require.EqualError(t, err, want)
+	_, ok := errors.AsType[*DeclarationError](err)
+	assert.True(t, ok, "%v", err)
+	err = p.Check(t.Context())
+	require.EqualError(t, err, want)
+	err = items.core.checked(t.Context())
+	require.EqualError(t, err, want)
+	assert.Equal(t, 1, reader.reads, "the refusal's read is the only one")
 }

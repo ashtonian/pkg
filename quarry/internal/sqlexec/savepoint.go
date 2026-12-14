@@ -21,7 +21,7 @@ type Savepoint struct {
 	// transaction the database aborted); nil leaves the failure as it is.
 	Classify func(error) error
 	// Failed reports a stage's failure as the transport reports every
-	// statement's (quarry.StatementFailed), nil for a nil err.
+	// statement's (backend.StatementFailed), nil for a nil err.
 	Failed func(table string, stage core.StageName, relation string, err error) error
 }
 

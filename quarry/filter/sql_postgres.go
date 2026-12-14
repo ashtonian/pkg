@@ -26,6 +26,12 @@ import (
 // containment, which a GIN index serves member by member
 // (TwoValuedCondition): 0 is DefaultContainmentMaxValues, and a negative
 // value compares no set by containment.
+//
+// Its exported write methods (AssignedParam, MergePatch, InsertRows and
+// the rest) are provider plumbing for the internal write contract
+// (internal/sqlwrite), exported because Go needs exported names to
+// satisfy an interface declared in another package; they stay outside
+// Dialect's contract and carry no compatibility promise.
 type PostgresDialect struct {
 	dialect.Postgres
 	Collation            PostgresCollation
@@ -655,7 +661,7 @@ func pgGeoCondition(d postgresFamily, field *FieldSchema, op FilterOperator, val
 		if op != OpNear {
 			break
 		}
-		meters, err := ParseDistance(v.Distance)
+		meters, err := parseDistance(v.Distance)
 		if err != nil {
 			return "", err
 		}

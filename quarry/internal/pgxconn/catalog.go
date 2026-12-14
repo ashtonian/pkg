@@ -136,12 +136,10 @@ func deleteAction(code string) string {
 // constraint check (Config.SkipConstraints): a statement of each, sent
 // together in one batch as any other statements are, its acquire
 // included, the stages core.StageCatalog and core.StageConstraints of op,
-// and bounded by the catalog timeout, a deadline of its own: ctx carries
-// no cancellation (sqlexec.Catalog). Every table the read finds has
-// constraints, none where it has no unique index or foreign key.
+// within ctx's deadline, the catalog timeout (sqlexec.Catalog). Every
+// table the read finds has constraints, none where it has no unique index
+// or foreign key.
 func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string) (backend.CatalogRead, error) {
-	ctx, cancel := context.WithTimeout(ctx, d.cfg.CatalogTimeout)
-	defer cancel()
 	read := backend.CatalogRead{Columns: core.Catalog{}}
 	args := []any{tables, quotedTables(tables)}
 	readColumns := func(rows backend.Rows) error {

@@ -45,8 +45,8 @@ func (d *discard) WriteString(s string) (int, error) {
 }
 func (d *discard) WriteHeader(int) {}
 
-// BenchmarkSendPage sends a 100-item page of eight members as a list
-// answers it.
+// BenchmarkSendPage sends a 100-item page of eight members with the
+// header fields a list answers it with.
 func BenchmarkSendPage(b *testing.B) {
 	created := time.Date(2026, 11, 23, 8, 0, 0, 0, time.UTC)
 	page := &filter.Page[benchDevice]{PageInfo: filter.PageInfo{HasNextPage: true, EndCursor: "gqFnzgAAAAOhcIGhZpKDoW6kbmFtZQ"}}
@@ -62,7 +62,7 @@ func BenchmarkSendPage(b *testing.B) {
 		b.Fatal(err)
 	}
 	r := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/devices", nil)
-	res := exchange.Listed(exchange.Request{Method: "GET"}, page)
+	res := exchange.Response{Status: http.StatusOK, Header: exchange.ResponseHeader{Vary: []string{"Prefer"}}, Body: page}
 	w := &discard{header: http.Header{}}
 	b.ReportAllocs()
 	for b.Loop() {

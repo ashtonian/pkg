@@ -23,9 +23,10 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/filter/filtertest"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
+	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
+	"github.com/ashtonian/pkg/quarry/internal/sqlwrite"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -53,18 +54,17 @@ func kinds() []Kind {
 // Engine is a database a provider package runs the corpus on: what kind of
 // database it is, and how a case opens one. The corpus imports no provider
 // and no driver; the provider's TestCorpus supplies the functions, Open and
-// CallerTx among them. A provider is opened as
-// its backend (backend.Provider), which the corpus builds the provider its
-// resources run on from (quarry.NewProvider), as the provider package's
-// own constructor does, so a case can run a request through the executor
-// itself (seam).
+// CallerTx among them. A provider is opened as its parts
+// (sqlexec.Config), which the corpus builds the provider its resources run
+// on from (quarry.NewProvider), as the provider package's own constructor
+// does, so a case can run a request through the executor itself (seam).
 type Engine struct {
 	Kind Kind
-	// Open opens a fresh database for one case, as v asks: the backend of
+	// Open opens a fresh database for one case, as v asks: the parts of
 	// the provider resources run on there, and a handle on the same
 	// database for the case's own statements. A variant the engine cannot
 	// honor fails t.
-	Open func(t testing.TB, v Variant) (backend.Provider, *sql.DB)
+	Open func(t testing.TB, v Variant) (sqlexec.Config, *sql.DB)
 	// CallerTx runs fn in a transaction of the application's own begun on
 	// conn, as the provider takes one (quarrysql.Tx, quarrypgx.Tx), whose
 	// statements are reported to dbtest.OnStatement's hook. query reads the
@@ -141,12 +141,9 @@ type sqlStateError interface {
 	SQLState() string
 }
 
-// sqlDialect compiles for a backend and writes a value as its provider
-// binds it.
-type sqlDialect interface {
-	filter.Dialect
-	MarshalValue(value any, t core.TypeInfo) (any, error)
-}
+// sqlDialect compiles a backend's reads and its writes, patches and
+// inserts among them, and binds a value as its provider does.
+type sqlDialect = sqlwrite.Dialect
 
 // sqlBackend is one database every family runs on: the engine that opens
 // it, the dialect that compiles for it, what a case asks of it, and how a

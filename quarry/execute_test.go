@@ -13,38 +13,9 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/exchange"
 	"github.com/ashtonian/pkg/quarry/filter"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/providertest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
-
-// A statement's failure names its resource's table once, and its stage
-// with the relation an include reads; a transaction's own statement names
-// no table.
-func TestStatementFailed(t *testing.T) {
-	cause := assert.AnError
-	for _, tc := range []struct {
-		name, table string
-		stage       quarry.StageName
-		relation    string
-		statement   string
-		want        string
-	}{
-		{"a resource's include", "widgets", quarry.StageInclude, "tags", "include tags", "quarry: widgets: include tags: " + cause.Error()},
-		{"a resource's page", "widgets", quarry.StagePage, "", "page", "quarry: widgets: page: " + cause.Error()},
-		{"a transaction's own statement", "", quarry.StageCommit, "", "commit", "commit: " + cause.Error()},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require.NoError(t, quarry.StatementFailed(tc.table, tc.stage, tc.relation, nil))
-			err := quarry.StatementFailed(tc.table, tc.stage, tc.relation, cause)
-			require.ErrorIs(t, err, cause)
-			require.EqualError(t, err, tc.want)
-			failed, ok := errors.AsType[*quarry.StatementError](err)
-			require.True(t, ok)
-			assert.Equal(t, tc.table, failed.Table)
-			assert.Equal(t, tc.statement, failed.Statement)
-		})
-	}
-}
 
 // A resource scoped to a wrapped transaction of its kind of provider is on
 // its provider and is a view; one of another kind of provider, or none, is
@@ -55,18 +26,18 @@ func TestIn_RefusesATransactionOfAnotherKind(t *testing.T) {
 	r := quarrytest.ExecItems(onSQLite)
 	assert.Same(t, onSQLite, r.Provider())
 
-	scoped, err := r.In(quarry.NewTx(backend.Transaction{Provider: "sqlite"}))
+	scoped, err := r.In(providertest.Tx(filter.SQLiteDialect{}))
 	require.NoError(t, err)
 	assert.Same(t, onSQLite, scoped.Provider())
 
-	_, err = r.In(quarry.NewTx(backend.Transaction{Provider: "postgres"}))
+	_, err = r.In(providertest.Tx(filter.PostgresDialect{}))
 	require.ErrorIs(t, err, quarry.ErrProviderMismatch)
 	require.ErrorContains(t, err, "quarry: exec_items: postgres transaction for a resource on sqlite")
 	_, err = r.In(nil)
 	require.ErrorContains(t, err, "quarry: exec_items: nil transaction")
 
 	devices := quarry.MustNew[quarrytest.UntenantedDevice](onPostgres, "devices")
-	_, err = devices.In(quarry.NewTx(backend.Transaction{Provider: "sqlite"}))
+	_, err = devices.In(providertest.Tx(filter.SQLiteDialect{}))
 	require.ErrorIs(t, err, quarry.ErrProviderMismatch)
 	require.ErrorContains(t, err, "quarry: devices: sqlite transaction for a resource on postgres")
 }

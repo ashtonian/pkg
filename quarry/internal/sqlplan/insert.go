@@ -8,6 +8,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/sqlwrite"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -27,18 +28,22 @@ type InsertChunk struct {
 
 // CompileInsert compiles req for d: INSERT INTO the table (req.Columns,
 // then the req.Stamps columns), the rows as the dialect reads them back
-// (filter.Dialect.InsertRows), each stamped by the stamps' expressions,
+// (sqlwrite.Dialect.InsertRows), each stamped by the stamps' expressions,
 // then, for an insert that skips conflicts (req.SkipConflicts), ON
 // CONFLICT (its columns) DO NOTHING, RETURNING the resource's Columns. Rows are chunked so that no statement
 // binds more than req.MaxParameters parameters (the dialect's budget when
 // zero): on PostgreSQL and CockroachDB a chunk binds one document, so
 // every row is one statement. Where the database fills the keys
 // (backend.InsertRequest.DatabaseKeys) on a database whose RETURNING keeps
-// no order (filter.Dialect.ReturnsInsertOrder), each row is a statement of
+// no order (sqlwrite.Dialect.ReturnsInsertOrder), each row is a statement of
 // its own, so its returned row is told apart by the statement it is.
 func CompileInsert(untyped filter.Dialect, req backend.InsertRequest) (*Insert, error) {
 	res := req.Resource
-	d, err := Typed(untyped, req.Catalog, res)
+	typed, err := Typed(untyped, req.Catalog, res)
+	if err != nil {
+		return nil, err
+	}
+	d, err := sqlwrite.Of(typed)
 	if err != nil {
 		return nil, err
 	}
@@ -223,9 +228,9 @@ func RereadInserted(untyped filter.Dialect, req backend.InsertRequest, owners []
 
 // chunkRows is how many of the next left rows one statement inserts: one
 // when each row is a statement of its own, otherwise as many as bind no
-// more than budget parameters of columns columns each (filter.Dialect.InsertParams),
+// more than budget parameters of columns columns each (sqlwrite.Dialect.InsertParams),
 // none when not even one fits.
-func chunkRows(d filter.Dialect, columns, left, budget int, perRow bool) int {
+func chunkRows(d sqlwrite.Dialect, columns, left, budget int, perRow bool) int {
 	if perRow {
 		left = 1
 	}

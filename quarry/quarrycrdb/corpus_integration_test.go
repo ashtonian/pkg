@@ -17,9 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry/core"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/corpus"
 	"github.com/ashtonian/pkg/quarry/internal/pgxconn/pgxtest"
+	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb/internal/crdbtest"
 )
@@ -113,10 +113,10 @@ func readOnlyPool(t testing.TB, config *pgxpool.Config) *pgxpool.Pool {
 
 // openCorpusDB opens a fresh schema of the CockroachDB test server, on a
 // pool of up to v's connections, each starting with v's session parameters,
-// and the backend of the provider on it with v's settings. CockroachDB's
+// and the parts of the provider on it (sqlexec.Config) with v's settings. CockroachDB's
 // spatial functions are built in, so a PostGIS case runs on the same
 // server.
-func openCorpusDB(t testing.TB, v corpus.Variant) (backend.Provider, *sql.DB) {
+func openCorpusDB(t testing.TB, v corpus.Variant) (sqlexec.Config, *sql.DB) {
 	t.Helper()
 	config := crdbtest.PoolConfig(t)
 	if v.QueryExecMode != "" {

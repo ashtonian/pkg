@@ -169,7 +169,7 @@ type UpdatePlan struct {
 // when none returned a row, as the update then writes nothing. A plan with
 // neither takes no keys and refuses them.
 func (p *UpdatePlan) Owner(locked []Key) (*Statement, error) {
-	stmt, err := p.bound(p.compiled.Owner, locked)
+	stmt, err := boundStatement(p.compiled.Owner, locked, p.ownerKeys)
 	return stmt, err
 }
 
@@ -185,7 +185,7 @@ func (p *UpdatePlan) Conflict(locked []Key) (*Statement, error) {
 	if p.compiled.Conflict == nil {
 		return nil, nil
 	}
-	stmt, err := p.bound(*p.compiled.Conflict, locked)
+	stmt, err := boundStatement(*p.compiled.Conflict, locked, p.ownerKeys)
 	return stmt, err
 }
 
@@ -194,13 +194,6 @@ func (p *UpdatePlan) Conflict(locked []Key) (*Statement, error) {
 func (p *UpdatePlan) HasConflict() bool {
 	hasConflict := p.compiled.Conflict != nil
 	return hasConflict
-}
-
-// bound is b rendered for the plan's locked keys (sqlplan.Bound.For):
-// nil for a Keyed statement without them, which writes nothing.
-func (p *UpdatePlan) bound(b sqlplan.Bound, locked []Key) (*Statement, error) {
-	stmt, err := boundStatement(b, locked, p.ownerKeys)
-	return stmt, err
 }
 
 // boundStatement is b rendered for locked, normalized by normalize: nil for
@@ -220,14 +213,6 @@ func boundStatement(b sqlplan.Bound, locked []Key, normalize func([]Key) ([]core
 	}
 	stmt := new(Statement(rendered))
 	return stmt, nil
-}
-
-// conflictError is the failure of an update whose Conflict statement
-// returned op: that operation's E2077, as ApplyValidatedPatch reports an
-// operation that does not apply.
-func (p *UpdatePlan) conflictError(op int64) error {
-	err := p.compiled.ConflictError(op)
-	return err
 }
 
 // HasRelations reports whether the patch changes relation memberships,
@@ -446,7 +431,7 @@ func (r *resourceCore) composeUpdateOf(p *patch.ParsedPatch, keys []Key, targetF
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	req := backend.UpdateRequest{Resource: r.desc, Where: where, Keys: keys, Relations: scope.relations(), Patch: p, Options: options, MaxRows: maxRows, Catalog: r.provider.typing()}
+	req := backend.UpdateRequest{Resource: r.desc, Where: where, Keys: keys, Relations: scope.relations(), Patch: p, Options: options, MaxRows: maxRows, Catalog: r.provider.typing(), KeyConstraint: r.provider.keyConstraint(r.table)}
 	return req, nil
 }
 
@@ -694,15 +679,6 @@ type UpdateBatchChunk struct {
 	Keys    []Key
 	Current Statement
 	Owner   *Statement
-
-	key keyColumns
-}
-
-// checkCurrent verifies the keys of the rows Current returned (Key) against
-// the chunk's Keys (keyColumns.checkTargets).
-func (c UpdateBatchChunk) checkCurrent(keys []Key) error {
-	err := c.key.checkTargets(c.Keys, keys)
-	return err
 }
 
 // checkTargets verifies keys, those of the rows a batch part read as its
@@ -749,10 +725,9 @@ func (a *resourceAPI) BuildUpdateBatch(rows []RowUpdate, scope Scope, opts ...Up
 	if err != nil {
 		return nil, err
 	}
-	key := r.keyColumns()
 	plan := &UpdateBatchPlan{Chunks: make([]UpdateBatchChunk, len(compiled.Chunks)), table: r.table}
 	for i, chunk := range compiled.Chunks {
-		plan.Chunks[i] = UpdateBatchChunk{Keys: chunk.Keys, Current: Statement(chunk.Current), Owner: (*Statement)(chunk.Owner), key: key}
+		plan.Chunks[i] = UpdateBatchChunk{Keys: chunk.Keys, Current: Statement(chunk.Current), Owner: (*Statement)(chunk.Owner)}
 	}
 	return plan, nil
 }
@@ -838,7 +813,7 @@ func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, opts []Update
 		}
 		batch[i] = backend.BatchRow{Key: row.Key, Patch: row.Patch, Where: where}
 	}
-	req := backend.UpdateBatchRequest{Resource: r.desc, Rows: batch, Relations: common.relations(), MaxParameters: limits.MaxParameters, Options: options, Catalog: r.provider.typing()}
+	req := backend.UpdateBatchRequest{Resource: r.desc, Rows: batch, Relations: common.relations(), MaxParameters: limits.MaxParameters, Options: options, Catalog: r.provider.typing(), KeyConstraint: r.provider.keyConstraint(r.table)}
 	return req, nil
 }
 

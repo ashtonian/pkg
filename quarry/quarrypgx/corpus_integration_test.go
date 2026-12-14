@@ -14,9 +14,9 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/stretchr/testify/require"
 
-	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/corpus"
 	"github.com/ashtonian/pkg/quarry/internal/pgxconn/pgxtest"
+	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
 	"github.com/ashtonian/pkg/quarry/quarrypgx"
 	"github.com/ashtonian/pkg/quarry/quarrypgx/internal/pgtest"
 )
@@ -56,9 +56,9 @@ func readOnlyPool(t testing.TB, config *pgxpool.Config) *pgxpool.Pool {
 
 // openCorpusDB opens a fresh schema of the PostgreSQL test server, or of the
 // PostGIS one, on a pool of up to v's connections, each starting with v's
-// session parameters, and the backend of the provider on it with v's
+// session parameters, and the parts of the provider on it (sqlexec.Config) with v's
 // settings.
-func openCorpusDB(t testing.TB, v corpus.Variant) (backend.Provider, *sql.DB) {
+func openCorpusDB(t testing.TB, v corpus.Variant) (sqlexec.Config, *sql.DB) {
 	t.Helper()
 	var config *pgxpool.Config
 	if v.PostGIS {

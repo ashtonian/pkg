@@ -1,7 +1,6 @@
 package filter
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"iter"
@@ -21,13 +20,15 @@ import (
 // renumber of `$1` never substring-corrupts a multi-digit `$10` / `$11`.
 var rawPlaceholderRe = regexp.MustCompile(`\$(\d+)`)
 
-// Dialect generates database-specific SQL: every piece of SQL quarry writes
-// whose form differs between databases is one of its methods, for filters,
-// lists, facets and includes here, for patches (the methods
-// patch.SQLDialect and patch.RelationDialect name), and for a row scan
-// (StoresAsText). Nothing chooses SQL by which dialect it has, so a SQL
-// provider is one type implementing Dialect; PostgresDialect,
-// CockroachDialect and SQLiteDialect are the three there are.
+// Dialect generates database-specific SQL: every piece of SQL whose form
+// differs between databases is a method of the dialect. Dialect's own
+// methods render filters, lists, facets and includes, and say what a row
+// scan decodes (StoresAsText). Each dialect also renders the SQL a write
+// needs, through methods only quarry's own packages consume, which is why
+// patch.BuildPatchSQL and the relation renderers take a Dialect. Nothing
+// chooses SQL by which dialect it has, so a SQL provider is one type;
+// PostgresDialect, CockroachDialect and SQLiteDialect are the three there
+// are.
 type Dialect interface {
 	dialect.Dialect
 
@@ -291,43 +292,6 @@ type Dialect interface {
 	search(schema *SearchSchema, query string, startIdx int) (*searchCondition, error)
 	// languageSearch reports whether search renders SearchModeLanguage.
 	languageSearch() bool
-
-	// The SQL a patch writes, documented method by method where patch
-	// consumes it (patch.SQLDialect, patch.RelationDialect): a value
-	// written whole as its column takes it, a changed column's condition,
-	// written whole or by its members, an RFC 7396 merge, a native array
-	// append, a JSON document member's read, set, removal and
-	// preconditions, a monotonic stamp, and the rows a pair table's
-	// insert reads when no target table holds its values.
-	AssignedParam(table, column, param string) (string, error)
-	ChangedCondition(column, expr string, t core.TypeInfo) (string, error)
-	ChangedDocumentCondition(column, doc string) (string, error)
-	MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error)
-	ArrayAppend(table, column, array string, element any, t core.TypeInfo, bind func(any) string) (string, error)
-	MemberDocument(expr string) (string, error)
-	SetMember(doc string, member []string, value json.RawMessage, bind func(any) string) (string, error)
-	RemoveMember(doc string, member []string, bind func(any) string) (string, error)
-	HasMember(doc string, member []string, bind func(any) string) (string, error)
-	IsObject(doc string, member []string, bind func(any) string) (string, error)
-	MonotonicStamp(column, bound string, step time.Duration) (string, error)
-	RelationRows(rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error)
-	RelationPairRows(rel *core.RelationSchema, pairs []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error)
-
-	// InsertRows renders what an INSERT INTO table (columns, then a
-	// column per exprs) writes: rows, each a value per column of the type
-	// types names, in its storage form (core.StorageValue, as a patch
-	// writes it), then exprs, expressions the database evaluates for every row
-	// alike (the server's trusted SQL, such as NOW()), as a SELECT reading
-	// one bound document (PostgreSQL, CockroachDB), whose text names the
-	// columns alone, or a VALUES list of a parameter per value (SQLite).
-	// InsertParams is how many parameters it binds for rows rows of
-	// columns columns, and ReturnsInsertOrder whether the database's
-	// RETURNING reports the rows in the order InsertRows lists them, which
-	// an insert whose keys the database fills relies on to tell its rows
-	// apart.
-	InsertRows(table string, columns []string, types []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error)
-	InsertParams(columns, rows int) int
-	ReturnsInsertOrder() bool
 
 	// StoresAsText reports whether the database stores a value of type t,
 	// in a column declared no JSON type, as text a row scan decodes rather

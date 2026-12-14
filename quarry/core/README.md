@@ -47,6 +47,7 @@ A field walk (`StructFieldsOf`, `JSONFieldsOf`, `SchemaGenerator.StructFields`) 
 | `observe.go` | `Observer`, `Stage`, `Operation`, `StageName`, `StageDescription`, `DescribeStage`, `StatementName`, `StageEnd`, `ErrStageNotRun`, `ErrStagePanicked`: what a provider reports of each stage it runs, defined here so the provider contract (`internal/backend`) and quarry share one type |
 | `types.go` | `FieldType`, `SQLType` |
 | `errors.go` | `Error`, `NewError` and its `ErrorOption`s, the `Detail*` keys |
+| `retry.go` | `RetryPolicy` and its `Check`: how the PostgreSQL and CockroachDB providers run a transaction of their own again, which the root package aliases (`quarry.RetryPolicy`) and the pgx transport runs (`internal/pgxconn.Retrying`) |
 | `code.go` | The error codes and their status and message table; no application catalog dependency |
 | `config.go` | `ParserConfig` and its limit rule (`Effective`, `Validate`), `DefaultConfig`, the parser options, `ListBodyLimit` and `PatchBodyLimit` (one body-limit rule) |
 | `naming.go` | Column and table naming conventions, each a function, `Pluralize` |

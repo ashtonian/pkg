@@ -262,11 +262,11 @@ func (f *FieldSchema) storedColumn() (ColumnRef, bool) {
 	return ref, true
 }
 
-// AllowsOperator checks whether op is in the field's allowed operators list.
+// allowsOperator checks whether op is in the field's allowed operators list.
 // The NULL tests — null, not_null and exists — are one capability: each is
 // the negation or alias of another, so a field that declares any of them
 // allows all three.
-func (f *FieldSchema) AllowsOperator(op FilterOperator) bool {
+func (f *FieldSchema) allowsOperator(op FilterOperator) bool {
 	if isNullTest(op) {
 		allowsOperator := slices.ContainsFunc(f.AllowedOperators, isNullTest)
 		return allowsOperator
@@ -275,8 +275,9 @@ func (f *FieldSchema) AllowsOperator(op FilterOperator) bool {
 	return allowsOperator
 }
 
-// EffectiveOperators are the operators the field takes (AllowsOperator):
-// AllowedOperators as declared, then the NULL tests a declared one implies.
+// EffectiveOperators are the operators the field takes: AllowedOperators
+// as declared, then the NULL tests a declared one implies, since null,
+// not_null and exists are one capability.
 // A schema document lists these, so a client reads the capability rather
 // than re-deriving it.
 func (f *FieldSchema) EffectiveOperators() []FilterOperator {

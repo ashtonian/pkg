@@ -253,7 +253,7 @@ func TestRenderRelationOp_RefusesWhatItCannotRender(t *testing.T) {
 		"a tenant-scoped pair table": {Field: "tags", Schema: scoped, Verb: patch.RelationVerbAdd, Values: []any{"t1"}},
 		"a value that is not a key":  {Field: "tags", Schema: rel, Verb: patch.RelationVerbAdd, Values: []any{map[string]any{}}},
 	} {
-		for _, d := range []patch.RelationDialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
+		for _, d := range []filter.Dialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
 			_, err := patch.RenderRelationOp(op, d, []core.Key{{"w1"}}, patch.RenderRelationOpOptions{})
 			assert.Error(t, err, "%s on %s", name, d.Name())
 		}
@@ -267,7 +267,7 @@ func TestRenderRelationOp_RefusesKeysBeyondStorage(t *testing.T) {
 	rel := &core.RelationSchema{JoinTable: "widget_tags", SourceColumns: []string{"widget_id"}, TargetColumns: []string{"tag_id"},
 		SourceTypes: []core.TypeInfo{{Type: core.FieldTypeString}}, TargetTypes: []core.TypeInfo{core.TypeOf(reflect.TypeFor[uint64]())}}
 	beyond := uint64(math.MaxInt64) + 1
-	dialects := []patch.RelationDialect{filter.PostgresDialect{}, filter.SQLiteDialect{}}
+	dialects := []filter.Dialect{filter.PostgresDialect{}, filter.SQLiteDialect{}}
 	for _, verb := range []patch.RelationVerb{patch.RelationVerbReplace, patch.RelationVerbAdd, patch.RelationVerbRemove} {
 		op := patch.RelationPatchOp{Field: "tags", Schema: rel, Verb: verb, Values: []any{uint64(2), beyond}}
 		for _, d := range dialects {

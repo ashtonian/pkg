@@ -13,8 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/corpus"
+	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
 	"github.com/ashtonian/pkg/quarry/quarrysql"
 )
 
@@ -39,8 +39,8 @@ func corpusEngine() corpus.Engine {
 
 // openCorpusDB opens a fresh in-memory SQLite database as v asks, or a
 // database file in WAL mode with a query_only reader for v.Reader, and the
-// backend of the provider on it.
-func openCorpusDB(t testing.TB, v corpus.Variant) (backend.Provider, *sql.DB) {
+// parts of the provider on it (sqlexec.Config).
+func openCorpusDB(t testing.TB, v corpus.Variant) (sqlexec.Config, *sql.DB) {
 	t.Helper()
 	require.False(t, v.PostGIS || len(v.SessionParams) > 0, "SQLite has no PostGIS server or session parameters")
 	require.False(t, v.Hooked && v.Reader, "a hooked database is in memory, which no reader shares")

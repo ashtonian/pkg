@@ -314,7 +314,7 @@ func fieldRules(t *testing.T, items *Resource[fieldRuleItem]) map[core.Code]fiel
 			{"stored member", func(t *testing.T) error {
 				plan, err := items.BuildUpdate(parsed(t, `[{"op":"replace","path":"/attrs/color","value":"red"}]`), ByID(int64(1)), Scope{})
 				require.NoError(t, err)
-				err = plan.conflictError(0)
+				err = plan.compiled.ConflictError(0)
 				return err
 			}, "attrs"},
 		}},

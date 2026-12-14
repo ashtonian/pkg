@@ -89,8 +89,8 @@ var distanceUnits = map[string]float64{
 // maxDistanceMeters is the Earth's circumference — the upper bound for any distance.
 const maxDistanceMeters = 40_075_000
 
-// ParseDistance parses a distance string (e.g., "5km", "500m", "3mi") into meters.
-func ParseDistance(s string) (float64, error) {
+// parseDistance parses a distance string (e.g., "5km", "500m", "3mi") into meters.
+func parseDistance(s string) (float64, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		err := fmt.Errorf("empty distance string")
@@ -143,8 +143,8 @@ func ParseDistance(s string) (float64, error) {
 
 // --- Validation ---
 
-// ValidateGeoPoint checks that lat/lon are within valid ranges.
-func ValidateGeoPoint(lat, lon float64) error {
+// validateGeoPoint checks that lat/lon are within valid ranges.
+func validateGeoPoint(lat, lon float64) error {
 	if lat < -90 || lat > 90 {
 		err := fmt.Errorf("latitude %v out of range [-90, 90]", lat)
 		return err
@@ -160,14 +160,14 @@ func ValidateGeoPoint(lat, lon float64) error {
 	return nil
 }
 
-// ValidateGeoBoundingBox checks that the bounding box is valid.
-func ValidateGeoBoundingBox(bb *GeoBoundingBox) error {
-	err := ValidateGeoPoint(bb.TopLeft.Lat, bb.TopLeft.Lon)
+// validateGeoBoundingBox checks that the bounding box is valid.
+func validateGeoBoundingBox(bb *GeoBoundingBox) error {
+	err := validateGeoPoint(bb.TopLeft.Lat, bb.TopLeft.Lon)
 	if err != nil {
 		err = fmt.Errorf("top_left: %w", err)
 		return err
 	}
-	err = ValidateGeoPoint(bb.BottomRight.Lat, bb.BottomRight.Lon)
+	err = validateGeoPoint(bb.BottomRight.Lat, bb.BottomRight.Lon)
 	if err != nil {
 		err = fmt.Errorf("bottom_right: %w", err)
 		return err
@@ -185,8 +185,8 @@ func ValidateGeoBoundingBox(bb *GeoBoundingBox) error {
 	return nil
 }
 
-// ValidateGeoPolygon checks that the polygon has valid points.
-func ValidateGeoPolygon(p *GeoPolygon) error {
+// validateGeoPolygon checks that the polygon has valid points.
+func validateGeoPolygon(p *GeoPolygon) error {
 	if len(p.Points) < 3 {
 		err := fmt.Errorf("polygon requires at least 3 points, got %d", len(p.Points))
 		return err
@@ -196,7 +196,7 @@ func ValidateGeoPolygon(p *GeoPolygon) error {
 		return err
 	}
 	for i, pt := range p.Points {
-		err := ValidateGeoPoint(pt.Lat, pt.Lon)
+		err := validateGeoPoint(pt.Lat, pt.Lon)
 		if err != nil {
 			err = fmt.Errorf("point[%d]: %w", i, err)
 			return err
@@ -214,16 +214,16 @@ func validateGeoValue(field *FieldSchema, value any) error {
 	var err error
 	switch v := value.(type) {
 	case *GeoDistance:
-		err = ValidateGeoPoint(v.Lat, v.Lon)
+		err = validateGeoPoint(v.Lat, v.Lon)
 		if err == nil {
 			code = ECodeInvalidDistance
-			_, err = ParseDistance(v.Distance)
+			_, err = parseDistance(v.Distance)
 		}
 	case *GeoBoundingBox:
-		err = ValidateGeoBoundingBox(v)
+		err = validateGeoBoundingBox(v)
 	case *GeoPolygon:
 		code = ECodeInvalidGeoPolygon
-		err = ValidateGeoPolygon(v)
+		err = validateGeoPolygon(v)
 	default:
 		err = fmt.Errorf("unexpected geo value %s", gowalker.TypeText(reflect.TypeOf(value)))
 	}
@@ -278,12 +278,12 @@ func parseGeoDistanceValue(fieldName string, obj map[string]any) (*GeoDistance, 
 		return nil, err
 	}
 
-	err := ValidateGeoPoint(lat, lon)
+	err := validateGeoPoint(lat, lon)
 	if err != nil {
 		err = fieldError(ECodeInvalidGeoCoords, fieldName, err.Error())
 		return nil, err
 	}
-	_, err = ParseDistance(distStr)
+	_, err = parseDistance(distStr)
 	if err != nil {
 		err = fieldError(ECodeInvalidDistance, fieldName, err.Error())
 		return nil, err
@@ -322,7 +322,7 @@ func parseGeoBBoxValue(fieldName string, obj map[string]any) (*GeoBoundingBox, e
 	}
 
 	bb := &GeoBoundingBox{TopLeft: *tl, BottomRight: *br}
-	err = ValidateGeoBoundingBox(bb)
+	err = validateGeoBoundingBox(bb)
 	if err != nil {
 		err = fieldError(ECodeInvalidGeoCoords, fieldName, err.Error())
 		return nil, err
@@ -348,7 +348,7 @@ func parseGeoPolygonValue(fieldName string, obj map[string]any) (*GeoPolygon, er
 	}
 
 	poly := &GeoPolygon{Points: points}
-	err := ValidateGeoPolygon(poly)
+	err := validateGeoPolygon(poly)
 	if err != nil {
 		err = fieldError(ECodeInvalidGeoPolygon, fieldName, err.Error())
 		return nil, err
@@ -372,7 +372,7 @@ func extractGeoPoint(v any) (*GeoPoint, error) {
 		err := fmt.Errorf("missing or invalid 'lon'")
 		return nil, err
 	}
-	err := ValidateGeoPoint(lat, lon)
+	err := validateGeoPoint(lat, lon)
 	if err != nil {
 		return nil, err
 	}

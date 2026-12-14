@@ -56,9 +56,9 @@ type SearchMode string
 const (
 	// SearchModeSubstring matches a row when one of its fields holds the
 	// query as one string, each character compared lower-cased by Unicode's
-	// simple mapping: the field matches SubstringPattern(query) as `$ilike`
-	// matches (MatchLike), so LIKE's metacharacters in the query match
-	// themselves. SQLite renders it as instr over quarry_fold, PostgreSQL
+	// simple mapping: the field matches the query, its LIKE metacharacters
+	// escaped and wrapped in `%`, as `$ilike` matches (MatchLike), so LIKE's
+	// metacharacters in the query match themselves. SQLite renders it as instr over quarry_fold, PostgreSQL
 	// and CockroachDB as their `$ilike`.
 	SearchModeSubstring SearchMode = "substring"
 	// SearchModeLanguage matches stemmed words under a PostgreSQL text
@@ -187,14 +187,14 @@ type searchCondition struct {
 	Args  []any
 }
 
-// AndSearch ANDs a free-text search onto a WHERE fragment, numbering the
+// andSearch ANDs a free-text search onto a WHERE fragment, numbering the
 // search's placeholders after args (themselves after offset earlier
 // placeholders). The fragment is parenthesized, so one whose top level is an
 // OR stays one operand; an empty fragment, no condition, leaves the search
 // alone. An empty query, or a schema with no searchable fields, returns the
 // fragment unchanged. Count, list and facet queries fold search through
 // it, so all three describe the same population.
-func AndSearch(schema *SearchSchema, d Dialect, where string, args []any, offset int, query string) (string, []any, error) {
+func andSearch(schema *SearchSchema, d Dialect, where string, args []any, offset int, query string) (string, []any, error) {
 	sc, err := buildSearchCondition(schema, d, query, offset+len(args))
 	if err != nil || sc == nil {
 		return where, args, err
@@ -275,20 +275,20 @@ func buildLanguageSearch(schema *SearchSchema, d Dialect, query string, startIdx
 	return languageSearch, nil
 }
 
-// SubstringPattern is the `$ilike` pattern a field matches under
+// substringPattern is the `$ilike` pattern a field matches under
 // substring search (SearchModeSubstring): query escaped (EscapeLike), so
 // "50%" matches its own text, between % signs.
-func SubstringPattern(query string) string {
+func substringPattern(query string) string {
 	pattern := "%" + EscapeLike(query) + "%"
 	return pattern
 }
 
 // buildFoldedLikeSearch is substring search on PostgreSQL and CockroachDB:
 // each field rendered as `$ilike` renders it (foldedLike) against
-// SubstringPattern, ORed, so search folds case as the dialect's `$ilike`
+// substringPattern, ORed, so search folds case as the dialect's `$ilike`
 // does.
 func buildFoldedLikeSearch(schema *SearchSchema, d postgresFamily, query string, startIdx int) *searchCondition {
-	pattern := SubstringPattern(query)
+	pattern := substringPattern(query)
 	var args []any
 	bind := func(v any) string {
 		args = append(args, v)
@@ -308,7 +308,7 @@ func buildFoldedLikeSearch(schema *SearchSchema, d postgresFamily, query string,
 
 // buildFoldSearch is substring search on SQLite: the query, folded in Go
 // (core.FoldText), found in each field folded by quarry_fold, which applies
-// the same mapping, as MatchLike compares SubstringPattern; SQLite's lower()
+// the same mapping, as MatchLike compares substringPattern; SQLite's lower()
 // and LIKE fold ASCII alone. instr takes the query as text, so it has no
 // metacharacters to escape.
 func buildFoldSearch(schema *SearchSchema, d SQLiteDialect, query string, startIdx int) *searchCondition {

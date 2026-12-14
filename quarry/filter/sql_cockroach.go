@@ -59,6 +59,12 @@ import (
 // (Typed). Every other render needs no column's type and works without a
 // catalog. A caller compiling for the dialect itself reads one with
 // quarrycrdb.ReadCatalog.
+//
+// Its exported write methods (AssignedParam, MergePatch, InsertRows and
+// the rest) are provider plumbing for the internal write contract
+// (internal/sqlwrite), exported because Go needs exported names to
+// satisfy an interface declared in another package; they stay outside
+// Dialect's contract and carry no compatibility promise.
 type CockroachDialect struct {
 	dialect.Cockroach
 	ContainmentMaxValues int
@@ -226,6 +232,11 @@ func (d CockroachDialect) AssignedParam(table, column, param string) (string, er
 // reaches past an override.
 type postgresFamily interface {
 	Dialect
+	// AssignedParam and MemberDocument are the write SQL's (quarry's
+	// internal/sqlwrite), which the family's key sets and merges read
+	// through too.
+	AssignedParam(table, column, param string) (string, error)
+	MemberDocument(expr string) (string, error)
 	containmentMaxValues() int
 	// memberIn holds where the string, boolean or number member at p, a
 	// jsonb path, equals one of members, bound as one array: True exactly
@@ -622,7 +633,7 @@ func (d CockroachDialect) geoCondition(field *FieldSchema, op FilterOperator, va
 		if op != OpNear {
 			break
 		}
-		meters, err := ParseDistance(v.Distance)
+		meters, err := parseDistance(v.Distance)
 		if err != nil {
 			return "", err
 		}
