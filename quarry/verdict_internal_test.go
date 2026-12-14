@@ -422,6 +422,52 @@ func TestJudge_DeleteRules(t *testing.T) {
 			assert.Equal(t, "kids", declaration.Table)
 		})
 	}
+
+	// Where both tables are tenant-scoped, a foreign key that pairs the
+	// related table's tenant column with the owner's beside the relation's
+	// columns references the owner, and its ON DELETE judges the rule.
+	tenantPaired := backend.ForeignKey{Name: "kids_owner", Columns: []string{"tenant_id", "owner_id"}, Referenced: "owners", ReferencedColumns: []string{"tenant_id", "id"}, OnDelete: "CASCADE"}
+	for _, tt := range []struct {
+		name     string
+		rule     core.DeleteRule
+		declared bool
+		want     string
+	}{
+		{name: "tenant-scoped, Cascade, a key that pairs the tenants and cascades", rule: core.DeleteCascade, declared: true},
+		{
+			name: "tenant-scoped, the default, a key that pairs the tenants and cascades", rule: core.DeleteRestrict,
+			want: refusal(`OnDelete(Restrict) of relation "kids" (the default)`, "its foreign key kids_owner (tenant_id, owner_id) REFERENCES owners (tenant_id, id) ON DELETE CASCADE"),
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			kids := &core.RelationSchema{
+				Kind: core.HasMany, JoinTable: "kids",
+				SourceColumns: []string{"owner_id"}, SourceTypes: []core.TypeInfo{{}},
+				TargetColumns: []string{"id"}, TargetTypes: []core.TypeInfo{{}},
+				OwnerKey: []string{"id"}, TenantColumn: "tenant_id", OnDelete: tt.rule, OnDeleteDeclared: tt.declared,
+			}
+			desc := &backend.Resource{
+				Table:          "owners",
+				Tenant:         "tenant_id",
+				TableColumns:   []backend.Column{{Name: "id"}, {Name: "tenant_id"}},
+				PatchRelations: map[string]*core.RelationSchema{"kids": kids},
+			}
+			read := backend.CatalogRead{
+				Columns: core.Catalog{
+					"owners": {"id": textColumn(), "tenant_id": textColumn()},
+					"kids":   {"id": textColumn(), "tenant_id": textColumn(), "owner_id": textColumn()},
+				},
+				Constraints: map[string]backend.TableConstraints{"kids": {Foreign: []backend.ForeignKey{tenantPaired}}},
+			}
+			refusal, pending := judged(t, desc, read)
+			require.NoError(t, pending)
+			if tt.want == "" {
+				assert.NoError(t, refusal)
+				return
+			}
+			require.EqualError(t, refusal, tt.want)
+		})
+	}
 }
 
 // A belongs-to is held by its table's foreign keys. An enforced one needs a
