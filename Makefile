@@ -52,7 +52,7 @@ ACTIONLINT := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellch
 # it. It runs on the toolchain go selects, not the analyzers' pin: the nightly
 # job sets up the latest stable release, the one a build of these modules gets,
 # so a standard-library advisory clears once its fix is released.
-GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.10.0
+GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 # The programs kept out of the workspace, each with a dependency graph of its
 # own: the examples a consumer copies.
 VULNCHECK_PROGRAMS := $(COOKBOOK) $(QUARRY_EXAMPLE) $(QUARRY_SQLC_EXAMPLE) httpx/examples/gin
