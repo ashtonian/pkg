@@ -347,10 +347,19 @@ func (c connection) Send(ctx context.Context, op backend.Request, steps ...sqlex
 	return err
 }
 
-// Begin begins a transaction that lasts until Commit or Rollback (BeginTx).
-func (d DB) Begin(ctx context.Context, op backend.Request) (sqlexec.Tx, error) {
-	begin, err := d.BeginTx(ctx, op, pgx.TxOptions{})
-	return begin, err
+// Begin begins a transaction that lasts until Commit or Rollback, as
+// BeginTx does, whose COMMIT and ROLLBACK the provider settles as it settles
+// a write's own: past the cancellation of the context each is given, each
+// bounded by settle (sqlexec.Settle), so a caller's deadline that ends as
+// the COMMIT is sent cannot turn a commit the database applies into
+// quarry.ErrCommitUnknown.
+func (d DB) Begin(ctx context.Context, op backend.Request, settle time.Duration) (sqlexec.Tx, error) {
+	begun, err := d.beginTx(ctx, op, pgx.TxOptions{})
+	if err != nil {
+		return nil, err
+	}
+	begun.settle = settle
+	return begun, nil
 }
 
 // BeginTx begins a transaction with opts, an isolation level, a read-only
@@ -359,11 +368,22 @@ func (d DB) Begin(ctx context.Context, op backend.Request) (sqlexec.Tx, error) {
 // pgx reads ctx for the wait and the BEGIN alone. A connection whose BEGIN
 // failed, or that the observer's panic keeps from the caller, goes back to
 // the pool, which discards one still in a transaction. A write in the
-// transaction runs under the database's savepoint.
+// transaction runs under the database's savepoint. The transaction is the
+// application's: its COMMIT and ROLLBACK run under the context the
+// application gives them.
 func (d DB) BeginTx(ctx context.Context, op backend.Request, opts pgx.TxOptions) (sqlexec.Tx, error) {
-	conn, err := d.acquire(ctx, op)
+	begun, err := d.beginTx(ctx, op, opts)
 	if err != nil {
 		return nil, err
+	}
+	return begun, nil
+}
+
+// beginTx is BeginTx's transaction.
+func (d DB) beginTx(ctx context.Context, op backend.Request, opts pgx.TxOptions) (transaction, error) {
+	conn, err := d.acquire(ctx, op)
+	if err != nil {
+		return transaction{}, err
 	}
 	handed := false
 	defer func() {
@@ -380,7 +400,7 @@ func (d DB) BeginTx(ctx context.Context, op backend.Request, opts pgx.TxOptions)
 	})
 	if err != nil {
 		err = quarry.StatementFailed("", core.StageBegin, "", err)
-		return nil, err
+		return transaction{}, err
 	}
 	handed = true
 	begun := transaction{tx: tx, conn: conn, savepoint: d.cfg.Savepoint}
@@ -405,6 +425,10 @@ type transaction struct {
 	tx        pgx.Tx
 	conn      *pgxpool.Conn
 	savepoint string
+	// settle bounds the COMMIT and ROLLBACK of a transaction the provider
+	// began (DB.Begin), each run past its caller's cancellation; zero for
+	// the application's, settled under the context it gives.
+	settle time.Duration
 }
 
 func (t transaction) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step) error {
@@ -462,18 +486,30 @@ func holdsOneSnapshot(rows backend.Rows) error {
 // Commit commits the transaction, its failure the COMMIT's cause
 // (commitOutcome), and gives back the connection BeginTx took.
 func (t transaction) Commit(ctx context.Context) error {
-	err := t.tx.Commit(ctx)
+	err := t.settled(ctx, t.tx.Commit)
 	t.release()
 	err = commitOutcome(err)
 	return err
 }
 
 func (t transaction) Rollback(ctx context.Context) error {
-	err := t.tx.Rollback(ctx)
+	err := t.settled(ctx, t.tx.Rollback)
 	t.release()
 	if errors.Is(err, pgx.ErrTxClosed) {
 		return nil
 	}
+	return err
+}
+
+// settled runs end, the transaction's COMMIT or ROLLBACK: past ctx's
+// cancellation within the settle timeout for a transaction the provider
+// began, under ctx for the application's.
+func (t transaction) settled(ctx context.Context, end func(context.Context) error) error {
+	if t.settle == 0 {
+		err := end(ctx)
+		return err
+	}
+	err := sqlexec.Settle(ctx, t.settle, end)
 	return err
 }
 

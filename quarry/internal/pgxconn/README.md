@@ -78,7 +78,7 @@ No error quotes a DSN or a password. Statement text comes only from the executor
 
 | File | Responsibility |
 |------|----------------|
-| `pgxconn.go` | `DB`, `NewDB`, `Config`, `Retry`, `Attempt`, `NewTx`: the acquire stage, batches and their stages (`send`, `batchRead`, `failedAt`, `mark`), the transaction and its settle, the savepoint in a transaction (`sqlexec.UnderSavepoint`, which quarrysql takes too), the one-snapshot read and its isolation check, `classify` and `commitOutcome`, a violation's kind and constraint (`violation`), which failures run again (`writeAgain`, `snapshotAgain`), the json/jsonb columns a result reports |
+| `pgxconn.go` | `DB`, `NewDB`, `Config`, `Retry`, `Attempt`, `NewTx`: the acquire stage, batches and their stages (`send`, `batchRead`, `failedAt`, `mark`), the transaction and its settle (a provider's own past the caller's cancellation within the settle timeout, the application's under its context), the savepoint in a transaction (`sqlexec.UnderSavepoint`, which quarrysql takes too), the one-snapshot read and its isolation check, `classify` and `commitOutcome`, a violation's kind and constraint (`violation`), which failures run again (`writeAgain`, `snapshotAgain`), the json/jsonb columns a result reports |
 | `catalog.go` | `DB.ReadCatalog` and its statements (`catalogSQL`, `constraintsSQL`): the tables' columns, a domain's base type and an enum's labels, scanned into a `core.Catalog`, and their unique indexes and foreign keys; `QueryCatalog`, the columns' read on a `Querier` |
 | `retry.go` | `Retrying`: the policy's run, its jittered waits (`pause`, `bound`) and the timer they sleep on |
 | `pool.go` | `PoolSettings`, its checks, `ReaderSettings`, `ReaderPrefix`, `PoolConfig` |
@@ -88,6 +88,7 @@ No error quotes a DSN or a password. Statement text comes only from the executor
 | `commit_test.go` | Which failed statements are `quarry.ErrSerialization`, and which failed `COMMIT`s `quarry.ErrCommitUnknown` |
 | `again_test.go` | Which failures a write and a one-snapshot list run again, that the retry hears so from a failed attempt alone, and a batch's `COMMIT` marked by its outcome, a hand-rolled batch standing in for a connection lost while it is in flight |
 | `retry_test.go` | The retry's attempts while the transport says each may run again, one attempt retrying nothing, the jitter's waits within each bound, no attempt or wait under a done context, and the bound's doubling to its maximum |
+| `settle_test.go` | `TestTransaction_SettlesAsItsOwnerDoes`: a transaction the provider began commits and rolls back past its caller's cancellation, keeping its values, within the settle timeout; the application's under the context it gives |
 | `savepoint_test.go` | `TestTransaction_SavepointStages`: the statements a write's savepoint in a transaction sends as the write succeeds, fails or panics, the database refuses a statement, or the observer panics at each of the savepoint's stages, held to the same cases as quarrysql's (`providertest.SavepointStages`) |
 | `server_test.go` | Each provider refusing the other's product, and leaving an unknown one to its provider |
 | `pgxtest/` | The test servers' fresh schemas and databases, their deadline and their refusals (`pgxtest_test.go`), the pool's close and the corpus's caller transaction |

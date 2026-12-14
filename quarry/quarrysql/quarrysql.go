@@ -458,8 +458,10 @@ func joinClose(err error, conn *sql.Conn) error {
 // Begin begins a write transaction (beginWrite) on a connection taken
 // under ctx, so the wait for one keeps ctx's deadline, as op's begin stage
 // (begin). The transaction is not bound to ctx's cancellation: it holds the
-// connection until Commit or Rollback.
-func (d database) Begin(ctx context.Context, op backend.Request) (sqlexec.Tx, error) {
+// connection until Commit or Rollback, which run past the cancellation of
+// the context each is given and take no deadline (commit, rollback), so the
+// settle timeout bounds neither.
+func (d database) Begin(ctx context.Context, op backend.Request, _ time.Duration) (sqlexec.Tx, error) {
 	conn, err := d.begin(ctx, op, beginWrite)
 	if err != nil {
 		return nil, err

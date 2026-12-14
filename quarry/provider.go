@@ -56,7 +56,10 @@ func (p *Provider) Name() string { return p.name }
 // runs several operations as one, each on a resource scoped to it
 // (Resource.In). The transaction is not bound to ctx's cancellation: it
 // lasts until Commit or Rollback, and a Rollback deferred past a Commit
-// does nothing.
+// does nothing. Commit and Rollback settle it as a write settles its own
+// transaction, past the cancellation of the context each is given, so a
+// deadline that ends as the handler settles neither discards what it
+// decided to keep nor leaves the outcome unknown (DefaultSettleTimeout).
 func (p *Provider) Begin(ctx context.Context) (*Tx, error) {
 	begun, err := p.begin(ctx, 1)
 	return begun, err
@@ -85,7 +88,9 @@ func (p *Provider) begin(ctx context.Context, attempt int) (*Tx, error) {
 // up to quarrycrdb.DefaultMaxAttempts runs by default; quarrypgx.Retries,
 // one run unless the application allows more): fn must do nothing outside
 // the transaction that another run would repeat. A commit whose outcome is
-// unknown (ErrCommitUnknown) is never run again. Each run's stages,
+// unknown (ErrCommitUnknown) is never run again. Each run settles as
+// Begin's transaction does: once fn returns, the commit runs whatever ctx
+// does since. Each run's stages,
 // those of the requests fn makes in tx included, report its number
 // (Stage.Attempt). SQLite runs fn once: its writer holds every other
 // writer off. A panic in fn rolls the transaction back and panics on.
@@ -148,7 +153,10 @@ func NewTx(t backend.Transaction) *Tx {
 }
 
 // Commit commits the transaction. A failure is a *StatementError of the
-// commit, which wraps ErrCommitUnknown when the outcome is unknown.
+// commit, which wraps ErrCommitUnknown when the outcome is unknown. The
+// COMMIT of a transaction the provider began runs past ctx's cancellation
+// (Provider.Begin); an application's transaction a provider package wrapped
+// commits under ctx.
 func (tx *Tx) Commit(ctx context.Context) error {
 	err := tx.tx.Commit(ctx)
 	if err != nil {
@@ -160,7 +168,9 @@ func (tx *Tx) Commit(ctx context.Context) error {
 
 // Rollback rolls the transaction back. A transaction already committed or
 // rolled back is left as it is, and Rollback returns nil, so it can be
-// deferred as soon as the transaction begins.
+// deferred as soon as the transaction begins. Its ROLLBACK runs as Commit's
+// COMMIT does: past ctx's cancellation for a transaction the provider
+// began, under ctx for an application's.
 func (tx *Tx) Rollback(ctx context.Context) error {
 	err := tx.tx.Rollback(ctx)
 	if err != nil {
@@ -180,7 +190,13 @@ func (tx *Tx) Rollback(ctx context.Context) error {
 // request's cancellation cut short would leave the update half reported, so
 // each settling statement runs under the request's values without its
 // cancellation, bounded by a timeout of its own: a stalled database holds
-// the call for that long and no longer. On PostgreSQL and CockroachDB the
+// the call for that long and no longer. The COMMIT and ROLLBACK of a
+// transaction the provider began for the application (Provider.Begin,
+// Provider.Transact) settle so too. On SQLite the COMMIT and ROLLBACK of a
+// transaction the provider began, for a write or for the application, run
+// past the cancellation without a deadline: SQLite runs them in process, an
+// interrupted COMMIT could have taken effect, and the busy timeout bounds
+// the wait for a lock. On PostgreSQL and CockroachDB the
 // ROLLBACK of a one-snapshot list (OneSnapshot) that failed runs so too; its
 // COMMIT rides its last batch, under the request's context. Each provider
 // package takes the timeout as an option (quarrysql.SettleTimeout,

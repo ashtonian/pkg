@@ -90,8 +90,11 @@ func ContainmentMaxValues(n int) Option {
 
 // SettleTimeout bounds each statement that settles a transaction past the
 // caller's cancellation: a write's COMMIT, ROLLBACK, RELEASE SAVEPOINT
-// and ROLLBACK TO SAVEPOINT, and the ROLLBACK of a one-snapshot list that
-// failed. It must be positive; the default is quarry.DefaultSettleTimeout.
+// and ROLLBACK TO SAVEPOINT, the COMMIT and ROLLBACK of a transaction the
+// provider began (quarry.Provider.Begin, quarry.Provider.Transact), and the
+// ROLLBACK of a one-snapshot list that failed. The COMMIT and ROLLBACK of
+// the application's transaction (Tx) run under the context it gives. It
+// must be positive; the default is quarry.DefaultSettleTimeout.
 func SettleTimeout(d time.Duration) Option {
 	settleTimeout := func(cfg *config) { cfg.settle = d }
 	return settleTimeout

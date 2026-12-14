@@ -76,8 +76,10 @@ type Conn interface {
 	// when it fails and stays usable, unless the database aborted the whole
 	// transaction and refuses the rollback to the savepoint (CockroachDB's
 	// 40001 once the transaction has read or written), whose failure the
-	// error joins. Every settling statement runs under
-	// Settle with the settle timeout. An error means nothing apply wrote is
+	// error joins. Every settling statement runs past ctx's cancellation,
+	// under Settle with the settle timeout, but SQLite's COMMIT and
+	// ROLLBACK of a transaction of its own, which run in process and take
+	// no deadline. An error means nothing apply wrote is
 	// kept, unless errors.Is(err, quarry.ErrCommitUnknown). apply's error is
 	// returned as it is, joined with the failure of the statements that
 	// undo its writes, if they fail too. A panic, apply's or the
@@ -207,10 +209,14 @@ type DB interface {
 	// Begin begins a transaction the caller settles (quarry.Provider.Begin),
 	// each statement that takes its connection or begins it a stage of op.
 	// The transaction is not bound to ctx's cancellation: it lasts until
-	// Commit or Rollback. A failure names the stage it failed at
+	// Commit or Rollback, which settle as Transact's own transaction does,
+	// past the cancellation of the context each is given: bounded by settle
+	// (Settle) where a COMMIT can go unanswered (pgxconn), and without a
+	// bound on SQLite, whose COMMIT runs in process and cannot be
+	// interrupted safely. A failure names the stage it failed at
 	// (quarry.StatementFailed), and leaves nothing held, as does a panic of
 	// op's observer.
-	Begin(ctx context.Context, op backend.Request) (Tx, error)
+	Begin(ctx context.Context, op backend.Request, settle time.Duration) (Tx, error)
 	// Attempts runs attempt, an application's transaction from its begin to
 	// its end (backend.DB.Attempts), under the policy the database runs its
 	// own transactions again by: again while attempt says another run may

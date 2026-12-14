@@ -80,7 +80,7 @@ func (r recording) Snapshot(ctx context.Context, op backend.Request, _ time.Dura
 func (recording) Commit(context.Context) error   { return nil }
 func (recording) Rollback(context.Context) error { return nil }
 
-func (recording) Begin(context.Context, backend.Request) (sqlexec.Tx, error) {
+func (recording) Begin(context.Context, backend.Request, time.Duration) (sqlexec.Tx, error) {
 	err := errors.New("recording: the test begins no transaction on the database")
 	return nil, err
 }

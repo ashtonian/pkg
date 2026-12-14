@@ -200,7 +200,7 @@ type database struct {
 func (d database) Begin(ctx context.Context, attempt int) (backend.Tx, error) {
 	op := d.request("", core.OperationTransaction)
 	op.Attempt = attempt
-	tx, err := d.db.Begin(ctx, op)
+	tx, err := d.db.Begin(ctx, op, d.settle)
 	if err != nil {
 		return nil, err
 	}
