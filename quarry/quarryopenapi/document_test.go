@@ -250,6 +250,62 @@ func TestBuild_OffersFacetsOnlyWhereTheResourceServesThem(t *testing.T) {
 	}
 }
 
+// archivedRow is a row a resource may keep soft-deleted.
+type archivedRow struct {
+	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
+	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
+}
+
+// The document offers include_deleted, as a list parameter and a member of
+// the list body, exactly where the native document's list.deleted_rows is
+// true: a resource whose document says it keeps no deleted rows takes none.
+func TestBuild_OffersIncludeDeletedWhereTheDocumentKeepsDeletedRows(t *testing.T) {
+	cases := []struct {
+		name    string
+		opts    []quarry.ResourceOption
+		deleted bool
+	}{
+		{"a deleted column", []quarry.ResourceOption{quarry.DeletedColumn("deleted_at")}, true},
+		{"no deleted column", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			def := quarry.MustDefine[archivedRow]("archived_rows", tc.opts...)
+			res, err := def.Bind(providertest.Compile(filter.SQLiteDialect{}))
+			require.NoError(t, err)
+			reg := quarry.NewSchemaRegistry()
+			require.NoError(t, quarry.RegisterResource(reg, res))
+			routes, err := exchange.Routes(res, func(context.Context, exchange.Request) (quarry.Scope, error) {
+				return quarry.Scope{}, nil
+			})
+			require.NoError(t, err)
+			doc, err := quarryopenapi.Build(quarryopenapi.Info{Title: "rows", Version: "1"}, reg, quarryopenapi.Resource("/rows", res, routes))
+			require.NoError(t, err)
+			requireValidOpenAPI(t, doc)
+
+			native := reg.SchemaFor("archived_rows")
+			require.NotNil(t, native)
+			require.NotNil(t, native.List)
+			assert.Equal(t, tc.deleted, native.List.DeletedRows, "the native document's list.deleted_rows")
+			list := operation(doc, "GET", "/rows")
+			require.NotNil(t, list)
+			hasParameter := slices.ContainsFunc(list.Parameters, func(p *quarryopenapi.Parameter) bool {
+				named := p.In == "query" && p.Name == filter.ParamIncludeDeleted
+				return named
+			})
+			assert.Equal(t, tc.deleted, hasParameter, "the list's include_deleted parameter")
+			query := operation(doc, "POST", "/rows/query")
+			require.NotNil(t, query)
+			require.NotNil(t, query.RequestBody)
+			ref := query.RequestBody.Content["application/json"].Schema.Ref
+			body := doc.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")]
+			require.NotNil(t, body, "the list body component %s", ref)
+			_, hasMember := body.Properties[filter.ParamIncludeDeleted]
+			assert.Equal(t, tc.deleted, hasMember, "the list body's include_deleted member")
+		})
+	}
+}
+
 // The validation the tests rely on refuses what the OpenAPI schema
 // refuses: another version, an operation with no responses, a schema
 // keyword of the wrong type.

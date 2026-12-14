@@ -346,6 +346,9 @@
     "$.list.default_page_size": [
       "number"
     ],
+    "$.list.deleted_rows": [
+      "boolean"
+    ],
     "$.list.max_expand_rows": [
       "number"
     ],

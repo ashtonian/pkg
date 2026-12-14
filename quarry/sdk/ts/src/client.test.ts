@@ -1411,6 +1411,33 @@ describe("validation before sending", () => {
     expect(v.facetableFields()).toContain("name");
   });
 
+  // The document states whether a list may ask for deleted rows
+  // (list.deleted_rows); one from a server that predates the member says
+  // neither, and the client leaves include_deleted to the server.
+  const deletedRowsCases = [
+    { name: "a resource that keeps deleted rows", deletedRows: true, refused: false },
+    { name: "a resource that keeps none", deletedRows: false, refused: true },
+    { name: "a document that predates deleted_rows", deletedRows: undefined, refused: false },
+  ];
+  it.each(deletedRowsCases)("checks includeDeleted against the document: $name", async (c) => {
+    const bounds = { default_page_size: 50, max_page_size: 1000, max_expand_rows: 500 };
+    const list = c.deletedRows === undefined ? bounds : { ...bounds, deleted_rows: c.deletedRows };
+    const document: ResourceSchema = { ...schema, list };
+    const server = fakeServer((call) => {
+      if (call.url.pathname.includes("/schemas/")) return json(document);
+      return json(page(0));
+    });
+    const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
+    const listing = items.list({ includeDeleted: true });
+    if (c.refused) {
+      await expect(listing).rejects.toMatchObject({ code: "E2067", field: "include_deleted" });
+    } else {
+      await expect(listing).resolves.toBeDefined();
+    }
+    const sent = server.calls.filter((call) => !call.url.pathname.includes("/schemas/"));
+    expect(sent).toHaveLength(c.refused ? 0 : 1);
+  });
+
   it("validates an expansion and each mask against its target's schema", async () => {
     const server = facetServer();
     const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });

@@ -203,10 +203,11 @@ func listNames(names []string) []string {
 }
 
 // ListSchema is a resource's list bounds: the page sizes and the related
-// rows its expansions share (ListParams.PageSize, ListParams.Expand). A
-// quarry server's are positive, the default page size at most the maximum;
-// decoding a Schema refuses others, under which a page's share of the
-// expanded rows is no number.
+// rows its expansions share (ListParams.PageSize, ListParams.Expand), and
+// whether a list may ask for deleted rows (ListParams.IncludeDeleted). A
+// quarry server's bounds are positive, the default page size at most the
+// maximum; decoding a Schema refuses others, under which a page's share of
+// the expanded rows is no number.
 type ListSchema struct {
 	// DefaultPageSize is the rows of a page that names no page size.
 	DefaultPageSize int `json:"default_page_size"`
@@ -217,6 +218,11 @@ type ListSchema struct {
 	// together, shared evenly among them (ExpandPerItem); a page too large
 	// to carry one row of each per item is E2067 on page_size.
 	MaxExpandRows int `json:"max_expand_rows"`
+	// DeletedRows reports a resource that keeps soft-deleted rows, which
+	// ListParams.IncludeDeleted lists; a list of one that keeps none is
+	// E2067 on include_deleted. Nil for a document from a server that
+	// predates the member, which says neither.
+	DeletedRows *bool `json:"deleted_rows,omitempty"`
 }
 
 // check refuses bounds no quarry server sends, those of resource's document.
