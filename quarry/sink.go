@@ -21,8 +21,10 @@ type listSink struct {
 	list backend.ListRequest
 
 	items rowSlice
-	// total is the population's size, once Count has kept it.
-	total *int64
+	// total is the population's size, once Count has kept it, and atLeast
+	// a counted total its bound stopped at.
+	total   *int64
+	atLeast bool
 	// estimated is a total the planner estimated (Estimate).
 	estimated bool
 	facets    []filter.FacetResult
@@ -50,9 +52,12 @@ func (s *listSink) Page(rows backend.Rows) error {
 	return err
 }
 
-func (s *listSink) Count(n int64) { s.total, s.estimated = &n, false }
+func (s *listSink) Count(n int64) {
+	atLeast := s.list.List.CountAtLeast(n)
+	s.total, s.estimated, s.atLeast = &n, false, atLeast
+}
 
-func (s *listSink) Estimate(n int64) { s.total, s.estimated = &n, true }
+func (s *listSink) Estimate(n int64) { s.total, s.estimated, s.atLeast = &n, true, false }
 
 func (s *listSink) Facets(results []filter.FacetResult) { s.facets = results }
 
@@ -125,6 +130,7 @@ func (s *listSink) result() (rowsPage, error) {
 	if s.total != nil {
 		page.PageInfo.TotalCount = s.total
 		page.PageInfo.TotalCountEstimated = s.estimated
+		page.PageInfo.TotalCountAtLeast = s.atLeast
 	}
 	page.Facets = filter.FacetMap(s.facets)
 	for _, include := range s.includes {

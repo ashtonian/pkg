@@ -509,6 +509,84 @@ func TestParseList_ReadsTheTotalItNames(t *testing.T) {
 	}
 }
 
+// A resource that answers estimated totals alone refuses include_total=exact
+// from a query string, a body and a ListInput alike, E2067 on
+// include_total, and reads an estimated total or none as any resource
+// does.
+func TestParseList_RefusesATotalTheResourceDoesNotAnswer(t *testing.T) {
+	r, err := quarry.New[widget](onSQLite, "widgets", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"), quarry.EstimatedTotalsOnly())
+	require.NoError(t, err)
+	parsers := map[string]func(total string) (*quarry.ListRequest, error){
+		"query": func(total string) (*quarry.ListRequest, error) {
+			q := url.Values{}
+			if total != "" {
+				q.Set(filter.ParamIncludeTotal, total)
+			}
+			req, err := r.ParseList(q)
+			return req, err
+		},
+		"body": func(total string) (*quarry.ListRequest, error) {
+			body := `{}`
+			if total != "" {
+				body = `{"include_total":"` + total + `"}`
+			}
+			req, err := r.ParseListBody(strings.NewReader(body))
+			return req, err
+		},
+		"input": func(total string) (*quarry.ListRequest, error) {
+			req, err := r.ParseListInput(quarry.ListInput{IncludeTotal: filter.Total(total)})
+			return req, err
+		},
+	}
+	for name, parse := range parsers {
+		t.Run(name, func(t *testing.T) {
+			_, err := parse(string(filter.TotalExact))
+			var pe *core.Error
+			require.ErrorAs(t, err, &pe)
+			assert.Equal(t, filter.ECodeInvalidListParam.String(), pe.Code)
+			assert.Equal(t, filter.ParamIncludeTotal, pe.Details[core.DetailParameter])
+			require.ErrorContains(t, err, `widgets answers estimated totals alone: include_total must be estimated, got "exact"`)
+
+			for _, total := range []filter.Total{filter.TotalEstimated, filter.TotalNone} {
+				req, err := parse(string(total))
+				require.NoError(t, err)
+				assert.Equal(t, total, req.Total())
+			}
+		})
+	}
+}
+
+// The schema document's list section names the totals a request may ask
+// for and the most rows a total's count reads, as the resource's options
+// set them.
+func TestSchemaDocument_StatesTheTotalsAListAnswers(t *testing.T) {
+	both := []filter.Total{filter.TotalExact, filter.TotalEstimated}
+	estimated := []filter.Total{filter.TotalEstimated}
+	for _, tt := range []struct {
+		name   string
+		opts   []quarry.Option
+		totals []filter.Total
+		upTo   int64
+	}{
+		{name: "every total, counted whole", totals: both},
+		{name: "estimated alone", opts: []quarry.Option{quarry.EstimatedTotalsOnly()}, totals: estimated},
+		{name: "counted up to a bound", opts: []quarry.Option{quarry.TotalsUpTo(500)}, totals: both, upTo: 500},
+		{name: "estimated alone, counted up to a bound", opts: []quarry.Option{quarry.EstimatedTotalsOnly(), quarry.TotalsUpTo(500)}, totals: estimated, upTo: 500},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := append([]quarry.Option{quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at")}, tt.opts...)
+			r, err := quarry.New[widget](onSQLite, "widgets", opts...)
+			require.NoError(t, err)
+			reg := quarry.NewSchemaRegistry()
+			require.NoError(t, quarry.RegisterResource(reg, r))
+			list := reg.SchemaFor("widgets").List
+			require.NotNil(t, list)
+			assert.Equal(t, tt.totals, list.Totals)
+			assert.Equal(t, tt.upTo, list.TotalsUpTo)
+		})
+	}
+}
+
 func TestParseListInput_RefusesANegativePageSize(t *testing.T) {
 	_, err := widgets(t).ParseListInput(quarry.ListInput{PageSize: -1})
 	var pe *core.Error

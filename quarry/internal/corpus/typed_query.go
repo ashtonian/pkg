@@ -35,7 +35,7 @@ func typedQueryPages(t *testing.T, engine Engine) {
 		assert.True(t, projected.PageInfo.HasNextPage)
 		total, err := q.Count(ctx, scope)
 		require.NoError(t, err)
-		assert.EqualValues(t, 2, total)
+		assert.Equal(t, quarry.RowCount{N: 2}, total)
 		for _, tt := range []struct {
 			name string
 			size int

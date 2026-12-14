@@ -31,7 +31,9 @@ type Total string
 
 // The totals a list asks for.
 const (
-	// TotalExact counts every matching row.
+	// TotalExact counts every matching row, at most the resource's
+	// ListSchema.TotalsUpTo; a resource whose ListSchema.Totals leaves it
+	// out refuses it (E2067).
 	TotalExact Total = "exact"
 	// TotalEstimated answers the database planner's estimate where the
 	// server estimates (PostgreSQL) and the estimate is at or above the

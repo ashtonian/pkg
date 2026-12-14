@@ -763,14 +763,24 @@ func (CockroachDialect) RowLock() string {
 func (CockroachDialect) EstimateRows(string) (string, bool) { return "", false }
 
 // DecimalValue is PostgresDialect.DecimalValue: CockroachDB reads the same SQL.
-func (d CockroachDialect) DecimalValue(o DecimalOperand) string {
+func (d CockroachDialect) DecimalValue(o DecimalOperand) (string, error) {
+	decimalValue, err := decimalSQL(o, d.decimalValue)
+	return decimalValue, err
+}
+
+func (d CockroachDialect) decimalValue(o DecimalOperand) string {
 	decimalValue := pgDecimalValue(d, o)
 	return decimalValue
 }
 
 // DecimalOrder is PostgresDialect.DecimalOrder: CockroachDB reads the same SQL.
-func (d CockroachDialect) DecimalOrder(o DecimalOperand) string {
-	decimalOrder := pgDecimalOrder(d, o)
+func (d CockroachDialect) DecimalOrder(o DecimalOperand) (string, error) {
+	decimalOrder, err := decimalSQL(o, d.decimalOrder)
+	return decimalOrder, err
+}
+
+func (d CockroachDialect) decimalOrder(o DecimalOperand) string {
+	decimalOrder := pgDecimalValue(d, o)
 	return decimalOrder
 }
 

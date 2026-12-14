@@ -18,6 +18,14 @@ import (
 // statement runs.
 var ErrIntegerBeyondStorage = errors.New("integer beyond the 64-bit signed range every provider stores")
 
+// ErrDocumentBeyondStorage is a document, an array or a geo shape whose
+// JSON text nests more than 1,000 arrays and objects deep: SQLite's JSON
+// functions read none deeper, so the form every provider's rows share
+// (StorageValue) holds none. A request's value deeper than
+// ParserConfig.MaxDocumentDepth, which Validate holds to the same depth, is
+// refused at parse first (E2074).
+var ErrDocumentBeyondStorage = errors.New("document nested deeper than SQLite's JSON functions read")
+
 // StoredInteger is ErrIntegerBeyondStorage for v, or any element of v, a
 // list, that is an unsigned integer above math.MaxInt64; pointers are
 // followed and nil is nil.
@@ -66,6 +74,7 @@ func StoredInteger(v any) error {
 //     NULL, as a driver writes a nil slice to a native array column, where
 //     JSON null would be no array a read takes (filter.ColumnValue); a
 //     document's nil map or slice is the JSON null encoding/json writes.
+//     Text nested more than 1,000 levels is ErrDocumentBeyondStorage.
 //   - Anything else is its driver.Value (driver.DefaultParameterConverter):
 //     pointers followed, an integer as an int64, a float as a float64, a
 //     named string as its string.
@@ -111,11 +120,48 @@ func StorageValue(t TypeInfo, v any) (driver.Value, error) {
 		if err != nil {
 			return nil, err
 		}
+		if !nestedWithin(text, storedDocumentDepth) {
+			err = fmt.Errorf("%w: more than %d levels", ErrDocumentBeyondStorage, storedDocumentDepth)
+			return nil, err
+		}
 		storageValue := string(text)
 		return storageValue, nil
 	}
 	storageValue, err := driver.DefaultParameterConverter.ConvertValue(v)
 	return storageValue, err
+}
+
+// nestedWithin reports whether text, valid JSON, nests at most limit arrays
+// and objects deep.
+func nestedWithin(text []byte, limit int) bool {
+	depth := 0
+	inString := false
+	escaped := false
+	for _, c := range text {
+		if inString {
+			switch {
+			case escaped:
+				escaped = false
+			case c == '\\':
+				escaped = true
+			case c == '"':
+				inString = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '[', '{':
+			depth++
+			if depth > limit {
+				return false
+			}
+		case ']', '}':
+			depth--
+		}
+	}
+	return true
 }
 
 // nilSlice reports a nil slice.

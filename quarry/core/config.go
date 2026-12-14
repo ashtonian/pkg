@@ -12,12 +12,14 @@ import (
 //
 // Its limits follow one rule, which Effective applies and every filter and
 // patch parser reads through. Zero selects DefaultConfig's value for
-// MaxDepth, MaxCost, MaxConditions and MaxArraySize, so no value forbids
-// nesting altogether: the smallest depth is 1. Zero or less leaves
-// MaxInputSize and MaxPatchCopyBytes unlimited. Zero derives
-// MaxListBodySize from MaxInputSize (ListBodyLimit). A negative MaxDepth,
-// MaxCost, MaxConditions, MaxArraySize or MaxListBodySize is invalid
-// (Validate).
+// MaxDepth, MaxCost, MaxConditions, MaxArraySize, MaxDocumentDepth and
+// MaxPatternLength, so no value forbids nesting altogether: the smallest
+// depth is 1. Zero or less leaves MaxInputSize and MaxPatchCopyBytes
+// unlimited. Zero derives MaxListBodySize from MaxInputSize
+// (ListBodyLimit). A negative MaxDepth, MaxCost, MaxConditions,
+// MaxArraySize, MaxDocumentDepth, MaxPatternLength or MaxListBodySize is
+// invalid, as is a MaxDocumentDepth above 1,000 or a MaxPatternLength
+// above 12,500 (Validate).
 type ParserConfig struct {
 	// MaxDepth bounds request structure depth: filter boolean nesting,
 	// JSON filter document nesting and patch JSON Pointer segments.
@@ -37,6 +39,18 @@ type ParserConfig struct {
 	// MaxArraySize bounds $in / $nin members, array $contains elements and
 	// the values in a JSON filter document.
 	MaxArraySize int
+	// MaxDocumentDepth bounds the nesting, arrays and objects alike, of the
+	// document a written value leaves at its field: a create or replace
+	// member, a merge patch member, and a JSON Patch add, replace, test or
+	// array_append value, counted from the field at the depth its path
+	// places the value. At most 1,000, the deepest document SQLite's JSON
+	// functions read.
+	MaxDocumentDepth int
+	// MaxPatternLength bounds, in characters, a filter's $like or $ilike
+	// pattern, a string's $contains substring and a search term. At most
+	// 12,500: SQLite matches no pattern longer than 50,000 bytes, and it
+	// renders a character in at most 4.
+	MaxPatternLength int
 	// MaxPatchCopyBytes bounds the total bytes a patch's copy operations may
 	// add to a document during typed apply (copy amplification guard).
 	MaxPatchCopyBytes int64
@@ -122,16 +136,18 @@ func (c *ParserConfig) bodyLimit(headroom int) int {
 }
 
 // Effective returns the configuration a parser reads: c with each zero
-// MaxDepth, MaxCost, MaxConditions and MaxArraySize replaced by
-// DefaultConfig's; DefaultConfig for a nil c. It returns c itself when no
-// limit needs a default, else a copy, and never changes c. It does not
-// validate c.
+// MaxDepth, MaxCost, MaxConditions, MaxArraySize, MaxDocumentDepth and
+// MaxPatternLength replaced by DefaultConfig's; DefaultConfig for a nil c.
+// It returns c itself when no limit needs a default, else a copy, and never
+// changes c. It does not validate c.
 func (c *ParserConfig) Effective() *ParserConfig {
 	if c == nil {
 		effective := DefaultConfig()
 		return effective
 	}
-	if c.MaxDepth != 0 && c.MaxCost != 0 && c.MaxConditions != 0 && c.MaxArraySize != 0 {
+	defaulted := c.MaxDepth != 0 && c.MaxCost != 0 && c.MaxConditions != 0 && c.MaxArraySize != 0 &&
+		c.MaxDocumentDepth != 0 && c.MaxPatternLength != 0
+	if defaulted {
 		return c
 	}
 	def := DefaultConfig()
@@ -142,6 +158,8 @@ func (c *ParserConfig) Effective() *ParserConfig {
 		{&out.MaxCost, &def.MaxCost},
 		{&out.MaxConditions, &def.MaxConditions},
 		{&out.MaxArraySize, &def.MaxArraySize},
+		{&out.MaxDocumentDepth, &def.MaxDocumentDepth},
+		{&out.MaxPatternLength, &def.MaxPatternLength},
 	} {
 		if *limit.value == 0 {
 			*limit.value = *limit.def
@@ -151,9 +169,23 @@ func (c *ParserConfig) Effective() *ParserConfig {
 	return effective
 }
 
+// storedDocumentDepth is the deepest document every provider's database
+// reads: SQLite's JSON functions refuse JSON nested more than 1,000 levels,
+// while PostgreSQL's and CockroachDB's jsonb set no fixed depth.
+const storedDocumentDepth = 1000
+
+// matchedPatternLength is the longest pattern, in characters, every
+// provider's database matches: SQLite refuses a LIKE or GLOB pattern longer
+// than 50,000 bytes (SQLITE_MAX_LIKE_PATTERN_LENGTH), and renders each
+// character in at most 4, a 4-byte character as itself, while a GLOB
+// escape writes `*`, `?` or `[` in 3 and lower-casing grows none past 4.
+// PostgreSQL and CockroachDB set no pattern length.
+const matchedPatternLength = 50000 / 4
+
 // Validate refuses a negative MaxDepth, MaxCost, MaxConditions,
-// MaxArraySize or MaxListBodySize, naming the option and the value of each.
-// A nil configuration is valid.
+// MaxArraySize, MaxDocumentDepth, MaxPatternLength or MaxListBodySize, a
+// MaxDocumentDepth above 1,000 and a MaxPatternLength above 12,500, naming
+// the option and the value of each. A nil configuration is valid.
 func (c *ParserConfig) Validate() error {
 	if c == nil {
 		return nil
@@ -167,11 +199,21 @@ func (c *ParserConfig) Validate() error {
 		{"WithMaxCost", c.MaxCost},
 		{"WithMaxConditions", c.MaxConditions},
 		{"WithMaxArraySize", c.MaxArraySize},
+		{"WithMaxDocumentDepth", c.MaxDocumentDepth},
+		{"WithMaxPatternLength", c.MaxPatternLength},
 		{"WithMaxListBodySize", c.MaxListBodySize},
 	} {
 		if limit.value < 0 {
 			errs = append(errs, fmt.Errorf("%s(%d): a limit is never negative", limit.option, limit.value))
 		}
+	}
+	if c.MaxDocumentDepth > storedDocumentDepth {
+		errs = append(errs, fmt.Errorf("WithMaxDocumentDepth(%d): SQLite reads no document nested more than %d levels",
+			c.MaxDocumentDepth, storedDocumentDepth))
+	}
+	if c.MaxPatternLength > matchedPatternLength {
+		errs = append(errs, fmt.Errorf("WithMaxPatternLength(%d): SQLite matches no pattern past %d characters of 4 bytes",
+			c.MaxPatternLength, matchedPatternLength))
 	}
 	err := errors.Join(errs...)
 	return err
@@ -188,6 +230,8 @@ func DefaultConfig() *ParserConfig {
 		MaxInputSize:      64 * 1024,
 		MaxConditions:     20,
 		MaxArraySize:      100,
+		MaxDocumentDepth:  64,
+		MaxPatternLength:  1024,
 		MaxPatchCopyBytes: 1 << 20,
 	}
 	return defaultConfig
@@ -245,6 +289,25 @@ func WithMaxConditions(n int) Option {
 // the values in a JSON filter document; zero selects the default.
 func WithMaxArraySize(n int) Option {
 	option := func(c *ParserConfig) { c.MaxArraySize = n }
+	return option
+}
+
+// WithMaxDocumentDepth bounds how deeply, arrays and objects alike, the
+// document a written value leaves at its field may nest: a create or
+// replace member, a merge patch member, a JSON Patch add, replace, test or
+// array_append value (E2074). Zero selects the default, 64; quarry.New
+// refuses one above 1,000, the deepest document SQLite reads.
+func WithMaxDocumentDepth(depth int) Option {
+	option := func(c *ParserConfig) { c.MaxDocumentDepth = depth }
+	return option
+}
+
+// WithMaxPatternLength bounds, in characters, a filter's $like or $ilike
+// pattern, a string's $contains substring (E2073 naming the field) and a
+// search term (E2073 naming its parameter). Zero selects the default,
+// 1,024; quarry.New refuses one above 12,500, the most SQLite matches.
+func WithMaxPatternLength(n int) Option {
+	option := func(c *ParserConfig) { c.MaxPatternLength = n }
 	return option
 }
 

@@ -130,21 +130,25 @@ func (r *resourceCore) population(ctx context.Context, req *ListRequest, scope S
 	return population, nil
 }
 
-// Count returns the exact size of the scoped matching population.
-func (q Query[T]) Count(ctx context.Context, scope Scope, opts ...ListOption) (int64, error) {
+// Count returns the size of the scoped matching population, counted as a
+// request's exact total is: at most the resource's TotalsUpTo rows, a
+// count that stops there reporting AtLeast, and E2067 on a resource that
+// answers estimated totals alone (EstimatedTotalsOnly). Resource.Count
+// counts a nil request's rows unbounded.
+func (q Query[T]) Count(ctx context.Context, scope Scope, opts ...ListOption) (RowCount, error) {
 	req, err := q.populationRequest(ctx, scope, client.TotalExact, nil)
 	if err != nil {
-		return 0, err
+		return RowCount{}, err
 	}
 	page, err := q.resource.List(ctx, req, scope, opts...)
 	if err != nil {
-		return 0, err
+		return RowCount{}, err
 	}
 	if page.PageInfo.TotalCount == nil {
 		err = fmt.Errorf("quarry: %s: exact count missing from page", q.resource.Table())
-		return 0, err
+		return RowCount{}, err
 	}
-	total := *page.PageInfo.TotalCount
+	total := RowCount{N: *page.PageInfo.TotalCount, AtLeast: page.PageInfo.TotalCountAtLeast}
 	return total, nil
 }
 

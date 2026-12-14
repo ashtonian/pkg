@@ -18,13 +18,16 @@ import (
 
 // RowCount is the size of a list's matched population (Count).
 type RowCount struct {
-	// N is the rows counted, at most UpTo's bound; or, when Estimated, the
-	// planner's estimate of them.
+	// N is the rows counted, at most the count's bound (TotalsUpTo, UpTo);
+	// or, when Estimated, the planner's estimate of them.
 	N int64
 	// Estimated reports an N the database's planner estimated: a count of
 	// a request for an estimated total (filter.TotalEstimated), on
 	// PostgreSQL at or above the resource's EstimateThreshold (ExactBelow).
 	Estimated bool
+	// AtLeast reports an N the count's bound stopped at: the population
+	// holds N rows or more (filter.PageInfo.TotalCountAtLeast).
+	AtLeast bool
 }
 
 // countConfig is what a count's options set: a count reads as a list's
@@ -45,7 +48,8 @@ func (o countOption) applyCount(c *countConfig) { o(c) }
 // (does the scope hold n rows yet) costs at most n rows however many the
 // scope holds. A bounded count is exact whatever total the request asks
 // for, as an estimate would cost more than the rows it reads; an n below 1
-// is an error before anything is read.
+// is an error before anything is read. It replaces the resource's
+// TotalsUpTo for this count: the server's bound, which no request sets.
 func UpTo(n int64) CountOption {
 	upTo := countOption(func(c *countConfig) { c.upTo = &n })
 	return upTo
@@ -58,10 +62,10 @@ func UpTo(n int64) CountOption {
 // no row: it runs the statement the list's total is (ListPlan.Count). A
 // request for an estimated total (ListRequest.Total) is estimated as
 // List's is (RowCount.Estimated, ExactBelow), and any other is counted
-// exactly; UpTo bounds it. A nil
-// req counts every row the scope reaches. Outside a transaction it reads
-// on the provider's reader when it was opened with one, unless the count
-// asks for the writer (Primary).
+// exactly, at most the resource's TotalsUpTo rows; UpTo bounds it in
+// TotalsUpTo's place. A nil req counts every row the scope reaches.
+// Outside a transaction it reads on the provider's reader when it was
+// opened with one, unless the count asks for the writer (Primary).
 func (a *resourceAPI) Count(ctx context.Context, req *ListRequest, s Scope, opts ...CountOption) (RowCount, error) {
 	r := a.core
 	err := r.ready(ctx, s)
@@ -73,7 +77,7 @@ func (a *resourceAPI) Count(ctx context.Context, req *ListRequest, s Scope, opts
 		return RowCount{}, err
 	}
 	reads := r.listReads(&list, cfg.listConfig)
-	sink := &countSink{}
+	sink := &countSink{list: list.List}
 	err = reads.List(ctx, list, sink)
 	if err != nil {
 		return RowCount{}, err
@@ -83,9 +87,9 @@ func (a *resourceAPI) Count(ctx context.Context, req *ListRequest, s Scope, opts
 
 // BuildCount compiles Count of req under s into the statements Count
 // runs: a plan for no rows (ListPlan.NoRows) whose Count is the count,
-// bounded by UpTo when the count is, and whose Estimate reads the
-// planner's estimate for a request for an estimated total, as BuildList's
-// does. Its Describe names OperationCount.
+// bounded by UpTo, or by the resource's TotalsUpTo for a parsed request,
+// and whose Estimate reads the planner's estimate for a request for an
+// estimated total, as BuildList's does. Its Describe names OperationCount.
 func (a *resourceAPI) BuildCount(req *ListRequest, s Scope, opts ...CountOption) (*ListPlan, error) {
 	r := a.core
 	list, cfg, err := r.composeCount(req, s, opts)
@@ -99,7 +103,8 @@ func (a *resourceAPI) BuildCount(req *ListRequest, s Scope, opts ...CountOption)
 
 // composeCount composes the count of req under s (Count): the list of
 // req's filter, search and total for no rows, at the request's instant,
-// counted exactly unless req asks for an estimate and nothing bounds it.
+// counted exactly unless req asks for an estimate and UpTo does not bound
+// it, and at most req's bound of rows (TotalsUpTo) or UpTo's.
 func (r *resourceCore) composeCount(req *ListRequest, s Scope, opts []CountOption) (backend.ListRequest, countConfig, error) {
 	var cfg countConfig
 	for _, opt := range opts {
@@ -116,7 +121,7 @@ func (r *resourceCore) composeCount(req *ListRequest, s Scope, opts []CountOptio
 	// part that shapes rows reaches it.
 	counted := &ListRequest{
 		filter: req.filter, search: req.search, includeDeleted: req.includeDeleted,
-		pageSize: req.pageSize, noRows: true, total: req.total, now: req.now, schema: req.schema,
+		pageSize: req.pageSize, noRows: true, total: req.total, countUpTo: req.countUpTo, now: req.now, schema: req.schema,
 	}
 	if counted.total != filter.TotalEstimated || cfg.upTo != nil {
 		counted.total = filter.TotalExact
@@ -204,11 +209,18 @@ var errCountReadsNoRows = errors.New("a count reads no rows")
 // countSink keeps a count's total (backend.ListSink): a list for no rows
 // that facets, includes and expands nothing.
 type countSink struct {
+	// list is the count's composed list, whose bound a count may stop at.
+	list    *filter.ComposedList
 	counted RowCount
 }
 
-func (s *countSink) Page(backend.Rows) error             { return errCountReadsNoRows }
-func (s *countSink) Count(n int64)                       { s.counted = RowCount{N: n} }
+func (s *countSink) Page(backend.Rows) error { return errCountReadsNoRows }
+
+func (s *countSink) Count(n int64) {
+	atLeast := s.list.CountAtLeast(n)
+	s.counted = RowCount{N: n, AtLeast: atLeast}
+}
+
 func (s *countSink) Estimate(n int64)                    { s.counted = RowCount{N: n, Estimated: true} }
 func (s *countSink) Facets([]filter.FacetResult)         {}
 func (s *countSink) Keys() ([]core.Key, error)           { return nil, nil }

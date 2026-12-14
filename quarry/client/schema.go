@@ -103,6 +103,11 @@ type WriteSchema struct {
 	// (CodeTooManyCreateRows, naming the row past it), and the keys a batch
 	// patch or delete names (CodeTooManyRows).
 	MaxRows int `json:"max_rows"`
+	// MaxPairs is the most junction rows one write's membership changes
+	// name: a create batch's relation members, counted over its rows, and
+	// a patch's relation operations' keys times the rows it targets
+	// (CodeTooManyRows).
+	MaxPairs int `json:"max_pairs"`
 }
 
 // ExpandPerItem is the most rows of relation each item of p's page carries
@@ -203,11 +208,12 @@ func listNames(names []string) []string {
 }
 
 // ListSchema is a resource's list bounds: the page sizes and the related
-// rows its expansions share (ListParams.PageSize, ListParams.Expand), and
-// whether a list may ask for deleted rows (ListParams.IncludeDeleted). A
-// quarry server's bounds are positive, the default page size at most the
-// maximum; decoding a Schema refuses others, under which a page's share of
-// the expanded rows is no number.
+// rows its expansions share (ListParams.PageSize, ListParams.Expand),
+// whether a list may ask for deleted rows (ListParams.IncludeDeleted) and
+// the totals it answers (ListParams.IncludeTotal). A quarry server's
+// bounds are positive, the default page size at most the maximum;
+// decoding a Schema refuses others, under which a page's share of the
+// expanded rows is no number.
 type ListSchema struct {
 	// DefaultPageSize is the rows of a page that names no page size.
 	DefaultPageSize int `json:"default_page_size"`
@@ -223,6 +229,15 @@ type ListSchema struct {
 	// E2067 on include_deleted. Nil for a document from a server that
 	// predates the member, which says neither.
 	DeletedRows *bool `json:"deleted_rows,omitempty"`
+	// Totals are the ListParams.IncludeTotal values the resource answers:
+	// TotalExact and TotalEstimated, or TotalEstimated alone, where
+	// TotalExact is E2067 on include_total.
+	Totals []Total `json:"totals"`
+	// TotalsUpTo is the most rows a total's count reads: a counted
+	// PageInfo.TotalCount of TotalsUpTo means that many or more. An
+	// estimate (PageInfo.TotalCountEstimated) is unbounded. Zero when
+	// counts read every row.
+	TotalsUpTo int64 `json:"totals_up_to,omitempty"`
 }
 
 // check refuses bounds no quarry server sends, those of resource's document.

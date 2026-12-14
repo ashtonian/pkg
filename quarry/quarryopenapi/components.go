@@ -148,6 +148,7 @@ func (b *builder) addShared() error {
 			"end_cursor":            {Type: Types{"string"}, Description: "The cursor of the page after, for a cursor parameter."},
 			"total_count":           {Type: Types{"integer"}, Format: "int64", Minimum: number("0"), Description: "The rows the list matches, under include_total."},
 			"total_count_estimated": {Type: Types{"boolean"}, Description: "Present, true, when total_count is an estimate."},
+			"total_count_at_least":  {Type: Types{"boolean"}, Description: "Present, true, when the resource's bound on a count (list.totals_up_to) stopped total_count: the list matches total_count rows or more."},
 		},
 		AdditionalProperties: Boolean(false),
 	}
@@ -665,12 +666,14 @@ func (b *builder) listBodySchema(r *resource) (*Schema, error) {
 		return nil, err
 	}
 	open := b.open(r)
+	includeTotal := totalsSchema(r)
+	includeTotal.Description = totalsDescription(r)
 	properties := map[string]*Schema{
 		filter.ParamFilter:       RefTo(filterName),
 		filter.ParamSort:         {Type: Types{"string"}, Description: "The sort fields, comma-separated, each descending after a \"-\"."},
 		filter.ParamCursor:       {Type: Types{"string"}},
 		filter.ParamPageSize:     {Type: Types{"integer"}, Minimum: number("0"), Description: "Rows per page, at most the resource's maximum; 0 for the facets or the total alone."},
-		filter.ParamIncludeTotal: {Type: Types{"string"}, Enum: []any{string(filter.TotalExact), string(filter.TotalEstimated)}},
+		filter.ParamIncludeTotal: includeTotal,
 		filter.ParamInclude:      nameEnum(r.relations(false), open),
 		filter.ParamExpand:       nameEnum(r.relations(true), open),
 	}

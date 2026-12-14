@@ -69,8 +69,9 @@ func inSet(n int) string {
 
 // The parser limits mean one thing for filters and patches alike: zero is
 // the default for the count limits, zero or less is unlimited for the input
-// size, and a negative count limit or list body size fails construction
-// naming the option.
+// size, and a negative count limit or list body size, or a document depth
+// or pattern length past what SQLite reads, fails construction naming the
+// option.
 func TestParserLimits_OneRule(t *testing.T) {
 	resource := func(t *testing.T, opts ...core.Option) *quarry.Resource[limitedDoc] {
 		t.Helper()
@@ -125,6 +126,28 @@ func TestParserLimits_OneRule(t *testing.T) {
 			assert.ErrorContains(t, err, fmt.Sprintf("exceeds maximum %d", def.MaxArraySize))
 		}
 	})
+	t.Run("document depth", func(t *testing.T) {
+		for _, r := range []*quarry.Resource[limitedDoc]{resource(t), resource(t, core.WithMaxDocumentDepth(0))} {
+			atTheBound := `{"doc":{"k":` + strings.Repeat("[", def.MaxDocumentDepth-1) + strings.Repeat("]", def.MaxDocumentDepth-1) + `}}`
+			_, err := r.ParseMergePatch([]byte(atTheBound))
+			require.NoError(t, err)
+			pastTheBound := `{"doc":{"k":` + strings.Repeat("[", def.MaxDocumentDepth) + strings.Repeat("]", def.MaxDocumentDepth) + `}}`
+			_, err = r.ParseMergePatch([]byte(pastTheBound))
+			require.ErrorContains(t, err, fmt.Sprintf("deeper than %d levels", def.MaxDocumentDepth))
+		}
+		_, err := quarry.New[limitedDoc](onSQLite, "limited", quarry.ParserOptions(core.WithMaxDocumentDepth(1001)))
+		assert.ErrorContains(t, err, "quarry: limited: parser options: WithMaxDocumentDepth(1001): SQLite reads no document nested more than 1000 levels")
+	})
+	t.Run("pattern length", func(t *testing.T) {
+		for _, r := range []*quarry.Resource[limitedDoc]{resource(t), resource(t, core.WithMaxPatternLength(0))} {
+			_, err := r.ParseFilter(`{"name":{"$like":"` + strings.Repeat("*", def.MaxPatternLength) + `"}}`)
+			require.NoError(t, err)
+			_, err = r.ParseFilter(`{"name":{"$like":"` + strings.Repeat("*", def.MaxPatternLength+1) + `"}}`)
+			require.ErrorContains(t, err, fmt.Sprintf("exceeds maximum %d", def.MaxPatternLength))
+		}
+		_, err := quarry.New[limitedDoc](onSQLite, "limited", quarry.ParserOptions(core.WithMaxPatternLength(12501)))
+		assert.ErrorContains(t, err, "quarry: limited: parser options: WithMaxPatternLength(12501): SQLite matches no pattern past 12500 characters of 4 bytes")
+	})
 	t.Run("input size", func(t *testing.T) {
 		long := strings.Repeat("x", def.MaxInputSize)
 		filterBody, patchBody := `{"name":"`+long+`"}`, []byte(`{"name":"`+long+`"}`)
@@ -142,11 +165,13 @@ func TestParserLimits_OneRule(t *testing.T) {
 	})
 	t.Run("negative", func(t *testing.T) {
 		for option, opt := range map[string]core.Option{
-			"WithMaxDepth(-1)":        core.WithMaxDepth(-1),
-			"WithMaxCost(-1)":         core.WithMaxCost(-1),
-			"WithMaxConditions(-1)":   core.WithMaxConditions(-1),
-			"WithMaxArraySize(-1)":    core.WithMaxArraySize(-1),
-			"WithMaxListBodySize(-1)": core.WithMaxListBodySize(-1),
+			"WithMaxDepth(-1)":         core.WithMaxDepth(-1),
+			"WithMaxCost(-1)":          core.WithMaxCost(-1),
+			"WithMaxConditions(-1)":    core.WithMaxConditions(-1),
+			"WithMaxArraySize(-1)":     core.WithMaxArraySize(-1),
+			"WithMaxDocumentDepth(-1)": core.WithMaxDocumentDepth(-1),
+			"WithMaxPatternLength(-1)": core.WithMaxPatternLength(-1),
+			"WithMaxListBodySize(-1)":  core.WithMaxListBodySize(-1),
 		} {
 			_, err := quarry.New[limitedDoc](onSQLite, "limited", quarry.ParserOptions(opt))
 			assert.ErrorContains(t, err, "quarry: limited: parser options: "+option+": a limit is never negative")

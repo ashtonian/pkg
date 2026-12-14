@@ -896,7 +896,7 @@ func listPage[T any](t testing.TB, r *quarry.Resource[T], req *quarry.ListReques
 	}
 	count, err := r.Count(t.Context(), req, s)
 	require.NoError(t, err)
-	total := quarry.RowCount{N: *page.PageInfo.TotalCount, Estimated: page.PageInfo.TotalCountEstimated}
+	total := quarry.RowCount{N: *page.PageInfo.TotalCount, Estimated: page.PageInfo.TotalCountEstimated, AtLeast: page.PageInfo.TotalCountAtLeast}
 	assert.Equal(t, total, count, "Count of the list's request is its total")
 	return page
 }

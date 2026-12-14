@@ -30,7 +30,7 @@ func FieldExpr(d Dialect, f *FieldSchema) string {
 		fieldExpr := d.ReadColumn(column, core.SQLDate)
 		return fieldExpr
 	case f.DataType == core.FieldTypeDecimal:
-		fieldExpr := d.DecimalValue(DecimalColumn(column))
+		fieldExpr := d.decimalValue(DecimalColumn(column))
 		return fieldExpr
 	case f.DataType == core.FieldTypeInterval:
 		fieldExpr := d.intervalOrder(intervalColumn(column))

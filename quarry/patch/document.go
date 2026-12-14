@@ -3,7 +3,10 @@ package patch
 import (
 	"bytes"
 	"encoding/json"
+	"iter"
+	"maps"
 	"reflect"
+	"slices"
 
 	"github.com/ashtonian/pkg/quarry/core"
 )
@@ -72,6 +75,51 @@ func copyDocument(v any, depth int) (any, bool) {
 		return out, true
 	}
 	return nil, false
+}
+
+// documentWithin reports whether value, an operation's value as it holds
+// it, nests at most limit arrays and objects deep as JSON writes it. A Go
+// value other than a decoded document or a scalar (a json.RawMessage, a
+// struct a server passed) is measured by its JSON encoding.
+func documentWithin(value any, limit int) (bool, error) {
+	switch v := value.(type) {
+	case nil, string, bool, json.Number:
+		within := limit >= 0
+		return within, nil
+	case map[string]any:
+		within, err := membersWithin(maps.Values(v), limit)
+		return within, err
+	case []any:
+		within, err := membersWithin(slices.Values(v), limit)
+		return within, err
+	}
+	kind := reflect.TypeOf(value).Kind()
+	scalar := (kind >= reflect.Bool && kind <= reflect.Float64) || kind == reflect.String
+	if scalar {
+		within := limit >= 0
+		return within, nil
+	}
+	doc, err := documentOf(value)
+	if err != nil {
+		return false, err
+	}
+	within, err := documentWithin(doc, limit)
+	return within, err
+}
+
+// membersWithin reports whether a container of members nests at most limit
+// levels deep: one for itself, the rest for its deepest member.
+func membersWithin(members iter.Seq[any], limit int) (bool, error) {
+	if limit < 1 {
+		return false, nil
+	}
+	for member := range members {
+		within, err := documentWithin(member, limit-1)
+		if err != nil || !within {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // untypedElements is the value of an array path with no Go type: a scalar

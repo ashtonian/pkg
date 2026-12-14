@@ -153,6 +153,7 @@ func sqlCases() []sqlCase {
 		{name: "MembershipWrites_StampTheOwner", covers: []Capability{RelationWrites, Lifecycle, Versions, Stamps}, run: membershipWritesStampTheOwner},
 		{name: "MembershipWrites_LeaveWhatTheyDoNotMove", covers: []Capability{RelationWrites, Lifecycle, Versions, SkipUnchanged}, run: membershipWritesLeaveWhatTheyDoNotMove},
 		{name: "MembershipWrites_StampOnlyTheRowsThatMove", covers: []Capability{RelationWrites, Lifecycle, Versions}, run: membershipWritesStampOnlyTheRowsThatMove},
+		{name: "MembershipPairs_Bounded", covers: []Capability{RelationWrites, Creates}, run: membershipPairsBounded},
 		{name: "Version_MovesWithEachWrite", covers: []Capability{Versions}, run: versionMovesWithEachWrite},
 		{name: "ForUpdate_LocksTheRows", covers: []Capability{LockingReads}, run: forUpdateLocksTheRows},
 		{name: "ForUpdate_HoldsOtherWriters", only: []Kind{Postgres, Cockroach}, covers: []Capability{LockingReads}, run: forUpdateHoldsOtherWriters},
@@ -199,6 +200,7 @@ func sqlCases() []sqlCase {
 		{name: "Exists_AgreesWithGet", covers: []Capability{Existence, Tenants, SoftDeletes, FieldPolicies, ProviderTx}, run: existsAgreesWithGet},
 		{name: "Count_IsTheListsTotal", covers: []Capability{Counts, Totals, Tenants, SoftDeletes, FieldPolicies}, run: countIsTheListsTotal},
 		{name: "Count_UpToStopsAtItsBound", covers: []Capability{Counts}, run: countUpToStopsAtItsBound},
+		{name: "Totals_BoundedByTheResource", covers: []Capability{Totals, Counts}, run: totalsBoundedByTheResource},
 		{name: "Get_ReportsTheGetOperation", covers: []Capability{Gets}, run: getReportsTheGetOperation},
 
 		{name: "ArrayMatrix", covers: []Capability{filterOn(core.FieldTypeArray)}, run: arrayMatrix},
@@ -293,6 +295,14 @@ func sqlCases() []sqlCase {
 		{name: "ListOffsetDoesNotOffsetStandaloneQueries", run: listOffsetDoesNotOffsetStandaloneQueries},
 
 		{name: "QuoteLiteral_ReadsAsItself", run: quoteLiteralReadsAsItself},
+
+		{name: "ChangedCondition_StaysInTheTenant", run: changedConditionStaysInTheTenant},
+
+		{name: "PatternLength_AtTheBound", covers: []Capability{filterOn(core.FieldTypeString), Search}, run: patternLengthAtTheBound},
+		{name: "PatternLength_AtTheConfiguredMaximum", only: []Kind{SQLite}, run: patternLengthAtTheConfiguredMaximum},
+
+		{name: "DocumentDepth_LeavesOtherTenantsLists", covers: []Capability{Tenants, JSONPaths}, run: documentDepthLeavesOtherTenantsLists},
+		{name: "DocumentDepth_RefusedBeforeAnyWrite", covers: []Capability{Creates, Replaces, MergePatch, patchOp(patch.PatchOpReplace), patchOp(patch.PatchOpAdd), JSONPaths}, run: documentDepthRefusedBeforeAnyWrite},
 
 		{name: "ArrayAppendKeepsElementTypes", only: []Kind{SQLite}, run: arrayAppendKeepsElementTypes},
 		{name: "BuildPatchSQL_ChangePredicate", run: buildPatchSQLChangePredicate},

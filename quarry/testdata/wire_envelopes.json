@@ -173,6 +173,9 @@
     ],
     "$.page_info.total_count": [
       "number"
+    ],
+    "$.page_info.total_count_at_least": [
+      "boolean"
     ]
   },
   "row": {
@@ -355,6 +358,15 @@
     "$.list.max_page_size": [
       "number"
     ],
+    "$.list.totals": [
+      "array"
+    ],
+    "$.list.totals[]": [
+      "string"
+    ],
+    "$.list.totals_up_to": [
+      "number"
+    ],
     "$.mask": [
       "object"
     ],
@@ -501,6 +513,9 @@
     ],
     "$.write": [
       "object"
+    ],
+    "$.write.max_pairs": [
+      "number"
     ],
     "$.write.max_rows": [
       "number"

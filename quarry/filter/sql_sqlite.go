@@ -178,7 +178,7 @@ func (d SQLiteDialect) memberSet(field *FieldSchema, members []any, in bool, bin
 		if err != nil {
 			return "", err
 		}
-		memberSet := d.DecimalOrder(fieldDecimal(d, field)) + keyword + "(SELECT " + d.DecimalOrder(DecimalParam("value")) + " FROM json_each(" + param + "))"
+		memberSet := d.decimalOrder(fieldDecimal(d, field)) + keyword + "(SELECT " + d.decimalOrder(DecimalParam("value")) + " FROM json_each(" + param + "))"
 		return memberSet, nil
 	}
 	set, err := d.setRows(field, members, bind)
@@ -528,33 +528,36 @@ func (SQLiteDialect) ReadColumn(column string, t core.SQLType) string {
 // (quarrysql): its canonical decimal text, exact for an INTEGER or for
 // TEXT holding the number, where CAST(… AS NUMERIC) keeps 15 significant
 // digits. A parameter is the canonical text already.
-func (d SQLiteDialect) DecimalValue(o DecimalOperand) string {
+func (d SQLiteDialect) DecimalValue(o DecimalOperand) (string, error) {
+	decimalValue, err := decimalSQL(o, d.decimalValue)
+	return decimalValue, err
+}
+
+func (d SQLiteDialect) decimalValue(o DecimalOperand) string {
 	switch o.source {
-	case decimalFromColumn:
-		decimalValue := decimals.SQLiteValueFunc + "(" + o.sql + ")"
-		return decimalValue
 	case decimalFromMember:
 		decimalValue := d.PathExpr(o.path, core.FieldTypeDecimal)
 		return decimalValue
 	case decimalFromParam:
 		return o.sql
 	}
-	panic(o.invalid())
+	decimalValue := decimals.SQLiteValueFunc + "(" + o.sql + ")"
+	return decimalValue
 }
 
 // DecimalOrder reads the operand through parse_decimal_key (quarrysql), a
 // BLOB that orders bytewise as the decimal does. parse_decimal_key reads
 // what parse_decimal reads, so a column and a member are keyed from their
 // own text, one function call per row, not two.
-func (d SQLiteDialect) DecimalOrder(o DecimalOperand) string {
-	var operand string
-	switch o.source {
-	case decimalFromColumn, decimalFromParam:
-		operand = o.sql
-	case decimalFromMember:
+func (d SQLiteDialect) DecimalOrder(o DecimalOperand) (string, error) {
+	decimalOrder, err := decimalSQL(o, d.decimalOrder)
+	return decimalOrder, err
+}
+
+func (d SQLiteDialect) decimalOrder(o DecimalOperand) string {
+	operand := o.sql
+	if o.source == decimalFromMember {
 		_, _, operand = sqlitePathMember(d, o.path)
-	default:
-		panic(o.invalid())
 	}
 	decimalOrder := decimals.SQLiteKeyFunc + "(" + operand + ")"
 	return decimalOrder

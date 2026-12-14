@@ -239,7 +239,7 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation
 	if opTakesValue(op) || (pathSchema.Relation != nil && op == PatchOpRemove) {
 		value = normalizeNilPointer(raw.Value)
 	}
-	checker := newValueChecker(p.schema, p.codec)
+	checker := newValueChecker(p.schema, p.config)
 	supplied := value
 	value, failures := checker.check(pathSchema, op, value, depth, false, false)
 	if len(failures) > 0 {

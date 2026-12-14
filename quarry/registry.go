@@ -48,10 +48,10 @@ type registryEntry struct {
 	// their fields (Resource.maskable); nil for a schema registered without
 	// one (Register).
 	mask map[string]maskField
-	// list is a registered resource's list bounds, which are positive; zero
-	// for a schema registered without one (Register). A value, so a view's
-	// entry, built per request, allocates nothing.
-	list ListSchemaResponse
+	// list is a registered resource's list bounds, which are positive, and
+	// its totals; zero for a schema registered without one (Register). A
+	// value, so a view's entry, built per request, allocates nothing.
+	list listBounds
 	// tenancy is a registered resource's Tenancy; empty for a schema
 	// registered without one (Register).
 	tenancy Tenancy
@@ -80,9 +80,25 @@ func declarationEntry(d *declaration, doc *documentCache) registryEntry {
 	e.create = d.createSchema
 	e.writes = d.writes.document
 	e.mask = d.maskable
-	e.list = ListSchemaResponse{DefaultPageSize: d.pageSize, MaxPageSize: d.maxPageSize, MaxExpandRows: d.maxExpand, DeletedRows: d.deleted != ""}
+	e.list = listBounds{pageSize: d.pageSize, maxPageSize: d.maxPageSize, maxExpand: d.maxExpand, deletedRows: d.deleted != "", totals: d.totals}
 	e.tenancy = d.tenancy()
 	return e
+}
+
+// listBounds is what a registered resource's schema document states of
+// its lists (ListSchemaResponse).
+type listBounds struct {
+	pageSize, maxPageSize, maxExpand int
+	deletedRows                      bool
+	totals                           listTotals
+}
+
+func (b listBounds) response() *ListSchemaResponse {
+	list := &ListSchemaResponse{
+		DefaultPageSize: b.pageSize, MaxPageSize: b.maxPageSize, MaxExpandRows: b.maxExpand,
+		DeletedRows: b.deletedRows, Totals: b.totals.offered(), TotalsUpTo: b.totals.upTo,
+	}
+	return list
 }
 
 // documentWrites is what a resource's schema document states of its
@@ -95,8 +111,10 @@ type documentWrites struct {
 	// defaultedColumns are the columns a declared default fills, which a
 	// replace that leaves their members out resets them to.
 	defaultedColumns map[string]bool
-	// maxRows is the most rows one multi-row write names (Limits.MaxRows).
-	maxRows int
+	// maxRows is the most rows one multi-row write names (Limits.MaxRows),
+	// and maxPairs the most junction rows its membership changes name
+	// (Limits.MaxPairs).
+	maxRows, maxPairs int
 	// uniques are the declared unique constraints (Unique), and tenant the
 	// tenant column, which the document's list of them leaves out.
 	uniques []uniqueConstraint
@@ -424,9 +442,9 @@ type SchemaResponse struct {
 	// registered without a resource (Register), whose mask it does not
 	// know.
 	Mask *MaskSchemaResponse `json:"mask,omitempty"`
-	// List is a list's page bounds and whether it may ask for deleted
-	// rows. Absent for a schema registered without a resource (Register),
-	// whose lists it does not bound.
+	// List is a list's page bounds, whether it may ask for deleted rows and
+	// the totals it may ask for. Absent for a schema registered without a
+	// resource (Register), whose lists it does not bound.
 	List *ListSchemaResponse `json:"list,omitempty"`
 	// Write is the bounds of a multi-row write. Absent for a schema
 	// registered without a resource (Register), whose writes it does not
@@ -458,12 +476,17 @@ type WriteSchemaResponse struct {
 	// (E2096, naming the row past it), and the keys a batch patch or
 	// delete names (E2098).
 	MaxRows int `json:"max_rows"`
+	// MaxPairs is the most junction rows one write's membership changes
+	// name: a create batch's relation members, counted over its rows, and
+	// a patch's relation operations' keys times the rows it targets
+	// (E2098).
+	MaxPairs int `json:"max_pairs"`
 }
 
 // ListSchemaResponse is the JSON representation of a resource's list
 // bounds: what a client needs to tell the page a request gets and the rows
-// each of its expansions carries per item, and whether a list may ask for
-// deleted rows.
+// each of its expansions carries per item, whether a list may ask for
+// deleted rows, and the totals it may ask for.
 type ListSchemaResponse struct {
 	// DefaultPageSize is the rows of a page whose request names no page size
 	// (PageSize).
@@ -483,6 +506,15 @@ type ListSchemaResponse struct {
 	// tells a resource without deleted rows from a document that predates
 	// the member.
 	DeletedRows bool `json:"deleted_rows"`
+	// Totals are the include_total values a list request may give: exact
+	// and estimated, or estimated alone (EstimatedTotalsOnly), where exact
+	// is E2067 on include_total.
+	Totals []filter.Total `json:"totals"`
+	// TotalsUpTo is the most rows a total's count reads (TotalsUpTo): a
+	// counted total_count of TotalsUpTo means that many or more. An
+	// estimate is the planner's and unbounded. Absent when counts read
+	// every row.
+	TotalsUpTo int64 `json:"totals_up_to,omitempty"`
 }
 
 // MaskSchemaResponse is the JSON representation of a resource's field
@@ -854,9 +886,8 @@ func (e registryEntry) response() *SchemaResponse {
 	if fields != nil {
 		resp.Mask = &MaskSchemaResponse{Fields: fields}
 	}
-	if e.list != (ListSchemaResponse{}) {
-		list := e.list
-		resp.List = &list
+	if e.list != (listBounds{}) {
+		resp.List = e.list.response()
 	}
 	if e.writes != nil {
 		resp.Operations = slices.Clone(e.writes.operations)
@@ -875,7 +906,7 @@ func (e registryEntry) response() *SchemaResponse {
 	resp.Create = e.createBody()
 	resp.Replace = e.replaceBody()
 	if e.writes != nil {
-		resp.Write = &WriteSchemaResponse{MaxRows: e.writes.maxRows}
+		resp.Write = &WriteSchemaResponse{MaxRows: e.writes.maxRows, MaxPairs: e.writes.maxPairs}
 		resp.Unique = e.uniqueResponses()
 	}
 	if e.sort != nil {

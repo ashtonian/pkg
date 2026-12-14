@@ -438,9 +438,8 @@ func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResu
 	return patchSQLResult, nil
 }
 
-// changedSQL is the null-safe condition, one or more terms to OR, that col
-// written as w reads back other than it does: set to NULL, that col holds
-// a value.
+// changedSQL is the null-safe condition, one operand, that col written as
+// w reads back other than it does: set to NULL, that col holds a value.
 func changedSQL(d SQLDialect, col string, w columnWrite) (string, error) {
 	switch {
 	case w.members:
@@ -477,12 +476,18 @@ func dialectError(what, path string, err error) error {
 }
 
 // storageError is err, from writing the value at path as its column stores
-// it, as the write's error: a value no provider stores
-// (core.ErrIntegerBeyondStorage) is the request's E2077 naming path, before
-// any statement runs; anything else is the server's.
+// it, as the write's error: a value no provider stores is the request's,
+// naming path, before any statement runs, E2077 for an integer
+// (core.ErrIntegerBeyondStorage) and E2074 for a document
+// (core.ErrDocumentBeyondStorage); anything else is the server's.
 func storageError(path string, err error) error {
 	if errors.Is(err, core.ErrIntegerBeyondStorage) {
 		err = core.NewError(ECodePatchValueInvalid, fmt.Sprintf("value for %s: %v", path, err),
+			core.WithPath(path), core.WithCause(err))
+		return err
+	}
+	if errors.Is(err, core.ErrDocumentBeyondStorage) {
+		err = core.NewError(ECodePathTooDeep, fmt.Sprintf("value for %s: %v", path, err),
 			core.WithPath(path), core.WithCause(err))
 		return err
 	}
@@ -624,9 +629,9 @@ type SQLDialect interface {
 	// wrapping core.ErrCatalogUnchecked; any other dialect returns param.
 	AssignedParam(table, column, param string) (string, error)
 
-	// ChangedCondition is the null-safe condition, one or more terms to
-	// OR, that column, written whole, set to expr reads back other than it
-	// does; t is the column's type and declared storage as the patch's
+	// ChangedCondition is the null-safe condition, one operand a caller
+	// may AND or OR, that column, written whole, set to expr reads back
+	// other than it does; t is the column's type and declared storage as the patch's
 	// path declares them. expr is never the NULL literal. A false
 	// "changed" costs a write, a false "unchanged" drops one, so a type
 	// whose equality is coarser than what a read returns compares by that.

@@ -2,7 +2,7 @@
 // This file imports from sub-packages to compose the full resource schema.
 
 import type { ResourceOperation } from "./core/types.js";
-import type { FilterSchema, SearchSchema, SortSchema } from "./filter/types.js";
+import type { FilterSchema, IncludeTotal, SearchSchema, SortSchema } from "./filter/types.js";
 import type { BodySchema, PatchSchema, ReplaceBodySchema } from "./patch/types.js";
 
 /** The schema document format this client reads (Go `quarry.SchemaVersion`). */
@@ -113,6 +113,15 @@ export interface WriteSchema {
    * the row past it), and the keys a batch patch or delete names (E2098).
    */
   max_rows: number;
+  /**
+   * The most junction rows one write's relation membership changes name:
+   * a create batch's relation members over its rows, and an update's
+   * target rows times the keys its patch's relation operations name. A
+   * write past it is E2098 with `details.count`, `details.limit` and
+   * `details.field`, the relation whose changes pass it. A quarry server
+   * always sends it; absent from a document of a server that predates it.
+   */
+  max_pairs?: number;
 }
 
 /** A resource's list bounds and whether its lists may ask for deleted rows
@@ -139,6 +148,17 @@ export interface ListSchema {
    * `include_deleted` to the server.
    */
   deleted_rows?: boolean;
+  /**
+   * The `include_total` values a list may give; another is E2067 on
+   * `include_total`. A quarry server always sends it; absent from a
+   * document of a server that predates it, under which the client leaves
+   * `include_total` to the server.
+   */
+  totals?: IncludeTotal[];
+  /** The most rows the count behind a total reads: a `total_count` of
+   *  this many is flagged `page_info.total_count_at_least`. Absent when a
+   *  count reads every matching row. */
+  totals_up_to?: number;
 }
 
 /** Throws `RangeError` for list bounds no quarry server sends, under which a

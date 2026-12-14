@@ -255,7 +255,10 @@ export interface ListOptions<X> {
  * `"exact"` counts every matching row; `"estimated"` answers the database
  * planner's estimate where the server estimates (PostgreSQL) and the
  * estimate is at or above the resource's threshold, flagged
- * `page_info.total_count_estimated`, and the count otherwise.
+ * `page_info.total_count_estimated`, and the count otherwise. A resource
+ * may bound the count (`list.totals_up_to`), flagging one that stops there
+ * `page_info.total_count_at_least`, and may answer `"estimated"` alone
+ * (`list.totals`).
  */
 export type IncludeTotal = "exact" | "estimated";
 
@@ -269,6 +272,10 @@ export interface PageInfo {
   /** `true` when `total_count` is the database's estimate, which only
    *  `includeTotal: "estimated"` asks for; absent for a count. */
   total_count_estimated?: boolean;
+  /** `true` when the resource's bound on a count (`list.totals_up_to`)
+   *  stopped it at `total_count`: the list matches that many rows or more.
+   *  Absent for a count of every matching row, and for an estimate. */
+  total_count_at_least?: boolean;
 }
 
 /** A list page (mirrors Go filter.Page). */

@@ -208,6 +208,36 @@ func AndSearch(schema *SearchSchema, d Dialect, where string, args []any, offset
 	return s, combined, nil
 }
 
+// CheckSearchQuery refuses a search term a list cannot take: text that is
+// not valid UTF-8 or holds U+0000 (core.CheckText), or one longer than
+// config's MaxPatternLength characters, which PostgreSQL and CockroachDB
+// match as an `$ilike` pattern. Either is E2073 naming the search's
+// parameter (schema's Param, else ParamSearch). A nil config is
+// core.DefaultConfig.
+func CheckSearchQuery(schema *SearchSchema, query string, config *core.ParserConfig) error {
+	err := core.CheckText(query)
+	if err == nil {
+		err = checkPatternLength(query, config)
+	}
+	if err == nil {
+		return nil
+	}
+	err = searchTermError(schema, err)
+	return err
+}
+
+// searchTermError is the E2073 of a search term refused for cause, naming
+// schema's parameter.
+func searchTermError(schema *SearchSchema, cause error) error {
+	param := ParamSearch
+	if schema != nil {
+		param = cmp.Or(schema.Param, ParamSearch)
+	}
+	err := core.NewError(ECodeValueTypeMismatch, fmt.Sprintf("search term: %v", cause),
+		core.WithParameter(param), core.WithCause(cause))
+	return err
+}
+
 // buildSearchCondition generates the dialect's SQL for a search. It returns
 // nil when there is nothing to search.
 func buildSearchCondition(schema *SearchSchema, dialect Dialect, query string, startParamIdx int) (*searchCondition, error) {
@@ -216,9 +246,7 @@ func buildSearchCondition(schema *SearchSchema, dialect Dialect, query string, s
 	}
 	err := core.CheckText(query)
 	if err != nil {
-		param := cmp.Or(schema.Param, ParamSearch)
-		err = core.NewError(ECodeValueTypeMismatch, fmt.Sprintf("search term: %v", err),
-			core.WithParameter(param), core.WithCause(err))
+		err = searchTermError(schema, err)
 		return nil, err
 	}
 
