@@ -54,8 +54,12 @@ type Database struct {
 	provider *quarry.Provider
 }
 
+// A Database value, as Open's caller may hold it, is a
+// quarryprovider.Database.
+var _ quarryprovider.Database = Database{}
+
 // Provider is the provider to build resources on (quarry.New).
-func (d *Database) Provider() *quarry.Provider { return d.provider }
+func (d Database) Provider() *quarry.Provider { return d.provider }
 
 // Choice is the PostgreSQL provider opened from cfg and opts (Open), for
 // quarryprovider.Open to choose among the providers a binary links.

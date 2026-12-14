@@ -56,8 +56,12 @@ type Database struct {
 	staleness time.Duration
 }
 
+// A Database value, as Open's caller may hold it, is a
+// quarryprovider.Database.
+var _ quarryprovider.Database = Database{}
+
 // Provider is the provider to build resources on (quarry.New).
-func (d *Database) Provider() *quarry.Provider { return d.provider }
+func (d Database) Provider() *quarry.Provider { return d.provider }
 
 // FollowerRead begins a follower read on the pool at the configured
 // staleness (FollowerRead, Config.FollowerReadStaleness).
