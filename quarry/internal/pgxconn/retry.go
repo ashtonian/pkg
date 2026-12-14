@@ -6,16 +6,16 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
 )
 
 // Retrying is the Retry that runs a transaction of the database's own
-// under policy, which the provider has checked (quarry.RetryPolicy.Check).
+// under policy, which the provider has checked (core.RetryPolicy.Check).
 // A run that ran out of attempts, or whose context ended before another,
 // says so under prefix, the provider's package name
 // ("quarrycrdb: 5 attempts: …").
-func Retrying(prefix string, policy quarry.RetryPolicy) Retry {
+func Retrying(prefix string, policy core.RetryPolicy) Retry {
 	r := retrying{prefix: prefix, policy: policy}
 	retry := Retry(r.run)
 	return retry
@@ -23,7 +23,7 @@ func Retrying(prefix string, policy quarry.RetryPolicy) Retry {
 
 type retrying struct {
 	prefix string
-	policy quarry.RetryPolicy
+	policy core.RetryPolicy
 }
 
 // run runs attempt until it succeeds, fails in a way the transport says
@@ -95,7 +95,7 @@ func sleepOnTimer(ctx context.Context, d time.Duration) error {
 // bound bounds p's random wait after attempt n: Backoff after the first,
 // doubled after each one since, at most MaxBackoff. The doubling stops at
 // MaxBackoff, so no bound overflows.
-func bound(p quarry.RetryPolicy, n int) time.Duration {
+func bound(p core.RetryPolicy, n int) time.Duration {
 	limit := p.Backoff
 	for range n - 1 {
 		if limit >= p.MaxBackoff/2 {

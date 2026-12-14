@@ -941,7 +941,7 @@ type DB interface {
 	// request in it (Join), report that attempt (Request.Attempt). The
 	// transaction is not bound to ctx's cancellation: it lasts until Commit
 	// or Rollback. A failure names the stage it failed at
-	// (quarry.StatementFailed): the begin, or PostgreSQL's acquire.
+	// (StatementFailed): the begin, or PostgreSQL's acquire.
 	Begin(ctx context.Context, attempt int) (Tx, error)
 	// Attempts runs attempt, an application's transaction from its Begin
 	// to its end (quarry.Provider.Transact), again while attempt says
@@ -961,7 +961,7 @@ type DB interface {
 // configured as that database is. Rollback of a transaction already
 // settled does nothing and returns nil. Commit's and Rollback's errors are
 // the causes, the commit's or the rollback's stage's end, which quarry.Tx
-// names (quarry.StatementFailed): sqlexec, which reports those stages for
+// names (StatementFailed): sqlexec, which reports those stages for
 // the SQL providers, cannot. A COMMIT whose outcome is unknown wraps
 // quarry.ErrCommitUnknown.
 type Tx interface {

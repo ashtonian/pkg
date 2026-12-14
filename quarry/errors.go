@@ -155,7 +155,7 @@ var ErrUpdateBatchTargets = errors.New("update batch targets did not match")
 // retries runs it again, as after ErrSerialization, and one that does not
 // returns this, which the caller may retry the same way. errors.Is matches
 // it; the commit's own error is under it.
-var ErrCommitUnknown = errors.New("commit outcome unknown")
+var ErrCommitUnknown = backend.ErrCommitUnknown
 
 // ErrSerialization is a transaction the database aborted to keep
 // concurrent transactions serializable (SQLSTATE 40001), or one it chose to
@@ -173,7 +173,7 @@ var ErrCommitUnknown = errors.New("commit outcome unknown")
 // savepoint. The retry that holds either way is the caller's: roll the
 // transaction back and run it again from its start, its reads included.
 // errors.Is matches it; the database's error is under it.
-var ErrSerialization = errors.New("transaction aborted to keep transactions serializable")
+var ErrSerialization = backend.ErrSerialization
 
 // ErrSnapshotIsolation is a list that asks for one snapshot (OneSnapshot)
 // in a transaction that takes a snapshot per statement, a PostgreSQL or
@@ -182,7 +182,7 @@ var ErrSerialization = errors.New("transaction aborted to keep transactions seri
 // Run the list outside the transaction, where it reads in one of its own,
 // or in a transaction begun REPEATABLE READ or SERIALIZABLE. It is the
 // server's mistake, never the request's.
-var ErrSnapshotIsolation = errors.New("the transaction takes a snapshot per statement, not one for the list")
+var ErrSnapshotIsolation = backend.ErrSnapshotIsolation
 
 // ErrNoTransaction is a get that locks the rows it reads (ForUpdate) on a
 // resource no transaction scopes (In): the lock would end with the
@@ -218,22 +218,12 @@ var ErrBindOptionUndeclared = errors.New("a bind option the definition does not 
 // a BuildCreate under OnConflict. *UnsupportedError names the provider
 // and the operation where a provider refuses it; errors.Is matches this
 // under it.
-var ErrUnsupported = errors.New("not supported by the provider")
+var ErrUnsupported = backend.ErrUnsupported
 
 // UnsupportedError is an operation a provider does not support
 // (ErrUnsupported): Provider is the provider's name, Capability the
 // operation, such as language search.
-type UnsupportedError struct {
-	Provider   string
-	Capability string
-}
-
-func (e *UnsupportedError) Error() string {
-	msg := "the " + e.Provider + " provider does not support " + e.Capability
-	return msg
-}
-
-func (e *UnsupportedError) Unwrap() error { return ErrUnsupported }
+type UnsupportedError = backend.UnsupportedError
 
 // ErrTableNotFound is a table a resource's statements name that the
 // database's catalog lacks (Provider.Check): the resource's own, a
@@ -385,39 +375,11 @@ func (e *EnumMismatchError) Error() string {
 // commit or rollback; or the read of the database's catalog that checks
 // what the resources declare (Provider.Check): catalog. A provider with a
 // pool names its wait for a connection acquire. Every provider names its
-// statements so, for a log attribute or a metric label.
-type StatementError struct {
-	// Table is the table of the resource whose statement it is; empty for
-	// a transaction's own begin, commit or rollback (Provider.Begin, Tx),
-	// and for a read of the catalog that checks several resources.
-	Table     string
-	Statement string
-	Err       error
-}
-
-func (e *StatementError) Error() string {
-	if e.Table == "" {
-		msg := e.Statement + ": " + e.Err.Error()
-		return msg
-	}
-	msg := "quarry: " + e.Table + ": " + e.Statement + ": " + e.Err.Error()
-	return msg
-}
-
-func (e *StatementError) Unwrap() error { return e.Err }
-
-// StatementFailed is err as the failure of the stage name, of relation for
-// an include or an expansion (empty for any other), one of table's resource
-// ("" for a transaction's own): a *StatementError whose Statement is the
-// name the stage's observer sees (core.StatementName), or nil when err is
-// nil. quarry's provider packages report each statement's failure so.
-func StatementFailed(table string, name StageName, relation string, err error) error {
-	if err == nil {
-		return nil
-	}
-	failed := &StatementError{Table: table, Statement: core.StatementName(name, relation), Err: err}
-	return failed
-}
+// statements so, for a log attribute or a metric label. Table is the table
+// of the resource whose statement it is; empty for a transaction's own
+// begin, commit or rollback (Provider.Begin, Tx), and for a read of the
+// catalog that checks several resources. Err is the statement's error.
+type StatementError = backend.StatementError
 
 // BodyReadError is a request body that could not be read to its end,
 // usually a client that went away or sent less than it declared. It is no

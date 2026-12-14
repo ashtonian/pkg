@@ -34,7 +34,7 @@ type CatalogReader interface {
 	// since one read answers every caller waiting on it and ctx, the
 	// starting caller's, carries its values but not its cancellation
 	// (context.WithoutCancel). A table the database lacks is absent from
-	// the read; a failure is the stage's (quarry.StatementFailed).
+	// the read; a failure is the stage's (StatementFailed).
 	ReadCatalog(ctx context.Context, table string, tables []string) (CatalogRead, error)
 }
 

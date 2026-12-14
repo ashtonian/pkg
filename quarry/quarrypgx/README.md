@@ -279,7 +279,7 @@ QUARRY_POSTGRES_DSN=postgres://… QUARRY_PGBOUNCER_TRANSACTION_DSN=postgres://�
 ## API Reference
 
 - `Open(ctx, cfg Config, opts ...Option) (*Database, error)` — checks `cfg`, opens a pool on `cfg.DSN` with its limits, one on `cfg.Reader.DSN` with its own when it is set, and the provider on them (`New` and `Reader`, configured by `cfg` and then `opts`) under `ctx`; a failure closes the pools.
-- `Database` — `Provider()` (the provider to build resources on), `Pool()` (the `*pgxpool.Pool`, for the application's schema, its own statements and a transaction it shares with quarry), `Reader()` (the reader's pool, nil without one), `Ping(ctx)` (a readiness probe of both), `Close()`: the pgx transport's, the same on `quarrycrdb.Database`.
+- `Database` — `Provider()` (the provider to build resources on), `Pool()` (the `*pgxpool.Pool`, for the application's schema, its own statements and a transaction it shares with quarry), `Reader()` (the reader's pool, nil without one), `Ping(ctx)` (a readiness probe of both), `Close()`: the pools are the pgx transport's (`pgxconn.Pools`), the same on `quarrycrdb.Database`.
 - `Choice(cfg Config, opts ...Option) quarryprovider.Choice` — this provider by its name, opened from `cfg` and `opts` (`Open`), for `quarryprovider.Open` to choose among the providers a binary links.
 - `New(ctx, pool *pgxpool.Pool, opts ...Option) (*quarry.Provider, error)` — the PostgreSQL provider over pool, which stays the application's to close.
 - `Tx(tx pgx.Tx) *quarry.Tx` — the application's own transaction on the provider's pool, for `Resource.In`; commit or roll back tx itself, or through the returned `Tx`.

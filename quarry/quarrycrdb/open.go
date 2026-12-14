@@ -52,9 +52,13 @@ type Config struct {
 // both; and Close, which closes them once the work on them is done,
 // waiting for every connection in use to be released.
 type Database struct {
-	pgxconn.Database
+	pgxconn.Pools
+	provider  *quarry.Provider
 	staleness time.Duration
 }
+
+// Provider is the provider to build resources on (quarry.New).
+func (d *Database) Provider() *quarry.Provider { return d.provider }
 
 // FollowerRead begins a follower read on the pool at the configured
 // staleness (FollowerRead, Config.FollowerReadStaleness).
@@ -104,7 +108,7 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 	if cfg.SkipCatalogCheck {
 		configured = append(configured, SkipCatalogCheck())
 	}
-	db, err := pgxconn.Open(ctx, "quarrycrdb", poolConfig, readerConfig, func(ctx context.Context, pool, reader *pgxpool.Pool) (*quarry.Provider, error) {
+	pools, provider, err := pgxconn.Open(ctx, "quarrycrdb", poolConfig, readerConfig, func(ctx context.Context, pool, reader *pgxpool.Pool) (*quarry.Provider, error) {
 		all := slices.Clone(configured)
 		if reader != nil {
 			all = append(all, Reader(reader))
@@ -116,7 +120,7 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 	if err != nil {
 		return nil, err
 	}
-	opened := &Database{Database: db, staleness: cfg.FollowerReadStaleness}
+	opened := &Database{Pools: pools, provider: provider, staleness: cfg.FollowerReadStaleness}
 	return opened, nil
 }
 

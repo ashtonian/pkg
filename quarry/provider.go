@@ -167,7 +167,7 @@ func NewTx(t backend.Transaction) *Tx {
 func (tx *Tx) Commit(ctx context.Context) error {
 	err := tx.tx.Commit(ctx)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", tx.provider, StatementFailed("", StageCommit, "", err))
+		err = fmt.Errorf("quarry: %s: %w", tx.provider, backend.StatementFailed("", StageCommit, "", err))
 		return err
 	}
 	return nil
@@ -181,7 +181,7 @@ func (tx *Tx) Commit(ctx context.Context) error {
 func (tx *Tx) Rollback(ctx context.Context) error {
 	err := tx.tx.Rollback(ctx)
 	if err != nil {
-		err = fmt.Errorf("quarry: %s: %w", tx.provider, StatementFailed("", StageRollback, "", err))
+		err = fmt.Errorf("quarry: %s: %w", tx.provider, backend.StatementFailed("", StageRollback, "", err))
 		return err
 	}
 	return nil

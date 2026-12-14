@@ -17,35 +17,6 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
-// A statement's failure names its resource's table once, and its stage
-// with the relation an include reads; a transaction's own statement names
-// no table.
-func TestStatementFailed(t *testing.T) {
-	cause := assert.AnError
-	for _, tc := range []struct {
-		name, table string
-		stage       quarry.StageName
-		relation    string
-		statement   string
-		want        string
-	}{
-		{"a resource's include", "widgets", quarry.StageInclude, "tags", "include tags", "quarry: widgets: include tags: " + cause.Error()},
-		{"a resource's page", "widgets", quarry.StagePage, "", "page", "quarry: widgets: page: " + cause.Error()},
-		{"a transaction's own statement", "", quarry.StageCommit, "", "commit", "commit: " + cause.Error()},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			require.NoError(t, quarry.StatementFailed(tc.table, tc.stage, tc.relation, nil))
-			err := quarry.StatementFailed(tc.table, tc.stage, tc.relation, cause)
-			require.ErrorIs(t, err, cause)
-			require.EqualError(t, err, tc.want)
-			failed, ok := errors.AsType[*quarry.StatementError](err)
-			require.True(t, ok)
-			assert.Equal(t, tc.table, failed.Table)
-			assert.Equal(t, tc.statement, failed.Statement)
-		})
-	}
-}
-
 // A resource scoped to a wrapped transaction of its kind of provider is on
 // its provider and is a view; one of another kind of provider, or none, is
 // refused before it is used. A transaction a provider began, or another

@@ -52,8 +52,12 @@ type Config struct {
 // Close, which closes them once the work on them is done, waiting for every
 // connection in use to be released.
 type Database struct {
-	pgxconn.Database
+	pgxconn.Pools
+	provider *quarry.Provider
 }
+
+// Provider is the provider to build resources on (quarry.New).
+func (d *Database) Provider() *quarry.Provider { return d.provider }
 
 // Choice is the PostgreSQL provider opened from cfg and opts (Open), for
 // quarryprovider.Open to choose among the providers a binary links.
@@ -102,7 +106,7 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 	if cfg.SkipCatalogCheck {
 		configured = append(configured, SkipCatalogCheck())
 	}
-	db, err := pgxconn.Open(ctx, "quarrypgx", poolConfig, readerConfig, func(ctx context.Context, pool, reader *pgxpool.Pool) (*quarry.Provider, error) {
+	pools, provider, err := pgxconn.Open(ctx, "quarrypgx", poolConfig, readerConfig, func(ctx context.Context, pool, reader *pgxpool.Pool) (*quarry.Provider, error) {
 		all := slices.Clone(configured)
 		if reader != nil {
 			all = append(all, Reader(reader))
@@ -114,7 +118,7 @@ func Open(ctx context.Context, cfg Config, opts ...Option) (*Database, error) {
 	if err != nil {
 		return nil, err
 	}
-	opened := &Database{Database: db}
+	opened := &Database{Pools: pools, provider: provider}
 	return opened, nil
 }
 
