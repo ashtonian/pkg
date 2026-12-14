@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.0](https://github.com/ashtonian/pkg/compare/quarry/quarrypgx/v0.28.0...quarry/quarrypgx/v0.29.0) (2026-12-14)
+
+
+### Bug Fixes
+
+* **quarry:** land the review's defect fixes: transactions, HTTP, clients and request bounds ([#590](https://github.com/ashtonian/pkg/issues/590)) ([6d6da26](https://github.com/ashtonian/pkg/commit/6d6da2661f2dc5233f91c686f685cac4ae269523))
+
 ## [0.28.0](https://github.com/ashtonian/pkg/compare/quarry/quarrypgx/v0.27.0...quarry/quarrypgx/v0.28.0) (2026-12-14)
 
 

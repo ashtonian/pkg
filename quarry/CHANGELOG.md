@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.29.0](https://github.com/ashtonian/pkg/compare/quarry/v0.28.0...quarry/v0.29.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** Query.Count returns RowCount (N, AtLeast) instead of int64, so a count the resource's bound stopped at is told apart from an exact one. quarry.ListSchemaResponse and client.ListSchema gain Totals []Total and are no longer comparable with ==.
+* **quarry:** a write whose membership changes name more junction rows than Limits.MaxPairs, 10,000 by default (DefaultMaxPairs), is refused with ErrTooManyRows, 422 E2098, before any statement runs: a create batch by its rows' relation members, a key target by its keys times the keys its patch's relation operations name, and an update by filter that matches more rows than MaxPairs over those keys. Raise the bound for a resource with quarry.WriteLimits or for one call with quarry.WithLimits, setting Limits.MaxPairs.
+* **quarry:** Dialect.DecimalValue and Dialect.DecimalOrder, and the PostgresDialect, CockroachDialect and SQLiteDialect methods that implement them, return (string, error) instead of string, and refuse an operand no constructor built with ErrDecimalOperandInvalid. A Dialect implemented outside quarry/filter changes both methods to match.
+* **quarry:** a filter.RelationScope whose Tenant is an empty string, of type string or of any named string type, binds no tenant: a filter's SQL or an include that reads a tenant-scoped relation table under it returns filter.ErrRelationTenantRequired, unless RowTenant or Unscoped is set, instead of matching the rows stored under the empty tenant. filter.BuildBaseConstraints reads a named string type's empty value as no tenant, as it reads nil and "", so its tenant floor admits no row.
+* **quarry:** a $like or $ilike pattern or a string $contains operand longer than MaxPatternLength, 1,024 characters by default, is refused with 422 E2073 naming the field, and a search term longer than it with 422 E2073 naming the search parameter, where before only MaxInputSize bounded them. A server raises the bound with core.WithMaxPatternLength through quarry.ParserOptions, up to 12,500; quarry.New refuses more. Server policies' own operands stay unbounded.
+* **quarry:** a written JSON document nested deeper than MaxDocumentDepth, 64 levels by default, is refused at parse with 422 E2074 naming the path, where before only the decoder's 10,000 levels bounded it: a create or replace body member, a merge patch member, or a JSON Patch add, replace, test or array_append value. A server that stores deeper documents raises the bound with core.WithMaxDocumentDepth through quarry.ParserOptions, up to 1,000; quarry.New refuses more.
+
+### Features
+
+* **quarry:** land the review's defect fixes: transactions, HTTP, clients and request bounds ([#590](https://github.com/ashtonian/pkg/issues/590)) ([6d6da26](https://github.com/ashtonian/pkg/commit/6d6da2661f2dc5233f91c686f685cac4ae269523))
+
 ## [0.28.0](https://github.com/ashtonian/pkg/compare/quarry/v0.27.0...quarry/v0.28.0) (2026-12-14)
 
 
