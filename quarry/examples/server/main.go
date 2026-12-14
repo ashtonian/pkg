@@ -19,9 +19,11 @@
 // On PostgreSQL or CockroachDB:
 //
 //	QUARRY_SERVER_DB_PROVIDER=postgres QUARRY_SERVER_DB_POSTGRES_DSN='postgres://user:password@127.0.0.1:5432/app?statement_timeout=6s&idle_in_transaction_session_timeout=6s' GOWORK=off go run .
-//	QUARRY_SERVER_DB_PROVIDER=cockroachdb QUARRY_SERVER_DB_COCKROACHDB_DSN='postgresql://root@127.0.0.1:26257/app?sslmode=disable&statement_timeout=6s&idle_in_transaction_session_timeout=6s' GOWORK=off go run .
+//	QUARRY_SERVER_DB_PROVIDER=cockroachdb QUARRY_SERVER_DB_COCKROACHDB_SETTLE_TIMEOUT=5s QUARRY_SERVER_DB_COCKROACHDB_DSN='postgresql://root@127.0.0.1:26257/app?sslmode=disable&statement_timeout=6s&idle_in_transaction_session_timeout=6s' GOWORK=off go run .
 //
 // Each DSN bounds the server's side of a request just above request_timeout.
+// CockroachDB's statement_timeout times a COMMIT too, so its settle timeout
+// sits below it.
 package main
 
 import (
