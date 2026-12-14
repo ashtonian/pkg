@@ -154,7 +154,7 @@ func tenancyVerbs() []tenancyVerb {
 				if err != nil {
 					return nil, err
 				}
-				key := strconv.FormatInt(count, 10)
+				key := strconv.FormatInt(count.N, 10)
 				answer := []string{key}
 				return answer, nil
 			}},

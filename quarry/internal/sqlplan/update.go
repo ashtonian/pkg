@@ -36,16 +36,23 @@ type Update struct {
 	// assigns always has then, or else Owner, reads them.
 	Judged bool
 	// MaxRows is the most rows a filter target may hold
-	// (backend.UpdateRequest.MaxRows), zero for a key target: Current or
-	// Lock, whichever the plan has, reads at most one more, and so does an
-	// Owner that is a SELECT, so an executor that reads more refuses the
-	// update before Owner writes. An UPDATE Owner writes no row its first
-	// statement did not lock, so it returns no more.
+	// (backend.UpdateRequest.PairBound: its MaxRows, or fewer where its
+	// MaxPairs admits fewer), zero for a key target: Current or Lock,
+	// whichever the plan has, reads at most one more, and so does an Owner
+	// that is a SELECT, so an executor that reads more refuses the update
+	// (TooManyRows) before Owner writes. An UPDATE Owner writes no row its
+	// first statement did not lock, so it returns no more.
 	MaxRows int
 
 	// preconditions are the operations Conflict judges (ConflictError).
 	preconditions []patch.Precondition
 	relations     []patch.RelationPatchOp
+	// pastPairs are the junction rows the relations name for a row past
+	// MaxRows, pastRelation the relation whose changes take them past
+	// maxPairs, and maxPairs the junction rows the update may name, when
+	// they rather than the request's MaxRows set MaxRows; zero otherwise.
+	pastPairs, maxPairs int
+	pastRelation        string
 	// touch writes a row whose memberships the relations move and whose
 	// columns Owner did not write (Touch); nil when it assigns nothing.
 	touch *patch.ComposedPatch
@@ -63,6 +70,18 @@ func (u *Update) ConflictError(op int64) error {
 		}
 	}
 	err := fmt.Errorf("quarry: %s: the conflict statement returned operation %d, which it does not judge", u.table, op)
+	return err
+}
+
+// TooManyRows is the refusal of a filter target that holds more rows than
+// MaxRows: backend.TooManyPairs, counting the row past it, where the
+// request's MaxPairs set the bound, and backend.TooManyRows otherwise.
+func (u *Update) TooManyRows() error {
+	if u.pastRelation != "" {
+		err := backend.TooManyPairs(u.table, u.pastRelation, u.pastPairs, u.maxPairs)
+		return err
+	}
+	err := backend.TooManyRows(u.table, u.MaxRows)
 	return err
 }
 
@@ -126,12 +145,20 @@ func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, 
 	}
 	// A filter target's reads stop one row past its bound: that row tells
 	// the executor the filter matches too many.
+	maxRows, byPairs, err := req.PairBound(set.RelationOps)
+	if err != nil {
+		return nil, err
+	}
 	var bound string
-	if req.MaxRows > 0 {
-		bound = " LIMIT " + strconv.Itoa(req.MaxRows+1)
+	if maxRows > 0 {
+		bound = " LIMIT " + strconv.Itoa(maxRows+1)
 	}
 	locked := order + bound + lock
-	plan := &Update{relations: set.RelationOps, table: res.Table, MaxRows: req.MaxRows, Judged: req.Judged}
+	plan := &Update{relations: set.RelationOps, table: res.Table, MaxRows: maxRows, Judged: req.Judged}
+	if byPairs {
+		plan.pastPairs, plan.pastRelation = backend.RelationPairs(set.RelationOps, maxRows+1, req.MaxPairs)
+		plan.maxPairs = req.MaxPairs
+	}
 	touch := update.Touch()
 	if len(set.RelationOps) > 0 && touch.Assigns() {
 		plan.touch = touch
@@ -152,7 +179,7 @@ func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, 
 		// its plan reads the rows, so Lock takes them in key order first,
 		// and counts a filter target's rows before the UPDATE writes them.
 		ordersLocks := lock != "" && len(req.Keys) != 1
-		if guardedByCurrent || ordersLocks || req.MaxRows > 0 {
+		if guardedByCurrent || ordersLocks || maxRows > 0 {
 			bare, bareArgs, err := compileWhere(d, res, req.Where, req.Relations, 0)
 			if err != nil {
 				return nil, err

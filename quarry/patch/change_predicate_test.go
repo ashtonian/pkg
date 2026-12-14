@@ -24,7 +24,7 @@ func TestBuildPatchSQL_ChangePredicateSQL(t *testing.T) {
 	}{
 		{"text and an integer, postgres", filter.PostgresDialect{}, `{"name":"n","rank":2}`,
 			`"name" = $1, "rank" = $2, "updated_at" = NOW(), "version" = "version" + 1`,
-			`("name" IS DISTINCT FROM $1 OR "name"::text COLLATE "C" IS DISTINCT FROM ($1)::text OR "rank" IS DISTINCT FROM $2 OR "rank"::text COLLATE "C" IS DISTINCT FROM ($2)::text)`},
+			`(("name" IS DISTINCT FROM $1 OR "name"::text COLLATE "C" IS DISTINCT FROM ($1)::text) OR ("rank" IS DISTINCT FROM $2 OR "rank"::text COLLATE "C" IS DISTINCT FROM ($2)::text))`},
 		{"text and an integer, sqlite", filter.SQLiteDialect{}, `{"name":"n","rank":2}`,
 			`"name" = ?1, "rank" = ?2, "updated_at" = NOW(), "version" = "version" + 1`,
 			`("name" COLLATE BINARY IS NOT ?1 OR "rank" COLLATE BINARY IS NOT ?2)`},
@@ -45,7 +45,7 @@ func TestBuildPatchSQL_ChangePredicateSQL(t *testing.T) {
 			`("doc"::jsonb::text COLLATE "C" IS DISTINCT FROM ((COALESCE(jsonb_path_query_first("doc"::jsonb, 'strict $ ? (@.type() == "object")'), '{}'::jsonb) || $1::jsonb))::json::jsonb::text)`},
 		{"an append, postgres", filter.PostgresDialect{}, `[{"op":"array_append","path":"/tags","value":"x"}]`,
 			`"tags" = array_append(COALESCE("tags", '{}'), $1), "updated_at" = NOW(), "version" = "version" + 1`,
-			`("tags" IS DISTINCT FROM array_append(COALESCE("tags", '{}'), $1) OR "tags"::text COLLATE "C" IS DISTINCT FROM (array_append(COALESCE("tags", '{}'), $1))::text)`},
+			`(("tags" IS DISTINCT FROM array_append(COALESCE("tags", '{}'), $1) OR "tags"::text COLLATE "C" IS DISTINCT FROM (array_append(COALESCE("tags", '{}'), $1))::text))`},
 		{"a merge, sqlite", filter.SQLiteDialect{}, `{"doc":{"a":1}}`,
 			`"doc" = json_patch(COALESCE("doc", '{}'), ?1), "updated_at" = NOW(), "version" = "version" + 1`,
 			`(("doc" COLLATE BINARY IS NOT json_patch(COALESCE("doc", '{}'), ?1) AND ` +

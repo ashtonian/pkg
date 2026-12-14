@@ -1,9 +1,89 @@
 {
   "schemas": {
+    "conf_archived": {
+      "version": 2,
+      "resource": "conf_archived",
+      "revision": "a66459bd5b4a7153584d5da4cdc73e6d",
+      "key": [
+        "id"
+      ],
+      "operations": [
+        "list",
+        "facets",
+        "get",
+        "create",
+        "replace",
+        "update",
+        "delete",
+        "restore"
+      ],
+      "key_source": "client",
+      "tenancy": "none",
+      "filter": {
+        "fields": {
+          "id": {
+            "name": "id",
+            "data_type": "string",
+            "operators": [
+              "eq",
+              "gt",
+              "lt",
+              "gte",
+              "lte",
+              "in"
+            ],
+            "indexed": true,
+            "writable": [
+              "create"
+            ]
+          }
+        }
+      },
+      "patch": {
+        "paths": {},
+        "max_operations": 50,
+        "max_relation_values": 1000
+      },
+      "create": {
+        "fields": {
+          "id": {
+            "data_type": "string",
+            "required": true
+          }
+        },
+        "max_relation_values": 1000
+      },
+      "replace": {
+        "fields": {},
+        "max_relation_values": 1000,
+        "held": [
+          "id"
+        ]
+      },
+      "mask": {
+        "fields": [
+          "id"
+        ]
+      },
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 1000,
+        "max_expand_rows": 500,
+        "deleted_rows": true,
+        "totals": [
+          "exact",
+          "estimated"
+        ]
+      },
+      "write": {
+        "max_rows": 500,
+        "max_pairs": 10000
+      }
+    },
     "conf_bare": {
       "version": 2,
       "resource": "conf_bare",
-      "revision": "83a6f2c5dd3c0213c64df64211a3c1e9",
+      "revision": "4106e421bfb74547d4bbef047eae13bc",
       "key": [
         "id"
       ],
@@ -67,16 +147,22 @@
       "list": {
         "default_page_size": 50,
         "max_page_size": 1000,
-        "max_expand_rows": 500
+        "max_expand_rows": 500,
+        "deleted_rows": false,
+        "totals": [
+          "exact",
+          "estimated"
+        ]
       },
       "write": {
-        "max_rows": 500
+        "max_rows": 500,
+        "max_pairs": 10000
       }
     },
     "conf_entities": {
       "version": 2,
       "resource": "conf_entities",
-      "revision": "d14bd12f0f2c371bb0ef12e4a7977c73",
+      "revision": "ac15a896f853533794109a779d5e967a",
       "key": [
         "id"
       ],
@@ -649,16 +735,100 @@
       "list": {
         "default_page_size": 50,
         "max_page_size": 1000,
-        "max_expand_rows": 500
+        "max_expand_rows": 500,
+        "deleted_rows": false,
+        "totals": [
+          "exact",
+          "estimated"
+        ]
       },
       "write": {
-        "max_rows": 500
+        "max_rows": 500,
+        "max_pairs": 10000
+      }
+    },
+    "conf_estimated": {
+      "version": 2,
+      "resource": "conf_estimated",
+      "revision": "2e343d1ed6e37c3e808ee7ebbb173252",
+      "key": [
+        "id"
+      ],
+      "operations": [
+        "list",
+        "facets",
+        "get",
+        "create",
+        "replace",
+        "update",
+        "delete"
+      ],
+      "key_source": "client",
+      "tenancy": "none",
+      "filter": {
+        "fields": {
+          "id": {
+            "name": "id",
+            "data_type": "string",
+            "operators": [
+              "eq",
+              "gt",
+              "lt",
+              "gte",
+              "lte",
+              "in"
+            ],
+            "indexed": true,
+            "writable": [
+              "create"
+            ]
+          }
+        }
+      },
+      "patch": {
+        "paths": {},
+        "max_operations": 50,
+        "max_relation_values": 1000
+      },
+      "create": {
+        "fields": {
+          "id": {
+            "data_type": "string",
+            "required": true
+          }
+        },
+        "max_relation_values": 1000
+      },
+      "replace": {
+        "fields": {},
+        "max_relation_values": 1000,
+        "held": [
+          "id"
+        ]
+      },
+      "mask": {
+        "fields": [
+          "id"
+        ]
+      },
+      "list": {
+        "default_page_size": 50,
+        "max_page_size": 1000,
+        "max_expand_rows": 500,
+        "deleted_rows": false,
+        "totals": [
+          "estimated"
+        ]
+      },
+      "write": {
+        "max_rows": 500,
+        "max_pairs": 10000
       }
     },
     "owners": {
       "version": 2,
       "resource": "owners",
-      "revision": "9615a75cb6d7d8a242367baf814640af",
+      "revision": "5b970ccfa5d07d6b725a44bd0209ee87",
       "key": [
         "id"
       ],
@@ -730,16 +900,22 @@
       "list": {
         "default_page_size": 50,
         "max_page_size": 1000,
-        "max_expand_rows": 500
+        "max_expand_rows": 500,
+        "deleted_rows": false,
+        "totals": [
+          "exact",
+          "estimated"
+        ]
       },
       "write": {
-        "max_rows": 500
+        "max_rows": 500,
+        "max_pairs": 10000
       }
     },
     "parts": {
       "version": 2,
       "resource": "parts",
-      "revision": "9c53f51edc5186a88a448ea28712612b",
+      "revision": "7d838859f739d86ca2982f79a9f1cbfd",
       "key": [
         "id"
       ],
@@ -815,10 +991,16 @@
       "list": {
         "default_page_size": 50,
         "max_page_size": 1000,
-        "max_expand_rows": 500
+        "max_expand_rows": 500,
+        "deleted_rows": false,
+        "totals": [
+          "exact",
+          "estimated"
+        ]
       },
       "write": {
-        "max_rows": 500
+        "max_rows": 500,
+        "max_pairs": 10000
       }
     }
   },
@@ -3466,19 +3648,22 @@
       "name": "err_unknown_field",
       "input": "colour",
       "valid": false,
-      "errorCode": "E2079"
+      "errorCode": "E2079",
+      "errorField": "colour"
     },
     {
       "name": "err_filter_field_not_sortable",
       "input": "status",
       "valid": false,
-      "errorCode": "E2079"
+      "errorCode": "E2079",
+      "errorField": "status"
     },
     {
       "name": "err_descending_not_sortable",
       "input": "-price",
       "valid": false,
-      "errorCode": "E2079"
+      "errorCode": "E2079",
+      "errorField": "price"
     },
     {
       "name": "err_too_many_fields",
@@ -3506,13 +3691,15 @@
       "name": "err_double_sign",
       "input": "--name",
       "valid": false,
-      "errorCode": "E2079"
+      "errorCode": "E2079",
+      "errorField": "-name"
     },
     {
       "name": "err_repeated_field",
       "input": "name,-name",
       "valid": false,
-      "errorCode": "E2079"
+      "errorCode": "E2079",
+      "errorField": "name"
     }
   ],
   "list": [
@@ -3538,7 +3725,8 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2083"
+      "errorCode": "E2083",
+      "errorField": "name"
     },
     {
       "name": "err_include_not_includable",
@@ -3548,7 +3736,8 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2083"
+      "errorCode": "E2083",
+      "errorField": "owner"
     },
     {
       "name": "err_include_unknown",
@@ -3558,7 +3747,8 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2071"
+      "errorCode": "E2071",
+      "errorField": "nope"
     },
     {
       "name": "facets_field",
@@ -3577,7 +3767,8 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2071"
+      "errorCode": "E2071",
+      "errorField": "name"
     },
     {
       "name": "err_facets_unknown",
@@ -3587,7 +3778,8 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2071"
+      "errorCode": "E2071",
+      "errorField": "nope"
     },
     {
       "name": "err_search_without_search_fields",
@@ -3597,7 +3789,22 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2067"
+      "errorCode": "E2067",
+      "errorParameter": "search"
+    },
+    {
+      "name": "err_search_before_an_unknown_filter_field",
+      "input": {
+        "filter": [
+          "{\"colour\":\"red\"}"
+        ],
+        "search": [
+          "drill"
+        ]
+      },
+      "valid": false,
+      "errorCode": "E2067",
+      "errorParameter": "search"
     },
     {
       "name": "search_blank",
@@ -3607,6 +3814,41 @@
         ]
       },
       "valid": true
+    },
+    {
+      "name": "include_deleted",
+      "resource": "conf_archived",
+      "input": {
+        "include_deleted": [
+          "true"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "err_include_deleted_without_deleted_rows",
+      "input": {
+        "include_deleted": [
+          "true"
+        ]
+      },
+      "valid": false,
+      "errorCode": "E2067",
+      "errorParameter": "include_deleted"
+    },
+    {
+      "name": "err_include_deleted_before_search",
+      "input": {
+        "include_deleted": [
+          "true"
+        ],
+        "search": [
+          "drill"
+        ]
+      },
+      "valid": false,
+      "errorCode": "E2067",
+      "errorParameter": "include_deleted"
     },
     {
       "name": "sort_and_filter",
@@ -3638,7 +3880,8 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2071"
+      "errorCode": "E2071",
+      "errorField": "colour"
     },
     {
       "name": "page_size",
@@ -3658,6 +3901,7 @@
       },
       "valid": false,
       "errorCode": "E2067",
+      "errorParameter": "page_size",
       "tsApplicable": false
     },
     {
@@ -3669,6 +3913,7 @@
       },
       "valid": false,
       "errorCode": "E2067",
+      "errorParameter": "page_size",
       "tsApplicable": false
     },
     {
@@ -3697,7 +3942,8 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2071"
+      "errorCode": "E2071",
+      "errorField": "nope"
     },
     {
       "name": "err_fields_a_hidden_field",
@@ -3707,7 +3953,8 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2071"
+      "errorCode": "E2071",
+      "errorField": "owner_id"
     },
     {
       "name": "err_include_total_word",
@@ -3718,6 +3965,7 @@
       },
       "valid": false,
       "errorCode": "E2067",
+      "errorParameter": "include_total",
       "tsApplicable": false
     },
     {
@@ -3729,6 +3977,7 @@
       },
       "valid": false,
       "errorCode": "E2067",
+      "errorParameter": "include_total",
       "tsApplicable": false
     },
     {
@@ -3739,6 +3988,52 @@
         ]
       },
       "valid": true
+    },
+    {
+      "name": "include_total_exact",
+      "input": {
+        "include_total": [
+          "exact"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "include_total_estimated_alone",
+      "resource": "conf_estimated",
+      "input": {
+        "include_total": [
+          "estimated"
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "err_include_total_exact_on_estimated_alone",
+      "resource": "conf_estimated",
+      "input": {
+        "include_total": [
+          "exact"
+        ]
+      },
+      "valid": false,
+      "errorCode": "E2067",
+      "errorParameter": "include_total"
+    },
+    {
+      "name": "err_include_total_before_include_deleted",
+      "resource": "conf_estimated",
+      "input": {
+        "include_deleted": [
+          "true"
+        ],
+        "include_total": [
+          "exact"
+        ]
+      },
+      "valid": false,
+      "errorCode": "E2067",
+      "errorParameter": "include_total"
     },
     {
       "name": "err_cursor_garbage",
@@ -3761,6 +4056,7 @@
       },
       "valid": false,
       "errorCode": "E2067",
+      "errorParameter": "sort",
       "tsApplicable": false
     },
     {
@@ -3798,7 +4094,8 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2072"
+      "errorCode": "E2072",
+      "errorField": "id"
     },
     {
       "name": "err_bare_unknown_field",
@@ -3809,7 +4106,8 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2071"
+      "errorCode": "E2071",
+      "errorField": "name"
     },
     {
       "name": "err_bare_sort",
@@ -3820,7 +4118,8 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2079"
+      "errorCode": "E2079",
+      "errorField": "id"
     },
     {
       "name": "err_bare_include",
@@ -3831,7 +4130,8 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2083"
+      "errorCode": "E2083",
+      "errorField": "id"
     },
     {
       "name": "err_bare_facets",
@@ -3842,7 +4142,8 @@
         ]
       },
       "valid": false,
-      "errorCode": "E2071"
+      "errorCode": "E2071",
+      "errorField": "id"
     }
   ]
 }

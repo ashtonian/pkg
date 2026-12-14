@@ -88,8 +88,11 @@ func (r *Router) RoundTrip(ctx context.Context, req Sent) (Received, error) {
 	if in.Query == nil {
 		in.Query = url.Values{}
 	}
-	if route.BodyLimit > 0 && len(req.Body) > 0 {
+	// An empty body keeps its media type, as quarryhttp's Read keeps it.
+	if route.BodyLimit > 0 {
 		in.Media = req.Header.Get("Content-Type")
+	}
+	if route.BodyLimit > 0 && len(req.Body) > 0 {
 		in.Body = bytes.NewReader(req.Body)
 	}
 	res, err := route.Serve(ctx, in)

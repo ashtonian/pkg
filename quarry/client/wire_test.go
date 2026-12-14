@@ -314,6 +314,8 @@ func TestWire_RequestsAreTheRecordedOnes(t *testing.T) {
 		"error":          {Filter: NewField[item, int]("nope").Eq(1)},
 		// A view's path is a field of the view's catalog like any other.
 		"list_view": {Filter: env.In("prod", "test"), Sort: Sort[item]{env.Desc()}, Facets: []string{"labels.env"}},
+		// wire_stock's list names no field, so item's parameters are its.
+		"list_total_at_least": {PageSize: 1, IncludeTotal: TotalExact},
 	}
 	for exchange, params := range queries {
 		q, err := params.Values()
@@ -396,6 +398,13 @@ func TestWire_AnswersDecodeIntoTheirTypes(t *testing.T) {
 	check(t, "delta", masked.Items[0].Name)
 	if masked.PageInfo.TotalCount == nil || *masked.PageInfo.TotalCount != 4 {
 		t.Errorf("list_masked's total is %v, want 4", masked.PageInfo.TotalCount)
+	}
+
+	// wire_stock counts at most two of its three rows.
+	var bounded Page[json.RawMessage]
+	must(t, json.Unmarshal(wire.Exchanges["list_total_at_least"].Response.Body, &bounded))
+	if bounded.PageInfo.TotalCount == nil || *bounded.PageInfo.TotalCount != 2 || !bounded.PageInfo.TotalCountAtLeast {
+		t.Errorf("list_total_at_least's total is %v, at least %t; want at least 2", bounded.PageInfo.TotalCount, bounded.PageInfo.TotalCountAtLeast)
 	}
 
 	var expanded Page[wireItem]

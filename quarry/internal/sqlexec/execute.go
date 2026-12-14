@@ -268,7 +268,7 @@ func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlpl
 	if plan.Assigns {
 		read = sink.Changed
 	}
-	bound := &targetBound{table: op.Table, max: plan.MaxRows}
+	bound := &targetBound{max: plan.MaxRows, refusal: plan.TooManyRows}
 	ownerStep := rowsStep(core.StageOwner, owner, bound.counted(read))
 	ownerStep.Violation = violation
 	steps = append(steps, ownerStep)
@@ -295,7 +295,7 @@ func updateTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlpl
 // targets are judged (backend.UpdateSink.Judge), before anything is
 // written.
 func lockTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlplan.Update, sink backend.UpdateSink) ([]core.Key, error) {
-	bound := &targetBound{table: op.Table, max: plan.MaxRows}
+	bound := &targetBound{max: plan.MaxRows, refusal: plan.TooManyRows}
 	var first Step
 	if plan.Current != nil {
 		first = rowsStep(core.StageCurrent, *plan.Current, bound.counted(sink.Targets))
@@ -321,11 +321,12 @@ func lockTargets(ctx context.Context, tx Conn, op backend.Request, plan *sqlplan
 }
 
 // targetBound counts the rows the statements that read a filter target
-// return, against its bound, max; zero bounds nothing.
+// return, against its bound, max; zero bounds nothing. refusal is the
+// error of a target past it.
 type targetBound struct {
-	table string
-	max   int
-	read  int
+	max     int
+	read    int
+	refusal func() error
 }
 
 // counted is read, a step's, counting the rows it reads.
@@ -346,7 +347,7 @@ func (b *targetBound) check() error {
 	if b.max == 0 || b.read <= b.max {
 		return nil
 	}
-	err := backend.TooManyRows(b.table, b.max)
+	err := b.refusal()
 	return err
 }
 
@@ -685,7 +686,7 @@ func (e executor) Delete(ctx context.Context, req backend.DeleteRequest, sink ba
 		}
 		var locked []core.Key
 		if plan.Lock != nil {
-			bound := &targetBound{table: op.Table, max: plan.MaxRows}
+			bound := &targetBound{max: plan.MaxRows, refusal: plan.TooManyRows}
 			lockErr := tx.Send(ctx, op, rowsStep(core.StageLock, *plan.Lock, bound.counted(sink.Locked)))
 			if lockErr != nil {
 				return lockErr

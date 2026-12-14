@@ -22,7 +22,8 @@
     "start_cursor",
     "end_cursor",
     "total_count",
-    "total_count_estimated"
+    "total_count_estimated",
+    "total_count_at_least"
   ],
   "page_size": 2,
   "sort": "name",
@@ -1676,6 +1677,43 @@
         }
       }
     },
+    "list_total_at_least": {
+      "request": {
+        "method": "GET",
+        "path": "/wire_stock",
+        "query": {
+          "include_total": [
+            "exact"
+          ],
+          "page_size": [
+            "1"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "items": [
+            {
+              "warehouse_id": "w1",
+              "sku": "a",
+              "qty": 0
+            }
+          ],
+          "page_info": {
+            "has_next_page": true,
+            "has_prev_page": false,
+            "end_cursor": "gqFnzgAAAAOhcIGhZpKDoW6sd2FyZWhvdXNlX2lkoXaidzGhZKNhc2ODoW6jc2t1oXahYaFko2FzYw",
+            "total_count": 2,
+            "total_count_at_least": true
+          }
+        }
+      }
+    },
     "list_view": {
       "request": {
         "method": "GET",
@@ -1987,14 +2025,14 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"e37a610c6be45dfac5c4fcaa51bbb8a0\"",
+          "ETag": "\"8630430478ef0ff724ca6ba8b5d3c30e\"",
           "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_items",
-          "revision": "e37a610c6be45dfac5c4fcaa51bbb8a0",
+          "revision": "8630430478ef0ff724ca6ba8b5d3c30e",
           "key": [
             "id"
           ],
@@ -2218,10 +2256,16 @@
           "list": {
             "default_page_size": 50,
             "max_page_size": 1000,
-            "max_expand_rows": 500
+            "max_expand_rows": 500,
+            "deleted_rows": false,
+            "totals": [
+              "exact",
+              "estimated"
+            ]
           },
           "write": {
-            "max_rows": 500
+            "max_rows": 500,
+            "max_pairs": 10000
           }
         }
       }
@@ -2251,13 +2295,13 @@
         "method": "GET",
         "path": "/schemas/wire_items",
         "header": {
-          "If-None-Match": "\"e37a610c6be45dfac5c4fcaa51bbb8a0\""
+          "If-None-Match": "\"8630430478ef0ff724ca6ba8b5d3c30e\""
         }
       },
       "response": {
         "status": 304,
         "header": {
-          "ETag": "\"e37a610c6be45dfac5c4fcaa51bbb8a0\"",
+          "ETag": "\"8630430478ef0ff724ca6ba8b5d3c30e\"",
           "Vary": "Prefer"
         }
       }
@@ -2270,14 +2314,14 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"7ff89a9a9edeb5f1e5239a09a9ef4482\"",
+          "ETag": "\"0820c0399c080ac4324b095ad96c5838\"",
           "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_notes",
-          "revision": "7ff89a9a9edeb5f1e5239a09a9ef4482",
+          "revision": "0820c0399c080ac4324b095ad96c5838",
           "key": [
             "id"
           ],
@@ -2363,10 +2407,16 @@
           "list": {
             "default_page_size": 50,
             "max_page_size": 1000,
-            "max_expand_rows": 500
+            "max_expand_rows": 500,
+            "deleted_rows": false,
+            "totals": [
+              "exact",
+              "estimated"
+            ]
           },
           "write": {
-            "max_rows": 500
+            "max_rows": 500,
+            "max_pairs": 10000
           }
         }
       }
@@ -2382,14 +2432,14 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"ac4cd7468fcb9b0290f4fd320fed3efa\"",
+          "ETag": "\"06f5547ea1943d9f7f09253638579598\"",
           "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_items",
-          "revision": "ac4cd7468fcb9b0290f4fd320fed3efa",
+          "revision": "06f5547ea1943d9f7f09253638579598",
           "key": [
             "id"
           ],
@@ -2636,10 +2686,16 @@
           "list": {
             "default_page_size": 50,
             "max_page_size": 1000,
-            "max_expand_rows": 500
+            "max_expand_rows": 500,
+            "deleted_rows": false,
+            "totals": [
+              "exact",
+              "estimated"
+            ]
           },
           "write": {
-            "max_rows": 500
+            "max_rows": 500,
+            "max_pairs": 10000
           }
         }
       }
@@ -2660,7 +2716,7 @@
             {
               "version": 2,
               "resource": "wire_items",
-              "revision": "e37a610c6be45dfac5c4fcaa51bbb8a0",
+              "revision": "8630430478ef0ff724ca6ba8b5d3c30e",
               "key": [
                 "id"
               ],
@@ -2884,16 +2940,22 @@
               "list": {
                 "default_page_size": 50,
                 "max_page_size": 1000,
-                "max_expand_rows": 500
+                "max_expand_rows": 500,
+                "deleted_rows": false,
+                "totals": [
+                  "exact",
+                  "estimated"
+                ]
               },
               "write": {
-                "max_rows": 500
+                "max_rows": 500,
+                "max_pairs": 10000
               }
             },
             {
               "version": 2,
               "resource": "wire_notes",
-              "revision": "7ff89a9a9edeb5f1e5239a09a9ef4482",
+              "revision": "0820c0399c080ac4324b095ad96c5838",
               "key": [
                 "id"
               ],
@@ -2979,16 +3041,22 @@
               "list": {
                 "default_page_size": 50,
                 "max_page_size": 1000,
-                "max_expand_rows": 500
+                "max_expand_rows": 500,
+                "deleted_rows": false,
+                "totals": [
+                  "exact",
+                  "estimated"
+                ]
               },
               "write": {
-                "max_rows": 500
+                "max_rows": 500,
+                "max_pairs": 10000
               }
             },
             {
               "version": 2,
               "resource": "wire_parts",
-              "revision": "2b0e84083d4221ab5ddb45bd465e4fa0",
+              "revision": "832ca4f818845f447a4bd617c19c264f",
               "key": [
                 "id"
               ],
@@ -3090,16 +3158,22 @@
               "list": {
                 "default_page_size": 50,
                 "max_page_size": 1000,
-                "max_expand_rows": 500
+                "max_expand_rows": 500,
+                "deleted_rows": false,
+                "totals": [
+                  "exact",
+                  "estimated"
+                ]
               },
               "write": {
-                "max_rows": 500
+                "max_rows": 500,
+                "max_pairs": 10000
               }
             },
             {
               "version": 2,
               "resource": "wire_stock",
-              "revision": "db3aa6c184675af3aab4f473e887c00c",
+              "revision": "595ff596b7a92ae95bc4767f47f84cab",
               "key": [
                 "warehouse_id",
                 "sku"
@@ -3206,10 +3280,17 @@
               "list": {
                 "default_page_size": 50,
                 "max_page_size": 1000,
-                "max_expand_rows": 500
+                "max_expand_rows": 500,
+                "deleted_rows": true,
+                "totals": [
+                  "exact",
+                  "estimated"
+                ],
+                "totals_up_to": 2
               },
               "write": {
-                "max_rows": 500
+                "max_rows": 500,
+                "max_pairs": 10000
               }
             }
           ]

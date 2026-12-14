@@ -39,9 +39,9 @@ func TestAgain_SaysWhichFailuresRunAgain(t *testing.T) {
 	}{
 		{"a serialization failure at a statement", serialization, true, true},
 		{"a deadlock at a statement", quarry.StatementFailed("accounts", core.StageOwner, "", classify(refusal("40P01"))), true, true},
-		{"a serialization failure at COMMIT", quarry.StatementFailed("accounts", core.StageCommit, "", commitOutcome(refusal("40001"))), true, true},
-		{"an ambiguous COMMIT", quarry.StatementFailed("accounts", core.StageCommit, "", commitOutcome(refusal("40003"))), false, true},
-		{"the connection lost during COMMIT", quarry.StatementFailed("accounts", core.StageCommit, "", commitOutcome(io.ErrUnexpectedEOF)), false, true},
+		{"a serialization failure at COMMIT", quarry.StatementFailed("accounts", core.StageCommit, "", commitOutcome(refusal("40001"), nil)), true, true},
+		{"an ambiguous COMMIT", quarry.StatementFailed("accounts", core.StageCommit, "", commitOutcome(refusal("40003"), nil)), false, true},
+		{"the connection lost during COMMIT", quarry.StatementFailed("accounts", core.StageCommit, "", commitOutcome(io.ErrUnexpectedEOF, nil)), false, true},
 		{"a COMMIT whose outcome is unknown after a serialization failure", fmt.Errorf("%w: %w", quarry.ErrCommitUnknown, serialization), false, true},
 		{"a refusal at a statement", quarry.StatementFailed("accounts", core.StagePage, "", classify(refusal("23505"))), false, false},
 		{"the connection lost at a statement", quarry.StatementFailed("accounts", core.StagePage, "", classify(io.ErrUnexpectedEOF)), false, false},
@@ -57,8 +57,8 @@ func TestAgain_SaysWhichFailuresRunAgain(t *testing.T) {
 // The retry hears that an attempt may run again only from a failed one, as
 // the transaction's rule says; without a retry each attempt runs once.
 func TestDB_AttemptsReportWhetherEachMayRunAgain(t *testing.T) {
-	serialization := quarry.StatementFailed("accounts", core.StageCommit, "", commitOutcome(refusal("40001")))
-	unknown := quarry.StatementFailed("accounts", core.StageCommit, "", commitOutcome(io.ErrUnexpectedEOF))
+	serialization := quarry.StatementFailed("accounts", core.StageCommit, "", commitOutcome(refusal("40001"), nil))
+	unknown := quarry.StatementFailed("accounts", core.StageCommit, "", commitOutcome(io.ErrUnexpectedEOF, nil))
 	op := (*backend.Observing)(nil).Request("accounts", core.OperationList)
 	for _, tc := range []struct {
 		name  string
@@ -142,29 +142,34 @@ func (e *ends) StageEnd(_ context.Context, s core.Stage, end core.StageEnd) {
 }
 
 // A COMMIT a batch carries is marked as its outcome says, as one sent alone
-// is (commitOutcome): one in flight as the connection was lost may have
-// taken, and the request and the commit stage's end both say so; a failure
-// at an earlier step leaves the COMMIT unsent.
+// is (commitOutcome), with the database's own unknown SQLSTATEs: one in
+// flight as the connection was lost may have taken, and the request and
+// the commit stage's end both say so; a failure at an earlier step leaves
+// the COMMIT unsent.
 func TestSend_MarksABatchsCommitByItsOutcome(t *testing.T) {
 	steps := []sqlexec.Step{{Name: core.StageBegin, SQL: beginSnapshot}, {Name: core.StageCommit, SQL: "COMMIT"}}
+	cockroach := []string{"57014"}
 	for _, tc := range []struct {
 		name          string
 		errs          []error
+		commitUnknown []string
 		failed        core.StageName
 		unknown       bool
 		serialization bool
 	}{
-		{"the connection lost in flight", []error{nil, io.ErrUnexpectedEOF}, core.StageCommit, true, false},
-		{"an ambiguous result", []error{nil, refusal("40003")}, core.StageCommit, true, false},
-		{"refused to keep transactions serializable", []error{nil, refusal("40001")}, core.StageCommit, false, true},
-		{"refused otherwise", []error{nil, refusal("23505")}, core.StageCommit, false, false},
-		{"never sent", []error{nil, unsent{}}, core.StageCommit, false, false},
-		{"the connection lost before it", []error{io.ErrUnexpectedEOF}, core.StageBegin, false, false},
+		{"the connection lost in flight", []error{nil, io.ErrUnexpectedEOF}, nil, core.StageCommit, true, false},
+		{"an ambiguous result", []error{nil, refusal("40003")}, nil, core.StageCommit, true, false},
+		{"a SQLSTATE the database leaves unknown", []error{nil, refusal("57014")}, cockroach, core.StageCommit, true, false},
+		{"a SQLSTATE the database refuses with", []error{nil, refusal("57014")}, nil, core.StageCommit, false, false},
+		{"refused to keep transactions serializable", []error{nil, refusal("40001")}, cockroach, core.StageCommit, false, true},
+		{"refused otherwise", []error{nil, refusal("23505")}, nil, core.StageCommit, false, false},
+		{"never sent", []error{nil, unsent{}}, nil, core.StageCommit, false, false},
+		{"the connection lost before it", []error{io.ErrUnexpectedEOF}, nil, core.StageBegin, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			observed := &ends{ends: map[core.StageName]error{}}
 			op := backend.NewObserving("cockroachdb", observed).Request("accounts", core.OperationList)
-			err := send(t.Context(), op, &replayed{errs: tc.errs}, steps)
+			err := send(t.Context(), op, &replayed{errs: tc.errs}, steps, tc.commitUnknown)
 			require.ErrorIs(t, err, tc.errs[len(tc.errs)-1])
 			failed, named := errors.AsType[*quarry.StatementError](err)
 			require.True(t, named, "%v", err)

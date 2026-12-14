@@ -3,23 +3,26 @@
 package quarrycrdb_test
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
-	"github.com/ashtonian/pkg/quarry/core"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/pgxconn"
 	"github.com/ashtonian/pkg/quarry/internal/pgxconn/pgxtest"
 	"github.com/ashtonian/pkg/quarry/internal/providertest"
+	"github.com/ashtonian/pkg/quarry/patch"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb"
 	"github.com/ashtonian/pkg/quarry/quarrycrdb/internal/crdbtest"
 	"github.com/ashtonian/pkg/quarry/quarryprovider"
@@ -200,60 +203,206 @@ func TestDatabase_FollowerReadReadsAtTheConfiguredStaleness(t *testing.T) {
 	assert.Contains(t, []string{"42P01", "3D000"}, pgErr.Code, "undefined_table or invalid_catalog_name: %s", pgErr.Message)
 }
 
-// An update and an update batch in a follower read, at either staleness,
-// are refused before anything is sent, as the capability the read lacks;
-// the transaction stays usable for reads.
+// softAccount is an account of a ledger whose accounts table holds a
+// deleted column (softLedger), so a delete soft-deletes and a restore
+// brings it back.
+type softAccount struct {
+	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
+	Balance   int64      `json:"balance"    db:"balance"    quarry:"filter,patch"`
+	Version   int64      `json:"version"    db:"version"`
+	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
+}
+
+// softLedger is a ledger whose accounts table holds a deleted column, and
+// its accounts as a soft-deleting resource, checked, on a provider over
+// its pool.
+func softLedger(t *testing.T) (*ledger, *quarry.Resource[softAccount]) {
+	t.Helper()
+	l := newLedger(t)
+	_, err := l.pool.Exec(crdbtest.Context(t), `ALTER TABLE accounts ADD COLUMN deleted_at TIMESTAMPTZ`)
+	require.NoError(t, err)
+	p := accountsProvider(t, l.pool)
+	r := quarry.MustNew[softAccount](p, "accounts", quarry.DeletedColumn("deleted_at"))
+	require.NoError(t, p.Check(crdbtest.Context(t)))
+	return l, r
+}
+
+// sentStatements records every statement its pool's connections send,
+// alone or in a batch.
+type sentStatements struct {
+	mu  sync.Mutex
+	sql []string
+}
+
+func (s *sentStatements) record(sql string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sql = append(s.sql, sql)
+}
+
+// taken are the statements sent since the last call.
+func (s *sentStatements) taken() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sent := s.sql
+	s.sql = nil
+	return sent
+}
+
+func (s *sentStatements) TraceQueryStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
+	s.record(data.SQL)
+	return ctx
+}
+
+func (*sentStatements) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func (s *sentStatements) TraceBatchStart(ctx context.Context, _ *pgx.Conn, data pgx.TraceBatchStartData) context.Context {
+	for _, q := range data.Batch.QueuedQueries {
+		s.record(q.SQL)
+	}
+	return ctx
+}
+
+func (*sentStatements) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {}
+
+func (*sentStatements) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
+
+// recorded is a pool on l's schema whose statements it records.
+func (l *ledger) recorded(t *testing.T) (*pgxpool.Pool, *sentStatements) {
+	t.Helper()
+	sent := &sentStatements{}
+	config := l.config.Copy()
+	config.ConnConfig.Tracer = sent
+	pool, err := pgxpool.NewWithConfig(crdbtest.Context(t), config)
+	require.NoError(t, err)
+	t.Cleanup(pool.Close)
+	return pool, sent
+}
+
+// Every write in a follower read, at either staleness and whichever of a
+// resource's verbs sends it, a create's OnConflict included, is refused
+// before any statement reaches the database, as the capability the read
+// lacks; the transaction stays usable for reads, and nothing is written.
 func TestFollowerRead_RefusesWrites(t *testing.T) {
+	writes := []struct {
+		name  string
+		write func(ctx context.Context, t *testing.T, r *quarry.Resource[softAccount]) error
+	}{
+		{"create", func(ctx context.Context, t *testing.T, r *quarry.Resource[softAccount]) error {
+			_, err := r.Create(ctx, createdAccount(t, r), quarry.Scope{})
+			return err
+		}},
+		{"create skipping existing rows", func(ctx context.Context, t *testing.T, r *quarry.Resource[softAccount]) error {
+			_, err := r.Create(ctx, createdAccount(t, r), quarry.Scope{}, quarry.OnConflict(quarry.KeyConflict, quarry.SkipExisting()))
+			return err
+		}},
+		{"create merging into existing rows", func(ctx context.Context, t *testing.T, r *quarry.Resource[softAccount]) error {
+			_, err := r.Create(ctx, createdAccount(t, r), quarry.Scope{}, quarry.OnConflict(quarry.KeyConflict, quarry.MergeExisting()))
+			return err
+		}},
+		{"replace", func(ctx context.Context, t *testing.T, r *quarry.Resource[softAccount]) error {
+			req, err := r.ParseReplace([]byte(`{"id":"a","balance":5}`))
+			require.NoError(t, err)
+			_, err = r.Replace(ctx, req, quarry.Key{"a"}, quarry.Scope{})
+			return err
+		}},
+		{"update", func(ctx context.Context, t *testing.T, r *quarry.Resource[softAccount]) error {
+			_, err := r.Update(ctx, softBalance(t, r), quarry.ByID("a"), quarry.Scope{})
+			return err
+		}},
+		{"update batch", func(ctx context.Context, t *testing.T, r *quarry.Resource[softAccount]) error {
+			rows := []quarry.RowUpdate{{Key: quarry.Key{"a"}, Patch: softBalance(t, r)}}
+			_, err := r.UpdateBatch(ctx, rows, quarry.Scope{})
+			return err
+		}},
+		{"soft delete", func(ctx context.Context, _ *testing.T, r *quarry.Resource[softAccount]) error {
+			_, err := r.Delete(ctx, quarry.ByID("a"), quarry.Scope{})
+			return err
+		}},
+		{"hard delete", func(ctx context.Context, _ *testing.T, r *quarry.Resource[softAccount]) error {
+			_, err := r.Delete(ctx, quarry.ByID("a"), quarry.Scope{}, quarry.Hard())
+			return err
+		}},
+		{"restore", func(ctx context.Context, _ *testing.T, r *quarry.Resource[softAccount]) error {
+			_, err := r.Restore(ctx, quarry.ByID("a"), quarry.Scope{})
+			return err
+		}},
+	}
 	for _, staleness := range []time.Duration{0, time.Microsecond} {
 		t.Run(staleness.String(), func(t *testing.T) {
-			l := newLedger(t)
-			r := accounts(t, l.pool)
+			l, r := softLedger(t)
+			pool, sent := l.recorded(t)
 			ctx := crdbtest.Context(t)
-			tx, err := quarrycrdb.FollowerRead(ctx, l.pool, staleness)
+			if staleness == 0 {
+				awaitFollowerReadable(t, ctx, l)
+			}
+			tx, err := quarrycrdb.FollowerRead(ctx, pool, staleness)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = tx.Rollback(ctx) })
 			scoped, err := r.In(tx)
 			require.NoError(t, err)
-			update := balancePatch(t, scoped, 5)
-			update.Key = quarry.Key{"a"}
+			sent.taken()
 
-			_, err = scoped.Update(ctx, update.Patch, quarry.ByID("a"), quarry.Scope{})
-			requireFollowerRefusal(t, err)
-			_, err = scoped.UpdateBatch(ctx, []quarry.RowUpdate{update}, quarry.Scope{})
-			requireFollowerRefusal(t, err)
+			for _, tt := range writes {
+				t.Run(tt.name, func(t *testing.T) {
+					err := tt.write(ctx, t, scoped)
+					requireFollowerRefusal(t, err)
+					assert.Empty(t, sent.taken(), "nothing reaches the database")
+				})
+			}
+			page, err := scoped.List(ctx, nil, quarry.Scope{})
+			require.NoError(t, err)
+			assert.Len(t, page.Items, 2, "the transaction still reads")
+			require.NoError(t, tx.Commit(ctx), "a read-only transaction commits")
+			assert.Equal(t, []string{"a", "b"}, l.ids(t), "nothing was created or deleted")
 			balance, version := l.balance(t, "a")
 			assert.Equal(t, int64(10), balance)
 			assert.Equal(t, int64(1), version)
-			require.NoError(t, tx.Commit(ctx), "a read-only transaction commits")
+			var deleted int64
+			require.NoError(t, l.pool.QueryRow(ctx, `SELECT count(*) FROM accounts WHERE deleted_at IS NOT NULL`).Scan(&deleted))
+			assert.Zero(t, deleted, "nothing was soft-deleted")
 		})
 	}
 }
 
-// No resource sends an insert or a delete yet, so the follower read's
-// executor is asked for them directly: each is refused before anything
-// reaches the database.
-func TestFollowerRead_RefusesInsertsAndDeletes(t *testing.T) {
-	l := newLedger(t)
-	ctx := crdbtest.Context(t)
-	p, err := quarrycrdb.NewBackend(ctx, l.pool)
+// awaitFollowerReadable waits until follower_read_timestamp(), which
+// trails the cluster's clock by seconds, passes the moment l's setup
+// finished, so a follower read sees its table, columns and rows.
+func awaitFollowerReadable(t *testing.T, ctx context.Context, l *ledger) {
+	t.Helper()
+	var written time.Time
+	err := l.pool.QueryRow(ctx, `SELECT now()`).Scan(&written)
 	require.NoError(t, err)
-	tx, err := quarrycrdb.BeginFollowerRead(ctx, l.pool, 0)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = tx.Rollback(ctx) })
-	exec, err := p.DB.Join(tx)
-	require.NoError(t, err)
-	res := &backend.Resource{Table: "accounts", Key: []string{"id"}}
+	for {
+		var passed bool
+		err = l.pool.QueryRow(ctx, `SELECT follower_read_timestamp() > $1`, written).Scan(&passed)
+		require.NoError(t, err)
+		if passed {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("follower_read_timestamp() has not passed %s: %v", written, ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
 
-	insert := backend.InsertRequest{Resource: res, Columns: []string{"id", "balance"}, Rows: [][]any{{"c", int64(30)}}}
-	err = exec.Insert(ctx, insert, nil)
-	requireFollowerRefusal(t, err)
-	remove := backend.DeleteRequest{Resource: res, Keys: []core.Key{{"a"}}}
-	err = exec.Delete(ctx, remove, nil)
-	requireFollowerRefusal(t, err)
-	var held int64
-	require.NoError(t, l.pool.QueryRow(ctx, `SELECT count(*) FROM accounts`).Scan(&held))
-	assert.Equal(t, int64(2), held, "nothing was inserted or deleted")
-	require.NoError(t, tx.Commit(ctx), "a read-only transaction commits")
+// createdAccount is a create of one account, c.
+func createdAccount(t *testing.T, r *quarry.Resource[softAccount]) []*quarry.CreateRequest {
+	t.Helper()
+	req, err := r.ParseCreate([]byte(`{"id":"c","balance":30}`))
+	require.NoError(t, err)
+	rows := []*quarry.CreateRequest{req}
+	return rows
+}
+
+// softBalance is a patch of an account's balance.
+func softBalance(t *testing.T, r *quarry.Resource[softAccount]) *patch.ParsedPatch {
+	t.Helper()
+	p, err := r.ParseMergePatch([]byte(`{"balance":5}`))
+	require.NoError(t, err)
+	return p
 }
 
 func requireFollowerRefusal(t *testing.T, err error) {

@@ -115,7 +115,9 @@ func (c *Client[T, C, P]) list[U any](ctx context.Context, p client.ListParams[T
 
 // listRequest is the request that lists p: a GET of the collection with p
 // as its query, or a POST of p's body to {collection}/query when that URL
-// is longer than Config.MaxURLLength.
+// is longer than Config.MaxURLLength. The POST reads as the GET does, so
+// it is declared safe to replay, which httpx's RetryTransport otherwise
+// refuses a POST.
 func (c *Client[T, C, P]) listRequest(p client.ListParams[T]) (request, error) {
 	q, err := p.Values()
 	if err != nil {
@@ -130,7 +132,7 @@ func (c *Client[T, C, P]) listRequest(p client.ListParams[T]) (request, error) {
 	if err != nil {
 		return request{}, err
 	}
-	r = request{method: http.MethodPost, url: joinURL(c.url, "query"), body: body, contentType: jsonMediaType}
+	r = request{method: http.MethodPost, url: joinURL(c.url, "query"), body: body, contentType: jsonMediaType, replaySafe: true}
 	return r, nil
 }
 

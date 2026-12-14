@@ -38,7 +38,7 @@ func keyField(name, expr string, t core.TypeInfo) *FieldSchema {
 // sides through it, as filters compare a field with its value.
 func keyOperand(d Dialect, f *FieldSchema) string {
 	if f.DataType == core.FieldTypeDecimal {
-		operand := d.DecimalOrder(fieldDecimal(d, f))
+		operand := d.decimalOrder(fieldDecimal(d, f))
 		return operand
 	}
 	operand := FieldExpr(d, f)
@@ -483,7 +483,7 @@ func sqliteArrayMembers(value string, n int) []string {
 // DecimalOrder, any other member as json_each reads it.
 func sqliteSetOperand(d SQLiteDialect, f *FieldSchema, expr string) string {
 	if f.DataType == core.FieldTypeDecimal {
-		setOperand := d.DecimalOrder(DecimalParam(expr))
+		setOperand := d.decimalOrder(DecimalParam(expr))
 		return setOperand
 	}
 	return expr

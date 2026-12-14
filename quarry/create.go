@@ -339,6 +339,10 @@ func (r *resourceCore) composeCreate(ctx context.Context, rows []*CreateRequest,
 			req.Stamps = append(req.Stamps, stamp)
 		}
 	}
+	err = relations.checkPairs(r.table, limits.MaxPairs)
+	if err != nil {
+		return composedCreate{}, err
+	}
 	req.Relations = relations.list
 	if !scope.policy.IsEmpty() {
 		// A create reads its rows back under the floor and the policy an
@@ -630,6 +634,28 @@ type createRelations struct {
 func newCreateRelations(rows int) *createRelations {
 	relations := &createRelations{rows: rows, index: map[string]int{}}
 	return relations
+}
+
+// checkPairs refuses rows whose relation members name more than max pairs,
+// over every row and relation: backend.TooManyPairs, indexed at the row
+// and naming the relation whose members pass max.
+func (c *createRelations) checkPairs(table string, max int) error {
+	pairs := 0
+	past := -1
+	relation := ""
+	for i := range c.rows {
+		for _, rel := range c.list {
+			pairs += len(rel.Targets[i])
+			if past < 0 && pairs > max {
+				past, relation = i, rel.Field
+			}
+		}
+	}
+	if past < 0 {
+		return nil
+	}
+	err := backend.TooManyPairs(table, relation, pairs, max, core.WithIndex(past))
+	return err
 }
 
 // add keeps row i's targets of each relation row names.

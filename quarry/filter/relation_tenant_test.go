@@ -3,8 +3,12 @@
 package filter_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
@@ -159,4 +163,39 @@ func keys[V any](m map[string]V) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+// tenantKey is a named string type an application keys tenants by.
+type tenantKey string
+
+// An empty tenant names none, as BuildBaseConstraints reads it: a missing
+// header or claim reads as "", and binding it would match the junction
+// rows stored under the empty tenant where every other path fails closed.
+// Each statement reading a tenant-scoped relation table, its filter's SQL
+// and its includes, refuses it; a tenant is bound.
+func TestRelationScope_EmptyTenantNamesNone(t *testing.T) {
+	schema, err := filter.GenerateFilterSchema[widgetWithRelation](core.NewSchemaGenerator())
+	require.NoError(t, err)
+	schema.Fields["tags"].RelatedBy = []*filter.FieldSchema{{ExternalName: "id", Table: "widget_with_relations", Column: "id", DataType: core.FieldTypeString}}
+	ast := &filter.FilterAST{Root: &filter.FilterNode{Field: schema.Fields["tags"], Op: filter.OpIn, Value: []any{"red"}}}
+
+	for _, tenant := range []any{"", tenantKey("")} {
+		t.Run(fmt.Sprintf("%T", tenant), func(t *testing.T) {
+			scope := filter.RelationScope{Tenant: tenant}
+			_, err := filter.NewSQLBuilder(schema, filter.PostgresDialect{}, filter.WithRelationScope(scope)).Build(ast)
+			require.ErrorIs(t, err, filter.ErrRelationTenantRequired, "the filter's SQL")
+			_, err = filter.BuildIncludeQuery(schema.Fields["tags"], filter.PostgresDialect{}, []core.Key{{"w1"}}, filter.WithIncludeRelationScope(scope))
+			require.ErrorIs(t, err, filter.ErrRelationTenantRequired, "an include")
+			_, err = filter.NewSQLBuilder(schema, filter.PostgresDialect{}, filter.WithRelationScope(filter.RelationScope{Tenant: tenant, RowTenant: "tenant_id"})).Build(ast)
+			require.NoError(t, err, "an empty tenant beside a row tenant sets one hold")
+
+			base := filter.BuildBaseConstraints("tenant_id", tenant, "", false)
+			assert.Equal(t, []*filter.PolicyConstraint{filter.UnknownConstraint()}, base.Constraints)
+		})
+	}
+
+	res, err := filter.NewSQLBuilder(schema, filter.PostgresDialect{}, filter.WithRelationScope(filter.RelationScope{Tenant: "A"})).Build(ast)
+	require.NoError(t, err)
+	assert.Contains(t, res.Where, `"widget_tags"."tenant_id" =`)
+	assert.Contains(t, res.Args, "A")
 }

@@ -772,6 +772,9 @@
           "412": {
             "$ref": "#/components/responses/Create412"
           },
+          "415": {
+            "$ref": "#/components/responses/Create415"
+          },
           "422": {
             "$ref": "#/components/responses/Create422"
           },
@@ -950,6 +953,9 @@
           "412": {
             "$ref": "#/components/responses/UpdateMany412"
           },
+          "415": {
+            "$ref": "#/components/responses/UpdateMany415"
+          },
           "422": {
             "$ref": "#/components/responses/UpdateMany422"
           },
@@ -1003,6 +1009,9 @@
           },
           "412": {
             "$ref": "#/components/responses/Query412"
+          },
+          "415": {
+            "$ref": "#/components/responses/Query415"
           },
           "422": {
             "$ref": "#/components/responses/Query422"
@@ -1258,6 +1267,9 @@
           "412": {
             "$ref": "#/components/responses/Replace412"
           },
+          "415": {
+            "$ref": "#/components/responses/Replace415"
+          },
           "422": {
             "$ref": "#/components/responses/Replace422"
           },
@@ -1457,6 +1469,9 @@
           },
           "412": {
             "$ref": "#/components/responses/Update412"
+          },
+          "415": {
+            "$ref": "#/components/responses/Update415"
           },
           "422": {
             "$ref": "#/components/responses/Update422"
@@ -1802,6 +1817,9 @@
           "412": {
             "$ref": "#/components/responses/Create412"
           },
+          "415": {
+            "$ref": "#/components/responses/Create415"
+          },
           "422": {
             "$ref": "#/components/responses/Create422"
           },
@@ -1980,6 +1998,9 @@
           "412": {
             "$ref": "#/components/responses/UpdateMany412"
           },
+          "415": {
+            "$ref": "#/components/responses/UpdateMany415"
+          },
           "422": {
             "$ref": "#/components/responses/UpdateMany422"
           },
@@ -2033,6 +2054,9 @@
           },
           "412": {
             "$ref": "#/components/responses/Query412"
+          },
+          "415": {
+            "$ref": "#/components/responses/Query415"
           },
           "422": {
             "$ref": "#/components/responses/Query422"
@@ -2219,6 +2243,9 @@
           },
           "412": {
             "$ref": "#/components/responses/Replace412"
+          },
+          "415": {
+            "$ref": "#/components/responses/Replace415"
           },
           "422": {
             "$ref": "#/components/responses/Replace422"
@@ -2408,6 +2435,9 @@
           "412": {
             "$ref": "#/components/responses/Update412"
           },
+          "415": {
+            "$ref": "#/components/responses/Update415"
+          },
           "422": {
             "$ref": "#/components/responses/Update422"
           },
@@ -2583,7 +2613,7 @@
           {
             "name": "include_total",
             "in": "query",
-            "description": "Counts the rows the list matches in page_info.total_count.",
+            "description": "Counts the rows the list matches in page_info.total_count. A count reads at most 2 rows, so a counted total of 2 means 2 or more.",
             "schema": {
               "type": "string",
               "enum": [
@@ -2788,6 +2818,9 @@
           "412": {
             "$ref": "#/components/responses/Create412"
           },
+          "415": {
+            "$ref": "#/components/responses/Create415"
+          },
           "422": {
             "$ref": "#/components/responses/Create422"
           },
@@ -2841,6 +2874,9 @@
           },
           "412": {
             "$ref": "#/components/responses/Query412"
+          },
+          "415": {
+            "$ref": "#/components/responses/Query415"
           },
           "422": {
             "$ref": "#/components/responses/Query422"
@@ -3046,6 +3082,9 @@
           },
           "412": {
             "$ref": "#/components/responses/Replace412"
+          },
+          "415": {
+            "$ref": "#/components/responses/Replace415"
           },
           "422": {
             "$ref": "#/components/responses/Replace422"
@@ -3253,6 +3292,9 @@
           "412": {
             "$ref": "#/components/responses/Update412"
           },
+          "415": {
+            "$ref": "#/components/responses/Update415"
+          },
           "422": {
             "$ref": "#/components/responses/Update422"
           },
@@ -3353,7 +3395,7 @@
   "components": {
     "schemas": {
       "Code": {
-        "description": "The codes quarry answers:\n- E2061: query too expensive\n- E2062: invalid array value\n- E2063: input too large\n- E2064: operation not allowed\n- E2065: sort value too large to page\n- E2066: too many operations\n- E2067: invalid list parameter\n- E2068: test op cannot compile to SQL\n- E2070: patch operation cannot compile to SQL\n- E2071: unknown field\n- E2072: invalid operator\n- E2073: value type mismatch\n- E2074: depth exceeded\n- E2075: invalid patch operation\n- E2076: patch field not found\n- E2077: patch value invalid\n- E2078: schema not found\n- E2079: sort field not allowed\n- E2081: sort field limit exceeded\n- E2082: invalid cursor\n- E2083: invalid relation\n- E2084: patch policy forbidden\n- E2085: patch policy value violation\n- E2086: invalid JSON\n- E2087: invalid enum value\n- E2088: array too large\n- E2089: max conditions exceeded\n- E2090: required member missing\n- E2091: member not writable\n- E2092: member differs from the stored value\n- E2093: a unique value or the key is held already\n- E2094: precondition failed\n- E2095: precondition required\n- E2096: too many rows in a create batch\n- E2097: rows of a batch share a key or unique value\n- E2098: the request reaches too many rows\n- E2099: a reference refuses the write\n- E2100: a check constraint refuses the row\n- E2101: no row with this key\n- E2102: preference not applied\n- E2103: conflict target not scoped to the tenant\n- E2104: conflict target holds a server-filled column\n- E2112: invalid geo coordinates\n- E2113: invalid distance value\n- E2114: invalid geo polygon\n- E2115: geo operator not supported by dialect\n- E2116: invalid UUID\n- E2117: patch verb not allowed on relation field\n- E2118: relation patch value must be array\n- E2119: relation patch values exceed maximum\n- E2120: schema encoding failed\n- E2121: schema view failed\n- E2122: tenant scope unbound",
+        "description": "The codes quarry answers:\n- E2061: query too expensive\n- E2062: invalid array value\n- E2063: input too large\n- E2064: operation not allowed\n- E2065: sort value too large to page\n- E2066: too many operations\n- E2067: invalid list parameter\n- E2068: test op cannot compile to SQL\n- E2070: patch operation cannot compile to SQL\n- E2071: unknown field\n- E2072: invalid operator\n- E2073: value type mismatch\n- E2074: depth exceeded\n- E2075: invalid patch operation\n- E2076: patch field not found\n- E2077: patch value invalid\n- E2078: schema not found\n- E2079: sort field not allowed\n- E2081: sort field limit exceeded\n- E2082: invalid cursor\n- E2083: invalid relation\n- E2084: patch policy forbidden\n- E2085: patch policy value violation\n- E2086: invalid JSON\n- E2087: invalid enum value\n- E2088: array too large\n- E2089: max conditions exceeded\n- E2090: required member missing\n- E2091: member not writable\n- E2092: member differs from the stored value\n- E2093: a unique value or the key is held already\n- E2094: precondition failed\n- E2095: precondition required\n- E2096: too many rows in a create batch\n- E2097: rows of a batch share a key or unique value\n- E2098: the request reaches too many rows\n- E2099: a reference refuses the write\n- E2100: a check constraint refuses the row\n- E2101: no row with this key\n- E2102: preference not applied\n- E2103: conflict target not scoped to the tenant\n- E2104: conflict target holds a server-filled column\n- E2112: invalid geo coordinates\n- E2113: invalid distance value\n- E2114: invalid geo polygon\n- E2115: geo operator not supported by dialect\n- E2116: invalid UUID\n- E2117: patch verb not allowed on relation field\n- E2118: relation patch value must be array\n- E2119: relation patch values exceed maximum\n- E2120: schema encoding failed\n- E2121: schema view failed\n- E2122: tenant scope unbound\n- E2123: unsupported media type",
         "type": "string",
         "enum": [
           "E2061",
@@ -3408,7 +3450,8 @@
           "E2119",
           "E2120",
           "E2121",
-          "E2122"
+          "E2122",
+          "E2123"
         ]
       },
       "CreateIndexes": {
@@ -3514,6 +3557,10 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "total_count_at_least": {
+            "description": "Present, true, when the resource's bound on a count (list.totals_up_to) stopped total_count: the list matches total_count rows or more.",
+            "type": "boolean"
           },
           "total_count_estimated": {
             "description": "Present, true, when total_count is an estimate.",
@@ -3861,6 +3908,9 @@
                 "minimum": -9223372036854775808,
                 "maximum": 9223372036854775807
               },
+              "deleted_rows": {
+                "type": "boolean"
+              },
               "max_expand_rows": {
                 "type": "integer",
                 "format": "int64",
@@ -3868,6 +3918,21 @@
                 "maximum": 9223372036854775807
               },
               "max_page_size": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              },
+              "totals": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "totals_up_to": {
                 "type": "integer",
                 "format": "int64",
                 "minimum": -9223372036854775808,
@@ -4294,6 +4359,12 @@
               "null"
             ],
             "properties": {
+              "max_pairs": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": -9223372036854775808,
+                "maximum": 9223372036854775807
+              },
               "max_rows": {
                 "type": "integer",
                 "format": "int64",
@@ -4850,6 +4921,7 @@
             }
           },
           "include_total": {
+            "description": "Counts the rows the list matches in page_info.total_count.",
             "type": "string",
             "enum": [
               "exact",
@@ -5316,6 +5388,7 @@
             }
           },
           "include_total": {
+            "description": "Counts the rows the list matches in page_info.total_count.",
             "type": "string",
             "enum": [
               "exact",
@@ -5913,6 +5986,7 @@
             "type": "boolean"
           },
           "include_total": {
+            "description": "Counts the rows the list matches in page_info.total_count. A count reads at most 2 rows, so a counted total of 2 means 2 or more.",
             "type": "string",
             "enum": [
               "exact",
@@ -6103,8 +6177,39 @@
           }
         }
       },
+      "Create415": {
+        "description": "Refused:\n- E2123: unsupported media type",
+        "headers": {
+          "Accept": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Accept-Post": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2123"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
       "Create422": {
-        "description": "Refused:\n- E2063: input too large\n- E2064: operation not allowed\n- E2066: too many operations\n- E2067: invalid list parameter\n- E2068: test op cannot compile to SQL\n- E2070: patch operation cannot compile to SQL\n- E2074: depth exceeded\n- E2075: invalid patch operation\n- E2076: patch field not found\n- E2077: patch value invalid\n- E2084: patch policy forbidden\n- E2085: patch policy value violation\n- E2086: invalid JSON\n- E2090: required member missing\n- E2091: member not writable\n- E2096: too many rows in a create batch\n- E2097: rows of a batch share a key or unique value\n- E2100: a check constraint refuses the row\n- E2103: conflict target not scoped to the tenant\n- E2104: conflict target holds a server-filled column\n- E2117: patch verb not allowed on relation field\n- E2118: relation patch value must be array\n- E2119: relation patch values exceed maximum",
+        "description": "Refused:\n- E2063: input too large\n- E2067: invalid list parameter\n- E2074: depth exceeded\n- E2076: patch field not found\n- E2077: patch value invalid\n- E2084: patch policy forbidden\n- E2085: patch policy value violation\n- E2086: invalid JSON\n- E2090: required member missing\n- E2091: member not writable\n- E2096: too many rows in a create batch\n- E2097: rows of a batch share a key or unique value\n- E2100: a check constraint refuses the row\n- E2103: conflict target not scoped to the tenant\n- E2104: conflict target holds a server-filled column\n- E2118: relation patch value must be array\n- E2119: relation patch values exceed maximum",
         "content": {
           "application/json": {
             "schema": {
@@ -6113,13 +6218,8 @@
                 "code": {
                   "enum": [
                     "E2063",
-                    "E2064",
-                    "E2066",
                     "E2067",
-                    "E2068",
-                    "E2070",
                     "E2074",
-                    "E2075",
                     "E2076",
                     "E2077",
                     "E2084",
@@ -6132,7 +6232,6 @@
                     "E2100",
                     "E2103",
                     "E2104",
-                    "E2117",
                     "E2118",
                     "E2119"
                   ]
@@ -6683,6 +6782,37 @@
           }
         }
       },
+      "Query415": {
+        "description": "Refused:\n- E2123: unsupported media type",
+        "headers": {
+          "Accept": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Accept-Post": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2123"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
       "Query422": {
         "description": "Refused:\n- E2061: query too expensive\n- E2062: invalid array value\n- E2063: input too large\n- E2065: sort value too large to page\n- E2067: invalid list parameter\n- E2071: unknown field\n- E2072: invalid operator\n- E2073: value type mismatch\n- E2074: depth exceeded\n- E2079: sort field not allowed\n- E2081: sort field limit exceeded\n- E2082: invalid cursor\n- E2083: invalid relation\n- E2086: invalid JSON\n- E2087: invalid enum value\n- E2088: array too large\n- E2089: max conditions exceeded",
         "content": {
@@ -6803,8 +6933,33 @@
           }
         }
       },
+      "Replace415": {
+        "description": "Refused:\n- E2123: unsupported media type",
+        "headers": {
+          "Accept": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2123"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
       "Replace422": {
-        "description": "Refused:\n- E2063: input too large\n- E2064: operation not allowed\n- E2066: too many operations\n- E2067: invalid list parameter\n- E2068: test op cannot compile to SQL\n- E2070: patch operation cannot compile to SQL\n- E2074: depth exceeded\n- E2075: invalid patch operation\n- E2076: patch field not found\n- E2077: patch value invalid\n- E2084: patch policy forbidden\n- E2085: patch policy value violation\n- E2086: invalid JSON\n- E2090: required member missing\n- E2091: member not writable\n- E2100: a check constraint refuses the row\n- E2117: patch verb not allowed on relation field\n- E2118: relation patch value must be array\n- E2119: relation patch values exceed maximum",
+        "description": "Refused:\n- E2063: input too large\n- E2064: operation not allowed\n- E2067: invalid list parameter\n- E2076: patch field not found\n- E2077: patch value invalid\n- E2084: patch policy forbidden\n- E2085: patch policy value violation\n- E2086: invalid JSON\n- E2090: required member missing\n- E2091: member not writable\n- E2100: a check constraint refuses the row\n- E2118: relation patch value must be array\n- E2119: relation patch values exceed maximum",
         "content": {
           "application/json": {
             "schema": {
@@ -6814,12 +6969,7 @@
                   "enum": [
                     "E2063",
                     "E2064",
-                    "E2066",
                     "E2067",
-                    "E2068",
-                    "E2070",
-                    "E2074",
-                    "E2075",
                     "E2076",
                     "E2077",
                     "E2084",
@@ -6828,7 +6978,6 @@
                     "E2090",
                     "E2091",
                     "E2100",
-                    "E2117",
                     "E2118",
                     "E2119"
                   ]
@@ -7027,6 +7176,37 @@
           }
         }
       },
+      "Update415": {
+        "description": "Refused:\n- E2123: unsupported media type",
+        "headers": {
+          "Accept": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Accept-Patch": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2123"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
       "Update422": {
         "description": "Refused:\n- E2063: input too large\n- E2064: operation not allowed\n- E2066: too many operations\n- E2067: invalid list parameter\n- E2068: test op cannot compile to SQL\n- E2070: patch operation cannot compile to SQL\n- E2074: depth exceeded\n- E2075: invalid patch operation\n- E2076: patch field not found\n- E2077: patch value invalid\n- E2084: patch policy forbidden\n- E2085: patch policy value violation\n- E2086: invalid JSON\n- E2100: a check constraint refuses the row\n- E2117: patch verb not allowed on relation field\n- E2118: relation patch value must be array\n- E2119: relation patch values exceed maximum",
         "content": {
@@ -7122,6 +7302,37 @@
                 "code": {
                   "enum": [
                     "E2094"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "UpdateMany415": {
+        "description": "Refused:\n- E2123: unsupported media type",
+        "headers": {
+          "Accept": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Accept-Patch": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2123"
                   ]
                 }
               }

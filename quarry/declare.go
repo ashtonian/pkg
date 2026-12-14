@@ -397,15 +397,35 @@ func (w writeDeclaration) uniqueConstraints(deleted string) []backend.Unique {
 // the resource (WriteLimits) nor the call (WithLimits) bounds it.
 const DefaultMaxRows = 500
 
-// Limits bound a multi-row write: an update by a filter or by keys, and an
-// update batch. MaxRows is the most rows it reaches: a batch of more, a
-// key target naming more, or a filter matching more is refused with
-// ErrTooManyRows, and nothing is written. MaxParameters is the most
-// parameters one statement of a batch binds, which chunks it. Zero takes the
-// default: DefaultMaxRows rows, and the dialect's parameter budget. A
-// negative limit is refused.
+// DefaultMaxPairs is the most junction rows one write's membership changes
+// name when neither the resource (WriteLimits) nor the call (WithLimits)
+// bounds them: ten owners at patch.DefaultMaxRelationValues keys each, or
+// every row of a DefaultMaxRows batch at 20.
+const DefaultMaxPairs = 10000
+
+// Limits bound a multi-row write: a create batch, an update by a filter or
+// by keys, and an update batch. Zero takes the default; a negative limit
+// is refused.
 type Limits struct {
-	MaxRows, MaxParameters int
+	// MaxRows is the most rows the write reaches: a batch of more, a key
+	// target naming more, or a filter matching more is refused with
+	// ErrTooManyRows, and nothing is written. Zero is DefaultMaxRows.
+	MaxRows int
+	// MaxParameters is the most parameters one statement of a batch binds,
+	// which chunks it. Zero is the dialect's parameter budget.
+	MaxParameters int
+	// MaxPairs is the most junction rows the write's relation membership
+	// changes name: the rows it writes times the keys its relation
+	// operations name, summed over the operations and the relations (a
+	// create row's members, an update's patch for each target row). A
+	// create or a key target past it is E2098, matching ErrTooManyRows,
+	// naming the relation whose changes pass it (details.field), before
+	// any statement runs; a filter target holds at most MaxPairs
+	// over its patch's keys rows, and one that matches more is refused as
+	// one past MaxRows is, before anything is written. A replace's removal
+	// of the members it leaves out is not counted: the pairs stored bound
+	// it, not the request. Zero is DefaultMaxPairs.
+	MaxPairs int
 }
 
 // WriteLimits sets the resource's Limits for every multi-row write; a
@@ -418,8 +438,8 @@ func WriteLimits(l Limits) ResourceOption {
 
 // check refuses a negative limit, naming what set it.
 func (l Limits) check(what string) error {
-	if l.MaxRows < 0 || l.MaxParameters < 0 {
-		err := fmt.Errorf("%s: MaxRows %d and MaxParameters %d must not be negative", what, l.MaxRows, l.MaxParameters)
+	if l.MaxRows < 0 || l.MaxParameters < 0 || l.MaxPairs < 0 {
+		err := fmt.Errorf("%s: MaxRows %d, MaxParameters %d and MaxPairs %d must not be negative", what, l.MaxRows, l.MaxParameters, l.MaxPairs)
 		return err
 	}
 	return nil
@@ -432,6 +452,9 @@ func (l Limits) over(base Limits) Limits {
 	}
 	if l.MaxParameters == 0 {
 		l.MaxParameters = base.MaxParameters
+	}
+	if l.MaxPairs == 0 {
+		l.MaxPairs = base.MaxPairs
 	}
 	return l
 }
@@ -517,7 +540,7 @@ func (r *declaration) declareWrites(cfg resourceConfig) (writeDeclaration, error
 		err = fmt.Errorf("quarry: %s: %w", r.table, err)
 		return writeDeclaration{}, err
 	}
-	w.limits = cfg.limits.over(Limits{MaxRows: DefaultMaxRows})
+	w.limits = cfg.limits.over(Limits{MaxRows: DefaultMaxRows, MaxPairs: DefaultMaxPairs})
 	w.operations, err = checkOperations(cfg.operations, cfg.operationsNamed, r.deleted != "")
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: %w", r.table, err)
@@ -530,7 +553,7 @@ func (r *declaration) declareWrites(cfg resourceConfig) (writeDeclaration, error
 // documentWrites is what the schema document states of w.
 func (r *declaration) documentWrites(w writeDeclaration) *documentWrites {
 	doc := &documentWrites{
-		operations: w.operations, keySource: w.keys.kind(), defaultedColumns: map[string]bool{}, maxRows: w.limits.MaxRows,
+		operations: w.operations, keySource: w.keys.kind(), defaultedColumns: map[string]bool{}, maxRows: w.limits.MaxRows, maxPairs: w.limits.MaxPairs,
 		uniques: slices.Clone(w.uniques), tenant: r.tenant,
 	}
 	for _, d := range w.defaults {

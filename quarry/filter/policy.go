@@ -200,7 +200,7 @@ func applyPolicyConstraints(schema *ResourceSchema, userAST *FilterAST, pc *Poli
 		err := fmt.Errorf("%w: no schema to apply it to", ErrPolicyInvalid)
 		return nil, err
 	}
-	norm := NewFilterParser(schema, &core.ParserConfig{MaxDepth: math.MaxInt, MaxArraySize: math.MaxInt}).At(now)
+	norm := NewFilterParser(schema, &core.ParserConfig{MaxDepth: math.MaxInt, MaxArraySize: math.MaxInt, MaxPatternLength: math.MaxInt}).At(now)
 	policyNode, err := constraintsToNode(norm, schema, pc)
 	if err != nil {
 		return nil, err

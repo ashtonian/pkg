@@ -13,6 +13,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
+	"github.com/ashtonian/pkg/quarry/patch"
 )
 
 // The cases of a membership change as a write of the row that owns it
@@ -102,15 +103,23 @@ func openStampedMembers(t *testing.T, b sqlBackend, clock func() time.Time) memb
 // otherwise, to target under t1.
 func (f memberFixture) update(t *testing.T, body string, target quarry.Target, opts ...quarry.UpdateOption) quarry.UpdateResult[memberItem] {
 	t.Helper()
+	parsed := f.parse(t, body)
+	res, err := f.items.Update(t.Context(), parsed, target, quarry.Scope{Tenant: "t1"}, opts...)
+	require.NoError(t, err, body)
+	return res
+}
+
+// parse is body parsed as f's items parse it: a JSON Patch when it is an
+// array, and a merge patch otherwise.
+func (f memberFixture) parse(t *testing.T, body string) *patch.ParsedPatch {
+	t.Helper()
 	parse := f.items.ParseMergePatch
 	if body[0] == '[' {
 		parse = f.items.ParsePatch
 	}
 	parsed, err := parse([]byte(body))
 	require.NoError(t, err, body)
-	res, err := f.items.Update(t.Context(), parsed, target, quarry.Scope{Tenant: "t1"}, opts...)
-	require.NoError(t, err, body)
-	return res
+	return parsed
 }
 
 // get is the row of id as t1 reads it.

@@ -75,6 +75,43 @@ func TestBuildUpdate_LocksRelationOwnersOnPostgres(t *testing.T) {
 	assert.Equal(t, []any{"n", "2", "t1", "g1"}, ownerOf(t, plan).Args)
 }
 
+// A patch's relation operations name at most MaxPairs junction rows over
+// its target: a key target past it is refused as it is composed, and a
+// filter target's bound shrinks to the rows MaxPairs admits for the keys
+// each row takes, which its reads stop one row past.
+func TestBuildUpdate_BoundsMembershipPairs(t *testing.T) {
+	r := quarrytest.Gadgets(t, onPostgres)
+	p, err := r.ParseMergePatch([]byte(`{"tags":["red","blue","green"]}`))
+	require.NoError(t, err)
+	f, err := r.ParseFilterMap(map[string]any{"name": "x"})
+	require.NoError(t, err)
+	t1 := quarry.Scope{Tenant: "t1"}
+	six := quarry.WithLimits(quarry.Limits{MaxPairs: 6})
+
+	_, err = r.BuildUpdate(p, quarry.ByIDs("g1", "g2", "g3"), t1, six)
+	require.ErrorIs(t, err, quarry.ErrTooManyRows)
+	pe, ok := errors.AsType[*core.Error](err)
+	require.True(t, ok, "%v", err)
+	assert.Equal(t, quarry.ECodeTooManyRows.String(), pe.Code)
+	assert.Equal(t, map[string]any{core.DetailField: "tags", core.DetailCount: 9, core.DetailLimit: 6}, pe.Details)
+	plan, err := r.BuildUpdate(p, quarry.ByIDs("g1", "g2"), t1, six)
+	require.NoError(t, err)
+	assert.Zero(t, plan.MaxRows, "a target of keys is bounded by its keys")
+
+	plan, err = r.BuildUpdate(p, quarry.ByFilter(f), t1, six)
+	require.NoError(t, err)
+	assert.Equal(t, 2, plan.MaxRows, "six pairs admit two rows of three keys")
+	assert.Contains(t, ownerOf(t, plan).SQL, " LIMIT 3 FOR UPDATE")
+	plan, err = r.BuildUpdate(p, quarry.ByFilter(f), t1)
+	require.NoError(t, err)
+	assert.Equal(t, quarry.DefaultMaxRows, plan.MaxRows, "DefaultMaxPairs admits more rows of three keys than DefaultMaxRows")
+
+	_, err = r.BuildUpdate(p, quarry.ByFilter(f), t1, quarry.WithLimits(quarry.Limits{MaxPairs: 2}))
+	require.ErrorIs(t, err, quarry.ErrTooManyRows, "one row's keys pass the bound alone")
+	_, err = r.BuildUpdate(p, quarry.ByFilter(f), t1, quarry.WithLimits(quarry.Limits{MaxPairs: -1}))
+	require.ErrorContains(t, err, "MaxPairs -1 must not be negative")
+}
+
 func TestUpdateBatchRefusals(t *testing.T) {
 	r := quarrytest.UpdateBatchResource(t, onPostgres)
 	patch := quarrytest.UpdateBatchPatch(t, r, `{"reference":"new"}`)
@@ -169,8 +206,8 @@ func TestSkipUnchanged_SQL(t *testing.T) {
 		{onPostgres, "2", "{n1}",
 			`UPDATE "notes" SET "rank" = $1, "title" = $2, "updated_at" = $3, "version" = "version" + 1 ` +
 				`WHERE (("notes"."tenant_id" = $4 AND "notes"."deleted_at" IS NULL) AND "notes"."id" = $5) ` +
-				`AND ("rank" IS DISTINCT FROM $1 OR "rank"::text COLLATE "C" IS DISTINCT FROM ($1)::text ` +
-				`OR "title" IS DISTINCT FROM $2 OR "title"::text COLLATE "C" IS DISTINCT FROM ($2)::text) ` +
+				`AND (("rank" IS DISTINCT FROM $1 OR "rank"::text COLLATE "C" IS DISTINCT FROM ($1)::text) ` +
+				`OR ("title" IS DISTINCT FROM $2 OR "title"::text COLLATE "C" IS DISTINCT FROM ($2)::text)) ` +
 				`AND "notes"."id" = ANY($6) RETURNING ` + columns,
 			`SELECT ` + columns + ` FROM "notes" WHERE (("notes"."tenant_id" = $1 AND "notes"."deleted_at" IS NULL) AND "notes"."id" = $2) FOR UPDATE`},
 		{onSQLite, int64(2), `["n1"]`,

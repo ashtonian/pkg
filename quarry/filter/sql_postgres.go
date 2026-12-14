@@ -183,7 +183,7 @@ func pgCondition(d postgresFamily, field *FieldSchema, op FilterOperator, value 
 	var ok bool
 	switch field.DataType {
 	case core.FieldTypeDecimal:
-		compare = d.DecimalOrder(fieldDecimal(d, field))
+		compare = d.decimalOrder(fieldDecimal(d, field))
 		sql, ok, err = decimalComparison(d, field, op, value, bind)
 	case core.FieldTypeInterval:
 		sql, ok, err = intervalComparison(d, field, op, value, bind)
@@ -904,15 +904,18 @@ func isoInterval(column, nonFinite, whole, seconds string) string {
 // DecimalValue reads a decimal column as it is (numeric is exact), a member
 // as PathExpr's numeric, and a parameter cast to numeric: pgx sends a string
 // in text format, which numeric parses exactly.
-func (d PostgresDialect) DecimalValue(o DecimalOperand) string {
+func (d PostgresDialect) DecimalValue(o DecimalOperand) (string, error) {
+	decimalValue, err := decimalSQL(o, d.decimalValue)
+	return decimalValue, err
+}
+
+func (d PostgresDialect) decimalValue(o DecimalOperand) string {
 	decimalValue := pgDecimalValue(d, o)
 	return decimalValue
 }
 
 func pgDecimalValue(d postgresFamily, o DecimalOperand) string {
 	switch o.source {
-	case decimalFromColumn:
-		return o.sql
 	case decimalFromMember:
 		decimalValue := d.PathExpr(o.path, core.FieldTypeDecimal)
 		return decimalValue
@@ -920,17 +923,17 @@ func pgDecimalValue(d postgresFamily, o DecimalOperand) string {
 		decimalValue := o.sql + "::numeric"
 		return decimalValue
 	}
-	panic(o.invalid())
+	return o.sql
 }
 
 // DecimalOrder is DecimalValue: numeric orders exactly.
-func (d PostgresDialect) DecimalOrder(o DecimalOperand) string {
-	decimalOrder := pgDecimalOrder(d, o)
-	return decimalOrder
+func (d PostgresDialect) DecimalOrder(o DecimalOperand) (string, error) {
+	decimalOrder, err := decimalSQL(o, d.decimalOrder)
+	return decimalOrder, err
 }
 
-func pgDecimalOrder(d postgresFamily, o DecimalOperand) string {
-	decimalOrder := d.DecimalValue(o)
+func (d PostgresDialect) decimalOrder(o DecimalOperand) string {
+	decimalOrder := pgDecimalValue(d, o)
 	return decimalOrder
 }
 

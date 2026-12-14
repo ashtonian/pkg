@@ -46,6 +46,16 @@ const Name = "postgres"
 // savepoint names the savepoint a write takes in a caller's transaction.
 const savepoint = "quarrypgx_update"
 
+// transportConfig is what every pgx handle of the provider's shares
+// (pgxconn.Config): its name and the savepoint a write takes. It names no
+// SQLSTATE beyond 40003 as leaving a COMMIT's outcome unknown: PostgreSQL
+// lifts statement_timeout before it commits, and its 57014 at COMMIT is a
+// cancel during the deferred triggers, which rolled the transaction back.
+func transportConfig() pgxconn.Config {
+	cfg := pgxconn.Config{Provider: Name, Savepoint: savepoint}
+	return cfg
+}
+
 // DefaultMaxAttempts is the most times the provider runs a transaction of
 // its own when it is given no retry policy (Retries): once, returning a
 // serialization failure or a deadlock to the caller. Under READ COMMITTED,
@@ -90,8 +100,11 @@ func ContainmentMaxValues(n int) Option {
 
 // SettleTimeout bounds each statement that settles a transaction past the
 // caller's cancellation: a write's COMMIT, ROLLBACK, RELEASE SAVEPOINT
-// and ROLLBACK TO SAVEPOINT, and the ROLLBACK of a one-snapshot list that
-// failed. It must be positive; the default is quarry.DefaultSettleTimeout.
+// and ROLLBACK TO SAVEPOINT, the COMMIT and ROLLBACK of a transaction the
+// provider began (quarry.Provider.Begin, quarry.Provider.Transact), and the
+// ROLLBACK of a one-snapshot list that failed. The COMMIT and ROLLBACK of
+// the application's transaction (Tx) run under the context it gives. It
+// must be positive; the default is quarry.DefaultSettleTimeout.
 func SettleTimeout(d time.Duration) Option {
 	settleTimeout := func(cfg *config) { cfg.settle = d }
 	return settleTimeout
@@ -242,7 +255,11 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 	if err != nil {
 		return backend.Provider{}, err
 	}
-	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: pgxconn.Retrying("quarrypgx", cfg.retry), CatalogTimeout: cfg.catalog, SkipConstraints: cfg.skipConstraints})
+	dbConfig := transportConfig()
+	dbConfig.Retry = pgxconn.Retrying("quarrypgx", cfg.retry)
+	dbConfig.CatalogTimeout = cfg.catalog
+	dbConfig.SkipConstraints = cfg.skipConstraints
+	db := pgxconn.NewDB(pool, dbConfig)
 	sqlConfig := sqlexec.Config{
 		Name: Name, Dialect: cfg.dialect, DB: db, Settle: cfg.settle, Observer: cfg.observer, Catalog: db,
 	}
@@ -271,7 +288,9 @@ func openReader(ctx context.Context, cfg config) (pgxconn.DB, error) {
 	if err != nil {
 		return pgxconn.DB{}, err
 	}
-	reader := pgxconn.NewDB(cfg.reader, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: pgxconn.Retrying("quarrypgx", cfg.retry)})
+	readerConfig := transportConfig()
+	readerConfig.Retry = pgxconn.Retrying("quarrypgx", cfg.retry)
+	reader := pgxconn.NewDB(cfg.reader, readerConfig)
 	return reader, nil
 }
 
@@ -304,7 +323,7 @@ func checkCollation(ctx context.Context, name string, pool *pgxpool.Pool, c filt
 // unanswered as quarry.ErrCommitUnknown, as the provider's own transactions
 // do; tx's own Commit returns pgx's error alone. Roll back through either.
 func Tx(tx pgx.Tx) *quarry.Tx {
-	joinable := sqlexec.NewTx(pgxconn.NewTx(tx, savepoint))
+	joinable := sqlexec.NewTx(pgxconn.NewTx(tx, transportConfig()))
 	wrapped := quarry.NewTx(backend.Transaction{Provider: Name, Tx: joinable})
 	return wrapped
 }

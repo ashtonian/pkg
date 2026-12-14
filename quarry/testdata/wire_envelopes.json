@@ -173,6 +173,9 @@
     ],
     "$.page_info.total_count": [
       "number"
+    ],
+    "$.page_info.total_count_at_least": [
+      "boolean"
     ]
   },
   "row": {
@@ -346,10 +349,22 @@
     "$.list.default_page_size": [
       "number"
     ],
+    "$.list.deleted_rows": [
+      "boolean"
+    ],
     "$.list.max_expand_rows": [
       "number"
     ],
     "$.list.max_page_size": [
+      "number"
+    ],
+    "$.list.totals": [
+      "array"
+    ],
+    "$.list.totals[]": [
+      "string"
+    ],
+    "$.list.totals_up_to": [
       "number"
     ],
     "$.mask": [
@@ -498,6 +513,9 @@
     ],
     "$.write": [
       "object"
+    ],
+    "$.write.max_pairs": [
+      "number"
     ],
     "$.write.max_rows": [
       "number"

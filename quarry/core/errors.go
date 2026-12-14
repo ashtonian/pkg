@@ -6,13 +6,18 @@ import (
 
 // The Details keys an Error carries: DetailField names the request
 // field a refusal is about, DetailParameter the list parameter,
-// DetailRows the rows of a batch it is about, and DetailConstraint the
-// unique constraint they share values of.
+// DetailRows the rows of a batch it is about, DetailConstraint the
+// unique constraint they share values of, DetailAccept the media types
+// a refused body may be in, and DetailCount and DetailLimit how many of
+// something the request names and the most it may.
 const (
 	DetailField      = "field"
 	DetailParameter  = "parameter"
 	DetailRows       = "rows"
 	DetailConstraint = "constraint"
+	DetailAccept     = "accept"
+	DetailCount      = "count"
+	DetailLimit      = "limit"
 )
 
 // Error is the error a request is refused with. Build one with

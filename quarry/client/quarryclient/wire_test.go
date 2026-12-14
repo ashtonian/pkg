@@ -244,6 +244,15 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 			t.Error("a population this small is counted, not estimated")
 		}
 
+		// wire_stock counts at most two of its three rows.
+		stock := newClient[stockRow, stockRow, stockPatch](t, api, "wire_stock")
+		bounded, err := stock.List(ctx, client.ListParams[stockRow]{PageSize: 1, IncludeTotal: client.TotalExact})
+		must(t, err)
+		checkJSON(t, string(wire.Exchanges["list_total_at_least"].Response.Body), encode(t, bounded))
+		if bounded.PageInfo.TotalCount == nil || *bounded.PageInfo.TotalCount != 2 || !bounded.PageInfo.TotalCountAtLeast {
+			t.Errorf("the total is %v, at least %t; want at least 2", bounded.PageInfo.TotalCount, bounded.PageInfo.TotalCountAtLeast)
+		}
+
 		type named struct {
 			Name string `json:"name"`
 		}

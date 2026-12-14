@@ -392,7 +392,7 @@ func ExampleSkipUnchanged() {
 	// Output:
 	// SELECT "devices"."id", "devices"."tenant_id", "devices"."name", "devices"."status" FROM "devices" WHERE ("devices"."tenant_id" = $1 AND "devices"."id" = $2) FOR UPDATE
 	// [t1 d1]
-	// UPDATE "devices" SET "status" = $1 WHERE ("devices"."tenant_id" = $2 AND "devices"."id" = $3) AND ("status" IS DISTINCT FROM $1 OR "status"::text COLLATE "C" IS DISTINCT FROM ($1)::text) AND "devices"."id" = ANY($4) RETURNING "devices"."id", "devices"."tenant_id", "devices"."name", "devices"."status"
+	// UPDATE "devices" SET "status" = $1 WHERE ("devices"."tenant_id" = $2 AND "devices"."id" = $3) AND (("status" IS DISTINCT FROM $1 OR "status"::text COLLATE "C" IS DISTINCT FROM ($1)::text)) AND "devices"."id" = ANY($4) RETURNING "devices"."id", "devices"."tenant_id", "devices"."name", "devices"."status"
 	// [offline t1 d1 {d1}]
 }
 

@@ -72,7 +72,7 @@ func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserC
 			core.WithCause(err))
 		return nil, tooDeep
 	}
-	codec := config.GetCodec()
+	checker := newValueChecker(schema, config)
 
 	// Bound the patch like the equivalent JSON Patch: a member nested d
 	// objects deep is a d-segment pointer (MaxDepth), and every top-level
@@ -97,7 +97,7 @@ func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserC
 	var failures []error
 	for _, key := range slices.Sorted(maps.Keys(raw)) {
 		var operation *PatchOperation
-		operation, err = validateMergeMember(schema, codec, key, raw[key], form)
+		operation, err = validateMergeMember(schema, checker, key, raw[key], form)
 		if err != nil {
 			failures = append(failures, err)
 			continue
@@ -116,7 +116,7 @@ func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserC
 
 // validateMergeMember validates value as the member key of raw, a merge
 // patch or, by form, the members of a document written whole.
-func validateMergeMember(schema *PatchSchema, codec core.Codec, key string, value any, form opsForm) (*PatchOperation, error) {
+func validateMergeMember(schema *PatchSchema, checker valueChecker, key string, value any, form opsForm) (*PatchOperation, error) {
 	path := core.FormatPointer(key)
 	err := core.CheckText(key)
 	var pathSchema *PathSchema
@@ -136,7 +136,7 @@ func validateMergeMember(schema *PatchSchema, codec core.Codec, key string, valu
 		op = PatchOpRemove
 	}
 	_, merges := value.(map[string]any)
-	value, failures := newValueChecker(schema, codec).check(pathSchema, op, value, 1, true, form == memberOps)
+	value, failures := checker.check(pathSchema, op, value, 1, true, form == memberOps)
 	if len(failures) > 0 {
 		errs := make([]error, len(failures))
 		for i, f := range failures {

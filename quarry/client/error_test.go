@@ -3,6 +3,7 @@
 package client
 
 import (
+	"encoding/json"
 	"errors"
 	"go/ast"
 	"go/parser"
@@ -121,6 +122,15 @@ func TestDecodeError(t *testing.T) {
 			want: &Error{Status: 400, Code: CodeUnknownField, Message: "m", Index: new(1)}, text: "client: E2071 (HTTP 400): m in operation 1",
 		},
 		{
+			name: "a problem by its members", status: http.StatusConflict,
+			body: `{"type":"https://example.com/probs/conflict","title":"Conflict","status":409,"detail":"a row with this key exists"}`,
+			want: &Error{
+				Status: 409, Code: "https://example.com/probs/conflict", Message: "a row with this key exists",
+				Problem: &Problem{Type: "https://example.com/probs/conflict", Title: "Conflict", Status: 409, Detail: "a row with this key exists", Extensions: map[string]json.RawMessage{}},
+			},
+			text: "client: https://example.com/probs/conflict (HTTP 409): a row with this key exists",
+		},
+		{
 			name: "a path of another type keeps the code", status: http.StatusBadRequest,
 			body: `{"code":"E2071","message":"m","path":5,"index":null}`,
 			want: &Error{Status: 400, Code: CodeUnknownField, Message: "m"}, text: "client: E2071 (HTTP 400): m",
@@ -131,6 +141,112 @@ func TestDecodeError(t *testing.T) {
 			got := DecodeError(tt.status, []byte(tt.body))
 			checkDeep(t, tt.want, got)
 			check(t, tt.text, got.Error())
+		})
+	}
+}
+
+// errorBodyCase is one answer of testdata/error_bodies.json and what it
+// reads as. A body is JSON, or text when it is none; neither is an empty
+// body. A want message of "" is a body that states none, which the
+// TypeScript SDK reads as the status text.
+type errorBodyCase struct {
+	Name        string          `json:"name"`
+	Status      int             `json:"status"`
+	ContentType string          `json:"content_type"`
+	URL         string          `json:"url"`
+	Body        json.RawMessage `json:"body"`
+	Text        *string         `json:"text"`
+	Want        struct {
+		Code        Code            `json:"code"`
+		Message     string          `json:"message"`
+		Path        string          `json:"path"`
+		Index       *int            `json:"index"`
+		Details     map[string]any  `json:"details"`
+		Problem     json.RawMessage `json:"problem"`
+		FieldErrors json.RawMessage `json:"field_errors"`
+	} `json:"want"`
+}
+
+// problemJSON is p as testdata/error_bodies.json writes a problem: its
+// members that are set, and its extensions.
+func problemJSON(t *testing.T, p *Problem) string {
+	t.Helper()
+	members := map[string]any{"type": p.Type, "extensions": p.Extensions}
+	if p.Title != "" {
+		members["title"] = p.Title
+	}
+	if p.Status != 0 {
+		members["status"] = p.Status
+	}
+	if p.Detail != "" {
+		members["detail"] = p.Detail
+	}
+	if p.Instance != "" {
+		members["instance"] = p.Instance
+	}
+	text := encode(t, members)
+	return text
+}
+
+// fieldErrorsJSON is errs as testdata/error_bodies.json writes them: each
+// entry's members that are set.
+func fieldErrorsJSON(t *testing.T, errs []FieldError) string {
+	t.Helper()
+	entries := []map[string]string{}
+	for _, e := range errs {
+		entry := map[string]string{}
+		if e.Pointer != "" {
+			entry["pointer"] = e.Pointer
+		}
+		if e.Detail != "" {
+			entry["detail"] = e.Detail
+		}
+		if e.Code != "" {
+			entry["code"] = string(e.Code)
+		}
+		entries = append(entries, entry)
+	}
+	text := encode(t, entries)
+	return text
+}
+
+// Every answer of testdata/error_bodies.json reads as the corpus says: its
+// code, message, quarry members, problem document and field errors. The
+// TypeScript SDK replays the same answers, so both clients read one
+// server's errors alike.
+func TestDecodeErrorResponse_ReadsTheErrorBodies(t *testing.T) {
+	var corpus struct {
+		Cases []errorBodyCase `json:"cases"`
+	}
+	decodeCorpus(t, errorBodiesPath, &corpus)
+	for _, c := range corpus.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			body := []byte(c.Body)
+			if c.Text != nil {
+				body = []byte(*c.Text)
+			}
+			got := DecodeErrorResponse(ErrorResponse{Status: c.Status, ContentType: c.ContentType, URL: c.URL, Body: body})
+			check(t, c.Status, got.Status, "status")
+			check(t, c.Want.Code, got.Code, "code")
+			check(t, c.Want.Message, got.Message, "message")
+			check(t, c.Want.Path, got.Path, "path")
+			checkDeep(t, c.Want.Index, got.Index, "index")
+			checkDeep(t, c.Want.Details, got.Details, "details")
+			wantFieldErrors := string(c.Want.FieldErrors)
+			if wantFieldErrors == "" {
+				wantFieldErrors = "[]"
+			}
+			checkJSON(t, wantFieldErrors, fieldErrorsJSON(t, got.FieldErrors), "field errors")
+			if c.Want.Problem == nil {
+				if got.Problem != nil {
+					t.Errorf("read a problem %s from a body that is none", problemJSON(t, got.Problem))
+				}
+				return
+			}
+			if got.Problem == nil {
+				t.Fatalf("read no problem, want %s", c.Want.Problem)
+			}
+			checkJSON(t, string(c.Want.Problem), problemJSON(t, got.Problem), "problem")
 		})
 	}
 }

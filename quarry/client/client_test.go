@@ -512,6 +512,99 @@ func TestListParams_LeavesZeroMembersOut(t *testing.T) {
 	checkJSON(t, `{"expand":["parts"]}`, string(body))
 }
 
+// noRowsCase is a case of testdata/no_rows_conformance.json: a list's
+// parameters and the server's verdict on them.
+type noRowsCase struct {
+	Name         string              `json:"name"`
+	NoRows       bool                `json:"no_rows"`
+	PageSize     int                 `json:"page_size"`
+	Cursor       string              `json:"cursor"`
+	Sort         string              `json:"sort"`
+	Include      []string            `json:"include"`
+	Fields       []string            `json:"fields"`
+	Expand       []string            `json:"expand"`
+	ExpandFields map[string][]string `json:"expand_fields"`
+	Facets       []string            `json:"facets"`
+	IncludeTotal Total               `json:"include_total"`
+	Error        *struct {
+		Code      Code   `json:"code"`
+		Message   string `json:"message"`
+		Parameter string `json:"parameter"`
+	} `json:"error"`
+}
+
+func (c noRowsCase) params() ListParams[item] {
+	p := ListParams[item]{
+		NoRows: c.NoRows, PageSize: c.PageSize, Cursor: c.Cursor,
+		Include: c.Include, Fields: c.Fields, Expand: c.Expand, ExpandFields: c.ExpandFields,
+		Facets: c.Facets, IncludeTotal: c.IncludeTotal,
+	}
+	if c.Sort != "" {
+		p.Sort = Sort[item]{NewSortKey[item](c.Sort).Asc()}
+	}
+	return p
+}
+
+// Values and Body refuse a list for no rows as the server refuses it, on
+// every case of testdata/no_rows_conformance.json: beside a parameter that
+// shapes rows, the first in the server's order, and with neither facets
+// nor a total, each with the server's code, message and parameter; the
+// lists it takes, they encode.
+func TestListParams_RefusesAListForNoRowsAsTheServerDoes(t *testing.T) {
+	var corpus struct {
+		Cases []noRowsCase `json:"cases"`
+	}
+	decodeCorpus(t, noRowsConformancePath, &corpus)
+	if len(corpus.Cases) == 0 {
+		t.Fatalf("%s holds no cases", noRowsConformancePath)
+	}
+	for _, c := range corpus.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			p := c.params()
+			_, valuesErr := p.Values()
+			_, bodyErr := p.Body()
+			encodings := []struct {
+				transport string
+				err       error
+			}{
+				{"Values", valuesErr},
+				{"Body", bodyErr},
+			}
+			for _, e := range encodings {
+				transport, err := e.transport, e.err
+				if c.Error == nil {
+					must(t, err, transport)
+					continue
+				}
+				var refused *Error
+				if !errors.As(err, &refused) {
+					t.Fatalf("%s: got %v, want the server's %s", transport, err, c.Error.Code)
+				}
+				check(t, c.Error.Code, refused.Code, transport+" code")
+				check(t, c.Error.Message, refused.Message, transport+" message")
+				checkDeep(t, map[string]any{"parameter": c.Error.Parameter}, refused.Details, transport+" details")
+				check(t, 0, refused.Status, transport+" status")
+			}
+		})
+	}
+}
+
+// A name list whose names join to nothing is sent on neither transport,
+// so it shapes no rows beside NoRows, and a mask of nothing expands no
+// relation's rows.
+func TestListParams_ANameListOfNothingIsNotSent(t *testing.T) {
+	blank := ListParams[item]{
+		NoRows: true, IncludeTotal: TotalExact,
+		Include: []string{""}, Fields: []string{}, Expand: []string{""}, ExpandFields: map[string][]string{"parts": {""}},
+	}
+	q, err := blank.Values()
+	must(t, err)
+	check(t, "include_total=exact&page_size=0", q.Encode())
+	body, err := blank.Body()
+	must(t, err)
+	checkJSON(t, `{"include_total":"exact","page_size":0}`, string(body))
+}
+
 // An element listing names apart by commas is those names on either
 // transport: the query joins every element by commas, which the server
 // splits, so the body carries the names split.

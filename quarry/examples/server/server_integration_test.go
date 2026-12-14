@@ -164,20 +164,21 @@ func TestServer_POSTListRefusals(t *testing.T) {
 		srv := b.server(t)
 		tests := []struct {
 			name, path, contentType, body string
+			status                        int
 			code                          client.Code
 			param                         string
 		}{
-			{"a list parameter in the query", "/api/products/query?sort=-price", "application/json", `{}`, client.CodeInvalidListParam, "sort"},
-			{"a field filter in the query", "/api/products/query?category=books", "application/json", `{}`, client.CodeInvalidListParam, "category"},
-			{"a form body", "/api/products/query", "application/x-www-form-urlencoded", "filter=%7B%7D", client.CodeInvalidListParam, "content-type"},
-			{"an unknown member", "/api/products/query", "application/json", `{"filtr":{"category":"books"}}`, client.CodeInvalidListParam, "filtr"},
-			{"a body over the list body limit", "/api/products/query", "application/json", `{"cursor":"` + strings.Repeat("c", 80<<10) + `"}`, client.CodeInputTooLarge, ""},
+			{"a list parameter in the query", "/api/products/query?sort=-price", "application/json", `{}`, http.StatusUnprocessableEntity, client.CodeInvalidListParam, "sort"},
+			{"a field filter in the query", "/api/products/query?category=books", "application/json", `{}`, http.StatusUnprocessableEntity, client.CodeInvalidListParam, "category"},
+			{"a form body", "/api/products/query", "application/x-www-form-urlencoded", "filter=%7B%7D", http.StatusUnsupportedMediaType, client.CodeUnsupportedMediaType, ""},
+			{"an unknown member", "/api/products/query", "application/json", `{"filtr":{"category":"books"}}`, http.StatusUnprocessableEntity, client.CodeInvalidListParam, "filtr"},
+			{"a body over the list body limit", "/api/products/query", "application/json", `{"cursor":"` + strings.Repeat("c", 80<<10) + `"}`, http.StatusUnprocessableEntity, client.CodeInputTooLarge, ""},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
 				var body client.Error
 				status := send(t, srv, http.MethodPost, tt.path, tt.contentType, tt.body, &body)
-				assert.Equal(t, http.StatusUnprocessableEntity, status)
+				assert.Equal(t, tt.status, status)
 				assert.Equal(t, tt.code, body.Code)
 				if tt.param != "" {
 					assert.Equal(t, tt.param, body.Details["parameter"])
@@ -519,9 +520,9 @@ func TestServer_RequestBodies(t *testing.T) {
 			code                            client.Code
 		}{
 			{http.MethodPatch, "/api/products/p03", "application/json", `{"name":"` + strings.Repeat("x", 70000) + `"}`, http.StatusUnprocessableEntity, client.CodeInputTooLarge},
-			{http.MethodPatch, "/api/products/p03", "text/plain", `{"price":7}`, http.StatusUnprocessableEntity, client.CodeInvalidJSON},
-			{http.MethodPatch, "/api/products/p03", "", `{"price":7}`, http.StatusUnprocessableEntity, client.CodeInvalidJSON},
-			{http.MethodPatch, "/api/products?id[]=p03", "text/plain", `{"price":7}`, http.StatusUnprocessableEntity, client.CodeInvalidJSON},
+			{http.MethodPatch, "/api/products/p03", "text/plain", `{"price":7}`, http.StatusUnsupportedMediaType, client.CodeUnsupportedMediaType},
+			{http.MethodPatch, "/api/products/p03", "", `{"price":7}`, http.StatusUnsupportedMediaType, client.CodeUnsupportedMediaType},
+			{http.MethodPatch, "/api/products?id[]=p03", "text/plain", `{"price":7}`, http.StatusUnsupportedMediaType, client.CodeUnsupportedMediaType},
 			{http.MethodPost, "/api/products/query", "application/json", `{"search":"` + strings.Repeat("x", 90000) + `"}`, http.StatusUnprocessableEntity, client.CodeInputTooLarge},
 		} {
 			var body client.Error
@@ -538,7 +539,7 @@ func TestServer_RequestBodies(t *testing.T) {
 
 		db := b.open(t)
 		var logs bytes.Buffer
-		h, err := newServer(db, db.catalog, testTokens(t), slog.New(slog.NewJSONHandler(&logs, nil)), 5*time.Second, rand.Text)
+		h, err := newServer(db, db.catalog, testTokens(t), slog.New(slog.NewJSONHandler(&logs, nil)), 5*time.Second, rand.Text, testMetricsOnly(t))
 		require.NoError(t, err)
 		for _, tt := range []struct{ method, path string }{
 			{http.MethodPatch, "/api/products/p03"},
@@ -655,7 +656,7 @@ func TestServer_DeadlinesAndCancellationsAreNoServerFaults(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		db := b.open(t)
 		var logs bytes.Buffer
-		h, err := newServer(db, db.catalog, testTokens(t), slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), 5*time.Second, rand.Text)
+		h, err := newServer(db, db.catalog, testTokens(t), slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), 5*time.Second, rand.Text, testMetricsOnly(t))
 		require.NoError(t, err)
 		expired, cancelExpired := context.WithDeadline(t.Context(), time.Unix(0, 0))
 		t.Cleanup(cancelExpired)

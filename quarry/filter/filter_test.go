@@ -438,8 +438,9 @@ func TestListQuery_RefusesAnUnknownTotal(t *testing.T) {
 }
 
 // A count bounded at n reads at most n rows of the population, under the
-// count's WHERE and arguments, and estimates nothing; the bound needs an
-// exact total and is at least 1.
+// count's WHERE and arguments. An exact total estimates nothing; an
+// estimated one plans the whole population beside the bounded count. The
+// bound needs a total and is at least 1.
 func TestListQuery_CountUpTo(t *testing.T) {
 	lq := mustListQuery(t, testSchema(), nil, filter.PostgresDialect{})
 	result, err := lq.Build(filter.ListFilter(`{"status":"active"}`), filter.ListWithTotal(filter.TotalExact), filter.ListCountUpTo(5))
@@ -448,13 +449,18 @@ func TestListQuery_CountUpTo(t *testing.T) {
 	assert.Equal(t, []any{"active"}, result.CountArgs)
 	assert.Empty(t, result.EstimateSQL)
 
+	estimated, err := lq.Build(filter.ListFilter(`{"status":"active"}`), filter.ListWithTotal(filter.TotalEstimated), filter.ListCountUpTo(5))
+	require.NoError(t, err)
+	assert.Equal(t, result.CountSQL, estimated.CountSQL, "the count an estimate stands beside is bounded alike")
+	assert.Equal(t, `EXPLAIN (FORMAT JSON) SELECT 1 FROM "items" WHERE "items"."status" = $1`, estimated.EstimateSQL, "the estimate plans the whole population")
+	assert.Equal(t, []any{"active"}, estimated.EstimateArgs)
+
 	for _, tt := range []struct {
 		name  string
 		total filter.Total
 		upTo  int64
 	}{
 		{"no total", filter.TotalNone, 5},
-		{"an estimated total", filter.TotalEstimated, 5},
 		{"a bound of 0 is none", filter.TotalExact, 0},
 		{"a negative bound", filter.TotalExact, -1},
 	} {

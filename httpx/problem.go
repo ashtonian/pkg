@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 )
 
 // ContentTypeProblemJSON is the RFC 9457 JSON problem-details media type.
@@ -75,8 +76,9 @@ func (p *Problem) Extension(name string, v any) error {
 	return err
 }
 
-// UnmarshalJSON reads one object, defaulting a missing type to about:blank.
-// RFC 9457 requires standard members of the wrong JSON type to be ignored.
+// UnmarshalJSON reads one object, defaulting a missing or empty type to
+// about:blank. RFC 9457 requires standard members of the wrong JSON type to
+// be ignored.
 func (p *Problem) UnmarshalJSON(data []byte) error {
 	var members map[string]json.RawMessage
 	err := json.Unmarshal(data, &members)
@@ -100,14 +102,7 @@ func (p *Problem) UnmarshalJSON(data []byte) error {
 		case "instance":
 			target = &result.Instance
 		case "status":
-			// JSON permits integral numbers written with a fraction or
-			// exponent. Only HTTP status codes have meaning in this member.
-			var status float64
-			err = json.Unmarshal(raw, &status)
-			matched := err == nil && status >= 100 && status <= 599 && math.Trunc(status) == status
-			if matched {
-				result.Status = int(status)
-			}
+			result.Status, _ = problemStatus(raw)
 			delete(members, name)
 			continue
 		default:
@@ -122,11 +117,99 @@ func (p *Problem) UnmarshalJSON(data []byte) error {
 		}
 		delete(members, name)
 	}
+	// An empty type names no problem type; resolved as a URI reference it
+	// would become the request's own URL. Servers that marshal a zero-value
+	// string mean the type is absent.
+	if result.Type == "" {
+		result.Type = "about:blank"
+	}
 	if len(members) != 0 {
 		result.Extensions = members
 	}
 	*p = result
 	return nil
+}
+
+// problemStatus is a status member that holds an HTTP status code. JSON
+// permits integral numbers written with a fraction or exponent; only HTTP
+// status codes have meaning in this member.
+func problemStatus(raw json.RawMessage) (int, bool) {
+	var status float64
+	err := json.Unmarshal(raw, &status)
+	matched := err == nil && status >= 100 && status <= 599 && math.Trunc(status) == status
+	if !matched {
+		return 0, false
+	}
+	code := int(status)
+	return code, true
+}
+
+// isProblemDocument reports whether data, sent as application/json, is
+// recognisably a problem: a JSON object whose type is an absolute URI, or
+// whose title is a string beside an HTTP status. application/json names no
+// format, and a lone status or a bare-word type is common in other error
+// formats, so neither is enough. quarry's Go and TypeScript clients hold the
+// same rule; all three replay quarry/testdata/error_bodies.json.
+func isProblemDocument(data []byte) bool {
+	var members map[string]json.RawMessage
+	err := json.Unmarshal(data, &members)
+	// null decodes to a nil map without an error.
+	if err != nil || members == nil {
+		return false
+	}
+	typ, typed := stringMember(members, "type")
+	if typed && isAbsoluteURI(typ) {
+		return true
+	}
+	_, titled := stringMember(members, "title")
+	_, hasStatus := problemStatus(members["status"])
+	recognised := titled && hasStatus
+	return recognised
+}
+
+// stringMember is the member name of an object when it is a JSON string.
+func stringMember(members map[string]json.RawMessage, name string) (string, bool) {
+	raw := members[name]
+	if len(raw) == 0 || raw[0] != '"' {
+		return "", false
+	}
+	var value string
+	err := json.Unmarshal(raw, &value)
+	if err != nil {
+		return "", false
+	}
+	return value, true
+}
+
+// isAbsoluteURI reports whether ref starts with an RFC 3986 scheme and its
+// colon.
+func isAbsoluteURI(ref string) bool {
+	scheme, _, found := strings.Cut(ref, ":")
+	if !found || scheme == "" {
+		return false
+	}
+	for i, c := range scheme {
+		letter := ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z')
+		trailing := ('0' <= c && c <= '9') || c == '+' || c == '.' || c == '-'
+		valid := letter || (i > 0 && trailing)
+		if !valid {
+			return false
+		}
+	}
+	return true
+}
+
+// resolutionBase is the URL a problem's relative URIs resolve against: the
+// URL that answered, without its credentials, query and fragment. A
+// fragment-only reference resolved against the whole URL keeps its query,
+// and either would carry secrets into the problem's type and Error.
+func resolutionBase(answered *url.URL) *url.URL {
+	stripped := *answered
+	stripped.User = nil
+	stripped.RawQuery, stripped.ForceQuery = "", false
+	stripped.Fragment, stripped.RawFragment = "", ""
+	base := &stripped
+	return base
 }
 
 // MarshalJSON writes extension members alongside standard members. Extensions
@@ -163,7 +246,11 @@ func WithProblemErrors() DecodeOption {
 
 // WithProblemMediaTypes accepts additional exact JSON media types as problem
 // documents. Values must be application/json or end in +json, without parameters.
-// It does not classify every JSON error as a problem unless explicitly requested.
+// A +json type is taken as a problem type: every document sent as it is one.
+// application/json names no format, so a document sent as it is a problem only
+// when it is recognisably one: its type an absolute URI, or its title a string
+// beside an HTTP status. Any other application/json document returns
+// ErrNotProblem, its body read and replayable.
 func WithProblemMediaTypes(mediaTypes ...string) DecodeOption {
 	values := slices.Clone(mediaTypes)
 	decodeOption := func(c *decodeConfig) { c.problemMediaTypes = append(c.problemMediaTypes, values...) }
@@ -172,11 +259,14 @@ func WithProblemMediaTypes(mediaTypes ...string) DecodeOption {
 
 // DecodeProblem decodes an accepted problem media type, regardless of status.
 // The default is application/problem+json, with optional media-type parameters.
-// Other media types return ErrNotProblem without reading or closing the body.
-// WithMaxResponseBytes and body retention/closure follow DecodeResponse: a fully
-// read body is closed and replayed; an oversized body remains readable in full
-// and must be closed by the caller. Relative Type/Instance URIs are resolved
-// against resp.Request.URL when available, without fetching them.
+// Other media types return ErrNotProblem without reading or closing the body;
+// an accepted application/json document that is not recognisably a problem
+// (WithProblemMediaTypes) returns ErrNotProblem after reading, its body
+// replaying the bytes read. WithMaxResponseBytes and body retention/closure
+// follow DecodeResponse: a fully read body is closed and replayed; an
+// oversized body remains readable in full and must be closed by the caller.
+// Relative Type/Instance URIs are resolved against resp.Request.URL, without
+// its credentials, query and fragment, when available, without fetching them.
 func DecodeProblem(resp *http.Response, opts ...DecodeOption) (*Problem, error) {
 	cfg, err := newDecodeConfig(opts)
 	if err != nil {
@@ -192,7 +282,11 @@ func decodeProblem(resp *http.Response, cfg decodeConfig) (*Problem, error) {
 		return nil, err
 	}
 	mediaType, err := mediaTypeKey(resp.Header.Get("Content-Type"))
-	if err != nil || (mediaType != ContentTypeProblemJSON && !slices.Contains(cfg.problemMediaTypes, mediaType)) {
+	if err != nil {
+		return nil, ErrNotProblem
+	}
+	accepted := mediaType == ContentTypeProblemJSON || slices.Contains(cfg.problemMediaTypes, mediaType)
+	if !accepted {
 		return nil, ErrNotProblem
 	}
 	if resp.Body == nil {
@@ -202,6 +296,9 @@ func decodeProblem(resp *http.Response, cfg decodeConfig) (*Problem, error) {
 	if err != nil {
 		return nil, err
 	}
+	if mediaType == ContentTypeJSON && !isProblemDocument(data) {
+		return nil, ErrNotProblem
+	}
 	var problem Problem
 	err = json.Unmarshal(data, &problem)
 	if err != nil {
@@ -209,13 +306,14 @@ func decodeProblem(resp *http.Response, cfg decodeConfig) (*Problem, error) {
 		return nil, err
 	}
 	if resp.Request != nil && resp.Request.URL != nil {
+		base := resolutionBase(resp.Request.URL)
 		for _, field := range []*string{&problem.Type, &problem.Instance} {
-			if field == &problem.Instance && *field == "" {
+			if *field == "" {
 				continue
 			}
 			ref, parseErr := url.Parse(*field)
 			if parseErr == nil {
-				*field = resp.Request.URL.ResolveReference(ref).String()
+				*field = base.ResolveReference(ref).String()
 			}
 		}
 	}

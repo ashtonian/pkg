@@ -702,7 +702,7 @@ type schemaDocPart struct {
 func schemaDocument(t *testing.T) *quarry.SchemaResponse {
 	t.Helper()
 	entities, err := quarry.Define[schemaDocEntity]("doc_entities", quarry.TenantColumn("tenant_id"),
-		quarry.Default("status", "active"), quarry.Unique("doc_entities_code", "tenant_id", "code"))
+		quarry.Default("status", "active"), quarry.Unique("doc_entities_code", "tenant_id", "code"), quarry.TotalsUpTo(10_000))
 	require.NoError(t, err)
 	parts, err := quarry.Define[schemaDocPart]("doc_parts", quarry.TenantColumn("tenant_id"))
 	require.NoError(t, err)
@@ -725,6 +725,43 @@ func schemaDocument(t *testing.T) *quarry.SchemaResponse {
 // The schema document is a contract: its golden snapshot changes only with a
 // deliberate format change, and a change that removes, renames or redefines a
 // member increments SchemaVersion. Regenerate with -update.
+// facetedRow has a terms facet and a range facet.
+type facetedRow struct {
+	ID       string  `json:"id"       db:"id"       quarry:"filter,sort"`
+	Category string  `json:"category" db:"category" quarry:"filter,facet" facet:"terms"`
+	Price    float64 `json:"price"    db:"price"    quarry:"filter,facet" facet:"range:0-50,50+"`
+}
+
+// The document lists a field facetable only where the resource serves
+// facets, as its operations state them to a client, so a client offers no
+// facet the list route refuses: a resource whose operations leave facets
+// out has none, and one whose document lists no operations, whatever
+// serves it being the application's own, keeps those it declares.
+func TestSchemaDocument_OffersFacetsOnlyWhereTheResourceServesThem(t *testing.T) {
+	cases := []struct {
+		name   string
+		opts   []quarry.ResourceOption
+		facets bool
+	}{
+		{"every operation", nil, true},
+		{"facets among the operations", []quarry.ResourceOption{quarry.Operations(quarry.OperationList, quarry.OperationFacets)}, true},
+		{"operations without facets", []quarry.ResourceOption{quarry.Operations(quarry.OperationList, quarry.OperationGet)}, false},
+		{"no operations listed", []quarry.ResourceOption{quarry.Operations()}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doc := quarry.MustDefine[facetedRow]("faceted_rows", tc.opts...).Schema()
+			fields := doc.Filter.Fields
+			assert.Equal(t, tc.facets, fields["category"].Facetable, "a terms facet")
+			assert.Equal(t, tc.facets, fields["price"].Facetable, "a range facet")
+			assert.Equal(t, tc.facets, fields["price"].RangeFacet, "its range labels describe facet buckets")
+			encoded, err := json.Marshal(doc)
+			require.NoError(t, err)
+			assert.Equal(t, tc.facets, bytes.Contains(encoded, []byte(`"facetable"`)))
+		})
+	}
+}
+
 func TestSchemaDocument_MatchesItsGoldenSnapshot(t *testing.T) {
 	got, err := json.MarshalIndent(schemaDocument(t), "", "  ")
 	require.NoError(t, err)

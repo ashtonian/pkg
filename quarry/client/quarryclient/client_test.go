@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ashtonian/pkg/httpx"
 	"github.com/ashtonian/pkg/quarry/client"
@@ -250,6 +251,39 @@ func TestClient_ARefusedRequestIsItsStatusAndCode(t *testing.T) {
 	checkErrorIs(t, err, httpx.ErrResponseTooLarge)
 }
 
+// A server whose errors are RFC 9457 problems, mapping quarry's codes as
+// docs/http-errors.md describes, is asked for them and keeps its codes and
+// field errors; a relative problem type resolves against the URL that
+// answered, without its query.
+func TestClient_ARefusedRequestAnsweredWithAProblemKeepsItsCode(t *testing.T) {
+	var accept atomic.Value
+	srv, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		accept.Store(r.Header.Get("Accept"))
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"type":"/probs/conflict","title":"Conflict","status":409,"detail":"a row with this key exists","code":"E2093","errors":[{"pointer":"/id","detail":"a row with this key exists","code":"E2093"}]}`))
+	})
+	devices := newClient[device, device, devicePatch](t, newAPI(t, srv, Config{BaseURL: "/api"}), "devices")
+	_, err := devices.Create(t.Context(), device{ID: "d1"})
+	checkErrorIs(t, err, client.CodeConflict)
+	refused := errorAs[*client.Error](t, err)
+	check(t, http.StatusConflict, refused.Status)
+	check(t, "a row with this key exists", refused.Message)
+	checkDeep(t, []client.FieldError{{Pointer: "/id", Detail: "a row with this key exists", Code: client.CodeConflict}}, refused.FieldErrors)
+	if refused.Problem == nil {
+		t.Fatal("the problem document is not kept")
+	}
+	check(t, srv.URL+"/probs/conflict", refused.Problem.Type)
+	check(t, jsonMediaType+", "+client.ProblemMediaType, accept.Load().(string), "the Accept field")
+
+	// A fragment reference keeps its base's query when it resolves.
+	srv, _ = serve(t, answer(http.StatusBadRequest, client.ProblemMediaType, `{"type":"#bad-search","title":"Bad Request"}`))
+	devices = newClient[device, device, devicePatch](t, newAPI(t, srv, Config{}), "devices")
+	_, err = devices.List(t.Context(), client.ListParams[device]{Search: "secret-text"})
+	refused = errorAs[*client.Error](t, err)
+	check(t, client.Code(srv.URL+"/devices#bad-search"), refused.Code, "the code a fragment type resolves to")
+}
+
 // A walk ends at the page without a next page, at the caller's break, or
 // with a *ResponseError where the server's cursors would not advance.
 func TestClient_PagesEndsAWalkItsCursorsWouldNotEnd(t *testing.T) {
@@ -418,6 +452,70 @@ func TestClient_RefusesWhatItCannotSend(t *testing.T) {
 	check(t, 0, len(rec.sent()), "requests sent")
 }
 
+// requestPathsPath holds paths below a request's target and what each
+// sends, or that it is refused before anything is sent; the TypeScript SDK
+// holds its request paths to the same file.
+const requestPathsPath = "../../testdata/request_paths.json"
+
+// Every path of testdata/request_paths.json is sent below Do's target as
+// the file says, or refused before anything is sent.
+func TestClient_DoSendsAPathBelowItsTargetOrRefusesIt(t *testing.T) {
+	var corpus struct {
+		Cases []struct {
+			Name    string `json:"name"`
+			Path    string `json:"path"`
+			Sent    string `json:"sent"`
+			Refused bool   `json:"refused"`
+		} `json:"cases"`
+	}
+	err := json.Unmarshal(readCorpus(t, requestPathsPath), &corpus)
+	must(t, err)
+	for _, c := range corpus.Cases {
+		t.Run(c.Name, func(t *testing.T) {
+			var paths []string
+			var mu sync.Mutex
+			srv, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				paths = append(paths, r.URL.EscapedPath())
+				mu.Unlock()
+				w.WriteHeader(http.StatusNoContent)
+			})
+			api := newAPI(t, srv, Config{BaseURL: "/v1"})
+			devices := newClient[device, device, devicePatch](t, api, "devices")
+			call := Call{Path: c.Path}
+			belowBase := api.Do(t.Context(), http.MethodPost, call, nil)
+			belowCollection := devices.Do(t.Context(), http.MethodPost, nil, call, nil)
+			belowRow := devices.Do(t.Context(), http.MethodPost, Key{"d1"}, call, nil)
+			sends := []struct {
+				target string
+				err    error
+			}{
+				{"/v1", belowBase},
+				{"/v1/devices", belowCollection},
+				{"/v1/devices/d1", belowRow},
+			}
+			var want []string
+			for _, send := range sends {
+				if c.Refused {
+					if send.err == nil {
+						t.Errorf("%s: path %q was sent", send.target, c.Path)
+					}
+					continue
+				}
+				must(t, send.err, send.target)
+				sent := send.target
+				if c.Sent != "" {
+					sent += "/" + c.Sent
+				}
+				want = append(want, sent)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			checkDeep(t, want, paths, "paths sent")
+		})
+	}
+}
+
 // A call's header fields are sent beside the ones the call sets, each
 // value as given.
 func TestClient_DoSendsTheCallsHeader(t *testing.T) {
@@ -432,8 +530,46 @@ func TestClient_DoSendsTheCallsHeader(t *testing.T) {
 	sent := got.Load().(http.Header)
 	checkDeep(t, []string{`"t1"`}, sent.Values("If-Match"))
 	checkDeep(t, []string{"return=minimal", "handling=strict"}, sent.Values("Prefer"))
-	check(t, jsonMediaType, sent.Get("Accept"))
+	check(t, acceptMediaTypes, sent.Get("Accept"))
 	check(t, jsonMediaType, sent.Get("Content-Type"))
+}
+
+// Behind httpx's RetryTransport, the POST a list too long for a URL takes
+// is retried on a retryable status, as the GET of the same list is: it
+// reads and changes nothing. A create, a write the server does not
+// deduplicate, is sent once.
+func TestClient_RetriesTheListQueryPOSTAndNotACreate(t *testing.T) {
+	var mu sync.Mutex
+	answered := map[string]bool{}
+	srv, rec := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		first := !answered[r.URL.Path]
+		answered[r.URL.Path] = true
+		mu.Unlock()
+		if first {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", jsonMediaType)
+		_, _ = w.Write([]byte(`{"items":[{"id":"d1","name":"pump"}],"page_info":{"has_next_page":false,"has_prev_page":false}}`))
+	})
+	retrying, err := httpx.NewRetryTransport(srv.Client().Transport, httpx.WithMaxAttempts(2), httpx.WithBackoff(time.Millisecond, time.Millisecond, 2))
+	must(t, err)
+	api, err := NewAPI(Config{BaseURL: srv.URL + "/api", MaxURLLength: 1}, &http.Client{Transport: retrying, Timeout: 10 * time.Second})
+	must(t, err)
+	devices := newClient[device, device, devicePatch](t, api, "devices")
+
+	page, err := devices.List(t.Context(), client.ListParams[device]{})
+	must(t, err, "the query POST, retried")
+	checkDeep(t, []device{{ID: "d1", Name: "pump"}}, page.Items)
+	_, err = devices.Create(t.Context(), device{ID: "d1", Name: "pump"})
+	check(t, http.StatusServiceUnavailable, errorAs[*client.Error](t, err).Status, "the create, sent once")
+
+	var paths []string
+	for _, sent := range rec.sent() {
+		paths = append(paths, sent.method+" "+sent.path)
+	}
+	checkDeep(t, []string{"POST /api/devices/query", "POST /api/devices/query", "POST /api/devices"}, paths)
 }
 
 // Patches go to the row's path, or the collection's with an id[] per row:

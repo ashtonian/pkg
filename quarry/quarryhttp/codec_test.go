@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -122,6 +123,41 @@ func TestCodec_CarriesTheJSONDataModel(t *testing.T) {
 	assert.Empty(t, rec.handled())
 }
 
+// A route's limit bounds a codec body as it bounds a JSON body, an
+// effectively unlimited one (math.MaxInt) included: the byte read past the
+// limit, which tells a body over it, never overflows it.
+func TestCodec_HoldsABodyToTheRoutesLimit(t *testing.T) {
+	encoded, err := exchangetest.HexJSON.Encode(map[string]string{"name": "n"})
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		name  string
+		limit int
+		code  client.Code // empty: the body reaches the route
+	}{
+		{"unlimited", math.MaxInt, ""},
+		{"one below unlimited", math.MaxInt - 1, ""},
+		{"the body's length", len(encoded), ""},
+		{"one byte short", len(encoded) - 1, client.CodeInputTooLarge},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var rec recorder
+			b := newBinding(t, &rec, quarryhttp.WithCodec(exchangetest.HexJSON))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/echo", bytes.NewReader(encoded))
+			req.Header.Set("Content-Type", mediaHex)
+			w := httptest.NewRecorder()
+			b.Handler(echo(tt.limit)).ServeHTTP(w, req)
+			assert.Empty(t, rec.handled())
+			if tt.code != "" {
+				refused := client.DecodeError(w.Code, w.Body.Bytes())
+				assert.Equal(t, tt.code, refused.Code)
+				return
+			}
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			assert.JSONEq(t, `{"media":"application/json","body":{"name":"n"}}`, w.Body.String())
+		})
+	}
+}
+
 // A body of a media type no codec carries is handed to the route as it is,
 // for the route to read in the type it names or to refuse.
 func TestCodec_PassesAnotherMediaTypeToTheRoute(t *testing.T) {
@@ -208,4 +244,67 @@ func TestRead_PassesACodecBodysReadFailureToTheRoute(t *testing.T) {
 		assert.Equal(t, "list", readErr.Request)
 		assert.ErrorIs(t, err, errClientGone)
 	}
+}
+
+// A body in a media type neither the route nor a codec reads is 415, its
+// Accept listing the route's types and then each codec's that carries to
+// one of them, and Accept-Patch or Accept-Post the same for a PATCH or a
+// POST. An empty body keeps the media type it names, so an empty JSON
+// body is refused as JSON, never as a type the route does not read.
+func TestCodec_ListsItsTypesInAnUnsupportedMediaTypesAnswer(t *testing.T) {
+	type gadget struct {
+		ID   string `json:"id"   db:"id"   quarry:"filter,sort"`
+		Name string `json:"name" db:"name" quarry:"filter,patch"`
+	}
+	gadgets, err := quarry.New[gadget](onSQLite, "gadgets")
+	require.NoError(t, err)
+	scopeOf := func(context.Context, exchange.Request) (quarry.Scope, error) { return quarry.Scope{}, nil }
+	routes, err := exchange.Routes(gadgets, scopeOf)
+	require.NoError(t, err)
+	var rec recorder
+	b := newBinding(t, &rec, quarryhttp.WithCodec(exchangetest.HexJSON))
+	mux := http.NewServeMux()
+	require.NoError(t, b.Mount(mux, "/gadgets", routes))
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	json := "application/json, application/x-hexjson"
+	patches := "application/merge-patch+json, application/json-patch+json, application/json, " +
+		"application/merge-patch+x-hexjson, application/json-patch+x-hexjson, application/x-hexjson"
+	for _, tt := range []struct {
+		name, method, path, contentType, body string
+		status                                int
+		code                                  client.Code
+		accept, field                         string
+	}{
+		{"a create of another type", http.MethodPost, "/gadgets", "text/plain", `{"id":"a"}`, http.StatusUnsupportedMediaType, client.CodeUnsupportedMediaType, json, "Accept-Post"},
+		{"a replace of another type", http.MethodPut, "/gadgets/a", "text/plain", `{"id":"a"}`, http.StatusUnsupportedMediaType, client.CodeUnsupportedMediaType, json, ""},
+		{"a patch of another type", http.MethodPatch, "/gadgets/a", "text/plain", `{"name":"n"}`, http.StatusUnsupportedMediaType, client.CodeUnsupportedMediaType, patches, "Accept-Patch"},
+		{"a body of no type", http.MethodPost, "/gadgets/query", "", `{}`, http.StatusUnsupportedMediaType, client.CodeUnsupportedMediaType, json, "Accept-Post"},
+		{"an empty JSON body", http.MethodPost, "/gadgets", "application/json", "", http.StatusUnprocessableEntity, client.CodeInvalidJSON, "", ""},
+		{"an empty merge patch", http.MethodPatch, "/gadgets/a", "application/merge-patch+json", "", http.StatusUnprocessableEntity, client.CodeInvalidJSON, "", ""},
+		{"an empty codec body", http.MethodPost, "/gadgets", mediaHex, "", http.StatusUnprocessableEntity, client.CodeInvalidJSON, "", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := http.NewRequestWithContext(t.Context(), tt.method, srv.URL+tt.path, strings.NewReader(tt.body))
+			require.NoError(t, err)
+			if tt.contentType != "" {
+				req.Header.Set("Content-Type", tt.contentType)
+			}
+			got := do(t, srv, req)
+
+			refused := client.DecodeError(got.status, got.body)
+			assert.Equal(t, tt.status, got.status, string(got.body))
+			assert.Equal(t, tt.code, refused.Code, refused.Message)
+			assert.Equal(t, tt.accept, got.header.Get("Accept"))
+			for _, field := range []string{"Accept-Patch", "Accept-Post"} {
+				want := ""
+				if field == tt.field {
+					want = tt.accept
+				}
+				assert.Equal(t, want, got.header.Get(field), field)
+			}
+		})
+	}
+	assert.Empty(t, rec.handled())
 }

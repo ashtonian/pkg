@@ -390,7 +390,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 
 		bounded, err := r.Count(t.Context(), req, execScope(), quarry.UpTo(1))
 		require.NoError(t, err)
-		assert.Equal(t, quarry.RowCount{N: 1}, bounded)
+		assert.Equal(t, quarry.RowCount{N: 1, AtLeast: true}, bounded)
 		stages = rec.take(t)
 		assert.Equal(t, on([]string{"count"}, []string{"acquire", "count"}), stageNames(stages))
 		of(t, r, stages, "exec_items", quarry.OperationCount)
@@ -827,6 +827,57 @@ func runObserver(t *testing.T, b sqlBackend) {
 						require.NoError(t, err, "the next request proceeds")
 					})
 				}
+			}
+		}
+	})
+
+	t.Run("a write in a transaction whose observer panics, the panic recovered and the transaction committed, is kept once its savepoint is released and not before", func(t *testing.T) {
+		write := func(t *testing.T, r *quarry.Resource[quarrytest.ExecItem], tx *quarry.Tx) {
+			scoped, err := r.In(tx)
+			require.NoError(t, err)
+			rename(t, scoped, "e1", `{"name":"renamed"}`)
+		}
+		// The stages the write runs in a transaction, counted on a database
+		// of their own; the observer panics at each in turn.
+		counter := &stageRecorder{}
+		counted, _ := openExec(t, b.with(observing(counter)))
+		tx, err := counted.Provider().Begin(t.Context())
+		require.NoError(t, err)
+		counter.take(t)
+		write(t, counted, tx)
+		stages := counter.take(t)
+		require.NoError(t, tx.Rollback(t.Context()))
+		for _, ending := range []bool{false, true} {
+			phase := "starts"
+			if ending {
+				phase = "ends"
+			}
+			for at, stage := range stages {
+				t.Run(fmt.Sprintf("as stage %d (%s) %s", at, stage.Name, phase), func(t *testing.T) {
+					obs := &panickingObserver{at: at, ending: ending}
+					r, _ := openExec(t, b.with(observing(obs), oneConnection()))
+					before, err := r.Get(t.Context(), nil, quarry.Key{"e1"}, execScope())
+					require.NoError(t, err)
+					tx, err := r.Provider().Begin(t.Context())
+					require.NoError(t, err)
+					defer func() { _ = tx.Rollback(t.Context()) }()
+					obs.arm(t)
+					recovered := func() (v any) {
+						defer func() { v = recover() }()
+						write(t, r, tx)
+						return nil
+					}()
+					require.Equal(t, observerPanicked, recovered, "the observer's panic goes on to the caller")
+					require.NoError(t, tx.Commit(t.Context()), "the transaction stays usable")
+					after, err := r.Get(t.Context(), nil, quarry.Key{"e1"}, execScope())
+					require.NoError(t, err)
+					released := stage.Name == quarry.StageReleaseSavepoint && ending
+					if released {
+						assert.Equal(t, "renamed", after.Item.Name, "the savepoint was released: the write is the transaction's")
+						return
+					}
+					assert.Equal(t, before.Item, after.Item, "the savepoint was rolled back to: the commit keeps nothing of the write")
+				})
 			}
 		}
 	})

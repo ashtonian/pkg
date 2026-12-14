@@ -129,18 +129,31 @@ type confBareEntity struct {
 	ID string `json:"id" db:"id"`
 }
 
-// The corpus's resource names, as the registry serves them.
+// confArchivedEntity is a row its resource keeps soft-deleted, whose lists
+// take include_deleted.
+type confArchivedEntity struct {
+	ID        string     `json:"id" db:"id"`
+	DeletedAt *time.Time `json:"-"  db:"deleted_at"`
+}
+
+// The corpus's resource names, as the registry serves them. confEstimated
+// lists confBareEntity rows and answers estimated totals alone
+// (EstimatedTotalsOnly), so its lists refuse include_total=exact.
 const (
-	confEntities = "conf_entities"
-	confBare     = "conf_bare"
+	confEntities  = "conf_entities"
+	confBare      = "conf_bare"
+	confArchived  = "conf_archived"
+	confEstimated = "conf_estimated"
 )
 
 // confCorpusResources are the corpus's resources, registered as a server
 // registers them.
 type confCorpusResources struct {
-	entities *quarry.Resource[confEntity]
-	bare     *quarry.Resource[confBareEntity]
-	registry *quarry.SchemaRegistry
+	entities  *quarry.Resource[confEntity]
+	bare      *quarry.Resource[confBareEntity]
+	archived  *quarry.Resource[confArchivedEntity]
+	estimated *quarry.Resource[confBareEntity]
+	registry  *quarry.SchemaRegistry
 }
 
 // confResources builds the corpus's resources. The corpus leaves the cost
@@ -164,10 +177,16 @@ func confResources(t *testing.T) confCorpusResources {
 	entities := quarry.Of(bound, entitiesDef)
 	bare, err := quarry.New[confBareEntity](onSQLite, confBare)
 	require.NoError(t, err)
+	archived, err := quarry.New[confArchivedEntity](onSQLite, confArchived, quarry.DeletedColumn("deleted_at"))
+	require.NoError(t, err)
+	estimated, err := quarry.New[confBareEntity](onSQLite, confEstimated, quarry.EstimatedTotalsOnly())
+	require.NoError(t, err)
 	reg := quarry.NewSchemaRegistry()
 	require.NoError(t, quarry.RegisterResources(reg, bound))
 	require.NoError(t, quarry.RegisterResource(reg, bare))
-	resources := confCorpusResources{entities: entities, bare: bare, registry: reg}
+	require.NoError(t, quarry.RegisterResource(reg, archived))
+	require.NoError(t, quarry.RegisterResource(reg, estimated))
+	resources := confCorpusResources{entities: entities, bare: bare, archived: archived, estimated: estimated, registry: reg}
 	return resources
 }
 
@@ -588,13 +607,24 @@ type filterCorpus struct {
 	List []listCase `json:"list"`
 }
 
+// listVerdict is a list handler's verdict on a request: valid, or the
+// code of the Error refusing it and what that Error names, the request
+// field (details.field) or the list parameter (details.parameter). Two
+// refusals of one code tell apart by what they name, so a client that
+// checks a request in the server's order reaches the same one.
+type listVerdict struct {
+	Valid          bool   `json:"valid"`
+	ErrorCode      string `json:"errorCode,omitempty"`
+	ErrorField     string `json:"errorField,omitempty"`
+	ErrorParameter string `json:"errorParameter,omitempty"`
+}
+
 // sortCase is a sort parameter and the server's verdict on it.
 type sortCase struct {
-	Name         string `json:"name"`
-	Input        string `json:"input"`
-	Valid        bool   `json:"valid"`
-	ErrorCode    string `json:"errorCode,omitempty"`
-	TSApplicable *bool  `json:"tsApplicable,omitempty"`
+	Name  string `json:"name"`
+	Input string `json:"input"`
+	listVerdict
+	TSApplicable *bool `json:"tsApplicable,omitempty"`
 }
 
 // listCase is a list request's query string and the server's verdict on
@@ -602,11 +632,10 @@ type sortCase struct {
 type listCase struct {
 	Name string `json:"name"`
 	// Resource is the resource listed; empty is confEntities.
-	Resource     string     `json:"resource,omitempty"`
-	Input        url.Values `json:"input"`
-	Valid        bool       `json:"valid"`
-	ErrorCode    string     `json:"errorCode,omitempty"`
-	TSApplicable *bool      `json:"tsApplicable,omitempty"`
+	Resource string     `json:"resource,omitempty"`
+	Input    url.Values `json:"input"`
+	listVerdict
+	TSApplicable *bool `json:"tsApplicable,omitempty"`
 }
 
 func sortInputs() []sortCase {
@@ -643,7 +672,15 @@ func listInputs() []listCase {
 		{Name: "err_facets_not_facetable", Input: url.Values{filter.ParamFacets: {"name"}}},
 		{Name: "err_facets_unknown", Input: url.Values{filter.ParamFacets: {"nope"}}},
 		{Name: "err_search_without_search_fields", Input: url.Values{filter.ParamSearch: {"drill"}}},
+		// The list route checks search before the filter, so a validating
+		// client reports the same first fault.
+		{Name: "err_search_before_an_unknown_filter_field", Input: url.Values{filter.ParamSearch: {"drill"}, filter.ParamFilter: {`{"colour":"red"}`}}},
 		{Name: "search_blank", Input: url.Values{filter.ParamSearch: {"  "}}},
+		{Name: "include_deleted", Resource: confArchived, Input: url.Values{filter.ParamIncludeDeleted: {"true"}}},
+		{Name: "err_include_deleted_without_deleted_rows", Input: url.Values{filter.ParamIncludeDeleted: {"true"}}},
+		// The list route checks include_deleted before search, so a
+		// validating client reports the same first fault.
+		{Name: "err_include_deleted_before_search", Input: url.Values{filter.ParamIncludeDeleted: {"true"}, filter.ParamSearch: {"drill"}}},
 		{Name: "sort_and_filter", Input: url.Values{filter.ParamSort: {"-count"}, filter.ParamFilter: {`{"status":"active"}`}}},
 		{Name: "err_sort_too_many_fields", Input: url.Values{filter.ParamSort: {"name,count,created,id"}}},
 		{Name: "err_filter_unknown_field", Input: url.Values{filter.ParamFilter: {`{"colour":"red"}`}}},
@@ -657,6 +694,12 @@ func listInputs() []listCase {
 		{Name: "err_include_total_word", Input: url.Values{filter.ParamIncludeTotal: {"yes"}}, TSApplicable: &no},
 		{Name: "err_include_total_boolean", Input: url.Values{filter.ParamIncludeTotal: {"true"}}, TSApplicable: &no},
 		{Name: "include_total_estimated", Input: url.Values{filter.ParamIncludeTotal: {"estimated"}}},
+		{Name: "include_total_exact", Input: url.Values{filter.ParamIncludeTotal: {"exact"}}},
+		{Name: "include_total_estimated_alone", Resource: confEstimated, Input: url.Values{filter.ParamIncludeTotal: {"estimated"}}},
+		{Name: "err_include_total_exact_on_estimated_alone", Resource: confEstimated, Input: url.Values{filter.ParamIncludeTotal: {"exact"}}},
+		// The list route checks include_total before include_deleted, so a
+		// validating client reports the same first fault.
+		{Name: "err_include_total_before_include_deleted", Resource: confEstimated, Input: url.Values{filter.ParamIncludeTotal: {"exact"}, filter.ParamIncludeDeleted: {"true"}}},
 		{Name: "err_cursor_garbage", Input: url.Values{filter.ParamCursor: {"garbage"}}, TSApplicable: &no},
 		{Name: "err_list_parameter_twice", Input: url.Values{filter.ParamSort: {"name", "-name"}}, TSApplicable: &no},
 		{Name: "bare_defaults", Resource: confBare, Input: url.Values{}},
@@ -671,23 +714,27 @@ func listInputs() []listCase {
 	return inputs
 }
 
-// listVerdict is a list handler's verdict on q: nil, or the Error it
+// judgeList is a list handler's verdict on q: valid, or the Error it
 // answers. Anything else fails the test: a request is never refused with a
 // server fault.
-func listVerdict[T any](t *testing.T, name string, res *quarry.Resource[T], q url.Values) (valid bool, code string) {
+func judgeList[T any](t *testing.T, name string, res *quarry.Resource[T], q url.Values) listVerdict {
 	t.Helper()
 	req, err := res.ParseList(q)
 	if err == nil {
 		_, err = res.BuildList(req, quarry.Scope{})
 	}
 	if err == nil {
-		return true, ""
+		valid := listVerdict{Valid: true}
+		return valid
 	}
 	pe, ok := errors.AsType[*core.Error](err)
 	if !ok {
 		t.Fatalf("case %q: refused with a server fault, not an Error: %v", name, err)
 	}
-	return false, pe.Code
+	field, _ := pe.Details[core.DetailField].(string)
+	parameter, _ := pe.Details[core.DetailParameter].(string)
+	refused := listVerdict{ErrorCode: pe.Code, ErrorField: field, ErrorParameter: parameter}
+	return refused
 }
 
 // buildFilterCorpus builds testdata/filter_conformance.json.
@@ -710,15 +757,19 @@ func buildFilterCorpus(t *testing.T) []byte {
 		corpus.Cases = append(corpus.Cases, c)
 	}
 	for _, c := range sortInputs() {
-		c.Valid, c.ErrorCode = listVerdict(t, c.Name, res.entities, url.Values{filter.ParamSort: {c.Input}})
+		c.listVerdict = judgeList(t, c.Name, res.entities, url.Values{filter.ParamSort: {c.Input}})
 		corpus.Sort = append(corpus.Sort, c)
 	}
 	for _, c := range listInputs() {
 		switch c.Resource {
 		case "":
-			c.Valid, c.ErrorCode = listVerdict(t, c.Name, res.entities, c.Input)
+			c.listVerdict = judgeList(t, c.Name, res.entities, c.Input)
 		case confBare:
-			c.Valid, c.ErrorCode = listVerdict(t, c.Name, res.bare, c.Input)
+			c.listVerdict = judgeList(t, c.Name, res.bare, c.Input)
+		case confArchived:
+			c.listVerdict = judgeList(t, c.Name, res.archived, c.Input)
+		case confEstimated:
+			c.listVerdict = judgeList(t, c.Name, res.estimated, c.Input)
 		default:
 			t.Fatalf("list case %q: no resource %q", c.Name, c.Resource)
 		}

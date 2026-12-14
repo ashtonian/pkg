@@ -118,6 +118,28 @@ func TestSchema_ExpandPerItem(t *testing.T) {
 	check(t, 0, got, "a schema without list bounds bounds no page")
 }
 
+// A document's list says whether a list may ask for deleted rows, and a
+// document of a server that predates deleted_rows says neither.
+func TestSchema_ReadsWhetherAListMayAskForDeletedRows(t *testing.T) {
+	yes, no := true, false
+	for _, tt := range []struct {
+		name string
+		list string
+		want *bool
+	}{
+		{"deleted rows", `,"deleted_rows":true`, &yes},
+		{"no deleted rows", `,"deleted_rows":false`, &no},
+		{"a server that predates the member", ``, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := `{"version":2,"resource":"owners","list":{"default_page_size":50,"max_page_size":200,"max_expand_rows":500` + tt.list + `}}`
+			var decoded Schema
+			must(t, json.Unmarshal([]byte(doc), &decoded), "decoding", doc)
+			checkDeep(t, tt.want, decoded.List.DeletedRows, doc)
+		})
+	}
+}
+
 // A schema document whose list bounds no quarry server sends, a page size
 // that is not positive, a default past the maximum or no expanded rows, is
 // refused as it is decoded, and a Schema built with them refuses to bound

@@ -69,7 +69,9 @@ func WithErrorHandler(fn func(w http.ResponseWriter, r *http.Request, err error)
 //   - a problem's details that do not encode, left out of the answer, as
 //     an error matching ErrUnencodableDetails (errors.Is) naming each;
 //   - a server failure a route answered without disclosing it (a schema
-//     document that does not encode, 500 E2120);
+//     document that does not encode, 500 E2120; a view function that
+//     failed, 500 E2121; a tenant on a resource that declares no tenancy,
+//     500 E2122);
 //   - a Write the ResponseWriter fails once the status is sent. net/http
 //     buffers a small response and sends it after the handler returns, so
 //     a client that disconnects in that window is not reported.
@@ -148,6 +150,17 @@ func newCodec(c Codec) (codec, error) {
 	}
 	carried := codec{Codec: c, media: media, reads: reads}
 	return carried, nil
+}
+
+// carrying is the media type c reads as jsonMedia, a type a route reads;
+// false for one c carries nothing to.
+func (c codec) carrying(jsonMedia string) (string, bool) {
+	for media, carried := range c.reads {
+		if carried == jsonMedia {
+			return media, true
+		}
+	}
+	return "", false
 }
 
 // The patch media types the routes read beside application/json.

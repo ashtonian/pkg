@@ -86,6 +86,14 @@ func TestNew_RefusesBadDeclarations(t *testing.T) {
 			_, err := quarry.New[widget](onSQLite, "widgets", quarry.EstimateThreshold(-1))
 			return err
 		},
+		"a total's bound of 0": func() error {
+			_, err := quarry.New[widget](onSQLite, "widgets", quarry.TotalsUpTo(0))
+			return err
+		},
+		"a negative total's bound": func() error {
+			_, err := quarry.New[widget](onSQLite, "widgets", quarry.TotalsUpTo(-1))
+			return err
+		},
 		"relation column": func() error {
 			_, err := quarry.New[widget](onSQLite, "widgets", quarry.PrimaryKey("tags"))
 			return err

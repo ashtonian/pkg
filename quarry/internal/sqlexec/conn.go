@@ -76,17 +76,26 @@ type Conn interface {
 	// when it fails and stays usable, unless the database aborted the whole
 	// transaction and refuses the rollback to the savepoint (CockroachDB's
 	// 40001 once the transaction has read or written), whose failure the
-	// error joins. Every settling statement runs under
-	// Settle with the settle timeout. An error means nothing apply wrote is
+	// error joins. Every settling statement runs past ctx's cancellation,
+	// under Settle with the settle timeout, but SQLite's COMMIT and
+	// ROLLBACK of a transaction of its own, which run in process and take
+	// no deadline. An error means nothing apply wrote is
 	// kept, unless errors.Is(err, quarry.ErrCommitUnknown). apply's error is
 	// returned as it is, joined with the failure of the statements that
-	// undo its writes, if they fail too. A panic in apply settles as an
-	// error does on its way out. Each statement that begins or settles the
+	// undo its writes, if they fail too. A panic, apply's or the
+	// observer's as any stage that begins or settles the transaction or
+	// savepoint starts or ends, settles as an error does on its way out,
+	// unless the COMMIT or the release has run (in a transaction,
+	// UnderSavepoint). Each statement that begins or settles the
 	// transaction or savepoint is a stage of op, named as its failure is,
 	// and apply is given the request its statements are stages of: op,
 	// or, from a provider that runs a transaction of its own again
 	// (quarrycrdb), the attempt's, whose Attempt is 2 on, apply then
 	// running once per attempt and discarding what an earlier one kept.
+	// Every write the executor runs enters here, a composition of several
+	// (Atomic) once for all of them, and no read does, so a connection that
+	// takes no writes (a CockroachDB follower read) refuses them here,
+	// before anything is sent.
 	Transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(tx Conn, op backend.Request) error) error
 	// Snapshot runs read with every statement it sends reading one
 	// snapshot of the database. read sends what it must read before it can
@@ -200,10 +209,14 @@ type DB interface {
 	// Begin begins a transaction the caller settles (quarry.Provider.Begin),
 	// each statement that takes its connection or begins it a stage of op.
 	// The transaction is not bound to ctx's cancellation: it lasts until
-	// Commit or Rollback. A failure names the stage it failed at
+	// Commit or Rollback, which settle as Transact's own transaction does,
+	// past the cancellation of the context each is given: bounded by settle
+	// (Settle) where a COMMIT can go unanswered (pgxconn), and without a
+	// bound on SQLite, whose COMMIT runs in process and cannot be
+	// interrupted safely. A failure names the stage it failed at
 	// (quarry.StatementFailed), and leaves nothing held, as does a panic of
 	// op's observer.
-	Begin(ctx context.Context, op backend.Request) (Tx, error)
+	Begin(ctx context.Context, op backend.Request, settle time.Duration) (Tx, error)
 	// Attempts runs attempt, an application's transaction from its begin to
 	// its end (backend.DB.Attempts), under the policy the database runs its
 	// own transactions again by: again while attempt says another run may

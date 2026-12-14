@@ -214,10 +214,11 @@ export interface ListOptions<X> {
   /** `page_size`; 0 or unset is the server's default. */
   pageSize?: number;
   /** `page_size=0` — no rows, only the facets and the total, so the server
-   *  reads no page. It needs `facets` or `includeTotal`; beside a
-   *  `pageSize` it throws `RangeError` before sending, and the server
-   *  refuses `cursor`, `sort`, `include`, `fields` and `expand` beside it
-   *  (E2067), since each shapes rows. */
+   *  reads no page. It needs `facets` or `includeTotal`, and a `pageSize`,
+   *  `cursor`, `sort`, `include`, `fields`, `expand` or `expandFields`
+   *  beside it shapes rows: the client throws the server's refusal of
+   *  each before sending, a `SchemaValidationError` of E2067 naming the
+   *  parameter, whatever `validateBeforeSend`. */
   noRows?: boolean;
   /** `include_total` — populate `page_info.total_count`: counted, or the
    *  database's estimate of a large population (see {@link IncludeTotal}). */
@@ -254,7 +255,10 @@ export interface ListOptions<X> {
  * `"exact"` counts every matching row; `"estimated"` answers the database
  * planner's estimate where the server estimates (PostgreSQL) and the
  * estimate is at or above the resource's threshold, flagged
- * `page_info.total_count_estimated`, and the count otherwise.
+ * `page_info.total_count_estimated`, and the count otherwise. A resource
+ * may bound the count (`list.totals_up_to`), flagging one that stops there
+ * `page_info.total_count_at_least`, and may answer `"estimated"` alone
+ * (`list.totals`).
  */
 export type IncludeTotal = "exact" | "estimated";
 
@@ -268,6 +272,10 @@ export interface PageInfo {
   /** `true` when `total_count` is the database's estimate, which only
    *  `includeTotal: "estimated"` asks for; absent for a count. */
   total_count_estimated?: boolean;
+  /** `true` when the resource's bound on a count (`list.totals_up_to`)
+   *  stopped it at `total_count`: the list matches that many rows or more.
+   *  Absent for a count of every matching row, and for an estimate. */
+  total_count_at_least?: boolean;
 }
 
 /** A list page (mirrors Go filter.Page). */

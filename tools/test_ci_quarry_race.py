@@ -1,9 +1,11 @@
 """Every quarry test that runs code concurrently runs under race on pull requests.
 
-Quarry starts no goroutines of its own, so only tests that start goroutines or
-call t.Parallel can fail under the race detector. Pull requests run quarry's
-unit tests without race, then `make test-quarry-race`: race over the files the
-concurrency build tag selects. The integration lane always runs under race.
+Quarry's one goroutine of its own is the catalog check's read, whose tests carry
+the tag; another test that starts a read waits for it as one caller does, so
+beyond a race in the read, which the tagged tests exercise, only tests that
+start goroutines or call t.Parallel can fail under the race detector. Pull
+requests run quarry's unit tests without race, then `make test-quarry-race`:
+race over the files the concurrency build tag selects. The integration lane always runs under race.
 A unit-only file with concurrent tests and no concurrency tag would be raced
 only by the nightly run. quarry's provider modules (QUARRY_MODULES) run in those
 targets beside quarry. The other modules nested in quarry (the client and the

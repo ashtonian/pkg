@@ -6,8 +6,8 @@ import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { type Client, createClient } from "./client.js";
 // ApiError and the problem types come through the package's public entry points.
-import { ApiError, NonFiniteNumberError, ResponseError, SchemaResourceError, SchemaValidationError, SchemaVersionError, UnencodableValueError } from "./core/index.js";
-import type { FacetResult, IncludeTotal, ListResult, PageInfo } from "./filter/types.js";
+import { ApiError, NonFiniteNumberError, ResponseError, ResponseTooLargeError, SchemaResourceError, SchemaValidationError, SchemaVersionError, UnencodableValueError } from "./core/index.js";
+import type { FacetResult, IncludeTotal, ListOptions, ListResult, PageInfo } from "./filter/types.js";
 import type { FieldError, Problem } from "./index.js";
 import type { PatchInput, PatchResult } from "./patch/types.js";
 import type { CreateResult } from "./rows.js";
@@ -98,6 +98,15 @@ describe("list", () => {
     expect(res.page_info.total_count_estimated).toBeUndefined();
   });
 
+  it("reads a total the resource's bound stopped at as at least that many", async () => {
+    const recorded = exchange<ListResult<WireStock>>("list_total_at_least");
+    const stock = client(replay(recorded).fetch).resource<WireStock, [string, string]>("wire_stock");
+    const res = await stock.list({ pageSize: 1, includeTotal: "exact" });
+    expect(res).toEqual(recorded.response.body);
+    expect(res.page_info).toMatchObject({ total_count: 2, total_count_at_least: true });
+    expect(related["wire_stock"]?.list).toMatchObject({ totals: ["exact", "estimated"], totals_up_to: 2 });
+  });
+
   it("holds its totals and page info to the server's", () => {
     const totals: Record<IncludeTotal, true> = { exact: true, estimated: true };
     expect(Object.keys(totals).toSorted()).toEqual(wire.totals.toSorted());
@@ -108,6 +117,7 @@ describe("list", () => {
       end_cursor: true,
       total_count: true,
       total_count_estimated: true,
+      total_count_at_least: true,
     };
     expect(Object.keys(members).toSorted()).toEqual(wire.page_info.toSorted());
   });
@@ -308,12 +318,74 @@ describe("list transport", () => {
     expect(server.calls[1]?.url.searchParams.getAll("id[]")).toEqual(["a", "b"]);
   });
 
-  it("refuses a list for no rows with a page size before sending", async () => {
+  // testdata/no_rows_conformance.json is the server's verdict on lists for
+  // no rows beside each list parameter (Go TestEmitNoRowsConformance), and
+  // quarry/client's ListParams refuses by it too.
+  interface NoRowsCase {
+    name: string;
+    no_rows?: boolean;
+    page_size?: number;
+    cursor?: string;
+    sort?: string;
+    include?: string[];
+    fields?: string[];
+    expand?: string[];
+    expand_fields?: Record<string, string[]>;
+    facets?: string[];
+    include_total?: IncludeTotal;
+    error?: { code: string; message: string; parameter: string };
+  }
+  const noRowsCases = (JSON.parse(readFileSync(new URL("../../../testdata/no_rows_conformance.json", import.meta.url), "utf8")) as { cases: NoRowsCase[] }).cases;
+
+  it.each(noRowsCases)("refuses a list for no rows as the server does, on either transport: $name", async (c) => {
+    const opts: ListOptions<WireItem> = {};
+    if (c.no_rows) opts.noRows = true;
+    if (c.page_size) opts.pageSize = c.page_size;
+    if (c.cursor) opts.cursor = c.cursor;
+    if (c.sort) opts.sort = c.sort;
+    if (c.include) opts.include = c.include;
+    if (c.fields) opts.fields = c.fields;
+    if (c.expand) opts.expand = c.expand;
+    if (c.expand_fields) opts.expandFields = c.expand_fields;
+    if (c.facets) opts.facets = c.facets;
+    if (c.include_total) opts.includeTotal = c.include_total;
+    const server = fakeServer((call) => json(isNoRows(call) ? noRows() : page(0)));
+    const items = client(server.fetch).resource<WireItem>("items", { schema: "wire_items" });
+    const sends = [() => items.list(opts), () => items.list(opts, { method: "POST" })];
+    for (const send of sends) {
+      if (c.error) {
+        await expect(send()).rejects.toMatchObject({ name: "SchemaValidationError", code: c.error.code, field: c.error.parameter, detail: c.error.message });
+        continue;
+      }
+      await send();
+    }
+    expect(server.calls).toHaveLength(c.error ? 0 : sends.length);
+  });
+
+  // The rule needs no schema, so a validating client refuses before it
+  // fetches one.
+  it("refuses facets of no field as a list for no rows asking for nothing, validation on or off", async () => {
+    const server = fakeServer(() => json(noRows()));
+    const refusal = { code: "E2067", field: "page_size", detail: "page_size=0 asks for no rows, and needs facets or include_total to answer anything" };
+    for (const validating of [false, true]) {
+      const items = client(server.fetch, validating).resource<WireItem>("items", { schema: "wire_items" });
+      await expect(items.facets([])).rejects.toMatchObject(refusal);
+      await expect(items.facets(["" as "name"])).rejects.toMatchObject(refusal);
+      await expect(items.list({ noRows: true })).rejects.toMatchObject(refusal);
+    }
+    expect(server.calls).toHaveLength(0);
+  });
+
+  // A name list whose names join to nothing is sent on neither transport,
+  // so beside noRows it shapes no rows.
+  it("sends no name list whose names join to nothing, on either transport", async () => {
     const server = fakeServer(() => json(noRows()));
     const items = client(server.fetch).resource<WireItem>("items", { schema: "wire_items" });
-    await expect(items.list({ noRows: true, pageSize: 5, includeTotal: "exact" })).rejects.toBeInstanceOf(RangeError);
-    await items.list({ noRows: true, includeTotal: "exact" });
-    expect(server.calls.map((c) => c.url.searchParams.get(p("ParamPageSize")))).toEqual(["0"]);
+    const blank: ListOptions<WireItem> = { noRows: true, includeTotal: "exact", include: [""] as never, fields: [""], expand: [""], expandFields: { parts: [""] }, facets: [""] as never };
+    await items.list(blank);
+    await items.list(blank, { method: "POST" });
+    expect(server.calls[0]?.url.search).toBe("?page_size=0&include_total=exact");
+    expect(server.calls[1]?.body).toEqual({ page_size: 0, include_total: "exact" });
   });
 
   // The Go side (TestFilterConformance_ThroughBothListTransports) holds that
@@ -367,112 +439,68 @@ describe("relation filters", () => {
 });
 
 describe("errors", () => {
-  function problemResponse(doc: unknown, status: number): Response {
-    return new Response(JSON.stringify(doc), { status, headers: { "Content-Type": "application/problem+json; charset=utf-8" } });
+  // testdata/error_bodies.json holds refused requests' answers and what each
+  // reads as. Go's client.DecodeErrorResponse replays it too, so both
+  // clients read one server's errors alike. A want message of "" is a body
+  // that states none, which this client reads as the status text.
+  interface ErrorBodyCase {
+    name: string;
+    status: number;
+    content_type?: string;
+    url?: string;
+    body?: unknown;
+    text?: string;
+    want: {
+      code: string;
+      message: string;
+      path?: string;
+      index?: number;
+      details?: Record<string, unknown>;
+      problem?: Problem;
+      field_errors?: FieldError[];
+    };
+  }
+  const errorBodies = (JSON.parse(readFileSync(new URL("../../../testdata/error_bodies.json", import.meta.url), "utf8")) as { cases: ErrorBodyCase[] }).cases;
+
+  function errorAnswer(c: ErrorBodyCase): Response {
+    const text = c.text ?? (c.body === undefined ? null : JSON.stringify(c.body));
+    const headers: Record<string, string> = c.content_type === undefined ? {} : { "Content-Type": c.content_type };
+    const res = new Response(text, { status: c.status, headers });
+    // A constructed Response has no URL; one fetch resolves has the URL that answered.
+    if (c.url !== undefined) Object.defineProperty(res, "url", { value: c.url });
+    return res;
   }
 
-  // The RFC 9457 §3 validation example, with code extensions.
-  const validation = {
-    type: "https://example.net/validation-error",
-    title: "Your request is not valid.",
-    status: 422,
-    detail: "2 members are invalid",
-    code: "E2077",
-    errors: [
-      { detail: "must be a positive integer", pointer: "#/age" },
-      { detail: "must be 'green', 'red' or 'blue'", pointer: "#/profile/color", code: "E2087" },
-    ],
-  };
-  const parseBody = exchange<{ code: string; message: string }>("error").response.body;
-  const validationProblem: Problem = {
-    type: validation.type,
-    title: validation.title,
-    status: 422,
-    detail: validation.detail,
-    extensions: { code: "E2077", errors: validation.errors },
-  };
-  const validationErrors: FieldError[] = [
-    { detail: "must be a positive integer", pointer: "#/age" },
-    { detail: "must be 'green', 'red' or 'blue'", pointer: "#/profile/color", code: "E2087" },
-  ];
+  it.each(errorBodies)("reads $name", async (c) => {
+    const err = await client(fakeServer(() => errorAnswer(c)).fetch).resource<WireItem>("items", { schema: "wire_items" }).list().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    const refused = err as ApiError;
+    expect(refused.status).toBe(c.status);
+    expect(refused.code).toBe(c.want.code);
+    expect(refused.message).toBe(c.want.message === "" ? `HTTP ${String(c.status)}` : c.want.message);
+    expect(refused.problem).toEqual(c.want.problem);
+    expect(refused.errors).toEqual(c.want.field_errors ?? []);
+    for (const member of ["path", "index", "details"] as const) {
+      if (c.want[member] !== undefined) expect(refused.body[member]).toEqual(c.want[member]);
+    }
+  });
 
+  const parseBody = exchange<{ code: string; message: string }>("error").response.body;
   const cases: { name: string; response: () => Response; want: Record<string, unknown> }[] = [
     {
-      name: "a parse error body",
+      name: "the parse error body the server answered",
       response: () => json(parseBody, 422),
       want: { status: 422, code: "E2071", message: parseBody.message, body: parseBody, problem: undefined, errors: [] },
     },
     {
-      name: "an RFC 9457 problem with field errors",
-      response: () => problemResponse(validation, 422),
-      want: {
-        status: 422,
-        code: "E2077",
-        message: "2 members are invalid",
-        body: { code: "E2077", message: "2 members are invalid" },
-        problem: validationProblem,
-        errors: validationErrors,
-      },
-    },
-    {
-      name: "a problem without a code extension, by its type and title",
-      response: () => problemResponse({ type: "https://example.com/probs/out-of-credit", title: "You do not have enough credit." }, 403),
-      want: { status: 403, code: "https://example.com/probs/out-of-credit", message: "You do not have enough credit.", errors: [] },
-    },
-    {
-      name: "an about:blank problem recognized by its title and status",
-      response: () => json({ title: "Not Found", status: 404 }, 404),
-      want: { status: 404, code: "", message: "Not Found", problem: { type: "about:blank", title: "Not Found", status: 404, extensions: {} } },
-    },
-    {
-      name: "a problem recognized by its absolute type",
-      response: () => json({ type: "https://example.com/probs/out-of-credit", detail: "Your balance is 30." }, 403),
-      want: { status: 403, code: "https://example.com/probs/out-of-credit", message: "Your balance is 30." },
-    },
-    {
-      name: "JSON whose type is a bare word, not as a problem",
-      response: () => json({ type: "error", error: { message: "bad" } }, 400),
-      want: { status: 400, code: "", message: "HTTP 400", problem: undefined },
-    },
-    {
-      name: "JSON with only a status, not as a problem",
-      response: () => json({ timestamp: "2026-11-20T00:00:00Z", status: 500, error: "Internal Server Error", path: "/items" }, 500),
-      want: { status: 500, code: "", message: "HTTP 500", problem: undefined },
-    },
-    {
-      name: "a problem with an empty type as about:blank",
-      response: () => problemResponse({ type: "", title: "Bad Request" }, 400),
-      want: { status: 400, code: "", message: "Bad Request", problem: { type: "about:blank", title: "Bad Request" } },
-    },
-    {
-      name: "a parse error body sent as a problem",
-      response: () => problemResponse(parseBody, 422),
-      want: { code: "E2071", message: parseBody.message, body: parseBody, problem: { type: "about:blank", extensions: parseBody } },
-    },
-    {
-      name: "a non-JSON body",
+      name: "a non-JSON body, by its status text",
       response: () => new Response("<html>bad gateway</html>", { status: 502, statusText: "Bad Gateway" }),
       want: { status: 502, code: "", message: "Bad Gateway", problem: undefined, errors: [] },
     },
     {
-      name: "an empty body",
+      name: "an empty body, by its status text",
       response: () => new Response(null, { status: 503, statusText: "Service Unavailable" }),
       want: { status: 503, code: "", message: "Service Unavailable", problem: undefined, errors: [] },
-    },
-    {
-      name: "an empty body without a status text",
-      response: () => new Response(null, { status: 500 }),
-      want: { status: 500, code: "", message: "HTTP 500", problem: undefined },
-    },
-    {
-      name: "JSON in neither shape",
-      response: () => json({ error: "boom" }, 500),
-      want: { status: 500, code: "", message: "HTTP 500", problem: undefined },
-    },
-    {
-      name: "a problem document that is not an object",
-      response: () => problemResponse(["not", "a", "problem"], 400),
-      want: { status: 400, code: "", message: "HTTP 400", problem: undefined },
     },
   ];
 
@@ -865,6 +893,45 @@ describe("request", () => {
     expect(server.calls).toHaveLength(1);
   });
 
+  // testdata/request_paths.json holds paths below a request's target and
+  // what each sends, or that it is refused before anything is sent. Go's
+  // quarryclient holds Call.Path to the same file.
+  interface RequestPathCase {
+    name: string;
+    path: string;
+    sent?: string;
+    refused?: boolean;
+  }
+  const requestPaths = (JSON.parse(readFileSync(new URL("../../../testdata/request_paths.json", import.meta.url), "utf8")) as { cases: RequestPathCase[] }).cases;
+
+  it.each(requestPaths)("sends a path below its target, or refuses it: $name", async ({ path, sent, refused }) => {
+    const server = fakeServer(() => json({}));
+    const c = createClient({ baseURL: "https://api.test/v1", fetch: server.fetch });
+    const forms = [
+      { call: () => c.request("POST", path), target: "https://api.test/v1" },
+      { call: () => c.resource<WireItem>("items").request("POST", { path }), target: "https://api.test/v1/items" },
+      { call: () => c.resource<WireItem>("items").request("POST", { key: "a", path }), target: "https://api.test/v1/items/a" },
+    ];
+    for (const form of forms) {
+      if (refused) {
+        await expect(form.call()).rejects.toBeInstanceOf(RangeError);
+        continue;
+      }
+      await form.call();
+      expect(server.calls.at(-1)?.url.href).toBe(sent === "" ? form.target : `${form.target}/${sent ?? ""}`);
+    }
+    expect(server.calls).toHaveLength(refused ? 0 : forms.length);
+  });
+
+  it("refuses a resource path or schema prefix no request path may be", () => {
+    const c = createClient({ baseURL: "https://api.test/v1", fetch: fakeServer(() => json({})).fetch });
+    expect(() => c.resource("items/../admin")).toThrow(RangeError);
+    expect(() => c.resource("items?x=1")).toThrow(RangeError);
+    expect(() => c.resource("shop/%2e%2e")).toThrow(RangeError);
+    expect(() => createClient({ baseURL: "https://api.test", schemaPrefix: "meta/../x" })).toThrow(RangeError);
+    expect(() => createClient({ baseURL: "https://api.test", schemaPrefix: "meta\tx" })).toThrow(RangeError);
+  });
+
   it("sends a call's headers over the client's", async () => {
     const server = fakeServer(() => json({}));
     const c = createClient({ baseURL: "https://api.test", fetch: server.fetch, headers: { Authorization: "Bearer t" } });
@@ -1169,6 +1236,73 @@ describe("2xx responses without a JSON body", () => {
   });
 });
 
+describe("response bodies past maxResponseBytes", () => {
+  // streamed is an answer whose body is a JSON string of bytes bytes, sent
+  // in chunks of at most chunk bytes, and how much of it was pulled and
+  // whether the client cancelled the rest.
+  function streamed(bytes: number, status: number, chunk: number) {
+    const body = new TextEncoder().encode(JSON.stringify("a".repeat(bytes - 2)));
+    const seen = { pulled: 0, cancelled: false };
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (seen.pulled >= body.length) {
+          controller.close();
+          return;
+        }
+        const next = body.subarray(seen.pulled, seen.pulled + chunk);
+        seen.pulled += next.length;
+        controller.enqueue(next);
+      },
+      cancel() {
+        seen.cancelled = true;
+      },
+    }, { highWaterMark: 0 });
+    const response = new Response(stream, { status, headers: { "Content-Type": "application/json" } });
+    return { response, seen };
+  }
+
+  function bounded(response: Response, maxResponseBytes?: number) {
+    const cfg = maxResponseBytes === undefined ? {} : { maxResponseBytes };
+    return createClient({ baseURL: "https://api.test", fetch: () => Promise.resolve(response), ...cfg });
+  }
+
+  it("reads a 2xx body of the bound", async () => {
+    const { response, seen } = streamed(64, 200, 10);
+    await expect(bounded(response, 64).request("GET", "x")).resolves.toBe("a".repeat(62));
+    expect(seen.cancelled).toBe(false);
+  });
+
+  it("rejects a 2xx body past the bound with a ResponseTooLargeError, reading no more of it", async () => {
+    const { response, seen } = streamed(65, 200, 10);
+    const err = await bounded(response, 64).request("GET", "x").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ResponseTooLargeError);
+    expect(err).toBeInstanceOf(ResponseError);
+    expect(err).toMatchObject({ status: 200, code: "", url: "https://api.test/x", limit: 64 });
+    expect(seen.cancelled).toBe(true);
+    expect(seen.pulled).toBeLessThanOrEqual(70);
+  });
+
+  it("reads a refused request's body past the bound as no body, the bound its cause", async () => {
+    const { response, seen } = streamed(65, 422, 10);
+    const err = await bounded(response, 64).resource<WireItem>("items").list().catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).not.toBeInstanceOf(ResponseError);
+    expect(err).toMatchObject({ status: 422, code: "" });
+    expect((err as ApiError).cause).toBeInstanceOf(ResponseTooLargeError);
+    expect(seen.cancelled).toBe(true);
+  });
+
+  it("bounds a body at 10 MiB by default, as Go quarryclient does", async () => {
+    const { response, seen } = streamed(10 * 1024 * 1024 + 1, 200, 1024 * 1024);
+    await expect(bounded(response).request("GET", "x")).rejects.toMatchObject({ name: "ResponseTooLargeError", limit: 10 * 1024 * 1024 });
+    expect(seen.cancelled).toBe(true);
+  });
+
+  it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5, 2 ** 53])("refuses a bound of %s", (maxResponseBytes) => {
+    expect(() => createClient({ baseURL: "https://api.test", maxResponseBytes })).toThrow(RangeError);
+  });
+});
+
 describe("timeout", () => {
   it.each([0, -1, Number.NaN, Number.POSITIVE_INFINITY, 1.5, 2 ** 32])("refuses %s", (timeout) => {
     expect(() => createClient({ baseURL: "https://api.test", timeout })).toThrow(RangeError);
@@ -1245,6 +1379,115 @@ describe("validation before sending", () => {
     await expect(items.facets(["name"], { filter: { parts: { $some: { nope: 1 } } } as never })).rejects.toBeInstanceOf(SchemaValidationError);
     await expect(items.facets(["name"])).resolves.toEqual({});
     expect(server.calls.filter(isNoRows)).toHaveLength(1);
+  });
+
+  // exchange serves a list's facets only to a resource whose operations name
+  // them, refusing any other after the list parses (E2067 on facets), and
+  // the OpenAPI document offers them by the same list.
+  it("refuses facets of a resource whose operations do not serve them, after the list's other checks", async () => {
+    const operations = (schema.operations ?? []).filter((op) => op !== "facets");
+    const unfaceted = { ...schema, operations };
+    const server = fakeServer((call) => {
+      if (call.url.pathname.includes("/schemas/")) return json(unfaceted);
+      return json(isNoRows(call) ? noRows() : page(0));
+    });
+    const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
+    const refusal = { code: "E2067", field: "facets", detail: `${schema.resource} serves no facets` };
+    await expect(items.facets(["name"])).rejects.toMatchObject(refusal);
+    await expect(items.list({ facets: ["name"] })).rejects.toMatchObject(refusal);
+    await expect(items.list({ facets: ["nope"] })).rejects.toMatchObject({ code: "E2071", field: "nope" });
+    await expect(items.list({ facets: ["name"], fields: ["nope"] })).rejects.toMatchObject({ code: "E2071", field: "nope" });
+    await expect(items.list({ facets: [" "] })).resolves.toBeDefined();
+    await expect(items.list()).resolves.toBeDefined();
+    expect(server.calls.filter((call) => !call.url.pathname.includes("/schemas/"))).toHaveLength(2);
+
+    const v = await items.validator();
+    expect(v.serves("facets")).toBe(false);
+    expect(v.serves("list")).toBe(true);
+    expect(v.facetableFields()).toEqual([]);
+  });
+
+  it("takes a document that lists no operations to serve every one", async () => {
+    const unlisted: ResourceSchema = { ...schema };
+    delete unlisted.operations;
+    const server = fakeServer((call) => {
+      if (call.url.pathname.includes("/schemas/")) return json(unlisted);
+      return json(isNoRows(call) ? noRows() : page(0));
+    });
+    const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
+    await expect(items.facets(["name"])).resolves.toEqual({});
+    const v = await items.validator();
+    expect(v.serves("facets")).toBe(true);
+    expect(v.facetableFields()).toContain("name");
+  });
+
+  // The document states whether a list may ask for deleted rows
+  // (list.deleted_rows); one from a server that predates the member says
+  // neither, and the client leaves include_deleted to the server.
+  const deletedRowsCases = [
+    { name: "a resource that keeps deleted rows", deletedRows: true, refused: false },
+    { name: "a resource that keeps none", deletedRows: false, refused: true },
+    { name: "a document that predates deleted_rows", deletedRows: undefined, refused: false },
+  ];
+  it.each(deletedRowsCases)("checks includeDeleted against the document: $name", async (c) => {
+    const bounds = { default_page_size: 50, max_page_size: 1000, max_expand_rows: 500 };
+    const list = c.deletedRows === undefined ? bounds : { ...bounds, deleted_rows: c.deletedRows };
+    const document: ResourceSchema = { ...schema, list };
+    const server = fakeServer((call) => {
+      if (call.url.pathname.includes("/schemas/")) return json(document);
+      return json(page(0));
+    });
+    const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
+    const listing = items.list({ includeDeleted: true });
+    if (c.refused) {
+      await expect(listing).rejects.toMatchObject({ code: "E2067", field: "include_deleted" });
+    } else {
+      await expect(listing).resolves.toBeDefined();
+    }
+    const sent = server.calls.filter((call) => !call.url.pathname.includes("/schemas/"));
+    expect(sent).toHaveLength(c.refused ? 0 : 1);
+  });
+
+  // The document states the include_total values a list may give
+  // (list.totals); one from a server that predates the member says
+  // neither, and the client leaves include_total to the server.
+  const totalsCases = [
+    { name: "a resource that answers every total", totals: ["exact", "estimated"] as IncludeTotal[], refused: false },
+    { name: "a resource that answers estimated totals alone", totals: ["estimated"] as IncludeTotal[], refused: true },
+    { name: "a document that predates totals", totals: undefined, refused: false },
+  ];
+  it.each(totalsCases)("checks an exact includeTotal against the document: $name", async (c) => {
+    const bounds = { default_page_size: 50, max_page_size: 1000, max_expand_rows: 500 };
+    const list = c.totals === undefined ? bounds : { ...bounds, totals: c.totals };
+    const document: ResourceSchema = { ...schema, list };
+    const server = fakeServer((call) => {
+      if (call.url.pathname.includes("/schemas/")) return json(document);
+      return json(page(0));
+    });
+    const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
+    const listing = items.list({ includeTotal: "exact" });
+    if (c.refused) {
+      await expect(listing).rejects.toMatchObject({ code: "E2067", field: "include_total" });
+    } else {
+      await expect(listing).resolves.toBeDefined();
+    }
+    const sent = server.calls.filter((call) => !call.url.pathname.includes("/schemas/"));
+    expect(sent).toHaveLength(c.refused ? 0 : 1);
+  });
+
+  // An empty includeTotal from an untyped caller is never sent, so the
+  // server lists without a total and the client does not refuse it.
+  it("leaves an empty includeTotal unchecked, as it is never sent", async () => {
+    const document: ResourceSchema = { ...schema, list: { default_page_size: 50, max_page_size: 1000, max_expand_rows: 500, totals: ["estimated"] } };
+    const server = fakeServer((call) => {
+      if (call.url.pathname.includes("/schemas/")) return json(document);
+      return json(page(0));
+    });
+    const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
+    await expect(items.list({ includeTotal: "" as IncludeTotal })).resolves.toBeDefined();
+    const sent = server.calls.filter((call) => !call.url.pathname.includes("/schemas/"));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.url.searchParams.has("include_total")).toBe(false);
   });
 
   it("validates an expansion and each mask against its target's schema", async () => {

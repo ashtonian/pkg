@@ -399,6 +399,13 @@ type UpdateRequest struct {
 	// a filter target; a key target names a row a key, and the resource
 	// bounds its keys before composing it.
 	MaxRows int
+	// MaxPairs bounds the junction rows the patch's relation operations
+	// name: the target's rows times the keys the operations name, summed.
+	// A key target past it is refused before any statement runs; a filter
+	// target holds at most MaxPairs over those keys rows, a tighter bound
+	// than MaxRows that the executor holds it to as it holds MaxRows. Zero
+	// bounds nothing.
+	MaxPairs int
 	// Catalog types the update's statements (ListRequest.Catalog).
 	Catalog core.Catalog
 	// Operation is the operation the update's stages are reported under:
@@ -429,6 +436,77 @@ var ErrTooManyRows = errors.New("more rows than the call's bound")
 func TooManyRows(table string, max int) error {
 	err := fmt.Errorf("quarry: %s: the target holds more than %d rows: %w", table, max, ErrTooManyRows)
 	return err
+}
+
+// TooManyPairs is the E2098 of a write of table whose membership changes
+// name pairs junction rows or more, past max (quarry.Limits.MaxPairs),
+// relation's changes taking them past it (Details[core.DetailField]), with
+// opts beside its details: it matches ErrTooManyRows, and nothing is
+// written.
+func TooManyPairs(table, relation string, pairs, max int, opts ...core.ErrorOption) error {
+	cause := fmt.Errorf("quarry: %s: the write's membership changes name %d or more junction rows, past %d at relation %s: %w", table, pairs, max, relation, ErrTooManyRows)
+	opts = append(opts, core.WithField(relation), core.WithDetail(core.DetailCount, pairs), core.WithDetail(core.DetailLimit, max), core.WithCause(cause))
+	message := fmt.Sprintf("the write's membership changes name %d or more junction rows, past the %d one write names at relation %s", pairs, max, relation)
+	refused := core.NewError(core.CodeTooManyRows, message, opts...)
+	return refused
+}
+
+// RelationKeys are the keys ops name, summed: the junction rows they write
+// or remove for each row they apply to. A replace's removal of the members
+// it leaves out is not counted: the pairs stored bound it, not the
+// request.
+func RelationKeys(ops []patch.RelationPatchOp) int {
+	keys := 0
+	for _, op := range ops {
+		keys += len(op.Values)
+	}
+	return keys
+}
+
+// RelationPairs are the junction rows ops name for rows rows, rows times
+// each operation's keys summed in order, and the relation whose operation
+// takes the sum past max: the relation TooManyPairs names, empty when the
+// sum stays within max.
+func RelationPairs(ops []patch.RelationPatchOp, rows, max int) (int, string) {
+	pairs := 0
+	relation := ""
+	for _, op := range ops {
+		pairs += rows * len(op.Values)
+		if relation == "" && pairs > max {
+			relation = op.Field
+		}
+	}
+	return pairs, relation
+}
+
+// PairBound is the most rows r's target may hold when ops are its patch's
+// relation operations, and whether MaxPairs rather than MaxRows sets it:
+// MaxRows, or, for a filter target, MaxPairs over the keys ops name for
+// each row (RelationKeys) where that is fewer. A key target whose rows'
+// pairs pass MaxPairs, and one row's past it, are TooManyPairs.
+func (r UpdateRequest) PairBound(ops []patch.RelationPatchOp) (int, bool, error) {
+	keys := RelationKeys(ops)
+	if r.MaxPairs == 0 || keys == 0 {
+		return r.MaxRows, false, nil
+	}
+	if r.Keys != nil {
+		pairs, relation := RelationPairs(ops, len(r.Keys), r.MaxPairs)
+		if relation != "" {
+			err := TooManyPairs(r.Resource.Table, relation, pairs, r.MaxPairs)
+			return 0, false, err
+		}
+		return r.MaxRows, false, nil
+	}
+	rows := r.MaxPairs / keys
+	if rows == 0 {
+		pairs, relation := RelationPairs(ops, 1, r.MaxPairs)
+		err := TooManyPairs(r.Resource.Table, relation, pairs, r.MaxPairs)
+		return 0, false, err
+	}
+	if r.MaxRows > 0 && r.MaxRows <= rows {
+		return r.MaxRows, false, nil
+	}
+	return rows, true, nil
 }
 
 // UpdateOptions are what an update writes beyond its patch.

@@ -79,8 +79,10 @@ type Dialect interface {
 	// DecimalValue renders a decimal operand as the dialect's exact decimal
 	// value: equal decimals are equal values, whether a column, a document
 	// member (the value PathExpr reads a decimal member as) or a bound
-	// canonical text holds them. FieldExpr reads a decimal through it.
-	DecimalValue(o DecimalOperand) string
+	// canonical text holds them. FieldExpr reads a decimal through it. An
+	// operand naming nothing to read, the zero DecimalOperand among them,
+	// is ErrDecimalOperandInvalid.
+	DecimalValue(o DecimalOperand) (string, error)
 
 	// DecimalOrder renders a decimal operand as what compares and orders
 	// decimals exactly: the exact value itself where the database's own
@@ -88,8 +90,9 @@ type Dialect interface {
 	// orders as the value does and is equal exactly where the values are.
 	// Filters and lookups compare decimals through it, equality and sets
 	// included, as sorts and keyset seeks do, so one index on it serves
-	// them all.
-	DecimalOrder(o DecimalOperand) string
+	// them all. An operand naming nothing to read, the zero DecimalOperand
+	// among them, is ErrDecimalOperandInvalid.
+	DecimalOrder(o DecimalOperand) (string, error)
 
 	// TwoValuedCondition renders `field <op> value` a second way, one an
 	// index serves better, True exactly where Condition's is True: it is
@@ -244,6 +247,11 @@ type Dialect interface {
 	// it, and filters compare its bound values through it, so an index on
 	// the column's rendering serves equality and sets.
 	intervalOrder(o intervalOperand) string
+	// decimalValue is DecimalValue of an operand this package built, which
+	// is never invalid.
+	decimalValue(o DecimalOperand) string
+	// decimalOrder is DecimalOrder of an operand this package built.
+	decimalOrder(o DecimalOperand) string
 	// enumOrder renders expr, a label of database enum e (a column of it,
 	// or a bound of one), as what orders it by its position among e's
 	// labels.
@@ -335,8 +343,10 @@ type Dialect interface {
 // member or a bound parameter. A dialect renders it as the exact decimal
 // value (Dialect.DecimalValue) or as what compares and orders it
 // (Dialect.DecimalOrder), each from the operand itself, so the key of a
-// value never re-reads the value's own SQL. Build one with DecimalColumn, DecimalMember or
-// DecimalParam; the zero DecimalOperand is none, and a dialect panics on it.
+// value never re-reads the value's own SQL. Build one with DecimalColumn,
+// DecimalMember or DecimalParam of an expression, a path or a placeholder;
+// one naming nothing to read, the zero DecimalOperand among them, is
+// ErrDecimalOperandInvalid.
 type DecimalOperand struct {
 	source decimalSource
 	sql    string
@@ -372,9 +382,36 @@ func DecimalParam(placeholder string) DecimalOperand {
 	return decimalParam
 }
 
-func (o DecimalOperand) invalid() string {
-	invalid := "quarry: DecimalOperand of source " + strconv.Itoa(int(o.source)) + " is no operand"
-	return invalid
+// ErrDecimalOperandInvalid is a DecimalOperand that names nothing to read:
+// the zero value, a DecimalMember of no path, or a DecimalColumn or
+// DecimalParam of no SQL.
+var ErrDecimalOperandInvalid = errors.New("filter: a decimal operand is DecimalColumn, DecimalMember or DecimalParam of an expression, a path or a placeholder")
+
+// check is ErrDecimalOperandInvalid for an operand that names nothing to
+// read.
+func (o DecimalOperand) check() error {
+	var named bool
+	switch o.source {
+	case decimalFromColumn, decimalFromParam:
+		named = o.sql != ""
+	case decimalFromMember:
+		named = o.path != nil
+	}
+	if named {
+		return nil
+	}
+	return ErrDecimalOperandInvalid
+}
+
+// decimalSQL is render of o, refusing an operand that names nothing to
+// read: the exported decimal methods of every dialect.
+func decimalSQL(o DecimalOperand, render func(DecimalOperand) string) (string, error) {
+	err := o.check()
+	if err != nil {
+		return "", err
+	}
+	sql := render(o)
+	return sql, nil
 }
 
 // fieldDecimal is the operand a decimal field's value is read from.
@@ -404,10 +441,10 @@ func decimalComparison(d Dialect, field *FieldSchema, op FilterOperator, value a
 		}
 	}
 	param := func(v any) string {
-		param := d.DecimalOrder(DecimalParam(bind(v)))
+		param := d.decimalOrder(DecimalParam(bind(v)))
 		return param
 	}
-	sql, ok, err = comparison(d.DecimalOrder(fieldDecimal(d, field)), op, value, param)
+	sql, ok, err = comparison(d.decimalOrder(fieldDecimal(d, field)), op, value, param)
 	return sql, ok, err
 }
 
@@ -617,7 +654,8 @@ type sqlBuilderConfig struct {
 // tenant, and a relation declaring a tenant column fails closed.
 type RelationScope struct {
 	// Tenant binds every tenant-scoped relation, at every depth, to one
-	// tenant, in its tenant column's type. Nil binds none.
+	// tenant, in its tenant column's type. Nil or an empty string binds
+	// none, as BuildBaseConstraints reads them.
 	Tenant any
 	// RowTenant holds every tenant-scoped relation to the tenant of the
 	// row it hangs from, read from this column of the owner's table: for
@@ -711,7 +749,7 @@ func (sc relationScope) check() error {
 	if sc.row.column == "" {
 		return nil
 	}
-	if sc.tenant != nil || sc.unscoped {
+	if sc.bindsTenant() || sc.unscoped {
 		err := errors.New("filter: relations follow the row's tenant, a bound tenant or none; more than one was set")
 		return err
 	}
@@ -756,12 +794,19 @@ func (sc relationScope) clause(d Dialect, table, column, alias string, typ core.
 	return clause, nil
 }
 
+// bindsTenant reports whether sc binds a tenant: its tenant names one
+// (namesTenant).
+func (sc relationScope) bindsTenant() bool {
+	binds := namesTenant(sc.tenant)
+	return binds
+}
+
 // tenantMissing is ErrRelationTenantRequired for a relation table whose
 // tenant column sc holds to no tenant: sc binds none, follows no row's and
 // does not opt out. Every statement reading a relation table refuses it
 // alike.
 func (sc relationScope) tenantMissing(table, column string) error {
-	if column == "" || sc.unscoped || sc.row.column != "" || sc.tenant != nil {
+	if column == "" || sc.unscoped || sc.row.column != "" || sc.bindsTenant() {
 		return nil
 	}
 	err := fmt.Errorf("relation table %s (tenant column %s): %w", table, column, ErrRelationTenantRequired)

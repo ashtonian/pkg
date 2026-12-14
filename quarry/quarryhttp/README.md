@@ -20,16 +20,28 @@ schemas, err := exchange.SchemaRoutes(registry)
 err = binding.Mount(mux, "/api", schemas)
 ```
 
-The error handler answers what no route answers: the scope function's error, and a failure no request is to blame for. It reads why work stopped from the request's context, which carries the request's deadline:
+The error handler answers what no route answers: the scope function's error, the database's verdict on the request's transaction, and a failure no request is to blame for. It reads the database's verdict first, then why work stopped from the request's context, which carries the request's deadline. The order matters: a COMMIT settles past the request's deadline and its client's leaving (the provider's `settle_timeout`), so a commit whose outcome is unknown often ends after the deadline, and answering it as a timeout invites a client to repeat a write that may have been applied:
 
 ```go
 func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	ctx := r.Context()
+	clientLeft := errors.Is(ctx.Err(), context.Canceled) // no one reads an answer
 	switch {
 	case errors.Is(err, errUnauthenticated):
 		s.send(w, r, http.StatusUnauthorized, client.Error{Code: "E4010", Message: "authentication required"})
-	case errors.Is(ctx.Err(), context.Canceled):
-		s.log.DebugContext(ctx, "request cancelled", slog.Any("error", err)) // no one reads an answer
+	case errors.Is(err, quarry.ErrCommitUnknown):
+		s.log.ErrorContext(ctx, "commit outcome unknown", slog.Any("error", err))
+		if !clientLeft {
+			s.send(w, r, http.StatusInternalServerError, client.Error{Code: "E5002", Message: "the commit may have been applied; read before sending the request again"})
+		}
+	case errors.Is(err, quarry.ErrSerialization):
+		s.log.WarnContext(ctx, "transaction aborted to keep transactions serializable", slog.Any("error", err))
+		if !clientLeft {
+			w.Header().Set("Retry-After", "1")
+			s.send(w, r, http.StatusServiceUnavailable, client.Error{Code: "E5005", Message: "nothing was kept; send the request again"})
+		}
+	case clientLeft:
+		s.log.DebugContext(ctx, "request cancelled", slog.Any("error", err))
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		s.log.WarnContext(ctx, "request deadline exceeded", slog.Any("error", err))
 		s.send(w, r, http.StatusGatewayTimeout, client.Error{Code: "E5004", Message: "the request did not finish within its deadline"})
@@ -65,7 +77,7 @@ The limits a request is read under are the routes': each `exchange.Route` states
 
 JSON is always spoken. `WithCodec` adds another encoding, whose `Codec` carries the JSON data model: `Encode` writes what `encoding/json` writes for a value (its members, field masks, `json:"-"` and `MarshalJSON` alike), and `Decode` into a `*json.RawMessage` gives a document's JSON text. `httpx/codec/msgpack`'s `Codec` is one; quarry imports no codec.
 
-- **Requests.** A body whose `Content-Type` is a codec's media type is read whole, to one byte past the route's `BodyLimit` (E2063 past it, measured on the bytes that arrived), and carried to JSON text, which the route reads as it reads JSON; a body that does not decode is E2086. A codec of type `application/x` also carries the patch media types: `application/merge-patch+x` is read as `application/merge-patch+json`, and `application/json-patch+x` as `application/json-patch+json`. A body of any other type, JSON's among them, is passed to the route as it arrived, for the route to read in the type it names or to refuse. A codec body that could not be read to its end reaches the route as a body whose read fails, so the route reports it as it reports a JSON body's (`*quarry.BodyReadError`).
+- **Requests.** A body whose `Content-Type` is a codec's media type is read whole, to one byte past the route's `BodyLimit` (E2063 past it, measured on the bytes that arrived), and carried to JSON text, which the route reads as it reads JSON; a body that does not decode is E2086. A codec of type `application/x` also carries the patch media types: `application/merge-patch+x` is read as `application/merge-patch+json`, and `application/json-patch+x` as `application/json-patch+json`. A body of any other type, JSON's among them, is passed to the route as it arrived, for the route to read in the type it names or to refuse (415 E2123); an empty body is passed with the type its request names. A 415's `Accept`, and its `Accept-Patch` or `Accept-Post`, list the route's types and then each codec's type that carries to one of them ([body media types](../docs/http-errors.md#body-media-types)). A codec body that could not be read to its end reaches the route as a body whose read fails, so the route reports it as it reports a JSON body's (`*quarry.BodyReadError`).
 - **Answers.** An answer is written in the encoding the request's `Accept` prefers (RFC 9110 §12.5.1): the most specific range naming an encoding gives its quality, the higher quality wins, and JSON wins a tie or an `Accept` naming none of them. With any codec added, every answer carries `Vary: Accept`.
 - **Holding a codec to the contract.** `exchangetest.Check` replays recorded exchanges through a binding in a codec and compares each answer with the recorded JSON, numbers digit for digit; quarry runs it for every recorded exchange through quarryhttp with a second encoding. A codec that encodes Go values as they are (field names, `json:"-"` fields) fails it.
 

@@ -185,6 +185,186 @@ func TestBuild_DescribesEveryRoute(t *testing.T) {
 	}
 }
 
+// facetedRow has a facetable field.
+type facetedRow struct {
+	ID       string `json:"id"       db:"id"       quarry:"filter,sort"`
+	Category string `json:"category" db:"category" quarry:"filter,facet" facet:"terms"`
+}
+
+// The document offers a resource's facets, in the list's facets parameter
+// and its x-quarry facetable list, exactly where the native document lists
+// facetable fields: where the resource serves facets.
+func TestBuild_OffersFacetsOnlyWhereTheResourceServesThem(t *testing.T) {
+	cases := []struct {
+		name   string
+		opts   []quarry.ResourceOption
+		facets bool
+	}{
+		{"every operation", nil, true},
+		{"operations without facets", []quarry.ResourceOption{quarry.Operations(quarry.OperationList, quarry.OperationGet)}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			def := quarry.MustDefine[facetedRow]("faceted_rows", tc.opts...)
+			res, err := def.Bind(providertest.Compile(filter.SQLiteDialect{}))
+			require.NoError(t, err)
+			reg := quarry.NewSchemaRegistry()
+			require.NoError(t, quarry.RegisterResource(reg, res))
+			routes, err := exchange.Routes(res, func(context.Context, exchange.Request) (quarry.Scope, error) {
+				return quarry.Scope{}, nil
+			})
+			require.NoError(t, err)
+			doc, err := quarryopenapi.Build(quarryopenapi.Info{Title: "rows", Version: "1"}, reg, quarryopenapi.Resource("/rows", res, routes))
+			require.NoError(t, err)
+			requireValidOpenAPI(t, doc)
+
+			native := reg.SchemaFor("faceted_rows")
+			require.NotNil(t, native)
+			assert.Equal(t, tc.facets, native.Filter.Fields["category"].Facetable)
+			list := operation(doc, "GET", "/rows")
+			require.NotNil(t, list)
+			hasFacets := slices.ContainsFunc(list.Parameters, func(p *quarryopenapi.Parameter) bool {
+				named := p.In == "query" && p.Name == filter.ParamFacets
+				return named
+			})
+			assert.Equal(t, tc.facets, hasFacets, "the list's facets parameter")
+			encoded, err := json.Marshal(doc.Components.Schemas)
+			require.NoError(t, err)
+			var schemas map[string]struct {
+				Quarry *struct {
+					Resource  string   `json:"resource"`
+					Facetable []string `json:"facetable"`
+				} `json:"x-quarry"`
+			}
+			require.NoError(t, json.Unmarshal(encoded, &schemas))
+			var facetable []string
+			var found bool
+			for _, schema := range schemas {
+				if schema.Quarry != nil && schema.Quarry.Resource == "faceted_rows" {
+					facetable, found = schema.Quarry.Facetable, true
+				}
+			}
+			require.True(t, found, "the row component carries x-quarry")
+			assert.Equal(t, tc.facets, slices.Contains(facetable, "category"), "x-quarry's facetable list")
+		})
+	}
+}
+
+// archivedRow is a row a resource may keep soft-deleted.
+type archivedRow struct {
+	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
+	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
+}
+
+// The document offers include_deleted, as a list parameter and a member of
+// the list body, exactly where the native document's list.deleted_rows is
+// true: a resource whose document says it keeps no deleted rows takes none.
+func TestBuild_OffersIncludeDeletedWhereTheDocumentKeepsDeletedRows(t *testing.T) {
+	cases := []struct {
+		name    string
+		opts    []quarry.ResourceOption
+		deleted bool
+	}{
+		{"a deleted column", []quarry.ResourceOption{quarry.DeletedColumn("deleted_at")}, true},
+		{"no deleted column", nil, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			def := quarry.MustDefine[archivedRow]("archived_rows", tc.opts...)
+			res, err := def.Bind(providertest.Compile(filter.SQLiteDialect{}))
+			require.NoError(t, err)
+			reg := quarry.NewSchemaRegistry()
+			require.NoError(t, quarry.RegisterResource(reg, res))
+			routes, err := exchange.Routes(res, func(context.Context, exchange.Request) (quarry.Scope, error) {
+				return quarry.Scope{}, nil
+			})
+			require.NoError(t, err)
+			doc, err := quarryopenapi.Build(quarryopenapi.Info{Title: "rows", Version: "1"}, reg, quarryopenapi.Resource("/rows", res, routes))
+			require.NoError(t, err)
+			requireValidOpenAPI(t, doc)
+
+			native := reg.SchemaFor("archived_rows")
+			require.NotNil(t, native)
+			require.NotNil(t, native.List)
+			assert.Equal(t, tc.deleted, native.List.DeletedRows, "the native document's list.deleted_rows")
+			list := operation(doc, "GET", "/rows")
+			require.NotNil(t, list)
+			hasParameter := slices.ContainsFunc(list.Parameters, func(p *quarryopenapi.Parameter) bool {
+				named := p.In == "query" && p.Name == filter.ParamIncludeDeleted
+				return named
+			})
+			assert.Equal(t, tc.deleted, hasParameter, "the list's include_deleted parameter")
+			query := operation(doc, "POST", "/rows/query")
+			require.NotNil(t, query)
+			require.NotNil(t, query.RequestBody)
+			ref := query.RequestBody.Content["application/json"].Schema.Ref
+			body := doc.Components.Schemas[strings.TrimPrefix(ref, "#/components/schemas/")]
+			require.NotNil(t, body, "the list body component %s", ref)
+			_, hasMember := body.Properties[filter.ParamIncludeDeleted]
+			assert.Equal(t, tc.deleted, hasMember, "the list body's include_deleted member")
+		})
+	}
+}
+
+// include_total offers the totals the schema document names, as a query
+// parameter and as a list body's member alike, and states the most rows a
+// count reads where the resource bounds it.
+func TestBuild_IncludeTotalOffersTheResourcesTotals(t *testing.T) {
+	scopeOf := func(context.Context, exchange.Request) (quarry.Scope, error) {
+		return quarry.Scope{}, nil
+	}
+	for _, tt := range []struct {
+		name  string
+		opts  []quarry.Option
+		enum  []any
+		bound string
+	}{
+		{name: "every total, counted whole", enum: []any{"exact", "estimated"}},
+		{
+			name: "estimated alone, counted up to a bound", opts: []quarry.Option{quarry.EstimatedTotalsOnly(), quarry.TotalsUpTo(1000)},
+			enum: []any{"estimated"}, bound: "A count reads at most 1000 rows, so a counted total of 1000 means 1000 or more.",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			p := providertest.Compile(filter.SQLiteDialect{})
+			owners, err := quarry.New[docOwner](p, "doc_owners", append([]quarry.Option{quarry.PrimaryKey("id", "name")}, tt.opts...)...)
+			require.NoError(t, err)
+			reg := quarry.NewSchemaRegistry()
+			require.NoError(t, quarry.RegisterResource(reg, owners))
+			routes, err := exchange.Routes(owners, scopeOf)
+			require.NoError(t, err)
+			doc, err := quarryopenapi.Build(quarryopenapi.Info{Title: "owners", Version: "1"}, reg, quarryopenapi.Resource("/api/owners", owners, routes))
+			require.NoError(t, err)
+			requireValidOpenAPI(t, doc)
+
+			list := operation(doc, "GET", "/api/owners")
+			require.NotNil(t, list)
+			at := slices.IndexFunc(list.Parameters, func(p *quarryopenapi.Parameter) bool {
+				named := p.In == "query" && p.Name == filter.ParamIncludeTotal
+				return named
+			})
+			require.GreaterOrEqual(t, at, 0)
+			param := list.Parameters[at]
+			body := doc.Components.Schemas["DocOwnerListBody"]
+			require.NotNil(t, body)
+			member := body.Properties[filter.ParamIncludeTotal]
+			require.NotNil(t, member)
+			for where, got := range map[string]struct {
+				enum        []any
+				description string
+			}{"the parameter": {param.Schema.Enum, param.Description}, "the body member": {member.Enum, member.Description}} {
+				assert.Equal(t, tt.enum, got.enum, where)
+				assert.True(t, strings.HasPrefix(got.description, "Counts the rows the list matches in page_info.total_count."), where)
+				if tt.bound == "" {
+					assert.NotContains(t, got.description, "at most", where)
+					continue
+				}
+				assert.True(t, strings.HasSuffix(got.description, tt.bound), "%s: %s", where, got.description)
+			}
+		})
+	}
+}
+
 // The validation the tests rely on refuses what the OpenAPI schema
 // refuses: another version, an operation with no responses, a schema
 // keyword of the wrong type.
@@ -232,6 +412,25 @@ func TestBuild_RefusalsAnswerExchangeStatuses(t *testing.T) {
 			assert.True(t, known[text], "%s answers %s, no code of quarry's", name, text)
 			assert.Equal(t, status, exchange.Status(quarry.Code(text)), "%s answers %s", name, text)
 		}
+	}
+}
+
+// A route that reads a body documents its 415, E2123 alone, with the
+// fields exchange lists the media types it reads in: Accept, and
+// Accept-Patch for a PATCH or Accept-Post for a POST.
+func TestBuild_DocumentsAnUnsupportedMediaTypesFields(t *testing.T) {
+	doc := newDocAPI(t).build(t)
+	for name, fields := range map[string][]string{
+		"Query415":      {"Accept", "Accept-Post"},
+		"Create415":     {"Accept", "Accept-Post"},
+		"Replace415":    {"Accept"},
+		"Update415":     {"Accept", "Accept-Patch"},
+		"UpdateMany415": {"Accept", "Accept-Patch"},
+	} {
+		response, ok := doc.Components.Responses[name]
+		require.True(t, ok, "no %s", name)
+		assert.Equal(t, []any{"E2123"}, response.Content["application/json"].Schema.Properties["code"].Enum, name)
+		assert.ElementsMatch(t, fields, slices.Collect(maps.Keys(response.Headers)), name)
 	}
 }
 

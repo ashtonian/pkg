@@ -7,7 +7,7 @@
  */
 
 import { Code } from "./core/codes.js";
-import { ApiError, type Payload, ResponseError, SchemaResourceError, SchemaValidationError, SchemaVersionError } from "./core/errors.js";
+import { ApiError, type Payload, ResponseError, ResponseTooLargeError, SchemaResourceError, SchemaValidationError, SchemaVersionError } from "./core/errors.js";
 import { encodeJSON, type JSONText } from "./core/json.js";
 import { hasProblemMembers, isProblemMediaType, isRecord, PROBLEM_MEDIA_TYPE, type Problem, readProblem } from "./core/problem.js";
 import type { CreateRequestOptions, ErrorBody, KeyValue, ListRequestOptions, RequestOptions, ResourceKey, ResourceSendOptions, SendOptions, WriteRequestOptions } from "./core/types.js";
@@ -79,10 +79,36 @@ function encodeSort<T>(sort: SortField<T>[] | string): string {
 // Query parameters the server's list handler reads (filter.Param*). Zero
 // members (an empty sort or name list, page size 0) are left out, so the
 // server applies its defaults, as the Go client does.
-// checkRows throws when opts asks for rows and for none.
+// sendsNames reports whether either transport sends names: whether they
+// join to any text (wireNames).
+function sendsNames(names: readonly string[] | undefined): names is readonly string[] {
+  return names !== undefined && wireNames(names).length > 0;
+}
+
+// checkRows throws the server's refusal of a list for no rows before
+// anything is sent (Go quarry's checkNoRows, client.ListParams): beside a
+// member that shapes rows, the first in the server's order, then one
+// asking for neither facets nor a total. It needs no schema, so it holds
+// whatever validateBeforeSend; testdata/no_rows_conformance.json holds it
+// to the server's verdict.
 function checkRows<T>(opts: ListOptions<T>): void {
-  if (opts.noRows && opts.pageSize) {
-    throw new RangeError(`a list for no rows (noRows) has no pageSize, got ${String(opts.pageSize)}`);
+  if (!opts.noRows) return;
+  const sort = opts.sort === undefined ? "" : encodeSort(opts.sort);
+  const shaping: [string, boolean][] = [
+    ["page_size", Boolean(opts.pageSize)],
+    ["cursor", Boolean(opts.cursor)],
+    ["sort", sort !== ""],
+    ["include", sendsNames(opts.include)],
+    ["fields", sendsNames(opts.fields)],
+    ["expand", sendsNames(opts.expand) || expandMasks(opts).length > 0],
+  ];
+  for (const [param, named] of shaping) {
+    if (named) {
+      throw new SchemaValidationError(param, Code.InvalidListParam, `page_size=0 asks for no rows, and ${param} shapes rows`);
+    }
+  }
+  if (!sendsNames(opts.facets) && !opts.includeTotal) {
+    throw new SchemaValidationError("page_size", Code.InvalidListParam, "page_size=0 asks for no rows, and needs facets or include_total to answer anything");
   }
 }
 
@@ -113,7 +139,7 @@ function buildListQuery<T>(opts: ListOptions<T>, filter: Encoded<unknown> | unde
   if (opts.search) {
     params.set("search", opts.search);
   }
-  if (opts.facets && opts.facets.length > 0) {
+  if (sendsNames(opts.facets)) {
     params.set("facets", opts.facets.join(","));
   }
   for (const [param, names] of projectionParams(opts)) {
@@ -133,16 +159,17 @@ interface Projection {
 
 // projectionParams are p's parameters (Go filter.ParamInclude, ParamFields,
 // ParamExpand and ExpandFieldsParam), each with the names it lists: those
-// that name one, so the server applies its defaults to the others.
+// either transport sends (sendsNames), so the server applies its defaults
+// to the others.
 function projectionParams(p: Projection): [string, readonly string[]][] {
   const params: [string, readonly string[]][] = [];
-  if (p.include && p.include.length > 0) {
+  if (sendsNames(p.include)) {
     params.push(["include", p.include]);
   }
-  if (p.fields && p.fields.length > 0) {
+  if (sendsNames(p.fields)) {
     params.push(["fields", p.fields]);
   }
-  if (p.expand && p.expand.length > 0) {
+  if (sendsNames(p.expand)) {
     params.push(["expand", p.expand]);
   }
   for (const [relation, fields] of expandMasks(p)) {
@@ -167,13 +194,13 @@ function expandFieldsParam(relation: string): string {
 }
 
 // expandMasks are the expanded relations' masks a request sends: those
-// naming a field, as the other name lists are sent only when they do.
+// either transport sends (sendsNames), as for the other name lists.
 function expandMasks(p: Projection): [string, readonly string[]][] {
   // The names by relation, as the wire carries them whatever X types them by.
   const masks: Readonly<Record<string, readonly string[] | undefined>> = p.expandFields ?? {};
   const sent: [string, readonly string[]][] = [];
   for (const [relation, fields] of Object.entries(masks)) {
-    if (fields !== undefined && fields.length > 0) sent.push([relation, fields]);
+    if (sendsNames(fields)) sent.push([relation, fields]);
   }
   return sent;
 }
@@ -193,7 +220,7 @@ function buildListBody<T>(opts: ListOptions<T>, filter: Encoded<unknown> | undef
   if (opts.includeTotal) body["include_total"] = opts.includeTotal;
   if (opts.includeDeleted) body["include_deleted"] = true;
   if (opts.search) body["search"] = opts.search;
-  if (opts.facets && opts.facets.length > 0) body["facets"] = wireNames(opts.facets);
+  if (sendsNames(opts.facets)) body["facets"] = wireNames(opts.facets);
   for (const [param, names] of projectionParams(opts)) body[param] = wireNames(names);
   return body;
 }
@@ -202,6 +229,59 @@ function buildListBody<T>(opts: ListOptions<T>, filter: Encoded<unknown> | undef
 // would double or end it.
 function trimSlashes(s: string): string {
   return s.replace(/^\/+|\/+$/g, "");
+}
+
+// A "%" that is not the start of an escaped byte, which percent-decoding
+// refuses.
+const MALFORMED_ESCAPE = /%(?![0-9a-fA-F]{2})/;
+
+// controlCharacter is the first ASCII control character in s, which URL
+// parsing strips or refuses, or undefined.
+function controlCharacter(s: string): string | undefined {
+  for (const c of s) {
+    const code = c.charCodeAt(0);
+    if (code < 0x20 || code === 0x7f) return c;
+  }
+  return undefined;
+}
+
+// isDotSegment reports whether URL parsing resolves segment as "." or "..":
+// either spelt with dots or with their escape, %2e, in any case.
+function isDotSegment(segment: string): boolean {
+  const dots = segment.replace(/%2e/gi, ".");
+  return dots === "." || dots === "..";
+}
+
+// pathBelow is p, a path below a URL the client builds (named by what in
+// its refusals), as escaped path text without the slashes at either end,
+// as Go quarryclient's pathBelow takes one. A query or fragment would
+// change the URL's structure, and a "." or ".." segment, escaped or not,
+// which URL parsing resolves, its target: "items/../admin" is "/admin". A
+// control character and a "%" that escapes no byte are refused rather than
+// left to the URL parser.
+function pathBelow(p: string, what: string): string {
+  const trimmed = trimSlashes(p);
+  if (trimmed === "") return "";
+  const refuse = (reason: string) => new RangeError(`${what} ${JSON.stringify(p)} ${reason}`);
+  if (trimmed.includes("?") || trimmed.includes("#")) {
+    throw refuse("holds a query or fragment; send parameters in query");
+  }
+  const control = controlCharacter(trimmed);
+  if (control !== undefined) {
+    throw refuse(`holds the control character ${JSON.stringify(control)}; escape it`);
+  }
+  for (const segment of trimmed.split("/")) {
+    if (segment === "") {
+      throw refuse("has an empty segment");
+    }
+    if (isDotSegment(segment)) {
+      throw refuse(`has the segment ${JSON.stringify(segment)}, which URL parsing resolves to another path`);
+    }
+    if (MALFORMED_ESCAPE.test(segment)) {
+      throw refuse(`has the segment ${JSON.stringify(segment)}, whose "%" escapes no byte`);
+    }
+  }
+  return trimmed;
 }
 
 // joinURL joins a base URL and path segments with exactly one slash between
@@ -292,14 +372,43 @@ function problemBody(problem: Problem, fallbackMessage: string): ErrorBody {
   return { code, message: problem.detail || problem.title || fallbackMessage };
 }
 
+// readText is res's body decoded as UTF-8, as Response.text() decodes it,
+// read up to limit bytes, or undefined past them: the rest is cancelled, so
+// a body larger than the client reads holds neither memory nor the
+// connection (Go httpx.ReadAtMost).
+async function readText(res: Response, limit: number): Promise<string | undefined> {
+  if (res.body === null) return "";
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let read = 0;
+  let text = "";
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    read += chunk.value.byteLength;
+    if (read > limit) {
+      await reader.cancel().catch(() => undefined);
+      return undefined;
+    }
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
 // A body in quarry's shape keeps its own code, message and details, and is
 // also read as a problem when it is one. A body in neither shape (a proxy's
-// HTML error page, an empty body, unrelated JSON) keeps only the status.
-async function readApiError(res: Response): Promise<ApiError> {
+// HTML error page, an empty body, unrelated JSON) keeps only the status, as
+// does one past limit, which is the error's cause.
+async function readApiError(res: Response, url: string, limit: number): Promise<ApiError> {
   const statusMessage = res.statusText || `HTTP ${String(res.status)}`;
+  const text = await readText(res, limit);
+  if (text === undefined) {
+    const cause = new ResponseTooLargeError(res.status, url, limit);
+    return new ApiError(res.status, { code: "", message: statusMessage }, undefined, { cause });
+  }
   let doc: unknown;
   try {
-    doc = JSON.parse(await res.text());
+    doc = JSON.parse(text);
   } catch {
     doc = undefined;
   }
@@ -476,14 +585,18 @@ const schemaListShape: Shape = (doc) =>
     ? undefined
     : "the schema list has no schemas array of schema documents";
 
-// A 2xx is read as text once, so a body that is empty, not JSON or not of
-// the answer's shape is a ResponseError carrying the status, never a bare
-// SyntaxError or a TypeError where a caller reads a member.
-async function parseResponse<R>(res: Response, url: string, shape?: Shape): Promise<R> {
+// A 2xx is read as text once, up to limit bytes, so a body that is past
+// them, empty, not JSON or not of the answer's shape is a ResponseError
+// carrying the status, never a bare SyntaxError or a TypeError where a
+// caller reads a member.
+async function parseResponse<R>(res: Response, url: string, limit: number, shape?: Shape): Promise<R> {
   if (!res.ok) {
-    throw await readApiError(res);
+    throw await readApiError(res, url, limit);
   }
-  const text = await res.text();
+  const text = await readText(res, limit);
+  if (text === undefined) {
+    throw new ResponseTooLargeError(res.status, url, limit);
+  }
   if (text.trim() === "") {
     throw new ResponseError(res.status, url, "the response has no body");
   }
@@ -504,9 +617,9 @@ async function parseResponse<R>(res: Response, url: string, shape?: Shape): Prom
 // cancelled rather than left unread, which would hold the connection until
 // the response is collected; the status is the answer, so a body the call
 // never reads cannot fail it.
-async function discardResponse(res: Response): Promise<void> {
+async function discardResponse(res: Response, url: string, limit: number): Promise<void> {
   if (!res.ok) {
-    throw await readApiError(res);
+    throw await readApiError(res, url, limit);
   }
   await res.body?.cancel().catch(() => undefined);
 }
@@ -514,6 +627,9 @@ async function discardResponse(res: Response): Promise<void> {
 const MAX_TIMEOUT_MS = 2 ** 32 - 1;
 
 const DEFAULT_SCHEMA_MAX_AGE_MS = 60_000;
+
+// Go quarryclient's max_response_bytes default (httpx.DefaultMaxResponseBytes).
+const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 // Two documents of one revision are one document; one without a revision
 // is never the same as another.
@@ -539,7 +655,8 @@ export interface ClientConfig {
    *  `{schemaPrefix}/schemas/{resource}` and `{schemaPrefix}/schemas`.
    *  Unset, they are beside the collections, `{baseURL}/schemas/{resource}`,
    *  where quarry's example server mounts them. Leading and trailing
-   *  slashes are ignored. */
+   *  slashes are ignored; a prefix {@link Client.request} would refuse as a
+   *  path throws a `RangeError` from `createClient`. */
   schemaPrefix?: string;
   /** Validate filters, sorts, and patches against the server schema before sending. */
   validateBeforeSend?: boolean;
@@ -568,6 +685,13 @@ export interface ClientConfig {
    *  one's `revision` keeps the cached object, and with it the validator
    *  built from it. */
   schemaMaxAge?: number;
+  /** The most bytes of a response body the client reads, a positive
+   *  integer; defaults to 10485760 (10 MiB), as Go quarryclient's
+   *  `max_response_bytes`. A 2xx body past it is a
+   *  {@link ResponseTooLargeError}; a refused request's is read as no body,
+   *  the {@link ApiError} carrying its status and that error as its
+   *  `cause`. The client reads no more of such a body and cancels it. */
+  maxResponseBytes?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -768,7 +892,8 @@ export interface Client {
   /** Create a typed resource handle for a collection path below `baseURL`;
    *  `K` is its rows' key type and `C` the declaration of its
    *  capabilities, the row type unless given ({@link Resource}). An empty
-   *  path throws a `RangeError`. */
+   *  path, or one {@link Client.request} would refuse, throws a
+   *  `RangeError`. */
   resource<T, K extends ResourceKey = KeyValue, C = T>(this: void, path: string, opts?: ResourceOptions): Resource<T, K, C>;
 
   /** Fetch schemas for all registered resources. Populates the schema
@@ -788,7 +913,11 @@ export interface Client {
   /**
    * Send `method` to `path` below `baseURL` (slashes at either end ignored,
    * dynamic segments escaped by the caller) for a route the server serves
-   * beside quarry's, any a generated SDK binds.
+   * beside quarry's, any a generated SDK binds. A path with a query or
+   * fragment, an empty segment, a `.` or `..` segment spelt with dots or
+   * escaped (`%2e`), which URL parsing resolves to another path, a control
+   * character or a `%` that escapes no byte throws `RangeError` before
+   * sending.
    * The request takes the client's headers, timeout and `fetch`; its body is
    * encoded as every payload is, refusing a value JSON would write as null before
    * anything is sent; a non-2xx is an {@link ApiError} read as the resource
@@ -816,11 +945,12 @@ export interface Client {
  */
 export function createClient(cfg: ClientConfig): Client {
   const fetchFn = cfg.fetch ?? globalThis.fetch;
-  const schemaPrefix = trimSlashes(cfg.schemaPrefix ?? "");
+  const schemaPrefix = pathBelow(cfg.schemaPrefix ?? "", "schemaPrefix");
   const validate = cfg.validateBeforeSend ?? false;
   const timeoutMs = cfg.timeout ?? 30_000;
   const maxURLLength = cfg.maxURLLength;
   const schemaMaxAge = cfg.schemaMaxAge ?? DEFAULT_SCHEMA_MAX_AGE_MS;
+  const maxResponseBytes = cfg.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
   // AbortSignal.timeout throws on each request for a delay outside this
   // range, and fires at once for 0: refuse both here, once.
   if (!(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= MAX_TIMEOUT_MS)) {
@@ -835,6 +965,10 @@ export function createClient(cfg: ClientConfig): Client {
   // for on purpose.
   if (!(schemaMaxAge === Infinity || (Number.isSafeInteger(schemaMaxAge) && schemaMaxAge >= 0))) {
     throw new RangeError(`schemaMaxAge must be a non-negative integer of milliseconds or Infinity, got ${String(schemaMaxAge)}`);
+  }
+  // NaN would read no body, and Infinity none bounded.
+  if (!(Number.isSafeInteger(maxResponseBytes) && maxResponseBytes > 0)) {
+    throw new RangeError(`maxResponseBytes must be a positive integer, got ${String(maxResponseBytes)}`);
   }
 
   // Headers' set is case-insensitive, so a caller's content-type replaces
@@ -881,7 +1015,7 @@ export function createClient(cfg: ClientConfig): Client {
   // Location the body does not carry.
   async function fetchAnswer<R>(method: string, url: string, body: JSONText | undefined, reqOpts: RequestOptions | undefined, shape: Shape): Promise<Answer<R>> {
     const res = await send(method, url, body, reqOpts);
-    const doc = await parseResponse<R>(res, url, shape);
+    const doc = await parseResponse<R>(res, url, maxResponseBytes, shape);
     return { body: doc, headers: res.headers };
   }
 
@@ -892,11 +1026,11 @@ export function createClient(cfg: ClientConfig): Client {
     const body = opts.body === undefined ? undefined : encodeJSON(opts.body, "request body");
     const res = await send(method, target, body, reqOpts);
     if (opts.response === "none") {
-      await discardResponse(res);
+      await discardResponse(res, target, maxResponseBytes);
       // SendOptions takes "none" only for an R that undefined is.
       return undefined as R;
     }
-    return parseResponse<R>(res, target);
+    return parseResponse<R>(res, target, maxResponseBytes);
   }
 
   function schemaURL(name: string): string {
@@ -1107,9 +1241,26 @@ export function createClient(cfg: ClientConfig): Client {
   }
 
   // validateRequest checks a list's or a facet request's members against
-  // name's schema, related schemas included, as the server would.
+  // name's schema, related schemas included, in the order quarry's list
+  // route parses them (quarry/list.go), so a request with several faults is
+  // refused with the server's first: include_total, include_deleted, search,
+  // the filter, sort, include, facets, the field mask, the expansions, then
+  // whether the resource serves facets at all.
   async function validateRequest<T>(name: string, opts: ListOptions<T>, filter: Encoded<Record<string, unknown>> | undefined, reqOpts: RequestOptions | undefined, reads: SchemaReads): Promise<void> {
     const v = validatorFor(await fetchSchema(name, reqOpts, reads));
+    // A document that predates totals or deleted_rows says nothing of that
+    // parameter: the server judges it. include_total is checked when it is
+    // sent, as listQuery and listBody send it.
+    const totals = v.answeredTotals();
+    if (opts.includeTotal && totals !== undefined && !totals.includes(opts.includeTotal)) {
+      throw new SchemaValidationError("include_total", Code.InvalidListParam, `include_total must be ${totals.join(" or ")} on this resource, got ${JSON.stringify(opts.includeTotal)}`);
+    }
+    if (opts.includeDeleted === true && v.keepsDeletedRows() === false) {
+      throw new SchemaValidationError("include_deleted", Code.InvalidListParam, "this resource has no deleted rows");
+    }
+    if (opts.search !== undefined && trimSpace(opts.search) !== "" && !v.isSearchEnabled()) {
+      throw new SchemaValidationError("search", Code.InvalidListParam, "this resource has no search fields");
+    }
     if (filter) {
       v.validateFilter(filter.value, await relatedSchemas(v, filter.value, reqOpts, reads));
     }
@@ -1137,14 +1288,14 @@ export function createClient(cfg: ClientConfig): Client {
         }
       }));
     }
-    if (opts.search !== undefined && trimSpace(opts.search) !== "" && !v.isSearchEnabled()) {
-      throw new SchemaValidationError("search", Code.InvalidListParam, "this resource has no search fields");
+    if (opts.facets) {
+      v.validateFacetsServed(opts.facets);
     }
   }
 
   return {
     resource<T, K extends ResourceKey = KeyValue, C = T>(path: string, resourceOpts: ResourceOptions = {}): Resource<T, K, C> {
-      const collection = trimSlashes(path);
+      const collection = pathBelow(path, "resource path");
       if (collection === "") {
         throw new RangeError(`resource path must name a collection, got ${JSON.stringify(path)}`);
       }
@@ -1349,6 +1500,7 @@ export function createClient(cfg: ClientConfig): Client {
       async function facets(fields: FacetableField<C>[], opts: FacetOptions<C> = {}, reqOpts?: RequestOptions): Promise<FacetResult> {
         const filter = encodeFilter(opts.filter);
         const listOpts: ListOptions<C> = { facets: fields, noRows: true };
+        checkRows(listOpts);
         if (opts.search !== undefined) listOpts.search = opts.search;
         if (validate) {
           await validated((reads) => validateRequest(name, listOpts, filter, reqOpts, reads), reqOpts?.signal);
@@ -1363,7 +1515,8 @@ export function createClient(cfg: ClientConfig): Client {
       // or off, it sends the same request.
       async function request<R = unknown, B = unknown>(method: string, opts: ResourceSendOptions<K, B, R> = {}, reqOpts?: RequestOptions): Promise<R> {
         const item = opts.key === undefined ? "" : itemPath(keyValues(opts.key));
-        return sendRequest(method, joinURL(collectionURL, item, opts.path ?? ""), opts, reqOpts);
+        const below = pathBelow(opts.path ?? "", "request path");
+        return sendRequest(method, joinURL(collectionURL, item, below), opts, reqOpts);
       }
 
       return { list, listAll, get, create, createMany, replace, patch, patchMany, delete: deleteRow, deleteMany, restore, facets, schema, validator, request };
@@ -1393,7 +1546,7 @@ export function createClient(cfg: ClientConfig): Client {
     },
 
     async request<R = unknown, B = unknown>(method: string, path: string, opts: SendOptions<B, R> = {}, reqOpts?: RequestOptions): Promise<R> {
-      return sendRequest(method, joinURL(cfg.baseURL, path), opts, reqOpts);
+      return sendRequest(method, joinURL(cfg.baseURL, pathBelow(path, "request path")), opts, reqOpts);
     },
   };
 }

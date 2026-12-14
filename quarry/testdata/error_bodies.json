@@ -1,0 +1,333 @@
+{
+  "cases": [
+    {
+      "name": "quarry's error body",
+      "status": 422,
+      "content_type": "application/json",
+      "body": {"code": "E2071", "message": "field 'colour' is not filterable", "details": {"field": "colour"}},
+      "want": {"code": "E2071", "message": "field 'colour' is not filterable", "details": {"field": "colour"}}
+    },
+    {
+      "name": "quarry's patch error, naming its member and operation",
+      "status": 422,
+      "content_type": "application/json",
+      "body": {"code": "E2077", "message": "value does not match the field type", "path": "/count", "index": 0, "details": {"field": "count"}},
+      "want": {"code": "E2077", "message": "value does not match the field type", "path": "/count", "index": 0, "details": {"field": "count"}}
+    },
+    {
+      "name": "an application's own code",
+      "status": 404,
+      "content_type": "application/json",
+      "body": {"code": "E4004", "message": "device d1 not found"},
+      "want": {"code": "E4004", "message": "device d1 not found"}
+    },
+    {
+      "name": "quarry's error body sent as a problem keeps its code",
+      "status": 422,
+      "content_type": "application/problem+json",
+      "body": {"code": "E2071", "message": "field 'colour' is not filterable", "details": {"field": "colour"}},
+      "want": {
+        "code": "E2071",
+        "message": "field 'colour' is not filterable",
+        "details": {"field": "colour"},
+        "problem": {"type": "about:blank", "extensions": {"code": "E2071", "message": "field 'colour' is not filterable", "details": {"field": "colour"}}}
+      }
+    },
+    {
+      "name": "a problem with a code extension and field errors",
+      "status": 422,
+      "content_type": "application/problem+json",
+      "body": {
+        "type": "https://example.net/validation-error",
+        "title": "Your request is not valid.",
+        "status": 422,
+        "detail": "2 members are invalid",
+        "code": "E2077",
+        "errors": [
+          {"detail": "must be a positive integer", "pointer": "#/age"},
+          {"detail": "must be 'green', 'red' or 'blue'", "pointer": "#/profile/color", "code": "E2087"}
+        ]
+      },
+      "want": {
+        "code": "E2077",
+        "message": "2 members are invalid",
+        "problem": {
+          "type": "https://example.net/validation-error",
+          "title": "Your request is not valid.",
+          "status": 422,
+          "detail": "2 members are invalid",
+          "extensions": {
+            "code": "E2077",
+            "errors": [
+              {"detail": "must be a positive integer", "pointer": "#/age"},
+              {"detail": "must be 'green', 'red' or 'blue'", "pointer": "#/profile/color", "code": "E2087"}
+            ]
+          }
+        },
+        "field_errors": [
+          {"pointer": "#/age", "detail": "must be a positive integer"},
+          {"pointer": "#/profile/color", "detail": "must be 'green', 'red' or 'blue'", "code": "E2087"}
+        ]
+      }
+    },
+    {
+      "name": "a quarry error mapped onto about:blank, as http-errors.md maps it",
+      "status": 409,
+      "content_type": "application/problem+json; charset=utf-8",
+      "body": {
+        "type": "about:blank",
+        "title": "Conflict",
+        "status": 409,
+        "detail": "a row with this key exists",
+        "code": "E2093",
+        "errors": [{"pointer": "/id", "detail": "a row with this key exists", "code": "E2093"}]
+      },
+      "want": {
+        "code": "E2093",
+        "message": "a row with this key exists",
+        "problem": {
+          "type": "about:blank",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "a row with this key exists",
+          "extensions": {"code": "E2093", "errors": [{"pointer": "/id", "detail": "a row with this key exists", "code": "E2093"}]}
+        },
+        "field_errors": [{"pointer": "/id", "detail": "a row with this key exists", "code": "E2093"}]
+      }
+    },
+    {
+      "name": "a problem of only a type is coded by its type",
+      "status": 403,
+      "content_type": "application/problem+json",
+      "body": {"type": "https://example.com/probs/out-of-credit"},
+      "want": {"code": "https://example.com/probs/out-of-credit", "message": "", "problem": {"type": "https://example.com/probs/out-of-credit", "extensions": {}}}
+    },
+    {
+      "name": "a problem without a code extension is coded by its type and titled",
+      "status": 403,
+      "content_type": "application/problem+json",
+      "body": {"type": "https://example.com/probs/out-of-credit", "title": "You do not have enough credit."},
+      "want": {
+        "code": "https://example.com/probs/out-of-credit",
+        "message": "You do not have enough credit.",
+        "problem": {"type": "https://example.com/probs/out-of-credit", "title": "You do not have enough credit.", "extensions": {}}
+      }
+    },
+    {
+      "name": "a problem sent as JSON is one by its absolute type",
+      "status": 403,
+      "content_type": "application/json",
+      "body": {"type": "https://example.com/probs/out-of-credit", "detail": "Your balance is 30."},
+      "want": {
+        "code": "https://example.com/probs/out-of-credit",
+        "message": "Your balance is 30.",
+        "problem": {"type": "https://example.com/probs/out-of-credit", "detail": "Your balance is 30.", "extensions": {}}
+      }
+    },
+    {
+      "name": "an about:blank problem sent as JSON is one by its title and status",
+      "status": 404,
+      "content_type": "application/json",
+      "body": {"title": "Not Found", "status": 404},
+      "want": {"code": "", "message": "Not Found", "problem": {"type": "about:blank", "title": "Not Found", "status": 404, "extensions": {}}}
+    },
+    {
+      "name": "a status written with a fraction or an exponent is an integer",
+      "status": 404,
+      "content_type": "application/json",
+      "text": "{\"title\": \"Not Found\", \"status\": 4.04e2}",
+      "want": {"code": "", "message": "Not Found", "problem": {"type": "about:blank", "title": "Not Found", "status": 404, "extensions": {}}}
+    },
+    {
+      "name": "a fractional status is no HTTP status, so no problem",
+      "status": 404,
+      "content_type": "application/json",
+      "body": {"title": "Not Found", "status": 404.5},
+      "want": {"code": "", "message": ""}
+    },
+    {
+      "name": "JSON whose type is a bare word is no problem",
+      "status": 400,
+      "content_type": "application/json",
+      "body": {"type": "error", "error": {"message": "bad"}},
+      "want": {"code": "", "message": ""}
+    },
+    {
+      "name": "JSON whose type is a relative reference is no problem without the media type",
+      "status": 400,
+      "content_type": "application/json",
+      "body": {"type": "/probs/x", "detail": "d"},
+      "want": {"code": "", "message": ""}
+    },
+    {
+      "name": "JSON with only a status is no problem",
+      "status": 500,
+      "content_type": "application/json",
+      "body": {"timestamp": "2026-11-20T00:00:00Z", "status": 500, "error": "Internal Server Error", "path": "/items"},
+      "want": {"code": "", "message": ""}
+    },
+    {
+      "name": "the problem media type alone makes a problem, whatever its case and parameters",
+      "status": 400,
+      "content_type": "Application/Problem+JSON; charset=utf-8",
+      "body": {"detail": "the request is malformed"},
+      "want": {"code": "", "message": "the request is malformed", "problem": {"type": "about:blank", "detail": "the request is malformed", "extensions": {}}}
+    },
+    {
+      "name": "another +json media type is not the problem type",
+      "status": 400,
+      "content_type": "application/vnd.example.problem+json",
+      "body": {"detail": "the request is malformed"},
+      "want": {"code": "", "message": ""}
+    },
+    {
+      "name": "an empty type is about:blank",
+      "status": 400,
+      "content_type": "application/problem+json",
+      "body": {"type": "", "title": "Bad Request"},
+      "want": {"code": "", "message": "Bad Request", "problem": {"type": "about:blank", "title": "Bad Request", "extensions": {}}}
+    },
+    {
+      "name": "standard members of the wrong JSON type are dropped",
+      "status": 400,
+      "content_type": "application/problem+json",
+      "body": {"type": null, "title": 42, "status": "400", "detail": ["x"], "instance": {}, "balance": 30},
+      "want": {"code": "", "message": "", "problem": {"type": "about:blank", "extensions": {"balance": 30}}}
+    },
+    {
+      "name": "a status outside 100-599 is dropped",
+      "status": 400,
+      "content_type": "application/problem+json",
+      "body": {"title": "Bad Request", "status": 600},
+      "want": {"code": "", "message": "Bad Request", "problem": {"type": "about:blank", "title": "Bad Request", "extensions": {}}}
+    },
+    {
+      "name": "relative type and instance URIs resolve against the answer's URL",
+      "status": 403,
+      "content_type": "application/problem+json",
+      "url": "https://api.example.com/v1/items",
+      "body": {"type": "/probs/out-of-credit", "instance": "accounts/12345/msgs/abc", "detail": "Your balance is 30."},
+      "want": {
+        "code": "https://api.example.com/probs/out-of-credit",
+        "message": "Your balance is 30.",
+        "problem": {
+          "type": "https://api.example.com/probs/out-of-credit",
+          "instance": "https://api.example.com/v1/accounts/12345/msgs/abc",
+          "detail": "Your balance is 30.",
+          "extensions": {}
+        }
+      }
+    },
+    {
+      "name": "relative URIs resolve against the answer's URL without its credentials, query and fragment",
+      "status": 403,
+      "content_type": "application/problem+json",
+      "url": "https://ana:secret@api.example.com/v1/items?filter=%7B%22owner%22%3A%22ana%22%7D#top",
+      "body": {"type": "#out-of-credit", "instance": "#msg-abc", "detail": "Your balance is 30."},
+      "want": {
+        "code": "https://api.example.com/v1/items#out-of-credit",
+        "message": "Your balance is 30.",
+        "problem": {
+          "type": "https://api.example.com/v1/items#out-of-credit",
+          "instance": "https://api.example.com/v1/items#msg-abc",
+          "detail": "Your balance is 30.",
+          "extensions": {}
+        }
+      }
+    },
+    {
+      "name": "URIs stay as sent without the answer's URL, and an empty instance is dropped",
+      "status": 403,
+      "content_type": "application/problem+json",
+      "body": {"type": "/probs/out-of-credit", "instance": ""},
+      "want": {"code": "/probs/out-of-credit", "message": "", "problem": {"type": "/probs/out-of-credit", "extensions": {}}}
+    },
+    {
+      "name": "an empty code extension codes the problem by its type",
+      "status": 403,
+      "content_type": "application/problem+json",
+      "body": {"type": "https://example.com/probs/x", "code": "", "detail": "d"},
+      "want": {"code": "https://example.com/probs/x", "message": "d", "problem": {"type": "https://example.com/probs/x", "detail": "d", "extensions": {"code": ""}}}
+    },
+    {
+      "name": "a code extension that is no string codes the problem by its type",
+      "status": 403,
+      "content_type": "application/problem+json",
+      "body": {"type": "https://example.com/probs/x", "code": 2093, "detail": "d"},
+      "want": {"code": "https://example.com/probs/x", "message": "d", "problem": {"type": "https://example.com/probs/x", "detail": "d", "extensions": {"code": 2093}}}
+    },
+    {
+      "name": "field errors keep their object entries and the string members they name",
+      "status": 422,
+      "content_type": "application/problem+json",
+      "body": {
+        "title": "Unprocessable Content",
+        "status": 422,
+        "code": "E2077",
+        "errors": [{"pointer": 7, "detail": "kept"}, "loose text", null, ["x"], {"pointer": "/name", "detail": "too long", "code": "E2077", "limit": 64}]
+      },
+      "want": {
+        "code": "E2077",
+        "message": "Unprocessable Content",
+        "problem": {
+          "type": "about:blank",
+          "title": "Unprocessable Content",
+          "status": 422,
+          "extensions": {"code": "E2077", "errors": [{"pointer": 7, "detail": "kept"}, "loose text", null, ["x"], {"pointer": "/name", "detail": "too long", "code": "E2077", "limit": 64}]}
+        },
+        "field_errors": [{"detail": "kept"}, {"pointer": "/name", "detail": "too long", "code": "E2077"}]
+      }
+    },
+    {
+      "name": "an errors extension that is no array holds no field errors",
+      "status": 400,
+      "content_type": "application/problem+json",
+      "body": {"title": "Bad Request", "status": 400, "errors": {"age": "must be a positive integer"}},
+      "want": {
+        "code": "",
+        "message": "Bad Request",
+        "problem": {"type": "about:blank", "title": "Bad Request", "status": 400, "extensions": {"errors": {"age": "must be a positive integer"}}}
+      }
+    },
+    {
+      "name": "a problem document that is no object is no problem",
+      "status": 400,
+      "content_type": "application/problem+json",
+      "body": ["not", "a", "problem"],
+      "want": {"code": "", "message": ""}
+    },
+    {
+      "name": "a proxy's page",
+      "status": 502,
+      "content_type": "text/html",
+      "text": "<html>bad gateway</html>",
+      "want": {"code": "", "message": ""}
+    },
+    {
+      "name": "no body",
+      "status": 503,
+      "want": {"code": "", "message": ""}
+    },
+    {
+      "name": "JSON in neither shape",
+      "status": 500,
+      "content_type": "application/json",
+      "body": {"error": "boom"},
+      "want": {"code": "", "message": ""}
+    },
+    {
+      "name": "a code that is no string is neither shape",
+      "status": 400,
+      "content_type": "application/json",
+      "body": {"code": 2077, "message": "m"},
+      "want": {"code": "", "message": ""}
+    },
+    {
+      "name": "a message that is null is neither shape",
+      "status": 400,
+      "content_type": "application/json",
+      "body": {"code": "E2071", "message": null},
+      "want": {"code": "", "message": ""}
+    }
+  ]
+}

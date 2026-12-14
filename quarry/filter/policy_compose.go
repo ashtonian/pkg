@@ -1,5 +1,7 @@
 package filter
 
+import "reflect"
+
 // Merge combines two PolicyConstraints with AND semantics.
 func (pc *PolicyConstraints) Merge(other *PolicyConstraints) *PolicyConstraints {
 	if other == nil || other.IsEmpty() {
@@ -20,8 +22,8 @@ type RepositoryScope struct {
 	TenantColumn string
 	// TenantID is the tenant key as the tenant column holds it: a string or
 	// a canonical UUID string, or an int64 / uint64 for an integer column.
-	// quarry.Resource normalizes Scope.Tenant to it. Nil or "" admits no row
-	// (BuildBaseConstraints).
+	// quarry.Resource normalizes Scope.Tenant to it. Nil or an empty string
+	// admits no row (BuildBaseConstraints).
 	TenantID       any
 	DeleteColumn   string
 	IncludeDeleted bool
@@ -48,21 +50,35 @@ func ComposeConstraints(scope RepositoryScope, governance, authz *PolicyConstrai
 	return root
 }
 
+// namesTenant reports whether tenant names a tenant: it is neither nil nor
+// an empty string of any string type, what a missing header or claim reads
+// as, which every scope treats as no tenant rather than binding the empty
+// string.
+func namesTenant(tenant any) bool {
+	if tenant == nil {
+		return false
+	}
+	v := reflect.ValueOf(tenant)
+	names := v.Kind() != reflect.String || v.Len() > 0
+	return names
+}
+
 // BuildBaseConstraints builds PolicyConstraints for tenant isolation and soft-delete.
 //
 // tenantID is the tenant key in the tenant column's type (RepositoryScope).
 //
 // Fail-closed tenant scoping: when tenantCol is set, the tenant floor is
-// ALWAYS emitted. Without a tenant — nil or "" — it is UnknownConstraint,
-// which admits no row on every tenant column type, instead of widening the
-// query to every tenant or failing as a request error. Repos additionally
+// ALWAYS emitted. Without a tenant — nil or an empty string of any string
+// type — it is UnknownConstraint, which admits no row on every tenant
+// column type, instead of widening the query to every tenant or failing as
+// a request error. Repos additionally
 // reject the missing tenant up front with a typed error; the floor here is
 // defense in depth for any caller that bypasses that gate.
 func BuildBaseConstraints(tenantCol string, tenantID any, deleteCol string, includeSoftDeleted bool) *PolicyConstraints {
 	pc := &PolicyConstraints{}
 	switch {
 	case tenantCol == "":
-	case tenantID == nil || tenantID == "":
+	case !namesTenant(tenantID):
 		pc.Constraints = append(pc.Constraints, UnknownConstraint())
 	default:
 		pc.Constraints = append(pc.Constraints, &PolicyConstraint{
