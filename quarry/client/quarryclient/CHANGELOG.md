@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.29.0](https://github.com/ashtonian/pkg/compare/quarry/client/quarryclient/v0.28.0...quarry/client/quarryclient/v0.29.0) (2026-12-14)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** Query.Count returns RowCount (N, AtLeast) instead of int64, so a count the resource's bound stopped at is told apart from an exact one. quarry.ListSchemaResponse and client.ListSchema gain Totals []Total and are no longer comparable with ==.
+
+### Features
+
+* **quarry:** land the review's defect fixes: transactions, HTTP, clients and request bounds ([#590](https://github.com/ashtonian/pkg/issues/590)) ([6d6da26](https://github.com/ashtonian/pkg/commit/6d6da2661f2dc5233f91c686f685cac4ae269523))
+
 ## [0.28.0](https://github.com/ashtonian/pkg/compare/quarry/client/quarryclient/v0.27.0...quarry/client/quarryclient/v0.28.0) (2026-12-14)
 
 
