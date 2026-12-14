@@ -86,6 +86,21 @@ func (r *Resource[T]) ColumnValue(item T, column string) (any, error) {
 	return v, err
 }
 
+// StateOption configures AppendState.
+type StateOption func(*stateConfig)
+
+type stateConfig struct {
+	omitServer bool
+}
+
+// OmitServerFields leaves the columns of fields tagged quarry:"server" out
+// of AppendState, for a tag that a change confined to them must not move
+// (rowtag.ExcludeServerFields).
+func OmitServerFields() StateOption {
+	omit := func(c *stateConfig) { c.omitServer = true }
+	return omit
+}
+
 // AppendState appends item's state to dst: each column a get answers (the
 // columns the resource reads whose field encodes as a JSON member), in
 // column order, as its name and its stored text, the text two values have
@@ -94,17 +109,22 @@ func (r *Resource[T]) ColumnValue(item T, column string) (any, error) {
 // spacing; Replace compares values so). Two rows a database holds alike
 // append the same bytes on every provider, so a digest of them names the
 // row's state (quarry/exchange/rowtag). Each part is length-prefixed, so
-// no two states append the same bytes. The encoding may change in any
+// no two states append the same bytes. OmitServerFields leaves out the
+// columns of fields tagged quarry:"server". The encoding may change in any
 // release.
-func (r *Resource[T]) AppendState(dst []byte, item T) ([]byte, error) {
-	state, err := r.core.appendState(dst, reflect.ValueOf(item))
+func (r *Resource[T]) AppendState(dst []byte, item T, opts ...StateOption) ([]byte, error) {
+	var cfg stateConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	state, err := r.core.appendState(dst, reflect.ValueOf(item), cfg)
 	return state, err
 }
 
 // appendState is AppendState of item, a T.
-func (r *resourceCore) appendState(dst []byte, rv reflect.Value) ([]byte, error) {
+func (r *resourceCore) appendState(dst []byte, rv reflect.Value, cfg stateConfig) ([]byte, error) {
 	codec := r.cfg.GetCodec()
-	for _, column := range r.stateColumns() {
+	for _, column := range r.stateColumns(cfg.omitServer) {
 		v, err := r.columnValue(rv, column)
 		if err != nil {
 			return nil, err
@@ -126,8 +146,9 @@ func (r *resourceCore) appendState(dst []byte, rv reflect.Value) ([]byte, error)
 }
 
 // stateColumns are the columns AppendState writes: those the resource
-// reads whose field encodes as a JSON member, in column order.
-func (r *declaration) stateColumns() []string {
+// reads whose field encodes as a JSON member, in column order, without the
+// columns of quarry:"server" fields when omitServer is set.
+func (r *declaration) stateColumns(omitServer bool) []string {
 	visible := make(map[string]bool, len(r.maskable))
 	for _, f := range r.maskable {
 		if f.member != "" && f.column != "" {
@@ -136,9 +157,14 @@ func (r *declaration) stateColumns() []string {
 	}
 	columns := make([]string, 0, len(r.read))
 	for _, column := range r.read {
-		if visible[column] {
-			columns = append(columns, column)
+		if !visible[column] {
+			continue
 		}
+		tags := r.columnFields[column].Tags()
+		if omitServer && tags.Quarry.Server {
+			continue
+		}
+		columns = append(columns, column)
 	}
 	return columns
 }

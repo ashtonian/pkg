@@ -150,6 +150,98 @@ func rowTagsNameTheState(t *testing.T, engine Engine) {
 	})
 }
 
+// serverNotedItem is a row of rt_items: a name a patch writes, a note only
+// the server writes, and an internal column no get answers.
+type serverNotedItem struct {
+	ID       string `json:"id"   db:"id"       quarry:"filter,sort"`
+	Name     string `json:"name" db:"name"     quarry:"patch"`
+	Note     string `json:"note" db:"note"     quarry:"server"`
+	Internal string `json:"-"    db:"internal"`
+}
+
+// rowTagsExcludeServerFields: Digest covers a quarry:"server" field by
+// default, so a change confined to it gives another tag, and a client
+// revalidating behind exchange's routes gets the new body. With
+// ExcludeServerFields the tag stays and the same revalidation is 304, as
+// the option documents. A change to a field a patch writes moves both.
+func rowTagsExcludeServerFields(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		table := sqlTable{name: "rt_items", key: []string{"id"}, columns: []sqlColumn{
+			column[string]("id"), column[string]("name"), column[string]("note"), column[string]("internal"),
+		}}
+		b.load(t, db, table, [][]any{{"r1", "first", "n0", "i0"}})
+		r, err := quarry.New[serverNotedItem](p, "rt_items")
+		require.NoError(t, err)
+		ctx := t.Context()
+		scope := quarry.Scope{}
+		withServer, err := rowtag.Digest(r)
+		require.NoError(t, err)
+		withoutServer, err := rowtag.Digest(r, rowtag.ExcludeServerFields())
+		require.NoError(t, err)
+		current := func() serverNotedItem {
+			t.Helper()
+			row, getErr := r.Get(ctx, nil, quarry.Key{"r1"}, scope)
+			require.NoError(t, getErr)
+			return row.Item
+		}
+		tags := func() (string, string) {
+			t.Helper()
+			item := current()
+			byDefault, tagErr := exchange.Tag(ctx, r, scope, withServer, item)
+			require.NoError(t, tagErr)
+			byOption, tagErr := exchange.Tag(ctx, r, scope, withoutServer, item)
+			require.NoError(t, tagErr)
+			return byDefault, byOption
+		}
+		scopeOf := func(context.Context, exchange.Request) (quarry.Scope, error) {
+			return scope, nil
+		}
+		routesOf := func(tagger exchange.Tagger[serverNotedItem]) []exchange.Route {
+			t.Helper()
+			routes, routesErr := exchange.Routes(r, scopeOf, exchange.WithTagger(tagger))
+			require.NoError(t, routesErr)
+			return routes
+		}
+		defaultRoutes := routesOf(withServer)
+		optionRoutes := routesOf(withoutServer)
+		revalidate := func(routes []exchange.Route, etag string) exchange.Response {
+			t.Helper()
+			req := exchange.Request{Method: http.MethodGet, Params: []string{"r1"}, Header: textproto.MIMEHeader{"If-None-Match": {etag}}}
+			res := serveRoute(t, routes, "{id}", req)
+			return res
+		}
+
+		default0, option0 := tags()
+		assert.NotEqual(t, default0, option0, "the note is in one digest and not the other")
+		assert.Equal(t, http.StatusNotModified, revalidate(defaultRoutes, default0).Status, "an unchanged row")
+		assert.Equal(t, http.StatusNotModified, revalidate(optionRoutes, option0).Status, "an unchanged row")
+
+		noted := current()
+		noted.Note = "n1"
+		replaceReq, err := r.ServerReplace(noted)
+		require.NoError(t, err)
+		_, err = r.Replace(ctx, replaceReq, quarry.Key{"r1"}, scope)
+		require.NoError(t, err)
+		require.Equal(t, "n1", current().Note)
+		default1, option1 := tags()
+		assert.NotEqual(t, default0, default1, "a note change moves the default digest")
+		assert.Equal(t, option0, option1, "ExcludeServerFields keeps the tag over a note change")
+		res := revalidate(defaultRoutes, default0)
+		assert.Equal(t, http.StatusOK, res.Status, "the default tag sends the changed body")
+		assert.Equal(t, default1, res.Header.ETag)
+		assert.Equal(t, http.StatusNotModified, revalidate(optionRoutes, option0).Status, "the option answers 304 although the body's note changed")
+
+		renamed, err := r.ParseMergePatch([]byte(`{"name":"renamed"}`))
+		require.NoError(t, err)
+		_, err = r.Update(ctx, renamed, quarry.ByID("r1"), scope)
+		require.NoError(t, err)
+		default2, option2 := tags()
+		assert.NotEqual(t, default1, default2, "a name change moves the default digest")
+		assert.NotEqual(t, option1, option2, "a name change moves the digest without server fields")
+	})
+}
+
 // g1Digest is Digest's tag of g1 as loadGadgets stores it, version 1 and
 // tagged red, which every engine reads alike.
 const g1Digest = `"wOtyNxK1TZFKKXLzud0mQQ"`
