@@ -251,7 +251,7 @@ test('a subject its branch does not back stays a floor in a complete path', () =
 // request sets an override is read as the override instead.
 test('a merge missing what release-please cannot read of a branch commit is named', () => {
   const subject = 'feat(quarry)!: refuse repeated cursor members (#287)';
-  const problem = "release-please cannot parse it (unexpected token '(' at 4:19, valid tokens [)])";
+  const problem = "release-please cannot parse it (unexpected token '(' at 3:22, valid tokens [)])";
   const unreadable = [{ sha: 'b2', subject: 'fix(quarry)!: read a BLOB as no decimal', problems: [problem] }];
   const branches = new Map([['m1', { ...summary(['feat', 'fix'], true), unreadable }]]);
   const own = { mergeCommitOid: 'm1', body: 'BEGIN_COMMIT_OVERRIDE\nfeat(quarry)!: both\n\nBREAKING CHANGE: both breaks.\nEND_COMMIT_OVERRIDE' };

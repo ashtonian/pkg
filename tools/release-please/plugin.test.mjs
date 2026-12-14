@@ -146,12 +146,28 @@ test('a merge subject with trailing space and a trailer finds its entry', () => 
   assert.equal(kept.find(c => c.message.startsWith('fix(quarry)')).type, 'feat');
 });
 
-// The subject alone parses, but the whole message, which release-please
-// parses, does not: release-please lists no entry for the merge, which must
-// not read as its change missing this path.
-test("a merge whose whole message release-please can't parse keeps its branch commits", () => {
+// A body line whose first word runs into an unclosed "(" fails the parser;
+// release-please then indents that line by a space and parses again, so the
+// merge has its entry.
+test('a merge whose body release-please indents finds its entry', () => {
   const message = 'fix(quarry): tidy reader (#260)\n\nCloses #5\nfoo(';
   const history = { mergeOf: new Map([['b1', 'm1']]), messageOf: new Map([['m1', message]]) };
+  assert.deepEqual(parsed([['m1', message]]).map(c => c.message), ['fix(quarry): tidy reader (#260)'], "release-please's own parse");
+
+  const kept = plugin(history).processCommits(parsed([['m1', message], ['b1', 'feat(quarry): add Stream']]));
+
+  assert.deepEqual(kept.map(c => [c.sha, c.type]), [['m1', 'feat']]);
+});
+
+// The subject alone parses, but the whole message, which release-please
+// parses, does not: release-please indents no line whose first word holds a
+// Unicode space the parser reads as part of the word, an ideographic space
+// here. It lists no entry for the merge, which must not read as its change
+// missing this path.
+test("a merge whose whole message release-please can't parse keeps its branch commits", () => {
+  const message = 'fix(quarry): tidy reader (#260)\n\nCloses #5\nsee\u3000foo(';
+  const history = { mergeOf: new Map([['b1', 'm1']]), messageOf: new Map([['m1', message]]) };
+  assert.deepEqual(parsed([['m1', message]]), [], "release-please's own parse");
 
   const kept = plugin(history).processCommits(parsed([['m1', message], ['b1', 'feat(quarry): add Stream']]));
 
@@ -347,11 +363,14 @@ test('a branch commit release-please cannot parse keeps the merge subject a floo
   }
 });
 
-// #289: release-please could not parse a branch commit, so its merge's entry
-// lost the commit's BREAKING CHANGE while the job passed.
-test('a branch commit release-please cannot parse is named with its merge, unless reverted on the branch', async () => {
+// release-please drops a branch commit it cannot parse, so its merge's entry
+// loses the commit's BREAKING CHANGE while the job passes (#289). It indents
+// #289's line and reads it, but not the line with an ideographic space in its
+// first word.
+test('a branch commit release-please cannot parse is named with its merge, unless reverted on the branch or read once indented', async () => {
   const subject = 'feat(quarry)!: refuse repeated cursor members (#287)';
-  const blob = "fix(quarry)!: read a BLOB as no decimal\n\nso\nparse_decimal(CAST('10.50' AS BLOB)) was '10.5'.\n\nBREAKING CHANGE: a BLOB is NULL.";
+  const read = "fix(quarry)!: read a BLOB as no decimal\n\nso\nparse_decimal(CAST('10.50' AS BLOB)) was '10.5'.\n\nBREAKING CHANGE: a BLOB is NULL.";
+  const blob = read.replace('so\nparse_decimal', 'so\u3000parse_decimal');
   const branch = [['b1', 'feat(quarry)!: refuse repeated members', ['quarry/cursor.go']], ['b2', blob, ['quarry/sqlite.go']]];
   const run = async history => {
     const warnings = [];
@@ -364,10 +383,12 @@ test('a branch commit release-please cannot parse is named with its merge, unles
 
   assert.deepEqual(await run(landedBatch(subject, branch)), [
     `m1 (${subject}) is missing what release-please cannot read of its branch commit b2 (fix(quarry)!: read a BLOB as no decimal): ` +
-      "release-please cannot parse it (unexpected token '(' at 4:19, valid tokens [)]), so the release notes get none of its type, BREAKING CHANGE notes or issue references",
+      "release-please cannot parse it (unexpected token '(' at 3:22, valid tokens [)]), so the release notes get none of its type, BREAKING CHANGE notes or issue references",
   ]);
   const reverted = { ...landedBatch(subject, branch), revertedWithin: new Set(['b2']) };
   assert.deepEqual(await run(reverted), []);
+  const readable = [branch[0], ['b2', read, ['quarry/sqlite.go']]];
+  assert.deepEqual(await run(landedBatch(subject, readable)), [], 'release-please reads the line it indents');
 });
 
 test("a branch commit touching only a path's exclude-paths leaves it complete", async () => {

@@ -18,6 +18,38 @@ const TYPES = '(?:feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)'
 const SPLIT = new RegExp(`\\r?\\n\\r?\\n(?=${TYPES}(?:\\(.*?\\))?: )`);
 const HEADER_AFTER_BLANK_LINE = new RegExp(`\\r?\\n\\r?\\n(${TYPES}(?:\\(.*?\\))?(!?): [^\\r\\n]*)`, 'g');
 
+// release-please's sanitizeBodyScopes (build/src/commit.js), which it does
+// not export either: when a parse throws, it indents by one space each line
+// after the first whose first word runs into a "(" that another "(" or the
+// line's end comes before a ")" in, so the parser reads the line as body text
+// rather than a footer token with a scope, and parses once more. It ends a
+// word at any Unicode space and a line at a line feed only, where the parser
+// ends a word only at a space, tab, vertical tab, form feed, no-break space,
+// byte order mark or line break, and a line at a lone carriage return too: a
+// line those differ on still throws.
+const UNCLOSED_SCOPE_LINE = /^[^\s:!()]+\([^()\r\n]*(?:\(|\r?$)/;
+
+function indentUnclosedScopes(text) {
+  const lines = text.split('\n');
+  for (let i = 1; i < lines.length; i++) {
+    if (UNCLOSED_SCOPE_LINE.test(lines[i])) lines[i] = ` ${lines[i]}`;
+  }
+  return lines.join('\n');
+}
+
+// parse returns the parser's syntax tree of text as release-please reads it,
+// indented when the first parse throws, and throws what release-please would:
+// the second parse's error when there was a line to indent.
+function parse(text) {
+  try {
+    return parser.parser(text);
+  } catch (err) {
+    const indented = indentUnclosedScopes(text);
+    if (indented === text) throw err;
+    return parser.parser(indented);
+  }
+}
+
 // entries returns the texts release-please parses one by one in message, each
 // marked whether it was a nested commit.
 export function entries(message) {
@@ -41,7 +73,7 @@ export function messageProblems(message) {
     const it = all.length === 1 ? 'it' : `its entry "${firstLine(text.trimStart())}"`;
     let tree;
     try {
-      tree = parser.parser(text);
+      tree = parse(text);
     } catch (err) {
       const reason = err.message.replaceAll('\r', '\\r').replaceAll('\n', '\\n');
       problems.push(`release-please cannot parse ${it} (${reason}), so the release notes get none of its type, BREAKING CHANGE notes or issue references`);
