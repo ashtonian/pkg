@@ -59,7 +59,8 @@ import (
 // (StageCatalog), reported to the provider's observer as a stage of
 // operation check (OperationCheck) as every other statement is; and a read
 // that panics, as an observer's panic in it does, which reaches every
-// caller waiting on it as a *CatalogPanicError.
+// caller waiting on it as a *CatalogPanicError, or the next caller to
+// claim it when none is.
 //
 // A resource Check has not answered checks itself on its first request,
 // before anything else runs, so an application that never calls Check is
@@ -271,8 +272,11 @@ func (c *catalog) claimTables(tables []string) (catalogClaim, map[string]*catalo
 // answerTables is what the reads of flights, each missing table's, came
 // to once they ended: each failed read's failure, once, and
 // ErrTableNotFound for each table a read that succeeded did not find,
-// joined; nil when the columns hold every table.
+// joined; nil when the columns hold every table. A held panic it returns
+// is forgotten, as answer forgets one.
 func (c *catalog) answerTables(subject string, flights map[string]*catalogFlight) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	columns := *c.columns.Load()
 	var errs []error
 	failed := map[*catalogFlight]bool{}
@@ -282,6 +286,9 @@ func (c *catalog) answerTables(subject string, flights map[string]*catalogFlight
 			if !failed[f] {
 				failed[f] = true
 				errs = append(errs, f.err)
+			}
+			if f.held {
+				c.forget(f)
 			}
 			continue
 		}
@@ -364,10 +371,15 @@ type catalogFlight struct {
 	pending map[*resourceCheck]error
 	// panicked is the read's panic, nil for none, which err holds for every
 	// caller but the one that started the read: that one panics with it
-	// while it waits (wait), and left reports that it stopped waiting
-	// first, its ctx ended, so the read's own goroutine panics with it.
+	// while it waits (wait). left reports that it stopped waiting first,
+	// its ctx ended, and held that the read panicked after it left: the
+	// read then stays the one answering what it covers until a caller
+	// receives its panic as its error (answer, answerTables), so the panic
+	// is returned to a caller rather than lost or raised where none can
+	// recover it.
 	panicked *CatalogPanicError
 	left     bool
+	held     bool
 }
 
 // catalogClaim is what one caller of await waits for: the checks it
@@ -462,9 +474,9 @@ func (c *catalog) claimOwn(rc *resourceCheck) *catalogFlight {
 // included, until ctx ends, whose error it returns. A panic in the read
 // claim started is raised again here, in its caller's goroutine, as a
 // statement's is in its request's, as the read's *CatalogPanicError; a
-// caller whose ctx ends first leaves it to the read's goroutine. A read
-// another caller started that panicked is its *CatalogPanicError here
-// (answer).
+// caller whose ctx ends first leaves it to the next caller that claims the
+// read (catalogFlight.held). A read another caller started that panicked
+// is its *CatalogPanicError here (answer).
 func (c *catalog) wait(ctx context.Context, claim catalogClaim) error {
 	flights := claim.waiting
 	if claim.started != nil {
@@ -486,8 +498,9 @@ func (c *catalog) wait(ctx context.Context, claim catalogClaim) error {
 }
 
 // leave records that the caller that started f stops waiting for it, so a
-// panic in it is raised by its own goroutine; or, when the read has
-// already panicked, raises that panic here. A nil f is no read started.
+// panic in it is held for the next caller that claims it; or, when the
+// read has already panicked, raises that panic here. A nil f is no read
+// started.
 func (c *catalog) leave(f *catalogFlight) {
 	if f == nil {
 		return
@@ -573,13 +586,12 @@ func (f *catalogFlight) name() {
 
 // read reads the catalog of the tables f names through reader, in one
 // round trip under ctx, and answers each check f covers from it (settle).
-// A panic in the
-// read, an observer's, settles f as it unwinds with a *CatalogPanicError
-// holding the panic's value and this goroutine's stack, so every caller
-// waiting on f returns it at once, and the caller that started f panics
-// with it while it waits (wait), or, once that caller has left, this
-// goroutine does: no caller remains to receive it, and a panic is never
-// swallowed.
+// A panic in the read, an observer's, settles f as it unwinds with a
+// *CatalogPanicError holding the panic's value and this goroutine's stack,
+// so every caller waiting on f returns it at once, and the caller that
+// started f panics with it while it waits (wait). Once that caller has
+// left, the read ends as its error, held for the next caller that claims
+// it: a panic in a goroutine no request runs would end the process.
 func (c *catalog) read(ctx context.Context, f *catalogFlight, reader backend.CatalogReader) {
 	settled := false
 	defer func() {
@@ -595,10 +607,7 @@ func (c *catalog) read(ctx context.Context, f *catalogFlight, reader backend.Cat
 			return
 		}
 		panicked := &CatalogPanicError{Provider: c.provider, Value: value, Stack: debug.Stack()}
-		raise := c.settle(f, backend.CatalogRead{}, panicked, panicked)
-		if raise {
-			panic(panicked)
-		}
+		c.settle(f, backend.CatalogRead{}, panicked, panicked)
 	}()
 	read, err := reader.ReadCatalog(ctx, f.table, f.tables)
 	if err != nil && f.table == "" {
@@ -615,26 +624,22 @@ func (c *catalog) read(ctx context.Context, f *catalogFlight, reader backend.Cat
 // names; then it ends f, a read of tables no resource names among them
 // (awaitTables). The tables read found join the catalog the resources'
 // statements are typed by (columns) before any verdict is published, so a
-// request that sees its resource's verdict sees them.
-// panicked is the read's panic, nil for none, and err then; raise reports
-// that the caller that started f has left, so the read's goroutine must
-// raise it.
-func (c *catalog) settle(f *catalogFlight, read backend.CatalogRead, err error, panicked *CatalogPanicError) (raise bool) {
+// request that sees its resource's verdict sees them. panicked is the
+// read's panic, nil for none, and err then; a panic the caller that
+// started f left is held (catalogFlight.held), f still the read of its
+// checks and tables.
+func (c *catalog) settle(f *catalogFlight, read backend.CatalogRead, err error, panicked *CatalogPanicError) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err == nil {
 		merged := c.columns.Load().Merged(read.Columns)
 		c.columns.Store(&merged)
 	}
-	for _, table := range f.tables {
-		if c.tableFlights[table] == f {
-			delete(c.tableFlights, table)
-		}
+	f.held = panicked != nil && f.left
+	if !f.held {
+		c.forget(f)
 	}
 	for check, declared := range f.covers {
-		if check.flight == f {
-			check.flight = nil
-		}
 		if err != nil || check.declared != declared {
 			continue
 		}
@@ -651,14 +656,28 @@ func (c *catalog) settle(f *catalogFlight, read backend.CatalogRead, err error, 
 	}
 	f.err, f.panicked = err, panicked
 	close(f.done)
-	raise = panicked != nil && f.left
-	return raise
+}
+
+// forget ends f as the read of the checks and tables it covers, so the
+// next caller needing one claims a read of its own. c.mu is held.
+func (c *catalog) forget(f *catalogFlight) {
+	for _, table := range f.tables {
+		if c.tableFlights[table] == f {
+			delete(c.tableFlights, table)
+		}
+	}
+	for check := range f.covers {
+		if check.flight == f {
+			check.flight = nil
+		}
+	}
 }
 
 // answer is what claim's checks come to once the reads it waited for have
 // ended: their refusals and the reads' failures, joined; or again, when a
 // check is still pending with nothing to say why, as when it was declared
 // again since the read that covered it was claimed, and await must claim
+// again. A held panic it returns is forgotten, so the next caller reads
 // again.
 func (c *catalog) answer(claim catalogClaim) (again bool, err error) {
 	c.mu.Lock()
@@ -679,6 +698,9 @@ func (c *catalog) answer(claim catalogClaim) (again bool, err error) {
 			if !failed[f] {
 				failed[f] = true
 				errs = append(errs, f.err)
+			}
+			if f.held {
+				c.forget(f)
 			}
 		case f.pending[check] != nil:
 			errs = append(errs, f.pending[check])

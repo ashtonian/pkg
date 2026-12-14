@@ -5,10 +5,9 @@ package quarry
 import (
 	"context"
 	"errors"
-	"os"
-	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -164,39 +163,109 @@ func TestCheck_AReadOutlivesTheCallerThatStartedIt(t *testing.T) {
 	})
 }
 
-// crashEnv names the environment variable under which
-// TestCheck_APanicNoCallerTakesEndsTheProcess runs its read in a process
-// of its own.
-const crashEnv = "QUARRY_CHECK_PANIC_IN_A_PROCESS_OF_ITS_OWN"
+// observedReader reads the catalog as a SQL provider does: each read a
+// request of operation check, its catalog stage reported to the observer
+// observing holds, finding the tables heldCatalog holds.
+type observedReader struct {
+	observing *backend.Observing
+}
 
-// A read that panics once the caller that started it has stopped waiting
-// has no caller to raise the panic in, so its own goroutine raises it and
-// the process ends, as any goroutine's unrecovered panic ends it, rather
-// than the panic being swallowed.
-func TestCheck_APanicNoCallerTakesEndsTheProcess(t *testing.T) {
-	mode := os.Getenv(crashEnv)
-	if mode == "1" {
-		release := make(chan struct{})
-		reader := &scriptedReader{read: func(context.Context, int, []string) (core.Catalog, error) {
-			<-release
-			panic("an observer that panics")
-		}}
-		items := checkedItems(t, reader)
-		gone, leave := context.WithCancel(t.Context())
-		leave()
-		err := items.core.checked(gone)
-		require.ErrorIs(t, err, context.Canceled)
-		close(release)
-		<-t.Context().Done()
-		return
+func (r observedReader) ReadCatalog(ctx context.Context, table string, tables []string) (backend.CatalogRead, error) {
+	op := r.observing.Request(table, core.OperationCheck)
+	var read backend.CatalogRead
+	err := op.Run(ctx, core.StageCatalog, func(context.Context) error {
+		read = backend.CatalogRead{Columns: heldCatalog(tables...)}
+		return nil
+	})
+	return read, err
+}
+
+// panicsAtCheck is an observer whose StageStart of the at-th stage of
+// operation check waits for release, then panics with value.
+type panicsAtCheck struct {
+	at      int32
+	release chan struct{}
+	value   error
+	starts  atomic.Int32
+}
+
+func (o *panicsAtCheck) StageStart(ctx context.Context, s core.Stage) context.Context {
+	if s.Operation != core.OperationCheck {
+		return ctx
 	}
-	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestCheck_APanicNoCallerTakesEndsTheProcess$", "-test.timeout=60s")
-	cmd.Env = append(os.Environ(), crashEnv+"=1")
-	out, err := cmd.CombinedOutput()
-	var exit *exec.ExitError
-	require.ErrorAs(t, err, &exit, "the process ends: %s", out)
-	assert.Contains(t, string(out), "panic: an observer that panics")
-	assert.Contains(t, string(out), "reading the catalog: panicked: an observer that panics", "it ends with the read's *CatalogPanicError")
+	n := o.starts.Add(1)
+	if n == o.at {
+		<-o.release
+		panic(o.value)
+	}
+	return ctx
+}
+
+func (*panicsAtCheck) StageEnd(context.Context, core.Stage, core.StageEnd) {}
+
+// A read that panics once the caller that started it has stopped waiting,
+// with no other caller waiting, as an observer that panics as the read's
+// stage starts does, ends as the read's error rather than a panic of its
+// own goroutine, which would end the process: the next caller to claim the
+// read returns its *CatalogPanicError, holding the panic's value, as a
+// waiter would have. Nothing is cached, so the caller after that reads
+// again. A resource's check and a lookup table's read alike.
+func TestCheck_APanicNoCallerTakesReachesTheNextCaller(t *testing.T) {
+	tests := []struct {
+		name     string
+		provider string
+		dialect  filter.Dialect
+		// at is the check stage the observer panics at: the resource's own
+		// check is the first.
+		at      int32
+		request func(ctx context.Context, items *Resource[checkedItem]) error
+	}{
+		{"the resource's check", "postgres", filter.PostgresDialect{}, 1, func(ctx context.Context, items *Resource[checkedItem]) error {
+			err := items.core.checked(ctx)
+			return err
+		}},
+		{"a lookup table's read", "cockroachdb", filter.CockroachDialect{}, 2, func(ctx context.Context, items *Resource[checkedItem]) error {
+			err := items.core.ready(ctx, lookingUp("grants"))
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				errObserverPanicked := errors.New("an observer that panics")
+				observer := &panicsAtCheck{at: tt.at, release: make(chan struct{}), value: errObserverPanicked}
+				reader := observedReader{observing: backend.NewObserving(tt.provider, observer)}
+				items := checkedItemsIn(t, reader, tt.provider, tt.dialect)
+				if tt.at > 1 {
+					require.NoError(t, items.core.ready(t.Context(), Scope{}))
+				}
+				starting, cancel := context.WithCancel(t.Context())
+				var started error
+				var starter sync.WaitGroup
+				starter.Go(func() { started = tt.request(starting, items) })
+				synctest.Wait()
+				cancel()
+				starter.Wait()
+				require.ErrorIs(t, started, context.Canceled, "the starter returns as its context ends, before the read does")
+				close(observer.release)
+				// In the bubble Wait returns once the read's goroutine has
+				// ended; a panic it raised would end the test binary.
+				synctest.Wait()
+
+				err := tt.request(t.Context(), items)
+				var panicked *CatalogPanicError
+				require.ErrorAs(t, err, &panicked)
+				require.ErrorIs(t, err, ErrStagePanicked)
+				require.ErrorIs(t, err, errObserverPanicked)
+				assert.Equal(t, errObserverPanicked, panicked.Value)
+				assert.Contains(t, panicked.Error(), "quarry: "+tt.provider+": reading the catalog: panicked: an observer that panics")
+				assert.Equal(t, tt.at, observer.starts.Load(), "the caller takes the read's panic, starting no read")
+
+				require.NoError(t, tt.request(t.Context(), items))
+				assert.Equal(t, tt.at+1, observer.starts.Load(), "nothing was cached: the next caller reads again")
+			})
+		})
+	}
 }
 
 // observerThatPanics panics with value as an observer's StageEnd that

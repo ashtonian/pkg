@@ -270,9 +270,10 @@ var ErrCatalogUnchecked = core.ErrCatalogUnchecked
 // answers every caller waiting on it: the caller that started it panics
 // with this error while it waits, every other caller returns it as soon as
 // the read ends, and no caller is answered with facts or a verdict, so the
-// next check reads again. Once the caller that started the read has stopped
-// waiting, its ctx ended, the read's own goroutine panics with it and the
-// process ends: a panic is never swallowed. Value is what the panic raised,
+// next check reads again. A read that panics once the caller that started
+// it has stopped waiting, its ctx ended, and with no other caller waiting,
+// is held: the next caller to claim the read, a request or a Check, returns
+// this error, and the one after reads again. Value is what the panic raised,
 // and Stack the read's goroutine's stack as it panicked, which a panic
 // raised again on another goroutine would lose; Error reports both.
 // errors.Is matches ErrStagePanicked under it, and Value when it is an
