@@ -620,7 +620,8 @@ type sqlBuilderConfig struct {
 // tenant, and a relation declaring a tenant column fails closed.
 type RelationScope struct {
 	// Tenant binds every tenant-scoped relation, at every depth, to one
-	// tenant, in its tenant column's type. Nil binds none.
+	// tenant, in its tenant column's type. Nil or an empty string binds
+	// none, as BuildBaseConstraints reads them.
 	Tenant any
 	// RowTenant holds every tenant-scoped relation to the tenant of the
 	// row it hangs from, read from this column of the owner's table: for
@@ -714,7 +715,7 @@ func (sc relationScope) check() error {
 	if sc.row.column == "" {
 		return nil
 	}
-	if sc.tenant != nil || sc.unscoped {
+	if sc.bindsTenant() || sc.unscoped {
 		err := errors.New("filter: relations follow the row's tenant, a bound tenant or none; more than one was set")
 		return err
 	}
@@ -759,12 +760,19 @@ func (sc relationScope) clause(d Dialect, table, column, alias string, typ core.
 	return clause, nil
 }
 
+// bindsTenant reports whether sc binds a tenant: its tenant names one
+// (namesTenant).
+func (sc relationScope) bindsTenant() bool {
+	binds := namesTenant(sc.tenant)
+	return binds
+}
+
 // tenantMissing is ErrRelationTenantRequired for a relation table whose
 // tenant column sc holds to no tenant: sc binds none, follows no row's and
 // does not opt out. Every reader of a relation table, its SQL and its
 // lookups outside SQL, refuses it alike.
 func (sc relationScope) tenantMissing(table, column string) error {
-	if column == "" || sc.unscoped || sc.row.column != "" || sc.tenant != nil {
+	if column == "" || sc.unscoped || sc.row.column != "" || sc.bindsTenant() {
 		return nil
 	}
 	err := fmt.Errorf("relation table %s (tenant column %s): %w", table, column, ErrRelationTenantRequired)
