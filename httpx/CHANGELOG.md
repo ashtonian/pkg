@@ -1,12 +1,5 @@
 # Changelog
 
-## [0.7.0](https://github.com/ashtonian/pkg/compare/httpx/v0.6.1...httpx/v0.7.0) (2026-12-14)
-
-
-### Features
-
-* **httpx:** declare one request safe to replay with WithReplaySafe ([#580](https://github.com/ashtonian/pkg/issues/580)) ([c0dc2fe](https://github.com/ashtonian/pkg/commit/c0dc2fe0cac90e503ccc67b80bbef0903f2439b5))
-
 ## [0.6.1](https://github.com/ashtonian/pkg/compare/httpx/v0.6.0...httpx/v0.6.1) (2026-12-02)
 
 
