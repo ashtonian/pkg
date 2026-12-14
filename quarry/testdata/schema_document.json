@@ -1,7 +1,7 @@
 {
   "version": 2,
   "resource": "doc_entities",
-  "revision": "6be26a6bbfe653a29cf25383653d8895",
+  "revision": "4d9a55d3e84a7ad8de8a6179f46b1360",
   "key": [
     "id"
   ],
@@ -554,10 +554,16 @@
     "default_page_size": 50,
     "max_page_size": 1000,
     "max_expand_rows": 500,
-    "deleted_rows": false
+    "deleted_rows": false,
+    "totals": [
+      "exact",
+      "estimated"
+    ],
+    "totals_up_to": 10000
   },
   "write": {
-    "max_rows": 500
+    "max_rows": 500,
+    "max_pairs": 10000
   },
   "unique": [
     {

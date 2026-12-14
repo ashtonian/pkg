@@ -3,7 +3,7 @@
     "conf_archived": {
       "version": 2,
       "resource": "conf_archived",
-      "revision": "148dbeaa73d63696402262ba0c51e7a0",
+      "revision": "a66459bd5b4a7153584d5da4cdc73e6d",
       "key": [
         "id"
       ],
@@ -69,16 +69,21 @@
         "default_page_size": 50,
         "max_page_size": 1000,
         "max_expand_rows": 500,
-        "deleted_rows": true
+        "deleted_rows": true,
+        "totals": [
+          "exact",
+          "estimated"
+        ]
       },
       "write": {
-        "max_rows": 500
+        "max_rows": 500,
+        "max_pairs": 10000
       }
     },
     "conf_bare": {
       "version": 2,
       "resource": "conf_bare",
-      "revision": "fd98e6f66861dd1b1d30caaae7e92e2c",
+      "revision": "4106e421bfb74547d4bbef047eae13bc",
       "key": [
         "id"
       ],
@@ -143,16 +148,21 @@
         "default_page_size": 50,
         "max_page_size": 1000,
         "max_expand_rows": 500,
-        "deleted_rows": false
+        "deleted_rows": false,
+        "totals": [
+          "exact",
+          "estimated"
+        ]
       },
       "write": {
-        "max_rows": 500
+        "max_rows": 500,
+        "max_pairs": 10000
       }
     },
     "conf_entities": {
       "version": 2,
       "resource": "conf_entities",
-      "revision": "4b147e2aaded274416138952dfed8e69",
+      "revision": "ac15a896f853533794109a779d5e967a",
       "key": [
         "id"
       ],
@@ -726,16 +736,21 @@
         "default_page_size": 50,
         "max_page_size": 1000,
         "max_expand_rows": 500,
-        "deleted_rows": false
+        "deleted_rows": false,
+        "totals": [
+          "exact",
+          "estimated"
+        ]
       },
       "write": {
-        "max_rows": 500
+        "max_rows": 500,
+        "max_pairs": 10000
       }
     },
     "owners": {
       "version": 2,
       "resource": "owners",
-      "revision": "be5e36e75678b9bf0d67dcd371a39b3e",
+      "revision": "5b970ccfa5d07d6b725a44bd0209ee87",
       "key": [
         "id"
       ],
@@ -808,16 +823,21 @@
         "default_page_size": 50,
         "max_page_size": 1000,
         "max_expand_rows": 500,
-        "deleted_rows": false
+        "deleted_rows": false,
+        "totals": [
+          "exact",
+          "estimated"
+        ]
       },
       "write": {
-        "max_rows": 500
+        "max_rows": 500,
+        "max_pairs": 10000
       }
     },
     "parts": {
       "version": 2,
       "resource": "parts",
-      "revision": "5df8b9bd3ad4e639e881ef83dd74cc15",
+      "revision": "7d838859f739d86ca2982f79a9f1cbfd",
       "key": [
         "id"
       ],
@@ -894,10 +914,15 @@
         "default_page_size": 50,
         "max_page_size": 1000,
         "max_expand_rows": 500,
-        "deleted_rows": false
+        "deleted_rows": false,
+        "totals": [
+          "exact",
+          "estimated"
+        ]
       },
       "write": {
-        "max_rows": 500
+        "max_rows": 500,
+        "max_pairs": 10000
       }
     }
   },

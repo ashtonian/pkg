@@ -2,7 +2,7 @@
   "schema": {
     "version": 2,
     "resource": "conf_writes",
-    "revision": "757adafdb7f57d984ede61314562ef3b",
+    "revision": "10b6bdd4274e575b1248b71a9d9c9275",
     "key": [
       "id"
     ],
@@ -225,10 +225,15 @@
       "default_page_size": 50,
       "max_page_size": 1000,
       "max_expand_rows": 500,
-      "deleted_rows": false
+      "deleted_rows": false,
+      "totals": [
+        "exact",
+        "estimated"
+      ]
     },
     "write": {
-      "max_rows": 3
+      "max_rows": 3,
+      "max_pairs": 10000
     }
   },
   "cases": [
