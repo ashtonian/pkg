@@ -15,9 +15,9 @@ import (
 	"github.com/ashtonian/pkg/quarry/filter"
 )
 
-// A batch chunk's preimage holds exactly its keys: the rows of two keys
-// with their columns crossed are neither key.
-func TestUpdateBatchChunk_CheckCurrentComparesWholeKeys(t *testing.T) {
+// A batch part's targets are exactly its keys (batchSink.Check): the rows
+// of two keys with their columns crossed are neither key.
+func TestKeyColumns_CheckTargetsComparesWholeKeys(t *testing.T) {
 	type stock struct {
 		WarehouseID string `json:"warehouse_id" db:"warehouse_id"`
 		SKU         string `json:"sku"          db:"sku"`
@@ -25,17 +25,13 @@ func TestUpdateBatchChunk_CheckCurrentComparesWholeKeys(t *testing.T) {
 	}
 	r, err := New[stock](compiling(t, filter.SQLiteDialect{}), "stock_rows", PrimaryKey("warehouse_id", "sku"))
 	require.NoError(t, err)
-	qty, err := r.ParseMergePatch([]byte(`{"qty":1}`))
-	require.NoError(t, err)
-	batch, err := r.BuildUpdateBatch([]RowUpdate{{Key: Key{"w2", "a"}, Patch: qty}, {Key: Key{"w1", "b"}, Patch: qty}}, Scope{})
-	require.NoError(t, err)
-	require.Len(t, batch.Chunks, 1)
-	chunk := batch.Chunks[0]
+	kc := r.core.keyColumns()
+	want := []Key{{"w2", "a"}, {"w1", "b"}}
 
-	require.NoError(t, chunk.checkCurrent([]Key{{"w2", "a"}, {"w1", "b"}}))
-	require.ErrorIs(t, chunk.checkCurrent([]Key{{"w2", "b"}, {"w1", "a"}}), ErrUpdateBatchTargets)
-	require.ErrorIs(t, chunk.checkCurrent([]Key{{"w2", "a"}, {"w2", "a"}}), ErrUpdateBatchTargets, "one key twice")
-	require.ErrorIs(t, chunk.checkCurrent([]Key{{"w2", "a"}}), ErrUpdateBatchTargets, "a key missing")
+	require.NoError(t, kc.checkTargets(want, []Key{{"w2", "a"}, {"w1", "b"}}))
+	require.ErrorIs(t, kc.checkTargets(want, []Key{{"w2", "b"}, {"w1", "a"}}), ErrUpdateBatchTargets)
+	require.ErrorIs(t, kc.checkTargets(want, []Key{{"w2", "a"}, {"w2", "a"}}), ErrUpdateBatchTargets, "one key twice")
+	require.ErrorIs(t, kc.checkTargets(want, []Key{{"w2", "a"}}), ErrUpdateBatchTargets, "a key missing")
 }
 
 // A key orders and is identified by its columns' one order: keys sort as

@@ -222,14 +222,6 @@ func boundStatement(b sqlplan.Bound, locked []Key, normalize func([]Key) ([]core
 	return stmt, nil
 }
 
-// conflictError is the failure of an update whose Conflict statement
-// returned op: that operation's E2077, as ApplyValidatedPatch reports an
-// operation that does not apply.
-func (p *UpdatePlan) conflictError(op int64) error {
-	err := p.compiled.ConflictError(op)
-	return err
-}
-
 // HasRelations reports whether the patch changes relation memberships,
 // which Update changes after Owner, in the same transaction (Relations).
 func (p *UpdatePlan) HasRelations() bool {
@@ -694,15 +686,6 @@ type UpdateBatchChunk struct {
 	Keys    []Key
 	Current Statement
 	Owner   *Statement
-
-	key keyColumns
-}
-
-// checkCurrent verifies the keys of the rows Current returned (Key) against
-// the chunk's Keys (keyColumns.checkTargets).
-func (c UpdateBatchChunk) checkCurrent(keys []Key) error {
-	err := c.key.checkTargets(c.Keys, keys)
-	return err
 }
 
 // checkTargets verifies keys, those of the rows a batch part read as its
@@ -749,10 +732,9 @@ func (a *resourceAPI) BuildUpdateBatch(rows []RowUpdate, scope Scope, opts ...Up
 	if err != nil {
 		return nil, err
 	}
-	key := r.keyColumns()
 	plan := &UpdateBatchPlan{Chunks: make([]UpdateBatchChunk, len(compiled.Chunks)), table: r.table}
 	for i, chunk := range compiled.Chunks {
-		plan.Chunks[i] = UpdateBatchChunk{Keys: chunk.Keys, Current: Statement(chunk.Current), Owner: (*Statement)(chunk.Owner), key: key}
+		plan.Chunks[i] = UpdateBatchChunk{Keys: chunk.Keys, Current: Statement(chunk.Current), Owner: (*Statement)(chunk.Owner)}
 	}
 	return plan, nil
 }
