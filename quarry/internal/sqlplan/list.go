@@ -38,15 +38,11 @@ func CompileList(untyped filter.Dialect, req backend.ListRequest) (*List, error)
 	if err != nil {
 		return nil, err
 	}
-	sql, err := sqlOf(req.Resource)
-	if err != nil {
-		return nil, err
-	}
 	res, err := req.List.Compile(d)
 	if err != nil {
 		return nil, err
 	}
-	page := "SELECT " + projection(req, sql) + " FROM " + d.QuoteIdent(req.Resource.Table) + " " + res.Fragment
+	page := "SELECT " + projection(req) + " FROM " + d.QuoteIdent(req.Resource.Table) + " " + res.Fragment
 	if req.Lock {
 		if req.List.Count() || res.Facets != nil {
 			err = fmt.Errorf("quarry: %s: a locked read counts and facets nothing", req.Resource.Table)
@@ -69,21 +65,21 @@ func CompileList(untyped filter.Dialect, req backend.ListRequest) (*List, error)
 }
 
 // projection is what the page selects (projectionOf).
-func projection(req backend.ListRequest, sql *backend.SQLResource) string {
-	s := projectionOf(req.Resource, sql, req.Columns)
+func projection(req backend.ListRequest) string {
+	s := projectionOf(req.Resource, req.Columns)
 	return s
 }
 
 // projectionOf is what a statement over res selects: every column, or the
 // terms of columns, a subsequence of res.Columns.
-func projectionOf(res *backend.Resource, sql *backend.SQLResource, columns []string) string {
+func projectionOf(res *backend.Resource, columns []string) string {
 	if columns == nil {
-		return sql.Projection
+		return res.SQL.Projection
 	}
 	read := readColumns(res, columns)
 	terms := make([]string, len(read))
 	for i, at := range read {
-		terms[i] = sql.Terms[at]
+		terms[i] = res.SQL.Terms[at]
 	}
 	joined := strings.Join(terms, ", ")
 	return joined
@@ -91,11 +87,11 @@ func projectionOf(res *backend.Resource, sql *backend.SQLResource, columns []str
 
 // expandColumns are the columns an expansion reads of res's rows: every
 // column, or columns, a subsequence of res.Columns, each under its name.
-func expandColumns(res *backend.Resource, sql *backend.SQLResource, columns []string) []filter.ExpandColumn {
+func expandColumns(res *backend.Resource, columns []string) []filter.ExpandColumn {
 	read := readColumns(res, columns)
 	out := make([]filter.ExpandColumn, len(read))
 	for i, at := range read {
-		out[i] = filter.ExpandColumn{Name: res.Columns[at], Term: sql.Terms[at]}
+		out[i] = filter.ExpandColumn{Name: res.Columns[at], Term: res.SQL.Terms[at]}
 	}
 	return out
 }
@@ -183,11 +179,7 @@ func Expansions(untyped filter.Dialect, req backend.ListRequest, owners []core.K
 // expansion is the statement of req's expansion e for owners, compiled for
 // d (Expansions).
 func expansion(d filter.Dialect, req backend.ListRequest, e backend.Expansion, owners []core.Key) (Expansion, error) {
-	sql, err := sqlOf(e.Target)
-	if err != nil {
-		return Expansion{}, err
-	}
-	q, err := filter.BuildExpandQuery(e.Relation, d, owners, expandColumns(e.Target, sql, e.Columns),
+	q, err := filter.BuildExpandQuery(e.Relation, d, owners, expandColumns(e.Target, e.Columns),
 		filter.WithIncludeRelationScope(req.List.RelationScope()), filter.WithIncludeOwner(req.Resource.Schema),
 		filter.WithMaxIncludePerRelation(e.PerOwner))
 	if err != nil {

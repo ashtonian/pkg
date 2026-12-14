@@ -150,7 +150,7 @@ func (a *resourceAPI) Exists(ctx context.Context, key Key, s Scope, opts ...Exis
 	for _, opt := range opts {
 		opt.applyExists(&cfg)
 	}
-	list, err := r.composeExists(key, s)
+	list, _, err := r.composeExists(key, s)
 	if err != nil {
 		return false, err
 	}
@@ -174,27 +174,27 @@ func (a *resourceAPI) BuildExists(key Key, s Scope, opts ...ExistsOption) (*GetP
 	for _, opt := range opts {
 		opt.applyExists(&cfg)
 	}
-	list, err := r.composeExists(key, s)
+	list, target, err := r.composeExists(key, s)
 	if err != nil {
 		return nil, err
 	}
 	r.listReads(&list, cfg)
-	plan, err := r.getPlan(list)
+	plan, err := r.getPlan(list, target.keys)
 	return plan, err
 }
 
 // composeExists composes the existence check of key under s (Exists): the
 // get of key (composeGet), reading the columns its keyset needs alone, the
-// key's.
-func (r *resourceCore) composeExists(key Key, s Scope) (backend.ListRequest, error) {
-	get, _, err := r.composeGet(nil, []Key{key}, s)
+// key's, and the get's target.
+func (r *resourceCore) composeExists(key Key, s Scope) (backend.ListRequest, keyTarget, error) {
+	get, target, err := r.composeGet(nil, []Key{key}, s)
 	if err != nil {
-		return backend.ListRequest{}, err
+		return backend.ListRequest{}, keyTarget{}, err
 	}
 	list := get.composed
 	list.Op = OperationExists
 	list.Columns = r.maskColumns(nil, list.List.Plan())
-	return list, nil
+	return list, target, nil
 }
 
 // errCountReadsNoRows is a count's sink handed rows, which a list for no

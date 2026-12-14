@@ -127,14 +127,15 @@ func referencesHoldTheRowsTheyName(t *testing.T, engine Engine) {
 		require.NoError(t, err, "a supplier of the tenant, a soft-deleted one, and none")
 		for _, tc := range []struct {
 			name, body string
-			index      int
 		}{
-			{"another tenant's supplier", `[{"id":"p5","name":"five","supplier_id":"s2"}]`, 0},
-			{"no supplier", `[{"id":"p5","name":"five","supplier_id":"s9"}]`, 0},
-			{"a batch with one", `[{"id":"p5","name":"five","supplier_id":"s1"},{"id":"p6","name":"six","supplier_id":"s9"}]`, 1},
+			{"another tenant's supplier", `[{"id":"p5","name":"five","supplier_id":"s2"}]`},
+			{"no supplier", `[{"id":"p5","name":"five","supplier_id":"s9"}]`},
+			{"a batch with one", `[{"id":"p5","name":"five","supplier_id":"s1"},{"id":"p6","name":"six","supplier_id":"s9"}]`},
 		} {
-			_, err = f.products.Create(ctx, batch(t, f.products, tc.body), a)
-			assertReferenceRefused(t, err)
+			t.Run(tc.name, func(t *testing.T) {
+				_, createErr := f.products.Create(ctx, batch(t, f.products, tc.body), a)
+				assertReferenceRefused(t, createErr)
+			})
 		}
 		want := []string{"p1:s1", "p2:s1", "p3:s3", "p4:"}
 		assert.Equal(t, want, products(), "nothing of a refused create is written")

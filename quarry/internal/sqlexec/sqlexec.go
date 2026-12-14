@@ -1,12 +1,13 @@
-// Package sqlexec is the executor quarry's SQL providers share (quarrysql,
-// quarrypgx): it compiles each composed request (internal/backend) for the
-// provider's dialect through internal/sqlplan, sends the statements over
-// the provider's connection in the order and round trips execute.go
-// describes, and hands their rows to the request's sink. A provider package
-// supplies only how statements are sent (Conn), how their rows are read
-// (backend.Rows) and how a transaction is held (DB, Tx), and wraps them
-// with Provider or NewTx. Every statement it sends is a stage of the
-// request's backend.Request, which the provider reports to its observer.
+// Package sqlexec is the executor quarry's providers share (quarrysql,
+// quarrypgx, quarrycrdb): it compiles each composed request
+// (internal/backend) for the provider's dialect through internal/sqlplan,
+// sends the statements over the provider's connection in the order and
+// round trips execute.go describes, and hands their rows to the request's
+// sink. A provider package supplies only how statements are sent (Conn),
+// how their rows are read (backend.Rows) and how a transaction is held
+// (DB, Tx), and wraps them with Provider or NewTx. Every statement it
+// sends is a stage of the request's backend.Request, which the provider
+// reports to its observer.
 package sqlexec
 
 import (
@@ -139,10 +140,11 @@ func (k *keyConstraints) of(table string) string {
 }
 
 // NewTx is tx, a transaction of the application's own a provider package
-// wraps (quarrysql.Tx, quarrypgx.Tx), as a backend.Tx. A resource runs in it
-// through its provider's database (backend.DB.Join), under that database's
-// dialect, settle timeout and observer; the transaction's own commit and
-// rollback, which no provider began, are reported to none.
+// wraps (quarrysql.Tx, quarrypgx.Tx, quarrycrdb.Tx), as a backend.Tx. A
+// resource runs in it through its provider's database (backend.DB.Join),
+// under that database's dialect, settle timeout and observer; the
+// transaction's own commit and rollback, which no provider began, are
+// reported to none.
 func NewTx(tx Tx) backend.Tx {
 	wrapped := transaction{tx: tx, attempt: 1}
 	return wrapped
@@ -253,8 +255,8 @@ type catalogTx struct {
 	catalogReader
 }
 
-// errNotJoinable is a transaction to join that no SQL provider began or
-// wrapped.
+// errNotJoinable is a transaction to join that sqlexec neither began
+// (database.Begin) nor wrapped (NewTx).
 var errNotJoinable = errors.New("not a SQL provider's transaction")
 
 // transaction is a SQL provider's transaction as a backend.Tx. Its commit

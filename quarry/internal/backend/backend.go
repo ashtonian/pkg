@@ -1,18 +1,18 @@
 // Package backend is the contract between quarry's root package and the
-// providers. The root package composes every request (filter.ComposedList
-// for a list; an update's filter, keys, patch and options), scans every row
-// into the resource's type and builds every page and result; it holds no
-// executor. Each provider runs composed requests through an executor of its
-// own (Executor), and hands every result's rows to a sink the root package
-// implements (ListSink, UpdateSink, BatchSink, InsertSink, DeleteSink,
-// QuerySink). The SQL providers
-// (quarrysql, quarrypgx) share one executor, internal/sqlexec, which compiles
-// the requests to SQL through internal/sqlplan; nothing here assumes SQL, so
-// a provider that evaluates requests in Go implements the same interfaces
-// over its own store. A provider runs each request as a Request whose
-// stages it reports to the observer it was opened with (Observing). The package
-// imports filter, patch and core alone, and is internal so that only
-// quarry's own packages open a provider.
+// SQL executor its providers share (internal/sqlexec). The root package
+// composes every request (filter.ComposedList for a list; an update's
+// filter, keys, patch and options) over the resource's descriptor
+// (Resource), whose SQL text it renders for the provider's dialect, scans
+// every row into the resource's type and builds every page and result. The
+// executor (Executor) compiles each request to SQL through internal/sqlplan,
+// sends its statements over the transport of the provider's module
+// (quarrysql, quarrypgx, quarrycrdb) and hands every result's rows to a
+// sink the root package implements (ListSink, UpdateSink, BatchSink,
+// InsertSink, DeleteSink, QuerySink), so it never imports the root package.
+// Each request runs as a Request whose stages the executor and the
+// transport report to the observer the provider was opened with
+// (Observing). The package imports filter, patch and core alone, and is
+// internal so that only quarry's own packages open a provider.
 package backend
 
 import (
@@ -58,15 +58,6 @@ type Reader interface {
 	// Facets counts the rows the request matches by each facet it names;
 	// nil when it names none.
 	Facets(ctx context.Context, req ListRequest) ([]filter.FacetResult, error)
-}
-
-// Storage is how a provider's database stores column values, as a row scan
-// reads them back: StoresAsText reports the types it holds as text the
-// scan decodes, a timestamp's canonical text, a document's or an array's
-// JSON (filter.Dialect is one). Name names it in a scan's refusals.
-type Storage interface {
-	Name() string
-	StoresAsText(t core.FieldType) bool
 }
 
 // Transaction is a transaction a provider package wraps for the root
@@ -132,7 +123,7 @@ type Resource struct {
 	References []Reference
 	// SQL is the SQL text the resource's statements are compiled around,
 	// which the root package renders for the provider's dialect.
-	SQL *SQLResource
+	SQL SQLResource
 }
 
 // Reference is a belongs-to a resource declares (quarry.BelongsTo): each
@@ -337,12 +328,6 @@ type ListRequest struct {
 	// composed it, quarry.Resource.Get's OperationGet for a get; empty for
 	// a list (Operation).
 	Op core.Operation
-	// Keys are the keys a keyed read names, each once and as the key
-	// columns hold them: a get's, whose filter holds the request's rows to
-	// them too. An executor may read each key's row by its key in place of
-	// reading the table, and must answer exactly the rows the filter
-	// selects among them. Nil for a list.
-	Keys []core.Key
 }
 
 // IncludeLimit is the per-owner cap of the included relation field:
@@ -524,9 +509,8 @@ type InsertRequest struct {
 	// each of its column's type as a patch writes it, nil for NULL.
 	Rows [][]any
 	// Stamps are the columns the database stamps every row with, each by
-	// its expression (Stamp.SQL), written after Columns: a stamp at a time
-	// is a value of Rows. Only a provider that evaluates SQL is handed one
-	// (StampSQL).
+	// its expression (Stamp.SQL, quarry.StampSQL), written after Columns: a
+	// stamp at a time is a value of Rows.
 	Stamps []Stamp
 	// Relations are the many-to-many relations whose pairs the insert
 	// writes for its rows, after them and in their transaction, in the
@@ -907,10 +891,10 @@ type Tx interface {
 	Rollback(ctx context.Context) error
 }
 
-// Compose is p composed for any executor under o's writes beyond the
-// patch: the sets, the stamps and the increments, in the order they were
-// named (patch.ComposePatch). An executor renders it (patch.ComposedPatch.SQL),
-// or applies it to each target's stored values (patch.ComposedPatch.Apply).
+// Compose is p composed under o's writes beyond the patch: the sets, the
+// stamps and the increments, in the order they were named
+// (patch.ComposePatch), as internal/sqlplan renders an update
+// (patch.ComposedPatch.SQL).
 func (o UpdateOptions) Compose(p *patch.ParsedPatch) (*patch.ComposedPatch, error) {
 	var opts []patch.PatchSQLOption
 	for _, set := range o.Sets {

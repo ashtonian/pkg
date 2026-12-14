@@ -160,13 +160,3 @@ func definitionBindsEachProvider(t *testing.T, engine Engine) {
 		assert.ErrorIs(t, err, quarry.ErrForeign, "a patch is its resource's: another bound from the definition holds schemas, and relations, of its own")
 	})
 }
-
-// databaseDefaultCalls binds a resource whose keys the database fills and
-// one with a column the database defaults.
-func databaseDefaultCalls(t *testing.T, b sqlBackend) []call {
-	provider, _ := loadGadgets(t, b)
-	_, keysErr := gadgetDefinition(quarry.DatabaseKeys()).Bind(provider)
-	_, defaultErr := gadgetDefinition(quarry.DatabaseDefault("version")).Bind(provider)
-	calls := []call{{"DatabaseKeys", keysErr}, {"DatabaseDefault", defaultErr}}
-	return calls
-}

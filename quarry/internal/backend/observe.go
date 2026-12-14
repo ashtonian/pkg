@@ -90,9 +90,9 @@ func (op Request) start(ctx context.Context, name core.StageName, relation strin
 	return s.ctx, span
 }
 
-// Run runs the stage name, one that binds nothing (a statement that
-// begins or settles a transaction or a savepoint, a part of a request on
-// a provider without SQL), and reports it as RunSpan does.
+// Run runs the stage name, one that binds nothing (a connection's
+// acquire, a statement that begins or settles a transaction or a
+// savepoint), and reports it as RunSpan does.
 func (op Request) Run(ctx context.Context, name core.StageName, run func(context.Context) error) error {
 	if op.observing == nil {
 		err := run(ctx)
@@ -190,8 +190,7 @@ func (s StageSpan) Rows(rows Rows) Rows {
 	return counted
 }
 
-// SetRows sets the stage's rows to n, the rows its statement changed or
-// the part of a request without SQL wrote.
+// SetRows sets the stage's rows to n, the rows its statement changed.
 func (s StageSpan) SetRows(n int64) {
 	if s.s != nil {
 		s.s.rows = n

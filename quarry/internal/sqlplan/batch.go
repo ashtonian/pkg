@@ -37,10 +37,6 @@ func CompileBatch(untyped filter.Dialect, req backend.UpdateBatchRequest) (*Batc
 	if err != nil {
 		return nil, err
 	}
-	sql, err := sqlOf(req.Resource)
-	if err != nil {
-		return nil, err
-	}
 	maxParameters := req.MaxParameters
 	if maxParameters == 0 {
 		maxParameters = d.MaxParams()
@@ -67,7 +63,7 @@ func CompileBatch(untyped filter.Dialect, req backend.UpdateBatchRequest) (*Batc
 				err = fmt.Errorf("quarry: %s: one update exceeds the parameter budget", req.Resource.Table)
 				return nil, err
 			}
-			chunk, err := renderChunk(d, req, sql, compiled)
+			chunk, err := renderChunk(d, req, compiled)
 			if err != nil {
 				return nil, err
 			}
@@ -86,7 +82,7 @@ func CompileBatch(untyped filter.Dialect, req backend.UpdateBatchRequest) (*Batc
 		offset += len(item.args)
 	}
 	if len(compiled) > 0 {
-		chunk, err := renderChunk(d, req, sql, compiled)
+		chunk, err := renderChunk(d, req, compiled)
 		if err != nil {
 			return nil, err
 		}
@@ -118,7 +114,7 @@ func compileRow(d filter.Dialect, req backend.UpdateBatchRequest, row backend.Ba
 	return compiled, nil
 }
 
-func renderChunk(d filter.Dialect, req backend.UpdateBatchRequest, sql *backend.SQLResource, rows []compiledRow) (Chunk, error) {
+func renderChunk(d filter.Dialect, req backend.UpdateBatchRequest, rows []compiledRow) (Chunk, error) {
 	res := req.Resource
 	chunk := Chunk{Keys: make([]core.Key, len(rows))}
 	var currentWhere, changedWhere []string
@@ -148,14 +144,14 @@ func renderChunk(d filter.Dialect, req backend.UpdateBatchRequest, sql *backend.
 		}
 	}
 	table := d.QuoteIdent(res.Table)
-	chunk.Current.SQL = "SELECT " + sql.Projection + " FROM " + table + " WHERE " + strings.Join(currentWhere, " OR ") + " ORDER BY " + keyOrder(d, res) + d.RowLock()
+	chunk.Current.SQL = "SELECT " + res.SQL.Projection + " FROM " + table + " WHERE " + strings.Join(currentWhere, " OR ") + " ORDER BY " + keyOrder(d, res) + d.RowLock()
 	if len(assignments) != 0 {
 		clauses := make([]string, 0, len(assignments))
 		for _, column := range slices.Sorted(maps.Keys(assignments)) {
 			quoted := d.QuoteIdent(column)
 			clauses = append(clauses, quoted+" = CASE "+strings.Join(assignments[column], " ")+" ELSE "+quoted+" END")
 		}
-		chunk.Owner = &Statement{SQL: "UPDATE " + table + " SET " + strings.Join(clauses, ", ") + " WHERE " + strings.Join(changedWhere, " OR ") + " RETURNING " + sql.Projection, Args: args}
+		chunk.Owner = &Statement{SQL: "UPDATE " + table + " SET " + strings.Join(clauses, ", ") + " WHERE " + strings.Join(changedWhere, " OR ") + " RETURNING " + res.SQL.Projection, Args: args}
 	}
 	return chunk, nil
 }

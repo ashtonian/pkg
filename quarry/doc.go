@@ -28,8 +28,8 @@
 //	patched, err := products.ApplyPatch(body, existing)
 //
 // In runs a resource in a transaction the provider began (Provider.Begin)
-// or the application's own (quarrysql.Tx, quarrypgx.Tx), so quarry's writes
-// commit with the application's.
+// or the application's own (quarrysql.Tx, quarrypgx.Tx, quarrycrdb.Tx), so
+// quarry's writes commit with the application's.
 //
 // A resource composes each request it runs (the scope's floor and policy,
 // the keyset and cursor, an update's target and options) and hands it to

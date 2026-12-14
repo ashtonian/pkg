@@ -133,7 +133,7 @@ func keysWhere(d filter.Dialect, res *backend.Resource, base *filter.PolicyConst
 // resource reads it (backend.SQLResource.Terms): what a write's Lock
 // returns, which the sink scans as the keys it locked
 // (backend.LockSink.Locked).
-func keyProjection(res *backend.Resource, sql *backend.SQLResource) (string, error) {
+func keyProjection(res *backend.Resource) (string, error) {
 	terms := make([]string, len(res.Key))
 	for i, column := range res.Key {
 		at := slices.Index(res.Columns, column)
@@ -141,7 +141,7 @@ func keyProjection(res *backend.Resource, sql *backend.SQLResource) (string, err
 			err := fmt.Errorf("quarry: %s: key column %s is not a column the resource reads", res.Table, column)
 			return "", err
 		}
-		terms[i] = sql.Terms[at]
+		terms[i] = res.SQL.Terms[at]
 	}
 	joined := strings.Join(terms, ", ")
 	return joined, nil

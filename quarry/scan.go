@@ -12,7 +12,7 @@ import (
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/jsonvalue"
 	"github.com/ashtonian/pkg/quarry/core"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/jsonkeys"
 )
 
@@ -214,16 +214,16 @@ func (r *resourceCore) rowRulesOver(columns []string, opts ...ScanOption) (rowRu
 
 // rowDecodeOf is the rule for a field of type t: json when the column holds
 // JSON by declaration or by the result's own type; otherwise the driver's,
-// unless d, the provider's storage (backend.Storage), stores t's values as
-// text and the driver cannot scan into t. A nil d stores nothing as text.
-// A scan decodes such text for a timestamp, a document and an array alone,
+// unless d, the provider's dialect, stores t's values as text
+// (filter.Dialect.StoresAsText) and the driver cannot scan into t. A scan
+// decodes such text for a timestamp, a document and an array alone,
 // and refuses a storage that holds another type so, rather than hand its
 // text to a driver that cannot read it into t. A timestamp the driver scans
 // is put in UTC once the scan returns, whatever location the driver read it
 // in (pgx reads a timestamptz in the process's local zone), so every
 // provider answers the same text; the driver still scans the field itself,
 // which costs no allocation an sql.Scanner destination would.
-func rowDecodeOf(t reflect.Type, json bool, d backend.Storage) (rowDecode, error) {
+func rowDecodeOf(t reflect.Type, json bool, d filter.Dialect) (rowDecode, error) {
 	switch {
 	case json:
 		return decodeJSON, nil
@@ -231,7 +231,7 @@ func rowDecodeOf(t reflect.Type, json bool, d backend.Storage) (rowDecode, error
 		return decodeDriver, nil
 	}
 	info := core.TypeOf(t)
-	text := d != nil && d.StoresAsText(info.Type)
+	text := d.StoresAsText(info.Type)
 	switch {
 	case info.Type == core.FieldTypeTimestamp && text:
 		return decodeTimestamp, nil

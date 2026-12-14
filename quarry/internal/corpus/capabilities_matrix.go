@@ -38,11 +38,11 @@ func kindTitle(k Kind) string {
 }
 
 // CheckCapabilityMatrix holds the matrix's declaration to the code it names
-// (every field type, JSON Patch operation and operation a provider may
-// lack is a row, and every case covers declared rows), and renders it into
-// docs/capabilities.md: each cell is what its engine does with the row and
-// links every case covering it there, so a row no case covers on an
-// engine, and a renamed or moved case, fails until the guide is rewritten.
+// (every field type and JSON Patch operation is a row, and every case
+// covers declared rows), and renders it into docs/capabilities.md: each
+// cell is what its engine does with the row and links every case covering
+// it there, so a row no case covers on an engine, and a renamed or moved
+// case, fails until the guide is rewritten.
 // The corpus's TestCapabilityMatrix runs it, from the package's directory,
 // which the paths it reads are relative to; with -update it rewrites the
 // guide's tables instead of comparing them (updating).
@@ -80,18 +80,6 @@ func CheckCapabilityMatrix(t *testing.T) {
 	t.Run("each JSON Patch operation is a row", func(t *testing.T) {
 		for _, op := range patch.Ops() {
 			assert.Contains(t, rows, patchOp(op))
-		}
-	})
-
-	t.Run("each operation ProviderCapabilities calls is one row's", func(t *testing.T) {
-		calledBy := map[string]Capability{}
-		for _, row := range rows {
-			if row.needs == "" {
-				continue
-			}
-			first, called := calledBy[row.needs]
-			assert.False(t, called, "%q and %q both call %s", first, row.capability, row.needs)
-			calledBy[row.needs] = row.capability
 		}
 	})
 

@@ -303,12 +303,13 @@ func (a *resourceAPI) BuildGet(req *GetRequest, keys []Key, s Scope, opts ...Get
 	if err != nil {
 		return nil, err
 	}
-	plan, err := r.getPlan(get.composed)
+	plan, err := r.getPlan(get.composed, target.keys)
 	return plan, err
 }
 
-// getPlan compiles list, a composed get or existence check, into its plan.
-func (r *resourceCore) getPlan(list backend.ListRequest) (*GetPlan, error) {
+// getPlan compiles list, a composed get or existence check of keys, into
+// its plan.
+func (r *resourceCore) getPlan(list backend.ListRequest, keys []Key) (*GetPlan, error) {
 	compiled, err := sqlplan.CompileList(r.dialect, list)
 	if err != nil {
 		return nil, err
@@ -316,7 +317,7 @@ func (r *resourceCore) getPlan(list backend.ListRequest) (*GetPlan, error) {
 	rows := Statement(compiled.Page)
 	plan := &GetPlan{
 		Rows:      &rows,
-		Keys:      list.Keys,
+		Keys:      keys,
 		Include:   list.Include,
 		table:     r.table,
 		operation: list.Operation(),
@@ -534,7 +535,7 @@ func (r *resourceCore) composeGet(req *GetRequest, keys []Key, s Scope) (compose
 	if err != nil {
 		return composedGet{}, keyTarget{}, err
 	}
-	composed.Op, composed.Keys = OperationGet, target.keys
+	composed.Op = OperationGet
 	get := composedGet{composed: composed, expand: list.expand}
 	return get, target, nil
 }

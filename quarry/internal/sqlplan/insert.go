@@ -42,10 +42,6 @@ func CompileInsert(untyped filter.Dialect, req backend.InsertRequest) (*Insert, 
 	if err != nil {
 		return nil, err
 	}
-	sql, err := sqlOf(res)
-	if err != nil {
-		return nil, err
-	}
 	stamped := make([]string, len(req.Stamps))
 	exprs := make([]string, len(req.Stamps))
 	for i, stamp := range req.Stamps {
@@ -77,7 +73,7 @@ func CompileInsert(untyped filter.Dialect, req backend.InsertRequest) (*Insert, 
 	if err != nil {
 		return nil, err
 	}
-	tail += " RETURNING " + sql.Projection
+	tail += " RETURNING " + res.SQL.Projection
 	plan := &Insert{}
 	for first := 0; first < len(req.Rows); {
 		n := chunkRows(d, len(req.Columns), len(req.Rows)-first, budget, perRow)
@@ -207,10 +203,6 @@ func RereadInserted(untyped filter.Dialect, req backend.InsertRequest, owners []
 	if err != nil {
 		return nil, err
 	}
-	sql, err := sqlOf(res)
-	if err != nil {
-		return nil, err
-	}
 	keys := &filter.PolicyConstraints{Constraints: []*filter.PolicyConstraint{{Fields: res.Key, Operator: filter.OpIn, Value: owners}}}
 	admitted, err := filter.ApplyPolicyConstraints(res.Schema, req.Admit, keys)
 	if err != nil {
@@ -223,7 +215,7 @@ func RereadInserted(untyped filter.Dialect, req backend.InsertRequest, owners []
 		return nil, err
 	}
 	stmt := &Statement{
-		SQL:  "SELECT " + sql.Projection + " FROM " + d.QuoteIdent(res.Table) + " WHERE " + where,
+		SQL:  "SELECT " + res.SQL.Projection + " FROM " + d.QuoteIdent(res.Table) + " WHERE " + where,
 		Args: args,
 	}
 	return stmt, nil

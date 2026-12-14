@@ -653,8 +653,7 @@ func (a *resourceAPI) ColumnSQLType(column string) (core.SQLType, bool) {
 // them, table-qualified and quoted for the provider's dialect; a computed
 // column (ReadExpr) is read through its expression and a column with a
 // declared ColumnType as the dialect reads that type, each under the
-// column's own name, so rows scan by name. Nil on a provider that compiles
-// no SQL.
+// column's own name, so rows scan by name.
 func (a *resourceAPI) Columns() []string {
 	columns := a.core.columnTerms()
 	return columns
@@ -663,9 +662,6 @@ func (a *resourceAPI) Columns() []string {
 // columnTerms is the projection (Columns).
 func (r *resourceCore) columnTerms() []string {
 	d := r.dialect
-	if d == nil {
-		return nil
-	}
 	out := make([]string, len(r.read))
 	for i, name := range r.read {
 		stored := d.QuoteIdent(r.table) + "." + d.QuoteIdent(name)
@@ -743,12 +739,13 @@ func (r *declaration) storedTypeInfo(column string) core.TypeInfo {
 }
 
 // descriptor is the resource's descriptor (backend.Resource), with its
-// projection for a provider with a dialect.
+// projection rendered for the provider's dialect.
 func (r *resourceCore) descriptor() *backend.Resource {
 	table := make([]backend.Column, len(r.columnOrder))
 	for i, name := range r.columnOrder {
 		table[i] = backend.Column{Name: name, Type: r.storedTypeInfo(name)}
 	}
+	terms := r.columnTerms()
 	desc := &backend.Resource{
 		Table:          r.table,
 		Columns:        slices.Clone(r.read),
@@ -762,9 +759,8 @@ func (r *resourceCore) descriptor() *backend.Resource {
 		Computed:       r.readExprs != nil,
 		Unique:         r.writes.uniqueConstraints(r.deleted),
 		References:     r.references(),
+		SQL:            backend.SQLResource{Projection: strings.Join(terms, ", "), Terms: terms},
 	}
-	terms := r.columnTerms()
-	desc.SQL = &backend.SQLResource{Projection: strings.Join(terms, ", "), Terms: terms}
 	return desc
 }
 

@@ -28,11 +28,11 @@ func TestExists_SelectsTheKeysColumnsAlone(t *testing.T) {
 	p := NewProvider(backend.Provider{Name: "sqlite", Dialect: filter.SQLiteDialect{}})
 	rows, err := New[existsRow](p, "exists_rows", PrimaryKey("region", "id"), TenantColumn("tenant_id"))
 	require.NoError(t, err)
-	list, err := rows.core.composeExists(Key{"eu", "a"}, Scope{Tenant: "t1"})
+	list, target, err := rows.core.composeExists(Key{"eu", "a"}, Scope{Tenant: "t1"})
 	require.NoError(t, err)
 	assert.Equal(t, OperationExists, list.Operation())
 	assert.Equal(t, []string{"region", "id"}, list.Columns)
-	assert.Equal(t, []Key{{"eu", "a"}}, list.Keys)
+	assert.Equal(t, []Key{{"eu", "a"}}, target.keys)
 	assert.False(t, list.Lock)
 
 	compiled, err := sqlplan.CompileList(rows.core.dialect, list)
