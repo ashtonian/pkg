@@ -438,9 +438,8 @@ func (c *ComposedPatch) render(d SQLDialect, cfg *patchSQLConfig) (*PatchSQLResu
 	return patchSQLResult, nil
 }
 
-// changedSQL is the null-safe condition, one or more terms to OR, that col
-// written as w reads back other than it does: set to NULL, that col holds
-// a value.
+// changedSQL is the null-safe condition, one operand, that col written as
+// w reads back other than it does: set to NULL, that col holds a value.
 func changedSQL(d SQLDialect, col string, w columnWrite) (string, error) {
 	switch {
 	case w.members:
@@ -630,9 +629,9 @@ type SQLDialect interface {
 	// wrapping core.ErrCatalogUnchecked; any other dialect returns param.
 	AssignedParam(table, column, param string) (string, error)
 
-	// ChangedCondition is the null-safe condition, one or more terms to
-	// OR, that column, written whole, set to expr reads back other than it
-	// does; t is the column's type and declared storage as the patch's
+	// ChangedCondition is the null-safe condition, one operand a caller
+	// may AND or OR, that column, written whole, set to expr reads back
+	// other than it does; t is the column's type and declared storage as the patch's
 	// path declares them. expr is never the NULL literal. A false
 	// "changed" costs a write, a false "unchanged" drops one, so a type
 	// whose equality is coarser than what a read returns compares by that.

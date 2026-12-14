@@ -494,7 +494,7 @@ func facetValueOrder(f *FieldSchema, dialect Dialect) string {
 		valueOrder := FieldExpr(dialect, f)
 		return valueOrder
 	case core.FieldTypeDecimal:
-		valueOrder := dialect.DecimalOrder(fieldDecimal(dialect, f))
+		valueOrder := dialect.decimalOrder(fieldDecimal(dialect, f))
 		return valueOrder
 	}
 	return ""

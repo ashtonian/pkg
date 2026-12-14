@@ -26,10 +26,10 @@ func rangeBucketProjection(field *FieldSchema, ranges []FacetRange, dialect Dial
 	expr := FieldExpr(dialect, field)
 	bound := dialect.rangeBound
 	if field.DataType == core.FieldTypeDecimal {
-		expr = dialect.DecimalOrder(fieldDecimal(dialect, field))
+		expr = dialect.decimalOrder(fieldDecimal(dialect, field))
 		bound = func(v float64, ph string) (any, string, error) {
 			text, err := core.DecimalText(v)
-			decimalOrder := dialect.DecimalOrder(DecimalParam(ph))
+			decimalOrder := dialect.decimalOrder(DecimalParam(ph))
 			return text, decimalOrder, err
 		}
 	}

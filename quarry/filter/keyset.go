@@ -487,7 +487,7 @@ func keyValue(d Dialect, k CursorKey) string {
 		column := d.ReadColumn(k.sql(d), core.SQLDate)
 		return column
 	case core.FieldTypeDecimal:
-		decimalValue := d.DecimalValue(keyDecimal(d, k))
+		decimalValue := d.decimalValue(keyDecimal(d, k))
 		return decimalValue
 	}
 	sql := k.sql(d)
@@ -538,7 +538,7 @@ func valueOrder(d Dialect, k CursorKey) string {
 		order := d.CodePointOrder(keyValue(d, k))
 		return order
 	case k.DataType == core.FieldTypeDecimal:
-		order := d.DecimalOrder(keyDecimal(d, k))
+		order := d.decimalOrder(keyDecimal(d, k))
 		return order
 	case networkKey(k):
 		order := d.networkOrder(keyValue(d, k), k.DataType)
@@ -711,7 +711,7 @@ func bindSeek(d Dialect, keys []CursorKey, token *PageToken, bind func(any) stri
 		ph := bind(param)
 		switch {
 		case k.DataType == core.FieldTypeDecimal:
-			ph = d.DecimalOrder(DecimalParam(ph))
+			ph = d.decimalOrder(DecimalParam(ph))
 		case networkKey(k):
 			ph = d.networkOrder(ph, k.DataType)
 		case enumKey(k):
@@ -840,7 +840,7 @@ func (d PostgresDialect) pathNumberBound(ph string) string {
 }
 
 func pgPathNumberBound(d postgresFamily, ph string) string {
-	pathNumberBound := d.DecimalOrder(DecimalParam(ph))
+	pathNumberBound := d.decimalOrder(DecimalParam(ph))
 	return pathNumberBound
 }
 

@@ -17,7 +17,8 @@ import (
 // ChangedCondition is column IS DISTINCT FROM expr and, where a type's
 // equality is coarser than the text a read returns, their texts compared
 // under "C" collation; a document compares by its canonical jsonb text,
-// whatever its column's type, and a decimal by value alone.
+// whatever its column's type, and a decimal by value alone. It is one
+// operand, which a caller may AND or OR.
 func (PostgresDialect) ChangedCondition(column, expr string, t core.TypeInfo) (string, error) {
 	changedCondition, err := pgChangedCondition(column, expr, t)
 	return changedCondition, err
@@ -43,8 +44,9 @@ func pgChangedCondition(column, expr string, t core.TypeInfo) (string, error) {
 	// is the value. The equality goes first because PostgreSQL types a
 	// placeholder at its first use and the WHERE precedes the SET clause: it
 	// types the placeholder as the column (an enum, a domain), where a first
-	// use as text would not.
-	changedCondition := column + " IS DISTINCT FROM " + expr + " OR " + column + `::text COLLATE "C" IS DISTINCT FROM (` + expr + ")::text"
+	// use as text would not. Parenthesized, the OR stays one operand when a
+	// caller ANDs it beside a tenant predicate.
+	changedCondition := "(" + column + " IS DISTINCT FROM " + expr + " OR " + column + `::text COLLATE "C" IS DISTINCT FROM (` + expr + ")::text)"
 	return changedCondition, nil
 }
 

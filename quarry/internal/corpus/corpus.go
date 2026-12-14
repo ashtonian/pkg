@@ -293,6 +293,8 @@ func sqlCases() []sqlCase {
 
 		{name: "QuoteLiteral_ReadsAsItself", run: quoteLiteralReadsAsItself},
 
+		{name: "ChangedCondition_StaysInTheTenant", run: changedConditionStaysInTheTenant},
+
 		{name: "PatternLength_AtTheBound", covers: []Capability{filterOn(core.FieldTypeString), Search}, run: patternLengthAtTheBound},
 		{name: "PatternLength_AtTheConfiguredMaximum", only: []Kind{SQLite}, run: patternLengthAtTheConfiguredMaximum},
 
