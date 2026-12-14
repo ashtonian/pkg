@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -157,28 +158,35 @@ func TestRequestLog_SchemaRoutesLogAtTrace(t *testing.T) {
 	assert.Equal(t, schemasRoute, entries[0]["route"])
 }
 
-// testSettings are the defaults with addr.
-func testSettings(t *testing.T, addr string) *serverSettings {
+// testSettings are the defaults.
+func testSettings(t *testing.T) *serverSettings {
 	t.Helper()
-	settings, err := settingsFrom(t, "--addr", addr)
+	settings, err := settingsFrom(t)
 	require.NoError(t, err)
 	return settings
 }
 
-// The server logs the address it bound, after binding it, serves there,
-// and once its context ends releases the signals, logs its shutdown and
-// returns.
+// The server logs each endpoint's address once it has bound them all,
+// serves each one's handler there, and once its context ends releases the
+// signals, logs its shutdown and returns.
 func TestServe_ListensThenShutsDown(t *testing.T) {
 	out, in := io.Pipe()
 	log := newLogger(in, slog.LevelInfo)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	stopped := make(chan struct{})
-	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	settings := testSettings(t, "127.0.0.1:0")
+	answering := func(status int) http.Handler {
+		h := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(status) })
+		return h
+	}
+	endpoints := []endpoint{
+		{name: endpointAPI, addr: "127.0.0.1:0", handler: answering(http.StatusNoContent)},
+		{name: endpointMetrics, addr: "127.0.0.1:0", handler: answering(http.StatusAccepted)},
+	}
+	settings := testSettings(t)
 	served := make(chan error, 1)
 	go func() {
-		served <- serve(ctx, func() { close(stopped) }, settings, handler, log)
+		served <- serve(ctx, func() { close(stopped) }, settings, log, endpoints...)
 		assert.NoError(t, in.Close())
 	}()
 	lines := bufio.NewScanner(out)
@@ -189,19 +197,25 @@ func TestServe_ListensThenShutsDown(t *testing.T) {
 		return entry
 	}
 
-	listening := next()
-	assert.Equal(t, "listening", listening["msg"])
-	addr, ok := listening["addr"].(string)
-	require.True(t, ok)
-	_, port, err := net.SplitHostPort(addr)
-	require.NoError(t, err)
-	assert.NotEqual(t, "0", port, "the entry names the port bound")
-	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/", nil)
-	require.NoError(t, err)
-	res, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
-	require.NoError(t, res.Body.Close())
-	assert.Equal(t, http.StatusNoContent, res.StatusCode)
+	for _, want := range []struct {
+		endpoint string
+		status   int
+	}{{endpointAPI, http.StatusNoContent}, {endpointMetrics, http.StatusAccepted}} {
+		listening := next()
+		assert.Equal(t, "listening", listening["msg"])
+		assert.Equal(t, want.endpoint, listening["endpoint"])
+		addr, ok := listening["addr"].(string)
+		require.True(t, ok)
+		_, port, err := net.SplitHostPort(addr)
+		require.NoError(t, err)
+		assert.NotEqual(t, "0", port, "the entry names the port bound")
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+addr+"/", nil)
+		require.NoError(t, err)
+		res, err := http.DefaultClient.Do(req)
+		require.NoError(t, err)
+		require.NoError(t, res.Body.Close())
+		assert.Equal(t, want.status, res.StatusCode, want.endpoint)
+	}
 
 	cancel()
 	assert.Equal(t, "shutting down", next()["msg"])
@@ -209,24 +223,62 @@ func TestServe_ListensThenShutsDown(t *testing.T) {
 	require.NoError(t, <-served)
 }
 
-// An address it cannot bind fails the server before it says it listens.
+// freeAddr is a loopback address nothing listens on.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := ln.Addr().String()
+	require.NoError(t, ln.Close())
+	return addr
+}
+
+// An address it cannot bind, the API's or the metrics', fails the server
+// before it says it listens on either, and releases the one it bound.
 func TestServe_AnAddressInUseIsNoListening(t *testing.T) {
 	var lc net.ListenConfig
 	taken, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, taken.Close()) }()
-	var logs bytes.Buffer
-	err = serve(t.Context(), func() {}, testSettings(t, taken.Addr().String()), http.NotFoundHandler(), newLogger(&logs, slog.LevelInfo))
-	require.ErrorContains(t, err, "listening on "+taken.Addr().String())
-	assert.Empty(t, logs.String())
+	inUse := taken.Addr().String()
+	for _, tt := range []struct {
+		name  string
+		taken int // the endpoint whose address is in use
+	}{
+		{"the API's", 0},
+		{"the metrics'", 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			addrs := []string{freeAddr(t), freeAddr(t)}
+			addrs[tt.taken] = inUse
+			endpoints := []endpoint{
+				{name: endpointAPI, addr: addrs[0], handler: http.NotFoundHandler()},
+				{name: endpointMetrics, addr: addrs[1], handler: http.NotFoundHandler()},
+			}
+			var logs bytes.Buffer
+			err := serve(t.Context(), func() {}, testSettings(t), newLogger(&logs, slog.LevelInfo), endpoints...)
+			require.ErrorContains(t, err, "listening on "+inUse)
+			assert.Empty(t, logs.String())
+			for i, addr := range addrs {
+				if i == tt.taken {
+					continue
+				}
+				rebound, err := lc.Listen(t.Context(), "tcp", addr)
+				require.NoError(t, err, "%s is released", addr)
+				assert.NoError(t, rebound.Close())
+			}
+		})
+	}
 }
 
 // A failure no route codes is answered by what the database said of the
 // request's transaction, whatever the request's context says: an abort to
 // keep transactions serializable kept nothing, so it may be sent again
 // (503 with Retry-After, WARN); an unanswered COMMIT may have been applied
-// (500 of its own code, ERROR), and is logged even when its settle outran
-// the request's deadline or its client left. Only then does the context
+// (500 of its own code, ERROR). Each verdict is counted, and logged even
+// when an unanswered COMMIT's settle outran the request's deadline or the
+// client left. Only then does the context
 // decide: a deadline that passed is 504, a client that left gets no
 // answer. Anything else is a server fault. No answer carries the cause's
 // text.
@@ -253,26 +305,36 @@ func TestServer_FailAnswersTheDatabasesVerdict(t *testing.T) {
 		code       string
 		retryAfter string
 		level, msg string
+		verdict    string // the verdict counted; none when empty
 	}{
-		{"serialization", live, serialization, http.StatusServiceUnavailable, codeSerialization, serializationRetryAfter, "WARN", "transaction aborted to keep transactions serializable"},
-		{"commit unknown", live, commitUnknown, http.StatusInternalServerError, codeCommitUnknown, "", "ERROR", "commit outcome unknown"},
-		{"server fault", live, fault, http.StatusInternalServerError, codeInternal, "", "ERROR", "request failed"},
-		{"serialization past the deadline", expired, serialization, http.StatusServiceUnavailable, codeSerialization, serializationRetryAfter, "WARN", "transaction aborted to keep transactions serializable"},
-		{"commit unknown past the deadline", expired, commitUnknown, http.StatusInternalServerError, codeCommitUnknown, "", "ERROR", "commit outcome unknown"},
-		{"server fault past the deadline", expired, fault, http.StatusGatewayTimeout, codeTimeout, "", "WARN", "request deadline exceeded"},
-		{"serialization after the client left", left, serialization, 0, "", "", "WARN", "transaction aborted to keep transactions serializable"},
-		{"commit unknown after the client left", left, commitUnknown, 0, "", "", "ERROR", "commit outcome unknown"},
-		{"server fault after the client left", left, fault, 0, "", "", "DEBUG", "request cancelled"},
+		{"serialization", live, serialization, http.StatusServiceUnavailable, codeSerialization, serializationRetryAfter, "WARN", "transaction aborted to keep transactions serializable", verdictSerialization},
+		{"commit unknown", live, commitUnknown, http.StatusInternalServerError, codeCommitUnknown, "", "ERROR", "commit outcome unknown", verdictCommitUnknown},
+		{"server fault", live, fault, http.StatusInternalServerError, codeInternal, "", "ERROR", "request failed", ""},
+		{"serialization past the deadline", expired, serialization, http.StatusServiceUnavailable, codeSerialization, serializationRetryAfter, "WARN", "transaction aborted to keep transactions serializable", verdictSerialization},
+		{"commit unknown past the deadline", expired, commitUnknown, http.StatusInternalServerError, codeCommitUnknown, "", "ERROR", "commit outcome unknown", verdictCommitUnknown},
+		{"server fault past the deadline", expired, fault, http.StatusGatewayTimeout, codeTimeout, "", "WARN", "request deadline exceeded", ""},
+		{"serialization after the client left", left, serialization, 0, "", "", "WARN", "transaction aborted to keep transactions serializable", verdictSerialization},
+		{"commit unknown after the client left", left, commitUnknown, 0, "", "", "ERROR", "commit outcome unknown", verdictCommitUnknown},
+		{"server fault after the client left", left, fault, 0, "", "", "DEBUG", "request cancelled", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var logs bytes.Buffer
-			s := &server{log: newLogger(&logs, slog.LevelDebug)}
+			m, _ := testMetrics(t)
+			s := &server{log: newLogger(&logs, slog.LevelDebug), metrics: m}
 			binding, err := quarryhttp.New(quarryhttp.WithErrorHandler(s.fail))
 			require.NoError(t, err)
 			s.binding = binding
 			rec := httptest.NewRecorder()
 			ctx := tc.ctx(t.Context())
 			s.fail(rec, httptest.NewRequestWithContext(ctx, http.MethodPatch, "/api/products/p03", nil), tc.err)
+			for _, verdict := range []string{verdictSerialization, verdictCommitUnknown} {
+				want := 0.0
+				if verdict == tc.verdict {
+					want = 1
+				}
+				counted := testutil.ToFloat64(m.verdicts.WithLabelValues(verdict))
+				assert.InDelta(t, want, counted, 0, verdict)
+			}
 			entries := logEntries(t, &logs)
 			require.Len(t, entries, 1)
 			assert.Equal(t, tc.level, entries[0]["level"])

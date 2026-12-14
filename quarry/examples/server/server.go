@@ -64,6 +64,8 @@ type server struct {
 	requestTimeout time.Duration
 	// binding sends every answer, the example's own included.
 	binding *quarryhttp.Binding
+	// metrics count the database verdicts fail answers.
+	metrics *metrics
 }
 
 // Schema discovery's routes, the OpenAPI document's and the readiness
@@ -85,10 +87,14 @@ const bearerScheme = "bearer"
 // newServer serves the routes on cat, resources of db's provider, to the
 // requests whose bearer token tokens verifies, each request under
 // requestTimeout and logged once; newRequestID mints the ID of a request
-// that arrives without one.
-func newServer(db database, cat catalog, tokens *tokens, log *slog.Logger, requestTimeout time.Duration, newRequestID func() string) (http.Handler, error) {
+// that arrives without one, and m counts the database's verdicts.
+func newServer(db database, cat catalog, tokens *tokens, log *slog.Logger, requestTimeout time.Duration, newRequestID func() string, m *metrics) (http.Handler, error) {
 	if requestTimeout <= 0 {
 		err := errors.New("request timeout must be positive")
+		return nil, err
+	}
+	if m == nil {
+		err := errors.New("metrics are required")
 		return nil, err
 	}
 	// Suppliers are served for schema discovery alone: a client reads the
@@ -106,7 +112,7 @@ func newServer(db database, cat catalog, tokens *tokens, log *slog.Logger, reque
 	if err != nil {
 		return nil, err
 	}
-	s := &server{db: db, tokens: tokens, policies: policies, log: log, requestTimeout: requestTimeout}
+	s := &server{db: db, tokens: tokens, policies: policies, log: log, requestTimeout: requestTimeout, metrics: m}
 	// Answers are JSON, or MessagePack where Accept prefers it, and a body
 	// may arrive in either: httpx's codec carries the JSON data model.
 	s.binding, err = quarryhttp.New(quarryhttp.WithCodec(msgpack.Codec), quarryhttp.WithErrorHandler(s.fail), quarryhttp.WithReporter(s.responseFailed))
@@ -336,7 +342,8 @@ type readyAnswer struct {
 // the request again: a 500 of its own code, logged at ERROR. A transaction
 // the database aborted to keep transactions serializable kept nothing and
 // may succeed if sent again: 503 with Retry-After, logged at WARN. Either
-// is logged whether or not the client is still there to answer.
+// is logged and counted whether or not the client is still there to
+// answer.
 //
 // Then the context: a request that ran out of time is 504, and one whose
 // client left gets no answer, since no one reads it; neither is a server
@@ -351,12 +358,14 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	}
 	switch {
 	case errors.Is(err, quarry.ErrCommitUnknown):
+		s.metrics.verdict(verdictCommitUnknown)
 		s.log.ErrorContext(ctx, "commit outcome unknown", attrs...)
 		if clientLeft {
 			return
 		}
 		s.send(w, r, http.StatusInternalServerError, client.Error{Code: codeCommitUnknown, Message: "the database did not answer the commit, which may have been applied; read before sending the request again"})
 	case errors.Is(err, quarry.ErrSerialization):
+		s.metrics.verdict(verdictSerialization)
 		s.log.WarnContext(ctx, "transaction aborted to keep transactions serializable", attrs...)
 		if clientLeft {
 			return

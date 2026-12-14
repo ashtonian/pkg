@@ -170,7 +170,7 @@ func (b backend) server(t *testing.T) *apiServer {
 // ends; closing it sooner is harmless, as Close may be called again.
 func openAt(t *testing.T, cfg dbSettings) *store {
 	t.Helper()
-	db, err := openDB(t.Context(), cfg, testClock)
+	db, err := openDB(t.Context(), cfg, testClock, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, db.Close()) })
 	return db
@@ -180,7 +180,7 @@ func openAt(t *testing.T, cfg dbSettings) *store {
 // with the test key on the test clock.
 func serverOn(t *testing.T, db *store) *apiServer {
 	t.Helper()
-	h, err := newServer(db, db.catalog, testTokens(t), slog.New(slog.DiscardHandler), 5*time.Second, rand.Text)
+	h, err := newServer(db, db.catalog, testTokens(t), slog.New(slog.DiscardHandler), 5*time.Second, rand.Text, testMetricsOnly(t))
 	require.NoError(t, err)
 	srv := httptest.NewServer(h)
 	t.Cleanup(srv.Close)
@@ -294,7 +294,7 @@ func TestServer_ReadinessFollowsTheDatabase(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		db := b.open(t)
 		var logs strings.Builder
-		h, err := newServer(db, db.catalog, testTokens(t), newLogger(&logs, slog.LevelDebug), 5*time.Second, rand.Text)
+		h, err := newServer(db, db.catalog, testTokens(t), newLogger(&logs, slog.LevelDebug), 5*time.Second, rand.Text, testMetricsOnly(t))
 		require.NoError(t, err)
 		probe := func() (int, map[string]any) {
 			rec := httptest.NewRecorder()
@@ -319,8 +319,9 @@ func TestServer_ReadinessFollowsTheDatabase(t *testing.T) {
 }
 
 // run opens the database the db settings name, serves on it to the
-// holders of tokens its token command prints, and closes the database once
-// the drain ends: with no settings but the address and the signing key, on
+// holders of tokens its token command prints, serves the stages its
+// requests ran on the metrics endpoint, and closes the database once the
+// drain ends: with no settings but the address and the signing key, on
 // in-memory SQLite; with the environment's db settings, on the provider
 // they name.
 func TestRun_ServesOnTheConfiguredDatabase(t *testing.T) {
@@ -347,6 +348,15 @@ func TestRun_ServesOnTheConfiguredDatabase(t *testing.T) {
 		assert.Equal(t, int64(3), *p.PageInfo.TotalCount)
 		var ready map[string]any
 		assert.Equal(t, http.StatusOK, get("/readyz", &ready))
+		scrape, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+srv.metricsAddr+"/metrics", nil)
+		require.NoError(t, err)
+		res, err := http.DefaultClient.Do(scrape)
+		require.NoError(t, err)
+		metricsText, err := io.ReadAll(res.Body)
+		require.NoError(t, err)
+		require.NoError(t, res.Body.Close())
+		assert.Equal(t, http.StatusOK, res.StatusCode)
+		assert.Contains(t, string(metricsText), `quarry_example_stage_duration_seconds_count{operation="list",outcome="ok",pool="writer",stage="page"}`)
 		srv.stop(t)
 	})
 }
@@ -354,6 +364,8 @@ func TestRun_ServesOnTheConfiguredDatabase(t *testing.T) {
 // running is the server run serves in the background of a test.
 type running struct {
 	addr string
+	// metricsAddr is the metrics endpoint's address.
+	metricsAddr string
 	// opened is the provider its database opened entry names.
 	opened  string
 	entries chan map[string]any
@@ -363,10 +375,13 @@ type running struct {
 
 // serveRun runs the serve command args name, as the binary does, on the
 // database cfg names, which it hands to run through the environment as an
-// operator would, and returns once the server listens. The test's
-// QUARRY_SERVER_AUTH_SIGNING_KEY, if set, is the server's.
+// operator would, and returns once the server listens. Its metrics
+// endpoint listens on a port the system picks, so the test takes no fixed
+// port. The test's QUARRY_SERVER_AUTH_SIGNING_KEY, if set, is the
+// server's.
 func serveRun(t *testing.T, cfg dbSettings, args ...string) *running {
 	t.Helper()
+	t.Setenv("QUARRY_SERVER_METRICS_ADDR", "127.0.0.1:0")
 	t.Setenv("QUARRY_SERVER_DB_PROVIDER", cfg.Provider)
 	switch cfg.Provider {
 	case "postgres":
@@ -397,9 +412,18 @@ func serveRun(t *testing.T, cfg dbSettings, args ...string) *running {
 	}()
 	opened := r.until(t, "database opened")
 	r.opened, _ = opened["provider"].(string)
-	addr, ok := r.until(t, "listening")["addr"].(string)
-	require.True(t, ok)
-	r.addr = addr
+	listening := map[string]string{}
+	for range 2 {
+		entry := r.until(t, "listening")
+		endpoint, _ := entry["endpoint"].(string)
+		addr, ok := entry["addr"].(string)
+		require.True(t, ok)
+		listening[endpoint] = addr
+	}
+	r.addr = listening[endpointAPI]
+	r.metricsAddr = listening[endpointMetrics]
+	require.NotEmpty(t, r.addr)
+	require.NotEmpty(t, r.metricsAddr)
 	return r
 }
 

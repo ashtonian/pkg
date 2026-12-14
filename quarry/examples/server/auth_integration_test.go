@@ -183,7 +183,7 @@ func TestAuth_TheRequestLogNamesThePrincipal(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		db := b.open(t)
 		var logs bytes.Buffer
-		h, err := newServer(db, db.catalog, testTokens(t), newLogger(&logs, slog.LevelDebug), 5*time.Second, rand.Text)
+		h, err := newServer(db, db.catalog, testTokens(t), newLogger(&logs, slog.LevelDebug), 5*time.Second, rand.Text, testMetricsOnly(t))
 		require.NoError(t, err)
 		serve := func(principal *principal) map[string]any {
 			t.Helper()

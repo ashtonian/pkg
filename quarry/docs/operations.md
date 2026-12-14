@@ -263,6 +263,8 @@ func (o stageTimer) StageEnd(ctx context.Context, s quarry.Stage, end quarry.Sta
 }
 ```
 
+[The example server](../examples/server/README.md#metrics) wires such an observer, with its pools' statistics beside it, and serves them on `GET /metrics`: what to read for pool saturation on each provider is there.
+
 A plan describes itself for a log line or a trace attribute without its SQL or its values (a list's `count` after its `estimate` is described whether it runs or not): `ListPlan.Describe`, `UpdatePlan.Describe`, `UpdateBatchPlan.Describe` and `DeletePlan.Describe` return a `quarry.PlanDescription`, its operation, its `Table` (as a `Stage` names it) and its stages in the order the provider runs them, each a `StageDescription` (`Name`, `Relation`, `Params`) as the observer sees it. An include, a relation change and a reread are compiled once the owners' keys are known, so a plan names each once, without parameters. The SQL is left out because it inlines numbers taken from the request, such as a page's `LIMIT`.
 
 <!-- output of ExampleListPlan_Describe -->
