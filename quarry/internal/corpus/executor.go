@@ -472,6 +472,33 @@ func runExecutorContract(t *testing.T, b sqlBackend) {
 		assert.Equal(t, "one", failing.name(t))
 	})
 
+	// A statement the database refuses as it prepares it, on a table dropped
+	// since the check, fails before any of the write runs. On PostgreSQL and
+	// CockroachDB the refusal aborts the transaction, which only a savepoint
+	// the database took before preparing it recovers: pgx prepares a batch's
+	// new statements in a round trip ahead of running any of them.
+	t.Run("in the caller's transaction a statement the database refuses to prepare leaves it usable", func(t *testing.T) {
+		r, db := setup(t)
+		missing := quarry.MustNew[execMissing](r.Provider(), "exec_missing", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
+		rename, err := missing.ParseMergePatch([]byte(`{"name":"x"}`))
+		require.NoError(t, err)
+		droppedAfterCheck(t, b, r.Provider(), db)
+		callerTx(t, b, db, func(tx *quarry.Tx, x inTx) {
+			assert.Equal(t, []string{"e2"}, x.set("exec_items", "name", "e2", "by the application"))
+			scopedMissing, err := missing.In(tx)
+			require.NoError(t, err)
+			_, err = scopedMissing.Update(t.Context(), rename, quarry.ByID("e1"), execScope())
+			assert.Equal(t, "owner", statementOf(t, err))
+			scoped, err := r.In(tx)
+			require.NoError(t, err)
+			_, err = update(t.Context(), t, scoped, `{"name":"renamed"}`, quarry.ByID("e1"))
+			require.NoError(t, err, "the transaction survives the refused statement")
+			require.NoError(t, tx.Commit(t.Context()))
+		})
+		assert.Equal(t, "renamed", stored(t, r, db, "e1").Name)
+		assert.Equal(t, "by the application", stored(t, r, db, "e2").Name, "the caller's own write before the failure is kept")
+	})
+
 	t.Run("in the caller's transaction an update commits with the caller's own statements", func(t *testing.T) {
 		r, db := setup(t)
 		callerTx(t, b, db, func(tx *quarry.Tx, x inTx) {
