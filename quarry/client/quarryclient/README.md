@@ -246,7 +246,7 @@ The SDK takes the `Config` and `*http.Client` from its caller, so the applicatio
 ## External dependencies
 
 - [`github.com/ashtonian/pkg/quarry/client`](../README.md), at this module's version: the request builders and answer types. The two release together, and release-please moves the requirement as it releases them.
-- [`github.com/ashtonian/pkg/httpx`](../../../httpx/README.md) v0.6.0: bounded body reads (`httpx.ReadAtMost`, `httpx.DrainAndClose`), the replay declaration of the list POST (`httpx.WithReplaySafe`), and the transports the caller builds its `*http.Client` with; through it `github.com/sony/gobreaker/v2` and `golang.org/x/time`.
+- [`github.com/ashtonian/pkg/httpx`](../../../httpx/README.md) v0.7.0: bounded body reads (`httpx.ReadAtMost`, `httpx.DrainAndClose`), the replay declaration of the list POST (`httpx.WithReplaySafe`), and the transports the caller builds its `*http.Client` with; through it `github.com/sony/gobreaker/v2` and `golang.org/x/time`.
 
 httpx is required at its released version, not the working tree: inside the repository's Go workspace the build uses the workspace's copy, and the release check builds the module against the released one, so a use of an httpx API not yet released fails there. The release check archives `quarry/client` from the working tree beside this module, as the two are released. The tests use the standard library alone, since a test dependency would be listed in every consumer's module graph.
 
