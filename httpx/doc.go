@@ -44,7 +44,8 @@
 //
 // [RetryTransport] defaults to three total attempts with exponential backoff,
 // jitter and Retry-After handling, subject to the request's deadline. Retry
-// requires an idempotent method, an Idempotency-Key, or explicit
+// requires an idempotent method, an Idempotency-Key, a request context
+// declared replay-safe ([WithReplaySafe]), or explicit
 // [WithRetryNonIdempotent] permission, plus a replayable body. The server must
 // implement deduplication for an idempotency key to make writes safe.
 // Unknown streams are recorded as sent, within a bound, rather than buffered

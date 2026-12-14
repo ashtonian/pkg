@@ -25,12 +25,44 @@ const DefaultMaxReplayBytes int64 = 1 << 20
 // for that key; setting it alone does not make a write safe.
 const IdempotencyKeyHeader = "Idempotency-Key"
 
+// replaySafeKey is the context key of WithReplaySafe's declaration.
+type replaySafeKey struct{}
+
+// WithReplaySafe returns a copy of ctx declaring that a request made with it
+// may be sent more than once: RetryTransport replays it on a retryable
+// failure whatever its method, as it replays an idempotent one. Declare it
+// for a request whose repetition the server makes harmless, such as a read
+// sent as a POST because its criteria do not fit in a URL. It deduplicates
+// nothing: a write it declares runs once per attempt. The declaration holds
+// for every request made with ctx or a context derived from it, so derive
+// it for the one request; a token refresh the request starts
+// (RefreshingTokenSource) is a request of its own and does not inherit it.
+func WithReplaySafe(ctx context.Context) context.Context {
+	declared := context.WithValue(ctx, replaySafeKey{}, true)
+	return declared
+}
+
+// declaredReplaySafe reports whether ctx carries WithReplaySafe's
+// declaration.
+func declaredReplaySafe(ctx context.Context) bool {
+	declared, _ := ctx.Value(replaySafeKey{}).(bool)
+	return declared
+}
+
+// withoutReplaySafe is ctx without WithReplaySafe's declaration, for a
+// request that work on behalf of another starts.
+func withoutReplaySafe(ctx context.Context) context.Context {
+	undeclared := context.WithValue(ctx, replaySafeKey{}, false)
+	return undeclared
+}
+
 // RetryTransport implements exponential backoff with jitter.
 //
 // A request is eligible for replay when its
 // method is idempotent (RFC 9110 §9.2.2: GET, HEAD, OPTIONS, TRACE, PUT,
-// DELETE), it carries an Idempotency-Key header, or the transport was built
-// with WithRetryNonIdempotent. The application must ensure the server makes
+// DELETE), it carries an Idempotency-Key header, its context declares it
+// replay-safe (WithReplaySafe), or the transport was built with
+// WithRetryNonIdempotent. The application must ensure the server makes
 // replay safe; this transport cannot deduplicate writes. Retried attempts
 // clone the request metadata, but still consume and close request bodies.
 type RetryTransport struct {
@@ -254,7 +286,7 @@ func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 
 // replaySafe reports whether req may be sent more than once.
 func (t *RetryTransport) replaySafe(req *http.Request) bool {
-	replaySafe := t.nonIdempotent || isIdempotent(req.Method) || req.Header.Get(IdempotencyKeyHeader) != ""
+	replaySafe := t.nonIdempotent || isIdempotent(req.Method) || req.Header.Get(IdempotencyKeyHeader) != "" || declaredReplaySafe(req.Context())
 	return replaySafe
 }
 

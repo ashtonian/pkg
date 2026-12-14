@@ -165,7 +165,10 @@ func (s *RefreshingTokenSource) get(ctx context.Context, stale string, force boo
 			}
 		}
 		if f == nil {
-			refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.timeout)
+			// The refresh is a request of its own, not the one waiting on it,
+			// so it keeps ctx's values but not its replay declaration.
+			detached := withoutReplaySafe(context.WithoutCancel(ctx))
+			refreshCtx, cancel := context.WithTimeout(detached, s.timeout)
 			f = &tokenFlight{done: make(chan struct{}), cancel: cancel}
 			s.flight = f
 			go s.run(refreshCtx, f)
