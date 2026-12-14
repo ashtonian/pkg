@@ -7,7 +7,7 @@
  */
 
 import { Code } from "./core/codes.js";
-import { ApiError, type Payload, ResponseError, SchemaResourceError, SchemaValidationError, SchemaVersionError } from "./core/errors.js";
+import { ApiError, type Payload, ResponseError, ResponseTooLargeError, SchemaResourceError, SchemaValidationError, SchemaVersionError } from "./core/errors.js";
 import { encodeJSON, type JSONText } from "./core/json.js";
 import { hasProblemMembers, isProblemMediaType, isRecord, PROBLEM_MEDIA_TYPE, type Problem, readProblem } from "./core/problem.js";
 import type { CreateRequestOptions, ErrorBody, KeyValue, ListRequestOptions, RequestOptions, ResourceKey, ResourceSendOptions, SendOptions, WriteRequestOptions } from "./core/types.js";
@@ -372,14 +372,43 @@ function problemBody(problem: Problem, fallbackMessage: string): ErrorBody {
   return { code, message: problem.detail || problem.title || fallbackMessage };
 }
 
+// readText is res's body decoded as UTF-8, as Response.text() decodes it,
+// read up to limit bytes, or undefined past them: the rest is cancelled, so
+// a body larger than the client reads holds neither memory nor the
+// connection (Go httpx.ReadAtMost).
+async function readText(res: Response, limit: number): Promise<string | undefined> {
+  if (res.body === null) return "";
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let read = 0;
+  let text = "";
+  for (;;) {
+    const chunk = await reader.read();
+    if (chunk.done) break;
+    read += chunk.value.byteLength;
+    if (read > limit) {
+      await reader.cancel().catch(() => undefined);
+      return undefined;
+    }
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
 // A body in quarry's shape keeps its own code, message and details, and is
 // also read as a problem when it is one. A body in neither shape (a proxy's
-// HTML error page, an empty body, unrelated JSON) keeps only the status.
-async function readApiError(res: Response): Promise<ApiError> {
+// HTML error page, an empty body, unrelated JSON) keeps only the status, as
+// does one past limit, which is the error's cause.
+async function readApiError(res: Response, url: string, limit: number): Promise<ApiError> {
   const statusMessage = res.statusText || `HTTP ${String(res.status)}`;
+  const text = await readText(res, limit);
+  if (text === undefined) {
+    const cause = new ResponseTooLargeError(res.status, url, limit);
+    return new ApiError(res.status, { code: "", message: statusMessage }, undefined, { cause });
+  }
   let doc: unknown;
   try {
-    doc = JSON.parse(await res.text());
+    doc = JSON.parse(text);
   } catch {
     doc = undefined;
   }
@@ -556,14 +585,18 @@ const schemaListShape: Shape = (doc) =>
     ? undefined
     : "the schema list has no schemas array of schema documents";
 
-// A 2xx is read as text once, so a body that is empty, not JSON or not of
-// the answer's shape is a ResponseError carrying the status, never a bare
-// SyntaxError or a TypeError where a caller reads a member.
-async function parseResponse<R>(res: Response, url: string, shape?: Shape): Promise<R> {
+// A 2xx is read as text once, up to limit bytes, so a body that is past
+// them, empty, not JSON or not of the answer's shape is a ResponseError
+// carrying the status, never a bare SyntaxError or a TypeError where a
+// caller reads a member.
+async function parseResponse<R>(res: Response, url: string, limit: number, shape?: Shape): Promise<R> {
   if (!res.ok) {
-    throw await readApiError(res);
+    throw await readApiError(res, url, limit);
   }
-  const text = await res.text();
+  const text = await readText(res, limit);
+  if (text === undefined) {
+    throw new ResponseTooLargeError(res.status, url, limit);
+  }
   if (text.trim() === "") {
     throw new ResponseError(res.status, url, "the response has no body");
   }
@@ -584,9 +617,9 @@ async function parseResponse<R>(res: Response, url: string, shape?: Shape): Prom
 // cancelled rather than left unread, which would hold the connection until
 // the response is collected; the status is the answer, so a body the call
 // never reads cannot fail it.
-async function discardResponse(res: Response): Promise<void> {
+async function discardResponse(res: Response, url: string, limit: number): Promise<void> {
   if (!res.ok) {
-    throw await readApiError(res);
+    throw await readApiError(res, url, limit);
   }
   await res.body?.cancel().catch(() => undefined);
 }
@@ -594,6 +627,9 @@ async function discardResponse(res: Response): Promise<void> {
 const MAX_TIMEOUT_MS = 2 ** 32 - 1;
 
 const DEFAULT_SCHEMA_MAX_AGE_MS = 60_000;
+
+// Go quarryclient's max_response_bytes default (httpx.DefaultMaxResponseBytes).
+const DEFAULT_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 
 // Two documents of one revision are one document; one without a revision
 // is never the same as another.
@@ -649,6 +685,13 @@ export interface ClientConfig {
    *  one's `revision` keeps the cached object, and with it the validator
    *  built from it. */
   schemaMaxAge?: number;
+  /** The most bytes of a response body the client reads, a positive
+   *  integer; defaults to 10485760 (10 MiB), as Go quarryclient's
+   *  `max_response_bytes`. A 2xx body past it is a
+   *  {@link ResponseTooLargeError}; a refused request's is read as no body,
+   *  the {@link ApiError} carrying its status and that error as its
+   *  `cause`. The client reads no more of such a body and cancels it. */
+  maxResponseBytes?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -907,6 +950,7 @@ export function createClient(cfg: ClientConfig): Client {
   const timeoutMs = cfg.timeout ?? 30_000;
   const maxURLLength = cfg.maxURLLength;
   const schemaMaxAge = cfg.schemaMaxAge ?? DEFAULT_SCHEMA_MAX_AGE_MS;
+  const maxResponseBytes = cfg.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
   // AbortSignal.timeout throws on each request for a delay outside this
   // range, and fires at once for 0: refuse both here, once.
   if (!(Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= MAX_TIMEOUT_MS)) {
@@ -921,6 +965,10 @@ export function createClient(cfg: ClientConfig): Client {
   // for on purpose.
   if (!(schemaMaxAge === Infinity || (Number.isSafeInteger(schemaMaxAge) && schemaMaxAge >= 0))) {
     throw new RangeError(`schemaMaxAge must be a non-negative integer of milliseconds or Infinity, got ${String(schemaMaxAge)}`);
+  }
+  // NaN would read no body, and Infinity none bounded.
+  if (!(Number.isSafeInteger(maxResponseBytes) && maxResponseBytes > 0)) {
+    throw new RangeError(`maxResponseBytes must be a positive integer, got ${String(maxResponseBytes)}`);
   }
 
   // Headers' set is case-insensitive, so a caller's content-type replaces
@@ -967,7 +1015,7 @@ export function createClient(cfg: ClientConfig): Client {
   // Location the body does not carry.
   async function fetchAnswer<R>(method: string, url: string, body: JSONText | undefined, reqOpts: RequestOptions | undefined, shape: Shape): Promise<Answer<R>> {
     const res = await send(method, url, body, reqOpts);
-    const doc = await parseResponse<R>(res, url, shape);
+    const doc = await parseResponse<R>(res, url, maxResponseBytes, shape);
     return { body: doc, headers: res.headers };
   }
 
@@ -978,11 +1026,11 @@ export function createClient(cfg: ClientConfig): Client {
     const body = opts.body === undefined ? undefined : encodeJSON(opts.body, "request body");
     const res = await send(method, target, body, reqOpts);
     if (opts.response === "none") {
-      await discardResponse(res);
+      await discardResponse(res, target, maxResponseBytes);
       // SendOptions takes "none" only for an R that undefined is.
       return undefined as R;
     }
-    return parseResponse<R>(res, target);
+    return parseResponse<R>(res, target, maxResponseBytes);
   }
 
   function schemaURL(name: string): string {

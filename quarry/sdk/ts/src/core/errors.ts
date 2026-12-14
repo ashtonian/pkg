@@ -17,8 +17,10 @@ export class ApiError extends Error {
   /** The entries of the problem's `errors` extension; empty otherwise. */
   readonly errors: readonly FieldError[];
 
-  constructor(status: number, body: ErrorBody, problem?: Problem) {
-    super(body.message);
+  /** `options.cause` is why the body was not read, as for a refused
+   *  request's body past `maxResponseBytes` ({@link ResponseTooLargeError}). */
+  constructor(status: number, body: ErrorBody, problem?: Problem, options?: ErrorOptions) {
+    super(body.message, options);
     this.name = "ApiError";
     this.status = status;
     this.code = body.code;
@@ -40,6 +42,23 @@ export class ResponseError extends ApiError {
     super(status, { code: "", message: `HTTP ${String(status)} from ${url}: ${reason}` });
     this.name = "ResponseError";
     this.url = url;
+  }
+}
+
+/**
+ * A response whose body is past the client's `maxResponseBytes`: the client
+ * read no more of it and cancelled the rest. A 2xx's is thrown; a refused
+ * request's is the cause of the {@link ApiError} it is, which then carries
+ * its status alone.
+ */
+export class ResponseTooLargeError extends ResponseError {
+  /** The bound, in bytes. */
+  readonly limit: number;
+
+  constructor(status: number, url: string, limit: number) {
+    super(status, url, `the body is larger than maxResponseBytes (${String(limit)} bytes)`);
+    this.name = "ResponseTooLargeError";
+    this.limit = limit;
   }
 }
 
