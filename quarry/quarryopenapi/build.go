@@ -28,9 +28,6 @@ type Part struct {
 	table string
 	row   reflect.Type
 	name  string
-	// softDelete reports a resource that keeps deleted rows
-	// (quarry.DeletedColumn), whose lists take include_deleted.
-	softDelete bool
 	// refusals are the application's own, for a Refusals part.
 	refusals []Refusal
 }
@@ -87,7 +84,6 @@ func Resource[T any](path string, res *quarry.Resource[T], routes []exchange.Rou
 	p := Part{kind: partResource, path: path, routes: routes, row: reflect.TypeFor[T]()}
 	if res != nil {
 		p.table = res.Table()
-		p.softDelete = res.DeletedColumnName() != ""
 	}
 	for _, opt := range opts {
 		opt(&p)
@@ -181,6 +177,14 @@ type resource struct {
 	// row is the row's Go type, nil for a relation's target no part
 	// mounts, whose rows the document types as objects.
 	row reflect.Type
+}
+
+// keepsDeletedRows reports a resource whose document says it keeps
+// soft-deleted rows (list.deleted_rows), whose lists take include_deleted.
+func (r *resource) keepsDeletedRows() bool {
+	list := r.doc.List
+	kept := list != nil && list.DeletedRows != nil && *list.DeletedRows
+	return kept
 }
 
 func newBuilder(info Info, reg *quarry.SchemaRegistry) *builder {

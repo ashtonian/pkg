@@ -3397,6 +3397,9 @@
                 "minimum": -9223372036854776000,
                 "type": "integer"
               },
+              "deleted_rows": {
+                "type": "boolean"
+              },
               "max_expand_rows": {
                 "format": "int64",
                 "maximum": 9223372036854776000,

@@ -1241,13 +1241,17 @@ export function createClient(cfg: ClientConfig): Client {
   }
 
   // validateRequest checks a list's or a facet request's members against
-  // name's schema, related schemas included, as the server would.
-  // validateRequest checks a list in the order quarry's list route parses
-  // it (quarry/list.go), so a list with several faults is refused with the
-  // server's first: search, the filter, sort, include, facets, the field
-  // mask, the expansions, then whether the resource serves facets at all.
+  // name's schema, related schemas included, in the order quarry's list
+  // route parses them (quarry/list.go), so a request with several faults is
+  // refused with the server's first: include_deleted, search, the filter,
+  // sort, include, facets, the field mask, the expansions, then whether the
+  // resource serves facets at all.
   async function validateRequest<T>(name: string, opts: ListOptions<T>, filter: Encoded<Record<string, unknown>> | undefined, reqOpts: RequestOptions | undefined, reads: SchemaReads): Promise<void> {
     const v = validatorFor(await fetchSchema(name, reqOpts, reads));
+    // A document that predates deleted_rows says nothing: the server judges.
+    if (opts.includeDeleted === true && v.keepsDeletedRows() === false) {
+      throw new SchemaValidationError("include_deleted", Code.InvalidListParam, "this resource has no deleted rows");
+    }
     if (opts.search !== undefined && trimSpace(opts.search) !== "" && !v.isSearchEnabled()) {
       throw new SchemaValidationError("search", Code.InvalidListParam, "this resource has no search fields");
     }

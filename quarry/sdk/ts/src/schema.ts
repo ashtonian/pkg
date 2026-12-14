@@ -115,9 +115,10 @@ export interface WriteSchema {
   max_rows: number;
 }
 
-/** A resource's list bounds (mirrors Go quarry.ListSchemaResponse). A quarry
- *  server's are positive integers, the default page size at most the
- *  maximum; the client refuses others ({@link checkListBounds}). */
+/** A resource's list bounds and whether its lists may ask for deleted rows
+ *  (mirrors Go quarry.ListSchemaResponse). A quarry server's bounds are
+ *  positive integers, the default page size at most the maximum; the client
+ *  refuses others ({@link checkListBounds}). */
 export interface ListSchema {
   /** The rows of a page that names no `page_size`. */
   default_page_size: number;
@@ -130,6 +131,14 @@ export interface ListSchema {
    * E2067 on `page_size`.
    */
   max_expand_rows: number;
+  /**
+   * Whether the resource keeps soft-deleted rows, which a list's
+   * `include_deleted` takes; a list of one that keeps none is E2067 on
+   * `include_deleted`. A quarry server always sends it; absent from a
+   * document of a server that predates it, under which the client leaves
+   * `include_deleted` to the server.
+   */
+  deleted_rows?: boolean;
 }
 
 /** Throws `RangeError` for list bounds no quarry server sends, under which a

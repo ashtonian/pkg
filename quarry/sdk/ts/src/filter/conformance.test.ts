@@ -24,6 +24,11 @@ interface Verdict {
   name: string;
   valid: boolean;
   errorCode?: string;
+  /** What the server's refusal names: a request field (`details.field`)
+   *  or a list parameter (`details.parameter`), which the client's error
+   *  names as its `field`. */
+  errorField?: string;
+  errorParameter?: string;
   tsApplicable?: boolean;
 }
 
@@ -62,6 +67,10 @@ async function expectVerdict(c: Verdict, judge: () => unknown): Promise<void> {
   }
   expect(thrown, `${c.name} should be rejected`).toBeInstanceOf(SchemaValidationError);
   expect((thrown as SchemaValidationError).code, c.name).toBe(c.errorCode);
+  const named = c.errorField ?? c.errorParameter;
+  if (named !== undefined) {
+    expect((thrown as SchemaValidationError).field, c.name).toBe(named);
+  }
 }
 
 describe("filter conformance corpus", () => {

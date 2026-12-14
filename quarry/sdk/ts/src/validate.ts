@@ -395,6 +395,15 @@ export class SchemaValidator {
   }
 
   /**
+   * Returns whether the resource keeps soft-deleted rows, which a list's
+   * `include_deleted` takes: the document's `list.deleted_rows`, undefined
+   * for a document without it.
+   */
+  keepsDeletedRows(): boolean | undefined {
+    return this.schema.list?.deleted_rows;
+  }
+
+  /**
    * Returns a filter field's documentation: its label and description.
    * Returns undefined if the field doesn't exist.
    */

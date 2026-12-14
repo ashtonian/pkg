@@ -80,7 +80,7 @@ func declarationEntry(d *declaration, doc *documentCache) registryEntry {
 	e.create = d.createSchema
 	e.writes = d.writes.document
 	e.mask = d.maskable
-	e.list = ListSchemaResponse{DefaultPageSize: d.pageSize, MaxPageSize: d.maxPageSize, MaxExpandRows: d.maxExpand}
+	e.list = ListSchemaResponse{DefaultPageSize: d.pageSize, MaxPageSize: d.maxPageSize, MaxExpandRows: d.maxExpand, DeletedRows: d.deleted != ""}
 	e.tenancy = d.tenancy()
 	return e
 }
@@ -424,8 +424,9 @@ type SchemaResponse struct {
 	// registered without a resource (Register), whose mask it does not
 	// know.
 	Mask *MaskSchemaResponse `json:"mask,omitempty"`
-	// List is a list's page bounds. Absent for a schema registered without
-	// a resource (Register), whose lists it does not bound.
+	// List is a list's page bounds and whether it may ask for deleted
+	// rows. Absent for a schema registered without a resource (Register),
+	// whose lists it does not bound.
 	List *ListSchemaResponse `json:"list,omitempty"`
 	// Write is the bounds of a multi-row write. Absent for a schema
 	// registered without a resource (Register), whose writes it does not
@@ -461,7 +462,8 @@ type WriteSchemaResponse struct {
 
 // ListSchemaResponse is the JSON representation of a resource's list
 // bounds: what a client needs to tell the page a request gets and the rows
-// each of its expansions carries per item.
+// each of its expansions carries per item, and whether a list may ask for
+// deleted rows.
 type ListSchemaResponse struct {
 	// DefaultPageSize is the rows of a page whose request names no page size
 	// (PageSize).
@@ -475,6 +477,12 @@ type ListSchemaResponse struct {
 	// page too large to carry one row of each expansion per item is E2067 on
 	// page_size.
 	MaxExpandRows int `json:"max_expand_rows"`
+	// DeletedRows reports a resource that keeps soft-deleted rows
+	// (DeletedColumn), which a list's include_deleted takes; a list of one
+	// that keeps none is E2067 on include_deleted. Always sent, so a client
+	// tells a resource without deleted rows from a document that predates
+	// the member.
+	DeletedRows bool `json:"deleted_rows"`
 }
 
 // MaskSchemaResponse is the JSON representation of a resource's field
