@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.0](https://github.com/ashtonian/pkg/compare/quarry/quarrypgx/v0.27.0...quarry/quarrypgx/v0.28.0) (2026-12-14)
+
+
+### Miscellaneous Chores
+
+* **quarry/quarrypgx:** Synchronize quarry versions
+
 ## [0.27.0](https://github.com/ashtonian/pkg/compare/quarry/quarrypgx/v0.26.1...quarry/quarrypgx/v0.27.0) (2026-12-14)
 
 
