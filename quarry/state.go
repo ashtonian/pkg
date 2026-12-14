@@ -160,7 +160,8 @@ func (r *declaration) stateColumns(omitServer bool) []string {
 		if !visible[column] {
 			continue
 		}
-		if omitServer && r.columnFields[column].Tags().Quarry.Server {
+		tags := r.columnFields[column].Tags()
+		if omitServer && tags.Quarry.Server {
 			continue
 		}
 		columns = append(columns, column)
