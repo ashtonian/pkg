@@ -235,7 +235,7 @@ quarry-postgres-down:
 # The CockroachDB integration server, as CI's quarry-cockroach job provisions
 # it: one insecure node, pinned by digest (an index of amd64 and arm64
 # images), its memory bounded, a quarter of it the node's cache and a
-# quarter its SQL memory.
+# quarter its SQL memory, and its diagnostics reporting off (tools/db-up.sh).
 QUARRY_CRDB_IMAGE ?= cockroachdb/cockroach:v26.4.1@sha256:13331054ac7b815bcf7d4396e3416d3ef53522be308b5c4a8155079f35fe58a1
 QUARRY_CRDB_NAME ?= quarry-cockroach
 QUARRY_CRDB_PORT ?= 56257

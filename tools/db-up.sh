@@ -10,13 +10,15 @@
 #
 # The server listens on 127.0.0.1:P. PostgreSQL has U as its user, password
 # and database. CockroachDB runs one insecure node whose user is root, with
-# U as its database, created once the node serves SQL. --memory bounds the
-# server container's memory (docker's --memory); CockroachDB sizes its cache
-# and its SQL memory as a quarter of it each. Each --pgbouncer, PostgreSQL's
-# alone, listens on 127.0.0.1:PORT in pool_mode MODE and serves every
-# database of the server under its own name, as U; they reach the server
-# over the docker network N-net, which is created when missing. Nothing is
-# written to stdout, which the make targets leave to the exports they print.
+# U as its database, created once the node serves SQL, and diagnostics
+# reporting off, so it makes no telemetry or cloud-metadata requests.
+# --memory bounds the server container's memory (docker's --memory);
+# CockroachDB sizes its cache and its SQL memory as a quarter of it each.
+# Each --pgbouncer, PostgreSQL's alone, listens on 127.0.0.1:PORT in
+# pool_mode MODE and serves every database of the server under its own
+# name, as U; they reach the server over the docker network N-net, which
+# is created when missing. Nothing is written to stdout, which the make
+# targets leave to the exports they print.
 # When a container stops while it starts, or is not ready S seconds after
 # the run started it, the logs of the containers this run created are
 # printed and they are removed, with the network if this run created it, so
@@ -177,7 +179,13 @@ postgres)
 	start "$name" postgres_ready "${run[@]}"
 	;;
 cockroachdb)
-	run+=(-p "127.0.0.1:$port:26257" "$image" start-single-node --insecure --cache=.25 --max-sql-memory=.25)
+	# With diagnostics reporting on, the node's reporter and update checker
+	# detect the cloud as it starts: GETs to the AWS and GCP metadata names
+	# and to 169.254.169.254, which a runner that blocks link-local metadata
+	# reports as dropped connections. Opting out at startup starts neither;
+	# the cluster setting would only land after the probes.
+	run+=(-e COCKROACH_SKIP_ENABLING_DIAGNOSTIC_REPORTING=true
+		-p "127.0.0.1:$port:26257" "$image" start-single-node --insecure --cache=.25 --max-sql-memory=.25)
 	start "$name" cockroachdb_ready "${run[@]}"
 	;;
 esac
