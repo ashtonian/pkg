@@ -297,8 +297,8 @@ func TestParseCreateRequest_ReadsARowOrABatch(t *testing.T) {
 	assert.Len(t, rows, 2)
 
 	_, err = r.ParseCreateRequest("text/plain", strings.NewReader(`{"id":"a","title":"one"}`))
-	pe := codedError(t, err, patch.ECodeInvalidJSON, "")
-	assert.Equal(t, "content-type", pe.Details[core.DetailParameter])
+	pe := codedError(t, err, quarry.ECodeUnsupportedMediaType, "")
+	assert.Equal(t, []string{"application/json"}, pe.Details[core.DetailAccept])
 }
 
 // The server's create writes what a create body writes and the fields only

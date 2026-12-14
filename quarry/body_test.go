@@ -60,10 +60,10 @@ func TestParsePatchRequest_TheMediaTypeNamesTheGrammar(t *testing.T) {
 		read := false
 		body := readerFunc(func(p []byte) (int, error) { read = true; return 0, io.EOF })
 		_, err := docs.ParsePatchRequest(contentType, body)
-		require.ErrorIs(t, err, patch.ECodeInvalidJSON, contentType)
+		require.ErrorIs(t, err, quarry.ECodeUnsupportedMediaType, contentType)
 		pe, ok := errors.AsType[*core.Error](err)
 		require.True(t, ok)
-		assert.Equal(t, "content-type", pe.Details[core.DetailParameter], contentType)
+		assert.Equal(t, []string{quarry.MediaTypeMergePatch, quarry.MediaTypeJSONPatch, "application/json"}, pe.Details[core.DetailAccept], contentType)
 		assert.False(t, read, "a body of another media type is not read: %q", contentType)
 	}
 }
@@ -353,24 +353,26 @@ func TestParseListPost(t *testing.T) {
 func TestParseListPost_Refusals(t *testing.T) {
 	res, err := quarry.New[gadgetRow](onSQLite, "gadgets", quarry.AcceptParams("tenant"))
 	require.NoError(t, err)
+	json := []string{"application/json"}
 	tests := []struct {
 		name        string
 		query       url.Values
 		contentType string
-		param       string
+		code        core.Code
+		details     map[string]any
 	}{
-		{"a list parameter in the query", url.Values{"sort": {"-id"}}, "application/json", "sort"},
-		{"a field filter in the query", url.Values{"name": {"a"}}, "application/json", "name"},
-		{"a body of another type", nil, "text/plain", "content-type"},
-		{"a body without a type", nil, "", "content-type"},
+		{"a list parameter in the query", url.Values{"sort": {"-id"}}, "application/json", filter.ECodeInvalidListParam, map[string]any{core.DetailParameter: "sort"}},
+		{"a field filter in the query", url.Values{"name": {"a"}}, "application/json", filter.ECodeInvalidListParam, map[string]any{core.DetailParameter: "name"}},
+		{"a body of another type", nil, "text/plain", quarry.ECodeUnsupportedMediaType, map[string]any{core.DetailAccept: json}},
+		{"a body without a type", nil, "", quarry.ECodeUnsupportedMediaType, map[string]any{core.DetailAccept: json}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := res.ParseListPost(tt.query, tt.contentType, strings.NewReader(`{}`))
-			require.ErrorIs(t, err, filter.ECodeInvalidListParam)
+			require.ErrorIs(t, err, tt.code)
 			pe, ok := errors.AsType[*core.Error](err)
 			require.True(t, ok)
-			assert.Equal(t, tt.param, pe.Details["parameter"])
+			assert.Equal(t, tt.details, pe.Details)
 		})
 	}
 }

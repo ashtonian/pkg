@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"mime"
 	"reflect"
 	"slices"
 
@@ -358,13 +357,12 @@ func batchRowError(err error, i int) error {
 // contentType, application/json: one JSON object is a create of one row
 // (ParseCreate), and a JSON array a batch (ParseCreateBatch). The body is
 // read no further than its limit (core.ParserConfig's PatchBodyLimit), and
-// a longer one is E2063; another media type is E2086. A read that fails is
+// a longer one is E2063; another media type is E2123. A read that fails is
 // a *BodyReadError.
 func (a *resourceAPI) ParseCreateRequest(contentType string, body io.Reader, opts ...PatchOption) ([]*CreateRequest, error) {
 	r := a.core
-	media, _, err := mime.ParseMediaType(contentType)
-	if err != nil || media != httpjson.MediaType {
-		err = core.NewError(patch.ECodeInvalidJSON, "a create body is "+httpjson.MediaType, core.WithParameter("content-type"))
+	_, err := requestMedia(contentType, "create", httpjson.MediaType)
+	if err != nil {
 		return nil, err
 	}
 	data, err := r.readBody(body, r.cfg.PatchBodyLimit(), "create")

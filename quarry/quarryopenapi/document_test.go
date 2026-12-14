@@ -235,6 +235,25 @@ func TestBuild_RefusalsAnswerExchangeStatuses(t *testing.T) {
 	}
 }
 
+// A route that reads a body documents its 415, E2123 alone, with the
+// fields exchange lists the media types it reads in: Accept, and
+// Accept-Patch for a PATCH or Accept-Post for a POST.
+func TestBuild_DocumentsAnUnsupportedMediaTypesFields(t *testing.T) {
+	doc := newDocAPI(t).build(t)
+	for name, fields := range map[string][]string{
+		"Query415":      {"Accept", "Accept-Post"},
+		"Create415":     {"Accept", "Accept-Post"},
+		"Replace415":    {"Accept"},
+		"Update415":     {"Accept", "Accept-Patch"},
+		"UpdateMany415": {"Accept", "Accept-Patch"},
+	} {
+		response, ok := doc.Components.Responses[name]
+		require.True(t, ok, "no %s", name)
+		assert.Equal(t, []any{"E2123"}, response.Content["application/json"].Schema.Properties["code"].Enum, name)
+		assert.ElementsMatch(t, fields, slices.Collect(maps.Keys(response.Headers)), name)
+	}
+}
+
 // Refusals adds the application's codes to every operation's response of
 // their status, beside quarry's, and Build refuses a refusal no problem
 // answers.

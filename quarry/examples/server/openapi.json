@@ -79,6 +79,37 @@
         },
         "description": "Refused:\n- E2094: precondition failed"
       },
+      "Create415": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2123"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Refused:\n- E2123: unsupported media type",
+        "headers": {
+          "Accept": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Accept-Post": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "Create422": {
         "content": {
           "application/json": {
@@ -1136,6 +1167,37 @@
         },
         "description": "Refused:\n- E2094: precondition failed"
       },
+      "Query415": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2123"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Refused:\n- E2123: unsupported media type",
+        "headers": {
+          "Accept": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Accept-Post": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "Query422": {
         "content": {
           "application/json": {
@@ -1324,6 +1386,31 @@
           }
         },
         "description": "Refused:\n- E2094: precondition failed"
+      },
+      "Replace415": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2123"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Refused:\n- E2123: unsupported media type",
+        "headers": {
+          "Accept": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
       },
       "Replace422": {
         "content": {
@@ -1681,6 +1768,37 @@
         },
         "description": "Refused:\n- E2094: precondition failed"
       },
+      "Update415": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2123"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Refused:\n- E2123: unsupported media type",
+        "headers": {
+          "Accept": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Accept-Patch": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "Update422": {
         "content": {
           "application/json": {
@@ -1852,6 +1970,37 @@
         },
         "description": "Refused:\n- E2094: precondition failed"
       },
+      "UpdateMany415": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2123"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Refused:\n- E2123: unsupported media type",
+        "headers": {
+          "Accept": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Accept-Patch": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "UpdateMany422": {
         "content": {
           "application/json": {
@@ -1949,7 +2098,7 @@
     },
     "schemas": {
       "Code": {
-        "description": "The codes quarry answers:\n- E2061: query too expensive\n- E2062: invalid array value\n- E2063: input too large\n- E2064: operation not allowed\n- E2065: sort value too large to page\n- E2066: too many operations\n- E2067: invalid list parameter\n- E2068: test op cannot compile to SQL\n- E2070: patch operation cannot compile to SQL\n- E2071: unknown field\n- E2072: invalid operator\n- E2073: value type mismatch\n- E2074: depth exceeded\n- E2075: invalid patch operation\n- E2076: patch field not found\n- E2077: patch value invalid\n- E2078: schema not found\n- E2079: sort field not allowed\n- E2081: sort field limit exceeded\n- E2082: invalid cursor\n- E2083: invalid relation\n- E2084: patch policy forbidden\n- E2085: patch policy value violation\n- E2086: invalid JSON\n- E2087: invalid enum value\n- E2088: array too large\n- E2089: max conditions exceeded\n- E2090: required member missing\n- E2091: member not writable\n- E2092: member differs from the stored value\n- E2093: a unique value or the key is held already\n- E2094: precondition failed\n- E2095: precondition required\n- E2096: too many rows in a create batch\n- E2097: rows of a batch share a key or unique value\n- E2098: the request reaches too many rows\n- E2099: a reference refuses the write\n- E2100: a check constraint refuses the row\n- E2101: no row with this key\n- E2102: preference not applied\n- E2103: conflict target not scoped to the tenant\n- E2104: conflict target holds a server-filled column\n- E2112: invalid geo coordinates\n- E2113: invalid distance value\n- E2114: invalid geo polygon\n- E2115: geo operator not supported by dialect\n- E2116: invalid UUID\n- E2117: patch verb not allowed on relation field\n- E2118: relation patch value must be array\n- E2119: relation patch values exceed maximum\n- E2120: schema encoding failed\n- E2121: schema view failed\n- E2122: tenant scope unbound",
+        "description": "The codes quarry answers:\n- E2061: query too expensive\n- E2062: invalid array value\n- E2063: input too large\n- E2064: operation not allowed\n- E2065: sort value too large to page\n- E2066: too many operations\n- E2067: invalid list parameter\n- E2068: test op cannot compile to SQL\n- E2070: patch operation cannot compile to SQL\n- E2071: unknown field\n- E2072: invalid operator\n- E2073: value type mismatch\n- E2074: depth exceeded\n- E2075: invalid patch operation\n- E2076: patch field not found\n- E2077: patch value invalid\n- E2078: schema not found\n- E2079: sort field not allowed\n- E2081: sort field limit exceeded\n- E2082: invalid cursor\n- E2083: invalid relation\n- E2084: patch policy forbidden\n- E2085: patch policy value violation\n- E2086: invalid JSON\n- E2087: invalid enum value\n- E2088: array too large\n- E2089: max conditions exceeded\n- E2090: required member missing\n- E2091: member not writable\n- E2092: member differs from the stored value\n- E2093: a unique value or the key is held already\n- E2094: precondition failed\n- E2095: precondition required\n- E2096: too many rows in a create batch\n- E2097: rows of a batch share a key or unique value\n- E2098: the request reaches too many rows\n- E2099: a reference refuses the write\n- E2100: a check constraint refuses the row\n- E2101: no row with this key\n- E2102: preference not applied\n- E2103: conflict target not scoped to the tenant\n- E2104: conflict target holds a server-filled column\n- E2112: invalid geo coordinates\n- E2113: invalid distance value\n- E2114: invalid geo polygon\n- E2115: geo operator not supported by dialect\n- E2116: invalid UUID\n- E2117: patch verb not allowed on relation field\n- E2118: relation patch value must be array\n- E2119: relation patch values exceed maximum\n- E2120: schema encoding failed\n- E2121: schema view failed\n- E2122: tenant scope unbound\n- E2123: unsupported media type",
         "enum": [
           "E2061",
           "E2062",
@@ -2003,7 +2152,8 @@
           "E2119",
           "E2120",
           "E2121",
-          "E2122"
+          "E2122",
+          "E2123"
         ],
         "type": "string"
       },
@@ -4887,6 +5037,9 @@
           "412": {
             "$ref": "#/components/responses/UpdateMany412"
           },
+          "415": {
+            "$ref": "#/components/responses/UpdateMany415"
+          },
           "422": {
             "$ref": "#/components/responses/UpdateMany422"
           },
@@ -5042,6 +5195,9 @@
           "412": {
             "$ref": "#/components/responses/Create412"
           },
+          "415": {
+            "$ref": "#/components/responses/Create415"
+          },
           "422": {
             "$ref": "#/components/responses/Create422"
           },
@@ -5104,6 +5260,9 @@
           },
           "412": {
             "$ref": "#/components/responses/Query412"
+          },
+          "415": {
+            "$ref": "#/components/responses/Query415"
           },
           "422": {
             "$ref": "#/components/responses/Query422"
@@ -5447,6 +5606,9 @@
           "412": {
             "$ref": "#/components/responses/Update412"
           },
+          "415": {
+            "$ref": "#/components/responses/Update415"
+          },
           "422": {
             "$ref": "#/components/responses/Update422"
           },
@@ -5561,6 +5723,9 @@
           },
           "412": {
             "$ref": "#/components/responses/Replace412"
+          },
+          "415": {
+            "$ref": "#/components/responses/Replace415"
           },
           "422": {
             "$ref": "#/components/responses/Replace422"

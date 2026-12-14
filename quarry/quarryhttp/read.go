@@ -27,13 +27,14 @@ var ErrNoPathValue = errors.New("no path value")
 // parameters (r.PathValue), as ServeMux unescaped them; its query string,
 // refused whole as E2067 when any of it does not decode
 // (exchange.ParseQuery); its header fields; and, for a route that reads a
-// body, the body as JSON text. A body in a codec's media type is read
-// whole, to one byte past the route's BodyLimit (E2063 past it), and
-// carried to JSON text, E2086 when it does not decode; any other body is
-// passed as it is, for the route to read in the media type it names or to
-// refuse. A codec's body that could not be read to its end reaches the
-// route as a body whose read fails with the same error, so the route
-// reports it as it reports a JSON body's (*quarry.BodyReadError).
+// body, the body as JSON text with the media type it names, an empty body
+// included. A body in a codec's media type is read whole, to one byte past
+// the route's BodyLimit (E2063 past it), and carried to JSON text, E2086
+// when it does not decode; any other body is passed as it is, for the
+// route to read in the media type it names or to refuse (E2123). A codec's
+// body that could not be read to its end reaches the route as a body whose
+// read fails with the same error, so the route reports it as it reports a
+// JSON body's (*quarry.BodyReadError).
 func (b *Binding) Read(r *http.Request, route exchange.Route) (exchange.Request, error) {
 	params := make([]string, len(route.Params))
 	for i, name := range route.Params {
@@ -55,17 +56,25 @@ func (b *Binding) Read(r *http.Request, route exchange.Route) (exchange.Request,
 		Query:      query,
 		Header:     r.Header,
 	}
-	if route.BodyLimit == 0 || r.Body == nil || r.Body == http.NoBody {
+	if route.BodyLimit == 0 {
 		return req, nil
 	}
+	// An empty body keeps its media type, so the route refuses it in the
+	// grammar the client named rather than as a type it does not read.
 	contentType := r.Header.Get("Content-Type")
+	empty := r.Body == nil || r.Body == http.NoBody
 	carried, jsonMedia, ok := b.codecReading(contentType)
 	if !ok {
 		req.Media = contentType
-		req.Body = r.Body
+		if !empty {
+			req.Body = r.Body
+		}
 		return req, nil
 	}
 	req.Media = jsonMedia
+	if empty {
+		return req, nil
+	}
 	data, err := reqbody.Read(r.Body, route.BodyLimit)
 	if errors.Is(err, reqbody.ErrTooLarge) {
 		err = core.NewError(filter.ECodeInputTooLarge, fmt.Sprintf("the body exceeds maximum %d bytes", route.BodyLimit))

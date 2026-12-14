@@ -10,6 +10,7 @@ import (
 	"mime"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
@@ -26,13 +27,37 @@ const (
 	MediaTypeJSONPatch = "application/json-patch+json"
 )
 
+// ECodeUnsupportedMediaType is a request body whose Content-Type names a
+// media type its parser does not read, or names none: ParsePatchRequest's,
+// ParseCreateRequest's, ParseReplaceRequest's and ParseListPost's.
+// Details[core.DetailAccept] lists the types it reads, in the order it
+// prefers them; exchange answers it 415 with them as Accept.
+const ECodeUnsupportedMediaType = core.CodeUnsupportedMediaType
+
+// requestMedia is the media type contentType, a request's Content-Type,
+// names, when it is one of accepted, the types the request's body is read
+// in; any other, or none, is E2123 listing them. request names the body
+// in the refusal: "patch".
+func requestMedia(contentType, request string, accepted ...string) (string, error) {
+	media, _, err := mime.ParseMediaType(contentType)
+	if err == nil && slices.Contains(accepted, media) {
+		return media, nil
+	}
+	message := fmt.Sprintf("a %s body is %s", request, accepted[0])
+	if len(accepted) > 1 {
+		message = fmt.Sprintf("a %s body is one of %s", request, strings.Join(accepted, ", "))
+	}
+	refused := core.NewError(ECodeUnsupportedMediaType, message, core.WithDetail(core.DetailAccept, slices.Clone(accepted)))
+	return "", refused
+}
+
 // ParsePatchRequest validates a patch request: the value of its
 // Content-Type header and its body, as a transport hands them over
 // (exchange's update routes read a patch with it). The media type names
 // the grammar: MediaTypeMergePatch, or
 // application/json as clients send by default, is a JSON Merge Patch
 // (ParseMergePatch), and MediaTypeJSONPatch a JSON Patch (ParsePatch). Any
-// other media type, or none, is E2086, so a body is never read in a grammar
+// other media type, or none, is E2123, so a body is never read in a grammar
 // its sender did not name.
 //
 // The body is read no further than its limit (core.ParserConfig's
@@ -41,20 +66,13 @@ const (
 // read that fails is a *BodyReadError.
 func (a *resourceAPI) ParsePatchRequest(contentType string, body io.Reader, opts ...PatchOption) (*patch.ParsedPatch, error) {
 	r := a.core
-	var grammar func([]byte, ...PatchOption) (*patch.ParsedPatch, error)
-	media, _, err := mime.ParseMediaType(contentType)
-	if err == nil {
-		switch media {
-		case MediaTypeMergePatch, httpjson.MediaType:
-			grammar = a.ParseMergePatch
-		case MediaTypeJSONPatch:
-			grammar = a.ParsePatch
-		}
-	}
-	if grammar == nil {
-		err = core.NewError(patch.ECodeInvalidJSON, fmt.Sprintf("a patch body is %s, %s or %s", MediaTypeMergePatch, MediaTypeJSONPatch, httpjson.MediaType),
-			core.WithParameter("content-type"))
+	media, err := requestMedia(contentType, "patch", MediaTypeMergePatch, MediaTypeJSONPatch, httpjson.MediaType)
+	if err != nil {
 		return nil, err
+	}
+	grammar := a.ParseMergePatch
+	if media == MediaTypeJSONPatch {
+		grammar = a.ParsePatch
 	}
 	data, err := r.readBody(body, r.cfg.PatchBodyLimit(), "patch")
 	if err != nil {
@@ -220,7 +238,8 @@ func (r *resourceCore) listMember(in *ListInput, name string, raw json.RawMessag
 // body is read with
 // ParseListBody. The query string carries only the parameters the endpoint
 // reads itself (AcceptParams), so one request cannot carry two filters, and
-// the body is application/json; anything else is E2067.
+// the body is application/json: another query parameter is E2067, and
+// another media type E2123.
 func (a *resourceAPI) ParseListPost(query url.Values, contentType string, body io.Reader) (*ListRequest, error) {
 	r := a.core
 	for _, name := range slices.Sorted(maps.Keys(query)) {
@@ -234,9 +253,8 @@ func (a *resourceAPI) ParseListPost(query url.Values, contentType string, body i
 		err := listParamError(name, fmt.Sprintf("a POST list takes %q in its body, not its query string", name))
 		return nil, err
 	}
-	media, _, err := mime.ParseMediaType(contentType)
-	if err != nil || media != httpjson.MediaType {
-		err = listParamError("content-type", "a POST list body is application/json")
+	_, err := requestMedia(contentType, "POST list", httpjson.MediaType)
+	if err != nil {
 		return nil, err
 	}
 	listPost, err := a.ParseListBody(body)

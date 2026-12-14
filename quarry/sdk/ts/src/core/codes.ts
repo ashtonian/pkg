@@ -114,6 +114,8 @@ export const Code = {
   SchemaViewFailed: "E2121",
   /** 500: tenant scope unbound. */
   TenantUnbound: "E2122",
+  /** 415: unsupported media type. */
+  UnsupportedMediaType: "E2123",
 } as const;
 
 /** A code quarry answers: one of {@link Code}'s values. */

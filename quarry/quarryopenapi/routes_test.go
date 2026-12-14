@@ -318,6 +318,7 @@ func listRefusals(api parityAPI) []raised {
 		raised{code: filter.ECodeInvalidCursor, on: api.items, call: queryCall(`{"sort":"name","cursor":"not-a-cursor"}`)},
 		raised{code: filter.ECodeInvalidRelation, on: api.items, call: listCall("include=name")},
 		raised{code: filter.ECodeInvalidRelation, on: api.items, call: queryCall(`{"include":["name"]}`)},
+		raised{code: quarry.ECodeUnsupportedMediaType, on: api.items, call: withBody(queryCall(""), "text/plain", `{}`)},
 	)
 	for _, kind := range []routeKind{kindList, kindQuery} {
 		out = append(out,
@@ -363,6 +364,7 @@ func documentRefusals(api parityAPI, c call, members string) []raised {
 		{code: patch.ECodePatchPolicyForbidden, on: api.items, call: sent(`"status":"active","memo":"x"`)},
 		{code: patch.ECodePatchPolicyValue, on: api.items, call: sent(`"status":"offline"`)},
 		{code: patch.ECodeInvalidJSON, on: api.items, call: withBody(c, mediaJSON, `{`)},
+		{code: quarry.ECodeUnsupportedMediaType, on: api.items, call: withBody(c, "text/plain", "{"+members+`,"status":"active"}`)},
 		{code: patch.ECodeRelationValueInvalid, on: api.items, call: sent(`"status":"active","tags":[null]`)},
 		{code: patch.ECodeRelationPatchTooLarge, on: api.items, call: sent(`"status":"active","tags":` + tooManyTags())},
 		{code: quarry.ECodeRequiredMember, on: api.items, call: withBody(c, mediaJSON, `{"id":1,"status":"active"}`)},
@@ -401,6 +403,7 @@ func patchRefusals(api parityAPI, c call) []raised {
 		{code: patch.ECodePatchPolicyForbidden, on: api.items, call: merge(`{"memo":"x"}`)},
 		{code: patch.ECodePatchPolicyValue, on: api.items, call: merge(`{"status":"offline"}`)},
 		{code: patch.ECodeInvalidJSON, on: api.items, call: merge(`{`)},
+		{code: quarry.ECodeUnsupportedMediaType, on: api.items, call: withBody(c, "text/plain", `{"name":"n"}`)},
 		{code: patch.ECodeRelationValueInvalid, on: api.items, call: jsonPatch(`[{"op":"add","path":"/tags","value":[]}]`)},
 		{code: patch.ECodeRelationPatchTooLarge, on: api.items, call: jsonPatch(`[{"op":"add","path":"/tags","value":` + tooManyTags() + `}]`)},
 		{code: patch.ECodeTestOpSQL, on: api.items, call: jsonPatch(`[{"op":"test","path":"/name","value":"x"}]`)},

@@ -294,6 +294,9 @@ func (r *routes[T]) serve(write bool, h handler[T]) func(ctx context.Context, re
 		if problem.Status == 0 {
 			return Response{}, unanswered
 		}
+		if len(problem.Header.Accepted.Media) > 0 {
+			problem.Header.Accepted.Method = req.Method
+		}
 		p.minimal, p.representation = false, false
 		p.apply(&problem.Header)
 		return problem, unanswered

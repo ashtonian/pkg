@@ -152,6 +152,17 @@ func newCodec(c Codec) (codec, error) {
 	return carried, nil
 }
 
+// carrying is the media type c reads as jsonMedia, a type a route reads;
+// false for one c carries nothing to.
+func (c codec) carrying(jsonMedia string) (string, bool) {
+	for media, carried := range c.reads {
+		if carried == jsonMedia {
+			return media, true
+		}
+	}
+	return "", false
+}
+
 // The patch media types the routes read beside application/json.
 const (
 	mediaMergePatch = "application/merge-patch+json"

@@ -2,6 +2,7 @@ package exchange
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/client"
@@ -42,7 +43,10 @@ func preconditionRequired() *core.Error {
 
 // Problem answers err when quarry codes it (quarry.Coded): every store
 // refusal, a parse error, a refused precondition or preference, as the
-// code's status (Status) and the problem body (client.Error), with nil. A
+// code's status (Status) and the problem body (client.Error), with nil.
+// An E2123 sends the media types its details name (core.DetailAccept) as
+// Header.Accepted; set its Method to the request's to send Accept-Patch or
+// Accept-Post beside Accept, as the routes do. A
 // coded server failure, whose status is 500 (E2122, a tenant on a
 // resource that declares no tenancy), is answered too, and err comes back
 // beside the answer for the caller to report, as a route's Serve returns
@@ -84,6 +88,10 @@ func problemWith(h ResponseHeader, pe *core.Error) Response {
 		Path:    pe.Path,
 		Index:   pe.Index,
 		Details: pe.Details,
+	}
+	accepted, ok := pe.Details[core.DetailAccept].([]string)
+	if ok && pe.Code == string(quarry.ECodeUnsupportedMediaType) {
+		h.Accepted.Media = slices.Clone(accepted)
 	}
 	res := Response{Status: status, Header: h, Body: body}
 	return res

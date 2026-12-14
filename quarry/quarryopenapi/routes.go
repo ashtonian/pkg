@@ -108,6 +108,16 @@ func (k routeKind) writes() bool {
 	return false
 }
 
+// readsBody reports whether a route of kind reads a request body, so
+// refuses one in a media type it does not read.
+func (k routeKind) readsBody() bool {
+	switch k {
+	case kindQuery, kindCreate, kindReplace, kindUpdateOne, kindUpdateMany:
+		return true
+	}
+	return false
+}
+
 // codes are the codes a route of kind answers besides success, each
 // answered with its status (exchange.Status). requires is the route's
 // RequiresPrecondition.
@@ -165,6 +175,9 @@ func (k routeKind) codes(requires bool) []core.Code {
 		codes = append(codes, quarry.ECodeTooManyRows, quarry.ECodeReferenceViolated)
 	case kindRestore:
 		codes = append(codes, quarry.ECodeNotFound, quarry.ECodeConflict, quarry.ECodeCheckViolated)
+	}
+	if k.readsBody() {
+		codes = append(codes, quarry.ECodeUnsupportedMediaType)
 	}
 	if requires {
 		codes = append(codes, exchange.ECodePreconditionRequired)
