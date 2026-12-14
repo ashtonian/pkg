@@ -20,6 +20,12 @@ import (
 // SQLiteDialect generates SQLite-compatible SQL. JSON documents and arrays
 // are stored as JSON text; document operators compile the needle into
 // json_each predicates with PostgreSQL jsonb semantics.
+//
+// Its exported write methods (AssignedParam, MergePatch, InsertRows and
+// the rest) are provider plumbing for the internal write contract
+// (internal/sqlwrite), exported because Go needs exported names to
+// satisfy an interface declared in another package; they stay outside
+// Dialect's contract and carry no compatibility promise.
 type SQLiteDialect struct{ dialect.SQLite }
 
 // WithCatalog is d: SQLite has no catalog of column types to type a

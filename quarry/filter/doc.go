@@ -42,18 +42,22 @@
 // # SQL Dialects
 //
 // [PostgresDialect] generates PostgreSQL SQL ($1 placeholders, jsonb
-// documents, native arrays, PostGIS geo). [SQLiteDialect] generates SQLite
-// SQL (?1 placeholders, JSON text documents and arrays matched through
+// documents, native arrays, PostGIS geo). [CockroachDialect] generates
+// PostgreSQL's SQL where CockroachDB answers alike, and SQL that answers as
+// PostgreSQL does where it does not. [SQLiteDialect] generates SQLite SQL
+// (?1 placeholders, JSON text documents and arrays matched through
 // json_each). These are the only dialects, and the set is sealed: [Dialect]
 // has unexported methods, so no type outside the module implements it of its
-// own. A type that embeds one of the two to override a method is not a
+// own. A type that embeds one of the three to override a method is not a
 // dialect quarry supports, whatever it compiles to: the built-in methods call
 // their own receiver's (a statement quotes and binds as the embedded dialect
 // does, whatever the outer type declares), and a plan is matched to its
 // provider by Name alone. Every piece of SQL whose form differs between
-// databases is a [Dialect] method, the SQL a patch writes and what a row scan
-// decodes included, so a new SQL provider is one type in this package
-// implementing it and a provider package that runs its statements. A
+// databases is a method of the dialect: a [Dialect] method for what a read
+// renders and a row scan decodes, and a method of an internal write contract
+// for what a patch, a membership change and an insert write, without which
+// a dialect renders no write. A new SQL provider is one type in this package
+// implementing both and a provider package that runs its statements. A
 // dialect's Condition builds a predicate's SQL and arguments together. A
 // `$in` / `$nin` set binds as one array parameter whatever its size:
 // PostgreSQL compares a column with `= ANY`, typed by the column, and joins
