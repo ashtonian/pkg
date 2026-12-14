@@ -218,7 +218,7 @@ type DB interface {
 	// op's observer.
 	Begin(ctx context.Context, op backend.Request, settle time.Duration) (Tx, error)
 	// Attempts runs attempt, an application's transaction from its begin to
-	// its end (backend.DB.Attempts), under the policy the database runs its
+	// its end (Database.Attempts), under the policy the database runs its
 	// own transactions again by: again while attempt says another run may
 	// pass and the policy allows one, each run op's copy with its number as
 	// Attempt. A database without a policy runs it once.
@@ -227,7 +227,7 @@ type DB interface {
 
 // Tx is a transaction a caller holds and settles. Rollback of a
 // transaction already settled does nothing and returns nil. Commit's and
-// Rollback's errors are the causes (backend.Tx): a COMMIT whose outcome is
+// Rollback's errors are the causes (Transaction): a COMMIT whose outcome is
 // unknown wraps quarry.ErrCommitUnknown.
 type Tx interface {
 	Conn

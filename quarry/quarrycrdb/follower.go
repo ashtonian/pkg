@@ -71,8 +71,7 @@ func beginFollowerRead(ctx context.Context, pool *pgxpool.Pool, staleness time.D
 // followerRead is tx, a follower read's transaction, as the transaction a
 // resource runs in (quarry.Resource.In), its writes refused (readOnly).
 func followerRead(tx sqlexec.Tx) *quarry.Tx {
-	refusing := sqlexec.NewTx(readOnly{Tx: tx})
-	follower := quarry.NewTx(backend.Transaction{Provider: Name, Tx: refusing})
+	follower := quarry.NewTx(Name, readOnly{Tx: tx})
 	return follower
 }
 

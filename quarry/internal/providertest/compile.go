@@ -8,14 +8,12 @@
 package providertest
 
 import (
-	"context"
 	"errors"
-	"time"
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/filter"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
+	"github.com/ashtonian/pkg/quarry/internal/sqlexec/sqlexectest"
 )
 
 // ErrNoDatabase is a statement sent to a Compile provider.
@@ -25,10 +23,9 @@ var ErrNoDatabase = errors.New("providertest: a compile-only provider has no dat
 // statements a resource builds for a database it does not open: builds
 // compile for d, and running one compiles it as the SQL executor does and
 // fails with ErrNoDatabase where a statement would be sent. Its name is
-// d's, as the provider package for d names its providers, and a wrapped
-// transaction of that name, with none under it, runs as its database
-// does. A nil d panics: Compile builds package-level fixtures, which have
-// no test to fail.
+// d's, as the provider package for d names its providers, and a
+// transaction of it (Tx) runs as its database does. A nil d panics:
+// Compile builds package-level fixtures, which have no test to fail.
 func Compile(d filter.Dialect) *quarry.Provider {
 	provider := Refusing(d, ErrNoDatabase)
 	return provider
@@ -42,44 +39,19 @@ func Refusing(d filter.Dialect, verdict error) *quarry.Provider {
 	if d == nil {
 		panic("providertest: nil dialect")
 	}
-	p := sqlexec.Provider(sqlexec.Config{Name: d.Name(), Dialect: d, DB: noDatabase{verdict: verdict}, Settle: quarry.DefaultSettleTimeout})
-	p.DB = compiling{DB: p.DB}
-	provider, err := quarry.NewProvider(p)
+	cfg := sqlexec.Config{Name: d.Name(), Dialect: d, DB: sqlexectest.NoDatabase{Verdict: verdict}, Settle: quarry.DefaultSettleTimeout}
+	provider, err := quarry.NewProvider(cfg)
 	if err != nil {
 		panic(err)
 	}
 	return provider
 }
 
-// compiling is a Compile provider's database, which joins any transaction
-// as itself: there is none to run in.
-type compiling struct {
-	backend.DB
-}
-
-func (c compiling) Join(backend.Tx) (backend.Executor, error) { return c.DB, nil }
-
-// noDatabase answers every statement with verdict.
-type noDatabase struct {
-	verdict error
-}
-
-func (n noDatabase) Send(context.Context, backend.Request, ...sqlexec.Step) error {
-	return n.verdict
-}
-
-func (n noDatabase) Transact(context.Context, backend.Request, time.Duration, func(sqlexec.Conn, backend.Request) error) error {
-	return n.verdict
-}
-
-func (n noDatabase) Snapshot(context.Context, backend.Request, time.Duration, func(sqlexec.Sender, backend.Request) ([]sqlexec.Step, error)) error {
-	return n.verdict
-}
-
-func (n noDatabase) Begin(context.Context, backend.Request, time.Duration) (sqlexec.Tx, error) {
-	return nil, n.verdict
-}
-
-func (n noDatabase) Attempts(context.Context, backend.Request, func(backend.Request) (bool, error)) error {
-	return n.verdict
+// Tx is a transaction of a Compile provider for d, wrapped as the provider
+// package for d wraps an application's, with no database under it: a
+// request in it compiles and fails with ErrNoDatabase where a statement
+// would be sent, as on the provider's database.
+func Tx(d filter.Dialect) *quarry.Tx {
+	tx := quarry.NewTx(d.Name(), sqlexectest.NoDatabase{Verdict: ErrNoDatabase})
+	return tx
 }

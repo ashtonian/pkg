@@ -10,6 +10,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -54,11 +55,7 @@ func (r *resourceCore) in(tx *Tx) (*resourceCore, error) {
 	if err != nil {
 		return nil, err
 	}
-	exec, err := r.provider.db.Join(tx.tx)
-	if err != nil {
-		err = fmt.Errorf("quarry: %s: %s transaction: %w", r.table, tx.provider, err)
-		return nil, err
-	}
+	exec := r.provider.db.Join(tx.tx)
 	scoped := new(resourceCore)
 	*scoped = *r
 	scoped.exec, scoped.reads, scoped.view, scoped.inTx = exec, exec, true, true
@@ -221,7 +218,7 @@ func Primary() ReadOption {
 
 // listOptions applies opts to the composed list and returns the executor
 // it reads on.
-func (r *resourceCore) listOptions(list *backend.ListRequest, opts []ListOption) backend.Reader {
+func (r *resourceCore) listOptions(list *backend.ListRequest, opts []ListOption) sqlexec.Executor {
 	var cfg listConfig
 	for _, opt := range opts {
 		opt.applyList(&cfg)
@@ -232,7 +229,7 @@ func (r *resourceCore) listOptions(list *backend.ListRequest, opts []ListOption)
 
 // listReads applies cfg, a list's or a count's options, to the composed
 // list and returns the executor it reads on.
-func (r *resourceCore) listReads(list *backend.ListRequest, cfg listConfig) backend.Reader {
+func (r *resourceCore) listReads(list *backend.ListRequest, cfg listConfig) sqlexec.Executor {
 	list.Snapshot = cfg.snapshot
 	if cfg.exactBelow != nil {
 		list.EstimateThreshold = *cfg.exactBelow
@@ -244,15 +241,15 @@ func (r *resourceCore) listReads(list *backend.ListRequest, cfg listConfig) back
 // getOptions applies opts to the list a get composed (applyGetConfig),
 // refusing a lock (ForUpdate) outside a transaction, and returns the
 // executor it reads on.
-func (r *resourceCore) getOptions(list *backend.ListRequest, opts []GetOption) (backend.Reader, error) {
+func (r *resourceCore) getOptions(list *backend.ListRequest, opts []GetOption) (sqlexec.Executor, error) {
 	cfg := getConfigOf(opts)
 	if cfg.lock && !r.inTx {
 		err := fmt.Errorf("quarry: %s: ForUpdate: %w", r.table, ErrNoTransaction)
-		return nil, err
+		return sqlexec.Executor{}, err
 	}
 	err := r.applyGetConfig(list, cfg)
 	if err != nil {
-		return nil, err
+		return sqlexec.Executor{}, err
 	}
 	reads := r.readsOn(cfg.listConfig)
 	return reads, nil
@@ -349,7 +346,7 @@ func (r *resourceCore) includeKeys(list *backend.ListRequest, keys map[string]in
 
 // readsOn is the executor a read cfg configures runs on: the writer's
 // when it asks for it (Primary), the resource's reads otherwise.
-func (r *resourceCore) readsOn(cfg listConfig) backend.Reader {
+func (r *resourceCore) readsOn(cfg listConfig) sqlexec.Executor {
 	if cfg.primary {
 		return r.exec
 	}
@@ -426,7 +423,7 @@ func (r *resourceCore) listRows(ctx context.Context, req *ListRequest, s Scope, 
 // its page, once each resource it expands is checked (checked), as the
 // resource itself is before it composes the list: an expansion reads and
 // orders the target's rows.
-func (r *resourceCore) list(ctx context.Context, reads backend.Reader, list backend.ListRequest, expand []listExpansion) (rowsPage, error) {
+func (r *resourceCore) list(ctx context.Context, reads sqlexec.Executor, list backend.ListRequest, expand []listExpansion) (rowsPage, error) {
 	for _, e := range expand {
 		err := e.exp.target.checkedOn(ctx, r.exec)
 		if err != nil {

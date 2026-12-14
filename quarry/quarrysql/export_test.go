@@ -6,12 +6,12 @@ import (
 	"context"
 	"database/sql"
 
-	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
 )
 
-// NewBackend is the backend.Provider New opens over db, for the corpus,
-// which wraps it in the provider its resources run on.
-func NewBackend(ctx context.Context, db *sql.DB, opts ...Option) (backend.Provider, error) {
+// NewBackend is the sqlexec.Config New opens the provider from over db, for the corpus,
+// which opens the provider its resources run on from it.
+func NewBackend(ctx context.Context, db *sql.DB, opts ...Option) (sqlexec.Config, error) {
 	p, err := newBackend(ctx, db, MinSQLiteVersion, opts)
 	return p, err
 }

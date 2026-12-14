@@ -114,7 +114,6 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/filter"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
 )
 
@@ -243,12 +242,12 @@ func newProvider(ctx context.Context, db *sql.DB, need string, opts []Option) (*
 	return provider, err
 }
 
-// newBackend is the backend.Provider New opens over db, requiring SQLite
+// newBackend is the sqlexec.Config New opens the provider from over db, requiring SQLite
 // need.
-func newBackend(ctx context.Context, db *sql.DB, need string, opts []Option) (backend.Provider, error) {
+func newBackend(ctx context.Context, db *sql.DB, need string, opts []Option) (sqlexec.Config, error) {
 	if db == nil {
 		err := errors.New("quarrysql: nil database")
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	}
 	o := options{settle: quarry.DefaultSettleTimeout, catalog: quarry.DefaultCatalogTimeout}
 	for _, opt := range opts {
@@ -257,30 +256,30 @@ func newBackend(ctx context.Context, db *sql.DB, need string, opts []Option) (ba
 	switch {
 	case o.settle <= 0:
 		err := fmt.Errorf("quarrysql: settle timeout %s: must be positive", o.settle)
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	case o.catalog <= 0:
 		err := fmt.Errorf("quarrysql: catalog timeout %s: must be positive", o.catalog)
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	case o.readerSet && o.reader == nil:
 		err := errors.New("quarrysql: reader: nil database")
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	case o.readerSet && o.reader == db:
 		err := errors.New("quarrysql: reader: the writer's database; pass a read-only pool of its file, or no reader")
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	}
 	version, err := libraryVersion(ctx, db, false)
 	if err != nil {
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	}
 	err = checkVersion(version, need, false)
 	if err != nil {
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	}
 	cfg := sqlexec.Config{Name: Name, Dialect: filter.SQLiteDialect{}, DB: database{db: db}, Settle: o.settle, Observer: o.observer}
 	if o.readerSet {
 		err = checkReader(ctx, db, o.reader, need)
 		if err != nil {
-			return backend.Provider{}, err
+			return sqlexec.Config{}, err
 		}
 		cfg.Reader = database{db: o.reader}
 	}
@@ -301,9 +300,8 @@ func newBackend(ctx context.Context, db *sql.DB, need string, opts []Option) (ba
 			return c
 		}
 	}
-	p := sqlexec.Provider(cfg)
-	p.RequireTenancy = o.requireTenancy
-	return p, nil
+	cfg.RequireTenancy = o.requireTenancy
+	return cfg, nil
 }
 
 // checkReader refuses reader as a reader handle beside db (Reader): a
@@ -357,7 +355,6 @@ func mainFile(ctx context.Context, db *sql.DB, reader bool) (string, error) {
 // names: an update that reads before it writes holds its targets only if
 // that mode is IMMEDIATE (_txlock=immediate), as it is on Open's database.
 func Tx(tx *sql.Tx) *quarry.Tx {
-	joinable := sqlexec.NewTx(transaction{openTx: openTx{q: tx}, tx: tx})
-	wrapped := quarry.NewTx(backend.Transaction{Provider: Name, Tx: joinable})
+	wrapped := quarry.NewTx(Name, transaction{openTx: openTx{q: tx}, tx: tx})
 	return wrapped
 }

@@ -616,8 +616,8 @@ func (d *declaration) bind(p *Provider, given bindConfig, filterSchema *filter.R
 		doc:         newDocumentCache(),
 		provider:    p,
 		dialect:     p.dialect,
-		exec:        p.db,
-		reads:       p.reads,
+		exec:        p.db.Writer(),
+		reads:       p.db.Reader(),
 	}
 	err = r.checkSearchSupport()
 	if err != nil {

@@ -35,7 +35,6 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/filter"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/pgxconn"
 	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
 )
@@ -210,11 +209,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*quarry.Provi
 	return provider, err
 }
 
-// newBackend is the backend.Provider New opens over pool.
-func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend.Provider, error) {
+// newBackend is the sqlexec.Config New opens the provider from over pool.
+func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (sqlexec.Config, error) {
 	if pool == nil {
 		err := errors.New("quarrypgx: nil pool")
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	}
 	cfg := config{
 		settle:  quarry.DefaultSettleTimeout,
@@ -227,33 +226,33 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 	switch {
 	case cfg.settle <= 0:
 		err := fmt.Errorf("quarrypgx: settle timeout %s: must be positive", cfg.settle)
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	case cfg.catalog <= 0:
 		err := fmt.Errorf("quarrypgx: catalog timeout %s: must be positive", cfg.catalog)
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	case cfg.dialect.Collation != filter.CollationPgCUTF8 && cfg.dialect.Collation != filter.CollationC:
 		err := fmt.Errorf("quarrypgx: collation %d: no such collation", cfg.dialect.Collation)
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	}
 	retryErr := cfg.retry.Check()
 	if retryErr != nil {
 		err := fmt.Errorf("quarrypgx: %w", retryErr)
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	}
 	if cfg.readerSet {
 		err := pgxconn.ReaderPool("quarrypgx", pool, cfg.reader)
 		if err != nil {
-			return backend.Provider{}, err
+			return sqlexec.Config{}, err
 		}
 	}
 	// A product quarry does not know is left to the collation check.
 	_, err := pgxconn.CheckServer(ctx, pool, "quarrypgx", pgxconn.ProductPostgreSQL)
 	if err != nil {
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	}
 	err = checkCollation(ctx, "quarrypgx", pool, cfg.dialect.Collation)
 	if err != nil {
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	}
 	dbConfig := transportConfig()
 	dbConfig.Retry = pgxconn.Retrying("quarrypgx", cfg.retry)
@@ -267,13 +266,12 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 		var reader pgxconn.DB
 		reader, err = openReader(ctx, cfg)
 		if err != nil {
-			return backend.Provider{}, err
+			return sqlexec.Config{}, err
 		}
 		sqlConfig.Reader = reader
 	}
-	p := sqlexec.Provider(sqlConfig)
-	p.RequireTenancy = cfg.requireTenancy
-	return p, nil
+	sqlConfig.RequireTenancy = cfg.requireTenancy
+	return sqlConfig, nil
 }
 
 // openReader checks the server of cfg's reader handle, as New checks its
@@ -323,7 +321,6 @@ func checkCollation(ctx context.Context, name string, pool *pgxpool.Pool, c filt
 // unanswered as quarry.ErrCommitUnknown, as the provider's own transactions
 // do; tx's own Commit returns pgx's error alone. Roll back through either.
 func Tx(tx pgx.Tx) *quarry.Tx {
-	joinable := sqlexec.NewTx(pgxconn.NewTx(tx, transportConfig()))
-	wrapped := quarry.NewTx(backend.Transaction{Provider: Name, Tx: joinable})
+	wrapped := quarry.NewTx(Name, pgxconn.NewTx(tx, transportConfig()))
 	return wrapped
 }

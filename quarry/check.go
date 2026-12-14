@@ -15,6 +15,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
 )
 
 // A resource declares its columns' types in its struct tags and its unique
@@ -110,9 +111,9 @@ func (r *resourceCore) checked(ctx context.Context) error {
 // catalog agrees with it, which is one atomic load on every request after
 // the first; on a request before it, the resource's check, read in the
 // transaction exec runs in when the provider reads it there
-// (backend.CatalogReader, awaitIn), or read on the database and awaited
+// (sqlexec.Executor.TxCatalog, awaitIn), or read on the database and awaited
 // otherwise (await).
-func (r *resourceCore) checkedOn(ctx context.Context, exec backend.Executor) error {
+func (r *resourceCore) checkedOn(ctx context.Context, exec sqlexec.Executor) error {
 	if r.check == nil {
 		return nil
 	}
@@ -120,8 +121,8 @@ func (r *resourceCore) checkedOn(ctx context.Context, exec backend.Executor) err
 	if v != nil {
 		return v.refusal
 	}
-	reader, inTx := exec.(backend.CatalogReader)
-	if inTx {
+	reader := exec.TxCatalog()
+	if reader != nil {
 		err := r.check.catalog.awaitIn(ctx, r.check, reader)
 		return err
 	}
@@ -460,7 +461,7 @@ func (c *catalog) await(ctx context.Context, rc *resourceCheck) error {
 }
 
 // awaitIn answers rc's check for a request in a transaction whose provider
-// reads the catalog there (backend.CatalogReader): reader reads it in the
+// reads the catalog there (sqlexec.Executor.TxCatalog): reader reads it in the
 // transaction, under ctx, for this caller alone. The read neither waits
 // for a read on the database nor is waited for by another caller, so a
 // transaction holding the connection a read on the database waits for

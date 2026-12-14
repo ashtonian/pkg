@@ -385,11 +385,10 @@ func writesInTheCallersTransaction(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		s, r, catalog := openWrites(t, b)
 		ctx := t.Context()
-		tx, err := s.exec.Begin(ctx, 1)
+		tx, err := s.database.Begin(ctx, 1)
 		require.NoError(t, err)
 		defer func() { require.NoError(t, tx.Rollback(ctx)) }()
-		in, err := s.exec.Join(tx)
-		require.NoError(t, err)
+		in := s.database.Join(tx)
 
 		first := insertRequest(t, s, catalog, []any{"w3", "c", "three"})
 		require.NoError(t, in.Insert(ctx, first, newWrittenRows(first.Resource)))

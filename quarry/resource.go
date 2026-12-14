@@ -12,6 +12,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -80,8 +81,8 @@ type resourceCore struct {
 	// or its database, outside a transaction; exec in one.
 	provider *Provider
 	dialect  filter.Dialect
-	exec     backend.Executor
-	reads    backend.Reader
+	exec     sqlexec.Executor
+	reads    sqlexec.Executor
 	// desc is the descriptor every request carries (backend.Resource),
 	// fixed at construction; a view's holds the view's filter schema.
 	desc *backend.Resource
@@ -189,16 +190,13 @@ func New[T any](p *Provider, table string, opts ...Option) (*Resource[T], error)
 	return r, err
 }
 
-// declare hands desc to the provider's database when it learns
-// descriptors (backend.Declarer), and makes its tables what the
-// resource's check reads when the provider has a catalog (Provider.Check):
-// the last step of building or relating a resource, so a refusal leaves
-// nothing declared that the resource does not hold.
+// declare hands desc to the provider's database (sqlexec.Database.Bound),
+// and makes its tables what the resource's check reads when the provider
+// has a catalog (Provider.Check): the last step of building or relating a
+// resource, so a refusal leaves nothing declared that the resource does
+// not hold.
 func (r *resourceCore) declare(desc *backend.Resource) {
-	d, ok := r.provider.db.(backend.Declarer)
-	if ok {
-		d.Declare(desc)
-	}
+	r.provider.db.Bound(desc)
 	c := r.provider.catalog
 	if c == nil {
 		return

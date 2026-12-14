@@ -323,7 +323,7 @@ From the repository root, `eval "$(make -s quarry-cockroach-up)"` starts a singl
 | `go.mod`, `contract.go` | The module, which requires quarry and pgxconn at its own release, and the compile-time check that the quarry it builds against is that release ([versions](#versions)) |
 | `open.go` | `Config` (the pool settings embedded from `quarry/internal/pgxconn`, and the reader's), `Open` and its checks, the pools' configuration with CockroachDB's URL schemes, `Database`, `Choice` |
 | `quarrycrdb.go` | `New` and its server check, the reader's (`Reader`), `Option`s, the default retry policy (`DefaultMaxAttempts`), which the pgx transport's jittered run (`pgxconn.Retrying`) runs each owned transaction's attempts under, `Tx`; what every pgx handle of the provider's shares (`transportConfig`), the `57014` that leaves a `COMMIT`'s outcome unknown on CockroachDB among it |
-| `export_test.go` | `NewBackend`: the provider's `backend.Provider`, which the corpus drives below the root package |
+| `export_test.go` | `NewBackend`: the provider's `sqlexec.Config`, which the corpus opens the provider from and drives below the root package |
 | `imports_test.go` | No HTTP stack linked (`net/http`) |
 | `follower.go` | `FollowerRead`: the `AS OF SYSTEM TIME` transaction, which refuses every write where each enters a transaction (`sqlexec.Conn`'s `Transact`) |
 | `follower_test.go` | Every write verb in a follower read, a create's `OnConflict` included, refused with nothing sent, over a transport that records what the executor sends; its reads still served |

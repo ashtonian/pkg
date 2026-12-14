@@ -42,7 +42,6 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/filter"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/pgxconn"
 	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
 )
@@ -212,11 +211,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*quarry.Provi
 	return provider, err
 }
 
-// newBackend is the backend.Provider New opens over pool.
-func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend.Provider, error) {
+// newBackend is the sqlexec.Config New opens the provider from over pool.
+func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (sqlexec.Config, error) {
 	if pool == nil {
 		err := errors.New("quarrycrdb: nil pool")
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	}
 	cfg := config{
 		settle:  quarry.DefaultSettleTimeout,
@@ -228,30 +227,30 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 	}
 	if cfg.settle <= 0 {
 		err := fmt.Errorf("quarrycrdb: settle timeout %s: must be positive", cfg.settle)
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	}
 	if cfg.catalog <= 0 {
 		err := fmt.Errorf("quarrycrdb: catalog timeout %s: must be positive", cfg.catalog)
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	}
 	err := cfg.retry.Check()
 	if err != nil {
 		err = fmt.Errorf("quarrycrdb: %w", err)
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	}
 	if cfg.readerSet {
 		err = pgxconn.ReaderPool("quarrycrdb", pool, cfg.reader)
 		if err != nil {
-			return backend.Provider{}, err
+			return sqlexec.Config{}, err
 		}
 	}
 	product, err := pgxconn.CheckServer(ctx, pool, "quarrycrdb", pgxconn.ProductCockroachDB)
 	if err != nil {
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	}
 	err = onlyCockroachDB("quarrycrdb", product)
 	if err != nil {
-		return backend.Provider{}, err
+		return sqlexec.Config{}, err
 	}
 	dbConfig := transportConfig()
 	dbConfig.Retry = pgxconn.Retrying("quarrycrdb", cfg.retry)
@@ -265,13 +264,12 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 		var reader pgxconn.DB
 		reader, err = openReader(ctx, cfg)
 		if err != nil {
-			return backend.Provider{}, err
+			return sqlexec.Config{}, err
 		}
 		sqlConfig.Reader = reader
 	}
-	p := sqlexec.Provider(sqlConfig)
-	p.RequireTenancy = cfg.requireTenancy
-	return p, nil
+	sqlConfig.RequireTenancy = cfg.requireTenancy
+	return sqlConfig, nil
 }
 
 // openReader checks the server of cfg's reader handle, as New checks its
@@ -313,7 +311,6 @@ func onlyCockroachDB(name, product string) error {
 // statement, the savepoint recovers tx, which stays usable. Commit or roll
 // back tx itself, or through the returned Tx.
 func Tx(tx pgx.Tx) *quarry.Tx {
-	joinable := sqlexec.NewTx(pgxconn.NewTx(tx, transportConfig()))
-	wrapped := quarry.NewTx(backend.Transaction{Provider: Name, Tx: joinable})
+	wrapped := quarry.NewTx(Name, pgxconn.NewTx(tx, transportConfig()))
 	return wrapped
 }

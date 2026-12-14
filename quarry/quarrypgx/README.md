@@ -294,7 +294,7 @@ QUARRY_POSTGRES_DSN=postgres://â€¦ QUARRY_PGBOUNCER_TRANSACTION_DSN=postgres://â
 | `go.mod`, `contract.go` | The module, which requires quarry at its own release, and the compile-time check that the quarry it builds against is that release ([versions](#versions)) |
 | `open.go` | `Config`, `Open` and its checks, the pools' configuration, the reader's included, `Database`, `Choice` |
 | `quarrypgx.go` | `New` and its server and collation checks, the reader's (`Reader`), `Option`s, `Tx`, over the pgx transport ([`internal/pgxconn`](../internal/pgxconn/README.md)), and what every pgx handle of the provider's shares (`transportConfig`) |
-| `export_test.go` | `NewBackend`: the provider's `backend.Provider`, which the corpus drives below the root package |
+| `export_test.go` | `NewBackend`: the provider's `sqlexec.Config`, which the corpus opens the provider from and drives below the root package |
 | `imports_test.go` | No HTTP stack linked (`net/http`) |
 | `corpus_integration_test.go` | `TestCorpus`: quarry's database corpus (`internal/corpus`) on PostgreSQL, as `quarrysql`'s runs it on SQLite |
 | `workload_integration_test.go` | `TestWorkload` and `BenchmarkWorkload`: the corpus's database workload on PostgreSQL, its plans, custom and from the plan cache, and its requests' allocations held to their budgets ([database workload](../docs/operations.md#database-workload)) |

@@ -13,7 +13,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/exchange"
 	"github.com/ashtonian/pkg/quarry/filter"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/providertest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
@@ -26,18 +26,18 @@ func TestIn_RefusesATransactionOfAnotherKind(t *testing.T) {
 	r := quarrytest.ExecItems(onSQLite)
 	assert.Same(t, onSQLite, r.Provider())
 
-	scoped, err := r.In(quarry.NewTx(backend.Transaction{Provider: "sqlite"}))
+	scoped, err := r.In(providertest.Tx(filter.SQLiteDialect{}))
 	require.NoError(t, err)
 	assert.Same(t, onSQLite, scoped.Provider())
 
-	_, err = r.In(quarry.NewTx(backend.Transaction{Provider: "postgres"}))
+	_, err = r.In(providertest.Tx(filter.PostgresDialect{}))
 	require.ErrorIs(t, err, quarry.ErrProviderMismatch)
 	require.ErrorContains(t, err, "quarry: exec_items: postgres transaction for a resource on sqlite")
 	_, err = r.In(nil)
 	require.ErrorContains(t, err, "quarry: exec_items: nil transaction")
 
 	devices := quarry.MustNew[quarrytest.UntenantedDevice](onPostgres, "devices")
-	_, err = devices.In(quarry.NewTx(backend.Transaction{Provider: "sqlite"}))
+	_, err = devices.In(providertest.Tx(filter.SQLiteDialect{}))
 	require.ErrorIs(t, err, quarry.ErrProviderMismatch)
 	require.ErrorContains(t, err, "quarry: devices: sqlite transaction for a resource on postgres")
 }

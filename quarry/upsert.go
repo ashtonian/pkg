@@ -12,6 +12,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/sqlexec"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -444,14 +445,14 @@ func newUpsertRun(r *resourceCore, composed composedCreate, s Scope) *upsertRun 
 }
 
 // upsert runs a create with OnConflict (Create) in one transaction
-// (backend.Executor.Atomic), afresh on each attempt.
+// (sqlexec.Executor.Atomic), afresh on each attempt.
 func (r *resourceCore) upsert(ctx context.Context, composed composedCreate, s Scope) (rowsCreate, error) {
 	if len(composed.req.Rows) == 0 {
 		empty := rowsCreate{indexes: &CreateIndexes{}}
 		return empty, nil
 	}
 	var result rowsCreate
-	err := r.exec.Atomic(ctx, r.table, func(ctx context.Context, exec backend.Executor) error {
+	err := r.exec.Atomic(ctx, r.table, func(ctx context.Context, exec sqlexec.Executor) error {
 		run := newUpsertRun(r, composed, s)
 		runErr := run.execute(ctx, exec)
 		if runErr != nil {
@@ -473,7 +474,7 @@ func (r *resourceCore) upsert(ctx context.Context, composed composedCreate, s Sc
 // inserted once more; one that conflicts again and is still not found is
 // a *ConstraintError matching ErrConflict, as a plain create's conflict
 // is.
-func (u *upsertRun) execute(ctx context.Context, exec backend.Executor) error {
+func (u *upsertRun) execute(ctx context.Context, exec sqlexec.Executor) error {
 	pending := u.insertOrder()
 	for range 2 {
 		if len(pending) == 0 {
@@ -527,7 +528,7 @@ func (u *upsertRun) insertOrder() []int {
 
 // insert inserts the rows at positions, skipping those that conflict on
 // the target, and returns the positions of the rows it skipped.
-func (u *upsertRun) insert(ctx context.Context, exec backend.Executor, positions []int) ([]int, error) {
+func (u *upsertRun) insert(ctx context.Context, exec sqlexec.Executor, positions []int) ([]int, error) {
 	part := u.composed.subset(positions)
 	sink := newCreateSink(u.r, part)
 	err := exec.Insert(ctx, part.req, sink)
@@ -567,7 +568,7 @@ func reindex(err error, positions []int) {
 // positions, which conflicted, by their values of the target, under the
 // create's scope (composeConflictRead), and keeps each in found. It
 // returns the positions of the rows whose existing row it did not read.
-func (u *upsertRun) lockExisting(ctx context.Context, exec backend.Executor, positions []int) ([]int, error) {
+func (u *upsertRun) lockExisting(ctx context.Context, exec sqlexec.Executor, positions []int) ([]int, error) {
 	if len(positions) == 0 {
 		return nil, nil
 	}
@@ -637,7 +638,7 @@ func (u *upsertRun) conflict(at int) error {
 // its existing row in one update batch with SkipUnchanged, reporting a row
 // the batch changed, or the restore brought back, in Updated, and every
 // other in Existing.
-func (u *upsertRun) merge(ctx context.Context, exec backend.Executor) error {
+func (u *upsertRun) merge(ctx context.Context, exec sqlexec.Executor) error {
 	upsert := u.composed.upsert
 	positions := slices.Sorted(maps.Keys(u.found))
 	for _, at := range positions {
@@ -695,7 +696,7 @@ func (u *upsertRun) merge(ctx context.Context, exec backend.Executor) error {
 
 // mergeBatch writes batch, the merges an update batch writes, in one
 // update batch (UpdateBatch with SkipUnchanged).
-func (u *upsertRun) mergeBatch(ctx context.Context, exec backend.Executor, batch []RowUpdate, byKey map[string]int) error {
+func (u *upsertRun) mergeBatch(ctx context.Context, exec sqlexec.Executor, batch []RowUpdate, byKey map[string]int) error {
 	if len(batch) == 0 {
 		return nil
 	}
@@ -721,7 +722,7 @@ func (u *upsertRun) mergeBatch(ctx context.Context, exec backend.Executor, batch
 // writes (rowMerge.alone), into its existing row, of key, by an update of
 // its own, which reports it in Updated when it wrote the row: a column or
 // a membership.
-func (u *upsertRun) mergeAlone(ctx context.Context, exec backend.Executor, at int, key Key, byKey map[string]int) error {
+func (u *upsertRun) mergeAlone(ctx context.Context, exec sqlexec.Executor, at int, key Key, byKey map[string]int) error {
 	upsert := u.composed.upsert
 	now := u.r.cfg.Now()
 	req, err := u.r.composeUpdate(upsert.merges[at].patch, ByKeys(key), u.scope, []UpdateOption{upsert.update}, now)
@@ -748,7 +749,7 @@ func (u *upsertRun) mergeAlone(ctx context.Context, exec backend.Executor, at in
 // revive restores the existing rows of keys, at positions, that are
 // soft-deleted (Restore, which leaves a live row unchanged), reporting
 // each it brought back in Updated as the restore left it.
-func (u *upsertRun) revive(ctx context.Context, exec backend.Executor, positions []int, keys []Key, byKey map[string]int) error {
+func (u *upsertRun) revive(ctx context.Context, exec sqlexec.Executor, positions []int, keys []Key, byKey map[string]int) error {
 	var deleted []Key
 	for i, at := range positions {
 		gone, err := u.r.softDeleted(u.found[at])
