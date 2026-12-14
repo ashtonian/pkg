@@ -28,9 +28,10 @@ import (
 //
 // Neither method may panic. One that does panics the request, as a panic
 // in its sink would, and the provider still leaves nothing held: a
-// transaction the request began is rolled back, and a connection or a
-// transaction's lock goes back as the panic unwinds, so the next request
-// proceeds. A panic in the catalog check's
+// transaction the request began is rolled back, a write in a transaction
+// the resource runs in rolls back to its savepoint unless the savepoint's
+// release has run, and a connection or a transaction's lock goes back as
+// the panic unwinds, so the next request proceeds. A panic in the catalog check's
 // read panics the request that started the read and fails every other
 // request waiting on it with quarry.CatalogPanicError, which holds the
 // panic's value and stack; once the request that started it has stopped

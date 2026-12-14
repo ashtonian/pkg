@@ -80,8 +80,11 @@ type Conn interface {
 	// Settle with the settle timeout. An error means nothing apply wrote is
 	// kept, unless errors.Is(err, quarry.ErrCommitUnknown). apply's error is
 	// returned as it is, joined with the failure of the statements that
-	// undo its writes, if they fail too. A panic in apply settles as an
-	// error does on its way out. Each statement that begins or settles the
+	// undo its writes, if they fail too. A panic, apply's or the
+	// observer's as any stage that begins or settles the transaction or
+	// savepoint starts or ends, settles as an error does on its way out,
+	// unless the COMMIT or the release has run (in a transaction,
+	// UnderSavepoint). Each statement that begins or settles the
 	// transaction or savepoint is a stage of op, named as its failure is,
 	// and apply is given the request its statements are stages of: op,
 	// or, from a provider that runs a transaction of its own again

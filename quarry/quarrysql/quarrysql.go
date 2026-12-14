@@ -576,8 +576,15 @@ func (o openTx) Send(ctx context.Context, op backend.Request, steps ...sqlexec.S
 	return err
 }
 
+// Transact runs apply in the transaction under a savepoint
+// (sqlexec.UnderSavepoint).
 func (o openTx) Transact(ctx context.Context, op backend.Request, settle time.Duration, apply func(sqlexec.Conn, backend.Request) error) error {
-	err := underSavepoint(ctx, op, settle, o.q, apply)
+	exec := func(ctx context.Context, statement string) error {
+		_, err := o.q.ExecContext(ctx, statement)
+		return err
+	}
+	sp := sqlexec.Savepoint{Name: savepoint, Exec: exec, Failed: quarry.StatementFailed}
+	err := sqlexec.UnderSavepoint(ctx, op, settle, sp, o, apply)
 	return err
 }
 
@@ -687,71 +694,6 @@ func rollback(ctx context.Context, conn *sql.Conn) error {
 		return nil
 	}
 	_ = conn.Raw(func(any) error { return driver.ErrBadConn })
-	return err
-}
-
-// underSavepoint runs apply in the transaction open on q after a
-// savepoint, released once apply succeeds and rolled back to otherwise, or
-// as a panic unwinds, apply's or the observer's at any of the savepoint's
-// stages, so the transaction keeps nothing apply wrote when it fails and
-// stays usable.
-func underSavepoint(ctx context.Context, op backend.Request, settle time.Duration, q querier, apply func(sqlexec.Conn, backend.Request) error) error {
-	taken, settled := false, false
-	undo := func(ctx context.Context) error {
-		settled = true
-		rollback := settleExec(ctx, settle, q, "ROLLBACK TO SAVEPOINT "+savepoint)
-		release := settleExec(ctx, settle, q, "RELEASE SAVEPOINT "+savepoint)
-		err := errors.Join(rollback, release)
-		return err
-	}
-	// undoSavepoint is the rollback to savepoint stage: together the
-	// rollback to the savepoint and its release.
-	undoSavepoint := func() error {
-		err := op.Settle(ctx, core.StageRollbackToSavepoint, undo, undo)
-		err = quarry.StatementFailed(op.Table, core.StageRollbackToSavepoint, "", err)
-		return err
-	}
-	defer func() {
-		if taken && !settled {
-			// The panic goes on to the caller; the undo's error has nowhere
-			// to go.
-			_ = undoSavepoint()
-		}
-	}()
-	err := op.Run(ctx, core.StageSavepoint, func(ctx context.Context) error {
-		_, err := q.ExecContext(ctx, "SAVEPOINT "+savepoint)
-		taken = err == nil
-		return err
-	})
-	if err != nil {
-		err = quarry.StatementFailed(op.Table, core.StageSavepoint, "", err)
-		return err
-	}
-	err = apply(openTx{q: q}, op)
-	if err != nil {
-		err = errors.Join(err, undoSavepoint())
-		return err
-	}
-	release := func(ctx context.Context) error {
-		settled = true
-		settleExecErr := settleExec(ctx, settle, q, "RELEASE SAVEPOINT "+savepoint)
-		return settleExecErr
-	}
-	err = op.Settle(ctx, core.StageReleaseSavepoint, release, undo)
-	if err != nil {
-		err = errors.Join(quarry.StatementFailed(op.Table, core.StageReleaseSavepoint, "", err), undoSavepoint())
-		return err
-	}
-	return nil
-}
-
-// settleExec runs statement, one that settles the update, on q under a
-// settle context of its own (sqlexec.Settle).
-func settleExec(ctx context.Context, settle time.Duration, q querier, statement string) error {
-	err := sqlexec.Settle(ctx, settle, func(ctx context.Context) error {
-		_, err := q.ExecContext(ctx, statement)
-		return err
-	})
 	return err
 }
 
