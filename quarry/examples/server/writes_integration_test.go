@@ -180,8 +180,7 @@ func TestServer_BatchCreateAndDelete(t *testing.T) {
 // A write reaches only the principal's tenant's products, as a read does,
 // and its body is held to the role's write policy and to what each member
 // lets a body write: the supplier is named once, at creation, and must be
-// one of the tenant's, which the foreign key holds on a SQL provider and
-// the memory provider holds itself.
+// one of the tenant's, which the foreign key holds.
 func TestServer_WritesAreHeldToTheTenantRoleAndFields(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		srv := b.server(t)

@@ -113,8 +113,10 @@ func TestDecimal_QueryParams(t *testing.T) {
 
 // Keys order as numbers, across signs, magnitudes and scales, and never as
 // their text ("10" sorts after "9.5").
-func TestDecimal_CompareKeyValues(t *testing.T) {
-	key := filter.CursorKey{Name: "price", DataType: core.FieldTypeDecimal}
+func TestDecimal_KeysOrderAsNumbers(t *testing.T) {
+	key := filter.CursorKey{Name: "price", Column: "price", DataType: core.FieldTypeDecimal}
+	order, err := filter.NewKeyValueOrder(key)
+	require.NoError(t, err)
 	ascending := []any{"-100", "-1", "-0.5", "0", "0.5", "2", "9.5", "10", "10.25", "100", nil}
 	for i, a := range ascending {
 		for j, b := range ascending {
@@ -125,7 +127,11 @@ func TestDecimal_CompareKeyValues(t *testing.T) {
 			case i > j:
 				want = 1
 			}
-			got, err := filter.CompareKeyValues(key, a, b)
+			av, err := order.Read(a)
+			require.NoError(t, err)
+			bv, err := order.Read(b)
+			require.NoError(t, err)
+			got, err := order.Compare(av, bv)
 			require.NoError(t, err)
 			assert.Equal(t, want, got, "%v vs %v", a, b)
 		}

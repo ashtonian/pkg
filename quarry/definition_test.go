@@ -15,7 +15,6 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
-	"github.com/ashtonian/pkg/quarry/internal/providertest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
@@ -198,21 +197,6 @@ func TestMustDefine_PanicsWithDefinesError(t *testing.T) {
 	assert.PanicsWithError(t, `quarry: tickets: CreatedAt column "nope" is not a column of the resource`, func() {
 		quarry.MustDefine[issue]("tickets", quarry.CreatedAt("nope"))
 	})
-}
-
-// Binding refuses a declaration the provider cannot carry out: a column
-// the database fills needs a database that holds defaults, which a SQL
-// provider's does.
-func TestBind_RefusesColumnsTheDatabaseFillsWithoutDefaults(t *testing.T) {
-	bare := providertest.Bare("bare")
-	for _, opt := range []quarry.ResourceOption{quarry.DatabaseKeys(), quarry.DatabaseDefault("slug")} {
-		def, err := quarry.Define[bareNote]("notes", opt)
-		require.NoError(t, err)
-		_, err = def.Bind(onSQLite)
-		require.NoError(t, err)
-		_, err = def.Bind(bare)
-		requireUnsupported(t, err, "database defaults")
-	}
 }
 
 // Define holds every write declaration to the resource it declares,

@@ -48,16 +48,6 @@ func Typed(untyped filter.Dialect, catalog core.Catalog, res *backend.Resource) 
 	return d, nil
 }
 
-// sqlOf is the SQL text res's statements are compiled around, which the
-// root package renders for a provider with a dialect.
-func sqlOf(res *backend.Resource) (*backend.SQLResource, error) {
-	if res.SQL == nil {
-		err := fmt.Errorf("quarry: %s: the resource has no SQL for a dialect", res.Table)
-		return nil, err
-	}
-	return res.SQL, nil
-}
-
 // keyOrder is the ORDER BY list that reads res's key columns in their
 // types' one order (filter.KeyOrder), as the root package compares keys.
 func keyOrder(d filter.Dialect, res *backend.Resource) string {

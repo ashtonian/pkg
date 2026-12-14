@@ -11,7 +11,6 @@ require (
 	github.com/ashtonian/pkg/quarry/client v0.27.0 // x-release-please-version
 	github.com/ashtonian/pkg/quarry/client/quarryclient v0.27.0 // x-release-please-version
 	github.com/ashtonian/pkg/quarry/quarrycrdb v0.27.0 // x-release-please-version
-	github.com/ashtonian/pkg/quarry/quarrymem v0.27.0 // x-release-please-version
 	github.com/ashtonian/pkg/quarry/quarrypgx v0.27.0 // x-release-please-version
 	github.com/ashtonian/pkg/quarry/quarrysql v0.27.0 // x-release-please-version
 	github.com/jackc/pgx/v5 v5.13.0
@@ -64,7 +63,6 @@ require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3 // indirect
 	github.com/sony/gobreaker/v2 v2.4.0 // indirect
 	github.com/theory/jsonpath v0.12.3 // indirect
-	github.com/tidwall/btree v1.8.2 // indirect
 	github.com/vmihailenco/msgpack/v5 v5.4.1 // indirect
 	github.com/vmihailenco/tagparser/v2 v2.0.0 // indirect
 	go.yaml.in/yaml/v3 v3.0.6 // indirect
@@ -91,7 +89,6 @@ replace (
 	github.com/ashtonian/pkg/quarry/client/quarryclient => ../../client/quarryclient
 	github.com/ashtonian/pkg/quarry/internal/pgxconn => ../../internal/pgxconn
 	github.com/ashtonian/pkg/quarry/quarrycrdb => ../../quarrycrdb
-	github.com/ashtonian/pkg/quarry/quarrymem => ../../quarrymem
 	github.com/ashtonian/pkg/quarry/quarrypgx => ../../quarrypgx
 	github.com/ashtonian/pkg/quarry/quarrysql => ../../quarrysql
 )

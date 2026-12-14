@@ -151,15 +151,6 @@ func CompareDecimals(a, b any) (cmp int, ok bool) {
 	return cmp, true
 }
 
-// CompareDecimalTexts orders x and y, two canonical decimal texts
-// (DecimalText), by value, returning -1, 0 or +1. Neither is read again,
-// so a reader that holds its decimals as canonical text compares them
-// without parsing either.
-func CompareDecimalTexts(x, y string) int {
-	compareDecimalTexts := compareDecimalText(x, y)
-	return compareDecimalTexts
-}
-
 // ParseDecimal is DecimalText of s, a decimal in the JSON number grammar:
 // the same text or the same error, with s never boxed. Text already
 // canonical is returned as it is.

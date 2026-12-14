@@ -58,8 +58,7 @@ func TestSettings_ExplicitFlagsOverrideEnvironmentWithoutMaskingIt(t *testing.T)
 }
 
 // With no settings the database is in-memory SQLite; the environment
-// selects PostgreSQL and sets its pool, or the memory provider and its
-// bound.
+// selects PostgreSQL and sets its pool.
 func TestSettings_DatabaseDefaultsToInMemorySQLite(t *testing.T) {
 	settings, err := settingsFrom(t)
 	require.NoError(t, err)
@@ -92,21 +91,6 @@ func TestSettings_DatabaseDefaultsToInMemorySQLite(t *testing.T) {
 	assert.Equal(t, "postgres://app@replica.example.com/app", settings.DB.Postgres.Reader.DSN)
 	assert.Equal(t, int32(20), settings.DB.Postgres.Reader.MaxConns, "the reader's limits are its own")
 	assert.Equal(t, time.Hour, settings.DB.Postgres.Reader.MaxConnLifetime, "a reader's limits default as the writer's do")
-	assert.Equal(t, 100_000, settings.DB.Memory.MaxRows)
-
-	t.Setenv("QUARRY_SERVER_DB_PROVIDER", "memory")
-	t.Setenv("QUARRY_SERVER_DB_MEMORY_MAX_ROWS", "500")
-	settings, err = settingsFrom(t)
-	require.NoError(t, err)
-	assert.Equal(t, "memory", settings.DB.Provider)
-	assert.Equal(t, 500, settings.DB.Memory.MaxRows)
-}
-
-func TestSettings_RejectsAMemoryProviderHoldingNoRows(t *testing.T) {
-	t.Setenv("QUARRY_SERVER_DB_PROVIDER", "memory")
-	t.Setenv("QUARRY_SERVER_DB_MEMORY_MAX_ROWS", "0")
-	_, err := settingsFrom(t)
-	require.ErrorIs(t, err, config.ErrValidation)
 }
 
 // The database is set by the environment or the settings file, never by a

@@ -60,7 +60,6 @@ func runDecimalMatrix(t *testing.T, b sqlBackend) {
 		assertFacetOrders(t, db, b.dialect, schema, filtertest.DecimalFacetOrders, filtertest.DecimalFacets)
 	})
 	t.Run("values match PathValue", func(t *testing.T) {
-		b.sqlOnly(t, "reads each price through its SQL expression (filter.FieldExpr)")
 		f := schema.Fields["doc.price"]
 		for _, row := range dbtest.QueryRows[[]any](t, db, "SELECT id, doc, "+filter.FieldExpr(b.dialect, f)+" FROM "+schema.Name+" ORDER BY id") {
 			id, doc, got := row[0], row[1], row[2]
@@ -116,23 +115,14 @@ func loadOrders(t *testing.T, b sqlBackend, db *sql.DB) {
 	b.load(t, db, table, rows)
 }
 
-// runElementCases selects each case's orders on db: through the list SQL
-// orders compiles on a SQL engine, as the provider's lists evaluate the
-// filter on the Memory engine. The fixture's documents take shapes an
-// Order does not decode, so the cases read ids alone.
+// runElementCases selects each case's orders on db through the list SQL
+// orders compiles. The fixture's documents take shapes an Order does not
+// decode, so the cases read ids alone.
 func runElementCases(t *testing.T, b sqlBackend, orders *quarry.Resource[quarrytest.Order], db *sql.DB) {
 	t.Helper()
 	for _, tc := range slices.Concat(quarrytest.ElementCases(), elementRelationCases()) {
 		t.Run(tc.Name, func(t *testing.T) {
 			q := url.Values{filter.ParamFilter: {tc.Filter}}
-			if b.engine == Memory {
-				f, err := orders.ParseRequestFilter(q)
-				require.NoError(t, err)
-				got, err := b.filterIDs(t, db, orders.FilterSchema())(t, f)
-				require.NoError(t, err)
-				assert.Equal(t, tc.Want, sortedIDs(got, func(id string) string { return id }), tc.Filter)
-				return
-			}
 			req, err := orders.ParseList(q)
 			require.NoError(t, err)
 			quarrytest.Checked(t, orders.Provider())
@@ -175,7 +165,7 @@ func setMatrix(t *testing.T, engine Engine) {
 	})
 }
 
-// Membership constraints, as subqueries and resolved, over lookup columns
+// Membership constraints, as subqueries, over lookup columns
 // of each backend's types: TEXT, INTEGER and decimal TEXT on SQLite; UUID,
 // BIGINT and NUMERIC on PostgreSQL.
 func membershipMatrix(t *testing.T, engine Engine) {
@@ -207,27 +197,13 @@ func loadRecords(t *testing.T, b sqlBackend) (*sql.DB, *filter.ResourceSchema) {
 	return db, schema
 }
 
-// runMembershipMatrix runs the membership cases twice: compiled to their
-// subqueries, and resolved through filtertest.Lookups first, as a memory
-// backend resolves them. Both must select the same rows.
+// runMembershipMatrix runs the membership cases compiled to their
+// subqueries.
 func runMembershipMatrix(t *testing.T, b sqlBackend) {
 	t.Helper()
 	db, schema := loadRecords(t, b)
 	loadLookupTables(t, b, db)
-	selected := b.filterIDs(t, db, schema)
-	t.Run("subquery", func(t *testing.T) {
-		filtertest.RunMembership(t, selected)
-	})
-	t.Run("resolved", func(t *testing.T) {
-		filtertest.RunMembership(t, func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
-			resolved, err := filter.ResolveMemberships(t.Context(), f, filtertest.Lookups())
-			if err != nil {
-				return nil, err
-			}
-			backend, err := selected(t, resolved)
-			return backend, err
-		})
-	})
+	filtertest.RunMembership(t, b.filterIDs(t, db, schema))
 }
 
 // runLookupSets runs WhereIn lists of each type a lookup column holds, on
@@ -264,11 +240,9 @@ func runLookupSets(t *testing.T, b sqlBackend) {
 				{Field: "id", Member: &filter.Lookup{Table: "set_links", Project: "owner_id", Where: tc.where}},
 			}})
 			require.NoError(t, err)
-			if b.engine != Memory {
-				res, err := filter.NewSQLBuilder(schema, b.dialect).Build(ast)
-				require.NoError(t, err)
-				assert.Equal(t, 1, res.ParamCount, "one set parameter")
-			}
+			res, err := filter.NewSQLBuilder(schema, b.dialect).Build(ast)
+			require.NoError(t, err)
+			assert.Equal(t, 1, res.ParamCount, "one set parameter")
 			got, err := b.filterIDs(t, db, schema)(t, filter.NewParsedFilter(ast))
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, sortedIDs(got, func(id string) string { return id }))
@@ -278,27 +252,13 @@ func runLookupSets(t *testing.T, b sqlBackend) {
 
 // runPolicyMatrix runs the policy cases as lists: each walks its pages two
 // rows at a time, so every case's WHERE also carries a cursor's seek, and
-// its count must agree with the rows walked. The Memory engine evaluates
-// each case's policy over the table, as its lists do, except a raw SQL
-// fragment and a search (filtertest.PolicyCase.SQLOnly), which it refuses.
+// its count must agree with the rows walked.
 func runPolicyMatrix(t *testing.T, b sqlBackend) {
 	t.Helper()
 	db, schema := loadRecords(t, b)
 	loadLookupTables(t, b, db)
 	b = b.typed(t, db)
 	schema.PrimaryKey = []string{"id"}
-	if b.engine == Memory {
-		selected := b.filterIDs(t, db, schema)
-		filtertest.RunPolicy(t, false, func(t *testing.T, q filtertest.PolicyQuery) ([]string, error) {
-			ast, err := filter.ApplyPolicyConstraints(schema, q.Filter, q.Policy)
-			if err != nil {
-				return nil, err
-			}
-			backend, err := selected(t, filter.NewParsedFilter(ast))
-			return backend, err
-		})
-		return
-	}
 	lq, err := filter.NewListQuery(schema, nil, b.dialect)
 	require.NoError(t, err)
 	lq = lq.WithSearchSchema(filtertest.SearchSchema())
@@ -392,15 +352,15 @@ func jsonIntegerEdgesSameRowsOnEveryBackend(t *testing.T, engine Engine) {
 	})
 }
 
-// `$ilike` case on each backend. The memory provider lower-cases every
-// letter, as the reference evaluator does, SQLite the same through
-// quarry_fold, and CockroachDB whatever the column's collation. On
+// `$ilike` case on each backend. SQLite lower-cases every letter through
+// quarry_fold, as the reference evaluator does, and CockroachDB whatever
+// the column's collation. On
 // PostgreSQL a pg_c_utf8 column lower-cases every letter, and a C column
 // ASCII letters only.
 func foldMatrix(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		switch b.engine {
-		case Memory, SQLite, Cockroach:
+		case SQLite, Cockroach:
 			runFoldMatrix(t, b, true)
 			return
 		}
@@ -485,7 +445,7 @@ func hasKey(t *testing.T, engine Engine) {
 		for _, key := range []string{"color", "x"} {
 			ast, err := filter.NewFilterParser(schema, nil).Parse(`{"doc":{"$has_key":"` + key + `"}}`)
 			require.NoError(t, err)
-			got := hasKeyAnswers(t, b, db, schema, ast, rows)
+			got := hasKeyAnswers(t, b, db, schema, ast)
 			require.Len(t, got, len(docs))
 			for i, c := range docs {
 				want := c.color
@@ -507,35 +467,14 @@ func hasKey(t *testing.T, engine Engine) {
 	})
 }
 
-// hasKeyAnswers is ast's answer for each of rows, in order: the
-// statement's value on a SQL engine; on the Memory engine, true for the
-// rows its filter selects, false for those its negation selects, and NULL
-// for the rest.
-func hasKeyAnswers(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.ResourceSchema, ast *filter.FilterAST, rows [][]any) []sql.NullBool {
+// hasKeyAnswers is ast's answer for each row of has_key_docs, in id
+// order: the statement's value.
+func hasKeyAnswers(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.ResourceSchema, ast *filter.FilterAST) []sql.NullBool {
 	t.Helper()
-	if b.engine != Memory {
-		res, err := filter.NewSQLBuilder(schema, b.dialect).Build(ast)
-		require.NoError(t, err)
-		keyAnswers := dbtest.QueryRows[sql.NullBool](t, db, "SELECT ("+res.Where+") FROM has_key_docs ORDER BY id", res.Args...)
-		return keyAnswers
-	}
-	selected := b.filterIDs(t, db, schema)
-	holds, err := selected(t, filter.NewParsedFilter(ast))
+	res, err := filter.NewSQLBuilder(schema, b.dialect).Build(ast)
 	require.NoError(t, err)
-	fails, err := selected(t, filter.NewParsedFilter(&filter.FilterAST{Root: &filter.FilterNode{Op: filter.OpNot, Children: []*filter.FilterNode{ast.Root}}}))
-	require.NoError(t, err)
-	answers := make([]sql.NullBool, len(rows))
-	for i, row := range rows {
-		id, ok := row[0].(string)
-		require.True(t, ok)
-		switch {
-		case slices.Contains(holds, id):
-			answers[i] = sql.NullBool{Bool: true, Valid: true}
-		case slices.Contains(fails, id):
-			answers[i] = sql.NullBool{Valid: true}
-		}
-	}
-	return answers
+	keyAnswers := dbtest.QueryRows[sql.NullBool](t, db, "SELECT ("+res.Where+") FROM has_key_docs ORDER BY id", res.Args...)
+	return keyAnswers
 }
 
 // Typed JSON paths on each backend: SQLite's documents are JSON text, and
@@ -587,7 +526,6 @@ func runPathMatrix(t *testing.T, b sqlBackend, storage filter.JSONStorage) {
 	t.Run("cases", func(t *testing.T) { filtertest.RunPaths(t, schema, query) })
 	t.Run("sets", func(t *testing.T) { filtertest.RunPathSets(t, schema, query) })
 	t.Run("values match PathValue", func(t *testing.T) {
-		b.sqlOnly(t, "reads each path through its SQL expression (filter.FieldExpr)")
 		names := slices.Sorted(func(yield func(string) bool) {
 			for n, f := range schema.Fields {
 				if f.Path != nil && !yield(n) {
@@ -751,10 +689,7 @@ func nullOperands(t *testing.T, engine Engine) {
 
 // A condition the SQL builders refuse is refused on every engine, with
 // their error, whatever rows the filter reads: under a sibling that
-// decides every row, over a table of rows and over one of none. The Memory
-// engine refuses it as it compiles the filter (filter.CompileFilter),
-// before it reads a row, as a SQL engine's builder does before a
-// statement runs.
+// decides every row, over a table of rows and over one of none.
 func refusedLeaf(t *testing.T, engine Engine) {
 	runOn(t, engine, runRefusedLeaf)
 }
@@ -842,32 +777,14 @@ func runNullOperands(t *testing.T, b sqlBackend) {
 }
 
 // nullOperandAnswer is n's answer for the one row of schema's table: the
-// statement's on a SQL engine; on the Memory engine true when its filter
-// selects the row, false when its negation does, and unknown otherwise.
+// statement's.
 func nullOperandAnswer(t *testing.T, b sqlBackend, db *sql.DB, schema *filter.ResourceSchema, n *filter.FilterNode) string {
 	t.Helper()
-	if b.engine != Memory {
-		res, err := filter.NewSQLBuilder(schema, b.dialect).Build(&filter.FilterAST{Root: n})
-		require.NoError(t, err, "$%s %#v", n.Op, n.Value)
-		answer := dbtest.QueryRows[string](t, db, "SELECT CASE WHEN ("+res.Where+") THEN 'true' WHEN NOT ("+res.Where+") THEN 'false' ELSE 'unknown' END FROM "+schema.Name, res.Args...)
-		require.Len(t, answer, 1)
-		operandAnswer := answer[0]
-		return operandAnswer
-	}
-	selected := b.filterIDs(t, db, schema)
-	holds, err := selected(t, filter.NewParsedFilter(&filter.FilterAST{Root: n}))
-	require.NoError(t, err)
-	fails, err := selected(t, filter.NewParsedFilter(&filter.FilterAST{Root: &filter.FilterNode{Op: filter.OpNot, Children: []*filter.FilterNode{n}}}))
-	require.NoError(t, err)
-	switch {
-	case len(holds) > 0:
-		operandAnswer := filter.True.String()
-		return operandAnswer
-	case len(fails) > 0:
-		operandAnswer := filter.False.String()
-		return operandAnswer
-	}
-	operandAnswer := filter.Unknown.String()
+	res, err := filter.NewSQLBuilder(schema, b.dialect).Build(&filter.FilterAST{Root: n})
+	require.NoError(t, err, "$%s %#v", n.Op, n.Value)
+	answer := dbtest.QueryRows[string](t, db, "SELECT CASE WHEN ("+res.Where+") THEN 'true' WHEN NOT ("+res.Where+") THEN 'false' ELSE 'unknown' END FROM "+schema.Name, res.Args...)
+	require.Len(t, answer, 1)
+	operandAnswer := answer[0]
 	return operandAnswer
 }
 

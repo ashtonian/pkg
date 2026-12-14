@@ -226,7 +226,6 @@ func runReservedIdentifiers(t *testing.T, b sqlBackend) {
 	// unqualified quoted name that matches no column as a string, which
 	// would compare and sort a misspelt column as a constant.
 	t.Run("a misspelt column fails", func(t *testing.T) {
-		b.sqlOnly(t, "reads a column the table lacks, where a memory resource declares the columns it reads")
 		typo := quarry.MustNew[reservedTypo](p, "user")
 		for _, q := range []url.Values{
 			{filter.ParamFilter: {`{"ordr":1}`}},

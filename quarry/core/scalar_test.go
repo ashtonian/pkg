@@ -122,8 +122,8 @@ func TestScalarSetAgreesWithCompareScalars(t *testing.T) {
 
 // A set grown for the members it is given holds them as a set that grew
 // member by member does, and growing it again keeps them; it allocates
-// its index once, not at each doubling, since a resolved membership's
-// `$in` may hold thousands of members.
+// its index once, not at each doubling, since a `$in` set may hold
+// thousands of members.
 func TestScalarSet_Grow(t *testing.T) {
 	for name, member := range map[string]func(i int) core.Scalar{
 		"numbers": func(i int) core.Scalar {

@@ -39,8 +39,8 @@ type PostgresDialect struct {
 const DefaultContainmentMaxValues = 256
 
 // PostgresCollation is a PostgreSQL collation that orders strings by code
-// point — the order SQLite's BINARY, the memory backend and cursor values
-// use — so the values are closed: CollationPgCUTF8 and CollationC. Another
+// point — the order SQLite's BINARY, Evaluate and cursor values use — so
+// the values are closed: CollationPgCUTF8 and CollationC. Another
 // integer converted to one names no collation, and SQL rendered with it
 // panics.
 type PostgresCollation uint8

@@ -197,9 +197,7 @@ type FieldSchema struct {
 	Related *ResourceSchema
 	// RelatedBy are the owner's fields a relation correlates on (its key,
 	// or a belongs-to's foreign key), paired by position with
-	// Relation.OwnerColumns: they type the owner keys of includes, and
-	// backends that evaluate relation predicates as memberships
-	// (ResolveMemberships) test them.
+	// Relation.OwnerColumns: they type the owner keys of includes.
 	RelatedBy []*FieldSchema
 	// Path makes the field a typed member of a document column; its value
 	// expression is Dialect.PathExpr (render with FieldExpr), and Table,

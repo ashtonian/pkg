@@ -349,12 +349,10 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 	t.Helper()
 	provider, db := b.open(t)
 	r := quarrytest.UpdateBatchResource(t, provider)
-	if b.engine != Memory {
-		jsonType := b.columnType(core.TypeInfo{Type: core.FieldTypeJSON})
-		timestampType := b.columnType(core.TypeInfo{Type: core.FieldTypeTimestamp})
-		dbtest.Exec(t, db, `CREATE TABLE batch_rows (id BIGINT PRIMARY KEY,tenant_id TEXT NOT NULL,reference TEXT CHECK(reference <> 'refused'),version BIGINT NOT NULL,meta `+jsonType+` NOT NULL,updated_at TEXT NOT NULL,deleted_at `+timestampType+`)`,
-			`CREATE TABLE batch_tags (row_id BIGINT NOT NULL, tag_id TEXT NOT NULL, tenant_id TEXT NOT NULL, PRIMARY KEY (row_id, tag_id, tenant_id))`)
-	}
+	jsonType := b.columnType(core.TypeInfo{Type: core.FieldTypeJSON})
+	timestampType := b.columnType(core.TypeInfo{Type: core.FieldTypeTimestamp})
+	dbtest.Exec(t, db, `CREATE TABLE batch_rows (id BIGINT PRIMARY KEY,tenant_id TEXT NOT NULL,reference TEXT CHECK(reference <> 'refused'),version BIGINT NOT NULL,meta `+jsonType+` NOT NULL,updated_at TEXT NOT NULL,deleted_at `+timestampType+`)`,
+		`CREATE TABLE batch_tags (row_id BIGINT NOT NULL, tag_id TEXT NOT NULL, tenant_id TEXT NOT NULL, PRIMARY KEY (row_id, tag_id, tenant_id))`)
 	table := sqlTable{name: "batch_rows", key: []string{"id"}, columns: []sqlColumn{
 		column[int64]("id").required(), column[string]("tenant_id").required(), column[*string]("reference"), column[int64]("version").required(),
 		column[map[string]any]("meta").required(), column[string]("updated_at").required(), column[*time.Time]("deleted_at"),
@@ -388,13 +386,11 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 		requests = append(requests, quarry.RowUpdate{Key: quarry.Key{id}, Patch: quarrytest.UpdateBatchPatch(t, r, raw), Policy: updateBatchVersion(3)})
 	}
 	opts := []quarry.UpdateOption{quarry.SkipUnchanged(), quarry.Stamp("updated_at", stamp), quarry.Increment("version"), quarry.WithLimits(quarry.Limits{MaxParameters: 40})}
-	if b.engine != Memory {
-		quarrytest.Checked(t, r.Provider())
-		plan, err := r.BuildUpdateBatch(requests, quarry.Scope{Tenant: "t1"}, opts...)
-		require.NoError(t, err)
-		require.Greater(t, len(plan.Chunks), 1)
-		require.Less(t, len(plan.Chunks), len(requests))
-	}
+	quarrytest.Checked(t, r.Provider())
+	plan, err := r.BuildUpdateBatch(requests, quarry.Scope{Tenant: "t1"}, opts...)
+	require.NoError(t, err)
+	require.Greater(t, len(plan.Chunks), 1)
+	require.Less(t, len(plan.Chunks), len(requests))
 	res, err := r.UpdateBatch(t.Context(), requests, quarry.Scope{Tenant: "t1"}, opts...)
 	require.NoError(t, err)
 	require.Len(t, res.Changed, 38)
@@ -435,10 +431,6 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{test.key}, Patch: quarrytest.UpdateBatchPatch(t, r, test.raw)}}, quarry.Scope{Tenant: "t1"}, test.opt)
-			if test.name == "server-stamp-owns-value" && !b.supports(DatabaseStamps) {
-				require.ErrorIs(t, err, quarry.ErrUnsupported, "the memory provider evaluates no StampSQL")
-				return
-			}
 			require.NoError(t, err)
 			require.Len(t, res.Changed, 1)
 			assert.Empty(t, res.Unchanged)
@@ -468,7 +460,6 @@ func testUpdateBatchDatabase(t *testing.T, b sqlBackend) {
 		})
 	}
 	t.Run("late-constraint-rolls-back-earlier-chunk", func(t *testing.T) {
-		b.sqlOnly(t, "refuses the second owner's write by a CHECK constraint, which a memory table does not hold")
 		res, err := r.UpdateBatch(t.Context(), []quarry.RowUpdate{
 			{Key: quarry.Key{int64(1)}, Patch: quarrytest.UpdateBatchPatch(t, r, `{"reference":"must-not-write"}`), Policy: updateBatchVersion(4)},
 			{Key: quarry.Key{int64(2)}, Patch: quarrytest.UpdateBatchPatch(t, r, `{"reference":"refused"}`), Policy: updateBatchVersion(4)},
@@ -548,18 +539,10 @@ func tagPairs(t *testing.T, b sqlBackend, db *sql.DB) []string {
 	return pairs
 }
 
-// ownerRows are the rows an update of target with p reports: on a SQL
-// engine, those its plan's owner statement returns, run alone
-// (BuildUpdate); on the Memory engine, which compiles no statement, those
-// the update itself reports, changed and unchanged.
+// ownerRows are the rows an update of target with p reports: those its
+// plan's owner statement returns, run alone (BuildUpdate).
 func ownerRows(t *testing.T, b sqlBackend, db *sql.DB, r *quarry.Resource[quarrytest.Gadget], p *patch.ParsedPatch, target quarry.Target, scope quarry.Scope, opts ...quarry.UpdateOption) []quarrytest.Gadget {
 	t.Helper()
-	if b.engine == Memory {
-		res, err := r.Update(t.Context(), p, target, scope, opts...)
-		require.NoError(t, err)
-		rows := slices.Concat(res.Changed, res.Unchanged)
-		return rows
-	}
 	quarrytest.Checked(t, r.Provider())
 	plan, err := r.BuildUpdate(p, target, scope, opts...)
 	require.NoError(t, err)
@@ -637,7 +620,7 @@ func buildUpdateChangesOnlyTheScopedTargetRows(t *testing.T, engine Engine) {
 }
 
 // A stamp is the time given, or an expression the database evaluates: its
-// clock here. The memory provider evaluates no expression.
+// clock here.
 func buildUpdateStamps(t *testing.T, engine Engine) {
 	at := time.Date(2026, 10, 18, 12, 0, 0, 0, time.UTC)
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
@@ -650,15 +633,10 @@ func buildUpdateStamps(t *testing.T, engine Engine) {
 		require.NotNil(t, got[0].UpdatedAt)
 		assert.True(t, at.Equal(*got[0].UpdatedAt), "stamped %v", *got[0].UpdatedAt)
 
-		if !b.supports(DatabaseStamps) {
-			_, err := r.Update(t.Context(), p, quarry.ByIDs("g2", "h1"), quarry.Scope{Tenant: "t1"}, quarry.StampSQL("updated_at", "CURRENT_TIMESTAMP"))
-			require.ErrorIs(t, err, quarry.ErrUnsupported)
-		} else {
-			got = ownerRows(t, b, db, r, p, quarry.ByIDs("g2", "h1"), quarry.Scope{Tenant: "t1"}, quarry.StampSQL("updated_at", b.clock()))
-			require.Len(t, got, 1, "h1 is t2's")
-			require.NotNil(t, got[0].UpdatedAt)
-			assert.WithinDuration(t, time.Now(), *got[0].UpdatedAt, time.Minute, "the database clock")
-		}
+		got = ownerRows(t, b, db, r, p, quarry.ByIDs("g2", "h1"), quarry.Scope{Tenant: "t1"}, quarry.StampSQL("updated_at", b.clock()))
+		require.Len(t, got, 1, "h1 is t2's")
+		require.NotNil(t, got[0].UpdatedAt)
+		assert.WithinDuration(t, time.Now(), *got[0].UpdatedAt, time.Minute, "the database clock")
 
 		later := at.Add(time.Hour)
 		rel, err := r.ParseMergePatch([]byte(`{"tags":["blue"]}`))
@@ -727,14 +705,12 @@ func buildUpdateRelationsChangeOnlyTheRowsTheOwnerMatched(t *testing.T, engine E
 		r := quarrytest.Gadgets(t, provider)
 		p, err := r.ParseMergePatch([]byte(`{"tags":["blue","green"]}`))
 		require.NoError(t, err)
-		if b.engine != Memory {
-			quarrytest.Checked(t, provider)
-			plan, err := r.BuildUpdate(p, quarry.ByIDs("g1", "h1", "g3"), quarry.Scope{Tenant: "t1"})
-			require.NoError(t, err)
-			assert.True(t, plan.Writes)
-			assert.True(t, plan.HasRelations())
-			assert.True(t, strings.HasPrefix(unlockedOwner(t, plan).SQL, "SELECT "), "a relation-only patch selects its owners, in key order, in one statement")
-		}
+		quarrytest.Checked(t, provider)
+		plan, err := r.BuildUpdate(p, quarry.ByIDs("g1", "h1", "g3"), quarry.Scope{Tenant: "t1"})
+		require.NoError(t, err)
+		assert.True(t, plan.Writes)
+		assert.True(t, plan.HasRelations())
+		assert.True(t, strings.HasPrefix(unlockedOwner(t, plan).SQL, "SELECT "), "a relation-only patch selects its owners, in key order, in one statement")
 
 		res, err := applyUpdate(t, r, false, p, quarry.ByIDs("g1", "h1", "g3"), quarry.Scope{Tenant: "t1"})
 		require.NoError(t, err)
@@ -758,13 +734,11 @@ func buildUpdateColumnsAndRelationsTogether(t *testing.T, engine Engine) {
 		r := quarrytest.Gadgets(t, provider)
 		p, err := r.ParseMergePatch([]byte(`{"name":"both","tags":["blue"]}`))
 		require.NoError(t, err)
-		if b.engine != Memory {
-			quarrytest.Checked(t, provider)
-			plan, err := r.BuildUpdate(p, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"})
-			require.NoError(t, err)
-			assert.True(t, strings.HasPrefix(unlockedOwner(t, plan).SQL, `UPDATE "gadgets" SET `))
-			assert.True(t, plan.HasRelations())
-		}
+		quarrytest.Checked(t, provider)
+		plan, err := r.BuildUpdate(p, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"})
+		require.NoError(t, err)
+		assert.True(t, strings.HasPrefix(unlockedOwner(t, plan).SQL, `UPDATE "gadgets" SET `))
+		assert.True(t, plan.HasRelations())
 		res, err := applyUpdate(t, r, false, p, quarry.ByID("g1"), quarry.Scope{Tenant: "t1"})
 		require.NoError(t, err)
 		require.Len(t, res.Changed, 1)
@@ -780,13 +754,11 @@ func buildUpdateAnEmptyPatchIsAScopedRead(t *testing.T, engine Engine) {
 		r := quarrytest.Gadgets(t, provider)
 		p, err := r.ParseMergePatch([]byte(`{}`))
 		require.NoError(t, err)
-		if b.engine != Memory {
-			quarrytest.Checked(t, provider)
-			plan, err := r.BuildUpdate(p, quarry.ByIDs("g1", "h1"), quarry.Scope{Tenant: "t1"})
-			require.NoError(t, err)
-			assert.False(t, plan.Writes)
-			assert.False(t, plan.HasRelations())
-		}
+		quarrytest.Checked(t, provider)
+		plan, err := r.BuildUpdate(p, quarry.ByIDs("g1", "h1"), quarry.Scope{Tenant: "t1"})
+		require.NoError(t, err)
+		assert.False(t, plan.Writes)
+		assert.False(t, plan.HasRelations())
 		res, err := applyUpdate(t, r, false, p, quarry.ByIDs("g1", "h1"), quarry.Scope{Tenant: "t1"})
 		require.NoError(t, err)
 		assert.Empty(t, res.Changed)
@@ -890,63 +862,22 @@ func skipApply(t *testing.T, r *quarry.Resource[quarrytest.Note], body string, t
 }
 
 // applied applies a guarded update (skipApply), whose plan reads its
-// targets first on a SQL engine, and splits the target rows.
+// targets first, and splits the target rows.
 func applied(t *testing.T, b sqlBackend, r *quarry.Resource[quarrytest.Note], body string, target quarry.Target, opts ...quarry.UpdateOption) (changed, unchanged []quarrytest.Note) {
 	t.Helper()
-	if b.engine != Memory {
-		require.NotNil(t, quarrytest.SkipUpdate(t, r, body, target, opts...).Current)
-	}
+	require.NotNil(t, quarrytest.SkipUpdate(t, r, body, target, opts...).Current)
 	res := skipApply(t, r, body, target, opts...)
 	return res.Changed, res.Unchanged
 }
 
 // storedNote is the note of id as the table holds it, whatever its tenant
-// or deletion: on the Memory engine, read from the store, a value per
-// column as the resource scans them.
+// or deletion.
 func storedNote(t *testing.T, b sqlBackend, db *sql.DB, r *quarry.Resource[quarrytest.Note], id string) quarrytest.Note {
 	t.Helper()
-	if b.engine == Memory {
-		rows, err := storeOf(t, db).Rows(t.Context(), "notes")
-		require.NoError(t, err)
-		for _, row := range rows {
-			if row["id"] == id {
-				note := scannedNote(t, row, r.Columns())
-				return note
-			}
-		}
-		require.Fail(t, "no note "+id)
-	}
 	got := quarrytest.ResourceRows(t, r, quarry.Statement{SQL: `SELECT ` + quarrytest.JoinColumns(r.Columns()) + ` FROM notes WHERE id = ` + b.dialect.Placeholder(1), Args: []any{id}})
 	require.Len(t, got, 1)
 	note := got[0]
 	return note
-}
-
-// scannedNote is a note's stored row as its resource scans it: of the
-// columns quarrytest.Note holds, those the resource reads (columns), each
-// through database/sql's conversion, a document or an array from its JSON.
-func scannedNote(t *testing.T, row map[string]any, columns []string) quarrytest.Note {
-	t.Helper()
-	var n quarrytest.Note
-	n.ID, n.TenantID = columnText(t, row["id"]), columnText(t, row["tenant_id"])
-	if row["title"] != nil {
-		n.Title = new(columnText(t, row["title"]))
-	}
-	n.Rank, n.Version = asInt64(t, row["rank"]), asInt64(t, row["version"])
-	for column, into := range map[string]any{"labels": &n.Labels, "attrs": &n.Attrs} {
-		if slices.Contains(columns, column) {
-			require.NoError(t, json.Unmarshal([]byte(columnText(t, row[column])), into), column)
-		}
-	}
-	for column, into := range map[string]**time.Time{"updated_at": &n.UpdatedAt, "deleted_at": &n.DeletedAt} {
-		if row[column] == nil {
-			continue
-		}
-		at, ok := row[column].(time.Time)
-		require.True(t, ok, "%s reads as a time.Time: %T", column, row[column])
-		*into = &at
-	}
-	return n
 }
 
 func byNoteFilter(t *testing.T, r *quarry.Resource[quarrytest.Note], f string) quarry.Target {
@@ -1014,7 +945,6 @@ func skipUnchangedWritesOnlyRowsThePatchChanges(t *testing.T, engine Engine) {
 		})
 
 		t.Run("a stamp the database clock sets moves with the rows that change", func(t *testing.T) {
-			b.sqlOnly(t, "stamps the rows by the database's clock (StampSQL), an expression the memory provider does not evaluate")
 			r, db := loadNotes(t, b)
 			for _, tc := range []struct {
 				body    string
@@ -1094,11 +1024,9 @@ func skipUnchangedRelations(t *testing.T, engine Engine) {
 				{`{"tags":["red"]}`, 0, []string{"n1:red"}, nil, []string{"n1"}, 1},
 				{`{"tags":["blue"]}`, 2, []string{"n1:blue"}, []string{"n1"}, nil, 2},
 			} {
-				if b.engine != Memory {
-					plan := quarrytest.SkipUpdate(t, r, tc.body, quarry.ByID("n1"))
-					assert.Nil(t, plan.Current, "Owner returns every target row")
-					assert.True(t, plan.Writes)
-				}
+				plan := quarrytest.SkipUpdate(t, r, tc.body, quarry.ByID("n1"))
+				assert.Nil(t, plan.Current, "Owner returns every target row")
+				assert.True(t, plan.Writes)
 				res := skipApply(t, r, tc.body, quarry.ByID("n1"))
 				assert.Equal(t, tc.changed, sortedIDs(res.Changed, noteID), "a moved membership writes the row: %s", tc.body)
 				assert.Equal(t, tc.unchanged, sortedIDs(res.Unchanged, noteID), tc.body)
@@ -1121,10 +1049,8 @@ func skipUnchangedRelations(t *testing.T, engine Engine) {
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					r, db := loadNotes(t, b)
-					if b.engine != Memory {
-						plan := quarrytest.SkipUpdate(t, r, tc.body, quarry.ByIDs("n1", "n2"))
-						require.NotNil(t, plan.Current)
-					}
+					plan := quarrytest.SkipUpdate(t, r, tc.body, quarry.ByIDs("n1", "n2"))
+					require.NotNil(t, plan.Current)
 					res := skipApply(t, r, tc.body, quarry.ByIDs("n1", "n2"))
 					assert.Equal(t, tc.changed, sortedIDs(res.Changed, noteID), "n1 already reads one")
 					assert.Equal(t, tc.unchanged, sortedIDs(res.Unchanged, noteID))
@@ -1138,11 +1064,9 @@ func skipUnchangedRelations(t *testing.T, engine Engine) {
 
 		t.Run("an empty patch is a scoped read", func(t *testing.T) {
 			r, _ := loadNotes(t, b)
-			if b.engine != Memory {
-				plan := quarrytest.SkipUpdate(t, r, `{}`, quarry.ByID("n1"))
-				assert.False(t, plan.Writes)
-				assert.Nil(t, plan.Current)
-			}
+			plan := quarrytest.SkipUpdate(t, r, `{}`, quarry.ByID("n1"))
+			assert.False(t, plan.Writes)
+			assert.Nil(t, plan.Current)
 			res := skipApply(t, r, `{}`, quarry.ByID("n1"))
 			assert.Empty(t, res.Changed)
 			assert.Equal(t, []string{"n1"}, sortedIDs(res.Unchanged, noteID))
@@ -1174,11 +1098,7 @@ func updateBatchCanonicalKeys(t *testing.T, engine Engine) {
 		_, err = r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{uuid.MustParse("018c018c-0123-7123-8123-0123456789ac")}, Patch: p}}, quarry.Scope{})
 		require.ErrorIs(t, err, quarry.ErrUpdateBatchTargets)
 		twice := []quarry.RowUpdate{{Key: quarry.Key{id}, Patch: p}, {Key: quarry.Key{strings.ToUpper(id.String())}, Patch: p}}
-		if b.engine == Memory {
-			_, err = r.UpdateBatch(t.Context(), twice, quarry.Scope{})
-		} else {
-			_, err = r.BuildUpdateBatch(twice, quarry.Scope{})
-		}
+		_, err = r.BuildUpdateBatch(twice, quarry.Scope{})
 		require.Error(t, err)
 	})
 }
@@ -1255,27 +1175,15 @@ func keyedTable[T any](t *testing.T, b sqlBackend) (*quarry.Resource[T], *sql.DB
 	p, db := b.open(t)
 	r, err := quarry.New[T](p, "keyed")
 	require.NoError(t, err)
-	if b.engine == Memory {
-		require.NoError(t, storeOf(t, db).Put(t.Context(), "keyed", map[string]any{"id": "a", "name": "old"}, map[string]any{"id": "b", "name": "new"}))
-		return r, db
-	}
 	dbtest.Exec(t, db, `CREATE TABLE keyed (id TEXT UNIQUE, name TEXT NOT NULL)`,
 		`INSERT INTO keyed VALUES ('a', 'old'), ('b', 'new')`)
 	return r, db
 }
 
-// keylessRow writes a row whose key is NULL to the keyed table: on the
-// Memory engine, whose table refuses a row without its key as it is
-// written, it requires the refusal and reports false.
-func keylessRow(t *testing.T, b sqlBackend, db *sql.DB) bool {
+// keylessRow writes a row whose key is NULL to the keyed table.
+func keylessRow(t *testing.T, db *sql.DB) {
 	t.Helper()
-	if b.engine == Memory {
-		err := storeOf(t, db).Put(t.Context(), "keyed", map[string]any{"id": nil, "name": "new"})
-		require.ErrorContains(t, err, "key column id: NULL")
-		return false
-	}
 	dbtest.Exec(t, db, `INSERT INTO keyed VALUES (NULL, 'new')`)
-	return true
 }
 
 // renameSkipping applies {"name":"new"} to target under SkipUnchanged.
@@ -1315,10 +1223,9 @@ func skipUnchangedRowKeys(t *testing.T, engine Engine) {
 			require.Len(t, res.Unchanged, 1)
 			assert.Equal(t, "b", *res.Unchanged[0].ID)
 
-			if keylessRow(t, b, db) {
-				_, err = renameSkipping(t, r, byName[pointerKeyed](t))
-				assert.ErrorContains(t, err, "has no key")
-			}
+			keylessRow(t, db)
+			_, err = renameSkipping(t, r, byName[pointerKeyed](t))
+			assert.ErrorContains(t, err, "has no key")
 		})
 		t.Run("a row whose key is NULL is refused", func(t *testing.T) {
 			r, db := keyedTable[valuerKeyed](t, b)
@@ -1330,10 +1237,9 @@ func skipUnchangedRowKeys(t *testing.T, engine Engine) {
 			assert.Equal(t, []valuerKeyed{{ID: "a", Name: "new"}}, res.Changed)
 			assert.Equal(t, []valuerKeyed{{ID: "b", Name: "new"}}, res.Unchanged)
 
-			if keylessRow(t, b, db) {
-				_, err = renameSkipping(t, r, byName[valuerKeyed](t))
-				require.ErrorContains(t, err, "keyed: a row has no key: key column id holds no value")
-			}
+			keylessRow(t, db)
+			_, err = renameSkipping(t, r, byName[valuerKeyed](t))
+			require.ErrorContains(t, err, "keyed: a row has no key: key column id holds no value")
 		})
 	})
 }

@@ -52,9 +52,6 @@ type resourceCore struct {
 
 	// expansions are the Expandable relations, by field name.
 	expansions map[string]*expansion
-	// children are the targets of the has-many relations, by field name:
-	// what a hard delete carries its relation's OnDelete through.
-	children map[string]*resourceCore
 	// tenantNode holds the tenant key, read from every tenant column the
 	// resource's relations reach (bindTenant).
 	tenantNode *tenantNode
@@ -77,8 +74,8 @@ type resourceCore struct {
 	check *resourceCheck
 
 	// provider is the provider the resource was built on, and dialect its
-	// dialect, nil for one that compiles no SQL; exec runs the resource's
-	// requests: the provider's database, or a transaction it joined (In).
+	// dialect; exec runs the resource's requests: the provider's database,
+	// or a transaction it joined (In).
 	// reads runs its lists, facets and gets: the provider's reader handle,
 	// or its database, outside a transaction; exec in one.
 	provider *Provider
@@ -140,7 +137,11 @@ func (r *resourceCore) checkSearchSupport() error {
 	if mode != filter.SearchModeLanguage {
 		return nil
 	}
-	err := r.provider.supports(r.table, backend.LanguageSearch)
+	if filter.SearchesLanguage(r.dialect) {
+		return nil
+	}
+	unsupported := &UnsupportedError{Provider: r.provider.name, Capability: "language search"}
+	err := fmt.Errorf("quarry: %s: %w", r.table, unsupported)
 	return err
 }
 
@@ -188,29 +189,24 @@ func New[T any](p *Provider, table string, opts ...Option) (*Resource[T], error)
 	return r, err
 }
 
-// declare declares desc's tables to the provider's database when the
-// database holds its tables itself (backend.Declarer), and makes them what
-// the resource's check reads when it has a catalog (Provider.Check): the
-// last step of building or relating a resource, so a refusal leaves
+// declare hands desc to the provider's database when it learns
+// descriptors (backend.Declarer), and makes its tables what the
+// resource's check reads when the provider has a catalog (Provider.Check):
+// the last step of building or relating a resource, so a refusal leaves
 // nothing declared that the resource does not hold.
-func (r *resourceCore) declare(desc *backend.Resource) error {
+func (r *resourceCore) declare(desc *backend.Resource) {
 	d, ok := r.provider.db.(backend.Declarer)
 	if ok {
-		err := d.Declare(desc)
-		if err != nil {
-			err = fmt.Errorf("quarry: %s: declaring the table: %w", r.table, err)
-			return err
-		}
+		d.Declare(desc)
 	}
 	c := r.provider.catalog
 	if c == nil {
-		return nil
+		return
 	}
 	if r.check == nil {
 		r.check = &resourceCheck{catalog: c, table: r.table}
 	}
 	c.declare(r.check, checkSubjectOf(desc))
-	return nil
 }
 
 // readColumns is the ReadColumns set, checked to be distinct columns of T
@@ -657,8 +653,7 @@ func (a *resourceAPI) ColumnSQLType(column string) (core.SQLType, bool) {
 // them, table-qualified and quoted for the provider's dialect; a computed
 // column (ReadExpr) is read through its expression and a column with a
 // declared ColumnType as the dialect reads that type, each under the
-// column's own name, so rows scan by name. Nil on a provider that compiles
-// no SQL.
+// column's own name, so rows scan by name.
 func (a *resourceAPI) Columns() []string {
 	columns := a.core.columnTerms()
 	return columns
@@ -667,9 +662,6 @@ func (a *resourceAPI) Columns() []string {
 // columnTerms is the projection (Columns).
 func (r *resourceCore) columnTerms() []string {
 	d := r.dialect
-	if d == nil {
-		return nil
-	}
 	out := make([]string, len(r.read))
 	for i, name := range r.read {
 		stored := d.QuoteIdent(r.table) + "." + d.QuoteIdent(name)
@@ -747,12 +739,13 @@ func (r *declaration) storedTypeInfo(column string) core.TypeInfo {
 }
 
 // descriptor is the resource's descriptor (backend.Resource), with its
-// projection for a provider with a dialect.
+// projection rendered for the provider's dialect.
 func (r *resourceCore) descriptor() *backend.Resource {
 	table := make([]backend.Column, len(r.columnOrder))
 	for i, name := range r.columnOrder {
 		table[i] = backend.Column{Name: name, Type: r.storedTypeInfo(name)}
 	}
+	terms := r.columnTerms()
 	desc := &backend.Resource{
 		Table:          r.table,
 		Columns:        slices.Clone(r.read),
@@ -766,10 +759,7 @@ func (r *resourceCore) descriptor() *backend.Resource {
 		Computed:       r.readExprs != nil,
 		Unique:         r.writes.uniqueConstraints(r.deleted),
 		References:     r.references(),
-	}
-	if r.dialect != nil {
-		terms := r.columnTerms()
-		desc.SQL = &backend.SQLResource{Projection: strings.Join(terms, ", "), Terms: terms}
+		SQL:            backend.SQLResource{Projection: strings.Join(terms, ", "), Terms: terms},
 	}
 	return desc
 }

@@ -180,7 +180,7 @@ func isRelationPredicate(op FilterOperator) bool {
 
 // typeOperators is every operator a data type can be filtered with — the set
 // filter_ops and GeneratorOptions.DefaultFilterOps choose from. Each pair
-// executes with one meaning on every dialect and the memory backend, so a
+// executes with one meaning on every dialect and in Evaluate, so a
 // schema cannot advertise a combination the builders cannot run. A UUID
 // orders by its bytes, which is the order of the canonical lowercase text
 // SQLite and Evaluate compare and of PostgreSQL's uuid; an interval or a

@@ -226,9 +226,9 @@ const (
 // OnDelete declares what a hard delete of an owner does to the rows of
 // its has-many relation: Restrict (the default), Cascade, SetNull or
 // Orphan. A soft delete changes no related row, as an update does not.
-// The memory provider carries the rule out; the SQL providers leave it to
-// the schema, which the catalog check holds to the rule, the default
-// included: Restrict, Cascade and SetNull need an enforced foreign key
+// The schema carries the rule out, and the catalog check holds it to the
+// rule, the default included: Restrict, Cascade and SetNull need an
+// enforced foreign key
 // from the relation's columns to the owner's whose ON DELETE carries it
 // out, and Orphan none. A foreign key that restricts the delete fails it
 // with a *ConstraintError of kind ConstraintReference.
@@ -240,12 +240,11 @@ func OnDelete(rule DeleteRule) RelationOption {
 // Unenforced declares a belongs-to whose schema holds no foreign key of
 // it, as OnDelete(Orphan) declares a has-many's: a row may name a target
 // row that does not exist, or one of another tenant, on every provider.
-// A belongs-to without it is enforced. The memory provider then refuses
-// a create, replace, update or batch whose row names no target row, or,
-// when both tables are tenant-scoped, a row of another tenant, as a
-// foreign key does (a *ConstraintError of kind ConstraintReference,
-// E2099), and restricts a delete of a target row others name; the
-// catalog check requires the foreign key of a SQL schema. NewModel
+// A belongs-to without it is enforced: the catalog check requires its
+// foreign key, which refuses a write whose row names no target row, or,
+// when both tables are tenant-scoped, a row of another tenant (a
+// *ConstraintError of kind ConstraintReference, E2099), and restricts a
+// delete of a target row others name. NewModel
 // refuses it on a has-many or a many-to-many, and a has-many over the
 // same columns whose OnDelete disagrees: Orphan with an enforced
 // belongs-to, or another rule with an Unenforced one.
@@ -746,9 +745,8 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 // holdsUnique reports whether columns, in any order, are r's key or a
 // unique constraint r declares over every row (Unique), alone or, when a
 // reference pairs r's tenant column tenant too, with it: a key a foreign
-// key can reference, and the memory provider looks a row up by. A
-// constraint among the live rows alone (LiveUnique) is a partial index,
-// which no foreign key can reference.
+// key can reference. A constraint among the live rows alone (LiveUnique) is
+// a partial index, which no foreign key can reference.
 func (r *declaration) holdsUnique(columns []string, tenant string) bool {
 	if backend.SameColumns(columns, r.pk) {
 		return true

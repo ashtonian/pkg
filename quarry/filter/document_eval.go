@@ -14,17 +14,6 @@ func typedMember(t core.FieldType) bool {
 	return ok
 }
 
-// typedMember reports f's member, or a list member's elements, are read as
-// typedMember says.
-func (f *FieldSchema) typedMember() bool {
-	t := f.DataType
-	if t == core.FieldTypeArray {
-		t = f.Elem
-	}
-	ok := typedMember(t)
-	return ok
-}
-
 // documentTruth is op's truth on doc, a document column's present value,
 // as jsonb decides it: decoded JSON as core.JSONEqual, JSONContains and
 // JSONHasKey read it, a Document on its entries alike. lit is the filter's

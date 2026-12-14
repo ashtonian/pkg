@@ -4,6 +4,7 @@ package corpus
 
 import (
 	"cmp"
+	"errors"
 	"net/url"
 	"slices"
 	"strings"
@@ -254,13 +255,17 @@ func languageRows() [][]any {
 }
 
 // Stemmed full-text search matches words by their stems, every query word
-// in any order, on the engines that have it, and is refused where the
-// resource is built on the others.
+// in any order, and facets count the rows it finds, on the engines that
+// have it; it is refused, by name, where the resource is built on the
+// others.
 func searchLanguage(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		items, err := searchedItems(t, b, languageRows(), quarry.SearchLanguage("english"))
 		if !b.supports(LanguageSearch) {
 			require.ErrorIs(t, err, quarry.ErrUnsupported)
+			unsupported, ok := errors.AsType[*quarry.UnsupportedError](err)
+			require.True(t, ok, "%v", err)
+			assert.Equal(t, "language search", unsupported.Capability)
 			return
 		}
 		require.NoError(t, err)
@@ -274,33 +279,17 @@ func searchLanguage(t *testing.T, engine Engine) {
 				assert.Equal(t, c.ids, nonNil(c.ids, ids))
 			})
 		}
+		t.Run("facets count what it finds", func(t *testing.T) {
+			p, _ := loadWidgets(t, b)
+			widgets, newErr := newWidgets(p, quarry.SearchLanguage("english"))
+			require.NoError(t, newErr)
+			facets, parseErr := widgets.ParseFacets(url.Values{filter.ParamSearch: {"gammas"}, filter.ParamFacets: {"name"}})
+			require.NoError(t, parseErr)
+			buckets, facetsErr := widgets.Facets(t.Context(), facets, quarry.Scope{Tenant: "t1"})
+			require.NoError(t, facetsErr)
+			assert.Equal(t, map[string][]filter.FacetBucket{"name": {{Key: "gamma", Count: 1}}}, buckets)
+		})
 	})
-}
-
-// languageSearchCalls builds widgets that search stemmed English, and
-// lists and facets what "gammas" finds: "gamma", by its stem.
-func languageSearchCalls(t *testing.T, b sqlBackend) []call {
-	p, _ := loadWidgets(t, b)
-	widgets, err := newWidgets(p, quarry.SearchLanguage("english"))
-	if err != nil {
-		calls := []call{{"New", err}}
-		return calls
-	}
-	scope := quarry.Scope{Tenant: "t1"}
-	req, err := widgets.ParseList(url.Values{filter.ParamSearch: {"gammas"}})
-	require.NoError(t, err)
-	page, listErr := widgets.List(t.Context(), req, scope)
-	if listErr == nil {
-		assert.Equal(t, []string{"w3"}, quarrytest.ItemIDs(page.Items, widgetID))
-	}
-	facets, err := widgets.ParseFacets(url.Values{filter.ParamSearch: {"gammas"}, filter.ParamFacets: {"name"}})
-	require.NoError(t, err)
-	buckets, facetsErr := widgets.Facets(t.Context(), facets, scope)
-	if facetsErr == nil {
-		assert.Equal(t, map[string][]filter.FacetBucket{"name": {{Key: "gamma", Count: 1}}}, buckets)
-	}
-	calls := []call{{"New", nil}, {"List", listErr}, {"Facets", facetsErr}}
-	return calls
 }
 
 // searchFoldCell names the rows ids are by their texts, for the guide's

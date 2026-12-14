@@ -57,8 +57,8 @@ func TestTransportFreePackages_ImportNoNetHTTP(t *testing.T) {
 // The packages around the provider contract import across it in one
 // direction. internal/backend, the contract every provider runs on, imports
 // filter, patch, core and the standard library alone, and reaches neither
-// the SQL compiler nor the SQL executor, so a provider that runs no SQL
-// links neither. The root package composes requests and compiles the SQL
+// the SQL compiler nor the SQL executor, so the contract depends on
+// neither. The root package composes requests and compiles the SQL
 // builders' statements through internal/sqlplan, and never reaches the
 // executor; the executor compiles through internal/sqlplan, and neither
 // reaches the root package.

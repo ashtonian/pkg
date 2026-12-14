@@ -9,7 +9,6 @@ import (
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -83,10 +82,7 @@ func MustDefine[T any](table string, opts ...ResourceOption) *Definition[T] {
 // nil. It runs the checks that need the provider: a computed column's
 // expression (ReadExpr) the dialect refuses, a key or facet the dialect
 // cannot compare, a column type it stores as text no row scan decodes, and
-// a declaration that needs a capability p lacks (ErrUnsupported): stemmed
-// search (SearchLanguage), computed columns, and a column the database
-// fills (DatabaseKeys, DatabaseDefault). On a provider whose database holds
-// its tables itself (the memory provider), it declares the table there.
+// stemmed search (SearchLanguage) on SQLite (ErrUnsupported).
 func (d *Definition[T]) Bind(p *Provider, opts ...BindOption) (*Resource[T], error) {
 	given, err := newBindConfig(opts)
 	if err != nil {
@@ -97,10 +93,7 @@ func (d *Definition[T]) Bind(p *Provider, opts ...BindOption) (*Resource[T], err
 	if err != nil {
 		return nil, err
 	}
-	err = c.declare(c.desc)
-	if err != nil {
-		return nil, err
-	}
+	c.declare(c.desc)
 	r := d.typed(c)
 	return r, nil
 }
@@ -607,7 +600,6 @@ func (d *declaration) bind(p *Provider, given bindConfig, filterSchema *filter.R
 		declaration: decl,
 		bindings:    bound,
 		expansions:  map[string]*expansion{},
-		children:    map[string]*resourceCore{},
 		tenantNode:  node,
 		doc:         newDocumentCache(),
 		provider:    p,
@@ -619,33 +611,21 @@ func (d *declaration) bind(p *Provider, given bindConfig, filterSchema *filter.R
 	if err != nil {
 		return nil, err
 	}
-	if r.readExprs != nil {
-		err = p.supports(r.table, backend.ComputedColumns)
-		if err != nil {
-			return nil, err
-		}
-	}
 	r.filterSchema.Computed, err = r.readExprs.resolve(r.dialect)
 	if err != nil {
 		return nil, err
 	}
 	r.computedSQL = r.filterSchema.ComputedSQL()
-	if r.dialect != nil {
-		err = filter.CheckKeys(r.filterSchema, r.dialect)
-		if err != nil {
-			unsupported := &UnsupportedError{Provider: p.name, Capability: "the key the schema declares"}
-			err = fmt.Errorf("quarry: %s: %w: %w", r.table, unsupported, err)
-			return nil, err
-		}
-		err = filter.CheckFacets(r.filterSchema, r.dialect)
-		if err != nil {
-			unsupported := &UnsupportedError{Provider: p.name, Capability: "the facets the schema declares"}
-			err = fmt.Errorf("quarry: %s: %w: %w", r.table, unsupported, err)
-			return nil, err
-		}
-	}
-	err = r.writes.checkSupport(p, r.table)
+	err = filter.CheckKeys(r.filterSchema, r.dialect)
 	if err != nil {
+		unsupported := &UnsupportedError{Provider: p.name, Capability: "the key the schema declares"}
+		err = fmt.Errorf("quarry: %s: %w: %w", r.table, unsupported, err)
+		return nil, err
+	}
+	err = filter.CheckFacets(r.filterSchema, r.dialect)
+	if err != nil {
+		unsupported := &UnsupportedError{Provider: p.name, Capability: "the facets the schema declares"}
+		err = fmt.Errorf("quarry: %s: %w: %w", r.table, unsupported, err)
 		return nil, err
 	}
 	r.desc = r.descriptor()

@@ -241,8 +241,7 @@ func relationTypedEdgesCountOnce(t *testing.T, engine Engine) {
 
 // caseInsensitiveText is a text column type comparing case-insensitively on
 // b: NOCASE on SQLite, a nondeterministic ICU collation PostgreSQL creates
-// in db's schema, CockroachDB's collated STRING. The Memory engine compares
-// by code point alone.
+// in db's schema, CockroachDB's collated STRING.
 func caseInsensitiveText(t *testing.T, b sqlBackend, db *sql.DB) string {
 	t.Helper()
 	switch b.engine {
@@ -261,10 +260,7 @@ func caseInsensitiveText(t *testing.T, b sqlBackend, db *sql.DB) string {
 func buildIncludeQueryTextKeysUseCodePointOrder(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		db := b.db(t)
-		target := column[string]("target")
-		if b.engine != Memory {
-			target = target.holding(b.engine, caseInsensitiveText(t, b, db))
-		}
+		target := column[string]("target").holding(b.engine, caseInsensitiveText(t, b, db))
 		b.load(t, db, sqlTable{name: "pairs", columns: []sqlColumn{column[string]("owner"), target}},
 			[][]any{{"owner", "a"}, {"owner", "Z"}, {"owner", "B"}, {"owner", "b"}})
 		field := &filter.FieldSchema{

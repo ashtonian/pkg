@@ -161,8 +161,8 @@ func TestFacetBuckets_OrderAsTheQueryDoes(t *testing.T) {
 	}
 }
 
-// A numeric terms facet breaks count ties by value, as CompareKeyValues
-// orders numbers; the limit keeps the lowest values, not the lowest texts.
+// A numeric terms facet breaks count ties by value, as the keyset orders
+// numbers; the limit keeps the lowest values, not the lowest texts.
 func TestFacetBuckets_NumbersTieByValue(t *testing.T) {
 	keys := func(field *filter.FieldSchema, counts map[string]int64, limit int) []string {
 		var out []string

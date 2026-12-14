@@ -23,7 +23,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
-	"github.com/ashtonian/pkg/quarry/quarrymem"
 )
 
 // backend is a database provider the integration tests serve the products
@@ -35,10 +34,10 @@ type backend struct {
 }
 
 // backends are SQLite in memory, PostgreSQL on a fresh schema of the server
-// QUARRY_POSTGRES_DSN names, CockroachDB on a fresh database of the cluster
-// QUARRY_COCKROACH_DSN names, and the memory provider. Without its variable
-// a server's subtests skip, unless QUARRY_REQUIRE_PG=1 or
-// QUARRY_REQUIRE_COCKROACH=1 fails them instead.
+// QUARRY_POSTGRES_DSN names, and CockroachDB on a fresh database of the
+// cluster QUARRY_COCKROACH_DSN names. Without its variable a server's
+// subtests skip, unless QUARRY_REQUIRE_PG=1 or QUARRY_REQUIRE_COCKROACH=1
+// fails them instead.
 func backends() []backend {
 	all := []backend{
 		sqliteBackend(),
@@ -48,10 +47,6 @@ func backends() []backend {
 		}},
 		{name: "cockroachdb", config: func(t *testing.T) dbSettings {
 			settings := dbSettingsOf(t, map[string]any{"provider": "cockroachdb", "cockroachdb": map[string]any{"dsn": freshDatabase(t)}})
-			return settings
-		}},
-		{name: "memory", config: func(t *testing.T) dbSettings {
-			settings := dbSettingsOf(t, map[string]any{"provider": "memory"})
 			return settings
 		}},
 	}
@@ -264,8 +259,7 @@ func acmeProducts() int {
 }
 
 // The seed keeps what a database already holds: opened again, a database
-// that persists keeps a product's change and holds each product once. The
-// memory provider's database is new on every open, seeded afresh.
+// that persists keeps a product's change and holds each product once.
 func TestOpenDB_SeedKeepsWhatTheDatabaseHolds(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		cfg := b.config(t)
@@ -273,9 +267,6 @@ func TestOpenDB_SeedKeepsWhatTheDatabaseHolds(t *testing.T) {
 			cfg.SQLite.DSN = filepath.Join(t.TempDir(), "products.db")
 		}
 		price := 1.0
-		if cfg.Provider == quarrymem.Name {
-			price = seedProducts()[0].price
-		}
 		db := openAt(t, cfg)
 		srv := serverOn(t, db)
 		var patched struct {

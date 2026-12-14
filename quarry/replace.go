@@ -392,8 +392,7 @@ func (p *ReplacePlan[T]) Judge(targets []T) error {
 // a plan without Current judges Owner's rows before Relations. Neither
 // Current nor Owner returning a row is ErrNotFound: a replace never
 // creates one. The SQL is the provider's dialect's, typed as BuildList's
-// is by the catalog the provider's checks have read; a provider that
-// compiles no SQL refuses it (ErrUnsupported).
+// is by the catalog the provider's checks have read.
 func (r *Resource[T]) BuildReplace(ctx context.Context, req *ReplaceRequest, key Key, s Scope, opts ...UpdateOption) (*ReplacePlan[T], error) {
 	update, err := r.core.buildReplace(ctx, req, key, s, opts)
 	if err != nil {
@@ -405,10 +404,6 @@ func (r *Resource[T]) BuildReplace(ctx context.Context, req *ReplaceRequest, key
 
 // buildReplace is the update BuildReplace's plan runs.
 func (r *resourceCore) buildReplace(ctx context.Context, req *ReplaceRequest, key Key, s Scope, opts []UpdateOption) (*UpdatePlan, error) {
-	err := r.provider.supports(r.table, backend.SQLBuilders)
-	if err != nil {
-		return nil, err
-	}
 	update, err := r.composeReplaceUpdate(ctx, req, key, s, opts)
 	if err != nil {
 		return nil, err

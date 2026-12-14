@@ -166,7 +166,7 @@ The reader is another cluster that serves this one's data for reads, such as a p
 
 ## Differences from PostgreSQL
 
-The corpus (`internal/corpus`) runs every case on CockroachDB as on PostgreSQL ([`TestCorpus`](corpus_integration_test.go)), with the same assertions. Where CockroachDB's own answer differs, `filter.CockroachDialect` renders SQL that gives PostgreSQL's (and the memory provider's, `filter.Evaluate`), or refuses the request. What remains different is listed here; [choosing a provider](../docs/providers.md#capabilities) puts it beside the other providers.
+The corpus (`internal/corpus`) runs every case on CockroachDB as on PostgreSQL ([`TestCorpus`](corpus_integration_test.go)), with the same assertions. Where CockroachDB's own answer differs, `filter.CockroachDialect` renders SQL that gives PostgreSQL's (and `filter.Evaluate`'s), or refuses the request. What remains different is listed here; [choosing a provider](../docs/providers.md#capabilities) puts it beside the other providers.
 
 | Area | CockroachDB | How quarry renders or refuses it, and why it is not a defect |
 |---|---|---|

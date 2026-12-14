@@ -4,10 +4,8 @@ package filter
 
 import (
 	"errors"
-	"maps"
 	"math"
 	"reflect"
-	"slices"
 	"testing"
 	"time"
 
@@ -18,33 +16,17 @@ import (
 )
 
 // evaluateEach is node's truth on row, a row stored by column, read each
-// way a plan reads a row: by column (ColumnRow), by position (PositionRow)
-// and as a Row of the domain values ColumnRow.Value reads. The three must
-// agree, failing alike.
+// way a plan reads a row: by column (ColumnRow) and as a Row of the domain
+// values ColumnRow.Value reads. The two must agree, failing alike.
 func evaluateEach(t *testing.T, node *FilterNode, row map[string]any) (Truth, error) {
 	t.Helper()
-	names := slices.Sorted(maps.Keys(row))
 	cols := ColumnRow(func(c ColumnRef) (any, bool) {
 		v, ok := row[c.Column]
 		return v, ok
 	})
-	positions := func(c ColumnRef) (int, bool) {
-		at := slices.Index(names, c.Column)
-		ok := at >= 0
-		return at, ok
-	}
-	byPosition := PositionRow(func(i int) any {
-		v := row[names[i]]
-		return v
-	})
 
 	want, wantErr := Evaluate(node, cols)
-	at, err := CompileFilterAt(node, positions)
-	require.NoError(t, err)
-	got, gotErr := at.EvaluateAt(byPosition)
-	assert.Equal(t, wantErr != nil, gotErr != nil, "by position: %v, by column: %v", gotErr, wantErr)
-	assert.Equal(t, want, got, "by position, %v", row)
-	got, gotErr = Evaluate(node, RowFunc(cols.Value))
+	got, gotErr := Evaluate(node, RowFunc(cols.Value))
 	assert.Equal(t, wantErr != nil, gotErr != nil, "in the domain: %v, by column: %v", gotErr, wantErr)
 	assert.Equal(t, want, got, "in the domain, %v", row)
 	return want, wantErr
@@ -206,8 +188,8 @@ func TestCompileFilter_RefusesAsTheSQLBuilders(t *testing.T) {
 }
 
 // A compiled filter reads a row's values without allocating: a set and a
-// key set found without comparing the value with every member, a column
-// read by position, an element of a path's array.
+// key set found without comparing the value with every member, an element
+// of a path's array.
 func TestCompiledFilter_ReadsARowWithoutAllocating(t *testing.T) {
 	if raceEnabled {
 		t.Skip("the race detector's instrumentation allocates")
@@ -226,19 +208,9 @@ func TestCompiledFilter_ReadsARowWithoutAllocating(t *testing.T) {
 	require.NoError(t, err)
 	labelIn := &FilterNode{Field: labels, Op: OpSome, Children: []*FilterNode{{Field: elementOf(labels), Op: OpIn, Value: []any{"c", "d"}}}}
 	row := map[string]any{"n": int64(6993), "u": "0f8fad5b-d9cb-469f-a165-70867728950e", "a": int64(2), "b": "y", "attrs": &attrs}
-	names := slices.Sorted(maps.Keys(row))
 	cols := ColumnRow(func(c ColumnRef) (any, bool) {
 		v, ok := row[c.Column]
 		return v, ok
-	})
-	positions := func(c ColumnRef) (int, bool) {
-		at := slices.Index(names, c.Column)
-		ok := at >= 0
-		return at, ok
-	}
-	byPosition := PositionRow(func(i int) any {
-		v := row[names[i]]
-		return v
 	})
 	for _, tc := range []struct {
 		name string
@@ -257,35 +229,13 @@ func TestCompiledFilter_ReadsARowWithoutAllocating(t *testing.T) {
 		require.Equal(t, True, truth, tc.name)
 		allocs := testing.AllocsPerRun(100, func() { _, _ = compiled.Evaluate(cols) })
 		assert.Zero(t, allocs, tc.name)
-
-		at, err := CompileFilterAt(tc.node, positions)
-		require.NoError(t, err, tc.name)
-		truth, err = at.EvaluateAt(byPosition)
-		require.NoError(t, err, tc.name)
-		require.Equal(t, True, truth, tc.name)
-		allocs = testing.AllocsPerRun(100, func() { _, _ = at.EvaluateAt(byPosition) })
-		assert.Zero(t, allocs, "%s, by position", tc.name)
 	}
 }
 
-// A filter compiled by position finds every column it reads as it is
-// compiled; one compiled without positions reads no row by position.
-func TestCompileFilterAt_Positions(t *testing.T) {
-	name := &FieldSchema{ExternalName: "name", Column: "name", DataType: core.FieldTypeString}
-	n := &FilterNode{Field: name, Op: OpEq, Value: "a"}
-	none := func(ColumnRef) (int, bool) { return 0, false }
-	_, err := CompileFilterAt(n, none)
-	require.EqualError(t, err, columnError(name, name.ColumnRef()).Error())
-	_, err = CompileFilterAt(n, nil)
-	require.Error(t, err)
-
-	compiled, err := CompileFilter(n)
-	require.NoError(t, err)
-	_, err = compiled.EvaluateAt(func(int) any { return "a" })
-	require.Error(t, err)
-
+// The zero CompiledFilter selects every row without reading it.
+func TestCompiledFilter_ZeroSelectsEveryRow(t *testing.T) {
 	var all CompiledFilter
-	truth, err := all.EvaluateAt(nil)
+	truth, err := all.Evaluate(nil)
 	require.NoError(t, err)
-	assert.Equal(t, True, truth, "the zero CompiledFilter selects every row")
+	assert.Equal(t, True, truth)
 }

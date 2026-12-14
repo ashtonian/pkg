@@ -27,7 +27,6 @@ updates:
       - /quarry/examples/sqlc
       - /quarry/internal/pgxconn
       - /quarry/quarrycrdb
-      - /quarry/quarrymem
       - /quarry/quarrypgx
       - /quarry/quarrysql
       - /state

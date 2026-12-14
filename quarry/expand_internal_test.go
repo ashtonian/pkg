@@ -119,7 +119,7 @@ func expandInputs() []expandCase {
 // expands.
 func (c expandCase) verdict(t *testing.T) expandCase {
 	t.Helper()
-	p := compiling(filter.PostgresDialect{})
+	p := compiling(t, filter.PostgresDialect{})
 	ownersDef := MustDefine[capOwner]("cap_owners", PageSize(c.List.DefaultPageSize, c.List.MaxPageSize), MaxExpandRows(c.List.MaxExpandRows))
 	items := MustDefine[capItem]("cap_items")
 	var relations []ModelRelation

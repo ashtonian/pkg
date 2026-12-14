@@ -119,13 +119,13 @@ jobs:
             {
               "test": {"go": ["./..."]},
               "test-darwin": {"go": ["./process/...", "./state/...", "./onepassword/...", "./config/...", "./config/kongprovider/..."]},
-              "quarry-postgres": {"go": ["./quarry/...", "./quarry/internal/pgxconn/...", "./quarry/quarrypgx/...", "./quarry/quarrysql/...", "./quarry/quarrymem/..."]},
+              "quarry-postgres": {"go": ["./quarry/...", "./quarry/internal/pgxconn/...", "./quarry/quarrypgx/...", "./quarry/quarrysql/..."]},
               "quarry-cockroach": {"go": ["./quarry/quarrycrdb/..."]},
               "quarry-example": ["quarry/**", ".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"],
               "quarry-sqlc": ["quarry/examples/sqlc/sqlc.yaml", "quarry/examples/sqlc/sql/**", "quarry/examples/sqlc/internal/**"],
               "cookbook-postgres": {"paths": ["config/examples/cookbook/go.mod", "config/examples/cookbook/go.sum", "config/examples/cookbook/internal/pgtest/**", "config/examples/cookbook/settingsstore/**"], "go": ["./config"]},
               "quarry-sdk": ["quarry/sdk/**", "quarry/testdata/**", "quarry/examples/server/README.md", "tools/check-quarry-sdk-*", "tools/check-pnpm.mjs"],
-              "quarry-benchmarks": {"paths": ["tools/bench-quarry.sh"], "go": ["./quarry", "./quarry/core", "./quarry/filter", "./quarry/internal/jsonkeys", "./quarry/quarrycrdb", "./quarry/quarryhttp", "./quarry/quarrymem", "./quarry/quarrypgx", "./quarry/quarrysql"]},
+              "quarry-benchmarks": {"paths": ["tools/bench-quarry.sh"], "go": ["./quarry", "./quarry/core", "./quarry/filter", "./quarry/internal/jsonkeys", "./quarry/quarrycrdb", "./quarry/quarryhttp", "./quarry/quarrypgx", "./quarry/quarrysql"]},
               "minimum-go": {"go": ["./httpx/...", "./httpx/oauth2/...", "./httpx/codec/msgpack/...", "./httpx/codec/proto/...", "./httpx/compress/brotli/..."]},
               "modules": ["**"],
               "lint": {"paths": [".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"], "go": ["./..."]}
@@ -141,7 +141,6 @@ jobs:
           go-builds: |
             GOOS=linux GOARCH=amd64
             GOOS=darwin GOARCH=arm64
-            GOOS=wasip1 GOARCH=wasm
           go-tags: |
             -
             unit
@@ -271,11 +270,6 @@ jobs:
         run: make test-quarry-race-all
       - name: Quarry client tests with race detection
         run: make test-quarry-client
-      # The memory provider runs where there is no filesystem: its tests as a
-      # WASI module under wazero, with no directory preopened.
-      - name: Quarry memory provider tests under WASI
-        timeout-minutes: 10
-        run: make test-quarry-wasip1
   # Only the modules with platform code: config's file watch rests on kqueue
   # there, and the native modules' processes and files on Darwin. Lint vets
   # every module on the declared Go floor. The repository variable
@@ -416,7 +410,7 @@ jobs:
         if: always()
         run: make quarry-cockroach-down
   # The server example's checks, its README's walkthrough among its tests, on
-  # SQLite, the memory provider, PostgreSQL and CockroachDB, the servers the
+  # SQLite, PostgreSQL and CockroachDB, the servers the
   # Makefile starts from the images it pins. The example replaces Quarry and
   # its providers with this working tree, so a change to any file of theirs
   # runs it; its databases stay out of the modules job, which runs on every
@@ -424,7 +418,7 @@ jobs:
   # both too (test-quarry-cross-server), which the single-server jobs skip.
   quarry-example:
     needs: scope
-    name: quarry server and sqlc examples and cross-server checks (SQLite, memory, PostgreSQL, CockroachDB)
+    name: quarry server and sqlc examples and cross-server checks (SQLite, PostgreSQL, CockroachDB)
     if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository)) && contains(needs.scope.outputs.jobs, '"quarry-example"')
     permissions:
       contents: read

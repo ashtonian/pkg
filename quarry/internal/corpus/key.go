@@ -256,7 +256,6 @@ func runValuerKeys(t *testing.T, b sqlBackend) {
 	}
 	assert.Equal(t, []string{"AB:t1"}, pairs, "an owner key read back binds as the target did")
 
-	b.sqlOnly(t, "runs the statements patch.RenderRelationOp writes")
 	rel := &core.RelationSchema{JoinTable: "sku_tags", SourceColumns: []string{"tag_id"}, TargetColumns: []string{"sku_id"},
 		SourceTypes: []core.TypeInfo{{Type: core.FieldTypeString}}, TargetTypes: []core.TypeInfo{{Type: core.FieldTypeString}}}
 	typed := patchDialectOn(t, b, db)
@@ -357,15 +356,10 @@ func runUUIDKeyRanges(t *testing.T, b sqlBackend) {
 			}
 			assert.Equal(t, want, evaluated, "filter.Evaluate")
 
-			var page []uuidKeyed
-			if b.engine == Memory {
-				page = listPage(t, r, req, quarry.Scope{}).Items
-			} else {
-				quarrytest.Checked(t, r.Provider())
-				plan, err := r.BuildList(req, quarry.Scope{})
-				require.NoError(t, err)
-				page = quarrytest.ResourceRows(t, r, plan.Page)
-			}
+			quarrytest.Checked(t, r.Provider())
+			plan, err := r.BuildList(req, quarry.Scope{})
+			require.NoError(t, err)
+			page := quarrytest.ResourceRows(t, r, plan.Page)
 			selected := quarrytest.ItemIDs(page, func(k uuidKeyed) uuid.UUID { return k.ID })
 			assert.Equal(t, want, selected, provider.Name())
 			assert.True(t, slices.IsSortedFunc(selected, func(a, b uuid.UUID) int {
@@ -480,8 +474,7 @@ func ktReadingText(device string, at time.Time) string {
 }
 
 // ktFixture stores decimals under other spellings than their canonical
-// text — "1.50" for 1.5, "2.00" for 2 — as text on SQLite and on the
-// Memory engine, which hold a decimal as SQLite does, and in numeric
+// text — "1.50" for 1.5, "2.00" for 2 — as text on SQLite, and in numeric
 // columns of two scales on PostgreSQL, and two 20-digit keys one apart,
 // which a float64 holds as one. Timestamps are stored as each backend
 // stores them; t1 is t0 and a microsecond.
@@ -546,7 +539,7 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 		g := ktResources(t, provider)
 		return db, g
 	}
-	db, g := setup(t)
+	_, g := setup(t)
 	// An instant in another zone, a microsecond after t0: t1.
 	t1Elsewhere := ktT1.In(time.FixedZone("", 3600)).Format(time.RFC3339Nano)
 
@@ -569,31 +562,14 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 			{name: "composite pair table", filter: `{"tags":"red"}`, list: crxList(g.readings, ktReadingKey), want: []string{"d1/" + ktText(ktT0), "d2/" + ktText(ktT0)}},
 			{name: "composite belongs-to $null", filter: `{"reading":{"$null":true}}`, list: crxList(g.alerts, ktAlertKey), want: []string{"a4"}},
 			{name: "composite pair table target", filter: `{"readings":{"$some":{"device_id":"d2"}}}`, list: crxList(g.tags, crxTagKeyOf), want: []string{"red"}},
+			{name: "composite pair table target $none", filter: `{"readings":{"$none":{"at":"` + ktText(ktT1) + `"}}}`, list: crxList(g.tags, crxTagKeyOf), want: []string{"green", "red"}},
+			{name: "composite pair table $ne", filter: `{"tags":{"$ne":"red"}}`, list: crxList(g.readings, ktReadingKey), want: []string{"d1/" + ktText(ktT1)}},
+			{name: "composite belongs-to $is", filter: `{"reading":{"$is":{"value":2}}}`, list: crxList(g.alerts, ktAlertKey), want: []string{"a2"}},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
 				assert.Equal(t, tt.want, tt.list(t, tt.filter))
 			})
 		}
-	})
-
-	t.Run("resolved outside SQL", func(t *testing.T) {
-		b.sqlOnly(t, "holds lookups answered in memory to the SQL each lookup renders (sqlMembershipLookup)")
-		store, lookups := resolvedStores(t, db, b, "kt_prices", "kt_notes", "kt_tags", "kt_price_tags",
-			"kt_ticks", "kt_tick_tags", "kt_readings", "kt_alerts", "kt_reading_tags")
-		assertResolvedFilters(t, store, lookups, g.prices,
-			`{"tags":"blue"}`, `{"notes":{"$some":{"id":"n3"}}}`, `{"notes":{"$none":{}}}`)
-		assertResolvedFilters(t, store, lookups, g.notes, `{"price":{"$is":{"name":"big"}}}`)
-		assertResolvedFilters(t, store, lookups, g.tags,
-			`{"prices":{"$some":{"name":"one"}}}`, `{"prices":{"$in":["1.500","12345678901234567891"]}}`, `{"prices":"12345678901234567891"}`,
-			`{"ticks":{"$in":["`+t1Elsewhere+`"]}}`, `{"readings":{"$some":{"device_id":"d2"}}}`, `{"readings":{"$none":{"at":"`+ktText(ktT1)+`"}}}`)
-		assertResolvedFilters(t, store, lookups, g.ticks, `{"tags":"blue"}`)
-		assertResolvedFilters(t, store, lookups, g.readings,
-			`{"alerts":{"$some":{"id":"a2"}}}`, `{"tags":"red"}`, `{"tags":{"$ne":"red"}}`)
-		assertResolvedFilters(t, store, lookups, g.alerts, `{"reading":{"$null":true}}`, `{"reading":{"$is":{"value":2}}}`)
-		assertResolvedIncludes(t, lookups, g.prices, "notes", "tags")
-		assertResolvedIncludes(t, lookups, g.tags, "prices", "ticks", "readings")
-		assertResolvedIncludes(t, lookups, g.ticks, "tags")
-		assertResolvedIncludes(t, lookups, g.readings, "alerts", "tags")
 	})
 
 	t.Run("includes and facets", func(t *testing.T) {
@@ -748,7 +724,6 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 	// which is the order its keys are chunked in: decimals by value, not by
 	// their text, and timestamps by instant.
 	t.Run("batch lock order", func(t *testing.T) {
-		b.sqlOnly(t, "reads a batch's rows through its Current statement (Resource.BuildUpdateBatch)")
 		db, g := setup(t)
 		quarrytest.Checked(t, g.prices.Provider())
 		rename := func(r quarry.Key) quarry.RowUpdate {
@@ -803,7 +778,6 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 	// the timestamp keys at their instants and the decimals by value, and
 	// Owner reaches the rows of those keys alone.
 	t.Run("an update plan's owner reaches the keys its first statement locked", func(t *testing.T) {
-		b.sqlOnly(t, "runs an update's plan (Resource.BuildUpdate)")
 		db, g := setup(t)
 		quarrytest.Checked(t, g.readings.Provider())
 		readings, err := g.readings.BuildUpdate(ktPatch(t, g.readings, `{"value":9}`), quarry.ByKeys(quarry.Key{"d1", t1Elsewhere}, quarry.Key{"d2", ktT0}), quarry.Scope{})

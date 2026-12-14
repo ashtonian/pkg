@@ -44,7 +44,7 @@ None at runtime: the quarry module and the standard library (`crypto/sha256`).
 ## Build, Run, Test
 
 ```sh
-go test -tags=integration -run 'TestCorpus/(RowTags|Conditional|SDKWire)' ./quarry/quarrysql   # and ./quarry/quarrymem, quarrypgx, quarrycrdb
+go test -tags=integration -run 'TestCorpus/(RowTags|Conditional|SDKWire)' ./quarry/quarrysql   # and ./quarry/quarrypgx, ./quarry/quarrycrdb
 ```
 
 The corpus holds both taggers to the state they name on every engine (`internal/corpus/conditional.go`): a column write and a membership change each give another tag, a read of one state the same one, and a row past `WithMaxKeys` none. One stored state has one digest on every engine (`g1Digest`). A row changed and changed back has its first digest again, unless it keeps a version column, which is part of its state. Scopes whose policies admit different targets of a policy-scoped relation give one row different digests, and a scope with no policy for those targets gets none. The recorded exchanges of `testdata/sdk_wire.json` are tagged by `Digest`, so every engine gives the same tags byte for byte.

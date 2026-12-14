@@ -241,8 +241,8 @@ func newProvider(ctx context.Context, db *sql.DB, need string, opts []Option) (*
 	if err != nil {
 		return nil, err
 	}
-	provider := quarry.NewProvider(p)
-	return provider, nil
+	provider, err := quarry.NewProvider(p)
+	return provider, err
 }
 
 // newBackend is the backend.Provider New opens over db, requiring SQLite

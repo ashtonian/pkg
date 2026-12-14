@@ -100,11 +100,6 @@ func countUpToStopsAtItsBound(t *testing.T, engine Engine) {
 			_, err = r.Count(t.Context(), nil, scope, quarry.UpTo(n))
 			require.ErrorContains(t, err, "a count's bound is at least 1")
 		}
-		if b.engine == Memory {
-			_, err = r.BuildCount(nil, scope)
-			require.ErrorIs(t, err, quarry.ErrUnsupported)
-			return
-		}
 		quarrytest.Checked(t, r.Provider())
 		bounded, err := r.BuildCount(estimated, scope, quarry.UpTo(2))
 		require.NoError(t, err)

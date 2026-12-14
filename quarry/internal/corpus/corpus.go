@@ -4,12 +4,9 @@
 // case runs quarry over a fresh database, through resources on a provider
 // or through filter's and patch's builders on the database itself, and
 // asserts the rows that come back, the rows stored and the statements
-// sent. quarrysql's tests run it on SQLite, quarrypgx's on PostgreSQL,
-// quarrycrdb's on CockroachDB and quarrymem's on the memory provider
-// (Run), so each provider and dialect is held to the same cases. A case that asks a SQL database for what the
-// memory provider does not hold (statements of its own, the SQL builders,
-// constraints, query plans) names why (sqlCase.sqlOnly), and the Memory
-// engine skips it. Each case names the capabilities it executes, which
+// sent. quarrysql's tests run it on SQLite, quarrypgx's on PostgreSQL and
+// quarrycrdb's on CockroachDB (Run), so each provider and dialect is held
+// to the same cases. Each case names the capabilities it executes, which
 // docs/capabilities.md renders against each engine (TestCapabilityMatrix).
 // The fixtures the root package's and filter's own tests also use live in
 // internal/quarrytest.
@@ -29,9 +26,6 @@ type sqlCase struct {
 	// only are the kinds of engine the case runs on, for a feature of
 	// those engines alone; empty runs it on every engine.
 	only []Kind
-	// sqlOnly is why the case needs a SQL database, which the Memory
-	// engine skips it for; empty runs it there too.
-	sqlOnly string
 	// covers are the capabilities of the matrix the case executes, or
 	// whose refusal it asserts, on every engine it runs on: the case is
 	// the test each of their cells links on those engines.
@@ -39,17 +33,10 @@ type sqlCase struct {
 	run    func(t *testing.T, engine Engine)
 }
 
-// listedOn reports whether the case is a subtest of Run on an engine of
+// runsOn reports whether the case is a subtest of Run on an engine of
 // kind k: every case but one for other engines alone (only).
-func (c sqlCase) listedOn(k Kind) bool {
-	listedOn := len(c.only) == 0 || slices.Contains(c.only, k)
-	return listedOn
-}
-
-// runsOn reports whether the case runs on an engine of kind k: listed
-// there, and not skipped for needing SQL the Memory engine has none of.
 func (c sqlCase) runsOn(k Kind) bool {
-	runsOn := c.listedOn(k) && (k != Memory || c.sqlOnly == "")
+	runsOn := len(c.only) == 0 || slices.Contains(c.only, k)
 	return runsOn
 }
 
@@ -79,24 +66,24 @@ func sqlCases() []sqlCase {
 		{name: "TypedQuery_Pages", run: typedQueryPages},
 		{name: "TypedQuery_Relations", run: typedQueryRelations},
 		{name: "TypedQuery_Matching", run: typedQueryMatching},
-		{name: "ProviderCapabilities", covers: []Capability{LanguageSearch, DatabaseStamps, SQLBuilders, Statements, ComputedColumns, DatabaseFills}, run: providerCapabilities},
+		{name: "QueryStatement_ScansItsRows", covers: []Capability{Statements}, run: queryStatementScansItsRows},
+		{name: "SQLBuilders_CompileEveryVerb", covers: []Capability{SQLBuilders}, run: sqlBuildersCompileEveryVerb},
 		{name: "SearchSubstring", covers: []Capability{Search}, run: searchSubstring},
 		{name: "SearchFolds", covers: []Capability{Search}, run: searchFolds},
 		{name: "SearchLanguage", covers: []Capability{LanguageSearch}, run: searchLanguage},
 
-		{name: "CatalogCheck_BuildersOnCockroachDBWaitForIt", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogBuildersBeforeCheck},
+		{name: "CatalogCheck_BuildersOnCockroachDBWaitForIt", run: catalogBuildersBeforeCheck},
 		{name: "CatalogCheck_ConcurrentFirstRequestsShareOneRead", only: []Kind{Postgres, Cockroach}, run: catalogSharedRead},
-		{name: "CatalogCheck_HoldsTheDeleteRules", only: []Kind{SQLite, Postgres, Cockroach}, covers: []Capability{DeleteRules}, run: catalogHoldsTheDeleteRules},
-		{name: "CatalogCheck_FindsAColumnAddedLater", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogColumnAddedLater},
+		{name: "CatalogCheck_HoldsTheDeleteRules", covers: []Capability{DeleteRules}, run: catalogHoldsTheDeleteRules},
+		{name: "CatalogCheck_FindsAColumnAddedLater", run: catalogColumnAddedLater},
 		{name: "CatalogCheck_FindsAColumnAsSQLiteNamesIt", only: []Kind{SQLite}, run: catalogSQLiteColumnNames},
-		{name: "CatalogCheck_FindsATableCreatedLater", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogTableCreatedLater},
-		{name: "CatalogCheck_NothingToCheckWithoutACatalog", only: []Kind{Memory}, run: catalogNothingToCheck},
+		{name: "CatalogCheck_FindsATableCreatedLater", run: catalogTableCreatedLater},
 		{name: "CatalogCheck_ReadInTheRequestsTransaction", only: []Kind{SQLite}, run: catalogReadInTheTransaction},
-		{name: "CatalogCheck_ReadsOnlyWhatIsNew", only: []Kind{SQLite, Postgres, Cockroach}, run: catalogIncremental},
+		{name: "CatalogCheck_ReadsOnlyWhatIsNew", run: catalogIncremental},
 		{name: "CatalogCheck_RefusesWhatTheSchemaContradicts", only: []Kind{Postgres, Cockroach}, run: catalogRefusals},
-		{name: "CatalogCheck_RefusesAUniqueTheSchemaLacks", only: []Kind{SQLite, Postgres, Cockroach}, covers: []Capability{UniqueConstraints}, run: catalogUniqueRefusals},
-		{name: "CatalogCheck_MatchesALiveUniqueToItsPartialIndex", only: []Kind{SQLite, Postgres, Cockroach}, covers: []Capability{LiveUniqueConstraints}, run: catalogLiveUniques},
-		{name: "CatalogCheck_HoldsTheReferences", only: []Kind{SQLite, Postgres, Cockroach}, covers: []Capability{References}, run: catalogHoldsTheReferences},
+		{name: "CatalogCheck_RefusesAUniqueTheSchemaLacks", covers: []Capability{UniqueConstraints}, run: catalogUniqueRefusals},
+		{name: "CatalogCheck_MatchesALiveUniqueToItsPartialIndex", covers: []Capability{LiveUniqueConstraints}, run: catalogLiveUniques},
+		{name: "CatalogCheck_HoldsTheReferences", covers: []Capability{References}, run: catalogHoldsTheReferences},
 		{name: "CatalogCheck_RetriesAFailedRead", only: []Kind{Postgres, Cockroach}, run: catalogRetry},
 
 		{name: "BuildBaseConstraints_FailClosedWithoutATenant", run: buildBaseConstraintsFailClosedWithoutATenant},
@@ -107,7 +94,7 @@ func sqlCases() []sqlCase {
 
 		{name: "ExecutorContract", run: executorContract},
 		{name: "Observer", run: observer},
-		{name: "Reader_ServesReadsOutsideATransaction", only: []Kind{SQLite, Postgres, Cockroach}, run: readerServesReadsOutsideATransaction},
+		{name: "Reader_ServesReadsOutsideATransaction", run: readerServesReadsOutsideATransaction},
 
 		{name: "Create_ComposesTheRow", covers: []Capability{Creates, Lifecycle, Stamps, Tenants}, run: createComposesTheRow},
 		{name: "Create_Conflicts", covers: []Capability{UniqueConstraints}, run: createConflicts},
@@ -125,6 +112,7 @@ func sqlCases() []sqlCase {
 		{name: "Create_PreservesJSONNull", covers: []Capability{Creates}, run: createPreservesJSONNull},
 		{name: "Create_StampsTheDatabaseEvaluates", covers: []Capability{DatabaseStamps}, run: createStampsTheDatabaseEvaluates},
 		{name: "Create_TakesTheDatabasesKeys", covers: []Capability{DatabaseFills, CreateRelations}, run: createTakesTheDatabasesKeys},
+		{name: "Create_ReadsBackTheDatabasesDefaults", covers: []Capability{DatabaseFills, Upserts}, run: createReadsBackTheDatabasesDefaults},
 		{name: "Create_WritesThePairs", covers: []Capability{CreateRelations, CreateBatches}, run: createWritesThePairs},
 		{name: "Create_OnConflictSkips", covers: []Capability{Upserts, UniqueConstraints, Tenants}, run: createOnConflictSkips},
 		{name: "Create_OnConflictMerges", covers: []Capability{Upserts, Stamps, SkipUnchanged, ReplaceHolds}, run: createOnConflictMerges},
@@ -153,14 +141,14 @@ func sqlCases() []sqlCase {
 		{name: "Replace_NeverCreates", covers: []Capability{Replaces, Tenants, SoftDeletes}, run: replacedBy(byReplace, replaceNeverCreates)},
 		{name: "Replace_ResetsWhatTheBodyLeavesOut", covers: []Capability{Replaces, Lifecycle, Stamps}, run: replacedBy(byReplace, replaceResetsWhatTheBodyLeavesOut)},
 		{name: "Replace_SkipsWhatItLeaves", covers: []Capability{Replaces, SkipUnchanged}, run: replacedBy(byReplace, replaceSkipsWhatItLeaves)},
-		{name: "ReplacePlan_ByTheServer", sqlOnly: "runs the statements BuildReplace compiles on the database itself", covers: []Capability{SQLBuilders, Replaces}, run: replacedBy(byPlan, replaceByTheServer)},
-		{name: "ReplacePlan_HoldsWhatItDoesNotWrite", sqlOnly: "runs the statements BuildReplace compiles on the database itself", covers: []Capability{SQLBuilders, ReplaceHolds}, run: replacedBy(byPlan, replaceHoldsWhatItDoesNotWrite)},
-		{name: "ReplacePlan_HoldsANullItCannotClear", sqlOnly: "runs the statements BuildReplace compiles on the database itself", covers: []Capability{SQLBuilders, ReplaceHolds}, run: replacedBy(byPlan, replaceHoldsANullItCannotClear)},
-		{name: "ReplacePlan_KeepsWhatNoResponseCarries", sqlOnly: "runs the statements BuildReplace compiles on the database itself", covers: []Capability{SQLBuilders, Replaces}, run: replacedBy(byPlan, replaceKeepsWhatNoResponseCarries)},
-		{name: "ReplacePlan_LeavesWhatOnlyItsPatchesWrite", sqlOnly: "runs the statements BuildReplace compiles on the database itself", covers: []Capability{SQLBuilders, ReplaceHolds}, run: replacedBy(byPlan, replaceLeavesWhatOnlyItsPatchesWrite)},
-		{name: "ReplacePlan_NeverCreates", sqlOnly: "runs the statements BuildReplace compiles on the database itself", covers: []Capability{SQLBuilders, Replaces, Tenants, SoftDeletes}, run: replacedBy(byPlan, replaceNeverCreates)},
-		{name: "ReplacePlan_ResetsWhatTheBodyLeavesOut", sqlOnly: "runs the statements BuildReplace compiles on the database itself", covers: []Capability{SQLBuilders, Replaces, Lifecycle, Stamps}, run: replacedBy(byPlan, replaceResetsWhatTheBodyLeavesOut)},
-		{name: "ReplacePlan_SkipsWhatItLeaves", sqlOnly: "runs the statements BuildReplace compiles on the database itself", covers: []Capability{SQLBuilders, Replaces, SkipUnchanged}, run: replacedBy(byPlan, replaceSkipsWhatItLeaves)},
+		{name: "ReplacePlan_ByTheServer", covers: []Capability{SQLBuilders, Replaces}, run: replacedBy(byPlan, replaceByTheServer)},
+		{name: "ReplacePlan_HoldsWhatItDoesNotWrite", covers: []Capability{SQLBuilders, ReplaceHolds}, run: replacedBy(byPlan, replaceHoldsWhatItDoesNotWrite)},
+		{name: "ReplacePlan_HoldsANullItCannotClear", covers: []Capability{SQLBuilders, ReplaceHolds}, run: replacedBy(byPlan, replaceHoldsANullItCannotClear)},
+		{name: "ReplacePlan_KeepsWhatNoResponseCarries", covers: []Capability{SQLBuilders, Replaces}, run: replacedBy(byPlan, replaceKeepsWhatNoResponseCarries)},
+		{name: "ReplacePlan_LeavesWhatOnlyItsPatchesWrite", covers: []Capability{SQLBuilders, ReplaceHolds}, run: replacedBy(byPlan, replaceLeavesWhatOnlyItsPatchesWrite)},
+		{name: "ReplacePlan_NeverCreates", covers: []Capability{SQLBuilders, Replaces, Tenants, SoftDeletes}, run: replacedBy(byPlan, replaceNeverCreates)},
+		{name: "ReplacePlan_ResetsWhatTheBodyLeavesOut", covers: []Capability{SQLBuilders, Replaces, Lifecycle, Stamps}, run: replacedBy(byPlan, replaceResetsWhatTheBodyLeavesOut)},
+		{name: "ReplacePlan_SkipsWhatItLeaves", covers: []Capability{SQLBuilders, Replaces, SkipUnchanged}, run: replacedBy(byPlan, replaceSkipsWhatItLeaves)},
 
 		{name: "MembershipWrites_StampTheOwner", covers: []Capability{RelationWrites, Lifecycle, Versions, Stamps}, run: membershipWritesStampTheOwner},
 		{name: "MembershipWrites_LeaveWhatTheyDoNotMove", covers: []Capability{RelationWrites, Lifecycle, Versions, SkipUnchanged}, run: membershipWritesLeaveWhatTheyDoNotMove},
@@ -182,9 +170,9 @@ func sqlCases() []sqlCase {
 		{name: "Delete_ReturnsTheRows", run: deleteReturnsTheRows},
 		{name: "Insert_ChunksAtTheParameterBudget", run: insertChunksAtTheParameterBudget},
 		{name: "Insert_Conflicts", covers: []Capability{UniqueConstraints}, run: insertConflicts},
-		{name: "Insert_DatabaseKeys", only: []Kind{SQLite, Postgres, Cockroach}, run: insertDatabaseKeys},
+		{name: "Insert_DatabaseKeys", run: insertDatabaseKeys},
 		{name: "Insert_ReturnsTheRows", run: insertReturnsTheRows},
-		{name: "Insert_StoresEveryKind", sqlOnly: "compares the stored row an insert writes with the fixture's own insert, read by SQL", run: insertStoresEveryKind},
+		{name: "Insert_StoresEveryKind", run: insertStoresEveryKind},
 		{name: "Update_UniqueConflicts", covers: []Capability{UniqueConstraints}, run: updateUniqueConflicts},
 		{name: "References_HoldTheRowsTheyName", covers: []Capability{References, Tenants}, run: referencesHoldTheRowsTheyName},
 		{name: "References_RestrictTheRowsTheyName", covers: []Capability{References, DeleteRules}, run: referencesRestrictTheRowsTheyName},
@@ -219,7 +207,7 @@ func sqlCases() []sqlCase {
 		{name: "BuildFacetQuery_RelationFacet_TargetKeyOfSeveralColumns", run: buildFacetQueryRelationFacetTargetKeyOfSeveralColumns},
 		{name: "BuildFacetQuery_RelationFacets_OwnKeyEach", run: buildFacetQueryRelationFacetsOwnKeyEach},
 		{name: "BuildFacetQuery_RoundTrip_BooleanKeysAreJSONLiterals", run: buildFacetQueryRoundTripBooleanKeysAreJSONLiterals},
-		{name: "BuildFacetQuery_RoundTrip_FacetFrom", sqlOnly: "facets the rows of a caller's FROM clause (filter.WithFacetFrom)", run: buildFacetQueryRoundTripFacetFrom},
+		{name: "BuildFacetQuery_RoundTrip_FacetFrom", run: buildFacetQueryRoundTripFacetFrom},
 		{name: "BuildFacetQuery_RoundTrip_ListElements", run: buildFacetQueryRoundTripListElements},
 		{name: "BuildFacetQuery_RoundTrip_NumbersTieByValue", run: buildFacetQueryRoundTripNumbersTieByValue},
 		{name: "BuildFacetQuery_RoundTrip_Order", covers: []Capability{Facets}, run: buildFacetQueryRoundTripOrder},
@@ -255,27 +243,27 @@ func sqlCases() []sqlCase {
 		{name: "ReservedIdentifiers", covers: []Capability{Search}, run: reservedIdentifiers},
 
 		{name: "BuildIncludeQuery_TextKeysUseCodePointOrder", run: buildIncludeQueryTextKeysUseCodePointOrder},
-		{name: "ExpandReads_TableColumnsOfComputedNames", sqlOnly: "runs an expansion's statement over a table holding columns of its computed columns' names", run: expandReadsTableColumnsOfComputedNames},
+		{name: "ExpandReads_TableColumnsOfComputedNames", run: expandReadsTableColumnsOfComputedNames},
 		{name: "ExpandReads_TargetKeyCollation", only: []Kind{SQLite}, run: expandReadsTargetKeyCollation},
-		{name: "ExpandReads_TermsReadTheTableAlone", sqlOnly: "runs an expansion's statement with computed columns of the related table", run: expandReadsTermsReadTheTableAlone},
-		{name: "IncludeReads_EachOwnerOnce", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsEachOwnerOnce},
-		{name: "IncludeReads_IntegerOwnersOfTextColumns", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsIntegerOwnersOfTextColumns},
+		{name: "ExpandReads_TermsReadTheTableAlone", run: expandReadsTermsReadTheTableAlone},
+		{name: "IncludeReads_EachOwnerOnce", run: includeReadsEachOwnerOnce},
+		{name: "IncludeReads_IntegerOwnersOfTextColumns", run: includeReadsIntegerOwnersOfTextColumns},
 		{name: "IncludeReads_KeyColumnsAlone", only: []Kind{Postgres, Cockroach}, run: includeReadsKeyColumnsAlone},
-		{name: "IncludeReads_OwnerTextOfDeclaredStorage", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsOwnerTextOfDeclaredStorage},
-		{name: "IncludeReads_SmallTablesByKey", sqlOnly: "runs the include's and the expansion's statements", run: includeReadsSmallTablesByKey},
-		{name: "IncludeReads_StopAtTheCapPerOwner", sqlOnly: "reads the plans of the include's and the expansion's statements", run: includeReadsStopAtTheCapPerOwner},
+		{name: "IncludeReads_OwnerTextOfDeclaredStorage", run: includeReadsOwnerTextOfDeclaredStorage},
+		{name: "IncludeReads_SmallTablesByKey", run: includeReadsSmallTablesByKey},
+		{name: "IncludeReads_StopAtTheCapPerOwner", run: includeReadsStopAtTheCapPerOwner},
 		{name: "IncludeReads_WorkBudget", only: []Kind{Postgres, Cockroach}, run: includeReadsWorkBudget},
 		{name: "RelationE2E_Facet_TenantScoped", covers: []Capability{RelationFacets}, run: relationE2EFacetTenantScoped},
 		{name: "RelationE2E_Filter_CrossTenantBlocked", covers: []Capability{Tenants}, run: relationE2EFilterCrossTenantBlocked},
 		{name: "RelationE2E_Filter_TenantScopedJunction", covers: []Capability{RelationFilters}, run: relationE2EFilterTenantScopedJunction},
 		{name: "RelationE2E_Include_CapPerOwner", covers: []Capability{Includes}, run: relationE2EIncludeCapPerOwner},
 		{name: "RelationE2E_Include_TenantScoped", covers: []Capability{Includes}, run: relationE2EIncludeTenantScoped},
-		{name: "RelationE2E_Patch_Replace_Add_Remove_Atomic", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: relationE2EPatchReplaceAddRemoveAtomic},
-		{name: "RelationReads_TargetKeySpellings", sqlOnly: "compares a target key case-insensitively, as a column's type or collation does", run: relationReadsTargetKeySpellings},
+		{name: "RelationE2E_Patch_Replace_Add_Remove_Atomic", run: relationE2EPatchReplaceAddRemoveAtomic},
+		{name: "RelationReads_TargetKeySpellings", run: relationReadsTargetKeySpellings},
 		{name: "IncludeReads_CitextHasManyOrder", only: []Kind{Postgres, Cockroach}, run: includeReadsCitextHasManyOrder},
 		{name: "RelationWrites_KeysBeyondStorage", covers: []Capability{RelationWrites}, run: relationWritesKeysBeyondStorage},
 		{name: "RelationWrites_TablesNamedAsAliases", covers: []Capability{RelationWrites}, run: relationWritesTablesNamedAsAliases},
-		{name: "RelationWrites_TargetKeySpelling", sqlOnly: "compares a target key case-insensitively, as a column's type or collation does", run: relationWritesTargetKeySpelling},
+		{name: "RelationWrites_TargetKeySpelling", run: relationWritesTargetKeySpelling},
 		{name: "Relation_TypedEdgesCountOnce", run: relationTypedEdgesCountOnce},
 
 		{name: "CompositeKeyPaging", covers: []Capability{CompositeKeys}, run: compositeKeyPaging},
@@ -288,7 +276,7 @@ func sqlCases() []sqlCase {
 		{name: "ValuerKeys", run: valuerKeys},
 
 		{name: "Integration_CursorWalkNoLossNoDup", covers: []Capability{SortsAndPages}, run: integrationCursorWalkNoLossNoDup},
-		{name: "KeysetRender", sqlOnly: "orders and seeks a statement of its own by a computed key (filter.OrderByKeys, filter.SeekPredicate)", run: keysetRender},
+		{name: "KeysetRender", run: keysetRender},
 		// NOCASE and an expression's own COLLATE are SQLite's; PostgreSQL's
 		// counterpart is KeysetWalk_LinguisticCollationWalksByCodePoint.
 		{name: "KeysetSeek_SQLiteCollatedExpressionWalksByCodePoint", only: []Kind{SQLite}, run: keysetSeekSQLiteCollatedExpressionWalksByCodePoint},
@@ -300,31 +288,30 @@ func sqlCases() []sqlCase {
 		{name: "PathWalks", covers: []Capability{SortsAndPages}, run: pathWalks},
 
 		{name: "GovernedLists", run: governedLists},
-		{name: "GovernedLists_Memory", run: governedListsMemory},
 		{name: "GovernedMixedTypes", run: governedMixedTypes},
 		{name: "ListBodyTransport", covers: []Capability{ListBodies}, run: listBodyTransport},
-		{name: "ListOffsetDoesNotOffsetStandaloneQueries", sqlOnly: "numbers the parameters of a list's statements", run: listOffsetDoesNotOffsetStandaloneQueries},
+		{name: "ListOffsetDoesNotOffsetStandaloneQueries", run: listOffsetDoesNotOffsetStandaloneQueries},
 
-		{name: "QuoteLiteral_ReadsAsItself", sqlOnly: "selects each literal a SQL dialect quotes (Dialect.QuoteLiteral)", run: quoteLiteralReadsAsItself},
+		{name: "QuoteLiteral_ReadsAsItself", run: quoteLiteralReadsAsItself},
 
 		{name: "ArrayAppendKeepsElementTypes", only: []Kind{SQLite}, run: arrayAppendKeepsElementTypes},
-		{name: "BuildPatchSQL_ChangePredicate", sqlOnly: "runs the statements patch.BuildPatchSQL writes", run: buildPatchSQLChangePredicate},
-		{name: "BuildPatchSQL_FoldsOrderedOps", sqlOnly: "runs the statements patch.BuildPatchSQL writes", run: buildPatchSQLFoldsOrderedOps},
-		{name: "BuildPatchSQL_Members", sqlOnly: "runs the statements patch.BuildPatchSQL writes", run: buildPatchSQLMembers},
-		{name: "BuildPatchSQL_Merge", sqlOnly: "runs the statements patch.BuildPatchSQL writes", run: buildPatchSQLMerge},
+		{name: "BuildPatchSQL_ChangePredicate", run: buildPatchSQLChangePredicate},
+		{name: "BuildPatchSQL_FoldsOrderedOps", run: buildPatchSQLFoldsOrderedOps},
+		{name: "BuildPatchSQL_Members", run: buildPatchSQLMembers},
+		{name: "BuildPatchSQL_Merge", run: buildPatchSQLMerge},
 		{name: "BuildPatchSQL_SQLiteWritesAQuoteOrBackslashInAMember", only: []Kind{SQLite}, run: buildPatchSQLSQLiteWritesAQuoteOrBackslashInAMember},
 		{name: "PatchOperations", covers: patchOps(patch.Ops()...), run: patchOperations},
 		{name: "Patch_NullableWrapperColumns", run: patchNullableWrapperColumns},
-		{name: "PathLabels_ReachTheMemberEncodingJSONNames", sqlOnly: "escapes a member's label into the SQL a filter and patch.BuildPatchSQL write", run: pathLabelsReachTheMemberEncodingJSONNames},
+		{name: "PathLabels_ReachTheMemberEncodingJSONNames", run: pathLabelsReachTheMemberEncodingJSONNames},
 
-		{name: "Applier_AgreesWithTheDatabase", sqlOnly: "holds the Applier to the statements patch.BuildPatchSQL writes", run: applierAgreesWithTheDatabase},
-		{name: "Applier_FailingMemberOperationAgreesWithTheDatabase", sqlOnly: "holds the Applier to the precondition SQL patch.RenderPreconditions writes", run: applierFailingMemberOperationAgreesWithTheDatabase},
-		{name: "Applier_MergesIntoARawMessageMember", sqlOnly: "holds the Applier to the statements patch.BuildPatchSQL writes", run: applierMergesIntoARawMessageMember},
+		{name: "Applier_AgreesWithTheDatabase", run: applierAgreesWithTheDatabase},
+		{name: "Applier_FailingMemberOperationAgreesWithTheDatabase", run: applierFailingMemberOperationAgreesWithTheDatabase},
+		{name: "Applier_MergesIntoARawMessageMember", run: applierMergesIntoARawMessageMember},
 
-		{name: "ComposedPatch_ApplyAgreesWithTheDatabase", sqlOnly: "holds ComposedPatch.Apply, which the memory engine's updates run, to the update a SQL database runs", covers: patchOps(patch.Ops()...), run: composedPatchApplyAgreesWithTheDatabase},
+		{name: "ComposedPatch_ApplyAgreesWithTheDatabase", covers: patchOps(patch.Ops()...), run: composedPatchApplyAgreesWithTheDatabase},
 
-		{name: "RenderRelationOp_Executes", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: renderRelationOpExecutes},
-		{name: "RenderRelationOp_FindsKeysByTheirColumnsText", sqlOnly: "runs the statements patch.RenderRelationOp writes", run: renderRelationOpFindsKeysByTheirColumnsText},
+		{name: "RenderRelationOp_Executes", run: renderRelationOpExecutes},
+		{name: "RenderRelationOp_FindsKeysByTheirColumnsText", run: renderRelationOpFindsKeysByTheirColumnsText},
 		{name: "RenderRelationOp_WritesThePairColumnsAlone", only: []Kind{Postgres, Cockroach}, run: renderRelationOpWritesThePairColumnsAlone},
 
 		{name: "CanonicalOrder", run: canonicalOrder},
@@ -340,7 +327,7 @@ func sqlCases() []sqlCase {
 
 		{name: "SetPlans_SQLiteDecimalKeyIndex", only: []Kind{SQLite}, run: setPlansSQLiteDecimalKeyIndex},
 		// SQLite's, PostgreSQL's and CockroachDB's plans, custom and generic.
-		{name: "IntervalPlans", only: []Kind{SQLite, Postgres, Cockroach}, run: intervalPlans},
+		{name: "IntervalPlans", run: intervalPlans},
 
 		{name: "PolicyServerFields", covers: []Capability{FieldPolicies}, run: policyServerFields},
 		{name: "RawPolicy", covers: []Capability{RawPolicies}, run: rawPolicy},
@@ -355,7 +342,7 @@ func sqlCases() []sqlCase {
 		{name: "Integration_NotOperator", covers: []Capability{Logical}, run: integrationNotOperator},
 		{name: "Integration_OrOperator", covers: []Capability{Logical}, run: integrationOrOperator},
 		{name: "Integration_SimpleEq", run: integrationSimpleEq},
-		{name: "Integration_WithStartParam", sqlOnly: "numbers a WHERE after an UPDATE's SET parameters (filter.WithStartParam)", run: integrationWithStartParam},
+		{name: "Integration_WithStartParam", run: integrationWithStartParam},
 
 		{name: "ReadExpr", covers: []Capability{ComputedColumns}, run: readExpr},
 		{name: "ReadExpr_RelationIncludesCompileTheTargetsPolicy", covers: []Capability{ComputedColumns}, run: readExprRelationIncludesCompileTheTargetsPolicy},
@@ -365,7 +352,6 @@ func sqlCases() []sqlCase {
 		{name: "DeclaredRelations", covers: []Capability{RelationFilters}, run: declaredRelations},
 		{name: "DeclaredRelations_Facets", covers: []Capability{RelationFacets}, run: declaredRelationsFacets},
 		{name: "DeclaredRelations_Includes", covers: []Capability{Includes}, run: declaredRelationsIncludes},
-		{name: "DeclaredRelations_Memberships", sqlOnly: "answers memberships with the subqueries SQL renders for them (sqlMembershipLookup)", run: declaredRelationsMemberships},
 		{name: "DeclaredRelations_UnknownPolicy", run: declaredRelationsUnknownPolicy},
 		{name: "DeclaredRelations_Writes", covers: []Capability{RelationWrites}, run: declaredRelationsWrites},
 		{name: "RelationAlgebra", covers: []Capability{RelationFilters}, run: relationAlgebra},
@@ -456,27 +442,21 @@ func sqlCases() []sqlCase {
 }
 
 // Run runs every case of the corpus on engine, each a subtest named for
-// the case; on the Memory engine a case that needs SQL is skipped, naming
-// why.
+// the case.
 func Run(t *testing.T, engine Engine) {
 	t.Helper()
 	switch {
 	case !slices.Contains(kinds(), engine.Kind):
 		t.Fatalf("corpus: no engine %q", engine.Kind)
-	case engine.Kind == Memory && engine.OpenStore == nil:
-		t.Fatalf("corpus: the memory engine has no OpenStore")
-	case engine.Kind != Memory && (engine.Open == nil || engine.CallerTx == nil):
+	case engine.Open == nil || engine.CallerTx == nil:
 		t.Fatalf("corpus: the %s engine has no Open or no CallerTx", engine.Kind)
 	}
 	engine.matrix = newCapabilityMatrix()
 	for _, c := range sqlCases() {
-		if !c.listedOn(engine.Kind) {
+		if !c.runsOn(engine.Kind) {
 			continue
 		}
 		t.Run(c.name, func(t *testing.T) {
-			if !c.runsOn(engine.Kind) {
-				t.Skip("needs SQL: " + c.sqlOnly)
-			}
 			c.run(t, engine)
 		})
 	}

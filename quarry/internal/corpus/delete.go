@@ -322,8 +322,7 @@ func deleteStagesUnderItsOperation(t *testing.T, engine Engine) {
 // the stages the verb reports: a soft delete's as the update it runs,
 // under OperationDelete; a hard delete's as its lock, where the dialect
 // takes row locks, its pairs' removal and its DELETE; a restore's as its
-// guarded update, under OperationRestore. A provider that compiles no SQL
-// refuses both.
+// guarded update, under OperationRestore.
 func buildDeleteAndRestoreDescribeWhatRuns(t *testing.T, engine Engine) {
 	recorder := &stageRecorder{}
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
@@ -332,13 +331,6 @@ func buildDeleteAndRestoreDescribeWhatRuns(t *testing.T, engine Engine) {
 		t1 := quarry.Scope{Tenant: "t1"}
 		i0 := quarry.ByKey(quarry.Key{"i0"})
 		recorder.take(t)
-		if !b.supports(SQLBuilders) {
-			_, err := f.items.BuildDelete(i0, t1)
-			require.ErrorIs(t, err, quarry.ErrUnsupported)
-			_, err = f.items.BuildRestore(i0, t1)
-			require.ErrorIs(t, err, quarry.ErrUnsupported)
-			return
-		}
 
 		soft, err := f.items.BuildDelete(i0, t1)
 		require.NoError(t, err)
@@ -562,8 +554,7 @@ func (f deleteRules) links(t *testing.T, b sqlBackend, table, foreignKey string)
 // deleting nothing; one whose rows cascade deletes them, and their own
 // cascading rows in turn, to any depth of a tree; one whose rows are set
 // to NULL leaves them without an owner; and one whose rows are orphaned
-// leaves them naming it. The SQL providers leave each rule to the schema;
-// the memory provider carries it out.
+// leaves them naming it. The providers leave each rule to the schema.
 func deleteCarriesOutTheRules(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		f := openDeleteRules(t, b)

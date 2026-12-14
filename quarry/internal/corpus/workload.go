@@ -28,8 +28,8 @@ import (
 // it, each a case of workload_cases.go. On every engine a case's request
 // runs through quarry's resources and must answer as the golden answer in
 // quarry's testdata/workload.json records it, making no more allocations
-// than the case's budget on that engine. On a SQL engine a hand-written
-// statement must answer alike, and the plan of every statement quarry sends
+// than the case's budget on that engine. A hand-written statement must
+// answer alike, and the plan of every statement quarry sends
 // is read and held to the case's budget on that engine: the indexes it
 // reads through, the tables it may read whole, whether it may sort, the
 // rows it may read, and its estimates against the rows produced.
@@ -43,7 +43,7 @@ type wlCase struct {
 	// request and answering it through the resource, as a handler does.
 	quarry func(t testing.TB, c wlCatalog) wlRun
 	// hand prepares the hand-written statements on q's engine that answer
-	// the request alike, for a SQL engine.
+	// the request alike.
 	hand func(t testing.TB, q wlSQL) wlRun
 	// statements are the statements quarry sends for the request, by role
 	// (page, count, facets, include, lock, owner), whose plans the budgets
@@ -120,8 +120,7 @@ func openWorkload(t testing.TB, engine Engine) wlWorld {
 }
 
 // RunWorkload judges every case of the workload on engine: its answer
-// against the golden answer, and on a SQL engine the hand-written
-// statements' answer and each statement's plan against its budget. With
+// against the golden answer, and the hand-written statements' answer and each statement's plan against its budget. With
 // -update the golden answers are rewritten from quarry's.
 func RunWorkload(t *testing.T, engine Engine) {
 	w := openWorkload(t, engine)
@@ -138,8 +137,8 @@ func RunWorkload(t *testing.T, engine Engine) {
 }
 
 // BenchWorkload judges each case of the workload on engine as RunWorkload
-// does, then times quarry's request (case/quarry) and, on a SQL engine, the
-// hand-written statements (case/sql). Each timing runs under the pprof
+// does, then times quarry's request (case/quarry) and the hand-written
+// statements (case/sql). Each timing runs under the pprof
 // labels case and path, so a CPU profile of the run separates them
 // (go tool pprof -tagfocus=path=quarry).
 func BenchWorkload(b *testing.B, engine Engine) {
@@ -147,10 +146,7 @@ func BenchWorkload(b *testing.B, engine Engine) {
 	golden := wlGolden(b)
 	for _, c := range wlCases() {
 		w.judge(b, c, golden)
-		runs := map[string]wlRun{"quarry": c.quarry(b, w.catalog)}
-		if engine.Kind != Memory {
-			runs["sql"] = c.hand(b, w.sql(b))
-		}
+		runs := map[string]wlRun{"quarry": c.quarry(b, w.catalog), "sql": c.hand(b, w.sql(b))}
 		for _, path := range slices.Sorted(maps.Keys(runs)) {
 			run := runs[path]
 			b.Run(c.name+"/"+path, func(b *testing.B) {
@@ -169,9 +165,9 @@ func BenchWorkload(b *testing.B, engine Engine) {
 	}
 }
 
-// judge runs c on w: quarry's answer against the golden one, and on a SQL
-// engine the hand-written statements' answer against quarry's and each
-// statement's plans against its budget. It returns quarry's answer.
+// judge runs c on w: quarry's answer against the golden one, the
+// hand-written statements' answer against quarry's and each statement's
+// plans against its budget. It returns quarry's answer.
 func (w wlWorld) judge(t testing.TB, c wlCase, golden map[string]wlAnswer) wlAnswer {
 	t.Helper()
 	run := c.quarry(t, w.catalog)
@@ -188,9 +184,6 @@ func (w wlWorld) judge(t testing.TB, c wlCase, golden map[string]wlAnswer) wlAns
 	budget, ok := onEngine(c.allocs, w.engine.Kind)
 	require.True(t, ok, "%s names no allocation budget on %s", c.name, w.engine.Kind)
 	assert.LessOrEqual(t, allocs, budget, "%s: quarry's allocations a request on %s", c.name, w.engine.Kind)
-	if w.engine.Kind == Memory {
-		return got
-	}
 	hand, err := c.hand(t, w.sql(t))(t.Context())
 	require.NoError(t, err, "%s: hand-written", c.name)
 	assert.Equal(t, got, hand.canonical(t), "%s: the hand-written statements answer otherwise than quarry", c.name)

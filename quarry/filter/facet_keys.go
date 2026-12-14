@@ -55,18 +55,12 @@ func facetKeys(v any, f *FieldSchema) ([]string, error) {
 	if v == nil {
 		return nil, nil
 	}
-	a := scalarArray{field: f, reading: readColumn}
 	items, isSlice := core.AnySlice(v)
-	switch {
-	case isSlice:
-		a.items = items
-	default:
-		a, err = columnArray(f, v)
-		if err != nil {
-			err = fmt.Errorf("facet %s: %s is not a list", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
-			return nil, err
-		}
+	if !isSlice {
+		err = fmt.Errorf("facet %s: %s is not a list", f.ExternalName, gowalker.TypeText(reflect.TypeOf(v)))
+		return nil, err
 	}
+	a := scalarArray{items: items, field: f, reading: readColumn}
 	keys, err := a.distinctKeys(f)
 	return keys, err
 }

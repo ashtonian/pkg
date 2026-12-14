@@ -84,9 +84,9 @@ type PolicyConstraint struct {
 	RawArgs []any
 
 	// Member makes the constraint a membership: Field's value is one of the
-	// values the lookup projects. Operator, Value and RawSQL
-	// are unused. Every backend evaluates it — SQL as a subquery, memory
-	// through ResolveMemberships — unlike RawSQL, which memory cannot.
+	// values the lookup projects. Operator, Value and RawSQL are unused.
+	// SQL evaluates it as a subquery; Evaluate holds it Unknown, as it does
+	// RawSQL.
 	Member *Lookup
 
 	// Fields makes the constraint a key constraint over these columns, in
@@ -168,7 +168,7 @@ func (pc *PolicyConstraints) addLookupTables(tables *[]string) {
 
 // ApplyPolicyConstraints merges policy constraints into the filter AST.
 // Constraint values are normalized as request values are,
-// since dialects and the memory backend read canonical values only; request
+// since dialects and Evaluate read canonical values only; request
 // limits do not apply, as policy lists (allowed IDs) are trusted and may be
 // long. Relative-time tokens resolve against one reading of the wall clock.
 // A policy that does not compile is an error wrapping ErrPolicyInvalid.

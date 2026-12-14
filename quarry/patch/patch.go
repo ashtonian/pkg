@@ -495,7 +495,8 @@ func normalizeNilPointer(v any) any {
 
 // checkNullability rejects writing null into, or removing, a field whose Go
 // type cannot hold null: SQL would store NULL into a non-nullable column (or
-// fail to scan it back) while the memory backend stored a zero value.
+// fail to scan it back) while a patch applied to the Go value stored its
+// zero value.
 // Nested paths address members inside a JSON value, not the field itself;
 // relation paths use remove as a membership verb.
 func checkNullability(ps *PathSchema, op PatchOp, value any, depth int) error {

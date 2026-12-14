@@ -18,7 +18,7 @@ import (
 
 // The cases of a belongs-to's reference (quarry.BelongsTo): the row each
 // row names is held as the schema's foreign key holds it, on every
-// provider, the memory provider holding it itself; quarry.Unenforced
+// provider; quarry.Unenforced
 // declares one no key holds; and the catalog check holds the schema to
 // the declaration.
 
@@ -96,10 +96,8 @@ func (f referenceFixture) links(t *testing.T, b sqlBackend, table, foreignKey st
 }
 
 // assertReferenceRefused asserts err is a reference's refusal: a
-// *ConstraintError of kind ConstraintReference, coded E2099, which the
-// memory provider names by the relation, its columns and the write's row
-// index.
-func assertReferenceRefused(t *testing.T, b sqlBackend, err error, index int) {
+// *ConstraintError of kind ConstraintReference, coded E2099.
+func assertReferenceRefused(t *testing.T, err error) {
 	t.Helper()
 	violation, ok := errors.AsType[*quarry.ConstraintError](err)
 	require.True(t, ok, "a reference's refusal is a constraint violation: %v", err)
@@ -107,21 +105,14 @@ func assertReferenceRefused(t *testing.T, b sqlBackend, err error, index int) {
 	coded, ok := quarry.Coded(err)
 	require.True(t, ok, "%v", err)
 	assert.Equal(t, quarry.ECodeReferenceViolated.String(), coded.Code)
-	if b.engine != Memory {
-		return
-	}
-	assert.Equal(t, "supplier", violation.Relation)
-	assert.Equal(t, []string{"supplier_id"}, violation.Columns)
-	assert.Equal(t, index, violation.Index)
 }
 
 // referencesHoldTheRowsTheyName: a create, a batch create, a replace, an
 // update and a batch update whose row names no supplier, or another
 // tenant's, are refused with E2099 on every provider, writing nothing of
 // the batch; a row naming a supplier of its tenant, a soft-deleted one
-// included, or none (NULL), is written. The SQL providers leave it to the
-// schema's foreign key, which pairs the tenants; the memory provider holds
-// it itself.
+// included, or none (NULL), is written. The providers leave it to the
+// schema's foreign key, which pairs the tenants.
 func referencesHoldTheRowsTheyName(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		f := openReferences(t, b, "tenant")
@@ -136,14 +127,15 @@ func referencesHoldTheRowsTheyName(t *testing.T, engine Engine) {
 		require.NoError(t, err, "a supplier of the tenant, a soft-deleted one, and none")
 		for _, tc := range []struct {
 			name, body string
-			index      int
 		}{
-			{"another tenant's supplier", `[{"id":"p5","name":"five","supplier_id":"s2"}]`, 0},
-			{"no supplier", `[{"id":"p5","name":"five","supplier_id":"s9"}]`, 0},
-			{"a batch with one", `[{"id":"p5","name":"five","supplier_id":"s1"},{"id":"p6","name":"six","supplier_id":"s9"}]`, 1},
+			{"another tenant's supplier", `[{"id":"p5","name":"five","supplier_id":"s2"}]`},
+			{"no supplier", `[{"id":"p5","name":"five","supplier_id":"s9"}]`},
+			{"a batch with one", `[{"id":"p5","name":"five","supplier_id":"s1"},{"id":"p6","name":"six","supplier_id":"s9"}]`},
 		} {
-			_, err = f.products.Create(ctx, batch(t, f.products, tc.body), a)
-			assertReferenceRefused(t, b, err, tc.index)
+			t.Run(tc.name, func(t *testing.T) {
+				_, createErr := f.products.Create(ctx, batch(t, f.products, tc.body), a)
+				assertReferenceRefused(t, createErr)
+			})
 		}
 		want := []string{"p1:s1", "p2:s1", "p3:s3", "p4:"}
 		assert.Equal(t, want, products(), "nothing of a refused create is written")
@@ -151,7 +143,7 @@ func referencesHoldTheRowsTheyName(t *testing.T, engine Engine) {
 		replace, err := f.products.ParseReplace([]byte(`{"name":"first","supplier_id":"s2"}`))
 		require.NoError(t, err)
 		_, err = f.products.Replace(ctx, replace, quarry.Key{"p1"}, a)
-		assertReferenceRefused(t, b, err, -1)
+		assertReferenceRefused(t, err)
 		replace, err = f.products.ParseReplace([]byte(`{"name":"renamed","supplier_id":"s1"}`))
 		require.NoError(t, err)
 		_, err = f.products.Replace(ctx, replace, quarry.Key{"p1"}, a)
@@ -161,7 +153,7 @@ func referencesHoldTheRowsTheyName(t *testing.T, engine Engine) {
 			move, parseErr := f.products.ParseMergePatch([]byte(body))
 			require.NoError(t, parseErr)
 			_, err = f.products.Update(ctx, move, quarry.ByID("p1"), a)
-			assertReferenceRefused(t, b, err, -1)
+			assertReferenceRefused(t, err)
 		}
 		clear, err := f.products.ParseMergePatch([]byte(`{"supplier_id":null}`))
 		require.NoError(t, err)
@@ -175,7 +167,7 @@ func referencesHoldTheRowsTheyName(t *testing.T, engine Engine) {
 		away, err := f.products.ParseMergePatch([]byte(`{"supplier_id":"s9"}`))
 		require.NoError(t, err)
 		_, err = f.products.UpdateBatch(ctx, []quarry.RowUpdate{{Key: quarry.Key{"p2"}, Patch: clear}, {Key: quarry.Key{"p4"}, Patch: away}}, a)
-		assertReferenceRefused(t, b, err, 1)
+		assertReferenceRefused(t, err)
 		assert.Equal(t, want, products(), "nothing of a refused replace, update or batch is written")
 	})
 }
@@ -236,7 +228,7 @@ func referencesPolicyScopedNamesAnyTenantsRow(t *testing.T, engine Engine) {
 		_, err := f.products.Create(ctx, batch(t, f.products, `[{"id":"p2","name":"two","supplier_id":"s2"}]`), a)
 		require.NoError(t, err, "another tenant's supplier")
 		_, err = f.products.Create(ctx, batch(t, f.products, `[{"id":"p3","name":"three","supplier_id":"s9"}]`), a)
-		assertReferenceRefused(t, b, err, 0)
+		assertReferenceRefused(t, err)
 		assert.Equal(t, []string{"p1:s1", "p2:s2"}, f.links(t, b, "rf_products", "supplier_id"))
 	})
 }

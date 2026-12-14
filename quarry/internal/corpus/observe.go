@@ -266,10 +266,10 @@ func observer(t *testing.T, engine Engine) {
 }
 
 // runObserver runs the contract's requests on a provider opened with an
-// observer and holds what it reports: each statement a SQL provider runs,
-// or each part of a request the memory provider does, and each that
-// begins or settles a transaction or savepoint, started and ended once,
-// in the order they run, under the stage names their failures carry.
+// observer and holds what it reports: each statement the provider runs,
+// and each that begins or settles a transaction or savepoint, started and
+// ended once, in the order they run, under the stage names their failures
+// carry.
 func runObserver(t *testing.T, b sqlBackend) {
 	open := func(t *testing.T) (*quarry.Resource[quarrytest.ExecItem], *sql.DB, *stageRecorder) {
 		t.Helper()
@@ -283,12 +283,9 @@ func runObserver(t *testing.T, b sqlBackend) {
 	// the pool as a stage of their own (acquire), for each batch outside a
 	// transaction and for each transaction; database/sql takes SQLite's
 	// within a stage.
-	on := func(sqlite, postgres, memory []string) []string {
-		switch {
-		case b.postgresFamily():
+	on := func(sqlite, postgres []string) []string {
+		if b.postgresFamily() {
 			return postgres
-		case b.engine == Memory:
-			return memory
 		}
 		return sqlite
 	}
@@ -326,11 +323,9 @@ func runObserver(t *testing.T, b sqlBackend) {
 		page, err := r.List(t.Context(), req, execScope())
 		require.NoError(t, err)
 		stages := rec.take(t)
-		// The memory provider counts in the page's one pass.
 		assert.Equal(t, on(
 			[]string{"page", "count", "include tags"},
 			[]string{"acquire", "page", "count", "acquire", "include tags"},
-			[]string{"page", "include tags"},
 		), stageNames(stages))
 		of(t, r, stages, "exec_items", quarry.OperationList)
 		succeeded(t, stages)
@@ -339,9 +334,6 @@ func runObserver(t *testing.T, b sqlBackend) {
 		assert.Equal(t, quarry.StageInclude, include.Name)
 		assert.Equal(t, "tags", include.Relation, "the include's relation is its own field")
 		assert.Equal(t, int64(1), include.Rows, "e1's one pair")
-		if b.engine == Memory {
-			return
-		}
 		assert.Equal(t, int64(1), stageNamed(t, stages, "count").Rows)
 		plan, err := r.BuildList(req, execScope())
 		require.NoError(t, err)
@@ -376,12 +368,9 @@ func runObserver(t *testing.T, b sqlBackend) {
 		_, err = r.List(t.Context(), req, execScope(), quarry.OneSnapshot())
 		require.NoError(t, err)
 		stages := rec.take(t)
-		// The memory provider reads every part from one snapshot it holds
-		// without a transaction.
 		assert.Equal(t, on(
 			[]string{"begin", "page", "count", "include tags", "commit"},
 			[]string{"acquire", "begin", "page", "count", "include tags", "commit"},
-			[]string{"page", "include tags"},
 		), stageNames(stages))
 		of(t, r, stages, "exec_items", quarry.OperationList)
 		succeeded(t, stages)
@@ -395,7 +384,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 		require.NoError(t, err)
 		assert.Equal(t, quarry.RowCount{N: 2}, count)
 		stages := rec.take(t)
-		assert.Equal(t, on([]string{"count"}, []string{"acquire", "count"}, []string{"count"}), stageNames(stages), "no page, include or facets")
+		assert.Equal(t, on([]string{"count"}, []string{"acquire", "count"}), stageNames(stages), "no page, include or facets")
 		of(t, r, stages, "exec_items", quarry.OperationCount)
 		succeeded(t, stages)
 
@@ -403,20 +392,17 @@ func runObserver(t *testing.T, b sqlBackend) {
 		require.NoError(t, err)
 		assert.Equal(t, quarry.RowCount{N: 1}, bounded)
 		stages = rec.take(t)
-		assert.Equal(t, on([]string{"count"}, []string{"acquire", "count"}, []string{"count"}), stageNames(stages))
+		assert.Equal(t, on([]string{"count"}, []string{"acquire", "count"}), stageNames(stages))
 		of(t, r, stages, "exec_items", quarry.OperationCount)
 
 		found, err := r.Exists(t.Context(), quarry.Key{"e1"}, execScope())
 		require.NoError(t, err)
 		assert.True(t, found)
 		stages = rec.take(t)
-		assert.Equal(t, on([]string{"page"}, []string{"acquire", "page"}, []string{"page"}), stageNames(stages), "no include, count or lock")
+		assert.Equal(t, on([]string{"page"}, []string{"acquire", "page"}), stageNames(stages), "no include, count or lock")
 		of(t, r, stages, "exec_items", quarry.OperationExists)
 		succeeded(t, stages)
 		assert.Equal(t, int64(1), stageNamed(t, stages, "page").Rows, "the key's row alone")
-		if b.engine == Memory {
-			return
-		}
 		plan, err := r.BuildCount(req, execScope(), quarry.UpTo(1))
 		require.NoError(t, err)
 		described := plan.Describe()
@@ -439,7 +425,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"items":[],"page_info":{"has_next_page":false,"has_prev_page":false,"total_count":1}}`, string(body))
 		stages := rec.take(t)
-		assert.Equal(t, on([]string{"count"}, []string{"acquire", "count"}, []string{"count"}), stageNames(stages))
+		assert.Equal(t, on([]string{"count"}, []string{"acquire", "count"}), stageNames(stages))
 		of(t, r, stages, "exec_items", quarry.OperationCount)
 	})
 
@@ -450,7 +436,6 @@ func runObserver(t *testing.T, b sqlBackend) {
 		assert.Equal(t, on(
 			[]string{"begin", "owner", "relations", "relations", "commit"},
 			[]string{"acquire", "begin", "owner", "relations", "relations", "commit"},
-			[]string{"begin", "owner", "relations", "commit"},
 		), stageNames(stages))
 		of(t, r, stages, "exec_items", quarry.OperationUpdate)
 		succeeded(t, stages)
@@ -472,7 +457,6 @@ func runObserver(t *testing.T, b sqlBackend) {
 		assert.Equal(t, on(
 			[]string{"begin", "current", "owner", "commit"},
 			[]string{"acquire", "begin", "current", "owner", "commit"},
-			[]string{"begin", "current", "owner", "commit"},
 		), stageNames(stages))
 		of(t, r, stages, "exec_items", quarry.OperationUpdateBatch)
 		succeeded(t, stages)
@@ -622,12 +606,9 @@ func runObserver(t *testing.T, b sqlBackend) {
 				}
 				require.NoError(t, tx.Rollback(t.Context()), "a rollback of a settled transaction does nothing")
 				stages := rec.take(t)
-				// The memory provider's savepoint is a copy, which needs no
-				// release.
 				require.Equal(t, on(
 					[]string{"begin", "savepoint", "owner", "release savepoint", settle},
 					[]string{"acquire", "begin", "savepoint", "owner", "release savepoint", settle},
-					[]string{"begin", "savepoint", "owner", settle},
 				), stageNames(stages))
 				began := 1
 				if b.postgresFamily() {
@@ -666,7 +647,6 @@ func runObserver(t *testing.T, b sqlBackend) {
 	})
 
 	t.Run("a failure in a batch ends the statements sent after it as not run", func(t *testing.T) {
-		b.sqlOnly(t, "lists a table dropped after the check")
 		r, db, rec := open(t)
 		missing := quarry.MustNew[execMissing](r.Provider(), "exec_missing", quarry.TenantColumn("tenant_id"), quarry.DeletedColumn("deleted_at"))
 		req, err := missing.ParseList(url.Values{filter.ParamIncludeTotal: {"exact"}})
@@ -678,7 +658,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 		stages := rec.take(t)
 		// PostgreSQL's statements go in one batch; SQLite's one at a time,
 		// so the count never starts.
-		require.Equal(t, on([]string{"page"}, []string{"acquire", "page", "count"}, nil), stageNames(stages))
+		require.Equal(t, on([]string{"page"}, []string{"acquire", "page", "count"}), stageNames(stages))
 		page := stageNamed(t, stages, "page")
 		require.Error(t, page.Err)
 		require.ErrorIs(t, err, page.Err)
@@ -707,7 +687,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 				require.NoError(t, err)
 				_, _ = panics.List(t.Context(), req, quarry.Scope{})
 			},
-			want:     on([]string{"page"}, []string{"acquire", "page", "count"}, []string{"page"}),
+			want:     on([]string{"page"}, []string{"acquire", "page", "count"}),
 			panicked: "page",
 		},
 		{
@@ -723,7 +703,6 @@ func runObserver(t *testing.T, b sqlBackend) {
 			want: on(
 				[]string{"begin", "page", "rollback"},
 				[]string{"acquire", "begin", "page", "count", "commit"},
-				[]string{"page"},
 			),
 			panicked: "page",
 		},
@@ -734,7 +713,7 @@ func runObserver(t *testing.T, b sqlBackend) {
 				require.NoError(t, err)
 				_, _ = panics.Update(t.Context(), renaming, quarry.ByID("p1"), quarry.Scope{})
 			},
-			want:     on([]string{"begin", "owner", "rollback"}, []string{"acquire", "begin", "owner", "rollback"}, []string{"begin", "owner", "rollback"}),
+			want:     on([]string{"begin", "owner", "rollback"}, []string{"acquire", "begin", "owner", "rollback"}),
 			panicked: "owner",
 		},
 		{
@@ -749,10 +728,8 @@ func runObserver(t *testing.T, b sqlBackend) {
 			want: on(
 				[]string{"begin", "current", "rollback"},
 				[]string{"acquire", "begin", "current", "rollback"},
-				[]string{"begin", "owner", "rollback"},
 			),
-			// The memory provider reads its targets in the owner part.
-			panicked: on([]string{"current"}, []string{"current"}, []string{"owner"})[0],
+			panicked: on([]string{"current"}, []string{"current"})[0],
 		},
 	}
 	for _, tc := range panicking {

@@ -252,10 +252,8 @@ func rebaseField(f *FieldSchema, table, alias string, computed columnExprs, move
 // ErrRelationUnresolvable is a relation the server declared or wired so
 // that it cannot be evaluated: no target resource, or no key field there,
 // for a relation that needs one; a declaration that does not check; a
-// policy-scoped relation without a target schema; or, outside SQL, no
-// membership or include lookup, a lookup that is no RelationLookup for a
-// relation that filters its target, a relation not resolved before
-// Evaluate, or a comparison only SQL evaluates. It is the server's fault,
+// policy-scoped relation without a target schema; or a relation predicate
+// given to Evaluate, which only SQL evaluates. It is the server's fault,
 // never the request's.
 var ErrRelationUnresolvable = errors.New("filter: a relation is declared or wired so that it cannot be evaluated")
 

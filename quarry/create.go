@@ -204,14 +204,9 @@ func (p *CreatePlan) Reread(owners []Key) (*Statement, error) {
 // KeyGenerator and DefaultFuncs: Inserts, then Relations for the inserted
 // rows' keys, then Reread, which under a policy (Admits) must return
 // every row. The SQL is the provider's dialect's, typed as
-// BuildList's is by the catalog the provider's checks have read; a provider
-// that compiles no SQL refuses it (ErrUnsupported).
+// BuildList's is by the catalog the provider's checks have read.
 func (a *resourceAPI) BuildCreate(ctx context.Context, rows []*CreateRequest, s Scope, opts ...CreateOption) (*CreatePlan, error) {
 	r := a.core
-	err := r.provider.supports(r.table, backend.SQLBuilders)
-	if err != nil {
-		return nil, err
-	}
 	composed, err := r.composeCreate(ctx, rows, s, opts)
 	if err != nil {
 		return nil, err
@@ -669,7 +664,7 @@ func (r *resourceCore) createIdentities(rows []map[string]any, generated []bool)
 			key[j] = row[column]
 		}
 		normalized, err := kc.requested(key)
-		if err == nil && r.dialect != nil {
+		if err == nil {
 			normalized, err = kc.stored(r.dialect, normalized)
 		}
 		if err != nil {
@@ -712,9 +707,9 @@ func (r *resourceCore) duplicateKey(earlier, later int, generated []bool) error 
 }
 
 // checkBatchUniques refuses two rows holding the values of one declared
-// unique constraint (Unique) with E2097, each value compared as the
-// memory provider's index compares it (core.StoredScalarOf); a row holding
-// NULL in one of its columns holds none, as NULLs are distinct.
+// unique constraint (Unique) with E2097, each value compared in its
+// canonical stored form (core.StoredScalarOf); a row holding NULL in one
+// of its columns holds none, as NULLs are distinct.
 func (r *resourceCore) checkBatchUniques(rows []map[string]any) error {
 	for _, u := range r.writes.uniques {
 		first := make(map[string]int, len(rows))

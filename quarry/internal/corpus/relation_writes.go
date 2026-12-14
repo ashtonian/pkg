@@ -112,9 +112,7 @@ type wideTag struct {
 // A relation's target key above int64's range is one the key's Go type
 // holds and no provider stores, as a column's value is
 // (integersBeyondStorage): writing it is the request's E2077 on every
-// provider, before any pair changes, whatever the change. A replace that
-// named it unpaired the owner's targets on the Memory engine and paired
-// nothing.
+// provider, before any pair changes, whatever the change.
 func relationWritesKeysBeyondStorage(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		p, db := b.open(t)

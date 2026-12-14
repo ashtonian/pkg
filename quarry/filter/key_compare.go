@@ -135,14 +135,13 @@ func keyValueText(d Dialect, expr string, t core.TypeInfo) string {
 }
 
 // KeyOrder renders what orders a key column, read as expr and typed t, in
-// CompareKeyValues' order on every dialect: the keyset's order (text by
-// code point, decimals through Dialect.DecimalOrder, a date by its
-// calendar day, an inet or cidr as core.NetworkKey orders it, a database
-// enum's labels by position), so a key walks and locks in one order. An
-// interval, which no key holds (core.ErrIntervalKey), orders by value
-// (Dialect.intervalOrder), as CompareKeyValues orders it. A statement that
-// locks rows in key order orders by it, so its order and a sort in Go
-// agree.
+// the keyset's order on every dialect (text by code point, decimals
+// through Dialect.DecimalOrder, a date by its calendar day, an inet or
+// cidr as core.NetworkKey orders it, a database enum's labels by
+// position), so a key walks and locks in one order. An interval, which no
+// key holds (core.ErrIntervalKey), orders by value
+// (Dialect.intervalOrder). A statement that locks rows in key order orders
+// by it, so its order and a sort in Go (KeyValueOrder) agree.
 func KeyOrder(d Dialect, expr string, t core.TypeInfo) string {
 	if t.Type == core.FieldTypeInterval {
 		keyOrder := d.intervalOrder(intervalColumn(expr))

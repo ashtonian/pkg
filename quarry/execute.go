@@ -150,8 +150,8 @@ func (o getOption) applyGet(c *getConfig) { o(c) }
 // does: a read-modify-write reads the row with ForUpdate, decides, and
 // writes in the same transaction (Provider.Transact). PostgreSQL and
 // CockroachDB take the lock with SELECT … FOR UPDATE on the resource's rows
-// alone, not its includes' or expansions'; SQLite's writer transaction and
-// the memory provider's already hold every other writer off. A get outside
+// alone, not its includes' or expansions'; SQLite's writer transaction
+// already holds every other writer off. A get outside
 // a transaction, whose lock would end with its statement, is
 // ErrNoTransaction before anything runs.
 func ForUpdate() GetOption {
@@ -193,16 +193,16 @@ func (o readOption) applyExists(c *listConfig) { o(c) }
 // OneSnapshot reads the page, its total, its facets and its includes from
 // one snapshot of the database, so they describe the same rows whatever
 // commits while the list reads; a get, its rows, their includes and their
-// expansions; a count, its estimate and the count that may follow it. Outside a transaction a SQL provider reads on one connection
-// in a read-only transaction of its own: on PostgreSQL REPEATABLE READ READ
+// expansions; a count, its estimate and the count that may follow it.
+// Outside a transaction a provider reads on one connection in a read-only
+// transaction of its own: on PostgreSQL REPEATABLE READ READ
 // ONLY, its BEGIN and COMMIT sent in the round trips the list takes anyway
 // (an empty page that asks for includes takes one more, for the COMMIT); on
 // SQLite a deferred read transaction, which takes no write lock. In a
 // transaction the resource runs in (In) the read is there when the
-// transaction holds one snapshot for its life — any SQLite or memory
-// transaction, a PostgreSQL one at REPEATABLE READ or SERIALIZABLE — and is
-// refused with ErrSnapshotIsolation otherwise. The memory provider reads
-// every list and get from one snapshot, asked or not.
+// transaction holds one snapshot for its life — any SQLite transaction, a
+// PostgreSQL one at REPEATABLE READ or SERIALIZABLE — and is refused with
+// ErrSnapshotIsolation otherwise.
 func OneSnapshot() ReadOption {
 	oneSnapshot := readOption(func(c *listConfig) { c.snapshot = true })
 	return oneSnapshot
@@ -472,8 +472,7 @@ func (a *resourceAPI) Facets(ctx context.Context, req *ListRequest, s Scope, opt
 // QueryStatement runs st, a statement of the application's own over the
 // resource's table that selects Columns, in the provider's dialect, and
 // returns its rows scanned through the row contract (RowScanner). A row
-// that fails to scan yields no rows at all. A provider that runs no SQL
-// refuses it (ErrUnsupported).
+// that fails to scan yields no rows at all.
 func (r *Resource[T]) QueryStatement(ctx context.Context, st Statement) ([]T, error) {
 	rows, err := r.core.queryStatement(ctx, st)
 	if err != nil {
@@ -485,11 +484,7 @@ func (r *Resource[T]) QueryStatement(ctx context.Context, st Statement) ([]T, er
 
 // queryStatement is QueryStatement's rows.
 func (r *resourceCore) queryStatement(ctx context.Context, st Statement) (rowSlice, error) {
-	err := r.provider.supports(r.table, backend.Query)
-	if err != nil {
-		return rowSlice{}, err
-	}
-	err = r.checked(ctx)
+	err := r.checked(ctx)
 	if err != nil {
 		return rowSlice{}, err
 	}
@@ -708,25 +703,20 @@ func (r *resourceCore) ownsPlan(plan *ListPlan) error {
 }
 
 // ownsRead refuses a read plan r did not build: its keyset and includes
-// name another table's columns. A provider that compiles no SQL builds none
-// (ErrUnsupported). It returns the composed read the plan compiled, its
-// includes the plan's Include.
+// name another table's columns. It returns the composed read the plan
+// compiled, its includes the plan's Include.
 func (r *resourceCore) ownsRead(plan ReadPlan) (backend.ListRequest, error) {
-	err := r.provider.supports(r.table, backend.SQLBuilders)
-	if err != nil {
-		return backend.ListRequest{}, err
-	}
 	if plan == nil {
-		err = fmt.Errorf("quarry: %s: nil plan", r.table)
+		err := fmt.Errorf("quarry: %s: nil plan", r.table)
 		return backend.ListRequest{}, err
 	}
 	read := plan.read()
 	if !read.built {
-		err = fmt.Errorf("quarry: %s: nil %s plan", r.table, read.kind)
+		err := fmt.Errorf("quarry: %s: nil %s plan", r.table, read.kind)
 		return backend.ListRequest{}, err
 	}
 	if read.table != r.table {
-		err = fmt.Errorf("quarry: %s: %s plan built for %q", r.table, read.kind, read.table)
+		err := fmt.Errorf("quarry: %s: %s plan built for %q", r.table, read.kind, read.table)
 		return backend.ListRequest{}, err
 	}
 	return read.request, nil

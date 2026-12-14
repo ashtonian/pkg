@@ -27,11 +27,14 @@ type seam struct {
 // newSeam is the provider of p, a provider's backend, whose database keeps
 // each descriptor the root package declares (declaring), and the handle db
 // on its database.
-func newSeam(p backend.Provider, db *sql.DB) *seam {
+func newSeam(t testing.TB, p backend.Provider, db *sql.DB) *seam {
+	t.Helper()
 	declared := &declarations{resources: map[string]*backend.Resource{}}
 	exec := p.DB
 	p.DB = declaring{DB: exec, declared: declared}
-	s := &seam{p: quarry.NewProvider(p), db: db, exec: exec, declared: declared}
+	provider, err := quarry.NewProvider(p)
+	require.NoError(t, err)
+	s := &seam{p: provider, db: db, exec: exec, declared: declared}
 	return s
 }
 
@@ -66,22 +69,12 @@ func (d *declarations) of(table string) *backend.Resource {
 }
 
 // declaring is a provider's database that keeps each descriptor the root
-// package declares, which it hands on to a database that holds its tables
-// itself (backend.Declarer): the root package declares every resource's to
-// a database that declares this way.
+// package declares to it (backend.Declarer).
 type declaring struct {
 	backend.DB
 	declared *declarations
 }
 
-func (d declaring) Declare(res *backend.Resource) error {
-	inner, holds := d.DB.(backend.Declarer)
-	if holds {
-		err := inner.Declare(res)
-		if err != nil {
-			return err
-		}
-	}
+func (d declaring) Declare(res *backend.Resource) {
 	d.declared.keep(res)
-	return nil
 }

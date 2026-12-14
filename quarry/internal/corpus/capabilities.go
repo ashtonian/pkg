@@ -3,7 +3,6 @@
 package corpus
 
 import (
-	"errors"
 	"fmt"
 	"net/url"
 	"testing"
@@ -14,7 +13,6 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
@@ -135,9 +133,8 @@ const (
 	LiveUniqueConstraints Capability = "Unique constraints among the live rows alone (`quarry.LiveUnique`)"
 	// References is a belongs-to's foreign key: a write naming no row of
 	// the target, or another tenant's, refused, and a hard delete of a row
-	// one names restricted, by the schema's foreign key on a SQL provider,
-	// held to the declaration by the catalog check, and by the provider
-	// itself on memory.
+	// one names restricted, by the schema's foreign key, held to the
+	// declaration by the catalog check.
 	References    Capability = "The rows a belongs-to names held to exist, in the writer's tenant (`quarry.BelongsTo`, `quarry.Unenforced`)"
 	Tenants       Capability = "Tenants (`quarry.TenantColumn`)"
 	SoftDeletes   Capability = "Soft-deleted rows (`quarry.DeletedColumn`)"
@@ -145,7 +142,7 @@ const (
 	Memberships   Capability = "Membership policies"
 	RawPolicies   Capability = "Raw SQL policies (`filter.PolicyConstraint.RawSQL`)"
 	ProviderTx    Capability = "The provider's (`Provider.Begin`, `Resource.In`)"
-	ApplicationTx Capability = "The application's own (`quarrysql.Tx`, `quarrypgx.Tx`, `quarrycrdb.Tx`, `quarrymem.Tx`)"
+	ApplicationTx Capability = "The application's own (`quarrysql.Tx`, `quarrypgx.Tx`, `quarrycrdb.Tx`)"
 	LockingReads  Capability = "Locking reads (`quarry.ForUpdate`)"
 	Transact      Capability = "Transactions run again on a serialization failure (`Provider.Transact`)"
 	// RowTags is a row's state named for its ETag: alike for every read
@@ -179,11 +176,6 @@ func patchOp(op patch.PatchOp) Capability {
 // capabilityRow is a capability and what each engine does with it.
 type capabilityRow struct {
 	capability Capability
-	// needs is the operation a provider may lack that the capability is
-	// (backend.Capabilities): an engine whose provider lacks it refuses it
-	// with a *quarry.UnsupportedError naming it, which ProviderCapabilities
-	// asserts.
-	needs backend.Capabilities
 	// support is what the engines it names do; every other engine
 	// implements the capability.
 	support map[Kind]Support
@@ -206,8 +198,7 @@ func refusedBy(ks ...Kind) map[Kind]Support {
 	return support
 }
 
-// capabilityTables are the matrix's tables, in the guide's order. The
-// Memory engine evaluates no SQL, so it refuses what needs SQL.
+// capabilityTables are the matrix's tables, in the guide's order.
 func capabilityTables() []capabilityTable {
 	var filters []capabilityRow
 	for _, ft := range fieldTypes() {
@@ -242,7 +233,7 @@ func capabilityTables() []capabilityTable {
 			{capability: EstimatedTotals},
 			{capability: Counts},
 			{capability: Search},
-			{capability: LanguageSearch, needs: backend.LanguageSearch, support: refusedBy(SQLite, Memory)},
+			{capability: LanguageSearch, support: refusedBy(SQLite)},
 			{capability: Facets},
 			{capability: RelationFacets},
 			{capability: PathFacets},
@@ -286,7 +277,7 @@ func capabilityTables() []capabilityTable {
 			{capability: Batches},
 			{capability: SkipUnchanged},
 			{capability: Stamps},
-			{capability: DatabaseStamps, needs: backend.StampSQL, support: refusedBy(Memory)},
+			{capability: DatabaseStamps},
 			{capability: Counters},
 			{capability: Lifecycle},
 			{capability: Versions},
@@ -300,7 +291,7 @@ func capabilityTables() []capabilityTable {
 			{capability: SoftDeletes},
 			{capability: FieldPolicies},
 			{capability: Memberships},
-			{capability: RawPolicies, support: refusedBy(Memory)},
+			{capability: RawPolicies},
 		}},
 		{name: "capabilities-transactions", header: "Transaction", rows: []capabilityRow{
 			{capability: ProviderTx},
@@ -313,10 +304,10 @@ func capabilityTables() []capabilityTable {
 			{capability: ConditionalWrites},
 		}},
 		{name: "capabilities-sql", header: "Operation", rows: []capabilityRow{
-			{capability: SQLBuilders, needs: backend.SQLBuilders, support: refusedBy(Memory)},
-			{capability: Statements, needs: backend.Query, support: refusedBy(Memory)},
-			{capability: ComputedColumns, needs: backend.ComputedColumns, support: refusedBy(Memory)},
-			{capability: DatabaseFills, needs: backend.DatabaseDefaults, support: refusedBy(Memory)},
+			{capability: SQLBuilders},
+			{capability: Statements},
+			{capability: ComputedColumns},
+			{capability: DatabaseFills},
 		}},
 	}
 	return tables
@@ -383,171 +374,70 @@ func (b sqlBackend) supports(c Capability) bool {
 	return supports
 }
 
-// call is one call of an operation a provider may lack, and its error.
-type call struct {
-	name string
-	err  error
-}
-
-// Each operation a provider may lack (capabilityRow.needs) on each
-// backend: an engine the matrix says runs it runs every call of it, and
-// one it says refuses it refuses each with a *quarry.UnsupportedError
-// naming the operation, before anything runs.
-func providerCapabilities(t *testing.T, engine Engine) {
+// queryStatementScansItsRows: a statement of the application's own,
+// selecting the resource's columns, reads its rows through the resource's
+// row contract.
+func queryStatementScansItsRows(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		calls := map[Capability]func(t *testing.T) []call{
-			SQLBuilders: func(t *testing.T) []call {
-				sqlBuilders := sqlBuilderCalls(t, b)
-				return sqlBuilders
-			},
-			Statements: func(t *testing.T) []call {
-				statements := statementCalls(t, b)
-				return statements
-			},
-			LanguageSearch: func(t *testing.T) []call {
-				languageSearch := languageSearchCalls(t, b)
-				return languageSearch
-			},
-			ComputedColumns: func(t *testing.T) []call {
-				computedColumns := computedColumnCalls(t, b)
-				return computedColumns
-			},
-			DatabaseStamps: func(t *testing.T) []call {
-				databaseStamps := databaseStampCalls(t, b)
-				return databaseStamps
-			},
-			DatabaseFills: func(t *testing.T) []call {
-				databaseFills := databaseDefaultCalls(t, b)
-				return databaseFills
-			},
-		}
-		held := 0
-		for _, table := range engine.matrix.tables {
-			for _, row := range table.rows {
-				if row.needs == 0 {
-					continue
-				}
-				held++
-				t.Run(row.needs.String(), func(t *testing.T) {
-					run, ok := calls[row.capability]
-					require.True(t, ok, "no calls of %q", row.capability)
-					for _, c := range run(t) {
-						if b.supports(row.capability) {
-							assert.NoError(t, c.err, c.name)
-							continue
-						}
-						require.ErrorIs(t, c.err, quarry.ErrUnsupported, c.name)
-						unsupported, ok := errors.AsType[*quarry.UnsupportedError](c.err)
-						require.True(t, ok, "%s: %v", c.name, c.err)
-						assert.Equal(t, row.needs.String(), unsupported.Capability, c.name)
-					}
-				})
-			}
-		}
-		assert.Len(t, calls, held, "a row of the matrix for each operation called")
+		widgets, _ := widgetStore(t, b)
+		statement := quarry.Statement{SQL: "SELECT " + quarrytest.JoinColumns(widgets.Columns()) + " FROM widgets WHERE id = 'w1'"}
+		rows, err := widgets.QueryStatement(t.Context(), statement)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"w1"}, quarrytest.ItemIDs(rows, widgetID))
 	})
 }
 
-// sqlBuilderCalls compiles a list, its facets and includes, the list's
-// query and an update and a batch for the caller to run, and pages the
-// list's rows read by hand.
-func sqlBuilderCalls(t *testing.T, b sqlBackend) []call {
-	widgets, _ := widgetStore(t, b)
-	quarrytest.Checked(t, widgets.Provider())
-	scope := quarry.Scope{Tenant: "t1"}
-	req, err := widgets.ParseList(url.Values{filter.ParamInclude: {"tags"}})
-	require.NoError(t, err)
-	facets, err := widgets.ParseFacets(url.Values{filter.ParamFacets: {"name"}})
-	require.NoError(t, err)
-	plan, listErr := widgets.BuildList(req, scope)
-	var items []pagedWidget
-	var pointers []*pagedWidget
-	if listErr == nil {
-		items = quarrytest.ResourceRows(t, widgets, plan.Page)
+// sqlBuildersCompileEveryVerb: every SQL builder compiles for the caller
+// to run: a list, its facets and includes and the list's query, which
+// page the list's rows read by hand, then a create, an update, a batch, a
+// get, an existence check, a count and a replace.
+func sqlBuildersCompileEveryVerb(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		widgets, _ := widgetStore(t, b)
+		quarrytest.Checked(t, widgets.Provider())
+		scope := quarry.Scope{Tenant: "t1"}
+		req, err := widgets.ParseList(url.Values{filter.ParamInclude: {"tags"}})
+		require.NoError(t, err)
+		plan, err := widgets.BuildList(req, scope)
+		require.NoError(t, err, "BuildList")
+		items := quarrytest.ResourceRows(t, widgets, plan.Page)
+		pointers := make([]*pagedWidget, len(items))
 		for i := range items {
-			pointers = append(pointers, &items[i])
+			pointers[i] = &items[i]
 		}
-	} else {
-		plan = &quarry.ListPlan{}
-	}
-	_, facetsErr := widgets.BuildFacets(facets, scope)
-	_, includesErr := widgets.IncludeQueries(plan, []quarry.Key{{"w1"}})
-	_, pageErr := widgets.Page(items, plan)
-	_, pointersErr := widgets.PagePointers(pointers, plan)
-	_, queryErr := widgets.ListQuery()
+		facets, err := widgets.ParseFacets(url.Values{filter.ParamFacets: {"name"}})
+		require.NoError(t, err)
+		_, err = widgets.BuildFacets(facets, scope)
+		require.NoError(t, err, "BuildFacets")
+		_, err = widgets.IncludeQueries(plan, []quarry.Key{{"w1"}})
+		require.NoError(t, err, "IncludeQueries")
+		_, err = widgets.Page(items, plan)
+		require.NoError(t, err, "Page")
+		_, err = widgets.PagePointers(pointers, plan)
+		require.NoError(t, err, "PagePointers")
+		_, err = widgets.ListQuery()
+		require.NoError(t, err, "ListQuery")
 
-	provider, _ := loadGadgets(t, b)
-	gadgets := quarrytest.Gadgets(t, provider)
-	quarrytest.Checked(t, provider)
-	rename, err := gadgets.ParseMergePatch([]byte(`{"name":"x"}`))
-	require.NoError(t, err)
-	_, updateErr := gadgets.BuildUpdate(rename, quarry.ByID("g1"), scope)
-	_, batchErr := gadgets.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"g1"}, Patch: rename}}, scope)
-	_, createErr := gadgets.BuildCreate(t.Context(), batch(t, gadgets, `[{"id":"g9","name":"x"}]`), scope)
-	_, getErr := gadgets.BuildGet(nil, []quarry.Key{{"g1"}}, scope)
-	_, existsErr := gadgets.BuildExists(quarry.Key{"g1"}, scope)
-	_, countErr := gadgets.BuildCount(nil, scope)
-	renamed, err := gadgets.ParseReplace([]byte(`{"name":"x","rank":1}`))
-	require.NoError(t, err)
-	_, replaceErr := gadgets.BuildReplace(t.Context(), renamed, quarry.Key{"g1"}, scope)
-	calls := []call{
-		{"BuildList", listErr}, {"BuildFacets", facetsErr}, {"IncludeQueries", includesErr}, {"Page", pageErr},
-		{"PagePointers", pointersErr}, {"ListQuery", queryErr}, {"BuildCreate", createErr}, {"BuildUpdate", updateErr},
-		{"BuildUpdateBatch", batchErr}, {"BuildGet", getErr}, {"BuildExists", existsErr}, {"BuildCount", countErr},
-		{"BuildReplace", replaceErr},
-	}
-	return calls
-}
-
-// statementCalls reads rows through a statement of the caller's own.
-func statementCalls(t *testing.T, b sqlBackend) []call {
-	widgets, _ := widgetStore(t, b)
-	rows, err := widgets.QueryStatement(t.Context(), quarry.Statement{SQL: "SELECT " + quarrytest.JoinColumns(widgets.Columns()) + " FROM widgets WHERE id = 'w1'"})
-	if err == nil {
-		assert.Equal(t, []string{"w1"}, quarrytest.ItemIDs(rows, widgetID))
-	}
-	calls := []call{{"Query", err}}
-	return calls
-}
-
-// shoutedWidget reads a widget's name through an expression.
-type shoutedWidget struct {
-	ID       string `json:"id"        db:"id"        quarry:"filter,sort"`
-	TenantID string `json:"tenant_id" db:"tenant_id"`
-	Shout    string `json:"shout"     db:"shout"`
-}
-
-// computedColumnCalls builds a resource reading a column through an
-// expression, and lists it.
-func computedColumnCalls(t *testing.T, b sqlBackend) []call {
-	widgets, _ := widgetStore(t, b)
-	shouted, err := quarry.New[shoutedWidget](widgets.Provider(), "widgets", quarry.TenantColumn("tenant_id"), quarry.ReadExpr("shout", quarry.SQL("upper(widgets.name)")))
-	if err != nil {
-		refused := []call{{"New", err}}
-		return refused
-	}
-	req, err := shouted.ParseList(url.Values{filter.ParamFilter: {`{"id":"w1"}`}})
-	require.NoError(t, err)
-	page, err := shouted.List(t.Context(), req, quarry.Scope{Tenant: "t1"})
-	require.NoError(t, err)
-	assert.Equal(t, []shoutedWidget{{ID: "w1", TenantID: "t1", Shout: "ALPHA"}}, page.Items)
-	calls := []call{{"New", nil}}
-	return calls
-}
-
-// databaseStampCalls updates a row and a batch, stamped by the database's
-// clock.
-func databaseStampCalls(t *testing.T, b sqlBackend) []call {
-	provider, _ := loadGadgets(t, b)
-	gadgets := quarrytest.Gadgets(t, provider)
-	scope := quarry.Scope{Tenant: "t1"}
-	rename, err := gadgets.ParseMergePatch([]byte(`{"name":"x"}`))
-	require.NoError(t, err)
-	stamp := quarry.StampSQL("updated_at", b.clock())
-	_, updateErr := gadgets.Update(t.Context(), rename, quarry.ByID("g1"), scope, stamp)
-	_, batchErr := gadgets.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{"g2"}, Patch: rename}}, scope, stamp)
-	creates := openCreates(t, b)
-	_, createErr := creates.items.Create(t.Context(), batch(t, creates.items, `[{"id":"a","name":"one"}]`), scope, stamp)
-	calls := []call{{"Update", updateErr}, {"UpdateBatch", batchErr}, {"Create", createErr}}
-	return calls
+		provider, _ := loadGadgets(t, b)
+		gadgets := quarrytest.Gadgets(t, provider)
+		quarrytest.Checked(t, provider)
+		rename, err := gadgets.ParseMergePatch([]byte(`{"name":"x"}`))
+		require.NoError(t, err)
+		_, err = gadgets.BuildCreate(t.Context(), batch(t, gadgets, `[{"id":"g9","name":"x"}]`), scope)
+		require.NoError(t, err, "BuildCreate")
+		_, err = gadgets.BuildUpdate(rename, quarry.ByID("g1"), scope)
+		require.NoError(t, err, "BuildUpdate")
+		_, err = gadgets.BuildUpdateBatch([]quarry.RowUpdate{{Key: quarry.Key{"g1"}, Patch: rename}}, scope)
+		require.NoError(t, err, "BuildUpdateBatch")
+		_, err = gadgets.BuildGet(nil, []quarry.Key{{"g1"}}, scope)
+		require.NoError(t, err, "BuildGet")
+		_, err = gadgets.BuildExists(quarry.Key{"g1"}, scope)
+		require.NoError(t, err, "BuildExists")
+		_, err = gadgets.BuildCount(nil, scope)
+		require.NoError(t, err, "BuildCount")
+		renamed, err := gadgets.ParseReplace([]byte(`{"name":"x","rank":1}`))
+		require.NoError(t, err)
+		_, err = gadgets.BuildReplace(t.Context(), renamed, quarry.Key{"g1"}, scope)
+		require.NoError(t, err, "BuildReplace")
+	})
 }

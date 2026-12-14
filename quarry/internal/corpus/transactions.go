@@ -57,7 +57,7 @@ func inTransactionsOfItsProvider(t *testing.T, engine Engine) {
 
 // A list that asks for one snapshot (quarry.OneSnapshot) lists what one
 // without it lists, on the database and in a transaction that holds one
-// snapshot for its life: any memory or SQLite transaction, the provider's
+// snapshot for its life: any SQLite transaction, the provider's
 // or the application's own. A PostgreSQL transaction at READ COMMITTED,
 // the isolation the provider begins and the application's own takes by
 // default, takes a snapshot per statement: the list is refused with

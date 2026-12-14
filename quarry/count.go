@@ -55,12 +55,10 @@ func UpTo(n int64) CountOption {
 // and search, s's tenant or governance, live rows unless s.IncludeDeleted,
 // and s.Policy, as List's total counts them. It ignores req's cursor,
 // sort, page size, facets, field mask, includes and expansions, and reads
-// no row: on a SQL provider it runs the statement the list's total is
-// (ListPlan.Count), and on the memory provider one pass that keeps no
-// page, none for a request of no filter or search, whose count is the
-// table's size. A request for an estimated total
-// (ListRequest.Total) is estimated as List's is (RowCount.Estimated,
-// ExactBelow), and any other is counted exactly; UpTo bounds it. A nil
+// no row: it runs the statement the list's total is (ListPlan.Count). A
+// request for an estimated total (ListRequest.Total) is estimated as
+// List's is (RowCount.Estimated, ExactBelow), and any other is counted
+// exactly; UpTo bounds it. A nil
 // req counts every row the scope reaches. Outside a transaction it reads
 // on the provider's reader when it was opened with one, unless the count
 // asks for the writer (Primary).
@@ -87,14 +85,9 @@ func (a *resourceAPI) Count(ctx context.Context, req *ListRequest, s Scope, opts
 // runs: a plan for no rows (ListPlan.NoRows) whose Count is the count,
 // bounded by UpTo when the count is, and whose Estimate reads the
 // planner's estimate for a request for an estimated total, as BuildList's
-// does. Its Describe names OperationCount. A provider that compiles no SQL
-// refuses it (ErrUnsupported).
+// does. Its Describe names OperationCount.
 func (a *resourceAPI) BuildCount(req *ListRequest, s Scope, opts ...CountOption) (*ListPlan, error) {
 	r := a.core
-	err := r.provider.supports(r.table, backend.SQLBuilders)
-	if err != nil {
-		return nil, err
-	}
 	list, cfg, err := r.composeCount(req, s, opts)
 	if err != nil {
 		return nil, err
@@ -142,9 +135,8 @@ func (r *resourceCore) composeCount(req *ListRequest, s Scope, opts []CountOptio
 // Exists reports whether Get would find the row with key under s: false
 // exactly where Get is ErrNotFound, whether no row has the key or the
 // scope hides it, and ErrKeyInvalid and ErrTenantRequired as Get returns
-// them. It reads no column but the key's and decodes no row: on a SQL
-// provider one statement selecting the key's columns, on the memory
-// provider one lookup by the key. It takes no lock; a caller that must
+// them. It reads no column but the key's and decodes no row: one
+// statement selecting the key's columns. It takes no lock; a caller that must
 // hold the row until its transaction commits reads it with Get and
 // ForUpdate. Outside a transaction it reads on the provider's reader when
 // it was opened with one, unless the check asks for the writer (Primary).
@@ -158,7 +150,7 @@ func (a *resourceAPI) Exists(ctx context.Context, key Key, s Scope, opts ...Exis
 	for _, opt := range opts {
 		opt.applyExists(&cfg)
 	}
-	list, err := r.composeExists(key, s)
+	list, _, err := r.composeExists(key, s)
 	if err != nil {
 		return false, err
 	}
@@ -175,39 +167,34 @@ func (a *resourceAPI) Exists(ctx context.Context, key Key, s Scope, opts ...Exis
 // composed as Exists composes it: a get plan whose Rows selects the key's
 // columns alone, at most one row, which the check counts and never decodes,
 // and which includes nothing, described under OperationExists. It takes no
-// lock. Its errors are BuildGet's for one key; a provider that compiles no
-// SQL refuses it (ErrUnsupported).
+// lock. Its errors are BuildGet's for one key.
 func (a *resourceAPI) BuildExists(key Key, s Scope, opts ...ExistsOption) (*GetPlan, error) {
 	r := a.core
-	err := r.provider.supports(r.table, backend.SQLBuilders)
-	if err != nil {
-		return nil, err
-	}
 	var cfg listConfig
 	for _, opt := range opts {
 		opt.applyExists(&cfg)
 	}
-	list, err := r.composeExists(key, s)
+	list, target, err := r.composeExists(key, s)
 	if err != nil {
 		return nil, err
 	}
 	r.listReads(&list, cfg)
-	plan, err := r.getPlan(list)
+	plan, err := r.getPlan(list, target.keys)
 	return plan, err
 }
 
 // composeExists composes the existence check of key under s (Exists): the
 // get of key (composeGet), reading the columns its keyset needs alone, the
-// key's.
-func (r *resourceCore) composeExists(key Key, s Scope) (backend.ListRequest, error) {
-	get, _, err := r.composeGet(nil, []Key{key}, s)
+// key's, and the get's target.
+func (r *resourceCore) composeExists(key Key, s Scope) (backend.ListRequest, keyTarget, error) {
+	get, target, err := r.composeGet(nil, []Key{key}, s)
 	if err != nil {
-		return backend.ListRequest{}, err
+		return backend.ListRequest{}, keyTarget{}, err
 	}
 	list := get.composed
 	list.Op = OperationExists
 	list.Columns = r.maskColumns(nil, list.List.Plan())
-	return list, nil
+	return list, target, nil
 }
 
 // errCountReadsNoRows is a count's sink handed rows, which a list for no

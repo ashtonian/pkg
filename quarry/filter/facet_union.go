@@ -116,6 +116,33 @@ func BuildFacetQuery(
 	return facetQuery, err
 }
 
+// facetField is req's field of schema and its facet configuration, as
+// BuildFacetQuery facets it: refused, with ECodeUnknownField, when schema
+// has no such facetable field, and when its configuration counts nothing
+// every backend counts alike (checkFacet) or its relation is invalid.
+func facetField(schema *ResourceSchema, req FacetRequest) (*FieldSchema, *FacetSchema, error) {
+	f, ok := schema.Fields[req.Field]
+	if !ok || !f.Facetable {
+		err := core.NewError(ECodeUnknownField, fmt.Sprintf("field '%s' is not facetable", req.Field),
+			core.WithField(req.Field))
+		return nil, nil, err
+	}
+	cfg := f.facetConfig()
+	err := checkFacet(f, cfg)
+	if err != nil {
+		err = fmt.Errorf("facet %q: %w", req.Field, err)
+		return nil, nil, err
+	}
+	if f.Relation != nil {
+		err = f.Relation.Check()
+		if err != nil {
+			err = fmt.Errorf("facet %q: %w", req.Field, err)
+			return nil, nil, err
+		}
+	}
+	return f, cfg, nil
+}
+
 func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string, filterArgs []any, facets []FacetRequest, cfg facetConfig) (FacetQuery, error) {
 	if schema == nil {
 		err := fmt.Errorf("BuildFacetQuery: schema is required")
@@ -148,7 +175,7 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 		cfg       *FacetSchema
 		bucketCol string // column name in the base CTE projection (scalar facets only)
 		// list facets count each distinct element of an array column once
-		// per row, as memory backends do.
+		// per row, as FacetKeys keys a row's elements.
 		list bool
 		// order orders a scalar terms facet's values as their type does,
 		// projected beside the bucket; "" where the bucket's text does.
@@ -481,7 +508,7 @@ func newFacetNames(d Dialect, schema *ResourceSchema) facetNames {
 }
 
 // facetValueOrder renders what orders f's values as their type does
-// (CompareKeyValues): a number exactly by value, a database enum's label by
+// (KeyValueOrder): a number exactly by value, a database enum's label by
 // its position. It is "" for a type whose key text (termsKeyExpr) orders
 // by code point as its values do.
 func facetValueOrder(f *FieldSchema, dialect Dialect) string {

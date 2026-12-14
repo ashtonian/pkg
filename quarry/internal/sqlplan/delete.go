@@ -47,10 +47,6 @@ func CompileDelete(untyped filter.Dialect, req backend.DeleteRequest) (*Delete, 
 	if err != nil {
 		return nil, err
 	}
-	sql, err := sqlOf(res)
-	if err != nil {
-		return nil, err
-	}
 	where, args, err := compileWhere(d, res, req.Where, req.Relations, 0)
 	if err != nil {
 		return nil, err
@@ -58,7 +54,7 @@ func CompileDelete(untyped filter.Dialect, req backend.DeleteRequest) (*Delete, 
 	table := d.QuoteIdent(res.Table)
 	plan := &Delete{MaxRows: req.MaxRows}
 	lock := d.RowLock()
-	pairs := req.Pairs()
+	pairs := req.Pairs
 	ordersLocks := lock != "" && (len(req.Keys) != 1 || len(pairs) > 0)
 	if ordersLocks || req.MaxRows > 0 {
 		var order, bound string
@@ -69,7 +65,7 @@ func CompileDelete(untyped filter.Dialect, req backend.DeleteRequest) (*Delete, 
 			bound = " LIMIT " + strconv.Itoa(req.MaxRows+1)
 		}
 		var keys string
-		keys, err = keyProjection(res, sql)
+		keys, err = keyProjection(res)
 		if err != nil {
 			return nil, err
 		}
@@ -97,7 +93,7 @@ func CompileDelete(untyped filter.Dialect, req backend.DeleteRequest) (*Delete, 
 		ownerWhere.WriteString(" AND NOT " + held)
 		ownerArgs = append(ownerArgs, heldArgs...)
 	}
-	plan.Owner = keyedTo(d, res, first, "DELETE FROM "+table+" WHERE "+ownerWhere.String(), " RETURNING "+sql.Projection, ownerArgs)
+	plan.Owner = keyedTo(d, res, first, "DELETE FROM "+table+" WHERE "+ownerWhere.String(), " RETURNING "+res.SQL.Projection, ownerArgs)
 	return plan, nil
 }
 

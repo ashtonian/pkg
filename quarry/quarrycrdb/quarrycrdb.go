@@ -191,8 +191,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, opts ...Option) (*quarry.Provi
 	if err != nil {
 		return nil, err
 	}
-	provider := quarry.NewProvider(p)
-	return provider, nil
+	provider, err := quarry.NewProvider(p)
+	return provider, err
 }
 
 // newBackend is the backend.Provider New opens over pool.

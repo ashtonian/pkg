@@ -64,7 +64,7 @@ res, err := notes.Create(ctx, rows, scope, quarry.OnConflict(quarry.KeyConflict,
 2. Each member it leaves out that has a default: `Default`'s value, or a `GeneratedDefault` column's `DefaultFunc` (`WithDefaultFunc`), called with `ctx` carrying the create's instant (`quarry.WriteTime`, [defaults](schema-configuration.md#defaults)). A `DefaultFunc` error fails the create, naming the row (`quarry: devices: create row 3: …`).
 3. The key: the request's under `ClientKeys`, `KeyGenerator.NewKey(ctx)`'s under `GeneratedKeys` (the generator `WithKeyGenerator` gave `Bind`, `ctx` carrying the same instant), under `ClientOrGeneratedKeys` the request's, or the generator's for a request that names none ([a key the client names or the server makes](#a-key-the-client-names-or-the-server-makes)), the database's under `DatabaseKeys`, read back with the row. A generator that gives two rows one key, or a row the key another row names, is a server error, not the request's.
 4. The tenant, from `Scope.Tenant`. A tenant-scoped resource needs one (`ErrTenantRequired`) that its tenant column can hold (`ErrTenantInvalid`); a global resource's row takes none, and a resource that declares neither refuses one (`ErrTenantUnbound`, [tenancy](schema-configuration.md#tenancy)).
-5. The `CreatedAt` and `UpdatedAt` columns, at the resource clock's time read once for the create, the instant steps 2 and 3 read, or a call's `Stamp` or `StampSQL` of `UpdatedAt`'s column. The memory provider refuses `StampSQL` (`ErrUnsupported`).
+5. The `CreatedAt` and `UpdatedAt` columns, at the resource clock's time read once for the create, the instant steps 2 and 3 read, or a call's `Stamp` or `StampSQL` of `UpdatedAt`'s column.
 6. NULL for every other column, the soft-delete column included. A database `DEFAULT` applies only through `DatabaseDefault`, whose column the create never sends and reads back, so every provider stores the same row.
 
 A create writes its tenant's live rows, so `Scope.Governance` or `Scope.IncludeDeleted` is `quarry.ErrWriteScope`.
@@ -102,7 +102,7 @@ _, err := items.Create(ctx, rows, tagged) // {"id":"c","tags":["blue"]}: E2085, 
 _, err = items.Create(ctx, rows, tagged)  // {"id":"c","tags":["red","blue"]}: created, 2 pairs
 ```
 
-The read-back is one statement on a SQL provider, the keys bound as one parameter as a get's are, and a lookup of each key on the memory provider. A create under no policy reads nothing back for it.
+The read-back is one statement, the keys bound as one parameter as a get's are. A create under no policy reads nothing back for it.
 
 ### Resolving conflicts
 
@@ -129,7 +129,7 @@ Refused before any statement, beside a plain create's refusals:
 
 A create with `OnConflict` runs in one transaction, or under a savepoint of `Resource.In`'s, and a transaction that fails to serialize runs again from the start where the provider runs its own transactions again (CockroachDB):
 
-1. **Insert.** The rows, ordered by their values of the target, in the chunks a plain create sends, as `INSERT … ON CONFLICT (<target columns>) DO NOTHING RETURNING`. The rows it returns are created, with their pairs and the policy's read-back as a plain create's; the memory provider skips a row whose target value its table holds. Two creates of overlapping rows insert them in one order, so one waits for the other rather than each for the other: inserted in opposite orders, PostgreSQL detects a deadlock (40P01).
+1. **Insert.** The rows, ordered by their values of the target, in the chunks a plain create sends, as `INSERT … ON CONFLICT (<target columns>) DO NOTHING RETURNING`. The rows it returns are created, with their pairs and the policy's read-back as a plain create's. Two creates of overlapping rows insert them in one order, so one waits for the other rather than each for the other: inserted in opposite orders, PostgreSQL detects a deadlock (40P01).
 2. **Read.** One read of the existing rows holding the skipped rows' values, under the floor an update in the same scope selects its targets by: the tenant, live rows (every row under `Revive`) and the policy. It locks them (`FOR UPDATE`), in key order. A skipped row whose existing row it does not find, one deleted since or that the scope does not reach (soft-deleted, or hidden by the policy), is inserted once more; a row that conflicts again is the `*ConstraintError` matching `ErrConflict` (409 E2093) a plain create's conflict would be, so the create tells nothing of a row its scope does not reach.
 3. **Merge.** Under `MergeExisting`: the restore of the revived rows, then one update batch of every row's merge patch, with `SkipUnchanged`. A merge that changes a relation's pairs or carries a precondition runs as an update of its own row, since an update batch writes neither, and reports the row in `Updated` when it wrote the row: a column, or a membership ([membership writes](patches.md#membership-writes)).
 
@@ -145,7 +145,7 @@ Over HTTP the create route takes the target and the resolution as `?on_conflict=
 2. `Relations(owners)`, where `owners` are the inserted rows' keys in the create's order, as the inserts returned them: a database-filled key is known only then. `HasRelations` reports whether there are any.
 3. `Reread(owners)`, nil when there is nothing to read again. When `Admits` reports a policy, it selects the rows the floor and the policy pass, and the application must refuse the create (E2085) and roll back when it returns fewer rows than `owners`.
 
-`Describe` lists the stages in that order. `BuildCreate` compiles SQL, so the memory provider refuses it (`ErrUnsupported`), and on CockroachDB it refuses a resource no catalog read has found yet (`ErrCatalogUnchecked`, [the catalog check](operations.md#the-catalog-check)).
+`Describe` lists the stages in that order. On CockroachDB `BuildCreate` refuses a resource no catalog read has found yet (`ErrCatalogUnchecked`, [the catalog check](operations.md#the-catalog-check)).
 
 ### Observing a create
 
@@ -203,7 +203,7 @@ A conditional replace runs in the application's own `Provider.Transact`, after a
 2. `Judge(rows)` compares the held members with `Current`'s rows, before `Owner` runs, or, for a plan without `Current`, with `Owner`'s rows before the relation statements. It returns E2092, or E2064 for a null that would clear a value no patch may clear, and the application rolls back: nothing is written. A plan that holds nothing passes every row.
 3. `Owner(locked)`, `locked` the key of the row `Current` returned (nil without `Current`), then `Relations`, `Touch` and `Reread` for the key of the row `Owner` returned, as an update's plan runs them ([locked targets](patches.md#locked-targets)). With `Current` and no row from it, `Owner(nil)` is nil: nothing is written.
 
-No row from `Current` or `Owner` is `ErrNotFound`: a replace never creates a row. `Describe` lists the stages under `OperationReplace`. `BuildReplace` compiles SQL, so the memory provider refuses it (`ErrUnsupported`), and on CockroachDB it refuses a resource no catalog read has found yet (`ErrCatalogUnchecked`). Its other refusals are `Replace`'s, before anything is compiled.
+No row from `Current` or `Owner` is `ErrNotFound`: a replace never creates a row. `Describe` lists the stages under `OperationReplace`. On CockroachDB `BuildReplace` refuses a resource no catalog read has found yet (`ErrCatalogUnchecked`). Its other refusals are `Replace`'s, before anything is compiled.
 
 ## Deletes
 
@@ -249,8 +249,7 @@ A has-many relation declares what a hard delete of its owner does to the related
 quarry.Related(owners, "devices", quarry.HasMany(devices, "owner_id", quarry.OnDelete(quarry.Cascade)))
 ```
 
-- The SQL providers leave each rule to the schema, which the [catalog check](operations.md#the-catalog-check) holds to it, the default as a declared rule. `Restrict`, `Cascade` and `SetNull` need a foreign key from the relation's columns to the owner's whose `ON DELETE` carries the rule out (`RESTRICT` or `NO ACTION`, `CASCADE`, `SET NULL`), on a connection that enforces it; `Orphan` needs none the connection enforces. A has-many over a table with no such foreign key is therefore refused until it declares `OnDelete(quarry.Orphan)` or the migration adds the key, so a delete does the same on every provider. `quarrysql.Open` has every SQLite connection enforce foreign keys (`PRAGMA foreign_keys`), which SQLite leaves off; a database the application opens for `quarrysql.New` sets `_pragma=foreign_keys(1)` itself.
-- The memory provider enforces no foreign key of its own, so it carries out each has-many's rule itself, whatever the related row's tenant or deleted column, as a database's foreign key would; for `Orphan` it does nothing. A row it cascades into loses its `Writable` pairs as a hard delete of it would; on a SQL provider those pairs are the pair table's foreign key's. Its `ConstraintError` names the relation's columns, PostgreSQL's and CockroachDB's the foreign key, and SQLite's neither.
+- The providers leave each rule to the schema, which the [catalog check](operations.md#the-catalog-check) holds to it, the default as a declared rule. `Restrict`, `Cascade` and `SetNull` need a foreign key from the relation's columns to the owner's whose `ON DELETE` carries the rule out (`RESTRICT` or `NO ACTION`, `CASCADE`, `SET NULL`), on a connection that enforces it; `Orphan` needs none the connection enforces. A has-many over a table with no such foreign key is therefore refused until it declares `OnDelete(quarry.Orphan)` or the migration adds the key, so a delete does the same on every provider. `quarrysql.Open` has every SQLite connection enforce foreign keys (`PRAGMA foreign_keys`), which SQLite leaves off; a database the application opens for `quarrysql.New` sets `_pragma=foreign_keys(1)` itself. A row a cascade reaches loses its `Writable` pairs through the pair table's foreign key. The `ConstraintError` of a refused delete names the foreign key on PostgreSQL and CockroachDB, and nothing on SQLite.
 - `OnDelete` is a has-many's alone: a belongs-to's owner is the row holding the foreign key, and a hard delete removes a `Writable` many-to-many's pairs itself. `SetNull` needs foreign key columns that hold NULL.
 - A belongs-to restricts a hard delete of the row it names on its own, as its foreign key does, unless a has-many over the same columns declares the rule ([references](#references)).
 - A soft delete applies no rule: the row is still there.
@@ -269,7 +268,7 @@ A delete runs in one transaction, or under a savepoint of the transaction the re
 - A soft delete is `Soft`, the `*UpdatePlan` it runs.
 - A hard delete is `Lock`, when set, which returns the key columns of the rows it locked, in key order; then `Pairs(locked)` in order and `Owner(locked)`, `locked` the keys `Lock` returned, or nil without `Lock`. Both reach those rows alone, and are nil when `Lock` returned no row: nothing is deleted. When `MaxRows` is set, the application refuses the delete (`ErrTooManyRows`) and rolls back when `Lock` returns more than `MaxRows` rows.
 
-`Describe` lists the stages under `OperationDelete`. `BuildDelete` compiles SQL, so the memory provider refuses it (`ErrUnsupported`), and on CockroachDB it refuses a resource no catalog read has found yet (`ErrCatalogUnchecked`).
+`Describe` lists the stages under `OperationDelete`. On CockroachDB `BuildDelete` refuses a resource no catalog read has found yet (`ErrCatalogUnchecked`).
 
 ### Observing a delete
 
@@ -290,7 +289,7 @@ res, err := devices.Restore(ctx, quarry.ByID(id), quarry.Scope{Tenant: tenantID}
 - A resource without a deleted column refuses it (`quarry.ErrUnsupported`) and serves no restore route: its `Operations` list `restore` only with a `DeletedColumn`.
 - It runs in one transaction, or under a savepoint of the one the resource runs in, as an update under `SkipUnchanged`: `current` reads the target's rows under their lock, and `owner` writes those it restores. Its stages run under `quarry.OperationRestore`, and it needs no executor operation of its own.
 
-`BuildRestore(target, scope, opts...)` composes the restore as `Restore` does and returns the `*quarry.UpdatePlan` it runs, for an application that runs the statements itself ([building an update](patches.md#resource-updates)): `Current`, then `Owner`, in one transaction. `Describe` lists its stages under `OperationRestore`. It compiles SQL, so the memory provider refuses it (`ErrUnsupported`), and on CockroachDB it refuses a resource no catalog read has found yet (`ErrCatalogUnchecked`). Its other refusals are `Restore`'s.
+`BuildRestore(target, scope, opts...)` composes the restore as `Restore` does and returns the `*quarry.UpdatePlan` it runs, for an application that runs the statements itself ([building an update](patches.md#resource-updates)): `Current`, then `Owner`, in one transaction. `Describe` lists its stages under `OperationRestore`. On CockroachDB it refuses a resource no catalog read has found yet (`ErrCatalogUnchecked`). Its other refusals are `Restore`'s.
 
 ## References
 
@@ -309,8 +308,7 @@ quarry.Related(readings, "sensor", quarry.BelongsTo(sensors, "sensor_id", quarry
 
 The columns a belongs-to references, the target's key or its `References` columns, must be the target's key or a `quarry.Unique` it declares, since a foreign key references a unique key; `NewModel` refuses any other, a `quarry.LiveUnique` among them, whose partial index no foreign key can reference. Where the tenant is held, the foreign key pairs the tenant columns too, so the `Unique` may hold the target's tenant column beside them: `References("code")` within a tenant references `quarry.Unique("suppliers_tenant_code", "tenant_id", "code")`, whose codes repeat across tenants.
 
-- The SQL providers leave the reference to the schema's foreign key, which the [catalog check](operations.md#the-catalog-check) holds to the declaration: one from the belongs-to's columns to the referenced ones, the tenant columns paired too where the tenant is held, on a connection that enforces it, whose `ON DELETE` restricts (`NO ACTION` or `RESTRICT`) unless the inverse has-many declares the rule it carries out.
-- The memory provider holds no foreign key, so it holds each reference itself, through the target's key or the declared `Unique`'s index, once the write's rows are stored, as a foreign key checks a statement once it ends. Its `ConstraintError` names the relation (`Relation`), its columns and the batch row (`Index`, -1 for a write by target); PostgreSQL's and CockroachDB's name the foreign key, and SQLite's neither. A hard delete finds the rows that name the target's through an index of their foreign key, as a has-many's `OnDelete` does, and where the tenant is held only the deleted row's tenant's, as the foreign key pairing the tenants reaches them.
+- The providers leave the reference to the schema's foreign key, which the [catalog check](operations.md#the-catalog-check) holds to the declaration: one from the belongs-to's columns to the referenced ones, the tenant columns paired too where the tenant is held, on a connection that enforces it, whose `ON DELETE` restricts (`NO ACTION` or `RESTRICT`) unless the inverse has-many declares the rule it carries out. The `ConstraintError` of a refused write names the foreign key on PostgreSQL and CockroachDB, and nothing on SQLite.
 
 `quarry.Unenforced()` declares a belongs-to the schema holds no foreign key of, such as a reading kept after its sensor goes, or a reference the application reconciles later: every provider writes whatever the row names, and deletes a row others name, and the catalog check refuses a foreign key that covers its columns. The has-many over the same columns, where the model declares one, must agree: an enforced belongs-to's declares a rule other than `Orphan`, and an `Unenforced` one's declares `OnDelete(quarry.Orphan)`. `NewModel` refuses a disagreement, so a model states each relation's enforcement once.
 
@@ -326,7 +324,7 @@ A server compares the version a client read with the row's, in the transaction t
 
 ### Locking reads
 
-`quarry.ForUpdate()` locks the rows a get reads until the transaction the resource runs in ends, so no other transaction writes them first: read with `ForUpdate`, decide, write, in one transaction. PostgreSQL and CockroachDB take the lock with `SELECT … FOR UPDATE` on the resource's rows alone, not its includes' or expansions'; SQLite's write transaction and the memory provider's writer already hold every other writer off. A get outside a transaction, whose lock would end with its statement, is `quarry.ErrNoTransaction` before anything runs.
+`quarry.ForUpdate()` locks the rows a get reads until the transaction the resource runs in ends, so no other transaction writes them first: read with `ForUpdate`, decide, write, in one transaction. PostgreSQL and CockroachDB take the lock with `SELECT … FOR UPDATE` on the resource's rows alone, not its includes' or expansions'; SQLite's write transaction already holds every other writer off. A get outside a transaction, whose lock would end with its statement, is `quarry.ErrNoTransaction` before anything runs.
 
 The owner row is the lock unit of its memberships: every write that changes a row's memberships takes that row's lock first, as a column write does. A membership-only patch's `owner` statement is a `SELECT … FOR UPDATE` of the owners, a column write's `UPDATE` locks them, a replace rides the update, and a create's pairs follow its own `INSERT`. A locked read of a row therefore sees memberships no concurrent writer can change.
 
@@ -355,4 +353,4 @@ err := p.Transact(ctx, func(ctx context.Context, tx *quarry.Tx) error {
 
 - An error `fn` returns rolls the transaction back and is `Transact`'s, the rollback's failure joined when it fails too; so is a failed commit. A panic in `fn` rolls it back and panics on.
 - When the database aborts the transaction to keep transactions serializable or to break a deadlock (`quarry.ErrSerialization`, SQLSTATE 40001 or 40P01), at any statement or at the commit, `Transact` runs `fn` again from its start in a new transaction, as far as the provider's `quarry.RetryPolicy` allows: CockroachDB's runs up to 5 attempts by default (`quarrycrdb.Retries`, `max_attempts`), PostgreSQL's one unless the application allows more (`quarrypgx.Retries`, `max_attempts`). `fn` must do nothing outside the transaction that another run would repeat. A commit whose outcome is unknown (`quarry.ErrCommitUnknown`) is never run again.
-- PostgreSQL's transactions run at `READ COMMITTED` and are not aborted for serializability, so `Transact` runs `fn` once there; a read-modify-write takes `ForUpdate`. SQLite and memory run it once: their writer holds every other writer off.
+- PostgreSQL's transactions run at `READ COMMITTED` and are not aborted for serializability, so `Transact` runs `fn` once there; a read-modify-write takes `ForUpdate`. SQLite runs it once: its writer holds every other writer off.

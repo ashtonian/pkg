@@ -13,9 +13,9 @@ import (
 // the type of each column of the tables the application created and the
 // constraints its migrations created: the root package checks what each
 // resource declares of its columns and its unique constraints against it
-// (quarry.Provider.Check). The SQL providers have one (Provider.Catalog);
-// a database that holds its tables itself (memory, Declarer) has none,
-// and nothing to check.
+// (quarry.Provider.Check). Every provider has one (Provider.Catalog) but
+// a SQLite provider opened with quarrysql.SkipCatalogCheck, which reads
+// no catalog and has nothing to check.
 //
 // The executor of a joined transaction (DB.Join) is one too where the
 // provider reads the catalog in the transaction a request runs in: where

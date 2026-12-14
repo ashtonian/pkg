@@ -95,10 +95,6 @@ func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, 
 	if err != nil {
 		return nil, err
 	}
-	sql, err := sqlOf(res)
-	if err != nil {
-		return nil, err
-	}
 	update, err := req.Options.Compose(req.Patch)
 	if err != nil {
 		return nil, err
@@ -116,7 +112,7 @@ func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, 
 	if err != nil {
 		return nil, err
 	}
-	columns := sql.Projection
+	columns := res.SQL.Projection
 	table := d.QuoteIdent(res.Table)
 	// A statement that locks rows of a target that can hold several takes
 	// them in key order, as a batch's Current does, so two updates over
@@ -165,7 +161,7 @@ func CompileUpdate(untyped filter.Dialect, req backend.UpdateRequest) (*Update, 
 				plan.Current = &Statement{SQL: "SELECT " + columns + " FROM " + table + " WHERE " + bare + locked, Args: bareArgs}
 			} else {
 				var keys string
-				keys, err = keyProjection(res, sql)
+				keys, err = keyProjection(res)
 				if err != nil {
 					return nil, err
 				}
@@ -308,17 +304,13 @@ func reread(untyped filter.Dialect, res *backend.Resource, catalog core.Catalog,
 	if err != nil {
 		return nil, err
 	}
-	sql, err := sqlOf(res)
-	if err != nil {
-		return nil, err
-	}
 	where, args, err := ownersWhere(d, res, tenant, owners, 0)
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: reread: %w", res.Table, err)
 		return nil, err
 	}
 	stmt := &Statement{
-		SQL:  "SELECT " + sql.Projection + " FROM " + d.QuoteIdent(res.Table) + " WHERE " + where,
+		SQL:  "SELECT " + res.SQL.Projection + " FROM " + d.QuoteIdent(res.Table) + " WHERE " + where,
 		Args: args,
 	}
 	return stmt, nil
@@ -343,10 +335,6 @@ func Touch(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, owne
 	if err != nil {
 		return nil, err
 	}
-	sql, err := sqlOf(res)
-	if err != nil {
-		return nil, err
-	}
 	set, err := plan.touch.SQL(d, patch.WithTable(res.Table))
 	if err != nil {
 		err = fmt.Errorf("quarry: %s: touch: %w", res.Table, err)
@@ -360,7 +348,7 @@ func Touch(untyped filter.Dialect, req backend.UpdateRequest, plan *Update, owne
 	// The SET clause's placeholders come first, then the WHERE's.
 	bound := slices.Concat(set.Args, args)
 	stmt := &Statement{
-		SQL:  "UPDATE " + d.QuoteIdent(res.Table) + " SET " + set.SetClause + " WHERE " + where + " RETURNING " + sql.Projection,
+		SQL:  "UPDATE " + d.QuoteIdent(res.Table) + " SET " + set.SetClause + " WHERE " + where + " RETURNING " + res.SQL.Projection,
 		Args: bound,
 	}
 	return stmt, nil

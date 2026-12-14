@@ -112,7 +112,7 @@ func TestHeldDocument_ScanBytesCopiesTheDriversMemory(t *testing.T) {
 // scanned and the driver's buffer is overwritten, however the driver hands
 // the text over. A row whose document fails fails the result.
 func TestScanRowsOver_RowsShareNoDocumentMemory(t *testing.T) {
-	r := MustNew[scannedDocRow](compiling(filter.SQLiteDialect{}), "scanned_docs")
+	r := MustNew[scannedDocRow](compiling(t, filter.SQLiteDialect{}), "scanned_docs")
 	require.Equal(t, []string{"id", "raw", "tags", "at"}, r.ColumnNames())
 	at := time.Date(2026, time.January, 1, 3, 0, 0, 0, time.UTC)
 	text := core.FormatTimestamp(at)
@@ -168,7 +168,7 @@ func TestScanRowsOver_AllocatesOnlyTheRowsValues(t *testing.T) {
 	if raceEnabled {
 		t.Skip("the race detector's instrumentation allocates")
 	}
-	r := MustNew[rawDocRow](compiling(filter.SQLiteDialect{}), "raw_docs")
+	r := MustNew[rawDocRow](compiling(t, filter.SQLiteDialect{}), "raw_docs")
 	decode := rawDocDecodeAllocs(t)
 	var scanErr error
 	allocs := func(n int) float64 {
@@ -197,7 +197,7 @@ func TestRowScanner_AllocatesOnlyTheRowsValues(t *testing.T) {
 	if raceEnabled {
 		t.Skip("the race detector's instrumentation allocates, and sync.Pool drops entries at random")
 	}
-	r := MustNew[rawDocRow](compiling(filter.SQLiteDialect{}), "raw_docs")
+	r := MustNew[rawDocRow](compiling(t, filter.SQLiteDialect{}), "raw_docs")
 	scanner, err := r.RowScanner()
 	require.NoError(t, err)
 	decode := rawDocDecodeAllocs(t)
@@ -260,15 +260,18 @@ func TestTimestampColumn_AnswersInUTC(t *testing.T) {
 	assert.Nil(t, pointer)
 }
 
-// textStoring is a provider's storage that holds the values of the types it
-// names as text a row scan decodes, and every other value as the driver's
-// own.
-type textStoring map[core.FieldType]bool
+// textStoring is a dialect whose database holds the values of the types
+// it names as text a row scan decodes, and every other value as the
+// driver's own.
+type textStoring struct {
+	filter.SQLiteDialect
+	texts map[core.FieldType]bool
+}
 
 func (textStoring) Name() string { return "texty" }
 
 func (s textStoring) StoresAsText(t core.FieldType) bool {
-	storesAsText := s[t]
+	storesAsText := s.texts[t]
 	return storesAsText
 }
 
@@ -278,7 +281,7 @@ func (s textStoring) StoresAsText(t core.FieldType) bool {
 // timestamp to be put in UTC after, and refuses a provider that stores one
 // of another type as text, which no decoder reads.
 func TestRowDecodeOf_DecodesOnlyTheTextItReads(t *testing.T) {
-	all := textStoring{core.FieldTypeTimestamp: true, core.FieldTypeObject: true, core.FieldTypeJSON: true, core.FieldTypeArray: true, core.FieldTypeInt: true, core.FieldTypeString: true}
+	all := textStoring{texts: map[core.FieldType]bool{core.FieldTypeTimestamp: true, core.FieldTypeObject: true, core.FieldTypeJSON: true, core.FieldTypeArray: true, core.FieldTypeInt: true, core.FieldTypeString: true}}
 	for _, tc := range []struct {
 		name    string
 		t       reflect.Type
@@ -294,7 +297,7 @@ func TestRowDecodeOf_DecodesOnlyTheTextItReads(t *testing.T) {
 		{name: "an array stored as text", t: reflect.TypeFor[[]string](), d: all, want: decodeJSON},
 		{name: "a scanner the driver fills", t: reflect.TypeFor[core.Interval](), d: all, want: decodeDriver},
 		{name: "a timestamp stored as itself", t: reflect.TypeFor[time.Time](), d: textStoring{}, want: decodeDriverUTC},
-		{name: "a nullable timestamp stored as itself", t: reflect.TypeFor[*time.Time](), d: nil, want: decodeDriverUTC},
+		{name: "a nullable timestamp stored as itself", t: reflect.TypeFor[*time.Time](), d: textStoring{}, want: decodeDriverUTC},
 		{name: "a timestamp wrapper the driver fills", t: reflect.TypeFor[sql.NullTime](), d: textStoring{}, want: decodeDriver},
 		{name: "a document stored as itself", t: reflect.TypeFor[map[string]int](), d: textStoring{}, want: decodeDriver},
 		{name: "an integer stored as text", t: reflect.TypeFor[int](), d: all, refused: true},

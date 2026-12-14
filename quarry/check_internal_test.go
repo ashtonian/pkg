@@ -78,7 +78,7 @@ func checkedItems(t *testing.T, reader backend.CatalogReader) *Resource[checkedI
 // whose catalog reader is reader.
 func checkedItemsIn(t *testing.T, reader backend.CatalogReader, name string, dialect filter.Dialect) *Resource[checkedItem] {
 	t.Helper()
-	p := NewProvider(backend.Provider{Name: name, Dialect: dialect, Capabilities: backend.AllCapabilities, Catalog: reader})
+	p := newTestProvider(t, backend.Provider{Name: name, Dialect: dialect, Catalog: reader})
 	items, err := New[checkedItem](p, "items")
 	require.NoError(t, err)
 	return items
@@ -283,7 +283,7 @@ func TestCheck_ADeclarationDuringAReadIsReadAgain(t *testing.T) {
 		var wg sync.WaitGroup
 		wg.Go(func() { err = items.core.checked(t.Context()) })
 		synctest.Wait()
-		require.NoError(t, items.core.declare(items.core.desc))
+		items.core.declare(items.core.desc)
 		close(release)
 		wg.Wait()
 		require.NoError(t, err)
@@ -518,7 +518,7 @@ func TestCheck_JudgesDeleteRules(t *testing.T) {
 			if !tt.unread {
 				reader.unique = map[string]backend.TableConstraints{"kids": {Foreign: tt.foreign}}
 			}
-			p := NewProvider(backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Capabilities: backend.AllCapabilities, Catalog: reader})
+			p := newTestProvider(t, backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
 			owners, err := Define[ruleOwner]("owners", PrimaryKey("region", "id"))
 			require.NoError(t, err)
 			kids, err := Define[ruleKid]("kids")
@@ -554,15 +554,15 @@ type refKid struct {
 	OwnerID  *string `json:"owner_id"  db:"owner_id"`
 }
 
-// A belongs-to is held by its table's foreign keys. An enforced one needs
-// a key the connection enforces from its columns to the target's, which
-// pairs the tenant columns too when both tables are tenant-scoped and the
-// relation is not policy-scoped, so the schema refuses a row naming
-// another tenant's row, as the memory provider does; without a has-many
-// over its columns, whose OnDelete then judges it, the key restricts a
-// delete. An Unenforced one needs none the connection enforces from its
-// columns. A has-many accepts a key that pairs the tenant columns beside
-// its own. A reader that reads no constraints judges none.
+// A belongs-to is held by its table's foreign keys. An enforced one needs a
+// key the connection enforces from its columns to the target's, which pairs
+// the tenant columns too when both tables are tenant-scoped and the
+// relation is not policy-scoped, so the schema refuses a row naming another
+// tenant's row; without a has-many over its columns, whose OnDelete then
+// judges it, the key restricts a delete. An Unenforced one needs none the
+// connection enforces from its columns. A has-many accepts a key that pairs
+// the tenant columns beside its own. A reader that reads no constraints
+// judges none.
 func TestCheck_JudgesReferences(t *testing.T) {
 	tenanted := backend.ForeignKey{Name: "kids_owner", Columns: []string{"tenant_id", "owner_id"}, Referenced: "owners", ReferencedColumns: []string{"tenant_id", "id"}, OnDelete: "NO ACTION"}
 	reversed := backend.ForeignKey{Name: "kids_owner", Columns: []string{"owner_id", "tenant_id"}, Referenced: "owners", ReferencedColumns: []string{"id", "tenant_id"}, OnDelete: "RESTRICT"}
@@ -625,7 +625,7 @@ func TestCheck_JudgesReferences(t *testing.T) {
 			if !tt.unread {
 				reader.unique = map[string]backend.TableConstraints{"kids": {Foreign: tt.foreign}}
 			}
-			p := NewProvider(backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Capabilities: backend.AllCapabilities, Catalog: reader})
+			p := newTestProvider(t, backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
 			owners, err := Define[refOwner]("owners", TenantColumn("tenant_id"))
 			require.NoError(t, err)
 			kids, err := Define[refKid]("kids", TenantColumn("tenant_id"))
@@ -740,7 +740,7 @@ func TestCheck_JudgesDeclaredUniques(t *testing.T) {
 			if !tt.unread {
 				reader.unique = map[string]backend.TableConstraints{"items": {Unique: tt.indexes}}
 			}
-			p := NewProvider(backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Capabilities: backend.AllCapabilities, Catalog: reader})
+			p := newTestProvider(t, backend.Provider{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
 			_, err := New[uniqueChecked](p, "items", tt.declared...)
 			require.NoError(t, err)
 

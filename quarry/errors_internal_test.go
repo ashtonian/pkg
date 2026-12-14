@@ -55,7 +55,7 @@ type fieldRuleItem struct {
 // refuses a value of, a relation, and document members patch may write.
 func fieldRuleItems(t *testing.T) *Resource[fieldRuleItem] {
 	t.Helper()
-	p := compiling(filter.SQLiteDialect{})
+	p := compiling(t, filter.SQLiteDialect{})
 	tags, err := Define[fieldRuleTag]("tags")
 	require.NoError(t, err)
 	itemsDef, err := Define[fieldRuleItem]("items", CustomizeSchemas(func(s Schemas) error {

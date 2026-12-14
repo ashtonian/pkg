@@ -73,14 +73,7 @@ func expandTablesNamedAsAliases(t *testing.T, engine Engine) {
 				items := [][]any{{"k", "t1", "p", "kay"}, {"y", "t2", "p", "why"}, {"m", "t2", "q", "em"}}
 				var itemOpts []quarry.ResourceOption
 				itemOpts = append(itemOpts, quarry.TenantColumn("tenant_id"))
-				if b.supports(ComputedColumns) {
-					itemOpts = append(itemOpts, quarry.ReadExpr("shout", quarry.SQL("upper("+b.dialect.QuoteIdent(tt.items)+".name)")))
-				} else {
-					itemColumns = append(itemColumns, text("shout"))
-					for i, row := range items {
-						items[i] = append(row, map[string]string{"k": "KAY", "y": "WHY", "m": "EM"}[row[0].(string)])
-					}
-				}
+				itemOpts = append(itemOpts, quarry.ReadExpr("shout", quarry.SQL("upper("+b.dialect.QuoteIdent(tt.items)+".name)")))
 				b.load(t, db, sqlTable{name: tt.items, key: []string{"id"}, columns: itemColumns}, items)
 				b.load(t, db, sqlTable{name: tt.pairs, key: []string{"owner_id", "item_id"}, columns: []sqlColumn{text("owner_id"), text("item_id")}},
 					[][]any{{"p", "k"}, {"p", "m"}, {"q", "m"}, {"q", "k"}})

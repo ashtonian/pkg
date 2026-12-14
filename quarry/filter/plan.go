@@ -36,9 +36,7 @@ type planNode struct {
 	set   core.ScalarSet
 	extra *planExtra
 	// end is the index past the node's subtree.
-	end int32
-	// at is the position of the field's column in a PositionRow.
-	at     int32
+	end    int32
 	kind   planKind
 	source source
 	shape  shape
@@ -208,7 +206,6 @@ func (m match) ordered(c int) bool {
 // expansion (KeySet.expand) does.
 type keySetPlan struct {
 	fields []*FieldSchema
-	at     []int32
 	index  map[keyScalars]struct{}
 	keys   []keyScalars
 	// nullKeys reports a key holding NULL, which can leave a row no key
@@ -225,12 +222,9 @@ type geoPlan struct {
 	lat, lon string
 }
 
-// compiler builds a plan. untyped reports a lookup's plan (CompileLookup),
-// which may compare a column its store declares no type for (untypedLeaf).
+// compiler builds a plan: a CompiledFilter once it is built.
 type compiler struct {
-	positions ColumnPositions
-	plan      plan
-	untyped   bool
+	plan plan
 }
 
 // scope is where a node stands among `$some` / `$none` nodes: elements is
@@ -321,8 +315,9 @@ func (c *compiler) logical(i int, n *FilterNode, sc scope) error {
 
 // condition compiles a condition on a field, refusing it as the SQL
 // builders refuse it: a field of no schema, one outside the element it
-// should read, an unresolved relation, an operator its type does not
-// define and an operand the operator does not take.
+// should read, an operator its type does not define and an operand the
+// operator does not take; and a relation predicate, which only SQL
+// evaluates.
 func (c *compiler) condition(i int, n *FilterNode, sc scope) error {
 	f := n.Field
 	if f == nil {
@@ -334,7 +329,7 @@ func (c *compiler) condition(i int, n *FilterNode, sc scope) error {
 		return err
 	}
 	if f.Relation != nil {
-		err := unresolvableRelation(f, "is evaluated outside SQL only once resolved (ResolveMemberships)")
+		err := unresolvableRelation(f, "is evaluated only in SQL")
 		return err
 	}
 	if n.Op == OpSome || n.Op == OpNone {
@@ -346,12 +341,10 @@ func (c *compiler) condition(i int, n *FilterNode, sc scope) error {
 	switch {
 	case isGeoOp(n.Op) && f.DataType == core.FieldTypeGeo:
 		err = geoLeaf(&p)
-	case n.Op == OpExists || !c.defines(f, n.Op):
+	case n.Op == OpExists || !slices.Contains(typeOperators[f.DataType], n.Op):
 		err = unsupportedOperator(f, n.Op)
 	case n.Op == OpNull || n.Op == OpNotNull:
 		p.presence(truthOf(n.Op == OpNotNull), truthOf(n.Op == OpNull))
-	case f.DataType == "":
-		err = untypedLeaf(&p)
 	case p.shape == shapeDocument:
 		err = documentLeaf(&p)
 	case p.shape == shapeArray:
@@ -362,27 +355,8 @@ func (c *compiler) condition(i int, n *FilterNode, sc scope) error {
 	if err != nil {
 		return err
 	}
-	err = c.locate(&p)
-	if err != nil {
-		return err
-	}
 	c.plan[i] = p
 	return nil
-}
-
-// defines reports whether a condition on f takes op: as f's type does
-// (typeOperators), or, in a lookup's plan, as a lookup compares a column
-// of no declared type (untypedLeaf).
-func (c *compiler) defines(f *FieldSchema, op FilterOperator) bool {
-	if f.DataType == "" && c.untyped {
-		switch op {
-		case OpEq, OpNe, OpIn, OpNin, OpNull, OpNotNull:
-			return true
-		}
-		return false
-	}
-	defines := slices.Contains(typeOperators[f.DataType], op)
-	return defines
 }
 
 // sourceOf is where a condition on f within sc reads its value. A field
@@ -398,29 +372,6 @@ func sourceOf(f *FieldSchema, sc scope) source {
 		return sourceElementPath
 	}
 	return sourceRow
-}
-
-// locate finds the position of the column a node reads the row's value
-// from, for a plan compiled with positions; a column the row does not
-// hold is the error ColumnRow gives.
-func (c *compiler) locate(p *planNode) error {
-	if c.positions == nil || p.source == sourceElement || p.source == sourceElementPath {
-		return nil
-	}
-	at, err := c.position(p.field)
-	p.at = at
-	return err
-}
-
-func (c *compiler) position(f *FieldSchema) (int32, error) {
-	ref := f.ColumnRef()
-	at, ok := c.positions(ref)
-	if !ok || ref.Column == "" && ref.Expr == "" {
-		err := columnError(f, ref)
-		return 0, err
-	}
-	position := int32(at)
-	return position, nil
 }
 
 // presence makes p a node its value's presence decides.
@@ -555,27 +506,6 @@ func setLeaf(p *planNode, t core.TypeInfo) error {
 	return nil
 }
 
-// untypedLeaf compiles a comparison on a lookup's column of no declared
-// type. The column compares as the scalar its value is, as its store keys
-// it (core.CompareCanonical of no type), and a `$eq` or `$ne` as the set of
-// its one operand: a text and a number there are unequal, not
-// incomparable.
-func untypedLeaf(p *planNode) error {
-	n := p.node
-	if n.Op == OpIn || n.Op == OpNin {
-		err := setLeaf(p, core.TypeInfo{})
-		return err
-	}
-	operand, null, err := operandOf(p.field, core.TypeInfo{}, n.Value)
-	if err != nil || null {
-		p.presence(Unknown, Unknown)
-		return err
-	}
-	p.kind, p.negate = planSet, n.Op == OpNe
-	p.set.Add(operand)
-	return nil
-}
-
 // documentLeaf compiles a comparison of a document: a `$has_key`'s key is
 // a string.
 func documentLeaf(p *planNode) error {
@@ -674,15 +604,11 @@ func (c *compiler) elements(i int, n *FilterNode, sc scope) error {
 		err := noElements(n)
 		return err
 	}
-	err := c.locate(&p)
-	if err != nil {
-		return err
-	}
 	c.plan[i] = p
 	if child == nil {
 		return nil
 	}
-	err = c.compile(child, inner)
+	err := c.compile(child, inner)
 	return err
 }
 
@@ -703,17 +629,7 @@ func indexedKeySet(ks *KeySet) bool {
 
 func (c *compiler) keySet(i int, n *FilterNode) error {
 	ks := n.Keys
-	k := &keySetPlan{fields: ks.Fields, at: make([]int32, len(ks.Fields)), index: make(map[keyScalars]struct{}, len(ks.Keys)), keys: make([]keyScalars, len(ks.Keys))}
-	for j, f := range ks.Fields {
-		if c.positions == nil {
-			break
-		}
-		at, err := c.position(f)
-		if err != nil {
-			return err
-		}
-		k.at[j] = at
-	}
+	k := &keySetPlan{fields: ks.Fields, index: make(map[keyScalars]struct{}, len(ks.Keys)), keys: make([]keyScalars, len(ks.Keys))}
 	for ki, key := range ks.Keys {
 		if len(key) != len(ks.Fields) {
 			err := fmt.Errorf("%w: key %d has %d values for %d columns", ErrPolicyInvalid, ki, len(key), len(ks.Fields))
@@ -739,12 +655,10 @@ func (c *compiler) keySet(i int, n *FilterNode) error {
 
 // frame is the row a plan evaluates and the elements its `$some` / `$none`
 // nodes stand at. A row is a Row of domain values (row), or one stored by
-// column (cols) or by position (at), whose values the plan reads as the
-// columns hold them.
+// column (cols), whose values the plan reads as the columns hold them.
 type frame struct {
 	row  Row
 	cols ColumnRow
-	at   PositionRow
 	// elem is the element of the scalar array that binds element fields.
 	elem core.Scalar
 	// doc and docAt are a JSON array document's element, entry docAt of
@@ -942,23 +856,12 @@ func (fr *frame) rowValue(p *planNode) (any, bool, error) {
 		row, ok, err := fr.row.Value(p.field)
 		return row, ok, err
 	}
-	raw, err := fr.raw(p.field, p.at)
+	raw, err := fr.cols.column(p.field)
 	if err != nil {
 		return nil, false, err
 	}
 	columnValue, ok, err := ColumnValue(p.field, raw)
 	return columnValue, ok, err
-}
-
-// raw is the Go value a stored row holds in f's column, at position at of
-// a PositionRow.
-func (fr *frame) raw(f *FieldSchema, at int32) (any, error) {
-	if fr.at != nil {
-		raw := fr.at(int(at))
-		return raw, nil
-	}
-	raw, err := fr.cols.column(f)
-	return raw, err
 }
 
 // scalar is p's field's value, present false for NULL or a member of
@@ -974,7 +877,7 @@ func (fr *frame) scalar(p *planNode) (core.Scalar, bool, error) {
 		return elementMember, member, err
 	}
 	if f.Path == nil {
-		columnScalar, scalar, err := fr.columnScalar(f, p.at)
+		columnScalar, scalar, err := fr.columnScalar(f)
 		return columnScalar, scalar, err
 	}
 	if fr.row != nil {
@@ -989,7 +892,7 @@ func (fr *frame) scalar(p *planNode) (core.Scalar, bool, error) {
 		}
 		return m, present, nil
 	}
-	doc, err := fr.pathDocument(f, p.at)
+	doc, err := fr.pathDocument(f)
 	if err != nil {
 		return core.Scalar{}, false, err
 	}
@@ -1007,7 +910,7 @@ func (fr *frame) scalar(p *planNode) (core.Scalar, bool, error) {
 
 // columnScalar is column field f's value: a stored row's read in its type
 // (storedScalar), a Row's domain value read so.
-func (fr *frame) columnScalar(f *FieldSchema, at int32) (core.Scalar, bool, error) {
+func (fr *frame) columnScalar(f *FieldSchema) (core.Scalar, bool, error) {
 	if fr.row != nil {
 		v, present, err := fr.row.Value(f)
 		if err != nil || !present {
@@ -1020,7 +923,7 @@ func (fr *frame) columnScalar(f *FieldSchema, at int32) (core.Scalar, bool, erro
 		}
 		return s, true, nil
 	}
-	raw, err := fr.raw(f, at)
+	raw, err := fr.cols.column(f)
 	if err != nil {
 		return core.Scalar{}, false, err
 	}
@@ -1053,12 +956,12 @@ func storedScalar(f *FieldSchema, raw any) (core.Scalar, bool, error) {
 
 // pathDocument is the Document a stored row holds path f's document
 // column in, read as PathValue reads it; nil for SQL NULL.
-func (fr *frame) pathDocument(f *FieldSchema, at int32) (*Document, error) {
+func (fr *frame) pathDocument(f *FieldSchema) (*Document, error) {
 	if isElementPath(f) {
 		err := fmt.Errorf("field %s is an element path: read it on an element with ElementRow", f.ExternalName)
 		return nil, err
 	}
-	raw, err := fr.raw(f, at)
+	raw, err := fr.cols.column(f)
 	if err != nil {
 		return nil, err
 	}
@@ -1146,7 +1049,7 @@ func (fr *frame) array(p *planNode) (a scalarArray, null bool, err error) {
 		return a, false, err
 	}
 	if f.Path != nil {
-		doc, err := fr.pathDocument(f, p.at)
+		doc, err := fr.pathDocument(f)
 		if err != nil {
 			return scalarArray{}, false, err
 		}
@@ -1154,7 +1057,7 @@ func (fr *frame) array(p *planNode) (a scalarArray, null bool, err error) {
 		a = memberArray(f, doc, i, found)
 		return a, false, nil
 	}
-	raw, err := fr.raw(f, p.at)
+	raw, err := fr.cols.column(f)
 	if err != nil {
 		return scalarArray{}, false, err
 	}
@@ -1210,7 +1113,7 @@ func (fr *frame) documentValue(p *planNode) (any, bool, error) {
 		row, ok, err := fr.row.Value(p.field)
 		return row, ok, err
 	}
-	raw, err := fr.raw(p.field, p.at)
+	raw, err := fr.cols.column(p.field)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1412,7 +1315,7 @@ func (fr *frame) keySetTruth(k *keySetPlan) (Truth, error) {
 	var failed [maxKeySetColumns]error
 	exact := true
 	for j, f := range k.fields {
-		s, present, err := fr.columnScalar(f, k.at[j])
+		s, present, err := fr.columnScalar(f)
 		row[j], absent[j], failed[j] = s, !present, err
 		exact = exact && present && err == nil
 	}

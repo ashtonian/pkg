@@ -129,8 +129,7 @@ func rawPolicy(t *testing.T, engine Engine) {
 }
 
 // runRawPolicy runs every case on a fresh database of b holding
-// loadRawPolicy's rows. An engine that runs no raw SQL policy (the Memory
-// engine, which evaluates no SQL) refuses each of them.
+// loadRawPolicy's rows.
 func runRawPolicy(t *testing.T, b sqlBackend) {
 	t.Helper()
 	noteID := func(n rawPolicyNote) string { return n.ID }
@@ -139,24 +138,6 @@ func runRawPolicy(t *testing.T, b sqlBackend) {
 		parsed, err := r.ParseMergePatch([]byte(`{"title":"changed"}`))
 		require.NoError(t, err)
 		return parsed
-	}
-	if !b.supports(RawPolicies) {
-		r, _ := loadRawPolicy(t, b)
-		req, err := r.ParseList(url.Values{})
-		require.NoError(t, err)
-		_, err = r.List(t.Context(), req, rawPolicyScope())
-		require.ErrorIs(t, err, quarry.ErrUnsupported, "list")
-		_, err = r.Update(t.Context(), rename(t, r), quarry.ByID("n2"), rawPolicyScope())
-		require.ErrorIs(t, err, quarry.ErrUnsupported, "update")
-		_, err = r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{"n2"}, Patch: rename(t, r)}}, rawPolicyScope())
-		require.ErrorIs(t, err, quarry.ErrUnsupported, "update batch")
-		related, err := r.ParseList(url.Values{filter.ParamFilter: {`{"labels":{"$some":{}}}`}})
-		require.NoError(t, err)
-		_, err = r.List(t.Context(), related, quarry.Scope{Tenant: "t1", Related: map[string]*filter.PolicyConstraints{
-			"labels": {Constraints: []*filter.PolicyConstraint{{RawSQL: "labels.level = $1", RawArgs: []any{"high"}}}},
-		}})
-		require.ErrorIs(t, err, quarry.ErrUnsupported, "a raw related policy")
-		return
 	}
 	renamed := func(t *testing.T, db *sql.DB) []string {
 		t.Helper()

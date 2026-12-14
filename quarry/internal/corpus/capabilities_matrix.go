@@ -15,14 +15,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry/core"
-	"github.com/ashtonian/pkg/quarry/internal/backend"
 	"github.com/ashtonian/pkg/quarry/internal/doctable"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
 // matrixUpdate is the command, run in the quarry module, that rewrites the
-// capability matrix, as each of its tables' opening line names it.
-const matrixUpdate = "go test -tags=integration -run TestCapabilityMatrix -update ./internal/corpus/"
+// capability matrix, as each of its tables' opening line names it. -update
+// follows the package: go test hands the test binary every argument after
+// a flag it does not know, the package included.
+const matrixUpdate = "go test -tags=integration -run TestCapabilityMatrix ./internal/corpus/ -update"
 
 // kindTitle is the matrix's column heading for an engine of kind k: the
 // provider it is.
@@ -34,18 +35,16 @@ func kindTitle(k Kind) string {
 		return "PostgreSQL"
 	case Cockroach:
 		return "CockroachDB"
-	case Memory:
-		return "Memory"
 	}
 	return ""
 }
 
 // CheckCapabilityMatrix holds the matrix's declaration to the code it names
-// (every field type, JSON Patch operation and operation a provider may
-// lack is a row, and every case covers declared rows), and renders it into
-// docs/capabilities.md: each cell is what its engine does with the row and
-// links every case covering it there, so a row no case covers on an
-// engine, and a renamed or moved case, fails until the guide is rewritten.
+// (every field type and JSON Patch operation is a row, and every case
+// covers declared rows), and renders it into docs/capabilities.md: each
+// cell is what its engine does with the row and links every case covering
+// it there, so a row no case covers on an engine, and a renamed or moved
+// case, fails until the guide is rewritten.
 // The corpus's TestCapabilityMatrix runs it, from the package's directory,
 // which the paths it reads are relative to; with -update it rewrites the
 // guide's tables instead of comparing them (updating).
@@ -86,26 +85,6 @@ func CheckCapabilityMatrix(t *testing.T) {
 		}
 	})
 
-	t.Run("each operation a provider may lack is a row", func(t *testing.T) {
-		for i := range 8 {
-			lacked := backend.Capabilities(1) << i
-			if !backend.AllCapabilities.Has(lacked) {
-				continue
-			}
-			var named []Capability
-			for _, row := range rows {
-				if row.needs == lacked {
-					named = append(named, row.capability)
-				}
-			}
-			assert.Len(t, named, 1, "the rows that are %s", lacked)
-		}
-		for _, row := range rows {
-			assert.True(t, row.needs == 0 || backend.AllCapabilities.Has(row.needs) && row.needs&(row.needs-1) == 0,
-				"%q needs one operation a provider may lack", row.capability)
-		}
-	})
-
 	t.Run("each case covers rows of the matrix", func(t *testing.T) {
 		for _, c := range cases {
 			for _, covered := range c.covers {
@@ -115,7 +94,7 @@ func CheckCapabilityMatrix(t *testing.T) {
 	})
 
 	t.Run("capabilities-search-folds", func(t *testing.T) {
-		header := []string{"Query", "SQLite, CockroachDB, memory"}
+		header := []string{"Query", "SQLite, CockroachDB"}
 		for _, c := range searchCollations() {
 			name := "`" + c.name + "`"
 			if c.name == defaultCollation {

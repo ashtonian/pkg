@@ -15,14 +15,11 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
-	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
 // The products fixture runs the builders end to end on each SQL engine: a
 // filter parsed, compiled and executed, and a list's page, count and
-// facets. The Memory engine, which compiles nothing, lists the same
-// requests through a resource of the same fields (product), and must
-// select, order, count and facet the same rows.
+// facets.
 
 // product is a row of the products, its fields productSchema's.
 type product struct {
@@ -65,12 +62,6 @@ func productPage(t *testing.T, products *quarry.Resource[product], in quarry.Lis
 	return page
 }
 
-// productNames is the names of page's products, in order.
-func productNames(page *filter.Page[product]) []string {
-	names := quarrytest.ItemIDs(page.Items, func(p product) string { return p.Name })
-	return names
-}
-
 func productSchema() *filter.ResourceSchema {
 	schema := &filter.ResourceSchema{
 		Name:       "products",
@@ -104,11 +95,7 @@ func productSortSchema() *filter.SortSchema {
 // on a fresh database of b.
 func filteredProducts(t *testing.T, b sqlBackend, input string) []string {
 	t.Helper()
-	products, db := productsDB(t, b)
-	if b.engine == Memory {
-		names := productNames(productPage(t, products, quarry.ListInput{Filter: input, PageSize: 100}, quarry.Scope{}))
-		return names
-	}
+	_, db := productsDB(t, b)
 	schema := productSchema()
 	ast, err := filter.NewFilterParser(schema, nil).Parse(input)
 	require.NoError(t, err)
@@ -153,13 +140,7 @@ func integrationNotOperator(t *testing.T, engine Engine) {
 // than the page for has-more detection.
 func integrationListQuerySortAndLimit(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		products, db := productsDB(t, b)
-		if b.engine == Memory {
-			page := productPage(t, products, quarry.ListInput{Filter: `{"status":"active"}`, Sort: "price", PageSize: 3}, quarry.Scope{})
-			assert.Equal(t, []string{"T-Shirt", "Mouse", "Clean Code"}, productNames(page), "cheapest first")
-			assert.True(t, page.PageInfo.HasNextPage, "two active products more")
-			return
-		}
+		_, db := productsDB(t, b)
 		lq := mustListQuery(t, productSchema(), productSortSchema(), b.dialect)
 		result, err := lq.Build(
 			filter.ListFilter(`{"status":"active"}`),
@@ -178,16 +159,11 @@ func integrationListQuerySortAndLimit(t *testing.T, engine Engine) {
 // active ones.
 func integrationListQueryPolicyConstraints(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		products, db := productsDB(t, b)
+		_, db := productsDB(t, b)
 		pc := &filter.PolicyConstraints{
 			Constraints: []*filter.PolicyConstraint{
 				{Field: "status", Operator: filter.OpEq, Value: "active"},
 			},
-		}
-		if b.engine == Memory {
-			page := productPage(t, products, quarry.ListInput{Filter: `{"category":"electronics"}`, PageSize: 100}, quarry.Scope{Policy: pc})
-			assert.ElementsMatch(t, []string{"Laptop", "Mouse"}, productNames(page), "Keyboard is inactive")
-			return
 		}
 		result, err := mustListQuery(t, productSchema(), nil, b.dialect).Build(
 			filter.ListFilter(`{"category":"electronics"}`),
@@ -204,13 +180,7 @@ func integrationListQueryPolicyConstraints(t *testing.T, engine Engine) {
 // the page's limit.
 func integrationListQueryWithCount(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		products, db := productsDB(t, b)
-		if b.engine == Memory {
-			page := productPage(t, products, quarry.ListInput{Filter: `{"status":"active"}`, IncludeTotal: filter.TotalExact, PageSize: 2}, quarry.Scope{})
-			require.NotNil(t, page.PageInfo.TotalCount)
-			assert.Equal(t, int64(5), *page.PageInfo.TotalCount)
-			return
-		}
+		_, db := productsDB(t, b)
 		result, err := mustListQuery(t, productSchema(), nil, b.dialect).Build(
 			filter.ListFilter(`{"status":"active"}`),
 			filter.ListWithTotal(filter.TotalExact),
@@ -281,12 +251,7 @@ func integrationWithStartParam(t *testing.T, engine Engine) {
 // A list's facet statement counts the rows its filter selects by category.
 func integrationFacets(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		products, db := productsDB(t, b)
-		if b.engine == Memory {
-			page := productPage(t, products, quarry.ListInput{Filter: `{"status":"active"}`, Facets: []string{"category"}, PageSize: 100}, quarry.Scope{})
-			assert.Equal(t, map[string][]filter.FacetBucket{"category": {{Key: "books", Count: 2}, {Key: "electronics", Count: 2}, {Key: "clothing", Count: 1}}}, page.Facets)
-			return
-		}
+		_, db := productsDB(t, b)
 		result, err := mustListQuery(t, productSchema(), nil, b.dialect).Build(
 			filter.ListFilter(`{"status":"active"}`),
 			filter.ListFacets("category"),

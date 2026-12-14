@@ -23,7 +23,7 @@ func TestUpdateBatchChunk_CheckCurrentComparesWholeKeys(t *testing.T) {
 		SKU         string `json:"sku"          db:"sku"`
 		Qty         int64  `json:"qty"          db:"qty"          quarry:"patch"`
 	}
-	r, err := New[stock](compiling(filter.SQLiteDialect{}), "stock_rows", PrimaryKey("warehouse_id", "sku"))
+	r, err := New[stock](compiling(t, filter.SQLiteDialect{}), "stock_rows", PrimaryKey("warehouse_id", "sku"))
 	require.NoError(t, err)
 	qty, err := r.ParseMergePatch([]byte(`{"qty":1}`))
 	require.NoError(t, err)

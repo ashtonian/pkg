@@ -147,8 +147,8 @@ var uuidShape = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 //
 // An element path (a field of FieldSchema.Elements) reads one element of a
 // JSON array document, not a column's document, and is an error here:
-// ElementRow reads it on the element DocumentElements decodes, where a
-// string element is a JSON string rather than JSON text.
+// ElementRow reads it on one decoded element, where a string element is a
+// JSON string rather than JSON text.
 func PathValue(doc any, f *FieldSchema) (any, bool, error) {
 	if f.Path == nil {
 		err := fmt.Errorf("field %s is not a JSON path", f.ExternalName)

@@ -51,7 +51,7 @@ type Dialect interface {
 	CTEMaterializeHint() string
 
 	// CodePointOrder returns expr under code-point (bytewise) collation, the
-	// order string comparisons, keyset walks and the memory backend share; a
+	// order string comparisons, keyset walks and Evaluate share; a
 	// column's linguistic collation would order "B" before "a".
 	CodePointOrder(expr string) string
 
@@ -166,9 +166,6 @@ type Dialect interface {
 	// constraint over several columns, an include's owners and a relation
 	// patch's pairs render through it.
 	KeyIn(table, alias string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error)
-	// keyIn is KeyIn with each column read as read renders it, table
-	// possibly schema-qualified: a lookup's WhereKeyIn renders through it.
-	keyIn(table string, read func(column string) string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error)
 
 	// KeyOperand renders what a key column, read as expr and typed t,
 	// compares by: the operand a filter's equality on the type compares,
@@ -232,7 +229,7 @@ type Dialect interface {
 	// ErrUnsupportedDialect; nil for any facet it keys.
 	checkTermsFacet(f *FieldSchema) error
 	// checkKeyType refuses a key column of type t whose values the dialect
-	// cannot order as CompareKeyValues orders them, wrapping
+	// cannot order in the keyset's order (KeyValueOrder), wrapping
 	// ErrUnsupportedDialect; nil for any key it orders.
 	checkKeyType(t core.FieldType) error
 	// networkOrder renders expr, an inet or cidr value of type t (a key
@@ -615,8 +612,8 @@ type sqlBuilderConfig struct {
 // rows a tenant-scoped relation holds, and which rows of a policy-scoped
 // relation's target the server's policy admits. Every builder takes one
 // (WithRelationScope, ListRelationScope, WithFacetRelationScope,
-// WithIncludeRelationScope, ResolveRelationScope), so a list's page,
-// count, facets and includes are scoped alike. The zero value scopes no
+// WithIncludeRelationScope), so a list's page, count, facets and includes
+// are scoped alike. The zero value scopes no
 // tenant, and a relation declaring a tenant column fails closed.
 type RelationScope struct {
 	// Tenant binds every tenant-scoped relation, at every depth, to one
@@ -761,8 +758,8 @@ func (sc relationScope) clause(d Dialect, table, column, alias string, typ core.
 
 // tenantMissing is ErrRelationTenantRequired for a relation table whose
 // tenant column sc holds to no tenant: sc binds none, follows no row's and
-// does not opt out. Every reader of a relation table, its SQL and its
-// lookups outside SQL, refuses it alike.
+// does not opt out. Every statement reading a relation table refuses it
+// alike.
 func (sc relationScope) tenantMissing(table, column string) error {
 	if column == "" || sc.unscoped || sc.row.column != "" || sc.tenant != nil {
 		return nil

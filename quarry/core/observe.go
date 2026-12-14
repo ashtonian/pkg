@@ -9,12 +9,11 @@ import (
 )
 
 // Observer is told of each stage a provider runs for a request, as it
-// starts and once as it ends, whether it succeeds, fails or panics: a
-// statement on a SQL provider, a part of a request on the memory
-// provider, and each statement that begins or settles a transaction. Logs,
-// metrics and traces hang off it without quarry depending on any of them. A
-// provider is given one when it is opened (quarrysql.Observer,
-// quarrypgx.Observer, quarrycrdb.Observer, quarrymem.Observer), and calls
+// starts and once as it ends, whether it succeeds, fails or panics: each
+// statement it sends, and each statement that begins or settles a
+// transaction. Logs, metrics and traces hang off it without quarry
+// depending on any of them. A provider is given one when it is opened
+// (quarrysql.Observer, quarrypgx.Observer, quarrycrdb.Observer), and calls
 // it for every resource on it and every transaction it begins.
 //
 // The provider calls StageStart before the stage runs and StageEnd once
@@ -29,9 +28,9 @@ import (
 //
 // Neither method may panic. One that does panics the request, as a panic
 // in its sink would, and the provider still leaves nothing held: a
-// transaction the request began is rolled back, and a connection, the
-// memory provider's writer or a transaction's lock goes back as the panic
-// unwinds, so the next request proceeds. A panic in the catalog check's
+// transaction the request began is rolled back, and a connection or a
+// transaction's lock goes back as the panic unwinds, so the next request
+// proceeds. A panic in the catalog check's
 // read panics the request that started the read and fails every other
 // request waiting on it with quarry.CatalogPanicError, which holds the
 // panic's value and stack; once the request that started it has stopped
@@ -93,9 +92,7 @@ const (
 	OperationCheck Operation = "check"
 )
 
-// StageName is what a stage does: the statement a SQL provider sends, or
-// the part of a request the memory provider runs that the SQL providers
-// would send it as.
+// StageName is what a stage does: the statement a provider sends.
 type StageName string
 
 // The stages a provider runs.
@@ -124,8 +121,8 @@ const (
 	// and the call's stamps and counters (patch.ComposedPatch.Touch).
 	StageTouch  StageName = "touch"
 	StageReread StageName = "reread"
-	// StageInsert inserts a create's rows: one statement per chunk of rows
-	// on a SQL provider, one stage for all of them on the memory provider.
+	// StageInsert inserts a create's rows: one statement per chunk of
+	// rows.
 	StageInsert StageName = "insert"
 	// StageDelete deletes a delete's target rows.
 	StageDelete StageName = "delete"
@@ -159,8 +156,7 @@ const (
 // the request's operation, or the stage's description; none holds a value
 // the request binds.
 type Stage struct {
-	// Provider is the provider's name: sqlite, postgres, cockroachdb,
-	// memory.
+	// Provider is the provider's name: sqlite, postgres or cockroachdb.
 	Provider string `json:"provider"`
 	// Table is the table of the resource whose request the stage is part
 	// of; empty for a transaction's own begin, commit or rollback.
@@ -182,7 +178,7 @@ type Stage struct {
 // expansion reads (StageInclude, StageExpand), empty for every other
 // stage. Params are the Go types of the values the stage's statement
 // binds, in order ("string", "[]string", "int64", "nil" for a nil value
-// or a nil pointer); none for a stage that binds nothing or runs no SQL.
+// or a nil pointer); none for a stage that binds nothing.
 //
 // "nil" in place of a type is one thing Params tell of a value: that a
 // nullable value bound, such as a patch's field set to null, was NULL.

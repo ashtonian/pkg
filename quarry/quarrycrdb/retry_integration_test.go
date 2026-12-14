@@ -201,7 +201,8 @@ func declaredAccounts(t *testing.T, pool *pgxpool.Pool, opts ...quarrycrdb.Optio
 	require.NoError(t, err)
 	declared := &declaredOn{DB: bp.DB}
 	bp.DB = declared
-	p := quarry.NewProvider(bp)
+	p, err := quarry.NewProvider(bp)
+	require.NoError(t, err)
 	r := quarry.MustNew[account](p, "accounts")
 	checked(t, r)
 	require.NotNil(t, declared.res, "the root package declares each resource it binds")
@@ -215,9 +216,8 @@ type declaredOn struct {
 	res *backend.Resource
 }
 
-func (d *declaredOn) Declare(res *backend.Resource) error {
+func (d *declaredOn) Declare(res *backend.Resource) {
 	d.res = res
-	return nil
 }
 
 // keptKeys is a write's sink: the keys of the rows handed it since it was

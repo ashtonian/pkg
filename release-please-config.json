@@ -18,7 +18,6 @@
         "quarry/quarrypgx",
         "quarry/quarrycrdb",
         "quarry/quarrysql",
-        "quarry/quarrymem",
         "quarry/client",
         "quarry/client/quarryclient"
       ],
@@ -38,8 +37,7 @@
         "quarry/internal/pgxconn",
         "quarry/quarrypgx",
         "quarry/quarrycrdb",
-        "quarry/quarrysql",
-        "quarry/quarrymem"
+        "quarry/quarrysql"
       ],
       "extra-files": [
         {
@@ -110,19 +108,6 @@
     },
     "quarry/quarrysql": {
       "component": "quarry/quarrysql",
-      "extra-files": [
-        {
-          "type": "generic",
-          "path": "go.mod"
-        },
-        {
-          "type": "generic",
-          "path": "contract.go"
-        }
-      ]
-    },
-    "quarry/quarrymem": {
-      "component": "quarry/quarrymem",
       "extra-files": [
         {
           "type": "generic",

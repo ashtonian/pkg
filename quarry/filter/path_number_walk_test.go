@@ -16,8 +16,8 @@ import (
 )
 
 // A memory backend orders a float path's members by the values its
-// cursor carries (KeyValue, CompareKeyValues): exactly, as PostgreSQL
-// orders them.
+// cursor carries (KeyValueOrder.ReadCursor, Compare): exactly, as
+// PostgreSQL orders them.
 func TestPathNumberKeyValues_OrderAsPostgres(t *testing.T) {
 	keys := filter.Keyset(&filter.SortResult{Fields: []filter.SortField{{Name: "n", Direction: filter.SortAsc, Schema: quarrytest.MeasureSorts().Fields["n"]}}},
 		filter.CursorKey{Name: "id", Table: "measures", Column: "id", DataType: core.FieldTypeInt, NumberKind: reflect.Int64})
@@ -33,13 +33,23 @@ func TestPathNumberKeyValues_OrderAsPostgres(t *testing.T) {
 		require.NoError(t, err)
 		values[seed.ID] = []any{token.Fields[0].Value, token.Fields[1].Value}
 	}
+	orders := make([]filter.KeyValueOrder, len(keys))
+	for i, k := range keys {
+		order, err := filter.NewKeyValueOrder(k)
+		require.NoError(t, err)
+		orders[i] = order
+	}
 	ids := make([]int64, 0, len(seeds))
 	for _, seed := range seeds {
 		ids = append(ids, seed.ID)
 	}
 	slices.SortFunc(ids, func(a, b int64) int {
-		for i, k := range keys {
-			c, err := filter.CompareKeyValues(k, values[a][i], values[b][i])
+		for i := range keys {
+			av, err := orders[i].ReadCursor(values[a][i])
+			require.NoError(t, err)
+			bv, err := orders[i].ReadCursor(values[b][i])
+			require.NoError(t, err)
+			c, err := orders[i].Compare(av, bv)
 			require.NoError(t, err)
 			if c != 0 {
 				return c

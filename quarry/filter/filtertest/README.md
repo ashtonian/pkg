@@ -26,17 +26,17 @@ A family is its rows, its schema, its cases and a `Run*` function that parses ea
 | `$ilike` case | `FoldRecord`, `FoldRecords` | `FoldSchema` | `FoldCases`, which every backend answers alike; `FoldUnicodeCases`, which lower-case a non-ASCII letter of the value or the pattern, for every backend but PostgreSQL under `CollationC` | `RunFold`, the Unicode cases with `unicode` set |
 | Number keys | `NumberKeyRecord`, `NumberKeyRecords` | `NumberKeySchema` | `NumberKeyFacets` | the caller's facet and keyset tests |
 | Timestamps | `TimestampRecord`, `TimestampRecords` | `TimestampSchema` | `TimestampFilters`, `TimestampOrders`, `TimestampFacets` | the caller's filter, sort and facet tests |
-| Memberships | `Records` and the lookup tables `LookupTables` (`LookupTable`, `LookupColumn`) | `Schema` | `MembershipCases`, each a `MembershipCase`; `Lookups`, the reference `filter.MembershipLookup` over the tables | `RunMembership` |
+| Memberships | `Records` and the lookup tables `LookupTables` (`LookupTable`, `LookupColumn`) | `Schema` | `MembershipCases`, each a `MembershipCase` | `RunMembership`, for a SQL backend: `filter.Evaluate` holds a membership `Unknown` |
 | Server policies | `Records`, `LookupTables` | `Schema`, `SearchSchema` | `PolicyCases`, each a `PolicyCase`: a request filter, a policy, an optional search, and the IDs or the error | `RunPolicy` |
 
-A backend is a `Backend`, a function from a parsed filter to the IDs it matches over the family's rows, or a `PolicyBackend`, which receives a `PolicyQuery` (the parsed request filter, the policy and the search). `RunPolicy` skips the cases a memory backend cannot evaluate (raw SQL, search) unless it is told the backend is SQL. A `FacetOrder` is a facet's expected bucket order under a limit.
+A backend is a `Backend`, a function from a parsed filter to the IDs it matches over the family's rows, or a `PolicyBackend`, which receives a `PolicyQuery` (the parsed request filter, the policy and the search). `RunPolicy` skips the cases a memory backend cannot evaluate (raw SQL, a membership, search) unless it is told the backend is SQL. A `FacetOrder` is a facet's expected bucket order under a limit.
 
 ## Build, run and test
 
 The fixture has no tests of its own beyond `arrays_test.go`; it is exercised by the suites that run it:
 
 ```bash
-go test -tags=unit ./filter/...                  # Evaluate against every family
+go test -tags=unit ./filter/...                  # Evaluate against every family but memberships
 go test -tags=unit .                              # the SQL each family compiles to
 go test -tags=integration ./...                   # PostgreSQL and SQLite: see ../../docs/operations.md
 ```
@@ -64,6 +64,6 @@ The fixture is test data: it holds no credentials and opens no connection. The p
 | `fold.go` | The `$ilike` case family |
 | `numbers.go` | Number keys |
 | `timestamps.go` | Timestamps |
-| `membership.go` | Lookup tables, `MembershipCases`, `Lookups`, `RunMembership` |
+| `membership.go` | Lookup tables, `MembershipCases`, `RunMembership` |
 | `policy.go` | `PolicyCases`, `PolicyQuery`, `PolicyBackend`, `SearchSchema`, `RunPolicy` |
 | `facets.go` | `FacetOrder` |

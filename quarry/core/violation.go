@@ -42,8 +42,7 @@ func (k ConstraintKind) String() string {
 // constraint, as a provider classifies it: every provider classifies a
 // unique constraint the resource declares (quarry.Unique) by its name
 // and its columns, and the key by its columns, alike. Err is the
-// driver's error, nil where the provider holds the constraint itself (the
-// memory provider). It is the cause of the *quarry.StatementError naming
+// driver's error. It is the cause of the *quarry.StatementError naming
 // the stage whose statement violated it, which names the table.
 type ConstraintError struct {
 	// Table is the table of the resource whose write it was.
@@ -51,21 +50,16 @@ type ConstraintError struct {
 	Kind  ConstraintKind
 	// Key reports a violation of the key, whose Constraint is empty and
 	// whose Columns are the key columns. A provider tells the key by the
-	// columns the database reports (SQLite, the memory provider) or by the
-	// name of the key's constraint its catalog read (PostgreSQL,
-	// CockroachDB), so one that reads no constraint (SkipCatalogCheck)
-	// leaves it unset there and names the database's constraint.
+	// columns the database reports (SQLite) or by the name of the key's
+	// constraint its catalog read (PostgreSQL, CockroachDB), so one that
+	// reads no constraint (SkipCatalogCheck) leaves it unset there and
+	// names the database's constraint.
 	Key bool
 	// Constraint is the constraint's name: a declared unique constraint's,
 	// or the name the database reports for any other; empty for the key,
 	// and where the database reports none (SQLite's foreign keys and
 	// undeclared unique indexes).
 	Constraint string
-	// Relation is the belongs-to whose reference the write broke, where
-	// the provider holds references itself (the memory provider): a row
-	// naming no target row, or a delete or update of a row others name.
-	// Empty where the database's foreign key refused the write.
-	Relation string
 	// Columns are the constraint's columns: a declared unique
 	// constraint's or the key's, in their declared order; otherwise those
 	// the database reports, nil where it reports none.
@@ -99,14 +93,11 @@ func (e *ConstraintError) Error() string {
 	return msg
 }
 
-// described is the constraint's name, or its relation's, and its columns,
-// as much of either as is known.
+// described is the constraint's name and its columns, as much of either
+// as is known.
 func (e *ConstraintError) described() string {
 	name := e.Constraint
-	switch {
-	case name == "" && e.Relation != "":
-		name = "of relation " + strconv.Quote(e.Relation)
-	case name == "":
+	if name == "" {
 		name = "(unnamed)"
 	}
 	if len(e.Columns) == 0 {

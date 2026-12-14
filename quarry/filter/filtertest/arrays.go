@@ -45,9 +45,9 @@ type arrayResource struct {
 // FloatsPastPrecision is a float8[] column's elements whose JSON text
 // writes each with digits past float64's precision — 1 as
 // 1.0000000000000000001 — as a writer other than quarry may: a backend
-// holding the array as that text (SQLite, the memory store) reads each
-// element as the float64 nearest it, as PostgreSQL reads the float8, never
-// as the decimal the text spells, so `$contains [1]` holds.
+// holding the array as that text (SQLite) reads each element as the
+// float64 nearest it, as PostgreSQL reads the float8, never as the decimal
+// the text spells, so `$contains [1]` holds.
 type FloatsPastPrecision []float64
 
 // MarshalJSON writes each element's shortest text with the digits

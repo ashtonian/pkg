@@ -8,11 +8,10 @@ import (
 )
 
 // Document is a JSON document read once, for a backend that reads its
-// paths many times. PathValue, ColumnValue, ColumnRow, DocumentElements,
-// KeyValueOrder, FacetKeys, FacetCount and Evaluate read a
-// Document where they would read JSON text on every read, and ElementRow
-// reads one as the element it holds. Hand them a *Document: a Document
-// value is copied to the heap on each read.
+// paths many times. PathValue, ColumnValue, ColumnRow, KeyValueOrder,
+// FacetKeys and Evaluate read a Document where they would read JSON text
+// on every read, and ElementRow reads one as the element it holds. Hand
+// them a *Document: a Document value is copied to the heap on each read.
 //
 // A Document is its JSON text and an index of the text's values: one
 // fixed-size entry per value, free of pointers, so the garbage collector
@@ -71,20 +70,6 @@ const (
 	// then the arena offset of the key's span, its offset and length as two
 	// little-endian uint32s.
 	keyLong
-	// columnElements marks the root of an array column's Document
-	// (DecodeArray): each of its elements is the value of the column's
-	// element type ColumnValue normalizes it to, rather than JSON's reading
-	// of the element.
-	columnElements
-	// networkText marks a string element of an array column of inet or
-	// cidr values, which compares as a network Scalar (core.NetworkScalar)
-	// rather than as text.
-	networkText
-	// intervalKey marks a string element of an array column of intervals,
-	// its span the canonical text and its value the arena span of its
-	// core.IntervalKey (offset high, length low), which it compares by
-	// (core.IntervalScalar).
-	intervalKey
 )
 
 // node is one JSON value of a Document.
@@ -98,9 +83,9 @@ type node struct {
 	// canonical decimal text (or its own text), or a container's entries,
 	// nodes[at:at+n].
 	at, n uint32
-	// value is a number's value, as its flags say, a container's JSON
-	// text, or an interval element's key (intervalKey): a span, its offset
-	// in the high 32 bits and its length in the low.
+	// value is a number's value, as its flags say, or a container's JSON
+	// text: a span, its offset in the high 32 bits and its length in the
+	// low.
 	value uint64
 }
 
