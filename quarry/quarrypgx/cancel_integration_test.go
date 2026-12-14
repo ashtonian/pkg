@@ -53,6 +53,15 @@ func (c *catalog) observed(t *testing.T, maxConns int32, configure ...func(*pgxp
 	return o
 }
 
+// checked reads the catalog of o's resource, as an application's startup
+// check does, before a test's transaction takes the pool's one connection:
+// a resource's first request reads the catalog on a connection of its own.
+func (o observed) checked(t *testing.T, ctx context.Context) {
+	t.Helper()
+	err := o.products.Provider().Check(ctx)
+	require.NoError(t, err)
+}
+
 // await returns the pids of o's backends that match where, a condition on
 // pg_stat_activity, once exactly want of them do.
 func (o observed) await(t *testing.T, ctx context.Context, c *catalog, where string, want int) []int32 {
@@ -411,6 +420,7 @@ func TestTx_CommitCancelledInADeferredTriggerIsRefused(t *testing.T) {
 		_, err := c.pool.Exec(ctx, stmt)
 		require.NoError(t, err, stmt)
 	}
+	o.checked(t, ctx)
 	appTx, err := o.pool.Begin(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = appTx.Rollback(context.WithoutCancel(ctx)) })
@@ -454,10 +464,15 @@ func TestBegin_SettlesPastTheCallersCancellation(t *testing.T) {
 			c := newCatalog(t)
 			ctx := testContext(t)
 			o := c.observed(t, 1)
+			o.checked(t, ctx)
 			callerCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
 			tx, err := o.products.Provider().Begin(callerCtx)
 			require.NoError(t, err)
+			// A failure before the settle leaves the transaction holding the
+			// connection the pool's Close waits for; a rollback after the
+			// settle does nothing.
+			t.Cleanup(func() { _ = tx.Rollback(context.WithoutCancel(ctx)) })
 			scoped, err := o.products.In(tx)
 			require.NoError(t, err)
 			_, err = scoped.Update(callerCtx, mergePatch(t, o.products, `{"name":"renamed"}`), quarry.ByID(c.ids["a"]), c.scopeA)
@@ -479,6 +494,7 @@ func TestTransact_CommitsPastTheCallersCancellation(t *testing.T) {
 	c := newCatalog(t)
 	ctx := testContext(t)
 	o := c.observed(t, 1)
+	o.checked(t, ctx)
 	callerCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	err := o.products.Provider().Transact(callerCtx, func(ctx context.Context, tx *quarry.Tx) error {

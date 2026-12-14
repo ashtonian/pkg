@@ -333,6 +333,9 @@ func TestFollowerRead_RefusesWrites(t *testing.T) {
 			l, r := softLedger(t)
 			pool, sent := l.recorded(t)
 			ctx := crdbtest.Context(t)
+			if staleness == 0 {
+				awaitFollowerReadable(t, ctx, l)
+			}
 			tx, err := quarrycrdb.FollowerRead(ctx, pool, staleness)
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = tx.Rollback(ctx) })
@@ -359,6 +362,29 @@ func TestFollowerRead_RefusesWrites(t *testing.T) {
 			require.NoError(t, l.pool.QueryRow(ctx, `SELECT count(*) FROM accounts WHERE deleted_at IS NOT NULL`).Scan(&deleted))
 			assert.Zero(t, deleted, "nothing was soft-deleted")
 		})
+	}
+}
+
+// awaitFollowerReadable waits until follower_read_timestamp(), which
+// trails the cluster's clock by seconds, passes the moment l's setup
+// finished, so a follower read sees its table, columns and rows.
+func awaitFollowerReadable(t *testing.T, ctx context.Context, l *ledger) {
+	t.Helper()
+	var written time.Time
+	err := l.pool.QueryRow(ctx, `SELECT now()`).Scan(&written)
+	require.NoError(t, err)
+	for {
+		var passed bool
+		err = l.pool.QueryRow(ctx, `SELECT follower_read_timestamp() > $1`, written).Scan(&passed)
+		require.NoError(t, err)
+		if passed {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("follower_read_timestamp() has not passed %s: %v", written, ctx.Err())
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
 }
 
