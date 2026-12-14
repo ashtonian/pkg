@@ -136,20 +136,24 @@ type confArchivedEntity struct {
 	DeletedAt *time.Time `json:"-"  db:"deleted_at"`
 }
 
-// The corpus's resource names, as the registry serves them.
+// The corpus's resource names, as the registry serves them. confEstimated
+// lists confBareEntity rows and answers estimated totals alone
+// (EstimatedTotalsOnly), so its lists refuse include_total=exact.
 const (
-	confEntities = "conf_entities"
-	confBare     = "conf_bare"
-	confArchived = "conf_archived"
+	confEntities  = "conf_entities"
+	confBare      = "conf_bare"
+	confArchived  = "conf_archived"
+	confEstimated = "conf_estimated"
 )
 
 // confCorpusResources are the corpus's resources, registered as a server
 // registers them.
 type confCorpusResources struct {
-	entities *quarry.Resource[confEntity]
-	bare     *quarry.Resource[confBareEntity]
-	archived *quarry.Resource[confArchivedEntity]
-	registry *quarry.SchemaRegistry
+	entities  *quarry.Resource[confEntity]
+	bare      *quarry.Resource[confBareEntity]
+	archived  *quarry.Resource[confArchivedEntity]
+	estimated *quarry.Resource[confBareEntity]
+	registry  *quarry.SchemaRegistry
 }
 
 // confResources builds the corpus's resources. The corpus leaves the cost
@@ -175,11 +179,14 @@ func confResources(t *testing.T) confCorpusResources {
 	require.NoError(t, err)
 	archived, err := quarry.New[confArchivedEntity](onSQLite, confArchived, quarry.DeletedColumn("deleted_at"))
 	require.NoError(t, err)
+	estimated, err := quarry.New[confBareEntity](onSQLite, confEstimated, quarry.EstimatedTotalsOnly())
+	require.NoError(t, err)
 	reg := quarry.NewSchemaRegistry()
 	require.NoError(t, quarry.RegisterResources(reg, bound))
 	require.NoError(t, quarry.RegisterResource(reg, bare))
 	require.NoError(t, quarry.RegisterResource(reg, archived))
-	resources := confCorpusResources{entities: entities, bare: bare, archived: archived, registry: reg}
+	require.NoError(t, quarry.RegisterResource(reg, estimated))
+	resources := confCorpusResources{entities: entities, bare: bare, archived: archived, estimated: estimated, registry: reg}
 	return resources
 }
 
@@ -687,6 +694,12 @@ func listInputs() []listCase {
 		{Name: "err_include_total_word", Input: url.Values{filter.ParamIncludeTotal: {"yes"}}, TSApplicable: &no},
 		{Name: "err_include_total_boolean", Input: url.Values{filter.ParamIncludeTotal: {"true"}}, TSApplicable: &no},
 		{Name: "include_total_estimated", Input: url.Values{filter.ParamIncludeTotal: {"estimated"}}},
+		{Name: "include_total_exact", Input: url.Values{filter.ParamIncludeTotal: {"exact"}}},
+		{Name: "include_total_estimated_alone", Resource: confEstimated, Input: url.Values{filter.ParamIncludeTotal: {"estimated"}}},
+		{Name: "err_include_total_exact_on_estimated_alone", Resource: confEstimated, Input: url.Values{filter.ParamIncludeTotal: {"exact"}}},
+		// The list route checks include_total before include_deleted, so a
+		// validating client reports the same first fault.
+		{Name: "err_include_total_before_include_deleted", Resource: confEstimated, Input: url.Values{filter.ParamIncludeTotal: {"exact"}, filter.ParamIncludeDeleted: {"true"}}},
 		{Name: "err_cursor_garbage", Input: url.Values{filter.ParamCursor: {"garbage"}}, TSApplicable: &no},
 		{Name: "err_list_parameter_twice", Input: url.Values{filter.ParamSort: {"name", "-name"}}, TSApplicable: &no},
 		{Name: "bare_defaults", Resource: confBare, Input: url.Values{}},
@@ -755,6 +768,8 @@ func buildFilterCorpus(t *testing.T) []byte {
 			c.listVerdict = judgeList(t, c.Name, res.bare, c.Input)
 		case confArchived:
 			c.listVerdict = judgeList(t, c.Name, res.archived, c.Input)
+		case confEstimated:
+			c.listVerdict = judgeList(t, c.Name, res.estimated, c.Input)
 		default:
 			t.Fatalf("list case %q: no resource %q", c.Name, c.Resource)
 		}

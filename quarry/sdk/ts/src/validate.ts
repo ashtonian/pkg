@@ -15,7 +15,7 @@ import { Code } from "./core/codes.js";
 import type { ConflictOptions, ResourceOperation } from "./core/types.js";
 import { SchemaValidationError, SchemaValidationErrors } from "./core/errors.js";
 import { trimSpace, wireNames } from "./core/wire.js";
-import type { FilterFieldSchema, FilterOperator, FilterSchema, SortSchema } from "./filter/types.js";
+import type { FilterFieldSchema, FilterOperator, FilterSchema, IncludeTotal, SortSchema } from "./filter/types.js";
 import { type RelatedSchemas, relatedTargets, validateFilter } from "./filter/validate.js";
 import { validateSort as validateSortImpl } from "./filter/validate.js";
 import { validateCreateBody, validateReplaceBody } from "./patch/body.js";
@@ -401,6 +401,14 @@ export class SchemaValidator {
    */
   keepsDeletedRows(): boolean | undefined {
     return this.schema.list?.deleted_rows;
+  }
+
+  /**
+   * Returns the `include_total` values a list may give: the document's
+   * `list.totals`, undefined for a document without it.
+   */
+  answeredTotals(): readonly IncludeTotal[] | undefined {
+    return this.schema.list?.totals;
   }
 
   /**

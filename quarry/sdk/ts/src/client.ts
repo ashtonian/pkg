@@ -1243,12 +1243,17 @@ export function createClient(cfg: ClientConfig): Client {
   // validateRequest checks a list's or a facet request's members against
   // name's schema, related schemas included, in the order quarry's list
   // route parses them (quarry/list.go), so a request with several faults is
-  // refused with the server's first: include_deleted, search, the filter,
-  // sort, include, facets, the field mask, the expansions, then whether the
-  // resource serves facets at all.
+  // refused with the server's first: include_total, include_deleted, search,
+  // the filter, sort, include, facets, the field mask, the expansions, then
+  // whether the resource serves facets at all.
   async function validateRequest<T>(name: string, opts: ListOptions<T>, filter: Encoded<Record<string, unknown>> | undefined, reqOpts: RequestOptions | undefined, reads: SchemaReads): Promise<void> {
     const v = validatorFor(await fetchSchema(name, reqOpts, reads));
-    // A document that predates deleted_rows says nothing: the server judges.
+    // A document that predates totals or deleted_rows says nothing of that
+    // parameter: the server judges it.
+    const totals = v.answeredTotals();
+    if (opts.includeTotal !== undefined && totals !== undefined && !totals.includes(opts.includeTotal)) {
+      throw new SchemaValidationError("include_total", Code.InvalidListParam, `include_total must be ${totals.join(" or ")} on this resource, got ${JSON.stringify(opts.includeTotal)}`);
+    }
     if (opts.includeDeleted === true && v.keepsDeletedRows() === false) {
       throw new SchemaValidationError("include_deleted", Code.InvalidListParam, "this resource has no deleted rows");
     }

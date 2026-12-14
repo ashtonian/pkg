@@ -1448,6 +1448,33 @@ describe("validation before sending", () => {
     expect(sent).toHaveLength(c.refused ? 0 : 1);
   });
 
+  // The document states the include_total values a list may give
+  // (list.totals); one from a server that predates the member says
+  // neither, and the client leaves include_total to the server.
+  const totalsCases = [
+    { name: "a resource that answers every total", totals: ["exact", "estimated"] as IncludeTotal[], refused: false },
+    { name: "a resource that answers estimated totals alone", totals: ["estimated"] as IncludeTotal[], refused: true },
+    { name: "a document that predates totals", totals: undefined, refused: false },
+  ];
+  it.each(totalsCases)("checks an exact includeTotal against the document: $name", async (c) => {
+    const bounds = { default_page_size: 50, max_page_size: 1000, max_expand_rows: 500 };
+    const list = c.totals === undefined ? bounds : { ...bounds, totals: c.totals };
+    const document: ResourceSchema = { ...schema, list };
+    const server = fakeServer((call) => {
+      if (call.url.pathname.includes("/schemas/")) return json(document);
+      return json(page(0));
+    });
+    const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
+    const listing = items.list({ includeTotal: "exact" });
+    if (c.refused) {
+      await expect(listing).rejects.toMatchObject({ code: "E2067", field: "include_total" });
+    } else {
+      await expect(listing).resolves.toBeDefined();
+    }
+    const sent = server.calls.filter((call) => !call.url.pathname.includes("/schemas/"));
+    expect(sent).toHaveLength(c.refused ? 0 : 1);
+  });
+
   it("validates an expansion and each mask against its target's schema", async () => {
     const server = facetServer();
     const items = client(server.fetch, true).resource<WireItem>("items", { schema: "wire_items" });
