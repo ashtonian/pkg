@@ -3,10 +3,10 @@ package quarry
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
-	"math"
 	"mime"
 	"net/url"
 	"slices"
@@ -14,6 +14,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/httpjson"
+	"github.com/ashtonian/pkg/quarry/internal/reqbody"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -64,21 +65,20 @@ func (a *resourceAPI) ParsePatchRequest(contentType string, body io.Reader, opts
 }
 
 // readBody reads body up to limit bytes, which is positive (a request body
-// is always bounded: ListBodyLimit, PatchBodyLimit). One byte more tells a
-// body that is too large without reading the rest of it, so the limit is
-// held below MaxInt for that byte. A body over limit is E2063; a read that
-// fails is a *BodyReadError.
+// is always bounded: ListBodyLimit, PatchBodyLimit), without reading past
+// it (reqbody.Read). A body over limit is E2063; a read that fails is a
+// *BodyReadError.
 func (r *resourceCore) readBody(body io.Reader, limit int, request string) ([]byte, error) {
 	if body == nil {
 		return nil, nil
 	}
-	data, err := io.ReadAll(io.LimitReader(body, int64(min(limit, math.MaxInt-1))+1))
-	if err != nil {
-		err = &BodyReadError{Table: r.table, Request: request, Err: err}
+	data, err := reqbody.Read(body, limit)
+	if errors.Is(err, reqbody.ErrTooLarge) {
+		err = core.NewError(filter.ECodeInputTooLarge, fmt.Sprintf("%s body exceeds maximum %d bytes", request, limit))
 		return nil, err
 	}
-	if len(data) > limit {
-		err = core.NewError(filter.ECodeInputTooLarge, fmt.Sprintf("%s body exceeds maximum %d bytes", request, limit))
+	if err != nil {
+		err = &BodyReadError{Table: r.table, Request: request, Err: err}
 		return nil, err
 	}
 	return data, nil

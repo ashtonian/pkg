@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -120,6 +121,41 @@ func TestCodec_CarriesTheJSONDataModel(t *testing.T) {
 	refused = client.DecodeError(resp.status, resp.body)
 	assert.Equal(t, client.CodeInputTooLarge, refused.Code)
 	assert.Empty(t, rec.handled())
+}
+
+// A route's limit bounds a codec body as it bounds a JSON body, an
+// effectively unlimited one (math.MaxInt) included: the byte read past the
+// limit, which tells a body over it, never overflows it.
+func TestCodec_HoldsABodyToTheRoutesLimit(t *testing.T) {
+	encoded, err := exchangetest.HexJSON.Encode(map[string]string{"name": "n"})
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		name  string
+		limit int
+		code  client.Code // empty: the body reaches the route
+	}{
+		{"unlimited", math.MaxInt, ""},
+		{"one below unlimited", math.MaxInt - 1, ""},
+		{"the body's length", len(encoded), ""},
+		{"one byte short", len(encoded) - 1, client.CodeInputTooLarge},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var rec recorder
+			b := newBinding(t, &rec, quarryhttp.WithCodec(exchangetest.HexJSON))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/echo", bytes.NewReader(encoded))
+			req.Header.Set("Content-Type", mediaHex)
+			w := httptest.NewRecorder()
+			b.Handler(echo(tt.limit)).ServeHTTP(w, req)
+			assert.Empty(t, rec.handled())
+			if tt.code != "" {
+				refused := client.DecodeError(w.Code, w.Body.Bytes())
+				assert.Equal(t, tt.code, refused.Code)
+				return
+			}
+			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+			assert.JSONEq(t, `{"media":"application/json","body":{"name":"n"}}`, w.Body.String())
+		})
+	}
 }
 
 // A body of a media type no codec carries is handed to the route as it is,
