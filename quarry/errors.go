@@ -140,18 +140,21 @@ const (
 // ErrUpdateBatchTargets means the locked preimages do not match every named key.
 var ErrUpdateBatchTargets = errors.New("update batch targets did not match")
 
-// ErrCommitUnknown is a COMMIT that was sent and never answered: the
+// ErrCommitUnknown is a COMMIT whose outcome the provider cannot know: the
 // connection failed, or the settle timeout ran out, while the database was
-// committing, or CockroachDB answered that the result is ambiguous. After
-// an update, the update may have been applied. Every other error from
-// Update or UpdateBatch means nothing the update wrote is kept; after this
-// one, read the rows back before retrying a write that is not idempotent,
-// and a provider that retries never runs the update again itself. A
-// one-snapshot list (OneSnapshot) in a transaction of its own wrote
-// nothing, so its unknown COMMIT leaves only its reads unconfirmed: a
-// provider that retries runs it again, as after ErrSerialization, and one
-// that does not returns this, which the caller may retry the same way.
-// errors.Is matches it; the commit's own error is under it.
+// committing, or the database answered in a way that does not say whether
+// the commit took: a FATAL that ended the session, CockroachDB's ambiguous
+// result (SQLSTATE 40003), or CockroachDB's 57014, which it answers when
+// its statement or transaction timeout cuts a COMMIT short. After an
+// update, the update may have been applied. Every other error from Update
+// or UpdateBatch means nothing the update wrote is kept; after this one,
+// read the rows back before retrying a write that is not idempotent, and a
+// provider that retries never runs the update again itself. A one-snapshot
+// list (OneSnapshot) in a transaction of its own wrote nothing, so its
+// unknown COMMIT leaves only its reads unconfirmed: a provider that
+// retries runs it again, as after ErrSerialization, and one that does not
+// returns this, which the caller may retry the same way. errors.Is matches
+// it; the commit's own error is under it.
 var ErrCommitUnknown = errors.New("commit outcome unknown")
 
 // ErrSerialization is a transaction the database aborted to keep

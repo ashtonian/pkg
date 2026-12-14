@@ -26,7 +26,7 @@ const (
 	codeBadRequest      = "E4001"
 	codeUnauthenticated = "E4010" // no bearer token, or one that does not verify
 	codeInternal        = "E5001"
-	codeCommitUnknown   = "E5002" // the COMMIT went unanswered and may have been applied
+	codeCommitUnknown   = "E5002" // the COMMIT's outcome is unknown, so it may have been applied
 	codeNotReady        = "E5003" // the database does not answer
 	codeTimeout         = "E5004" // the request timeout expired
 	codeSerialization   = "E5005" // the database aborted the transaction; nothing was kept
@@ -250,7 +250,7 @@ func apiRefusals() []quarryopenapi.Refusal {
 		},
 		{Status: http.StatusBadRequest, Code: codeBadRequest, Message: "the request body could not be read"},
 		{Status: http.StatusInternalServerError, Code: codeInternal, Message: "internal error"},
-		{Status: http.StatusInternalServerError, Code: codeCommitUnknown, Message: "the database did not answer the commit, which may have been applied"},
+		{Status: http.StatusInternalServerError, Code: codeCommitUnknown, Message: "the commit's outcome is unknown, so it may have been applied"},
 		{
 			Status: http.StatusServiceUnavailable, Code: codeSerialization, Message: "the database aborted the request to keep transactions serializable; nothing was kept",
 			Headers: map[string]*quarryopenapi.Header{"Retry-After": {Schema: text}},
@@ -332,9 +332,9 @@ type readyAnswer struct {
 // neither is a server fault. A body the client did not finish sending is a
 // bad request. A transaction the database aborted to keep transactions
 // serializable kept nothing and may succeed if sent again: 503 with
-// Retry-After, logged at WARN. A COMMIT that went unanswered may have been
-// applied, so the client reads before it sends the request again: a 500 of
-// its own code. Anything else is logged and answered as a 500 without
+// Retry-After, logged at WARN. A COMMIT whose outcome is unknown may have
+// been applied, so the client reads before it sends the request again: a
+// 500 of its own code. Anything else is logged and answered as a 500 without
 // internals.
 func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 	ctx := r.Context()
@@ -354,7 +354,7 @@ func (s *server) fail(w http.ResponseWriter, r *http.Request, err error) {
 		s.send(w, r, http.StatusServiceUnavailable, client.Error{Code: codeSerialization, Message: "the database aborted the request to keep transactions serializable; nothing was kept, so it may be sent again"})
 	case errors.Is(err, quarry.ErrCommitUnknown):
 		s.log.ErrorContext(ctx, "commit outcome unknown", attrs...)
-		s.send(w, r, http.StatusInternalServerError, client.Error{Code: codeCommitUnknown, Message: "the database did not answer the commit, which may have been applied; read before sending the request again"})
+		s.send(w, r, http.StatusInternalServerError, client.Error{Code: codeCommitUnknown, Message: "the commit's outcome is unknown, so it may have been applied; read before sending the request again"})
 	default:
 		s.log.ErrorContext(ctx, "request failed", attrs...)
 		s.send(w, r, http.StatusInternalServerError, client.Error{Code: codeInternal, Message: "internal error"})

@@ -12,14 +12,16 @@
 // reported to the provider's observer (backend.Request). The two databases
 // speak one wire protocol and answer these statements alike, so the
 // providers differ only in their dialect, their settings, whether they run
-// a transaction of their own again (Config.Retry) and CockroachDB's follower
-// reads.
+// a transaction of their own again (Config.Retry), which answers leave a
+// COMMIT's outcome unknown (Config.CommitUnknown) and CockroachDB's
+// follower reads.
 package pgxconn
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,6 +65,15 @@ type Config struct {
 	// dialect types parameters by, and no constraint, so the check judges
 	// none (quarrypgx.SkipCatalogCheck, quarrycrdb.SkipCatalogCheck).
 	SkipConstraints bool
+	// CommitUnknown are the SQLSTATEs, besides 40003 (statement completion
+	// unknown), with which the database answers a COMMIT whose outcome it
+	// does not know, so a COMMIT that fails with one is
+	// quarry.ErrCommitUnknown (commitOutcome). Which they are is the
+	// database's fact: CockroachDB answers a COMMIT its statement_timeout or
+	// transaction_timeout cut short with 57014 whatever the commit did,
+	// where PostgreSQL's 57014 at COMMIT is a cancel during the deferred
+	// triggers, which rolled the transaction back.
+	CommitUnknown []string
 }
 
 // Retry runs attempt, a transaction from its acquire to its end, until
@@ -134,7 +145,7 @@ func (d DB) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step)
 		return err
 	}
 	defer conn.Release()
-	err = send(ctx, op, conn, steps)
+	err = send(ctx, op, conn, steps, d.cfg.CommitUnknown)
 	return err
 }
 
@@ -234,7 +245,7 @@ func (d DB) transact(ctx context.Context, op backend.Request, settle time.Durati
 		err = quarry.StatementFailed(op.Table, core.StageBegin, "", err)
 		return err
 	}
-	err = apply(transaction{tx: tx, savepoint: d.cfg.Savepoint}, op)
+	err = apply(transaction{tx: tx, savepoint: d.cfg.Savepoint, commitUnknown: d.cfg.CommitUnknown}, op)
 	if err != nil {
 		// A transaction pgx already closed (its connection lost) kept
 		// nothing to roll back.
@@ -246,7 +257,7 @@ func (d DB) transact(ctx context.Context, op backend.Request, settle time.Durati
 	}
 	commit := func(ctx context.Context) error {
 		settled = true
-		commitOutcomeErr := commitOutcome(sqlexec.Settle(ctx, settle, tx.Commit))
+		commitOutcomeErr := commitOutcome(sqlexec.Settle(ctx, settle, tx.Commit), d.cfg.CommitUnknown)
 		return commitOutcomeErr
 	}
 	err = quarry.StatementFailed(op.Table, core.StageCommit, "", op.Settle(ctx, core.StageCommit, commit, rollback))
@@ -302,7 +313,7 @@ func (d DB) snapshot(ctx context.Context, op backend.Request, settle time.Durati
 	}()
 	begin := []sqlexec.Step{{Name: core.StageBegin, SQL: beginSnapshot}}
 	commit := []sqlexec.Step{{Name: core.StageCommit, SQL: "COMMIT"}}
-	err = sqlexec.ReadBetween(ctx, connection{conn: conn}, op, begin, commit, read)
+	err = sqlexec.ReadBetween(ctx, connection{conn: conn, commitUnknown: d.cfg.CommitUnknown}, op, begin, commit, read)
 	return err
 }
 
@@ -337,13 +348,15 @@ func endSnapshot(ctx context.Context, op backend.Request, settle time.Duration, 
 	return err
 }
 
-// connection is a connection held from the pool for a snapshot's reads.
+// connection is a connection held from the pool for a snapshot's reads,
+// whose last batch ends with its COMMIT (Config.CommitUnknown).
 type connection struct {
-	conn *pgxpool.Conn
+	conn          *pgxpool.Conn
+	commitUnknown []string
 }
 
 func (c connection) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step) error {
-	err := send(ctx, op, c.conn, steps)
+	err := send(ctx, op, c.conn, steps, c.commitUnknown)
 	return err
 }
 
@@ -403,16 +416,17 @@ func (d DB) beginTx(ctx context.Context, op backend.Request, opts pgx.TxOptions)
 		return transaction{}, err
 	}
 	handed = true
-	begun := transaction{tx: tx, conn: conn, savepoint: d.cfg.Savepoint}
+	begun := transaction{tx: tx, conn: conn, savepoint: d.cfg.Savepoint, commitUnknown: d.cfg.CommitUnknown}
 	return begun, nil
 }
 
 // NewTx is tx, a transaction of the application's own on a provider's
-// pool, as a SQL provider's transaction: a write in it runs under
+// pool, as a SQL provider's transaction: a write in it runs under cfg's
 // savepoint, released once the write succeeds and rolled back to
-// otherwise. Its connection is the application's to release.
-func NewTx(tx pgx.Tx, savepoint string) sqlexec.Tx {
-	t := transaction{tx: tx, savepoint: savepoint}
+// otherwise, and its COMMIT's outcome is read as cfg says
+// (Config.CommitUnknown). Its connection is the application's to release.
+func NewTx(tx pgx.Tx, cfg Config) sqlexec.Tx {
+	t := transaction{tx: tx, savepoint: cfg.Savepoint, commitUnknown: cfg.CommitUnknown}
 	return t
 }
 
@@ -429,10 +443,13 @@ type transaction struct {
 	// began (DB.Begin), each run past its caller's cancellation; zero for
 	// the application's, settled under the context it gives.
 	settle time.Duration
+	// commitUnknown is Config.CommitUnknown, which its COMMIT's failure is
+	// read by.
+	commitUnknown []string
 }
 
 func (t transaction) Send(ctx context.Context, op backend.Request, steps ...sqlexec.Step) error {
-	err := send(ctx, op, t.tx, steps)
+	err := send(ctx, op, t.tx, steps, t.commitUnknown)
 	return err
 }
 
@@ -488,7 +505,7 @@ func holdsOneSnapshot(rows backend.Rows) error {
 func (t transaction) Commit(ctx context.Context) error {
 	err := t.settled(ctx, t.tx.Commit)
 	t.release()
-	err = commitOutcome(err)
+	err = commitOutcome(err, t.commitUnknown)
 	return err
 }
 
@@ -528,17 +545,19 @@ func (t transaction) release() {
 // ERROR (a deferred constraint, a serialization failure) and rolls the
 // transaction back, as it does for the COMMIT of an aborted transaction
 // (pgx.ErrTxCommitRollback); pgx reports a COMMIT it never sent as safe to
-// retry. A 40003 (statement_completion_unknown, CockroachDB's ambiguous
-// result) is an ERROR that says the outcome is unknown, and so is any other
-// failure: the connection lost or the settle timeout run out while the
-// COMMIT was in flight, or a FATAL that ends the session. It is the commit
-// stage's end, so an observer sees the outcome as the caller does.
-func commitOutcome(err error) error {
+// retry. Any other failure leaves the outcome unknown: an ERROR whose
+// SQLSTATE says so, 40003 (statement_completion_unknown, CockroachDB's
+// ambiguous result) on any database or one of unknown on the database that
+// names it (Config.CommitUnknown); the connection lost or the settle
+// timeout run out while the COMMIT was in flight; or a FATAL that ends the
+// session. It is the commit stage's end, so an observer sees the outcome as
+// the caller does.
+func commitOutcome(err error, unknown []string) error {
 	if err == nil {
 		return nil
 	}
 	pgErr, answered := errors.AsType[*pgconn.PgError](err)
-	refused := answered && pgErr.SeverityUnlocalized == "ERROR" && pgErr.Code != statementCompletionUnknown
+	refused := answered && pgErr.SeverityUnlocalized == "ERROR" && pgErr.Code != statementCompletionUnknown && !slices.Contains(unknown, pgErr.Code)
 	if refused || errors.Is(err, pgx.ErrTxCommitRollback) || pgconn.SafeToRetry(err) {
 		err = classify(err)
 		return err
@@ -608,7 +627,7 @@ type batcher interface {
 // leaves the rest of the batch unread and the connection busy; the rest is
 // read off it as the panic unwinds (unwind), so it is free for the settle
 // that follows.
-func send(ctx context.Context, op backend.Request, db batcher, steps []sqlexec.Step) error {
+func send(ctx context.Context, op backend.Request, db batcher, steps []sqlexec.Step, commitUnknown []string) error {
 	r := &batchRead{table: op.Table, running: -1}
 	if op.Observed() {
 		r.spans = make([]backend.StageSpan, len(steps))
@@ -641,7 +660,7 @@ func send(ctx context.Context, op backend.Request, db batcher, steps []sqlexec.S
 	_, named := errors.AsType[*quarry.StatementError](err)
 	failed := failedAt(steps, r.done, err)
 	if !named {
-		err = mark(steps, failed, err)
+		err = mark(steps, failed, err, commitUnknown)
 	}
 	r.endSpans(failed, err, quarry.ErrStageNotRun)
 	if named || failed >= len(steps) {
@@ -777,15 +796,16 @@ func startSpans(ctx context.Context, op backend.Request, steps []sqlexec.Step, s
 }
 
 // mark marks err, the failure the batch reported on Close at step failed,
-// as that step's outcome: a COMMIT the batch sent as commitOutcome says, so
-// one in flight as the connection was lost is quarry.ErrCommitUnknown, and
-// any other step, or a COMMIT pgx refused before sending the batch
-// (pgx.ErrPreprocessingBatch), as classify does, a constraint violation
-// as the step reports it (sqlexec.Step.Violation).
-func mark(steps []sqlexec.Step, failed int, err error) error {
+// as that step's outcome: a COMMIT the batch sent as commitOutcome says,
+// with the database's commitUnknown, so one in flight as the connection was
+// lost is quarry.ErrCommitUnknown, and any other step, or a COMMIT pgx
+// refused before sending the batch (pgx.ErrPreprocessingBatch), as classify
+// does, a constraint violation as the step reports it
+// (sqlexec.Step.Violation).
+func mark(steps []sqlexec.Step, failed int, err error, commitUnknown []string) error {
 	_, unsent := errors.AsType[pgx.ErrPreprocessingBatch](err)
 	if failed < len(steps) && steps[failed].Name == core.StageCommit && !unsent {
-		err = commitOutcome(err)
+		err = commitOutcome(err, commitUnknown)
 		return err
 	}
 	err = classify(err)

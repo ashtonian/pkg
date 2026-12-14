@@ -77,7 +77,7 @@ The other write routes read their body as the update route does, bounded by the 
 - **Delete**, `DELETE /api/devices/{id}` or the batch's `id[]`: `devices.Delete(ctx, target, scope)`, which stamps the deleted column on a resource that declares `DeletedColumn` and removes the rows otherwise, with their pairs.
 - **Restore**, `POST /api/devices/{id}/restore`: `devices.Restore(ctx, quarry.ByKey(key), scope)`, which clears the deleted column.
 
-A failed statement is a `*quarry.StatementError` naming the resource's table and the statement (`page`, `owner`, `commit`, …) with the driver's error as its cause. A write's error means nothing it wrote is kept, except `quarry.ErrCommitUnknown`: the `COMMIT` went unanswered and may have been applied, so read before retrying. `quarry.ErrSerialization` is a transaction the database aborted to keep transactions serializable (PostgreSQL's and CockroachDB's `40001`, PostgreSQL's deadlock `40P01`): nothing was kept, and running the whole transaction again may succeed.
+A failed statement is a `*quarry.StatementError` naming the resource's table and the statement (`page`, `owner`, `commit`, …) with the driver's error as its cause. A write's error means nothing it wrote is kept, except `quarry.ErrCommitUnknown`: the `COMMIT`'s outcome is unknown and it may have been applied, so read before retrying ([which commits](writes.md#transactions-run-again)). `quarry.ErrSerialization` is a transaction the database aborted to keep transactions serializable (PostgreSQL's and CockroachDB's `40001`, PostgreSQL's deadlock `40P01`): nothing was kept, and running the whole transaction again may succeed.
 
 ### Another router
 

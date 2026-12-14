@@ -59,7 +59,7 @@ func beginFollowerRead(ctx context.Context, pool *pgxpool.Pool, staleness time.D
 	// The read is the application's, begun without the provider: no
 	// observer is told of its begin, commit or rollback.
 	unobserved := (*backend.Observing)(nil).Request("", core.OperationTransaction)
-	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint})
+	db := pgxconn.NewDB(pool, transportConfig())
 	tx, err := db.BeginTx(ctx, unobserved, pgx.TxOptions{BeginQuery: begin})
 	if err != nil {
 		err = fmt.Errorf("quarrycrdb: follower read: %w", err)

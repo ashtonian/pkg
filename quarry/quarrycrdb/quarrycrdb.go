@@ -53,6 +53,20 @@ const Name = "cockroachdb"
 // savepoint names the savepoint a write takes in a caller's transaction.
 const savepoint = "quarrycrdb_update"
 
+// queryCanceled is the SQLSTATE (57014) with which CockroachDB answers a
+// statement its statement_timeout or transaction_timeout cut short. It
+// times a COMMIT as it does any statement and answers 57014 whether or not
+// the commit took, so a COMMIT's 57014 leaves its outcome unknown.
+const queryCanceled = "57014"
+
+// transportConfig is what every pgx handle of the provider's shares
+// (pgxconn.Config): its name, the savepoint a write takes, and the
+// SQLSTATEs that leave a COMMIT's outcome unknown on CockroachDB.
+func transportConfig() pgxconn.Config {
+	cfg := pgxconn.Config{Provider: Name, Savepoint: savepoint, CommitUnknown: []string{queryCanceled}}
+	return cfg
+}
+
 // DefaultMaxAttempts is the most times the provider runs a transaction of
 // its own when it is given no retry policy (Retries): CockroachDB aborts a
 // SERIALIZABLE transaction that conflicts with another as a matter of
@@ -239,7 +253,11 @@ func newBackend(ctx context.Context, pool *pgxpool.Pool, opts []Option) (backend
 	if err != nil {
 		return backend.Provider{}, err
 	}
-	db := pgxconn.NewDB(pool, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: pgxconn.Retrying("quarrycrdb", cfg.retry), CatalogTimeout: cfg.catalog, SkipConstraints: cfg.skipConstraints})
+	dbConfig := transportConfig()
+	dbConfig.Retry = pgxconn.Retrying("quarrycrdb", cfg.retry)
+	dbConfig.CatalogTimeout = cfg.catalog
+	dbConfig.SkipConstraints = cfg.skipConstraints
+	db := pgxconn.NewDB(pool, dbConfig)
 	sqlConfig := sqlexec.Config{
 		Name: Name, Dialect: cfg.dialect, DB: db, Settle: cfg.settle, Observer: cfg.observer, Catalog: db,
 	}
@@ -268,7 +286,9 @@ func openReader(ctx context.Context, cfg config) (pgxconn.DB, error) {
 	if err != nil {
 		return pgxconn.DB{}, err
 	}
-	reader := pgxconn.NewDB(cfg.reader, pgxconn.Config{Provider: Name, Savepoint: savepoint, Retry: pgxconn.Retrying("quarrycrdb", cfg.retry)})
+	readerConfig := transportConfig()
+	readerConfig.Retry = pgxconn.Retrying("quarrycrdb", cfg.retry)
+	reader := pgxconn.NewDB(cfg.reader, readerConfig)
 	return reader, nil
 }
 
@@ -293,7 +313,7 @@ func onlyCockroachDB(name, product string) error {
 // statement, the savepoint recovers tx, which stays usable. Commit or roll
 // back tx itself, or through the returned Tx.
 func Tx(tx pgx.Tx) *quarry.Tx {
-	joinable := sqlexec.NewTx(pgxconn.NewTx(tx, savepoint))
+	joinable := sqlexec.NewTx(pgxconn.NewTx(tx, transportConfig()))
 	wrapped := quarry.NewTx(backend.Transaction{Provider: Name, Tx: joinable})
 	return wrapped
 }

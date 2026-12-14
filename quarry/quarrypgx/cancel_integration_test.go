@@ -392,6 +392,50 @@ func TestUpdate_DeadlineInAPolicySubquery(t *testing.T) {
 	assert.Equal(t, []string{"after"}, labels(t, c, "a", c.tenantA))
 }
 
+// A COMMIT cancelled while its deferred triggers run fails with 57014,
+// and PostgreSQL rolls the transaction back before it commits: the
+// caller's transaction gets that refusal as it is, not
+// quarry.ErrCommitUnknown, and the update is not kept.
+func TestTx_CommitCancelledInADeferredTriggerIsRefused(t *testing.T) {
+	c := newCatalog(t)
+	ctx := testContext(t)
+	o := c.observed(t, 1)
+	for _, stmt := range []string{
+		`CREATE FUNCTION sleep_at_commit() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN
+				PERFORM pg_sleep(3600);
+				RETURN NULL;
+			END $$`,
+		`CREATE CONSTRAINT TRIGGER sleep_at_commit AFTER UPDATE ON products DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION sleep_at_commit()`,
+	} {
+		_, err := c.pool.Exec(ctx, stmt)
+		require.NoError(t, err, stmt)
+	}
+	appTx, err := o.pool.Begin(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = appTx.Rollback(context.WithoutCancel(ctx)) })
+	tx := quarrypgx.Tx(appTx)
+	scoped, err := o.products.In(tx)
+	require.NoError(t, err)
+	_, err = scoped.Update(ctx, mergePatch(t, o.products, `{"name":"renamed"}`), quarry.ByID(c.ids["a"]), c.scopeA)
+	require.NoError(t, err)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- tx.Commit(ctx)
+	}()
+	sleeping := o.await(t, ctx, c, "wait_event = 'PgSleep'", 1)
+	var cancelled bool
+	require.NoError(t, c.pool.QueryRow(ctx, `SELECT pg_cancel_backend($1)`, sleeping[0]).Scan(&cancelled))
+	require.True(t, cancelled)
+	err = result(t, ctx, done)
+	require.NotErrorIs(t, err, quarry.ErrCommitUnknown)
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	require.True(t, ok, "the database's error is under the commit's: %v", err)
+	assert.Equal(t, "57014", pgErr.Code)
+	assert.Equal(t, "a", c.name(t, ctx, "a"), "the update is not kept")
+}
+
 // A transaction the provider began settles past its caller's cancellation,
 // as a write's own transaction does: Commit and Rollback under a context
 // that has ended still send their COMMIT and ROLLBACK, so the handler's
