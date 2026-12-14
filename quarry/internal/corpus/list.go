@@ -3,11 +3,9 @@
 package corpus
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"iter"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -29,8 +27,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
-// governedTables are the fixture's tables, each with its rows: the Go
-// store's (governedMemory) and the databases'.
+// governedTables are the fixture's tables, each with its rows.
 func governedTables() []govTable {
 	text := func(name string) sqlColumn {
 		text := column[string](name).required()
@@ -97,17 +94,6 @@ func loadGoverned(t *testing.T, b sqlBackend) *quarry.Resource[quarrytest.GovDoc
 func governedLists(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		runGovernedLists(t, b, loadGoverned(t, b))
-	})
-}
-
-// A backend holding rows in memory lists each case as each backend does.
-func governedListsMemory(t *testing.T, engine Engine) {
-	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		r := loadGoverned(t, b)
-		runGovernedMemory(t, r, func(t *testing.T, filterJSON string) governedResult {
-			sqlResult := listGoverned(t, b, r, filterJSON, quarry.Scope{Governance: quarrytest.GovernanceA()})
-			return sqlResult
-		})
 	})
 }
 
@@ -261,213 +247,6 @@ func facetsOfIncludes(ids []string, includes map[string]map[string][]string, rel
 		}
 	}
 	return out
-}
-
-// runGovernedMemory lists each case of r as a backend holding rows in
-// memory does: the composed policy selects the rows, and each tenant's rows are
-// filtered and included with the relations resolved for that tenant.
-func runGovernedMemory(t *testing.T, r *quarry.Resource[quarrytest.GovDocument], sqlResult func(t *testing.T, filterJSON string) governedResult) {
-	t.Helper()
-	store := governedMemory{}
-	for _, tb := range governedTables() {
-		for _, row := range tb.rows {
-			m := map[string]any{}
-			for i, c := range tb.columns {
-				m[c.name] = row[i]
-			}
-			store[tb.name] = append(store[tb.name], m)
-		}
-	}
-	for _, tc := range governedCases() {
-		t.Run(tc.name, func(t *testing.T) {
-			got := store.list(t, r, tc.filter, quarrytest.GovernanceA())
-			assert.Equal(t, tc.want, got.ids)
-			want := sqlResult(t, tc.filter)
-			assert.Equal(t, want.ids, got.ids)
-			assert.Equal(t, want.includes, got.includes)
-		})
-	}
-}
-
-// governedMemory is a store holding each table's rows by bare column.
-type governedMemory map[string][]map[string]any
-
-func (m governedMemory) list(t *testing.T, r *quarry.Resource[quarrytest.GovDocument], filterJSON string, governance *filter.PolicyConstraints) governedResult {
-	t.Helper()
-	ctx := context.Background()
-	req, err := r.ParseListInput(quarry.ListInput{Filter: filterJSON})
-	require.NoError(t, err)
-	schema := r.FilterSchema()
-	policy, err := filter.ApplyPolicyConstraints(schema, nil, filter.ComposeConstraints(
-		filter.RepositoryScope{TenantColumn: r.TenantColumnName(), DeleteColumn: r.DeletedColumnName()}, governance, nil))
-	require.NoError(t, err)
-
-	byTenant := map[string][]map[string]any{}
-	for _, row := range m[r.Table()] {
-		table := r.Table()
-		if m.selects(t, policy, table, row) {
-			tenant, ok := row[r.TenantColumnName()].(string)
-			require.True(t, ok)
-			byTenant[tenant] = append(byTenant[tenant], row)
-		}
-	}
-	res := governedResult{includes: map[string]map[string][]string{}}
-	for _, tenant := range slices.Sorted(maps.Keys(byTenant)) {
-		f := req.Filter()
-		if f != nil {
-			f, err = filter.ResolveMemberships(ctx, f, m, filter.ResolveRelationScope(filter.RelationScope{Tenant: tenant}))
-			require.NoError(t, err)
-		}
-		var keys []core.Key
-		for _, row := range byTenant[tenant] {
-			matched := f == nil || m.selects(t, f.AST(), r.Table(), row)
-			if matched {
-				id, ok := row["id"].(string)
-				require.True(t, ok)
-				res.ids = append(res.ids, id)
-				keys = append(keys, core.Key{id})
-			}
-		}
-		for _, name := range governedIncludes() {
-			rows, err := filter.ResolveInclude(ctx, schema.Fields[name], keys, m, filter.WithIncludeRelationScope(filter.RelationScope{Tenant: tenant}))
-			require.NoError(t, err)
-			if len(rows.IDs) == 0 {
-				continue
-			}
-			if res.includes[name] == nil {
-				res.includes[name] = map[string][]string{}
-			}
-			maps.Copy(res.includes[name], rows.IDs)
-		}
-	}
-	slices.Sort(res.ids)
-	return res
-}
-
-func (m governedMemory) selects(t *testing.T, ast *filter.FilterAST, table string, row map[string]any) bool {
-	t.Helper()
-	if ast == nil || ast.Root == nil {
-		return true
-	}
-	truth, err := filter.Evaluate(ast.Root, governedRow(table, row))
-	require.NoError(t, err)
-	selects := truth == filter.True
-	return selects
-}
-
-// governedRow reads a table's row by its qualified columns (table.column).
-func governedRow(table string, row map[string]any) filter.ColumnRow {
-	columnRow := func(column filter.ColumnRef) (any, bool) {
-		if column.Table != table {
-			return nil, false
-		}
-		v, ok := row[column.Column]
-		return v, ok
-	}
-	return columnRow
-}
-
-func (m governedMemory) selected(l *filter.Lookup) ([]map[string]any, error) {
-	rows, ok := m[l.Table]
-	if !ok {
-		err := fmt.Errorf("no table %q", l.Table)
-		return nil, err
-	}
-	var out []map[string]any
-	for _, row := range rows {
-		ok, err := filter.MatchLookupRow(l.Where, func(name string) (any, bool) {
-			v, ok := row[name]
-			return v, ok
-		})
-		if err != nil {
-			return nil, err
-		}
-		matched := ok && l.Filter != nil && l.Filter.AST() != nil && l.Filter.AST().Root != nil
-		if matched {
-			truth, err := filter.Evaluate(l.Filter.AST().Root, governedRow(l.Table, row))
-			if err != nil {
-				return nil, err
-			}
-			ok = truth == filter.True
-		}
-		if ok {
-			out = append(out, row)
-		}
-	}
-	return out, nil
-}
-
-func (m governedMemory) LookupValues(_ context.Context, l *filter.Lookup) ([]any, error) {
-	rows, err := m.selected(l)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]any, len(rows))
-	for i, row := range rows {
-		out[i], err = governedProject(l.Table, row, lookupColumns(l))
-		if err != nil {
-			return nil, err
-		}
-	}
-	return out, nil
-}
-
-func (m governedMemory) LookupFilteredValues(ctx context.Context, l *filter.Lookup) ([]any, error) {
-	filteredValues, err := m.LookupValues(ctx, l)
-	return filteredValues, err
-}
-
-func (m governedMemory) LookupPairs(_ context.Context, l *filter.Lookup, owner []string) (iter.Seq2[filter.IncludePair, error], error) {
-	rows, err := m.selected(l)
-	if err != nil {
-		return nil, err
-	}
-	pairs := func(yield func(filter.IncludePair, error) bool) {
-		for _, row := range rows {
-			o, err := governedProject(l.Table, row, owner)
-			if err != nil {
-				yield(filter.IncludePair{}, err)
-				return
-			}
-			target, err := governedProject(l.Table, row, lookupColumns(l))
-			if err != nil {
-				yield(filter.IncludePair{}, err)
-				return
-			}
-			if !yield(filter.IncludePair{Owner: o, Target: target}, nil) {
-				return
-			}
-		}
-	}
-	return pairs, nil
-}
-
-// lookupColumns are the columns l projects.
-func lookupColumns(l *filter.Lookup) []string {
-	if l.ProjectKey != nil {
-		return l.ProjectKey
-	}
-	columns := []string{l.Project}
-	return columns
-}
-
-// governedProject is a row's value of its one column, or a core.Key of a
-// value per column for several, as a lookup answers a projection.
-func governedProject(table string, row map[string]any, columns []string) (any, error) {
-	key := make(core.Key, len(columns))
-	for i, c := range columns {
-		v, ok := row[c]
-		if !ok {
-			err := fmt.Errorf("table %s has no column %q", table, c)
-			return nil, err
-		}
-		key[i] = v
-	}
-	if len(key) == 1 {
-		project := key[0]
-		return project, nil
-	}
-	return key, nil
 }
 
 // Tenant columns of two types in one graph, both holding a UUID: a

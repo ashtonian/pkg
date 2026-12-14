@@ -168,26 +168,9 @@ func (b *SQLBuilder) lookupCondSQL(s *buildState, c *LookupCond, lookupTable str
 			return "", err
 		}
 		return sql, nil
-	case LookupOpNotNull:
-		condSQL := q(c.Column) + " IS NOT NULL"
-		return condSQL, nil
 	case LookupOpMember, LookupOpKeyMember:
 		condSQL, err := b.lookupMemberSQL(s, c, lookupTable, q)
 		return condSQL, err
-	case LookupOpKeyIn:
-		if len(c.Keys) == 0 {
-			return "1=0", nil
-		}
-		types, keys, err := lookupKeys(c)
-		if err != nil {
-			return "", err
-		}
-		sql, err := b.dialect.keyIn(lookupTable, q, c.Columns, types, keys, true, bind)
-		if err != nil {
-			err = lookupRenderFailed(fmt.Sprintf("lookup key (%s)", strings.Join(c.Columns, ", ")), err)
-			return "", err
-		}
-		return sql, nil
 	}
 	condSQL := q(c.Column) + " IS NULL"
 	return condSQL, nil
@@ -232,35 +215,6 @@ func (b *SQLBuilder) lookupMemberSQL(s *buildState, c *LookupCond, table string,
 	}
 	memberSQL := "(" + strings.Join(operands, ", ") + ") IN " + sub
 	return memberSQL, nil
-}
-
-// lookupKeys are a WhereKeyIn's types and keys as the set Dialect.KeyIn
-// binds: its Types, or else each column typed by its values' Go type as
-// WhereIn's (lookupSet), each value in its type's canonical form.
-func lookupKeys(c *LookupCond) ([]core.TypeInfo, []core.Key, error) {
-	if c.Types != nil {
-		return c.Types, c.Keys, nil
-	}
-	types := make([]core.TypeInfo, len(c.Columns))
-	keys := make([]core.Key, len(c.Keys))
-	for i := range keys {
-		keys[i] = make(core.Key, len(c.Columns))
-	}
-	values := make([]any, len(c.Keys))
-	for j, column := range c.Columns {
-		for i, k := range c.Keys {
-			values[i] = k[j]
-		}
-		field, members, err := lookupSet(&LookupCond{Column: column, Values: values}, "")
-		if err != nil {
-			return nil, nil, err
-		}
-		types[j] = core.TypeInfo{Type: field.DataType}
-		for i, m := range members {
-			keys[i][j] = m
-		}
-	}
-	return types, keys, nil
 }
 
 // lookupSet is a WhereIn list as the set `$in` binds: its column, read as
@@ -328,12 +282,4 @@ func lookupSet(c *LookupCond, expr string) (*FieldSchema, []any, error) {
 func lookupColumn(name, expr string, typ core.FieldType) *FieldSchema {
 	field := &FieldSchema{ExternalName: name, Column: name, Expr: expr, DataType: typ}
 	return field
-}
-
-// isLookupDecimal reports a stored lookup value (lookupStored) whose Go
-// type is a decimal (core.TypeOf): the column it is compared with is read
-// as a decimal and compared by value, so a stored "1.50" equals 1.5.
-func isLookupDecimal(stored any) bool {
-	ok := stored != nil && core.TypeOf(reflect.TypeOf(stored)).Type == core.FieldTypeDecimal
-	return ok
 }

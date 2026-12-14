@@ -84,9 +84,10 @@ func BenchmarkKeysetWalk(b *testing.B) {
 	for _, w := range keysetWalks(rows) {
 		page := make([]any, rows)
 		cursor := w.values[rows/2]
+		keyType := core.TypeInfo{Type: w.key.DataType}
 		b.Run(w.name, func(b *testing.B) {
 			compare := func(x, y any) int {
-				c, err := filter.CompareKeyValues(w.key, x, y)
+				c, err := core.CompareCanonical(keyType, x, y)
 				if err != nil {
 					b.Fatal(err)
 				}

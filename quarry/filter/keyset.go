@@ -241,34 +241,16 @@ func cursorTextValue(v encoding.TextMarshaler) (any, error) {
 	return s, nil
 }
 
-// CompareKeyValues orders two key values (KeyValue) of key k in the
-// keyset's order, its type's one order (core.CompareCanonical): NULL
-// greatest, numbers and decimals exactly, timestamps by instant, strings
-// by code point, false before true. Direction is not applied. Two values
-// k's type cannot compare are an error, never ordered by their text.
-func CompareKeyValues(k CursorKey, a, b any) (int, error) {
-	keyValues, err := compareKeyValues(k.Name, k.valueType(), a, b)
-	return keyValues, err
-}
-
-func compareKeyValues(name string, t core.TypeInfo, a, b any) (int, error) {
-	c, err := core.CompareCanonical(t, a, b)
-	if err != nil {
-		err = fmt.Errorf("comparing values of key %q: %w", name, err)
-		return 0, err
-	}
-	return c, nil
-}
-
 // KeyValueOrder is one key's values compiled once: where a row holds the
 // key's value, its column or a path's member, in which type, and whether
 // it is a scalar's or a codec's are resolved as it is made, so a row's
 // value is read straight into the core.Scalar it compares as (Read) and
-// ordered by core.CompareScalars, as CompareKeyValues orders the values
-// they hold: NULL greatest, numbers and decimals exactly, a float's NaN
-// after every number, text types by their canonical text's code points,
-// false before true. Cursors, a memory store's walk and its key seeks read
-// keys through it alike. A KeyValueOrder is safe for concurrent use.
+// ordered by core.CompareScalars in the keyset's order, its type's one
+// order (core.CompareCanonical): NULL greatest, numbers and decimals
+// exactly, a float's NaN after every number, text types by their canonical
+// text's code points, false before true. Cursors, a memory store's walk
+// and its key seeks read keys through it alike. A KeyValueOrder is safe
+// for concurrent use.
 type KeyValueOrder struct {
 	key CursorKey
 	// t is the type of the key's values (CursorKey.valueType).
@@ -310,9 +292,6 @@ func (v SortValue) Null() bool {
 	null := v.s == (core.Scalar{})
 	return null
 }
-
-// Scalar is the core.Scalar v holds, the zero Scalar for NULL.
-func (v SortValue) Scalar() core.Scalar { return v.s }
 
 // Value is v as a cursor carries it, the value Token mints and
 // ValidateCursor accepts: v's Scalar boxed in the key's value type
@@ -423,10 +402,9 @@ func cursorValueError(k CursorKey, err error) error {
 	return err
 }
 
-// Compare orders a and b, two values o read, as CompareKeyValues orders
-// the values they hold: NULL after every value. Two values no order
-// compares, a codec's number and text, are an error, never ordered by
-// their text.
+// Compare orders a and b, two values o read, in the keyset's order: NULL
+// after every value. Two values no order compares, a codec's number and
+// text, are an error, never ordered by their text.
 func (o *KeyValueOrder) Compare(a, b SortValue) (int, error) {
 	an, bn := a.Null(), b.Null()
 	switch {

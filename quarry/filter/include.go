@@ -90,7 +90,7 @@ func (p *Page[T]) SetExpanded(field string, rows map[string]any) {
 	p.Expanded[field] = rows
 }
 
-// IncludeQueryOption configures BuildIncludeQuery and ResolveInclude.
+// IncludeQueryOption configures BuildIncludeQuery.
 type IncludeQueryOption func(*includeQueryConfig)
 
 type includeQueryConfig struct {
@@ -105,8 +105,6 @@ type includeQueryConfig struct {
 // WithIncludeRelationScope scopes the related rows the include reads
 // (RelationScope). A RowTenant is a column of the owner's table, which the
 // read joins on the relation's owner key: it needs WithIncludeOwner.
-// ResolveInclude refuses a RowTenant: resolve each tenant's owners with
-// its Tenant.
 func WithIncludeRelationScope(s RelationScope) IncludeQueryOption {
 	includeQueryOption := func(c *includeQueryConfig) { c.scope, c.related = s.tenancy(), s.policies() }
 	return includeQueryOption
@@ -571,7 +569,7 @@ type ownerPairs struct {
 // beside, where its text is not the operand's, the text an include names it
 // by; either way it orders as an include orders it, by a column of its own
 // where its projection does not order as the key does (KeyOrder), so the
-// cap keeps the keys ResolveInclude keeps.
+// cap keeps the first keys in the include's order.
 func newOwnerPairs(field *FieldSchema, dialect Dialect, cfg *includeQueryConfig, s *buildState, operands bool) (ownerPairs, error) {
 	targets := includeColumns(targetColumn, len(field.Relation.TargetColumns))
 	names := newPairAliases(dialect, field, cfg.owner)

@@ -102,15 +102,16 @@ func runCanonicalOrderSQL(t *testing.T, db *sql.DB, d filter.Dialect, cases []or
 			// resource reads it mints a cursor the next request accepts,
 			// holding the value the database holds.
 			key := filter.CursorKey{Name: "v", Table: table, Column: "v", DataType: c.Type.Type, NumberKind: c.Type.NumberKind, Nullable: true, Direction: filter.SortAsc}
+			keyType := core.TypeInfo{Type: key.DataType, NumberKind: key.NumberKind}
 			for id, raw := range scannedValues(t, db, "SELECT id, "+d.ReadColumn(column, readType(c.Type))+" FROM "+table+" WHERE v IS NOT NULL") {
 				if !c.Keyed() {
-					got, err := filter.CompareKeyValues(key, raw, held[id])
+					got, err := core.CompareCanonical(keyType, raw, held[id])
 					require.NoError(t, err, "%#v", raw)
 					assert.Zero(t, got, "%#v read back as stored", raw)
 					continue
 				}
 				resumed := quarrytest.ResumeKeyValue(t, key, raw)
-				got, err := filter.CompareKeyValues(key, resumed, held[id])
+				got, err := core.CompareCanonical(keyType, resumed, held[id])
 				require.NoError(t, err, "%#v resumed as %#v", raw, resumed)
 				assert.Zero(t, got, "%#v resumed as %#v", raw, resumed)
 			}

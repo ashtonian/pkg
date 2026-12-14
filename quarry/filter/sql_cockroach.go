@@ -258,6 +258,8 @@ type postgresFamily interface {
 	// re-renders a member's text as the column would not keep it
 	// (pgInsertRows).
 	keepsText(table, column string) (bool, error)
+	// keyIn is KeyIn with each column read as read renders it (pgKeyIn).
+	keyIn(table string, read func(column string) string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error)
 }
 
 func (d CockroachDialect) containmentMaxValues() int {

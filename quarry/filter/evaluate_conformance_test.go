@@ -4,7 +4,6 @@ package filter_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -125,9 +124,7 @@ func TestEvaluateArrayConformance(t *testing.T) {
 			return r.ID, columnRow
 		}))
 	})
-	// An array column held as its JSON text, as SQLite holds one, and as
-	// the Document a store that evaluates in Go reads the text into
-	// (DecodeArray).
+	// An array column held as its JSON text, as SQLite holds one.
 	t.Run("JSON text", func(t *testing.T) {
 		filtertest.RunArrays(t, schema, evaluateOver(filtertest.ArrayRecords(), func(r filtertest.ArrayRecord) (string, filter.Row) {
 			columnRow := byColumn(map[string]any{"id": r.ID, "doc": r.Doc,
@@ -136,21 +133,13 @@ func TestEvaluateArrayConformance(t *testing.T) {
 			return r.ID, columnRow
 		}))
 	})
-	t.Run("decoded arrays", func(t *testing.T) {
-		filtertest.RunArrays(t, schema, evaluateOver(filtertest.ArrayRecords(), func(r filtertest.ArrayRecord) (string, filter.Row) {
-			columnRow := byColumn(map[string]any{"id": r.ID, "doc": parsedDocument(t, r.Doc),
-				"labels": decodedArray(t, schema, "labels", r.Labels), "scores": decodedArray(t, schema, "scores", r.Scores),
-				"weights": decodedArray(t, schema, "weights", r.Weights), "lines": parsedDocument(t, r.Lines)})
-			return r.ID, columnRow
-		}))
-	})
 }
 
-// A backend with its own evaluator of `$some` / `$none`, following
-// DocumentElements' contract, selects the rows Evaluate and the SQL
-// dialects select: a scalar element, even a string holding an object's
+// A backend with its own evaluator of `$some` / `$none`, testing each
+// element's condition through ElementRow, selects the rows Evaluate and the
+// SQL dialects select: a scalar element, even a string holding an object's
 // JSON text, has no members.
-func TestDocumentElementsConformance(t *testing.T) {
+func TestElementRowConformance(t *testing.T) {
 	schema, err := filtertest.ArraySchema()
 	require.NoError(t, err)
 	records := filtertest.ArrayRecords()
@@ -171,10 +160,9 @@ func TestDocumentElementsConformance(t *testing.T) {
 }
 
 // ownElements evaluates `$some` / `$none` and the logic above them itself,
-// as DocumentElements documents for a backend with its own evaluator, and
-// hands every other condition to filter.Evaluate, as it does a malformed
-// logical node, which Evaluate refuses. stored reads a column as the store
-// holds it.
+// testing each element's condition on its ElementRow, and hands every other
+// condition to filter.Evaluate, as it does a malformed logical node, which
+// Evaluate refuses. stored reads a column as the store holds it.
 type ownElements struct{ stored filter.ColumnRow }
 
 func (o ownElements) eval(n *filter.FilterNode, row filter.Row) (filter.Truth, error) {
@@ -234,7 +222,7 @@ func (o ownElements) eval(n *filter.FilterNode, row filter.Row) (filter.Truth, e
 }
 
 // elements are the elements a `$some` / `$none` on f tests: a JSON array
-// document's decoded from its stored column by DocumentElements, a scalar
+// document's decoded from its stored column (documentElements), a scalar
 // array's as row reads them.
 func (o ownElements) elements(f *filter.FieldSchema, row filter.Row) ([]any, error) {
 	if f.Elements != nil {
@@ -244,7 +232,7 @@ func (o ownElements) elements(f *filter.FieldSchema, row filter.Row) ([]any, err
 			err := fmt.Errorf("field %s: no column %s", f.ExternalName, column)
 			return nil, err
 		}
-		elements, err := filter.DocumentElements(doc)
+		elements, err := documentElements(doc)
 		return elements, err
 	}
 	v, present, err := row.Value(f)
@@ -259,26 +247,34 @@ func (o ownElements) elements(f *filter.FieldSchema, row filter.Row) ([]any, err
 	return elems, nil
 }
 
+// documentElements is doc, a JSON array document's stored text, decoded
+// to its elements as encoding/json decodes them, numbers as json.Number;
+// none for NULL or a document that is not an array.
+func documentElements(doc any) ([]any, error) {
+	raw, ok := doc.(json.RawMessage)
+	if !ok {
+		err := fmt.Errorf("document %T: want json.RawMessage", doc)
+		return nil, err
+	}
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var root any
+	err := dec.Decode(&root)
+	if err != nil {
+		return nil, err
+	}
+	elements, _ := root.([]any)
+	return elements, nil
+}
+
 func truthOf(b bool) filter.Truth {
 	if b {
 		return filter.True
 	}
 	return filter.False
-}
-
-func TestEvaluateMembershipConformance(t *testing.T) {
-	eval := evaluateOver(filtertest.Records(), func(r filtertest.Record) (string, filter.Row) {
-		row := structRow(r)
-		return r.ID, row
-	})
-	filtertest.RunMembership(t, func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
-		resolved, err := filter.ResolveMemberships(context.Background(), f, filtertest.Lookups())
-		if err != nil {
-			return nil, err
-		}
-		backend, err := eval(t, resolved)
-		return backend, err
-	})
 }
 
 func TestEvaluatePolicyConformance(t *testing.T) {
@@ -298,11 +294,7 @@ func TestEvaluatePolicyConformance(t *testing.T) {
 		if ast == nil {
 			ast = &filter.FilterAST{}
 		}
-		resolved, err := filter.ResolveMemberships(context.Background(), filter.NewParsedFilter(ast), filtertest.Lookups())
-		if err != nil {
-			return nil, err
-		}
-		backend, err := eval(t, resolved)
+		backend, err := eval(t, filter.NewParsedFilter(ast))
 		return backend, err
 	})
 }
@@ -417,7 +409,6 @@ func parsedDocument(t *testing.T, v any) any {
 	return doc
 }
 
-// decodedJSON is v as generic JSON (numbers as json.Number), nil for null.
 // storedText is v, a value of schema's field, in the form a row stores it
 // (core.StorageValue): an array as its JSON text.
 func storedText(t *testing.T, schema *filter.ResourceSchema, field string, v any) any {
@@ -430,23 +421,7 @@ func storedText(t *testing.T, schema *filter.ResourceSchema, field string, v any
 	return stored
 }
 
-// decodedArray is v, a value of schema's array field, as a store that
-// evaluates in Go holds it: its stored text read once
-// (filter.DecodeArray). NULL is nil.
-func decodedArray(t *testing.T, schema *filter.ResourceSchema, field string, v any) any {
-	t.Helper()
-	text, isText := storedText(t, schema, field, v).(string)
-	if !isText {
-		return nil
-	}
-	doc, err := filter.DecodeArray(schema.Fields[field], text)
-	if err != nil {
-		t.Fatalf("decode %s %s: %v", field, text, err)
-	}
-	array := &doc
-	return array
-}
-
+// decodedJSON is v as generic JSON (numbers as json.Number), nil for null.
 func decodedJSON(t *testing.T, v any) any {
 	b, err := json.Marshal(v)
 	if err != nil {

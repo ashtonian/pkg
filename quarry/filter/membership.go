@@ -12,29 +12,23 @@ import (
 // Lookup is the set a membership constraint tests a row's field against: the
 // Project column (or ProjectKey columns) of the rows of Table that Where
 // selects. SQL backends compile it to
-// `field IN (SELECT project FROM table WHERE …)`; a
-// backend that holds rows in memory resolves it once per request with
-// ResolveMemberships. Identifiers are quoted, so they match names as created:
-// Table is a table or view, optionally schema-qualified; Project and every
-// condition column are plain column names.
+// `field IN (SELECT project FROM table WHERE …)`. Identifiers are quoted, so
+// they match names as created: Table is a table or view, optionally
+// schema-qualified; Project and every condition column are plain column
+// names.
 type Lookup struct {
 	Table   string
 	Project string
 	// ProjectKey, in place of Project, projects a key of several columns:
 	// each value the lookup answers is a core.Key of a value per column, in
 	// ProjectKey's order, a NULL column's value nil. A membership tests
-	// one field, so only WhereKeyMember tests such a lookup in SQL;
-	// ResolveMemberships asks one of a store to resolve a relation that
-	// correlates keys of several columns.
+	// one field, so only WhereKeyMember tests such a lookup.
 	ProjectKey []string
 	// Where selects the lookup rows; nil selects every row.
 	Where *LookupCond
 	// Filter further selects the lookup rows by a filter over the lookup
-	// table's own schema: a relation's target filter, its tenancy, soft
-	// deletion and policy composed in. SQL renders it in the
-	// subquery's WHERE; ResolveMemberships sends a lookup with a Filter
-	// only to a RelationLookup, so a store that cannot evaluate it refuses
-	// the request instead of ignoring it.
+	// table's own schema, one that holds no relation predicate. SQL renders
+	// it in the subquery's WHERE.
 	Filter *ParsedFilter
 }
 
@@ -49,18 +43,11 @@ const (
 	LookupOpIn LookupOp = "in"
 	// LookupOpNull selects rows whose column is NULL.
 	LookupOpNull LookupOp = "null"
-	// LookupOpNotNull selects rows whose column is not NULL.
-	LookupOpNotNull LookupOp = "not_null"
 	// LookupOpMember selects rows whose column is among the values Lookup
-	// projects. ResolveMemberships answers the inner lookup first, so a
-	// store sees LookupOpIn in its place.
+	// projects.
 	LookupOpMember LookupOp = "member"
-	// LookupOpKeyIn selects rows whose Columns, together, equal one of Keys,
-	// each a value per column in Columns' order; no keys select no row.
-	LookupOpKeyIn LookupOp = "key_in"
 	// LookupOpKeyMember selects rows whose Columns, together, are among the
-	// keys Lookup projects (Lookup.ProjectKey). ResolveMemberships answers
-	// the inner lookup first, so a store sees LookupOpKeyIn in its place.
+	// keys Lookup projects (Lookup.ProjectKey).
 	LookupOpKeyMember LookupOp = "key_member"
 )
 
@@ -68,36 +55,25 @@ const (
 // or the key of several Columns, or a group of conditions all of which
 // (And) or one of which (Or) hold. It has no negation, so a comparison with
 // a NULL column selects nothing, exactly as in SQL. Build one with WhereEq,
-// WhereIn, WhereNull, WhereNotNull, WhereMember, WhereKeyIn,
-// WhereKeyMember, WhereAll and WhereAny.
+// WhereIn, WhereNull, WhereMember, WhereKeyMember, WhereAll and WhereAny.
 type LookupCond struct {
 	Column  string
-	Columns []string // LookupOpKeyIn, LookupOpKeyMember
+	Columns []string // LookupOpKeyMember
 	Op      LookupOp
-	Value   any        // LookupOpEq
-	Values  []any      // LookupOpIn
-	Keys    []core.Key // LookupOpKeyIn
-	Lookup  *Lookup    // LookupOpMember, LookupOpKeyMember
+	Value   any     // LookupOpEq
+	Values  []any   // LookupOpIn
+	Lookup  *Lookup // LookupOpMember, LookupOpKeyMember
 
 	// Types, when set, types a comparison's column, or each of Columns in
 	// order, as scalars: the column and its values compare as a filter
 	// compares the type, a decimal by value and a timestamp at its
 	// instant, whatever Go types hold them, and a member's column and the
 	// inner lookup's projection likewise. Unset, a comparison takes its
-	// type from its values' Go types and a member compares as stored. A
-	// relation resolved outside SQL types every condition by its columns'
-	// types (core.RelationSchema), so pairs stored under another spelling
-	// relate as in SQL.
+	// type from its values' Go types and a member compares as stored.
 	Types []core.TypeInfo
 
 	And []*LookupCond
 	Or  []*LookupCond
-}
-
-// typed is c with its compared columns typed by types (LookupCond.Types).
-func (c *LookupCond) typed(types []core.TypeInfo) *LookupCond {
-	c.Types = types
-	return c
 }
 
 // WhereEq selects rows whose column equals v.
@@ -118,24 +94,10 @@ func WhereNull(column string) *LookupCond {
 	return whereNull
 }
 
-// WhereNotNull selects rows whose column is not NULL.
-func WhereNotNull(column string) *LookupCond {
-	whereNotNull := &LookupCond{Column: column, Op: LookupOpNotNull}
-	return whereNotNull
-}
-
 // WhereMember selects rows whose column is among the values l projects.
 func WhereMember(column string, l *Lookup) *LookupCond {
 	whereMember := &LookupCond{Column: column, Op: LookupOpMember, Lookup: l}
 	return whereMember
-}
-
-// WhereKeyIn selects rows whose columns, together, equal one of keys, each a
-// value per column in columns' order; no keys select no row. A key of one
-// column is WhereIn's.
-func WhereKeyIn(columns []string, keys ...core.Key) *LookupCond {
-	cond := &LookupCond{Columns: columns, Op: LookupOpKeyIn, Keys: keys}
-	return cond
 }
 
 // WhereKeyMember selects rows whose columns, together, are among the keys l
@@ -194,7 +156,7 @@ func (l *Lookup) validate() error {
 		}
 	}
 	if l.Filter != nil && l.Filter.ast != nil && hasRelation(l.Filter.ast.Root) {
-		err := invalidLookup(fmt.Sprintf("lookup on %s filters by a relation; resolve it first", l.Table))
+		err := invalidLookup(fmt.Sprintf("lookup on %s filters by a relation, which a lookup's filter cannot hold", l.Table))
 		return err
 	}
 	return nil
@@ -298,9 +260,9 @@ func (c *LookupCond) validateTypes() error {
 	}
 	compared := []string{c.Column}
 	switch c.Op {
-	case LookupOpKeyIn, LookupOpKeyMember:
+	case LookupOpKeyMember:
 		compared = c.Columns
-	case LookupOpNull, LookupOpNotNull:
+	case LookupOpNull:
 		err := invalidLookup(fmt.Sprintf("lookup column %q: a NULL test has no type to compare by", c.Column))
 		return err
 	}
@@ -321,10 +283,6 @@ func (c *LookupCond) validateTypes() error {
 	case LookupOpIn:
 		for _, v := range c.Values {
 			values = append(values, []any{v})
-		}
-	case LookupOpKeyIn:
-		for _, k := range c.Keys {
-			values = append(values, k)
 		}
 	}
 	for _, row := range values {
@@ -349,8 +307,8 @@ func (c *LookupCond) validateTypes() error {
 	return nil
 }
 
-// validateKey checks a key condition: its Columns, and its Keys of a NULL-free
-// value per column, or its Lookup projecting as many columns.
+// validateKey checks a key condition: its Columns, and its Lookup
+// projecting as many columns.
 func (c *LookupCond) validateKey() error {
 	if c.Column != "" {
 		err := invalidLookup(fmt.Sprintf("lookup key condition names column %q; a key's columns are its Columns", c.Column))
@@ -360,32 +318,12 @@ func (c *LookupCond) validateKey() error {
 	if err != nil {
 		return err
 	}
-	key := strings.Join(c.Columns, ", ")
-	if c.Op == LookupOpKeyMember {
-		if c.Lookup == nil {
-			err = invalidLookup(fmt.Sprintf("lookup key (%s) is a member of no lookup", key))
-			return err
-		}
-		err = c.Lookup.validateProjecting(len(c.Columns))
+	if c.Lookup == nil {
+		err = invalidLookup(fmt.Sprintf("lookup key (%s) is a member of no lookup", strings.Join(c.Columns, ", ")))
 		return err
 	}
-	for i, k := range c.Keys {
-		if len(k) != len(c.Columns) {
-			err = invalidLookup(fmt.Sprintf("lookup key (%s): key %d has %d values", key, i, len(k)))
-			return err
-		}
-		for j, v := range k {
-			stored, err := lookupStored(c.Columns[j], v)
-			if err != nil {
-				return err
-			}
-			if stored == nil {
-				err = invalidLookup(fmt.Sprintf("lookup key (%s): key %d holds NULL, which equals no row", key, i))
-				return err
-			}
-		}
-	}
-	return nil
+	err = c.Lookup.validateProjecting(len(c.Columns))
+	return err
 }
 
 func (c *LookupCond) validate() error {
@@ -422,7 +360,7 @@ func (c *LookupCond) validate() error {
 	if err != nil {
 		return err
 	}
-	if c.Op == LookupOpKeyIn || c.Op == LookupOpKeyMember {
+	if c.Op == LookupOpKeyMember {
 		err = c.validateKey()
 		return err
 	}
@@ -455,7 +393,7 @@ func (c *LookupCond) validate() error {
 				return err
 			}
 		}
-	case LookupOpNull, LookupOpNotNull:
+	case LookupOpNull:
 	case LookupOpMember:
 		if c.Lookup == nil {
 			invalidLookupErr := invalidLookup(fmt.Sprintf("lookup column %q is a member of no lookup", c.Column))
@@ -468,6 +406,43 @@ func (c *LookupCond) validate() error {
 		return invalidLookupErr
 	}
 	return nil
+}
+
+// lookupStored is a lookup's value as the database holds it
+// (core.StoredValue): a scanned pointer followed, a driver.Valuer read; nil
+// for NULL.
+func lookupStored(column string, v any) (any, error) {
+	stored, null, err := core.StoredValue(v)
+	if err != nil {
+		err = invalidLookup(fmt.Sprintf("lookup column %q: %v", column, err))
+		return nil, err
+	}
+	if null {
+		return nil, nil
+	}
+	return stored, nil
+}
+
+// projectedValue is a stored value (lookupStored) as normalization takes
+// it: a UUID column scans to a UUID type (core.IsUUIDType), and
+// normalization reads UUIDs as text.
+func projectedValue(stored any) any {
+	u, ok := core.UUIDText(stored)
+	if ok {
+		return u
+	}
+	return stored
+}
+
+func hasRelation(n *FilterNode) bool {
+	if n == nil {
+		return false
+	}
+	if n.Field != nil && n.Field.Relation != nil {
+		return true
+	}
+	containsFunc := slices.ContainsFunc(n.Children, hasRelation)
+	return containsFunc
 }
 
 // invalidLookup is a membership lookup that cannot be built or answered.

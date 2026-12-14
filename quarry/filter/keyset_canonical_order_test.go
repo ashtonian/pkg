@@ -17,30 +17,6 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 )
 
-// A keyset orders key values as their type's case orders them, in every
-// spelling, NULL after every value.
-func TestCompareKeyValues_CanonicalOrder(t *testing.T) {
-	for _, c := range ordertest.Cases() {
-		t.Run(c.Name, func(t *testing.T) {
-			key := filter.CursorKey{Name: "v", Column: "v", DataType: c.Type.Type, NumberKind: c.Type.NumberKind}
-			for i, x := range c.Values {
-				for _, a := range x.Spellings {
-					for j, y := range c.Values {
-						for _, b := range y.Spellings {
-							got, err := filter.CompareKeyValues(key, a, b)
-							require.NoError(t, err, "%#v vs %#v", a, b)
-							assert.Equal(t, cmp.Compare(i, j), got, "%#v vs %#v", a, b)
-						}
-					}
-					got, err := filter.CompareKeyValues(key, a, nil)
-					require.NoError(t, err)
-					assert.Equal(t, -1, got, "%#v before NULL", a)
-				}
-			}
-		})
-	}
-}
-
 // nonFiniteCases are a float's and a decimal's values with NaN and the
 // infinities a column may hold, ascending: a float's NaN after +Inf, a
 // decimal's -Infinity first, then Infinity and NaN, as PostgreSQL orders
@@ -59,10 +35,10 @@ func nonFiniteCases() []ordertest.Case {
 	return cases
 }
 
-// A key's values read once order as CompareKeyValues orders them: a
+// A key's values read once order as their type's case orders them: a
 // row's value in every spelling, NaN and the infinities among them, and
 // the value a cursor minted from it resumes with, NULL after every value.
-func TestKeyValueOrder_OrdersAsCompareKeyValues(t *testing.T) {
+func TestKeyValueOrder_CanonicalOrder(t *testing.T) {
 	for _, c := range append(ordertest.Cases(), nonFiniteCases()...) {
 		t.Run(c.Name, func(t *testing.T) {
 			key := filter.CursorKey{Name: "v", Column: "v", DataType: c.Type.Type, NumberKind: c.Type.NumberKind, Nullable: true, Direction: filter.SortAsc}
@@ -103,13 +79,6 @@ func TestKeyValueOrder_OrdersAsCompareKeyValues(t *testing.T) {
 	}
 }
 
-// Values a key's type cannot order are an error, never ordered by their
-// text.
-func TestCompareKeyValues_RefusesWhatItsTypeCannotOrder(t *testing.T) {
-	_, err := filter.CompareKeyValues(filter.CursorKey{Name: "n", DataType: core.FieldTypeInt}, "7", int64(7))
-	require.ErrorContains(t, err, `comparing values of key "n": int values string and int64 are incomparable`)
-}
-
 // Every spelling of a key type's value, the Go values drivers scan a column
 // into among them (a time.Time for a date, a time of day and a timestamp),
 // mints through its key's order a cursor the next request accepts
@@ -118,14 +87,20 @@ func TestCompareKeyValues_RefusesWhatItsTypeCannotOrder(t *testing.T) {
 func TestKeyValueOrder_CursorsRoundTripEverySpelling(t *testing.T) {
 	for _, c := range ordertest.Cases() {
 		if !c.Keyed() {
-			continue // NewKeyValueOrder refuses its key (TestKeyValueOrder_OrdersAsCompareKeyValues)
+			continue // NewKeyValueOrder refuses its key (TestKeyValueOrder_CanonicalOrder)
 		}
 		t.Run(c.Name, func(t *testing.T) {
 			key := filter.CursorKey{Name: "v", Column: "v", DataType: c.Type.Type, NumberKind: c.Type.NumberKind, Nullable: true, Direction: filter.SortAsc}
+			order, err := filter.NewKeyValueOrder(key)
+			require.NoError(t, err)
 			for _, x := range c.Values {
+				listed, err := order.Read(x.Spellings[0])
+				require.NoError(t, err, "%#v", x.Spellings[0])
 				for _, a := range x.Spellings {
 					resumed := quarrytest.ResumeKeyValue(t, key, a)
-					got, err := filter.CompareKeyValues(key, resumed, x.Spellings[0])
+					held, err := order.ReadCursor(resumed)
+					require.NoError(t, err, "%#v resumed as %#v", a, resumed)
+					got, err := order.Compare(held, listed)
 					require.NoError(t, err, "%#v resumed as %#v", a, resumed)
 					assert.Zero(t, got, "%#v resumed as %#v", a, resumed)
 				}

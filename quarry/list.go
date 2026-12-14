@@ -56,10 +56,9 @@ type ListRequest struct {
 // parameters, bounded as one expression; nil filters nothing.
 func (req *ListRequest) Filter() *filter.ParsedFilter { return req.filter }
 
-// WithFilter returns a copy of the request filtered by f instead: its own
-// filter with the memberships resolved (filter.ResolveMemberships), or
-// another filter its resource parsed; nil filters nothing. A filter parsed
-// for another schema is ErrForeign.
+// WithFilter returns a copy of the request filtered by f instead: another
+// filter its resource parsed; nil filters nothing. A filter parsed for
+// another schema is ErrForeign.
 func (req *ListRequest) WithFilter(f *filter.ParsedFilter) (*ListRequest, error) {
 	if f != nil && !f.ParsedFor(req.schema) {
 		err := fmt.Errorf("quarry: %s: list request filter: %w", req.schema.Name, ErrForeign)

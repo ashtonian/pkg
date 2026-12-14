@@ -3,7 +3,6 @@
 package filter_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -19,8 +18,7 @@ type rankedItem struct {
 }
 
 // A pair table the relation tag declares compiles through the one relation
-// builder; an operator beyond key equality builds in SQL and is refused
-// outside it.
+// builder; an operator beyond key equality builds in SQL.
 func TestPairTable_OperatorsBeyondEquality(t *testing.T) {
 	schema, err := filter.GenerateFilterSchema[rankedItem](core.NewSchemaGenerator())
 	require.NoError(t, err)
@@ -32,10 +30,6 @@ func TestPairTable_OperatorsBeyondEquality(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, `EXISTS (SELECT 1 FROM "item_ranks" WHERE "item_ranks"."item_id" = "ranked_items"."id" AND "item_ranks"."rank_id" > $1)`, res.Where)
 	assert.Equal(t, []any{"3"}, res.Args)
-
-	_, err = filter.ResolveMemberships(context.Background(), filter.NewParsedFilter(parsed), noLookup{})
-	require.ErrorIs(t, err, filter.ErrRelationUnresolvable, "the server's backend cannot evaluate what its schema offers")
-	require.ErrorContains(t, err, "relation ranks compares its key with $gt, which only SQL evaluates")
 
 	for filterJSON, want := range map[string]string{
 		`{"ranks":{"$in":[]}}`:      "1=0",
@@ -62,7 +56,7 @@ type pairTag struct {
 
 // A pair table compared by a target key of several columns asks only whether
 // the owner has pairs; a comparison built without the parser, which one
-// value cannot answer, is refused in SQL and outside it alike.
+// value cannot answer, is refused.
 func TestPairTable_KeyOfSeveralColumns(t *testing.T) {
 	schema, err := filter.GenerateFilterSchema[pairTag](core.NewSchemaGenerator())
 	require.NoError(t, err)
@@ -77,10 +71,4 @@ func TestPairTable_KeyOfSeveralColumns(t *testing.T) {
 	compared := &filter.FilterAST{Root: &filter.FilterNode{Field: field, Op: filter.OpEq, Value: "1/a"}}
 	_, err = filter.NewSQLBuilder(schema, filter.PostgresDialect{}).Build(compared)
 	require.ErrorContains(t, err, "relation 'stock' compares a key of several columns, which $eq cannot name; it takes $null")
-	_, err = filter.ResolveMemberships(context.Background(), filter.NewParsedFilter(compared), noLookup{})
-	assert.ErrorContains(t, err, "relation 'stock' compares a key of several columns, which $eq cannot name; it takes $null")
 }
-
-type noLookup struct{}
-
-func (noLookup) LookupValues(context.Context, *filter.Lookup) ([]any, error) { return nil, nil }

@@ -79,8 +79,8 @@
 // [Evaluate] is the reference evaluator: the three-valued [Truth] SQL gives a
 // filter on one [Row], for backends that hold rows in memory. [ColumnRow]
 // reads a row of Go values by column ([ColumnRef]) and [ColumnValue] one
-// value; resolve memberships and relation predicates first with
-// [ResolveMemberships].
+// value. Memberships and relation predicates are SQL's alone: Evaluate
+// holds a membership Unknown and refuses a relation predicate.
 //
 // # ListResult Composition
 //

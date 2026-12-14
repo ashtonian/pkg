@@ -165,7 +165,7 @@ func setMatrix(t *testing.T, engine Engine) {
 	})
 }
 
-// Membership constraints, as subqueries and resolved, over lookup columns
+// Membership constraints, as subqueries, over lookup columns
 // of each backend's types: TEXT, INTEGER and decimal TEXT on SQLite; UUID,
 // BIGINT and NUMERIC on PostgreSQL.
 func membershipMatrix(t *testing.T, engine Engine) {
@@ -197,27 +197,13 @@ func loadRecords(t *testing.T, b sqlBackend) (*sql.DB, *filter.ResourceSchema) {
 	return db, schema
 }
 
-// runMembershipMatrix runs the membership cases twice: compiled to their
-// subqueries, and resolved through filtertest.Lookups first, as a memory
-// backend resolves them. Both must select the same rows.
+// runMembershipMatrix runs the membership cases compiled to their
+// subqueries.
 func runMembershipMatrix(t *testing.T, b sqlBackend) {
 	t.Helper()
 	db, schema := loadRecords(t, b)
 	loadLookupTables(t, b, db)
-	selected := b.filterIDs(t, db, schema)
-	t.Run("subquery", func(t *testing.T) {
-		filtertest.RunMembership(t, selected)
-	})
-	t.Run("resolved", func(t *testing.T) {
-		filtertest.RunMembership(t, func(t *testing.T, f *filter.ParsedFilter) ([]string, error) {
-			resolved, err := filter.ResolveMemberships(t.Context(), f, filtertest.Lookups())
-			if err != nil {
-				return nil, err
-			}
-			backend, err := selected(t, resolved)
-			return backend, err
-		})
-	})
+	filtertest.RunMembership(t, b.filterIDs(t, db, schema))
 }
 
 // runLookupSets runs WhereIn lists of each type a lookup column holds, on

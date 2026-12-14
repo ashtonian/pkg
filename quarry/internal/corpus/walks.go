@@ -184,8 +184,8 @@ type codedItem struct {
 // runCodedWalks stores codedSeeds in a text column of the database's
 // default collation and walks the list by the declared codec, forwards and
 // backwards at every page size, holding each walk to the order the cursor
-// comparator gives the codes (filter.CompareKeyValues): code points, not
-// the collation the column's own ORDER BY follows.
+// comparator gives the codes (core.CompareCanonical): code points, not the
+// collation the column's own ORDER BY follows.
 func runCodedWalks(t *testing.T, b sqlBackend) {
 	// Codes whose code-point order (A B a b z é) is not a collation's
 	// (a A b B é z).
@@ -204,10 +204,10 @@ func runCodedWalks(t *testing.T, b sqlBackend) {
 	}
 	b.load(t, db, sqlTable{name: table, key: []string{"id"}, columns: []sqlColumn{column[int64]("id"), column[string]("code").required()}}, rows)
 
-	key := filter.CursorKey{Name: "code", DataType: code.DataType}
+	codeType := core.TypeInfo{Type: code.DataType}
 	want := slices.Clone(ids)
 	slices.SortStableFunc(want, func(a, b int64) int {
-		c, err := filter.CompareKeyValues(key, sortCode{codedSeeds[a-1]}, sortCode{codedSeeds[b-1]})
+		c, err := core.CompareCanonical(codeType, sortCode{codedSeeds[a-1]}, sortCode{codedSeeds[b-1]})
 		require.NoError(t, err)
 		return c
 	})

@@ -287,7 +287,6 @@ func sqlCases() []sqlCase {
 		{name: "PathWalks", covers: []Capability{SortsAndPages}, run: pathWalks},
 
 		{name: "GovernedLists", run: governedLists},
-		{name: "GovernedLists_Memory", run: governedListsMemory},
 		{name: "GovernedMixedTypes", run: governedMixedTypes},
 		{name: "ListBodyTransport", covers: []Capability{ListBodies}, run: listBodyTransport},
 		{name: "ListOffsetDoesNotOffsetStandaloneQueries", run: listOffsetDoesNotOffsetStandaloneQueries},
@@ -352,7 +351,6 @@ func sqlCases() []sqlCase {
 		{name: "DeclaredRelations", covers: []Capability{RelationFilters}, run: declaredRelations},
 		{name: "DeclaredRelations_Facets", covers: []Capability{RelationFacets}, run: declaredRelationsFacets},
 		{name: "DeclaredRelations_Includes", covers: []Capability{Includes}, run: declaredRelationsIncludes},
-		{name: "DeclaredRelations_Memberships", run: declaredRelationsMemberships},
 		{name: "DeclaredRelations_UnknownPolicy", run: declaredRelationsUnknownPolicy},
 		{name: "DeclaredRelations_Writes", covers: []Capability{RelationWrites}, run: declaredRelationsWrites},
 		{name: "RelationAlgebra", covers: []Capability{RelationFilters}, run: relationAlgebra},

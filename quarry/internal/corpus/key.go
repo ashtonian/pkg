@@ -539,7 +539,7 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 		g := ktResources(t, provider)
 		return db, g
 	}
-	db, g := setup(t)
+	_, g := setup(t)
 	// An instant in another zone, a microsecond after t0: t1.
 	t1Elsewhere := ktT1.In(time.FixedZone("", 3600)).Format(time.RFC3339Nano)
 
@@ -562,30 +562,14 @@ func testKeyTypes(t *testing.T, b sqlBackend) {
 			{name: "composite pair table", filter: `{"tags":"red"}`, list: crxList(g.readings, ktReadingKey), want: []string{"d1/" + ktText(ktT0), "d2/" + ktText(ktT0)}},
 			{name: "composite belongs-to $null", filter: `{"reading":{"$null":true}}`, list: crxList(g.alerts, ktAlertKey), want: []string{"a4"}},
 			{name: "composite pair table target", filter: `{"readings":{"$some":{"device_id":"d2"}}}`, list: crxList(g.tags, crxTagKeyOf), want: []string{"red"}},
+			{name: "composite pair table target $none", filter: `{"readings":{"$none":{"at":"` + ktText(ktT1) + `"}}}`, list: crxList(g.tags, crxTagKeyOf), want: []string{"green", "red"}},
+			{name: "composite pair table $ne", filter: `{"tags":{"$ne":"red"}}`, list: crxList(g.readings, ktReadingKey), want: []string{"d1/" + ktText(ktT1)}},
+			{name: "composite belongs-to $is", filter: `{"reading":{"$is":{"value":2}}}`, list: crxList(g.alerts, ktAlertKey), want: []string{"a2"}},
 		} {
 			t.Run(tt.name, func(t *testing.T) {
 				assert.Equal(t, tt.want, tt.list(t, tt.filter))
 			})
 		}
-	})
-
-	t.Run("resolved outside SQL", func(t *testing.T) {
-		store, lookups := resolvedStores(t, db, b, "kt_prices", "kt_notes", "kt_tags", "kt_price_tags",
-			"kt_ticks", "kt_tick_tags", "kt_readings", "kt_alerts", "kt_reading_tags")
-		assertResolvedFilters(t, store, lookups, g.prices,
-			`{"tags":"blue"}`, `{"notes":{"$some":{"id":"n3"}}}`, `{"notes":{"$none":{}}}`)
-		assertResolvedFilters(t, store, lookups, g.notes, `{"price":{"$is":{"name":"big"}}}`)
-		assertResolvedFilters(t, store, lookups, g.tags,
-			`{"prices":{"$some":{"name":"one"}}}`, `{"prices":{"$in":["1.500","12345678901234567891"]}}`, `{"prices":"12345678901234567891"}`,
-			`{"ticks":{"$in":["`+t1Elsewhere+`"]}}`, `{"readings":{"$some":{"device_id":"d2"}}}`, `{"readings":{"$none":{"at":"`+ktText(ktT1)+`"}}}`)
-		assertResolvedFilters(t, store, lookups, g.ticks, `{"tags":"blue"}`)
-		assertResolvedFilters(t, store, lookups, g.readings,
-			`{"alerts":{"$some":{"id":"a2"}}}`, `{"tags":"red"}`, `{"tags":{"$ne":"red"}}`)
-		assertResolvedFilters(t, store, lookups, g.alerts, `{"reading":{"$null":true}}`, `{"reading":{"$is":{"value":2}}}`)
-		assertResolvedIncludes(t, lookups, g.prices, "notes", "tags")
-		assertResolvedIncludes(t, lookups, g.tags, "prices", "ticks", "readings")
-		assertResolvedIncludes(t, lookups, g.ticks, "tags")
-		assertResolvedIncludes(t, lookups, g.readings, "alerts", "tags")
 	})
 
 	t.Run("includes and facets", func(t *testing.T) {

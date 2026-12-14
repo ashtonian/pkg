@@ -51,7 +51,7 @@ func truthOf(b bool) Truth {
 //   - documents decoded from JSON (map[string]any, []any, string, bool, nil,
 //     json.Number);
 //   - arrays as []any of their elements, each in its element type's
-//     domain, or as the Document DecodeArray reads them into;
+//     domain;
 //   - a geo field's JSONB point as a document, or its JSON text, whose lat
 //     and lon members (GeoFieldConfig's keys) hold numbers, or strings
 //     holding numbers as PostgreSQL casts them to float8; a member missing,
@@ -175,13 +175,12 @@ func columnError(f *FieldSchema, column ColumnRef) error {
 // or a driver.Valuer whose value is nil. A document is a Document (or
 // *Document) as it is, or decoded from its JSON text (string, []byte,
 // json.RawMessage) or encoding; an array's elements normalize to f.Elem,
-// held as a []any, and an array's Document (DecodeArray) is returned as it
-// is; a scalar is f's type's stored value (core.StoredScalar: read as the
-// database holds it, then normalized as a stored value), so it compares as
-// SQL compares it: a time.Time a driver scans a DATE into as its day, a
-// float's NaN after +Infinity. The value may be v's own — a Document, or a
-// []any whose every element is already its value — so the caller must not
-// change it.
+// held as a []any; a scalar is f's type's stored value (core.StoredScalar:
+// read as the database holds it, then normalized as a stored value), so it
+// compares as SQL compares it: a time.Time a driver scans a DATE into as
+// its day, a float's NaN after +Infinity. The value may be v's own — a
+// Document, or a []any whose every element is already its value — so the
+// caller must not change it.
 func ColumnValue(f *FieldSchema, v any) (any, bool, error) {
 	switch d := v.(type) {
 	case *Document:
@@ -226,17 +225,12 @@ func ColumnValue(f *FieldSchema, v any) (any, bool, error) {
 }
 
 // columnArrayValue is ColumnValue of v, a value of array column f other
-// than NULL: an array's Document (DecodeArray) as it is, otherwise a []any
-// of its elements, each normalized to f.Elem, with a NULL element no
-// element, as the SQL element renderings skip it (a PostgreSQL array holds
-// NULLs whatever the Go type is). A []any whose every element is already
-// its value is returned as it is, as a stored scalar is
-// (core.StoredScalar).
+// than NULL: a []any of its elements, each normalized to f.Elem, with a
+// NULL element no element, as the SQL element renderings skip it (a
+// PostgreSQL array holds NULLs whatever the Go type is). A []any whose
+// every element is already its value is returned as it is, as a stored
+// scalar is (core.StoredScalar).
 func columnArrayValue(f *FieldSchema, v any) (any, bool, error) {
-	d, held := asDocument(v)
-	if held && d.columnElements() {
-		return d, true, nil
-	}
 	items, ok := core.AnySlice(v)
 	if !ok {
 		items, ok = jsonArray(v)
@@ -254,43 +248,6 @@ func columnArrayValue(f *FieldSchema, v any) (any, bool, error) {
 		return v, true, nil // v holds items; boxing them again would allocate
 	}
 	return elements, true, nil
-}
-
-// DecodeArray reads text, the JSON text of array column f's value as
-// SQLite holds one, into the Document a filter, a facet
-// and ColumnValue read its elements from without decoding it again: each
-// element is the value ColumnValue normalizes it to, a NULL element none,
-// laid out with no pointer for the collector to scan. A store decodes each
-// row's once, as the row is written. It is an error for a field that is no
-// scalar array column, for an element type of no order (core.IsKeyType
-// false), which only a schema built by hand declares, for text that holds
-// no JSON array, and for an element of another type.
-func DecodeArray(f *FieldSchema, text string) (Document, error) {
-	reading := elementReading(f)
-	if reading != readColumn || !core.IsKeyType(f.Elem) {
-		err := fmt.Errorf("field %s: decode array: not a column array of an ordered element type (%s of %q)", f.ExternalName, f.DataType, f.Elem)
-		return Document{}, err
-	}
-	decoded, err := decodeJSON(text)
-	if err != nil {
-		err = fmt.Errorf("field %s: decode array: %w", f.ExternalName, err)
-		return Document{}, err
-	}
-	items, ok := decoded.([]any)
-	if !ok {
-		err = fmt.Errorf("field %s: decode array: the text holds no JSON array", f.ExternalName)
-		return Document{}, err
-	}
-	elements, _, err := columnElementValues(f, items)
-	if err != nil {
-		return Document{}, err
-	}
-	doc, err := arrayDocument(elementInfo(f), text, elements)
-	if err != nil {
-		err = fmt.Errorf("field %s: %w", f.ExternalName, err)
-		return Document{}, err
-	}
-	return doc, nil
 }
 
 // columnElementValues is items, an array column f's elements, each in its
@@ -378,8 +335,8 @@ func isNilReference(v any) bool {
 //     MatchLike; $some / $none test a document's elements, or a scalar
 //     array's (an array column's, or an array path's elements of its type).
 //   - SQL's unknown (OpUnknown) is Unknown; so is a membership or raw-SQL
-//     predicate, which therefore never admits a row its SQL would refuse. Resolve memberships and relation predicates first
-//     (ResolveMemberships); an unresolved relation predicate is an error.
+//     predicate, which therefore never admits a row its SQL would refuse.
+//     A relation predicate is an error: only SQL evaluates one.
 //   - Geo operators decide a JSONB point as PostGIS does: $near by the
 //     WGS 84 geodesic distance (ST_DWithin on geography), $within and
 //     $intersects a box or polygon planar in lon/lat, boundary included. A
@@ -464,9 +421,8 @@ func isDecodedJSON(v any) bool {
 
 // ElementRow is the Row a `$some` / `$none` condition is evaluated on: one
 // element of its array, as Evaluate tests each. Element is an element of a
-// JSON array document as DocumentElements decodes it, or of a scalar array
-// in its element type's domain, as ColumnValue holds a column's and
-// PathValue a path's.
+// JSON array document, decoded, or of a scalar array in its element type's
+// domain, as ColumnValue holds a column's and PathValue a path's.
 //
 // A scalar array's element field (FieldSchema.Element) reads Element
 // itself. An element path (a field of FieldSchema.Elements) reads

@@ -62,7 +62,7 @@ func TestEvaluateThreeValuedLogic(t *testing.T) {
 		{"not true", not(tr), False},
 		{"not false", not(fa), True},
 		{"not unknown", not(un), Unknown},
-		{"membership unresolved", &FilterNode{Field: countField, Op: OpMember}, Unknown},
+		{"membership", &FilterNode{Field: countField, Op: OpMember}, Unknown},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -128,7 +128,7 @@ func TestEvaluateRefusals(t *testing.T) {
 		{"geo on a field that is not geo", &FilterNode{Field: name, Op: OpNear, Value: &GeoDistance{Distance: "1km"}}, valueRow(`{"lat":0,"lon":0}`), ""},
 		{"geo within on a document", &FilterNode{Field: doc, Op: OpWithin, Value: &GeoBoundingBox{TopLeft: GeoPoint{Lat: 1, Lon: 0}, BottomRight: GeoPoint{Lat: 0, Lon: 1}}}, valueRow(map[string]any{"lat": 0.5, "lon": 0.5}), ""},
 		{"geo on a point that is not JSON", &FilterNode{Field: point, Op: OpNear, Value: &GeoDistance{Distance: "1km"}}, valueRow("{"), ""},
-		{"unresolved relation", &FilterNode{Field: relation, Op: OpEq, Value: "x"}, valueRow(nil), ""},
+		{"relation predicate", &FilterNode{Field: relation, Op: OpEq, Value: "x"}, valueRow(nil), ""},
 		{"elements of a document without element paths", &FilterNode{Field: doc, Op: OpSome}, valueRow(nil), ""},
 		{"a scalar array held outside []any", &FilterNode{Field: labels, Op: OpNone}, valueRow([]string{"a"}), ""},
 		{"a scalar array held as its text", &FilterNode{Field: labels, Op: OpNone}, valueRow(`["a"]`), ""},

@@ -378,8 +378,8 @@ func hasOperatorKeys(obj map[string]any) bool {
 }
 
 // NewParsedFilter wraps a FilterAST with computed cost and condition count.
-// The filter is parsed for no schema (ParsedFor): an evaluator or a
-// membership resolver takes it, a resource's builders do not.
+// The filter is parsed for no schema (ParsedFor): an evaluator takes it, a
+// resource's builders do not.
 func NewParsedFilter(ast *FilterAST) *ParsedFilter {
 	parsedFilter := NewParsedFilterFor(nil, ast)
 	return parsedFilter

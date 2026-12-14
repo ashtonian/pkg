@@ -106,15 +106,6 @@ func NetworkScalar(text string) Scalar {
 	return s
 }
 
-// IntervalScalar is key, the IntervalKey of a value of an interval column,
-// as the Scalar it compares as: the Text of the Scalar ScalarOf reads the
-// value into, which a reader that holds a value's key compares by without
-// reading the value again.
-func IntervalScalar(key string) Scalar {
-	s := Scalar{text: key, kind: scalarInterval}
-	return s
-}
-
 // BoolScalar is b, a value of a bool column.
 func BoolScalar(b bool) Scalar {
 	s := Scalar{kind: scalarBool}

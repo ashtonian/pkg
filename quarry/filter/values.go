@@ -14,7 +14,7 @@ import (
 
 // fromWire reads a request's operand for field under op in the field's wire
 // form (FieldSchema.Wire): a comparison's value, or each member of a set.
-// Policy constraints and resolved memberships carry Go values and skip it.
+// Policy constraints carry Go values and skip it.
 func fromWire(field *FieldSchema, op FilterOperator, value any) (any, error) {
 	if field.Wire == "" {
 		return value, nil

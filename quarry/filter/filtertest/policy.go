@@ -25,7 +25,8 @@ type PolicyCase struct {
 	// *core.Error.
 	Err error
 	// SQLOnly marks a case the Go evaluator (filter.Evaluate) cannot
-	// evaluate: raw SQL or a search. RunPolicy skips it unless sql.
+	// evaluate: raw SQL, a membership or a search. RunPolicy skips it
+	// unless sql.
 	SQLOnly bool
 }
 
@@ -92,10 +93,10 @@ func PolicyCases() []PolicyCase {
 			{RawSQL: "records.count > $1 OR records.name = $2", RawArgs: []any{int64(2), "beta"}},
 		}}, Want: ids("be"), SQLOnly: true},
 
-		{Name: "one lookup shared by two fields", Policy: sharedBy(false), Want: ids("bc")},
-		{Name: "one lookup shared by two fields, denied", Policy: &filter.PolicyConstraints{Not: true, And: []*filter.PolicyConstraints{sharedBy(false)}}, Want: ids("aefgh")},
-		{Name: "one lookup shared by two negated constraints", Policy: sharedBy(true), Want: ids("abcdefgh")},
-		{Name: "one lookup shared by two fields beside a request filter", Filter: `{"active":false}`, Policy: sharedBy(false), Want: ids("b")},
+		{Name: "one lookup shared by two fields", Policy: sharedBy(false), Want: ids("bc"), SQLOnly: true},
+		{Name: "one lookup shared by two fields, denied", Policy: &filter.PolicyConstraints{Not: true, And: []*filter.PolicyConstraints{sharedBy(false)}}, Want: ids("aefgh"), SQLOnly: true},
+		{Name: "one lookup shared by two negated constraints", Policy: sharedBy(true), Want: ids("abcdefgh"), SQLOnly: true},
+		{Name: "one lookup shared by two fields beside a request filter", Filter: `{"active":false}`, Policy: sharedBy(false), Want: ids("b"), SQLOnly: true},
 
 		{Name: "negated group", Policy: &filter.PolicyConstraints{Not: true, Or: []*filter.PolicyConstraints{beta, constraint("count", filter.OpGt, int64(2))}}, Want: ids("afg")},
 		{Name: "negated empty group", Policy: &filter.PolicyConstraints{Not: true}, Err: filter.ErrPolicyInvalid},

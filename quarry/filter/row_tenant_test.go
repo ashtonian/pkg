@@ -3,7 +3,6 @@
 package filter_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -118,9 +117,4 @@ func TestRowTenant_Include(t *testing.T) {
 	assert.Contains(t, q.SQL, `JOIN "widgets" owner__ ON "owner__"."id" = "j"."widget_id"`)
 	assert.Contains(t, q.SQL, `"j"."tenant_id" = CAST("owner__"."tenant_id" AS TEXT)`)
 	assert.Equal(t, []any{`{w1,w2}`}, q.Args, "no tenant is bound")
-
-	_, err = filter.ResolveInclude(context.Background(), rel, []core.Key{{"w1"}}, nil, filter.WithIncludeOwner(widgets), filter.WithIncludeRelationScope(filter.RelationScope{RowTenant: "tenant_id"}))
-	assert.ErrorContains(t, err, "RelationScope.Tenant", "a lookup resolves one tenant's owners at a time")
-	_, err = filter.ResolveMemberships(context.Background(), filter.NewParsedFilter(someNote(widgets)), nil, filter.ResolveRelationScope(filter.RelationScope{RowTenant: "tenant_id"}))
-	assert.ErrorContains(t, err, "RelationScope.Tenant", "a lookup resolves one tenant's rows at a time")
 }

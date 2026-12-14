@@ -3,14 +3,11 @@
 package corpus
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"iter"
 	"net/url"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -278,7 +275,7 @@ func runCompositeKeyRelations(t *testing.T, b sqlBackend) {
 		loadCrx(t, b, db)
 		return p, db
 	}
-	p, db := setup(t)
+	p, _ := setup(t)
 	g := crxResources(t, p)
 
 	t.Run("filters", func(t *testing.T) {
@@ -292,12 +289,16 @@ func runCompositeKeyRelations(t *testing.T, b sqlBackend) {
 			{name: "many-to-many owner $some", filter: `{"tags":{"$some":{"label":"Blue"}}}`, list: crxList(g.stock, crxStockKey), want: []string{"1/a", "2/b"}},
 			{name: "many-to-many owner $none", filter: `{"tags":{"$none":{"id":"red"}}}`, list: crxList(g.stock, crxStockKey), want: []string{"1/b", "2/b"}},
 			{name: "many-to-many owner by key", filter: `{"tags":"red"}`, list: crxList(g.stock, crxStockKey), want: []string{"1/a", "2/a"}},
+			{name: "many-to-many owner by key, $nin", filter: `{"tags":{"$nin":["red"]}}`, list: crxList(g.stock, crxStockKey), want: []string{"1/b", "2/b"}},
+			{name: "many-to-many owner $null", filter: `{"tags":{"$null":true}}`, list: crxList(g.stock, crxStockKey), want: []string{"1/b"}},
 			{name: "belongs-to owner $is", filter: `{"bin":{"$is":{"name":"north"}}}`, list: crxList(g.stock, crxStockKey), want: []string{"1/a", "1/b"}},
 			{name: "belongs-to target $is", filter: `{"stock":{"$is":{"name":"bolt"}}}`, list: crxList(g.moves, crxMoveKey), want: []string{"10", "11", "12"}},
 			{name: "belongs-to target $is_not", filter: `{"stock":{"$is_not":{"name":"bolt"}}}`, list: crxList(g.moves, crxMoveKey), want: []string{"13"}},
 			{name: "belongs-to target $null", filter: `{"stock":{"$null":true}}`, list: crxList(g.moves, crxMoveKey), want: []string{"13"}},
+			{name: "belongs-to target not $null", filter: `{"stock":{"$null":false}}`, list: crxList(g.moves, crxMoveKey), want: []string{"10", "11", "12"}},
 			{name: "has-many target $some", filter: `{"stock":{"$some":{"name":"nut"}}}`, list: crxList(g.bins, crxBinKey), want: []string{"1"}},
 			{name: "has-many target $none", filter: `{"stock":{"$none":{}}}`, list: crxList(g.bins, crxBinKey), want: []string{"3"}},
+			{name: "has-many target $some of a nested $none", filter: `{"stock":{"$some":{"moves":{"$none":{}}}}}`, list: crxList(g.bins, crxBinKey), want: []string{"1", "2"}},
 			{name: "many-to-many target $some", filter: `{"stock":{"$some":{"warehouse_id":2}}}`, list: crxList(g.tags, crxTagKey), want: []string{"blue", "red"}},
 			{name: "many-to-many target $some, none match", filter: `{"stock":{"$some":{"name":"nut"}}}`, list: crxList(g.tags, crxTagKey), want: nil},
 			{name: "many-to-many target $none", filter: `{"stock":{"$none":{"sku":"a"}}}`, list: crxList(g.tags, crxTagKey), want: []string{"green"}},
@@ -306,22 +307,6 @@ func runCompositeKeyRelations(t *testing.T, b sqlBackend) {
 				assert.Equal(t, tt.want, tt.list(t, tt.filter))
 			})
 		}
-	})
-
-	t.Run("resolved outside SQL", func(t *testing.T) {
-		store, lookups := resolvedStores(t, db, b, "crx_bins", "crx_stock", "crx_moves", "crx_tags", "crx_stock_tags")
-		assertResolvedFilters(t, store, lookups, g.stock,
-			`{"moves":{"$some":{"code":"in"}}}`, `{"moves":{"$none":{}}}`, `{"tags":{"$some":{"label":"Blue"}}}`,
-			`{"tags":{"$none":{"id":"red"}}}`, `{"tags":"red"}`, `{"tags":{"$nin":["red"]}}`, `{"tags":{"$null":true}}`,
-			`{"bin":{"$is":{"name":"north"}}}`)
-		assertResolvedFilters(t, store, lookups, g.moves,
-			`{"stock":{"$is":{"name":"bolt"}}}`, `{"stock":{"$is_not":{"name":"bolt"}}}`, `{"stock":{"$null":true}}`, `{"stock":{"$null":false}}`)
-		assertResolvedFilters(t, store, lookups, g.bins, `{"stock":{"$some":{"name":"nut"}}}`, `{"stock":{"$none":{}}}`, `{"stock":{"$some":{"moves":{"$none":{}}}}}`)
-		assertResolvedFilters(t, store, lookups, g.tags,
-			`{"stock":{"$some":{"warehouse_id":2}}}`, `{"stock":{"$some":{"name":"nut"}}}`, `{"stock":{"$none":{"sku":"a"}}}`)
-		assertResolvedIncludes(t, lookups, g.stock, "moves", "tags")
-		assertResolvedIncludes(t, lookups, g.bins, "stock")
-		assertResolvedIncludes(t, lookups, g.tags, "stock")
 	})
 
 	t.Run("includes and facets", func(t *testing.T) {
@@ -410,12 +395,6 @@ func runCompositeKeyRelations(t *testing.T, b sqlBackend) {
 		page := crxPage(t, tags, url.Values{filter.ParamInclude: {"stock"}, filter.ParamFacets: {"stock"}})
 		assert.Equal(t, map[string][]string{"blue": {`["1","a"]`, `["2","b"]`}, "red": {`["1","a"]`, `["2","a"]`}}, page.Relations["stock"])
 		assert.ElementsMatch(t, []filter.FacetBucket{{Key: `["1","a"]`, Count: 2}, {Key: `["2","a"]`, Count: 1}, {Key: `["2","b"]`, Count: 1}}, page.Facets["stock"])
-
-		t.Run("resolved outside SQL", func(t *testing.T) {
-			store, lookups := resolvedStores(t, db, b, "crx_tags", "crx_stock_tags")
-			assertResolvedFilters(t, store, lookups, tags, `{"stock":{"$null":false}}`, `{"stock":{"$null":true}}`)
-			assertResolvedIncludes(t, lookups, tags, "stock")
-		})
 
 		for _, tt := range []struct {
 			name   string
@@ -581,14 +560,6 @@ func declaredRelations(t *testing.T, engine Engine) {
 	})
 }
 
-func declaredRelationsMemberships(t *testing.T, engine Engine) {
-	runOn(t, engine, func(t *testing.T, b sqlBackend) {
-		p, db := loadRelations(t, b)
-		typed := b.typed(t, db)
-		runRelationMemberships(t, quarrytest.RelationResources(t, p), typed.dialect, db)
-	})
-}
-
 func declaredRelationsIncludes(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		p, db := loadRelations(t, b)
@@ -729,187 +700,6 @@ func relationList[T any](t *testing.T, r *quarry.Resource[T], db *sql.DB, q url.
 	require.NoError(t, err)
 	iDs := rowIDs(t, dbtest.QueryRows[[]any](t, db, plan.Page.SQL, plan.Page.Args...))
 	return iDs
-}
-
-// runRelationMemberships answers each case as the Go evaluator does:
-// filter.ResolveMemberships turns its relation predicates into memberships of
-// the owner's correlation field, here answered by the database itself, and
-// the resolved filter — comparisons on the owner's columns only — must select
-// the rows the EXISTS predicates select.
-func runRelationMemberships(t *testing.T, r quarrytest.RelResources, d filter.Dialect, db *sql.DB) {
-	t.Helper()
-	lookup := sqlMembershipLookup{t: t, d: d, db: db}
-	for _, tc := range relationCases() {
-		t.Run(tc.name, func(t *testing.T) {
-			q := url.Values{filter.ParamFilter: {tc.filter}, filter.ParamPageSize: {"50"}}
-			scope := quarrytest.RelationScopeT1()
-			quarrytest.Checked(t, r.Devices.Provider())
-			var plan *quarry.ListPlan
-			if tc.assets {
-				scope = quarry.Scope{Tenant: "t1"}
-				req, err := r.Assets.ParseList(q)
-				require.NoError(t, err)
-				resolved, err := filter.ResolveMemberships(t.Context(), req.Filter(), lookup,
-					filter.ResolveRelationScope(filter.RelationScope{Tenant: scope.Tenant, Related: scope.Related}))
-				require.NoError(t, err)
-				req, err = req.WithFilter(resolved)
-				require.NoError(t, err)
-				plan, err = r.Assets.BuildList(req, scope)
-				require.NoError(t, err)
-			} else {
-				req, err := r.Devices.ParseList(q)
-				require.NoError(t, err)
-				resolved, err := filter.ResolveMemberships(t.Context(), req.Filter(), lookup,
-					filter.ResolveRelationScope(filter.RelationScope{Tenant: scope.Tenant, Related: scope.Related}))
-				require.NoError(t, err)
-				req, err = req.WithFilter(resolved)
-				require.NoError(t, err)
-				plan, err = r.Devices.BuildList(req, scope)
-				require.NoError(t, err)
-			}
-			assert.NotContains(t, plan.Page.SQL, "EXISTS", "every relation predicate is resolved")
-			got := rowIDs(t, dbtest.QueryRows[[]any](t, db, plan.Page.SQL, plan.Page.Args...))
-			slices.Sort(got)
-			assert.Equal(t, tc.want, got, plan.Page.SQL)
-		})
-	}
-
-	_, err := filter.ResolveMemberships(t.Context(), relationFilter(t, r, `{"commands":"c1"}`), keysOnlyLookup{lookup}, filter.ResolveRelationScope(filter.RelationScope{Tenant: "t1"}))
-	require.ErrorIs(t, err, filter.ErrRelationUnresolvable, "a store without filter evaluation refuses rather than over-matches")
-	_, err = filter.ResolveMemberships(t.Context(), relationFilter(t, r, `{"commands":"c1"}`), nil)
-	require.ErrorIs(t, err, filter.ErrRelationUnresolvable, "a backend without a lookup refuses a relation predicate as its own fault")
-	_, err = filter.ResolveMemberships(t.Context(), relationFilter(t, r, `{"commands":"c1"}`), lookup)
-	require.ErrorIs(t, err, filter.ErrRelationTenantRequired, "a tenant-scoped relation needs the tenant")
-	_, err = filter.ResolveMemberships(t.Context(), relationFilter(t, r, `{"type":{"$is":{}}}`), lookup, filter.ResolveRelationScope(filter.RelationScope{Tenant: "t1"}))
-	assert.ErrorIs(t, err, filter.ErrRelatedPolicyRequired)
-}
-
-func relationFilter(t *testing.T, r quarrytest.RelResources, f string) *filter.ParsedFilter {
-	t.Helper()
-	req, err := r.Devices.ParseList(url.Values{filter.ParamFilter: {f}})
-	require.NoError(t, err)
-	parsedFilter := req.Filter()
-	return parsedFilter
-}
-
-// sqlMembershipLookup answers a lookup with the subquery SQL renders for
-// it, run on db.
-type sqlMembershipLookup struct {
-	t  *testing.T
-	d  filter.Dialect
-	db dbtest.Queryer
-}
-
-func (l sqlMembershipLookup) LookupFilteredValues(ctx context.Context, lk *filter.Lookup) ([]any, error) {
-	filteredValues, err := l.LookupValues(ctx, lk)
-	return filteredValues, err
-}
-
-// LookupValues runs the subquery a membership renders for lk; a lookup
-// projecting a key renders as the inner lookup of a probe's WhereKeyMember,
-// and answers a core.Key per row.
-func (l sqlMembershipLookup) LookupValues(ctx context.Context, lk *filter.Lookup) ([]any, error) {
-	probe := &filter.FieldSchema{ExternalName: "probe", Column: "probe", DataType: core.FieldTypeString}
-	member, prefix, suffix := lk, `"probe" IN (`, ")"
-	if lk.ProjectKey != nil {
-		// The wrapper is stripped before execution, but its columns still
-		// need their real catalog types while compiling the comparison.
-		member = &filter.Lookup{Table: lk.Table, Project: lk.ProjectKey[0], Where: filter.WhereKeyMember(lk.ProjectKey, lk)}
-		parts := strings.Split(lk.Table, ".")
-		for i, part := range parts {
-			parts[i] = l.d.QuoteIdent(part)
-		}
-		table := strings.Join(parts, ".")
-		columns := make([]string, len(lk.ProjectKey))
-		for i, c := range lk.ProjectKey {
-			columns[i] = table + "." + l.d.QuoteIdent(c)
-		}
-		operand := columns[0]
-		if len(columns) > 1 {
-			operand = "(" + strings.Join(columns, ", ") + ")"
-		}
-		prefix = `"probe" IN (SELECT ` + columns[0] + " FROM " + table + " WHERE " + operand + ` IN (`
-		suffix = "))"
-	}
-	res, err := filter.NewSQLBuilder(&filter.ResourceSchema{Name: "probe"}, l.d).
-		Build(&filter.FilterAST{Root: &filter.FilterNode{Field: probe, Op: filter.OpMember, Member: member}})
-	if err != nil {
-		return nil, err
-	}
-	sub, ok := strings.CutPrefix(res.Where, prefix)
-	require.True(l.t, ok, res.Where)
-	sub, ok = strings.CutSuffix(sub, suffix)
-	require.True(l.t, ok, res.Where)
-	var out []any
-	for _, row := range dbtest.QueryRowsContext[[]any](ctx, l.t, l.db, sub, res.Args...) {
-		if lk.ProjectKey == nil {
-			out = append(out, row[0])
-		} else {
-			out = append(out, core.Key(row))
-		}
-	}
-	return out, nil
-}
-
-// LookupPairs runs lk projecting the owner's columns and lk's own as one
-// key, and splits each row into its pair.
-func (l sqlMembershipLookup) LookupPairs(ctx context.Context, lk *filter.Lookup, owner []string) (iter.Seq2[filter.IncludePair, error], error) {
-	// Owner and target may share columns (a has-many whose foreign key is
-	// part of the target's key), so the lookup projects each column once.
-	var columns []string
-	for _, c := range slices.Concat(owner, lookupColumns(lk)) {
-		if !slices.Contains(columns, c) {
-			columns = append(columns, c)
-		}
-	}
-	pairs := *lk
-	pairs.Project, pairs.ProjectKey = "", columns
-	if len(columns) == 1 {
-		pairs.Project, pairs.ProjectKey = columns[0], nil
-	}
-	rows, err := l.LookupValues(ctx, &pairs)
-	if err != nil {
-		return nil, err
-	}
-	part := func(row core.Key, names []string) any {
-		if len(names) == 1 {
-			part := row[slices.Index(columns, names[0])]
-			return part
-		}
-		k := make(core.Key, len(names))
-		for i, c := range names {
-			k[i] = row[slices.Index(columns, c)]
-		}
-		return k
-	}
-	seq := func(yield func(filter.IncludePair, error) bool) {
-		for _, v := range rows {
-			row, ok := v.(core.Key)
-			if len(columns) == 1 {
-				row, ok = core.Key{v}, true
-			}
-			if !ok {
-				yield(filter.IncludePair{}, fmt.Errorf("pair row %T", v))
-				return
-			}
-			value := part(row, owner)
-			target := part(row, lookupColumns(lk))
-			pair := filter.IncludePair{Owner: value, Target: target}
-			if !yield(pair, nil) {
-				return
-			}
-		}
-	}
-	return seq, nil
-}
-
-// keysOnlyLookup answers unfiltered lookups only, as a store that predates
-// relation filters does.
-type keysOnlyLookup struct{ l sqlMembershipLookup }
-
-func (k keysOnlyLookup) LookupValues(ctx context.Context, lk *filter.Lookup) ([]any, error) {
-	values, err := k.l.LookupValues(ctx, lk)
-	return values, err
 }
 
 // runRelationIncludes lists t1's devices including their commands, tags and
@@ -1116,135 +906,4 @@ func runRelationWrites(t *testing.T, b sqlBackend, r quarrytest.RelResources, db
 
 	apply("d4", `{"tags":[]}`, true)
 	assert.Equal(t, []string{"red"}, pairs("device_tags", "tag_id", "d4"), "clearing reaches t1's pairs only; d4's pair is t2's")
-}
-
-// Relations resolved outside SQL, held to what SQL answers: a backend that
-// holds rows in memory resolves a filter's relation predicates
-// (filter.ResolveMemberships) and includes (filter.ResolveInclude) through
-// lookups, then evaluates the filter on each row. Each case runs through
-// two lookups over one database: its tables loaded into memory, answered
-// by filter.MatchLookupRow and filter.Evaluate (governedMemory), and the
-// database running the SQL each lookup renders (sqlMembershipLookup).
-
-// resolvedLookup is a store that answers every lookup a relation resolves
-// through.
-type resolvedLookup interface {
-	filter.RelationLookup
-	filter.IncludeLookup
-}
-
-// resolvedStores loads tables into memory and names each lookup: the SQL
-// lookup's compiled for b's dialect typed by their catalog.
-func resolvedStores(t *testing.T, db *sql.DB, b sqlBackend, tables ...string) (governedMemory, map[string]resolvedLookup) {
-	t.Helper()
-	store := governedMemory{}
-	for _, table := range tables {
-		store[table] = append(store[table], dbtest.QueryRows[map[string]any](t, db, "SELECT * FROM "+b.dialect.QuoteIdent(table))...)
-	}
-	typed := b.typed(t, db)
-	lookups := map[string]resolvedLookup{
-		"memory": store,
-		"sql":    sqlMembershipLookup{t: t, d: typed.dialect, db: db},
-	}
-	return store, lookups
-}
-
-// assertResolvedFilters requires each filter document to select the rows
-// of r outside SQL that it selects in SQL on r's provider, through every
-// lookup.
-func assertResolvedFilters[T any](t *testing.T, store governedMemory, lookups map[string]resolvedLookup, r *quarry.Resource[T], docs ...string) {
-	t.Helper()
-	types := resourceKeyTypes(t, r)
-	for _, doc := range docs {
-		var want []string
-		for _, item := range crxPage(t, r, url.Values{filter.ParamFilter: {doc}}).Items {
-			key, err := r.Key(&item)
-			require.NoError(t, err)
-			want = append(want, keyText(t, types, key))
-		}
-		slices.Sort(want)
-		for name, lookup := range lookups {
-			t.Run(r.Table()+" "+doc+" "+name, func(t *testing.T) {
-				req, err := r.ParseList(url.Values{filter.ParamFilter: {doc}})
-				require.NoError(t, err)
-				resolved, err := filter.ResolveMemberships(t.Context(), req.Filter(), lookup)
-				require.NoError(t, err)
-				var got []string
-				for _, row := range store[r.Table()] {
-					truth, err := filter.Evaluate(resolved.AST().Root, governedRow(r.Table(), row))
-					require.NoError(t, err)
-					if truth == filter.True {
-						got = append(got, keyText(t, types, rowKey(r, row)))
-					}
-				}
-				slices.Sort(got)
-				assert.Equal(t, want, got)
-			})
-		}
-	}
-}
-
-// assertResolvedIncludes requires each include of every row of r outside
-// SQL to name the owners and targets SQL on r's provider names, through
-// every lookup.
-func assertResolvedIncludes[T any](t *testing.T, lookups map[string]resolvedLookup, r *quarry.Resource[T], fields ...string) {
-	t.Helper()
-	page := crxPage(t, r, url.Values{filter.ParamInclude: {strings.Join(fields, ",")}})
-	owners := make([]core.Key, len(page.Items))
-	for i := range page.Items {
-		key, err := r.Key(&page.Items[i])
-		require.NoError(t, err)
-		owners[i] = key
-	}
-	schema := r.FilterSchema()
-	for _, field := range fields {
-		for name, lookup := range lookups {
-			t.Run(r.Table()+" includes "+field+" "+name, func(t *testing.T) {
-				rows, err := filter.ResolveInclude(t.Context(), schema.Fields[field], owners, lookup)
-				require.NoError(t, err)
-				assert.Empty(t, rows.Truncated)
-				want := page.Relations[field]
-				if want == nil {
-					want = map[string][]string{}
-				}
-				assert.Equal(t, want, rows.IDs)
-			})
-		}
-	}
-}
-
-// resourceKeyTypes are the types of r's key columns, as its filter schema
-// declares them.
-func resourceKeyTypes[T any](t *testing.T, r *quarry.Resource[T]) []core.TypeInfo {
-	t.Helper()
-	schema := r.FilterSchema()
-	var types []core.TypeInfo
-	for _, column := range r.PrimaryKeyColumns() {
-		var field *filter.FieldSchema
-		for _, f := range schema.Fields {
-			if f.Column == column && f.Relation == nil && f.Path == nil {
-				field = f
-			}
-		}
-		require.NotNil(t, field, "key column %s has no filter field", column)
-		types = append(types, core.TypeInfo{Type: field.DataType, NumberKind: field.NumberKind})
-	}
-	return types
-}
-
-// rowKey is a stored row's key, a value per key column of r.
-func rowKey[T any](r *quarry.Resource[T], row map[string]any) core.Key {
-	columns := r.PrimaryKeyColumns()
-	key := make(core.Key, len(columns))
-	for i, c := range columns {
-		key[i] = row[c]
-	}
-	return key
-}
-
-func keyText(t *testing.T, types []core.TypeInfo, key core.Key) string {
-	t.Helper()
-	text, err := core.KeyTextOf(types, key)
-	require.NoError(t, err)
-	return text
 }
