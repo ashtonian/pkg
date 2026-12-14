@@ -3830,6 +3830,12 @@
           },
           "write": {
             "properties": {
+              "max_pairs": {
+                "format": "int64",
+                "maximum": 9223372036854776000,
+                "minimum": -9223372036854776000,
+                "type": "integer"
+              },
               "max_rows": {
                 "format": "int64",
                 "maximum": 9223372036854776000,

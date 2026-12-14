@@ -403,7 +403,11 @@ func (r *resourceCore) composeUpdate(body patch.Input, target Target, s Scope, o
 	}
 	targetFilter, maxRows := target.bound(limits)
 	req, err := r.composeUpdateOf(p, keys, targetFilter, maxRows, scope, options)
-	return req, err
+	if err != nil {
+		return backend.UpdateRequest{}, err
+	}
+	req.MaxPairs = limits.MaxPairs
+	return req, nil
 }
 
 // writeTarget is the limits of a write of target under the call's call

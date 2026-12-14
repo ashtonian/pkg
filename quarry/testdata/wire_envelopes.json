@@ -499,6 +499,9 @@
     "$.write": [
       "object"
     ],
+    "$.write.max_pairs": [
+      "number"
+    ],
     "$.write.max_rows": [
       "number"
     ]

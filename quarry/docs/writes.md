@@ -74,6 +74,7 @@ A create writes its tenant's live rows, so `Scope.Governance` or `Scope.IncludeD
 A batch is refused whole, before anything is written:
 
 - More rows than `MaxRows` (`WriteLimits`, or the call's `WithLimits`) is E2096, which matches `ErrTooManyRows`. A server that gathers rows parsed apart is held to it here.
+- Relation members that name more junction rows than `MaxPairs`, counted over every row and relation, are E2098, which matches `ErrTooManyRows`: `index` is the row whose members pass it, `details.field` the relation among them that does, `details.count` the pairs the batch names and `details.limit` the bound ([write limits](schema-configuration.md#write-limits)).
 - Two rows with one key, or with the values of one declared `Unique`, are E2097. Its `Index` is the later row, `details.rows` names both, and a unique value's adds `details.constraint`. NULLs never duplicate, as in the databases.
 
 A key or a unique value the table already holds is a `*quarry.ConstraintError` matching `quarry.ErrConflict`, under the `*StatementError` of the `insert` stage; its `Index` is the batch row where the provider can tell ([unique constraints](schema-configuration.md#unique-constraints)).

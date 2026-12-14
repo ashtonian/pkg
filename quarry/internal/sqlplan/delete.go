@@ -25,8 +25,17 @@ type Delete struct {
 	// MaxRows is the most rows a filter target may hold
 	// (backend.DeleteRequest.MaxRows), zero for a key target: Lock reads at
 	// most one more, so an executor that reads more refuses the delete
-	// before Pairs and Owner run.
+	// (TooManyRows) before Pairs and Owner run.
 	MaxRows int
+
+	table string
+}
+
+// TooManyRows is the refusal of a filter target that holds more rows than
+// MaxRows.
+func (d *Delete) TooManyRows() error {
+	err := backend.TooManyRows(d.table, d.MaxRows)
+	return err
 }
 
 // CompileDelete compiles req for d: DELETE FROM the table WHERE
@@ -56,7 +65,7 @@ func CompileDelete(untyped filter.Dialect, req backend.DeleteRequest) (*Delete, 
 		return nil, err
 	}
 	table := d.QuoteIdent(res.Table)
-	plan := &Delete{MaxRows: req.MaxRows}
+	plan := &Delete{MaxRows: req.MaxRows, table: res.Table}
 	lock := d.RowLock()
 	pairs := req.Pairs
 	ordersLocks := lock != "" && (len(req.Keys) != 1 || len(pairs) > 0)

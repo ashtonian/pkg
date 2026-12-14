@@ -1281,7 +1281,8 @@ type SchemaDocument struct {
 	} `json:"unique"`
 	Version *int64 `json:"version,omitempty"`
 	Write   *struct {
-		MaxRows *int64 `json:"max_rows,omitempty"`
+		MaxPairs *int64 `json:"max_pairs,omitempty"`
+		MaxRows  *int64 `json:"max_rows,omitempty"`
 	} `json:"write"`
 }
 

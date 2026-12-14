@@ -44,8 +44,8 @@ func (e *ConstraintError) Error() string {
 // The Details keys of E2119, a relation operation naming more values than
 // its path's limit (PatchSchema.MaxRelationValues).
 const (
-	DetailValueCount = "count"
-	DetailValueLimit = "limit"
+	DetailValueCount = core.DetailCount
+	DetailValueLimit = core.DetailLimit
 )
 
 // DetailFailureCount is the Details key, on the first error of an

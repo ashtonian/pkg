@@ -96,7 +96,12 @@ by limit by the call's `quarry.WithLimits` ([write limits](schema-configuration.
 500 rows (`quarry.DefaultMaxRows`) and a parameter budget of 999 for SQLite or
 65535 for PostgreSQL and CockroachDB unless either sets them. A batch of more
 rows than `MaxRows` fails with `ErrTooManyRows` before any statement runs; a
-negative limit refuses. Chunks contain batched statements, not one
+negative limit refuses. A batch's rows change no relation membership, so
+`MaxPairs` does not bound it; it bounds a create's members and an update's
+relation operations over its target ([write limits](schema-configuration.md#write-limits)), and an
+E2098 with `details.count`, `details.limit` and `details.field`, the relation
+whose changes pass it, is that bound: split the write,
+or raise `MaxPairs`. Chunks contain batched statements, not one
 UPDATE per item. A single item exceeding the parameter budget refuses the whole
 plan. Empty input has no statements. Keys normalize by the one key rule
 (`core.NormalizeKey`), each value as its column's type; duplicate normalized

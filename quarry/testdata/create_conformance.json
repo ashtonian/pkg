@@ -2,7 +2,7 @@
   "schema": {
     "version": 2,
     "resource": "conf_writes",
-    "revision": "f90b3aa9b4f4bc7a535768b1635105b2",
+    "revision": "f0bf3cb08483528a9348a3165b2b8eb2",
     "key": [
       "id"
     ],
@@ -227,7 +227,8 @@
       "max_expand_rows": 500
     },
     "write": {
-      "max_rows": 3
+      "max_rows": 3,
+      "max_pairs": 10000
     }
   },
   "cases": [

@@ -103,6 +103,11 @@ type WriteSchema struct {
 	// (CodeTooManyCreateRows, naming the row past it), and the keys a batch
 	// patch or delete names (CodeTooManyRows).
 	MaxRows int `json:"max_rows"`
+	// MaxPairs is the most junction rows one write's membership changes
+	// name: a create batch's relation members, counted over its rows, and
+	// a patch's relation operations' keys times the rows it targets
+	// (CodeTooManyRows).
+	MaxPairs int `json:"max_pairs"`
 }
 
 // ExpandPerItem is the most rows of relation each item of p's page carries

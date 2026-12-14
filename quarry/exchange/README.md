@@ -157,7 +157,7 @@ On every engine, the corpus (`internal/corpus/conditional.go`) holds `Conditiona
 - **A 500 with no body, or the application's own 500,** is an error a route left to the application: the scope function's, or a failure no request is to blame for. The binding's error handler receives it; check its log entry. A context that ended (`context.Canceled`) is a client that left, not a fault.
 - **A route answers 404 for a row the client can read elsewhere**: E2101 covers a row outside the request's scope as well as one that does not exist. Check the scope `scopeOf` gives the request (the tenant), and the key's text: an integer column reads decimal digits only.
 - **Every conditional write is 412**: the client's `If-Match` names a tag the tagger no longer gives. A tagger whose encoding changed (`rowtag.Digest` across a release that changes what it covers) changes every tag once; clients read the row again. A tagger that reads a relation cut at its cap gives no tag (`ErrNoTag`), so its rows send no `ETag` and `If-Match` holds only as `*`: raise `rowtag.WithMaxKeys`.
-- **A batch is 422 E2098**: it names more rows than `quarry.WriteLimits` `MaxRows` allows; split it, or raise the limit.
+- **A batch is 422 E2098**: it names more rows than `quarry.WriteLimits` `MaxRows` allows; split it, or raise the limit. An E2098 with `details.count`, `details.limit` and `details.field`, the relation whose changes pass the bound, is the membership bound instead: the batch's rows times the keys its patch's relation operations name, or a create's relation members over its rows, pass `MaxPairs`; split the batch or the keys, or raise `MaxPairs`.
 - **A batch is 422 E2067 naming a parameter**: the client sent a filter beside `id[]`; a batch reads `id[]` alone.
 - **A list that names facets is 422 E2067 "serves no facets"**: the resource does not declare `quarry.OperationFacets`.
 - **A request is 400 E2102**: the client sent `Prefer: handling=strict` with a preference the route does not apply, named in `details.tokens`.
@@ -170,7 +170,7 @@ On every engine, the corpus (`internal/corpus/conditional.go`) holds `Conditiona
 - A problem body describes the request, never the database: a store's refusal names only what the request named (the key or a declared unique constraint, the batch row), never a reference's or a check's constraint, nor the store's error under it. An error no request is to blame for is never answered by a route.
 - E2101 does not tell a row outside the scope from one that does not exist, so a client cannot probe another tenant's keys.
 - Every request value is untrusted: path parameters are read by `Resource.ParseKey`, which refuses text its column cannot hold before a statement binds it; the query is decoded whole or refused; bodies are bounded by the route's `BodyLimit`.
-- A batch reads `id[]` alone, so a filter cannot widen it, and it is capped by `MaxRows` before any statement runs.
+- A batch reads `id[]` alone, so a filter cannot widen it, and it is capped by `MaxRows`, and its membership changes by `MaxPairs`, before any statement runs.
 - A schema document for a resource registered with views is the request's own (a tenant's declared fields), so it carries `Cache-Control: private, no-cache` and no shared cache serves it to another tenant.
 - `Conditional` holds the row's lock from the comparison to the write, so no lost update passes an `If-Match`.
 

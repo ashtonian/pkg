@@ -3,7 +3,7 @@
     "conf_bare": {
       "version": 2,
       "resource": "conf_bare",
-      "revision": "83a6f2c5dd3c0213c64df64211a3c1e9",
+      "revision": "57711149b6bf95122277405b2cc382d2",
       "key": [
         "id"
       ],
@@ -70,13 +70,14 @@
         "max_expand_rows": 500
       },
       "write": {
-        "max_rows": 500
+        "max_rows": 500,
+        "max_pairs": 10000
       }
     },
     "conf_entities": {
       "version": 2,
       "resource": "conf_entities",
-      "revision": "d14bd12f0f2c371bb0ef12e4a7977c73",
+      "revision": "c5c472baca7cf29bf37d4b37e10359ac",
       "key": [
         "id"
       ],
@@ -652,13 +653,14 @@
         "max_expand_rows": 500
       },
       "write": {
-        "max_rows": 500
+        "max_rows": 500,
+        "max_pairs": 10000
       }
     },
     "owners": {
       "version": 2,
       "resource": "owners",
-      "revision": "9615a75cb6d7d8a242367baf814640af",
+      "revision": "efed36a8386f9c04a02e1950bf5255d8",
       "key": [
         "id"
       ],
@@ -733,13 +735,14 @@
         "max_expand_rows": 500
       },
       "write": {
-        "max_rows": 500
+        "max_rows": 500,
+        "max_pairs": 10000
       }
     },
     "parts": {
       "version": 2,
       "resource": "parts",
-      "revision": "9c53f51edc5186a88a448ea28712612b",
+      "revision": "71faf6ae7def8784c88b1dcea6bcd060",
       "key": [
         "id"
       ],
@@ -818,7 +821,8 @@
         "max_expand_rows": 500
       },
       "write": {
-        "max_rows": 500
+        "max_rows": 500,
+        "max_pairs": 10000
       }
     }
   },

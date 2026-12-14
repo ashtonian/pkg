@@ -95,8 +95,10 @@ type documentWrites struct {
 	// defaultedColumns are the columns a declared default fills, which a
 	// replace that leaves their members out resets them to.
 	defaultedColumns map[string]bool
-	// maxRows is the most rows one multi-row write names (Limits.MaxRows).
-	maxRows int
+	// maxRows is the most rows one multi-row write names (Limits.MaxRows),
+	// and maxPairs the most junction rows its membership changes name
+	// (Limits.MaxPairs).
+	maxRows, maxPairs int
 	// uniques are the declared unique constraints (Unique), and tenant the
 	// tenant column, which the document's list of them leaves out.
 	uniques []uniqueConstraint
@@ -457,6 +459,11 @@ type WriteSchemaResponse struct {
 	// (E2096, naming the row past it), and the keys a batch patch or
 	// delete names (E2098).
 	MaxRows int `json:"max_rows"`
+	// MaxPairs is the most junction rows one write's membership changes
+	// name: a create batch's relation members, counted over its rows, and
+	// a patch's relation operations' keys times the rows it targets
+	// (E2098).
+	MaxPairs int `json:"max_pairs"`
 }
 
 // ListSchemaResponse is the JSON representation of a resource's list
@@ -861,7 +868,7 @@ func (e registryEntry) response() *SchemaResponse {
 	resp.Create = e.createBody()
 	resp.Replace = e.replaceBody()
 	if e.writes != nil {
-		resp.Write = &WriteSchemaResponse{MaxRows: e.writes.maxRows}
+		resp.Write = &WriteSchemaResponse{MaxRows: e.writes.maxRows, MaxPairs: e.writes.maxPairs}
 		resp.Unique = e.uniqueResponses()
 	}
 	if e.sort != nil {

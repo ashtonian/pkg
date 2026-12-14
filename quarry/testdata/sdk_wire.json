@@ -1987,14 +1987,14 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"e37a610c6be45dfac5c4fcaa51bbb8a0\"",
+          "ETag": "\"8e00c7eefd7e6c8d1194d9d40f2888e4\"",
           "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_items",
-          "revision": "e37a610c6be45dfac5c4fcaa51bbb8a0",
+          "revision": "8e00c7eefd7e6c8d1194d9d40f2888e4",
           "key": [
             "id"
           ],
@@ -2221,7 +2221,8 @@
             "max_expand_rows": 500
           },
           "write": {
-            "max_rows": 500
+            "max_rows": 500,
+            "max_pairs": 10000
           }
         }
       }
@@ -2251,13 +2252,13 @@
         "method": "GET",
         "path": "/schemas/wire_items",
         "header": {
-          "If-None-Match": "\"e37a610c6be45dfac5c4fcaa51bbb8a0\""
+          "If-None-Match": "\"8e00c7eefd7e6c8d1194d9d40f2888e4\""
         }
       },
       "response": {
         "status": 304,
         "header": {
-          "ETag": "\"e37a610c6be45dfac5c4fcaa51bbb8a0\"",
+          "ETag": "\"8e00c7eefd7e6c8d1194d9d40f2888e4\"",
           "Vary": "Prefer"
         }
       }
@@ -2270,14 +2271,14 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"7ff89a9a9edeb5f1e5239a09a9ef4482\"",
+          "ETag": "\"4ea37ac2af1273c145d7c3f411924538\"",
           "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_notes",
-          "revision": "7ff89a9a9edeb5f1e5239a09a9ef4482",
+          "revision": "4ea37ac2af1273c145d7c3f411924538",
           "key": [
             "id"
           ],
@@ -2366,7 +2367,8 @@
             "max_expand_rows": 500
           },
           "write": {
-            "max_rows": 500
+            "max_rows": 500,
+            "max_pairs": 10000
           }
         }
       }
@@ -2382,14 +2384,14 @@
       "response": {
         "status": 200,
         "header": {
-          "ETag": "\"ac4cd7468fcb9b0290f4fd320fed3efa\"",
+          "ETag": "\"76cc5cc8eb1fa98b9acae32990efd363\"",
           "Vary": "Prefer"
         },
         "content_type": "application/json",
         "body": {
           "version": 2,
           "resource": "wire_items",
-          "revision": "ac4cd7468fcb9b0290f4fd320fed3efa",
+          "revision": "76cc5cc8eb1fa98b9acae32990efd363",
           "key": [
             "id"
           ],
@@ -2639,7 +2641,8 @@
             "max_expand_rows": 500
           },
           "write": {
-            "max_rows": 500
+            "max_rows": 500,
+            "max_pairs": 10000
           }
         }
       }
@@ -2660,7 +2663,7 @@
             {
               "version": 2,
               "resource": "wire_items",
-              "revision": "e37a610c6be45dfac5c4fcaa51bbb8a0",
+              "revision": "8e00c7eefd7e6c8d1194d9d40f2888e4",
               "key": [
                 "id"
               ],
@@ -2887,13 +2890,14 @@
                 "max_expand_rows": 500
               },
               "write": {
-                "max_rows": 500
+                "max_rows": 500,
+                "max_pairs": 10000
               }
             },
             {
               "version": 2,
               "resource": "wire_notes",
-              "revision": "7ff89a9a9edeb5f1e5239a09a9ef4482",
+              "revision": "4ea37ac2af1273c145d7c3f411924538",
               "key": [
                 "id"
               ],
@@ -2982,13 +2986,14 @@
                 "max_expand_rows": 500
               },
               "write": {
-                "max_rows": 500
+                "max_rows": 500,
+                "max_pairs": 10000
               }
             },
             {
               "version": 2,
               "resource": "wire_parts",
-              "revision": "2b0e84083d4221ab5ddb45bd465e4fa0",
+              "revision": "8e29836ae336e344f0771af1b0ba6c09",
               "key": [
                 "id"
               ],
@@ -3093,13 +3098,14 @@
                 "max_expand_rows": 500
               },
               "write": {
-                "max_rows": 500
+                "max_rows": 500,
+                "max_pairs": 10000
               }
             },
             {
               "version": 2,
               "resource": "wire_stock",
-              "revision": "db3aa6c184675af3aab4f473e887c00c",
+              "revision": "367687789901d7eba5f150af9317612f",
               "key": [
                 "warehouse_id",
                 "sku"
@@ -3209,7 +3215,8 @@
                 "max_expand_rows": 500
               },
               "write": {
-                "max_rows": 500
+                "max_rows": 500,
+                "max_pairs": 10000
               }
             }
           ]

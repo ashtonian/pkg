@@ -113,6 +113,14 @@ export interface WriteSchema {
    * the row past it), and the keys a batch patch or delete names (E2098).
    */
   max_rows: number;
+  /**
+   * The most junction rows one write's relation membership changes name:
+   * a create batch's relation members over its rows, and an update's
+   * target rows times the keys its patch's relation operations name. A
+   * write past it is E2098 with `details.count`, `details.limit` and
+   * `details.field`, the relation whose changes pass it.
+   */
+  max_pairs: number;
 }
 
 /** A resource's list bounds (mirrors Go quarry.ListSchemaResponse). A quarry
