@@ -3,6 +3,7 @@
 package filter
 
 import (
+	"go/ast"
 	"os"
 	"regexp"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/doctable"
 )
 
 // A schema cannot advertise an operator its type has no meaning for.
@@ -178,5 +180,19 @@ func TestOperatorKeys_AreTheKeysTheGrammarReads(t *testing.T) {
 		_, ok := parseOperator(key)
 		assert.False(t, ok, key)
 		assert.False(t, seen[key], key)
+	}
+}
+
+// Every operator the grammar reads is an exported FilterOperator constant,
+// so a caller names it as filter.Op… rather than as a string.
+func TestOperatorKeys_EachIsAnExportedConstant(t *testing.T) {
+	declared := doctable.DeclaredConstants(t, ".", func(name string, typ ast.Expr) bool {
+		ident, ok := typ.(*ast.Ident)
+		keep := ok && ident.Name == "FilterOperator" && ast.IsExported(name)
+		return keep
+	})
+	for _, key := range OperatorKeys() {
+		name := strings.TrimPrefix(key, "$")
+		assert.Contains(t, declared, name, "operator %s has no exported FilterOperator constant", key)
 	}
 }
