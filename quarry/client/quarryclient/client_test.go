@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/ashtonian/pkg/httpx"
 	"github.com/ashtonian/pkg/quarry/client"
@@ -531,6 +532,44 @@ func TestClient_DoSendsTheCallsHeader(t *testing.T) {
 	checkDeep(t, []string{"return=minimal", "handling=strict"}, sent.Values("Prefer"))
 	check(t, acceptMediaTypes, sent.Get("Accept"))
 	check(t, jsonMediaType, sent.Get("Content-Type"))
+}
+
+// Behind httpx's RetryTransport, the POST a list too long for a URL takes
+// is retried on a retryable status, as the GET of the same list is: it
+// reads and changes nothing. A create, a write the server does not
+// deduplicate, is sent once.
+func TestClient_RetriesTheListQueryPOSTAndNotACreate(t *testing.T) {
+	var mu sync.Mutex
+	answered := map[string]bool{}
+	srv, rec := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		first := !answered[r.URL.Path]
+		answered[r.URL.Path] = true
+		mu.Unlock()
+		if first {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", jsonMediaType)
+		_, _ = w.Write([]byte(`{"items":[{"id":"d1","name":"pump"}],"page_info":{"has_next_page":false,"has_prev_page":false}}`))
+	})
+	retrying, err := httpx.NewRetryTransport(srv.Client().Transport, httpx.WithMaxAttempts(2), httpx.WithBackoff(time.Millisecond, time.Millisecond, 2))
+	must(t, err)
+	api, err := NewAPI(Config{BaseURL: srv.URL + "/api", MaxURLLength: 1}, &http.Client{Transport: retrying, Timeout: 10 * time.Second})
+	must(t, err)
+	devices := newClient[device, device, devicePatch](t, api, "devices")
+
+	page, err := devices.List(t.Context(), client.ListParams[device]{})
+	must(t, err, "the query POST, retried")
+	checkDeep(t, []device{{ID: "d1", Name: "pump"}}, page.Items)
+	_, err = devices.Create(t.Context(), device{ID: "d1", Name: "pump"})
+	check(t, http.StatusServiceUnavailable, errorAs[*client.Error](t, err).Status, "the create, sent once")
+
+	var paths []string
+	for _, sent := range rec.sent() {
+		paths = append(paths, sent.method+" "+sent.path)
+	}
+	checkDeep(t, []string{"POST /api/devices/query", "POST /api/devices/query", "POST /api/devices"}, paths)
 }
 
 // Patches go to the row's path, or the collection's with an id[] per row:
