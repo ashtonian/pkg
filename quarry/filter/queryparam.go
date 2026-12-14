@@ -38,7 +38,6 @@ func IsListParam(name string) bool {
 type QueryParamOption func(*queryParamConfig)
 
 type queryParamConfig struct {
-	lenient    bool
 	fieldsOnly bool
 	accepted   []string
 	parser     *core.ParserConfig
@@ -52,15 +51,6 @@ type queryParamConfig struct {
 func QueryParamAccept(names ...string) QueryParamOption {
 	paramAccept := func(c *queryParamConfig) { c.accepted = append(c.accepted, names...) }
 	return paramAccept
-}
-
-// QueryParamLenient ignores parameters that name no filterable field instead
-// of refusing them. A misspelt filter then widens the result instead of
-// failing, so use it only on an endpoint whose parameters are not all known
-// in advance; QueryParamAccept is the narrower choice.
-func QueryParamLenient() QueryParamOption {
-	paramLenient := func(c *queryParamConfig) { c.lenient = true }
-	return paramLenient
 }
 
 // QueryParamFieldsOnly reads every parameter as a field filter, for values
@@ -87,7 +77,6 @@ func QueryParamConfig(cfg *core.ParserConfig) QueryParamOption {
 // limits apply identically on both ingresses.
 type QueryParamParser struct {
 	schema     *ResourceSchema
-	lenient    bool
 	fieldsOnly bool
 	accepted   map[string]bool
 	parser     *FilterParser
@@ -96,9 +85,9 @@ type QueryParamParser struct {
 // NewQueryParamParser creates a QueryParamParser for the given schema. A
 // parameter that is neither a list parameter (Param*), a name QueryParamAccept
 // lists, nor a filterable field is E2071, so a misspelt filter cannot widen a
-// list; QueryParamLenient ignores it instead. It refuses a nil schema, and an
-// accepted name the parser would otherwise read (CheckAcceptedParam): the
-// parser would skip a filter the schema says the parameter applies.
+// list. It refuses a nil schema, and an accepted name the parser would
+// otherwise read (CheckAcceptedParam): the parser would skip a filter the
+// schema says the parameter applies.
 func NewQueryParamParser(schema *ResourceSchema, opts ...QueryParamOption) (*QueryParamParser, error) {
 	if schema == nil {
 		err := errors.New("filter: NewQueryParamParser: nil schema")
@@ -118,7 +107,7 @@ func NewQueryParamParser(schema *ResourceSchema, opts ...QueryParamOption) (*Que
 		accepted[name] = true
 	}
 	p := &QueryParamParser{
-		schema: schema, lenient: cfg.lenient, fieldsOnly: cfg.fieldsOnly,
+		schema: schema, fieldsOnly: cfg.fieldsOnly,
 		accepted: accepted, parser: NewFilterParser(schema, cfg.parser),
 	}
 	return p, nil
@@ -186,11 +175,8 @@ func (p *QueryParamParser) Parse(params url.Values) (*FilterAST, error) {
 		fieldName, op := p.splitFieldOp(key)
 		field, ok := p.schema.RequestField(fieldName)
 		if !ok {
-			if !p.lenient {
-				err := core.NewError(ECodeUnknownField, "unknown filter field '"+fieldName+"'", core.WithField(fieldName))
-				return nil, err
-			}
-			continue
+			err := core.NewError(ECodeUnknownField, "unknown filter field '"+fieldName+"'", core.WithField(fieldName))
+			return nil, err
 		}
 		// Repeated values on an eq key coalesce into $in; on
 		// any other operator they are ambiguous.

@@ -1120,13 +1120,12 @@ func (r *resourceCore) parseFilter(query string, cfg *core.ParserConfig) (*filte
 // (status=active&price_gte=10, see filter.QueryParamParser), ANDed and bounded
 // by the parser's limits as one filter. A parameter that is neither a list
 // parameter (filter.Param*), a name filter.QueryParamAccept lists, nor a
-// filterable field is E2071; filter.QueryParamLenient ignores it instead. An
-// accepted name the parser reads itself, a list parameter or a flat filter
-// on a field, is refused with a plain error (filter.CheckAcceptedParam). A
-// list parameter given more than once is E2067, as in ParseList. The search
-// parameter the search schema advertises (core.WithSearchParam) is a list
-// parameter too. The parser's own configuration bounds the flat parameters,
-// whatever opts say.
+// filterable field is E2071. An accepted name the parser reads itself, a
+// list parameter or a flat filter on a field, is refused with a plain
+// error (filter.CheckAcceptedParam). A list parameter given more than once
+// is E2067, as in ParseList. The search parameter the search schema
+// advertises (core.WithSearchParam) is a list parameter too. The parser's
+// own configuration bounds the flat parameters, whatever opts say.
 func (a *resourceAPI) ParseRequestFilter(q url.Values, opts ...filter.QueryParamOption) (*filter.ParsedFilter, error) {
 	r := a.core
 	err := r.listParamsOnce(q)

@@ -837,7 +837,7 @@ func TestListQuery_WithStartParam(t *testing.T) {
 // --- QueryParamParser strictness ---
 
 // A parameter naming no field is E2071 unless it is a list parameter or one
-// the caller accepts; QueryParamLenient ignores it instead.
+// the caller accepts.
 func TestQueryParamParser_RefusesUnknownParameters(t *testing.T) {
 	accept := []filter.QueryParamOption{filter.QueryParamAccept("debug")}
 	for _, tc := range []struct {
@@ -853,7 +853,6 @@ func TestQueryParamParser_RefusesUnknownParameters(t *testing.T) {
 		{"list parameters", nil, url.Values{"sort": {"-name"}, "page_size": {"10"}, "search": {"x"}, "fields": {"id"}}, "", false},
 		{"an accepted name", accept, url.Values{"debug": {"1"}, "status": {"active"}}, "", true},
 		{"a typo beside an accepted name", accept, url.Values{"debug": {"1"}, "nam": {"x"}}, "E2071", false},
-		{"lenient", []filter.QueryParamOption{filter.QueryParamLenient()}, url.Values{"nam": {"x"}, "status": {"active"}}, "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ast, err := queryParams(t, testSchema(), tc.opts...).Parse(tc.params)
