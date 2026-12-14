@@ -1199,6 +1199,9 @@ export function createClient(cfg: ClientConfig): Client {
     if (opts.search !== undefined && trimSpace(opts.search) !== "" && !v.isSearchEnabled()) {
       throw new SchemaValidationError("search", Code.InvalidListParam, "this resource has no search fields");
     }
+    if (opts.facets) {
+      v.validateFacetsServed(opts.facets);
+    }
   }
 
   return {

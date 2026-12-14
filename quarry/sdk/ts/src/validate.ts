@@ -12,7 +12,7 @@
  */
 
 import { Code } from "./core/codes.js";
-import type { ConflictOptions } from "./core/types.js";
+import type { ConflictOptions, ResourceOperation } from "./core/types.js";
 import { SchemaValidationError, SchemaValidationErrors } from "./core/errors.js";
 import { trimSpace, wireNames } from "./core/wire.js";
 import type { FilterFieldSchema, FilterOperator, FilterSchema, SortSchema } from "./filter/types.js";
@@ -110,19 +110,26 @@ export class SchemaValidator {
     validateCreateBody(body, this.schema.create ?? noBody);
   }
 
+  /** Reports whether the resource serves `operation` to a client, as the
+   *  document's `operations` lists them. A document that lists none, one
+   *  no route of quarry's serves, serves every one: whatever serves it is
+   *  the application's own. */
+  serves(operation: ResourceOperation): boolean {
+    const operations = this.schema.operations;
+    return operations === undefined || operations.includes(operation);
+  }
+
   /** Validate a create's conflict handling as the server reads it: a
    *  target the document lists (`unique[].name`) or `"$key"`, E2067
-   *  otherwise, and a merge only where the document serves `update`, as
-   *  a merge writes the existing row as a patch does. A document that
-   *  lists no operations serves every one. Throws
+   *  otherwise, and a merge only where the document {@link serves}
+   *  `update`, as a merge writes the existing row as a patch does. Throws
    *  {@link SchemaValidationError} naming the parameter. */
   validateConflict(conflict: ConflictOptions): void {
     const declared = (this.schema.unique ?? []).some((u) => u.name === conflict.target);
     if (conflict.target !== KEY_CONFLICT && !declared) {
       throw new SchemaValidationError("on_conflict", Code.InvalidListParam, `${this.schema.resource} declares no unique constraint '${conflict.target}'`);
     }
-    const operations = this.schema.operations;
-    if (conflict.action === "merge" && operations !== undefined && !operations.includes("update")) {
+    if (conflict.action === "merge" && !this.serves("update")) {
       throw new SchemaValidationError("resolution", Code.InvalidListParam, `${this.schema.resource} serves no update, which a merge into an existing row is`);
     }
   }
@@ -283,6 +290,18 @@ export class SchemaValidator {
     }
   }
 
+  /** Validate that the resource serves the facets a list names: one whose
+   *  document does not {@link serves} `facets` refuses any (E2067 on
+   *  `facets`), as quarry's list route does and as its OpenAPI document
+   *  offers them. The route checks it once the list has parsed, so call it
+   *  after the list's other checks, as `validateBeforeSend` does. A blank
+   *  name is no facet, as the server reads them. */
+  validateFacetsServed(fields: readonly string[]): void {
+    if (listNames(fields).length > 0 && !this.serves("facets")) {
+      throw new SchemaValidationError("facets", Code.InvalidListParam, `${this.schema.resource} serves no facets`);
+    }
+  }
+
   /** Validate a `fields` mask. Throws unless each name is a field the
    *  response carries (E2071, as the server); a blank name is skipped, as
    *  the server skips it. A schema without a `mask` checks nothing. */
@@ -340,9 +359,10 @@ export class SchemaValidator {
     return this.schema.sort ? Object.keys(this.schema.sort.fields) : [];
   }
 
-  /** Returns field names that support faceted aggregation (sidebar counts). */
+  /** Returns field names that support faceted aggregation (sidebar
+   *  counts): none on a resource that does not {@link serves} `facets`. */
   facetableFields(): string[] {
-    if (!this.schema.filter) return [];
+    if (!this.schema.filter || !this.serves("facets")) return [];
     return Object.entries(this.schema.filter.fields)
       .filter(([, f]) => f.facetable)
       .map(([k]) => k);
