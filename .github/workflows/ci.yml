@@ -78,8 +78,6 @@ jobs:
     outputs:
       # A merge push runs only the jobs its pull request's run did not pass for this merge.
       jobs: ${{ steps.accepted.outputs.remaining || steps.checks.outputs.jobs }}
-      # Before reuse: main's benchmark artifacts come from pushes, never from a PR.
-      selected: ${{ steps.checks.outputs.jobs }}
       wide-jobs: ${{ steps.scope.outputs.wide-jobs }}
       go-args: ${{ steps.scope.outputs.go-args }}
       checks: ${{ steps.checks.outputs.checks }}
@@ -125,13 +123,13 @@ jobs:
               "quarry-sqlc": ["quarry/examples/sqlc/sqlc.yaml", "quarry/examples/sqlc/sql/**", "quarry/examples/sqlc/internal/**"],
               "cookbook-postgres": {"paths": ["config/examples/cookbook/go.mod", "config/examples/cookbook/go.sum", "config/examples/cookbook/internal/pgtest/**", "config/examples/cookbook/settingsstore/**"], "go": ["./config"]},
               "quarry-sdk": ["quarry/sdk/**", "quarry/testdata/**", "quarry/examples/server/README.md", "tools/check-quarry-sdk-*", "tools/check-pnpm.mjs"],
-              "quarry-benchmarks": {"paths": ["tools/bench-quarry.sh"], "go": ["./quarry", "./quarry/core", "./quarry/filter", "./quarry/internal/jsonkeys", "./quarry/quarrycrdb", "./quarry/quarryhttp", "./quarry/quarrypgx", "./quarry/quarrysql"]},
               "minimum-go": {"go": ["./httpx/...", "./httpx/oauth2/...", "./httpx/codec/msgpack/...", "./httpx/codec/proto/...", "./httpx/compress/brotli/..."]},
               "modules": ["**"],
               "lint": {"paths": [".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"], "go": ["./..."]}
             }
           shared: |
             .github/**
+            !.github/workflows/artifacts.yml
             Makefile
             tools/ci_*.py
             tools/make_dry_run.py
@@ -219,7 +217,7 @@ jobs:
           workflow: ci.yml
           history-workflow: release-please.yml
           base: ${{ steps.scope.outputs.base }}
-          required: ${{ steps.checks.outputs.required }}
+          required: ${{ steps.checks.outputs.jobs }}
           selections: ${{ steps.checks.outputs.selections }}
           parent-selections: ${{ steps.checks.outputs.parent-selections }}
           variables: ${{ toJSON(vars) }}
@@ -538,9 +536,8 @@ jobs:
   quarry-benchmarks:
     needs: scope
     name: quarry benchmark artifacts
-    # On main, only when the change reaches a benchmarked package; the
-    # nightly run always records them.
-    if: github.actor_id == '4212452' && github.event_name != 'pull_request' && contains(needs.scope.outputs.selected, '"quarry-benchmarks"')
+    # Nightly dispatches select all jobs. An unchanged scheduled run selects none.
+    if: github.actor_id == '4212452' && inputs.nightly && needs.scope.outputs.jobs != '[]'
     permissions:
       contents: read
       id-token: write

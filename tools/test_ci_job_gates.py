@@ -217,10 +217,10 @@ class CancelledJob(unittest.TestCase):
     def test_acceptance_records_no_ci_run_any_job_of_which_ended_cancelled(self):
         # ci.yml's jobs share its workflow-level group, which replaces or
         # cancels a run whole; any of them can still end cancelled alone.
-        every = {"scope": {"jobs": json.dumps(jobs(CI)), "selected": json.dumps(jobs(CI))}}
+        every = {"scope": {"jobs": json.dumps(jobs(CI))}}
         owners = {"pull_request": {"user": {"id": int(OWNER)}, "head": {"repo": {"full_name": REPOSITORY}}}}
-        # vulncheck runs on the nightly run alone.
-        for event, idle in (("pull_request", {"quarry-benchmarks", "vulncheck"}), ("workflow_dispatch", {"vulncheck"})):
+        # Only the nightly workflow requests profiles and vulnerability scans.
+        for event, idle in (("pull_request", {"quarry-benchmarks", "vulncheck"}), ("workflow_dispatch", {"quarry-benchmarks", "vulncheck"})):
             ran = simulate(CI, event, outputs=every, payload=owners)
             self.assertEqual({job for job, result in ran.items() if result == "skipped"}, idle, event)
             for name in set(jobs(CI)) - idle - {"accepted"}:
@@ -230,8 +230,6 @@ class CancelledJob(unittest.TestCase):
                     if name == "scope":
                         self.assertEqual(skipped, set(jobs(CI)) - idle - {"scope"})
                     else:
-                        # accepted does not need quarry-benchmarks, which runs on
-                        # pushes and dispatches alone.
                         self.assertEqual(skipped, {"accepted"} if name in needs(CI, "accepted") else set())
 
     def test_a_replaced_release_pr_leaves_every_other_job_alone(self):
