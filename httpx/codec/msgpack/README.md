@@ -122,6 +122,15 @@ tags do not override that model. Nothing passes through JSON text except:
   of the running program: the methods and struct tag options Go 1.27 added, and
   map keys that are neither strings, integers nor text.
 
+A type can list its own members instead of going through `MarshalJSON`: a
+method `JSONMembers() iter.Seq2[string, any]` on the value or its pointer is
+written as a map of what it yields, in that order. Struct tags don't apply to
+the members, so leaving one out is up to the method. Yield pointers to avoid
+copying large members into an `any`. A nil sequence means the value has no
+members to list, and the type's other methods or fields apply. `encoding/json`
+does not know this method: give the type a `MarshalJSON` that writes the same
+document.
+
 ### Binary types
 
 `WithBinaryTypes` changes how three kinds of value are written:
@@ -185,8 +194,8 @@ the type's own method returned.
 
 Encode refuses what `encoding/json` refuses: channels, functions, complex and
 nonfinite numbers, and values that contain themselves.
-It writes the members a `MarshalJSON` method returns as they come, so a method
-that repeats a name makes a document Decode refuses.
+It writes the members a `MarshalJSON` or `JSONMembers` method returns as they
+come, so a method that repeats a name makes a document Decode refuses.
 
 ## API / Interfaces
 

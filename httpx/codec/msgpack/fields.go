@@ -147,7 +147,7 @@ func isScalar(k reflect.Kind) bool {
 
 // hasMethods reports whether reading or writing a t calls any method of it.
 func hasMethods(t reflect.Type, omitZero bool) bool {
-	found := hasMarshalMethods(t) ||
+	found := hasMarshalMethods(t) || addressedHas[membersLister](t) ||
 		addressedHas[json.Unmarshaler](t) || addressedHas[encoding.TextUnmarshaler](t) || hasUnmarshalJSONFrom(t) ||
 		(omitZero && addressedHas[zeroer](t))
 	return found

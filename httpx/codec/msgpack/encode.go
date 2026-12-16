@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"iter"
 	"math"
 	"reflect"
 	"slices"
@@ -28,6 +29,12 @@ const (
 // errTooLarge reports a document in which a length might not fit the 32 bits
 // MessagePack gives it.
 var errTooLarge = errors.New("msgpack: document exceeds 4 GiB")
+
+// membersLister is a type that lists the members of its own document. The
+// codec writes them as a map, in the order listed.
+type membersLister interface {
+	JSONMembers() iter.Seq2[string, any]
+}
 
 // encoder writes one document.
 type encoder struct {
@@ -462,6 +469,27 @@ func encodeThroughJSON(e *encoder, v reflect.Value) error {
 	}
 	err = e.appendJSONText(document)
 	return err
+}
+
+// members writes a membersLister's members.
+func (e *encoder) members(listed iter.Seq2[string, any]) error {
+	err := e.enter()
+	if err != nil {
+		return err
+	}
+	count := 0
+	start := e.openMap(fixContainerMax)
+	for name, member := range listed {
+		e.buf = appendString(e.buf, name)
+		err = e.value(member)
+		if err != nil {
+			return err
+		}
+		count++
+	}
+	e.closeMap(start, fixContainerMax, count)
+	e.depth--
+	return nil
 }
 
 // mapMember is one entry of a map with its key as the document has it.

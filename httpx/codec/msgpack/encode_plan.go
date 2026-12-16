@@ -90,6 +90,10 @@ func (b *encodeBuilder) encoder(t reflect.Type, quoted bool) encodeFunc {
 		return encode
 	}
 	encode := b.jsonMethods(t, quoted)
+	listsMembers := addressedHas[membersLister](t)
+	if listsMembers {
+		encode = encodeMembers(encode)
+	}
 	return encode
 }
 
@@ -251,6 +255,24 @@ func encodeInterface(t reflect.Type) encodeFunc {
 			return err
 		}
 		err := e.value(v.Interface())
+		return err
+	}
+	return encode
+}
+
+// encodeMembers prefers a type's JSONMembers method. A nil sequence says the
+// value has no members to list, so other encodes it.
+func encodeMembers(other encodeFunc) encodeFunc {
+	encode := func(e *encoder, v reflect.Value) error {
+		lister, ok := methodsOf[membersLister](addressable(v))
+		if ok {
+			listed := lister.JSONMembers()
+			if listed != nil {
+				err := e.members(listed)
+				return err
+			}
+		}
+		err := other(e, v)
 		return err
 	}
 	return encode
