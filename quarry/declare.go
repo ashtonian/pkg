@@ -485,8 +485,10 @@ func (l Limits) over(base Limits) Limits {
 // it can, listed in servedOperations' order. Operations() names none: a
 // resource registered for its schema document alone, such as a relation's
 // target that no route serves, offers no verb. Define refuses an
-// operation the resource does not serve and one named twice. Code of the
-// application's own is not held to it: the server calls every verb.
+// operation the resource does not serve, a write of one declared
+// UnverifiedKey among them, and one named twice. Code of the
+// application's own is not held to it: the server calls every verb, but
+// for a write under UnverifiedKey.
 func Operations(ops ...Operation) ResourceOption {
 	operations := func(c *resourceConfig) {
 		names := make([]string, len(ops))
@@ -501,10 +503,15 @@ func Operations(ops ...Operation) ResourceOption {
 }
 
 // servedOperations are the verbs a resource serves a client, in the order
-// the schema document lists them: restore only for one with a deleted
-// column (DeletedColumn), whose rows a delete leaves to restore.
-func servedOperations(softDeletes bool) []Operation {
-	ops := []Operation{OperationList, OperationFacets, OperationGet, OperationCreate, OperationReplace, OperationUpdate, OperationDelete}
+// the schema document lists them: the reads alone under UnverifiedKey
+// (keyUnverified), and restore only for one with a deleted column
+// (DeletedColumn), whose rows a delete leaves to restore.
+func servedOperations(softDeletes, keyUnverified bool) []Operation {
+	ops := []Operation{OperationList, OperationFacets, OperationGet}
+	if keyUnverified {
+		return ops
+	}
+	ops = append(ops, OperationCreate, OperationReplace, OperationUpdate, OperationDelete)
 	if softDeletes {
 		ops = append(ops, OperationRestore)
 	}
@@ -562,7 +569,7 @@ func (r *declaration) declareWrites(cfg resourceConfig) (writeDeclaration, error
 		return writeDeclaration{}, err
 	}
 	w.limits = cfg.limits.over(Limits{MaxRows: DefaultMaxRows, MaxPairs: DefaultMaxPairs})
-	w.operations, err = checkOperations(cfg.operations, cfg.operationsNamed, r.deleted != "")
+	w.operations, err = checkOperations(cfg.operations, cfg.operationsNamed, r.deleted != "", r.keyUnverified)
 	if err != nil {
 		return writeDeclaration{}, err
 	}
@@ -880,13 +887,18 @@ func (r *declaration) checkUniques(decls []uniqueConstraint) ([]uniqueConstraint
 // checkOperations is ops, the verbs Operations named, checked as verbs the
 // resource serves (servedOperations), each once; without the option
 // (named false) it is every verb the resource serves.
-func checkOperations(ops []Operation, named, softDeletes bool) ([]Operation, error) {
-	served := servedOperations(softDeletes)
+func checkOperations(ops []Operation, named, softDeletes, keyUnverified bool) ([]Operation, error) {
+	served := servedOperations(softDeletes, keyUnverified)
 	if !named {
 		return served, nil
 	}
 	seen := map[Operation]bool{}
 	for _, op := range ops {
+		writes := keyUnverified && slices.Contains(servedOperations(softDeletes, false), op) && !slices.Contains(served, op)
+		if writes {
+			err := fmt.Errorf("Operations: %q writes rows, and UnverifiedKey declares a resource that only reads", op)
+			return nil, err
+		}
 		if !slices.Contains(served, op) {
 			err := fmt.Errorf("Operations: the resource serves no %q operation", op)
 			return nil, err

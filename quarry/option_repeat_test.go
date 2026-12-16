@@ -41,6 +41,7 @@ type repeatedOption[O any] struct {
 func TestDefine_RefusesAValueSetTwice(t *testing.T) {
 	tests := []repeatedOption[quarry.ResourceOption]{
 		{[]string{"PrimaryKey"}, quarry.PrimaryKey("id"), quarry.PrimaryKey("tenant_id", "id"), `PrimaryKey("id") and PrimaryKey("tenant_id", "id") both set the key`},
+		{[]string{"UnverifiedKey"}, quarry.UnverifiedKey(), quarry.UnverifiedKey(), `UnverifiedKey() and UnverifiedKey() both set the key's verification`},
 		{[]string{"TenantColumn"}, quarry.TenantColumn("tenant_id"), quarry.TenantColumn("org_id"), `TenantColumn("tenant_id") and TenantColumn("org_id") both set the tenant column`},
 		{[]string{"TenantColumn"}, quarry.TenantColumn("tenant_id"), quarry.TenantColumn("tenant_id"), `TenantColumn("tenant_id") and TenantColumn("tenant_id") both set the tenant column`},
 		{[]string{"Global"}, quarry.Global(), quarry.Global(), `Global() and Global() both set the global tenancy`},

@@ -43,7 +43,10 @@ import (
 // domain, and the resource declares no enum (storage:"enum"); one the
 // resource declares an enum the database's column is not; and one whose
 // labels differ from the database's in members or order. It refuses, with
-// a *DeclarationError, a unique constraint the resource declares (Unique)
+// a *DeclarationError, a key (PrimaryKey) that does not hold every column
+// of its table's primary key, or of a unique index over every row whose
+// columns are all NOT NULL, unless the resource declares UnverifiedKey, and
+// a unique constraint the resource declares (Unique)
 // that no unique index of its table holds under its name and over its
 // columns; a provider opened with SkipCatalogCheck (quarrysql, quarrypgx,
 // quarrycrdb) reads no constraint and judges none. A refusal is cached:

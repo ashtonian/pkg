@@ -1,6 +1,7 @@
 package quarrysql
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -21,10 +22,11 @@ import (
 // resolves as SQLite does (temp, then main, then the attached databases).
 // Each row is of one table present, by its name in the parameter, and of
 // one kind: a column ('c', its name), generated and hidden ones included
-// (pragma_table_xinfo), as a statement may name each; or a key column of
-// a unique index over whole rows ('i', the index's name, its origin and
-// the column), in index order, and one with no index for a table or view
-// present without one. A table absent from every schema has no row. An
+// (pragma_table_xinfo), as a statement may name each, with its place in the
+// primary key, 0 for none, and whether it is declared NOT NULL; or a key
+// column of a unique index over whole rows ('i', the index's name, its
+// origin and the column), in index order, and one with no index for a table
+// or view present without one. A table absent from every schema has no row. An
 // index over an expression has a column without a name, and is left out
 // as it is read (scanCatalog). An index row also says whether the index is
 // partial, and names the schema that holds the table, the one a statement
@@ -44,11 +46,11 @@ present AS (
 	FROM named
 	WHERE EXISTS (SELECT 1 FROM pragma_table_list(named.tbl) AS t WHERE named.schema IS NULL OR t.schema = named.schema)
 )
-SELECT present.name, 'c', col.name, '', NULL, col.cid, 0, ''
+SELECT present.name, 'c', col.name, '', NULL, col.cid, 0, '', col.pk, col."notnull"
 FROM present
 JOIN pragma_table_xinfo(present.tbl, present.schema) AS col
 UNION ALL
-SELECT present.name, 'i', coalesce(il.name, ''), coalesce(il.origin, ''), ii.name, coalesce(ii.seqno, 0), coalesce(il.partial, 0), coalesce(present.schema, '')
+SELECT present.name, 'i', coalesce(il.name, ''), coalesce(il.origin, ''), ii.name, coalesce(ii.seqno, 0), coalesce(il.partial, 0), coalesce(present.schema, ''), 0, 0
 FROM present
 LEFT JOIN pragma_index_list(present.tbl, present.schema) AS il ON il."unique"
 LEFT JOIN pragma_index_info(il.name, present.schema) AS ii
@@ -299,11 +301,12 @@ func namedTables(tables []string) (string, error) {
 // each of its columns, by its name folded as SQLite compares it, and each
 // of its unique indexes whose every column has a name, but the partial
 // ones, which it returns for their predicates to be read
-// (catalog.readPredicates). The rows of one index are adjacent, in index
-// order.
+// (catalog.readPredicates). A table's columns come before its indexes, and
+// the rows of one index are adjacent, in index order.
 func scanCatalog(rows backend.Rows, read backend.CatalogRead) ([]pendingIndex, error) {
 	var pending pendingIndex
 	var partials []pendingIndex
+	keys := map[string]*tableKey{}
 	settle := func() {
 		if pending.partial && pending.name != "" && !pending.overExpression {
 			partials = append(partials, pending)
@@ -316,10 +319,10 @@ func scanCatalog(rows backend.Rows, read backend.CatalogRead) ([]pendingIndex, e
 			table, kind, name, origin, schema string
 			column                            sql.NullString
 			// seq orders the rows alone.
-			seq     int
-			partial bool
+			seq, keyPlace    int
+			partial, notNull bool
 		)
-		err := rows.Scan(&table, &kind, &name, &origin, &column, &seq, &partial, &schema)
+		err := rows.Scan(&table, &kind, &name, &origin, &column, &seq, &partial, &schema, &keyPlace, &notNull)
 		if err != nil {
 			return nil, err
 		}
@@ -327,9 +330,15 @@ func scanCatalog(rows backend.Rows, read backend.CatalogRead) ([]pendingIndex, e
 		if !seen {
 			read.Columns[table] = map[string]core.CatalogColumn{}
 			read.Constraints[table] = backend.TableConstraints{}
+			keys[table] = &tableKey{notNull: map[string]bool{}}
 		}
 		if kind == "c" {
-			read.Columns[table][read.FoldName(name)] = core.CatalogColumn{}
+			folded := read.FoldName(name)
+			read.Columns[table][folded] = core.CatalogColumn{}
+			keys[table].notNull[folded] = notNull
+			if keyPlace > 0 {
+				keys[table].columns = append(keys[table].columns, keyColumn{place: keyPlace, name: name})
+			}
 			continue
 		}
 		if name == "" {
@@ -355,7 +364,55 @@ func scanCatalog(rows backend.Rows, read backend.CatalogRead) ([]pendingIndex, e
 	if err != nil {
 		return nil, err
 	}
+	for table, key := range keys {
+		constraints := read.Constraints[table]
+		constraints.Unique = key.complete(constraints.Unique, read.FoldName)
+		read.Constraints[table] = constraints
+	}
 	return partials, nil
+}
+
+// tableKey is what SQLite's column list says of a table's keys: the
+// primary key's columns, and which columns are declared NOT NULL, by folded
+// name.
+type tableKey struct {
+	columns []keyColumn
+	notNull map[string]bool
+}
+
+// keyColumn is a column of a table's primary key, at its place in it.
+type keyColumn struct {
+	place int
+	name  string
+}
+
+// complete is indexes, the table's unique indexes over every row, with the
+// primary key SQLite lists no index for and each one's columns that may
+// hold NULL. An INTEGER PRIMARY KEY is the table's rowid, so it has no
+// index, and it never holds NULL though nothing declares it NOT NULL.
+func (k *tableKey) complete(indexes []backend.UniqueIndex, fold func(string) string) []backend.UniqueIndex {
+	indexed := slices.ContainsFunc(indexes, func(index backend.UniqueIndex) bool { return index.Primary })
+	if len(k.columns) > 0 && !indexed {
+		slices.SortFunc(k.columns, func(a, b keyColumn) int {
+			order := cmp.Compare(a.place, b.place)
+			return order
+		})
+		key := backend.UniqueIndex{Primary: true}
+		for _, column := range k.columns {
+			key.Columns = append(key.Columns, column.name)
+			k.notNull[fold(column.name)] = true
+		}
+		indexes = append([]backend.UniqueIndex{key}, indexes...)
+	}
+	for i := range indexes {
+		for _, column := range indexes[i].Columns {
+			notNull := k.notNull[fold(column)]
+			if !notNull {
+				indexes[i].Nullable = append(indexes[i].Nullable, column)
+			}
+		}
+	}
+	return indexes
 }
 
 // pendingIndex is the index scanCatalog is reading the rows of: of table,

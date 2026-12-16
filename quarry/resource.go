@@ -769,6 +769,8 @@ func (r *resourceCore) descriptor() *backend.Resource {
 		Table:          r.table,
 		Columns:        slices.Clone(r.read),
 		Key:            slices.Clone(r.pk),
+		KeyOption:      r.keyOption,
+		KeyUnverified:  r.keyUnverified,
 		KeyTypes:       r.keyColumns().types,
 		TableColumns:   table,
 		Tenant:         r.tenant,

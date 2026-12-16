@@ -239,9 +239,13 @@ type declaration struct {
 	// calls.
 	partialRow func(row reflect.Value, mask *fieldMask) any
 	table      string
-	// pk are the key columns, in key order.
-	pk     []string
-	tenant string
+	// pk are the key columns, in key order, keyOption the option that
+	// declared them, as a refusal names it, and keyUnverified reports
+	// UnverifiedKey.
+	pk            []string
+	keyOption     string
+	keyUnverified bool
+	tenant        string
 	// global is Global: a resource with no tenant column whose scope's
 	// tenant reaches every row (tenancy).
 	global      bool
@@ -416,11 +420,17 @@ func newDeclaration(table string, rowType reflect.Type, cfg resourceConfig) *dec
 	if cfg.totalsUpTo != nil {
 		totals.upTo = *cfg.totalsUpTo
 	}
+	keyOption, declared := cfg.setBy[valueKey]
+	if !declared {
+		keyOption = "PrimaryKey(" + quotedList(cfg.pk) + ") (the default)"
+	}
 	r := &declaration{
 		rowType:           rowType,
 		rowsType:          reflect.SliceOf(rowType),
 		table:             table,
 		pk:                cfg.pk,
+		keyOption:         keyOption,
+		keyUnverified:     cfg.keyUnverified,
 		tenant:            cfg.tenant,
 		global:            cfg.global,
 		deleted:           cfg.deleted,

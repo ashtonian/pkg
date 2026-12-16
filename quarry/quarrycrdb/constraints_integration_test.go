@@ -60,6 +60,27 @@ func TestCheck_ReadsAUniqueIndexAsItWasDeclared(t *testing.T) {
 	}
 }
 
+// Check proves a key by a hash-sharded or an implicitly partitioned table's
+// primary key and unique indexes as they were declared: CockroachDB holds
+// the declared columns unique across its shards and partitions.
+func TestCheck_ProvesAKeyCockroachDBAddsColumnsTo(t *testing.T) {
+	pool := crdbtest.Pool(t)
+	implicitTables(t, pool)
+	for _, table := range []string{"sharded_parts", "regional_parts"} {
+		for _, key := range []string{"id", "sku"} {
+			t.Run(table+" by "+key, func(t *testing.T) {
+				provider, _ := crdbtest.ProviderOn(t, pool)
+				quarry.MustNew[part](provider, table, quarry.PrimaryKey(key))
+				require.NoError(t, provider.Check(crdbtest.Context(t)))
+			})
+		}
+	}
+	_, err := pool.Exec(crdbtest.Context(t), `INSERT INTO regional_parts VALUES ('p1', 'east', 's1')`)
+	require.NoError(t, err)
+	_, err = pool.Exec(crdbtest.Context(t), `INSERT INTO regional_parts VALUES ('p1', 'west', 's2')`)
+	require.ErrorContains(t, err, "regional_parts_pkey", "a key is unique across partitions")
+}
+
 // The constraints' read names the indexes it found in one pass of
 // pg_class. CockroachDB answers a lookup there by an index's oid by walking
 // every table, so a lookup per index outlasts the catalog timeout on a

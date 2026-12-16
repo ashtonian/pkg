@@ -81,10 +81,13 @@ func sqlCases() []sqlCase {
 		{name: "CatalogCheck_ReadInTheRequestsTransaction", only: []Kind{SQLite}, run: catalogReadInTheTransaction},
 		{name: "CatalogCheck_ReadsOnlyWhatIsNew", run: catalogIncremental},
 		{name: "CatalogCheck_RefusesWhatTheSchemaContradicts", only: []Kind{Postgres, Cockroach}, run: catalogRefusals},
+		{name: "CatalogCheck_HoldsTheKey", run: catalogHoldsTheKey},
 		{name: "CatalogCheck_RefusesAUniqueTheSchemaLacks", covers: []Capability{UniqueConstraints}, run: catalogUniqueRefusals},
 		{name: "CatalogCheck_MatchesALiveUniqueToItsPartialIndex", covers: []Capability{LiveUniqueConstraints}, run: catalogLiveUniques},
 		{name: "CatalogCheck_HoldsTheReferences", covers: []Capability{References}, run: catalogHoldsTheReferences},
 		{name: "CatalogCheck_RetriesAFailedRead", only: []Kind{Postgres, Cockroach}, run: catalogRetry},
+
+		{name: "UnverifiedKey_OnlyReads", run: unverifiedKeyOnlyReads},
 
 		{name: "BuildBaseConstraints_FailClosedWithoutATenant", run: buildBaseConstraintsFailClosedWithoutATenant},
 		{name: "ComposeConstraints", run: composeConstraints},

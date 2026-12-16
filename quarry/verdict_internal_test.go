@@ -192,6 +192,76 @@ func TestJudge_EnumColumnsOfARelation(t *testing.T) {
 	}, "\n"))
 }
 
+// A key is held by the table's primary key, or by a valid unique index over
+// every row whose columns all refuse NULL, whose columns are the key's or
+// some of them, in any order, named as the database folds names. Any other
+// is refused, naming each unique index the table holds and what keeps it
+// from proving a key. A resource declared UnverifiedKey, and a read of no
+// constraints, are judged by none.
+func TestJudge_Key(t *testing.T) {
+	const advice = "; declare a key it holds unique, or UnverifiedKey for a resource that only reads"
+	for _, tt := range []struct {
+		name string
+		key  []string
+		// indexes are the table's unique indexes; unread is a read of no
+		// constraints.
+		indexes    []backend.UniqueIndex
+		unread     bool
+		unverified bool
+		fold       func(string) string
+		// want is what the refusal says the table holds, "" for none.
+		want string
+	}{
+		{name: "the primary key", key: []string{"id"}, indexes: []backend.UniqueIndex{{Name: "items_pkey", Columns: []string{"id"}, Primary: true}}},
+		{name: "the primary key's columns in another order", key: []string{"sku", "id"}, indexes: []backend.UniqueIndex{{Columns: []string{"id", "sku"}, Primary: true}}},
+		{name: "more columns than the primary key's", key: []string{"name", "id"}, indexes: []backend.UniqueIndex{{Columns: []string{"id"}, Primary: true}}},
+		{name: "a primary key whose column may hold NULL", key: []string{"id"}, indexes: []backend.UniqueIndex{{Columns: []string{"id"}, Primary: true, Nullable: []string{"id"}}}},
+		{name: "a unique index", key: []string{"sku"}, indexes: []backend.UniqueIndex{{Columns: []string{"id"}, Primary: true}, {Name: "items_sku", Columns: []string{"sku"}}}},
+		{name: "a column as the database folds its name", key: []string{"id"}, indexes: []backend.UniqueIndex{{Columns: []string{"ID"}, Primary: true}}, fold: strings.ToLower},
+		{
+			name: "a column in another case", key: []string{"id"}, indexes: []backend.UniqueIndex{{Name: "items_pkey", Columns: []string{"ID"}, Primary: true}},
+			want: "no primary key or unique constraint of its holds (id) unique; it holds items_pkey (ID), the key",
+		},
+		{
+			name: "fewer columns than the primary key's", key: []string{"id"}, indexes: []backend.UniqueIndex{{Name: "items_pkey", Columns: []string{"id", "sku"}, Primary: true}},
+			want: "no primary key or unique constraint of its holds (id) unique; it holds items_pkey (id, sku), the key",
+		},
+		{
+			name: "a unique index whose column may hold NULL", key: []string{"sku", "name"}, indexes: []backend.UniqueIndex{{Name: "items_sku", Columns: []string{"sku", "name"}, Nullable: []string{"name"}}},
+			want: "no primary key or unique constraint of its holds (sku, name) unique; it holds items_sku (sku, name) (name may be NULL)",
+		},
+		{
+			name: "a partial unique index", key: []string{"sku"}, indexes: []backend.UniqueIndex{{Name: "items_sku", Columns: []string{"sku"}, LiveOn: "deleted_at"}},
+			want: "no primary key or unique constraint of its holds (sku) unique; it holds items_sku (sku) where deleted_at IS NULL",
+		},
+		{
+			name: "an index that is not valid", key: []string{"sku"}, indexes: []backend.UniqueIndex{{Name: "items_sku", Columns: []string{"sku"}, Invalid: true}},
+			want: "no primary key or unique constraint of its holds (sku) unique; it holds items_sku (sku) (not a valid index)",
+		},
+		{name: "no unique index", key: []string{"id", "sku"}, want: "no primary key or unique constraint of its holds (id, sku) unique"},
+		{name: "declared UnverifiedKey", key: []string{"id"}, unverified: true},
+		{name: "a read of no constraints", key: []string{"id"}, unread: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			desc := &backend.Resource{Table: "items", Key: tt.key, KeyOption: "the key as declared", KeyUnverified: tt.unverified}
+			read := backend.CatalogRead{Columns: core.Catalog{"items": {}}, FoldName: tt.fold}
+			if !tt.unread {
+				read.Constraints = map[string]backend.TableConstraints{"items": {Unique: tt.indexes}}
+			}
+			refusal, pending := judged(t, desc, read)
+			require.NoError(t, pending)
+			if tt.want == "" {
+				assert.NoError(t, refusal)
+				return
+			}
+			declaration, ok := errors.AsType[*DeclarationError](refusal)
+			require.True(t, ok, "%v", refusal)
+			want := &DeclarationError{Resource: "items", Table: "items", Declared: "the key as declared", Database: tt.want + advice}
+			assert.Equal(t, want, declaration)
+		})
+	}
+}
+
 // A declared unique constraint is held by a unique index of the table over
 // its columns, in any order, named as it is or unnamed, as SQLite names no
 // clause's index, and over the same rows: every row for Unique, the rows

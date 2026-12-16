@@ -116,6 +116,47 @@ type UniqueIndex struct {
 	// (LiveColumn), as the predicate names it; empty for an index over
 	// every row.
 	LiveOn string
+	// Nullable are the ones of Columns that may hold NULL, in index order:
+	// two rows holding NULL in one may hold the same values in the others.
+	// A read may leave it empty for a partial index, which proves no key.
+	Nullable []string
+	// Invalid reports an index the database does not vouch for over the
+	// rows the table holds: one a failed or unfinished CREATE INDEX
+	// CONCURRENTLY left, or a partitioned table's that some partition
+	// lacks (PostgreSQL's pg_index.indisvalid).
+	Invalid bool
+}
+
+// ProvesKey reports whether the index holds the columns of key unique
+// together over every row of its table: each of its columns is one of key,
+// none may hold NULL, and it is a valid index over every row. A superset of
+// a unique index's columns is as unique as they are. fold is how the
+// database compares column names (CatalogRead.FoldName), nil for exactly.
+//
+// A primary key's columns are taken to hold no NULL whatever Nullable says:
+// SQLite lets one hold NULL in an ordinary table that does not declare it
+// NOT NULL, and a row that does has no key to read it by.
+func (u UniqueIndex) ProvesKey(key []string, fold func(string) string) bool {
+	if u.LiveOn != "" || u.Invalid || len(u.Columns) == 0 {
+		return false
+	}
+	if len(u.Nullable) > 0 && !u.Primary {
+		return false
+	}
+	if fold == nil {
+		fold = func(name string) string { return name }
+	}
+	named := make(map[string]bool, len(key))
+	for _, column := range key {
+		named[fold(column)] = true
+	}
+	for _, column := range u.Columns {
+		ofKey := named[fold(column)]
+		if !ofKey {
+			return false
+		}
+	}
+	return true
 }
 
 // LiveColumn is the column predicate, a partial index's as the database

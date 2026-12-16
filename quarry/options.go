@@ -43,8 +43,10 @@ func (s *singleValues) set(value, option string) {
 	}
 }
 
-// The values more than one option sets.
+// The values more than one option sets, and the one the catalog check reads
+// back.
 const (
+	valueKey        = "the key"
 	valueKeySource  = "the key source"
 	valueSearchMode = "the search mode"
 )
@@ -52,7 +54,10 @@ const (
 type resourceConfig struct {
 	singleValues
 
-	pk              []string
+	pk []string
+	// keyUnverified is UnverifiedKey: the key is not held to the table's
+	// unique constraints, and the resource only reads.
+	keyUnverified   bool
 	tenant, deleted string
 	// global is Global: the rows belong to no tenant.
 	global            bool
@@ -97,15 +102,18 @@ type columnType struct {
 
 // PrimaryKey names the key's columns, in key order; the default is
 // core.DefaultPrimaryKey ("id") alone. The columns must be unique together
-// among the table's rows, as a primary key or a unique constraint over
-// exactly them makes them: every list ends its keyset with them, so pages
+// among the table's rows: every list ends its keyset with them, so pages
 // are stable over a non-unique sort, and an update by key (ByID, ByKey)
 // reaches the rows holding the key. Columns two rows share page one of the
-// rows out of every list and let an update by key change both. A key may
-// include the tenant column, as (tenant_id, sku) does. New refuses
-// no column, a column listed twice, and a column that is not one of T's,
-// is computed (ReadExpr), is not read (ReadColumns) or is the soft-delete
-// column.
+// rows out of every list and let an update by key change both, so
+// Provider.Check, or the resource's first request, refuses a key the schema
+// does not hold unique, with a *DeclarationError naming the unique indexes
+// it found: the key must hold every column of the table's primary key, or
+// of a unique constraint over every row whose columns are all NOT NULL
+// (UnverifiedKey for a resource that only reads). A key may include the
+// tenant column, as (tenant_id, sku) does. New refuses no column, a column
+// listed twice, and a column that is not one of T's, is computed
+// (ReadExpr), is not read (ReadColumns) or is the soft-delete column.
 //
 // A key of several columns is a Key of a value per column (ByKey, ByKeys,
 // Resource.Key), and a relation to or from the resource pairs a column
@@ -121,10 +129,27 @@ type columnType struct {
 // refuses either as a key column.
 func PrimaryKey(columns ...string) ResourceOption {
 	primaryKey := func(c *resourceConfig) {
-		c.set("the key", "PrimaryKey("+quotedList(columns)+")")
+		c.set(valueKey, "PrimaryKey("+quotedList(columns)+")")
 		c.pk = slices.Clone(columns)
 	}
 	return primaryKey
+}
+
+// UnverifiedKey declares that the schema does not hold the resource's key
+// unique, so Provider.Check does not ask it to, as it does of any other key
+// (PrimaryKey): a view, a materialized view or a table without a unique
+// constraint over the key. The resource only reads: it serves list, facets
+// and get (Operations), Define refuses Operations naming another, and
+// every write is refused before any statement with ErrKeyUnverified.
+// The declaration makes the key no more unique than the rows are: a list
+// whose page ends between two rows of one key skips the rest of them, and a
+// get of a key several rows hold returns one of them.
+func UnverifiedKey() ResourceOption {
+	unverifiedKey := func(c *resourceConfig) {
+		c.set("the key's verification", "UnverifiedKey()")
+		c.keyUnverified = true
+	}
+	return unverifiedKey
 }
 
 // TenantColumn names the column that holds a row's tenant. Every list is then

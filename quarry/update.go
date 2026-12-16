@@ -587,7 +587,14 @@ func (r *resourceCore) bindUpdateScope(s Scope, now time.Time) (updateScope, err
 // set of rows, so a policy token (`now-1h`) must admit the same rows in
 // each, and what the write computes from the instant before it composes
 // its statements (WriteTime) must be what they stamp.
+//
+// Every write composes its statements under this scope, so a resource
+// declared UnverifiedKey writes none (ErrKeyUnverified).
 func (r *resourceCore) bindWriteScope(s Scope, now time.Time) (updateScope, error) {
+	if r.keyUnverified {
+		err := fmt.Errorf("quarry: %s: %w", r.table, ErrKeyUnverified)
+		return updateScope{}, err
+	}
 	if s.Governance != nil {
 		err := fmt.Errorf("quarry: %s: %w", r.table, ErrWriteScope)
 		return updateScope{}, err

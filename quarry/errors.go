@@ -85,6 +85,11 @@ var ErrKeyInvalid = errors.New("not a value of the key column's type")
 // policy or governance hide it, which the error does not tell apart.
 var ErrNotFound = errors.New("no such row")
 
+// ErrKeyUnverified is a write of a resource declared UnverifiedKey, whose
+// key may name several rows: it is refused before any statement. It is the
+// server's mistake, never the request's.
+var ErrKeyUnverified = errors.New("UnverifiedKey declares a resource that only reads")
+
 // ErrForeign is a request value a resource did not parse handed to it: a
 // ListRequest, GetRequest, filter or patch another resource parsed, a
 // WithPaths view's or its base's included, or one assembled by hand. A
@@ -293,8 +298,11 @@ func (e *CatalogPanicError) Unwrap() []error {
 }
 
 // DeclarationError is a constraint a resource declares that its table's
-// catalog contradicts (Provider.Check): a unique constraint (Unique) no
-// unique index of the table holds, under its name and over its columns.
+// catalog contradicts (Provider.Check): a key (PrimaryKey) no primary key
+// or unique constraint of the table holds unique, a unique constraint
+// (Unique) no unique index of the table holds, under its name and over its
+// columns, or a relation whose foreign keys do otherwise (OnDelete,
+// BelongsTo).
 // quarry creates no constraint, and names a write's violation by the
 // declared one (ConstraintError), so the declaration and the migrations
 // must agree. A database that names no unique index after its constraint

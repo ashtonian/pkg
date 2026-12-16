@@ -69,9 +69,11 @@ LEFT JOIN resolved ON resolved.of_type = cols.of_type`
 // referenced columns, paired in order, and its ON DELETE action
 // (pg_constraint.confdeltype). A unique index's row ends with its predicate
 // as the database renders it (pg_get_expr), empty for an index over every
-// row: scanConstraints keeps a partial index only where it is over the rows
-// a column holds NULL in (backend.LiveColumn). An index over an expression
-// holds no constraint a resource declares, and is left out.
+// row (scanConstraints keeps a partial index only where it is over the rows
+// a column holds NULL in, backend.LiveColumn), its key columns that may
+// hold NULL, a NOT NULL added NOT VALID (PostgreSQL 18) being no promise of
+// the rows stored before it, and whether the index is valid. An index over
+// an expression holds no constraint a resource declares, and is left out.
 //
 // The two differ in how the database names an index and in the columns it
 // adds to one (postgresIndexes, cockroachIndexes). Each step is
@@ -123,7 +125,7 @@ const constraintsHead = `WITH named AS (
 	FROM unnest($1::text[], $2::text[]) AS n (name, quoted)
 ),
 indexes AS MATERIALIZED (
-	SELECT i.indexrelid, i.indrelid, i.indisprimary, i.indkey::int2[] AS indkey, i.indnkeyatts,
+	SELECT i.indexrelid, i.indrelid, i.indisprimary, i.indisvalid, i.indkey::int2[] AS indkey, i.indnkeyatts,
 		COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '') AS predicate
 	FROM pg_catalog.pg_index AS i
 	WHERE i.indrelid IN (SELECT named.rel FROM named) AND i.indisunique AND i.indexprs IS NULL
@@ -131,7 +133,11 @@ indexes AS MATERIALIZED (
 
 const constraintsTail = `
 keys AS MATERIALIZED (
-	SELECT i.indexrelid AS index, k.ord, a.attname::text AS col
+	SELECT i.indexrelid AS index, k.ord, a.attname::text AS col,
+		NOT a.attnotnull OR EXISTS (
+			SELECT 1 FROM pg_catalog.pg_constraint AS n
+			WHERE n.conrelid = i.indrelid AND n.contype = 'n' AND NOT n.convalidated AND a.attnum = ANY (n.conkey)
+		) AS nullable
 	FROM indexes AS i
 	CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k (attnum, ord)
 	JOIN pg_catalog.pg_attribute AS a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
@@ -140,7 +146,9 @@ keys AS MATERIALIZED (
 )
 SELECT named.name, 'u', relations.name, i.indisprimary,
 	ARRAY(SELECT keys.col FROM keys WHERE keys.index = i.indexrelid ORDER BY keys.ord),
-	'', ARRAY[]::text[], '', i.predicate
+	'', ARRAY[]::text[], '', i.predicate,
+	ARRAY(SELECT keys.col FROM keys WHERE keys.index = i.indexrelid AND keys.nullable ORDER BY keys.ord),
+	i.indisvalid
 FROM named
 JOIN indexes AS i ON i.indrelid = named.rel
 JOIN relations ON relations.oid = i.indexrelid
@@ -162,7 +170,7 @@ SELECT named.name, 'f', con.conname::text, false,
 		JOIN pg_catalog.pg_attribute AS a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
 		ORDER BY k.ord
 	),
-	con.confdeltype::text, ''
+	con.confdeltype::text, '', ARRAY[]::text[], true
 FROM named
 JOIN pg_catalog.pg_constraint AS con ON con.conrelid = named.rel AND con.contype = 'f'
 ORDER BY 1, 2, 3`
@@ -232,10 +240,10 @@ func scanConstraints(rows filter.Rows, constraints map[string]backend.TableConst
 	for rows.Next() {
 		var (
 			table, kind, name, referenced, action, predicate string
-			primary                                          bool
-			columns, referencedColumns                       []string
+			primary, valid                                   bool
+			columns, referencedColumns, nullable             []string
 		)
-		err := rows.Scan(&table, &kind, &name, &primary, &columns, &referenced, &referencedColumns, &action, &predicate)
+		err := rows.Scan(&table, &kind, &name, &primary, &columns, &referenced, &referencedColumns, &action, &predicate, &nullable, &valid)
 		if err != nil {
 			return err
 		}
@@ -246,7 +254,7 @@ func scanConstraints(rows filter.Rows, constraints map[string]backend.TableConst
 			constraints[table] = c
 			continue
 		}
-		index := backend.UniqueIndex{Name: name, Primary: primary, Columns: columns}
+		index := backend.UniqueIndex{Name: name, Primary: primary, Columns: columns, Nullable: nullable, Invalid: !valid}
 		if predicate != "" {
 			liveOn, live := backend.LiveColumn(predicate)
 			if !live {

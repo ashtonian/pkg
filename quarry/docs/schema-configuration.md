@@ -70,7 +70,7 @@ encoding/json ignores the option on a type that marshals itself (`json.Marshaler
 
 ## Keys
 
-A resource's key is the columns `quarry.PrimaryKey` names, in key order: `"id"` alone unless it names others. The columns must be unique together among the table's rows, as a primary key or a unique constraint over exactly them makes them; columns two rows share page one of them out of every list and let an update by key change both. A key of several columns, such as a stock table's `("warehouse_id", "sku")`, serves wherever a one-column key does:
+A resource's key is the columns `quarry.PrimaryKey` names, in key order: `"id"` alone unless it names others. The columns must be unique together among the table's rows, and the schema must hold them so ([a key the schema holds unique](#a-key-the-schema-holds-unique)): columns two rows share page one of them out of every list and let an update by key change both. A key of several columns, such as a stock table's `("warehouse_id", "sku")`, serves wherever a one-column key does:
 
 | Where | One column | Several columns |
 |---|---|---|
@@ -90,6 +90,35 @@ A key column is of any scalar type (`core.IsKeyType`) but an interval: a string,
 | Include and facet keys | The key's canonical text (`core.KeyTextOf`), which the statement writes per row: `1.5` for a stored `1.50`, a timestamp as its fixed-width UTC text, a key of several columns as the JSON array of its columns' texts |
 | Go identity (an update batch's duplicate check and the check that each part read its own targets, include grouping) | `core.KeyTextOf` of the normalized key: equal exactly when the database holds the keys equal; `-0` is `0`, NaN and the infinities are no key |
 | Update batch lock order | `filter.KeyOrder`, which `core.CompareCanonical` mirrors in Go: decimals and numbers by value, timestamps by instant, strings by code point; a network value, which no sort orders, in PostgreSQL's network order ([network keys](#network-keys)); a database enum's label by its position ([database enums](#database-enums)) |
+
+### A key the schema holds unique
+
+`Provider.Check`, or the resource's first request, refuses a key the table's own constraints do not hold unique ([the catalog check](operations.md#the-catalog-check)). A key is held when it has every column, in any order and perhaps with others, of one of these:
+
+- the table's primary key;
+- a unique constraint or unique index over every row, all of whose columns are `NOT NULL`.
+
+| The table has | The key it holds |
+|---|---|
+| `PRIMARY KEY (id)` | `"id"`, the default; also `"tenant_id", "id"`, or any key with `id` in it |
+| `PRIMARY KEY (tenant_id, id)` | `"tenant_id", "id"`; `"id"` alone is refused, a `TenantColumn` declared or not: two tenants may hold one id |
+| `PRIMARY KEY (id, at)`, as a table partitioned by `at` must have | `"id", "at"`; `"id"` alone is refused: two partitions may hold one id |
+| `UNIQUE (sku)`, `sku` `NOT NULL` | `"sku"` |
+| `UNIQUE (sku)`, `sku` nullable | None: two rows may hold `NULL` |
+| A partial unique index, or one over an expression such as `lower(sku)` | None: it says nothing of the other rows, or of the column's own values |
+| None, or a view | None |
+
+What each database vouches for is read from its catalog. PostgreSQL's index must be valid (one a failed `CREATE INDEX CONCURRENTLY` left, or `ON ONLY` a partitioned table whose partitions lack it, is not), and a `NOT NULL` added `NOT VALID` counts once it is validated. CockroachDB's own columns in a hash-sharded or `REGIONAL BY ROW` index do not count, as it holds the declared ones unique alone. SQLite's `INTEGER PRIMARY KEY` is the table's rowid, a key with no index; any other `PRIMARY KEY` column of an ordinary SQLite table may hold `NULL` unless it is declared `NOT NULL`, so declare it: a row without a key is refused when a write reads it. A key column of a PostgreSQL domain is nullable here unless the column itself is `NOT NULL`.
+
+The refusal is a `*quarry.DeclarationError` that names the key and every unique index found:
+
+```text
+quarry: events: declares PrimaryKey("id") (the default), which table events does not hold: no primary key or unique constraint of its holds (id) unique; it holds events_pkey (id, at), the key; declare a key it holds unique, or UnverifiedKey for a resource that only reads
+```
+
+Declare the columns of a constraint it lists (`quarry.PrimaryKey("id", "at")`), or add the constraint in a migration.
+
+`quarry.UnverifiedKey()` declares that the schema holds no such key, as of a view or a materialized view, whose columns no database declares `NOT NULL`. The key is then not judged, and the resource only reads. It serves `list`, its counts, `facets` and `get`; `Define` refuses [`Operations`](#served-operations) naming a write, and every write and write builder called from Go is `quarry.ErrKeyUnverified` before any statement. The option makes the key no more unique than the rows are, so where two rows share one, a list whose page ends between them skips the second, and a get returns one of them. A provider opened with `SkipCatalogCheck` judges no key either, and writes by the key as declared.
 
 ### Network keys
 
@@ -145,7 +174,7 @@ So options assembled from several places, such as generated ones and an applicat
 
 | Options | Given more than once |
 |---|---|
-| `PrimaryKey`, `TenantColumn`, `Global`, `DeletedColumn`, `PageSize`, `MaxExpandRows`, `EstimateThreshold`, `EstimatedTotalsOnly`, `TotalsUpTo`, `CreatedAt`, `UpdatedAt`, `VersionColumn`, `WriteLimits`, `Operations` | Refused |
+| `PrimaryKey`, `UnverifiedKey`, `TenantColumn`, `Global`, `DeletedColumn`, `PageSize`, `MaxExpandRows`, `EstimateThreshold`, `EstimatedTotalsOnly`, `TotalsUpTo`, `CreatedAt`, `UpdatedAt`, `VersionColumn`, `WriteLimits`, `Operations` | Refused |
 | `ClientKeys`, `GeneratedKeys`, `ClientOrGeneratedKeys`, `DatabaseKeys` | Refused: one key source between them |
 | `SearchSubstring`, `SearchLanguage` | Refused: one search mode between them |
 | `ReadColumns`, `QueryOnlyColumns`, `ColumnType`, `ReadExpr`, `AcceptParams`, `ParserOptions`, `CustomizeSchemas`, `Unique`, `LiveUnique`, `Default`, `GeneratedDefault`, `DatabaseDefault` | Each adds to the ones before it; a column or constraint declared twice is refused |
@@ -334,7 +363,7 @@ A declared constraint is a create's conflict target (`quarry.OnConflict`, [resol
 
 ### Served operations
 
-`quarry.Operations(ops...)` names the verbs the resource serves a client, served as the document's `operations` for clients and admin interfaces to offer. Without the option a resource serves every verb it can, `list`, `facets`, `get`, `create`, `replace`, `update`, `delete` and, on a resource with a `DeletedColumn`, `restore`, in that order; the document lists the named ones in that order whatever order they were named in. `quarry.Operations()` names none: a resource registered for its schema document alone, such as a relation's target that no route serves, offers no verb, its document has no `operations`, and `exchange.Routes` refuses it. `Define` refuses a verb the resource does not serve, `restore` without a `DeletedColumn` among them, and one named twice. The server's own code is not held to it.
+`quarry.Operations(ops...)` names the verbs the resource serves a client, served as the document's `operations` for clients and admin interfaces to offer. Without the option a resource serves every verb it can, `list`, `facets`, `get` and, unless it is declared `UnverifiedKey`, `create`, `replace`, `update`, `delete` and, on a resource with a `DeletedColumn`, `restore`, in that order; the document lists the named ones in that order whatever order they were named in. `quarry.Operations()` names none: a resource registered for its schema document alone, such as a relation's target that no route serves, offers no verb, its document has no `operations`, and `exchange.Routes` refuses it. `Define` refuses a verb the resource does not serve, `restore` without a `DeletedColumn` and a write of a resource declared [`UnverifiedKey`](#a-key-the-schema-holds-unique) among them, and one named twice. The server's own code is not held to it, but for a write under `UnverifiedKey`.
 
 ## Parser and generator options
 

@@ -19,11 +19,15 @@ import (
 // answer reaches.
 
 // checkSubject is what a resource's check reads and judges: the tables its
-// statements name, the columns of them they name, the
+// statements name, the columns of them they name, the key and the
 // unique constraints it declares of its own table, what deleting its
 // rows does to its has-many relations' rows, and the rows its rows name.
 type checkSubject struct {
 	table string
+	// key are the key columns the table must hold unique, declared by
+	// keyOption; nil for a resource declared UnverifiedKey.
+	key       []string
+	keyOption string
 	// tenant is the table's tenant column, "" for none.
 	tenant  string
 	tables  []checkedTable
@@ -59,7 +63,10 @@ type checkedColumn struct {
 // an expression, and the key columns of each relation's pair or target
 // table, which its statements compare and order by.
 func checkSubjectOf(desc *backend.Resource) checkSubject {
-	s := checkSubject{table: desc.Table, tenant: desc.Tenant, unique: desc.Unique, parents: desc.References}
+	s := checkSubject{table: desc.Table, keyOption: desc.KeyOption, tenant: desc.Tenant, unique: desc.Unique, parents: desc.References}
+	if !desc.KeyUnverified {
+		s.key = desc.Key
+	}
 	computed := map[string]bool{}
 	if desc.Schema != nil {
 		for _, c := range desc.Schema.Computed {
@@ -151,6 +158,10 @@ func (s checkSubject) judge(resource string, read backend.CatalogRead) (*checkVe
 	}
 	constraints, judged := read.Constraints[s.table]
 	if judged {
+		unproven := s.keyRefusal(resource, constraints.Unique, read.FoldName)
+		if unproven != nil {
+			refusals = append(refusals, unproven)
+		}
 		for _, u := range s.unique {
 			refusal := uniqueRefusal(resource, s.table, u, constraints.Unique, read.FoldName)
 			if refusal != nil {
@@ -403,6 +414,45 @@ func describeForeignKey(fk backend.ForeignKey) string {
 	described := "(" + strings.Join(fk.Columns, ", ") + ") REFERENCES " + fk.Referenced + " (" + strings.Join(fk.ReferencedColumns, ", ") + ") ON DELETE " + fk.OnDelete
 	if fk.Name != "" {
 		described = fk.Name + " " + described
+	}
+	return described
+}
+
+// keyRefusal is the *DeclarationError of the key resource declares of its
+// table when no index of indexes, the table's unique indexes, proves it
+// unique (backend.UniqueIndex.ProvesKey); nil when one does, or when the
+// resource declares UnverifiedKey.
+func (s checkSubject) keyRefusal(resource string, indexes []backend.UniqueIndex, fold func(string) string) error {
+	if len(s.key) == 0 {
+		return nil
+	}
+	for _, index := range indexes {
+		if index.ProvesKey(s.key, fold) {
+			return nil
+		}
+	}
+	database := "no primary key or unique constraint of its holds (" + strings.Join(s.key, ", ") + ") unique"
+	held := make([]string, len(indexes))
+	for i, index := range indexes {
+		held[i] = describeKeyProof(index)
+	}
+	if len(held) > 0 {
+		database += "; it holds " + strings.Join(held, ", ")
+	}
+	database += "; declare a key it holds unique, or UnverifiedKey for a resource that only reads"
+	err := &DeclarationError{Resource: resource, Table: s.table, Declared: s.keyOption, Database: database}
+	return err
+}
+
+// describeKeyProof is a unique index as describeIndex names it, with why it
+// proves no key at all, where it proves none.
+func describeKeyProof(index backend.UniqueIndex) string {
+	described := describeIndex(index)
+	if len(index.Nullable) > 0 && !index.Primary {
+		described += " (" + strings.Join(index.Nullable, ", ") + " may be NULL)"
+	}
+	if index.Invalid {
+		described += " (not a valid index)"
 	}
 	return described
 }
