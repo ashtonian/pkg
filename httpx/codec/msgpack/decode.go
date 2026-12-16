@@ -19,6 +19,7 @@ import (
 type decoder struct {
 	data    []byte // checked
 	pos     int
+	strict  bool
 	root    reflect.Type
 	err     error
 	checker checker
@@ -32,14 +33,14 @@ var decoders = sync.Pool{ //nolint:gochecknoglobals // buffers kept between call
 	}}
 
 // decode stores data's document in the value v points to.
-func decode(data []byte, v any) error {
+func decode(data []byte, v any, strict bool) error {
 	d := decoders.Get().(*decoder)
-	err := d.document(data, v)
+	err := d.document(data, v, strict)
 	d.release()
 	return err
 }
 
-func (d *decoder) document(data []byte, v any) error {
+func (d *decoder) document(data []byte, v any, strict bool) error {
 	err := d.checker.document(data)
 	if err != nil {
 		err = fmt.Errorf("msgpack JSON document: at byte %d: %w", d.checker.pos, err)
@@ -52,7 +53,7 @@ func (d *decoder) document(data []byte, v any) error {
 		return err
 	}
 	root := target.Elem()
-	d.data, d.root = data, root.Type()
+	d.data, d.strict, d.root = data, strict, root.Type()
 	plan := decodePlanFor(d.root)
 	plan.decode(d, root)
 	return d.err
@@ -453,11 +454,32 @@ func jsonFromUUID(v reflect.Value, text []byte) error {
 // decodeThroughJSON leaves the value to encoding/json, for the few types
 // whose JSON form depends on the Go release the program runs.
 func decodeThroughJSON(d *decoder, v reflect.Value) {
+	start := d.pos
 	document := d.jsonText()
-	err := json.Unmarshal(document, v.Addr().Interface())
-	if err != nil {
-		d.fail(err)
+	lenient := func() error {
+		err := json.Unmarshal(document, v.Addr().Interface())
+		return err
 	}
+	if !d.strict {
+		err := lenient()
+		if err != nil {
+			d.fail(err)
+		}
+		return
+	}
+	reader := json.NewDecoder(bytes.NewReader(document))
+	reader.DisallowUnknownFields()
+	err := reader.Decode(v.Addr().Interface())
+	if err == nil {
+		return
+	}
+	// encoding/json has no error to test for here. A document only the
+	// strict reading refuses has an unknown field.
+	lenientErr := lenient()
+	if lenientErr == nil {
+		err = &UnknownFieldError{Pointer: pointerTo(d.data, start)}
+	}
+	d.fail(err)
 }
 
 // setNil applies a null to a value: it empties the kinds that have a nil and

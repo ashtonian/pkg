@@ -549,9 +549,13 @@ func (s *structDecoder) decode(d *decoder, v reflect.Value) {
 	}
 	expected := 0
 	for range h.n {
+		keyStart := d.pos
 		name := d.key()
 		i, ok := s.find(name, expected)
 		if !ok {
+			if d.strict && d.err == nil {
+				d.err = &UnknownFieldError{Pointer: pointerTo(d.data, keyStart)}
+			}
 			d.pos = skip(d.data, d.pos)
 			continue
 		}

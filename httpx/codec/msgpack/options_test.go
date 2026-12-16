@@ -132,3 +132,50 @@ func TestRawUUIDsPassThroughTheTypesMethod(t *testing.T) {
 		}
 	}
 }
+
+func TestWithDisallowUnknownFields(t *testing.T) {
+	type Item struct {
+		Name string `json:"name"`
+	}
+	type Order struct {
+		Items  []Item          `json:"items"`
+		ByName map[string]Item `json:"by_name"`
+		Extra  any             `json:"extra"`
+		Hidden string          `json:"-"`
+	}
+	strict := New(WithDisallowUnknownFields())
+	for _, tt := range []struct {
+		document, pointer string
+	}{
+		{`{"items":[{"name":"a"}],"ITEMS":[],"extra":{"anything":1}}`, ""},
+		{`{"colour":1}`, "/colour"},
+		{`{"items":[{"name":"a"},{"name":"b"},{"name":"c","colour":1}]}`, "/items/2/colour"},
+		{`{"by_name":{"a/b~c":{"size":[1,2]}}}`, "/by_name/a~1b~0c/size"},
+		{`{"Hidden":"x"}`, "/Hidden"},
+		{`{"":1}`, "/"},
+		{`{"items":[],"by_name":{"a":{},"b":{"name":"x","size":1}}}`, "/by_name/b/size"},
+	} {
+		t.Run(tt.document, func(t *testing.T) {
+			data, err := strict.Encode(json.RawMessage(tt.document))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var order Order
+			err = Codec.Decode(data, &order)
+			if err != nil {
+				t.Fatalf("lenient: %v", err)
+			}
+			err = strict.Decode(data, &order)
+			if tt.pointer == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var unknown *UnknownFieldError
+			if !errors.Is(err, ErrUnknownField) || !errors.As(err, &unknown) || unknown.Pointer != tt.pointer {
+				t.Fatalf("error %v, want pointer %s", err, tt.pointer)
+			}
+		})
+	}
+}

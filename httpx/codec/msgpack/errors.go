@@ -1,9 +1,32 @@
 package msgpack
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 )
+
+// ErrUnknownField is matched by the error of a codec made with
+// [WithDisallowUnknownFields] for a map key no field of the destination
+// takes. The document itself is well formed.
+var ErrUnknownField = errors.New("msgpack: unknown field")
+
+// UnknownFieldError is the refusal of a map key no field of the destination
+// takes. It matches [ErrUnknownField].
+type UnknownFieldError struct {
+	// Pointer locates the key in the document as an RFC 6901 JSON Pointer,
+	// such as /items/2/colour.
+	Pointer string
+}
+
+// Error names the key by its pointer.
+func (e *UnknownFieldError) Error() string {
+	message := ErrUnknownField.Error() + " " + e.Pointer
+	return message
+}
+
+// Unwrap returns [ErrUnknownField].
+func (e *UnknownFieldError) Unwrap() error { return ErrUnknownField }
 
 // openContainer is an array or map on the way to a place in the document.
 // A map's keys and values count as elements alike.

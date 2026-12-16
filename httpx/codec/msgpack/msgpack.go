@@ -51,6 +51,17 @@ func WithBinaryTypes() Option {
 	return option
 }
 
+// WithDisallowUnknownFields makes Decode refuse a map key that no field of
+// the destination struct takes, with an error that matches [ErrUnknownField].
+// Without it such a key is ignored, as encoding/json ignores it.
+//
+// The rest of the document is still stored. What a type with its own
+// UnmarshalJSON does with a key it doesn't know is up to that method.
+func WithDisallowUnknownFields() Option {
+	option := func(c *jsonCodec) { c.disallowUnknown = true }
+	return option
+}
+
 // New returns a codec for the JSON data model in MessagePack. The codec is
 // safe for concurrent use. New registers nothing: pass the codec where it is
 // used, or to [httpx.RegisterCodec].
@@ -64,7 +75,8 @@ func New(opts ...Option) httpx.Codec {
 
 // jsonCodec is the JSON data model in MessagePack.
 type jsonCodec struct {
-	binaryTypes bool
+	binaryTypes     bool
+	disallowUnknown bool
 }
 
 func (jsonCodec) ContentType() string { return httpx.ContentTypeMsgpack }
@@ -74,8 +86,8 @@ func (c jsonCodec) Encode(v any) ([]byte, error) {
 	return data, err
 }
 
-func (jsonCodec) Decode(data []byte, v any) error {
-	err := decode(data, v)
+func (c jsonCodec) Decode(data []byte, v any) error {
+	err := decode(data, v, c.disallowUnknown)
 	return err
 }
 

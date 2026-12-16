@@ -94,8 +94,9 @@ func Example() {
 | Selection | Type | Default | Description |
 |---|---|---|---|
 | `Codec` | `httpx.Codec` | Registered on import | JSON tags, field selection, omission rules and JSON/text marshal methods; the same as `New()` |
-| `New(opts...)` | `httpx.Codec` | Not registered | The same model with the option below |
+| `New(opts...)` | `httpx.Codec` | Not registered | The same model with the options below |
 | `WithBinaryTypes()` | `Option` | Off: JSON's text | Writes UUIDs as 16 raw bytes, `time.Time` as the timestamp extension and byte slices as binary |
+| `WithDisallowUnknownFields()` | `Option` | Off: ignored | Decode refuses a map key no field of the destination struct takes |
 | `NativeCodec` | `httpx.Codec` | Explicit opt-in | Native MessagePack tags, binary values, extensions and marshal methods |
 | `httpx.WithMaxResponseBytes(n)` | `int64` decode option | 10 MiB | Bounds a typed helper's response read; direct codec calls receive the caller's byte slice |
 
@@ -191,7 +192,8 @@ that repeats a name makes a document Decode refuses.
 
 - `Codec httpx.Codec` — JSON-model `Encode`, `Decode` and `ContentType`.
 - `New(opts ...Option) httpx.Codec` — the same model with options; safe for concurrent use.
-- `Option` — `WithBinaryTypes()`.
+- `Option` — `WithBinaryTypes()` and `WithDisallowUnknownFields()`.
+- `ErrUnknownField` — matched with `errors.Is` by a refusal of `WithDisallowUnknownFields`. `UnknownFieldError` carries the key's place as an RFC 6901 JSON Pointer in `Pointer`.
 - `NativeCodec httpx.Codec` — native `msgpack.Marshal` / `msgpack.Unmarshal` and the same content type.
 - Importing the package calls `httpx.RegisterCodec(Codec)`.
 
@@ -256,7 +258,7 @@ bytes do: a one-byte null still takes a whole element of a slice of structs.
 | `json_read.go`, `json_write.go` | JSON text to MessagePack and back |
 | `number.go`, `uuid.go` | Number and UUID forms |
 | `wire.go` | MessagePack format bytes |
-| `errors.go` | The place of an error in the document |
+| `errors.go` | `ErrUnknownField`, `UnknownFieldError` and document pointers |
 
 ## References
 
