@@ -126,8 +126,9 @@ func (c Chain) client(base http.RoundTripper, timeout time.Duration, life *Lifec
 		return nil, err
 	}
 	client := &http.Client{
-		Transport: transport,
-		Timeout:   timeout,
+		CheckRedirect: CheckQueryRedirect,
+		Transport:     transport,
+		Timeout:       timeout,
 	}
 	return client, nil
 }

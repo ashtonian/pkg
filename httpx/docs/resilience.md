@@ -24,7 +24,7 @@ and caller deadlines stop retries. `WithRetryIf` replaces the failure
 predicate, but safe replay and body availability still apply.
 `ErrDestinationRefused` is never retried, including with a custom predicate.
 
-Automatic replay is allowed for GET, HEAD, OPTIONS, TRACE, PUT and DELETE,
+Automatic replay is allowed for GET, HEAD, OPTIONS, TRACE, QUERY, PUT and DELETE,
 a request carrying `Idempotency-Key`, or a request whose context declares it
 replay-safe. POST/PATCH without either are sent once unless you explicitly
 select `WithRetryNonIdempotent`, which covers every request through the

@@ -96,9 +96,59 @@ client-wide timeout, not those transport bounds. A long poll may also need
 `WithBaseTransport(WithResponseHeaderTimeout(...))`. When wrapping your own
 base transport, its connection settings remain in effect.
 
+## HTTP QUERY
+
+Use [QUERY](https://www.rfc-editor.org/rfc/rfc10008.html) for a read whose
+inputs travel in the request body. Check that the origin and any intermediaries
+accept the method. The helper sends JSON and leaves the response with you.
+
+```go
+items, resp, err := httpx.Query[[]Item](ctx, client, endpoint, map[string]string{"status": "active"})
+if resp != nil {
+    defer resp.Body.Close()
+}
+if err != nil {
+    return err
+}
+if resp.StatusCode != http.StatusOK {
+    return fmt.Errorf("query returned HTTP %d", resp.StatusCode)
+}
+```
+
+A nil body returns `ErrInvalidConfig`. A reader must already contain JSON.
+For another format, create a request with `httpx.MethodQuery`, use
+`EncodeRequest` or set the body and its `Content-Type`, then call `Do[T]`.
+Retries require [replayable content](resilience.md#retries). Hedging still
+selects only GET by default. [QUERY caching](caching.md#query-responses)
+requires a separate opt-in.
+
+`ParseAcceptQuery(resp.Header)` reads the peer's supported media ranges from
+all `Accept-Query` lines. It returns a slice of `QueryMediaRange` values
+with a lower-case `MediaType` and a `Params` map. Tokens and strings are
+equivalent. For example, `"application/json", text/*;charset=UTF-8` advertises
+two ranges. The field uses [Structured Fields](https://www.rfc-editor.org/rfc/rfc9651.html).
+An absent field returns nil and no error. A malformed list returns
+`ErrInvalidAcceptQuery` with no partial results.
+
+### QUERY redirects
+
+`NewClient`, `NewStandard` and chain clients install `CheckQueryRedirect`.
+For a QUERY, `Do[T]` and `Query[T]` use that policy when the supplied client's
+`CheckRedirect` is nil. An explicit policy takes precedence. Wrapping a
+transport alone leaves the client's redirect behavior unchanged. For raw
+requests on an existing client, set `client.CheckRedirect = httpx.CheckQueryRedirect`
+before first use if this is the policy you want. Go's default client turns
+301 and 302 into GET and drops the content.
+
+The policy follows 301, 302, 307 and 308 as QUERY within the same origin
+and effective authority. A cross-origin body redirect, a request with trailers
+or a body without `GetBody` returns the redirect response for the caller to
+handle. A replay error is returned to the caller. A 303 follows as GET
+without the body. The usual ten-request limit applies.
+
 ## Optional typed calls
 
-`Get[T]`, `Post[T]`, `Put[T]` and `Patch[T]` create requests with your context.
+`Get[T]`, `Query[T]`, `Post[T]`, `Put[T]` and `Patch[T]` create requests with your context.
 `Do[T](client, req)` accepts a request you constructed when you need custom
 headers, a method, an idempotency key or a different request codec.
 `Delete` returns an undecoded `*http.Response`. These helpers accept an

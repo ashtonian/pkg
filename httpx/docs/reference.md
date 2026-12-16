@@ -109,6 +109,7 @@ The options compose in any order. A transport's own implementation (`WithCompres
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
+| `WithQueryCache(maxRequestBytes)` | `int64` | 0 (off) | Largest request body eligible for [QUERY storage](caching.md#query-responses). Requires a `QueryCacheStore` when positive. Negative values are invalid. |
 | `WithCacheIdentityHeaders(names...)` | `...string` | none (`Authorization` and `Cookie` always partition) | Extra headers included in the cache key, such as `X-API-Key`; the application must configure all identity headers |
 | `WithStaleIfError(d)` | `time.Duration` | 0 (off) | Serve stale after an inner transport error (including local refusal) or 5xx, within the request's `max-age` / `min-fresh`; caller cancellation/deadlines remain errors |
 | `WithStaleWhileRevalidate(d)` | `time.Duration` | 0 (off) | Serve stale for up to `d` while revalidating in the background, within the request's `max-age` / `min-fresh` |
@@ -128,7 +129,7 @@ partition; coalescing and invalidation coordination are local to one
 
 The cache supports explicit freshness, validators, `Vary`, corrected `Age`,
 request cache directives and permitted stale reuse. Storage is limited to
-eligible GETs and the documented status codes, with one `Vary` variant per
+eligible GET and opt-in QUERY requests with the documented status codes, with one `Vary` variant per
 primary key. Caller-conditional, range, HEAD and body-bearing GET requests
 bypass caching. A request carrying `only-if-cached` never reaches the origin:
 it receives a usable stored response or a synthetic 504, as does any request
@@ -151,7 +152,7 @@ the affected coordination stripe. See [storage failures](caching.md#storage-fail
 | `WithMaxReplayBytes(n)` | `int64` | `DefaultMaxReplayBytes` (1 MiB) | Most of a body without `GetBody` recorded, as the first attempt sends it, for replay; a larger body is sent once |
 | `WithRetryHook(h)` | `MetricsHook` | the `WithMetrics` hook, else none | Receives `OnRetry` (and `OnRetryCause`) |
 
-Replay requires an idempotent method (GET, HEAD, OPTIONS, TRACE, PUT, DELETE), an `Idempotency-Key` header, a request context from `WithReplaySafe(ctx)`, or `WithRetryNonIdempotent`. `WithReplaySafe` declares the requests made with that context, and those derived from it, safe to replay; a token refresh one of them starts does not inherit it. The server must make the replay safe; a key, declaration or opt-in does not deduplicate requests. Retried attempts clone the request metadata; bodies are still consumed and closed. `GetBody` supplies fresh bodies (`http.NewRequest` sets it for `*bytes.Buffer`, `*bytes.Reader` and `*strings.Reader`; `EncodeRequest` installs it too). Other bodies are recorded during the first attempt and replayed only if fully consumed within `WithMaxReplayBytes`. That bound limits recording, not upload size or `GetBody` bodies. Cancellation of a blocked upload depends on the wrapped transport honoring its context.
+Replay requires an idempotent method (GET, HEAD, OPTIONS, TRACE, QUERY, PUT, DELETE), an `Idempotency-Key` header, a request context from `WithReplaySafe(ctx)`, or `WithRetryNonIdempotent`. `WithReplaySafe` declares the requests made with that context, and those derived from it, safe to replay; a token refresh one of them starts does not inherit it. The server must make the replay safe; a key, declaration or opt-in does not deduplicate requests. Retried attempts clone the request metadata; bodies are still consumed and closed. `GetBody` supplies fresh bodies (`http.NewRequest` sets it for `*bytes.Buffer`, `*bytes.Reader` and `*strings.Reader`; `EncodeRequest` installs it too). Other bodies are recorded during the first attempt and replayed only if fully consumed within `WithMaxReplayBytes`. That bound limits recording, not upload size or `GetBody` bodies. Cancellation of a blocked upload depends on the wrapped transport honoring its context.
 
 With rate/concurrency layers inside retry, an attempt can fail admission with `ErrRateLimited` / `ErrLimiterTimeout`; neither is retried by the default predicate. `WithWait` permits rate-token waiting; the concurrency limiter already waits, bounded by context and optional `WithAcquireTimeout`. A `Retry-After` longer than the max wait, or a wait past the request deadline, returns the last result unretried. Caller cancellation, deadlines and `ErrDestinationRefused` are never retried,
 even when a custom predicate requests replay.
@@ -324,6 +325,8 @@ that is separate from retrying the current call.
 
 ### Helpers
 
+- `MethodQuery`, `Query[T]`, `CheckQueryRedirect` — [HTTP QUERY and redirect behavior](requests.md#http-query)
+- `ParseAcceptQuery(h) ([]QueryMediaRange, error)` — supported query formats or `ErrInvalidAcceptQuery`
 - `Get[T]`, `Post[T]`, `Put[T]`, `Patch[T]`, `Do[T]` — request and decode; `Delete` — request only
 - `DecodeResponse(resp, codec, v, opts...) error`, `EncodeRequest(req, codec, v) error` — sets `Body`, `GetBody` and `ContentLength` together and closes the body it replaces
 - `DecodeProblem(resp, opts...) (*Problem, error)` — bounded problem-details decoding with raw extensions; `(*Problem).Extension(name, v) error` — typed extension access
@@ -339,6 +342,7 @@ that is separate from retrying the current call.
 | Interface | Methods | Implement to |
 |-----------|---------|--------------|
 | `CacheStore` | `Get(ctx, key) (*CachedResponse, bool, error)`, `Set(ctx, key, value, ttl) error`, `Delete(ctx, key) error` | Back the cache with context-aware storage; values are immutable |
+| `QueryCacheStore` | `CacheStore` plus `SetQuery(ctx, target, key, value, ttl) error` and `DeleteTarget(ctx, target) error` | Index QUERY entries by target and invalidate the whole partition for that target atomically |
 | `TokenSource` | `Token(ctx) (string, time.Time, error)`, `Refresh(ctx, stale) (string, time.Time, error)` | Supply and coalesce bearer credentials with cancellable waits |
 | `Compressor` | `Compress`, `Decompress` | Add an encoding (zstd, …) |
 | `Codec` | `ContentType`, `Encode`, `Decode` | Add a content type |

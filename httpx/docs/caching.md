@@ -53,6 +53,54 @@ response, the cache reads up to the bound plus one byte before returning it,
 then restores those bytes for the caller. Leave caching off for streams that
 must deliver bytes immediately.
 
+## QUERY responses
+
+A QUERY never invalidates GETs. By default it bypasses storage. Enable
+[`QUERY`](requests.md#http-query) caching only where the response can safely be
+reused and every input to authorization is represented in the partition.
+For example, to allow up to 64 KiB of query content per request on a client
+whose tenant and policy are carried in headers, use
+
+```go
+cache, err := httpx.NewCacheTransport(base, nil,
+    httpx.WithQueryCache(64 << 10),
+    httpx.WithCacheIdentityHeaders("X-Tenant", "X-Policy"),
+)
+```
+
+The cache snapshots up to the request limit plus one byte before sending.
+It keys the actual outgoing bytes. It bypasses storage for a missing or
+malformed media type, opaque URL, trailers, an empty body, a stream without
+`GetBody`, a length mismatch, a read failure or an oversized body. The
+transport forwards the buffered prefix with the remaining stream or its
+read error. Canceling a read closes the request body, which must unblock
+the read as required by `http.Request`. The response limit is independent.
+
+GET keys keep their existing format. A separate QUERY v1 key uses SHA-256
+over the identity-partitioned target, length-delimited `Content-Type`,
+`Content-Encoding`, `Content-Language` and `Content-Location` fields and the
+complete content. No JSON or encoding normalization is applied. The cache
+stores the result and its normal response metadata, never the query body.
+Protect the store because responses and `Vary` values can contain secrets.
+Keep caching off for sensitive results or send `Cache-Control: no-store`.
+
+Each query uses the same freshness and `Vary` rules as GET. Foreground and
+background validations replay the snapshot with its representation headers.
+An unsafe write invalidates GET and all indexed QUERY entries for each
+affected target in the caller's partition. A query with a different URI
+query string names a separate target.
+
+`MemoryCache` implements `QueryCacheStore`. Its index holds at most one
+membership per retained query entry. Target bytes count against the byte
+cap, and eviction, expiry and replacement remove the membership with the
+entry. Lookup is O(1) on average. Invalidation visits only the affected
+target's entries. A custom store must implement `SetQuery` to atomically
+store and index an entry under its target, and `DeleteTarget` to atomically
+remove that target and all its variants. Keep `Delete` scoped to one key
+for revalidation. A GET-only store remains valid with QUERY caching off.
+For persistent stores, use a separate namespace from writers that cannot
+invalidate QUERY variants. Across processes the store owns coordination.
+
 ## Identity and authority
 
 Keys include the effective target authority (including `Request.Host`) and
@@ -87,7 +135,7 @@ pass through without being stored. Each primary key retains one matching
 
 | Case | Behavior |
 |---|---|
-| Fresh GET response | Reuse within its identity and matching `Vary` fields |
+| Fresh GET or enabled QUERY response | Reuse within its identity and matching `Vary` fields |
 | `Cache-Control: no-store` | Do not store; a revalidation replacement retires the older representation |
 | `no-cache` | Revalidate before reuse |
 | `must-revalidate` | Do not use stale fallback after expiry |
@@ -97,7 +145,7 @@ pass through without being stored. Each primary key retains one matching
 | `Vary: *`, including a wildcard within a list | Refuse storage |
 | `Date` / `Age` | Correct freshness for response delay and time already spent cached |
 | No explicit freshness | Store only with a validator, and revalidate every use |
-| HEAD, Range, conditional GET, or GET with a body | Bypass cache; a synthetic 504 under `only-if-cached` |
+| HEAD, Range, caller conditions, GET with a body or ineligible QUERY | Bypass cache; a synthetic 504 under `only-if-cached` |
 | Unsafe method with a response below 400 | Invalidate target plus same-origin `Location` / `Content-Location` targets within the request's cache partition |
 | Read failure | Preserve the original read error; never cache a truncated body as successful |
 
