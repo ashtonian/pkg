@@ -1,40 +1,53 @@
-package msgpack
+// Package native encodes and decodes native MessagePack: msgpack tags, binary
+// values, timestamp extensions and MessagePack marshal methods, as
+// [github.com/vmihailenco/msgpack/v5] reads and writes them. [Unmarshal] bounds
+// what it decodes, so the data can come from an untrusted sender.
+//
+// The package imports nothing from httpx and registers no codec. Importing its
+// parent, whose NativeCodec wraps it, adds MessagePack to the Accept header of
+// httpx's typed requests; importing this package changes no request, so it
+// suits a program that only decodes messages off a message bus.
+package native
 
 import (
 	"bytes"
 	"fmt"
 	"io"
 
+	"github.com/ashtonian/pkg/httpx/codec/msgpack/internal/limit"
 	"github.com/vmihailenco/msgpack/v5"
 )
 
-// nativeReader feeds a document to the native decoder, which recurses on
-// nesting and allocates what a header claims, and checks each value's header
-// before handing it over.
-//
-// It follows the decoder instead of scanning ahead because only the decoder
-// knows what an extension holds: for a map target it skips the extension's
-// header and reads the payload as a map, and otherwise the payload is opaque.
-type nativeReader struct {
-	bytes.Reader
-	data []byte
-	next int   // where the next value starts
-	body int   // where the last extension's payload starts, or -1
-	open []int // values still due in each open array and map
-	due  int   // their sum, each at least one byte
-	err  error
+// Marshal returns the MessagePack encoding of v, as the library's Marshal
+// does. It does not detect a value that contains itself: the library recurses
+// until the stack overflows, which ends the process.
+func Marshal(v any) ([]byte, error) {
+	data, err := msgpack.Marshal(v)
+	return data, err
 }
 
-// decodeNative returns a panic as an error: the library panics on a nil for a
-// time.Time field, which any sender can write.
-func decodeNative(data []byte, v any) (err error) {
+// Unmarshal decodes the first MessagePack value in data into the value v
+// points to, and ignores the bytes after it.
+//
+// It refuses arrays and maps nested deeper than 10,000 levels, and lengths
+// beyond the end of data with an error matching [io.ErrUnexpectedEOF]. It
+// returns an error if the decoder panics. Every other document decodes as the
+// library's Unmarshal decodes it, to the same values and errors. After an
+// error v can be partly filled.
+//
+// The bounds do not cover a type's own decode method that recurses by itself
+// or calls the library's Unmarshal, or a map type whose values are that same
+// type. The caller limits the size of data.
+func Unmarshal(data []byte, v any) (err error) {
+	// The library panics on a nil for a time.Time field, which any sender can
+	// write.
 	defer func() {
 		p := recover() // nil for runtime.Goexit, which carries on
 		if p != nil {
 			err = fmt.Errorf("msgpack: the decoder panicked decoding into %T: %v", v, p)
 		}
 	}()
-	r := &nativeReader{data: data, body: -1}
+	r := &boundedReader{data: data, body: -1}
 	r.Reset(data)
 	dec := msgpack.GetDecoder()
 	dec.Reset(r)
@@ -44,9 +57,26 @@ func decodeNative(data []byte, v any) (err error) {
 	return err
 }
 
+// boundedReader feeds a document to the native decoder, which recurses on
+// nesting and allocates what a header claims, and checks each value's header
+// before handing it over.
+//
+// It follows the decoder instead of scanning ahead because only the decoder
+// knows what an extension holds: for a map target it skips the extension's
+// header and reads the payload as a map, and otherwise the payload is opaque.
+type boundedReader struct {
+	bytes.Reader
+	data []byte
+	next int   // where the next value starts
+	body int   // where the last extension's payload starts, or -1
+	open []int // values still due in each open array and map
+	due  int   // their sum, each at least one byte
+	err  error
+}
+
 // ReadByte is how the decoder takes a value's first byte. It takes lengths,
 // numbers and opaque payloads with Read, or with ReadByte before next.
-func (r *nativeReader) ReadByte() (byte, error) {
+func (r *boundedReader) ReadByte() (byte, error) {
 	pos := len(r.data) - r.Len()
 	// The decoder is reading an extension's payload as a value, which stands
 	// in the extension's place.
@@ -68,7 +98,7 @@ func (r *nativeReader) ReadByte() (byte, error) {
 	return b, err
 }
 
-func (r *nativeReader) startValue(pos int) error {
+func (r *boundedReader) startValue(pos int) error {
 	for len(r.open) > 0 && r.open[len(r.open)-1] == 0 {
 		r.open = r.open[:len(r.open)-1]
 	}
@@ -76,14 +106,14 @@ func (r *nativeReader) startValue(pos int) error {
 		r.open[len(r.open)-1]--
 		r.due--
 	}
-	kind, header, length := nativeHead(r.data[pos:])
+	kind, header, length := valueHead(r.data[pos:])
 	payload := pos + header
 	left := int64(max(0, len(r.data)-payload))
 	needed := length
 	container := kind == "array" || kind == "map"
 	if container {
-		if len(r.open) >= maxJSONDepth {
-			err := fmt.Errorf("msgpack: %s at byte %d: nesting exceeds %d", kind, pos, maxJSONDepth)
+		if len(r.open) >= limit.MaxDepth {
+			err := fmt.Errorf("msgpack: %s at byte %d: nesting exceeds %d", kind, pos, limit.MaxDepth)
 			return err
 		}
 		if kind == "map" {
@@ -112,10 +142,10 @@ func (r *nativeReader) startValue(pos int) error {
 	return nil
 }
 
-// nativeHead returns the kind, header size and claimed length of the value
+// valueHead returns the kind, header size and claimed length of the value
 // data starts with. Kind is empty when there is no length to check, which
 // includes a header cut short: the decoder reports that.
-func nativeHead(data []byte) (kind string, header int, length int64) {
+func valueHead(data []byte) (kind string, header int, length int64) {
 	c := data[0]
 	header = 1
 	width := 0 // of the length after the code

@@ -11,13 +11,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/codec/msgpack/internal/limit"
 	wire "github.com/vmihailenco/msgpack/v5"
 	"github.com/vmihailenco/msgpack/v5/msgpcode"
 )
 
 // Match encoding/json's nesting bound without letting the native decoder
 // recurse or allocate containers from untrusted length headers.
-const maxJSONDepth = 10000
+const maxJSONDepth = limit.MaxDepth
 
 type jsonCodec struct{}
 

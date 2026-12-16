@@ -14,7 +14,7 @@ package msgpack
 
 import (
 	"github.com/ashtonian/pkg/httpx"
-	"github.com/vmihailenco/msgpack/v5"
+	"github.com/ashtonian/pkg/httpx/codec/msgpack/native"
 )
 
 func init() {
@@ -37,10 +37,10 @@ type nativeCodec struct{}
 
 func (nativeCodec) ContentType() string { return httpx.ContentTypeMsgpack }
 func (nativeCodec) Encode(v any) ([]byte, error) {
-	data, err := msgpack.Marshal(v)
+	data, err := native.Marshal(v)
 	return data, err
 }
 func (nativeCodec) Decode(data []byte, v any) error {
-	err := decodeNative(data, v)
+	err := native.Unmarshal(data, v)
 	return err
 }

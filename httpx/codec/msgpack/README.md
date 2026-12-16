@@ -2,13 +2,29 @@
 
 MessagePack codecs for [`httpx`](../../README.md), using `github.com/vmihailenco/msgpack/v5`. The default `Codec` carries the API's JSON data model in MessagePack; `NativeCodec` explicitly selects native MessagePack semantics. Importing the package registers the default for `application/msgpack` typed responses, and `httpx.EncodeRequest` accepts either codec for requests.
 
+The [`native`](native/native.go) package holds the bounded decoder behind `NativeCodec`, for programs that decode native MessagePack outside httpx.
+
 ## Installation
 
 ```bash
 go get github.com/ashtonian/pkg/httpx/codec/msgpack
 ```
 
-Requires Go 1.26 or later.
+Requires Go 1.26 or later. The `native` package is in the same module.
+
+## Which package to import
+
+- `httpx/codec/msgpack`, for HTTP requests and responses. Importing it registers
+  `Codec` with httpx, whose typed helpers then list `application/msgpack` in the
+  `Accept` header they send, in the whole program.
+- `httpx/codec/msgpack/native`, for native MessagePack from anywhere else, such
+  as a message bus. Importing it registers nothing and links no httpx code, so
+  the program's HTTP requests stay as they are.
+
+```go
+var event Event
+err := native.Unmarshal(message, &event)
+```
 
 ## Quick Start
 
@@ -137,10 +153,10 @@ string forms; native extension callbacks are not invoked by the default codec.
 
 Encoding and decoding materialize a JSON document and intermediate values.
 They buffer complete representations and are not streaming operations.
-`NativeCodec` delegates directly to the native library and supports its tags,
-binary/time values and custom extensions without JSON transcoding. Its Decode
-hands the library one value header at a time and refuses two kinds of document
-before the library acts on them:
+`NativeCodec` calls `native.Marshal` and `native.Unmarshal`, which use the native
+library and support its tags, binary/time values and custom extensions without
+JSON transcoding. `native.Unmarshal` hands the library one value header at a time
+and refuses two kinds of document before the library acts on them:
 
 - Arrays and maps nested deeper than 10,000 levels, the default codec's bound.
   The library recurses on nesting, and a Go stack overflow ends the process.
@@ -151,31 +167,33 @@ before the library acts on them:
   took 350 MB of real memory. A body size limit does not help against that.
 
 Every other document decodes as `msgpack.Unmarshal` decodes it, to the same
-values and errors, so `NativeCodec.Decode` can replace it. Bytes after the first
-value are ignored, as they are there. Where `msgpack.Unmarshal` panics, Decode
-returns an error. A refusal can leave the target partly filled, as any decoding
-error of the library does.
+values and errors, so `native.Unmarshal` can replace it. Bytes after the first
+value are ignored, as they are there. Where `msgpack.Unmarshal` panics,
+`native.Unmarshal` returns an error. A refusal can leave the target partly filled,
+as any decoding error of the library does.
 
-`NativeCodec.Encode` does not detect a value that contains itself: the library
-recurses until the stack overflows, which ends the process.
+`NativeCodec.Encode` and `native.Marshal` do not detect a value that contains
+itself: the library recurses until the stack overflows, which ends the process.
 
 ## API / Interfaces
 
 - `Codec httpx.Codec` — JSON-model `Encode`, `Decode` and `ContentType`.
-- `NativeCodec httpx.Codec` — native `msgpack.Marshal` / `msgpack.Unmarshal` with bounds on what it decodes, and the same content type.
+- `NativeCodec httpx.Codec` — `native.Marshal` / `native.Unmarshal` with the same content type.
 - Importing the package calls `httpx.RegisterCodec(Codec)`.
+- `native.Marshal(v any) ([]byte, error)` — the library's `msgpack.Marshal`.
+- `native.Unmarshal(data []byte, v any) error` — the library's `msgpack.Unmarshal` with bounds on what it decodes.
 
 ## Build / Run / Test
 
 The quick start above is mirrored in `example_test.go`. From this module:
 
 ```sh
-go test -tags=unit -race .
-go test -tags=integration -race .
+go test -tags=unit -race ./...
+go test -tags=integration -race ./...
 ```
 
 The repository's `make httpx-release-check` also tests downloaded module
-archives and examples outside the workspace.
+archives and examples outside the workspace, and that `native` imports no httpx.
 
 ## Operations
 
@@ -186,7 +204,7 @@ unsupported values, inspect the representation under the application's
 privacy policy. For `ErrResponseTooLarge`, deliberately change the typed
 helper's bound or use a streaming protocol.
 
-`NativeCodec` names the value it refused and its byte offset:
+`NativeCodec` and `native.Unmarshal` name the value they refused and its byte offset:
 
 - `msgpack: map of length 5000000 at byte 0: at least 10000000 more bytes are
   due and 0 remain: unexpected EOF`: the body was cut short, isn't
@@ -214,9 +232,11 @@ The default follows JSON's field visibility and custom marshaler contract.
 `NativeCodec` does **not** enforce `json:"-"`: a native peer must use appropriate
 `msgpack` tags and its own exposure policy. Choose the model explicitly before
 sharing API structs with a native protocol. Apply response-size limits before
-decoding untrusted bodies; direct codec calls impose no separate byte limit.
+decoding untrusted bodies; direct codec calls and `native.Unmarshal` impose no
+separate byte limit.
 
-`NativeCodec`'s bounds cover what the library decodes. They do not cover:
+The bounds of `NativeCodec` and `native.Unmarshal` cover what the library decodes.
+They do not cover:
 
 - a type's own `DecodeMsgpack`, `UnmarshalMsgpack` or extension decoder that
   recurses by itself or calls `msgpack.Unmarshal` on its payload;
@@ -224,12 +244,12 @@ decoding untrusted bodies; direct codec calls impose no separate byte limit.
   `type Tree map[string]Tree`, where extensions can hide nesting. Don't decode
   untrusted documents into one;
 - the size of the target's elements. A one-byte value can fill a whole struct
-  in a slice, so the response-size limit still decides how much memory a valid
-  document takes.
+  in a slice, so the response-size limit, or the size of the message passed to
+  `native.Unmarshal`, still decides how much memory a valid document takes.
 
 ## External Dependencies
 
-- `github.com/ashtonian/pkg/httpx` — codec interface, registration and typed helpers, required at a published version; the repository workspace supplies local source during development.
+- `github.com/ashtonian/pkg/httpx` — codec interface, registration and typed helpers, required at a published version; the repository workspace supplies local source during development. `native` does not import it.
 - `github.com/vmihailenco/msgpack/v5` — MessagePack wire encoding and native codec behavior. Versions are pinned in `go.mod`.
 
 ## Code Map
@@ -238,7 +258,8 @@ decoding untrusted bodies; direct codec calls impose no separate byte limit.
 |---|---|
 | `msgpack.go` | `Codec`, `NativeCodec` and default registration |
 | `jsonmodel.go` | JSON-model transcoding and wire validation |
-| `native_bounds.go` | `NativeCodec`'s nesting and length bounds |
+| `native/native.go` | `Marshal` and `Unmarshal`, with the nesting and length bounds |
+| `internal/limit/limit.go` | The nesting bound `jsonmodel.go` and `native` share |
 
 ## References
 
