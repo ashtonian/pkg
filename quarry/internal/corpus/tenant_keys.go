@@ -373,20 +373,7 @@ func runRelationKeysWithinATenant(t *testing.T, g tkGraph, db *sql.DB) {
 			_, err := g.devices.ParseList(tt.query)
 			requireParseCode(t, err, tt.code)
 		}
-		var keys []string
-		cursor := ""
-		for {
-			q := url.Values{filter.ParamPageSize: {"1"}, filter.ParamSort: {"id"}}
-			if cursor != "" {
-				q.Set(filter.ParamCursor, cursor)
-			}
-			page := tkPage(t, g.devices, q, both)
-			keys = append(keys, pageKeys(page, deviceKey)...)
-			if !page.PageInfo.HasNextPage {
-				break
-			}
-			cursor = string(page.PageInfo.EndCursor)
-		}
+		keys := tkWalk(t, g.devices, "id", both, deviceKey)
 		assert.Equal(t, []string{"t1/2", "t2/2", "t1/3", "t1/10"}, keys)
 		policed := quarry.Scope{Tenant: "t1", Policy: quarrytest.GovEq("tenant_id", "t1")}
 		page := tkPage(t, g.devices, url.Values{filter.ParamSort: {"id"}}, policed)
@@ -413,6 +400,86 @@ func runRelationKeysWithinATenant(t *testing.T, g tkGraph, db *sql.DB) {
 		require.NoError(t, err)
 		assert.Equal(t, []string{"t1/10/s2", "t1/3/-", "t2/2/s1", "t2/4/s1"}, tkSiteIDs(t, db))
 	})
+}
+
+// tenantPlan is a table's one row per tenant, keyed by the tenant alone.
+type tenantPlan struct {
+	TenantID string `json:"tenant_id" db:"tenant_id" quarry:"sort"`
+	Plan     string `json:"plan"      db:"plan"      quarry:"filter,sort"`
+}
+
+// tenantIsTheWholeKey: a tenant column that is the whole key names the rows,
+// so requests filter by it without a tag, sort by it where it is tagged, and
+// page on it, and the schema document says so.
+func tenantIsTheWholeKey(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		dbtest.Exec(t, db,
+			"CREATE TABLE tenant_plans (tenant_id TEXT NOT NULL PRIMARY KEY, plan TEXT NOT NULL)",
+			"INSERT INTO tenant_plans VALUES ('t1', 'free'), ('t2', 'paid'), ('t3', 'free'), ('t4', 'free')",
+		)
+		def := quarry.MustDefine[tenantPlan]("tenant_plans", quarry.PrimaryKey("tenant_id"), quarry.TenantColumn("tenant_id"))
+		plans, err := def.Bind(p)
+		require.NoError(t, err)
+		require.NoError(t, p.Check(t.Context()))
+		var tree []*filter.PolicyConstraints
+		for _, tenant := range []string{"t1", "t2", "t3"} {
+			tree = append(tree, quarrytest.GovEq("tenant_id", tenant))
+		}
+		three := quarry.Scope{Governance: &filter.PolicyConstraints{Or: tree}}
+		tenantOf := func(row tenantPlan) string { return row.TenantID }
+
+		for _, tt := range []struct {
+			name  string
+			query url.Values
+			scope quarry.Scope
+			want  []string
+		}{
+			{"a filter", url.Values{filter.ParamFilter: {`{"tenant_id":{"$in":["t1","t3","t4"]}}`}}, three, []string{"t1", "t3"}},
+			{"a range", url.Values{filter.ParamFilter: {`{"tenant_id":{"$gt":"t1"}}`}}, three, []string{"t2", "t3"}},
+			{"a flat parameter", url.Values{"tenant_id": {"t2"}}, three, []string{"t2"}},
+			{"a sort", url.Values{filter.ParamSort: {"-tenant_id"}}, three, []string{"t3", "t2", "t1"}},
+			{"the scope's tenant", url.Values{filter.ParamFilter: {`{"tenant_id":"t1"}`}}, quarry.Scope{Tenant: "t1"}, []string{"t1"}},
+			{"another tenant", url.Values{filter.ParamFilter: {`{"tenant_id":"t2"}`}}, quarry.Scope{Tenant: "t1"}, nil},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				page := tkPage(t, plans, tt.query, tt.scope)
+				assert.Equal(t, tt.want, pageKeys(page, tenantOf))
+			})
+		}
+		// The plan repeats, so each page but the first starts from the key.
+		for sort, want := range map[string][]string{"plan": {"t1", "t3", "t2"}, "-tenant_id": {"t3", "t2", "t1"}} {
+			t.Run("pages by "+sort, func(t *testing.T) {
+				keys := tkWalk(t, plans, sort, three, tenantOf)
+				assert.Equal(t, want, keys)
+			})
+		}
+
+		doc := def.Schema()
+		assert.Equal(t, []string{"tenant_id"}, doc.Key)
+		assert.ElementsMatch(t, []string{"eq", "gt", "gte", "lt", "lte", "in"}, doc.Filter.Fields["tenant_id"].Operators)
+		assert.Contains(t, doc.Sort.Fields, "tenant_id")
+	})
+}
+
+// tkWalk is the key of each row of r's list under scope, read a row at a
+// time in sort's order.
+func tkWalk[T any](t *testing.T, r *quarry.Resource[T], sort string, scope quarry.Scope, key func(T) string) []string {
+	t.Helper()
+	var keys []string
+	cursor := ""
+	for {
+		q := url.Values{filter.ParamPageSize: {"1"}, filter.ParamSort: {sort}}
+		if cursor != "" {
+			q.Set(filter.ParamCursor, cursor)
+		}
+		page := tkPage(t, r, q, scope)
+		keys = append(keys, pageKeys(page, key)...)
+		if !page.PageInfo.HasNextPage {
+			return keys
+		}
+		cursor = string(page.PageInfo.EndCursor)
+	}
 }
 
 // tkVisit is a row whose tenant may be NULL, as an ON DELETE SET NULL that

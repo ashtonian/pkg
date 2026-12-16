@@ -382,6 +382,7 @@ func sqlCases() []sqlCase {
 
 		{name: "IntegerTenantKeys", covers: []Capability{Tenants}, run: integerTenantKeys},
 		{name: "IntegerTenantKeys_PairsHoldTheBoundKey", run: integerTenantKeysPairsHoldTheBoundKey},
+		{name: "Tenant_IsTheWholeKey", covers: []Capability{Tenants}, run: tenantIsTheWholeKey},
 		{name: "TenantKeyGraph", covers: []Capability{Tenants}, run: tenantKeyGraph},
 		{name: "Tenancy_EachDeclarationAnswersEachScope", covers: []Capability{Tenants}, run: tenancyEachDeclarationAnswersEachScope},
 		{name: "Tenancy_GlobalHoldsItsRelationsToTheTenant", covers: []Capability{Tenants, Includes, RelationFilters}, run: tenancyGlobalHoldsItsRelationsToTheTenant},

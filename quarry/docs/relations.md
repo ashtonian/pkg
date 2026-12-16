@@ -164,7 +164,7 @@ model := quarry.MustModel(
 - It holds wherever the relation binds the scope's tenant. A `PolicyScoped` relation reads the rows its policy admits, of any tenant, so its keys are whole. So are those of a target whose key is the tenant column alone.
 - Every statement correlates, groups and orders by the whole key. A membership patch writes the request's tenant into the pair, whatever the request names.
 - A [governed list](#governed-lists) reads rows of several tenants, which may share an id, and `_expanded` is one map for the page. So its includes, facets and expansions name a related row by its whole key, `["t1","red"]`; its filters take `red`, each row's relations being its own tenant's. `Scope.Governance` decides which: a client that reads one resource through both governed and ungoverned lists sees both shapes of key, and reads each by the list it came from.
-- The tenant column of a key is no request field ([keys](schema-configuration.md#keys)).
+- The tenant column of a key with other columns is no request field ([keys](schema-configuration.md#keys)). One that is the whole key, as of a table with one row per tenant, is the rows' only name and stays one.
 
 A declaration may name the tenant columns or leave them out. `HasMany(devices, "site_id")` and `HasMany(devices, []string{"tenant_id", "site_id"})` are one relation, as are a `Junction`'s `Source` and `Target` with the pair table's tenant column and without it: the column left out is the one that holds the tenant in the foreign key's table, or the pair table's (`Junction.Tenant`, or the `Source` column holding the owner's tenant). It is left out only where both sides hold the request's tenant. A pair table that names no tenant column names one per key column:
 

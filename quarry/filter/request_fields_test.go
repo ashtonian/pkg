@@ -4,6 +4,7 @@ package filter_test
 
 import (
 	"encoding/json"
+	"maps"
 	"net/url"
 	"testing"
 	"time"
@@ -146,6 +147,23 @@ func TestRequestFields_TenantInTheKey(t *testing.T) {
 	f, ok := schema.RequestField("tenant_id")
 	require.True(t, ok)
 	assert.Same(t, tagged, f)
+}
+
+// A tenant column that is the whole key is the rows' only name, so a request
+// names it, in both grammars, and the schema document lists it.
+func TestRequestFields_TenantIsTheKey(t *testing.T) {
+	schema := paritySchema(t)
+	schema.PrimaryKey = []string{"tenant_id"}
+	schema.TenantColumn = "tenant_id"
+	f, ok := schema.RequestField("tenant_id")
+	require.True(t, ok)
+	assert.Same(t, schema.SystemFields["tenant_id"], f)
+	listed := maps.Collect(schema.RequestFields())
+	assert.Same(t, f, listed["tenant_id"])
+	_, err := filter.NewFilterParser(schema, nil).Parse(`{"tenant_id":"t1"}`)
+	require.NoError(t, err)
+	_, err = queryParams(t, schema).Parse(url.Values{"tenant_id": {"t1"}})
+	require.NoError(t, err)
 }
 
 // Every column of a composite key is a request field, one of a schema
