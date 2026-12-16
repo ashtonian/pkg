@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
@@ -94,8 +95,8 @@ func TestSchemaRegistry_WritableFromTags(t *testing.T) {
 	require.NotNil(t, resp)
 	fields := resp.Filter.Fields
 	assert.Empty(t, fields["id"].Writable, "an untagged field")
-	assert.Equal(t, []quarry.Operation{quarry.OperationCreate, quarry.OperationReplace, quarry.OperationUpdate}, fields["name"].Writable)
-	assert.Equal(t, []quarry.Operation{quarry.OperationCreate}, fields["kind"].Writable)
+	assert.Equal(t, []string{"create", "replace", "update"}, fields["name"].Writable)
+	assert.Equal(t, []string{"create"}, fields["kind"].Writable)
 	assert.Empty(t, fields["token"].Writable, "a field only the server writes")
 
 	require.NotNil(t, resp.Create)
@@ -156,13 +157,13 @@ func TestSchemaRegistrySnapshotOwnership(t *testing.T) {
 	r := quarry.NewSchemaRegistry()
 	require.NoError(t, quarry.RegisterResource(r, quarry.MustNew[registrySnapshotEntity](onSQLite, "items")))
 	response := r.SchemaFor("items")
-	response.Filter.Fields["name"].Operators[0] = filter.OpNe
+	response.Filter.Fields["name"].Operators[0] = "ne"
 	response.Filter.Fields["name"].EnumValues[0] = "changed"
-	response.Patch.Paths["/name"].AllowedOps[0] = patch.PatchOpRemove
+	response.Patch.Paths["/name"].AllowedOps[0] = "remove"
 	got := r.SchemaFor("items")
-	if got.Filter.Fields["name"].Operators[0] != filter.OpEq || got.Filter.Fields["name"].EnumValues[0] != "a" || got.Patch.Paths["/name"].AllowedOps[0] != patch.PatchOpReplace {
-		t.Fatal("editing a discovery response changed registered validation metadata")
-	}
+	assert.Equal(t, "eq", got.Filter.Fields["name"].Operators[0])
+	assert.Equal(t, "a", got.Filter.Fields["name"].EnumValues[0])
+	assert.Equal(t, "replace", got.Patch.Paths["/name"].AllowedOps[0])
 }
 
 // A name is registered once: a second registration under it is refused and
@@ -380,7 +381,7 @@ func TestSchemaDocument_RevisionIdentifiesItsContent(t *testing.T) {
 
 	data, err := json.Marshal(doc)
 	require.NoError(t, err)
-	var decoded quarry.SchemaResponse
+	var decoded client.Schema
 	require.NoError(t, json.Unmarshal(data, &decoded))
 	decoded.Revision = ""
 	unrevised, err := json.Marshal(decoded)
@@ -401,23 +402,23 @@ type revisedItem struct {
 // Equal grammars built separately have equal revisions, and changing any
 // one member of the document gives another.
 func TestSchemaDocument_EachMemberChangesTheRevision(t *testing.T) {
-	customized := func(fn func(quarry.Schemas) error) func(*testing.T) *quarry.SchemaResponse {
-		customized := func(t *testing.T) *quarry.SchemaResponse {
+	customized := func(fn func(quarry.Schemas) error) func(*testing.T) *client.Schema {
+		customized := func(t *testing.T) *client.Schema {
 			customized := registeredDocument(t, quarry.MustNew[revisedItem](onSQLite, "revised_items", quarry.CustomizeSchemas(fn)))
 			return customized
 		}
 		return customized
 	}
-	variants := map[string]func(*testing.T) *quarry.SchemaResponse{
-		"the base": func(t *testing.T) *quarry.SchemaResponse {
+	variants := map[string]func(*testing.T) *client.Schema{
+		"the base": func(t *testing.T) *client.Schema {
 			document := registeredDocument(t, quarry.MustNew[revisedItem](onSQLite, "revised_items"))
 			return document
 		},
-		"the resource name": func(t *testing.T) *quarry.SchemaResponse {
+		"the resource name": func(t *testing.T) *client.Schema {
 			document := registeredDocument(t, quarry.MustNew[revisedItem](onSQLite, "revised_things"))
 			return document
 		},
-		"the key": func(t *testing.T) *quarry.SchemaResponse {
+		"the key": func(t *testing.T) *client.Schema {
 			document := registeredDocument(t, quarry.MustNew[revisedItem](onSQLite, "revised_items", quarry.PrimaryKey("id", "rank")))
 			return document
 		},
@@ -438,7 +439,7 @@ func TestSchemaDocument_EachMemberChangesTheRevision(t *testing.T) {
 			err := s.Patch.UpdatePath("/name", func(p *patch.PathSchema) { p.Bounds.MaxLen = &maxLen })
 			return err
 		}),
-		"a relation": func(t *testing.T) *quarry.SchemaResponse {
+		"a relation": func(t *testing.T) *client.Schema {
 			itemsDef := quarry.MustDefine[revisedItem]("revised_items")
 			tags := quarry.MustDefine[viewedTag]("viewed_tags")
 			model := quarry.MustModel(quarry.Related(itemsDef, "tags", quarry.HasMany(tags, "item_id")))
@@ -447,7 +448,7 @@ func TestSchemaDocument_EachMemberChangesTheRevision(t *testing.T) {
 			document := registeredDocument(t, items)
 			return document
 		},
-		"a declared path": func(t *testing.T) *quarry.SchemaResponse {
+		"a declared path": func(t *testing.T) *client.Schema {
 			items := quarry.MustNew[revisedItem](onSQLite, "revised_items")
 			view, err := items.WithPaths(filter.PathDecl{Path: "attrs.tier", Type: core.FieldTypeString})
 			require.NoError(t, err)
@@ -470,7 +471,7 @@ func TestSchemaDocument_EachMemberChangesTheRevision(t *testing.T) {
 }
 
 // registeredDocument is res's schema document from a registry of its own.
-func registeredDocument[T any](t *testing.T, res *quarry.Resource[T]) *quarry.SchemaResponse {
+func registeredDocument[T any](t *testing.T, res *quarry.Resource[T]) *client.Schema {
 	t.Helper()
 	reg := quarry.NewSchemaRegistry()
 	require.NoError(t, quarry.RegisterResource(reg, res))
@@ -578,7 +579,7 @@ func TestEncodedSchema_AViewCarriesTheModelsRelations(t *testing.T) {
 		return view, nil
 	}))
 	tenant := context.WithValue(t.Context(), viewTenant{}, "t1")
-	encode := func(ctx context.Context) (quarry.EncodedSchema, *quarry.SchemaResponse) {
+	encode := func(ctx context.Context) (quarry.EncodedSchema, *client.Schema) {
 		enc, err := reg.EncodedSchemaForContext(ctx, "viewed_items")
 		require.NoError(t, err)
 		doc, err := reg.SchemaForContext(ctx, "viewed_items")
@@ -643,7 +644,7 @@ type schemaDocPart struct {
 	State    string `json:"state"     db:"state"     quarry:"filter" enum:"ok,worn"`
 }
 
-func schemaDocument(t *testing.T) *quarry.SchemaResponse {
+func schemaDocument(t *testing.T) *client.Schema {
 	t.Helper()
 	entities, err := quarry.Define[schemaDocEntity]("doc_entities", quarry.TenantColumn("tenant_id"),
 		quarry.Default("status", "active"), quarry.Unique("doc_entities_code", "tenant_id", "code"), quarry.TotalsUpTo(10_000))
@@ -721,13 +722,40 @@ func TestSchemaDocument_MatchesItsGoldenSnapshot(t *testing.T) {
 
 func TestSchemaDocument_CarriesItsVersion(t *testing.T) {
 	doc := schemaDocument(t)
-	assert.Equal(t, quarry.SchemaVersion, doc.Version)
+	assert.Equal(t, client.SchemaVersion, doc.Version)
 
 	data, err := json.Marshal(doc)
 	require.NoError(t, err)
-	var decoded quarry.SchemaResponse
+	var decoded client.Schema
 	require.NoError(t, json.Unmarshal(data, &decoded))
 	assert.Equal(t, doc, &decoded, "the document decodes to what was served")
+}
+
+// The document always states whether a list may ask for deleted rows, false
+// included: a client reads a document that leaves the member out as one
+// from a server that states neither.
+func TestSchemaDocument_AlwaysStatesDeletedRows(t *testing.T) {
+	type row struct {
+		ID        string     `json:"id"         db:"id"`
+		DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
+	}
+	for _, tt := range []struct {
+		name string
+		opts []quarry.ResourceOption
+		want bool
+		json string
+	}{
+		{name: "a resource that keeps none", json: `"deleted_rows":false`},
+		{name: "a resource with a deleted column", opts: []quarry.ResourceOption{quarry.DeletedColumn("deleted_at")}, want: true, json: `"deleted_rows":true`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			doc := quarry.MustDefine[row]("rows", tt.opts...).Schema()
+			assert.Equal(t, &tt.want, doc.List.DeletedRows)
+			encoded, err := json.Marshal(doc)
+			require.NoError(t, err)
+			assert.Contains(t, string(encoded), tt.json)
+		})
+	}
 }
 
 // docThing has a key with no quarry tag, a tenant and a soft-delete column,
@@ -799,15 +827,15 @@ func TestSchemaDocument_ListsWhatTheParserAccepts(t *testing.T) {
 		for name, field := range listed {
 			for _, op := range operators {
 				code := filterCode(t, parseFilter, name, op)
-				assert.Equal(t, slices.Contains(field.Operators, op), code != filter.ECodeInvalidOperator.String(),
-					"%s: %q lists $%s: %v; the parser answers %q", resource, name, op, slices.Contains(field.Operators, op), code)
+				assert.Equal(t, slices.Contains(field.Operators, string(op)), code != filter.ECodeInvalidOperator.String(),
+					"%s: %q lists $%s: %v; the parser answers %q", resource, name, op, slices.Contains(field.Operators, string(op)), code)
 			}
 		}
 	}
-	key := reg.SchemaFor("doc_things").Filter.Fields["id"]
-	require.NotNil(t, key, "the untagged key is listed")
-	assert.Equal(t, core.FieldTypeString, key.DataType)
-	assert.Equal(t, core.FieldTypeInt, reg.SchemaFor("doc_owners").Filter.Fields["key"].DataType, "a key of its own name and type")
+	key, listed := reg.SchemaFor("doc_things").Filter.Fields["id"]
+	require.True(t, listed, "the untagged key is listed")
+	assert.Equal(t, "string", key.DataType)
+	assert.Equal(t, "int", reg.SchemaFor("doc_owners").Filter.Fields["key"].DataType, "a key of its own name and type")
 }
 
 // filterCode is the code quarry answers {name: {$op: operand}} with, "" when
@@ -850,7 +878,7 @@ func TestSchemaDocument_MarksALiveUnique(t *testing.T) {
 	require.NoError(t, quarry.RegisterResource(reg, badges))
 	doc := reg.SchemaFor("schema_badges")
 	require.NotNil(t, doc)
-	assert.Equal(t, []quarry.UniqueSchemaResponse{
+	assert.Equal(t, []client.UniqueSchema{
 		{Name: "schema_badges_code", Fields: []string{"code"}, Live: true},
 		{Name: "schema_badges_serial", Fields: []string{"serial"}},
 	}, doc.Unique)

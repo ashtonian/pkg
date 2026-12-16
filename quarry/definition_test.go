@@ -324,8 +324,8 @@ func TestDefine_RefusesWriteDeclarations(t *testing.T) {
 // and the verbs that take each field.
 func TestSchema_StatesTheWrites(t *testing.T) {
 	doc := quarry.MustDefine[issue]("tickets", issueOptions(quarry.Default("state", "open"), quarry.GeneratedDefault("note"))...).Schema()
-	assert.Equal(t, []quarry.Operation{quarry.OperationList, quarry.OperationFacets, quarry.OperationGet, quarry.OperationCreate, quarry.OperationReplace, quarry.OperationUpdate, quarry.OperationDelete, quarry.OperationRestore}, doc.Operations)
-	assert.Equal(t, quarry.KeySourceClient, doc.KeySource)
+	assert.Equal(t, []string{"list", "facets", "get", "create", "replace", "update", "delete", "restore"}, doc.Operations)
+	assert.Equal(t, "client", doc.KeySource)
 
 	require.NotNil(t, doc.Create)
 	assert.ElementsMatch(t, []string{"id", "title", "state", "kind", "note"}, slices.Collect(maps.Keys(doc.Create.Fields)))
@@ -337,30 +337,30 @@ func TestSchema_StatesTheWrites(t *testing.T) {
 	assert.ElementsMatch(t, []string{"title", "state", "note"}, slices.Collect(maps.Keys(doc.Replace.Fields)))
 	assert.JSONEq(t, `"open"`, string(doc.Replace.Fields["state"].Default))
 
-	every := []quarry.Operation{quarry.OperationCreate, quarry.OperationReplace, quarry.OperationUpdate}
+	every := []string{"create", "replace", "update"}
 	fields := doc.Filter.Fields
-	assert.Equal(t, []quarry.Operation{quarry.OperationCreate}, fields["id"].Writable)
+	assert.Equal(t, []string{"create"}, fields["id"].Writable)
 	assert.Equal(t, every, fields["title"].Writable)
-	assert.Equal(t, []quarry.Operation{quarry.OperationCreate}, fields["kind"].Writable)
+	assert.Equal(t, []string{"create"}, fields["kind"].Writable)
 
 	generated := quarry.MustDefine[issue]("tickets", issueOptions(quarry.GeneratedKeys(), quarry.Operations(quarry.OperationList))...).Schema()
-	assert.Equal(t, []quarry.Operation{quarry.OperationList}, generated.Operations)
+	assert.Equal(t, []string{"list"}, generated.Operations)
 	discovered := quarry.MustDefine[issue]("tickets", issueOptions(quarry.Operations())...).Schema()
 	assert.Empty(t, discovered.Operations, "Operations() names no verb")
 	encoded, err := json.Marshal(discovered)
 	require.NoError(t, err)
 	assert.NotContains(t, string(encoded), `"operations"`, "the document offers none")
-	assert.Equal(t, quarry.KeySourceGenerated, generated.KeySource)
+	assert.Equal(t, "generated", generated.KeySource)
 	assert.NotContains(t, generated.Create.Fields, "id", "a generated key is no member of a create body")
 	assert.Empty(t, generated.Filter.Fields["id"].Writable)
 	database := quarry.MustDefine[issue]("tickets", issueOptions(quarry.DatabaseKeys())...).Schema()
-	assert.Equal(t, quarry.KeySourceDatabase, database.KeySource)
+	assert.Equal(t, "database", database.KeySource)
 	either := quarry.MustDefine[issue]("tickets", issueOptions(quarry.ClientOrGeneratedKeys())...).Schema()
-	assert.Equal(t, quarry.KeySourceClientOrGenerated, either.KeySource)
+	assert.Equal(t, "client_or_generated", either.KeySource)
 	require.Contains(t, either.Create.Fields, "id", "a create body may name the key")
 	assert.False(t, either.Create.Fields["id"].Required, "or leave it to the server")
 	assert.True(t, either.Create.Fields["title"].Required)
-	assert.Equal(t, []quarry.Operation{quarry.OperationCreate}, either.Filter.Fields["id"].Writable)
+	assert.Equal(t, []string{"create"}, either.Filter.Fields["id"].Writable)
 }
 
 // The declared UpdatedAt stamp is the later of the resource clock and a

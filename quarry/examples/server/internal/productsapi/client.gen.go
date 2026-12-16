@@ -1141,12 +1141,12 @@ type ProductUpdated struct {
 // SchemaDocument A resource's native schema document: its filter, sort, search, patch, create and replace grammars and bounds.
 type SchemaDocument struct {
 	Create *struct {
-		Fields *map[string]*struct {
+		Fields *map[string]struct {
 			DataType   *string   `json:"data_type,omitempty"`
 			Default    any       `json:"default,omitempty"`
 			Elem       *string   `json:"elem,omitempty"`
 			EnumValues *[]string `json:"enum_values"`
-			Key        *[]*struct {
+			Key        *[]struct {
 				DataType   *string `json:"data_type,omitempty"`
 				NumberKind *string `json:"number_kind,omitempty"`
 				Wire       *string `json:"wire,omitempty"`
@@ -1167,16 +1167,16 @@ type SchemaDocument struct {
 		Refused           *[]string `json:"refused"`
 	} `json:"create"`
 	Filter *struct {
-		Fields *map[string]*struct {
-			DataType    *string                     `json:"data_type,omitempty"`
-			Description *string                     `json:"description,omitempty"`
-			Elem        *string                     `json:"elem,omitempty"`
-			Element     *map[string]any             `json:"element"`
-			Elements    *map[string]*map[string]any `json:"elements"`
-			EnumValues  *[]string                   `json:"enum_values"`
-			ExpandLimit *int64                      `json:"expand_limit,omitempty"`
-			Expandable  *bool                       `json:"expandable,omitempty"`
-			Facetable   *bool                       `json:"facetable,omitempty"`
+		Fields *map[string]struct {
+			DataType    *string                    `json:"data_type,omitempty"`
+			Description *string                    `json:"description,omitempty"`
+			Elem        *string                    `json:"elem,omitempty"`
+			Element     *map[string]any            `json:"element"`
+			Elements    *map[string]map[string]any `json:"elements"`
+			EnumValues  *[]string                  `json:"enum_values"`
+			ExpandLimit *int64                     `json:"expand_limit,omitempty"`
+			Expandable  *bool                      `json:"expandable,omitempty"`
+			Facetable   *bool                      `json:"facetable,omitempty"`
 			GeoConfig   *struct {
 				Srid        *int64  `json:"srid,omitempty"`
 				StorageType *string `json:"storage_type,omitempty"`
@@ -1201,7 +1201,7 @@ type SchemaDocument struct {
 	KeySource *string   `json:"key_source,omitempty"`
 	List      *struct {
 		DefaultPageSize *int64    `json:"default_page_size,omitempty"`
-		DeletedRows     *bool     `json:"deleted_rows,omitempty"`
+		DeletedRows     *bool     `json:"deleted_rows"`
 		MaxExpandRows   *int64    `json:"max_expand_rows,omitempty"`
 		MaxPageSize     *int64    `json:"max_page_size,omitempty"`
 		Totals          *[]string `json:"totals"`
@@ -1214,12 +1214,12 @@ type SchemaDocument struct {
 	Patch      *struct {
 		MaxOperations     *int64 `json:"max_operations,omitempty"`
 		MaxRelationValues *int64 `json:"max_relation_values,omitempty"`
-		Paths             *map[string]*struct {
+		Paths             *map[string]struct {
 			AllowedOps *[]string `json:"allowed_ops"`
 			DataType   *string   `json:"data_type,omitempty"`
 			Elem       *string   `json:"elem,omitempty"`
 			EnumValues *[]string `json:"enum_values"`
-			Key        *[]*struct {
+			Key        *[]struct {
 				DataType   *string `json:"data_type,omitempty"`
 				NumberKind *string `json:"number_kind,omitempty"`
 				Wire       *string `json:"wire,omitempty"`
@@ -1237,12 +1237,12 @@ type SchemaDocument struct {
 		} `json:"paths"`
 	} `json:"patch"`
 	Replace *struct {
-		Fields *map[string]*struct {
+		Fields *map[string]struct {
 			DataType   *string   `json:"data_type,omitempty"`
 			Default    any       `json:"default,omitempty"`
 			Elem       *string   `json:"elem,omitempty"`
 			EnumValues *[]string `json:"enum_values"`
-			Key        *[]*struct {
+			Key        *[]struct {
 				DataType   *string `json:"data_type,omitempty"`
 				NumberKind *string `json:"number_kind,omitempty"`
 				Wire       *string `json:"wire,omitempty"`
@@ -1276,7 +1276,7 @@ type SchemaDocument struct {
 	Sort *struct {
 		DefaultDir   *string `json:"default_dir,omitempty"`
 		DefaultField *string `json:"default_field,omitempty"`
-		Fields       *map[string]*struct {
+		Fields       *map[string]struct {
 			Indexed *bool `json:"indexed,omitempty"`
 		} `json:"fields"`
 		MaxFields *int64 `json:"max_fields,omitempty"`

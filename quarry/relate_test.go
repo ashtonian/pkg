@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/providertest"
@@ -604,9 +605,9 @@ func TestRelated_CompositeTargetField(t *testing.T) {
 	reg := quarry.NewSchemaRegistry()
 	require.NoError(t, quarry.RegisterResource(reg, tags))
 	field := reg.SchemaFor("cr_tags").Filter.Fields["stock"]
-	assert.Equal(t, core.FieldTypeArray, field.DataType)
-	assert.Subset(t, field.Operators, []filter.FilterOperator{filter.OpNull, filter.OpNotNull, filter.OpSome, filter.OpNone})
-	for _, op := range []filter.FilterOperator{filter.OpEq, filter.OpNe, filter.OpIn, filter.OpNin} {
+	assert.Equal(t, "array", field.DataType)
+	assert.Subset(t, field.Operators, []string{"null", "not_null", "some", "none"})
+	for _, op := range []string{"eq", "ne", "in", "nin"} {
 		assert.NotContains(t, field.Operators, op)
 	}
 }
@@ -634,7 +635,7 @@ func TestRelated_CompositeMembership(t *testing.T) {
 	path := reg.SchemaFor("cr_tags").Patch.Paths["/stock"]
 	require.NotNil(t, path)
 	assert.True(t, path.Relation)
-	assert.Equal(t, []*quarry.RelationKeyResponse{{DataType: core.FieldTypeInt, NumberKind: "int64"}, {DataType: core.FieldTypeString}}, path.Key)
+	assert.Equal(t, []client.RelationKeySchema{{DataType: "int", NumberKind: "int64"}, {DataType: "string"}}, path.Key)
 }
 
 type crPairTag struct {
@@ -677,12 +678,12 @@ func TestRelationTag_CompositeTarget(t *testing.T) {
 	require.NoError(t, quarry.RegisterResource(reg, tags))
 	schema := reg.SchemaFor("cr_tags")
 	field := schema.Filter.Fields["stock"]
-	assert.Equal(t, core.FieldTypeArray, field.DataType)
-	assert.ElementsMatch(t, []filter.FilterOperator{filter.OpNull, filter.OpNotNull, filter.OpExists}, field.Operators)
+	assert.Equal(t, "array", field.DataType)
+	assert.ElementsMatch(t, []string{"null", "not_null", "exists"}, field.Operators)
 	path := schema.Patch.Paths["/stock"]
 	require.NotNil(t, path)
 	assert.True(t, path.Relation)
-	assert.Equal(t, []*quarry.RelationKeyResponse{{DataType: core.FieldTypeInt, NumberKind: "int64", Wire: core.WireString}, {DataType: core.FieldTypeString}}, path.Key)
+	assert.Equal(t, []client.RelationKeySchema{{DataType: "int", NumberKind: "int64", Wire: "string"}, {DataType: "string"}}, path.Key)
 }
 
 // A tagged field whose target key has several columns refuses an element

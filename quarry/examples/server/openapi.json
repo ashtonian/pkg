@@ -3278,10 +3278,7 @@
                             "type": "string"
                           }
                         },
-                        "type": [
-                          "object",
-                          "null"
-                        ]
+                        "type": "object"
                       },
                       "type": [
                         "array",
@@ -3346,10 +3343,7 @@
                       "type": "string"
                     }
                   },
-                  "type": [
-                    "object",
-                    "null"
-                  ]
+                  "type": "object"
                 },
                 "type": [
                   "object",
@@ -3399,10 +3393,7 @@
                     },
                     "elements": {
                       "additionalProperties": {
-                        "type": [
-                          "object",
-                          "null"
-                        ]
+                        "type": "object"
                       },
                       "type": [
                         "object",
@@ -3504,10 +3495,7 @@
                       ]
                     }
                   },
-                  "type": [
-                    "object",
-                    "null"
-                  ]
+                  "type": "object"
                 },
                 "type": [
                   "object",
@@ -3541,7 +3529,10 @@
                 "type": "integer"
               },
               "deleted_rows": {
-                "type": "boolean"
+                "type": [
+                  "boolean",
+                  "null"
+                ]
               },
               "max_expand_rows": {
                 "format": "int64",
@@ -3656,10 +3647,7 @@
                             "type": "string"
                           }
                         },
-                        "type": [
-                          "object",
-                          "null"
-                        ]
+                        "type": "object"
                       },
                       "type": [
                         "array",
@@ -3721,10 +3709,7 @@
                       "type": "string"
                     }
                   },
-                  "type": [
-                    "object",
-                    "null"
-                  ]
+                  "type": "object"
                 },
                 "type": [
                   "object",
@@ -3771,10 +3756,7 @@
                             "type": "string"
                           }
                         },
-                        "type": [
-                          "object",
-                          "null"
-                        ]
+                        "type": "object"
                       },
                       "type": [
                         "array",
@@ -3839,10 +3821,7 @@
                       "type": "string"
                     }
                   },
-                  "type": [
-                    "object",
-                    "null"
-                  ]
+                  "type": "object"
                 },
                 "type": [
                   "object",
@@ -3932,10 +3911,7 @@
                       "type": "boolean"
                     }
                   },
-                  "type": [
-                    "object",
-                    "null"
-                  ]
+                  "type": "object"
                 },
                 "type": [
                   "object",

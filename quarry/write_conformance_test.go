@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/core"
 )
 
@@ -70,8 +71,8 @@ type writeCase struct {
 }
 
 type writeCorpus struct {
-	Schema *quarry.SchemaResponse `json:"schema"`
-	Cases  []writeCase            `json:"cases"`
+	Schema *client.Schema `json:"schema"`
+	Cases  []writeCase    `json:"cases"`
 }
 
 // writeInput is a case's name and body.
@@ -130,7 +131,7 @@ func replaceInputs() []writeInput {
 }
 
 // confWrites is confWrite's resource and the schema document it registers.
-func confWrites(t *testing.T) (*quarry.Resource[confWrite], *quarry.SchemaResponse) {
+func confWrites(t *testing.T) (*quarry.Resource[confWrite], *client.Schema) {
 	t.Helper()
 	res := quarry.MustNew[confWrite](onSQLite, "conf_writes", quarry.ClientKeys(), quarry.Default("status", "open"),
 		quarry.WriteLimits(quarry.Limits{MaxRows: confWriteMaxRows}))

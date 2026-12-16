@@ -1,7 +1,6 @@
 package quarryopenapi
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -274,33 +273,12 @@ func (b *builder) addResource(table, name string, row reflect.Type) (*resource, 
 		err := fmt.Errorf("the registry holds no schema document of %s", table)
 		return nil, err
 	}
-	doc, err := clientSchema(served)
-	if err != nil {
-		err = fmt.Errorf("%s: %w", table, err)
-		return nil, err
-	}
-	r := &resource{table: table, name: name, doc: doc, row: row}
+	r := &resource{table: table, name: name, doc: *served, row: row}
 	b.resources[table] = r
 	for _, suffix := range resourceSuffixes {
 		b.claimed[name+suffix] = table
 	}
 	return r, nil
-}
-
-// clientSchema is doc as a client reads it: the document's JSON, decoded.
-func clientSchema(doc *quarry.SchemaResponse) (client.Schema, error) {
-	data, err := json.Marshal(doc)
-	if err != nil {
-		err = fmt.Errorf("encoding the schema document: %w", err)
-		return client.Schema{}, err
-	}
-	var schema client.Schema
-	err = json.Unmarshal(data, &schema)
-	if err != nil {
-		err = fmt.Errorf("decoding the schema document: %w", err)
-		return client.Schema{}, err
-	}
-	return schema, nil
 }
 
 // filterName is the component of table's filter, its resource added

@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
@@ -598,7 +599,7 @@ type filterCorpus struct {
 	// Schemas are the documents the registry serves for the corpus's
 	// resources, by name: the client validates against them, relation
 	// targets included.
-	Schemas map[string]*quarry.SchemaResponse `json:"schemas"`
+	Schemas map[string]*client.Schema `json:"schemas"`
 	// Cases are filters on confEntities.
 	Cases []conformanceCase `json:"cases"`
 	// Sort are sort parameters to confEntities' list.
@@ -742,7 +743,7 @@ func buildFilterCorpus(t *testing.T) []byte {
 	t.Helper()
 	res := confResources(t)
 	schema := res.entities.FilterSchema()
-	corpus := filterCorpus{Schemas: map[string]*quarry.SchemaResponse{}}
+	corpus := filterCorpus{Schemas: map[string]*client.Schema{}}
 	for _, name := range res.registry.ResourceNames() {
 		corpus.Schemas[name] = res.registry.SchemaFor(name)
 	}
@@ -881,8 +882,8 @@ type patchCase struct {
 }
 
 type patchCorpus struct {
-	Schema *quarry.SchemaResponse `json:"schema"`
-	Cases  []patchCase            `json:"cases"`
+	Schema *client.Schema `json:"schema"`
+	Cases  []patchCase    `json:"cases"`
 }
 
 // nestedDocuments is a document holding n empty documents: a merge patch

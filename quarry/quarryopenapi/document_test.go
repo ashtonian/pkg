@@ -286,7 +286,7 @@ func TestBuild_OffersIncludeDeletedWhereTheDocumentKeepsDeletedRows(t *testing.T
 			native := reg.SchemaFor("archived_rows")
 			require.NotNil(t, native)
 			require.NotNil(t, native.List)
-			assert.Equal(t, tc.deleted, native.List.DeletedRows, "the native document's list.deleted_rows")
+			assert.Equal(t, &tc.deleted, native.List.DeletedRows, "the native document's list.deleted_rows")
 			list := operation(doc, "GET", "/rows")
 			require.NotNil(t, list)
 			hasParameter := slices.ContainsFunc(list.Parameters, func(p *quarryopenapi.Parameter) bool {

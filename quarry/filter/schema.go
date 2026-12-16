@@ -215,7 +215,7 @@ type FieldSchema struct {
 	// time, with the element type's operators. Nil for any other field.
 	Element *FieldSchema
 
-	// UI metadata (populated from struct tags, used by SchemaResponse).
+	// UI metadata (populated from struct tags, used by the schema document).
 	Label       string
 	Description string
 	Facetable   bool

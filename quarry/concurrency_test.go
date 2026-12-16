@@ -12,10 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/providertest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
-	"github.com/ashtonian/pkg/quarry/patch"
 )
 
 type registrySnapshotEntity struct {
@@ -48,8 +48,8 @@ func TestSchemaRegistryConcurrentSnapshots(t *testing.T) {
 				}
 				response := r.SchemaFor("items")
 				response.Filter.Fields["name"].EnumValues[0] = "local"
-				response.Filter.Fields["name"].Operators[0] = filter.OpNe
-				response.Patch.Paths["/name"].AllowedOps[0] = patch.PatchOpRemove
+				response.Filter.Fields["name"].Operators[0] = "ne"
+				response.Patch.Paths["/name"].AllowedOps[0] = "remove"
 			}
 		})
 	}
@@ -148,7 +148,7 @@ func TestModel_BindsConcurrently(t *testing.T) {
 		quarry.Related(parts, "ticket", quarry.BelongsTo(tickets, "ticket_id")),
 	)
 	errs := make([]error, 4)
-	docs := make([]*quarry.SchemaResponse, len(errs))
+	docs := make([]*client.Schema, len(errs))
 	var wg sync.WaitGroup
 	for i := range errs {
 		wg.Go(func() {

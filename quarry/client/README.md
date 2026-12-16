@@ -192,7 +192,7 @@ The generator reads `RangeFacet` to distinguish range labels from terms, and `Nu
 - `ExpandedRows[U, T]`, `ExpandedRowsOf[U]` — an expanded relation's rows of a page or of a row, decoded by key text
 - `Error`, `ErrorResponse`, `DecodeErrorResponse`, `DecodeError`, `Code` and its `Code*` constants — a refused request
 - `Problem`, `FieldError`, `ProblemMediaType` — an RFC 9457 problem document a refused request was answered with, and its `errors` entries
-- `Schema`, `SchemaList`, `SchemaVersion`, `SchemaVersionError` and the section types — the schema document; `Schema.ExpandPerItem` — the rows an expansion carries per item, or the E2067 a page too large is refused with
+- `Schema`, `SchemaList`, `SchemaVersion`, `SchemaVersionError` and the section types — the schema document, which quarry's registry builds as these types too; `Schema.ExpandPerItem` — the rows an expansion carries per item, or the E2067 a page too large is refused with
 
 ## Configuration
 

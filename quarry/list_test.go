@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
@@ -561,12 +562,12 @@ func TestParseList_RefusesATotalTheResourceDoesNotAnswer(t *testing.T) {
 // for and the most rows a total's count reads, as the resource's options
 // set them.
 func TestSchemaDocument_StatesTheTotalsAListAnswers(t *testing.T) {
-	both := []filter.Total{filter.TotalExact, filter.TotalEstimated}
-	estimated := []filter.Total{filter.TotalEstimated}
+	both := []client.Total{client.TotalExact, client.TotalEstimated}
+	estimated := []client.Total{client.TotalEstimated}
 	for _, tt := range []struct {
 		name   string
 		opts   []quarry.Option
-		totals []filter.Total
+		totals []client.Total
 		upTo   int64
 	}{
 		{name: "every total, counted whole", totals: both},

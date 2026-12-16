@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
@@ -629,7 +630,7 @@ func TestDefine_RefusesGlobalWithTenantColumn(t *testing.T) {
 func TestSchema_StatesTheTenancy(t *testing.T) {
 	tests := []struct {
 		name string
-		doc  *quarry.SchemaResponse
+		doc  *client.Schema
 		want quarry.Tenancy
 	}{
 		{"TenantColumn", quarrytest.Tenanted[quarrytest.GraphDevice[int]]("devices").Schema(), quarry.TenancyTenant},
@@ -638,7 +639,7 @@ func TestSchema_StatesTheTenancy(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, tt.doc.Tenancy)
+			assert.Equal(t, string(tt.want), tt.doc.Tenancy)
 		})
 	}
 }

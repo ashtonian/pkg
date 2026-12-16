@@ -60,7 +60,7 @@ func TestNew_SearchModes(t *testing.T) {
 			doc := reg.SchemaFor("notes")
 			require.NotNil(t, doc)
 			require.NotNil(t, doc.Search)
-			assert.Equal(t, tt.mode, doc.Search.Mode, "the schema document states the mode")
+			assert.Equal(t, string(tt.mode), doc.Search.Mode, "the schema document states the mode")
 			assert.Equal(t, tt.language, doc.Search.Language)
 		})
 	}

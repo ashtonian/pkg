@@ -20,16 +20,16 @@ func TestUnverifiedKey_DeclaresOnlyReads(t *testing.T) {
 		Name      string     `json:"name"       db:"name"       quarry:"patch"`
 		DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
 	}
-	reads := []quarry.Operation{quarry.OperationList, quarry.OperationFacets, quarry.OperationGet}
+	reads := []string{"list", "facets", "get"}
 	for _, tt := range []struct {
 		name string
 		opts []quarry.ResourceOption
-		want []quarry.Operation
+		want []string
 		err  string
 	}{
 		{name: "by default", want: reads},
 		{name: "with a deleted column", opts: []quarry.ResourceOption{quarry.DeletedColumn("deleted_at")}, want: reads},
-		{name: "a read named", opts: []quarry.ResourceOption{quarry.Operations(quarry.OperationGet)}, want: []quarry.Operation{quarry.OperationGet}},
+		{name: "a read named", opts: []quarry.ResourceOption{quarry.Operations(quarry.OperationGet)}, want: []string{"get"}},
 		{
 			name: "a write named", opts: []quarry.ResourceOption{quarry.Operations(quarry.OperationList, quarry.OperationUpdate)},
 			err: `quarry: entries: Operations: "update" writes rows, and UnverifiedKey declares a resource that only reads`,

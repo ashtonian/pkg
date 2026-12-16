@@ -7,9 +7,9 @@ import (
 	"strings"
 )
 
-// SchemaVersion is the schema document format this client reads
-// (quarry.SchemaVersion). The server raises it when a member is removed,
-// renamed or redefined; adding a member keeps it.
+// SchemaVersion is the schema document's format version: the one a quarry
+// server writes and this client reads. It is raised when a member is
+// removed, renamed or redefined; adding a member keeps it.
 const SchemaVersion = 2
 
 // SchemaVersionError is a schema document in a format version this client
@@ -24,7 +24,8 @@ func (e *SchemaVersionError) Error() string {
 	return msg
 }
 
-// Schema is a resource's schema document, what quarry's schema route serves:
+// Schema is a resource's schema document, what quarry's registry builds
+// (quarry.SchemaRegistry) and its schema route serves:
 // the names a request may filter, sort, search and patch, and the values
 // each takes. Types and operators are the server's names for them
 // ("decimal", "has_key", "array_append").
@@ -43,7 +44,8 @@ type Schema struct {
 	Key []string `json:"key,omitempty"`
 	// Operations are the verbs the server serves for the resource ("list",
 	// "facets", "get", "create", "replace", "update", "delete",
-	// "restore"): offer only those. Absent for a resource that serves none.
+	// "restore"; quarry.Operations): offer only those. Absent for a
+	// resource that serves none.
 	Operations []string `json:"operations,omitempty"`
 	// KeySource is where a created row's key comes from: "client" (the
 	// create body names it), "generated" (the server makes it),
@@ -65,16 +67,18 @@ type Schema struct {
 	Replace *ReplaceSchema `json:"replace,omitempty"`
 	Sort    *SortSchema    `json:"sort,omitempty"`
 	Search  *SearchSchema  `json:"search,omitempty"`
-	// Mask is what a list's field mask (ListParams.Fields) may name.
+	// Mask is what a list's field mask (ListParams.Fields) may name: the
+	// fields a response carries.
 	Mask *MaskSchema `json:"mask,omitempty"`
-	// List is a list's page bounds.
+	// List is a list's page bounds, whether it may ask for deleted rows and
+	// the totals it may ask for.
 	List *ListSchema `json:"list,omitempty"`
 	// Write is the bounds of a multi-row write.
 	Write *WriteSchema `json:"write,omitempty"`
 	// Unique are the unique constraints the resource declares, in
 	// declaration order: the conflict targets a create may name
-	// (quarryclient.OnConflict) beside the key. Absent when it declares
-	// none.
+	// (quarryclient.OnConflict) beside the key ("$key"). Absent when it
+	// declares none.
 	Unique []UniqueSchema `json:"unique,omitempty"`
 }
 
@@ -218,8 +222,9 @@ type ListSchema struct {
 	MaxExpandRows int `json:"max_expand_rows"`
 	// DeletedRows reports a resource that keeps soft-deleted rows, which
 	// ListParams.IncludeDeleted lists; a list of one that keeps none is
-	// E2067 on include_deleted. Nil for a document from a server that
-	// predates the member, which says neither.
+	// E2067 on include_deleted. A server always states it, false included;
+	// nil is a document from a server that predates the member, which says
+	// neither.
 	DeletedRows *bool `json:"deleted_rows,omitempty"`
 	// Totals are the ListParams.IncludeTotal values the resource answers:
 	// TotalExact and TotalEstimated, or TotalEstimated alone, where
@@ -289,11 +294,15 @@ type FilterFieldSchema struct {
 	// data type's own JSON form.
 	Wire string `json:"wire,omitempty"`
 	// Operators are the operators the server takes on the field, without
-	// their $.
+	// their $: those it declares, then the NULL tests a declared one
+	// implies.
 	Operators []string `json:"operators"`
 	Indexed   bool     `json:"indexed,omitempty"`
-	// Writable are the verbs that take the field from a client ("create",
-	// "replace", "update"); empty for a field no client writes, and on an
+	// Writable are the verbs that take the field from a client: "create",
+	// "replace" and "update" for a patch field or a writable relation,
+	// "update" alone for one whose operations allow no replace, which no
+	// body writes whole, "create" alone for a create field and for a key a
+	// create body names. Empty for a field no client writes, and on an
 	// element's fields, which are written with their field.
 	Writable   []string `json:"writable,omitempty"`
 	EnumValues []string `json:"enum_values,omitempty"`
@@ -301,10 +310,16 @@ type FilterFieldSchema struct {
 	RangeFacet bool `json:"range_facet,omitempty"`
 	// NumberKind is a numeric field's Go kind, or its array element's.
 	NumberKind string `json:"number_kind,omitempty"`
-	Facetable  bool   `json:"facetable,omitempty"`
-	Searchable bool   `json:"searchable,omitempty"`
-	Includable bool   `json:"includable,omitempty"`
-	Expandable bool   `json:"expandable,omitempty"` // a list may return its rows (ListParams.Expand)
+	// Facetable reports a field a list may count its rows by
+	// (ListParams.Facets): declared facetable on a resource whose
+	// Operations include "facets", or list none.
+	Facetable  bool `json:"facetable,omitempty"`
+	Searchable bool `json:"searchable,omitempty"`
+	Includable bool `json:"includable,omitempty"`
+	// Expandable reports a relation whose rows a list may return beside
+	// their keys (ListParams.Expand), each a row of Relation.Target, whose
+	// schema lists the names the relation's field mask may hold.
+	Expandable bool `json:"expandable,omitempty"`
 	// ExpandLimit is the most rows of an expandable relation an expansion
 	// carries per item; fewer where the page's share is smaller
 	// (Schema.ExpandPerItem).

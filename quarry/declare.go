@@ -66,7 +66,7 @@ func VersionColumn(column string) ResourceOption {
 }
 
 // Tenancy is whose rows a resource holds, as the schema document names it
-// (SchemaResponse.Tenancy), and so what a scope's tenant does to them.
+// (client.Schema.Tenancy), and so what a scope's tenant does to them.
 type Tenancy string
 
 const (
@@ -94,7 +94,7 @@ func (d *declaration) tenancy() Tenancy {
 }
 
 // KeySource is where a created row's key comes from, as the schema
-// document names it (SchemaResponse.KeySource).
+// document names it (client.Schema.KeySource).
 type KeySource string
 
 const (
@@ -480,7 +480,7 @@ func (l Limits) over(base Limits) Limits {
 }
 
 // Operations names the verbs the resource serves a client: the schema
-// document's operations (SchemaResponse.Operations), which clients and
+// document's operations (client.Schema.Operations), which clients and
 // admin interfaces offer. A resource without the option serves every verb
 // it can, listed in servedOperations' order. Operations() names none: a
 // resource registered for its schema document alone, such as a relation's

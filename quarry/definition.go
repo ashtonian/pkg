@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/patch"
@@ -187,7 +188,7 @@ func (d *Definition[T]) typed(c *resourceCore) *Resource[T] {
 // RegisterResource serves it for a resource bound from d alone, its
 // revision included: it has no relation fields, which a Model declares
 // (Model.Schema). Changing it changes nothing d declares.
-func (d *Definition[T]) Schema() *SchemaResponse {
+func (d *Definition[T]) Schema() *client.Schema {
 	e := declarationEntry(d.decl, d.doc)
 	doc := e.document()
 	return doc

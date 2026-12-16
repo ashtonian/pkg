@@ -188,8 +188,8 @@ func TestWireStringSchemaDocument(t *testing.T) {
 	doc := reg.SchemaFor("quoted_items")
 	require.NotNil(t, doc)
 	for name, want := range map[string]string{"id": "string", "big": "string", "ratio": "string", "on": "string", "opt": "string", "count": ""} {
-		assert.Equal(t, want, string(doc.Filter.Fields[name].Wire), "filter %s", name)
-		assert.Equal(t, want, string(doc.Patch.Paths["/"+name].Wire), "patch %s", name)
+		assert.Equal(t, want, doc.Filter.Fields[name].Wire, "filter %s", name)
+		assert.Equal(t, want, doc.Patch.Paths["/"+name].Wire, "patch %s", name)
 	}
 	data, err := json.Marshal(doc.Filter.Fields["id"])
 	require.NoError(t, err)
@@ -461,7 +461,7 @@ func TestRelationKeysTakeTheTargetKeysWire(t *testing.T) {
 	reg := quarry.NewSchemaRegistry()
 	require.NoError(t, quarry.RegisterResource(reg, posts))
 	paths := reg.SchemaFor("posts").Patch.Paths
-	assert.Equal(t, "string", string(paths["/tags"].Wire))
+	assert.Equal(t, "string", paths["/tags"].Wire)
 	assert.Empty(t, paths["/labels"].Wire)
 }
 
