@@ -115,9 +115,10 @@ func WithPatchOptions(fn PatchOptionsFunc) Option {
 }
 
 // WithListOptions has every list parsed with opts, whichever form its
-// request takes: quarry.PageBounds tightens the resource's page sizes on
-// these routes alone, so lists the server reads for itself keep them. Routes
-// refuses them for a resource that serves no list, and bounds that are none.
+// request takes: quarry.PageBounds gives these routes a default page size of
+// their own, above or below the resource's, and may lower its maximum, while
+// lists the server reads for itself keep the resource's sizes. Routes refuses
+// them for a resource that serves no list, and bounds that are none.
 func WithListOptions(opts ...quarry.ListParseOption) Option {
 	withListOptions := func(o *options) { o.list = append(o.list, opts...) }
 	return withListOptions

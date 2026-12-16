@@ -355,7 +355,7 @@ func TestBuild_OffersIncludeDeletedWhereTheDocumentKeepsDeletedRows(t *testing.T
 }
 
 // page_size's default is the list route's, which the options the routes are
-// built with may bound below the resource's.
+// built with may set.
 func TestBuild_PageSizeDefaultsToTheRoutes(t *testing.T) {
 	items, err := quarry.New[docOwner](providertest.Compile(filter.SQLiteDialect{}), "owners", quarry.PageSize(20, 100))
 	require.NoError(t, err)
@@ -367,6 +367,7 @@ func TestBuild_PageSizeDefaultsToTheRoutes(t *testing.T) {
 	}{
 		{"the resource's", nil, "20"},
 		{"bounded routes", []exchange.Option{exchange.WithListOptions(quarry.PageBounds(5, 10))}, "5"},
+		{"routes of a larger page", []exchange.Option{exchange.WithListOptions(quarry.PageBounds(50, 100))}, "50"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			routes, err := exchange.Routes(items, scopeOf, tt.opts...)

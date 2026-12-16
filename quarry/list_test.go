@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -51,30 +52,56 @@ func TestParseList_ReadsEveryListParameter(t *testing.T) {
 	assert.Nil(t, empty.Filter())
 }
 
-// PageBounds tightens the resource's page sizes, 2 and 3, and never widens
-// them; a pair that is no bound is the server's mistake, not the request's.
+// PageBounds sets the page a request gets when it names no size, held to the
+// least maximum in force, and only lowers that maximum. Every parser reads a
+// request under the same sizes, in whichever order the bounds are given.
 func TestPageBounds(t *testing.T) {
-	r := widgets(t)
+	r, err := quarry.New[widget](onSQLite, "widgets", quarry.PageSize(50, 1000))
+	require.NoError(t, err)
 	for _, tt := range []struct {
-		name         string
-		bounds       []quarry.ListParseOption
-		none, larger int
+		name   string
+		bounds []quarry.ListParseOption
+		// unsized, sized and oversized are the pages of a request that names
+		// no size, 60 rows and 5,000.
+		unsized, sized, oversized int
 	}{
-		{"none", nil, 2, 3},
-		{"tighter", []quarry.ListParseOption{quarry.PageBounds(1, 2)}, 1, 2},
-		{"a maximum below the resource's default", []quarry.ListParseOption{quarry.PageBounds(1, 1)}, 1, 1},
-		{"wider", []quarry.ListParseOption{quarry.PageBounds(10, 20)}, 2, 3},
-		{"two", []quarry.ListParseOption{quarry.PageBounds(1, 3), quarry.PageBounds(2, 2)}, 1, 2},
+		{"none", nil, 50, 60, 1000},
+		{"below the resource's", []quarry.ListParseOption{quarry.PageBounds(25, 100)}, 25, 60, 100},
+		{"a maximum below the resource's default", []quarry.ListParseOption{quarry.PageBounds(10, 40)}, 10, 40, 40},
+		{"a default above the resource's", []quarry.ListParseOption{quarry.PageBounds(100, 1000)}, 100, 60, 1000},
+		{"a default above the resource's maximum", []quarry.ListParseOption{quarry.PageBounds(2000, 5000)}, 1000, 60, 1000},
+		{"two", []quarry.ListParseOption{quarry.PageBounds(100, 1000), quarry.PageBounds(200, 500)}, 100, 60, 500},
+		{"two, the other way round", []quarry.ListParseOption{quarry.PageBounds(200, 500), quarry.PageBounds(100, 1000)}, 100, 60, 500},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			req, err := r.ParseListInput(quarry.ListInput{}, tt.bounds...)
+			for _, request := range []struct{ size, want int }{{0, tt.unsized}, {60, tt.sized}, {5000, tt.oversized}} {
+				query, body := url.Values{}, "{}"
+				if request.size > 0 {
+					query.Set(filter.ParamPageSize, strconv.Itoa(request.size))
+					body = fmt.Sprintf(`{"page_size":%d}`, request.size)
+				}
+				req, err := r.ParseListInput(quarry.ListInput{PageSize: request.size}, tt.bounds...)
+				require.NoError(t, err)
+				assert.Equal(t, request.want, req.PageSize(), "ParseListInput of %d", request.size)
+				req, err = r.ParseList(query, tt.bounds...)
+				require.NoError(t, err)
+				assert.Equal(t, request.want, req.PageSize(), "ParseList of %d", request.size)
+				req, err = r.ParseListRequest(nil, "application/json", strings.NewReader(body), tt.bounds...)
+				require.NoError(t, err)
+				assert.Equal(t, request.want, req.PageSize(), "ParseListRequest of %d", request.size)
+			}
+			counted := url.Values{filter.ParamPageSize: {"0"}, filter.ParamIncludeTotal: {"exact"}}
+			req, err := r.ParseList(counted, tt.bounds...)
 			require.NoError(t, err)
-			assert.Equal(t, tt.none, req.PageSize())
-			req, err = r.ParseListInput(quarry.ListInput{PageSize: 9}, tt.bounds...)
-			require.NoError(t, err)
-			assert.Equal(t, tt.larger, req.PageSize())
+			assert.True(t, req.NoRows())
+			assert.Zero(t, req.PageSize(), "a request for no rows")
 		})
 	}
+}
+
+// A pair that is no bound is the server's mistake, not the request's.
+func TestPageBounds_RefusesNoBounds(t *testing.T) {
+	r := widgets(t)
 	for _, bounds := range [][2]int{{0, 10}, {-1, 10}, {3, 2}} {
 		_, err := r.ParseList(url.Values{}, quarry.PageBounds(bounds[0], bounds[1]))
 		require.EqualError(t, err, fmt.Sprintf("quarry: widgets: PageBounds(%d, %d): the default must be positive and at most the maximum", bounds[0], bounds[1]))
@@ -92,6 +119,10 @@ func TestPageBounds_BoundsWhatAnExpansionReads(t *testing.T) {
 	req, err := devices.ParseList(expand, quarry.PageBounds(10, 100))
 	require.NoError(t, err)
 	assert.Equal(t, 100, req.PageSize())
+	_, err = devices.ParseList(url.Values{filter.ParamExpand: {"commands"}}, quarry.PageBounds(501, 1000))
+	coded, ok := errors.AsType[*core.Error](err)
+	require.True(t, ok, "a default page too large to expand: %v", err)
+	assert.Equal(t, filter.ECodeInvalidListParam.String(), coded.Code)
 }
 
 func TestParseList_RefusesWhatItCannotHonor(t *testing.T) {
