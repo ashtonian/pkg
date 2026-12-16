@@ -124,9 +124,16 @@ type prefixedBody struct {
 	io.Closer
 }
 
-// cloneRequest creates a shallow clone of a request.
+func canReplayImmediately(req *http.Request) bool {
+	reopenable := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
+	replayable := len(req.Trailer) == 0 && reopenable
+	return replayable
+}
+
+// A streaming body can fill in its trailers up to EOF.
 func cloneRequest(req *http.Request) *http.Request {
 	request := req.Clone(req.Context())
+	request.Trailer = req.Trailer
 	return request
 }
 

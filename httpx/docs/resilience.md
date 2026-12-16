@@ -46,6 +46,9 @@ of its own and does not inherit it. Like a key, the declaration grants
 permission to replay; it deduplicates nothing, so a write it declares runs
 once per attempt.
 
+Requests with trailers are sent once. A body can populate trailers as it
+streams, and `GetBody` cannot reproduce those updates for a retry or hedge.
+
 `GetBody` supplies a fresh body per attempt. `EncodeRequest` sets it, as does
 `http.NewRequest` for `*bytes.Buffer`, `*bytes.Reader` and `*strings.Reader`.
 

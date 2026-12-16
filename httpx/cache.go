@@ -768,7 +768,7 @@ func (t *CacheTransport) invalidate(req *http.Request, resp *http.Response) {
 		}
 	}
 	for _, u := range targets {
-		get := req.Clone(req.Context())
+		get := req.WithContext(req.Context())
 		get.URL = u
 		target := t.targetKey(get)
 		s := &t.stripes[stripeOf(target)]
@@ -829,6 +829,9 @@ func (t *CacheTransport) targetKey(req *http.Request) string {
 func storageBypass(req *http.Request) string {
 	if req.Method != http.MethodGet && req.Method != MethodQuery {
 		return "method"
+	}
+	if len(req.Trailer) != 0 {
+		return "bypass"
 	}
 	if req.Method == http.MethodGet && req.Body != nil && req.Body != http.NoBody {
 		return "bypass" // a GET body has no defined meaning; send it to the origin as is

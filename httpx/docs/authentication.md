@@ -101,7 +101,8 @@ does not receive source credentials and cannot trigger its refresh. The transpor
 clones headers; it does not modify the caller's credential header map. Existing
 caller-supplied headers remain the caller's responsibility.
 
-Only a 401 triggers reactive refresh. A request with no body or `http.NoBody`
+Only a 401 triggers reactive refresh. Requests with trailers return the 401
+without replay. Otherwise a request with no body or `http.NoBody`
 is replayable; any other body needs `GetBody`. `http.NewRequest` installs it for
 byte buffers/readers and string readers; `EncodeRequest` installs it too.
 The auth layer never buffers an unknown stream. A non-replayable request returns

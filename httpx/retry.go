@@ -219,7 +219,7 @@ func WithRetryHook(hook MetricsHook) RetryOption {
 
 // RoundTrip implements http.RoundTripper.
 func (t *RetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if t.maxAttempts == 1 || !t.replaySafe(req) {
+	if t.maxAttempts == 1 || len(req.Trailer) != 0 || !t.replaySafe(req) {
 		roundTrip, err := t.base.RoundTrip(req)
 		return roundTrip, err
 	}

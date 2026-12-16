@@ -41,7 +41,7 @@ func CheckQueryRedirect(req *http.Request, via []*http.Request) error {
 	target := OriginOf(req.URL)
 	authority := requestAuthorityOrigin(prev)
 	nextAuthority := requestAuthorityOrigin(req)
-	if origin.IsZero() || origin != target || authority.IsZero() || authority != nextAuthority || len(prev.Trailer) != 0 {
+	if origin.IsZero() || origin != target || authority.IsZero() || authority != nextAuthority || prev.Trailer != nil {
 		closeRequestBody(req)
 		return http.ErrUseLastResponse
 	}

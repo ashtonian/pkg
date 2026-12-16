@@ -134,7 +134,7 @@ pass through without being stored. Each primary key retains one matching
 | `Vary: *`, including a wildcard within a list | Refuse storage |
 | `Date` / `Age` | Correct freshness for response delay and time already spent cached |
 | No explicit freshness | Store only with a validator, and revalidate every use |
-| HEAD, Range, caller conditions, GET with a body or ineligible QUERY | Bypass cache; a synthetic 504 under `only-if-cached` |
+| HEAD, Range, caller conditions, trailers, GET with a body or ineligible QUERY | Bypass cache; a synthetic 504 under `only-if-cached` |
 | Unsafe method with a response below 400 | Invalidate target plus same-origin `Location` / `Content-Location` targets within the request's cache partition |
 | Read failure | Preserve the original read error; never cache a truncated body as successful |
 

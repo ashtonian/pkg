@@ -532,3 +532,64 @@ func TestQueryRevalidationValidators(t *testing.T) {
 		})
 	}
 }
+
+type queryStream struct {
+	io.ReadCloser
+	trailer http.Header
+}
+
+func (s queryStream) Read(p []byte) (int, error) {
+	n, err := s.ReadCloser.Read(p)
+	if errors.Is(err, io.EOF) {
+		s.trailer.Set("X-Record-Count", "1")
+	}
+	return n, err
+}
+
+func TestQueryTrailers(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		status int
+	}{
+		{"stream", http.StatusNoContent},
+		{"retry", http.StatusServiceUnavailable},
+		{"token", http.StatusUnauthorized},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				body, err := io.ReadAll(r.Body)
+				count := r.Trailer.Get("X-Record-Count")
+				if err != nil || string(body) != "{}" || count != "1" {
+					t.Errorf("body %q, record count %q, error %v", body, count, err)
+				}
+				w.WriteHeader(tt.status)
+			}))
+			defer server.Close()
+			req := queryRequest(t, MethodQuery, server.URL, "{}")
+			req.ContentLength = -1
+			req.Trailer = http.Header{"X-Record-Count": nil}
+			req.Body = queryStream{ReadCloser: req.Body, trailer: req.Trailer}
+			var client *http.Client
+			if tt.status == http.StatusNoContent {
+				req.GetBody = nil
+				client = must(NewClient(WithRetry(WithMaxAttempts(2))))
+			} else {
+				source := must(NewTokenSource("token", time.Time{}, func(context.Context) (string, time.Time, error) {
+					t.Error("refreshed a request with trailers")
+					return "fresh", time.Time{}, nil
+				}))
+				defer func() { _ = source.Close() }()
+				client = must(NewStandard(WithTokenAuth(server.URL, source),
+					WithHedging(time.Second, WithHedgeIf(func(*http.Request) bool { return true }))))
+			}
+			defer client.CloseIdleConnections()
+			queryResult(t, client, req, tt.status)
+			n := calls.Load()
+			if n != 1 {
+				t.Fatalf("got %d attempts, want one", n)
+			}
+		})
+	}
+}

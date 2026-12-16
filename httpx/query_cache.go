@@ -32,7 +32,7 @@ func WithQueryCache(maxRequestBytes int64) CacheOption {
 // Hash Body itself. GetBody can still point to a previous payload.
 func (t *CacheTransport) prepareQuery(req *http.Request) (*http.Request, []byte, error) {
 	if t.maxQueryBytes == 0 || req.Body == nil || req.Body == http.NoBody || req.GetBody == nil ||
-		req.ContentLength > t.maxQueryBytes || len(req.Trailer) != 0 {
+		req.ContentLength > t.maxQueryBytes {
 		return req, nil, nil
 	}
 	types := headerValuesFold(req.Header, "Content-Type")
