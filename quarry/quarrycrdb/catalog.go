@@ -40,7 +40,7 @@ func ReadCatalog(ctx context.Context, q Querier, tables ...string) (core.Catalog
 		ctx, cancel = context.WithTimeout(ctx, quarry.DefaultCatalogTimeout)
 		defer cancel()
 	}
-	catalog, err := pgxconn.QueryCatalog(ctx, q, tables)
+	catalog, err := pgxconn.QueryCatalog(ctx, q, pgxconn.CockroachDBColumns, tables)
 	if err != nil {
 		err = fmt.Errorf("quarrycrdb: reading the catalog of %s: %w", strings.Join(tables, ", "), err)
 		return nil, err

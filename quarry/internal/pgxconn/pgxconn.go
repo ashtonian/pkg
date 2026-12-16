@@ -56,6 +56,9 @@ type Config struct {
 	// Retry runs each transaction of the database's own, a write's
 	// (Transact) or a one-snapshot read's (Snapshot); nil runs each once.
 	Retry Retry
+	// Columns is the statement ReadCatalog reads columns and enums with:
+	// PostgreSQLColumns or CockroachDBColumns.
+	Columns string
 	// Constraints is the statement ReadCatalog reads constraints with:
 	// PostgreSQLConstraints or CockroachDBConstraints.
 	Constraints string

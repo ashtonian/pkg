@@ -63,7 +63,8 @@ const queryCanceled = "57014"
 func transportConfig() pgxconn.Config {
 	cfg := pgxconn.Config{
 		Provider: Name, Savepoint: savepoint,
-		Constraints: pgxconn.CockroachDBConstraints, CommitUnknown: []string{queryCanceled},
+		Columns: pgxconn.CockroachDBColumns, Constraints: pgxconn.CockroachDBConstraints,
+		CommitUnknown: []string{queryCanceled},
 	}
 	return cfg
 }
