@@ -432,7 +432,8 @@ Request documents (JSON filters, JSON Patch and merge patch bodies) decode with 
 - stores another integer than the one sent, as 1 for `1.5` or a wrapped value for one out of the type's range;
 - accepts invalid UTF-8, or an escape that is half a surrogate pair;
 - accepts text after the value;
-- reads another document than the one sent into an `any` or a `json.RawMessage`.
+- reads another document than the one sent into an `any` or a `json.RawMessage`, or refuses one nested the 1,000 levels a column may store;
+- reads a document nested more than 10,000 levels, where `encoding/json` stops. A decoder with no limit recurses as deeply as a request asks it to, and a Go process whose stack overflows ends, with no panic to recover.
 
 `encoding/json` as it decodes by default breaks three of these, and so does a library that copies it, so one needs its strict options set. The [example server's tests](../examples/server/json_library_integration_test.go) hold `github.com/goccy/go-json` v0.12.0 to both settings: its `encoding/json` counterpart is refused, and its `encoding/json/v2` counterpart passes under the options written there. A program that reads requests with a decoder of its own can run `CheckJSONDecoder` as it starts. The answers are written by the binding's encoder, a setting of its own ([`quarryhttp.WithJSONEncoder`](../quarryhttp/README.md#another-json-encoder)).
 

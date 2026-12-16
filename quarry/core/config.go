@@ -216,11 +216,15 @@ func (c *ParserConfig) Validate() error {
 		errs = append(errs, fmt.Errorf("WithMaxPatternLength(%d): SQLite matches no pattern past %d characters of 4 bytes",
 			c.MaxPatternLength, matchedPatternLength))
 	}
-	err := CheckJSONDecoder(c.Decoder())
-	if err != nil {
-		errs = append(errs, fmt.Errorf("WithJSONDecoder: %w", err))
+	decoder := c.Decoder()
+	_, own := decoder.(StdlibJSON)
+	if !own {
+		err := CheckJSONDecoder(decoder)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("WithJSONDecoder: %w", err))
+		}
 	}
-	err = errors.Join(errs...)
+	err := errors.Join(errs...)
 	return err
 }
 

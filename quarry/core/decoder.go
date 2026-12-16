@@ -72,7 +72,10 @@ var requestJSON = jsonv2.JoinOptions( //nolint:gochecknoglobals // immutable opt
 //   - accept invalid UTF-8, or an escape that is half a surrogate pair;
 //   - accept text after the value;
 //   - read a document into an any or a json.RawMessage otherwise than
-//     encoding/json does.
+//     encoding/json does, one nested as deeply as a column stores included;
+//   - read one nested past encoding/json's limit, 10,000 arrays and
+//     objects: a decoder without a limit recurses as deeply as a request
+//     asks it to, and Go ends a process whose stack overflows.
 //
 // Define runs it on the decoder WithJSONDecoder gives, so a decoder that
 // fails it is refused before any request. A program that reads requests
@@ -95,6 +98,10 @@ func CheckJSONDecoder(d JSONDecoder) error {
 	err := fmt.Errorf("JSON decoder %s: %s", gowalker.TypeText(reflect.TypeOf(d)), strings.Join(breaches, "; "))
 	return err
 }
+
+// requestDocumentDepth is the most arrays and objects a request document
+// nests, as encoding/json bounds them.
+const requestDocumentDepth = 10_000
 
 // decoderRule is one thing CheckJSONDecoder holds a decoder to, shown by
 // documents.
@@ -120,6 +127,8 @@ type decoderProbe struct {
 func decoderRules() []decoderRule {
 	anyMembers := reflect.TypeFor[map[string]any]()
 	rawMembers := reflect.TypeFor[map[string]json.RawMessage]()
+	stored, storedValue := nestedArrays(storedDocumentDepth)
+	tooDeep, _ := nestedArrays(requestDocumentDepth)
 	rules := []decoderRule{
 		{broken: "accepts a member named twice", probes: []decoderProbe{
 			{document: `{"id":1,"id":2}`, into: anyMembers},
@@ -153,9 +162,25 @@ func decoderRules() []decoderRule {
 			{document: `{"filter":{"id":9007199254740993},"sort":null}`, into: rawMembers, want: map[string]json.RawMessage{
 				"filter": json.RawMessage(`{"id":9007199254740993}`), "sort": json.RawMessage(`null`),
 			}},
+			{document: `{"value":` + stored + `}`, into: anyMembers, want: map[string]any{"value": storedValue}},
+		}},
+		{broken: "reads a document nested without limit", probes: []decoderProbe{
+			{document: `{"value":` + tooDeep + `}`, into: anyMembers},
+			{document: `{"filter":` + tooDeep + `}`, into: rawMembers},
 		}},
 	}
 	return rules
+}
+
+// nestedArrays is depth arrays, each the one element of the one around it, as
+// JSON text and as it decodes.
+func nestedArrays(depth int) (text string, value any) {
+	text = strings.Repeat("[", depth) + strings.Repeat("]", depth)
+	value = []any{}
+	for range depth - 1 {
+		value = []any{value}
+	}
+	return text, value
 }
 
 // breach is how d breaks r, with the first document that shows it; "" when
@@ -169,15 +194,26 @@ func (r decoderRule) breach(d JSONDecoder) string {
 		case err != nil && probe.want == nil:
 			continue
 		case err != nil:
-			breach := fmt.Sprintf("refuses %#q: %v", probe.document, err)
+			breach := fmt.Sprintf("refuses %#q: %v", shortened(probe.document), err)
 			return breach
 		case probe.want != nil && reflect.DeepEqual(read, probe.want):
 			continue
 		}
-		breach := fmt.Sprintf("%s: %#q read as %s", r.broken, probe.document, readAs(read))
+		breach := fmt.Sprintf("%s: %#q read as %s", r.broken, shortened(probe.document), shortened(readAs(read)))
 		return breach
 	}
 	return ""
+}
+
+// shortened is text as an error quotes it: the start of one that nests
+// thousands deep, which says no more at length.
+func shortened(text string) string {
+	const longest, start = 1000, 40
+	if len(text) <= longest {
+		return text
+	}
+	cut := fmt.Sprintf("%s… (%d bytes)", text[:start], len(text))
+	return cut
 }
 
 // readAs is v, a decoded document, as an error shows it: in Go's syntax, so

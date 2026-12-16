@@ -91,6 +91,32 @@ func TestCheckJSONDecoder(t *testing.T) {
 			err := strict.Decode([]byte(text), v)
 			return err
 		}, "reads another document than the one sent: `{\"in\":[null,true,\"\\u00e9\\n\",{},[]]}` read as map[string]interface {}{\"in\":[]interface {}{interface {}(nil), true, \"é\\n\", map[string]interface {}{}, interface {}(nil)}}"},
+		{"a deep document is cut short", func(data []byte, v any) error {
+			if strings.Contains(string(data), strings.Repeat("[", 513)) {
+				err := errors.New("nested more than 512 deep")
+				return err
+			}
+			err := strict.Decode(data, v)
+			return err
+		}, "refuses `{\"value\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[… (2010 bytes)`: nested more than 512 deep"},
+		{"nesting has no limit", func(data []byte, v any) error {
+			err := strict.Decode(data, v)
+			members, isAny := v.(*map[string]any)
+			if err == nil || !isAny || !strings.Contains(string(data), strings.Repeat("[", 10_000)) {
+				return err
+			}
+			*members = map[string]any{"value": []any{}}
+			return nil
+		}, "reads a document nested without limit: `{\"value\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[… (20010 bytes)` read as map[string]interface {}{\"value\":[]interface {}{}}"},
+		{"the text of a member is not read", func(data []byte, v any) error {
+			err := strict.Decode(data, v)
+			members, isRaw := v.(*map[string]json.RawMessage)
+			if err == nil || !isRaw || !strings.Contains(string(data), strings.Repeat("[", 10_000)) {
+				return err
+			}
+			*members = map[string]json.RawMessage{"filter": json.RawMessage(strings.Repeat("[", 10_000))}
+			return nil
+		}, "reads a document nested without limit: `{\"filter\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[… (20011 bytes)` read as map[\"filter\":\"[[[[[[[[[[[[[[[[[[[[[[[[[[… (10016 bytes)"},
 		{"nothing decodes", func([]byte, any) error {
 			err := errors.New("not implemented")
 			return err
