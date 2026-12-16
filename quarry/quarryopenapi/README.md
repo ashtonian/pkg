@@ -60,7 +60,7 @@ The default OpenAPI 3.1.1 document declares `QUERY` in `x-oai-additionalOperatio
 - **JSON only.** The document describes the JSON encoding. A codec a binding adds (`quarryhttp.WithCodec`, MessagePack) carries the same data model but is not described.
 - **Problems are `application/json`,** quarry's `client.Error`, not RFC 9457 `application/problem+json`.
 - **Path parameters are strings.** A key column's text, which the route parses as its column's type (`Resource.ParseKey`); text the column cannot hold is a 404, as it names no row.
-- **`page_size` has no maximum.** The server clamps a larger page size to the resource's maximum rather than refusing it; the description says so.
+- **`page_size` has no maximum.** The server clamps a larger page size to the list's maximum (the resource's, or the one `exchange.WithListOptions` bounds it to) rather than refusing it, and the description says so. The default is the route's (`exchange.Route.PageSize`).
 - **Read shapes require no member,** since a field mask may drop any.
 - **A view resource is open.** Its filter, `sort`, `facets` and `fields` admit what a request's view may declare, which no static document can enumerate; its schema document (`getSchema`) states the view a request sees.
 - **Filter semantics beyond shape.** The filter schema states each field's operators and operand shapes; limits counted across the whole filter (conditions, depth, cost) are the server's and refused with their codes.

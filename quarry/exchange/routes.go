@@ -40,6 +40,9 @@ type Route struct {
 	// whole before the route does, to transcode it, reads at most one byte
 	// more, so the route still refuses it.
 	BodyLimit int
+	// PageSize is the rows a list route answers a request that names no page
+	// size, under the bounds WithListOptions gives; 0 for any other route.
+	PageSize int
 	// Tagged reports that the route names a row's state with an entity-tag
 	// (WithTagger): a one-row answer sends it as ETag, a get answers 304
 	// to an If-None-Match naming it, and a one-row write holds If-Match and
@@ -82,6 +85,7 @@ type options struct {
 	views   any
 	require bool
 	patch   PatchOptionsFunc
+	list    []quarry.ListParseOption
 }
 
 // WithTagger has the routes name each row's state with tagger: a one-row
@@ -108,6 +112,15 @@ func RequirePreconditions() Option {
 func WithPatchOptions(fn PatchOptionsFunc) Option {
 	withPatchOptions := func(o *options) { o.patch = fn }
 	return withPatchOptions
+}
+
+// WithListOptions has every list parsed with opts, whichever form its
+// request takes: quarry.PageBounds tightens the resource's page sizes on
+// these routes alone, so lists the server reads for itself keep them. Routes
+// refuses them for a resource that serves no list, and bounds that are none.
+func WithListOptions(opts ...quarry.ListParseOption) Option {
+	withListOptions := func(o *options) { o.list = append(o.list, opts...) }
+	return withListOptions
 }
 
 // ViewFunc picks the view of a resource a request sees: the resource
@@ -139,6 +152,10 @@ type routes[T any] struct {
 	tagger  Tagger[T]
 	require bool
 	patch   PatchOptionsFunc
+	// listOptions are what each list is parsed with, and pageSize the rows
+	// one that names no page size reads under them.
+	listOptions []quarry.ListParseOption
+	pageSize    int
 	// serves are the operations the resource serves.
 	serves map[quarry.Operation]bool
 	// keyColumns are the key's columns, an item path's parameters.
@@ -173,7 +190,7 @@ func Routes[T any](res *quarry.Resource[T], scopeOf ScopeFunc, opts ...Option) (
 	for _, opt := range opts {
 		opt(&o)
 	}
-	r := &routes[T]{res: res, scopeOf: scopeOf, require: o.require, patch: o.patch, keyColumns: res.PrimaryKeyColumns()}
+	r := &routes[T]{res: res, scopeOf: scopeOf, require: o.require, patch: o.patch, listOptions: o.list, keyColumns: res.PrimaryKeyColumns()}
 	if o.tagger != nil {
 		tagger, ok := o.tagger.(Tagger[T])
 		if !ok {
@@ -206,6 +223,19 @@ func Routes[T any](res *quarry.Resource[T], scopeOf ScopeFunc, opts ...Option) (
 	if r.serves[quarry.OperationFacets] && !r.serves[quarry.OperationList] {
 		err := fmt.Errorf("exchange: %s: facets are served on the list route, and the resource serves no list", res.Table())
 		return nil, err
+	}
+	if len(o.list) > 0 && !r.serves[quarry.OperationList] {
+		err := fmt.Errorf("exchange: %s: WithListOptions: the resource serves no list", res.Table())
+		return nil, err
+	}
+	if r.serves[quarry.OperationList] {
+		// A list that names nothing shows what the options make of one.
+		plain, err := res.ParseList(nil, o.list...)
+		if err != nil {
+			err = fmt.Errorf("exchange: a list of %s: %w", res.Table(), err)
+			return nil, err
+		}
+		r.pageSize = plain.PageSize()
 	}
 	item, err := itemPath(res.Table(), r.keyColumns)
 	if err != nil {
@@ -251,6 +281,9 @@ func (r *routes[T]) table(item string) []Route {
 		route := Route{
 			Operation: op, Method: method, Path: path, Params: params, BodyLimit: body,
 			Tagged: r.tagger != nil, RequiresPrecondition: requires, Serve: r.serve(write, serve),
+		}
+		if op == quarry.OperationList {
+			route.PageSize = r.pageSize
 		}
 		table = append(table, route)
 	}
@@ -364,9 +397,9 @@ func (r *routes[T]) list(ctx context.Context, req Request, scope quarry.Scope) (
 		err error
 	)
 	if req.Method == "POST" || req.Method == "QUERY" {
-		lr, err = r.res.ParseListRequest(req.Query, req.Media, req.Body)
+		lr, err = r.res.ParseListRequest(req.Query, req.Media, req.Body, r.listOptions...)
 	} else {
-		lr, err = r.res.ParseList(req.Query)
+		lr, err = r.res.ParseList(req.Query, r.listOptions...)
 	}
 	if err != nil {
 		return Response{}, err

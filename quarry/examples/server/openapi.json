@@ -5020,7 +5020,7 @@
             }
           },
           {
-            "description": "Rows per page; above the resource's maximum, its maximum. 0 asks for the facets or the total alone.",
+            "description": "Rows per page; above the list's maximum, its maximum. 0 asks for the facets or the total alone.",
             "in": "query",
             "name": "page_size",
             "schema": {

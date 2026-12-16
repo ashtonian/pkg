@@ -354,6 +354,38 @@ func TestBuild_OffersIncludeDeletedWhereTheDocumentKeepsDeletedRows(t *testing.T
 	}
 }
 
+// page_size's default is the list route's, which the options the routes are
+// built with may bound below the resource's.
+func TestBuild_PageSizeDefaultsToTheRoutes(t *testing.T) {
+	items, err := quarry.New[docOwner](providertest.Compile(filter.SQLiteDialect{}), "owners", quarry.PageSize(20, 100))
+	require.NoError(t, err)
+	scopeOf := func(context.Context, exchange.Request) (quarry.Scope, error) { return quarry.Scope{}, nil }
+	for _, tt := range []struct {
+		name string
+		opts []exchange.Option
+		want string
+	}{
+		{"the resource's", nil, "20"},
+		{"bounded routes", []exchange.Option{exchange.WithListOptions(quarry.PageBounds(5, 10))}, "5"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			routes, err := exchange.Routes(items, scopeOf, tt.opts...)
+			require.NoError(t, err)
+			reg := quarry.NewSchemaRegistry()
+			require.NoError(t, quarry.RegisterResource(reg, items))
+			doc, err := quarryopenapi.Build(quarryopenapi.Info{Title: "owners", Version: "1"}, reg, quarryopenapi.Resource("/owners", items, routes))
+			require.NoError(t, err)
+			for _, param := range doc.Paths["/owners"].Get.Parameters {
+				if param.Name == filter.ParamPageSize {
+					assert.JSONEq(t, tt.want, string(param.Schema.Default))
+					return
+				}
+			}
+			t.Fatal("the list has no page_size")
+		})
+	}
+}
+
 // include_total offers the totals the schema document names, as a query
 // parameter and as a list body's member alike, and states the most rows a
 // count reads where the resource bounds it.

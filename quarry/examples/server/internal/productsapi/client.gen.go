@@ -1817,7 +1817,7 @@ type ListProductParams struct {
 	// Cursor A page_info cursor: the page before or after.
 	Cursor *string `form:"cursor,omitempty" json:"cursor,omitempty"`
 
-	// PageSize Rows per page; above the resource's maximum, its maximum. 0 asks for the facets or the total alone.
+	// PageSize Rows per page; above the list's maximum, its maximum. 0 asks for the facets or the total alone.
 	PageSize *int `form:"page_size,omitempty" json:"page_size,omitempty"`
 
 	// IncludeTotal Counts the rows the list matches in page_info.total_count.

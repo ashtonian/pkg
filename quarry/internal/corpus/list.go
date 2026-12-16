@@ -3,6 +3,7 @@
 package corpus
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -530,6 +531,23 @@ func listPageBounds(t *testing.T, engine Engine) {
 				assert.Equal(t, tt.want, rows(sent), "QUERY")
 			})
 		}
+		routes, err := exchange.Routes(gizmos, func(context.Context, exchange.Request) (quarry.Scope, error) {
+			return quarry.Scope{}, nil
+		}, exchange.WithListOptions(bounds))
+		require.NoError(t, err)
+		served := func(path string, req exchange.Request) int {
+			res := serveRoute(t, routes, path, req)
+			require.Equal(t, http.StatusOK, res.Status)
+			page, isPage := res.Body.(*filter.Page[gizmo])
+			require.True(t, isPage, "%T", res.Body)
+			read := len(page.Items)
+			return read
+		}
+		assert.Equal(t, 2, served("", exchange.Request{Method: http.MethodGet}), "the list route, no size")
+		over := url.Values{filter.ParamPageSize: {"6"}}
+		assert.Equal(t, 3, served("", exchange.Request{Method: http.MethodGet, Query: over}), "the list route")
+		body := exchange.Request{Method: http.MethodPost, Media: "application/json", Body: strings.NewReader(`{"page_size":6}`)}
+		assert.Equal(t, 3, served("query", body), "the list route of a body")
 		built, err := gizmos.Query().Take(6).Page(t.Context(), quarry.Scope{})
 		require.NoError(t, err)
 		assert.Len(t, built.Items, 6, "a list built in Go")

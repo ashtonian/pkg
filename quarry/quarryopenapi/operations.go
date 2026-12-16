@@ -73,7 +73,7 @@ func (b *builder) resourceOperation(r *resource, kind routeKind, route exchange.
 	var err error
 	switch kind {
 	case kindList, kindQuery, kindHTTPQuery:
-		err = b.list(op, r, kind)
+		err = b.list(op, r, kind, route)
 	case kindGet:
 		err = b.get(op, r, route)
 	case kindCreate:
@@ -98,7 +98,7 @@ func (b *builder) resourceOperation(r *resource, kind routeKind, route exchange.
 }
 
 // list describes a list by URL or by document.
-func (b *builder) list(op *Operation, r *resource, kind routeKind) error {
+func (b *builder) list(op *Operation, r *resource, kind routeKind, route exchange.Route) error {
 	page, err := b.pageRef(r)
 	if err != nil {
 		return err
@@ -129,7 +129,7 @@ func (b *builder) list(op *Operation, r *resource, kind routeKind) error {
 	}
 	op.Summary = "List " + r.table
 	op.Description = "A page of rows the filter matches, in the sort's order, under the field mask; with page_size=0, the facets or the total alone."
-	params, err := b.listParameters(r)
+	params, err := b.listParameters(r, route.PageSize)
 	if err != nil {
 		return err
 	}
@@ -621,8 +621,9 @@ func totalsDescription(r *resource) string {
 }
 
 // listParameters are a GET list's query parameters: the JSON filter, the
-// flat filters, and the list parameters.
-func (b *builder) listParameters(r *resource) ([]*Parameter, error) {
+// flat filters, and the list parameters, defaultPageSize the rows of a
+// request that names no page size (exchange.Route.PageSize).
+func (b *builder) listParameters(r *resource, defaultPageSize int) ([]*Parameter, error) {
 	filterName, err := b.filterName(r.table)
 	if err != nil {
 		return nil, err
@@ -649,12 +650,12 @@ func (b *builder) listParameters(r *resource) ([]*Parameter, error) {
 		params = append(params, sort)
 	}
 	pageSize := &Schema{Type: Types{"integer"}, Minimum: number("0")}
-	if r.doc.List != nil {
-		pageSize.Default = []byte(strconv.Itoa(r.doc.List.DefaultPageSize))
+	if defaultPageSize > 0 {
+		pageSize.Default = []byte(strconv.Itoa(defaultPageSize))
 	}
 	params = append(params,
 		&Parameter{Name: filter.ParamCursor, In: "query", Description: "A page_info cursor: the page before or after.", Schema: &Schema{Type: Types{"string"}}},
-		&Parameter{Name: filter.ParamPageSize, In: "query", Description: "Rows per page; above the resource's maximum, its maximum. 0 asks for the facets or the total alone.", Schema: pageSize},
+		&Parameter{Name: filter.ParamPageSize, In: "query", Description: "Rows per page; above the list's maximum, its maximum. 0 asks for the facets or the total alone.", Schema: pageSize},
 		&Parameter{Name: filter.ParamIncludeTotal, In: "query", Description: totalsDescription(r), Schema: totalsSchema(r)},
 	)
 	if r.keepsDeletedRows() {

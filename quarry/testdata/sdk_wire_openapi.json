@@ -627,7 +627,7 @@
           {
             "name": "page_size",
             "in": "query",
-            "description": "Rows per page; above the resource's maximum, its maximum. 0 asks for the facets or the total alone.",
+            "description": "Rows per page; above the list's maximum, its maximum. 0 asks for the facets or the total alone.",
             "schema": {
               "type": "integer",
               "default": 50,
@@ -1849,7 +1849,7 @@
           {
             "name": "page_size",
             "in": "query",
-            "description": "Rows per page; above the resource's maximum, its maximum. 0 asks for the facets or the total alone.",
+            "description": "Rows per page; above the list's maximum, its maximum. 0 asks for the facets or the total alone.",
             "schema": {
               "type": "integer",
               "default": 50,
@@ -2960,7 +2960,7 @@
           {
             "name": "page_size",
             "in": "query",
-            "description": "Rows per page; above the resource's maximum, its maximum. 0 asks for the facets or the total alone.",
+            "description": "Rows per page; above the list's maximum, its maximum. 0 asks for the facets or the total alone.",
             "schema": {
               "type": "integer",
               "default": 50,
