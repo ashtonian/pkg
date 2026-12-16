@@ -140,7 +140,7 @@ It judges the columns the resource reads from its table, but for those it comput
 - the resource declares an enum of, and the database's column is none;
 - whose enum's labels differ between the two, in members or order.
 
-A column the table lacks is not judged: the statements that name it fail, naming it.
+A column the table lacks refuses the resource with `ErrColumnNotFound`, naming it, but for one it computes (`ReadExpr`).
 
 It refuses a key (`PrimaryKey`, `"id"` by default) that does not hold every column of the table's primary key, or of a unique index over every row whose columns are all `NOT NULL` ([a key the schema holds unique](schema-configuration.md#a-key-the-schema-holds-unique)), with a `*DeclarationError` naming the unique indexes it found and what keeps each from proving a key:
 

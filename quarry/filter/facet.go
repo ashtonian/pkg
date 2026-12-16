@@ -154,6 +154,22 @@ func FacetMap(results []FacetResult) map[string][]FacetBucket {
 	return m
 }
 
+// ValidateFacetTag refuses a `facet` struct tag no schema would be
+// generated from: one other than "terms", "terms:<limit>" and
+// "range:<lo>-<hi>,...,<lo>+", a terms limit below 1, or ranges that are
+// unbounded, inverted or overlapping. An empty tag is one a field leaves
+// out, whose facet counts terms. Code that writes a row type's tags checks
+// them with it before any type exists to generate a schema from; whether a
+// field's type takes the facet is judged then (GenerateFilterSchema).
+func ValidateFacetTag(tag string) error {
+	_, err := parseFacetTag(tag)
+	if err != nil {
+		err = fmt.Errorf("facet:%q: %w", tag, err)
+		return err
+	}
+	return nil
+}
+
 // parseFacetTag parses the `facet` struct tag: "terms", "terms:<limit>"
 // or "range:<lo>-<hi>,...,<lo>+". A terms limit is at least 1 and has no
 // cap, as a struct tag is not request input; ranges are finite, each

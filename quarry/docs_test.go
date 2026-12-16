@@ -207,6 +207,41 @@ func trimLines(s string) string {
 	return joined
 }
 
+// The statements the package documentation opens with are those of the
+// example it names, which go test runs, so they compile and work as
+// written.
+func TestPackageDoc_ShowsItsExamplesStatements(t *testing.T) {
+	example, err := os.ReadFile(filepath.Join("quarrysql", "example_test.go"))
+	if errors.Is(err, fs.ErrNotExist) {
+		t.Skip("quarrysql is a module of its own, in the repository beside this one; a module archive does not carry it")
+	}
+	require.NoError(t, err)
+	_, body, found := strings.Cut(string(example), "func Example_configuredProvider() {")
+	require.True(t, found)
+	written := map[string]bool{}
+	for line := range strings.Lines(body) {
+		statement := strings.TrimSpace(line)
+		written[statement] = true
+	}
+
+	text, err := os.ReadFile("doc.go")
+	require.NoError(t, err)
+	_, section, found := strings.Cut(string(text), "// # Provider and Resource")
+	require.True(t, found)
+	section, _, found = strings.Cut(section, "// # ")
+	require.True(t, found)
+	shown := 0
+	for line := range strings.Lines(section) {
+		statement, code := strings.CutPrefix(strings.TrimSpace(line), "//\t")
+		if !code {
+			continue
+		}
+		shown++
+		assert.True(t, written[statement], "doc.go shows %q, which quarrysql's Example_configuredProvider does not run", statement)
+	}
+	assert.NotZero(t, shown)
+}
+
 // exampleOutputs are the Output comments of the examples of pkg ("" for
 // this package), by function name, as go test reads them; nil when pkg's
 // directory is not beside this module.

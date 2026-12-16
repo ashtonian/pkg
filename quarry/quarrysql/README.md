@@ -29,7 +29,7 @@ _, err = scoped.Update(ctx, patch, quarry.ByID(id), scope) // under a savepoint 
 err = tx.Commit()
 ```
 
-`Example_quickStart` (`example_test.go`) is the quarry README's complete program, and `Example_updateMembership` a membership update; both run in the unit lane. On a database the application opens itself, open it through a `Connector`, which registers the functions and keeps each connection's statements, with the settings [SQLite configuration](#sqlite-configuration) lists, and hand it to `New`:
+`Example_quickStart` (`example_test.go`) is the quarry README's complete program, `Example_updateMembership` a membership update, and `Example_configuredProvider` the program the quarry package documentation opens with, its provider named by configuration; all run in the unit lane. On a database the application opens itself, open it through a `Connector`, which registers the functions and keeps each connection's statements, with the settings [SQLite configuration](#sqlite-configuration) lists, and hand it to `New`:
 
 ```go
 connector, err := quarrysql.NewConnector("./app.db?_journal_mode=WAL&_txlock=immediate&_busy_timeout=5000", quarrysql.DefaultStatementCacheSize)
@@ -411,7 +411,7 @@ SQL text comes from the resource's compiled plans, never from request strings, a
 | [`../internal/decimals`](../internal/decimals/decimals.go) | `Value` (a SQLite value as a decimal), `Float32Value` (as a float32), `Member` (a document member as a decimal), `Key`, the function names |
 | [`../internal/canonical`](../internal/canonical/canonical.go) | `Kind`, `KindOf`, `ParseKind`, `Text` (a stored value's comparison form, which `ComposedPatch.Apply` compares), `Value` (the form, or a value that holds none as itself), `Decode`, the function name |
 | [`../internal/geo`](../internal/geo/geo.go) | `Distance` (WGS 84 geodesic, ported from GeographicLib), `Geodetic`, `Box`, `CoveredBy`, `Near`, `ReadPoint` / `ReadPointJSON` and `Coordinate` (a stored point, its members read as float8), the polygon WKB, the function names |
-| [`example_test.go`](example_test.go) | The quarry README's quick start and a membership update, run with their output checked |
+| [`example_test.go`](example_test.go) | The quarry README's quick start, a membership update and the package documentation's opening, run with their output checked |
 | [`corpus_integration_test.go`](corpus_integration_test.go) | `TestCorpus`: quarry's database corpus on SQLite |
 | [`workload_integration_test.go`](workload_integration_test.go) | `TestWorkload` and `BenchmarkWorkload`: the corpus's database workload on SQLite, its query plans and its requests' allocations held to their budgets ([database workload](../docs/operations.md#database-workload)) |
 | [`sqlite_test.go`](sqlite_test.go) | `MemoryDB`, `HookedMemoryDB`, `HookedFileDB`, `ReaderFileDB`: the in-memory and file databases this module's tests open, the last a WAL file with a `query_only` reader, each through a `Connector` of `QUARRY_SQLITE_STATEMENT_CACHE_SIZE` |
