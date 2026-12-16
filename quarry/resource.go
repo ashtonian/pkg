@@ -944,6 +944,30 @@ func (r *declaration) checkIdentityPatches() error {
 	return nil
 }
 
+// checkTaggedPairs refuses a relation tag a request patches whose pair
+// table holds two of a pair's parts in one column
+// (core.RelationSchema.CheckPairs).
+func (r *declaration) checkTaggedPairs() error {
+	for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema, r.createSchema} {
+		if schema == nil {
+			continue
+		}
+		paths := maps.Collect(schema.Paths())
+		for _, path := range slices.Sorted(maps.Keys(paths)) {
+			rel := paths[path].Relation
+			if rel == nil {
+				continue
+			}
+			err := rel.CheckPairs(r.tenant)
+			if err != nil {
+				err = fmt.Errorf("patch path %s: %w", path, err)
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // checkRequiredWrites refuses a required path of the create or the patch
 // schema that no body writes (writesWhole): a body must name its member,
 // and naming it is E2091, so no create or replace could be written.

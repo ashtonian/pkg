@@ -285,6 +285,55 @@ func TestNewModel_RefusesWhatTheRelationCannotCarry(t *testing.T) {
 	}
 }
 
+type pairedSite struct {
+	TenantID string `json:"tenant_id" db:"tenant_id"`
+	ID       string `json:"id"        db:"id"        quarry:"filter,sort"`
+}
+
+// A pair table's column holds one of a pair's parts. One that holds the
+// tenant too may be the owner's key column that is its tenant column and
+// no other, in a declared membership and a tagged one alike; a relation no
+// patch writes is not held to it.
+func TestNewModel_RefusesAPairColumnOfTwoValues(t *testing.T) {
+	sites := quarry.MustDefine[pairedSite]("sites", quarry.PrimaryKey("tenant_id", "id"), quarry.TenantColumn("tenant_id"))
+	tags := quarry.MustDefine[quarrytest.UntenantedTag]("tags")
+	key := []string{"tenant_id", "site_id"}
+	for _, tt := range []struct {
+		name     string
+		junction quarry.Junction
+		want     string
+	}{
+		{"the tenant in the owner's tenant", quarry.Junction{Table: "site_tags", Source: key, Target: []string{"tag_id"}, Tenant: "tenant_id"}, ""},
+		{"the tenant in the owner's id", quarry.Junction{Table: "site_tags", Source: key, Target: []string{"tag_id"}, Tenant: "site_id"},
+			`quarry: sites: relation "tags": pair table site_tags holds both its tenant and the owner's id in site_id, which may differ: give each a column`},
+		{"the tenant in the target's key", quarry.Junction{Table: "site_tags", Source: key, Target: []string{"tag_id"}, Tenant: "tag_id"},
+			`quarry: sites: relation "tags": pair table site_tags holds both its tenant and a key of the related row in tag_id, which may differ: give each a column`},
+		{"both keys in one column", quarry.Junction{Table: "site_tags", Source: key, Target: []string{"site_id"}, Tenant: "tenant_id"},
+			`quarry: sites: relation "tags": pair table site_tags holds both the owner's id and a key of the related row in site_id, which may differ: give each a column`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := quarry.NewModel(quarry.Related(sites, "tags", quarry.ManyToMany(tags, tt.junction)))
+			require.NoError(t, err, "a relation no patch writes")
+			_, err = quarry.NewModel(quarry.Related(sites, "tags", quarry.ManyToMany(tags, tt.junction, quarry.Writable())))
+			if tt.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, tt.want)
+		})
+	}
+
+	type tagged struct {
+		TenantID string   `json:"tenant_id" db:"tenant_id"`
+		ID       string   `json:"id"        db:"id"`
+		Labels   []string `json:"labels"    db:"-"         quarry:"patch" relation:"site_labels,tenant_id+site_id,label,tenant_id+id,tenant_id"`
+	}
+	_, err := quarry.Define[tagged]("sites", quarry.PrimaryKey("tenant_id", "id"), quarry.TenantColumn("tenant_id"))
+	require.NoError(t, err)
+	_, err = quarry.Define[tagged]("sites", quarry.PrimaryKey("tenant_id", "id"))
+	require.EqualError(t, err, "quarry: sites: patch path /labels: pair table site_labels holds both its tenant and the owner's tenant_id in tenant_id, which may differ: give each a column")
+}
+
 type floatKeyedReading struct {
 	ID       float32 `json:"id"        db:"id"        quarry:"filter,sort"`
 	DeviceID int     `json:"device_id" db:"device_id" quarry:"filter"`

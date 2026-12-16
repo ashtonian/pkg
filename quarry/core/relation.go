@@ -251,6 +251,37 @@ func (r *RelationSchema) checkColumns() error {
 	return nil
 }
 
+// CheckPairs refuses a pair table whose pairs no insert can write: one that
+// names a column for two of a pair's parts, the owner's key, the related
+// row's key and the tenant, which then may hold two values. The tenant
+// alone may share its column with a key: with the owner's where that is the
+// owner's tenant column, ownerTenant, and with the target's where that is
+// TargetTenant, each the tenant the pair is written for.
+func (r *RelationSchema) CheckPairs(ownerTenant string) error {
+	owner := r.OwnerColumns()
+	for i, c := range r.SourceColumns {
+		if c == r.TenantColumn && owner[i] != ownerTenant {
+			err := fmt.Errorf("pair table %s holds both its tenant and the owner's %s in %s, which may differ: give each a column", r.JoinTable, owner[i], c)
+			return err
+		}
+		if slices.Contains(r.TargetColumns, c) {
+			err := fmt.Errorf("pair table %s holds both the owner's %s and a key of the related row in %s, which may differ: give each a column", r.JoinTable, owner[i], c)
+			return err
+		}
+	}
+	for i, c := range r.TargetColumns {
+		if c != r.TenantColumn {
+			continue
+		}
+		tenant := r.TargetTable != "" && r.TargetTenant != "" && r.TargetKeys[i] == r.TargetTenant
+		if !tenant {
+			err := fmt.Errorf("pair table %s holds both its tenant and a key of the related row in %s, which may differ: give each a column", r.JoinTable, c)
+			return err
+		}
+	}
+	return nil
+}
+
 // KeyColumn is one side of an equality of key columns a statement renders,
 // such as a junction's column and its target's key: the column as the
 // database's catalog declares it, Column of Table, and Expr, the SQL that

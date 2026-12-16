@@ -423,6 +423,11 @@ func (r *declaration) relation(name string, rel Relation, target *declaration, o
 			err = fmt.Errorf("quarry: %s: relation %q: the pair table's tenant cannot be taken from the owner or the target", r.table, name)
 			return nil, err
 		}
+		err = rs.CheckPairs(r.tenant)
+		if err != nil {
+			err = fmt.Errorf("quarry: %s: relation %q: %w", r.table, name, err)
+			return nil, err
+		}
 		for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema, r.createSchema} {
 			_, taken := schema.Path(core.FormatPointer(name))
 			if taken {

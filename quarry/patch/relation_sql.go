@@ -47,6 +47,9 @@ type RenderRelationOpOptions struct {
 
 // RelationOwner is the table a relation's owners are rows of: Key are its
 // key columns, paired by position with the relation's source columns.
+//
+// Tenant is their tenant column, which a pair table may hold in one column
+// with the pair's own (core.RelationSchema.CheckPairs).
 type RelationOwner struct {
 	Table  string
 	Key    []string
@@ -149,12 +152,18 @@ func RenderRelationOp(op RelationPatchOp, dialect filter.Dialect, ownerKeys []co
 }
 
 // check refuses options a relation's statements cannot be rendered with: a
-// tenant-scoped pair table without TenantValue (or Unscoped), and a
-// relation through a target table without the owner table, an owner key
+// tenant-scoped pair table without TenantValue (or Unscoped), a pair table
+// with one column for two of a pair's parts (core.RelationSchema.CheckPairs),
+// and a relation through a target table without the owner table, an owner key
 // pairing with its source columns, and the target's visibility.
 func (opts RenderRelationOpOptions) check(field string, rel *core.RelationSchema) error {
 	if rel.TenantColumn != "" && opts.TenantValue == nil && !opts.Unscoped {
 		err := fmt.Errorf("relation junction %s is tenant-scoped (%s): set TenantValue or Unscoped", rel.JoinTable, rel.TenantColumn)
+		return err
+	}
+	err := rel.CheckPairs(opts.Owner.Tenant)
+	if err != nil {
+		err = fmt.Errorf("relation %s: %w", field, err)
 		return err
 	}
 	if rel.TargetTable == "" {
@@ -622,18 +631,12 @@ func (r relationRenderer) insert() (RenderedRelationStatement, error) {
 	rel := r.rel
 	s := &statement{d: r.d}
 	q := r.d.QuoteIdent
-	cols := columnList(q, rel.SourceColumns) + ", " + columnList(q, rel.TargetColumns)
-	if r.hasTenant {
-		cols += ", " + q(rel.TenantColumn)
-	}
-	var sb strings.Builder
-	sb.WriteString("INSERT INTO " + q(rel.JoinTable) + " (" + cols + ") SELECT ")
 	if rel.TargetTable == "" {
 		rows, err := r.d.RelationRows(rel, r.owners, r.values, r.pairTenant(), s.bind)
 		if err != nil {
 			return RenderedRelationStatement{}, err
 		}
-		st, err := r.insertRows(s, &sb, rows)
+		st, err := r.insertRows(s, rows)
 		return st, err
 	}
 
@@ -653,7 +656,8 @@ func (r relationRenderer) insert() (RenderedRelationStatement, error) {
 		}
 		pair.tenant = tenant
 	}
-	sb.WriteString(pair.selectList())
+	var sb strings.Builder
+	sb.WriteString(r.insertHead(pair))
 	sb.WriteString(" FROM " + q(r.opts.Owner.Table) + " " + relationOwner + ", " + q(rel.TargetTable) + " " + relationTarget)
 	owners, err := s.in(r.opts.Owner.Table, relationOwner, r.opts.Owner.Key, rel.SourceTypes, r.owners, true)
 	if err != nil {
@@ -699,20 +703,25 @@ func (r relationRenderer) pairTenant() *core.PairTenant {
 	return tenant
 }
 
-// insertRows ends sb, an insert's head and SELECT, with the pairs rows
-// renders, which no table holds: their select list and FROM, the pairs
-// the pair table holds under another spelling left out (held), ON
-// CONFLICT DO NOTHING.
-func (r relationRenderer) insertRows(s *statement, sb *strings.Builder, rows core.PairRows) (RenderedRelationStatement, error) {
+// insertRows is the insert of the pairs rows renders, which no table
+// holds: the pairs the pair table holds under another spelling left out
+// (held), and, where the pair table holds the tenant in the owner's key,
+// those of an owner of another tenant, ON CONFLICT DO NOTHING.
+func (r relationRenderer) insertRows(s *statement, rows core.PairRows) (RenderedRelationStatement, error) {
 	pair := newPair{sources: unheldKeys(rows.Sources), targets: unheldKeys(rows.Targets), tenant: rows.Tenant}
-	sb.WriteString(pair.selectList() + rows.From)
-	where := rows.Where
+	var sb strings.Builder
+	sb.WriteString(r.insertHead(pair) + rows.From)
+	where := slices.Clip(rows.Where)
+	shared := slices.Index(r.rel.SourceColumns, r.rel.TenantColumn)
+	if r.hasTenant && shared >= 0 {
+		where = append(where, rows.Sources[shared]+" = "+rows.Tenant)
+	}
 	held, err := r.held(pair)
 	if err != nil {
 		return RenderedRelationStatement{}, err
 	}
 	if held != "" {
-		where = append(slices.Clip(where), "NOT "+held)
+		where = append(where, "NOT "+held)
 	}
 	if len(where) > 0 {
 		sb.WriteString(" WHERE " + strings.Join(where, " AND "))
@@ -731,18 +740,12 @@ func (r relationRenderer) insertPairs(pairs []core.Key) (RenderedRelationStateme
 	rel := r.rel
 	s := &statement{d: r.d}
 	q := r.d.QuoteIdent
-	cols := columnList(q, rel.SourceColumns) + ", " + columnList(q, rel.TargetColumns)
-	if r.hasTenant {
-		cols += ", " + q(rel.TenantColumn)
-	}
-	var sb strings.Builder
-	sb.WriteString("INSERT INTO " + q(rel.JoinTable) + " (" + cols + ") SELECT ")
 	if rel.TargetTable == "" {
 		rows, err := r.d.RelationPairRows(rel, pairs, r.pairTenant(), s.bind)
 		if err != nil {
 			return RenderedRelationStatement{}, err
 		}
-		st, err := r.insertRows(s, &sb, rows)
+		st, err := r.insertRows(s, rows)
 		return st, err
 	}
 	rows, err := r.d.RelationPairRows(rel, pairs, nil, s.bind)
@@ -766,7 +769,8 @@ func (r relationRenderer) insertPairs(pairs []core.Key) (RenderedRelationStateme
 			return RenderedRelationStatement{}, err
 		}
 	}
-	sb.WriteString(pair.selectList())
+	var sb strings.Builder
+	sb.WriteString(r.insertHead(pair))
 	sb.WriteString(rows.From + ", " + q(r.opts.Owner.Table) + " " + relationOwner + ", " + q(rel.TargetTable) + " " + relationTarget)
 	conds := slices.Clip(rows.Where)
 	pairSources := pairedColumns(rel.JoinTable, rel.SourceColumns, rows.Sources)
@@ -865,21 +869,23 @@ func unheldKeys(exprs []string) []core.KeyColumn {
 	return keys
 }
 
-// selectList is the insert's select list: sources, targets, then the tenant
-// when the pair has one.
-func (p newPair) selectList() string {
-	list := make([]string, 0, len(p.sources)+len(p.targets)+1)
-	for _, k := range p.sources {
-		list = append(list, k.Expr)
+// insertHead is an insert of pair up to its select list: the pair table's
+// source and target columns, then its tenant column when the pair has one
+// and no key column holds it already, each written from pair's.
+//
+//	INSERT INTO j (source, target [, tenant]) SELECT …
+func (r relationRenderer) insertHead(pair newPair) string {
+	columns := slices.Concat(r.rel.SourceColumns, r.rel.TargetColumns)
+	values := make([]string, 0, len(columns)+1)
+	for _, k := range slices.Concat(pair.sources, pair.targets) {
+		values = append(values, k.Expr)
 	}
-	for _, k := range p.targets {
-		list = append(list, k.Expr)
+	if r.hasTenant && !slices.Contains(columns, r.rel.TenantColumn) {
+		columns = append(columns, r.rel.TenantColumn)
+		values = append(values, pair.tenant)
 	}
-	if p.tenant != "" {
-		list = append(list, p.tenant)
-	}
-	selected := strings.Join(list, ", ")
-	return selected
+	head := "INSERT INTO " + r.d.QuoteIdent(r.rel.JoinTable) + " (" + columnList(r.d.QuoteIdent, columns) + ") SELECT " + strings.Join(values, ", ")
+	return head
 }
 
 // held is the condition that the pair table holds pair's keys under

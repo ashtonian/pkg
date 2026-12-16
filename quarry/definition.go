@@ -562,6 +562,10 @@ func (r *declaration) resolveReads(cfg resourceConfig, walk *core.StructFields) 
 	if err != nil {
 		return err
 	}
+	err = r.checkTaggedPairs()
+	if err != nil {
+		return err
+	}
 	err = r.checkRequiredWrites()
 	if err != nil {
 		return err

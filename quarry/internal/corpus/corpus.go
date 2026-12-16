@@ -270,6 +270,7 @@ func sqlCases() []sqlCase {
 		{name: "RelationWrites_KeysBeyondStorage", covers: []Capability{RelationWrites}, run: relationWritesKeysBeyondStorage},
 		{name: "RelationWrites_TablesNamedAsAliases", covers: []Capability{RelationWrites}, run: relationWritesTablesNamedAsAliases},
 		{name: "RelationWrites_TargetKeySpelling", run: relationWritesTargetKeySpelling},
+		{name: "RelationWrites_TenantHeldInTheOwnersKey", covers: []Capability{RelationWrites, CreateRelations}, run: relationWritesATenantHeldInTheOwnersKey},
 		{name: "Relation_TypedEdgesCountOnce", run: relationTypedEdgesCountOnce},
 
 		{name: "CompositeKeyPaging", covers: []Capability{CompositeKeys}, run: compositeKeyPaging},

@@ -82,7 +82,7 @@ A field walk (`StructFieldsOf`, `JSONFieldsOf`, `SchemaGenerator.StructFields`) 
 | `json_equal.go` | `JSONEqual` — document equality, numbers by value |
 | `json_fields.go` | `JSONFieldsOf` — encoding/json's member naming for document types, on the naming engine `internal/shapes` builds (gowalker's `WithJSONFields` with ties dropped); no row tag read |
 | `pointer.go` | RFC 6901 pointers |
-| `relation.go` | `RelationSchema` and its column and type check, `DeleteRule`, `KeyColumn`, `PairRows` and `PairTenant`, relation tag grammar and its typing from a struct (`SchemaGenerator.RelationTag`), `IsIdentifier` |
+| `relation.go` | `RelationSchema`, its column and type check and the check that a pair table can be written (`CheckPairs`), `DeleteRule`, `KeyColumn`, `PairRows` and `PairTenant`, relation tag grammar and its typing from a struct (`SchemaGenerator.RelationTag`), `IsIdentifier` |
 | `key.go` | `Key`, `NormalizeKey`, `KeyValueError`, `KeyText`, `KeyTextOf`, `NormalizedKeyText` |
 | `compare.go` | `CompareCanonical`, `CanonicalText`, `CanonicalValue`, `CompareCanonicalTexts`, `TextOrdered`: a type's one order and canonical text |
 | `scalar.go` | `Scalar`, `ScalarOf`, `StoredScalarOf`, `CompareScalars`, `OrderScalars`, `ScalarSet` and the `Scalar` constructors: a key type's value unboxed, and the one order `CompareCanonical` shares |

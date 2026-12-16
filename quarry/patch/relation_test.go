@@ -260,6 +260,20 @@ func TestRenderRelationOp_RefusesWhatItCannotRender(t *testing.T) {
 	}
 }
 
+// A pair table that names its tenant column in the owner's key is written
+// only when that is known to be the owner's tenant column.
+func TestRenderRelationOp_RefusesAPairColumnOfTwoValues(t *testing.T) {
+	text := core.TypeInfo{Type: core.FieldTypeString}
+	rel := &core.RelationSchema{JoinTable: "site_labels", SourceColumns: []string{"tenant_id", "site_id"}, OwnerKey: []string{"tenant_id", "id"}, TargetColumns: []string{"label"},
+		TenantColumn: "tenant_id", SourceTypes: []core.TypeInfo{text, text}, TargetTypes: []core.TypeInfo{text}}
+	op := patch.RelationPatchOp{Field: "labels", Schema: rel, Verb: patch.RelationVerbAdd, Values: []any{"new"}}
+	owners := []core.Key{{"t1", "s"}}
+	_, err := patch.RenderRelationOp(op, filter.SQLiteDialect{}, owners, patch.RenderRelationOpOptions{TenantValue: "t1", Owner: patch.RelationOwner{Tenant: "tenant_id"}})
+	require.NoError(t, err)
+	_, err = patch.RenderRelationOp(op, filter.SQLiteDialect{}, owners, patch.RenderRelationOpOptions{TenantValue: "t1"})
+	require.EqualError(t, err, "relation labels: pair table site_labels holds both its tenant and the owner's tenant_id in tenant_id, which may differ: give each a column")
+}
+
 // A target key above int64's range is one no store holds: the renderer
 // refuses it whatever the verb, and in the pairs a create writes, before
 // any dialect binds it.
