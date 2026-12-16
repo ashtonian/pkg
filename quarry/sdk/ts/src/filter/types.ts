@@ -116,7 +116,7 @@ export interface FilterSchema {
   fields: Record<string, FilterFieldSchema>;
 }
 
-/** A single filterable field with UI metadata (mirrors Go quarry.FilterFieldResponse). */
+/** A single filterable field with UI metadata (mirrors Go client.FilterFieldSchema). */
 export interface FilterFieldSchema {
   name: string;
   label?: string;

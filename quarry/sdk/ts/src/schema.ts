@@ -1,11 +1,11 @@
-// Combined schema response (mirrors Go quarry.SchemaResponse).
+// Combined schema response (mirrors Go client.Schema).
 // This file imports from sub-packages to compose the full resource schema.
 
 import type { ResourceOperation } from "./core/types.js";
 import type { FilterSchema, IncludeTotal, SearchSchema, SortSchema } from "./filter/types.js";
 import type { BodySchema, PatchSchema, ReplaceBodySchema } from "./patch/types.js";
 
-/** The schema document format this client reads (Go `quarry.SchemaVersion`). */
+/** The schema document format this client reads (Go `client.SchemaVersion`). */
 export const SCHEMA_VERSION = 2;
 
 /** The conflict target of a resource's key (mirrors Go `quarry.KeyConflict`):
@@ -95,7 +95,7 @@ export interface ResourceSchema {
   unique?: UniqueSchema[];
 }
 
-/** A unique constraint (mirrors Go quarry.UniqueSchemaResponse): its name,
+/** A unique constraint (mirrors Go client.UniqueSchema): its name,
  *  and the members a row holds its values in, in its column order; the
  *  tenant column, which the server's scope fills, is none. */
 export interface UniqueSchema {
@@ -106,7 +106,7 @@ export interface UniqueSchema {
   live?: boolean;
 }
 
-/** A resource's multi-row write bounds (mirrors Go quarry.WriteSchemaResponse). */
+/** A resource's multi-row write bounds (mirrors Go client.WriteSchema). */
 export interface WriteSchema {
   /**
    * The most rows one write names: a create batch's rows (E2096, naming
@@ -178,7 +178,7 @@ export function checkListBounds(schema: ResourceSchema): void {
   throw new RangeError(`the schema document of ${schema.resource} bounds its lists with default_page_size ${String(page)}, max_page_size ${String(maxPage)} and max_expand_rows ${String(rows)}; a quarry server's are positive, the default at most the maximum`);
 }
 
-/** A resource's field mask (mirrors Go quarry.MaskSchemaResponse). */
+/** A resource's field mask (mirrors Go client.MaskSchema). */
 export interface MaskSchema {
   /** The names a field mask may name, sorted: the fields a response carries. */
   fields: string[];

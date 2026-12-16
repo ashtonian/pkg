@@ -13,13 +13,13 @@ export interface PatchSchema {
   max_relation_values?: number;
 }
 
-/** A single patchable path (mirrors Go quarry.PatchPathResponse): the operations it takes and what its value must be. */
+/** A single patchable path (mirrors Go client.PatchPathSchema): the operations it takes and what its value must be. */
 export interface PatchPathSchema extends ValueSchema {
   allowed_ops: PatchOp[];
 }
 
 /**
- * A create or a replace body (mirrors Go quarry.BodySchemaResponse): the
+ * A create or a replace body (mirrors Go client.BodySchema): the
  * members it writes, and those it does not take.
  * A member it names that is neither, and no member a replace holds
  * ({@link ReplaceBodySchema.held}), is no field of the resource (E2076).
@@ -41,7 +41,7 @@ export interface BodySchema {
   max_relation_values: number;
 }
 
-/** A replace body (mirrors Go quarry.ReplaceSchemaResponse): a body's members, and those it holds rather than writes. */
+/** A replace body (mirrors Go client.ReplaceSchema): a body's members, and those it holds rather than writes. */
 export interface ReplaceBodySchema extends BodySchema {
   /**
    * The members a response carries from a column that a replace does not
@@ -53,7 +53,7 @@ export interface ReplaceBodySchema extends BodySchema {
   held?: string[];
 }
 
-/** A member of a create or a replace body (mirrors Go quarry.BodyFieldResponse). */
+/** A member of a create or a replace body (mirrors Go client.BodyFieldSchema). */
 export interface BodyFieldSchema extends ValueSchema {
   /**
    * The body must name the member (E2090): a field tagged required; in a
@@ -69,7 +69,7 @@ export interface BodyFieldSchema extends ValueSchema {
   default?: unknown;
 }
 
-/** What a value of a patch path or a body member must be (mirrors Go quarry.ValueSchemaResponse). */
+/** What a value of a patch path or a body member must be (mirrors Go client.ValueSchema). */
 export interface ValueSchema {
   data_type: FieldType;
   /**
@@ -111,7 +111,7 @@ export interface ValueSchema {
   key?: RelationKeyColumn[];
 }
 
-/** A target key column of a membership path (mirrors Go quarry.RelationKeyResponse). */
+/** A target key column of a membership path (mirrors Go client.RelationKeySchema). */
 export interface RelationKeyColumn {
   data_type: FieldType;
   /** "string" for an integer column whose value is a JSON string holding it (json:",string"). */
