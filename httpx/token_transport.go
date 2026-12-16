@@ -75,8 +75,9 @@ func (t *TokenTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 			return nil, err
 		}
 	}
+	replayable := canReplayImmediately(req)
 	resp, err := t.base.RoundTrip(clone)
-	if err != nil || resp.StatusCode != http.StatusUnauthorized || (req.Body != nil && req.Body != http.NoBody && req.GetBody == nil) {
+	if err != nil || resp.StatusCode != http.StatusUnauthorized || !replayable {
 		return resp, err
 	}
 	// The rejected response cannot answer the replay. Close without draining an

@@ -96,9 +96,48 @@ client-wide timeout, not those transport bounds. A long poll may also need
 `WithBaseTransport(WithResponseHeaderTimeout(...))`. When wrapping your own
 base transport, its connection settings remain in effect.
 
+## HTTP QUERY
+
+`Query[T]` sends a read request with a JSON body. Check that the origin
+and proxies support [QUERY](https://www.rfc-editor.org/rfc/rfc10008.html).
+
+```go
+items, resp, err := httpx.Query[[]Item](ctx, client, endpoint, map[string]string{"status": "active"})
+if resp != nil {
+    defer resp.Body.Close()
+}
+if err != nil {
+    return err
+}
+if resp.StatusCode != http.StatusOK {
+    return fmt.Errorf("query returned HTTP %d", resp.StatusCode)
+}
+```
+
+A nil body returns `ErrInvalidConfig`. Readers must supply encoded JSON.
+For other formats use `MethodQuery`, `EncodeRequest` and `Do[T]`.
+[Retries](resilience.md#retries) require replayable content.
+Hedging defaults to GET. [QUERY caching](caching.md#query-responses) is opt-in.
+
+`ParseAcceptQuery(resp.Header)` parses all `Accept-Query` lines as one
+[Structured Field](https://www.rfc-editor.org/rfc/rfc9651.html) list.
+An absent field returns `nil, nil`. Any malformed item returns
+`ErrInvalidAcceptQuery` without partial results.
+
+### QUERY redirects
+
+Builders install `CheckQueryRedirect`. For QUERY, typed helpers use it
+unless the client supplies a policy. Transport wrappers leave redirects
+to the client. Set `client.CheckRedirect = httpx.CheckQueryRedirect`
+before first use to prevent Go converting 301 and 302 to GET.
+
+301, 302, 307 and 308 replay QUERY only within the same origin and authority.
+Trailers or missing `GetBody` stop replay. A 303 selects GET without content.
+Replay errors propagate. The limit is ten requests.
+
 ## Optional typed calls
 
-`Get[T]`, `Post[T]`, `Put[T]` and `Patch[T]` create requests with your context.
+`Get[T]`, `Query[T]`, `Post[T]`, `Put[T]` and `Patch[T]` create requests with your context.
 `Do[T](client, req)` accepts a request you constructed when you need custom
 headers, a method, an idempotency key or a different request codec.
 `Delete` returns an undecoded `*http.Response`. These helpers accept an

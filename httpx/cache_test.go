@@ -668,10 +668,10 @@ func TestCacheRevalidationReappliesStoragePolicy(t *testing.T) {
 						return respond
 					}
 					if policy == "no-store" {
-						respond := reply(304, "", "Cache-Control", "no-store, max-age=60")
+						respond := reply(304, "", "Cache-Control", "no-store, max-age=60", "ETag", `"v1"`)
 						return respond
 					}
-					respond := reply(304, "", "Cache-Control", "max-age=60", "Vary", "*")
+					respond := reply(304, "", "Cache-Control", "max-age=60", "Vary", "*", "ETag", `"v1"`)
 					return respond
 				}}
 				ct := newCache(t, o)
@@ -715,7 +715,7 @@ func TestCacheRefreshDoesNotOutliveAnInvalidation(t *testing.T) {
 			if n == 2 {
 				close(started)
 				<-release
-				respond := reply(304, "", "Cache-Control", "max-age=60")
+				respond := reply(304, "", "Cache-Control", "max-age=60", "ETag", `"v1"`)
 				return respond
 			}
 			body := "old"

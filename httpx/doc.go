@@ -32,6 +32,7 @@
 // identity headers. Configure all additional identity headers, including
 // API-key headers; use separate stores for identities hidden in a transport,
 // such as mTLS.
+// [WithQueryCache] keys QUERY results by content and representation headers.
 // Caller-conditional, ranged, HEAD and body-bearing GET requests bypass cache.
 //
 // # Compression and retry
@@ -74,7 +75,8 @@
 // [NewClient] and [NewStandard] are optional builders returning *http.Client.
 // Both default to a tuned base transport and 30-second timeout; NewStandard
 // also enables compression and retry. Other policies must be enabled.
-// [Get], [Post], [Put], [Patch] and [Do] optionally decode bounded 2xx values
+// Builders use [CheckQueryRedirect] for same-origin QUERY replay.
+// [Get], [Query], [Post], [Put], [Patch] and [Do] decode bounded 2xx values
 // by Content-Type. JSON and XML are built in; MessagePack and protobuf use
 // separate modules. [WithMaxResponseBytes] defaults to 10 MiB after
 // decompression. [ReadAtMost] bounds complete reads without typed decoding.

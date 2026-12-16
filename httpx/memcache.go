@@ -21,14 +21,16 @@ type MemoryCache struct {
 	maxEntries int
 	maxBytes   int64
 
-	mu    sync.Mutex
-	bytes int64
-	order *list.List // front = most recently used
-	items map[string]*list.Element
+	mu      sync.Mutex
+	bytes   int64
+	order   *list.List // front = most recently used
+	items   map[string]*list.Element
+	queries map[string]map[string]struct{}
 }
 
 type memoryCacheEntry struct {
 	key     string
+	target  string
 	value   *CachedResponse
 	size    int64
 	expires time.Time // zero: no expiry
@@ -58,6 +60,7 @@ func NewMemoryCache(opts ...MemoryCacheOption) (*MemoryCache, error) {
 		maxBytes:   DefaultMemoryCacheMaxBytes,
 		order:      list.New(),
 		items:      make(map[string]*list.Element),
+		queries:    make(map[string]map[string]struct{}),
 	}
 	for _, opt := range opts {
 		opt(c)
@@ -105,11 +108,26 @@ func (c *MemoryCache) Get(ctx context.Context, key string) (*CachedResponse, boo
 // Set stores value under key for ttl; ttl <= 0 means no expiry (the entry
 // still leaves on eviction). Stored values must not be modified afterwards.
 func (c *MemoryCache) Set(ctx context.Context, key string, value *CachedResponse, ttl time.Duration) error {
+	err := c.set(ctx, "", key, value, ttl)
+	return err
+}
+
+// SetQuery stores a query result and indexes it for [MemoryCache.Delete].
+func (c *MemoryCache) SetQuery(ctx context.Context, target, key string, value *CachedResponse, ttl time.Duration) error {
+	if target == "" || target == key {
+		err := invalidConfig("memory cache: query requires a distinct nonempty target")
+		return err
+	}
+	err := c.set(ctx, target, key, value, ttl)
+	return err
+}
+
+func (c *MemoryCache) set(ctx context.Context, target, key string, value *CachedResponse, ttl time.Duration) error {
 	err := ctx.Err()
 	if err != nil {
 		return err
 	}
-	size := responseSize(key, value)
+	size := responseSize(key, value) + int64(len(target))
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	err = ctx.Err()
@@ -123,7 +141,13 @@ func (c *MemoryCache) Set(ctx context.Context, key string, value *CachedResponse
 	if size > c.maxBytes {
 		return ErrCacheCapacity
 	}
-	e := &memoryCacheEntry{key: key, value: value, size: size}
+	if target != "" {
+		if c.queries[target] == nil {
+			c.queries[target] = make(map[string]struct{})
+		}
+		c.queries[target][key] = struct{}{}
+	}
+	e := &memoryCacheEntry{key: key, target: target, value: value, size: size}
 	if ttl > 0 {
 		e.expires = time.Now().Add(ttl)
 	}
@@ -135,8 +159,19 @@ func (c *MemoryCache) Set(ctx context.Context, key string, value *CachedResponse
 	return nil
 }
 
-// Delete removes key.
-func (c *MemoryCache) Delete(ctx context.Context, key string) error {
+// Delete removes the target and all QUERY results indexed under it.
+func (c *MemoryCache) Delete(ctx context.Context, target string) error {
+	err := c.delete(ctx, target, true)
+	return err
+}
+
+// DeleteEntry removes one representation without invalidating sibling queries.
+func (c *MemoryCache) DeleteEntry(ctx context.Context, key string) error {
+	err := c.delete(ctx, key, false)
+	return err
+}
+
+func (c *MemoryCache) delete(ctx context.Context, key string, includeQueries bool) error {
 	err := ctx.Err()
 	if err != nil {
 		return err
@@ -150,6 +185,11 @@ func (c *MemoryCache) Delete(ctx context.Context, key string) error {
 	el, ok := c.items[key]
 	if ok {
 		c.remove(el)
+	}
+	if includeQueries {
+		for query := range c.queries[key] {
+			c.remove(c.items[query])
+		}
 	}
 	return nil
 }
@@ -172,6 +212,13 @@ func (c *MemoryCache) Bytes() int64 {
 func (c *MemoryCache) remove(el *list.Element) {
 	e := c.order.Remove(el).(*memoryCacheEntry)
 	delete(c.items, e.key)
+	if e.target != "" {
+		group := c.queries[e.target]
+		delete(group, e.key)
+		if len(group) == 0 {
+			delete(c.queries, e.target)
+		}
+	}
 	c.bytes -= e.size
 }
 

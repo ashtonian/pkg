@@ -154,9 +154,10 @@ func (cfg *clientConfig) build() (_ *http.Client, err error) {
 	}
 
 	client := &http.Client{
-		Transport: transport,
-		Timeout:   timeout,
-		Jar:       cfg.jar,
+		CheckRedirect: CheckQueryRedirect,
+		Transport:     transport,
+		Timeout:       timeout,
+		Jar:           cfg.jar,
 	}
 	return client, nil
 }

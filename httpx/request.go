@@ -101,6 +101,10 @@ func Do[T any](client *http.Client, req *http.Request, opts ...DecodeOption) (T,
 		return zero, nil, err
 	}
 
+	if req.Method == MethodQuery && client.CheckRedirect == nil {
+		// Keep a caller-owned client safe for concurrent reuse.
+		client = &http.Client{Transport: client.Transport, Jar: client.Jar, Timeout: client.Timeout, CheckRedirect: CheckQueryRedirect}
+	}
 	resp, err := client.Do(withAccept(req, &cfg))
 	if err != nil {
 		return zero, nil, err
@@ -161,8 +165,10 @@ func doWithBody[T any](ctx context.Context, client *http.Client, method, url str
 	case nil:
 		// No body.
 	case io.Reader:
-		// Use directly without encoding.
 		reqBody = v
+		if method == MethodQuery {
+			contentType = ContentTypeJSON
+		}
 	default:
 		// Encode with JSON codec.
 		data, err := JSON.Encode(body)

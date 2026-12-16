@@ -3,7 +3,6 @@ package httpx
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,7 +33,7 @@ func newReplayBody(first *http.Request, limit int64) *replayBody {
 		body := &replayBody{getBody: first.GetBody}
 		return body
 	}
-	rec := &recordingBody{body: first.Body, limit: limit}
+	rec := &recordingBody{body: first.Body, limit: limit, length: first.ContentLength}
 	first.Body = rec
 	body := &replayBody{rec: rec}
 	return body
@@ -69,29 +68,34 @@ func (b *replayBody) next(req *http.Request) (*http.Request, error) {
 // copy of what it read, up to limit bytes. The transport may read it from
 // another goroutine, even after RoundTrip returns.
 type recordingBody struct {
-	body  io.ReadCloser
-	limit int64
+	body   io.ReadCloser
+	limit  int64
+	length int64
 
-	mu   sync.Mutex
-	buf  []byte
-	over bool // more than limit bytes were read: no replay
-	done bool // read to its end within limit
+	mu        sync.Mutex
+	buf       []byte
+	discarded bool
+	done      bool // read to its end within limit
 }
 
 func (r *recordingBody) Read(p []byte) (int, error) {
 	n, err := r.body.Read(p)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if !r.over {
-		if int64(len(r.buf))+int64(n) > r.limit {
-			r.over, r.buf = true, nil
-		} else {
-			r.buf = append(r.buf, p[:n]...)
-		}
+	if r.done || r.discarded {
+		return n, err
 	}
-	if errors.Is(err, io.EOF) && !r.over {
-		r.done = true
+	// Only exact io.EOF proves the recording is complete.
+	size := int64(len(r.buf)) + int64(n)
+	readFailed := err != nil && err != io.EOF
+	lengthMismatch := r.length > 0 && (size > r.length || err == io.EOF && size != r.length)
+	if readFailed || lengthMismatch || size > r.limit {
+		r.discarded = true
+		r.buf = nil
+		return n, err
 	}
+	r.buf = append(r.buf, p[:n]...)
+	r.done = err == io.EOF
 	return n, err
 }
 
@@ -120,9 +124,16 @@ type prefixedBody struct {
 	io.Closer
 }
 
-// cloneRequest creates a shallow clone of a request.
+func canReplayImmediately(req *http.Request) bool {
+	reopenable := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
+	replayable := len(req.Trailer) == 0 && reopenable
+	return replayable
+}
+
+// A streaming body can fill in its trailers up to EOF.
 func cloneRequest(req *http.Request) *http.Request {
 	request := req.Clone(req.Context())
+	request.Trailer = req.Trailer
 	return request
 }
 
@@ -135,6 +146,8 @@ func closeRequestBody(req *http.Request) {
 	}
 }
 
+const maxDiscardBytes = 8 << 10
+
 // drainAndClose reads remaining body and closes it for connection reuse.
 func drainAndClose(resp *http.Response) {
 	if resp != nil && resp.Body != nil {
@@ -144,6 +157,6 @@ func drainAndClose(resp *http.Response) {
 			ctx = resp.Request.Context()
 		}
 		// This discarded response cannot replace the retry/cache/hedge decision.
-		DrainAndClose(ctx, resp.Body, 8192)
+		DrainAndClose(ctx, resp.Body, maxDiscardBytes)
 	}
 }

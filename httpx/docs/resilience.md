@@ -24,7 +24,7 @@ and caller deadlines stop retries. `WithRetryIf` replaces the failure
 predicate, but safe replay and body availability still apply.
 `ErrDestinationRefused` is never retried, including with a custom predicate.
 
-Automatic replay is allowed for GET, HEAD, OPTIONS, TRACE, PUT and DELETE,
+Automatic replay is allowed for GET, HEAD, OPTIONS, TRACE, QUERY, PUT and DELETE,
 a request carrying `Idempotency-Key`, or a request whose context declares it
 replay-safe. POST/PATCH without either are sent once unless you explicitly
 select `WithRetryNonIdempotent`, which covers every request through the
@@ -46,16 +46,15 @@ of its own and does not inherit it. Like a key, the declaration grants
 permission to replay; it deduplicates nothing, so a write it declares runs
 once per attempt.
 
-A request's `GetBody` supplies a fresh body per attempt. Without it, retry
-records bytes as the first attempt sends them and only replays if the whole
-body was consumed within `WithMaxReplayBytes` (1 MiB). It never pre-reads a
-pipe while the transport cannot cancel it. Larger or incompletely consumed
-streams are sent once.
+Requests with trailers are sent once. A body can populate trailers as it
+streams, and `GetBody` cannot reproduce those updates for a retry or hedge.
 
-These rules control whether httpx may replay a request; they do not verify
-the server's behavior. `WithRetryNonIdempotent` and `WithReplaySafe` grant
-permission to replay and provide no deduplication. `WithMaxReplayBytes` bounds recording only;
-it does not limit uploads or bodies replayed through `GetBody`.
+`GetBody` supplies a fresh body per attempt. `EncodeRequest` sets it, as does
+`http.NewRequest` for `*bytes.Buffer`, `*bytes.Reader` and `*strings.Reader`.
+
+Otherwise retry records bytes as sent. Replay requires a clean `io.EOF` and
+a match for any positive `Content-Length`. A wrapped EOF counts as a read
+error. `WithMaxReplayBytes` (1 MiB) limits only the recording.
 
 Backoff is exponential with jitter above or below the computed delay, capped
 by the maximum wait. A valid `Retry-After` supplies the wait instead;

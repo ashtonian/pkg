@@ -86,6 +86,9 @@ not an application throughput guarantee.
 | `auth.go` | `AuthTransport`, `AuthBinding` and the providers |
 | `metrics.go` | `MetricsTransport`, `CountingHook`, `LatencyHook`, `MultiHook` |
 | `logging.go` | `LoggingTransport`, redaction, `StructuredLoggingHook`, `LogEntry` |
+| `query.go` | `MethodQuery`, `Query[T]` and `CheckQueryRedirect` |
+| `query_cache.go` | `WithQueryCache`, `QueryCacheStore`, bounded request snapshots and query keys |
+| `accept_query.go` | `ParseAcceptQuery` and the Structured Field grammar for `QueryMediaRange` |
 | `request.go` | `Get` / `Post` / `Put` / `Patch` / `Delete` / `Do[T]` |
 | `decode.go` | `DecodeOption`, `WithMaxResponseBytes`, bounded read, pointer-aware target |
 | `codec.go` | `Codec`, JSON and XML codecs, `EncodeRequest`, `DecodeResponse` |

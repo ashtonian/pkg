@@ -278,7 +278,7 @@ func TestPersistentCacheFailed304CannotReuseOldFreshness(t *testing.T) {
 					response := reply(200, "body", "Cache-Control", "max-age=60", "ETag", `"old"`)
 					return response, nil
 				}
-				resp := reply(304, "", "Cache-Control", "no-cache", "ETag", `"new"`)
+				resp := reply(304, "", "Cache-Control", "no-cache", "ETag", `"old"`)
 				if canceled {
 					resp.Body = &cancelOnCloseBody{ReadCloser: resp.Body, cancel: cancel}
 				}

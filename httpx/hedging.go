@@ -102,15 +102,8 @@ func (t *HedgingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return roundTrip, err
 }
 
-// eligible reports whether req is hedged: the predicate selects it and its
-// body, if any, can be replayed. A hedge runs beside the first attempt, so
-// it needs its own copy of the body before the first has finished sending
-// it; a body without GetBody is sent once, unhedged.
 func (t *HedgingTransport) eligible(req *http.Request) bool {
-	if !t.hedgeIf(req) {
-		return false
-	}
-	eligible := req.Body == nil || req.Body == http.NoBody || req.GetBody != nil
+	eligible := t.hedgeIf(req) && canReplayImmediately(req)
 	return eligible
 }
 

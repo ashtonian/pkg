@@ -22,14 +22,18 @@ For a server returning `ETag: "v1"` with `Cache-Control: no-cache`:
 
 1. The first GET fetches and stores the response.
 2. The next GET sends `If-None-Match: "v1"` to the server.
-3. A `304 Not Modified` updates stored metadata and returns the original
-   successful response with its body to the caller. A new `200` replaces it.
+3. A matching 304 updates metadata and reuses the body. A new 200 replaces it.
 
 `Last-Modified` works similarly through `If-Modified-Since`. If the server
 allows freshness with `max-age`, an entry can be reused without revalidation
 until it becomes stale. `ETag` alone allows storage for validation, not a
 fresh hit. The [quick start](../examples/quickstart/main.go) combines this
 with compression and retries; its tests exercise real HTTP responses.
+
+An unsolicited 304 or one with a conflicting validator passes through and evicts the entry.
+If the 304 confirms the body but [cannot update metadata](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.3.4)
+(e.g. a missing validator or a weak-to-strong ETag change), the cache
+serves the body once with `no-store` and evicts it.
 
 Requests with caller-supplied conditions bypass the cache. Set
 `If-None-Match` yourself when you want to handle a raw 304; set `If-Match`
@@ -52,6 +56,39 @@ body bound pass through without being stored. For a potentially storable
 response, the cache reads up to the bound plus one byte before returning it,
 then restores those bytes for the caller. Leave caching off for streams that
 must deliver bytes immediately.
+
+## QUERY responses
+
+[QUERY](requests.md#http-query) bypasses storage by default and never
+invalidates GET. Include all authorization inputs in the cache partition.
+For a 64 KiB request limit with tenant and policy headers, use
+
+```go
+cache, err := httpx.NewCacheTransport(base, nil,
+    httpx.WithQueryCache(64 << 10),
+    httpx.WithCacheIdentityHeaders("X-Tenant", "X-Policy"),
+)
+```
+
+Storage requires a complete, nonempty body within the limit, `GetBody`,
+a valid `Content-Type`, a non-opaque URL and no trailers. The cache reads
+at most one extra byte. On overflow, length mismatch or read failure, it
+forwards the prefix with the remaining stream or error. Cancellation closes
+the body, which must unblock reads. Response limits apply separately.
+
+The QUERY v1 key hashes the partitioned target, length-prefixed `Content-Type`,
+`Content-Encoding`, `Content-Language`, `Content-Location` and exact body
+bytes with SHA-256. Revalidation replays that snapshot. Only results and
+metadata persist. Protect sensitive responses and `Vary` values or use `no-store`.
+
+`MemoryCache` tracks one target per stored query and counts target bytes
+against its cap. Custom `QueryCacheStore` implementations must namespace
+both keys consistently and remove index entries on eviction.
+
+- `SetQuery` atomically stores and indexes a result.
+- `DeleteEntry` retires one key on revalidation.
+- `Delete` atomically invalidates GET and all queries for the target, even
+  when QUERY caching is off. Isolate writers that cannot do this.
 
 ## Identity and authority
 
@@ -87,7 +124,7 @@ pass through without being stored. Each primary key retains one matching
 
 | Case | Behavior |
 |---|---|
-| Fresh GET response | Reuse within its identity and matching `Vary` fields |
+| Fresh GET or enabled QUERY response | Reuse within its identity and matching `Vary` fields |
 | `Cache-Control: no-store` | Do not store; a revalidation replacement retires the older representation |
 | `no-cache` | Revalidate before reuse |
 | `must-revalidate` | Do not use stale fallback after expiry |
@@ -97,7 +134,7 @@ pass through without being stored. Each primary key retains one matching
 | `Vary: *`, including a wildcard within a list | Refuse storage |
 | `Date` / `Age` | Correct freshness for response delay and time already spent cached |
 | No explicit freshness | Store only with a validator, and revalidate every use |
-| HEAD, Range, conditional GET, or GET with a body | Bypass cache; a synthetic 504 under `only-if-cached` |
+| HEAD, Range, caller conditions, trailers, GET with a body or ineligible QUERY | Bypass cache; a synthetic 504 under `only-if-cached` |
 | Unsafe method with a response below 400 | Invalidate target plus same-origin `Location` / `Content-Location` targets within the request's cache partition |
 | Read failure | Preserve the original read error; never cache a truncated body as successful |
 
@@ -202,6 +239,10 @@ an adapter that ignores its context; do not hide blocked I/O in an orphan gorout
 
 Cache stripe admission is cancelable. Store calls serialize with publication
 and invalidation, while origin requests and body reads run outside that gate.
+One generation counter per in-flight key prevents stale writes after
+invalidation. The last reader or refresh releases it. Lookup averages O(1).
+Writes visit only the target's active and stored keys.
+
 Coalescing, generation fences and failure quarantine belong to one
 `CacheTransport`; they are not distributed coordination between processes or
 transports sharing a store. A persistent adapter must own cross-process
