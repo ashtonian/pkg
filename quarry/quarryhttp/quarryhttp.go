@@ -130,9 +130,12 @@ type Binding struct {
 	queryDiscovery bool
 	readers        map[string]decoder
 	codecs         []codec
-	json           JSONEncoder
-	onError        func(w http.ResponseWriter, r *http.Request, err error)
-	report         func(r *http.Request, err error)
+	// offers are the media types an answer may be in, JSON's and then each
+	// codec's, as exchange.Negotiate reads them.
+	offers  []string
+	json    JSONEncoder
+	onError func(w http.ResponseWriter, r *http.Request, err error)
+	report  func(r *http.Request, err error)
 }
 
 // codec is a Codec with the media types it carries: its own, as an answer
@@ -141,7 +144,6 @@ type Binding struct {
 type codec struct {
 	Codec
 	media   string
-	params  map[string]string
 	carries map[string]string
 }
 
@@ -173,6 +175,7 @@ func New(opts ...Option) (*Binding, error) {
 	b := &Binding{
 		queryDiscovery: cfg.queryDiscovery,
 		readers:        make(map[string]decoder),
+		offers:         []string{httpjson.MediaType},
 		json:           cfg.json,
 		onError:        cfg.onError,
 		report:         cfg.report,
@@ -196,6 +199,7 @@ func New(opts ...Option) (*Binding, error) {
 			b.readers[media] = decoder{codec: carried, jsonMedia: jsonMedia}
 		}
 		b.codecs = append(b.codecs, carried)
+		b.offers = append(b.offers, c.ContentType())
 	}
 	return b, nil
 }
@@ -206,7 +210,7 @@ func newCodec(c Codec) (codec, error) {
 		err := errors.New("quarryhttp: WithCodec(nil)")
 		return codec{}, err
 	}
-	media, params, err := mime.ParseMediaType(c.ContentType())
+	media, _, err := mime.ParseMediaType(c.ContentType())
 	if err != nil {
 		err = fmt.Errorf("quarryhttp: codec content type %q: %w", c.ContentType(), err)
 		return codec{}, err
@@ -221,7 +225,7 @@ func newCodec(c Codec) (codec, error) {
 		mediaMergePatch:    kind + "/merge-patch+" + subtype,
 		mediaJSONPatch:     kind + "/json-patch+" + subtype,
 	}
-	carried := codec{Codec: c, media: media, params: params, carries: carries}
+	carried := codec{Codec: c, media: media, carries: carries}
 	return carried, nil
 }
 

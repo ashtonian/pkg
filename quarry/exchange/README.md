@@ -131,6 +131,7 @@ The body limits are the resource's: a list body `Resource.ListBodyLimit` (`core.
 - `Problem(err error) (Response, error)` — the problem answer of an error quarry codes (`quarry.Coded`): every store refusal, a parse error, a refused precondition or preference; an E2123 sends its `details.accept` as `ResponseHeader.Accepted.Media`, and the routes set its `Method` to the request's; a coded server failure (500 E2122, a tenant on a resource that declares no tenancy) is answered with its error beside it, for the caller to report as a route's `Serve` returns it; any other error comes back as it is with an empty `Response` (a zero `Status` is no answer), and a nil one is `ErrNoError`.
 - `Status(code quarry.Code) int` — the HTTP status of a code: 400 for a value the request cannot hold (a geometry, a UUID) or a preference refused under `handling=strict`, 404 for a schema the registry lacks or a row the scope does not reach, 409 for a write the stored rows refuse (a unique value, a reference, a held member), 412 and 428 for a precondition that fails or is missing, 415 for a body in a media type the route does not read, 500 for a schema the server could not build, and 422 for every other code and for one quarry does not define. The [error catalog](../docs/http-errors.md#error-codes) lists each code's status.
 - `ParseQuery(raw string) (url.Values, error)` — a query string decoded whole, or refused whole as E2067 when any of it does not decode (an invalid percent-escape, a `;`): `url.URL.Query` drops such a pair, so a filter the request named would vanish and the list widen.
+- `Negotiate(accept, offers []string) (int, bool)` — which of the media types a server can answer in a request's `Accept` values prefer (RFC 9110 §12.5.1): the index of the offer of the highest quality, the first of equals, and the first of all without `Accept`. The most specific range that matches an offer gives its quality, each of the range's parameters being one the offer carries. False when none is acceptable: answer 406, or fall back to the first. quarryhttp chooses an answer's encoding with it, and so can a handler of the application's own.
 - `Tagger[T]` (`Reads`, `Tag`), `TagFunc[T]`, `Tag`, `Conditional`, `ErrNoTag`, `ErrPrecondition` — [conditional requests](#conditional-requests).
 - `ScopeFunc`, `PatchOptionsFunc`, `ViewFunc`, `Option`, `WithTagger`, `RequirePreconditions`, `WithPatchOptions`, `WithViews` — [configuration](#configuration).
 - `ECodePreconditionFailed` (E2094), `ECodePreconditionRequired` (E2095), `ECodePreferenceRefused` (E2102) — the contract's own codes, which no store verb raises.
@@ -147,7 +148,7 @@ make test-quarry-unit                                     # go test -tags=unit .
 go test -tags=integration -run 'TestCorpus/(SDKWire|Conditional|RowTags)' ./quarry/quarrysql   # every route on SQLite
 ```
 
-The unit tests need no database: `codes_test.go` raises every code of the catalog through a route or the store and holds it to its status; `etag_test.go` and `prefer_test.go` hold the precondition and preference grammars to their RFCs; `params_test.go` holds each write route to the query parameters it reads. The routes themselves are recorded on SQLite, PostgreSQL and CockroachDB by the corpus (`internal/corpus/wire.go`, `testdata/sdk_wire.json`), which both SDKs replay, and replayed through the bare routes and quarryhttp in two encodings (`quarry/exchange/exchangetest`).
+The unit tests need no database: `codes_test.go` raises every code of the catalog through a route or the store and holds it to its status; `etag_test.go`, `prefer_test.go` and `negotiate_test.go` hold the precondition, preference and `Accept` grammars to their RFCs; `params_test.go` holds each write route to the query parameters it reads. The routes themselves are recorded on SQLite, PostgreSQL and CockroachDB by the corpus (`internal/corpus/wire.go`, `testdata/sdk_wire.json`), which both SDKs replay, and replayed through the bare routes and quarryhttp in two encodings (`quarry/exchange/exchangetest`).
 
 On every engine, the corpus (`internal/corpus/conditional.go`) holds `Conditional` to:
 
@@ -192,11 +193,13 @@ On every engine, the corpus (`internal/corpus/conditional.go`) holds `Conditiona
 | `tag.go` | `Tagger`, `TagFunc`, `Tag`, `Conditional`, `ErrNoTag`: tags and the locked compare-and-write |
 | `etag.go` | Entity-tags and preconditions: `If-Match` and `If-None-Match` read and evaluated as RFC 9110 §13.2.2 orders them, `ErrPrecondition` |
 | `prefer.go` | The `Prefer` grammar (RFC 7240 §2: a name lower-cased, a value unquoted, one the grammar does not read malformed and never dropped), what a route applies, refuses and reports |
+| `negotiate.go` | `Negotiate`: `Accept`'s media ranges, their specificity, parameters and qualities, held to the offers |
 | `codes_test.go` | Every catalog code raised through a route or the store and answered with its status; the catalog is the grammars', the verbs', discovery's and the contract's codes |
 | `status_test.go` | A status for every code the catalog defines, and none for another |
 | `problem_test.go` | Problems: a parse error's members, a patch error's path and index, a store refusal's disclosure, other errors left to the caller |
 | `etag_test.go` | Entity-tags sent strong, preconditions evaluated in order, a malformed `If-Match` refused |
 | `prefer_test.go` | The `Prefer` grammar, and what a route applies, refuses and reports |
+| `negotiate_test.go` | `Negotiate`'s choice for each form of `Accept`, and `ExampleNegotiate` |
 | `views_test.go` | `WithViews`: a request parsed in its view, the view function's refusals, a resource that is no view, a function of another type |
 | `params_test.go` | Every write route's refusal of a query parameter it does not read |
 | `exchangetest/` | [`exchangetest`](exchangetest/README.md): recording and replaying exchanges through any binding |

@@ -154,7 +154,7 @@ The tests are unit tests over `httptest`; they need no database. The binding is 
 | `quarryhttp.go` | `Codec`, `JSONEncoder`, `Router`, `Option`, `WithCodec`, `WithJSONEncoder`, `WithQueryDiscovery`, `WithErrorHandler`, `WithReporter`, `New`, `Binding`: a codec's media types, the patch types it carries, the default error answer |
 | `mount.go` | `Mount`, `Handler`: routes registered in `ServeMux` syntax, each request read, served and sent |
 | `read.go` | `Read`, `ErrNoPathValue`: path values, the query, the collection's path, a codec's body carried to JSON text, a failed read passed to the route |
-| `send.go` | `Send`, `ErrUnencodableDetails`: the contract's header fields over the application's, `Accept` negotiation, JSON text written as it is, problems without the details that do not encode |
+| `send.go` | `Send`, `ErrUnencodableDetails`: the contract's header fields over the application's, the encoding `Accept` prefers (`exchange.Negotiate`), JSON text written as it is, problems without the details that do not encode |
 | `mount_test.go` | `Mount` patterns and refusals; `Handler` reading each part of a request and answering each outcome |
 | `send_test.go` | `Send`: problems and their `Content-Length`, details that do not encode, failed writes, what goes to the error handler, the header merge, the configured JSON encoder, codec refusals |
 | `codec_test.go` | Encodings: bodies carried to JSON text and patch media types, other types passed as they are, `Accept` negotiation, a codec body's failed read reaching the route as a `*quarry.BodyReadError` |
