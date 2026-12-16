@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/ashtonian/pkg/compare/httpx/v0.7.1...httpx/v0.8.0) (2026-12-16)
+
+
+### Features
+
+* **httpx:** support HTTP QUERY with opt-in response caching ([#601](https://github.com/ashtonian/pkg/issues/601)) ([3ccaeec](https://github.com/ashtonian/pkg/commit/3ccaeec5e1340a0a1c795150cec9af3392263e91)), refs [#593](https://github.com/ashtonian/pkg/issues/593)
+
 ## [0.7.1](https://github.com/ashtonian/pkg/compare/httpx/v0.7.0...httpx/v0.7.1) (2026-12-14)
 
 

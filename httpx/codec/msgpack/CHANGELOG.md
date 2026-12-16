@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/ashtonian/pkg/compare/httpx/codec/msgpack/v0.3.0...httpx/codec/msgpack/v0.3.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **httpx:** bound what msgpack's NativeCodec decodes ([#607](https://github.com/ashtonian/pkg/issues/607)) ([0592087](https://github.com/ashtonian/pkg/commit/0592087c5c3a9612ab5fe7791599a445ff187d8d))
+
 ## [0.3.0](https://github.com/ashtonian/pkg/compare/httpx/codec/msgpack/v0.2.0...httpx/codec/msgpack/v0.3.0) (2026-11-23)
 
 
