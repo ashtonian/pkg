@@ -112,7 +112,7 @@ func (c *MemoryCache) Set(ctx context.Context, key string, value *CachedResponse
 	return err
 }
 
-// SetQuery stores a query result and indexes it for [MemoryCache.DeleteTarget].
+// SetQuery stores a query result and indexes it for [MemoryCache.Delete].
 func (c *MemoryCache) SetQuery(ctx context.Context, target, key string, value *CachedResponse, ttl time.Duration) error {
 	if target == "" || target == key {
 		err := invalidConfig("memory cache: query requires a distinct nonempty target")
@@ -159,8 +159,19 @@ func (c *MemoryCache) set(ctx context.Context, target, key string, value *Cached
 	return nil
 }
 
-// Delete removes key.
-func (c *MemoryCache) Delete(ctx context.Context, key string) error {
+// Delete removes the target and all QUERY results indexed under it.
+func (c *MemoryCache) Delete(ctx context.Context, target string) error {
+	err := c.delete(ctx, target, true)
+	return err
+}
+
+// DeleteEntry removes one representation without invalidating sibling queries.
+func (c *MemoryCache) DeleteEntry(ctx context.Context, key string) error {
+	err := c.delete(ctx, key, false)
+	return err
+}
+
+func (c *MemoryCache) delete(ctx context.Context, key string, includeQueries bool) error {
 	err := ctx.Err()
 	if err != nil {
 		return err
@@ -175,27 +186,10 @@ func (c *MemoryCache) Delete(ctx context.Context, key string) error {
 	if ok {
 		c.remove(el)
 	}
-	return nil
-}
-
-// DeleteTarget removes the GET and all QUERY results for target.
-func (c *MemoryCache) DeleteTarget(ctx context.Context, target string) error {
-	err := ctx.Err()
-	if err != nil {
-		return err
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	err = ctx.Err()
-	if err != nil {
-		return err
-	}
-	el, ok := c.items[target]
-	if ok {
-		c.remove(el)
-	}
-	for key := range c.queries[target] {
-		c.remove(c.items[key])
+	if includeQueries {
+		for query := range c.queries[key] {
+			c.remove(c.items[query])
+		}
 	}
 	return nil
 }

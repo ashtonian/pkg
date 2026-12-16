@@ -342,7 +342,7 @@ that is separate from retrying the current call.
 | Interface | Methods | Implement to |
 |-----------|---------|--------------|
 | `CacheStore` | `Get(ctx, key) (*CachedResponse, bool, error)`, `Set(ctx, key, value, ttl) error`, `Delete(ctx, key) error` | Back the cache with context-aware storage; values are immutable |
-| `QueryCacheStore` | `CacheStore` plus `SetQuery(ctx, target, key, value, ttl) error` and `DeleteTarget(ctx, target) error` | Index QUERY entries by target and invalidate the whole partition for that target atomically |
+| `QueryCacheStore` | `CacheStore` plus `SetQuery(ctx, target, key, value, ttl) error` and `DeleteEntry(ctx, key) error` | Retire one entry on revalidation. `Delete(ctx, target)` atomically invalidates GET and all indexed queries for that target |
 | `TokenSource` | `Token(ctx) (string, time.Time, error)`, `Refresh(ctx, stale) (string, time.Time, error)` | Supply and coalesce bearer credentials with cancellable waits |
 | `Compressor` | `Compress`, `Decompress` | Add an encoding (zstd, …) |
 | `Codec` | `ContentType`, `Encode`, `Decode` | Add a content type |

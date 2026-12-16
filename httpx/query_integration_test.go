@@ -228,7 +228,7 @@ func TestQueryCachePartitionsAndInvalidation(t *testing.T) {
 			return
 		}
 		w.Header().Set("Cache-Control", "max-age=60")
-		w.Header().Set("Vary", "Accept-Language")
+		w.Header().Set("Vary", "Accept-Language, X-Variant")
 		calls.Add(1)
 		data, err := io.ReadAll(r.Body)
 		if err != nil {
@@ -278,6 +278,8 @@ func TestQueryCachePartitionsAndInvalidation(t *testing.T) {
 		{"X-Tenant", "two", ""},
 		{"X-Policy", "admin", ""},
 		{"", "", "?q=2"},
+		{"X-Variant", "value", ""},
+		{"X-Variant", "\u00a0value", ""},
 		{"Accept-Language", "fr", ""},
 	} {
 		check("QUERY", a, variant.name, variant.value, variant.suffix, miss)
@@ -285,6 +287,7 @@ func TestQueryCachePartitionsAndInvalidation(t *testing.T) {
 	}
 	client = newClient()
 	check("GET", "", "", "", "", hit)
+	check("GET", "", "Cache-Control", "no-cache", "", miss)
 	check("QUERY", a, "", "", "", miss) // Vary replaced this entry with French.
 	check("QUERY", b, "", "", "", hit)
 	queryResult(t, client, queryRequest(t, http.MethodPost, server.URL, "{}"), http.StatusCreated)
@@ -293,4 +296,240 @@ func TestQueryCachePartitionsAndInvalidation(t *testing.T) {
 	check("QUERY", b, "", "", "", miss)
 	check("QUERY", a, "X-Tenant", "two", "", hit)
 	check("QUERY", a, "", "", "?q=2", hit)
+
+	// A writer with QUERY caching disabled still invalidates indexed results.
+	var life Lifecycle
+	defer func() { _ = life.Close() }()
+	writer := must(NewClient(WithLifecycle(&life), WithCache(store)))
+	queryResult(t, writer, queryRequest(t, http.MethodPost, target, "{}"), http.StatusCreated)
+	check("GET", "", "", "", "", miss)
+	check("QUERY", a, "", "", "", miss)
+	check("QUERY", b, "", "", "", miss)
+}
+
+// Revalidating one body must not suppress changes to another body's cache policy.
+func TestQueryConcurrentRevalidation(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		status     int
+		policy     string
+		wantStatus int
+		wantBody   string
+	}{
+		{"replace", 200, "max-age=3600", 200, "new"},
+		{"withdraw", 200, "no-store", 504, ""},
+		{"withdraw on 304", 304, "no-store", 504, ""},
+		{"require validation", 304, "no-cache", 504, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			started := make(chan struct{})
+			resume := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				data, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				w.Header().Set("Cache-Control", "max-age=3600")
+				w.Header().Set("ETag", `"old"`)
+				tag := r.Header.Get("If-None-Match")
+				if tag == "" {
+					_, _ = io.WriteString(w, "old")
+					return
+				}
+				if string(data) == "1" {
+					close(started)
+					select {
+					case <-resume:
+					case <-r.Context().Done():
+						return
+					}
+					w.Header().Set("Cache-Control", tt.policy)
+					if tt.status == http.StatusNotModified {
+						w.WriteHeader(tt.status)
+						return
+					}
+				}
+				w.Header().Set("ETag", `"new"`)
+				_, _ = io.WriteString(w, "new")
+			}))
+			defer server.Close()
+			var life Lifecycle
+			defer func() { _ = life.Close() }()
+			client := must(NewClient(WithLifecycle(&life), WithCache(nil, WithQueryCache(8))))
+			request := func(body, directive string) *http.Request {
+				req := queryRequest(t, MethodQuery, server.URL, body)
+				req.Header.Set("Cache-Control", directive)
+				return req
+			}
+			for _, body := range []string{"1", "2"} {
+				queryResult(t, client, request(body, "max-age=3600"), 200)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			first := request("1", "no-cache").WithContext(ctx)
+			done := make(chan error, 1)
+			go func() {
+				resp, err := client.Do(first)
+				if resp != nil {
+					_ = resp.Body.Close()
+					if resp.StatusCode != http.StatusOK {
+						err = fmt.Errorf("first revalidation returned %s", resp.Status)
+					}
+				}
+				done <- err
+			}()
+			select {
+			case <-started:
+			case err := <-done:
+				t.Fatalf("first revalidation did not reach origin: %v", err)
+			}
+			queryResult(t, client, request("2", "no-cache"), 200)
+			close(resume)
+			err := <-done
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := queryResult(t, client, request("1", "only-if-cached"), tt.wantStatus)
+			if got != tt.wantBody {
+				t.Fatalf("first query returned %q, want %q", got, tt.wantBody)
+			}
+			got = queryResult(t, client, request("2", "only-if-cached"), 200)
+			if got != "new" {
+				t.Fatalf("second query returned %q, want new", got)
+			}
+		})
+	}
+}
+
+func TestQueryIncompleteStreamIsNotReplayed(t *testing.T) {
+	var completed atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, err := io.ReadAll(r.Body)
+		if err != nil {
+			return
+		}
+		completed.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	client := must(NewClient(WithRetry(WithMaxAttempts(2), WithBackoff(time.Millisecond, time.Millisecond, 1))))
+	defer client.CloseIdleConnections()
+
+	readErr := fmt.Errorf("reading remaining filter: %w", io.EOF)
+	body := io.MultiReader(strings.NewReader("1"), errReader{readErr})
+	req := must(http.NewRequestWithContext(t.Context(), MethodQuery, server.URL, body))
+	req.Header.Set("Content-Type", ContentTypeJSON)
+	resp, err := client.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	n := completed.Load()
+	if err == nil || n != 0 {
+		t.Fatalf("incomplete QUERY returned %v, completed %d requests", err, n)
+	}
+}
+
+// An existing CacheStore can embed MemoryCache and namespace all its keys.
+type namespacedCache struct{ *MemoryCache }
+
+func (c namespacedCache) Get(ctx context.Context, key string) (*CachedResponse, bool, error) {
+	value, ok, err := c.MemoryCache.Get(ctx, "prefix:"+key)
+	return value, ok, err
+}
+
+func (c namespacedCache) Set(ctx context.Context, key string, value *CachedResponse, ttl time.Duration) error {
+	err := c.MemoryCache.Set(ctx, "prefix:"+key, value, ttl)
+	return err
+}
+
+func (c namespacedCache) Delete(ctx context.Context, key string) error {
+	err := c.MemoryCache.Delete(ctx, "prefix:"+key)
+	return err
+}
+
+func TestQueryDisabledPreservesCacheAdapter(t *testing.T) {
+	var value atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			value.Store(1)
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		w.Header().Set("Cache-Control", "max-age=60")
+		_, _ = fmt.Fprint(w, value.Load())
+	}))
+	defer server.Close()
+	var life Lifecycle
+	defer func() { _ = life.Close() }()
+	store := namespacedCache{must(NewMemoryCache())}
+	client := must(NewClient(WithLifecycle(&life), WithCache(store)))
+	queryResult(t, client, queryRequest(t, http.MethodGet, server.URL, ""), 200)
+	queryResult(t, client, queryRequest(t, http.MethodPost, server.URL, ""), 204)
+	got := queryResult(t, client, queryRequest(t, http.MethodGet, server.URL, ""), 200)
+	if got != "1" {
+		t.Fatalf("GET after POST returned %q, want 1", got)
+	}
+}
+
+func TestQueryRevalidationValidators(t *testing.T) {
+	const modified = "Sun, 31 Aug 2025 08:44:00 GMT"
+	const later = "Mon, 01 Sep 2025 08:44:00 GMT"
+	for _, tt := range []struct {
+		name, header       string
+		stored, returned   string
+		wantStatus, cached int
+	}{
+		{"matching", "ETag", `"a"`, `"a"`, 200, 200},
+		{"weaker", "ETag", `"a"`, `W/"a"`, 200, 200},
+		{"stronger", "ETag", `W/"a"`, `"a"`, 200, 504},
+		{"omitted", "ETag", `"a"`, "", 200, 504},
+		{"conflicting", "ETag", `"a"`, `"b"`, 304, 504},
+		{"unsolicited", "ETag", "", `"b"`, 304, 504},
+		{"modified date", "Last-Modified", modified, modified, 200, 200},
+		{"changed date", "Last-Modified", modified, later, 304, 504},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			condition := "If-None-Match"
+			if tt.header == "Last-Modified" {
+				condition = "If-Modified-Since"
+			}
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Cache-Control", "max-age=3600")
+				n := calls.Add(1)
+				if n == 1 {
+					if tt.stored != "" {
+						w.Header().Set(tt.header, tt.stored)
+					}
+					_, _ = io.WriteString(w, "first")
+					return
+				}
+				got := r.Header.Get(condition)
+				if got != tt.stored {
+					t.Errorf("sent %s %q, want %q", condition, got, tt.stored)
+				}
+				if tt.returned != "" {
+					w.Header().Set(tt.header, tt.returned)
+				}
+				w.WriteHeader(http.StatusNotModified)
+			}))
+			defer server.Close()
+			var life Lifecycle
+			defer func() { _ = life.Close() }()
+			client := must(NewClient(WithLifecycle(&life), WithCache(nil, WithQueryCache(8))))
+			request := func(directive string, status int) {
+				t.Helper()
+				req := queryRequest(t, MethodQuery, server.URL, "1")
+				req.Header.Set("Cache-Control", directive)
+				got := queryResult(t, client, req, status)
+				if status == 200 && got != "first" {
+					t.Fatalf("revalidated body = %q", got)
+				}
+			}
+			request("max-age=3600", 200)
+			request("no-cache", tt.wantStatus)
+			request("only-if-cached", tt.cached)
+		})
+	}
 }

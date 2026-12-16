@@ -49,8 +49,10 @@ once per attempt.
 A request's `GetBody` supplies a fresh body per attempt. Without it, retry
 records bytes as the first attempt sends them and only replays if the whole
 body was consumed within `WithMaxReplayBytes` (1 MiB). It never pre-reads a
-pipe while the transport cannot cancel it. Larger or incompletely consumed
-streams are sent once.
+pipe while the transport cannot cancel it. A recording needs a clean
+`io.EOF` and must match any positive `Content-Length`. A wrapped EOF, any
+other read error, an incomplete read or a body above the limit rules out
+replay of that recording.
 
 These rules control whether httpx may replay a request; they do not verify
 the server's behavior. `WithRetryNonIdempotent` and `WithReplaySafe` grant

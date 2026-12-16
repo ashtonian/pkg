@@ -63,7 +63,7 @@ func TestQueryCacheRevalidation(t *testing.T) {
 						resp := reply(503, "busy")
 						return resp
 					}
-					resp := reply(304, "", "Cache-Control", "max-age=60")
+					resp := reply(304, "", "Cache-Control", "max-age=60", "ETag", `"v1"`)
 					return resp
 				}}
 				cache := must(NewCacheTransport(o, nil, WithQueryCache(2)))
@@ -247,19 +247,25 @@ func TestQueryCacheBoundsAndStore(t *testing.T) {
 
 func TestQueryReplayLimits(t *testing.T) {
 	for _, tt := range []struct {
+		name     string
 		method   string
 		body     string
+		length   int64
 		attempts int
 	}{
-		{MethodQuery, "123", 1},
-		{MethodQuery, "12", 2},
-		{"query", "12", 1},
+		{"over limit", MethodQuery, "123", 0, 1},
+		{"at limit", MethodQuery, "12", 0, 2},
+		{"known length", MethodQuery, "12", 2, 2},
+		{"short", MethodQuery, "1", 2, 1},
+		{"excess", MethodQuery, "12", 1, 1},
+		{"lowercase", "query", "12", 0, 1},
 	} {
-		t.Run(tt.method+tt.body, func(t *testing.T) {
+		t.Run(tt.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				up := &scriptedUpstream{statuses: []int{503}}
 				retry := fastRetry(up, WithMaxReplayBytes(2), WithMaxAttempts(2))
 				req := must(http.NewRequestWithContext(t.Context(), tt.method, itemsURL, opaqueBody(tt.body)))
+				req.ContentLength = tt.length
 				resp, err := retry.RoundTrip(req)
 				if err != nil {
 					t.Fatal(err)

@@ -22,7 +22,7 @@ For a server returning `ETag: "v1"` with `Cache-Control: no-cache`:
 
 1. The first GET fetches and stores the response.
 2. The next GET sends `If-None-Match: "v1"` to the server.
-3. A `304 Not Modified` updates stored metadata and returns the original
+3. A `304 Not Modified` with a matching ETag updates metadata and returns the original
    successful response with its body to the caller. A new `200` replaces it.
 
 `Last-Modified` works similarly through `If-Modified-Since`. If the server
@@ -30,6 +30,14 @@ allows freshness with `max-age`, an entry can be reused without revalidation
 until it becomes stale. `ETag` alone allows storage for validation, not a
 fresh hit. The [quick start](../examples/quickstart/main.go) combines this
 with compression and retries; its tests exercise real HTTP responses.
+
+A 304 with a conflicting validator, or one received without sending a
+condition, passes through as a 304 and retires the cached result. A conditional
+304 can confirm the current result without identifying it for a metadata
+update under [RFC 9111 §4.3.4](https://www.rfc-editor.org/rfc/rfc9111.html#section-4.3.4).
+For example, the server might omit the validator or return a strong ETag
+that only matches a stored weak ETag by weak comparison. The cache serves
+the body once with `Cache-Control: no-store` and removes the entry.
 
 Requests with caller-supplied conditions bypass the cache. Set
 `If-None-Match` yourself when you want to handle a raw 304; set `If-Match`
@@ -94,12 +102,20 @@ query string names a separate target.
 membership per retained query entry. Target bytes count against the byte
 cap, and eviction, expiry and replacement remove the membership with the
 entry. Lookup is O(1) on average. Invalidation visits only the affected
-target's entries. A custom store must implement `SetQuery` to atomically
-store and index an entry under its target, and `DeleteTarget` to atomically
-remove that target and all its variants. Keep `Delete` scoped to one key
-for revalidation. A GET-only store remains valid with QUERY caching off.
-For persistent stores, use a separate namespace from writers that cannot
-invalidate QUERY variants. Across processes the store owns coordination.
+target's entries.
+
+A custom `QueryCacheStore` must implement three operations consistently.
+
+- `SetQuery` stores and indexes an entry under its target atomically.
+- `DeleteEntry` removes only the key being revalidated.
+- `Delete` atomically removes the target and all its indexed queries. Every
+  writer calls this method, including clients with QUERY caching off.
+
+A GET-only store remains valid with QUERY caching off. Adapters that
+namespace keys must apply the same mapping to the target and entry keys
+in all operations before opting in. Use a separate namespace from writers
+that cannot invalidate QUERY variants. Across processes the store owns
+coordination.
 
 ## Identity and authority
 
@@ -250,6 +266,13 @@ an adapter that ignores its context; do not hide blocked I/O in an orphan gorout
 
 Cache stripe admission is cancelable. Store calls serialize with publication
 and invalidation, while origin requests and body reads run outside that gate.
+Each distinct entry being read or refreshed has one generation counter.
+A full revalidation retires just that entry. A write advances every active
+counter for its target so an earlier response cannot repopulate the cache.
+The last reader or background refresh releases the counter. The index is
+bounded by the number of distinct in-flight keys. Lookups are O(1) on
+average and writes visit only the active and stored keys for that target.
+
 Coalescing, generation fences and failure quarantine belong to one
 `CacheTransport`; they are not distributed coordination between processes or
 transports sharing a store. A persistent adapter must own cross-process

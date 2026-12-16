@@ -13,14 +13,15 @@ import (
 )
 
 // QueryCacheStore adds target-wide invalidation to [CacheStore]. SetQuery
-// stores an entry readable by Get(key) and removable by Delete(key), and
-// indexes it under target. DeleteTarget atomically removes the GET at target
-// and every QUERY indexed under it. Both keys are opaque. Implementations
+// stores an entry readable by Get(key) and indexes it under target.
+// Delete(target) must atomically remove the GET and every indexed QUERY.
+// DeleteEntry(key) removes only the entry being revalidated, including
+// its index membership. Both keys are opaque. Implementations
 // must bound the index together with the entries, including on eviction.
 type QueryCacheStore interface {
 	CacheStore
 	SetQuery(ctx context.Context, target, key string, value *CachedResponse, ttl time.Duration) error
-	DeleteTarget(ctx context.Context, target string) error
+	DeleteEntry(ctx context.Context, key string) error
 }
 
 // WithQueryCache enables QUERY storage for replayable request bodies up to
@@ -30,13 +31,6 @@ type QueryCacheStore interface {
 func WithQueryCache(maxRequestBytes int64) CacheOption {
 	option := func(t *CacheTransport) { t.maxQueryBytes = maxRequestBytes }
 	return option
-}
-
-// All representations of one target share a publication fence. Only a
-// write invalidates the group. A full revalidation retires one entry.
-type cacheKey struct {
-	target string
-	entry  string
 }
 
 // prepareQuery snapshots the actual outgoing bytes. A GetBody function
