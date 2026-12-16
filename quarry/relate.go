@@ -32,6 +32,8 @@ func (r *declaration) columnWire(name string) core.Wire {
 // Relation is a relation to declare: HasMany, BelongsTo or ManyToMany,
 // named on its owner in a Model (Related).
 type Relation struct {
+	singleValues
+
 	kind       core.RelationKind
 	target     AnyDefinition
 	foreignKey []string
@@ -55,7 +57,9 @@ type Relation struct {
 	label, description string
 }
 
-// RelationOption configures a Relation.
+// RelationOption configures a Relation. Each is given once: NewModel
+// refuses a second, as Define refuses a ResourceOption that sets one value
+// twice.
 type RelationOption func(*Relation)
 
 // KeyColumns names the columns a relation correlates a key on: one
@@ -129,7 +133,10 @@ func newRelation(kind core.RelationKind, target AnyDefinition, fk []string, opts
 // referenced resource's key: the owner's for a has-many, the target's for a
 // belongs-to, paired with the foreign key's columns in order.
 func References(columns ...string) RelationOption {
-	references := func(r *Relation) { r.references = slices.Clone(columns) }
+	references := func(r *Relation) {
+		r.set("the referenced columns", "References("+quotedList(columns)+")")
+		r.references = slices.Clone(columns)
+	}
 	return references
 }
 
@@ -137,7 +144,10 @@ func References(columns ...string) RelationOption {
 // table (Scope.Related) instead of the request's tenant: a relation to rows
 // another tenant shares, such as platform-wide device types.
 func PolicyScoped() RelationOption {
-	policyScoped := func(r *Relation) { r.policy = true }
+	policyScoped := func(r *Relation) {
+		r.set("whose scope holds the related rows", "PolicyScoped()")
+		r.policy = true
+	}
 	return policyScoped
 }
 
@@ -146,7 +156,10 @@ func PolicyScoped() RelationOption {
 // relation costs as an indexed field. A belongs-to correlates on the
 // target's key and is always indexed.
 func Indexed() RelationOption {
-	indexed := func(r *Relation) { r.indexed = true }
+	indexed := func(r *Relation) {
+		r.set("whether an index serves the relation", "Indexed()")
+		r.indexed = true
+	}
 	return indexed
 }
 
@@ -154,7 +167,10 @@ func Indexed() RelationOption {
 // a has-many's children, a many-to-many's targets, as visible to the
 // request. A belongs-to's key is the owner's own foreign-key column.
 func Includable() RelationOption {
-	includable := func(r *Relation) { r.includable = true }
+	includable := func(r *Relation) {
+		r.set("whether a list includes the relation", "Includable()")
+		r.includable = true
+	}
 	return includable
 }
 
@@ -162,7 +178,10 @@ func Includable() RelationOption {
 // distinct owners per visible child or target. A belongs-to facets through
 // its foreign-key column.
 func Facetable() RelationOption {
-	facetable := func(r *Relation) { r.facetable = true }
+	facetable := func(r *Relation) {
+		r.set("whether a list facets the relation", "Facetable()")
+		r.facetable = true
+	}
 	return facetable
 }
 
@@ -182,7 +201,10 @@ const DefaultExpandLimit = 20
 // carry no includes or expansions of their own. A belongs-to expands
 // through its target's key, which its foreign key must reference.
 func Expandable() RelationOption {
-	expandable := func(r *Relation) { r.expandable = true }
+	expandable := func(r *Relation) {
+		r.set("whether a list expands the relation", "Expandable()")
+		r.expandable = true
+	}
 	return expandable
 }
 
@@ -190,7 +212,10 @@ func Expandable() RelationOption {
 // carries per owner at n, which is positive; the default is
 // DefaultExpandLimit.
 func ExpandLimit(n int) RelationOption {
-	expandLimit := func(r *Relation) { r.expandLimit = &n }
+	expandLimit := func(r *Relation) {
+		r.set("the expansion's limit", fmt.Sprintf("ExpandLimit(%d)", n))
+		r.expandLimit = &n
+	}
 	return expandLimit
 }
 
@@ -199,7 +224,10 @@ func ExpandLimit(n int) RelationOption {
 // relate, and removed only from them. A pair is written as its key columns
 // and tenant alone: any other column of the pair table takes its default.
 func Writable() RelationOption {
-	writable := func(r *Relation) { r.writable = true }
+	writable := func(r *Relation) {
+		r.set("whether a patch writes the memberships", "Writable()")
+		r.writable = true
+	}
 	return writable
 }
 
@@ -233,7 +261,10 @@ const (
 // out, and Orphan none. A foreign key that restricts the delete fails it
 // with a *ConstraintError of kind ConstraintReference.
 func OnDelete(rule DeleteRule) RelationOption {
-	onDelete := func(r *Relation) { r.onDelete = rule }
+	onDelete := func(r *Relation) {
+		r.set("what a delete of the owner does", "OnDelete("+deleteRuleName(rule)+")")
+		r.onDelete = rule
+	}
 	return onDelete
 }
 
@@ -249,7 +280,10 @@ func OnDelete(rule DeleteRule) RelationOption {
 // same columns whose OnDelete disagrees: Orphan with an enforced
 // belongs-to, or another rule with an Unenforced one.
 func Unenforced() RelationOption {
-	unenforced := func(r *Relation) { r.unenforced = true }
+	unenforced := func(r *Relation) {
+		r.set("whether the schema enforces the relation", "Unenforced()")
+		r.unenforced = true
+	}
 	return unenforced
 }
 
@@ -257,7 +291,10 @@ func Unenforced() RelationOption {
 // discovery serves for it, as the `label` and `description` tags do for a
 // column's field.
 func Describe(label, description string) RelationOption {
-	describe := func(r *Relation) { r.label, r.description = label, description }
+	describe := func(r *Relation) {
+		r.set("the label and description", fmt.Sprintf("Describe(%q, %q)", label, description))
+		r.label, r.description = label, description
+	}
 	return describe
 }
 
@@ -282,6 +319,10 @@ type relatedField struct {
 func (r *declaration) relation(name string, rel Relation, target *declaration, owner, to *tenantNode) (*relatedField, error) {
 	if !core.IsIdentifier(name) {
 		err := fmt.Errorf("quarry: %s: relation name %q is not an identifier", r.table, name)
+		return nil, err
+	}
+	if rel.repeated != nil {
+		err := fmt.Errorf("quarry: %s: relation %q: %w", r.table, name, rel.repeated)
 		return nil, err
 	}
 	fs := r.filterSchema

@@ -380,9 +380,12 @@ func declareResource(table string, rowType reflect.Type, generate schemaGenerato
 	return r, nil
 }
 
-// checkResourceConfig refuses options that contradict each other or set a
-// limit out of its range.
+// checkResourceConfig refuses a value two options set, options that
+// contradict each other and a limit out of its range.
 func checkResourceConfig(cfg resourceConfig) error {
+	if cfg.repeated != nil {
+		return cfg.repeated
+	}
 	if cfg.pageSize <= 0 || cfg.maxPage < cfg.pageSize {
 		err := fmt.Errorf("page size %d must be positive and at most the maximum %d", cfg.pageSize, cfg.maxPage)
 		return err

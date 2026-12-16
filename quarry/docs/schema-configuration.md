@@ -133,6 +133,24 @@ A definition takes facts about the schema (`ResourceOption`) and holds no depend
 
 `Definition.Bind(provider, opts...)` builds the `*quarry.Resource[T]` on a provider with those dependencies. It refuses a dependency the definition needs and is not given (`quarry.ErrBindOptionMissing`: `quarry: devices: the definition needs a bind option it was not given: GeneratedKeys needs WithKeyGenerator`), one it does not declare (`quarry.ErrBindOptionUndeclared`), and one given nil or twice. `Define` refuses parser options that set the clock (a hand-built `core.Option` setting `ParserConfig.Clock`), naming `WithClock`. `Bind` then runs the checks that need a provider: a computed column's expression the dialect refuses (`ReadExpr`), a key or facet the dialect cannot compare, a column type it stores as text no row scan decodes, and a declaration that needs a capability the provider lacks, refused with `quarry.ErrUnsupported` ([capability matrix](capabilities.md)): stemmed search (`SearchLanguage`) on SQLite. `quarry.New(provider, table, opts...)` is `Define` then `Bind`, and takes both kinds of option (`quarry.Option`).
 
+#### Options given once
+
+An option that sets one value is given once. `Define` refuses a second, whether its value differs or not, and names both as their calls are written:
+
+```text
+quarry: devices: TenantColumn("tenant_id") and TenantColumn("org_id") both set the tenant column, which is declared once
+```
+
+So options assembled from several places, such as generated ones and an application's own, never replace one another: a tenant column is not switched, and a row bound not lifted, by an option further down the list. Change the value where it is declared.
+
+| Options | Given more than once |
+|---|---|
+| `PrimaryKey`, `TenantColumn`, `Global`, `DeletedColumn`, `PageSize`, `MaxExpandRows`, `EstimateThreshold`, `EstimatedTotalsOnly`, `TotalsUpTo`, `CreatedAt`, `UpdatedAt`, `VersionColumn`, `WriteLimits`, `Operations` | Refused |
+| `ClientKeys`, `GeneratedKeys`, `ClientOrGeneratedKeys`, `DatabaseKeys` | Refused: one key source between them |
+| `SearchSubstring`, `SearchLanguage` | Refused: one search mode between them |
+| `ReadColumns`, `QueryOnlyColumns`, `ColumnType`, `ReadExpr`, `AcceptParams`, `ParserOptions`, `CustomizeSchemas`, `Unique`, `LiveUnique`, `Default`, `GeneratedDefault`, `DatabaseDefault` | Each adds to the ones before it; a column or constraint declared twice is refused |
+| A relation's options (`OnDelete`, `ExpandLimit`, `Includable` and the rest) | Refused by `NewModel`, naming the relation |
+
 A definition is immutable and safe for concurrent use. Each resource bound from it holds schemas and dependencies of its own, so two bindings of one definition, such as two tests', create rows with their own generators and stamp them with their own clocks, the relations a model declares on it reach neither the definition nor a resource bound from it outside that model, and a patch one resource parsed is `quarry.ErrForeign` to another: its paths were checked against that resource's relations. `Definition.Schema()` is the document `RegisterResource` serves for a resource bound from the definition alone, revision included, and `Definition.FilterSchema()` a copy of the filter schema it parses requests by; a model's document of it (`Model.Schema`) carries the relations the model declares. A definition with relations is bound through its model ([declare relations](relations.md#declare-relations)): `Model.Bind(provider, opts...)` gives every member the `BindOption`s among `opts`, and `quarry.For(def, opts...)` gives one member its own, such as the key generator only it declares.
 
 ```go
