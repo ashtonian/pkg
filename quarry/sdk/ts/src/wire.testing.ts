@@ -7,8 +7,8 @@
 
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";
-import type { ListResult } from "./filter/types.js";
-import type { ResourceSchema } from "./schema.js";
+import type { FilterFieldSchema, ListResult } from "./filter/types.js";
+import { type ListSchema, type ResourceSchema, SCHEMA_VERSION } from "./schema.js";
 
 // The fixture's wire_items rows.
 export interface WireItem {
@@ -87,6 +87,36 @@ export const schema = exchange<ResourceSchema>("schema").response.body;
 export const related = Object.fromEntries(
   exchange<{ schemas: ResourceSchema[] }>("schemas").response.body.schemas.map((s) => [s.resource, s]),
 ) as Record<string, ResourceSchema>;
+
+// A case of testdata/expand_conformance.json, what quarry's list parser
+// makes of a list's expansions: the bounds the resource's schema document
+// states, those of the endpoint where it has its own, the rows of the page
+// it reads, and each expanded relation's rows an item or the refusal, which
+// names a field, or the parameter page_size for a page too large.
+export interface ExpandCase {
+  name: string;
+  list: ListSchema;
+  page_bounds?: { default: number; max: number };
+  relations: Record<string, number>;
+  expand: string[];
+  page_size: number;
+  page_rows: number;
+  per_item?: Record<string, number>;
+  error?: { code: string; message: string; field?: string; parameter?: string };
+}
+
+export const expandCases = (JSON.parse(
+  readFileSync(new URL("../../../testdata/expand_conformance.json", import.meta.url), "utf8"),
+) as { cases: ExpandCase[] }).cases;
+
+// expandSchema is the schema document of c's resource.
+export function expandSchema(c: ExpandCase): ResourceSchema {
+  const fields: Record<string, FilterFieldSchema> = { id: { name: "id", data_type: "string", operators: ["eq"] } };
+  for (const [name, limit] of Object.entries(c.relations)) {
+    fields[name] = { name, data_type: "string", operators: ["eq"], relation: { kind: "has_many", target: "items" }, expandable: true, expand_limit: limit };
+  }
+  return { version: SCHEMA_VERSION, resource: "owners", list: c.list, filter: { fields } };
+}
 
 export interface Call {
   method: string;

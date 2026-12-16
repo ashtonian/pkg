@@ -110,21 +110,27 @@ type WriteSchema struct {
 // when p expands it: the relation's ExpandLimit, or the item's share of
 // the page's expanded rows where that is smaller, the share the server
 // gives it (MaxExpandRows shared evenly among p.Expand, over the page's
-// rows). Before the request is sent it answers the server's refusal of
-// p.Expand, read as either transport carries it (an element "a,b" names a
-// and b, as its query does), an *Error without a Status, in the server's
-// order: a name of
-// no field (E2071) or of a field that is no expandable relation (E2083),
-// then a page too large to carry one row of each expansion per item
-// (E2067 on page_size). It counts neither p.ExpandFields nor p.Include: a
-// mask of a relation p does not expand (E2067), and more than three
-// relations included and expanded together (E2083), are the server's to
-// refuse, and it refuses them before a page too large, so for those
-// requests the server's answer is not the E2067 this returns. Zero, with
-// no error, for a relation p does not expand or one the schema does not
-// bound, a schema without List, or a negative page size, which the server
-// refuses on its own. A Schema built by hand whose List no quarry server
-// sends (ListSchema) is an error.
+// rows).
+//
+// It reads p.PageSize under the resource's page sizes, the only ones the
+// document states. An endpoint may set its own (quarry.PageBounds): make
+// p.PageSize the rows of the page it reads, and the answer is the server's
+// there too. Nothing holds a request to the answer before it is sent.
+//
+// It returns the server's refusal of p.Expand, read as either transport
+// carries it (an element "a,b" names a and b, as its query does), as an
+// *Error without a Status, in the server's order: a name of no field
+// (E2071) or of a field that is no expandable relation (E2083), then a page
+// too large to carry one row of each expansion per item (E2067 on
+// page_size). It counts neither p.ExpandFields nor p.Include: a mask of a
+// relation p does not expand (E2067), and more than three relations
+// included and expanded together (E2083), are the server's to refuse, and
+// it refuses them before a page too large, so for those requests the
+// server's answer is not the E2067 this returns. Zero, with no error, for a
+// relation p does not expand or one the schema does not bound, a schema
+// without List, or a negative page size, which the server refuses on its
+// own. A Schema built by hand whose List no quarry server sends
+// (ListSchema) is an error.
 func (s *Schema) ExpandPerItem[T any](relation string, p ListParams[T]) (int, error) {
 	if s.List == nil {
 		return 0, nil
@@ -206,8 +212,9 @@ func listNames(names []string) []string {
 // ListSchema is a resource's list bounds: the page sizes and the related
 // rows its expansions share (ListParams.PageSize, ListParams.Expand),
 // whether a list may ask for deleted rows (ListParams.IncludeDeleted) and
-// the totals it answers (ListParams.IncludeTotal). A quarry server's
-// bounds are positive, the default page size at most the maximum;
+// the totals it answers (ListParams.IncludeTotal). An endpoint may set page
+// sizes of its own (quarry.PageBounds), which no document states. A quarry
+// server's bounds are positive, the default page size at most the maximum;
 // decoding a Schema refuses others, under which a page's share of the
 // expanded rows is no number.
 type ListSchema struct {

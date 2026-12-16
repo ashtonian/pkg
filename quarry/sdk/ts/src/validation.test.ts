@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { SchemaValidationError } from "./core/errors.js";
 import { and, filter, not, or } from "./filter/builder.js";
@@ -7,6 +6,7 @@ import { validateFilter, validateSort } from "./filter/validate.js";
 import { validatePatch } from "./patch/validate.js";
 import { SCHEMA_VERSION } from "./schema.js";
 import { SchemaValidator } from "./validate.js";
+import { expandCases, expandSchema } from "./wire.testing.js";
 
 const stringField: FilterFieldSchema = { name: "name", data_type: "string", operators: ["eq"] };
 
@@ -176,21 +176,21 @@ describe("expansion validation", () => {
       } },
     });
 
-    it("refuses a page too large to carry one row per item, as the server reads the page size", () => {
-      expect(() => { bounded.validateExpand(["children"], [], 200); }).not.toThrow();
-      expect(() => { bounded.validateExpand(["children", "parent"], [], 200); }).not.toThrow();
-      expect(() => { bounded.validateExpand(["children", "parent", "tags"], [], 200); })
+    it("is its rows an item, or the refusal of a page too large to carry one", () => {
+      const all = ["children", "parent", "tags"];
+      expect(bounded.expandPerItem("children", ["children"], 200)).toBe(2);
+      expect(bounded.expandPerItem("children", ["children", "parent"], 200)).toBe(1);
+      expect(() => bounded.expandPerItem("children", all, 200))
         .toThrow("a page expanding 3 relations holds at most 166 rows, its share of the 500 related rows a page expands; got page_size 200");
-      expectCode(() => { bounded.validateExpand(["children", "parent", "tags"], [], 167); }, "E2067");
-      expect(() => { bounded.validateExpand(["children", "parent", "tags"], [], 166); }).not.toThrow();
+      expectCode(() => { bounded.expandPerItem("children", all, 167); }, "E2067");
+      expect(bounded.expandPerItem("children", all, 166)).toBe(1);
       // A larger page is clamped to the maximum, and none takes the default.
-      expect(() => { bounded.validateExpand(["children", "parent"], [], 1000); }).not.toThrow();
-      expect(() => { bounded.validateExpand(["children", "parent", "tags"], [], 1000); }).toThrow("got page_size 200");
-      expect(() => { bounded.validateExpand(["children", "parent", "tags"]); }).not.toThrow();
+      expect(bounded.expandPerItem("children", ["children", "parent"], 1000)).toBe(1);
+      expect(() => bounded.expandPerItem("children", all, 1000)).toThrow("got page_size 200");
+      expect(bounded.expandPerItem("children", all)).toBe(3);
     });
 
     it("bounds no page without the schema's list bounds, or under a negative page size", () => {
-      expect(() => { owners.validateExpand(["children", "parent"], [], 100000); }).not.toThrow();
       expect(owners.expandPerItem("children", ["children"])).toBeUndefined();
       expect(bounded.expandPerItem("children", ["children"], -1)).toBeUndefined();
     });
@@ -209,47 +209,33 @@ describe("expansion validation", () => {
     });
   });
 
-  // testdata/expand_conformance.json is the server's verdict, which its
-  // list parsing (TestParseList_ExpandCapsHold) and the Go client
-  // (TestSchema_ExpandPerItem) read too: each relation's rows an item
-  // carries, or the refusal of the expansions, in the server's order.
+  // The server's answers (expandCases): expandPerItem is the server's for
+  // the rows of the page it reads, and for the request's own page size where
+  // the endpoint keeps the resource's. validateExpand refuses the names the
+  // server refuses, and no page, whose size only the server knows.
   describe("the server's expansion table", () => {
-    const corpus = JSON.parse(
-      readFileSync(new URL("../../../testdata/expand_conformance.json", import.meta.url), "utf8"),
-    ) as { cases: ExpandCase[] };
-    it("holds cases", () => { expect(corpus.cases.length).toBeGreaterThan(0); });
-    for (const c of corpus.cases) {
-      it(c.name, () => {
-        const fields: Record<string, FilterFieldSchema> = { id: { name: "id", data_type: "string", operators: ["eq"] } };
-        for (const [name, limit] of Object.entries(c.relations)) {
-          fields[name] = { ...relation("has_many", "items"), name, expandable: true, expand_limit: limit };
-        }
-        const v = new SchemaValidator({ version: SCHEMA_VERSION, resource: "owners", list: c.list, filter: { fields } });
+    it("holds cases", () => { expect(expandCases.length).toBeGreaterThan(0); });
+    it.each(expandCases)("$name", (c) => {
+      const v = new SchemaValidator(expandSchema(c));
+      const refused = c.error && expect.objectContaining({ field: c.error.field ?? c.error.parameter, code: c.error.code, detail: c.error.message }) as Error;
+      const pageSizes = c.page_bounds === undefined ? [c.page_rows, c.page_size] : [c.page_rows];
+      for (const pageSize of pageSizes) {
         for (const name of Object.keys(c.relations)) {
-          if (c.error === undefined) {
-            expect(v.expandPerItem(name, c.expand, c.page_size), name).toBe(c.per_item?.[name]);
-            expect(() => { v.validateExpand(c.expand, [], c.page_size); }).not.toThrow();
-            continue;
+          if (refused === undefined) {
+            expect(v.expandPerItem(name, c.expand, pageSize), name).toBe(c.per_item?.[name]);
+          } else {
+            expect(() => v.expandPerItem(name, c.expand, pageSize), name).toThrow(refused);
           }
-          const refused = { field: c.error.field ?? c.error.parameter, code: c.error.code, detail: c.error.message };
-          expect(() => v.expandPerItem(name, c.expand, c.page_size), name).toThrow(expect.objectContaining(refused) as Error);
-          expect(() => { v.validateExpand(c.expand, [], c.page_size); }).toThrow(expect.objectContaining(refused) as Error);
         }
-      });
-    }
+      }
+      if (c.error?.field === undefined) {
+        expect(() => { v.validateExpand(c.expand); }).not.toThrow();
+      } else {
+        expect(() => { v.validateExpand(c.expand); }).toThrow(refused);
+      }
+    });
   });
 });
-
-/** A case of testdata/expand_conformance.json. */
-interface ExpandCase {
-  name: string;
-  list: { default_page_size: number; max_page_size: number; max_expand_rows: number };
-  relations: Record<string, number>;
-  expand: string[];
-  page_size: number;
-  per_item?: Record<string, number>;
-  error?: { code: string; message: string; field?: string; parameter?: string };
-}
 
 describe("filter builder", () => {
   it("preserves a field called __proto__ on the JSON wire", () => {

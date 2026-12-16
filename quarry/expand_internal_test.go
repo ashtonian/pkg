@@ -33,7 +33,8 @@ type capItem struct {
 // expandConformancePath records the server's verdict on a table of list
 // expansions, each as the GET a client sends of it reads, which
 // quarry/client (Schema.ExpandPerItem) and the TypeScript client
-// (expandPerItem, validateExpand) read and must agree with.
+// (expandPerItem, and the lists it checks before sending) read and must
+// agree with.
 // Regenerate it after an intentional change to how a page's expanded rows
 // are shared:
 //
@@ -46,6 +47,13 @@ type expandList struct {
 	DefaultPageSize int `json:"default_page_size"`
 	MaxPageSize     int `json:"max_page_size"`
 	MaxExpandRows   int `json:"max_expand_rows"`
+}
+
+// expandBounds are the PageBounds of the endpoint a list is sent to, which
+// the resource's schema document does not state.
+type expandBounds struct {
+	Default int `json:"default"`
+	Max     int `json:"max"`
 }
 
 // expandRefusal is the Error a list's expansions are refused with,
@@ -61,22 +69,26 @@ type expandRefusal struct {
 // bounds and has-many relations, each expandable under its ExpandLimit,
 // beside the key "id", a field that is no relation; a list's expansions,
 // as a client's list parameters hold them, and page size, zero for the
-// default; and the server's verdict, the rows each expanded relation's
-// items carry or the refusal.
+// default; the page bounds of the endpoint it is sent to, nil for one that
+// keeps the resource's; and the server's answer, the rows of the page it
+// reads, and the rows each expanded relation's items carry or the refusal.
 type expandCase struct {
-	Name      string         `json:"name"`
-	List      expandList     `json:"list"`
-	Relations map[string]int `json:"relations"`
-	Expand    []string       `json:"expand"`
-	PageSize  int            `json:"page_size"`
-	PerItem   map[string]int `json:"per_item,omitempty"`
-	Error     *expandRefusal `json:"error,omitempty"`
+	Name       string         `json:"name"`
+	List       expandList     `json:"list"`
+	PageBounds *expandBounds  `json:"page_bounds,omitempty"`
+	Relations  map[string]int `json:"relations"`
+	Expand     []string       `json:"expand"`
+	PageSize   int            `json:"page_size"`
+	PageRows   int            `json:"page_rows"`
+	PerItem    map[string]int `json:"per_item,omitempty"`
+	Error      *expandRefusal `json:"error,omitempty"`
 }
 
 // expandInputs are the table's cases, at the extremes of both caps: page
 // size 1, the largest page size, fewer rows a page than items, names the
-// server refuses before it shares the page's rows, and names one element
-// lists apart by commas, as the query a client sends lists every name.
+// server refuses before it shares the page's rows, names one element lists
+// apart by commas, as the query a client sends lists every name, and
+// endpoints whose own page sizes turn the resource's verdict either way.
 func expandInputs() []expandCase {
 	small := expandList{DefaultPageSize: 50, MaxPageSize: 200, MaxExpandRows: 500}
 	mixed := map[string]int{"children": 20, "parent": 1, "tags": 20}
@@ -86,6 +98,8 @@ func expandInputs() []expandCase {
 		l := expandList{DefaultPageSize: 1, MaxPageSize: maxPage, MaxExpandRows: maxRows}
 		return l
 	}
+	wide := expandList{DefaultPageSize: 200, MaxPageSize: 1000, MaxExpandRows: DefaultMaxExpandRows}
+	usual := expandList{DefaultPageSize: 50, MaxPageSize: 1000, MaxExpandRows: DefaultMaxExpandRows}
 	cases := []expandCase{
 		{Name: "page size 1", List: bounds(1000, DefaultMaxExpandRows), Relations: one, Expand: []string{"a"}, PageSize: 1},
 		{Name: "page size 1 over three relations", List: bounds(1000, DefaultMaxExpandRows), Relations: three, Expand: []string{"a", "b", "c"}, PageSize: 1},
@@ -107,6 +121,10 @@ func expandInputs() []expandCase {
 		{Name: "a field that is no relation", List: small, Relations: mixed, Expand: []string{"children", "id"}, PageSize: 50},
 		{Name: "a refused name before a page too large", List: small, Relations: mixed, Expand: []string{"children", "parent", "nope"}, PageSize: 1000},
 		{Name: "a field of no name beside an expandable one in one element", List: small, Relations: mixed, Expand: []string{"children, nope"}, PageSize: 50},
+		{Name: "an endpoint clamping a page too large for the resource", List: usual, PageBounds: &expandBounds{25, 100}, Relations: one, Expand: []string{"a"}, PageSize: 600},
+		{Name: "an endpoint's default below a resource's too large", List: wide, PageBounds: &expandBounds{25, 100}, Relations: three, Expand: []string{"a", "b", "c"}},
+		{Name: "an endpoint's default above the resource's", List: usual, PageBounds: &expandBounds{100, 1000}, Relations: one, Expand: []string{"a"}},
+		{Name: "an endpoint's default too large", List: usual, PageBounds: &expandBounds{600, 1000}, Relations: one, Expand: []string{"a"}},
 	}
 	return cases
 }
@@ -131,14 +149,21 @@ func (c expandCase) verdict(t *testing.T) expandCase {
 	bound, err := model.Bind(p)
 	require.NoError(t, err)
 	owners := Of(bound, ownersDef)
-	query := url.Values{}
-	if len(c.Expand) > 0 {
-		query.Set(filter.ParamExpand, strings.Join(c.Expand, ","))
+	var bounds []ListParseOption
+	if c.PageBounds != nil {
+		bounds = append(bounds, PageBounds(c.PageBounds.Default, c.PageBounds.Max))
 	}
+	query := url.Values{}
 	if c.PageSize != 0 {
 		query.Set(filter.ParamPageSize, strconv.Itoa(c.PageSize))
 	}
-	req, err := owners.ParseList(query)
+	plain, err := owners.ParseList(query, bounds...)
+	require.NoError(t, err, "%s: the list without its expansions", c.Name)
+	c.PageRows = plain.PageSize()
+	if len(c.Expand) > 0 {
+		query.Set(filter.ParamExpand, strings.Join(c.Expand, ","))
+	}
+	req, err := owners.ParseList(query, bounds...)
 	if err != nil {
 		pe, ok := errors.AsType[*core.Error](err)
 		require.True(t, ok, "%s: refused with a server fault, not an Error: %v", c.Name, err)

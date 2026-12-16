@@ -1279,7 +1279,7 @@ export function createClient(cfg: ClientConfig): Client {
     }
     const masks = expandMasks(opts);
     if (opts.expand || masks.length > 0) {
-      v.validateExpand(opts.expand ?? [], masks.map(([relation]) => relation), opts.pageSize ?? 0);
+      v.validateExpand(opts.expand ?? [], masks.map(([relation]) => relation));
       // A mask names the target's response fields, in the target's schema.
       await Promise.all(masks.map(async ([relation, fields]) => {
         const target = v.relationTarget(relation);
@@ -1392,7 +1392,7 @@ export function createClient(cfg: ClientConfig): Client {
       async function get(key: K, opts: GetOptions<C> = {}, reqOpts?: RequestOptions): Promise<Row<T>> {
         const values = keyValues(key);
         const item = itemPath(values);
-        await checkKey(values, reqOpts, (_, reads) => validateRequest(name, { ...opts, pageSize: 1 }, undefined, reqOpts, reads));
+        await checkKey(values, reqOpts, (_, reads) => validateRequest(name, opts, undefined, reqOpts, reads));
         const url = `${collectionURL}/${item}${buildGetQuery(opts)}`;
         const answer = await fetchAnswer<Record<string, unknown>>("GET", url, undefined, reqOpts, rowShape);
         return readRow<T>(answer.body, answer.headers);

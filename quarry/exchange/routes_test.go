@@ -46,7 +46,9 @@ func TestRoutes_WithListOptions(t *testing.T) {
 		{name: "the resource's", want: 20},
 		{name: "bounded", opts: []Option{WithListOptions(quarry.PageBounds(5, 10))}, want: 5},
 		{name: "bounded twice", opts: []Option{WithListOptions(quarry.PageBounds(5, 10)), WithListOptions(quarry.PageBounds(3, 30))}, want: 3},
-		{name: "wider than the resource's", opts: []Option{WithListOptions(quarry.PageBounds(50, 500))}, want: 20},
+		{name: "bounded twice, the other way round", opts: []Option{WithListOptions(quarry.PageBounds(3, 30)), WithListOptions(quarry.PageBounds(5, 10))}, want: 3},
+		{name: "a default above the resource's", opts: []Option{WithListOptions(quarry.PageBounds(50, 500))}, want: 50},
+		{name: "a default above the resource's maximum", opts: []Option{WithListOptions(quarry.PageBounds(200, 500))}, want: 100},
 		{
 			name: "no bounds", opts: []Option{WithListOptions(quarry.PageBounds(10, 5))},
 			err: "exchange: a list of route_items: quarry: route_items: PageBounds(10, 5): the default must be positive and at most the maximum",

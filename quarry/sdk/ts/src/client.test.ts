@@ -12,7 +12,7 @@ import type { FieldError, Problem } from "./index.js";
 import type { PatchInput, PatchResult } from "./patch/types.js";
 import type { CreateResult } from "./rows.js";
 import { KEY_CONFLICT, type ResourceSchema, SCHEMA_VERSION } from "./schema.js";
-import { type Call, exchange, fakeServer, isNoRows, json, noRows, page, related, replay, schema, wire, type WireCall, type WireItem, type WireNote, type WireStock } from "./wire.testing.js";
+import { type Call, exchange, expandCases, expandSchema, fakeServer, isNoRows, json, noRows, page, related, replay, schema, wire, type WireCall, type WireItem, type WireNote, type WireStock } from "./wire.testing.js";
 
 interface Held {
   signal: AbortSignal;
@@ -1501,6 +1501,31 @@ describe("validation before sending", () => {
     await expect(items.list({ expand: ["parts"], expandFields: { parts: ["name"] } })).rejects.toMatchObject({ code: "E2071", field: "name" });
     await expect(items.list({ expand: ["parts"], expandFields: { parts: [] } })).resolves.toBeDefined();
     expect(server.calls.filter((c) => c.url.pathname.endsWith("/schemas/wire_parts"))).toHaveLength(1);
+  });
+
+  // An endpoint may have page sizes of its own (quarry.PageBounds), which the
+  // schema document does not state, so only the server tells a page too large
+  // to expand: the client sends such a list and reads the refusal.
+  it.each(expandCases)("leaves an expansion's page to the server: $name", async (c) => {
+    const refusal = c.error;
+    const server = fakeServer((call) => {
+      if (call.url.pathname.includes("/schemas/")) return json(expandSchema(c));
+      if (refusal) return json({ code: refusal.code, message: refusal.message, details: { parameter: refusal.parameter } }, 422);
+      return json({ items: [], page_info: { has_next_page: false, has_prev_page: false } });
+    });
+    const owners = client(server.fetch, true).resource<{ id: string }>("owners", { schema: "owners" });
+    const listing = owners.list({ expand: c.expand, pageSize: c.page_size });
+    const refusedName = refusal?.field !== undefined;
+    if (refusal === undefined) {
+      await expect(listing).resolves.toMatchObject({ items: [] });
+    } else {
+      const err = await listing.catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(refusedName ? SchemaValidationError : ApiError);
+      expect(err).toMatchObject({ code: refusal.code });
+    }
+    const sent = server.calls.filter((call) => !call.url.pathname.includes("/schemas/"));
+    expect(sent).toHaveLength(refusedName ? 0 : 1);
+    if (c.page_size !== 0 && !refusedName) expect(sent[0]?.url.searchParams.get("page_size")).toBe(String(c.page_size));
   });
 
   // The query joins a name list's elements by commas, which the server

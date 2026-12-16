@@ -84,9 +84,9 @@ func (req *ListRequest) Sort() *filter.SortResult {
 // page.
 func (req *ListRequest) Cursor() string { return req.cursor }
 
-// PageSize is the page size: the request's, clamped to the resource's
-// maximum, or the resource's default, each tightened by the PageBounds it
-// was parsed under; 0 for a request for no rows (NoRows).
+// PageSize is the page size: the request's, clamped to the maximum, or the
+// default when it names none; 0 for a request for no rows (NoRows). Both are
+// the resource's, or the PageBounds' it was parsed under.
 func (req *ListRequest) PageSize() int {
 	if req.noRows {
 		return 0
@@ -194,7 +194,8 @@ type ListInput struct {
 	Sort   string
 	Cursor string
 	// PageSize zero takes the resource's default; a size above its maximum is
-	// clamped, and a negative one is E2067. PageBounds tightens both.
+	// clamped, and a negative one is E2067. PageBounds replaces the default
+	// and may lower the maximum.
 	PageSize int
 	// NoRows asks for no rows, only the facets and the total, and needs one
 	// of them (page_size=0 in a query or a body). A page size, cursor,
@@ -228,18 +229,23 @@ type ListInput struct {
 // ParseListPost take them.
 type ListParseOption func(*listParse)
 
-// listParse is the page sizes a list request is read under: the resource's,
-// tightened by PageBounds. err is a bound the server misdeclared.
+// listParse is the page sizes a list request is read under. maxPageSize is
+// the least maximum in force, the resource's among them. pageSize is the
+// least default the PageBounds read so far give, 0 for none: the resource's
+// joins only after every option, so their order decides nothing. err is a
+// bound the server misdeclared.
 type listParse struct {
 	pageSize, maxPageSize int
 	err                   error
 }
 
-// PageBounds holds the request being read to a page of def rows when it
-// names no size and of at most max when it does, a larger size being clamped
-// as it is to the resource's own maximum. It only tightens the resource's
-// sizes (PageSize): one above the resource's leaves the resource's, and of
-// several the least holds. The bound is the endpoint's, not the resource's:
+// PageBounds gives the request being read a page of def rows when it names
+// no size, and one of at most max when it does, a larger size being clamped
+// as it is to the resource's own maximum. def replaces the resource's default
+// (PageSize), smaller or larger: a client may ask for any page up to the
+// maximum anyway. max only lowers the resource's maximum, and def is held to
+// the lower of the two. Of several PageBounds the least def and the least max
+// hold, whatever their order. The bound is the endpoint's, not the resource's:
 // a list the server reads for itself (Query, GetMany, a parse without
 // PageBounds) keeps the resource's sizes, and the schema document states
 // them. A def that is not positive or is above max is the server's mistake,
@@ -251,14 +257,16 @@ func PageBounds(def, max int) ListParseOption {
 			return
 		}
 		p.maxPageSize = min(p.maxPageSize, max)
-		p.pageSize = min(p.pageSize, def, p.maxPageSize)
+		if p.pageSize == 0 || def < p.pageSize {
+			p.pageSize = def
+		}
 	}
 	return pageBounds
 }
 
 // listParse is r's page sizes under opts.
 func (r *resourceCore) listParse(opts []ListParseOption) (listParse, error) {
-	parse := listParse{pageSize: r.pageSize, maxPageSize: r.maxPageSize}
+	parse := listParse{maxPageSize: r.maxPageSize}
 	for _, opt := range opts {
 		opt(&parse)
 	}
@@ -266,6 +274,10 @@ func (r *resourceCore) listParse(opts []ListParseOption) (listParse, error) {
 		err := fmt.Errorf("quarry: %s: %w", r.table, parse.err)
 		return listParse{}, err
 	}
+	if parse.pageSize == 0 {
+		parse.pageSize = r.pageSize
+	}
+	parse.pageSize = min(parse.pageSize, parse.maxPageSize)
 	return parse, nil
 }
 

@@ -38,16 +38,19 @@ func TestSchema_DocumentsRoundTrip(t *testing.T) {
 // (testdata/expand_conformance.json), which the server's list parsing reads
 // too: a resource's list bounds and expandable relations, each by its
 // limit, beside a field "id" that is no relation; a list's expansions and
-// page size; the rows each expanded relation's items carry, or the
-// server's refusal.
+// page size; whether the endpoint has page bounds of its own, which the
+// document does not state, and the rows of the page it reads; the rows each
+// expanded relation's items carry, or the server's refusal.
 type expandCase struct {
-	Name      string         `json:"name"`
-	List      ListSchema     `json:"list"`
-	Relations map[string]int `json:"relations"`
-	Expand    []string       `json:"expand"`
-	PageSize  int            `json:"page_size"`
-	PerItem   map[string]int `json:"per_item"`
-	Error     *struct {
+	Name       string          `json:"name"`
+	List       ListSchema      `json:"list"`
+	PageBounds json.RawMessage `json:"page_bounds"`
+	Relations  map[string]int  `json:"relations"`
+	Expand     []string        `json:"expand"`
+	PageSize   int             `json:"page_size"`
+	PageRows   int             `json:"page_rows"`
+	PerItem    map[string]int  `json:"per_item"`
+	Error      *struct {
 		Code      Code   `json:"code"`
 		Message   string `json:"message"`
 		Field     string `json:"field"`
@@ -67,11 +70,12 @@ func (tc expandCase) schema() *Schema {
 }
 
 // An item carries at most its relation's limit, or its share of the
-// page's expanded rows where that is smaller, the page's size read as the
-// server reads it, and a request the server refuses for its expansions is
-// refused as the server refuses it, in its order: a name of no expandable
-// relation, then a page too large to carry one row of each expansion per
-// item, E2067 on page_size. The cases are the server's.
+// page's expanded rows where that is smaller, and a request the server
+// refuses for its expansions is refused as the server refuses it, in its
+// order: a name of no expandable relation, then a page too large to carry
+// one row of each expansion per item, E2067 on page_size. The answer is the
+// server's for the rows of the page it reads, and for the request's own page
+// size where the endpoint keeps the resource's. The cases are the server's.
 func TestSchema_ExpandPerItem(t *testing.T) {
 	var corpus struct {
 		Cases []expandCase `json:"cases"`
@@ -82,28 +86,9 @@ func TestSchema_ExpandPerItem(t *testing.T) {
 	}
 	for _, tc := range corpus.Cases {
 		t.Run(tc.Name, func(t *testing.T) {
-			schema := tc.schema()
-			params := ListParams[item]{Expand: tc.Expand, PageSize: tc.PageSize}
-			for relation := range tc.Relations {
-				got, err := schema.ExpandPerItem(relation, params)
-				if tc.Error == nil {
-					must(t, err, relation)
-					check(t, tc.PerItem[relation], got, relation)
-					continue
-				}
-				refused, ok := errors.AsType[*Error](err)
-				if !ok {
-					t.Fatalf("%s: got %v, want an *Error", relation, err)
-				}
-				check(t, tc.Error.Code, refused.Code, relation)
-				check(t, tc.Error.Message, refused.Message, relation)
-				check(t, 0, refused.Status, relation)
-				if tc.Error.Field != "" {
-					check(t, any(tc.Error.Field), refused.Details["field"], relation)
-				}
-				if tc.Error.Parameter != "" {
-					check(t, any(tc.Error.Parameter), refused.Details["parameter"], relation)
-				}
+			tc.checkExpandPerItem(t, tc.PageRows)
+			if tc.PageBounds == nil {
+				tc.checkExpandPerItem(t, tc.PageSize)
 			}
 		})
 	}
@@ -116,6 +101,35 @@ func TestSchema_ExpandPerItem(t *testing.T) {
 	got, err = unbounded.ExpandPerItem("a", ListParams[item]{Expand: []string{"a", "nope"}, PageSize: 100000})
 	must(t, err)
 	check(t, 0, got, "a schema without list bounds bounds no page")
+}
+
+// checkExpandPerItem holds ExpandPerItem to the server's answer for each of
+// tc's relations in a list of pageSize.
+func (tc expandCase) checkExpandPerItem(t *testing.T, pageSize int) {
+	t.Helper()
+	schema := tc.schema()
+	params := ListParams[item]{Expand: tc.Expand, PageSize: pageSize}
+	for relation := range tc.Relations {
+		got, err := schema.ExpandPerItem(relation, params)
+		if tc.Error == nil {
+			must(t, err, relation)
+			check(t, tc.PerItem[relation], got, relation)
+			continue
+		}
+		refused, ok := errors.AsType[*Error](err)
+		if !ok {
+			t.Fatalf("%s: got %v, want an *Error", relation, err)
+		}
+		check(t, tc.Error.Code, refused.Code, relation)
+		check(t, tc.Error.Message, refused.Message, relation)
+		check(t, 0, refused.Status, relation)
+		if tc.Error.Field != "" {
+			check(t, any(tc.Error.Field), refused.Details["field"], relation)
+		}
+		if tc.Error.Parameter != "" {
+			check(t, any(tc.Error.Parameter), refused.Details["parameter"], relation)
+		}
+	}
 }
 
 // A document's list says whether a list may ask for deleted rows, and a
