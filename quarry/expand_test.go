@@ -88,10 +88,11 @@ func TestParseList_Expand(t *testing.T) {
 
 // An expansion is declared on a relation that can carry its rows: one
 // grouped by the owner's key, a belongs-to naming its target by key, a
-// positive limit, and a limit only beside Expandable: the model checks it
-// with no provider. MaxExpandRows is positive.
+// positive limit, a limit only beside Expandable, and a target whose key
+// names one row: the model checks it with no provider. MaxExpandRows is positive.
 func TestRelated_Expandable(t *testing.T) {
 	commands := quarry.MustDefine[quarrytest.RelCommand]("commands", quarry.TenantColumn("tenant_id"))
+	unverified := quarry.MustDefine[quarrytest.RelCommand]("commands", quarry.TenantColumn("tenant_id"), quarry.UnverifiedKey())
 	for _, tc := range []struct {
 		name    string
 		rel     quarry.Relation
@@ -102,6 +103,7 @@ func TestRelated_Expandable(t *testing.T) {
 		{"a limit of none", quarry.HasMany(commands, "device_id", quarry.Expandable(), quarry.ExpandLimit(0)), `quarry: devices: relation "rel": ExpandLimit 0 is not positive`},
 		{"a has-many on another owner column", quarry.HasMany(commands, "device_id", quarry.References("name"), quarry.Expandable()), `quarry: devices: relation "rel": an expansion groups related rows by the owner's key (id), and the relation correlates on name`},
 		{"a belongs-to referencing another target column", quarry.BelongsTo(commands, "name", quarry.References("status"), quarry.Expandable()), `quarry: devices: relation "rel": an expansion names a belongs-to's target by its key (id), and the foreign key references status`},
+		{"a target whose key is unverified", quarry.HasMany(unverified, "device_id", quarry.Expandable()), `quarry: devices: relation "rel": an expansion names each row of commands by its key, and commands is declared UnverifiedKey, whose key several rows may have`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			devices := quarry.MustDefine[quarrytest.RelDevice]("devices", quarry.TenantColumn("tenant_id"))

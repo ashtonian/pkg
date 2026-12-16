@@ -143,7 +143,8 @@ func PrimaryKey(columns ...string) ResourceOption {
 // every write is refused before any statement with ErrKeyUnverified.
 // The declaration makes the key no more unique than the rows are: a list
 // whose page ends between two rows of one key skips the rest of them, and a
-// get of a key several rows hold returns one of them.
+// get of a key several rows have is ErrKeyRepeated. No relation to it is
+// Expandable, since an expansion names each related row by its key.
 func UnverifiedKey() ResourceOption {
 	unverifiedKey := func(c *resourceConfig) {
 		c.set("the key's verification", "UnverifiedKey()")

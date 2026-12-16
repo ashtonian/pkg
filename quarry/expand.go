@@ -64,9 +64,10 @@ type expansion struct {
 
 // checkExpandable refuses an expansion its relation cannot carry: a limit
 // without Expandable or below one, a has-many or many-to-many that does
-// not correlate on the owner's key, which its rows are grouped by, and a
+// not correlate on the owner's key, which its rows are grouped by, a
 // belongs-to whose foreign key holds another of the target's columns than
-// its key, which its rows are named by.
+// its key, which its rows are named by, and a target declared
+// UnverifiedKey, whose key may name several rows.
 func (r *declaration) checkExpandable(name string, rel Relation, rs *core.RelationSchema, target *declaration) error {
 	switch {
 	case !rel.expandable && rel.expandLimit != nil:
@@ -76,6 +77,10 @@ func (r *declaration) checkExpandable(name string, rel Relation, rs *core.Relati
 		return nil
 	case rel.expandLimit != nil && *rel.expandLimit < 1:
 		err := fmt.Errorf("quarry: %s: relation %q: ExpandLimit %d is not positive", r.table, name, *rel.expandLimit)
+		return err
+	case target.keyUnverified:
+		err := fmt.Errorf("quarry: %s: relation %q: an expansion names each row of %s by its key, and %s is declared UnverifiedKey, whose key several rows may have",
+			r.table, name, target.table, target.table)
 		return err
 	case rel.kind == core.BelongsTo && !slices.Equal(rs.SourceColumns, target.pk):
 		err := fmt.Errorf("quarry: %s: relation %q: an expansion names a belongs-to's target by its key (%s), and the foreign key references %s",

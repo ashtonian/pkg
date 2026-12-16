@@ -85,6 +85,13 @@ var ErrKeyInvalid = errors.New("not a value of the key column's type")
 // policy or governance hide it, which the error does not tell apart.
 var ErrNotFound = errors.New("no such row")
 
+// ErrKeyRepeated is a read by key (Get, GetPartial, GetMany) of a key more
+// than one row its scope reaches has, so no one row answers it. Only a
+// resource whose key nothing holds unique returns it: one declared
+// UnverifiedKey, or on a provider opened with SkipCatalogCheck. It is the
+// schema's fault, never the request's.
+var ErrKeyRepeated = errors.New("more than one row has the key")
+
 // ErrKeyUnverified is a write of a resource declared UnverifiedKey, whose
 // key may name several rows: it is refused before any statement. It is the
 // server's mistake, never the request's.

@@ -269,3 +269,62 @@ func unverifiedKeyOnlyReads(t *testing.T, engine Engine) {
 		assert.Empty(t, recorder.take(t), "a refused write sends nothing")
 	})
 }
+
+// getRefusesARepeatedKey: a get whose scope reaches two rows of a key is
+// ErrKeyRepeated, naming the resource and the key, wherever the second row
+// falls among the rows of the keys it names, and never one of them; a
+// scope that reaches one of the rows reads it. It holds for a resource
+// declared UnverifiedKey and for one on a provider that checks no key.
+func getRefusesARepeatedKey(t *testing.T, engine Engine) {
+	tests := []struct {
+		name, table string
+		backend     []sqlBackendOption
+		opts        []quarry.Option
+		// batch is the error of a get of a and b, whose second row of b
+		// is one past the keys.
+		batch string
+	}{
+		{"an unverified key", "rk_items", nil, []quarry.Option{quarry.UnverifiedKey()}, "key b"},
+		{"a key no check read", "rk_items_rows", []sqlBackendOption{skipCatalogCheck()}, nil, "one of 2 keys"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runOn(t, engine, func(t *testing.T, b sqlBackend) {
+				p, db := b.open(t)
+				createKeyed(t, db, "rk_items", []string{
+					"CREATE TABLE %s_rows (id TEXT NOT NULL, at TEXT NOT NULL, name TEXT, PRIMARY KEY (id, at))",
+					"INSERT INTO %s_rows VALUES ('a', 'x', 'one'), ('b', 'x', 'two'), ('b', 'y', 'three'), ('c', 'y', 'four')",
+					"CREATE VIEW %s AS SELECT id, at, name FROM %s_rows",
+				})
+				items := quarry.MustNew[keyedItem](p, tt.table, append(tt.opts, quarry.PageSize(2, 2))...)
+				refusal := func(keys string) string {
+					text := "quarry: " + tt.table + ": " + keys + ": more than one row has the key"
+					return text
+				}
+				_, err := items.Get(t.Context(), nil, quarry.Key{"b"}, quarry.Scope{})
+				require.ErrorIs(t, err, quarry.ErrKeyRepeated)
+				require.EqualError(t, err, refusal("key b"))
+				masked, err := items.ParseGet(url.Values{filter.ParamFields: {"name"}})
+				require.NoError(t, err)
+				_, err = items.GetPartial(t.Context(), masked, quarry.Key{"b"}, quarry.Scope{})
+				require.EqualError(t, err, refusal("key b"))
+				found, err := items.Exists(t.Context(), quarry.Key{"b"}, quarry.Scope{})
+				require.NoError(t, err)
+				assert.True(t, found)
+
+				_, err = items.GetMany(t.Context(), nil, []quarry.Key{{"b"}, {"missing"}}, quarry.Scope{})
+				require.EqualError(t, err, refusal("key b"))
+				_, err = items.GetMany(t.Context(), nil, []quarry.Key{{"a"}, {"b"}}, quarry.Scope{})
+				require.EqualError(t, err, refusal(tt.batch))
+				many, err := items.GetMany(t.Context(), nil, []quarry.Key{{"c"}, {"a"}}, quarry.Scope{})
+				require.NoError(t, err)
+				assert.Equal(t, []keyedItem{{ID: "c", At: "y", Name: "four"}, {ID: "a", At: "x", Name: "one"}}, many.Found)
+
+				within := quarry.MustNew[keyedItem](p, tt.table, append(tt.opts, quarry.TenantColumn("at"))...)
+				row, err := within.Get(t.Context(), nil, quarry.Key{"b"}, quarry.Scope{Tenant: "y"})
+				require.NoError(t, err)
+				assert.Equal(t, "three", row.Item.Name)
+			}, tt.backend...)
+		})
+	}
+}

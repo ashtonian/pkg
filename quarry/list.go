@@ -890,7 +890,7 @@ func (r *resourceCore) composeListOf(req *ListRequest, s Scope, target *filter.P
 	}
 	opts := []filter.ListOption{
 		filter.ListLimit(req.pageSize),
-		filter.ListMaxLimit(r.maxPageSize),
+		filter.ListMaxLimit(max(r.maxPageSize, req.pageSize)),
 		filter.ListPolicy(policy),
 		filter.ListNow(req.now),
 		filter.ListCursor(req.cursor),

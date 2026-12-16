@@ -88,6 +88,7 @@ func sqlCases() []sqlCase {
 		{name: "CatalogCheck_RetriesAFailedRead", only: []Kind{Postgres, Cockroach}, run: catalogRetry},
 
 		{name: "UnverifiedKey_OnlyReads", run: unverifiedKeyOnlyReads},
+		{name: "Get_RefusesAKeySeveralRowsHave", run: getRefusesARepeatedKey},
 
 		{name: "BuildBaseConstraints_FailClosedWithoutATenant", run: buildBaseConstraintsFailClosedWithoutATenant},
 		{name: "ComposeConstraints", run: composeConstraints},

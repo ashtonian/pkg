@@ -180,7 +180,8 @@ type GetResult[T any] struct {
 // s.IncludeDeleted; its policy. A key the scope reaches no row for is
 // ErrNotFound, whether no row has it or the scope hides it, which the
 // error does not tell apart, so a caller outside the scope learns nothing
-// of the row. The row carries every field (List reads every column whatever
+// of the row; one it reaches several rows for, as UnverifiedKey admits, is
+// ErrKeyRepeated. The row carries every field (List reads every column whatever
 // the mask names) and what req includes and expands of it; a nil req reads
 // the row alone. A key its columns cannot hold is ErrKeyInvalid. Outside a
 // transaction it reads on the provider's reader when it was opened with
@@ -216,7 +217,8 @@ func (r *Resource[T]) GetPartial(ctx context.Context, req *GetRequest, key Key, 
 // relations, as many as each owner's share of the related rows a read
 // expands (MaxExpandRows) holds one row for; ErrTooManyRows beyond either,
 // before anything is read. A key named twice is one row's, found or
-// missing once. No keys read nothing.
+// missing once; a key several rows have fails the get with ErrKeyRepeated.
+// No keys read nothing.
 func (r *Resource[T]) GetMany(ctx context.Context, req *GetRequest, keys []Key, s Scope, opts ...GetOption) (GetResult[T], error) {
 	read, err := r.core.get(ctx, req, keys, s, opts, false)
 	if err != nil {
@@ -237,7 +239,8 @@ func (r *Resource[T]) GetMany(ctx context.Context, req *GetRequest, keys []Key, 
 // BuildExists): the statement Get, GetMany or Exists runs, and the
 // relations to read once its rows' keys are known.
 type GetPlan struct {
-	// Rows selects the rows of Keys the scope reaches, each at most once,
+	// Rows selects the rows of Keys the scope reaches, each key's at most
+	// once unless the resource is declared UnverifiedKey,
 	// under the floor a list in the scope reads: the resource's Columns, or
 	// an existence check's key columns alone. Under ForUpdate it carries
 	// the dialect's row lock (filter.Dialect.RowLock), which holds the rows
@@ -400,7 +403,36 @@ func (r *resourceCore) get(ctx context.Context, req *GetRequest, keys []Key, s S
 		}
 		read.rowIDs[i] = id
 	}
+	err = read.unrepeated(r.table)
+	if err != nil {
+		return getRead{}, err
+	}
 	return read, nil
+}
+
+// unrepeated refuses a page two of whose rows have one key, or with more
+// rows than the get has keys: ErrKeyRepeated, naming the key, or how many
+// keys the get has when the second row is past the page, which a resource
+// not declared UnverifiedKey alone meets (composeGet).
+func (g getRead) unrepeated(table string) error {
+	seen := make(map[string]bool, len(g.rowIDs))
+	for _, id := range g.rowIDs {
+		if seen[id] {
+			key := g.target.keys[slices.Index(g.target.ids, id)]
+			err := fmt.Errorf("quarry: %s: key %s: %w", table, core.KeyText(key), ErrKeyRepeated)
+			return err
+		}
+		seen[id] = true
+	}
+	if !g.page.PageInfo.HasNextPage {
+		return nil
+	}
+	if len(g.target.keys) == 1 {
+		err := fmt.Errorf("quarry: %s: key %s: %w", table, core.KeyText(g.target.keys[0]), ErrKeyRepeated)
+		return err
+	}
+	err := fmt.Errorf("quarry: %s: one of %d keys: %w", table, len(g.target.keys), ErrKeyRepeated)
+	return err
 }
 
 // oneRow is the row a get of one key read, items being the page's items
@@ -523,6 +555,11 @@ func (r *resourceCore) composeGet(req *GetRequest, keys []Key, s Scope) (compose
 		list = *req.list
 	}
 	list.pageSize = rows
+	if r.keyUnverified {
+		// With room for one row more than keys, the page holds both rows
+		// of a key two have (unrepeated).
+		list.pageSize++
+	}
 	list.expand, err = r.expansionsOver(list.expand, rows)
 	if err != nil {
 		return composedGet{}, keyTarget{}, err
