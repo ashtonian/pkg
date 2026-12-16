@@ -61,11 +61,8 @@ ARCHIVED = {
 # toolchain's inputs.
 UNCHECKED = {"CONTRIBUTING.md", "README.md", "tools/bench-quarry.sh", *LINT_CONFIG}
 SDK_TOOLING = "tools/check-quarry-sdk-"
-# Jobs that validate a change, as ci.yml names them. quarry-benchmarks records
-# main's benchmarks and validates nothing, so acceptance does not require it.
-VALIDATION_JOBS = ("test", "test-darwin", "quarry-postgres", "quarry-cockroach", "quarry-example", "quarry-sqlc", "cookbook-postgres", "quarry-sdk",
-                   "minimum-go", "modules", "lint")
-JOBS = VALIDATION_JOBS + ("quarry-benchmarks",)
+JOBS = ("test", "test-darwin", "quarry-postgres", "quarry-cockroach", "quarry-example", "quarry-sqlc", "cookbook-postgres", "quarry-sdk",
+        "minimum-go", "modules", "lint")
 
 
 def reads(check, path):
@@ -153,7 +150,6 @@ def main():
     env = os.environ
     scope_selections = json.loads(env.get("SCOPE_SELECTIONS") or "{}")
     jobs, checks, chosen = measure(json.loads(env["SCOPE_JOBS"]), changed_paths(env), scope_selections)
-    required = [job for job in jobs if job in VALIDATION_JOBS]
     compact = {"separators": (",", ":")}
     # The scope's parent measurement selects the jobs the pull request's run did.
     parent = ""
@@ -164,7 +160,7 @@ def main():
     message = "jobs: " + (" ".join(jobs) or "none") + "; release checks: " + (" ".join(checks) or "none")
     print(message)
     with open(env["GITHUB_OUTPUT"], "a") as output:
-        output.write(f"jobs={json.dumps(jobs, **compact)}\nrequired={json.dumps(required, **compact)}\n"
+        output.write(f"jobs={json.dumps(jobs, **compact)}\n"
                      f"checks={' '.join(checks)}\nlint-cookbook={str(lints_cookbook(checks, scope_selections)).lower()}\n"
                      f"selections={json.dumps(chosen, **compact)}\nparent-selections={parent}\n")
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):

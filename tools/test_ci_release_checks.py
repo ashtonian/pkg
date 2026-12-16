@@ -210,24 +210,23 @@ class Plan(unittest.TestCase):
             files, parent_files, output = Path(directory, "files"), Path(directory, "parent"), Path(directory, "output")
             files.write_text("quarry/filter/sql.go\nhttpx/client.go\n")
             parent_files.write_text("quarry/filter/sql.go\n")
-            env = {"SCOPE_JOBS": '["test","quarry-benchmarks","modules"]', "SCOPE_FULL": "false",
+            env = {"SCOPE_JOBS": '["test","modules"]', "SCOPE_FULL": "false",
                    "SCOPE_FILES": str(files), "GITHUB_OUTPUT": str(output),
-                   "SCOPE_SELECTIONS": json.dumps({"test": [quarry, f"{MODULE_PATH}/httpx"], "quarry-benchmarks": [quarry],
+                   "SCOPE_SELECTIONS": json.dumps({"test": [quarry, f"{MODULE_PATH}/httpx"],
                                                    "modules": "all"}),
-                   "SCOPE_PARENT_SELECTIONS": json.dumps({"test": [quarry], "quarry-benchmarks": [quarry], "modules": "all"}),
+                   "SCOPE_PARENT_SELECTIONS": json.dumps({"test": [quarry], "modules": "all"}),
                    "SCOPE_PARENT_FILES": str(parent_files)}
             with patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(io.StringIO()):
                 ci.main()
             values = dict(line.split("=", 1) for line in output.read_text().splitlines())
-            self.assertEqual(json.loads(values["jobs"]), ["test", "modules", "quarry-benchmarks"])
-            self.assertEqual(json.loads(values["required"]), ["test", "modules"])
+            self.assertEqual(json.loads(values["jobs"]), ["test", "modules"])
             self.assertEqual(values["checks"], "httpx-release-check quarry-release-check docs-check")
             self.assertEqual(values["lint-cookbook"], "false")
             self.assertEqual(json.loads(values["selections"])["modules"], ["httpx-release-check", "quarry-release-check", "docs-check"])
             # The pull request's run, measured from the merge's first parent,
             # made only quarry's release check: it does not cover this push's.
             self.assertEqual(json.loads(values["parent-selections"]),
-                             {"test": [quarry], "modules": ["quarry-release-check", "docs-check"], "quarry-benchmarks": [quarry]})
+                             {"test": [quarry], "modules": ["quarry-release-check", "docs-check"]})
             for full, listing in (("true", str(files)), ("false", "")):
                 with self.subTest(full=full, listing=listing):
                     self.assertIsNone(ci.changed_paths({"SCOPE_FULL": full, "SCOPE_FILES": listing}))
@@ -274,13 +273,12 @@ class Scope(unittest.TestCase):
     def test_scope_names_every_job_and_each_job_follows_it(self):
         self.assertEqual(list(SCOPE_JOBS), [j for j in SCOPE_JOBS if j in ci.JOBS])
         self.assertEqual(set(SCOPE_JOBS), set(ci.JOBS))
-        for name in ci.VALIDATION_JOBS:
+        for name in ci.JOBS:
             with self.subTest(job=name):
                 self.assertIn(f"contains(needs.scope.outputs.jobs, '\"{name}\"')", job(name))
-        self.assertIn("contains(needs.scope.outputs.selected, '\"quarry-benchmarks\"')", job("quarry-benchmarks"))
-        self.assertIn("needs: [" + ", ".join(("scope",) + ci.VALIDATION_JOBS) + "]", job("accepted"))
+        self.assertIn("needs: [" + ", ".join(("scope",) + ci.JOBS) + "]", job("accepted"))
         scope = job("scope")
-        for line in ("base: ${{ steps.scope.outputs.base }}", "required: ${{ steps.checks.outputs.required }}",
+        for line in ("base: ${{ steps.scope.outputs.base }}", "required: ${{ steps.checks.outputs.jobs }}",
                      "selections: ${{ steps.checks.outputs.selections }}",
                      "parent-selections: ${{ steps.checks.outputs.parent-selections }}",
                      "SCOPE_SELECTIONS: ${{ steps.scope.outputs.selections }}",
