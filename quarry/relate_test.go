@@ -37,7 +37,7 @@ func TestDeclaredRelations_SQL(t *testing.T) {
 }
 
 func relationPlan(t *testing.T, r interface {
-	ParseList(url.Values) (*quarry.ListRequest, error)
+	ParseList(url.Values, ...quarry.ListParseOption) (*quarry.ListRequest, error)
 }, f string, s quarry.Scope) *quarry.ListPlan {
 	t.Helper()
 	req, err := r.ParseList(url.Values{filter.ParamFilter: {f}})

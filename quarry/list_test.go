@@ -4,6 +4,7 @@ package quarry_test
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"net/url"
 	"reflect"
@@ -48,6 +49,49 @@ func TestParseList_ReadsEveryListParameter(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, empty.PageSize(), "the default page size")
 	assert.Nil(t, empty.Filter())
+}
+
+// PageBounds tightens the resource's page sizes, 2 and 3, and never widens
+// them; a pair that is no bound is the server's mistake, not the request's.
+func TestPageBounds(t *testing.T) {
+	r := widgets(t)
+	for _, tt := range []struct {
+		name         string
+		bounds       []quarry.ListParseOption
+		none, larger int
+	}{
+		{"none", nil, 2, 3},
+		{"tighter", []quarry.ListParseOption{quarry.PageBounds(1, 2)}, 1, 2},
+		{"a maximum below the resource's default", []quarry.ListParseOption{quarry.PageBounds(1, 1)}, 1, 1},
+		{"wider", []quarry.ListParseOption{quarry.PageBounds(10, 20)}, 2, 3},
+		{"two", []quarry.ListParseOption{quarry.PageBounds(1, 3), quarry.PageBounds(2, 2)}, 1, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := r.ParseListInput(quarry.ListInput{}, tt.bounds...)
+			require.NoError(t, err)
+			assert.Equal(t, tt.none, req.PageSize())
+			req, err = r.ParseListInput(quarry.ListInput{PageSize: 9}, tt.bounds...)
+			require.NoError(t, err)
+			assert.Equal(t, tt.larger, req.PageSize())
+		})
+	}
+	for _, bounds := range [][2]int{{0, 10}, {-1, 10}, {3, 2}} {
+		_, err := r.ParseList(url.Values{}, quarry.PageBounds(bounds[0], bounds[1]))
+		require.EqualError(t, err, fmt.Sprintf("quarry: widgets: PageBounds(%d, %d): the default must be positive and at most the maximum", bounds[0], bounds[1]))
+		_, coded := errors.AsType[*core.Error](err)
+		assert.False(t, coded)
+	}
+}
+
+// An expansion shares its rows among the page the bounds allow.
+func TestPageBounds_BoundsWhatAnExpansionReads(t *testing.T) {
+	devices := quarrytest.RelationResources(t, onPostgres).Devices
+	expand := url.Values{filter.ParamExpand: {"commands"}, filter.ParamPageSize: {"501"}}
+	_, err := devices.ParseList(expand)
+	require.Error(t, err, "a page too large to expand")
+	req, err := devices.ParseList(expand, quarry.PageBounds(10, 100))
+	require.NoError(t, err)
+	assert.Equal(t, 100, req.PageSize())
 }
 
 func TestParseList_RefusesWhatItCannotHonor(t *testing.T) {
@@ -282,8 +326,8 @@ func TestSearchParamCustom(t *testing.T) {
 }
 
 type listEntryPoints interface {
-	ParseList(url.Values) (*quarry.ListRequest, error)
-	ParseListInput(quarry.ListInput) (*quarry.ListRequest, error)
+	ParseList(url.Values, ...quarry.ListParseOption) (*quarry.ListRequest, error)
+	ParseListInput(quarry.ListInput, ...quarry.ListParseOption) (*quarry.ListRequest, error)
 }
 
 // listResources are the resources the list corpus names: widgets (tenant,

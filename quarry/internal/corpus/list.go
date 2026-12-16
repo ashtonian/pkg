@@ -490,3 +490,48 @@ func listOffsetDoesNotOffsetStandaloneQueries(t *testing.T, engine Engine) {
 		require.Equal(t, map[string]map[string]int64{"status": {"active": 2}, "price": {"low": 1, "high": 1}}, bucketCounts(facets))
 	})
 }
+
+// listPageBounds: an endpoint's PageBounds holds a client's list to its page
+// sizes in every form a request takes, and a list the server builds on the
+// same resource reads the resource's own.
+func listPageBounds(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		loadGizmos(t, b, db)
+		gizmos := quarry.MustNew[gizmo](p, "gizmos", quarry.PageSize(5, 10))
+		rows := func(req *quarry.ListRequest) int {
+			page := listPage(t, gizmos, req, quarry.Scope{})
+			read := len(page.Items)
+			return read
+		}
+		bounds := quarry.PageBounds(2, 3)
+		for _, tt := range []struct {
+			name, size string
+			want       int
+		}{
+			{"no size", "", 2},
+			{"a size within the bounds", "1", 1},
+			{"a size above them", "6", 3},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				query, body := url.Values{}, "{}"
+				if tt.size != "" {
+					query.Set(filter.ParamPageSize, tt.size)
+					body = `{"page_size":` + tt.size + `}`
+				}
+				get, err := gizmos.ParseList(query, bounds)
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, rows(get), "GET")
+				post, err := gizmos.ParseListPost(nil, "application/json", strings.NewReader(body), bounds)
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, rows(post), "POST")
+				sent, err := gizmos.ParseListRequest(nil, "application/json", strings.NewReader(body), bounds)
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, rows(sent), "QUERY")
+			})
+		}
+		built, err := gizmos.Query().Take(6).Page(t.Context(), quarry.Scope{})
+		require.NoError(t, err)
+		assert.Len(t, built.Items, 6, "a list built in Go")
+	})
+}

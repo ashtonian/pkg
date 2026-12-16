@@ -122,7 +122,7 @@ func (r *resourceCore) readBody(body io.Reader, limit int, request string) ([]by
 // member, or a member of the wrong JSON type, is E2067, so a misspelt member
 // cannot widen a list. Flat field filters do not apply: a body has filter.
 // A read that fails is a *BodyReadError, not a request error.
-func (a *resourceAPI) ParseListBody(body io.Reader) (*ListRequest, error) {
+func (a *resourceAPI) ParseListBody(body io.Reader, opts ...ListParseOption) (*ListRequest, error) {
 	r := a.core
 	data, err := r.readBody(body, r.cfg.ListBodyLimit(), "list")
 	if err != nil {
@@ -144,7 +144,7 @@ func (a *resourceAPI) ParseListBody(body io.Reader) (*ListRequest, error) {
 			return nil, err
 		}
 	}
-	listBody, err := a.ParseListInput(in)
+	listBody, err := a.ParseListInput(in, opts...)
 	return listBody, err
 }
 
@@ -233,14 +233,14 @@ func (r *resourceCore) listMember(in *ListInput, name string, raw json.RawMessag
 }
 
 // ParseListPost validates the POST /query compatibility transport.
-func (a *resourceAPI) ParseListPost(query url.Values, contentType string, body io.Reader) (*ListRequest, error) {
-	list, err := a.ParseListRequest(query, contentType, body)
+func (a *resourceAPI) ParseListPost(query url.Values, contentType string, body io.Reader, opts ...ListParseOption) (*ListRequest, error) {
+	list, err := a.ParseListRequest(query, contentType, body, opts...)
 	return list, err
 }
 
 // ParseListRequest validates a QUERY or POST list with ParseListBody.
 // Only AcceptParams may accompany the JSON document in the query string.
-func (a *resourceAPI) ParseListRequest(query url.Values, contentType string, body io.Reader) (*ListRequest, error) {
+func (a *resourceAPI) ParseListRequest(query url.Values, contentType string, body io.Reader, opts ...ListParseOption) (*ListRequest, error) {
 	r := a.core
 	for _, name := range slices.Sorted(maps.Keys(query)) {
 		switch {
@@ -257,7 +257,7 @@ func (a *resourceAPI) ParseListRequest(query url.Values, contentType string, bod
 	if err != nil {
 		return nil, err
 	}
-	list, err := a.ParseListBody(body)
+	list, err := a.ParseListBody(body, opts...)
 	return list, err
 }
 

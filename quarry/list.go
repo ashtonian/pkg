@@ -85,8 +85,8 @@ func (req *ListRequest) Sort() *filter.SortResult {
 func (req *ListRequest) Cursor() string { return req.cursor }
 
 // PageSize is the page size: the request's, clamped to the resource's
-// maximum, or the resource's default; 0 for a request for no rows
-// (NoRows).
+// maximum, or the resource's default, each tightened by the PageBounds it
+// was parsed under; 0 for a request for no rows (NoRows).
 func (req *ListRequest) PageSize() int {
 	if req.noRows {
 		return 0
@@ -194,7 +194,7 @@ type ListInput struct {
 	Sort   string
 	Cursor string
 	// PageSize zero takes the resource's default; a size above its maximum is
-	// clamped, and a negative one is E2067.
+	// clamped, and a negative one is E2067. PageBounds tightens both.
 	PageSize int
 	// NoRows asks for no rows, only the facets and the total, and needs one
 	// of them (page_size=0 in a query or a body). A page size, cursor,
@@ -223,6 +223,52 @@ type ListInput struct {
 	ExpandFields map[string][]string
 }
 
+// ListParseOption configures how one client's list request is read:
+// ParseList, ParseListInput, ParseListBody, ParseListRequest and
+// ParseListPost take them.
+type ListParseOption func(*listParse)
+
+// listParse is the page sizes a list request is read under: the resource's,
+// tightened by PageBounds. err is a bound the server misdeclared.
+type listParse struct {
+	pageSize, maxPageSize int
+	err                   error
+}
+
+// PageBounds holds the request being read to a page of def rows when it
+// names no size and of at most max when it does, a larger size being clamped
+// as it is to the resource's own maximum. It only tightens the resource's
+// sizes (PageSize): one above the resource's leaves the resource's, and of
+// several the least holds. The bound is the endpoint's, not the resource's:
+// a list the server reads for itself (Query, GetMany, a parse without
+// PageBounds) keeps the resource's sizes, and the schema document states
+// them. A def that is not positive or is above max is the server's mistake,
+// a plain error of the parse.
+func PageBounds(def, max int) ListParseOption {
+	pageBounds := func(p *listParse) {
+		if def <= 0 || max < def {
+			p.err = fmt.Errorf("PageBounds(%d, %d): the default must be positive and at most the maximum", def, max)
+			return
+		}
+		p.maxPageSize = min(p.maxPageSize, max)
+		p.pageSize = min(p.pageSize, def, p.maxPageSize)
+	}
+	return pageBounds
+}
+
+// listParse is r's page sizes under opts.
+func (r *resourceCore) listParse(opts []ListParseOption) (listParse, error) {
+	parse := listParse{pageSize: r.pageSize, maxPageSize: r.maxPageSize}
+	for _, opt := range opts {
+		opt(&parse)
+	}
+	if parse.err != nil {
+		err := fmt.Errorf("quarry: %s: %w", r.table, parse.err)
+		return listParse{}, err
+	}
+	return parse, nil
+}
+
 // ParseListInput validates a list request against its resource: the JSON and
 // flat filters, bounded as one expression, sort, cursor, page size, the total,
 // deleted rows, search, facets, includes, the field mask and the expansions
@@ -233,58 +279,61 @@ type ListInput struct {
 // field filter, facet, include, expansion or field mask name that names no
 // field it can serve is E2071 (an include or expansion that is no such
 // relation, E2083). The expansions are bounded as parseExpand bounds them.
-func (a *resourceAPI) ParseListInput(in ListInput) (*ListRequest, error) {
+func (a *resourceAPI) ParseListInput(in ListInput, opts ...ListParseOption) (*ListRequest, error) {
 	r := a.core
 	now := r.cfg.Now()
-	req, err := r.parseListInputAt(in, now)
+	req, err := r.parseListInputAt(in, now, opts...)
 	return req, err
 }
 
-func (r *resourceCore) parseListInputAt(in ListInput, now time.Time) (*ListRequest, error) {
+func (r *resourceCore) parseListInputAt(in ListInput, now time.Time, opts ...ListParseOption) (*ListRequest, error) {
+	parse, err := r.listParse(opts)
+	if err != nil {
+		return nil, err
+	}
 	req := &ListRequest{
-		cursor: in.Cursor, pageSize: r.pageSize,
+		cursor: in.Cursor, pageSize: parse.pageSize,
 		total: in.IncludeTotal, countUpTo: r.totals.upTo, includeDeleted: in.IncludeDeleted,
 		now: now, schema: r.filterSchema,
 	}
 	switch {
 	case in.PageSize < 0:
-		err := listParamError(filter.ParamPageSize, fmt.Sprintf("page_size must not be negative, got %d", in.PageSize))
+		err = listParamError(filter.ParamPageSize, fmt.Sprintf("page_size must not be negative, got %d", in.PageSize))
 		return nil, err
 	case in.PageSize > 0:
-		req.pageSize = min(in.PageSize, r.maxPageSize)
+		req.pageSize = min(in.PageSize, parse.maxPageSize)
 	}
 	if !in.IncludeTotal.Known() {
-		err := listParamError(filter.ParamIncludeTotal, fmt.Sprintf("include_total must be %s or %s, got %q", filter.TotalExact, filter.TotalEstimated, in.IncludeTotal))
+		err = listParamError(filter.ParamIncludeTotal, fmt.Sprintf("include_total must be %s or %s, got %q", filter.TotalExact, filter.TotalEstimated, in.IncludeTotal))
 		return nil, err
 	}
 	if !r.totals.accepts(in.IncludeTotal) {
-		err := listParamError(filter.ParamIncludeTotal, fmt.Sprintf("%s answers estimated totals alone: include_total must be %s, got %q", r.table, filter.TotalEstimated, in.IncludeTotal))
+		err = listParamError(filter.ParamIncludeTotal, fmt.Sprintf("%s answers estimated totals alone: include_total must be %s, got %q", r.table, filter.TotalEstimated, in.IncludeTotal))
 		return nil, err
 	}
 	if in.NoRows {
-		err := checkNoRows(in)
+		err = checkNoRows(in)
 		if err != nil {
 			return nil, err
 		}
 		req.noRows = true
 	}
 	if req.includeDeleted && r.deleted == "" {
-		err := listParamError(filter.ParamIncludeDeleted, r.table+" has no deleted rows")
+		err = listParamError(filter.ParamIncludeDeleted, r.table+" has no deleted rows")
 		return nil, err
 	}
 	req.search = strings.TrimSpace(in.Search)
 	if req.search != "" && !r.searchable() {
-		err := listParamError(filter.ParamSearch, r.table+" has no search fields")
+		err = listParamError(filter.ParamSearch, r.table+" has no search fields")
 		return nil, err
 	}
 	if req.search != "" {
-		err := filter.CheckSearchQuery(r.searchSchema, req.search, r.cfg)
+		err = filter.CheckSearchQuery(r.searchSchema, req.search, r.cfg)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	var err error
 	req.filter, err = r.parseListFilter(in.Filter, in.FieldFilters, req.now)
 	if err != nil {
 		return nil, err
@@ -355,13 +404,13 @@ func unknownListField(msg, name string) *core.Error {
 // advertises (core.WithSearchParam), and a request naming both is E2067.
 // Every other parameter that AcceptParams does not name is a field filter,
 // so a misspelt filter is E2071 and cannot widen a list.
-func (a *resourceAPI) ParseList(q url.Values) (*ListRequest, error) {
+func (a *resourceAPI) ParseList(q url.Values, opts ...ListParseOption) (*ListRequest, error) {
 	r := a.core
 	in, err := r.listInput(q)
 	if err != nil {
 		return nil, err
 	}
-	listInput, err := a.ParseListInput(in)
+	listInput, err := a.ParseListInput(in, opts...)
 	return listInput, err
 }
 

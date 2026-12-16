@@ -299,6 +299,7 @@ func sqlCases() []sqlCase {
 		{name: "GovernedLists", run: governedLists},
 		{name: "GovernedMixedTypes", run: governedMixedTypes},
 		{name: "ListBodyTransport", covers: []Capability{ListBodies}, run: listBodyTransport},
+		{name: "ListPageBounds", run: listPageBounds},
 		{name: "ListOffsetDoesNotOffsetStandaloneQueries", run: listOffsetDoesNotOffsetStandaloneQueries},
 
 		{name: "QuoteLiteral_ReadsAsItself", run: quoteLiteralReadsAsItself},

@@ -805,7 +805,7 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r quarrytest.RelResour
 	}
 	list := func(t *testing.T, owner interface {
 		Provider() *quarry.Provider
-		ParseList(url.Values) (*quarry.ListRequest, error)
+		ParseList(url.Values, ...quarry.ListParseOption) (*quarry.ListRequest, error)
 		BuildList(*quarry.ListRequest, quarry.Scope) (*quarry.ListPlan, error)
 	}, q url.Values, s quarry.Scope) *quarry.ListPlan {
 		t.Helper()
