@@ -441,7 +441,7 @@ func (b *builder) member(r *resource, name string, v client.ValueSchema) (*Schem
 	val := bodyValue(v)
 	document := val.dataType == core.FieldTypeObject || val.dataType == core.FieldTypeJSON
 	if document {
-		shape, err := r.memberShape(b.shapes, name)
+		shape, err := r.memberShape(b.bodyShapes, name)
 		if err != nil {
 			return nil, err
 		}
@@ -538,7 +538,7 @@ func (b *builder) bodyObject(r *resource, fields map[string]client.BodyFieldSche
 		}
 	}
 	for _, name := range held {
-		shape, err := r.memberShape(b.shapes, name)
+		shape, err := r.memberShape(b.bodyShapes, name)
 		if err != nil {
 			return nil, err
 		}

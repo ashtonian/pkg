@@ -3966,10 +3966,7 @@
         "type": "object",
         "properties": {
           "create": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": "object",
             "properties": {
               "fields": {
                 "type": [
@@ -3987,19 +3984,13 @@
                       "type": "string"
                     },
                     "enum_values": {
-                      "type": [
-                        "array",
-                        "null"
-                      ],
+                      "type": "array",
                       "items": {
                         "type": "string"
                       }
                     },
                     "key": {
-                      "type": [
-                        "array",
-                        "null"
-                      ],
+                      "type": "array",
                       "items": {
                         "type": "object",
                         "properties": {
@@ -4016,19 +4007,13 @@
                       }
                     },
                     "max_items": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ],
+                      "type": "integer",
                       "format": "int64",
                       "minimum": -9223372036854775808,
                       "maximum": 9223372036854775807
                     },
                     "max_length": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ],
+                      "type": "integer",
                       "format": "int64",
                       "minimum": -9223372036854775808,
                       "maximum": 9223372036854775807
@@ -4037,19 +4022,13 @@
                       "type": "string"
                     },
                     "min_items": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ],
+                      "type": "integer",
                       "format": "int64",
                       "minimum": -9223372036854775808,
                       "maximum": 9223372036854775807
                     },
                     "min_length": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ],
+                      "type": "integer",
                       "format": "int64",
                       "minimum": -9223372036854775808,
                       "maximum": 9223372036854775807
@@ -4082,10 +4061,7 @@
                 "maximum": 9223372036854775807
               },
               "refused": {
-                "type": [
-                  "array",
-                  "null"
-                ],
+                "type": "array",
                 "items": {
                   "type": "string"
                 }
@@ -4093,10 +4069,7 @@
             }
           },
           "filter": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": "object",
             "properties": {
               "fields": {
                 "type": [
@@ -4116,25 +4089,16 @@
                       "type": "string"
                     },
                     "element": {
-                      "type": [
-                        "object",
-                        "null"
-                      ]
+                      "type": "object"
                     },
                     "elements": {
-                      "type": [
-                        "object",
-                        "null"
-                      ],
+                      "type": "object",
                       "additionalProperties": {
                         "type": "object"
                       }
                     },
                     "enum_values": {
-                      "type": [
-                        "array",
-                        "null"
-                      ],
+                      "type": "array",
                       "items": {
                         "type": "string"
                       }
@@ -4152,10 +4116,7 @@
                       "type": "boolean"
                     },
                     "geo_config": {
-                      "type": [
-                        "object",
-                        "null"
-                      ],
+                      "type": "object",
                       "properties": {
                         "srid": {
                           "type": "integer",
@@ -4196,10 +4157,7 @@
                       "type": "boolean"
                     },
                     "relation": {
-                      "type": [
-                        "object",
-                        "null"
-                      ],
+                      "type": "object",
                       "properties": {
                         "kind": {
                           "type": "string"
@@ -4216,10 +4174,7 @@
                       "type": "string"
                     },
                     "writable": {
-                      "type": [
-                        "array",
-                        "null"
-                      ],
+                      "type": "array",
                       "items": {
                         "type": "string"
                       }
@@ -4230,10 +4185,7 @@
             }
           },
           "key": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
@@ -4242,10 +4194,7 @@
             "type": "string"
           },
           "list": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": "object",
             "properties": {
               "default_page_size": {
                 "type": "integer",
@@ -4254,10 +4203,7 @@
                 "maximum": 9223372036854775807
               },
               "deleted_rows": {
-                "type": [
-                  "boolean",
-                  "null"
-                ]
+                "type": "boolean"
               },
               "max_expand_rows": {
                 "type": "integer",
@@ -4289,10 +4235,7 @@
             }
           },
           "mask": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": "object",
             "properties": {
               "fields": {
                 "type": [
@@ -4306,19 +4249,13 @@
             }
           },
           "operations": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "string"
             }
           },
           "patch": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": "object",
             "properties": {
               "max_operations": {
                 "type": "integer",
@@ -4356,19 +4293,13 @@
                       "type": "string"
                     },
                     "enum_values": {
-                      "type": [
-                        "array",
-                        "null"
-                      ],
+                      "type": "array",
                       "items": {
                         "type": "string"
                       }
                     },
                     "key": {
-                      "type": [
-                        "array",
-                        "null"
-                      ],
+                      "type": "array",
                       "items": {
                         "type": "object",
                         "properties": {
@@ -4385,19 +4316,13 @@
                       }
                     },
                     "max_items": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ],
+                      "type": "integer",
                       "format": "int64",
                       "minimum": -9223372036854775808,
                       "maximum": 9223372036854775807
                     },
                     "max_length": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ],
+                      "type": "integer",
                       "format": "int64",
                       "minimum": -9223372036854775808,
                       "maximum": 9223372036854775807
@@ -4406,19 +4331,13 @@
                       "type": "string"
                     },
                     "min_items": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ],
+                      "type": "integer",
                       "format": "int64",
                       "minimum": -9223372036854775808,
                       "maximum": 9223372036854775807
                     },
                     "min_length": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ],
+                      "type": "integer",
                       "format": "int64",
                       "minimum": -9223372036854775808,
                       "maximum": 9223372036854775807
@@ -4444,10 +4363,7 @@
             }
           },
           "replace": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": "object",
             "properties": {
               "fields": {
                 "type": [
@@ -4465,19 +4381,13 @@
                       "type": "string"
                     },
                     "enum_values": {
-                      "type": [
-                        "array",
-                        "null"
-                      ],
+                      "type": "array",
                       "items": {
                         "type": "string"
                       }
                     },
                     "key": {
-                      "type": [
-                        "array",
-                        "null"
-                      ],
+                      "type": "array",
                       "items": {
                         "type": "object",
                         "properties": {
@@ -4494,19 +4404,13 @@
                       }
                     },
                     "max_items": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ],
+                      "type": "integer",
                       "format": "int64",
                       "minimum": -9223372036854775808,
                       "maximum": 9223372036854775807
                     },
                     "max_length": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ],
+                      "type": "integer",
                       "format": "int64",
                       "minimum": -9223372036854775808,
                       "maximum": 9223372036854775807
@@ -4515,19 +4419,13 @@
                       "type": "string"
                     },
                     "min_items": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ],
+                      "type": "integer",
                       "format": "int64",
                       "minimum": -9223372036854775808,
                       "maximum": 9223372036854775807
                     },
                     "min_length": {
-                      "type": [
-                        "integer",
-                        "null"
-                      ],
+                      "type": "integer",
                       "format": "int64",
                       "minimum": -9223372036854775808,
                       "maximum": 9223372036854775807
@@ -4554,10 +4452,7 @@
                 }
               },
               "held": {
-                "type": [
-                  "array",
-                  "null"
-                ],
+                "type": "array",
                 "items": {
                   "type": "string"
                 }
@@ -4569,10 +4464,7 @@
                 "maximum": 9223372036854775807
               },
               "refused": {
-                "type": [
-                  "array",
-                  "null"
-                ],
+                "type": "array",
                 "items": {
                   "type": "string"
                 }
@@ -4586,10 +4478,7 @@
             "type": "string"
           },
           "search": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": "object",
             "properties": {
               "enabled": {
                 "type": "boolean"
@@ -4618,10 +4507,7 @@
             }
           },
           "sort": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": "object",
             "properties": {
               "default_dir": {
                 "type": "string"
@@ -4655,10 +4541,7 @@
             "type": "string"
           },
           "unique": {
-            "type": [
-              "array",
-              "null"
-            ],
+            "type": "array",
             "items": {
               "type": "object",
               "properties": {
@@ -4687,10 +4570,7 @@
             "maximum": 9223372036854775807
           },
           "write": {
-            "type": [
-              "object",
-              "null"
-            ],
+            "type": "object",
             "properties": {
               "max_pairs": {
                 "type": "integer",

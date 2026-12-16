@@ -289,6 +289,19 @@ func geoSchema() *Schema {
 	return s
 }
 
+// withoutNull is s, a schema nullable widened, refusing null again: its types
+// without "null". A schema of no type (any JSON) is returned as it is.
+func withoutNull(s *Schema) *Schema {
+	at := slices.Index(s.Type, "null")
+	if at < 0 {
+		return s
+	}
+	narrowed := *s
+	narrowed.Type = slices.Delete(slicesClone(s.Type), at, at+1)
+	schema := &narrowed
+	return schema
+}
+
 // nullable is s admitting null too: its types with "null", or, for a
 // schema without one type (a reference, a union), s or null.
 func nullable(s *Schema) *Schema {

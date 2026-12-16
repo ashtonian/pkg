@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/core"
@@ -12,18 +13,23 @@ import (
 // shapes builds the JSON Schema of Go types as encoding/json writes them,
 // which is how quarry's answers encode rows (quarry.Row, filter.Page and
 // client's answers): each struct's members by their json names, a
-// ,string number or bool as a string, a nil pointer, slice or map as null,
-// and a leaf typed as quarry types a document member (core.MemberTypeOf),
-// so a row's member is described as the schema document describes it.
+// ,string number or bool as a string, a nil pointer, slice or map as null
+// unless its member's omitempty or omitzero leaves it out, and a leaf typed
+// as quarry types a document member (core.MemberTypeOf), so a row's member
+// is described as the schema document describes it.
 type shapes struct {
+	// request describes documents a request sends rather than the ones an
+	// answer writes: a member may be null there though an answer would leave
+	// its nil out, since encoding/json reads null into any of them.
+	request bool
 	// walking are the struct types being described, so a type that holds
 	// itself is described as an object the second time instead of
 	// without end.
 	walking map[reflect.Type]bool
 }
 
-func newShapes() *shapes {
-	s := &shapes{walking: make(map[reflect.Type]bool)}
+func newShapes(request bool) *shapes {
+	s := &shapes{request: request, walking: make(map[reflect.Type]bool)}
 	return s
 }
 
@@ -168,8 +174,7 @@ func (s *shapes) object(t reflect.Type) (*Schema, error) {
 		if f.Hidden() {
 			continue
 		}
-		quoted := f.HasFieldNameOption("string")
-		member, err := s.of(f.Type(), quoted)
+		member, err := s.member(f)
 		if err != nil {
 			err = fmt.Errorf("quarryopenapi: %s.%s: %w", gowalker.TypeText(t), f.GoName(), err)
 			return nil, err
@@ -177,6 +182,67 @@ func (s *shapes) object(t reflect.Type) (*Schema, error) {
 		object.Properties[f.External()] = member
 	}
 	return object, nil
+}
+
+// member is the schema of struct member f. An answer never writes null for a
+// nil pointer, slice or map its options leave out, so there it is that of
+// the value alone.
+func (s *shapes) member(f *core.Field) (*Schema, error) {
+	quoted := f.HasFieldNameOption("string")
+	t := f.Type()
+	if s.request {
+		schema, err := s.of(t, quoted)
+		return schema, err
+	}
+	omitted, err := omitsNil(f)
+	if err != nil {
+		return nil, err
+	}
+	kind := t.Kind()
+	if omitted && kind == reflect.Pointer {
+		// What it points to may be null itself, as a pointer to a nil slice is.
+		t = t.Elem()
+	}
+	schema, err := s.of(t, quoted)
+	if err != nil {
+		return nil, err
+	}
+	if omitted && kind != reflect.Pointer {
+		schema = withoutNull(schema)
+	}
+	return schema, nil
+}
+
+// omitsNil reports that f is a pointer, slice or map whose nil encoding/json
+// leaves out. It asks encoding/json, by encoding a struct of that one member:
+// omitempty leaves out every nil, and omitzero each but one its type's
+// IsZero method says is no zero.
+func omitsNil(f *core.Field) (bool, error) {
+	t := f.Type()
+	kind := t.Kind()
+	switch kind {
+	case reflect.Pointer, reflect.Slice, reflect.Map:
+	default:
+		return false, nil
+	}
+	var options []string
+	for _, option := range []string{"omitempty", "omitzero"} {
+		if f.HasFieldNameOption(option) {
+			options = append(options, option)
+		}
+	}
+	if len(options) == 0 {
+		return false, nil
+	}
+	tag := reflect.StructTag(`json:"m,` + strings.Join(options, ",") + `"`)
+	holder := reflect.StructOf([]reflect.StructField{{Name: "M", Type: t, Tag: tag}})
+	data, err := json.Marshal(reflect.Zero(holder).Interface())
+	if err != nil {
+		err = fmt.Errorf("encoding a nil %s: %w", gowalker.TypeText(t), err)
+		return false, err
+	}
+	omitted := string(data) == "{}"
+	return omitted, nil
 }
 
 // isEmptySchema reports that s admits every value: no keyword constrains
