@@ -11,7 +11,8 @@
 # The server listens on 127.0.0.1:P. PostgreSQL has U as its user, password
 # and database. CockroachDB runs one insecure node whose user is root, with
 # U as its database, created once the node serves SQL, and diagnostics
-# reporting off, so it makes no telemetry or cloud-metadata requests.
+# reporting off, so it makes no telemetry or cloud-metadata requests. The
+# node is in the region local, so a test can create a multi-region database.
 # --memory bounds the server container's memory (docker's --memory);
 # CockroachDB sizes its cache and its SQL memory as a quarter of it each.
 # Each --pgbouncer, PostgreSQL's alone, listens on 127.0.0.1:PORT in
@@ -185,7 +186,7 @@ cockroachdb)
 	# reports as dropped connections. Opting out at startup starts neither;
 	# the cluster setting would only land after the probes.
 	run+=(-e COCKROACH_SKIP_ENABLING_DIAGNOSTIC_REPORTING=true
-		-p "127.0.0.1:$port:26257" "$image" start-single-node --insecure --cache=.25 --max-sql-memory=.25)
+		-p "127.0.0.1:$port:26257" "$image" start-single-node --insecure --locality=region=local --cache=.25 --max-sql-memory=.25)
 	start "$name" cockroachdb_ready "${run[@]}"
 	;;
 esac
