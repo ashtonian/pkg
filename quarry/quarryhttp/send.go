@@ -15,12 +15,13 @@ import (
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/exchange"
+	"github.com/ashtonian/pkg/quarry/internal/httpfield"
 	"github.com/ashtonian/pkg/quarry/internal/httpjson"
 )
 
 // Send writes res, exchange's answer to r: its header fields, then its
 // status, then its body encoded in the encoding r's Accept prefers among
-// JSON and the binding's codecs, JSON when it accepts none of them, with
+// JSON and the binding's codecs, JSON when it accepts none of them except for QUERY (406), with
 // its Content-Type and Content-Length. The body is encoded before anything
 // is written, or, JSON text already (exchange.JSONText) answered in JSON,
 // written as it is, its length known. Header fields add to what the
@@ -38,13 +39,13 @@ func (b *Binding) Send(w http.ResponseWriter, r *http.Request, res exchange.Resp
 		b.onError(w, r, err)
 		return
 	}
-	encoder := b.negotiate(r)
 	header := w.Header()
-	if len(b.codecs) > 0 {
+	if len(b.codecs) > 0 || r.Method == "QUERY" {
 		header.Add("Vary", "Accept")
 	}
 	sent := res.Header
 	sent.Accepted.Media = b.accepted(sent.Accepted.Media)
+	sent.AcceptQuery = b.accepted(sent.AcceptQuery)
 	for name, value := range sent.All() {
 		switch name {
 		case "Vary":
@@ -62,6 +63,12 @@ func (b *Binding) Send(w http.ResponseWriter, r *http.Request, res exchange.Resp
 		w.WriteHeader(res.Status)
 		return
 	}
+	result, encoded := res.Body.(exchange.QueryResult)
+	if encoded {
+		b.sendBytes(w, r, res.Status, result.Media, result.Data)
+		return
+	}
+	encoder, _ := b.negotiate(r)
 	text, isText := res.Body.(exchange.JSONText)
 	if isText && encoder.codec == nil {
 		b.sendText(w, r, res.Status, text)
@@ -72,12 +79,17 @@ func (b *Binding) Send(w http.ResponseWriter, r *http.Request, res exchange.Resp
 		b.onError(w, r, err)
 		return
 	}
-	header.Set("Content-Type", encoder.mediaType())
+	b.sendBytes(w, r, res.Status, encoder.mediaType(), body)
+}
+
+func (b *Binding) sendBytes(w http.ResponseWriter, r *http.Request, status int, media string, body []byte) {
+	header := w.Header()
+	header.Set("Content-Type", media)
 	header.Set("Content-Length", strconv.Itoa(len(body)))
-	w.WriteHeader(res.Status)
-	_, err = w.Write(body)
+	w.WriteHeader(status)
+	_, err := w.Write(body)
 	if err != nil {
-		b.reportError(r, fmt.Errorf("quarryhttp: writing %d response: %w", res.Status, err))
+		b.reportError(r, fmt.Errorf("quarryhttp: writing %d response: %w", status, err))
 	}
 }
 
@@ -90,7 +102,7 @@ func (b *Binding) accepted(media []string) []string {
 	all := slices.Clone(media)
 	for _, c := range b.codecs {
 		for _, jsonMedia := range media {
-			carried, ok := c.carrying(jsonMedia)
+			carried, ok := c.carries[jsonMedia]
 			if ok {
 				all = append(all, carried)
 			}
@@ -193,32 +205,48 @@ func encodableDetails(e encoder, details map[string]any) (map[string]any, error)
 	return kept, err
 }
 
+func (b *Binding) queryEncoder(r *http.Request) func(any) (exchange.QueryResult, error) {
+	selected, acceptable := b.negotiate(r)
+	encode := func(page any) (exchange.QueryResult, error) {
+		if !acceptable {
+			return exchange.QueryResult{}, nil
+		}
+		body, err := selected.encode(page)
+		result := exchange.QueryResult{Media: selected.mediaType(), Data: body}
+		return result, err
+	}
+	return encode
+}
+
 // negotiate is the encoding r's Accept prefers (RFC 9110 §12.5.1): the
 // highest quality among JSON and the codecs, JSON first and then the
-// codecs in the order they were added among equals, and JSON when Accept
-// names none of them or r sends none.
-func (b *Binding) negotiate(r *http.Request) encoder {
+// codecs in the order they were added among equals. No match returns
+// JSON and false so older methods can keep their fallback.
+func (b *Binding) negotiate(r *http.Request) (encoder, bool) {
 	accept := r.Header.Values("Accept")
-	if len(b.codecs) == 0 || len(accept) == 0 {
-		return encoder{}
+	if len(accept) == 0 || len(b.codecs) == 0 && r.Method != "QUERY" {
+		return encoder{}, true
 	}
 	ranges := mediaRanges(accept)
 	best := encoder{}
-	bestQuality := quality(ranges, httpjson.MediaType)
+	bestQuality := quality(ranges, httpjson.MediaType, nil)
 	for i := range b.codecs {
-		q := quality(ranges, b.codecs[i].media)
+		c := &b.codecs[i]
+		q := quality(ranges, c.media, c.params)
 		if q > bestQuality {
-			best = encoder{codec: &b.codecs[i]}
+			best = encoder{codec: c}
 			bestQuality = q
 		}
 	}
-	return best
+	acceptable := bestQuality > 0
+	return best, acceptable
 }
 
 // mediaRange is one element of an Accept field: a media type, "type/*" or
 // "*/*", and its quality, 0 to 1000.
 type mediaRange struct {
 	kind, subtype string
+	params        map[string]string
 	quality       int
 }
 
@@ -227,14 +255,15 @@ type mediaRange struct {
 func mediaRanges(values []string) []mediaRange {
 	var ranges []mediaRange
 	for _, value := range values {
-		for element := range strings.SplitSeq(value, ",") {
+		for _, element := range httpfield.Split(value, ',') {
 			media, params, err := mime.ParseMediaType(strings.TrimSpace(element))
 			if err != nil {
 				continue
 			}
 			kind, subtype, _ := strings.Cut(media, "/")
 			q := qualityValue(params["q"])
-			ranges = append(ranges, mediaRange{kind: kind, subtype: subtype, quality: q})
+			delete(params, "q")
+			ranges = append(ranges, mediaRange{kind: kind, subtype: subtype, params: params, quality: q})
 		}
 	}
 	return ranges
@@ -256,9 +285,9 @@ func qualityValue(text string) int {
 
 // quality is the quality ranges give media: the most specific range's
 // that matches it (RFC 9110 §12.5.1), 0 for none.
-func quality(ranges []mediaRange, media string) int {
+func quality(ranges []mediaRange, media string, params map[string]string) int {
 	kind, subtype, _ := strings.Cut(media, "/")
-	best, specificity := 0, -1
+	best, specificity, parameters := 0, -1, 0
 	for _, mr := range ranges {
 		matched := 0
 		switch {
@@ -271,9 +300,28 @@ func quality(ranges []mediaRange, media string) int {
 		default:
 			continue
 		}
-		if matched > specificity {
-			best, specificity = mr.quality, matched
+		if matched < specificity || matched == specificity && len(mr.params) <= parameters {
+			continue
+		}
+		if mr.matchesParams(params) {
+			best, specificity, parameters = mr.quality, matched, len(mr.params)
 		}
 	}
 	return best
+}
+
+func (mr mediaRange) matchesParams(params map[string]string) bool {
+	for name, want := range mr.params {
+		got, ok := params[name]
+		if !ok {
+			return false
+		}
+		if name == "charset" && strings.EqualFold(want, got) {
+			continue
+		}
+		if want != got {
+			return false
+		}
+	}
+	return true
 }

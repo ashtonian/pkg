@@ -110,7 +110,7 @@ func operation(doc *quarryopenapi.Document, method, path string) *quarryopenapi.
 	if item == nil {
 		return nil
 	}
-	ops := map[string]*quarryopenapi.Operation{"GET": item.Get, "PUT": item.Put, "POST": item.Post, "DELETE": item.Delete, "PATCH": item.Patch}
+	ops := map[string]*quarryopenapi.Operation{"QUERY": item.AdditionalOperations["QUERY"], "GET": item.Get, "PUT": item.Put, "POST": item.Post, "DELETE": item.Delete, "PATCH": item.Patch}
 	op := ops[method]
 	return op
 }
@@ -164,7 +164,7 @@ func TestBuild_DescribesEveryRoute(t *testing.T) {
 			}
 		}
 	}
-	assert.Equal(t, 10+7+2, described, "items serve every route; owners every route but the batch routes, keyed by two columns, and the restore of rows they do not delete softly; and the two schema routes")
+	assert.Equal(t, 11+8+2, described, "items serve every route; owners every route but the batch routes, keyed by two columns, and the restore of rows they do not delete softly; and the two schema routes")
 
 	get := operation(doc, "GET", "/api/items/{id}")
 	assert.Contains(t, get.Responses["200"].Headers, "ETag", "a tagged route's one-row answer names its state")
@@ -175,7 +175,7 @@ func TestBuild_DescribesEveryRoute(t *testing.T) {
 
 	ids := map[string]bool{}
 	for _, item := range doc.Paths {
-		for _, op := range []*quarryopenapi.Operation{item.Get, item.Put, item.Post, item.Delete, item.Patch} {
+		for _, op := range []*quarryopenapi.Operation{item.Get, item.Put, item.Post, item.Delete, item.Patch, item.AdditionalOperations["QUERY"]} {
 			if op == nil {
 				continue
 			}
@@ -183,6 +183,54 @@ func TestBuild_DescribesEveryRoute(t *testing.T) {
 			ids[op.OperationID] = true
 		}
 	}
+}
+
+func TestBuild_QueryOperationIDs(t *testing.T) {
+	api := newDocAPI(t)
+	doc, err := quarryopenapi.Build(quarryopenapi.Info{Title: "products", Version: "1"}, api.reg,
+		quarryopenapi.Resource("/products", api.items, api.itemRoutes, quarryopenapi.Named("Product")),
+		quarryopenapi.Resource("/others", api.owners, api.ownerRoutes, quarryopenapi.Named("ByQueryProduct")),
+		quarryopenapi.Schemas("/api", api.schemaRoutes))
+	require.NoError(t, err)
+	products := doc.Paths["/products"]
+	listID := doc.Paths["/others"].Get.OperationID
+	assert.NotEqual(t, listID, products.AdditionalOperations["QUERY"].OperationID)
+	doc.UseOpenAPI32()
+	assert.NotEqual(t, listID, products.Query.OperationID)
+}
+
+func TestBuild_QueryExtension(t *testing.T) {
+	doc := newDocAPI(t).build(t)
+	path := "/api/items"
+	item := doc.Paths[path]
+	query := item.AdditionalOperations["QUERY"]
+	require.NotNil(t, query)
+	post := operation(doc, "POST", path+"/query")
+	assert.Equal(t, post.RequestBody, query.RequestBody)
+	assert.Equal(t, item.Get.Responses["200"].Content, query.Responses["200"].Content)
+	for _, status := range []string{"200", "304"} {
+		assert.Contains(t, query.Responses[status].Headers, "ETag")
+		assert.Contains(t, query.Responses[status].Headers, "Accept-Query")
+	}
+	assert.Contains(t, query.Responses, "406")
+	assert.NotNil(t, header(query, "If-None-Match"))
+	assert.NotNil(t, header(query, "If-Match"))
+	wire, err := json.Marshal(item)
+	require.NoError(t, err)
+	assert.Contains(t, string(wire), `"x-oai-additionalOperations":{"QUERY":`)
+	doc.UseOpenAPI32()
+	assert.Equal(t, "3.2.0", doc.OpenAPI)
+	wire, err = json.Marshal(item)
+	require.NoError(t, err)
+	assert.NotContains(t, string(wire), "x-oai-additionalOperations")
+	assert.Contains(t, string(wire), `"query":{`)
+	assert.Same(t, query, item.Query)
+	h, err := quarryopenapi.Handler(doc)
+	require.NoError(t, err)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/openapi.json", nil))
+	assert.Equal(t, "application/vnd.oai.openapi+json;version=3.2", rec.Header().Get("Content-Type"))
+	assert.Same(t, post, operation(doc, "POST", path+"/query"))
 }
 
 // facetedRow has a facetable field.
@@ -422,6 +470,7 @@ func TestBuild_DocumentsAnUnsupportedMediaTypesFields(t *testing.T) {
 	doc := newDocAPI(t).build(t)
 	for name, fields := range map[string][]string{
 		"Query415":      {"Accept", "Accept-Post"},
+		"HttpQuery415":  {"Accept", "Accept-Query"},
 		"Create415":     {"Accept", "Accept-Post"},
 		"Replace415":    {"Accept"},
 		"Update415":     {"Accept", "Accept-Patch"},
@@ -446,7 +495,7 @@ func TestBuild_AddsTheApplicationsRefusals(t *testing.T) {
 	))
 	requireValidOpenAPI(t, doc)
 	for path, item := range doc.Paths {
-		for _, op := range []*quarryopenapi.Operation{item.Get, item.Put, item.Post, item.Delete, item.Patch} {
+		for _, op := range []*quarryopenapi.Operation{item.Get, item.Put, item.Post, item.Delete, item.Patch, item.AdditionalOperations["QUERY"]} {
 			if op == nil {
 				continue
 			}
@@ -495,6 +544,14 @@ func TestBuild_RefusesWhatItCannotDescribe(t *testing.T) {
 				quarryopenapi.Resource("/b", api.owners, api.ownerRoutes, quarryopenapi.Named("ThingFilter")),
 			},
 			want: "name the resource with Named",
+		},
+		{
+			name: "duplicate operation ID", info: info, reg: api.reg,
+			parts: []quarryopenapi.Part{
+				quarryopenapi.Resource("/a", api.items, api.itemRoutes, quarryopenapi.Named("Product")),
+				quarryopenapi.Resource("/b", api.owners, api.ownerRoutes, quarryopenapi.Named("ManyProduct")),
+			},
+			want: "operationId",
 		},
 		{
 			name: "named as a shared component", info: info, reg: api.reg,

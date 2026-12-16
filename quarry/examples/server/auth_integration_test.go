@@ -25,6 +25,8 @@ import (
 func authenticatedRoutes() []struct{ method, path, body string } {
 	routes := []struct{ method, path, body string }{
 		{http.MethodGet, "/api/products", ""},
+		{"QUERY", "/api/products", `{"page_size":2}`},
+		{http.MethodOptions, "/api/products", ""},
 		{http.MethodPost, "/api/products/query", `{"page_size":2}`},
 		{http.MethodGet, "/api/products?facets=category&page_size=0", ""},
 		{http.MethodGet, "/api/products/p01", ""},

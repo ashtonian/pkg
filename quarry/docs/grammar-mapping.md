@@ -75,7 +75,7 @@ The same spelling can select different rows. These are the differences a port ha
 
 ## List parameters
 
-A list endpoint reads the `filter.Param*` parameters ([request parameters](http-errors.md#request-parameters)). Each is given once: a repeat is E2067 naming it, where `q.Get` would read the first and drop the rest. `facets`, `fields`, `include`, `expand` and `fields[relation]` take their names comma-separated in one value. The search parameter is `search`, or the name `core.WithSearchParam` gives the resource, `search` staying an alias; both in one request is E2067 ([search parameter](http-errors.md#search-parameter)). The same request may be a JSON body on `POST` when a URL would be too long ([the same request as a POST body](http-errors.md#the-same-request-as-a-post-body)). `TestDocTables` renders a row per `filter.Param*` constant.
+A list endpoint reads the `filter.Param*` parameters ([request parameters](http-errors.md#request-parameters)). Each is given once: a repeat is E2067 naming it, where `q.Get` would read the first and drop the rest. `facets`, `fields`, `include`, `expand` and `fields[relation]` take their names comma-separated in one value. The search parameter is `search`, or the name `core.WithSearchParam` gives the resource, `search` staying an alias; both in one request is E2067 ([search parameter](http-errors.md#search-parameter)). The same request may be a JSON body on `QUERY` or `POST` when a URL would be too long ([the same request as a POST body](http-errors.md#the-same-request-as-a-post-body)). `TestDocTables` renders a row per `filter.Param*` constant.
 
 <!-- BEGIN rendered mapping-list-parameters: edit the code, then go test -tags=unit -run TestDocTables -update -->
 

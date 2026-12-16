@@ -134,7 +134,7 @@ const (
 // etag ("" for a state with no tag), to p, as RFC 9110 §13.2.2 orders
 // them: If-Match first, by the strong comparison, "*" holding for any
 // state; then If-None-Match, by the weak comparison, "*" naming any state,
-// which fails a GET or a HEAD as not modified and any other method as
+// which fails GET, HEAD or QUERY as not modified and any other method as
 // failed. A
 // target that does not exist is answered without its preconditions
 // (§13.2.1): 404, as the request without them would be.
@@ -147,7 +147,7 @@ func (p preconditions) evaluate(method, etag string) outcome {
 	}
 	if p.hasNoneMatch {
 		named := p.noneMatch.any || (etag != "" && p.noneMatch.matchesWeak(etag))
-		safe := method == "GET" || method == "HEAD"
+		safe := method == "GET" || method == "HEAD" || method == "QUERY"
 		if named && safe {
 			return notModified
 		}

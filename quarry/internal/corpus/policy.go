@@ -3,7 +3,10 @@
 package corpus
 
 import (
+	"context"
 	"database/sql"
+	"encoding/json"
+	"net/http"
 	"net/url"
 	"testing"
 
@@ -11,6 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/exchange"
+	"github.com/ashtonian/pkg/quarry/exchange/exchangetest"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
@@ -144,6 +149,36 @@ func runRawPolicy(t *testing.T, b sqlBackend) {
 		renamed := dbtest.QueryRows[string](t, db, "SELECT id FROM notes WHERE title = 'changed' ORDER BY id")
 		return renamed
 	}
+
+	t.Run("QUERY revalidates under the current tenant and policy", func(t *testing.T) {
+		r, _ := loadRawPolicy(t, b)
+		query := func(scope quarry.Scope, tag string, ids ...string) string {
+			t.Helper()
+			routes, err := exchange.Routes(r, func(context.Context, exchange.Request) (quarry.Scope, error) {
+				return scope, nil
+			})
+			require.NoError(t, err)
+			router, err := exchangetest.NewRouter(exchangetest.Mount{Prefix: "/notes", Routes: routes})
+			require.NoError(t, err)
+			req := exchangetest.Request{Method: "QUERY", Path: "/notes", ContentType: "application/json", Body: json.RawMessage(`{"sort":"id"}`)}
+			if tag != "" {
+				req.Header = map[string]string{"If-None-Match": tag}
+			}
+			res, err := exchangetest.Record(t.Context(), router, req)
+			require.NoError(t, err)
+			require.Equal(t, http.StatusOK, res.Status, string(res.Body))
+			var page filter.Page[rawPolicyNote]
+			require.NoError(t, json.Unmarshal(res.Body, &page))
+			assert.Equal(t, ids, quarrytest.ItemIDs(page.Items, noteID))
+			current := res.Header["ETag"]
+			require.NotEmpty(t, current)
+			assert.NotEqual(t, tag, current)
+			return current
+		}
+		tag := query(quarry.Scope{Tenant: "t1"}, "", "n1", "n2", "n3", "n4", "n5")
+		restricted := query(rawPolicyScope(), tag, "n1", "n2", "n4", "n5")
+		query(quarry.Scope{Tenant: "t2", Policy: rawOwnerOrPublic()}, restricted, "n6", "n7")
+	})
 
 	t.Run("list walks the tenant's admitted rows after each cursor", func(t *testing.T) {
 		r, _ := loadRawPolicy(t, b)

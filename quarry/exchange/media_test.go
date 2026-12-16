@@ -29,6 +29,7 @@ func TestRoutes_RefuseABodyInAnotherMediaType(t *testing.T) {
 		accept             []string
 		field              string
 	}{
+		{name: "query", method: "QUERY", body: `{}`, accept: json, field: "Accept-Query"},
 		{name: "list query", method: "POST", path: "query", body: `{}`, accept: json, field: "Accept-Post"},
 		{name: "create", method: "POST", path: "", body: `{"id":1,"name":"a"}`, accept: json, field: "Accept-Post"},
 		{name: "replace", method: "PUT", path: "{id}", params: []string{"1"}, body: `{"id":1,"name":"a"}`, accept: json},
@@ -54,7 +55,7 @@ func TestRoutes_RefuseABodyInAnotherMediaType(t *testing.T) {
 				}
 				listed := strings.Join(tt.accept, ", ")
 				assert.Equal(t, []string{listed}, fields["Accept"])
-				for _, field := range []string{"Accept-Patch", "Accept-Post"} {
+				for _, field := range []string{"Accept-Patch", "Accept-Post", "Accept-Query"} {
 					if field == tt.field {
 						assert.Equal(t, []string{listed}, fields[field])
 						continue

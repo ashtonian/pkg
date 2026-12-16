@@ -186,3 +186,62 @@ func TestHandler_AnswersEachOutcome(t *testing.T) {
 	require.Len(t, rec.handled(), 2)
 	assert.ErrorIs(t, rec.handled()[1], quarryhttp.ErrNoPathValue)
 }
+
+func TestMount_PreservesApplicationOptions(t *testing.T) {
+	b, err := quarryhttp.New()
+	require.NoError(t, err)
+	for _, pattern := range []string{"OPTIONS /", "OPTIONS /products"} {
+		t.Run(pattern, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Access-Control-Allow-Origin", "https://example.org")
+				w.WriteHeader(http.StatusNoContent)
+			})
+			routes := []exchange.Route{{Method: "QUERY", Serve: noAnswer}}
+			require.NoError(t, b.Mount(mux, "/products", routes))
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, "/products", nil)
+			req.Header.Set("Origin", "https://example.org")
+			req.Header.Set("Access-Control-Request-Method", "QUERY")
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			assert.Equal(t, http.StatusNoContent, w.Code)
+			assert.Equal(t, "https://example.org", w.Header().Get("Access-Control-Allow-Origin"))
+		})
+	}
+}
+
+func TestMount_QueryDiscovery(t *testing.T) {
+	b, err := quarryhttp.New(quarryhttp.WithQueryDiscovery())
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	query := exchange.Route{Method: "QUERY", Serve: noAnswer}
+	create := exchange.Route{Method: "POST", Serve: noAnswer}
+	require.NoError(t, b.Mount(mux, "/read", []exchange.Route{query}))
+	require.NoError(t, b.Mount(mux, "/write", []exchange.Route{create}))
+	custom := exchange.Route{Method: http.MethodOptions, Serve: noAnswer}
+	require.NoError(t, b.Mount(mux, "/custom", []exchange.Route{query, custom}))
+
+	for _, tt := range []struct {
+		path         string
+		status       int
+		allow, types string
+	}{
+		{"/read", 204, "OPTIONS, QUERY", "application/json"},
+		{"/write", 405, "POST", ""},
+		{"/custom", 204, "", ""},
+	} {
+		t.Run(tt.path, func(t *testing.T) {
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, tt.path, nil)
+			w := httptest.NewRecorder()
+			w.Header().Set("Access-Control-Allow-Methods", "QUERY")
+			w.Header().Add("Vary", "Origin")
+			mux.ServeHTTP(w, req)
+			assert.Equal(t, tt.status, w.Code)
+			assert.Equal(t, tt.allow, w.Header().Get("Allow"))
+			assert.Equal(t, tt.types, w.Header().Get("Accept-Query"))
+			assert.Equal(t, "QUERY", w.Header().Get("Access-Control-Allow-Methods"))
+			assert.Contains(t, w.Header().Values("Vary"), "Origin")
+			assert.Empty(t, w.Header().Get("Access-Control-Allow-Origin"))
+		})
+	}
+}

@@ -1,5 +1,5 @@
 // Package quarryopenapi describes quarry's HTTP routes as an OpenAPI 3.1
-// document, so a client generator, a gateway or a validator reads the
+// or 3.2 document, so a client generator, a gateway or a validator reads the
 // contract quarry/exchange serves without quarry's SDKs.
 //
 // Build reads the route tables an application mounts (exchange.Routes,

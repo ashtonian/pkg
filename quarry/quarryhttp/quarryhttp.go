@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/ashtonian/pkg/quarry/internal/httpjson"
@@ -37,9 +38,17 @@ type Router interface {
 type Option func(*config)
 
 type config struct {
-	codecs  []Codec
-	onError func(w http.ResponseWriter, r *http.Request, err error)
-	report  func(r *http.Request, err error)
+	queryDiscovery bool
+	codecs         []Codec
+	onError        func(w http.ResponseWriter, r *http.Request, err error)
+	report         func(r *http.Request, err error)
+}
+
+// WithQueryDiscovery lets Mount register OPTIONS on QUERY collections.
+// Leave it off when the application handles OPTIONS.
+func WithQueryDiscovery() Option {
+	enable := func(cfg *config) { cfg.queryDiscovery = true }
+	return enable
 }
 
 // WithCodec adds an encoding beside JSON: a request whose Content-Type is
@@ -90,9 +99,11 @@ var ErrUnencodableDetails = errors.New("problem details cannot be encoded")
 // Binding reads requests into exchange's values and sends its answers,
 // in the encodings it was built with. It is safe for concurrent use.
 type Binding struct {
-	codecs  []codec
-	onError func(w http.ResponseWriter, r *http.Request, err error)
-	report  func(r *http.Request, err error)
+	queryDiscovery bool
+	readers        map[string]decoder
+	codecs         []codec
+	onError        func(w http.ResponseWriter, r *http.Request, err error)
+	report         func(r *http.Request, err error)
 }
 
 // codec is a Codec with the media types it carries: its own, as an answer
@@ -100,32 +111,46 @@ type Binding struct {
 // media type a route reads it as.
 type codec struct {
 	Codec
-	media string
-	reads map[string]string
+	media   string
+	params  map[string]string
+	carries map[string]string
 }
 
-// New is the binding of the options given. A codec without a media type,
-// one claiming JSON's, or two of one type are refused.
+type decoder struct {
+	codec     codec
+	jsonMedia string
+}
+
+// New rejects ambiguous media types, including derived patch types.
 func New(opts ...Option) (*Binding, error) {
 	var cfg config
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	b := &Binding{onError: cfg.onError, report: cfg.report}
+	b := &Binding{
+		queryDiscovery: cfg.queryDiscovery,
+		readers:        make(map[string]decoder),
+		onError:        cfg.onError,
+		report:         cfg.report,
+	}
 	if b.onError == nil {
 		b.onError = answerFailure
 	}
-	seen := map[string]bool{httpjson.MediaType: true}
+	jsonTypes := [...]string{httpjson.MediaType, mediaMergePatch, mediaJSONPatch}
 	for _, c := range cfg.codecs {
 		carried, err := newCodec(c)
 		if err != nil {
 			return nil, err
 		}
-		if seen[carried.media] {
-			err = fmt.Errorf("quarryhttp: two codecs, or a codec and JSON, are both %s", carried.media)
-			return nil, err
+		for _, jsonMedia := range jsonTypes {
+			media := carried.carries[jsonMedia]
+			_, taken := b.readers[media]
+			if taken || slices.Contains(jsonTypes[:], media) {
+				err = fmt.Errorf("quarryhttp: two codecs, or a codec and JSON, are both %s", media)
+				return nil, err
+			}
+			b.readers[media] = decoder{codec: carried, jsonMedia: jsonMedia}
 		}
-		seen[carried.media] = true
 		b.codecs = append(b.codecs, carried)
 	}
 	return b, nil
@@ -137,30 +162,23 @@ func newCodec(c Codec) (codec, error) {
 		err := errors.New("quarryhttp: WithCodec(nil)")
 		return codec{}, err
 	}
-	media, _, err := mime.ParseMediaType(c.ContentType())
+	media, params, err := mime.ParseMediaType(c.ContentType())
 	if err != nil {
 		err = fmt.Errorf("quarryhttp: codec content type %q: %w", c.ContentType(), err)
 		return codec{}, err
 	}
-	kind, subtype, _ := strings.Cut(media, "/")
-	reads := map[string]string{
-		media:                            httpjson.MediaType,
-		kind + "/merge-patch+" + subtype: mediaMergePatch,
-		kind + "/json-patch+" + subtype:  mediaJSONPatch,
+	kind, subtype, found := strings.Cut(media, "/")
+	if !found || strings.Contains(media, "*") {
+		err = fmt.Errorf("quarryhttp: codec needs a concrete media type, got %q", media)
+		return codec{}, err
 	}
-	carried := codec{Codec: c, media: media, reads: reads}
+	carries := map[string]string{
+		httpjson.MediaType: media,
+		mediaMergePatch:    kind + "/merge-patch+" + subtype,
+		mediaJSONPatch:     kind + "/json-patch+" + subtype,
+	}
+	carried := codec{Codec: c, media: media, params: params, carries: carries}
 	return carried, nil
-}
-
-// carrying is the media type c reads as jsonMedia, a type a route reads;
-// false for one c carries nothing to.
-func (c codec) carrying(jsonMedia string) (string, bool) {
-	for media, carried := range c.reads {
-		if carried == jsonMedia {
-			return media, true
-		}
-	}
-	return "", false
 }
 
 // The patch media types the routes read beside application/json.

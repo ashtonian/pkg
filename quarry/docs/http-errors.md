@@ -39,7 +39,7 @@ The search's query parameter is `search` unless the resource's generator options
 
 ### The same request as a POST body
 
-A filter document travels in the URL, and every proxy, CDN and load balancer in front of the server caps URL length, commonly at 8 or 16 KB, below what a filter may hold once an endpoint raises `MaxArraySize`. A list endpoint therefore also accepts the same request as one JSON body on `POST` to the same path: the parameters above as members, `filter` as the filter document itself (an object), `page_size` as a number, the flags as booleans, and `facets`, `include`, `expand`, `fields` and each `fields[<relation>]` (the member named as the parameter) as arrays of names. Each element is one name, not split at commas as a query's value is: `{"expand":["a,b"]}` names a field `a,b`, which no field is (E2071). quarry's Go and TypeScript clients send an element listing names apart by commas split, so their two transports carry the same names.
+A filter document travels in the URL, and every proxy, CDN and load balancer in front of the server caps URL length, commonly at 8 or 16 KB, below what a filter may hold once an endpoint raises `MaxArraySize`. List routes accept the same request as one JSON document on `QUERY {collection}` or `POST {collection}/query` with the parameters above as members, `filter` as the filter document itself (an object), `page_size` as a number, the flags as booleans, and `facets`, `include`, `expand`, `fields` and each `fields[<relation>]` (the member named as the parameter) as arrays of names. Each element is one name, not split at commas as a query's value is: `{"expand":["a,b"]}` names a field `a,b`, which no field is (E2071). quarry's Go and TypeScript clients send an element listing names apart by commas split, so their two transports carry the same names.
 
 ```json
 {"filter": {"status": "active", "id": {"$in": ["…", "…"]}}, "sort": "-price,name", "page_size": 50, "include_total": "exact"}
@@ -47,7 +47,21 @@ A filter document travels in the URL, and every proxy, CDN and load balancer in 
 
 `Resource.ParseListBody` validates it as `ParseList` validates a query string, with the same limits and codes. An unknown member, or one of the wrong JSON type, is E2067; a member named twice is E2086. The `filter` member is bounded by `MaxInputSize`, as the `filter` parameter is, and the whole body by `MaxListBodySize` ([`core.WithMaxListBodySize`](schema-configuration.md#parser-and-generator-options), `Resource.ListBodyLimit`): by default `MaxInputSize` plus 16 KiB for the other members, or 1 MiB when `MaxInputSize` is unlimited. A body over it is E2063, read no further. Flat field filters don't apply to a body. A body that cannot be read to its end is a `*quarry.BodyReadError`, not a request error ([reading a patch request](patches.md#reading-a-patch-request)). `client.ListParams.Body` encodes the document from Go.
 
-The body travels in a `POST` to `{collection}/query`, a route of its own beside the create route's `POST {collection}`, served wherever the resource lists (`exchange.Routes`). Its query string may carry only the parameters the endpoint reads itself (`AcceptParams`), so one request cannot carry two filters; its body is `application/json`, or a binding codec's media type, which the binding carries to JSON text first. A framework that hands its handlers a request's parts calls `Resource.ParseListPost(query, contentType, body)`, which applies the same rules. A page's cursors continue on either transport. `quarry/client` and the TypeScript SDK send every list and facets request as a `GET` until a client sets its URL bound (`MaxURLLength`, `maxURLLength`), past which the same request goes as a body, or a call asks for the `POST` ([large filters](../sdk/ts/README.md#large-filters)). A batch's `id[]` keys stay in the URL: the batch routes have no body form for them.
+The query string on either body transport may carry only the parameters the endpoint reads itself (`AcceptParams`), so one request cannot carry two filters; its body is `application/json`, or a binding codec's media type, which the binding carries to JSON text first. A framework that hands its handlers a request's parts calls `Resource.ParseListRequest(query, contentType, body)`. `ParseListPost` remains available. A cursor from any list transport works on all three. `POST {collection}` still creates rows. `quarry/client` and the TypeScript SDK send every list and facets request as a `GET` until a client sets its URL bound (`MaxURLLength`, `maxURLLength`), past which the same request goes as a body, or a call asks for the `POST` ([large filters](../sdk/ts/README.md#large-filters)). A batch's `id[]` keys stay in the URL: the batch routes have no body form for them.
+
+### HTTP QUERY
+
+`QUERY` is case-sensitive, safe and idempotent ([RFC 10008](https://www.rfc-editor.org/rfc/rfc10008.html)). Send one explicit `Content-Type` and no content coding. `Accept-Query` lists supported types on QUERY results and media refusals. Enable `quarryhttp.WithQueryDiscovery()` to advertise them on `OPTIONS {collection}`. A missing, repeated or unsupported type is 415 E2123. A malformed document in a supported format is 422 E2086. If no page encoding satisfies `Accept`, the response is 406 with no body.
+
+Replay the document with `If-None-Match` to revalidate. Quarry reapplies scope and policy, then tags the selected page using the collection path, tenant, response media type and encoded bytes. A match returns 304 with the same `ETag`, `Vary` and cache policy. A failed `If-Match` returns 412 E2094. The default `Cache-Control: private, no-cache` requires revalidation. Byte ranges are ignored. Use cursors for pagination.
+
+Allow the method and forward its body through every proxy or gateway. Verify this on your deployment before selecting QUERY. For browsers, handle preflight in application CORS middleware before authentication and expose the response headers the client reads. For example, for an allowed origin:
+
+```http
+Access-Control-Allow-Methods: GET, QUERY, POST
+Access-Control-Allow-Headers: Authorization, Content-Type, If-None-Match
+Access-Control-Expose-Headers: Accept-Query, ETag
+```
 
 ### One row's URL
 
@@ -55,7 +69,7 @@ One row is `{collection}/{item}`, for its get, replace, patch, delete and restor
 
 ### Body media types
 
-A route reads a body in the media types its `Content-Type` may name: a create (`POST {collection}`), a replace (`PUT`) and a list query (`POST {collection}/query`) read `application/json`; a patch (`PATCH`) reads `application/merge-patch+json` or `application/json` as a merge patch and `application/json-patch+json` as a JSON Patch ([reading a patch request](patches.md#reading-a-patch-request)). A body in another type, or one whose request names none, is refused unread with 415 E2123 (RFC 9110 §15.5.16): `details.accept` lists the types the route reads, in the order it prefers them, and the answer sends them as `Accept`, and as `Accept-Patch` to a `PATCH` (RFC 5789 §2.2) or `Accept-Post` to a `POST`:
+A route reads a body in the media types its `Content-Type` may name: a create (`POST {collection}`), a replace (`PUT`) and a list query (`QUERY {collection}` or `POST {collection}/query`) read `application/json`; a patch (`PATCH`) reads `application/merge-patch+json` or `application/json` as a merge patch and `application/json-patch+json` as a JSON Patch ([reading a patch request](patches.md#reading-a-patch-request)). A body in another type, or one whose request names none, is refused unread with 415 E2123 (RFC 9110 §15.5.16): `details.accept` lists the types the route reads, in the order it prefers them, and the answer sends them as `Accept`, and as `Accept-Patch` to a `PATCH` (RFC 5789 §2.2), `Accept-Post` to a `POST` or `Accept-Query` to a `QUERY`:
 
 ```
 POST /api/products  Content-Type: text/plain

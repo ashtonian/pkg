@@ -154,9 +154,10 @@ type builder struct {
 	resources map[string]*resource
 	// claimed are the component names in use, each by the table whose
 	// it is, "" for the components every document holds.
-	claimed map[string]string
-	shapes  *shapes
-	filters *filterSchemas
+	claimed      map[string]string
+	operationIDs map[string]string
+	shapes       *shapes
+	filters      *filterSchemas
 	// schemasPath is where the schema routes are mounted, "" for none.
 	schemasPath string
 	// schemaRoutes reports that the schema routes are described.
@@ -192,7 +193,10 @@ func newBuilder(info Info, reg *quarry.SchemaRegistry) *builder {
 		OpenAPI: Version, Info: info, Paths: make(map[string]*PathItem),
 		Components: Components{Schemas: make(map[string]*Schema)},
 	}
-	b := &builder{doc: doc, reg: reg, resources: make(map[string]*resource), claimed: make(map[string]string), shapes: newShapes()}
+	b := &builder{
+		doc: doc, reg: reg, resources: make(map[string]*resource), shapes: newShapes(),
+		claimed: make(map[string]string), operationIDs: make(map[string]string),
+	}
 	for _, name := range sharedComponents {
 		b.claimed[name] = ""
 	}
@@ -410,6 +414,21 @@ func (b *builder) add(at, method string, op *Operation) error {
 	if item == nil {
 		item = &PathItem{}
 		b.doc.Paths[at] = item
+	}
+	route := method + " " + at
+	previous, taken := b.operationIDs[op.OperationID]
+	if taken && previous != route {
+		err := fmt.Errorf("%s and %s share operationId %q: name the resource with Named", previous, route, op.OperationID)
+		return err
+	}
+	b.operationIDs[op.OperationID] = route
+	if method == "QUERY" {
+		if item.AdditionalOperations[method] != nil {
+			err := fmt.Errorf("%s %s is routed twice", method, at)
+			return err
+		}
+		item.AdditionalOperations = map[string]*Operation{method: op}
+		return nil
 	}
 	slot := item.operation(method)
 	if slot == nil {
