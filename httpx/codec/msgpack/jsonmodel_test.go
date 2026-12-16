@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"math"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -302,7 +303,6 @@ func TestCodecPreservesJSONMembers(t *testing.T) {
 	for _, document := range []string{
 		`{"name":"first","Name":"second"}`,
 		`{"Name":"first","name":"second"}`,
-		`{"name":false,"name":"second"}`,
 	} {
 		t.Run(document, func(t *testing.T) {
 			data, err := Codec.Encode(orderedJSONDocument(document))
@@ -325,46 +325,12 @@ func TestCodecPreservesJSONMembers(t *testing.T) {
 			}
 		})
 	}
-	// A peer can send duplicate members without using this encoder.
-	var wireData bytes.Buffer
-	enc := wire.NewEncoder(&wireData)
-	for _, write := range []func() error{
-		func() error {
-			err := enc.EncodeMapLen(2)
-			return err
-		},
-		func() error {
-			err := enc.EncodeString("name")
-			return err
-		},
-		func() error {
-			err := enc.EncodeBool(false)
-			return err
-		},
-		func() error {
-			err := enc.EncodeString("name")
-			return err
-		},
-		func() error {
-			err := enc.EncodeString("second")
-			return err
-		},
-	} {
-		err := write()
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	var value struct{ Name string }
-	err := Codec.Decode(wireData.Bytes(), &value)
-	if err == nil {
-		t.Fatal("duplicate member hid an earlier type error")
-	}
 }
 
 // A number literal means the same over both codecs: a receiver decoding
 // the msgpack body gets what decoding the JSON body gives it, or the
-// msgpack encoder refuses the literal rather than change its value.
+// msgpack encoder refuses the literal rather than change its value. An any
+// is the one difference: msgpack keeps the integer JSON makes a float64.
 func TestCodecNumbersMatchJSON(t *testing.T) {
 	type targets struct {
 		Any     any
@@ -389,6 +355,12 @@ func TestCodecNumbersMatchJSON(t *testing.T) {
 			t.Fatalf("%T into float64: %v", codec, err)
 		}
 		got.Any, got.Float = a.N, f.N
+		switch n := a.N.(type) {
+		case int64:
+			got.Any = float64(n)
+		case uint64:
+			got.Any = float64(n)
+		}
 		got.IntErr = codec.Decode(data, &i) != nil
 		got.UintErr = codec.Decode(data, &u) != nil
 		got.Int, got.Uint = i.N, u.N
@@ -514,5 +486,89 @@ func TestCodecDecodesFloatsAsFloats(t *testing.T) {
 		if got != tt.wantInt {
 			t.Fatalf("%T(%v) decodes into int64: %v, want %v", tt.value, tt.value, got, tt.wantInt)
 		}
+	}
+}
+
+// A document with no type to fill keeps its integers exact.
+func TestDecodeIntoAny(t *testing.T) {
+	document := `{"big":9007199254740993,"float":1.5,"huge":18446744073709551615,"list":[-1,0],"none":null}`
+	data, err := Codec.Encode(json.RawMessage(document))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got any
+	err = Codec.Decode(data, &got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"big": int64(9007199254740993), "float": 1.5, "huge": uint64(18446744073709551615), "list": []any{int64(-1), int64(0)}, "none": nil}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded %#v", got)
+	}
+}
+
+// Goroutines that meet a recursive type for the first time together all get
+// a finished plan.
+func TestPlansAreSafeToShare(t *testing.T) {
+	type Node struct {
+		Value    int             `json:"value"`
+		Children []*Node         `json:"children"`
+		Named    map[string]Node `json:"named"`
+	}
+	want := Node{Value: 1, Children: []*Node{{Value: 2}}, Named: map[string]Node{"x": {Value: 3}}}
+	var group sync.WaitGroup
+	for range 16 {
+		group.Go(func() {
+			data, err := Codec.Encode(want)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			var got Node
+			err = Codec.Decode(data, &got)
+			if err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("decoded %+v, %v", got, err)
+			}
+		})
+	}
+	group.Wait()
+}
+
+// A type that keeps what UnmarshalJSON was given doesn't see later documents.
+type keepsText struct{ document []byte }
+
+func (k *keepsText) UnmarshalJSON(document []byte) error {
+	k.document = document
+	return nil
+}
+
+func TestDecodedTextIsTheCallersOwn(t *testing.T) {
+	first, err := Codec.Encode([]string{"first"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := Codec.Encode([]string{"other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept keepsText
+	var raw json.RawMessage
+	var blob []byte
+	binary := []byte{codeBinary8, 2, 1, 2}
+	for target, data := range map[any][]byte{&kept: first, &raw: first, &blob: binary} {
+		err = Codec.Decode(data, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	clear(first)
+	clear(binary)
+	var later keepsText
+	err = Codec.Decode(second, &later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(kept.document) != `["first"]` || string(raw) != `["first"]` || !bytes.Equal(blob, []byte{1, 2}) {
+		t.Fatalf("kept %s, raw %s, blob %v", kept.document, raw, blob)
 	}
 }

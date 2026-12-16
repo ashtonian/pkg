@@ -1,6 +1,6 @@
 # httpx/codec/msgpack
 
-MessagePack codecs for [`httpx`](../../README.md), using `github.com/vmihailenco/msgpack/v5`. The default `Codec` carries the API's JSON data model in MessagePack; `NativeCodec` explicitly selects native MessagePack semantics. Importing the package registers the default for `application/msgpack` typed responses, and `httpx.EncodeRequest` accepts either codec for requests.
+MessagePack codecs for [`httpx`](../../README.md). The default `Codec` carries the API's JSON data model in MessagePack, written from and read into Go values directly. `NativeCodec` explicitly selects the native semantics of `github.com/vmihailenco/msgpack/v5`. Importing the package registers the default for `application/msgpack` typed responses, and `httpx.EncodeRequest` accepts either codec for requests.
 
 ## Installation
 
@@ -104,41 +104,68 @@ to `Codec` or `NativeCodec` do not depend on which one is registered.
 
 ## Representation contract
 
-`Codec` uses `encoding/json` for struct selection and typed values. `json:"-"`,
-`json:"-,"`, embedded fields, `omitempty`, `omitzero`, pointers, maps and slices
-have the same meaning as in JSON. `msgpack` tags do not override that model.
-Byte slices become base64 strings; UUIDs, timestamps and other custom JSON/text
-values use their JSON form. Decoding invokes the target's JSON unmarshaler.
+`Codec` writes the document `encoding/json` describes for a value, in the same
+member order, and reads a document into a value by the same rules. `json:"-"`,
+`json:"-,"`, embedded fields and name conflicts, `omitempty`, `omitzero`,
+`string`, nil pointers, maps and slices mean what they mean in JSON. `msgpack`
+tags do not override that model. Nothing passes through JSON text except:
 
-A number means the same over both codecs: what a receiver decodes from the
-MessagePack body is what it decodes from the JSON body, or encoding fails.
-JSON integer literals become MessagePack integers with full signed or
-unsigned 64-bit precision. Beyond those ranges, an integer literal spelled
-exactly as `encoding/json` writes a float64 (it writes those from 2^64 up
-to 1e21 in integer syntax) becomes that float64, so every finite Go float64
-encodes; any other integer literal that large is rejected, since a
-`json.Number` receiver would see it rounded. A literal
-with a fraction or exponent (`1e3`, `1000.0`) becomes a float64, and decoding
-writes a MessagePack float back with a fraction or exponent, so an integer
-target refuses it over both codecs, as `encoding/json` refuses `1e3` for an
-`int64`. Such a literal whose value is an integer in the 64-bit range that
-float64 cannot hold exactly, such as `9007199254740993.0`, is rejected
-rather than rounded: write it as an integer. Other non-integers, and
-integers beyond the 64-bit range written with a fraction or exponent,
-round to the nearest float64, as `encoding/json` rounds them for a `float64`
-or `any` target; a `json.Number` target receives that float64's text, which
-can be spelled differently from the literal sent. The one
-difference is negative zero: MessagePack has one, the float
-`encoding/json` writes as `-0`, so `-0.0` decodes into an integer as 0
-where JSON refuses it. Nonfinite numbers, non-string map keys, invalid UTF-8, unsupported
-extensions, malformed/trailing data and nesting beyond JSON's 10,000-level
-bound are rejected. Native binary and timestamp values decode to their JSON
-string forms; native extension callbacks are not invoked by the default codec.
+- a type with its own `MarshalJSON` or `UnmarshalJSON` method, for that value
+  alone; text methods and `time.Time` are written and read directly;
+- a `json.RawMessage`, which holds JSON text on the Go side;
+- a type whose JSON form depends on the Go release, left to the `encoding/json`
+  of the running program: the methods and struct tag options Go 1.27 added, and
+  map keys that are neither strings, integers nor text.
 
-Encoding and decoding materialize a JSON document and intermediate values.
-They buffer complete representations and are not streaming operations.
-`NativeCodec` delegates directly to the native library and supports its tags,
-binary/time values and custom extensions without JSON transcoding.
+Byte slices are base64 strings, and UUIDs and times their JSON text. A native
+binary or timestamp value decodes into a `[]byte` or `time.Time` as it is, and
+into anything else as the text JSON has for it.
+
+### Numbers
+
+A Go integer is a MessagePack integer and a Go float a MessagePack float, so
+an integer target refuses a float even when it is whole, as `encoding/json`
+refuses `1000.0` for an `int64`. An `any` receives an integer as `int64`, or as
+`uint64` above its range, and a float as `float64`: no integer is rounded.
+
+In JSON text, which is what `json.Number`, `json.RawMessage` and a
+`MarshalJSON` method hold, an integer literal becomes a MessagePack integer
+with full signed or unsigned 64-bit precision. Beyond those ranges, an integer
+literal spelled exactly as `encoding/json` writes a float64 (it writes those
+from 2^64 up to 1e21 in integer syntax) becomes that float64; any other integer
+literal that large is rejected, since a `json.Number` receiver would see it
+rounded. A literal with a fraction or exponent (`1e3`, `1000.0`) becomes a
+float64, and a MessagePack float becomes JSON text with a fraction or exponent.
+Such a literal whose value is an integer in the 64-bit range that float64
+cannot hold exactly, such as `9007199254740993.0`, is rejected rather than
+rounded: write it as an integer. Other non-integers, and integers beyond the
+64-bit range written with a fraction or exponent, round to the nearest float64.
+
+A float32 is written as the float64 with its decimal text, so `0.1` stays
+`0.1`. MessagePack has one negative zero, the float `encoding/json` writes as
+`-0`, so `-0.0` decodes into an integer as 0 where JSON refuses it.
+
+### Refused documents
+
+A document is checked whole before any of it is stored, so a malformed one
+leaves the destination as it was. Refused are truncated or trailing data,
+lengths beyond the end of the data (before anything is allocated for them), a
+map key that appears twice, keys that are not strings, invalid UTF-8,
+nonfinite numbers, timestamps outside the years 0 to 9999, other extensions,
+and nesting beyond JSON's 10,000 levels. `encoding/json` takes the last of two
+equal keys; here a repeated key is an error even inside a `json.RawMessage`.
+Keys that differ only in case are different keys; the later one sets a field
+that matches both, as in `encoding/json`.
+
+Also as in `encoding/json`, a value that doesn't fit its Go type is passed over
+and the rest of the document is still stored. Decode returns the first such
+error: a `*json.UnmarshalTypeError` naming the place in the document, or what
+the type's own method returned.
+
+Encode refuses what `encoding/json` refuses: channels, functions, complex and
+nonfinite numbers, and values that contain themselves.
+It writes the members a `MarshalJSON` method returns as they come, so a method
+that repeats a name makes a document Decode refuses.
 
 ## API / Interfaces
 
@@ -161,7 +188,15 @@ archives and examples outside the workspace.
 ## Operations
 
 The codecs hold no connections, goroutines, health endpoints or metrics.
-Encoding/decoding failures return to the caller. For mismatched fields, check
+Each Go type's layout is worked out on first use and kept, so that memory is
+bounded by the program's types. Encoding buffers are reused; one that has grown
+past 1 MiB is dropped. Both directions hold the whole document in memory and
+are not streaming operations. A document larger than 4 GiB is not written.
+
+Encoding/decoding failures return to the caller. "repeated map key" means the
+sender wrote one name twice in a map: fix the sender. "cannot unmarshal number
+1000.0 into … int64" means the sender holds that field as a float: send an
+integer, or receive a `float64`. For mismatched fields, check
 the selected JSON/native model and both endpoints' tags. For malformed or
 unsupported values, inspect the representation under the application's
 privacy policy. For `ErrResponseTooLarge`, deliberately change the typed
@@ -178,18 +213,28 @@ The default follows JSON's field visibility and custom marshaler contract.
 `msgpack` tags and its own exposure policy. Choose the model explicitly before
 sharing API structs with a native protocol. Apply response-size limits before
 decoding untrusted bodies; direct codec calls impose no separate byte limit.
+A hostile document cannot name a length it does not contain, nest past the
+bound or repeat a key, but what it decodes to can take more memory than its
+bytes do: a one-byte null still takes a whole element of a slice of structs.
 
 ## External Dependencies
 
 - `github.com/ashtonian/pkg/httpx` — codec interface, registration and typed helpers, required at a published version; the repository workspace supplies local source during development.
-- `github.com/vmihailenco/msgpack/v5` — MessagePack wire encoding and native codec behavior. Versions are pinned in `go.mod`.
+- `github.com/vmihailenco/msgpack/v5` — `NativeCodec`. Versions are pinned in `go.mod`.
 
 ## Code Map
 
 | File | Responsibility |
 |---|---|
 | `msgpack.go` | `Codec`, `NativeCodec` and default registration |
-| `jsonmodel.go` | JSON-model transcoding and wire validation |
+| `encode.go`, `encode_plan.go` | Writing values; the cached plan for each Go type |
+| `decode.go`, `decode_plan.go` | Reading values; the cached plan for each Go type |
+| `fields.go` | The members `encoding/json` selects from a struct |
+| `check.go` | Validation of a whole document before it is decoded |
+| `json_read.go`, `json_write.go` | JSON text to MessagePack and back |
+| `number.go`, `uuid.go` | Number and UUID forms |
+| `wire.go` | MessagePack format bytes |
+| `errors.go` | The place of an error in the document |
 
 ## References
 

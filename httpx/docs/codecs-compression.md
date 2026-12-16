@@ -89,8 +89,9 @@ content type that is not a concrete, well-formed `type/subtype`.
 
 MessagePack's default `Codec` follows `encoding/json`: `json` tags, hidden
 fields, embedded-field selection, omission rules and custom JSON marshalers
-are shared with the JSON API. Byte slices use base64 strings and time/UUID
-types use their JSON representations. `NativeCodec` is an explicit opt-in
+are shared with the JSON API. Values are written and read directly, without
+JSON text in between. Byte slices use base64 strings and time/UUID types use
+their JSON representations. `NativeCodec` is an explicit opt-in
 for `msgpack` tags, binary values, timestamp extensions and native marshalers;
 it does not enforce `json:"-"`. Use it directly or register it at startup only
 when both endpoints agree on that native model. Switching to it changes the
