@@ -26,7 +26,7 @@ Choose the behaviors your client needs and enable their layers individually.
 | [Slow-request hedging](docs/resilience.md#hedging) | Start an overlapping attempt after a delay and cancel losers. GET by default; the first HTTP response wins, including an error status. |
 | [Rate and concurrency limits](docs/resilience.md#rate-versus-concurrency) | Per-origin rate/burst budgets and optional waiting; cap in-flight requests through the response body's lifetime. |
 | [Timeouts and cancellation](docs/requests.md#timeouts-and-cancellation) | Preserve client/context deadlines through retry and admission waits; optional base transport with dial/TLS/header timeouts. |
-| [HTTP QUERY](docs/requests.md#http-query) | Send a read with JSON content, discover media ranges with `ParseAcceptQuery`, and preserve query content on same-origin redirects. [Query caching](docs/caching.md#query-responses) is opt-in. |
+| [HTTP QUERY](docs/requests.md#http-query) | JSON queries, `Accept-Query`, redirects and [opt-in caching](docs/caching.md#query-responses). |
 | [Conditional and fresh reads](docs/caching.md) | ETag / Last-Modified revalidation, 304 reuse, `Cache-Control`, `Vary`, corrected age and bounded storage. |
 | [Cache partitioning](docs/caching.md#identity-and-authority) | Keys include the effective URL, `Authorization` and `Cookie`; configure additional headers explicitly, including API-key headers. |
 | [Stale fallback and background refresh](docs/caching.md#when-to-enable-it) | `stale-if-error` and `stale-while-revalidate` when permitted; keep useful cached reads available during upstream failures or refreshes. |

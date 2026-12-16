@@ -10,9 +10,7 @@ import (
 // MethodQuery is the safe, idempotent HTTP QUERY method (RFC 10008).
 const MethodQuery = "QUERY"
 
-// Query sends a JSON query and decodes the response as [Do] does. A reader
-// supplies already encoded JSON. For other media types use [Do] with a
-// request carrying the appropriate Content-Type.
+// Query sends JSON and decodes the response with [Do]. Readers must supply encoded JSON.
 func Query[T any](ctx context.Context, client *http.Client, url string, body any, opts ...DecodeOption) (T, *http.Response, error) {
 	if isNil(body) {
 		var zero T
@@ -23,10 +21,8 @@ func Query[T any](ctx context.Context, client *http.Client, url string, body any
 	return value, resp, err
 }
 
-// CheckQueryRedirect is the CheckRedirect policy used by httpx clients.
-// It preserves the ten-request limit and follows QUERY with its content
-// only within the same origin and authority. A 303 selects GET. A redirect
-// that cannot safely replay the query returns the original response.
+// CheckQueryRedirect replays QUERY only within the same origin and authority.
+// A 303 selects GET. Unreplayable requests keep the redirect response.
 func CheckQueryRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 10 {
 		closeRequestBody(req)
@@ -50,8 +46,7 @@ func CheckQueryRedirect(req *http.Request, via []*http.Request) error {
 		return http.ErrUseLastResponse
 	}
 
-	// net/http rewrites 301 and 302 to GET and drops content for the
-	// rest of the chain, including any later 307 or 308.
+	// After a 301 or 302, net/http drops the body even on later 307s and 308s.
 	if req.Body == nil && prev.Body != nil && prev.Body != http.NoBody {
 		if prev.GetBody == nil {
 			return http.ErrUseLastResponse
@@ -82,8 +77,7 @@ func CheckQueryRedirect(req *http.Request, via []*http.Request) error {
 	return nil
 }
 
-// net/http drops these representation fields when it rewrites a redirect.
-// They also distinguish queries with identical content (RFC 10008 §2.7).
+// Redirects and cache keys must preserve the same representation fields.
 func queryContentHeaders() [4]string {
 	names := [4]string{"Content-Type", "Content-Encoding", "Content-Language", "Content-Location"}
 	return names

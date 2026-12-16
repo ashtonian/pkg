@@ -8,19 +8,17 @@ import (
 	"strings"
 )
 
-// QueryMediaRange describes an Accept-Query item. MediaType is a lower-case
-// type/subtype, type/* or */*. Parameter names are lower-case.
+// QueryMediaRange holds an Accept-Query range with lowercase media type and parameter names.
 type QueryMediaRange struct {
 	MediaType string
 	Params    map[string]string
 }
 
-// ErrInvalidAcceptQuery means the peer's Accept-Query field is unusable.
+// ErrInvalidAcceptQuery indicates a malformed Accept-Query list.
 var ErrInvalidAcceptQuery = errors.New("httpx: invalid Accept-Query")
 
-// ParseAcceptQuery reads all Accept-Query lines as one Structured Field
-// list (RFC 10008 §3). An absent field returns nil, nil. A malformed item
-// invalidates the entire list.
+// ParseAcceptQuery parses all field lines as one list (RFC 10008 §3).
+// An absent field returns nil, nil. One invalid item rejects the list.
 func ParseAcceptQuery(h http.Header) ([]QueryMediaRange, error) {
 	lines := headerValuesFold(h, "Accept-Query")
 	raw := strings.Join(lines, ", ")
@@ -45,8 +43,7 @@ func ParseAcceptQuery(h http.Header) ([]QueryMediaRange, error) {
 	return ranges, nil
 }
 
-// RFC 9651 §§4.2.3–4.2.6. Only Tokens and Strings are legal here, even
-// for parameter values. A quoted comma or semicolon is part of the value.
+// Accept-Query allows only Structured Field tokens and strings (RFC 9651).
 var (
 	queryFieldValue = regexp.MustCompile(`^(?:[A-Za-z*][A-Za-z0-9!#$%&'*+.^_~|:/\x60-]*|"(?:[\x20-\x21\x23-\x5b\x5d-\x7e]|\\["\\])*")`)
 	queryParamKey   = regexp.MustCompile(`^[a-z*][a-z0-9_.*-]*`)

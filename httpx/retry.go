@@ -58,13 +58,9 @@ func withoutReplaySafe(ctx context.Context) context.Context {
 
 // RetryTransport implements exponential backoff with jitter.
 //
-// A request is eligible for replay when its
-// method is idempotent (GET, HEAD, OPTIONS, TRACE, PUT, DELETE,
-// QUERY), it carries an Idempotency-Key header, its context declares it
-// replay-safe (WithReplaySafe), or the transport was built with
-// WithRetryNonIdempotent. The application must ensure the server makes
-// replay safe; this transport cannot deduplicate writes. Retried attempts
-// clone the request metadata, but still consume and close request bodies.
+// Replay requires a replayable body and an idempotent method (including QUERY),
+// Idempotency-Key, [WithReplaySafe] or [WithRetryNonIdempotent]. The server
+// must deduplicate writes. Attempts clone metadata and close their bodies.
 type RetryTransport struct {
 	base           http.RoundTripper
 	maxAttempts    int
@@ -435,7 +431,6 @@ func classifyRetryCause(resp *http.Response, err error) RetryCause {
 	return RetryCauseUnknown
 }
 
-// isIdempotent reports whether method is idempotent per RFC 9110 §9.2.2 and RFC 10008.
 func isIdempotent(method string) bool {
 	idempotent := isSafeMethod(method) || method == http.MethodPut || method == http.MethodDelete
 	return idempotent

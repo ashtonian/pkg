@@ -297,7 +297,7 @@ func TestQueryCachePartitionsAndInvalidation(t *testing.T) {
 	check("QUERY", a, "X-Tenant", "two", "", hit)
 	check("QUERY", a, "", "", "?q=2", hit)
 
-	// A writer with QUERY caching disabled still invalidates indexed results.
+	// GET-only writers share the same invalidation contract.
 	var life Lifecycle
 	defer func() { _ = life.Close() }()
 	writer := must(NewClient(WithLifecycle(&life), WithCache(store)))
@@ -307,7 +307,6 @@ func TestQueryCachePartitionsAndInvalidation(t *testing.T) {
 	check("QUERY", b, "", "", "", miss)
 }
 
-// Revalidating one body must not suppress changes to another body's cache policy.
 func TestQueryConcurrentRevalidation(t *testing.T) {
 	for _, tt := range []struct {
 		name       string
@@ -430,7 +429,7 @@ func TestQueryIncompleteStreamIsNotReplayed(t *testing.T) {
 	}
 }
 
-// An existing CacheStore can embed MemoryCache and namespace all its keys.
+// Embedding promotes new methods even for GET-only adapters.
 type namespacedCache struct{ *MemoryCache }
 
 func (c namespacedCache) Get(ctx context.Context, key string) (*CachedResponse, bool, error) {

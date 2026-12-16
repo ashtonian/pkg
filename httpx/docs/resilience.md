@@ -46,18 +46,12 @@ of its own and does not inherit it. Like a key, the declaration grants
 permission to replay; it deduplicates nothing, so a write it declares runs
 once per attempt.
 
-A request's `GetBody` supplies a fresh body per attempt. Without it, retry
-records bytes as the first attempt sends them and only replays if the whole
-body was consumed within `WithMaxReplayBytes` (1 MiB). It never pre-reads a
-pipe while the transport cannot cancel it. A recording needs a clean
-`io.EOF` and must match any positive `Content-Length`. A wrapped EOF, any
-other read error, an incomplete read or a body above the limit rules out
-replay of that recording.
+`GetBody` supplies a fresh body per attempt. `EncodeRequest` sets it, as does
+`http.NewRequest` for `*bytes.Buffer`, `*bytes.Reader` and `*strings.Reader`.
 
-These rules control whether httpx may replay a request; they do not verify
-the server's behavior. `WithRetryNonIdempotent` and `WithReplaySafe` grant
-permission to replay and provide no deduplication. `WithMaxReplayBytes` bounds recording only;
-it does not limit uploads or bodies replayed through `GetBody`.
+Otherwise retry records bytes as sent. Replay requires a clean `io.EOF` and
+a match for any positive `Content-Length`. A wrapped EOF counts as a read
+error. `WithMaxReplayBytes` (1 MiB) limits only the recording.
 
 Backoff is exponential with jitter above or below the computed delay, capped
 by the maximum wait. A valid `Retry-After` supplies the wait instead;

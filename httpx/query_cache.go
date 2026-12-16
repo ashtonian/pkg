@@ -12,30 +12,24 @@ import (
 	"time"
 )
 
-// QueryCacheStore adds target-wide invalidation to [CacheStore]. SetQuery
-// stores an entry readable by Get(key) and indexes it under target.
-// Delete(target) must atomically remove the GET and every indexed QUERY.
-// DeleteEntry(key) removes only the entry being revalidated, including
-// its index membership. Both keys are opaque. Implementations
-// must bound the index together with the entries, including on eviction.
+// QueryCacheStore stores and indexes each opaque key atomically by target.
+// DeleteEntry removes one key. Delete atomically removes the entire target.
+// Eviction must also remove index entries.
 type QueryCacheStore interface {
 	CacheStore
 	SetQuery(ctx context.Context, target, key string, value *CachedResponse, ttl time.Duration) error
 	DeleteEntry(ctx context.Context, key string) error
 }
 
-// WithQueryCache enables QUERY storage for replayable request bodies up to
-// maxRequestBytes. Zero disables it (the default). The store must implement
-// [QueryCacheStore]. Include all tenant and policy inputs in the partition
-// with [WithCacheIdentityHeaders] before enabling it.
+// WithQueryCache enables QUERY caching up to maxRequestBytes. Zero disables it.
+// Use a [QueryCacheStore] and partition tenant and policy headers with
+// [WithCacheIdentityHeaders].
 func WithQueryCache(maxRequestBytes int64) CacheOption {
 	option := func(t *CacheTransport) { t.maxQueryBytes = maxRequestBytes }
 	return option
 }
 
-// prepareQuery snapshots the actual outgoing bytes. A GetBody function
-// signals a replayable request but its result is not evidence of what the
-// caller supplied in Body. Streams pass straight through.
+// Hash Body itself. GetBody can still point to a previous payload.
 func (t *CacheTransport) prepareQuery(req *http.Request) (*http.Request, []byte, error) {
 	if t.maxQueryBytes == 0 || req.Body == nil || req.Body == http.NoBody || req.GetBody == nil ||
 		req.ContentLength > t.maxQueryBytes || len(req.Trailer) != 0 {
@@ -87,8 +81,7 @@ func (t *CacheTransport) prepareQuery(req *http.Request) (*http.Request, []byte,
 	return out, data, nil
 }
 
-// Length framing distinguishes absent, empty and repeated metadata, even
-// when arbitrary binary content starts with what looks like a header.
+// Length prefixes separate repeated fields from arbitrary body bytes.
 func queryEntryKey(target string, h http.Header, data []byte) string {
 	digest := sha256.New()
 	write := func(value string) {

@@ -85,8 +85,7 @@ func (r *recordingBody) Read(p []byte) (int, error) {
 	if r.done || r.discarded {
 		return n, err
 	}
-	// io.Reader signals a clean end only with EOF itself. A wrapped
-	// EOF is a read failure and the prefix may be a different query.
+	// Only exact io.EOF proves the recording is complete.
 	size := int64(len(r.buf)) + int64(n)
 	readFailed := err != nil && err != io.EOF
 	lengthMismatch := r.length > 0 && (size > r.length || err == io.EOF && size != r.length)
