@@ -5,6 +5,7 @@ package quarry_test
 import (
 	"errors"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/providertest"
@@ -35,7 +37,7 @@ func TestDeclaredRelations_SQL(t *testing.T) {
 }
 
 func relationPlan(t *testing.T, r interface {
-	ParseList(url.Values) (*quarry.ListRequest, error)
+	ParseList(url.Values, ...quarry.ListParseOption) (*quarry.ListRequest, error)
 }, f string, s quarry.Scope) *quarry.ListPlan {
 	t.Helper()
 	req, err := r.ParseList(url.Values{filter.ParamFilter: {f}})
@@ -135,6 +137,8 @@ func TestNewModel_RefusesADeleteRuleItCannotCarryOut(t *testing.T) {
 			"a hard delete removes a Writable many-to-many's pairs"},
 		"set null over a foreign key that holds none": {"commands", quarry.HasMany(commands, "device_id", quarry.OnDelete(quarry.SetNull)),
 			`OnDelete(SetNull) sets foreign key "device_id" of commands to NULL, which string cannot hold`},
+		"set null over the tenant alone": {"commands", quarry.HasMany(commands, "tenant_id", quarry.References("tenant_id"), quarry.OnDelete(quarry.SetNull)),
+			`OnDelete(SetNull) keeps tenant_id, commands's tenant column, and its foreign key (tenant_id) has no other column to set to NULL`},
 		"no rule": {"commands", quarry.HasMany(commands, "device_id", quarry.OnDelete(quarry.DeleteRule(9))), "is no rule: Restrict, Cascade, SetNull or Orphan"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -280,6 +284,136 @@ func TestNewModel_RefusesWhatTheRelationCannotCarry(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := quarry.NewModel(tt.rel)
 			assert.ErrorContains(t, err, tt.want)
+		})
+	}
+}
+
+type pairedSite struct {
+	TenantID string `json:"tenant_id" db:"tenant_id"`
+	ID       string `json:"id"        db:"id"        quarry:"filter,sort"`
+}
+
+// A pair table's column holds one of a pair's parts. One that holds the
+// tenant too may be the owner's key column that is its tenant column and
+// no other, in a declared membership and a tagged one alike; a relation no
+// patch writes is not held to it.
+func TestNewModel_RefusesAPairColumnOfTwoValues(t *testing.T) {
+	sites := quarry.MustDefine[pairedSite]("sites", quarry.PrimaryKey("tenant_id", "id"), quarry.TenantColumn("tenant_id"))
+	tags := quarry.MustDefine[quarrytest.UntenantedTag]("tags")
+	key := []string{"tenant_id", "site_id"}
+	for _, tt := range []struct {
+		name     string
+		junction quarry.Junction
+		want     string
+	}{
+		{"the tenant in the owner's tenant", quarry.Junction{Table: "site_tags", Source: key, Target: []string{"tag_id"}, Tenant: "tenant_id"}, ""},
+		{"the tenant in the owner's id", quarry.Junction{Table: "site_tags", Source: key, Target: []string{"tag_id"}, Tenant: "site_id"},
+			`quarry: sites: relation "tags": pair table site_tags holds both its tenant and the owner's id in site_id, which may differ: give each a column`},
+		{"the tenant in the target's key", quarry.Junction{Table: "site_tags", Source: key, Target: []string{"tag_id"}, Tenant: "tag_id"},
+			`quarry: sites: relation "tags": pair table site_tags holds both its tenant and a key of the related row in tag_id, which may differ: give each a column`},
+		{"both keys in one column", quarry.Junction{Table: "site_tags", Source: key, Target: []string{"site_id"}, Tenant: "tenant_id"},
+			`quarry: sites: relation "tags": pair table site_tags holds both the owner's id and a key of the related row in site_id, which may differ: give each a column`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := quarry.NewModel(quarry.Related(sites, "tags", quarry.ManyToMany(tags, tt.junction)))
+			require.NoError(t, err, "a relation no patch writes")
+			_, err = quarry.NewModel(quarry.Related(sites, "tags", quarry.ManyToMany(tags, tt.junction, quarry.Writable())))
+			if tt.want == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.EqualError(t, err, tt.want)
+		})
+	}
+
+	type tagged struct {
+		TenantID string   `json:"tenant_id" db:"tenant_id"`
+		ID       string   `json:"id"        db:"id"`
+		Labels   []string `json:"labels"    db:"-"         quarry:"patch" relation:"site_labels,tenant_id+site_id,label,tenant_id+id,tenant_id"`
+	}
+	_, err := quarry.Define[tagged]("sites", quarry.PrimaryKey("tenant_id", "id"), quarry.TenantColumn("tenant_id"))
+	require.NoError(t, err)
+	_, err = quarry.Define[tagged]("sites", quarry.PrimaryKey("tenant_id", "id"))
+	require.EqualError(t, err, "quarry: sites: patch path /labels: pair table site_labels holds both its tenant and the owner's tenant_id in tenant_id, which may differ: give each a column")
+}
+
+type nestedSite struct {
+	TenantID string  `json:"tenant_id" db:"tenant_id"`
+	ID       string  `json:"id"        db:"id"        quarry:"filter,sort"`
+	ParentID *string `json:"parent_id" db:"parent_id" quarry:"filter"`
+}
+
+// A key that holds the tenant pairs with columns that name theirs or leave
+// it out, the tenant columns of the two tables then pairing: both are one
+// relation, whose requests name a row within the tenant.
+func TestNewModel_PairsTheTenantOfAKey(t *testing.T) {
+	sites := quarry.MustDefine[nestedSite]("sites", quarry.PrimaryKey("tenant_id", "id"), quarry.TenantColumn("tenant_id"))
+	related := func(t *testing.T, rel quarry.Relation) *filter.FieldSchema {
+		t.Helper()
+		model, err := quarry.NewModel(quarry.Related(sites, "rel", rel))
+		require.NoError(t, err)
+		field := quarry.Of(quarrytest.BindModel(t, model, onPostgres), sites).FilterSchema().Fields["rel"]
+		return field
+	}
+	whole := []string{"tenant_id", "parent_id"}
+	for _, tt := range []struct {
+		name    string
+		spelled []quarry.Relation
+		source  []string
+		target  []string
+		within  string
+		setNull []string
+	}{
+		{name: "has-many", spelled: []quarry.Relation{
+			quarry.HasMany(sites, "parent_id", quarry.OnDelete(quarry.SetNull)),
+			quarry.HasMany(sites, whole, quarry.OnDelete(quarry.SetNull)),
+			quarry.HasMany(sites, "parent_id", quarry.References("tenant_id", "id"), quarry.OnDelete(quarry.SetNull)),
+		}, source: whole, target: []string{"tenant_id", "id"}, within: "tenant_id", setNull: []string{"parent_id"}},
+		{name: "belongs-to", spelled: []quarry.Relation{
+			quarry.BelongsTo(sites, "parent_id"),
+			quarry.BelongsTo(sites, whole),
+			quarry.BelongsTo(sites, "parent_id", quarry.References("tenant_id", "id")),
+		}, source: []string{"tenant_id", "id"}, target: []string{"tenant_id", "id"}, within: "tenant_id"},
+		{name: "many-to-many", spelled: []quarry.Relation{
+			quarry.ManyToMany(sites, quarry.Junction{Table: "links", Source: []string{"from_id"}, Target: []string{"to_id"}, Tenant: "org"}),
+			quarry.ManyToMany(sites, quarry.Junction{Table: "links", Source: []string{"org", "from_id"}, Target: []string{"org", "to_id"}, Tenant: "org"}),
+		}, source: []string{"org", "from_id"}, target: []string{"org", "to_id"}, within: "org"},
+		{name: "a many-to-many of two tenant columns", spelled: []quarry.Relation{
+			quarry.ManyToMany(sites, quarry.Junction{Table: "links", Source: []string{"from_id"}, Target: []string{"to_org", "to_id"}, Tenant: "org"}),
+		}, source: []string{"org", "from_id"}, target: []string{"to_org", "to_id"}, within: "to_org"},
+		{name: "a policy-scoped many-to-many", spelled: []quarry.Relation{
+			quarry.ManyToMany(sites, quarry.Junction{Table: "links", Source: []string{"from_id"}, Target: []string{"org", "to_id"}, Tenant: "org"}, quarry.PolicyScoped()),
+		}, source: []string{"org", "from_id"}, target: []string{"org", "to_id"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			for _, rel := range tt.spelled {
+				field := related(t, rel)
+				assert.Equal(t, tt.source, field.Relation.SourceColumns)
+				assert.Equal(t, tt.target, field.Relation.TargetColumns)
+				assert.Equal(t, tt.within, field.Relation.TargetKeyTenant)
+				assert.Equal(t, tt.setNull, field.Relation.SetNull)
+				compared := slices.Contains(field.AllowedOperators, filter.OpIn)
+				assert.Equal(t, tt.within != "", compared, "a key of one column compares")
+			}
+		})
+	}
+
+	global := quarry.MustDefine[hiddenRegionOwner]("owners")
+	for _, tt := range []struct {
+		name string
+		rel  quarry.ModelRelation
+		want string
+	}{
+		{"a pair table that names no tenant", quarry.Related(global, "sites", quarry.ManyToMany(sites, quarry.Through("owner_sites", "owner_id", "site_id"))),
+			`quarry: owners: relation "sites": pair table owner_sites's target (site_id) pairs by position with sites's key (tenant_id, id), so it names as many columns; only a pair table that names its tenant column (Junction.Tenant) leaves tenant_id out`},
+		{"an owner of no tenant", quarry.Related(global, "site", quarry.BelongsTo(sites, "device_id")),
+			`quarry: owners: relation "site": foreign key (device_id) pairs by position with sites's key (tenant_id, id), so it names as many columns`},
+		{"a target its policy decides", quarry.Related(sites, "links", quarry.ManyToMany(sites, quarry.Junction{Table: "links", Source: []string{"from_id"}, Target: []string{"to_id"}, Tenant: "org"}, quarry.PolicyScoped())),
+			`quarry: sites: relation "links": pair table links's target (to_id) pairs by position with sites's key (tenant_id, id), so it names as many columns`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := quarry.NewModel(tt.rel)
+			require.EqualError(t, err, tt.want)
 		})
 	}
 }
@@ -604,9 +738,9 @@ func TestRelated_CompositeTargetField(t *testing.T) {
 	reg := quarry.NewSchemaRegistry()
 	require.NoError(t, quarry.RegisterResource(reg, tags))
 	field := reg.SchemaFor("cr_tags").Filter.Fields["stock"]
-	assert.Equal(t, core.FieldTypeArray, field.DataType)
-	assert.Subset(t, field.Operators, []filter.FilterOperator{filter.OpNull, filter.OpNotNull, filter.OpSome, filter.OpNone})
-	for _, op := range []filter.FilterOperator{filter.OpEq, filter.OpNe, filter.OpIn, filter.OpNin} {
+	assert.Equal(t, "array", field.DataType)
+	assert.Subset(t, field.Operators, []string{"null", "not_null", "some", "none"})
+	for _, op := range []string{"eq", "ne", "in", "nin"} {
 		assert.NotContains(t, field.Operators, op)
 	}
 }
@@ -634,7 +768,7 @@ func TestRelated_CompositeMembership(t *testing.T) {
 	path := reg.SchemaFor("cr_tags").Patch.Paths["/stock"]
 	require.NotNil(t, path)
 	assert.True(t, path.Relation)
-	assert.Equal(t, []*quarry.RelationKeyResponse{{DataType: core.FieldTypeInt, NumberKind: "int64"}, {DataType: core.FieldTypeString}}, path.Key)
+	assert.Equal(t, []client.RelationKeySchema{{DataType: "int", NumberKind: "int64"}, {DataType: "string"}}, path.Key)
 }
 
 type crPairTag struct {
@@ -677,12 +811,12 @@ func TestRelationTag_CompositeTarget(t *testing.T) {
 	require.NoError(t, quarry.RegisterResource(reg, tags))
 	schema := reg.SchemaFor("cr_tags")
 	field := schema.Filter.Fields["stock"]
-	assert.Equal(t, core.FieldTypeArray, field.DataType)
-	assert.ElementsMatch(t, []filter.FilterOperator{filter.OpNull, filter.OpNotNull, filter.OpExists}, field.Operators)
+	assert.Equal(t, "array", field.DataType)
+	assert.ElementsMatch(t, []string{"null", "not_null", "exists"}, field.Operators)
 	path := schema.Patch.Paths["/stock"]
 	require.NotNil(t, path)
 	assert.True(t, path.Relation)
-	assert.Equal(t, []*quarry.RelationKeyResponse{{DataType: core.FieldTypeInt, NumberKind: "int64", Wire: core.WireString}, {DataType: core.FieldTypeString}}, path.Key)
+	assert.Equal(t, []client.RelationKeySchema{{DataType: "int", NumberKind: "int64", Wire: "string"}, {DataType: "string"}}, path.Key)
 }
 
 // A tagged field whose target key has several columns refuses an element

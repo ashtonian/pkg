@@ -4,6 +4,7 @@ package filter_test
 
 import (
 	"encoding/json"
+	"maps"
 	"net/url"
 	"testing"
 	"time"
@@ -123,10 +124,54 @@ func TestRequestFields_SystemFields(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// Every column of a composite key is a request field, the tenant too when
-// it is one; a field of the key's name shadows the system field.
+// The tenant column of a key is a request field only where a field
+// declares it; a policy and a keyset resolve it either way.
+func TestRequestFields_TenantInTheKey(t *testing.T) {
+	schema := paritySchema(t)
+	schema.PrimaryKey = []string{"tenant_id", "id"}
+	schema.TenantColumn = "tenant_id"
+	_, ok := schema.RequestField("tenant_id")
+	assert.False(t, ok)
+	for name := range schema.RequestFields() {
+		assert.NotEqual(t, "tenant_id", name)
+	}
+	_, ok = schema.RequestField("id")
+	assert.True(t, ok)
+	policed, ok, err := schema.PolicyField("tenant_id")
+	require.NoError(t, err)
+	assert.True(t, ok)
+	assert.Same(t, schema.SystemFields["tenant_id"], policed)
+
+	tagged := &filter.FieldSchema{ExternalName: "tenant_id", Column: "tenant_id", DataType: core.FieldTypeString, AllowedOperators: []filter.FilterOperator{filter.OpEq}}
+	schema.Fields["tenant_id"] = tagged
+	f, ok := schema.RequestField("tenant_id")
+	require.True(t, ok)
+	assert.Same(t, tagged, f)
+}
+
+// A tenant column that is the whole key is the rows' only name, so a request
+// names it, in both grammars, and the schema document lists it.
+func TestRequestFields_TenantIsTheKey(t *testing.T) {
+	schema := paritySchema(t)
+	schema.PrimaryKey = []string{"tenant_id"}
+	schema.TenantColumn = "tenant_id"
+	f, ok := schema.RequestField("tenant_id")
+	require.True(t, ok)
+	assert.Same(t, schema.SystemFields["tenant_id"], f)
+	listed := maps.Collect(schema.RequestFields())
+	assert.Same(t, f, listed["tenant_id"])
+	_, err := filter.NewFilterParser(schema, nil).Parse(`{"tenant_id":"t1"}`)
+	require.NoError(t, err)
+	_, err = queryParams(t, schema).Parse(url.Values{"tenant_id": {"t1"}})
+	require.NoError(t, err)
+}
+
+// Every column of a composite key is a request field, one of a schema
+// that names no tenant column too; a field of the key's name shadows the
+// system field.
 func TestRequestFields_CompositeKey(t *testing.T) {
 	schema := paritySchema(t)
+	schema.TenantColumn = ""
 	schema.PrimaryKey = []string{"tenant_id", "id", "status"}
 	for _, name := range []string{"tenant_id", "id"} {
 		f, ok := schema.RequestField(name)

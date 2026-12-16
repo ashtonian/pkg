@@ -511,18 +511,17 @@ func (r *resourceCore) judgeHeld(held []heldMember, targets rowSlice) error {
 
 // judgeRow is judgeHeld of one row.
 func (r *resourceCore) judgeRow(held []heldMember, row reflect.Value) error {
-	codec := r.cfg.GetCodec()
 	for _, m := range held {
 		stored, err := r.columnValue(row, m.column)
 		if err != nil {
 			return err
 		}
-		storedJSON, err := codec.Encode(stored)
+		storedJSON, err := json.Marshal(stored)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: member %s: stored value: %w", r.table, m.name, err)
 			return err
 		}
-		sentJSON, err := codec.Encode(m.value)
+		sentJSON, err := json.Marshal(m.value)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: member %s: %w", r.table, m.name, err)
 			return err

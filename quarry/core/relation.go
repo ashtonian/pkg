@@ -100,6 +100,14 @@ type RelationSchema struct {
 	SourceTypes []TypeInfo
 	TargetTypes []TypeInfo
 
+	// TargetKeyTenant is the one of TargetColumns that holds the related
+	// row's tenant where the relation reads the scope's tenant alone, which
+	// then names it: requests and responses name a related row by the other
+	// columns (NamedKey). Every statement still correlates, groups and
+	// orders by the whole key, so rows of two tenants that share the named
+	// part stay apart. Empty where the whole key names a row.
+	TargetKeyTenant string
+
 	// TenantColumn names a tenant-scope column on the junction (typically
 	// "tenant_id"). When non-empty, every junction statement quarry emits —
 	// filter, facet, include and relation patch — binds it to the caller's
@@ -133,6 +141,12 @@ type RelationSchema struct {
 	// rule; OnDeleteDeclared reports one the relation declares.
 	OnDelete         DeleteRule
 	OnDeleteDeclared bool
+
+	// SetNull are the ones of SourceColumns a DeleteSetNull rule may set to
+	// NULL: those that can hold it, but the related row's tenant column. A
+	// foreign key that clears another does not carry the rule out. Empty for
+	// any other rule.
+	SetNull []string
 
 	// Unenforced reports a belongs-to whose schema holds no foreign key of
 	// it (quarry.Unenforced), so a row may name no target row. Inverse
@@ -168,8 +182,22 @@ func (r *RelationSchema) Clone() *RelationSchema {
 	out.TargetKeys = slices.Clone(r.TargetKeys)
 	out.SourceTypes = slices.Clone(r.SourceTypes)
 	out.TargetTypes = slices.Clone(r.TargetTypes)
+	out.SetNull = slices.Clone(r.SetNull)
 	relationSchema := &out
 	return relationSchema
+}
+
+// NamedKey are the positions in TargetColumns of the columns requests and
+// responses name a related row by: all of them but TargetKeyTenant's.
+func (r *RelationSchema) NamedKey() []int {
+	named := make([]int, 0, len(r.TargetColumns))
+	for i, c := range r.TargetColumns {
+		if r.TargetKeyTenant != "" && c == r.TargetKeyTenant {
+			continue
+		}
+		named = append(named, i)
+	}
+	return named
 }
 
 // RelatedTable is the table whose rows a relation's nested predicates test:
@@ -184,10 +212,12 @@ func (r *RelationSchema) RelatedTable() string {
 // Check refuses a relation whose column lists cannot pair: no source or
 // target column, a source list of another length than the owner key, a
 // target key of another length than the target columns, a list naming a
-// column twice, or a name that is no SQL identifier; and one whose key
-// columns are not each typed by a scalar (SourceTypes, TargetTypes). Every
-// statement builder checks a relation before writing it, since the names
-// reach SQL verbatim and the types decide how it compares the columns.
+// column twice, a name that is no SQL identifier, or a TargetKeyTenant that
+// is no tenant column of the key or leaves nothing to name a row by; and
+// one whose key columns are not each typed by a scalar (SourceTypes,
+// TargetTypes). Every statement builder checks a relation before writing
+// it, since the names reach SQL verbatim and the types decide how it
+// compares the columns.
 func (r *RelationSchema) Check() error {
 	err := r.checkColumns()
 	if err != nil {
@@ -247,6 +277,64 @@ func (r *RelationSchema) checkColumns() error {
 		err := fmt.Errorf("relation %s: target columns (%s) do not pair with %s's key (%s)",
 			r.JoinTable, strings.Join(r.TargetColumns, ", "), r.TargetTable, strings.Join(r.TargetKeys, ", "))
 		return err
+	}
+	err := r.checkTargetKeyTenant()
+	return err
+}
+
+// checkTargetKeyTenant refuses a TargetKeyTenant that does not hold the
+// tenant a statement holds the related rows to, so no key is named without
+// a column the scope leaves open, and one that is the whole key.
+func (r *RelationSchema) checkTargetKeyTenant() error {
+	if r.TargetKeyTenant == "" {
+		return nil
+	}
+	i := slices.Index(r.TargetColumns, r.TargetKeyTenant)
+	tenant := i >= 0 && r.TargetKeyTenant == r.TenantColumn
+	if r.TargetTable != "" {
+		tenant = i >= 0 && r.TargetTenant != "" && r.TargetKeys[i] == r.TargetTenant
+	}
+	if !tenant {
+		err := fmt.Errorf("relation %s: target key tenant %q is not the tenant column of the target key (%s)", r.JoinTable, r.TargetKeyTenant, strings.Join(r.TargetColumns, ", "))
+		return err
+	}
+	if len(r.TargetColumns) == 1 {
+		err := fmt.Errorf("relation %s: target key tenant %q is the whole target key", r.JoinTable, r.TargetKeyTenant)
+		return err
+	}
+	return nil
+}
+
+// CheckPairs refuses a pair table whose pairs no insert can write: one that
+// names a column for two of a pair's parts, the owner's key, the related
+// row's key and the tenant, which then may hold two values. The tenant
+// alone may share its column with a key, and both keys theirs: with the
+// owner's where that is the owner's tenant column, ownerTenant, and with
+// the target's where that is TargetTenant, each the tenant the pair is
+// written for.
+func (r *RelationSchema) CheckPairs(ownerTenant string) error {
+	owner := r.OwnerColumns()
+	targetsTenant := func(i int) bool {
+		tenant := r.TargetTable != "" && r.TargetTenant != "" && r.TargetKeys[i] == r.TargetTenant
+		return tenant
+	}
+	for i, c := range r.SourceColumns {
+		ownersTenant := ownerTenant != "" && owner[i] == ownerTenant
+		if c == r.TenantColumn && !ownersTenant {
+			err := fmt.Errorf("pair table %s holds both its tenant and the owner's %s in %s, which may differ: give each a column", r.JoinTable, owner[i], c)
+			return err
+		}
+		target := slices.Index(r.TargetColumns, c)
+		if target >= 0 && (!ownersTenant || !targetsTenant(target)) {
+			err := fmt.Errorf("pair table %s holds both the owner's %s and a key of the related row in %s, which may differ: give each a column", r.JoinTable, owner[i], c)
+			return err
+		}
+	}
+	for i, c := range r.TargetColumns {
+		if c == r.TenantColumn && !targetsTenant(i) {
+			err := fmt.Errorf("pair table %s holds both its tenant and a key of the related row in %s, which may differ: give each a column", r.JoinTable, c)
+			return err
+		}
 	}
 	return nil
 }

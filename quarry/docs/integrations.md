@@ -85,7 +85,7 @@ A failed statement is a `*quarry.StatementError` naming the resource's table and
 
 1. Read the request into `exchange.Request`: the method, the collection's path as the client spelled it, each path parameter unescaped on its own, the query through `exchange.ParseQuery` (refused whole as E2067, never partly dropped), the header fields, and the body, read to one byte past `Route.BodyLimit` so the route refuses a longer one, as JSON text with its JSON media type; an empty body keeps the media type its request names, so the route refuses it as that type rather than 415 E2123 ([body media types](http-errors.md#body-media-types)). Send a 415's `ResponseHeader.Accepted` as `All` yields it, with the types your encodings read as the route's added to `Media`.
 2. Call `route.Serve`. An answer with no error is sent; an error with no answer is the application's to answer (its scope function's 401 or 403); an answer and an error is a server failure the route answered without disclosing it, to send and report.
-3. Send the `exchange.Response`: the contract's header fields (`ResponseHeader.All()`), then the status, then the body as `encoding/json` writes it, or as it is for `exchange.JSONText`.
+3. Send the `exchange.Response`: the contract's header fields (`ResponseHeader.All()`), then the status, then the body as `encoding/json` writes it, or as it is for `exchange.JSONText`. A binding that offers several encodings picks the one `Accept` prefers with `exchange.Negotiate`. Another encoder of the same JSON is the binding's to offer, as `quarryhttp.WithJSONEncoder` is ([another JSON encoder](../quarryhttp/README.md#another-json-encoder)).
 
 `exchangetest.Check` replays the recorded exchanges of `testdata/sdk_wire.json` through the binding and compares each status, contract header field and decoded body with the recording; `exchangetest.Router` is the reference binding with no HTTP stack, and `exchangetest.Handler` adapts any `net/http` handler for it ([exchangetest](../exchange/exchangetest/README.md)).
 
@@ -174,7 +174,7 @@ q, err := client.ListParams[Product]{
 }.Values()
 ```
 
-A handle builds conditions of its row, `client.Cond[Product]`; a relation's `Some` and `None` take conditions of its target's row (`Tag`), and an array's take conditions on its element. quarry's root package names the same types through type aliases (`quarry.Cond`, `quarry.Field`, `quarry.And` and the rest), so server code that builds a condition builds the value the Go client sends; a to-many relation's handle and a JSON Patch operation keep their `client` names there (`client.Relation`, `client.Operation`), since `quarry.Relation` is a declared relation and `quarry.Operation` a request's kind.
+A handle builds conditions of its row, `client.Cond[Product]`; a relation's `Some` and `None` take conditions of its target's row (`Tag`), and an array's take conditions on its element. Server code builds its conditions with the same types, such as those `Resource.Query` takes, so it builds the value the Go client sends.
 
 Patches are a struct of `client.Nullable` members with the `omitzero` option (a merge patch), or a `[]client.Operation` (a JSON Patch, which also adds and removes relation members). The client sends only what the grammar can express and leaves every other check to the server; its tests hold it to the same filter and patch corpora as the TypeScript SDK.
 

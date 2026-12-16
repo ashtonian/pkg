@@ -1,6 +1,7 @@
 package quarry
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/ashtonian/pkg/quarry/core"
@@ -8,11 +9,55 @@ import (
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
-// ResourceOption configures New.
+// ResourceOption configures New. An option that sets one value, such as
+// TenantColumn, PageSize or WriteLimits, is given once: Define refuses a
+// second, the same value included, naming both, so no option silently
+// replaces another. The key sources (ClientKeys and the rest) set one value
+// between them, and so do the search modes. Options that each add to a list
+// (ReadColumns, QueryOnlyColumns, ColumnType, ReadExpr, AcceptParams,
+// ParserOptions, CustomizeSchemas, Unique, LiveUnique and the defaults)
+// accumulate.
 type ResourceOption func(*resourceConfig)
 
+// singleValues are the values a declaration's options have set that each
+// take one option, so a second is refused rather than replacing the first.
+type singleValues struct {
+	// setBy is the option that set each value, as its call is written.
+	setBy map[string]string
+	// repeated refuses the first value set twice; nil for none.
+	repeated error
+}
+
+// set records that option, as its call is written, sets value.
+func (s *singleValues) set(value, option string) {
+	first, again := s.setBy[value]
+	if !again {
+		if s.setBy == nil {
+			s.setBy = map[string]string{}
+		}
+		s.setBy[value] = option
+		return
+	}
+	if s.repeated == nil {
+		s.repeated = fmt.Errorf("%s and %s both set %s, which is declared once", first, option, value)
+	}
+}
+
+// The values more than one option sets, and the one the catalog check reads
+// back.
+const (
+	valueKey        = "the key"
+	valueKeySource  = "the key source"
+	valueSearchMode = "the search mode"
+)
+
 type resourceConfig struct {
-	pk              []string
+	singleValues
+
+	pk []string
+	// keyUnverified is UnverifiedKey: the key is not held to the table's
+	// unique constraints, and the resource only reads.
+	keyUnverified   bool
 	tenant, deleted string
 	// global is Global: the rows belong to no tenant.
 	global            bool
@@ -57,15 +102,18 @@ type columnType struct {
 
 // PrimaryKey names the key's columns, in key order; the default is
 // core.DefaultPrimaryKey ("id") alone. The columns must be unique together
-// among the table's rows, as a primary key or a unique constraint over
-// exactly them makes them: every list ends its keyset with them, so pages
+// among the table's rows: every list ends its keyset with them, so pages
 // are stable over a non-unique sort, and an update by key (ByID, ByKey)
 // reaches the rows holding the key. Columns two rows share page one of the
-// rows out of every list and let an update by key change both. A key may
-// include the tenant column, as (tenant_id, sku) does. New refuses
-// no column, a column listed twice, and a column that is not one of T's,
-// is computed (ReadExpr), is not read (ReadColumns) or is the soft-delete
-// column.
+// rows out of every list and let an update by key change both, so
+// Provider.Check, or the resource's first request, refuses a key the schema
+// does not hold unique, with a *DeclarationError naming the unique indexes
+// it found: the key must hold every column of the table's primary key, or
+// of a unique constraint over every row whose columns are all NOT NULL
+// (UnverifiedKey for a resource that only reads). A key may include the
+// tenant column, as (tenant_id, sku) does. New refuses no column, a column
+// listed twice, and a column that is not one of T's, is computed
+// (ReadExpr), is not read (ReadColumns) or is the soft-delete column.
 //
 // A key of several columns is a Key of a value per column (ByKey, ByKeys,
 // Resource.Key), and a relation to or from the resource pairs a column
@@ -80,8 +128,29 @@ type columnType struct {
 // interval none the backends share (core.ErrIntervalKey): New
 // refuses either as a key column.
 func PrimaryKey(columns ...string) ResourceOption {
-	primaryKey := func(c *resourceConfig) { c.pk = slices.Clone(columns) }
+	primaryKey := func(c *resourceConfig) {
+		c.set(valueKey, "PrimaryKey("+quotedList(columns)+")")
+		c.pk = slices.Clone(columns)
+	}
 	return primaryKey
+}
+
+// UnverifiedKey declares that the schema does not hold the resource's key
+// unique, so Provider.Check does not ask it to, as it does of any other key
+// (PrimaryKey): a view, a materialized view or a table without a unique
+// constraint over the key. The resource only reads: it serves list, facets
+// and get (Operations), Define refuses Operations naming another, and
+// every write is refused before any statement with ErrKeyUnverified.
+// The declaration makes the key no more unique than the rows are: a list
+// whose page ends between two rows of one key skips the rest of them, and a
+// get of a key several rows have is ErrKeyRepeated. No relation to it is
+// Expandable, since an expansion names each related row by its key.
+func UnverifiedKey() ResourceOption {
+	unverifiedKey := func(c *resourceConfig) {
+		c.set("the key's verification", "UnverifiedKey()")
+		c.keyUnverified = true
+	}
+	return unverifiedKey
 }
 
 // TenantColumn names the column that holds a row's tenant. Every list is then
@@ -91,8 +160,11 @@ func PrimaryKey(columns ...string) ResourceOption {
 // normalized to it, and to every tenant column the resource's relations
 // reach (Model).
 func TenantColumn(column string) ResourceOption {
-	resourceOption := func(c *resourceConfig) { c.tenant = column }
-	return resourceOption
+	tenantColumn := func(c *resourceConfig) {
+		c.set("the tenant column", fmt.Sprintf("TenantColumn(%q)", column))
+		c.tenant = column
+	}
+	return tenantColumn
 }
 
 // Global declares that the resource's rows belong to no tenant, such as a
@@ -102,7 +174,10 @@ func TenantColumn(column string) ResourceOption {
 // tenant (ErrTenantUnbound), so a TenantColumn left out never drops the
 // scope's tenant silently. Define refuses Global with TenantColumn.
 func Global() ResourceOption {
-	global := func(c *resourceConfig) { c.global = true }
+	global := func(c *resourceConfig) {
+		c.set("the global tenancy", "Global()")
+		c.global = true
+	}
 	return global
 }
 
@@ -117,14 +192,20 @@ func Global() ResourceOption {
 // them; Delete soft-deletes rows unless Hard, and Restore brings them
 // back.
 func DeletedColumn(column string) ResourceOption {
-	deletedColumn := func(c *resourceConfig) { c.deleted = column }
+	deletedColumn := func(c *resourceConfig) {
+		c.set("the deleted column", fmt.Sprintf("DeletedColumn(%q)", column))
+		c.deleted = column
+	}
 	return deletedColumn
 }
 
 // PageSize sets the page size a list request gets when it names none, and the
 // largest it may name; default 50 and 1000.
 func PageSize(def, max int) ResourceOption {
-	pageSize := func(c *resourceConfig) { c.pageSize, c.maxPage = def, max }
+	pageSize := func(c *resourceConfig) {
+		c.set("the page sizes", fmt.Sprintf("PageSize(%d, %d)", def, max))
+		c.pageSize, c.maxPage = def, max
+	}
 	return pageSize
 }
 
@@ -141,7 +222,10 @@ const DefaultEstimateThreshold = 10_000
 // every other provider counts an estimated total exactly. ExactBelow
 // overrides it for one list.
 func EstimateThreshold(n int64) ResourceOption {
-	estimateThreshold := func(c *resourceConfig) { c.estimateThreshold = n }
+	estimateThreshold := func(c *resourceConfig) {
+		c.set("the estimate threshold", fmt.Sprintf("EstimateThreshold(%d)", n))
+		c.estimateThreshold = n
+	}
 	return estimateThreshold
 }
 
@@ -154,7 +238,10 @@ func EstimateThreshold(n int64) ResourceOption {
 // request a parser of the resource reads, Query's included; a count the
 // server asks for itself (Count of a nil request) is exact.
 func EstimatedTotalsOnly() ResourceOption {
-	estimatedTotalsOnly := func(c *resourceConfig) { c.estimatedTotalsOnly = true }
+	estimatedTotalsOnly := func(c *resourceConfig) {
+		c.set("the totals a request may ask for", "EstimatedTotalsOnly()")
+		c.estimatedTotalsOnly = true
+	}
 	return estimatedTotalsOnly
 }
 
@@ -169,7 +256,10 @@ func EstimatedTotalsOnly() ResourceOption {
 // Count's of a parsed request included; Count of a nil request counts every
 // row, and Count's UpTo replaces it for one count.
 func TotalsUpTo(n int64) ResourceOption {
-	totalsUpTo := func(c *resourceConfig) { c.totalsUpTo = &n }
+	totalsUpTo := func(c *resourceConfig) {
+		c.set("the bound of a total's count", fmt.Sprintf("TotalsUpTo(%d)", n))
+		c.totalsUpTo = &n
+	}
 	return totalsUpTo
 }
 
@@ -186,7 +276,10 @@ const DefaultMaxExpandRows = 500
 // to carry one row an owner (page_size above n over the relations
 // expanded) is E2067.
 func MaxExpandRows(n int) ResourceOption {
-	maxExpandRows := func(c *resourceConfig) { c.maxExpandRows = n }
+	maxExpandRows := func(c *resourceConfig) {
+		c.set("the most rows a page expands", fmt.Sprintf("MaxExpandRows(%d)", n))
+		c.maxExpandRows = n
+	}
 	return maxExpandRows
 }
 
@@ -255,7 +348,10 @@ func AcceptParams(names ...string) ResourceOption {
 // trigram index (`USING gin (<column> gin_trgm_ops)`) serves it. New
 // refuses it on a resource with no search fields.
 func SearchSubstring() ResourceOption {
-	searchSubstring := func(c *resourceConfig) { c.search = &searchMode{} }
+	searchSubstring := func(c *resourceConfig) {
+		c.set(valueSearchMode, "SearchSubstring()")
+		c.search = &searchMode{}
+	}
 	return searchSubstring
 }
 
@@ -266,7 +362,10 @@ func SearchSubstring() ResourceOption {
 // (ErrUnsupported), on a resource with no search fields, and for a
 // lang that is no (schema-qualified) identifier.
 func SearchLanguage(lang string) ResourceOption {
-	searchLanguage := func(c *resourceConfig) { c.search = &searchMode{language: lang} }
+	searchLanguage := func(c *resourceConfig) {
+		c.set(valueSearchMode, fmt.Sprintf("SearchLanguage(%q)", lang))
+		c.search = &searchMode{language: lang}
+	}
 	return searchLanguage
 }
 

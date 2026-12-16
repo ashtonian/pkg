@@ -3,7 +3,6 @@ package quarrygen
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"go/format"
 	"go/scanner"
@@ -26,7 +25,7 @@ import (
 
 // Definition supplies the application's Go row type and public schema.
 type Definition interface {
-	Schema() *quarry.SchemaResponse
+	Schema() *client.Schema
 	RowType() reflect.Type
 }
 
@@ -106,24 +105,15 @@ func (o Options) WriteModel(dir string, graph *quarry.Model, selected ...quarry.
 	return err
 }
 
-func schemaModel(doc *quarry.SchemaResponse, def interface{ RowType() reflect.Type }) (model, error) {
-	if doc == nil {
+func schemaModel(schema *client.Schema, def interface{ RowType() reflect.Type }) (model, error) {
+	if schema == nil {
 		err := fmt.Errorf("quarrygen: definition has no schema")
-		return model{}, err
-	}
-	data, err := json.Marshal(doc)
-	if err != nil {
-		return model{}, err
-	}
-	var schema client.Schema
-	err = json.Unmarshal(data, &schema)
-	if err != nil {
 		return model{}, err
 	}
 	row := def.RowType()
 	text := gowalker.TypeText(row)
 	if !namedRow(row) {
-		err = fmt.Errorf("quarrygen: %s needs a named struct row, got %s", schema.Resource, text)
+		err := fmt.Errorf("quarrygen: %s needs a named struct row, got %s", schema.Resource, text)
 		return model{}, err
 	}
 	pkg, _, _ := strings.Cut(text, ".")
@@ -134,7 +124,7 @@ func schemaModel(doc *quarry.SchemaResponse, def interface{ RowType() reflect.Ty
 	if mapped {
 		fields = source.StructFields
 	}
-	m := model{schema: schema, pkg: pkg, path: row.PkgPath(), name: row.Name(), typ: row, fields: fields}
+	m := model{schema: *schema, pkg: pkg, path: row.PkgPath(), name: row.Name(), typ: row, fields: fields}
 	return m, nil
 }
 

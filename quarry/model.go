@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 )
@@ -197,7 +198,7 @@ func (m *Model) Definitions() []AnyDefinition {
 // m serves it, relation fields and revision included: what a tool reads of
 // a member with no provider. It is nil for a definition m does not hold.
 // Changing it changes nothing m declares.
-func (m *Model) Schema(def AnyDefinition) *SchemaResponse {
+func (m *Model) Schema(def AnyDefinition) *client.Schema {
 	d := declarationOf(def)
 	member, ok := m.byDecl[d]
 	if !ok {

@@ -643,6 +643,26 @@ type RelationScope struct {
 	Now time.Time
 }
 
+// KeyText is the text an include, a facet or an expansion read under s names
+// the row of rel's target with key, a value per target column, by: the key
+// without its tenant column where s binds one tenant
+// (core.RelationSchema.TargetKeyTenant), and the whole key where the rows
+// read may be of several tenants, two of which may share the rest.
+func (s RelationScope) KeyText(rel *core.RelationSchema, key core.Key) (string, error) {
+	if len(key) != len(rel.TargetColumns) {
+		err := fmt.Errorf("filter: relation %s: key of %d values for %d target columns", rel.JoinTable, len(key), len(rel.TargetColumns))
+		return "", err
+	}
+	shown := shownKey(rel, s.tenancy())
+	named := make(core.Key, len(shown))
+	types := make([]core.TypeInfo, len(shown))
+	for i, at := range shown {
+		named[i], types[i] = key[at], rel.TargetTypes[at]
+	}
+	text, err := core.KeyTextOf(types, named)
+	return text, err
+}
+
 // tenancy is s's hold on tenant-scoped relations.
 func (s RelationScope) tenancy() relationScope {
 	tenancy := relationScope{tenant: s.Tenant, unscoped: s.Unscoped, row: rowTenant{column: s.RowTenant}}
@@ -763,6 +783,31 @@ func (sc relationScope) clause(d Dialect, table, column, alias string, typ core.
 func (sc relationScope) bindsTenant() bool {
 	binds := namesTenant(sc.tenant)
 	return binds
+}
+
+// shownKey are the positions in rel's target columns of the columns a
+// statement held to sc names a related row by: the key requests name it by
+// (core.RelationSchema.NamedKey) where sc binds one tenant, and the whole
+// key where the rows read may be of several, whose named keys may repeat.
+func shownKey(rel *core.RelationSchema, sc relationScope) []int {
+	if sc.bindsTenant() && !sc.unscoped {
+		named := rel.NamedKey()
+		return named
+	}
+	whole := make([]int, len(rel.TargetColumns))
+	for i := range whole {
+		whole[i] = i
+	}
+	return whole
+}
+
+// at are the values at positions.
+func at(values []string, positions []int) []string {
+	out := make([]string, len(positions))
+	for i, p := range positions {
+		out[i] = values[p]
+	}
+	return out
 }
 
 // tenantMissing is ErrRelationTenantRequired for a relation table whose

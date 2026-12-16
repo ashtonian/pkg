@@ -15,12 +15,10 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/jsonkeys"
 )
 
-// checkJSONMembers rejects members of data, a value the codec encoded, that a
+// checkJSONMembers rejects members of data, a value encoded as JSON, that a
 // decode into t would silently discard, inside typed maps, arrays and
-// embedded structs too. The check decodes with encoding/json because the
-// Codec interface has no mode that refuses an unknown member, and the patch
-// schema names members by encoding/json's rules; the codec still does the
-// decode that keeps the value. Custom JSON decoders own their input contract.
+// embedded structs too. A type with its own UnmarshalJSON owns what it
+// reads.
 func checkJSONMembers(t reflect.Type, data []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
@@ -33,13 +31,13 @@ func checkJSONMembers(t reflect.Type, data []byte) error {
 	return nil
 }
 
-func normalizeMergeValue(ps *PathSchema, op PatchOp, v any, codec core.Codec) (any, error) {
+func normalizeMergeValue(ps *PathSchema, op PatchOp, v any) (any, error) {
 	obj, object := v.(map[string]any)
 	if !object || ps.GoType == nil || ps.Relation != nil {
-		mergeValue, err := normalizeOpValue(ps, op, v, 1, codec)
+		mergeValue, err := normalizeOpValue(ps, op, v, 1)
 		return mergeValue, err
 	}
-	mergeValue, err := normalizeTypedMerge(ps.GoType, obj, codec, true, ps.SQLType.IsJSON())
+	mergeValue, err := normalizeTypedMerge(ps.GoType, obj, true, ps.SQLType.IsJSON())
 	return mergeValue, err
 }
 
@@ -48,7 +46,7 @@ func normalizeMergeValue(ps *PathSchema, op PatchOp, v any, codec core.Codec) (a
 // present means the existing canonical document necessarily contains this object.
 // Nullable objects and map entries can be absent, so their patch must also be a
 // complete canonical value when applied to an empty object.
-func normalizeTypedMerge(t reflect.Type, obj map[string]any, codec core.Codec, present, declared bool) (any, error) {
+func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared bool) (any, error) {
 	for t.Kind() == reflect.Pointer {
 		present = false
 		t = t.Elem()
@@ -91,7 +89,7 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, codec core.Codec, p
 				out[canonical] = nil // map members can actually disappear
 				continue
 			}
-			n, err := normalizeMergeMember(t.Elem(), value, codec, false, declared)
+			n, err := normalizeMergeMember(t.Elem(), value, false, declared)
 			if err != nil {
 				err = fmt.Errorf("member %q: %w", name, err)
 				return nil, err
@@ -105,7 +103,7 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, codec core.Codec, p
 			return nil, err
 		}
 		// Decode once to check the entire input, including unknown nested fields.
-		canonical, err := normalizeMergeReplacement(t, obj, codec, declared)
+		canonical, err := normalizeMergeReplacement(t, obj, declared)
 		if err != nil {
 			return nil, err
 		}
@@ -147,11 +145,11 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, codec core.Codec, p
 					err = fmt.Errorf("JSON member %q may become empty and omitted; use JSON Patch replace", name)
 					return nil, err
 				}
-				n, err = normalizeMergeMember(field.Type(), value, codec, present && !fieldOmits(field), declared)
+				n, err = normalizeMergeMember(field.Type(), value, present && !fieldOmits(field), declared)
 			} else {
 				_, array := core.AnySlice(value)
 				if array && !declared {
-					_, err = normalizeTyped(field.Type(), value, codec)
+					_, err = normalizeTyped(field.Type(), value)
 				}
 			}
 			if err == nil && declared {
@@ -532,7 +530,7 @@ func jsonFieldOmitted(field *core.Field, value reflect.Value) bool {
 
 func missingJSONMember(field *core.Field, value reflect.Value) (any, bool, error) {
 	// The stdlib owns ,string and custom-method/addressability rules. Encoding
-	// this missing zero field cannot replay a supplied custom value's codec.
+	// this missing zero field cannot replay a supplied custom value's encoding.
 	wrapper := reflect.New(reflect.StructOf([]reflect.StructField{{
 		Name: "Value", Type: field.Type(), Tag: reflect.StructTag("json:" + strconv.Quote("value,"+field.Tags().FieldNameOptions)),
 	}})).Elem()
@@ -554,25 +552,25 @@ func missingJSONMember(field *core.Field, value reflect.Value) (any, bool, error
 	return member, present, nil
 }
 
-func normalizeMergeMember(t reflect.Type, value any, codec core.Codec, present, declared bool) (any, error) {
+func normalizeMergeMember(t reflect.Type, value any, present, declared bool) (any, error) {
 	obj, ok := value.(map[string]any)
 	if ok {
-		mergeMember, err := normalizeTypedMerge(t, obj, codec, present, declared)
+		mergeMember, err := normalizeTypedMerge(t, obj, present, declared)
 		return mergeMember, err
 	}
-	normalized, err := normalizeMergeReplacement(t, value, codec, declared)
+	normalized, err := normalizeMergeReplacement(t, value, declared)
 	if err == nil && declared {
 		err = rejectCustomObjectMerge(t, value, normalized)
 	}
 	return normalized, err
 }
 
-func normalizeMergeReplacement(t reflect.Type, value any, codec core.Codec, declared bool) (any, error) {
+func normalizeMergeReplacement(t reflect.Type, value any, declared bool) (any, error) {
 	if declared {
 		mergeReplacement, err := normalizeDeclaredJSON(t, value)
 		return mergeReplacement, err
 	}
-	mergeReplacement, err := normalizeTyped(t, value, codec)
+	mergeReplacement, err := normalizeTyped(t, value)
 	return mergeReplacement, err
 }
 

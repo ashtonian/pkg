@@ -4,6 +4,7 @@ package filter_test
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -173,6 +174,35 @@ type tenantKey string
 // rows stored under the empty tenant where every other path fails closed.
 // Each statement reading a tenant-scoped relation table, its filter's SQL
 // and its includes, refuses it; a tenant is bound.
+func TestRelationScope_KeyText(t *testing.T) {
+	text := core.TypeInfo{Type: core.FieldTypeString}
+	number := core.TypeInfo{Type: core.FieldTypeInt, NumberKind: reflect.Int64}
+	within := &core.RelationSchema{Kind: core.HasMany, JoinTable: "sites", SourceColumns: []string{"owner_id"}, SourceTypes: []core.TypeInfo{text},
+		TargetColumns: []string{"tenant_id", "id"}, TargetTypes: []core.TypeInfo{text, number}, TenantColumn: "tenant_id", TargetKeyTenant: "tenant_id"}
+	whole := within.Clone()
+	whole.TargetKeyTenant = ""
+	for _, tt := range []struct {
+		name  string
+		rel   *core.RelationSchema
+		scope filter.RelationScope
+		want  string
+	}{
+		{"one tenant", within, filter.RelationScope{Tenant: "t1"}, "7"},
+		{"each row's tenant", within, filter.RelationScope{RowTenant: "tenant_id"}, `["t1","7"]`},
+		{"every tenant", within, filter.RelationScope{Unscoped: true}, `["t1","7"]`},
+		{"every tenant, one named", within, filter.RelationScope{Tenant: "t1", Unscoped: true}, `["t1","7"]`},
+		{"a relation named whole", whole, filter.RelationScope{Tenant: "t1"}, `["t1","7"]`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := tt.scope.KeyText(tt.rel, core.Key{"t1", int64(7)})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+		})
+	}
+	_, err := filter.RelationScope{Tenant: "t1"}.KeyText(within, core.Key{int64(7)})
+	require.EqualError(t, err, "filter: relation sites: key of 1 values for 2 target columns")
+}
+
 func TestRelationScope_EmptyTenantNamesNone(t *testing.T) {
 	schema, err := filter.GenerateFilterSchema[widgetWithRelation](core.NewSchemaGenerator())
 	require.NoError(t, err)

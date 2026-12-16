@@ -3,6 +3,7 @@
 package corpus
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -488,5 +489,67 @@ func listOffsetDoesNotOffsetStandaloneQueries(t *testing.T, engine Engine) {
 		require.Equal(t, []int64{2}, dbtest.QueryRows[int64](t, db, result.CountSQL, result.CountArgs...))
 		facets := queryFacets(t, db, result.Facets.SQL, result.Facets.Args...)
 		require.Equal(t, map[string]map[string]int64{"status": {"active": 2}, "price": {"low": 1, "high": 1}}, bucketCounts(facets))
+	})
+}
+
+// listPageBounds: an endpoint's PageBounds holds a client's list to its page
+// sizes in every form a request takes, and a list the server builds on the
+// same resource reads the resource's own.
+func listPageBounds(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		loadGizmos(t, b, db)
+		gizmos := quarry.MustNew[gizmo](p, "gizmos", quarry.PageSize(5, 10))
+		rows := func(req *quarry.ListRequest) int {
+			page := listPage(t, gizmos, req, quarry.Scope{})
+			read := len(page.Items)
+			return read
+		}
+		bounds := quarry.PageBounds(2, 3)
+		for _, tt := range []struct {
+			name, size string
+			want       int
+		}{
+			{"no size", "", 2},
+			{"a size within the bounds", "1", 1},
+			{"a size above them", "6", 3},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				query, body := url.Values{}, "{}"
+				if tt.size != "" {
+					query.Set(filter.ParamPageSize, tt.size)
+					body = `{"page_size":` + tt.size + `}`
+				}
+				get, err := gizmos.ParseList(query, bounds)
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, rows(get), "GET")
+				post, err := gizmos.ParseListPost(nil, "application/json", strings.NewReader(body), bounds)
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, rows(post), "POST")
+				sent, err := gizmos.ParseListRequest(nil, "application/json", strings.NewReader(body), bounds)
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, rows(sent), "QUERY")
+			})
+		}
+		routes, err := exchange.Routes(gizmos, func(context.Context, exchange.Request) (quarry.Scope, error) {
+			return quarry.Scope{}, nil
+		}, exchange.WithListOptions(bounds))
+		require.NoError(t, err)
+		served := func(path string, req exchange.Request) int {
+			res := serveRoute(t, routes, path, req)
+			require.Equal(t, http.StatusOK, res.Status)
+			page, isPage := res.Body.(*filter.Page[gizmo])
+			require.True(t, isPage, "%T", res.Body)
+			read := len(page.Items)
+			return read
+		}
+		assert.Equal(t, 2, served("", exchange.Request{Method: http.MethodGet}), "the list route, no size")
+		over := url.Values{filter.ParamPageSize: {"6"}}
+		assert.Equal(t, 3, served("", exchange.Request{Method: http.MethodGet, Query: over}), "the list route")
+		body := exchange.Request{Method: http.MethodPost, Media: "application/json", Body: strings.NewReader(`{"page_size":6}`)}
+		assert.Equal(t, 3, served("query", body), "the list route of a body")
+		built, err := gizmos.Query().Take(6).Page(t.Context(), quarry.Scope{})
+		require.NoError(t, err)
+		assert.Len(t, built.Items, 6, "a list built in Go")
 	})
 }

@@ -482,7 +482,7 @@ func floatToExactInt(f float64) (exactInt, error) {
 		err := fmt.Errorf("expected an integer, got %v", f)
 		return exactInt{}, err
 	case math.Abs(f) > maxExactFloatInt:
-		err := fmt.Errorf("integer %v arrived as a float beyond ±2^53 and has already lost precision; decode request bodies with a number-preserving codec", f)
+		err := fmt.Errorf("integer %v arrived as a float beyond ±2^53 and has already lost precision; decode request bodies with a number-preserving decoder", f)
 		return exactInt{}, err
 	}
 	e := exactInt{i: int64(f)}

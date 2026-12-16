@@ -243,7 +243,7 @@ A has-many relation declares what a hard delete of its owner does to the related
 
 - **`quarry.Restrict`**, the default: a related row refuses the delete. It fails with a `*quarry.ConstraintError` of kind `ConstraintReference`, its `Table` the resource's, under the `*StatementError` of the `delete` stage, and nothing is deleted.
 - **`quarry.Cascade`**: the related rows are deleted too, and their own has-many rules apply in turn, to any depth, a self-referencing tree included.
-- **`quarry.SetNull`**: the related rows stay, their foreign key columns set to NULL.
+- **`quarry.SetNull`**: the related rows stay, their foreign key columns set to NULL but the tenant column, which a row keeps.
 - **`quarry.Orphan`**: the related rows stay as they are, still naming the deleted owner: a relation the schema enforces no foreign key of, such as a history kept after its subject goes.
 
 ```go
@@ -251,7 +251,7 @@ quarry.Related(owners, "devices", quarry.HasMany(devices, "owner_id", quarry.OnD
 ```
 
 - The providers leave each rule to the schema, which the [catalog check](operations.md#the-catalog-check) holds to it, the default as a declared rule. `Restrict`, `Cascade` and `SetNull` need a foreign key from the relation's columns to the owner's whose `ON DELETE` carries the rule out (`RESTRICT` or `NO ACTION`, `CASCADE`, `SET NULL`), on a connection that enforces it; `Orphan` needs none the connection enforces. A has-many over a table with no such foreign key is therefore refused until it declares `OnDelete(quarry.Orphan)` or the migration adds the key, so a delete does the same on every provider. `quarrysql.Open` has every SQLite connection enforce foreign keys (`PRAGMA foreign_keys`), which SQLite leaves off; a database the application opens for `quarrysql.New` sets `_pragma=foreign_keys(1)` itself. A row a cascade reaches loses its `Writable` pairs through the pair table's foreign key. The `ConstraintError` of a refused delete names the foreign key on PostgreSQL and CockroachDB, and nothing on SQLite.
-- `OnDelete` is a has-many's alone: a belongs-to's owner is the row holding the foreign key, and a hard delete removes a `Writable` many-to-many's pairs itself. `SetNull` needs foreign key columns that hold NULL.
+- `OnDelete` is a has-many's alone: a belongs-to's owner is the row holding the foreign key, and a hard delete removes a `Writable` many-to-many's pairs itself. `SetNull` needs a foreign key column that holds NULL, the tenant column aside, and a foreign key that clears no other: one that pairs the tenant columns names the columns to clear, `ON DELETE SET NULL (site_id)`, which PostgreSQL 15 and later have, and PostgreSQL 14, SQLite and CockroachDB do not ([keys that hold the tenant](relations.md#keys-that-hold-the-tenant)).
 - A belongs-to restricts a hard delete of the row it names on its own, as its foreign key does, unless a has-many over the same columns declares the rule ([references](#references)).
 - A soft delete applies no rule: the row is still there.
 

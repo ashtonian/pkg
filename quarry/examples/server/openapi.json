@@ -3467,10 +3467,7 @@
                             "type": "string"
                           }
                         },
-                        "type": [
-                          "object",
-                          "null"
-                        ]
+                        "type": "object"
                       },
                       "type": [
                         "array",
@@ -3535,10 +3532,7 @@
                       "type": "string"
                     }
                   },
-                  "type": [
-                    "object",
-                    "null"
-                  ]
+                  "type": "object"
                 },
                 "type": [
                   "object",
@@ -3588,10 +3582,7 @@
                     },
                     "elements": {
                       "additionalProperties": {
-                        "type": [
-                          "object",
-                          "null"
-                        ]
+                        "type": "object"
                       },
                       "type": [
                         "object",
@@ -3693,10 +3684,7 @@
                       ]
                     }
                   },
-                  "type": [
-                    "object",
-                    "null"
-                  ]
+                  "type": "object"
                 },
                 "type": [
                   "object",
@@ -3730,7 +3718,10 @@
                 "type": "integer"
               },
               "deleted_rows": {
-                "type": "boolean"
+                "type": [
+                  "boolean",
+                  "null"
+                ]
               },
               "max_expand_rows": {
                 "format": "int64",
@@ -3845,10 +3836,7 @@
                             "type": "string"
                           }
                         },
-                        "type": [
-                          "object",
-                          "null"
-                        ]
+                        "type": "object"
                       },
                       "type": [
                         "array",
@@ -3910,10 +3898,7 @@
                       "type": "string"
                     }
                   },
-                  "type": [
-                    "object",
-                    "null"
-                  ]
+                  "type": "object"
                 },
                 "type": [
                   "object",
@@ -3960,10 +3945,7 @@
                             "type": "string"
                           }
                         },
-                        "type": [
-                          "object",
-                          "null"
-                        ]
+                        "type": "object"
                       },
                       "type": [
                         "array",
@@ -4028,10 +4010,7 @@
                       "type": "string"
                     }
                   },
-                  "type": [
-                    "object",
-                    "null"
-                  ]
+                  "type": "object"
                 },
                 "type": [
                   "object",
@@ -4121,10 +4100,7 @@
                       "type": "boolean"
                     }
                   },
-                  "type": [
-                    "object",
-                    "null"
-                  ]
+                  "type": "object"
                 },
                 "type": [
                   "object",
@@ -5044,7 +5020,7 @@
             }
           },
           {
-            "description": "Rows per page; above the resource's maximum, its maximum. 0 asks for the facets or the total alone.",
+            "description": "Rows per page; above the list's maximum, its maximum. 0 asks for the facets or the total alone.",
             "in": "query",
             "name": "page_size",
             "schema": {

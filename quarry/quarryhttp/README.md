@@ -1,6 +1,6 @@
 # quarry/quarryhttp
 
-Quarry's `net/http` binding. It mounts the routes [`quarry/exchange`](../exchange/README.md) builds on a router (`Mount`), and, for a handler an application writes itself, reads one request into exchange's values and sends exchange's answer (`Read`, `Send`). It owns the bytes: the encodings a client sends and accepts (JSON, and any codec added with `WithCodec`), each answer encoded before anything is written and sent with its `Content-Length`. What an answer says — its status, its contract header fields, its document — is exchange's.
+Quarry's `net/http` binding. It mounts the routes [`quarry/exchange`](../exchange/README.md) builds on a router (`Mount`), and, for a handler an application writes itself, reads one request into exchange's values and sends exchange's answer (`Read`, `Send`). It owns the bytes: the encodings a client sends and accepts (JSON, and any codec added with `WithCodec`), what writes JSON (`WithJSONEncoder`), each answer encoded before anything is written and sent with its `Content-Length`. What an answer says — its status, its contract header fields, its document — is exchange's.
 
 ## Quick Start
 
@@ -69,6 +69,7 @@ Put the request's deadline on its context (`r.WithContext`) before the binding's
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `WithCodec(c)` | `Codec` | none: JSON alone | Adds an encoding beside JSON ([encodings](#encodings)). `New` rejects missing, wildcard or overlapping media types, including JSON and derived patch types |
+| `WithJSONEncoder(enc)` | `JSONEncoder` | `encoding/json`, as `json.Encoder` writes a value | Writes every answer sent in JSON, problems included ([another JSON encoder](#another-json-encoder)). `New` refuses nil |
 | `WithQueryDiscovery()` | `Option` | off | Register collection `OPTIONS` for [QUERY discovery](#query-discovery) |
 | `WithErrorHandler(fn)` | `func(http.ResponseWriter, *http.Request, error)` | 500 with no body | Answers what no route answers: an error a route leaves to the application (its scope function's, a failure no request is to blame for), a body read that failed (`*quarry.BodyReadError`), and an answer that does not encode or has no status. `fn` writes the whole response |
 | `WithReporter(fn)` | `func(*http.Request, error)` | none: dropped, the answers are the same | Reports what an answer could not carry: a problem's details that do not encode (`ErrUnencodableDetails`), a server failure a route answered without disclosing it (a schema document that does not encode, 500 E2120; a view function that failed, 500 E2121; a tenant on a resource that declares no tenancy, 500 E2122), and a `Write` that fails once the status is sent. It runs on the request's goroutine, so it must be safe for concurrent use |
@@ -82,6 +83,17 @@ JSON is always spoken. `WithCodec` adds another encoding, whose `Codec` carries 
 - **Requests.** A body whose `Content-Type` is a codec's media type is read whole, to one byte past the route's `BodyLimit` (E2063 past it, measured on the bytes that arrived), and carried to JSON text, which the route reads as it reads JSON; a body that does not decode is E2086. A codec of type `application/x` also carries the patch media types: `application/merge-patch+x` is read as `application/merge-patch+json`, and `application/json-patch+x` as `application/json-patch+json`. A body of any other type, JSON's among them, is passed to the route as it arrived, for the route to read in the type it names or to refuse (415 E2123); an empty body is passed with the type its request names. A 415's `Accept`, and its `Accept-Patch` or `Accept-Post`, list the route's types and then each codec's type that carries to one of them ([body media types](../docs/http-errors.md#body-media-types)). A codec body that could not be read to its end reaches the route as a body whose read fails, so the route reports it as it reports a JSON body's (`*quarry.BodyReadError`).
 - **Answers.** An answer is written in the encoding the request's `Accept` prefers (RFC 9110 §12.5.1): the most specific matching range sets each encoding's quality. Media parameters must match the response. More matching parameters win at equal type specificity. JSON wins a quality tie. When none match, QUERY pages return 406. Other answers fall back to JSON. QUERY always varies on `Accept`, as does every answer when codecs are enabled.
 - **Holding a codec to the contract.** `exchangetest.Check` replays recorded exchanges through a binding in a codec and compares each answer with the recorded JSON, numbers digit for digit; quarry runs it for every recorded exchange through quarryhttp with a second encoding. A codec that encodes Go values as they are (field names, `json:"-"` fields) fails it.
+
+### Another JSON encoder
+
+Answers in JSON are written by `encoding/json`. `WithJSONEncoder(enc)` has another library write them, `Encode(v)` returning the body as it is sent. It must write the JSON `encoding/json` writes: the same members under the same names, `json:"-"`, `omitempty` and field masks alike, each type's own `MarshalJSON` called, every number's digits kept. White space, the order of a map's members and which characters are escaped are its own. A schema document is JSON text already and is sent as it is; a codec's answers are the codec's.
+
+Before deploying one:
+
+1. **Hold it to recorded answers.** No check at startup can tell that an encoder writes every type an application answers with as `encoding/json` does. Record exchanges of the application's own routes through the default encoder (`exchangetest.Record`), and replay them through a binding built with the new one (`exchangetest.Check`): [`json_library_integration_test.go`](../examples/server/json_library_integration_test.go) does so with `github.com/goccy/go-json`.
+2. **Measure it on the application's routes.** A get's row (`quarry.Row`) and a masked list's items (`quarry.Partial`) write themselves with `encoding/json`, whichever encoder calls them, so there a library that is faster on plain structs can be slower. An unmasked list's items are the application's own rows.
+
+A row's and a schema document's `ETag` stay as they are: a tag names a state, not the bytes of an answer ([rowtag](../exchange/rowtag/README.md)). A [QUERY](../docs/http-errors.md#http-query) page's tag hashes the bytes sent, so a change of encoder changes it, and an encoder that orders a map's members anew each time gives a page no tag that matches. Request bodies are read by the resource's decoder, a setting of its own ([another JSON library](../docs/schema-configuration.md#another-json-library)).
 
 ## QUERY discovery
 
@@ -98,7 +110,8 @@ Leave discovery off when the application handles OPTIONS, including catch-all pr
 - `(*Binding).Send(w http.ResponseWriter, r *http.Request, res exchange.Response)` — writes `res`: its header fields, then its status, then its body in the encoding `r` accepts, with its `Content-Type` and `Content-Length`. The body is encoded before anything is written; JSON text already (`exchange.JSONText`, a schema document) is written as it is in JSON, its length known. Header fields add to what the application set before: `Vary`'s values join its own, and a `Cache-Control` it set is kept. A problem whose details do not encode is answered without them and reported; any other body that does not encode, and an answer with no HTTP status, goes to the error handler with nothing written.
 - `Codec` — `ContentType`, `Encode`, `Decode`: `httpx.Codec`'s shape.
 - `Router` — `Handle(pattern string, handler http.Handler)`; `*http.ServeMux` is one.
-- `Option`, `WithCodec`, `WithQueryDiscovery`, `WithErrorHandler`, `WithReporter` — [configuration](#configuration).
+- `JSONEncoder` — `Encode`: what writes answers in JSON ([another JSON encoder](#another-json-encoder)).
+- `Option`, `WithCodec`, `WithJSONEncoder`, `WithQueryDiscovery`, `WithErrorHandler`, `WithReporter` — [configuration](#configuration).
 - `ErrNoPathValue` — a request whose route holds no value for a route parameter: a handler registered on a pattern without the route's wildcards, or a router that matched an empty segment. Behind `Mount` it never happens, so there it is a server defect.
 - `ErrUnencodableDetails` — reported for a problem's details left out of its answer.
 
@@ -106,7 +119,7 @@ The cost of a request through the binding, on an Apple M2 Max (`go test -tags=un
 
 ## External Dependencies
 
-None at runtime: `net/http`, the quarry module and `gowalker` (type text in errors). A codec is the application's.
+None at runtime: `net/http`, the quarry module and `gowalker` (type text in errors). A codec and another JSON encoder are the application's.
 
 ## Build, Run, Test
 
@@ -126,6 +139,7 @@ The tests are unit tests over `httptest`; they need no database. The binding is 
 - **A client in a codec's encoding gets 422 E2063 for a body a JSON client may send**: the limit is measured on the bytes that arrived, and an encoding can be larger than JSON. Raise the resource's limit, or have the client send JSON.
 - **A client gets JSON though it asked for a codec**: check its `Accept` names the codec's media type exactly, and that the binding was built with that codec (`WithCodec`).
 - **A codec answer differs from the JSON one** (a member missing, a number rounded): the codec does not carry the JSON data model. Hold it to the recorded exchanges with `exchangetest.Check`.
+- **An answer in JSON changed shape after `WithJSONEncoder`** (a member renamed, missing or present where it was omitted, a number rounded): the encoder does not write what `encoding/json` does for that type. Remove the option, then hold the encoder to exchanges that answer with the type ([another JSON encoder](#another-json-encoder)).
 - **A plain-text 404 from `ServeMux` on an item URL** means the path has another number of segments than the key has columns; check the client sends a value per key column, each escaped on its own.
 - **`ErrNoPathValue` from `Read`** means a handler serves a route on a pattern that lacks one of its wildcards: register the route through `Mount`.
 
@@ -137,12 +151,12 @@ The tests are unit tests over `httptest`; they need no database. The binding is 
 
 | File | Responsibility |
 |------|----------------|
-| `quarryhttp.go` | `Codec`, `Router`, `Option`, `WithCodec`, `WithQueryDiscovery`, `WithErrorHandler`, `WithReporter`, `New`, `Binding`: a codec's media types, the patch types it carries, the default error answer |
+| `quarryhttp.go` | `Codec`, `JSONEncoder`, `Router`, `Option`, `WithCodec`, `WithJSONEncoder`, `WithQueryDiscovery`, `WithErrorHandler`, `WithReporter`, `New`, `Binding`: a codec's media types, the patch types it carries, the default error answer |
 | `mount.go` | `Mount`, `Handler`: routes registered in `ServeMux` syntax, each request read, served and sent |
 | `read.go` | `Read`, `ErrNoPathValue`: path values, the query, the collection's path, a codec's body carried to JSON text, a failed read passed to the route |
-| `send.go` | `Send`, `ErrUnencodableDetails`: the contract's header fields over the application's, `Accept` negotiation, JSON text written as it is, problems without the details that do not encode |
+| `send.go` | `Send`, `ErrUnencodableDetails`: the contract's header fields over the application's, the encoding `Accept` prefers (`exchange.Negotiate`), JSON text written as it is, problems without the details that do not encode |
 | `mount_test.go` | `Mount` patterns and refusals; `Handler` reading each part of a request and answering each outcome |
-| `send_test.go` | `Send`: problems and their `Content-Length`, details that do not encode, failed writes, what goes to the error handler, the header merge, codec refusals |
+| `send_test.go` | `Send`: problems and their `Content-Length`, details that do not encode, failed writes, what goes to the error handler, the header merge, the configured JSON encoder, codec refusals |
 | `codec_test.go` | Encodings: bodies carried to JSON text and patch media types, other types passed as they are, `Accept` negotiation, a codec body's failed read reaching the route as a `*quarry.BodyReadError` |
 | `schema_test.go` | The schema routes through the binding: documents, 404 E2078, a codec's client, write errors, views and their revisions, 304, `Cache-Control`, a view function that fails |
 | `bench_test.go` | `BenchmarkSendPage`, `BenchmarkSchemaRoutes` |

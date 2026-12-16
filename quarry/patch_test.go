@@ -1112,6 +1112,24 @@ func TestResource_ServerMergePatch(t *testing.T) {
 	}
 }
 
+// The server's patch of a hidden field reaches inside its document, which
+// it names by its column, as the same patch's SQL does.
+func TestResource_ServerMergePatchReachesInsideAHiddenField(t *testing.T) {
+	type row struct {
+		ID    string         `json:"id" db:"id"`
+		Name  string         `json:"name" db:"name"`
+		Audit map[string]any `json:"-" db:"audit" quarry:"server"`
+	}
+	p, err := quarry.New[row](onSQLite, "rows")
+	require.NoError(t, err)
+	parsed, err := p.ParseServerMergePatch([]byte(`{"audit":{"by":"issuer"}}`))
+	require.NoError(t, err)
+
+	got, err := p.ApplyValidatedPatch(parsed, row{ID: "1", Name: "kept", Audit: map[string]any{"reason": "expired"}})
+	require.NoError(t, err)
+	assert.Equal(t, row{ID: "1", Name: "kept", Audit: map[string]any{"by": "issuer", "reason": "expired"}}, got)
+}
+
 // numericEntity covers every integer width, signedness and pointer shape the
 //
 //	probes corrupted.
@@ -1373,18 +1391,29 @@ func TestDocumentPatchPreservesUnrelatedNestedState(t *testing.T) {
 	require.Equal(t, "new", got.Name)
 }
 
-func TestDocumentPatchRequiresMatchingFieldCodec(t *testing.T) {
+// A field is read and written under its patch name whatever encoding/json
+// names it, or hides it.
+func TestDocumentPatchNamesFieldsAsItsSchemaDoes(t *testing.T) {
 	type row struct {
-		ID   string `json:"id,omitempty" db:"id"`
-		Name string `bson:"name" json:"-" quarry:"patch" patch_ops:"replace,test"`
+		ID     string            `json:"id,omitempty" db:"id"`
+		Name   string            `bson:"name" json:"-" quarry:"patch" patch_ops:"replace,test,copy"`
+		Alias  string            `bson:"alias" json:"name" quarry:"patch" patch_ops:"replace,test,copy"`
+		Count  int               `bson:"count,string" json:"total" quarry:"patch" patch_ops:"replace,test"`
+		Labels map[string]string `bson:"labels" json:"tags" quarry:"patch"`
 	}
 	p, err := quarry.New[row](onSQLite, "rows", quarry.ParserOptions(core.WithGeneratorOptions(core.WithFieldNameTag("bson"))))
 	require.NoError(t, err)
-	got, err := p.ApplyPatch([]byte(`[{"op":"replace","path":"/name","value":"new"}]`), row{Name: "old"})
+	target := row{ID: "r", Name: "old", Alias: "alias", Count: 3, Labels: map[string]string{"a": "1"}}
+
+	got, err := p.ApplyPatch([]byte(`[{"op":"test","path":"/name","value":"old"},{"op":"replace","path":"/name","value":"new"},{"op":"copy","from":"/name","path":"/alias"}]`), target)
 	require.NoError(t, err)
-	require.Equal(t, "new", got.Name)
-	_, err = p.ApplyPatch([]byte(`[{"op":"test","path":"/name","value":"old"},{"op":"replace","path":"/name","value":"new"}]`), row{Name: "old"})
-	require.ErrorContains(t, err, "configure a matching codec")
+	assert.Equal(t, row{ID: "r", Name: "new", Alias: "new", Count: 3, Labels: map[string]string{"a": "1"}}, got)
+
+	parsed, err := p.ParseMergePatch([]byte(`{"labels":{"b":"2"},"count":"4"}`))
+	require.NoError(t, err)
+	got, err = p.ApplyValidatedPatch(parsed, target)
+	require.NoError(t, err)
+	assert.Equal(t, row{ID: "r", Name: "old", Alias: "alias", Count: 4, Labels: map[string]string{"a": "1", "b": "2"}}, got)
 }
 
 // An accepted request leaves the caller's target as it was, and the patched

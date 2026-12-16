@@ -769,6 +769,8 @@ func (r *resourceCore) descriptor() *backend.Resource {
 		Table:          r.table,
 		Columns:        slices.Clone(r.read),
 		Key:            slices.Clone(r.pk),
+		KeyOption:      r.keyOption,
+		KeyUnverified:  r.keyUnverified,
 		KeyTypes:       r.keyColumns().types,
 		TableColumns:   table,
 		Tenant:         r.tenant,
@@ -933,6 +935,30 @@ func (r *declaration) checkIdentityPatches() error {
 		}
 		for path, ps := range schema.Paths() {
 			err := r.checkIdentityWrite(ps.SQLColumn)
+			if err != nil {
+				err = fmt.Errorf("patch path %s: %w", path, err)
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// checkTaggedPairs refuses a relation tag a request patches whose pair
+// table holds two of a pair's parts in one column
+// (core.RelationSchema.CheckPairs).
+func (r *declaration) checkTaggedPairs() error {
+	for _, schema := range []*patch.PatchSchema{r.patchSchema, r.serverPatchSchema, r.createSchema} {
+		if schema == nil {
+			continue
+		}
+		paths := maps.Collect(schema.Paths())
+		for _, path := range slices.Sorted(maps.Keys(paths)) {
+			rel := paths[path].Relation
+			if rel == nil {
+				continue
+			}
+			err := rel.CheckPairs(r.tenant)
 			if err != nil {
 				err = fmt.Errorf("patch path %s: %w", path, err)
 				return err
@@ -1212,7 +1238,7 @@ func (r *declaration) generateSchemas(rc resourceConfig, generate schemaGenerato
 	}
 	r.filterSchema, r.sortSchema, r.searchSchema = s.Filter, s.Sort, s.Search
 	r.patchSchema, r.serverPatchSchema, r.createSchema = s.Patch, s.ServerPatch, s.Create
-	r.cfg, r.gen, r.codec = cfg, gen, cfg.GetCodec()
+	r.cfg, r.gen, r.decoder = cfg, gen, cfg.Decoder()
 	return nil
 }
 

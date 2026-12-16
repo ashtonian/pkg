@@ -70,7 +70,7 @@ func TestRootSentinels_OnePrefixShape(t *testing.T) {
 	require.NoError(t, err)
 	tenant := quarry.Scope{Tenant: "1"}
 	reg := quarry.NewSchemaRegistry()
-	quarry.MustRegisterResource(reg, devices)
+	require.NoError(t, quarry.RegisterResource(reg, devices))
 	// A batch's targets are judged against the rows its Current reads, so
 	// ErrUpdateBatchTargets comes from a database: the corpus holds it to
 	// this shape (UpdateBatch_MissingTargetNamesItsResourceOnce).

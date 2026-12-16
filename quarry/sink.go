@@ -94,7 +94,12 @@ func (s *listSink) Expanded(field string, rows backend.Rows) error {
 		return err
 	}
 	e := s.expand[i]
-	read, err := e.exp.target.expandedRows(rows, e.columns, e.mask)
+	scope := s.list.List.RelationScope()
+	name := func(key core.Key) (string, error) {
+		text, err := scope.KeyText(e.exp.relation.Relation, key)
+		return text, err
+	}
+	read, err := e.exp.target.expandedRows(rows, e.columns, e.mask, name)
 	if err != nil {
 		return err
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/quarryprovider"
 	"github.com/ashtonian/pkg/quarry/quarrysql"
 )
 
@@ -161,4 +162,88 @@ func Example_updateMembership() {
 	// Output:
 	// pairs written: 1
 	// d1 red t1
+}
+
+// The program the quarry package documentation opens with: the provider the
+// configuration names, a resource on it, a list and an update.
+func Example_configuredProvider() {
+	ctx := context.Background()
+	settings := struct {
+		Provider string
+		SQLite   quarrysql.Config
+	}{
+		Provider: quarrysql.Name,
+		SQLite: quarrysql.Config{
+			DSN:            ":memory:",
+			MaxOpenConns:   1,
+			BusyTimeout:    5 * time.Second,
+			SettleTimeout:  quarry.DefaultSettleTimeout,
+			CatalogTimeout: quarry.DefaultCatalogTimeout,
+		},
+	}
+	db, err := quarryprovider.Open(ctx, settings.Provider, quarrysql.Choice(settings.SQLite))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer func() { _ = db.Close() }()
+	// The application's migrations create its tables; here, through the
+	// SQLite handle the configuration chose.
+	sqlite, ok := db.(*quarrysql.Database)
+	if !ok {
+		fmt.Println("not SQLite")
+		return
+	}
+	_, err = sqlite.DB().ExecContext(ctx, `CREATE TABLE devices (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL);
+		INSERT INTO devices VALUES ('d1', 't1', 'switch', 'active'), ('d2', 't1', 'router', 'offline'), ('d3', 't2', 'core', 'active')`)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	devices, err := quarry.New[Device](db.Provider(), "devices", quarry.TenantColumn("tenant_id"))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	err = db.Provider().Check(ctx)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	// What a request carries: the caller's tenant, its query, and a write's
+	// row and body.
+	tenant, id, body := "t1", "d1", []byte(`{"status":"offline"}`)
+	query := url.Values{"status": {"active"}}
+	scope := quarry.Scope{Tenant: tenant}
+	req, err := devices.ParseList(query)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	page, err := devices.List(ctx, req, scope)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, d := range page.Items {
+		fmt.Println(d.ID, d.Name, d.Status)
+	}
+	change, err := devices.ParseMergePatch(body)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	updated, err := devices.Update(ctx, change, quarry.ByID(id), scope)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	for _, d := range updated.Changed {
+		fmt.Println(d.ID, d.Name, d.Status)
+	}
+	// Output:
+	// d1 switch active
+	// d1 switch offline
 }

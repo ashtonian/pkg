@@ -147,7 +147,7 @@ func TestBodies_LeaveAMemberOnlyItsPatchesWrite(t *testing.T) {
 	assert.NotContains(t, doc.Create.Fields, "entries")
 	assert.Equal(t, []string{"entries", "id"}, doc.Replace.Held)
 	assert.NotContains(t, doc.Replace.Fields, "entries")
-	assert.Equal(t, []Operation{OperationUpdate}, doc.Filter.Fields["entries"].Writable)
+	assert.Equal(t, []string{"update"}, doc.Filter.Fields["entries"].Writable)
 
 	_, err = New[requiredLedger](p, "required_ledgers")
 	require.ErrorContains(t, err, "path /entries is required, but its operations [array_append] allow no replace")

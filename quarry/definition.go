@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/patch"
@@ -187,7 +188,7 @@ func (d *Definition[T]) typed(c *resourceCore) *Resource[T] {
 // RegisterResource serves it for a resource bound from d alone, its
 // revision included: it has no relation fields, which a Model declares
 // (Model.Schema). Changing it changes nothing d declares.
-func (d *Definition[T]) Schema() *SchemaResponse {
+func (d *Definition[T]) Schema() *client.Schema {
 	e := declarationEntry(d.decl, d.doc)
 	doc := e.document()
 	return doc
@@ -213,9 +214,9 @@ type declaration struct {
 	// consistently through the resource API; gen generated the schemas. A
 	// definition's has no clock: bind gives each resource a copy holding
 	// the one WithClock gave it.
-	cfg   *core.ParserConfig
-	gen   *core.SchemaGenerator
-	codec core.Codec
+	cfg     *core.ParserConfig
+	gen     *core.SchemaGenerator
+	decoder core.JSONDecoder
 
 	filterSchema *filter.ResourceSchema
 	sortSchema   *filter.SortSchema
@@ -239,9 +240,13 @@ type declaration struct {
 	// calls.
 	partialRow func(row reflect.Value, mask *fieldMask) any
 	table      string
-	// pk are the key columns, in key order.
-	pk     []string
-	tenant string
+	// pk are the key columns, in key order, keyOption the option that
+	// declared them, as a refusal names it, and keyUnverified reports
+	// UnverifiedKey.
+	pk            []string
+	keyOption     string
+	keyUnverified bool
+	tenant        string
 	// global is Global: a resource with no tenant column whose scope's
 	// tenant reaches every row (tenancy).
 	global      bool
@@ -380,9 +385,12 @@ func declareResource(table string, rowType reflect.Type, generate schemaGenerato
 	return r, nil
 }
 
-// checkResourceConfig refuses options that contradict each other or set a
-// limit out of its range.
+// checkResourceConfig refuses a value two options set, options that
+// contradict each other and a limit out of its range.
 func checkResourceConfig(cfg resourceConfig) error {
+	if cfg.repeated != nil {
+		return cfg.repeated
+	}
 	if cfg.pageSize <= 0 || cfg.maxPage < cfg.pageSize {
 		err := fmt.Errorf("page size %d must be positive and at most the maximum %d", cfg.pageSize, cfg.maxPage)
 		return err
@@ -413,11 +421,17 @@ func newDeclaration(table string, rowType reflect.Type, cfg resourceConfig) *dec
 	if cfg.totalsUpTo != nil {
 		totals.upTo = *cfg.totalsUpTo
 	}
+	keyOption, declared := cfg.setBy[valueKey]
+	if !declared {
+		keyOption = "PrimaryKey(" + quotedList(cfg.pk) + ") (the default)"
+	}
 	r := &declaration{
 		rowType:           rowType,
 		rowsType:          reflect.SliceOf(rowType),
 		table:             table,
 		pk:                cfg.pk,
+		keyOption:         keyOption,
+		keyUnverified:     cfg.keyUnverified,
 		tenant:            cfg.tenant,
 		global:            cfg.global,
 		deleted:           cfg.deleted,
@@ -508,6 +522,7 @@ func (r *declaration) resolveSchemas(cfg resourceConfig) error {
 		return err
 	}
 	r.filterSchema.PrimaryKey = slices.Clone(cfg.pk)
+	r.filterSchema.TenantColumn = cfg.tenant
 	r.setSearchParam()
 	err = r.checkQueryParams(r.filterSchema)
 	if err != nil {
@@ -545,6 +560,10 @@ func (r *declaration) resolveReads(cfg resourceConfig, walk *core.StructFields) 
 		return err
 	}
 	err = r.checkIdentityPatches()
+	if err != nil {
+		return err
+	}
+	err = r.checkTaggedPairs()
 	if err != nil {
 		return err
 	}

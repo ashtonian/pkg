@@ -70,16 +70,16 @@ encoding/json ignores the option on a type that marshals itself (`json.Marshaler
 
 ## Keys
 
-A resource's key is the columns `quarry.PrimaryKey` names, in key order: `"id"` alone unless it names others. The columns must be unique together among the table's rows, as a primary key or a unique constraint over exactly them makes them; columns two rows share page one of them out of every list and let an update by key change both. A key of several columns, such as a stock table's `("warehouse_id", "sku")`, serves wherever a one-column key does:
+A resource's key is the columns `quarry.PrimaryKey` names, in key order: `"id"` alone unless it names others. The columns must be unique together among the table's rows, and the schema must hold them so ([a key the schema holds unique](#a-key-the-schema-holds-unique)): columns two rows share page one of them out of every list and let an update by key change both. A key of several columns, such as a stock table's `("warehouse_id", "sku")`, serves wherever a one-column key does:
 
 | Where | One column | Several columns |
 |---|---|---|
 | Lists | The keyset ends on the key column, unless the sort names it | The keyset ends on each key column the sort does not name, in key order and in the sort's direction, so pages are stable under every sort; a cursor minted under another key is refused (E2082) |
-| Requests | The key column is a request field, tagged or not, taking `eq`, the ranges and `in` as its type does (`filter.KeyOperators`: no range on a boolean, network or [database enum](#database-enums) key) | Every key column is a request field, each taking its own type's |
+| Requests | The key column is a request field, tagged or not, the `TenantColumn` of a table with one row per tenant included, taking `eq`, the ranges and `in` as its type does (`filter.KeyOperators`: no range on a boolean, network or [database enum](#database-enums) key) | Every key column is a request field, each taking its own type's, but the `TenantColumn`: the scope names the tenant, so a filter on it is refused (E2071) unless its field is tagged `quarry:"filter"` |
 | A row's key | `Resource.Key(item)` is a `quarry.Key` of one value | A `quarry.Key` of a value per column, in key order |
 | Updates | `ByID(id)`, `ByIDs(ids...)`, or `ByKey` / `ByKeys` with one-value keys | `ByKey(k)`, `ByKeys(ks...)`; a key of another length than the key is `ErrKeyInvalid`, naming both lengths. One key compiles to the AND of its columns' equalities, a set of keys to the row value of the columns `IN` the set, bound as one parameter whatever its size |
 | Update batches | `RowUpdate.Key`: one-value keys | `RowUpdate.Key`: a value per column; rows lock in key order, column by column |
-| Relations | Each correlation is one column | Each correlation pairs a column with each key column, by position ([keys of several columns](relations.md#keys-of-several-columns)) |
+| Relations | Each correlation is one column | Each correlation pairs a column with each key column, by position ([keys of several columns](relations.md#keys-of-several-columns)); a request names a related row by its key without the tenant column ([keys that hold the tenant](relations.md#keys-that-hold-the-tenant)) |
 | Schema document | `"key": ["id"]` | `"key": ["warehouse_id", "sku"]` |
 
 A key column is of any scalar type (`core.IsKeyType`) but an interval: a string, UUID, integer, float, decimal, boolean, date, time of day, timestamp or network value. A document, array, geometry or opaque column has no equality to identify a row by, and `New` refuses it as a key column, naming it. An interval names no row alike on every backend: a filter compares intervals by value ([interval equality](#interval-equality)), but a key names its row by what the row stores, and `1 mon` and `30 days` are stored as two values. A PostgreSQL primary key, which compares by value, holds one of them; CockroachDB's index on the bare column holds both, and a lookup of `30 days` finds one row through the index and both by a scan; and the canonical text Go tells keys apart by holds both (`P1M`, `P30D`). `New` and `filter.NewListQuery` refuse an interval key column (`core.ErrIntervalKey`); key such a table by another column. Wherever a key is compared it compares as a filter compares its type, one rule for every statement and for Go:
@@ -90,6 +90,35 @@ A key column is of any scalar type (`core.IsKeyType`) but an interval: a string,
 | Include and facet keys | The key's canonical text (`core.KeyTextOf`), which the statement writes per row: `1.5` for a stored `1.50`, a timestamp as its fixed-width UTC text, a key of several columns as the JSON array of its columns' texts |
 | Go identity (an update batch's duplicate check and the check that each part read its own targets, include grouping) | `core.KeyTextOf` of the normalized key: equal exactly when the database holds the keys equal; `-0` is `0`, NaN and the infinities are no key |
 | Update batch lock order | `filter.KeyOrder`, which `core.CompareCanonical` mirrors in Go: decimals and numbers by value, timestamps by instant, strings by code point; a network value, which no sort orders, in PostgreSQL's network order ([network keys](#network-keys)); a database enum's label by its position ([database enums](#database-enums)) |
+
+### A key the schema holds unique
+
+`Provider.Check`, or the resource's first request, refuses a key the table's own constraints do not hold unique ([the catalog check](operations.md#the-catalog-check)). A key is held when it has every column, in any order and perhaps with others, of one of these:
+
+- the table's primary key;
+- a unique constraint or unique index over every row, all of whose columns are `NOT NULL`.
+
+| The table has | The key it holds |
+|---|---|
+| `PRIMARY KEY (id)` | `"id"`, the default; also `"tenant_id", "id"`, or any key with `id` in it |
+| `PRIMARY KEY (tenant_id, id)` | `"tenant_id", "id"`; `"id"` alone is refused, a `TenantColumn` declared or not: two tenants may hold one id |
+| `PRIMARY KEY (id, at)`, as a table partitioned by `at` must have | `"id", "at"`; `"id"` alone is refused: two partitions may hold one id |
+| `UNIQUE (sku)`, `sku` `NOT NULL` | `"sku"` |
+| `UNIQUE (sku)`, `sku` nullable | None: two rows may hold `NULL` |
+| A partial unique index, or one over an expression such as `lower(sku)` | None: it says nothing of the other rows, or of the column's own values |
+| None, or a view | None |
+
+What each database vouches for is read from its catalog. PostgreSQL's index must be valid (one a failed `CREATE INDEX CONCURRENTLY` left, or `ON ONLY` a partitioned table whose partitions lack it, is not), and a `NOT NULL` added `NOT VALID` counts once it is validated. CockroachDB's own columns in a hash-sharded or `REGIONAL BY ROW` index do not count, as it holds the declared ones unique alone. SQLite's `INTEGER PRIMARY KEY` is the table's rowid, a key with no index; any other `PRIMARY KEY` column of an ordinary SQLite table may hold `NULL` unless it is declared `NOT NULL`. The check takes such a key all the same, since `id TEXT PRIMARY KEY` is how SQLite tables are commonly declared; declare it `NOT NULL` too, as a row without a key is refused when a write reads it. A key column of a PostgreSQL domain is nullable here unless the column itself is `NOT NULL`.
+
+The refusal is a `*quarry.DeclarationError` that names the key and every unique index found:
+
+```text
+quarry: events: declares PrimaryKey("id") (the default), which table events does not hold: no primary key or unique constraint of its holds (id) unique; it holds events_pkey (id, at), the key; declare a key it holds unique, or UnverifiedKey for a resource that only reads
+```
+
+Declare the columns of a constraint it lists (`quarry.PrimaryKey("id", "at")`), or add the constraint in a migration.
+
+`quarry.UnverifiedKey()` declares that the schema holds no such key, as of a view or a materialized view, whose columns no database declares `NOT NULL`. The key is then not judged, and the resource only reads. It serves `list`, its counts, `facets` and `get`; `Define` refuses [`Operations`](#served-operations) naming a write, and every write and write builder called from Go is `quarry.ErrKeyUnverified` before any statement. The option makes the key no more unique than the rows are, so where two rows share one, paging can skip rows: a list whose page ends between them continues after the key and never returns the second. A get of that key, alone or among others (`GetMany`), is `quarry.ErrKeyRepeated`, naming the resource and the key, and never one of the rows; `Exists` is true. No relation to the resource can be `Expandable`, since an expansion names each related row by its key, and `NewModel` refuses one. A provider opened with `SkipCatalogCheck` judges no key either, and writes by the key as declared.
 
 ### Network keys
 
@@ -133,6 +162,24 @@ A definition takes facts about the schema (`ResourceOption`) and holds no depend
 
 `Definition.Bind(provider, opts...)` builds the `*quarry.Resource[T]` on a provider with those dependencies. It refuses a dependency the definition needs and is not given (`quarry.ErrBindOptionMissing`: `quarry: devices: the definition needs a bind option it was not given: GeneratedKeys needs WithKeyGenerator`), one it does not declare (`quarry.ErrBindOptionUndeclared`), and one given nil or twice. `Define` refuses parser options that set the clock (a hand-built `core.Option` setting `ParserConfig.Clock`), naming `WithClock`. `Bind` then runs the checks that need a provider: a computed column's expression the dialect refuses (`ReadExpr`), a key or facet the dialect cannot compare, a column type it stores as text no row scan decodes, and a declaration that needs a capability the provider lacks, refused with `quarry.ErrUnsupported` ([capability matrix](capabilities.md)): stemmed search (`SearchLanguage`) on SQLite. `quarry.New(provider, table, opts...)` is `Define` then `Bind`, and takes both kinds of option (`quarry.Option`).
 
+#### Options given once
+
+An option that sets one value is given once. `Define` refuses a second, whether its value differs or not, and names both as their calls are written:
+
+```text
+quarry: devices: TenantColumn("tenant_id") and TenantColumn("org_id") both set the tenant column, which is declared once
+```
+
+So options assembled from several places, such as generated ones and an application's own, never replace one another: a tenant column is not switched, and a row bound not lifted, by an option further down the list. Change the value where it is declared.
+
+| Options | Given more than once |
+|---|---|
+| `PrimaryKey`, `UnverifiedKey`, `TenantColumn`, `Global`, `DeletedColumn`, `PageSize`, `MaxExpandRows`, `EstimateThreshold`, `EstimatedTotalsOnly`, `TotalsUpTo`, `CreatedAt`, `UpdatedAt`, `VersionColumn`, `WriteLimits`, `Operations` | Refused |
+| `ClientKeys`, `GeneratedKeys`, `ClientOrGeneratedKeys`, `DatabaseKeys` | Refused: one key source between them |
+| `SearchSubstring`, `SearchLanguage` | Refused: one search mode between them |
+| `ReadColumns`, `QueryOnlyColumns`, `ColumnType`, `ReadExpr`, `AcceptParams`, `ParserOptions`, `CustomizeSchemas`, `Unique`, `LiveUnique`, `Default`, `GeneratedDefault`, `DatabaseDefault` | Each adds to the ones before it; a column or constraint declared twice is refused |
+| A relation's options (`OnDelete`, `ExpandLimit`, `Includable` and the rest) | Refused by `NewModel`, naming the relation |
+
 A definition is immutable and safe for concurrent use. Each resource bound from it holds schemas and dependencies of its own, so two bindings of one definition, such as two tests', create rows with their own generators and stamp them with their own clocks, the relations a model declares on it reach neither the definition nor a resource bound from it outside that model, and a patch one resource parsed is `quarry.ErrForeign` to another: its paths were checked against that resource's relations. `Definition.Schema()` is the document `RegisterResource` serves for a resource bound from the definition alone, revision included, and `Definition.FilterSchema()` a copy of the filter schema it parses requests by; a model's document of it (`Model.Schema`) carries the relations the model declares. A definition with relations is bound through its model ([declare relations](relations.md#declare-relations)): `Model.Bind(provider, opts...)` gives every member the `BindOption`s among `opts`, and `quarry.For(def, opts...)` gives one member its own, such as the key generator only it declares.
 
 ```go
@@ -169,7 +216,7 @@ Quarry writes some columns itself, and `Define` refuses a writability word on an
 
 ### Tenancy
 
-A resource declares whose rows it holds, and so what a scope's tenant (`Scope.Tenant`) does to them. The schema document names the declaration as `tenancy` (`quarry.Tenancy`), absent for a type registered without a resource:
+A resource declares whose rows it holds, and so what a scope's tenant (`Scope.Tenant`) does to them. The schema document names the declaration as `tenancy` (`quarry.Tenancy`):
 
 | Declaration | `tenancy` | A scope naming a tenant | A scope naming none |
 |---|---|---|---|
@@ -316,7 +363,7 @@ A declared constraint is a create's conflict target (`quarry.OnConflict`, [resol
 
 ### Served operations
 
-`quarry.Operations(ops...)` names the verbs the resource serves a client, served as the document's `operations` for clients and admin interfaces to offer. Without the option a resource serves every verb it can, `list`, `facets`, `get`, `create`, `replace`, `update`, `delete` and, on a resource with a `DeletedColumn`, `restore`, in that order; the document lists the named ones in that order whatever order they were named in. `quarry.Operations()` names none: a resource registered for its schema document alone, such as a relation's target that no route serves, offers no verb, its document has no `operations`, and `exchange.Routes` refuses it. `Define` refuses a verb the resource does not serve, `restore` without a `DeletedColumn` among them, and one named twice. The server's own code is not held to it.
+`quarry.Operations(ops...)` names the verbs the resource serves a client, served as the document's `operations` for clients and admin interfaces to offer. Without the option a resource serves every verb it can, `list`, `facets`, `get` and, unless it is declared `UnverifiedKey`, `create`, `replace`, `update`, `delete` and, on a resource with a `DeletedColumn`, `restore`, in that order; the document lists the named ones in that order whatever order they were named in. `quarry.Operations()` names none: a resource registered for its schema document alone, such as a relation's target that no route serves, offers no verb, its document has no `operations`, and `exchange.Routes` refuses it. `Define` refuses a verb the resource does not serve, `restore` without a `DeletedColumn` and a write of a resource declared [`UnverifiedKey`](#a-key-the-schema-holds-unique) among them, and one named twice. The server's own code is not held to it, but for a write under `UnverifiedKey`.
 
 ## Parser and generator options
 
@@ -337,7 +384,7 @@ The limits follow one rule, which filters and patches read alike through `(*Pars
 | `WithMaxDocumentDepth(n)` | int | `64` | How deeply, arrays and objects alike, the document a written value leaves at its field may nest: a create or replace body's member, a merge patch member, and a JSON Patch `add`, `replace`, `test` or `array_append` value, counted from the field (a value at `/attrs/a/b` starts two levels down, an appended element one); deeper is E2074 naming the path. `0` is the default; negative or above `1000` is refused: SQLite's JSON functions read no document nested more than 1,000 levels, and a stored one would fail every statement reading the column through them. PostgreSQL's and CockroachDB's jsonb set no fixed depth |
 | `WithMaxPatternLength(n)` | int | `1024` | Characters in a `$like` or `$ilike` pattern (an escape's backslash counts), a string's `$contains` substring (E2073 naming the field) and a search term (E2073 naming the search parameter), from a JSON filter, flat parameters or a list body alike. `0` is the default; negative or above `12500` is refused: SQLite matches no LIKE or GLOB pattern longer than 50,000 bytes, and renders a character in at most 4 (a GLOB escape writes `*`, `?` and `[` in 3, lower-casing lengthens `Ⱥ` from 2 to 3). PostgreSQL and CockroachDB set no pattern length; the bound also keeps their per-row `ILIKE` folding of a search term short. A policy's own operands are the server's and are not bounded |
 | `WithMaxPatchCopyBytes(n)` | int64 | `1048576` | Bytes a patch's `copy` operations may add during typed apply; `0` or less is unlimited |
-| `WithCodec(c)` | `Codec` | `StdlibJSON` (numbers decode as `json.Number`, trailing data rejected) | The JSON implementation that decodes request bodies, which are JSON text whatever the request's encoding (a binding transcodes another, [`quarryhttp.WithCodec`](../quarryhttp/README.md#encodings)), and undeclared documents in typed apply; declared JSON storage uses fresh Go JSON decoding. Cursors use Quarry's internal bounded MessagePack envelope |
+| `WithJSONDecoder(d)` | `JSONDecoder` | `StdlibJSON`, which nil selects too | The JSON implementation that decodes request documents: filters, patches, and list, create and replace bodies. They are JSON text whatever the request's encoding (a binding carries another to it, [`quarryhttp.WithCodec`](../quarryhttp/README.md#encodings)). `Define` refuses one [`CheckJSONDecoder`](#another-json-library) does. What quarry writes and reads back itself does not go through it: typed patch application, a row's state, a stored JSON column and a cursor |
 | `WithGeneratorOptions(o...)` | `...GeneratorOption` | none | Schema generation options a `Resource` generates its schemas with; each use adds to the earlier ones, a later option overriding one it conflicts with |
 
 <!-- END rendered parser-options -->
@@ -370,11 +417,25 @@ Table names and columns must be SQL identifiers (`[A-Za-z_][A-Za-z0-9_]*`); `Tab
 
 Every statement quotes the tables and columns it names (`"user"."order"`) and qualifies each column it reads by its table — an `UPDATE`'s targets, and the stored values its `SET` and change predicate read, are its one table's columns — so a reserved word (`user`, `order`, `group`) or a mixed-case column reads as a name. A quoted name is case-sensitive: on PostgreSQL the `db` tag and the table name must be spelt as the catalog holds them — lower case for a column created unquoted, as written for one created quoted (`createdAt`). SQLite compares names without regard to case. Qualifying matters on SQLite, which reads an unqualified quoted name that matches no column as a string literal: a misspelt column is an error at execution, never a constant.
 
-`WithFieldNameTag` changes schema field names. Direct typed application uses those names. Document operations also require a codec whose field naming agrees: using a non-JSON field tag with the built-in JSON codec is rejected when names disagree. The option does not teach `encoding/json` a different struct-tag convention.
+`WithFieldNameTag` changes schema field names, and typed patch application reads and writes each top-level field under that name. The option does not teach `encoding/json` a different struct-tag convention: a row is still encoded under its `json` names, and so are the members of a struct inside a JSON column.
 
 ## Value model
 
 Request documents (JSON filters, JSON Patch and merge patch bodies) decode with `core.StdlibJSON`: the standard library's JSON on `encoding/json/v2` with encoding/json's data model, refusing a member named twice, invalid UTF-8 and data after the document (E2086), and keeping every number's literal (`json.Number`).
+
+### Another JSON library
+
+`core.WithJSONDecoder(d)` has a resource read requests with another JSON library. `Decode(data, v)` must read what `StdlibJSON` reads, because a decoder that is looser selects other rows than the client named: one that rounds `9007199254740993` filters on the record beside it. `Define` runs `core.CheckJSONDecoder(d)` and refuses, naming each breach and the document that showed it, a decoder that
+
+- accepts a member named twice, at any depth;
+- changes a number: in an `any` it is a `json.Number` of its text;
+- stores another integer than the one sent, as 1 for `1.5` or a wrapped value for one out of the type's range;
+- accepts invalid UTF-8, or an escape that is half a surrogate pair;
+- accepts text after the value;
+- reads another document than the one sent into an `any` or a `json.RawMessage`, or refuses one nested the 1,000 levels a column may store;
+- reads a document nested more than 10,000 levels, where `encoding/json` stops. A decoder with no limit recurses as deeply as a request asks it to, and a Go process whose stack overflows ends, with no panic to recover.
+
+`encoding/json` as it decodes by default breaks three of these, and so does a library that copies it, so one needs its strict options set. The [example server's tests](../examples/server/json_library_integration_test.go) hold `github.com/goccy/go-json` v0.12.0 to both settings: its `encoding/json` counterpart is refused, and its `encoding/json/v2` counterpart passes under the options written there. A program that reads requests with a decoder of its own can run `CheckJSONDecoder` as it starts. The answers are written by the binding's encoder, a setting of its own ([`quarryhttp.WithJSONEncoder`](../quarryhttp/README.md#another-json-encoder)).
 
 | Function | Canonical result |
 |---|---|
@@ -403,13 +464,13 @@ Request documents (JSON filters, JSON Patch and merge patch bodies) decode with 
 
 ## Schema discovery
 
-`quarry.NewSchemaRegistry` holds the schemas discovery serves, one entry per name. Register each `Resource` with `quarry.RegisterResource(registry, resource)` or `quarry.MustRegisterResource`: its filter schema (relations included), patch, sort and search schemas, under its table. `quarry.Register[T](registry)` or `quarry.MustRegister[T]` generate schemas for a type no `Resource` serves, with the registry's generator options; they never mirror a resource, which has its own relations, read set, computed columns and options. A name is registered once: a second registration under it, such as a second resource over the same table, is `quarry.ErrRegistered` and leaves the first in place, and a `WithPaths` view is not registered. `SchemaFor(name)` returns an independent snapshot of discovery metadata; `FilterSchema`, `PatchSchema`, `SortSchema` and `SearchSchema` return copies of one name's schemas; `ResourceNames` lists registrations. The registry does not execute queries or install your resource handlers.
+`quarry.NewSchemaRegistry` holds the schemas discovery serves, one entry per name. Register each `Resource` with `quarry.RegisterResource(registry, resource)`: its filter schema (relations included), patch, sort and search schemas, under its table; `quarry.RegisterResources` registers every resource a model bound. A name is registered once: a second registration under it, such as a second resource over the same table, is `quarry.ErrRegistered` and leaves the first in place, and a `WithPaths` view is not registered. `SchemaFor(name)` returns an independent snapshot of discovery metadata; `FilterSchema`, `PatchSchema`, `SortSchema` and `SearchSchema` return copies of one name's schemas; `ResourceNames` lists registrations. The registry does not execute queries or install your resource handlers.
 
 Every document carries a `revision`: the first 128 bits of the SHA-256 of its JSON with the revision empty, in hex. A document's `resource` and `revision` are its identity, the key a client caches it by; the same schemas give the same revision on every replica that runs the same code, and any change to what the document says changes it.
 
 The registry builds, hashes and encodes each document once, on its first request: nothing changes a resource's schemas once it is bound. `EncodedSchemaForContext(ctx, name)` returns that encoding, a read-only `EncodedSchema` with its `Revision`, its `ETag` (the revision quoted) and its JSON (`Len`, `WriteTo`); it is what the schema routes write, so a discovery request costs the view function and one write. `SchemaFor` and `SchemaForContext` build a document of the caller's own on each call and take its revision from the cache. The cache holds one document per resource or view the application holds, so its size is bounded by them, never by requests.
 
-A resource whose grammar differs per request, such as a tenant's declared custom fields ([per-request paths](queries.md#json-paths)), is registered with `quarry.RegisterResourceViews(registry, resource, view)` (or `MustRegisterResourceViews`), where `view func(context.Context) (*Resource[T], error)` returns the view a request sees: the resource itself, or one of its `WithPaths` views. `SchemaForContext(ctx, name)` is the document a request with `ctx` sees, the one the schema routes serve; `SchemaFor(name)` stays the resource's own. Serve the resource's routes with the same function (`exchange.WithViews`), so each request is parsed and run with the view its schema document describes, and discovery and parsing name the same fields:
+A resource whose grammar differs per request, such as a tenant's declared custom fields ([per-request paths](queries.md#json-paths)), is registered with `quarry.RegisterResourceViews(registry, resource, view)`, where `view func(context.Context) (*Resource[T], error)` returns the view a request sees: the resource itself, or one of its `WithPaths` views. `SchemaForContext(ctx, name)` is the document a request with `ctx` sees, the one the schema routes serve; `SchemaFor(name)` stays the resource's own. Serve the resource's routes with the same function (`exchange.WithViews`), so each request is parsed and run with the view its schema document describes, and discovery and parsing name the same fields:
 
 ```go
 func tenantView(ctx context.Context) (*quarry.Resource[Item], error) {
@@ -420,7 +481,8 @@ func tenantView(ctx context.Context) (*quarry.Resource[Item], error) {
 	return items.WithPaths(paths...)
 }
 
-quarry.MustRegisterResourceViews(registry, items, tenantView)
+err := quarry.RegisterResourceViews(registry, items, tenantView)
+// …
 schemas, err := exchange.SchemaRoutes(registry)
 // …
 routes, err := exchange.Routes(items, scopeOf, exchange.WithViews(tenantView))
@@ -434,7 +496,7 @@ The function runs on every discovery request and every request of the resource's
 
 ## Request-specific options
 
-Parser limits, the codec, the clock and schema-generation options are `core.Option` / `core.GeneratorOption` values, listed above; `New` passes its resolved parser config to every sub-parser. The root package adds the options of a patch or create body's parse:
+Parser limits, the JSON decoder, the clock and schema-generation options are `core.Option` / `core.GeneratorOption` values, listed above; `New` passes its resolved parser config to every sub-parser. The root package adds the options of a patch or create body's parse:
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
@@ -445,7 +507,7 @@ Builder options (`filter.List*`, `filter.With*`, `patch.With*`) are in [queries]
 
 ## Per-call filter cost
 
-`Resource.ParseFilterWithCost(query, maxCost)` applies a positive server-selected budget to one filter parse. It preserves the Resource's schema, codec, clock and other limits without mutating shared configuration. Use `ParseFilter` and `ParseRequestFilter` for untrusted requests under the configured request budget; never accept a larger cost limit from request input. Stored filters can use a separately approved server-policy budget.
+`Resource.ParseFilterWithCost(query, maxCost)` applies a positive server-selected budget to one filter parse. It preserves the Resource's schema, JSON decoder, clock and other limits without mutating shared configuration. Use `ParseFilter` and `ParseRequestFilter` for untrusted requests under the configured request budget; never accept a larger cost limit from request input. Stored filters can use a separately approved server-policy budget.
 
 ## Civil dates
 

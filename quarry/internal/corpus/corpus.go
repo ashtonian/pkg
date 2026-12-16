@@ -81,10 +81,14 @@ func sqlCases() []sqlCase {
 		{name: "CatalogCheck_ReadInTheRequestsTransaction", only: []Kind{SQLite}, run: catalogReadInTheTransaction},
 		{name: "CatalogCheck_ReadsOnlyWhatIsNew", run: catalogIncremental},
 		{name: "CatalogCheck_RefusesWhatTheSchemaContradicts", only: []Kind{Postgres, Cockroach}, run: catalogRefusals},
+		{name: "CatalogCheck_HoldsTheKey", run: catalogHoldsTheKey},
 		{name: "CatalogCheck_RefusesAUniqueTheSchemaLacks", covers: []Capability{UniqueConstraints}, run: catalogUniqueRefusals},
 		{name: "CatalogCheck_MatchesALiveUniqueToItsPartialIndex", covers: []Capability{LiveUniqueConstraints}, run: catalogLiveUniques},
 		{name: "CatalogCheck_HoldsTheReferences", covers: []Capability{References}, run: catalogHoldsTheReferences},
 		{name: "CatalogCheck_RetriesAFailedRead", only: []Kind{Postgres, Cockroach}, run: catalogRetry},
+
+		{name: "UnverifiedKey_OnlyReads", run: unverifiedKeyOnlyReads},
+		{name: "Get_RefusesAKeySeveralRowsHave", run: getRefusesARepeatedKey},
 
 		{name: "BuildBaseConstraints_FailClosedWithoutATenant", run: buildBaseConstraintsFailClosedWithoutATenant},
 		{name: "ComposeConstraints", run: composeConstraints},
@@ -266,6 +270,10 @@ func sqlCases() []sqlCase {
 		{name: "RelationWrites_KeysBeyondStorage", covers: []Capability{RelationWrites}, run: relationWritesKeysBeyondStorage},
 		{name: "RelationWrites_TablesNamedAsAliases", covers: []Capability{RelationWrites}, run: relationWritesTablesNamedAsAliases},
 		{name: "RelationWrites_TargetKeySpelling", run: relationWritesTargetKeySpelling},
+		{name: "RelationWrites_TenantHeldInTheOwnersKey", covers: []Capability{RelationWrites, CreateRelations}, run: relationWritesATenantHeldInTheOwnersKey},
+		{name: "RelationKeys_WithinATenant", covers: []Capability{RelationFacets, Includes, Expansions, RelationWrites, CreateRelations}, run: relationKeysWithinATenant},
+		{name: "Restrict_HoldsWhereATriggerClears", covers: []Capability{DeleteRules}, only: []Kind{SQLite}, run: restrictHoldsWhereATriggerClears},
+		{name: "SetNull_KeepsTheTenant", covers: []Capability{DeleteRules}, run: setNullKeepsTheTenant},
 		{name: "Relation_TypedEdgesCountOnce", run: relationTypedEdgesCountOnce},
 
 		{name: "CompositeKeyPaging", covers: []Capability{CompositeKeys}, run: compositeKeyPaging},
@@ -292,6 +300,7 @@ func sqlCases() []sqlCase {
 		{name: "GovernedLists", run: governedLists},
 		{name: "GovernedMixedTypes", run: governedMixedTypes},
 		{name: "ListBodyTransport", covers: []Capability{ListBodies}, run: listBodyTransport},
+		{name: "ListPageBounds", run: listPageBounds},
 		{name: "ListOffsetDoesNotOffsetStandaloneQueries", run: listOffsetDoesNotOffsetStandaloneQueries},
 
 		{name: "QuoteLiteral_ReadsAsItself", run: quoteLiteralReadsAsItself},
@@ -374,6 +383,7 @@ func sqlCases() []sqlCase {
 
 		{name: "IntegerTenantKeys", covers: []Capability{Tenants}, run: integerTenantKeys},
 		{name: "IntegerTenantKeys_PairsHoldTheBoundKey", run: integerTenantKeysPairsHoldTheBoundKey},
+		{name: "Tenant_IsTheWholeKey", covers: []Capability{Tenants}, run: tenantIsTheWholeKey},
 		{name: "TenantKeyGraph", covers: []Capability{Tenants}, run: tenantKeyGraph},
 		{name: "Tenancy_EachDeclarationAnswersEachScope", covers: []Capability{Tenants}, run: tenancyEachDeclarationAnswersEachScope},
 		{name: "Tenancy_GlobalHoldsItsRelationsToTheTenant", covers: []Capability{Tenants, Includes, RelationFilters}, run: tenancyGlobalHoldsItsRelationsToTheTenant},

@@ -166,7 +166,7 @@ func (b *builder) addShared() error {
 		Properties:           map[string]*Schema{memberCreated: positions, memberUpdated: positions, memberExisting: positions},
 		AdditionalProperties: Boolean(false),
 	}
-	document, err := b.shapes.of(reflect.TypeFor[quarry.SchemaResponse](), false)
+	document, err := b.shapes.of(reflect.TypeFor[client.Schema](), false)
 	if err != nil {
 		return err
 	}

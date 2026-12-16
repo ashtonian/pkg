@@ -134,7 +134,7 @@ func pgInclude(d postgresFamily, r *pairRead) (string, error) {
 	include := names.include + "."
 	order := append(owners.order(d, owners.values), prefixed(include, p.orders)...)
 	var b strings.Builder
-	b.WriteString("SELECT " + includeText(d, owners.texts(d)) + ", " + includeText(d, prefixed(include, p.targets)))
+	b.WriteString("SELECT " + includeText(d, owners.texts(d)) + ", " + p.text(prefixed(include, p.targets)))
 	if r.table == "" {
 		b.WriteString(" FROM " + owners.from + " CROSS JOIN LATERAL (" + first + ") " + names.include)
 	} else {
@@ -188,7 +188,7 @@ func pgExpand(d postgresFamily, r *pairRead) (string, error) {
 	orders := strings.Join(p.orders, ", ")
 	limit := strconv.Itoa(r.limit)
 	var b strings.Builder
-	b.WriteString("SELECT " + includeText(d, owners.texts(d)) + ", " + includeText(d, prefixed(include, p.texts)) + ", " + include + moreColumn + ", " + strings.Join(projected, ", "))
+	b.WriteString("SELECT " + includeText(d, owners.texts(d)) + ", " + p.text(prefixed(include, p.texts)) + ", " + include + moreColumn + ", " + strings.Join(projected, ", "))
 	b.WriteString(" FROM " + owners.from + ownerRow)
 	b.WriteString(" CROSS JOIN LATERAL (SELECT " + names.pairs + ".*, " + pgRanked(limit))
 	b.WriteString(" FROM (SELECT DISTINCT ON (" + orders + ") " + strings.Join(read, ", ") + body +
@@ -441,7 +441,7 @@ func (d SQLiteDialect) includeSQL(r *pairRead) (string, error) {
 	}
 	rel := p.field.Relation
 	var b strings.Builder
-	b.WriteString("SELECT " + includeText(d, prefixed(include, ownerColumns)) + ", " + includeText(d, prefixed(include, p.targets)))
+	b.WriteString("SELECT " + includeText(d, prefixed(include, ownerColumns)) + ", " + p.text(prefixed(include, p.targets)))
 	b.WriteString(" FROM (SELECT DISTINCT " + strings.Join(selected, ", ") + " FROM " + owners.from)
 	b.WriteString(" JOIN " + d.QuoteIdent(rel.JoinTable) + " " + pair + " ON " + p.correlate(pair, owners.operands))
 	b.WriteString(" WHERE " + inList(listed, first) + ") " + p.names.include)
@@ -481,7 +481,7 @@ func sqliteTargetInclude(d SQLiteDialect, r *pairRead) (string, error) {
 	kept, past = append(kept, "0 AS "+rankColumn), append(past, "1 AS "+rankColumn)
 	order := append(rows.owners.order(d, prefixed(include, ownerColumns)), include+rankColumn)
 	var b strings.Builder
-	b.WriteString(rows.with + "SELECT " + includeText(d, prefixed(include, ownerColumns)) + ", " + includeText(d, prefixed(include, p.targets)))
+	b.WriteString(rows.with + "SELECT " + includeText(d, prefixed(include, ownerColumns)) + ", " + p.text(prefixed(include, p.targets)))
 	b.WriteString(" FROM (SELECT " + strings.Join(kept, ", ") + rows.from)
 	b.WriteString(" UNION ALL SELECT " + strings.Join(past, ", ") + " FROM " + ownersName + " WHERE " + ownersName + "." + moreColumn + ") " + p.names.include)
 	b.WriteString(" ORDER BY " + strings.Join(append(order, prefixed(include, p.orders)...), ", "))
@@ -510,7 +510,7 @@ func (d SQLiteDialect) expandSQL(r *pairRead) (string, error) {
 		terms[i] = c.Term
 	}
 	var b strings.Builder
-	b.WriteString(rows.with + "SELECT " + includeText(d, rows.listed.texts(d)) + ", " + includeText(d, texts) + ", " + r.pairs.names.listed + "." + moreColumn + ", " + strings.Join(terms, ", "))
+	b.WriteString(rows.with + "SELECT " + includeText(d, rows.listed.texts(d)) + ", " + r.pairs.text(texts) + ", " + r.pairs.names.listed + "." + moreColumn + ", " + strings.Join(terms, ", "))
 	b.WriteString(rows.from)
 	b.WriteString(" ORDER BY " + strings.Join(append(rows.listed.order(d, rows.listed.values), orders...), ", "))
 	expandSQL := b.String()

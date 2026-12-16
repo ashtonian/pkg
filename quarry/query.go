@@ -25,14 +25,14 @@ func (r *Resource[T]) Query() Query[T] {
 }
 
 // Where requires every condition, in addition to the preceding conditions.
-func (q Query[T]) Where(conditions ...Cond[T]) Query[T] {
-	all := append([]Cond[T]{q.params.Filter}, conditions...)
-	q.params.Filter = And(all...)
+func (q Query[T]) Where(conditions ...client.Cond[T]) Query[T] {
+	all := append([]client.Cond[T]{q.params.Filter}, conditions...)
+	q.params.Filter = client.And(all...)
 	return q
 }
 
 // OrderBy appends sort keys in priority order.
-func (q Query[T]) OrderBy(orders ...Order[T]) Query[T] {
+func (q Query[T]) OrderBy(orders ...client.Order[T]) Query[T] {
 	q.params.Sort = slices.Concat(q.params.Sort, orders)
 	return q
 }

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"sync"
 	"sync/atomic"
+
+	"github.com/ashtonian/pkg/quarry/client"
 )
 
 // documentCache holds the schema document of one set of schemas, built,
@@ -35,7 +37,7 @@ func newDocumentCache() *documentCache {
 }
 
 // get is the document build returns, built once.
-func (c *documentCache) get(build func() *SchemaResponse) *builtDocument {
+func (c *documentCache) get(build func() *client.Schema) *builtDocument {
 	d := c.built.Load()
 	if d != nil {
 		return d
@@ -51,10 +53,10 @@ func (c *documentCache) get(build func() *SchemaResponse) *builtDocument {
 	return d
 }
 
-// encodeDocument fills in doc's revision (SchemaResponse.Revision), the
+// encodeDocument fills in doc's revision (client.Schema.Revision), the
 // hash of its JSON with Revision empty, and encodes it. A document that
 // does not encode has no revision.
-func encodeDocument(doc *SchemaResponse) *builtDocument {
+func encodeDocument(doc *client.Schema) *builtDocument {
 	built := &builtDocument{}
 	doc.Revision = ""
 	unrevised, err := json.Marshal(doc)

@@ -3,6 +3,7 @@
 package filter
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -26,6 +27,22 @@ func TestParseFacetTag_RefusesWhatNoQueryCounts(t *testing.T) {
 		t.Run(tag, func(t *testing.T) {
 			_, err := parseFacetTag(tag)
 			assert.EqualError(t, err, want)
+		})
+	}
+}
+
+// ValidateFacetTag and schema generation refuse the same tags, for the same
+// reason.
+func TestValidateFacetTag_AgreesWithTheSchema(t *testing.T) {
+	for _, tag := range []string{"", "terms", "terms:20", "range:0-50,50+", "terms:0", "terms:many", "range:", "range:50-10", "range:0-100,5-20", "histogram"} {
+		t.Run(tag, func(t *testing.T) {
+			_, generated := parseFacetTag(tag)
+			err := ValidateFacetTag(tag)
+			if generated == nil {
+				require.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, fmt.Sprintf("facet:%q: %v", tag, generated))
 		})
 	}
 }

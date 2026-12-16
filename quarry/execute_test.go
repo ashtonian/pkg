@@ -85,7 +85,7 @@ func TestBuildList_ServerFaultsAreNoCodedError(t *testing.T) {
 	boards := quarry.Of(bound, boardsDef)
 
 	build := func(t *testing.T, r interface {
-		ParseListInput(quarry.ListInput) (*quarry.ListRequest, error)
+		ParseListInput(quarry.ListInput, ...quarry.ListParseOption) (*quarry.ListRequest, error)
 		BuildList(*quarry.ListRequest, quarry.Scope) (*quarry.ListPlan, error)
 	}, f string, scope quarry.Scope) error {
 		t.Helper()

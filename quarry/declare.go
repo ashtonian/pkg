@@ -25,7 +25,10 @@ import (
 // or `"server"`), and a patch path a customized schema adds over one
 // (CustomizeSchemas).
 func CreatedAt(column string) ResourceOption {
-	createdAt := func(c *resourceConfig) { c.createdAt = column }
+	createdAt := func(c *resourceConfig) {
+		c.set("the creation stamp's column", fmt.Sprintf("CreatedAt(%q)", column))
+		c.createdAt = column
+	}
 	return createdAt
 }
 
@@ -38,7 +41,10 @@ func CreatedAt(column string) ResourceOption {
 // stamps the database's clock. Its field is a timestamp, or a pointer to or
 // nullable wrapper of one; Define holds it to CreatedAt's rules.
 func UpdatedAt(column string) ResourceOption {
-	updatedAt := func(c *resourceConfig) { c.updatedAt = column }
+	updatedAt := func(c *resourceConfig) {
+		c.set("the update stamp's column", fmt.Sprintf("UpdatedAt(%q)", column))
+		c.updatedAt = column
+	}
 	return updatedAt
 }
 
@@ -52,12 +58,15 @@ func UpdatedAt(column string) ResourceOption {
 // Its field is an integer, never NULL; Define holds it to CreatedAt's
 // rules, and an Increment or Stamp naming it is refused.
 func VersionColumn(column string) ResourceOption {
-	versionColumn := func(c *resourceConfig) { c.version = column }
+	versionColumn := func(c *resourceConfig) {
+		c.set("the version column", fmt.Sprintf("VersionColumn(%q)", column))
+		c.version = column
+	}
 	return versionColumn
 }
 
 // Tenancy is whose rows a resource holds, as the schema document names it
-// (SchemaResponse.Tenancy), and so what a scope's tenant does to them.
+// (client.Schema.Tenancy), and so what a scope's tenant does to them.
 type Tenancy string
 
 const (
@@ -85,7 +94,7 @@ func (d *declaration) tenancy() Tenancy {
 }
 
 // KeySource is where a created row's key comes from, as the schema
-// document names it (SchemaResponse.KeySource).
+// document names it (client.Schema.KeySource).
 type KeySource string
 
 const (
@@ -118,7 +127,7 @@ type KeyGenerator interface {
 // key column but the tenant column, which the scope fills, is a required
 // member of the body.
 func ClientKeys() ResourceOption {
-	clientKeys := func(c *resourceConfig) { c.keys = keySource{source: KeySourceClient} }
+	clientKeys := func(c *resourceConfig) { c.setKeySource(KeySourceClient) }
 	return clientKeys
 }
 
@@ -128,7 +137,7 @@ func ClientKeys() ResourceOption {
 // (WithKeyGenerator) and refuses the definition without one
 // (ErrBindOptionMissing).
 func GeneratedKeys() ResourceOption {
-	generatedKeys := func(c *resourceConfig) { c.keys = keySource{source: KeySourceGenerated} }
+	generatedKeys := func(c *resourceConfig) { c.setKeySource(KeySourceGenerated) }
 	return generatedKeys
 }
 
@@ -145,7 +154,7 @@ func GeneratedKeys() ResourceOption {
 // tenant column, a Unique over the tenant column and the key), and a batch
 // may mix rows that name their key with rows that do not.
 func ClientOrGeneratedKeys() ResourceOption {
-	clientOrGeneratedKeys := func(c *resourceConfig) { c.keys = keySource{source: KeySourceClientOrGenerated} }
+	clientOrGeneratedKeys := func(c *resourceConfig) { c.setKeySource(KeySourceClientOrGenerated) }
 	return clientOrGeneratedKeys
 }
 
@@ -153,7 +162,7 @@ func ClientOrGeneratedKeys() ResourceOption {
 // column, gen_random_uuid()) fill each created row's key, read back with
 // the row, and a create body naming a key column refused.
 func DatabaseKeys() ResourceOption {
-	databaseKeys := func(c *resourceConfig) { c.keys = keySource{source: KeySourceDatabase} }
+	databaseKeys := func(c *resourceConfig) { c.setKeySource(KeySourceDatabase) }
 	return databaseKeys
 }
 
@@ -161,6 +170,13 @@ func DatabaseKeys() ResourceOption {
 // ClientKeys.
 type keySource struct {
 	source KeySource
+}
+
+// setKeySource declares source, the one key source a resource has.
+func (c *resourceConfig) setKeySource(source KeySource) {
+	keys := keySource{source: source}
+	c.set(valueKeySource, keys.option()+"()")
+	c.keys = keys
 }
 
 // kind is the source, the zero value's KeySourceClient.
@@ -432,7 +448,11 @@ type Limits struct {
 // call's WithLimits overrides them limit by limit, and a limit neither sets
 // takes its default. Define refuses a negative limit.
 func WriteLimits(l Limits) ResourceOption {
-	writeLimits := func(c *resourceConfig) { c.limits = l }
+	writeLimits := func(c *resourceConfig) {
+		written := fmt.Sprintf("WriteLimits(Limits{MaxRows: %d, MaxParameters: %d, MaxPairs: %d})", l.MaxRows, l.MaxParameters, l.MaxPairs)
+		c.set("the write limits", written)
+		c.limits = l
+	}
 	return writeLimits
 }
 
@@ -460,15 +480,22 @@ func (l Limits) over(base Limits) Limits {
 }
 
 // Operations names the verbs the resource serves a client: the schema
-// document's operations (SchemaResponse.Operations), which clients and
+// document's operations (client.Schema.Operations), which clients and
 // admin interfaces offer. A resource without the option serves every verb
 // it can, listed in servedOperations' order. Operations() names none: a
 // resource registered for its schema document alone, such as a relation's
 // target that no route serves, offers no verb. Define refuses an
-// operation the resource does not serve and one named twice. Code of the
-// application's own is not held to it: the server calls every verb.
+// operation the resource does not serve, a write of one declared
+// UnverifiedKey among them, and one named twice. Code of the
+// application's own is not held to it: the server calls every verb, but
+// for a write under UnverifiedKey.
 func Operations(ops ...Operation) ResourceOption {
 	operations := func(c *resourceConfig) {
+		names := make([]string, len(ops))
+		for i, op := range ops {
+			names[i] = string(op)
+		}
+		c.set("the served operations", "Operations("+quotedList(names)+")")
 		c.operations = slices.Clone(ops)
 		c.operationsNamed = true
 	}
@@ -476,10 +503,15 @@ func Operations(ops ...Operation) ResourceOption {
 }
 
 // servedOperations are the verbs a resource serves a client, in the order
-// the schema document lists them: restore only for one with a deleted
-// column (DeletedColumn), whose rows a delete leaves to restore.
-func servedOperations(softDeletes bool) []Operation {
-	ops := []Operation{OperationList, OperationFacets, OperationGet, OperationCreate, OperationReplace, OperationUpdate, OperationDelete}
+// the schema document lists them: the reads alone under UnverifiedKey
+// (keyUnverified), and restore only for one with a deleted column
+// (DeletedColumn), whose rows a delete leaves to restore.
+func servedOperations(softDeletes, keyUnverified bool) []Operation {
+	ops := []Operation{OperationList, OperationFacets, OperationGet}
+	if keyUnverified {
+		return ops
+	}
+	ops = append(ops, OperationCreate, OperationReplace, OperationUpdate, OperationDelete)
 	if softDeletes {
 		ops = append(ops, OperationRestore)
 	}
@@ -537,7 +569,7 @@ func (r *declaration) declareWrites(cfg resourceConfig) (writeDeclaration, error
 		return writeDeclaration{}, err
 	}
 	w.limits = cfg.limits.over(Limits{MaxRows: DefaultMaxRows, MaxPairs: DefaultMaxPairs})
-	w.operations, err = checkOperations(cfg.operations, cfg.operationsNamed, r.deleted != "")
+	w.operations, err = checkOperations(cfg.operations, cfg.operationsNamed, r.deleted != "", r.keyUnverified)
 	if err != nil {
 		return writeDeclaration{}, err
 	}
@@ -749,7 +781,7 @@ func (r *declaration) defaultDocument(member string, d columnDefault) (json.RawM
 		err = fmt.Errorf("Default column %q: %w", d.column, err)
 		return nil, err
 	}
-	doc, err := r.codec.Encode(d.value)
+	doc, err := json.Marshal(d.value)
 	if err != nil {
 		err = fmt.Errorf("Default column %q: encoding the value: %w", d.column, err)
 		return nil, err
@@ -855,13 +887,18 @@ func (r *declaration) checkUniques(decls []uniqueConstraint) ([]uniqueConstraint
 // checkOperations is ops, the verbs Operations named, checked as verbs the
 // resource serves (servedOperations), each once; without the option
 // (named false) it is every verb the resource serves.
-func checkOperations(ops []Operation, named, softDeletes bool) ([]Operation, error) {
-	served := servedOperations(softDeletes)
+func checkOperations(ops []Operation, named, softDeletes, keyUnverified bool) ([]Operation, error) {
+	served := servedOperations(softDeletes, keyUnverified)
 	if !named {
 		return served, nil
 	}
 	seen := map[Operation]bool{}
 	for _, op := range ops {
+		writes := keyUnverified && slices.Contains(servedOperations(softDeletes, false), op) && !slices.Contains(served, op)
+		if writes {
+			err := fmt.Errorf("Operations: %q writes rows, and UnverifiedKey declares a resource that only reads", op)
+			return nil, err
+		}
 		if !slices.Contains(served, op) {
 			err := fmt.Errorf("Operations: the resource serves no %q operation", op)
 			return nil, err

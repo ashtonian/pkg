@@ -61,7 +61,11 @@ const queryCanceled = "57014"
 // (pgxconn.Config): its name, the savepoint a write takes, and the
 // SQLSTATEs that leave a COMMIT's outcome unknown on CockroachDB.
 func transportConfig() pgxconn.Config {
-	cfg := pgxconn.Config{Provider: Name, Savepoint: savepoint, CommitUnknown: []string{queryCanceled}}
+	cfg := pgxconn.Config{
+		Provider: Name, Savepoint: savepoint,
+		Columns: pgxconn.CockroachDBColumns, Constraints: pgxconn.CockroachDBConstraints,
+		CommitUnknown: []string{queryCanceled},
+	}
 	return cfg
 }
 

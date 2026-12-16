@@ -99,8 +99,9 @@ func relParser(t *testing.T, p *quarry.Provider) *quarry.Resource[relWidget] {
 	// Unindexed relation predicates exceed the default cost ceiling; the
 	// cost gate is orthogonal to the semantics under test. The policy
 	// (tenantA), not a tenant column, holds the widgets to tenant A, so the
-	// resource is global: the scope's tenant binds the tag pairs alone.
-	r, err := quarry.New[relWidget](p, "widgets", quarry.Global(), quarry.ParserOptions(core.WithMaxCost(1000)))
+	// resource is global: the scope's tenant binds the tag pairs alone. The
+	// table holds an id unique within its tenant, as the policy reads it.
+	r, err := quarry.New[relWidget](p, "widgets", quarry.Global(), quarry.UnverifiedKey(), quarry.ParserOptions(core.WithMaxCost(1000)))
 	require.NoError(t, err)
 	return r
 }
@@ -804,7 +805,7 @@ func runRelationUnknownPolicy(t *testing.T, b sqlBackend, r quarrytest.RelResour
 	}
 	list := func(t *testing.T, owner interface {
 		Provider() *quarry.Provider
-		ParseList(url.Values) (*quarry.ListRequest, error)
+		ParseList(url.Values, ...quarry.ListParseOption) (*quarry.ListRequest, error)
 		BuildList(*quarry.ListRequest, quarry.Scope) (*quarry.ListPlan, error)
 	}, q url.Values, s quarry.Scope) *quarry.ListPlan {
 		t.Helper()

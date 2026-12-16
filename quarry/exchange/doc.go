@@ -10,6 +10,7 @@
 //
 // The contract covers the status of every error code (Status), the
 // problem body (client.Error), entity-tags and conditional requests
-// (Tagger, Conditional; RFC 9110 §13), preferences (Prefer, RFC 7240) and
-// the query string's decoding (ParseQuery). It imports no net/http.
+// (Tagger, Conditional; RFC 9110 §13), preferences (Prefer, RFC 7240), the
+// choice of an answer's media type (Negotiate; RFC 9110 §12.5.1) and the
+// query string's decoding (ParseQuery). It imports no net/http.
 package exchange

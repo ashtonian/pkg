@@ -19,7 +19,6 @@ func Use[T any](p *quarry.Provider, table string) []any {
 		res.Query(),
 		quarry.Of[T],
 		quarry.Matching[T],
-		quarry.Register[T],
 		quarry.RegisterResource[T],
 		quarry.RegisterResourceViews[T],
 	}

@@ -211,14 +211,6 @@ func TestPatchSchema_RefusesAFieldBehindAnUnexportedEmbeddedPointer(t *testing.T
 			field: "Extra", embedded: "*quarry_test.privatePatched",
 		},
 		{
-			name: "schema registry",
-			build: func() error {
-				err := quarry.Register[privatePatchedRow](quarry.NewSchemaRegistry(core.WithSQLTableName("rows")))
-				return err
-			},
-			field: "Extra", embedded: "*quarry_test.privatePatched",
-		},
-		{
 			name: "server field, resource",
 			build: func() error {
 				_, err := quarry.New[privateServerRow](onSQLite, "rows")

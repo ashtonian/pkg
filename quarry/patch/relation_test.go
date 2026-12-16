@@ -260,6 +260,46 @@ func TestRenderRelationOp_RefusesWhatItCannotRender(t *testing.T) {
 	}
 }
 
+// A pair table that names its tenant column in the owner's key is written
+// only when that is known to be the owner's tenant column.
+func TestRenderRelationOp_RefusesAPairColumnOfTwoValues(t *testing.T) {
+	text := core.TypeInfo{Type: core.FieldTypeString}
+	rel := &core.RelationSchema{JoinTable: "site_labels", SourceColumns: []string{"tenant_id", "site_id"}, OwnerKey: []string{"tenant_id", "id"}, TargetColumns: []string{"label"},
+		TenantColumn: "tenant_id", SourceTypes: []core.TypeInfo{text, text}, TargetTypes: []core.TypeInfo{text}}
+	op := patch.RelationPatchOp{Field: "labels", Schema: rel, Verb: patch.RelationVerbAdd, Values: []any{"new"}}
+	owners := []core.Key{{"t1", "s"}}
+	_, err := patch.RenderRelationOp(op, filter.SQLiteDialect{}, owners, patch.RenderRelationOpOptions{TenantValue: "t1", Owner: patch.RelationOwner{Tenant: "tenant_id"}})
+	require.NoError(t, err)
+	_, err = patch.RenderRelationOp(op, filter.SQLiteDialect{}, owners, patch.RenderRelationOpOptions{TenantValue: "t1"})
+	require.EqualError(t, err, "relation labels: pair table site_labels holds both its tenant and the owner's tenant_id in tenant_id, which may differ: give each a column")
+}
+
+// Values that name a target within the tenant are completed with it, and
+// refused without one, whatever else the options leave unscoped.
+func TestRenderRelationOp_CompletesKeysWithinTheTenant(t *testing.T) {
+	text := core.TypeInfo{Type: core.FieldTypeString}
+	rel := &core.RelationSchema{JoinTable: "site_tags", SourceColumns: []string{"site_id"}, TargetColumns: []string{"tag_tenant", "tag_id"},
+		TargetTable: "tags", TargetKeys: []string{"tenant_id", "id"}, TargetTenant: "tenant_id", TargetKeyTenant: "tag_tenant",
+		SourceTypes: []core.TypeInfo{text}, TargetTypes: []core.TypeInfo{text, text}}
+	opts := patch.RenderRelationOpOptions{Owner: patch.RelationOwner{Table: "sites", Key: []string{"id"}},
+		TargetVisible: func(string, func(any) string) (string, error) { return "", nil }}
+	op := patch.RelationPatchOp{Field: "tags", Schema: rel, Verb: patch.RelationVerbAdd, Values: []any{"red"}}
+	for _, unscoped := range []bool{false, true} {
+		refused := opts
+		refused.Unscoped = unscoped
+		_, err := patch.RenderRelationOp(op, filter.SQLiteDialect{}, []core.Key{{"s"}}, refused)
+		require.EqualError(t, err, "relation tags: its keys name a row within the tenant site_tags.tag_tenant holds: set TenantValue")
+	}
+	opts.TenantValue = "t1"
+	stmts, err := patch.RenderRelationOp(op, filter.SQLiteDialect{}, []core.Key{{"s"}}, opts)
+	require.NoError(t, err)
+	require.Len(t, stmts, 1)
+	assert.Contains(t, stmts[0].Args, any(`[["t1","red"]]`))
+	op.Values = []any{core.Key{"t1", "red"}}
+	_, err = patch.RenderRelationOp(op, filter.SQLiteDialect{}, []core.Key{{"s"}}, opts)
+	require.Error(t, err, "a whole key")
+}
+
 // A target key above int64's range is one no store holds: the renderer
 // refuses it whatever the verb, and in the pairs a create writes, before
 // any dialect binds it.

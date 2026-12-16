@@ -1168,11 +1168,12 @@ type valuerKeyed struct {
 }
 
 // keyedTable holds rows a, named old, and b, named new, on a fresh
-// database of b, and the resource of T on it. On a SQL engine its id
-// column is no primary key, so it can hold NULL.
+// database of b, and the resource of T on it. Its id column may hold NULL,
+// which only a provider that reads no constraint (SkipCatalogCheck) takes
+// as a key.
 func keyedTable[T any](t *testing.T, b sqlBackend) (*quarry.Resource[T], *sql.DB) {
 	t.Helper()
-	p, db := b.open(t)
+	p, db := b.with(skipCatalogCheck()).open(t)
 	r, err := quarry.New[T](p, "keyed")
 	require.NoError(t, err)
 	dbtest.Exec(t, db, `CREATE TABLE keyed (id TEXT UNIQUE, name TEXT NOT NULL)`,

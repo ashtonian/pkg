@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
@@ -625,12 +626,11 @@ func TestDefine_RefusesGlobalWithTenantColumn(t *testing.T) {
 	assert.ErrorContains(t, err, `quarry: devices: Global and TenantColumn("tenant_id") exclude each other`)
 }
 
-// The schema document says whose rows a resource holds; a type registered
-// without a resource says nothing of it.
+// The schema document says whose rows a resource holds.
 func TestSchema_StatesTheTenancy(t *testing.T) {
 	tests := []struct {
 		name string
-		doc  *quarry.SchemaResponse
+		doc  *client.Schema
 		want quarry.Tenancy
 	}{
 		{"TenantColumn", quarrytest.Tenanted[quarrytest.GraphDevice[int]]("devices").Schema(), quarry.TenancyTenant},
@@ -639,16 +639,9 @@ func TestSchema_StatesTheTenancy(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, tt.doc.Tenancy)
+			assert.Equal(t, string(tt.want), tt.doc.Tenancy)
 		})
 	}
-	reg := quarry.NewSchemaRegistry()
-	require.NoError(t, quarry.Register[quarrytest.UntenantedDevice](reg))
-	names := reg.ResourceNames()
-	require.Len(t, names, 1)
-	doc := reg.SchemaFor(names[0])
-	require.NotNil(t, doc)
-	assert.Empty(t, doc.Tenancy, "a type registered without a resource")
 }
 
 // unboundDevice is a device whose resource declares neither TenantColumn

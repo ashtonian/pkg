@@ -205,20 +205,16 @@ type limitsDevice struct {
 	CreatedAt time.Time `json:"created_at" quarry:"filter"       filter_ops:"eq,gt,lt"`
 }
 
-// countingCodec wraps JSON and records Unmarshal calls so tests can assert the
-// configured codec is actually used by Resource entry points.
-type countingCodec struct {
-	unmarshals *int
+// countingDecoder is StdlibJSON counting its calls, so a test can assert an
+// entry point reads through the configured decoder.
+type countingDecoder struct {
+	core.StdlibJSON
+	decodes *int
 }
 
-func (c countingCodec) Encode(v any) ([]byte, error) {
-	data, err := json.Marshal(v)
-	return data, err
-}
-
-func (c countingCodec) Decode(data []byte, v any) error {
-	*c.unmarshals++
-	err := json.Unmarshal(data, v)
+func (c countingDecoder) Decode(data []byte, v any) error {
+	*c.decodes++
+	err := c.StdlibJSON.Decode(data, v)
 	return err
 }
 
@@ -307,36 +303,63 @@ func TestLimitsThreadThroughResource(t *testing.T) {
 			t.Fatal("multi-condition LIKE filter accepted with WithMaxCost(1)")
 		}
 	})
+}
 
-	t.Run("Codec used by ParseFilter", func(t *testing.T) {
-		calls := 0
-		tp, err := quarry.New[limitsDevice](onSQLite, "limits_devices", quarry.ParserOptions(core.WithCodec(countingCodec{unmarshals: &calls})))
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = tp.ParseFilter(`{"status": "active"}`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if calls == 0 {
-			t.Fatal("configured codec's Unmarshal never called by ParseFilter")
-		}
-	})
+// Every entry point that reads a request's JSON reads it through the
+// configured decoder.
+func TestWithJSONDecoder_ReadsEveryRequestDocument(t *testing.T) {
+	calls := 0
+	devices, err := quarry.New[limitsDevice](onSQLite, "limits_devices", quarry.ParserOptions(core.WithJSONDecoder(countingDecoder{decodes: &calls})))
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		name string
+		read func() error
+	}{
+		{"filter", func() error {
+			_, err := devices.ParseFilter(`{"status":"active"}`)
+			return err
+		}},
+		{"list body", func() error {
+			_, err := devices.ParseListBody(strings.NewReader(`{"filter":{"status":"active"},"page_size":5}`))
+			return err
+		}},
+		{"JSON Patch", func() error {
+			_, err := devices.ParsePatch([]byte(`[{"op":"replace","path":"/name","value":"x"}]`))
+			return err
+		}},
+		{"merge patch", func() error {
+			_, err := devices.ParseMergePatch([]byte(`{"name":"x"}`))
+			return err
+		}},
+		{"create", func() error {
+			_, err := devices.ParseCreate([]byte(`{"id":"d","name":"x","status":"active"}`))
+			return err
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			before := calls
+			err := tt.read()
+			require.NoError(t, err)
+			assert.Greater(t, calls, before)
+		})
+	}
+}
 
-	t.Run("Codec used by ParsePatch", func(t *testing.T) {
-		calls := 0
-		tp, err := quarry.New[limitsDevice](onSQLite, "limits_devices", quarry.ParserOptions(core.WithCodec(countingCodec{unmarshals: &calls})))
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = tp.ParsePatch([]byte(`[{"op":"replace","path":"/name","value":"x"}]`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if calls == 0 {
-			t.Fatal("configured codec's Unmarshal never called by ParsePatch")
-		}
-	})
+// A resource refuses a decoder that could select another row than the
+// request named, when it is declared.
+func TestWithJSONDecoder_RefusesOneThatChangesADocument(t *testing.T) {
+	_, err := quarry.Define[limitsDevice]("limits_devices", quarry.ParserOptions(core.WithJSONDecoder(laxDecoder{})))
+	require.ErrorContains(t, err, "parser options: WithJSONDecoder: JSON decoder quarry_test.laxDecoder: accepts a member named twice")
+	assert.ErrorContains(t, err, "9.007199254740992e+15")
+}
+
+// laxDecoder is encoding/json as it decodes by default: the last of a
+// repeated member wins, and a number in an any is a float64.
+type laxDecoder struct{}
+
+func (laxDecoder) Decode(data []byte, v any) error {
+	err := json.Unmarshal(data, v)
+	return err
 }
 
 // TestClockThreadsThroughResource asserts quarry.WithClock pins the

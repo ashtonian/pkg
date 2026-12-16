@@ -4,6 +4,7 @@ package quarry_test
 
 import (
 	"errors"
+	"fmt"
 	"math"
 	"net/url"
 	"reflect"
@@ -18,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
@@ -47,6 +49,49 @@ func TestParseList_ReadsEveryListParameter(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, empty.PageSize(), "the default page size")
 	assert.Nil(t, empty.Filter())
+}
+
+// PageBounds tightens the resource's page sizes, 2 and 3, and never widens
+// them; a pair that is no bound is the server's mistake, not the request's.
+func TestPageBounds(t *testing.T) {
+	r := widgets(t)
+	for _, tt := range []struct {
+		name         string
+		bounds       []quarry.ListParseOption
+		none, larger int
+	}{
+		{"none", nil, 2, 3},
+		{"tighter", []quarry.ListParseOption{quarry.PageBounds(1, 2)}, 1, 2},
+		{"a maximum below the resource's default", []quarry.ListParseOption{quarry.PageBounds(1, 1)}, 1, 1},
+		{"wider", []quarry.ListParseOption{quarry.PageBounds(10, 20)}, 2, 3},
+		{"two", []quarry.ListParseOption{quarry.PageBounds(1, 3), quarry.PageBounds(2, 2)}, 1, 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req, err := r.ParseListInput(quarry.ListInput{}, tt.bounds...)
+			require.NoError(t, err)
+			assert.Equal(t, tt.none, req.PageSize())
+			req, err = r.ParseListInput(quarry.ListInput{PageSize: 9}, tt.bounds...)
+			require.NoError(t, err)
+			assert.Equal(t, tt.larger, req.PageSize())
+		})
+	}
+	for _, bounds := range [][2]int{{0, 10}, {-1, 10}, {3, 2}} {
+		_, err := r.ParseList(url.Values{}, quarry.PageBounds(bounds[0], bounds[1]))
+		require.EqualError(t, err, fmt.Sprintf("quarry: widgets: PageBounds(%d, %d): the default must be positive and at most the maximum", bounds[0], bounds[1]))
+		_, coded := errors.AsType[*core.Error](err)
+		assert.False(t, coded)
+	}
+}
+
+// An expansion shares its rows among the page the bounds allow.
+func TestPageBounds_BoundsWhatAnExpansionReads(t *testing.T) {
+	devices := quarrytest.RelationResources(t, onPostgres).Devices
+	expand := url.Values{filter.ParamExpand: {"commands"}, filter.ParamPageSize: {"501"}}
+	_, err := devices.ParseList(expand)
+	require.Error(t, err, "a page too large to expand")
+	req, err := devices.ParseList(expand, quarry.PageBounds(10, 100))
+	require.NoError(t, err)
+	assert.Equal(t, 100, req.PageSize())
 }
 
 func TestParseList_RefusesWhatItCannotHonor(t *testing.T) {
@@ -246,10 +291,11 @@ func TestResource_ListQuery(t *testing.T) {
 // default query parameter.
 func TestSearchParamDefault(t *testing.T) {
 	type Widget struct {
+		ID   string `json:"id"`
 		Name string `json:"name" quarry:"filter,search" filter_ops:"eq"`
 	}
 	reg := quarry.NewSchemaRegistry()
-	quarry.MustRegister[Widget](reg)
+	require.NoError(t, quarry.RegisterResource(reg, quarry.MustNew[Widget](onSQLite, "widgets")))
 	resp := reg.SchemaFor("widgets")
 	if resp == nil || resp.Search == nil {
 		t.Fatal("expected search schema")
@@ -280,8 +326,8 @@ func TestSearchParamCustom(t *testing.T) {
 }
 
 type listEntryPoints interface {
-	ParseList(url.Values) (*quarry.ListRequest, error)
-	ParseListInput(quarry.ListInput) (*quarry.ListRequest, error)
+	ParseList(url.Values, ...quarry.ListParseOption) (*quarry.ListRequest, error)
+	ParseListInput(quarry.ListInput, ...quarry.ListParseOption) (*quarry.ListRequest, error)
 }
 
 // listResources are the resources the list corpus names: widgets (tenant,
@@ -560,12 +606,12 @@ func TestParseList_RefusesATotalTheResourceDoesNotAnswer(t *testing.T) {
 // for and the most rows a total's count reads, as the resource's options
 // set them.
 func TestSchemaDocument_StatesTheTotalsAListAnswers(t *testing.T) {
-	both := []filter.Total{filter.TotalExact, filter.TotalEstimated}
-	estimated := []filter.Total{filter.TotalEstimated}
+	both := []client.Total{client.TotalExact, client.TotalEstimated}
+	estimated := []client.Total{client.TotalEstimated}
 	for _, tt := range []struct {
 		name   string
 		opts   []quarry.Option
-		totals []filter.Total
+		totals []client.Total
 		upTo   int64
 	}{
 		{name: "every total, counted whole", totals: both},
@@ -1004,17 +1050,18 @@ func requireCodedError(t *testing.T, err error, code string) *core.Error {
 }
 
 func TestParseFilterWithCostPreservesResolvedOptions(t *testing.T) {
-	t.Run("codec and clock", func(t *testing.T) {
+	t.Run("decoder and clock", func(t *testing.T) {
 		frozen := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
-		decodes := 0
+		total := 0
 		parser, err := quarry.New[limitsDevice](onSQLite, "filter_budget_devices", quarry.ParserOptions(
 			core.WithMaxCost(1),
-			core.WithCodec(countingCodec{unmarshals: &decodes}),
+			core.WithJSONDecoder(countingDecoder{decodes: &total}),
 		), quarry.WithClock(func() time.Time { return frozen }))
 		require.NoError(t, err)
+		declared := total
 		parsed, err := parser.ParseFilterWithCost(`{"created_at":{"$gt":"now-7d"}}`, 10)
 		require.NoError(t, err)
-		require.Positive(t, decodes)
+		require.Greater(t, total, declared)
 		require.Equal(t, core.FormatTimestamp(frozen.Add(-7*24*time.Hour)), parsed.AST().Root.Value)
 	})
 	for _, test := range []struct {

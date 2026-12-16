@@ -86,8 +86,8 @@ func TestSchemaRoutes_AnswerTheRegistrysDocuments(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.status)
 	assert.Equal(t, strconv.Itoa(len(resp.body)), resp.header.Get("Content-Length"))
 	list := struct {
-		Schemas []*quarry.SchemaResponse `json:"schemas"`
-	}{Schemas: []*quarry.SchemaResponse{reg.SchemaFor("gadgets"), reg.SchemaFor("widgets")}}
+		Schemas []*client.Schema `json:"schemas"`
+	}{Schemas: []*client.Schema{reg.SchemaFor("gadgets"), reg.SchemaFor("widgets")}}
 	want, err = httpjson.Encode(list)
 	require.NoError(t, err)
 	assert.Equal(t, string(want), string(resp.body), "the cached documents are the bytes encoding the list gives")
@@ -202,9 +202,9 @@ func tenantServer(t *testing.T, rec *recorder, viewErr error) (*httptest.Server,
 	return srv, gizmos
 }
 
-func schemaOf(t *testing.T, body []byte) quarry.SchemaResponse {
+func schemaOf(t *testing.T, body []byte) client.Schema {
 	t.Helper()
-	var doc quarry.SchemaResponse
+	var doc client.Schema
 	require.NoError(t, json.Unmarshal(body, &doc))
 	return doc
 }
@@ -247,7 +247,7 @@ func TestSchemaRoutes_ServeTheRequestsView(t *testing.T) {
 	listed := fetch(t, srv, "/api/schemas", map[string]string{"X-Tenant": "t3"})
 	require.Equal(t, http.StatusOK, listed.status)
 	var list struct {
-		Schemas []quarry.SchemaResponse `json:"schemas"`
+		Schemas []client.Schema `json:"schemas"`
 	}
 	require.NoError(t, json.Unmarshal(listed.body, &list))
 	require.Len(t, list.Schemas, 1)

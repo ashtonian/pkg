@@ -80,7 +80,7 @@ func cockroachPairs(d CockroachDialect, r *pairRead, expand bool) (string, error
 	ranked := "SELECT " + strings.Join(read, ", ") + " FROM " + d.QuoteIdent(keptAlias) +
 		" CROSS JOIN LATERAL unnest(" + list + ") WITH ORDINALITY AS " + aliases.each + "(entry, position)"
 	owners.values = prefixed(include, ownerColumns)
-	selected := []string{includeText(d, owners.texts(d)), includeText(d, prefixed(include, p.texts))}
+	selected := []string{includeText(d, owners.texts(d)), p.text(prefixed(include, p.texts))}
 	order := owners.order(d, owners.values)
 	if expand {
 		more := "(" + include + rankColumn + " = " + strconv.Itoa(r.limit) + " AND " + include + sizeColumn + " > " + strconv.Itoa(r.limit) + ")"

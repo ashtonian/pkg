@@ -19,13 +19,19 @@
 // A Resource combines filter, patch, sort, and search parsing for a table
 // on its provider, and runs what it parses there:
 //
-//	db, err := quarryprovider.Open(ctx, settings.DB)
-//	products, err := quarry.New[Product](db.Provider(), "products")
-//	req, err := products.ParseList(r.URL.Query())
-//	page, err := products.List(ctx, req, quarry.Scope{Tenant: tenant})
-//	parsed, err := products.ParseMergePatch(body)
-//	res, err := products.Update(ctx, parsed, quarry.ByID(id), quarry.Scope{Tenant: tenant})
-//	patched, err := products.ApplyPatch(body, existing)
+//	db, err := quarryprovider.Open(ctx, settings.Provider, quarrysql.Choice(settings.SQLite))
+//	devices, err := quarry.New[Device](db.Provider(), "devices", quarry.TenantColumn("tenant_id"))
+//	err = db.Provider().Check(ctx)
+//	scope := quarry.Scope{Tenant: tenant}
+//	req, err := devices.ParseList(query)
+//	page, err := devices.List(ctx, req, scope)
+//	change, err := devices.ParseMergePatch(body)
+//	updated, err := devices.Update(ctx, change, quarry.ByID(id), scope)
+//
+// quarrysql's Example_configuredProvider is the whole program. Open takes a
+// Choice for each provider the binary links, and opens the one the
+// configuration names. ParsePatch reads a JSON Patch for the same update,
+// and ApplyPatch applies one to a row in memory.
 //
 // In runs a resource in a transaction the provider began (Provider.Begin)
 // or the application's own (quarrysql.Tx, quarrypgx.Tx, quarrycrdb.Tx), so
@@ -42,11 +48,11 @@
 //
 // SchemaRegistry holds each registered resource's schema document, which
 // exchange.SchemaRoutes serve for frontend auto-generation of filter
-// sidebars, search UIs, and edit forms. A name is registered once;
-// Register[T] generates schemas for a type no Resource serves:
+// sidebars, search UIs, and edit forms. A name is registered once:
 //
 //	reg := quarry.NewSchemaRegistry()
-//	quarry.MustRegisterResource(reg, products)
+//	err := quarry.RegisterResource(reg, products)
+//	// …
 //	routes, err := exchange.SchemaRoutes(reg)
 //	// …
 //	binding, err := quarryhttp.New(quarryhttp.WithReporter(func(r *http.Request, err error) {

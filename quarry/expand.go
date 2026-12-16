@@ -20,9 +20,9 @@ import (
 
 // expandedRows scans rows of columns (every column the resource reads
 // when nil), each a *Partial of the resource's row type under mask
-// (declaration.partialRow), by its key's text (core.KeyTextOf): the rows
-// of the target of an expansion.
-func (r *resourceCore) expandedRows(rows backend.Rows, columns []string, mask *fieldMask) (map[string]any, error) {
+// (declaration.partialRow), by its key's text, name of its normalized key:
+// the rows of the target of an expansion.
+func (r *resourceCore) expandedRows(rows backend.Rows, columns []string, mask *fieldMask, name func(core.Key) (string, error)) (map[string]any, error) {
 	items, err := r.scanRowsOver(rows, columns, 0)
 	if err != nil {
 		return nil, err
@@ -42,7 +42,7 @@ func (r *resourceCore) expandedRows(rows backend.Rows, columns []string, mask *f
 			return nil, err
 		}
 		var text string
-		text, err = core.KeyTextOf(kc.types, normalized)
+		text, err = name(normalized)
 		if err != nil {
 			return nil, err
 		}
@@ -64,9 +64,10 @@ type expansion struct {
 
 // checkExpandable refuses an expansion its relation cannot carry: a limit
 // without Expandable or below one, a has-many or many-to-many that does
-// not correlate on the owner's key, which its rows are grouped by, and a
+// not correlate on the owner's key, which its rows are grouped by, a
 // belongs-to whose foreign key holds another of the target's columns than
-// its key, which its rows are named by.
+// its key, which its rows are named by, and a target declared
+// UnverifiedKey, whose key may name several rows.
 func (r *declaration) checkExpandable(name string, rel Relation, rs *core.RelationSchema, target *declaration) error {
 	switch {
 	case !rel.expandable && rel.expandLimit != nil:
@@ -76,6 +77,10 @@ func (r *declaration) checkExpandable(name string, rel Relation, rs *core.Relati
 		return nil
 	case rel.expandLimit != nil && *rel.expandLimit < 1:
 		err := fmt.Errorf("quarry: %s: relation %q: ExpandLimit %d is not positive", r.table, name, *rel.expandLimit)
+		return err
+	case target.keyUnverified:
+		err := fmt.Errorf("quarry: %s: relation %q: an expansion names each row of %s by its key, and %s is declared UnverifiedKey, whose key several rows may have",
+			r.table, name, target.table, target.table)
 		return err
 	case rel.kind == core.BelongsTo && !slices.Equal(rs.SourceColumns, target.pk):
 		err := fmt.Errorf("quarry: %s: relation %q: an expansion names a belongs-to's target by its key (%s), and the foreign key references %s",
@@ -120,6 +125,11 @@ func (r *resourceCore) newExpansion(field *filter.FieldSchema, target *resourceC
 			TargetColumns: slices.Clone(rs.OwnerKey), TargetTypes: rs.TargetTypes,
 			TargetTable: target.table, TargetKeys: rs.TargetColumns,
 			TargetTenant: rs.TenantColumn, TargetDeleted: rs.DeletedColumn, Policy: rs.Policy,
+		}
+		if rs.TargetKeyTenant != "" {
+			// The owner's column holding the target's tenant is the pair's.
+			at := slices.Index(rs.TargetColumns, rs.TargetKeyTenant)
+			read.Relation.TargetKeyTenant = rs.OwnerKey[at]
 		}
 		read.RelatedBy = r.correlationFields(r.pk)
 	}

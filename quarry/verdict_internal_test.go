@@ -192,6 +192,76 @@ func TestJudge_EnumColumnsOfARelation(t *testing.T) {
 	}, "\n"))
 }
 
+// A key is held by the table's primary key, or by a valid unique index over
+// every row whose columns all refuse NULL, whose columns are the key's or
+// some of them, in any order, named as the database folds names. Any other
+// is refused, naming each unique index the table holds and what keeps it
+// from proving a key. A resource declared UnverifiedKey, and a read of no
+// constraints, are judged by none.
+func TestJudge_Key(t *testing.T) {
+	const advice = "; declare a key it holds unique, or UnverifiedKey for a resource that only reads"
+	for _, tt := range []struct {
+		name string
+		key  []string
+		// indexes are the table's unique indexes; unread is a read of no
+		// constraints.
+		indexes    []backend.UniqueIndex
+		unread     bool
+		unverified bool
+		fold       func(string) string
+		// want is what the refusal says the table holds, "" for none.
+		want string
+	}{
+		{name: "the primary key", key: []string{"id"}, indexes: []backend.UniqueIndex{{Name: "items_pkey", Columns: []string{"id"}, Primary: true}}},
+		{name: "the primary key's columns in another order", key: []string{"sku", "id"}, indexes: []backend.UniqueIndex{{Columns: []string{"id", "sku"}, Primary: true}}},
+		{name: "more columns than the primary key's", key: []string{"name", "id"}, indexes: []backend.UniqueIndex{{Columns: []string{"id"}, Primary: true}}},
+		{name: "a primary key whose column may hold NULL", key: []string{"id"}, indexes: []backend.UniqueIndex{{Columns: []string{"id"}, Primary: true, Nullable: []string{"id"}}}},
+		{name: "a unique index", key: []string{"sku"}, indexes: []backend.UniqueIndex{{Columns: []string{"id"}, Primary: true}, {Name: "items_sku", Columns: []string{"sku"}}}},
+		{name: "a column as the database folds its name", key: []string{"id"}, indexes: []backend.UniqueIndex{{Columns: []string{"ID"}, Primary: true}}, fold: strings.ToLower},
+		{
+			name: "a column in another case", key: []string{"id"}, indexes: []backend.UniqueIndex{{Name: "items_pkey", Columns: []string{"ID"}, Primary: true}},
+			want: "no primary key or unique constraint of its holds (id) unique; it holds items_pkey (ID), the key",
+		},
+		{
+			name: "fewer columns than the primary key's", key: []string{"id"}, indexes: []backend.UniqueIndex{{Name: "items_pkey", Columns: []string{"id", "sku"}, Primary: true}},
+			want: "no primary key or unique constraint of its holds (id) unique; it holds items_pkey (id, sku), the key",
+		},
+		{
+			name: "a unique index whose column may hold NULL", key: []string{"sku", "name"}, indexes: []backend.UniqueIndex{{Name: "items_sku", Columns: []string{"sku", "name"}, Nullable: []string{"name"}}},
+			want: "no primary key or unique constraint of its holds (sku, name) unique; it holds items_sku (sku, name) (name may be NULL)",
+		},
+		{
+			name: "a partial unique index", key: []string{"sku"}, indexes: []backend.UniqueIndex{{Name: "items_sku", Columns: []string{"sku"}, LiveOn: "deleted_at"}},
+			want: "no primary key or unique constraint of its holds (sku) unique; it holds items_sku (sku) where deleted_at IS NULL",
+		},
+		{
+			name: "an index that is not valid", key: []string{"sku"}, indexes: []backend.UniqueIndex{{Name: "items_sku", Columns: []string{"sku"}, Invalid: true}},
+			want: "no primary key or unique constraint of its holds (sku) unique; it holds items_sku (sku) (not a valid index)",
+		},
+		{name: "no unique index", key: []string{"id", "sku"}, want: "no primary key or unique constraint of its holds (id, sku) unique"},
+		{name: "declared UnverifiedKey", key: []string{"id"}, unverified: true},
+		{name: "a read of no constraints", key: []string{"id"}, unread: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			desc := &backend.Resource{Table: "items", Key: tt.key, KeyOption: "the key as declared", KeyUnverified: tt.unverified}
+			read := backend.CatalogRead{Columns: core.Catalog{"items": {}}, FoldName: tt.fold}
+			if !tt.unread {
+				read.Constraints = map[string]backend.TableConstraints{"items": {Unique: tt.indexes}}
+			}
+			refusal, pending := judged(t, desc, read)
+			require.NoError(t, pending)
+			if tt.want == "" {
+				assert.NoError(t, refusal)
+				return
+			}
+			declaration, ok := errors.AsType[*DeclarationError](refusal)
+			require.True(t, ok, "%v", refusal)
+			want := &DeclarationError{Resource: "items", Table: "items", Declared: "the key as declared", Database: tt.want + advice}
+			assert.Equal(t, want, declaration)
+		})
+	}
+}
+
 // A declared unique constraint is held by a unique index of the table over
 // its columns, in any order, named as it is or unnamed, as SQLite names no
 // clause's index, and over the same rows: every row for Unique, the rows
@@ -225,6 +295,12 @@ func TestJudge_DeclaredUniques(t *testing.T) {
 			name:     "an unnamed index over its columns in another order",
 			declared: []backend.Unique{skuName},
 			indexes:  []backend.UniqueIndex{{Columns: []string{"name", "sku"}}},
+		},
+		{
+			name:     "its columns as the database folds their names",
+			declared: []backend.Unique{skuName},
+			indexes:  []backend.UniqueIndex{{Columns: []string{"SKU", "Name"}}},
+			fold:     strings.ToLower,
 		},
 		{
 			name:     "an index of another name",
@@ -326,11 +402,17 @@ func TestJudge_DeclaredUniques(t *testing.T) {
 // relation's, paired in any order, whose ON DELETE carries it out:
 // RESTRICT or NO ACTION for Restrict. Without one, or on a connection
 // that enforces none, it is refused. Orphan holds where the connection
-// enforces no such key. A read of no constraints judges none.
+// enforces no such key. SetNull holds only where the key clears none but
+// the columns the rule may (core.RelationSchema.SetNull). A read of no
+// constraints judges none.
 func TestJudge_DeleteRules(t *testing.T) {
 	owner := backend.ForeignKey{Name: "kids_owner", Columns: []string{"owner_id", "owner_region"}, Referenced: "owners", ReferencedColumns: []string{"id", "region"}}
 	with := func(fk backend.ForeignKey, onDelete string) backend.ForeignKey {
 		fk.OnDelete = onDelete
+		return fk
+	}
+	setting := func(fk backend.ForeignKey, columns ...string) backend.ForeignKey {
+		fk.OnDelete, fk.SetColumns = "SET NULL", columns
 		return fk
 	}
 	otherColumns := backend.ForeignKey{Name: "kids_other", Columns: []string{"owner_id", "owner_region"}, Referenced: "owners", ReferencedColumns: []string{"region", "id"}, OnDelete: "CASCADE"}
@@ -346,6 +428,7 @@ func TestJudge_DeleteRules(t *testing.T) {
 		// declares it rather than its being the default, Restrict.
 		rule       core.DeleteRule
 		declared   bool
+		setNull    []string
 		foreign    []backend.ForeignKey
 		unenforced bool
 		unread     bool
@@ -354,7 +437,17 @@ func TestJudge_DeleteRules(t *testing.T) {
 		{name: "the default, RESTRICT", rule: core.DeleteRestrict, foreign: []backend.ForeignKey{with(owner, "RESTRICT")}},
 		{name: "Restrict, NO ACTION", rule: core.DeleteRestrict, declared: true, foreign: []backend.ForeignKey{with(owner, "NO ACTION")}},
 		{name: "Cascade, one of two that reference the owner", rule: core.DeleteCascade, declared: true, foreign: []backend.ForeignKey{with(owner, "NO ACTION"), with(owner, "CASCADE")}},
-		{name: "SetNull, SET NULL", rule: core.DeleteSetNull, declared: true, foreign: []backend.ForeignKey{with(owner, "SET NULL")}},
+		{name: "SetNull, SET NULL", rule: core.DeleteSetNull, declared: true, setNull: []string{"owner_region", "owner_id"}, foreign: []backend.ForeignKey{with(owner, "SET NULL")}},
+		{name: "SetNull, SET NULL of one column", rule: core.DeleteSetNull, declared: true, setNull: []string{"owner_region", "owner_id"}, foreign: []backend.ForeignKey{setting(owner, "owner_id")}},
+		{name: "SetNull of one column, SET NULL of it", rule: core.DeleteSetNull, declared: true, setNull: []string{"owner_id"}, foreign: []backend.ForeignKey{with(owner, "SET NULL"), setting(owner, "owner_id")}},
+		{
+			name: "SetNull of one column, SET NULL of both", rule: core.DeleteSetNull, declared: true, setNull: []string{"owner_id"}, foreign: []backend.ForeignKey{with(owner, "SET NULL")},
+			want: refusal(`OnDelete(SetNull) of relation "kids"`, "its foreign key kids_owner (owner_id, owner_region) REFERENCES owners (id, region) ON DELETE SET NULL; SetNull clears (owner_id) alone, and the key clears (owner_region) too"),
+		},
+		{
+			name: "SetNull of one column, SET NULL of the other", rule: core.DeleteSetNull, declared: true, setNull: []string{"owner_id"}, foreign: []backend.ForeignKey{setting(owner, "owner_region")},
+			want: refusal(`OnDelete(SetNull) of relation "kids"`, "its foreign key kids_owner (owner_id, owner_region) REFERENCES owners (id, region) ON DELETE SET NULL (owner_region); SetNull clears (owner_id) alone, and the key clears (owner_region) too"),
+		},
 		{
 			name: "SetNull, SET DEFAULT", rule: core.DeleteSetNull, declared: true, foreign: []backend.ForeignKey{with(owner, "SET DEFAULT")},
 			want: refusal(`OnDelete(SetNull) of relation "kids"`, "its foreign key kids_owner (owner_id, owner_region) REFERENCES owners (id, region) ON DELETE SET DEFAULT"),
@@ -393,7 +486,7 @@ func TestJudge_DeleteRules(t *testing.T) {
 				Kind: core.HasMany, JoinTable: "kids",
 				SourceColumns: []string{"owner_region", "owner_id"}, SourceTypes: []core.TypeInfo{{}, {}},
 				TargetColumns: []string{"id"}, TargetTypes: []core.TypeInfo{{}},
-				OwnerKey: []string{"region", "id"}, OnDelete: tt.rule, OnDeleteDeclared: tt.declared,
+				OwnerKey: []string{"region", "id"}, OnDelete: tt.rule, OnDeleteDeclared: tt.declared, SetNull: tt.setNull,
 			}
 			desc := &backend.Resource{
 				Table:          "owners",

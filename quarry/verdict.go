@@ -19,11 +19,15 @@ import (
 // answer reaches.
 
 // checkSubject is what a resource's check reads and judges: the tables its
-// statements name, the columns of them they name, the
+// statements name, the columns of them they name, the key and the
 // unique constraints it declares of its own table, what deleting its
 // rows does to its has-many relations' rows, and the rows its rows name.
 type checkSubject struct {
 	table string
+	// key are the key columns the table must hold unique, declared by
+	// keyOption; nil for a resource declared UnverifiedKey.
+	key       []string
+	keyOption string
 	// tenant is the table's tenant column, "" for none.
 	tenant  string
 	tables  []checkedTable
@@ -59,7 +63,10 @@ type checkedColumn struct {
 // an expression, and the key columns of each relation's pair or target
 // table, which its statements compare and order by.
 func checkSubjectOf(desc *backend.Resource) checkSubject {
-	s := checkSubject{table: desc.Table, tenant: desc.Tenant, unique: desc.Unique, parents: desc.References}
+	s := checkSubject{table: desc.Table, keyOption: desc.KeyOption, tenant: desc.Tenant, unique: desc.Unique, parents: desc.References}
+	if !desc.KeyUnverified {
+		s.key = desc.Key
+	}
 	computed := map[string]bool{}
 	if desc.Schema != nil {
 		for _, c := range desc.Schema.Computed {
@@ -151,6 +158,10 @@ func (s checkSubject) judge(resource string, read backend.CatalogRead) (*checkVe
 	}
 	constraints, judged := read.Constraints[s.table]
 	if judged {
+		unproven := s.keyRefusal(resource, constraints.Unique, read.FoldName)
+		if unproven != nil {
+			refusals = append(refusals, unproven)
+		}
 		for _, u := range s.unique {
 			refusal := uniqueRefusal(resource, s.table, u, constraints.Unique, read.FoldName)
 			if refusal != nil {
@@ -183,7 +194,8 @@ func (s checkSubject) judge(resource string, read backend.CatalogRead) (*checkVe
 // tenant-scoped, may pair the related table's tenant column with the
 // owner's (ownerTenant) beside them. Restrict, Cascade and SetNull need
 // one, on a connection that enforces it, whose ON DELETE is the rule's:
-// NO ACTION or RESTRICT, CASCADE, SET NULL. Orphan needs none the
+// NO ACTION or RESTRICT, CASCADE, SET NULL of no other columns than the
+// rule may clear (core.RelationSchema.SetNull). Orphan needs none the
 // connection enforces from the relation's columns, whatever else it
 // pairs, since any would act on the rows.
 func onDeleteRefusal(resource, owner, ownerTenant, field string, rel *core.RelationSchema, read backend.CatalogRead) error {
@@ -226,11 +238,19 @@ func onDeleteRefusal(resource, owner, ownerTenant, field string, rel *core.Relat
 		return refusal
 	}
 	for _, fk := range references {
-		if carriesOut(rel.OnDelete, fk.OnDelete) {
+		kept := keptColumns(rel, fk)
+		if carriesOut(rel.OnDelete, fk.OnDelete) && len(kept) == 0 {
 			return nil
 		}
 	}
 	refusal.Database = "its foreign key " + describeForeignKeys(references)
+	for _, fk := range references {
+		kept := keptColumns(rel, fk)
+		if len(kept) > 0 {
+			refusal.Database += fmt.Sprintf("; SetNull clears (%s) alone, and the key clears (%s) too", strings.Join(rel.SetNull, ", "), strings.Join(kept, ", "))
+			break
+		}
+	}
 	return refusal
 }
 
@@ -343,6 +363,26 @@ func describeForeignKeys(fks []backend.ForeignKey) string {
 	return joined
 }
 
+// keptColumns are the columns fk sets to NULL on a delete that rel's SetNull
+// rule keeps: the rows' tenant column, or one that holds no NULL. Nil for a
+// foreign key or a rule of another kind.
+func keptColumns(rel *core.RelationSchema, fk backend.ForeignKey) []string {
+	if rel.OnDelete != core.DeleteSetNull || fk.OnDelete != "SET NULL" {
+		return nil
+	}
+	cleared := fk.SetColumns
+	if len(cleared) == 0 {
+		cleared = fk.Columns
+	}
+	var kept []string
+	for _, c := range cleared {
+		if !slices.Contains(rel.SetNull, c) {
+			kept = append(kept, c)
+		}
+	}
+	return kept
+}
+
 // deleteRuleName is rule as OnDelete's argument is written.
 func deleteRuleName(rule core.DeleteRule) string {
 	switch rule {
@@ -398,11 +438,53 @@ func samePairs(columns, referenced, from, to []string) bool {
 
 // describeForeignKey is a foreign key as a DeclarationError names it: its
 // name, when it has one, its columns, what it references and its ON
-// DELETE action.
+// DELETE action, with the columns the action names.
 func describeForeignKey(fk backend.ForeignKey) string {
 	described := "(" + strings.Join(fk.Columns, ", ") + ") REFERENCES " + fk.Referenced + " (" + strings.Join(fk.ReferencedColumns, ", ") + ") ON DELETE " + fk.OnDelete
+	if len(fk.SetColumns) > 0 {
+		described += " (" + strings.Join(fk.SetColumns, ", ") + ")"
+	}
 	if fk.Name != "" {
 		described = fk.Name + " " + described
+	}
+	return described
+}
+
+// keyRefusal is the *DeclarationError of the key resource declares of its
+// table when no index of indexes, the table's unique indexes, proves it
+// unique (backend.UniqueIndex.ProvesKey); nil when one does, or when the
+// resource declares UnverifiedKey.
+func (s checkSubject) keyRefusal(resource string, indexes []backend.UniqueIndex, fold func(string) string) error {
+	if len(s.key) == 0 {
+		return nil
+	}
+	for _, index := range indexes {
+		if index.ProvesKey(s.key, fold) {
+			return nil
+		}
+	}
+	database := "no primary key or unique constraint of its holds (" + strings.Join(s.key, ", ") + ") unique"
+	held := make([]string, len(indexes))
+	for i, index := range indexes {
+		held[i] = describeKeyProof(index)
+	}
+	if len(held) > 0 {
+		database += "; it holds " + strings.Join(held, ", ")
+	}
+	database += "; declare a key it holds unique, or UnverifiedKey for a resource that only reads"
+	err := &DeclarationError{Resource: resource, Table: s.table, Declared: s.keyOption, Database: database}
+	return err
+}
+
+// describeKeyProof is a unique index as describeIndex names it, with why it
+// proves no key at all, where it proves none.
+func describeKeyProof(index backend.UniqueIndex) string {
+	described := describeIndex(index)
+	if len(index.Nullable) > 0 && !index.Primary {
+		described += " (" + strings.Join(index.Nullable, ", ") + " may be NULL)"
+	}
+	if index.Invalid {
+		described += " (not a valid index)"
 	}
 	return described
 }
@@ -412,11 +494,15 @@ func describeForeignKey(fk backend.ForeignKey) string {
 // indexes, holds it: one over its columns, in any order, named as it is or
 // unnamed (UniqueIndex.Name), over every row for a constraint over every
 // row, and partial on its deleted column being NULL for one among the live
-// rows (Unique.LiveOn), that column's name folded by fold, where the
+// rows (Unique.LiveOn), each column's name folded by fold, where the
 // database folds names (backend.CatalogRead.FoldName); nil when one does.
 func uniqueRefusal(resource, table string, u backend.Unique, indexes []backend.UniqueIndex, fold func(string) string) error {
 	if fold == nil {
 		fold = func(name string) string { return name }
+	}
+	sameColumns := func(index backend.UniqueIndex) bool {
+		same := backend.SameColumns(foldNames(index.Columns, fold), foldNames(u.Columns, fold))
+		return same
 	}
 	sameRows := func(index backend.UniqueIndex) bool {
 		same := fold(index.LiveOn) == fold(u.LiveOn)
@@ -424,7 +510,7 @@ func uniqueRefusal(resource, table string, u backend.Unique, indexes []backend.U
 	}
 	for _, index := range indexes {
 		named := index.Name == "" || index.Name == u.Name
-		if named && backend.SameColumns(index.Columns, u.Columns) && sameRows(index) {
+		if named && sameColumns(index) && sameRows(index) {
 			return nil
 		}
 	}
@@ -437,8 +523,8 @@ func uniqueRefusal(resource, table string, u backend.Unique, indexes []backend.U
 	var database string
 	for i, index := range indexes {
 		held[i] = describeIndex(index)
-		over := index.Name == u.Name || index.Name == "" && backend.SameColumns(index.Columns, u.Columns)
-		if index.Name != "" && index.Name == u.Name && !backend.SameColumns(index.Columns, u.Columns) {
+		over := index.Name == u.Name || index.Name == "" && sameColumns(index)
+		if index.Name != "" && index.Name == u.Name && !sameColumns(index) {
 			database = "its unique index " + u.Name + " is over (" + strings.Join(index.Columns, ", ") + ")"
 			continue
 		}
@@ -462,6 +548,15 @@ func uniqueRefusal(resource, table string, u backend.Unique, indexes []backend.U
 	}
 	err := &DeclarationError{Resource: resource, Table: table, Declared: declared, Database: database}
 	return err
+}
+
+// foldNames are names, each folded by fold.
+func foldNames(names []string, fold func(string) string) []string {
+	folded := make([]string, len(names))
+	for i, name := range names {
+		folded[i] = fold(name)
+	}
+	return folded
 }
 
 // describeIndex is a unique index as a DeclarationError names it: its

@@ -80,7 +80,12 @@ type ResourceSchema struct {
 	// unique among the rows, and every list's keyset ends with each one its
 	// sort does not name. Resource construction declares them; they are
 	// never request input.
-	PrimaryKey   []string
+	PrimaryKey []string
+	// TenantColumn is the column holding the rows' tenant, empty for none.
+	// A request filters on it only where Fields declares it or it is the
+	// whole key; policies, keysets and reads by key resolve it from
+	// SystemFields.
+	TenantColumn string
 	Fields       map[string]*FieldSchema
 	SystemFields map[string]*FieldSchema
 	// PolicyFields are the names server policies may use besides Fields and
@@ -107,18 +112,26 @@ type ResourceSchema struct {
 // RequestField resolves a field name a request filter uses, in either
 // grammar: a request field (Fields), or a key column (PrimaryKey) from
 // SystemFields. The tenant and soft-delete columns are system fields only
-// policies reach, unless the tenant is a key column; a request's handle on
-// deleted rows is include_deleted.
+// policies reach: the scope names the tenant, and a request's handle on
+// deleted rows is include_deleted. So is the tenant column of a key with
+// other columns; one that is the whole key is the rows' only name.
 func (s *ResourceSchema) RequestField(name string) (*FieldSchema, bool) {
 	field, matched := s.Fields[name]
 	if matched {
 		return field, true
 	}
-	if name != "" && slices.Contains(s.PrimaryKey, name) {
+	if s.namesKeyColumn(name) {
 		f, ok := s.SystemFields[name]
 		return f, ok
 	}
 	return nil, false
+}
+
+// namesKeyColumn reports that a request may name column as part of the key.
+func (s *ResourceSchema) namesKeyColumn(column string) bool {
+	scoped := column == s.TenantColumn && len(s.PrimaryKey) > 1
+	names := column != "" && !scoped && slices.Contains(s.PrimaryKey, column)
+	return names
 }
 
 // RequestFields yields every field a request filter may name, under the
@@ -133,7 +146,7 @@ func (s *ResourceSchema) RequestFields() iter.Seq2[string, *FieldSchema] {
 		}
 		for _, column := range s.PrimaryKey {
 			_, shadowed := s.Fields[column]
-			if shadowed || column == "" {
+			if shadowed || !s.namesKeyColumn(column) {
 				continue
 			}
 			key, ok := s.SystemFields[column]
@@ -215,7 +228,7 @@ type FieldSchema struct {
 	// time, with the element type's operators. Nil for any other field.
 	Element *FieldSchema
 
-	// UI metadata (populated from struct tags, used by SchemaResponse).
+	// UI metadata (populated from struct tags, used by the schema document).
 	Label       string
 	Description string
 	Facetable   bool

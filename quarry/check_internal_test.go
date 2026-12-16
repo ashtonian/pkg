@@ -581,7 +581,10 @@ func TestCheck_JudgesDeleteRules(t *testing.T) {
 				return held, nil
 			}}
 			if !tt.unread {
-				reader.unique = map[string]backend.TableConstraints{"kids": {Foreign: tt.foreign}}
+				reader.unique = map[string]backend.TableConstraints{
+					"owners": {Unique: []backend.UniqueIndex{{Primary: true, Columns: []string{"region", "id"}}}},
+					"kids":   {Unique: []backend.UniqueIndex{{Primary: true, Columns: []string{"id"}}}, Foreign: tt.foreign},
+				}
 			}
 			p := newTestProvider(t, sqlexec.Config{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
 			owners, err := Define[ruleOwner]("owners", PrimaryKey("region", "id"))
@@ -688,7 +691,10 @@ func TestCheck_JudgesReferences(t *testing.T) {
 				return held, nil
 			}}
 			if !tt.unread {
-				reader.unique = map[string]backend.TableConstraints{"kids": {Foreign: tt.foreign}}
+				reader.unique = map[string]backend.TableConstraints{
+					"owners": {Unique: []backend.UniqueIndex{{Primary: true, Columns: []string{"id"}}}},
+					"kids":   {Unique: []backend.UniqueIndex{{Primary: true, Columns: []string{"id"}}}, Foreign: tt.foreign},
+				}
 			}
 			p := newTestProvider(t, sqlexec.Config{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
 			owners, err := Define[refOwner]("owners", TenantColumn("tenant_id"))
@@ -806,7 +812,9 @@ func TestCheck_JudgesDeclaredUniques(t *testing.T) {
 				reader.unique = map[string]backend.TableConstraints{"items": {Unique: tt.indexes}}
 			}
 			p := newTestProvider(t, sqlexec.Config{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
-			_, err := New[uniqueChecked](p, "items", tt.declared...)
+			// The cases list the indexes a declared constraint is judged by
+			// alone, so most hold no key.
+			_, err := New[uniqueChecked](p, "items", append(tt.declared, UnverifiedKey())...)
 			require.NoError(t, err)
 
 			err = p.Check(t.Context())
@@ -837,7 +845,7 @@ func TestCheck_ARefusalIsKeptForTheResourcesLife(t *testing.T) {
 		unique: map[string]backend.TableConstraints{"items": {}},
 	}
 	p := newTestProvider(t, sqlexec.Config{Name: "postgres", Dialect: filter.PostgresDialect{}, Catalog: reader})
-	items, err := New[uniqueChecked](p, "items", Unique("items_sku", "sku"))
+	items, err := New[uniqueChecked](p, "items", UnverifiedKey(), Unique("items_sku", "sku"))
 	require.NoError(t, err)
 	want := `quarry: items: declares Unique("items_sku", "sku"), which table items does not hold: it holds no unique index`
 

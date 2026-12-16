@@ -22,12 +22,11 @@ type bareNote struct {
 	UpdatedAt time.Time `json:"updated_at" db:"updated_at"`
 }
 
-// SearchSubstring and SearchLanguage set the search schema's mode, the last
-// one given winning, and a CustomizeSchemas function after them, and the
-// schema document states it; New
-// refuses a language search the provider has none of, a language that is
-// no text search configuration name, and a mode on a resource that has no
-// search fields.
+// SearchSubstring and SearchLanguage set the search schema's mode, and a
+// CustomizeSchemas function after them, and the schema document states it;
+// New refuses a language search the provider has none of, a language that
+// is no text search configuration name, and a mode on a resource that has
+// no search fields.
 func TestNew_SearchModes(t *testing.T) {
 	onCockroach := providertest.Compile(filter.CockroachDialect{})
 	tests := []struct {
@@ -40,7 +39,7 @@ func TestNew_SearchModes(t *testing.T) {
 		{name: "substring by default", provider: onPostgres, mode: filter.SearchModeSubstring},
 		{name: "language on PostgreSQL", provider: onPostgres, opts: []quarry.Option{quarry.SearchLanguage("english")}, mode: filter.SearchModeLanguage, language: "english"},
 		{name: "language on CockroachDB", provider: onCockroach, opts: []quarry.Option{quarry.SearchLanguage("pg_catalog.simple")}, mode: filter.SearchModeLanguage, language: "pg_catalog.simple"},
-		{name: "the last mode wins", provider: onPostgres, opts: []quarry.Option{quarry.SearchLanguage("english"), quarry.SearchSubstring()}, mode: filter.SearchModeSubstring},
+		{name: "substring by name", provider: onPostgres, opts: []quarry.Option{quarry.SearchSubstring()}, mode: filter.SearchModeSubstring},
 		{name: "a customization after the option", provider: onPostgres, opts: []quarry.Option{
 			quarry.SearchLanguage("english"),
 			quarry.CustomizeSchemas(func(s quarry.Schemas) error {
@@ -61,7 +60,7 @@ func TestNew_SearchModes(t *testing.T) {
 			doc := reg.SchemaFor("notes")
 			require.NotNil(t, doc)
 			require.NotNil(t, doc.Search)
-			assert.Equal(t, tt.mode, doc.Search.Mode, "the schema document states the mode")
+			assert.Equal(t, string(tt.mode), doc.Search.Mode, "the schema document states the mode")
 			assert.Equal(t, tt.language, doc.Search.Language)
 		})
 	}

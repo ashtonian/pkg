@@ -85,8 +85,8 @@ func (a *resourceAPI) ParseCreate(body []byte, opts ...PatchOption) (*CreateRequ
 	return req, err
 }
 
-// decodeMembers is body, a request's JSON object, decoded by the codec
-// (core.ParserConfig.GetCodec) into its members: a body over MaxInputSize
+// decodeMembers is body, a request's JSON object, decoded by the JSON
+// decoder (core.WithJSONDecoder) into its members: a body over MaxInputSize
 // is E2063, and one that is not a JSON object E2086, naming request.
 func (r *resourceCore) decodeMembers(body []byte, request string) (map[string]any, error) {
 	cfg := r.cfg.Effective()
@@ -95,8 +95,7 @@ func (r *resourceCore) decodeMembers(body []byte, request string) (map[string]an
 		return nil, err
 	}
 	var members map[string]any
-	codec := cfg.GetCodec()
-	err := codec.Decode(body, &members)
+	err := r.decoder.Decode(body, &members)
 	if err != nil || members == nil {
 		err = core.NewError(patch.ECodeInvalidJSON, "a "+request+" body is a JSON object", core.WithCause(err))
 		return nil, err

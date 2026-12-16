@@ -55,7 +55,8 @@ type ParserConfig struct {
 	// add to a document during typed apply (copy amplification guard).
 	MaxPatchCopyBytes int64
 	GeneratorOpts     []GeneratorOption
-	Codec             Codec // Wire format codec. Nil = encoding/json fallback.
+	// JSONDecoder decodes request documents; nil is StdlibJSON.
+	JSONDecoder JSONDecoder
 	// Clock is the anchor relative-time tokens (`now-7d`) resolve against,
 	// read once per parse; nil is the wall clock in UTC. A parser used on
 	// its own sets it here; a quarry resource takes its clock from Bind
@@ -74,13 +75,12 @@ func (c *ParserConfig) Now() time.Time {
 	return now
 }
 
-// GetCodec returns the configured codec, falling back to the package
-// default (StdlibJSON) when none is configured.
-func (c *ParserConfig) GetCodec() Codec {
-	if c != nil && c.Codec != nil {
-		return c.Codec
+// Decoder returns the configured JSONDecoder, StdlibJSON when none is.
+func (c *ParserConfig) Decoder() JSONDecoder {
+	if c != nil && c.JSONDecoder != nil {
+		return c.JSONDecoder
 	}
-	return defaultCodec
+	return StdlibJSON{}
 }
 
 // listBodyHeadroom is the room a derived list body limit leaves beside the
@@ -185,7 +185,8 @@ const matchedPatternLength = 50000 / 4
 // Validate refuses a negative MaxDepth, MaxCost, MaxConditions,
 // MaxArraySize, MaxDocumentDepth, MaxPatternLength or MaxListBodySize, a
 // MaxDocumentDepth above 1,000 and a MaxPatternLength above 12,500, naming
-// the option and the value of each. A nil configuration is valid.
+// the option and the value of each, and a JSONDecoder CheckJSONDecoder
+// does. A nil configuration is valid.
 func (c *ParserConfig) Validate() error {
 	if c == nil {
 		return nil
@@ -214,6 +215,14 @@ func (c *ParserConfig) Validate() error {
 	if c.MaxPatternLength > matchedPatternLength {
 		errs = append(errs, fmt.Errorf("WithMaxPatternLength(%d): SQLite matches no pattern past %d characters of 4 bytes",
 			c.MaxPatternLength, matchedPatternLength))
+	}
+	decoder := c.Decoder()
+	_, own := decoder.(StdlibJSON)
+	if !own {
+		err := CheckJSONDecoder(decoder)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("WithJSONDecoder: %w", err))
+		}
 	}
 	err := errors.Join(errs...)
 	return err
@@ -319,13 +328,15 @@ func WithGeneratorOptions(opts ...GeneratorOption) Option {
 	return option
 }
 
-// WithCodec sets the JSON implementation that decodes filter and patch
-// documents and round-trips documents during typed patch application.
-// Default: StdlibJSON (numbers decode exactly). The parser reads JSON
-// text whatever the request's encoding: a binding transcodes another
-// encoding to JSON before a route reads it (quarryhttp.WithCodec). Cursors
-// do not use it: their encoding is owned by the keyset cursor codec.
-func WithCodec(codec Codec) Option {
-	option := func(c *ParserConfig) { c.Codec = codec }
+// WithJSONDecoder sets the JSON implementation that decodes request
+// documents: filters, patches, and list, create and replace bodies.
+// Default: StdlibJSON, which nil selects too. Validate, which a resource's
+// declaration runs, refuses one CheckJSONDecoder does. The parsers read
+// JSON text whatever the request's encoding: a binding carries another
+// encoding to JSON before a route reads it (quarryhttp.WithCodec). Nothing
+// quarry writes or reads back itself goes through it: typed patch
+// application, a row's state and a cursor have encodings of their own.
+func WithJSONDecoder(d JSONDecoder) Option {
+	option := func(c *ParserConfig) { c.JSONDecoder = d }
 	return option
 }

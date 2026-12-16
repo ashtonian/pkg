@@ -40,8 +40,8 @@ The two stages check what each can:
 
 | Declaration | Relates | Correlation |
 |---|---|---|
-| `HasMany(target, fk)` | an owner to the target rows whose `fk` holds its key; `fk` is a column, or a `[]string` of one per key column | `target.fk = owner.<key>`, column by column; `References(cols...)` names other owner columns |
-| `BelongsTo(target, fk)` | an owner to the target row its `fk` names; `fk` is a column, or a `[]string` of one per target key column | `target.<key> = owner.fk`, column by column; `References(cols...)` names other target columns |
+| `HasMany(target, fk)` | an owner to the target rows whose `fk` holds its key; `fk` is a column, or a `[]string` of one per key column ([but the tenant's](#keys-that-hold-the-tenant)) | `target.fk = owner.<key>`, column by column; `References(cols...)` names other owner columns |
+| `BelongsTo(target, fk)` | an owner to the target row its `fk` names; `fk` is a column, or a `[]string` of one per target key column ([but the tenant's](#keys-that-hold-the-tenant)) | `target.<key> = owner.fk`, column by column; `References(cols...)` names other target columns |
 | `ManyToMany(target, junction)` | owners and targets through a pair table, a `Junction` (`Through(table, source, target)` builds one without a tenant column, each side a column or a `[]string`) | `junction.Source = owner.<key>`, `target.<key> = junction.Target`, column by column |
 
 `NewModel` checks every column against both definitions' types. The columns a relation correlates on, the owner's (its key or `References` columns) and the target's (its key and, for a has-many or belongs-to, the foreign key or `References` columns), are keys of any scalar type, each compared as a filter compares its type ([keys](schema-configuration.md#keys)): a decimal by value, so a foreign key stored as `1.50` joins the key `1.5`, a timestamp at its instant. A document, array or geometry column has no equality to join by and is refused, naming the column. A has-many's or belongs-to's paired columns are of one type, a string and a UUID alike, so the join compares them as that type. A relation's name must be a name no server policy already resolves on the owner: a request field, a system field, or any [policy field](queries.md#policy-fields), the owner's columns among them. Otherwise the relation would change what a policy on that name constrains. A relation may lead back to its own table (an asset's parent); the query aliases it so it does not shadow the owner.
@@ -55,8 +55,8 @@ The two stages check what each can:
 | `Expandable()` | A list may return the related rows beside its own (`expand=<name>`), each under its own field mask (`fields[<name>]`): a has-many's children, a belongs-to's parent, a many-to-many's targets, as visible to the request ([expand related rows](#expand-related-rows)) |
 | `ExpandLimit(n)` | The most rows of the relation an expansion carries per owner (`quarry.DefaultExpandLimit`, 20); only beside `Expandable()` |
 | `Facetable()` | A list may count its rows per related key (`facets=<name>`): distinct owners per visible child or target ([facet by related keys](#facet-by-related-keys)). A belongs-to facets through its foreign-key column |
-| `Writable()` | A patch may change a many-to-many's membership with target keys ([change membership](#change-membership)). A pair is written as its key columns and tenant alone: any other column of the pair table takes its default. A hard delete of an owner removes its pairs ([deletes](writes.md#pairs-and-the-rows-that-reference-a-row)) |
-| `OnDelete(rule)` | What a hard delete of a has-many's owner does to the related rows: `quarry.Restrict` (the default) refuses the delete, `quarry.Cascade` deletes them, `quarry.SetNull` sets their foreign key to NULL, `quarry.Orphan` leaves them. A has-many's alone. The catalog check holds the rule, the default included, to the related table's foreign key, so a has-many over a table with no foreign key to the owner declares `OnDelete(quarry.Orphan)` ([deletes](writes.md#pairs-and-the-rows-that-reference-a-row)) |
+| `Writable()` | A patch may change a many-to-many's membership with target keys ([change membership](#change-membership)). A pair is written as its key columns and tenant alone: any other column of the pair table takes its default. The `Junction`'s `Tenant` may be one of its `Source` columns, the one that holds the owner's tenant column, and is then written once; `NewModel` refuses a column named for two parts of a pair that may differ. A hard delete of an owner removes its pairs ([deletes](writes.md#pairs-and-the-rows-that-reference-a-row)) |
+| `OnDelete(rule)` | What a hard delete of a has-many's owner does to the related rows: `quarry.Restrict` (the default) refuses the delete, `quarry.Cascade` deletes them, `quarry.SetNull` sets their foreign key to NULL, but their tenant column, `quarry.Orphan` leaves them. A has-many's alone. The catalog check holds the rule, the default included, to the related table's foreign key, so a has-many over a table with no foreign key to the owner declares `OnDelete(quarry.Orphan)` ([deletes](writes.md#pairs-and-the-rows-that-reference-a-row)) |
 | `Unenforced()` | A belongs-to the schema holds no foreign key of: every provider writes a row naming no target row, and deletes a target row others name. Without it, every provider holds the row named to exist, in the writer's tenant, and the catalog check needs the foreign key; with it, the catalog check refuses one. A belongs-to's alone; a has-many over the same columns agrees by declaring `OnDelete(quarry.Orphan)` ([references](writes.md#references)) |
 | `Describe(label, description)` | The label and description schema discovery serves for the relation field, as the `label` and `description` tags do for a column |
 
@@ -126,7 +126,7 @@ model := quarry.MustModel(
 )
 ```
 
-`HasMany`, `BelongsTo` and `Through` take a column (`"warehouse_id"`) or a `[]string`; `References` and `Junction`'s `Source` and `Target` take lists. Each list pairs by position with the key it holds, and the correlation is the AND of the pairs' equalities: `"moves"."warehouse_id" = "stock"."warehouse_id" AND "moves"."sku" = "stock"."sku"`. A relation whose lists are one column each compiles exactly as before. `NewModel` refuses a list of another length than its key, a column named twice, a column its table lacks, and a pair of columns of different key kinds (a string or UUID beside an integer), naming the relation and the columns: `HasMany(moves, "sku")` on stock is `relation "moves": foreign key (sku) pairs by position with stock's key (warehouse_id, sku), so it names as many columns`. A has-many need not hold the whole of the target's key: `bins` relates the stock rows whose `warehouse_id` is its key.
+`HasMany`, `BelongsTo` and `Through` take a column (`"warehouse_id"`) or a `[]string`; `References` and `Junction`'s `Source` and `Target` take lists. Each list pairs by position with the key it holds, and the correlation is the AND of the pairs' equalities: `"moves"."warehouse_id" = "stock"."warehouse_id" AND "moves"."sku" = "stock"."sku"`. A relation whose lists are one column each compiles exactly as before. `NewModel` refuses a list of another length than its key (one that leaves out [the tenant's column](#keys-that-hold-the-tenant) aside), a column named twice, a column its table lacks, and a pair of columns of different key kinds (a string or UUID beside an integer), naming the relation and the columns: `HasMany(moves, "sku")` on stock is `relation "moves": foreign key (sku) pairs by position with stock's key (warehouse_id, sku), so it names as many columns`. A has-many need not hold the whole of the target's key: `bins` relates the stock rows whose `warehouse_id` is its key.
 
 | Use | A relation whose owner key has several columns | A relation whose target key has several columns |
 |---|---|---|
@@ -136,6 +136,50 @@ model := quarry.MustModel(
 | Membership patch | Owner keys are the update's target (`ByKey`, `ByKeys`) | Each key is an array of a value per column: `{"stock":[[1,"a"],[2,"b"]]}` |
 
 A key of several columns is named in an include and a facet by its text, `core.KeyText`: the compact JSON array of its columns' texts, `["1","a"]`, which PostgreSQL's `array_to_json` and SQLite's `json_array` write for the same row and Go writes for a `quarry.Key`. So `_relations.moves` maps `["1","a"]` to `["10","11"]`, and a facet on `tags.stock` counts the bucket `["1","a"]`; `core.KeyText(key)` of `Resource.Key(item)` finds a page row's entry. A one-column key is its value's text, as before. The schema document lists a membership path's target key columns (`key`: each column's `data_type`, `wire` and `number_kind`), from which the TypeScript SDK validates each key.
+
+### Keys that hold the tenant
+
+A table keyed within its tenant (`quarry.PrimaryKey("tenant_id", "id")` beside `quarry.TenantColumn("tenant_id")`) is related by the rest of its key: the request's tenant names the tenant column, so a request and its response leave it out.
+
+```go
+tags := quarry.MustDefine[Tag]("tags", quarry.PrimaryKey("tenant_id", "id"), quarry.TenantColumn("tenant_id"))
+devices := quarry.MustDefine[Device]("devices", quarry.PrimaryKey("tenant_id", "id"), quarry.TenantColumn("tenant_id"))
+sites := quarry.MustDefine[Site]("sites", quarry.PrimaryKey("tenant_id", "id"), quarry.TenantColumn("tenant_id"))
+model := quarry.MustModel(
+	quarry.Related(sites, "devices", quarry.HasMany(devices, "site_id", quarry.Includable())),
+	quarry.Related(devices, "site", quarry.BelongsTo(sites, "site_id")),
+	quarry.Related(devices, "tags", quarry.ManyToMany(tags,
+		quarry.Junction{Table: "device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"},
+		quarry.Writable(), quarry.Includable(), quarry.Facetable())),
+)
+```
+
+| Use | A related row of tenant `t1` keyed `("t1", "red")` |
+|---|---|
+| Key shorthands | `{"tags":"red"}`, `{"tags":{"$in":["red","blue"]}}` |
+| Membership patch | `{"tags":["red","blue"]}` |
+| Include, facet, expansion | `_relations.tags` holds `red`, a facet on `tags` counts the bucket `red`, and `_expanded.tags` maps `red` to the row |
+
+- The rule is the target's key without its tenant column, in key order. A key that still has several columns is an array of a value per remaining column, and its text their JSON array, as any [key of several columns](#keys-of-several-columns).
+- It holds wherever the relation binds the scope's tenant. A `PolicyScoped` relation reads the rows its policy admits, of any tenant, so its keys are whole. So are those of a target whose key is the tenant column alone.
+- Every statement correlates, groups and orders by the whole key. A membership patch writes the request's tenant into the pair, whatever the request names.
+- A [governed list](#governed-lists) reads rows of several tenants, which may share an id, and `_expanded` is one map for the page. So its includes, facets and expansions name a related row by its whole key, `["t1","red"]`; its filters take `red`, each row's relations being its own tenant's. `Scope.Governance` decides which: a client that reads one resource through both governed and ungoverned lists sees both shapes of key, and reads each by the list it came from.
+- The tenant column of a key with other columns is no request field ([keys](schema-configuration.md#keys)). One that is the whole key, as of a table with one row per tenant, is the rows' only name and stays one.
+
+A declaration may name the tenant columns or leave them out. `HasMany(devices, "site_id")` and `HasMany(devices, []string{"tenant_id", "site_id"})` are one relation, as are a `Junction`'s `Source` and `Target` with the pair table's tenant column and without it: the column left out is the one that holds the tenant in the foreign key's table, or the pair table's (`Junction.Tenant`, or the `Source` column holding the owner's tenant). It is left out only where both sides hold the request's tenant. A pair table that names no tenant column names one per key column:
+
+```text
+quarry: owners: relation "sites": pair table owner_sites's target (site_id) pairs by position with sites's key (tenant_id, id), so it names as many columns; only a pair table that names its tenant column (Junction.Tenant) leaves tenant_id out
+```
+
+`OnDelete(quarry.SetNull)` clears the columns of the foreign key that can hold NULL, and never the rows' tenant column, so the rows stay their tenant's. `NewModel` refuses the rule where no column is left to clear, and the [catalog check](operations.md#the-catalog-check) refuses a foreign key that clears more:
+
+| Database | The foreign key of `SetNull` over `(tenant_id, site_id)` |
+|---|---|
+| PostgreSQL 15 and later | `ON DELETE SET NULL (site_id)` |
+| PostgreSQL 14, SQLite, CockroachDB | None: `SET NULL` takes no column list there, and clears the tenant column too. Declare `Restrict` or `Cascade`, or `Orphan` over a table with no such foreign key |
+
+A SQLite trigger that clears `site_id` before the delete does the same beside a `NO ACTION` foreign key, but the check reads no trigger, so it refuses `SetNull` there on purpose rather than vouch for what it cannot see. Declare `Restrict`, the rule that key carries out: the check passes, and the trigger clears the column before the key is checked.
 
 ## Filter by related rows
 

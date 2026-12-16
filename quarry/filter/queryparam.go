@@ -63,7 +63,7 @@ func QueryParamFieldsOnly() QueryParamOption {
 }
 
 // QueryParamConfig applies parser limits (MaxArraySize, MaxConditions,
-// MaxCost, MaxDepth), the relative-time clock and the codec to query-param
+// MaxCost, MaxDepth), the relative-time clock and the JSON decoder to query-param
 // filters. Default: core.DefaultConfig().
 func QueryParamConfig(cfg *core.ParserConfig) QueryParamOption {
 	paramConfig := func(c *queryParamConfig) { c.parser = cfg }

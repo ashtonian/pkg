@@ -47,18 +47,18 @@ export interface ResourceSchema {
   revision?: string;
   /**
    * The key columns, in key order: together they name one row, and every
-   * list ends its keyset with them. Absent for a schema registered without a key.
+   * list ends its keyset with them.
    */
   key?: string[];
   /**
    * The verbs the server serves a client for the resource, so a client or
-   * admin interface offers only those. Absent for a schema registered
-   * without a resource, and for a resource that serves none.
+   * admin interface offers only those. Absent for a resource that serves
+   * none.
    */
   operations?: ResourceOperation[];
-  /** Where a created row's key comes from. Absent for a schema registered without a resource. */
+  /** Where a created row's key comes from. */
   key_source?: KeySource;
-  /** Whose rows the resource holds. Absent for a schema registered without a resource. */
+  /** Whose rows the resource holds. */
   tenancy?: Tenancy;
   filter?: FilterSchema;
   patch?: PatchSchema;
@@ -73,18 +73,18 @@ export interface ResourceSchema {
   sort?: SortSchema;
   search?: SearchSchema;
   /**
-   * What a list's field mask (`fields`) may name. Absent for a schema the
-   * server registered without a resource, whose mask the client does not check.
+   * What a list's field mask (`fields`) may name. The client checks no
+   * mask of a document without it.
    */
   mask?: MaskSchema;
   /**
-   * A list's page bounds. Absent for a schema the server registered
-   * without a resource, whose lists the client does not bound.
+   * A list's page bounds. The client bounds no list of a document without
+   * them.
    */
   list?: ListSchema;
   /**
-   * A multi-row write's bounds. Absent for a schema the server registered
-   * without a resource, whose writes the client does not bound.
+   * A multi-row write's bounds. The client bounds no write of a document
+   * without them.
    */
   write?: WriteSchema;
   /**

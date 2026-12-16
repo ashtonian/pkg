@@ -114,6 +114,35 @@ func TestRelationSchema_Check(t *testing.T) {
 			},
 			wantErr: "relation j: target column t is json; a relation correlates on scalar keys",
 		},
+		{
+			name: "a tenant within the key",
+			rel:  core.RelationSchema{Kind: core.HasMany, JoinTable: "j", SourceColumns: []string{"s"}, TargetColumns: []string{"tenant", "id"}, TenantColumn: "tenant", TargetKeyTenant: "tenant", SourceTypes: one, TargetTypes: two},
+		},
+		{
+			name: "a tenant within a pair table's key",
+			rel: core.RelationSchema{
+				JoinTable: "j", SourceColumns: []string{"s"}, TargetColumns: []string{"j_tenant", "j_id"}, TargetTable: "t", TargetKeys: []string{"tenant", "id"}, TargetTenant: "tenant",
+				TargetKeyTenant: "j_tenant", SourceTypes: one, TargetTypes: two,
+			},
+		},
+		{
+			name:    "a key tenant no scope binds",
+			rel:     core.RelationSchema{Kind: core.HasMany, JoinTable: "j", SourceColumns: []string{"s"}, TargetColumns: []string{"tenant", "id"}, TargetKeyTenant: "tenant", SourceTypes: one, TargetTypes: two},
+			wantErr: `relation j: target key tenant "tenant" is not the tenant column of the target key (tenant, id)`,
+		},
+		{
+			name: "a key tenant of another target column",
+			rel: core.RelationSchema{
+				JoinTable: "j", SourceColumns: []string{"s"}, TargetColumns: []string{"j_tenant", "j_id"}, TargetTable: "t", TargetKeys: []string{"tenant", "id"}, TargetTenant: "tenant",
+				TargetKeyTenant: "j_id", SourceTypes: one, TargetTypes: two,
+			},
+			wantErr: `relation j: target key tenant "j_id" is not the tenant column of the target key (j_tenant, j_id)`,
+		},
+		{
+			name:    "a key that is its tenant alone",
+			rel:     core.RelationSchema{Kind: core.HasMany, JoinTable: "j", SourceColumns: []string{"s"}, TargetColumns: []string{"tenant"}, TenantColumn: "tenant", TargetKeyTenant: "tenant", SourceTypes: one, TargetTypes: one},
+			wantErr: `relation j: target key tenant "tenant" is the whole target key`,
+		},
 		{name: "no target column", rel: core.RelationSchema{JoinTable: "j", SourceColumns: []string{"s"}}, wantErr: "names no source or no target column"},
 		{
 			name:    "source longer than the owner key",

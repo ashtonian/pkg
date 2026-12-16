@@ -96,11 +96,14 @@ func FacetBuckets(field *FieldSchema, counts map[string]int64, limit int) []Face
 }
 
 // facetValueType is the type of the values a terms facet on f counts: a
-// relation's target keys of several columns their text (core.KeyText), an
-// array's elements', or f's own.
+// relation's target keys named by several columns (core.RelationSchema.
+// NamedKey) their text (core.KeyText), an array's elements', or f's own.
 func facetValueType(f *FieldSchema) core.FieldType {
-	if f.Relation != nil && len(f.Relation.TargetColumns) > 1 {
-		return core.FieldTypeString
+	if f.Relation != nil {
+		key := f.Relation.NamedKey()
+		if len(key) > 1 {
+			return core.FieldTypeString
+		}
 	}
 	if f.DataType == core.FieldTypeArray {
 		return f.Elem
@@ -152,6 +155,22 @@ func FacetMap(results []FacetResult) map[string][]FacetBucket {
 		m[r.Field] = r.Buckets
 	}
 	return m
+}
+
+// ValidateFacetTag refuses a `facet` struct tag no schema would be
+// generated from: one other than "terms", "terms:<limit>" and
+// "range:<lo>-<hi>,...,<lo>+", a terms limit below 1, or ranges that are
+// unbounded, inverted or overlapping. An empty tag is one a field leaves
+// out, whose facet counts terms. Code that writes a row type's tags checks
+// them with it before any type exists to generate a schema from; whether a
+// field's type takes the facet is judged then (GenerateFilterSchema).
+func ValidateFacetTag(tag string) error {
+	_, err := parseFacetTag(tag)
+	if err != nil {
+		err = fmt.Errorf("facet:%q: %w", tag, err)
+		return err
+	}
+	return nil
 }
 
 // parseFacetTag parses the `facet` struct tag: "terms", "terms:<limit>"

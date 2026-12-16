@@ -234,8 +234,9 @@ func checkQueryHTTP(t *testing.T, server http.Handler) {
 // checkWireBindings replays sequence, every exchange the fixture recorded in
 // the order it was sent, through each binding of the contract, each on a
 // database of its own seeded as the recording's was: the bare routes, with
-// no HTTP stack; quarryhttp in JSON; and quarryhttp with a second encoding,
-// in it and in JSON. Every answer equals the recorded one.
+// no HTTP stack; quarryhttp in JSON, encoding/json's and another encoder's;
+// and quarryhttp with a second encoding, in it and in JSON. Every answer
+// equals the recorded one, its ETag included whatever wrote the body.
 func checkWireBindings(t *testing.T, b sqlBackend, sequence []exchangetest.Exchange) {
 	t.Helper()
 	routes := func(t *testing.T) exchangetest.Binding {
@@ -245,6 +246,10 @@ func checkWireBindings(t *testing.T, b sqlBackend, sequence []exchangetest.Excha
 	}
 	plain := func(t *testing.T) exchangetest.Binding {
 		binding := exchangetest.Handler(wireServer(t, wireDB(t, b)))
+		return binding
+	}
+	encoder := func(t *testing.T) exchangetest.Binding {
+		binding := exchangetest.Handler(wireServer(t, wireDB(t, b), quarryhttp.WithJSONEncoder(indentedJSON{})))
 		return binding
 	}
 	hex := func(t *testing.T) exchangetest.Binding {
@@ -258,6 +263,7 @@ func checkWireBindings(t *testing.T, b sqlBackend, sequence []exchangetest.Excha
 	}{
 		{"routes", routes, exchangetest.JSON},
 		{"quarryhttp/json", plain, exchangetest.JSON},
+		{"quarryhttp+encoder/json", encoder, exchangetest.JSON},
 		{"quarryhttp+hexjson/hexjson", hex, exchangetest.HexJSON},
 		{"quarryhttp+hexjson/json", hex, exchangetest.JSON},
 	} {
@@ -266,6 +272,15 @@ func checkWireBindings(t *testing.T, b sqlBackend, sequence []exchangetest.Excha
 			require.NoError(t, err)
 		})
 	}
+}
+
+// indentedJSON is a quarryhttp.JSONEncoder that writes other bytes than the
+// default for every document.
+type indentedJSON struct{}
+
+func (indentedJSON) Encode(v any) ([]byte, error) {
+	body, err := json.MarshalIndent(v, "", "  ")
+	return body, err
 }
 
 // repositoryFixture is the path of one of quarry's testdata files, which in

@@ -627,7 +627,7 @@
           {
             "name": "page_size",
             "in": "query",
-            "description": "Rows per page; above the resource's maximum, its maximum. 0 asks for the facets or the total alone.",
+            "description": "Rows per page; above the list's maximum, its maximum. 0 asks for the facets or the total alone.",
             "schema": {
               "type": "integer",
               "default": 50,
@@ -1849,7 +1849,7 @@
           {
             "name": "page_size",
             "in": "query",
-            "description": "Rows per page; above the resource's maximum, its maximum. 0 asks for the facets or the total alone.",
+            "description": "Rows per page; above the list's maximum, its maximum. 0 asks for the facets or the total alone.",
             "schema": {
               "type": "integer",
               "default": 50,
@@ -2960,7 +2960,7 @@
           {
             "name": "page_size",
             "in": "query",
-            "description": "Rows per page; above the resource's maximum, its maximum. 0 asks for the facets or the total alone.",
+            "description": "Rows per page; above the list's maximum, its maximum. 0 asks for the facets or the total alone.",
             "schema": {
               "type": "integer",
               "default": 50,
@@ -3977,10 +3977,7 @@
                   "null"
                 ],
                 "additionalProperties": {
-                  "type": [
-                    "object",
-                    "null"
-                  ],
+                  "type": "object",
                   "properties": {
                     "data_type": {
                       "type": "string"
@@ -4004,10 +4001,7 @@
                         "null"
                       ],
                       "items": {
-                        "type": [
-                          "object",
-                          "null"
-                        ],
+                        "type": "object",
                         "properties": {
                           "data_type": {
                             "type": "string"
@@ -4110,10 +4104,7 @@
                   "null"
                 ],
                 "additionalProperties": {
-                  "type": [
-                    "object",
-                    "null"
-                  ],
+                  "type": "object",
                   "properties": {
                     "data_type": {
                       "type": "string"
@@ -4136,10 +4127,7 @@
                         "null"
                       ],
                       "additionalProperties": {
-                        "type": [
-                          "object",
-                          "null"
-                        ]
+                        "type": "object"
                       }
                     },
                     "enum_values": {
@@ -4266,7 +4254,10 @@
                 "maximum": 9223372036854775807
               },
               "deleted_rows": {
-                "type": "boolean"
+                "type": [
+                  "boolean",
+                  "null"
+                ]
               },
               "max_expand_rows": {
                 "type": "integer",
@@ -4347,10 +4338,7 @@
                   "null"
                 ],
                 "additionalProperties": {
-                  "type": [
-                    "object",
-                    "null"
-                  ],
+                  "type": "object",
                   "properties": {
                     "allowed_ops": {
                       "type": [
@@ -4382,10 +4370,7 @@
                         "null"
                       ],
                       "items": {
-                        "type": [
-                          "object",
-                          "null"
-                        ],
+                        "type": "object",
                         "properties": {
                           "data_type": {
                             "type": "string"
@@ -4470,10 +4455,7 @@
                   "null"
                 ],
                 "additionalProperties": {
-                  "type": [
-                    "object",
-                    "null"
-                  ],
+                  "type": "object",
                   "properties": {
                     "data_type": {
                       "type": "string"
@@ -4497,10 +4479,7 @@
                         "null"
                       ],
                       "items": {
-                        "type": [
-                          "object",
-                          "null"
-                        ],
+                        "type": "object",
                         "properties": {
                           "data_type": {
                             "type": "string"
@@ -4656,10 +4635,7 @@
                   "null"
                 ],
                 "additionalProperties": {
-                  "type": [
-                    "object",
-                    "null"
-                  ],
+                  "type": "object",
                   "properties": {
                     "indexed": {
                       "type": "boolean"

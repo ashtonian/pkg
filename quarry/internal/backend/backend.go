@@ -70,6 +70,12 @@ type Resource struct {
 	// Computed reports whether the resource reads a column through an
 	// expression (quarry.ReadExpr).
 	Computed bool
+	// KeyOption is the option that declared Key, as a refusal names it, and
+	// KeyUnverified reports a key declared for reads alone
+	// (quarry.UnverifiedKey): the catalog check holds any other to a unique
+	// index of the table (UniqueIndex.ProvesKey).
+	KeyOption     string
+	KeyUnverified bool
 	// Unique are the unique constraints the resource declares
 	// (quarry.Unique), which the application's migrations create: the
 	// catalog check requires each, and every provider names a violation
