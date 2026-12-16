@@ -155,8 +155,10 @@ type builder struct {
 	// it is, "" for the components every document holds.
 	claimed      map[string]string
 	operationIDs map[string]string
-	shapes       *shapes
-	filters      *filterSchemas
+	// shapes are the types of what answers write, and bodyShapes of what
+	// bodies send.
+	shapes, bodyShapes *shapes
+	filters            *filterSchemas
 	// schemasPath is where the schema routes are mounted, "" for none.
 	schemasPath string
 	// schemaRoutes reports that the schema routes are described.
@@ -193,7 +195,7 @@ func newBuilder(info Info, reg *quarry.SchemaRegistry) *builder {
 		Components: Components{Schemas: make(map[string]*Schema)},
 	}
 	b := &builder{
-		doc: doc, reg: reg, resources: make(map[string]*resource), shapes: newShapes(),
+		doc: doc, reg: reg, resources: make(map[string]*resource), shapes: newShapes(false), bodyShapes: newShapes(true),
 		claimed: make(map[string]string), operationIDs: make(map[string]string),
 	}
 	for _, name := range sharedComponents {

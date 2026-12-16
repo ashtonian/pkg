@@ -354,6 +354,60 @@ func TestBuild_OffersIncludeDeletedWhereTheDocumentKeepsDeletedRows(t *testing.T
 	}
 }
 
+// addressed is a row with a document whose members leave their nil out.
+type addressed struct {
+	ID      string  `json:"id"                db:"id"       quarry:"filter,sort"`
+	Nick    *string `json:"nick,omitempty"    db:"nick"     quarry:"patch"`
+	Address address `json:"address,omitempty" db:"address"  quarry:"patch"`
+}
+
+type address struct {
+	Unit  *string  `json:"unit,omitempty"`
+	Lines []string `json:"lines,omitzero"`
+}
+
+// A member that leaves its nil out is never null in an answer, in a document
+// within the row too, and takes null in each body that writes it.
+func TestBuild_AMemberThatLeavesItsNilOutTakesNullInBodiesAlone(t *testing.T) {
+	rows, err := quarry.New[addressed](providertest.Compile(filter.SQLiteDialect{}), "addressed")
+	require.NoError(t, err)
+	routes, err := exchange.Routes(rows, func(context.Context, exchange.Request) (quarry.Scope, error) { return quarry.Scope{}, nil })
+	require.NoError(t, err)
+	reg := quarry.NewSchemaRegistry()
+	require.NoError(t, quarry.RegisterResource(reg, rows))
+	doc, err := quarryopenapi.Build(quarryopenapi.Info{Title: "rows", Version: "1"}, reg, quarryopenapi.Resource("/rows", rows, routes))
+	require.NoError(t, err)
+	requireValidOpenAPI(t, doc)
+	for _, tt := range []struct{ suffix, text, list string }{
+		{"", `"string"`, `"array"`},
+		{"Create", `["string","null"]`, `["array","null"]`},
+		{"Replace", `["string","null"]`, `["array","null"]`},
+	} {
+		t.Run("Addressed"+tt.suffix, func(t *testing.T) {
+			schema := doc.Components.Schemas["Addressed"+tt.suffix]
+			require.NotNil(t, schema)
+			assert.JSONEq(t, tt.text, typesOf(t, schema.Properties["nick"]))
+			within := schema.Properties["address"]
+			require.NotNil(t, within)
+			assert.JSONEq(t, tt.text, typesOf(t, within.Properties["unit"]))
+			assert.JSONEq(t, tt.list, typesOf(t, within.Properties["lines"]))
+		})
+	}
+	patched := doc.Components.Schemas["AddressedMergePatch"]
+	require.NotNil(t, patched)
+	assert.JSONEq(t, `["string","null"]`, typesOf(t, patched.Properties["nick"]), "a merge patch's null clears it")
+}
+
+// typesOf is s's type keyword as the document writes it.
+func typesOf(t *testing.T, s *quarryopenapi.Schema) string {
+	t.Helper()
+	require.NotNil(t, s)
+	data, err := json.Marshal(s.Type)
+	require.NoError(t, err)
+	types := string(data)
+	return types
+}
+
 // page_size's default is the list route's, which the options the routes are
 // built with may set.
 func TestBuild_PageSizeDefaultsToTheRoutes(t *testing.T) {
