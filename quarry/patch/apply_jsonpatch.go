@@ -1,6 +1,7 @@
 package patch
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -11,11 +12,9 @@ import (
 
 // jsonPatchRun applies runs of RFC 6902 operations to a document with
 // github.com/evanphx/json-patch/v5, which works on JSON text: the document
-// and operations are encoded with the codec that decoded the document, and
-// the result decoded with it again, so numbers keep the codec's handling
-// throughout. One copy budget covers every step of a patch.
+// and operations are encoded with encoding/json and the result decoded with
+// numbers exact. One copy budget covers every step of a patch.
 type jsonPatchRun struct {
-	codec core.Codec
 	// operations are the parsed patch's, which a run's indexes name.
 	operations []*PatchOperation
 	// copyBudget bounds the bytes copies add (0: unlimited); copied is
@@ -38,7 +37,7 @@ func (r *jsonPatchRun) apply(doc map[string]any, ops []map[string]any, indexes [
 		if !ok {
 			continue
 		}
-		encoded, err := r.codec.Encode(value)
+		encoded, err := json.Marshal(value)
 		if err != nil {
 			err = fmt.Errorf("patch: encoding copy source: %w", err)
 			return nil, err
@@ -53,7 +52,7 @@ func (r *jsonPatchRun) apply(doc map[string]any, ops []map[string]any, indexes [
 	if err != nil {
 		return nil, err
 	}
-	patchJSON, err := r.codec.Encode(ops)
+	patchJSON, err := json.Marshal(ops)
 	if err != nil {
 		err = fmt.Errorf("patch: encoding patch operations: %w", err)
 		return nil, err
@@ -63,7 +62,7 @@ func (r *jsonPatchRun) apply(doc map[string]any, ops []map[string]any, indexes [
 		err = fmt.Errorf("patch: decoding patch operations: %w", err)
 		return nil, err
 	}
-	docJSON, err := r.codec.Encode(doc)
+	docJSON, err := json.Marshal(doc)
 	if err != nil {
 		err = fmt.Errorf("patch: encoding document: %w", err)
 		return nil, err
@@ -76,7 +75,7 @@ func (r *jsonPatchRun) apply(doc map[string]any, ops []map[string]any, indexes [
 		return nil, err
 	}
 	var out map[string]any
-	err = r.codec.Decode(patched, &out)
+	err = core.StdlibJSON{}.Decode(patched, &out)
 	if err != nil {
 		err = fmt.Errorf("patch: decoding patched document: %w", err)
 		return nil, err
@@ -141,13 +140,13 @@ func (r *jsonPatchRun) escapeEmptyKeys(doc map[string]any, ops []map[string]any)
 	}
 	// Canonicalize typed operation values as JSON before renaming keys
 	// inside them.
-	encoded, err := r.codec.Encode(ops)
+	encoded, err := json.Marshal(ops)
 	if err != nil {
 		err = fmt.Errorf("patch: encoding patch operations: %w", err)
 		return nil, nil, nil, err
 	}
 	var wire []map[string]any
-	err = r.codec.Decode(encoded, &wire)
+	err = core.StdlibJSON{}.Decode(encoded, &wire)
 	if err != nil {
 		return nil, nil, nil, err
 	}

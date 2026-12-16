@@ -18,8 +18,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/exchange"
+	"github.com/ashtonian/pkg/quarry/exchange/exchangetest"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
@@ -269,6 +271,56 @@ func TestSend_AddsToTheApplicationsHeader(t *testing.T) {
 
 // A codec of JSON's media type, a codec without one, and two of one type
 // are refused: a request's encoding would name two of them.
+// indented is a JSON encoder whose bytes are not encoding/json's default.
+type indented struct{}
+
+func (indented) Encode(v any) ([]byte, error) {
+	body, err := json.MarshalIndent(v, "", "  ")
+	return body, err
+}
+
+// Every answer in JSON is the configured encoder's bytes, a problem and the
+// retry without its unencodable details included. An answer in a codec's
+// encoding and one that is JSON text already are not its to write.
+func TestWithJSONEncoder_WritesTheAnswersInJSON(t *testing.T) {
+	var rec recorder
+	b := newBinding(t, &rec, quarryhttp.WithJSONEncoder(indented{}), quarryhttp.WithCodec(exchangetest.HexJSON))
+	send := func(accept string, res exchange.Response) *httptest.ResponseRecorder {
+		r := get(t)
+		r.Header.Set("Accept", accept)
+		w := httptest.NewRecorder()
+		b.Send(w, r, res)
+		assert.Equal(t, strconv.Itoa(w.Body.Len()), w.Header().Get("Content-Length"))
+		return w
+	}
+	row := exchange.Response{Status: http.StatusOK, Body: map[string]any{"id": 9007199254740993}}
+
+	w := send("application/json", row)
+	want, err := indented{}.Encode(row.Body)
+	require.NoError(t, err)
+	assert.Equal(t, want, w.Body.Bytes())
+	assert.Equal(t, "application/json", w.Header().Get("Content-Type"))
+
+	refused := core.NewError(filter.ECodeInvalidUUID, "invalid UUID", core.WithField("ref"), core.WithDetail("ratio", math.NaN()))
+	w = send("", problem(t, refused))
+	want, err = indented{}.Encode(client.Error{Code: client.CodeInvalidUUID, Message: "invalid UUID", Details: map[string]any{"field": "ref"}})
+	require.NoError(t, err)
+	assert.Equal(t, want, w.Body.Bytes())
+	require.Len(t, rec.reported(), 1)
+	require.ErrorIs(t, rec.reported()[0], quarryhttp.ErrUnencodableDetails)
+
+	w = send(mediaHex, row)
+	want, err = exchangetest.HexJSON.Encode(row.Body)
+	require.NoError(t, err)
+	assert.Equal(t, want, w.Body.Bytes())
+	assert.Empty(t, rec.handled())
+}
+
+func TestNew_RefusesANilJSONEncoder(t *testing.T) {
+	_, err := quarryhttp.New(quarryhttp.WithJSONEncoder(nil))
+	assert.EqualError(t, err, "quarryhttp: WithJSONEncoder(nil)")
+}
+
 func TestNew_RefusesCodecsItCannotTellApart(t *testing.T) {
 	for _, tt := range []struct {
 		name   string

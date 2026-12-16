@@ -384,7 +384,7 @@ The limits follow one rule, which filters and patches read alike through `(*Pars
 | `WithMaxDocumentDepth(n)` | int | `64` | How deeply, arrays and objects alike, the document a written value leaves at its field may nest: a create or replace body's member, a merge patch member, and a JSON Patch `add`, `replace`, `test` or `array_append` value, counted from the field (a value at `/attrs/a/b` starts two levels down, an appended element one); deeper is E2074 naming the path. `0` is the default; negative or above `1000` is refused: SQLite's JSON functions read no document nested more than 1,000 levels, and a stored one would fail every statement reading the column through them. PostgreSQL's and CockroachDB's jsonb set no fixed depth |
 | `WithMaxPatternLength(n)` | int | `1024` | Characters in a `$like` or `$ilike` pattern (an escape's backslash counts), a string's `$contains` substring (E2073 naming the field) and a search term (E2073 naming the search parameter), from a JSON filter, flat parameters or a list body alike. `0` is the default; negative or above `12500` is refused: SQLite matches no LIKE or GLOB pattern longer than 50,000 bytes, and renders a character in at most 4 (a GLOB escape writes `*`, `?` and `[` in 3, lower-casing lengthens `Ⱥ` from 2 to 3). PostgreSQL and CockroachDB set no pattern length; the bound also keeps their per-row `ILIKE` folding of a search term short. A policy's own operands are the server's and are not bounded |
 | `WithMaxPatchCopyBytes(n)` | int64 | `1048576` | Bytes a patch's `copy` operations may add during typed apply; `0` or less is unlimited |
-| `WithCodec(c)` | `Codec` | `StdlibJSON` (numbers decode as `json.Number`, trailing data rejected) | The JSON implementation that decodes request bodies, which are JSON text whatever the request's encoding (a binding transcodes another, [`quarryhttp.WithCodec`](../quarryhttp/README.md#encodings)), and undeclared documents in typed apply; declared JSON storage uses fresh Go JSON decoding. Cursors use Quarry's internal bounded MessagePack envelope |
+| `WithJSONDecoder(d)` | `JSONDecoder` | `StdlibJSON`, which nil selects too | The JSON implementation that decodes request documents: filters, patches, and list, create and replace bodies. They are JSON text whatever the request's encoding (a binding carries another to it, [`quarryhttp.WithCodec`](../quarryhttp/README.md#encodings)). `Define` refuses one [`CheckJSONDecoder`](#another-json-library) does. What quarry writes and reads back itself does not go through it: typed patch application, a row's state, a stored JSON column and a cursor |
 | `WithGeneratorOptions(o...)` | `...GeneratorOption` | none | Schema generation options a `Resource` generates its schemas with; each use adds to the earlier ones, a later option overriding one it conflicts with |
 
 <!-- END rendered parser-options -->
@@ -417,11 +417,24 @@ Table names and columns must be SQL identifiers (`[A-Za-z_][A-Za-z0-9_]*`); `Tab
 
 Every statement quotes the tables and columns it names (`"user"."order"`) and qualifies each column it reads by its table — an `UPDATE`'s targets, and the stored values its `SET` and change predicate read, are its one table's columns — so a reserved word (`user`, `order`, `group`) or a mixed-case column reads as a name. A quoted name is case-sensitive: on PostgreSQL the `db` tag and the table name must be spelt as the catalog holds them — lower case for a column created unquoted, as written for one created quoted (`createdAt`). SQLite compares names without regard to case. Qualifying matters on SQLite, which reads an unqualified quoted name that matches no column as a string literal: a misspelt column is an error at execution, never a constant.
 
-`WithFieldNameTag` changes schema field names. Direct typed application uses those names. Document operations also require a codec whose field naming agrees: using a non-JSON field tag with the built-in JSON codec is rejected when names disagree. The option does not teach `encoding/json` a different struct-tag convention.
+`WithFieldNameTag` changes schema field names, and typed patch application reads and writes each top-level field under that name. The option does not teach `encoding/json` a different struct-tag convention: a row is still encoded under its `json` names, and so are the members of a struct inside a JSON column.
 
 ## Value model
 
 Request documents (JSON filters, JSON Patch and merge patch bodies) decode with `core.StdlibJSON`: the standard library's JSON on `encoding/json/v2` with encoding/json's data model, refusing a member named twice, invalid UTF-8 and data after the document (E2086), and keeping every number's literal (`json.Number`).
+
+### Another JSON library
+
+`core.WithJSONDecoder(d)` has a resource read requests with another JSON library. `Decode(data, v)` must read what `StdlibJSON` reads, because a decoder that is looser selects other rows than the client named: one that rounds `9007199254740993` filters on the record beside it. `Define` runs `core.CheckJSONDecoder(d)` and refuses, naming each breach and the document that showed it, a decoder that
+
+- accepts a member named twice, at any depth;
+- changes a number: in an `any` it is a `json.Number` of its text;
+- stores another integer than the one sent, as 1 for `1.5` or a wrapped value for one out of the type's range;
+- accepts invalid UTF-8, or an escape that is half a surrogate pair;
+- accepts text after the value;
+- reads another document than the one sent into an `any` or a `json.RawMessage`.
+
+`encoding/json` as it decodes by default breaks three of these, and so does a library that copies it, so one needs its strict options set. The [example server's tests](../examples/server/json_library_integration_test.go) hold `github.com/goccy/go-json` v0.12.0 to both settings: its `encoding/json` counterpart is refused, and its `encoding/json/v2` counterpart passes under the options written there. A program that reads requests with a decoder of its own can run `CheckJSONDecoder` as it starts. The answers are written by the binding's encoder, a setting of its own ([`quarryhttp.WithJSONEncoder`](../quarryhttp/README.md#another-json-encoder)).
 
 | Function | Canonical result |
 |---|---|
@@ -482,7 +495,7 @@ The function runs on every discovery request and every request of the resource's
 
 ## Request-specific options
 
-Parser limits, the codec, the clock and schema-generation options are `core.Option` / `core.GeneratorOption` values, listed above; `New` passes its resolved parser config to every sub-parser. The root package adds the options of a patch or create body's parse:
+Parser limits, the JSON decoder, the clock and schema-generation options are `core.Option` / `core.GeneratorOption` values, listed above; `New` passes its resolved parser config to every sub-parser. The root package adds the options of a patch or create body's parse:
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
@@ -493,7 +506,7 @@ Builder options (`filter.List*`, `filter.With*`, `patch.With*`) are in [queries]
 
 ## Per-call filter cost
 
-`Resource.ParseFilterWithCost(query, maxCost)` applies a positive server-selected budget to one filter parse. It preserves the Resource's schema, codec, clock and other limits without mutating shared configuration. Use `ParseFilter` and `ParseRequestFilter` for untrusted requests under the configured request budget; never accept a larger cost limit from request input. Stored filters can use a separately approved server-policy budget.
+`Resource.ParseFilterWithCost(query, maxCost)` applies a positive server-selected budget to one filter parse. It preserves the Resource's schema, JSON decoder, clock and other limits without mutating shared configuration. Use `ParseFilter` and `ParseRequestFilter` for untrusted requests under the configured request budget; never accept a larger cost limit from request input. Stored filters can use a separately approved server-policy budget.
 
 ## Civil dates
 

@@ -62,7 +62,7 @@ func (p *FilterParser) parseRelationFilter(field *FieldSchema, op FilterOperator
 			core.WithField(field.ExternalName))
 		return nil, err
 	}
-	nested := &FilterParser{schema: field.Related, config: p.config, codec: p.codec, now: p.now, relDepth: p.relDepth + 1}
+	nested := &FilterParser{schema: field.Related, config: p.config, decoder: p.decoder, now: p.now, relDepth: p.relDepth + 1}
 	child, err := nested.parseNode(obj, depth+1)
 	if err != nil {
 		return nil, err
@@ -202,7 +202,7 @@ func (p *FilterParser) parseElements(field *FieldSchema, op FilterOperator, valu
 			core.WithField(field.ExternalName))
 		return nil, err
 	}
-	nested := &FilterParser{schema: field.Elements, config: p.config, codec: p.codec, now: p.now, relDepth: p.relDepth}
+	nested := &FilterParser{schema: field.Elements, config: p.config, decoder: p.decoder, now: p.now, relDepth: p.relDepth}
 	child, err := nested.parseNode(obj, depth+1)
 	if err != nil {
 		return nil, err

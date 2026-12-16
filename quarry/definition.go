@@ -214,9 +214,9 @@ type declaration struct {
 	// consistently through the resource API; gen generated the schemas. A
 	// definition's has no clock: bind gives each resource a copy holding
 	// the one WithClock gave it.
-	cfg   *core.ParserConfig
-	gen   *core.SchemaGenerator
-	codec core.Codec
+	cfg     *core.ParserConfig
+	gen     *core.SchemaGenerator
+	decoder core.JSONDecoder
 
 	filterSchema *filter.ResourceSchema
 	sortSchema   *filter.SortSchema

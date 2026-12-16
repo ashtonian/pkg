@@ -129,7 +129,7 @@ func (a *resourceAPI) ParseListBody(body io.Reader) (*ListRequest, error) {
 		return nil, err
 	}
 	var members map[string]json.RawMessage
-	err = r.codec.Decode(data, &members)
+	err = r.decoder.Decode(data, &members)
 	if err != nil || members == nil {
 		err = core.NewError(filter.ECodeInvalidJSON, "a list body is one JSON object, each member named once",
 			core.WithCause(err))
@@ -160,7 +160,7 @@ func (r *resourceCore) listMember(in *ListInput, name string, raw json.RawMessag
 		return nil
 	}
 	decode := func(v any, want string) error {
-		err := r.codec.Decode(raw, v)
+		err := r.decoder.Decode(raw, v)
 		if err != nil {
 			err = listParamError(name, fmt.Sprintf("%s must be %s", name, want))
 			return err

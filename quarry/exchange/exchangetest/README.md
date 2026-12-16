@@ -2,7 +2,7 @@
 
 Holds a binding to quarry's HTTP contract. An exchange is a request as a client sends it and the answer it got, in the form `testdata/sdk_wire.json` records them; `Record` records one through a binding, and `Check` replays a sequence of them through a binding in one encoding and compares each answer with the recorded one. A binding for another router, or one that speaks another encoding, is held this way to what [`quarry/exchange`](../README.md) answers. `Router` is a binding over route tables with no HTTP stack, the contract alone; `Handler` adapts any `net/http` handler.
 
-quarry runs `Check` over every recorded exchange of `testdata/sdk_wire.json` on SQLite, PostgreSQL and CockroachDB, through `Router`, quarryhttp in JSON, and quarryhttp with `HexJSON` in both encodings.
+quarry runs `Check` over every recorded exchange of `testdata/sdk_wire.json` on SQLite, PostgreSQL and CockroachDB, through `Router`, quarryhttp in JSON with the default encoder and with another, and quarryhttp with `HexJSON` in both encodings.
 
 ## Quick Start
 
@@ -29,6 +29,8 @@ For each exchange, in order, in the encoding given:
 `Check` returns every mismatch, joined, each naming its exchange.
 
 `HexJSON` (`application/x-hexjson`, the hex digits of a document's JSON text) is a second encoding for a binding's tests: a binding that hands a route the bytes it received, answers without its codec, or carries a number through `float64` fails `Check` in it, and an encoder that reflects over Go structs (field names, `json:"-"` fields) cannot pass for it.
+
+`Check` in `JSON` also holds a JSON library to the one it would replace (`quarryhttp.WithJSONEncoder`): record the application's own exchanges with the default encoder, then replay them through a binding built with the other, on a database seeded alike. It compares documents, not bytes, so white space and escaping may differ ([another JSON encoder](../../quarryhttp/README.md#another-json-encoder)).
 
 ## Configuration
 

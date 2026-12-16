@@ -23,8 +23,8 @@ func ParseMergePatch(body []byte, schema *PatchSchema, config *core.ParserConfig
 	}
 
 	var raw map[string]any
-	codec := config.GetCodec()
-	err := codec.Decode(body, &raw)
+	decoder := config.Decoder()
+	err := decoder.Decode(body, &raw)
 	if err != nil {
 		err = core.NewError(ECodeInvalidJSON, "invalid JSON Merge Patch syntax", core.WithCause(err))
 		return nil, err

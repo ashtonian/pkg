@@ -2,8 +2,9 @@
 // quarry/exchange builds on a router (Mount), and reads one request into
 // exchange's values and sends exchange's answer (Read, Send) for a handler
 // an application writes itself. It owns the bytes: the encoding a client
-// sends and accepts (WithCodec), each answer encoded before anything is
-// written and sent with its Content-Length.
+// sends and accepts (WithCodec), what writes JSON (WithJSONEncoder), each
+// answer encoded before anything is written and sent with its
+// Content-Length.
 package quarryhttp
 
 import (
@@ -27,6 +28,15 @@ type Codec interface {
 	Decode(data []byte, v any) error
 }
 
+// JSONEncoder writes v as the JSON text encoding/json writes: the same
+// members under the same names, json:"-", omitempty and field masks alike,
+// each type's own MarshalJSON called, and every number's digits kept.
+// White space, the order of a map's members and which characters are
+// escaped are its own. It must be safe for concurrent use.
+type JSONEncoder interface {
+	Encode(v any) ([]byte, error)
+}
+
 // Router registers a handler for a pattern in http.ServeMux's syntax
 // ("GET /api/devices/{id}"). *http.ServeMux is one.
 type Router interface {
@@ -38,6 +48,7 @@ type Option func(*config)
 
 type config struct {
 	codecs  []Codec
+	json    JSONEncoder
 	onError func(w http.ResponseWriter, r *http.Request, err error)
 	report  func(r *http.Request, err error)
 }
@@ -52,6 +63,22 @@ type config struct {
 func WithCodec(c Codec) Option {
 	withCodec := func(cfg *config) { cfg.codecs = append(cfg.codecs, c) }
 	return withCodec
+}
+
+// WithJSONEncoder sets what writes the answers sent in JSON, resources,
+// lists and problems alike: their bodies are the bytes it returns. Without
+// it that is encoding/json. What is JSON text already (exchange.JSONText, a
+// schema document) is sent as it is, and request bodies are read by the
+// resource's decoder (core.WithJSONDecoder). An ETag names a row's state
+// and not the answer's bytes, so changing the encoder changes no tag.
+//
+// No check at startup can tell that an encoder writes what encoding/json
+// does for every type an application answers with: before deploying one,
+// hold a binding built with it to recorded exchanges
+// (exchangetest.Check).
+func WithJSONEncoder(enc JSONEncoder) Option {
+	withJSONEncoder := func(cfg *config) { cfg.json = enc }
+	return withJSONEncoder
 }
 
 // WithErrorHandler answers what no route answers: the error a route
@@ -91,6 +118,7 @@ var ErrUnencodableDetails = errors.New("problem details cannot be encoded")
 // in the encodings it was built with. It is safe for concurrent use.
 type Binding struct {
 	codecs  []codec
+	json    JSONEncoder
 	onError func(w http.ResponseWriter, r *http.Request, err error)
 	report  func(r *http.Request, err error)
 }
@@ -104,14 +132,27 @@ type codec struct {
 	reads map[string]string
 }
 
+// stdlibJSON is the default JSONEncoder: a value as json.Encoder writes it,
+// newline included.
+type stdlibJSON struct{}
+
+func (stdlibJSON) Encode(v any) ([]byte, error) {
+	body, err := httpjson.Encode(v)
+	return body, err
+}
+
 // New is the binding of the options given. A codec without a media type,
-// one claiming JSON's, or two of one type are refused.
+// one claiming JSON's, two of one type, or a nil JSON encoder are refused.
 func New(opts ...Option) (*Binding, error) {
-	var cfg config
+	cfg := config{json: stdlibJSON{}}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
-	b := &Binding{onError: cfg.onError, report: cfg.report}
+	if cfg.json == nil {
+		err := errors.New("quarryhttp: WithJSONEncoder(nil)")
+		return nil, err
+	}
+	b := &Binding{json: cfg.json, onError: cfg.onError, report: cfg.report}
 	if b.onError == nil {
 		b.onError = answerFailure
 	}

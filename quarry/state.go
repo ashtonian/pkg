@@ -2,6 +2,7 @@ package quarry
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"reflect"
@@ -123,13 +124,12 @@ func (r *Resource[T]) AppendState(dst []byte, item T, opts ...StateOption) ([]by
 
 // appendState is AppendState of item, a T.
 func (r *resourceCore) appendState(dst []byte, rv reflect.Value, cfg stateConfig) ([]byte, error) {
-	codec := r.cfg.GetCodec()
 	for _, column := range r.stateColumns(cfg.omitServer) {
 		v, err := r.columnValue(rv, column)
 		if err != nil {
 			return nil, err
 		}
-		data, err := codec.Encode(v)
+		data, err := json.Marshal(v)
 		if err != nil {
 			err = fmt.Errorf("quarry: %s: column %s: %w", r.table, column, err)
 			return nil, err

@@ -12,9 +12,9 @@ import (
 
 // FilterParser parses JSON filter expressions into a FilterAST.
 type FilterParser struct {
-	schema *ResourceSchema
-	config *core.ParserConfig
-	codec  core.Codec
+	schema  *ResourceSchema
+	config  *core.ParserConfig
+	decoder core.JSONDecoder
 	// now returns the anchor for relative-time token resolution (`now-7d`
 	// etc.). Each Parse, ParseMap and ParseBytes reads it once (At).
 	now func() time.Time
@@ -27,10 +27,10 @@ type FilterParser struct {
 func NewFilterParser(schema *ResourceSchema, config *core.ParserConfig) *FilterParser {
 	config = config.Effective()
 	filterParser := &FilterParser{
-		schema: schema,
-		config: config,
-		codec:  config.GetCodec(),
-		now:    config.Now,
+		schema:  schema,
+		config:  config,
+		decoder: config.Decoder(),
+		now:     config.Now,
 	}
 	return filterParser
 }
@@ -100,7 +100,7 @@ func (p *FilterParser) ParseBytes(data []byte) (*FilterAST, error) {
 
 	p = p.At(p.now())
 	var raw map[string]any
-	err := p.codec.Decode(data, &raw)
+	err := p.decoder.Decode(data, &raw)
 	if err != nil {
 		err = core.NewError(ECodeInvalidJSON, "invalid JSON syntax", core.WithCause(err))
 		return nil, err

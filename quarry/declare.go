@@ -781,7 +781,7 @@ func (r *declaration) defaultDocument(member string, d columnDefault) (json.RawM
 		err = fmt.Errorf("Default column %q: %w", d.column, err)
 		return nil, err
 	}
-	doc, err := r.codec.Encode(d.value)
+	doc, err := json.Marshal(d.value)
 	if err != nil {
 		err = fmt.Errorf("Default column %q: encoding the value: %w", d.column, err)
 		return nil, err

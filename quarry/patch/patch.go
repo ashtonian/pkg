@@ -15,15 +15,15 @@ import (
 
 // Parser parses and validates JSON Patch documents.
 type Parser struct {
-	schema *PatchSchema
-	config *core.ParserConfig
-	codec  core.Codec
+	schema  *PatchSchema
+	config  *core.ParserConfig
+	decoder core.JSONDecoder
 }
 
 // NewParser creates a new patch Parser.
 func NewParser(schema *PatchSchema, config *core.ParserConfig) *Parser {
 	config = config.Effective()
-	parser := &Parser{schema: schema, config: config, codec: config.GetCodec()}
+	parser := &Parser{schema: schema, config: config, decoder: config.Decoder()}
 	return parser
 }
 
@@ -100,11 +100,11 @@ func (p *Parser) Parse(body []byte) (*ParsedPatch, error) {
 		return nil, err
 	}
 
-	// Operations are decoded as objects first, with the configured codec so
-	// values keep its number handling, to learn which members are present:
+	// Operations are decoded as objects first, with the configured decoder, which keeps
+	// numbers exact, to learn which members are present:
 	// a struct field cannot tell a missing "value" from "value": null.
 	var docs []map[string]any
-	decodeErr := p.codec.Decode(body, &docs)
+	decodeErr := p.decoder.Decode(body, &docs)
 	if decodeErr != nil {
 		err := core.NewError(ECodeInvalidJSON, "invalid JSON Patch syntax", core.WithCause(decodeErr))
 		return nil, err
@@ -583,7 +583,7 @@ func checkItems(ps *PathSchema, op PatchOp, value any, depth int) error {
 // type to shape its document holds one: their values are documents
 // (documentValue). Relation paths carry arrays of target IDs, normalized
 // element-wise.
-func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int, codec core.Codec) (any, error) {
+func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int) (any, error) {
 	if depth != 1 {
 		opValue, err := documentValue(v)
 		return opValue, err
@@ -592,7 +592,7 @@ func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int, codec core.C
 		return nil, nil
 	}
 	if ps.Relation != nil {
-		opValue, err := normalizeRelationKeys(ps, v, codec)
+		opValue, err := normalizeRelationKeys(ps, v)
 		return opValue, err
 	}
 	supplied := v
@@ -616,7 +616,7 @@ func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int, codec core.C
 			return opValue, err
 		}
 		var opValue any
-		opValue, err = normalizeTyped(target.Elem(), v, codec)
+		opValue, err = normalizeTyped(target.Elem(), v)
 		return opValue, err
 	}
 	if ps.SQLType.IsJSON() && ps.GoType != nil {
@@ -647,7 +647,7 @@ func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int, codec core.C
 		opValue, err = core.NormalizeScalar(ps.DataType, reflect.Invalid, v)
 		return opValue, err
 	}
-	normalized, err := normalizeTyped(target, v, codec)
+	normalized, err := normalizeTyped(target, v)
 	if err == nil && op == PatchOpTest && ps.Wire == "" {
 		// RFC 6902 tests compare the supplied document, not a replacement
 		// with missing struct members filled or omitted by Go encoding. A
@@ -663,9 +663,9 @@ func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int, codec core.C
 // normalizeRelationKeys normalizes a membership's keys as the target's key:
 // each from the path's wire form (a quoted key's JSON string, or a Go value
 // code passes), then to the key's Go type.
-func normalizeRelationKeys(ps *PathSchema, v any, codec core.Codec) (any, error) {
+func normalizeRelationKeys(ps *PathSchema, v any) (any, error) {
 	if len(ps.RelationKey) > 1 {
-		keys, err := normalizeCompositeKeys(ps.RelationKey, v, codec)
+		keys, err := normalizeCompositeKeys(ps.RelationKey, v)
 		return keys, err
 	}
 	if ps.Wire != "" {
@@ -692,14 +692,14 @@ func normalizeRelationKeys(ps *PathSchema, v any, codec core.Codec) (any, error)
 	if ps.GoType == nil {
 		return v, nil
 	}
-	keys, err := normalizeTyped(ps.GoType, v, codec)
+	keys, err := normalizeTyped(ps.GoType, v)
 	return keys, err
 }
 
 // normalizeCompositeKeys normalizes a membership's keys of several columns:
 // each an array of a value per column, every value from its column's wire
 // form to its column's Go type, as a core.Key.
-func normalizeCompositeKeys(columns []RelationKey, v any, codec core.Codec) (any, error) {
+func normalizeCompositeKeys(columns []RelationKey, v any) (any, error) {
 	items, ok := core.AnySlice(v)
 	if !ok {
 		err := fmt.Errorf("expected an array of keys, got %s", gowalker.TypeText(reflect.TypeOf(v)))
@@ -716,7 +716,7 @@ func normalizeCompositeKeys(columns []RelationKey, v any, codec core.Codec) (any
 		for j, c := range columns {
 			value, err := core.FromWire(c.Wire, core.TypeOf(c.Type).Type, values[j])
 			if err == nil {
-				value, err = normalizeTyped(columnType(c.Type), value, codec)
+				value, err = normalizeTyped(columnType(c.Type), value)
 			}
 			if err != nil {
 				err = fmt.Errorf("element %d, key column %d: %w", i, j, err)
@@ -783,7 +783,7 @@ func columnType(t reflect.Type) reflect.Type {
 // type that is a database value (driver.Valuer) by decoding into it, and
 // remaining composite kinds by decoding and re-encoding their canonical
 // representation. SQL and typed apply must store the same JSON document.
-func normalizeTyped(t reflect.Type, v any, codec core.Codec) (any, error) {
+func normalizeTyped(t reflect.Type, v any) (any, error) {
 	v = normalizeNilPointer(v)
 	if v == nil {
 		if holdsJSONNull(t) {
@@ -821,7 +821,7 @@ func normalizeTyped(t reflect.Type, v any, codec core.Codec) (any, error) {
 		}
 		out := make([]any, len(items))
 		for i, item := range items {
-			n, err := normalizeTyped(t.Elem(), item, codec)
+			n, err := normalizeTyped(t.Elem(), item)
 			if err != nil {
 				err = fmt.Errorf("element %d: %w", i, err)
 				return nil, err
@@ -837,7 +837,7 @@ func normalizeTyped(t reflect.Type, v any, codec core.Codec) (any, error) {
 		typed, err := documentValue(v)
 		return typed, err
 	}
-	data, err := codec.Encode(v)
+	data, err := json.Marshal(v)
 	if err != nil {
 		return nil, err
 	}
@@ -846,7 +846,7 @@ func normalizeTyped(t reflect.Type, v any, codec core.Codec) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = codec.Decode(data, dst.Interface())
+	err = core.StdlibJSON{}.Decode(data, dst.Interface())
 	if err != nil {
 		err = fmt.Errorf("value does not fit %s: %w", gowalker.TypeText(t), err)
 		return nil, err
@@ -861,12 +861,12 @@ func normalizeTyped(t reflect.Type, v any, codec core.Codec) (any, error) {
 		typed := dst.Interface()
 		return typed, nil
 	}
-	data, err = codec.Encode(dst.Elem().Interface())
+	data, err = json.Marshal(dst.Elem().Interface())
 	if err != nil {
 		return nil, err
 	}
 	var canonical any
-	err = codec.Decode(data, &canonical)
+	err = core.StdlibJSON{}.Decode(data, &canonical)
 	if err != nil {
 		return nil, err
 	}

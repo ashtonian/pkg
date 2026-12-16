@@ -1214,7 +1214,7 @@ func (r *declaration) generateSchemas(rc resourceConfig, generate schemaGenerato
 	}
 	r.filterSchema, r.sortSchema, r.searchSchema = s.Filter, s.Sort, s.Search
 	r.patchSchema, r.serverPatchSchema, r.createSchema = s.Patch, s.ServerPatch, s.Create
-	r.cfg, r.gen, r.codec = cfg, gen, cfg.GetCodec()
+	r.cfg, r.gen, r.decoder = cfg, gen, cfg.Decoder()
 	return nil
 }
 

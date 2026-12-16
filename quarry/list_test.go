@@ -1006,17 +1006,18 @@ func requireCodedError(t *testing.T, err error, code string) *core.Error {
 }
 
 func TestParseFilterWithCostPreservesResolvedOptions(t *testing.T) {
-	t.Run("codec and clock", func(t *testing.T) {
+	t.Run("decoder and clock", func(t *testing.T) {
 		frozen := time.Date(2026, 1, 15, 12, 0, 0, 0, time.UTC)
-		decodes := 0
+		total := 0
 		parser, err := quarry.New[limitsDevice](onSQLite, "filter_budget_devices", quarry.ParserOptions(
 			core.WithMaxCost(1),
-			core.WithCodec(countingCodec{unmarshals: &decodes}),
+			core.WithJSONDecoder(countingDecoder{decodes: &total}),
 		), quarry.WithClock(func() time.Time { return frozen }))
 		require.NoError(t, err)
+		declared := total
 		parsed, err := parser.ParseFilterWithCost(`{"created_at":{"$gt":"now-7d"}}`, 10)
 		require.NoError(t, err)
-		require.Positive(t, decodes)
+		require.Greater(t, total, declared)
 		require.Equal(t, core.FormatTimestamp(frozen.Add(-7*24*time.Hour)), parsed.AST().Root.Value)
 	})
 	for _, test := range []struct {

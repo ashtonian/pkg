@@ -13,6 +13,7 @@ require (
 	github.com/ashtonian/pkg/quarry/quarrycrdb v0.29.0 // x-release-please-version
 	github.com/ashtonian/pkg/quarry/quarrypgx v0.29.0 // x-release-please-version
 	github.com/ashtonian/pkg/quarry/quarrysql v0.29.0 // x-release-please-version
+	github.com/goccy/go-json v0.12.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/oapi-codegen/runtime v1.10.0
 	github.com/pb33f/libopenapi v0.45.2

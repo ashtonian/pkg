@@ -75,11 +75,10 @@ func (f stepFailure) options(at ...core.ErrorOption) []core.ErrorOption {
 	return options
 }
 
-// valueChecker is what checks values against a schema's paths: the codec
-// values decode with, the schema's relation value limit and the
-// configuration's document depth (core.ParserConfig.MaxDocumentDepth).
+// valueChecker is what checks values against a schema's paths: the
+// schema's relation value limit and the configuration's document depth
+// (core.ParserConfig.MaxDocumentDepth).
 type valueChecker struct {
-	codec             core.Codec
 	maxRelationValues int
 	maxDocumentDepth  int
 }
@@ -88,7 +87,6 @@ type valueChecker struct {
 // Effective has filled in.
 func newValueChecker(schema *PatchSchema, config *core.ParserConfig) valueChecker {
 	checker := valueChecker{
-		codec:             config.GetCodec(),
 		maxRelationValues: schema.MaxRelationValues,
 		maxDocumentDepth:  config.MaxDocumentDepth,
 	}
@@ -187,9 +185,9 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 			err        error
 		)
 		if merge {
-			normalized, err = normalizeMergeValue(ps, op, value, c.codec)
+			normalized, err = normalizeMergeValue(ps, op, value)
 		} else {
-			normalized, err = normalizeOpValue(ps, op, value, depth, c.codec)
+			normalized, err = normalizeOpValue(ps, op, value, depth)
 		}
 		if err == nil {
 			err = core.CheckValueText(normalized)
@@ -216,7 +214,7 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 		if op == PatchOpTest {
 			// A test keeps the document it compares; validators judge the
 			// value as a replace normalizes it.
-			checked, err = normalizeOpValue(ps, PatchOpReplace, value, depth, c.codec)
+			checked, err = normalizeOpValue(ps, PatchOpReplace, value, depth)
 			if err != nil {
 				stepFailures := invalidValue(err)
 				return nil, stepFailures

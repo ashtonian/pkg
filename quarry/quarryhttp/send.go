@@ -104,8 +104,8 @@ func (b *Binding) accepted(media []string) []string {
 func (b *Binding) sendText(w http.ResponseWriter, r *http.Request, status int, text exchange.JSONText) {
 	header := w.Header()
 	header.Set("Content-Type", httpjson.MediaType)
-	// The newline json.Encoder writes after a value, as every other answer
-	// in JSON ends.
+	// The newline json.Encoder ends a value with, as encoding/json's answers
+	// end.
 	header.Set("Content-Length", strconv.Itoa(text.Len()+1))
 	w.WriteHeader(status)
 	_, err := text.WriteTo(w)
@@ -117,8 +117,10 @@ func (b *Binding) sendText(w http.ResponseWriter, r *http.Request, status int, t
 	}
 }
 
-// encoder is the encoding an answer is written in: JSON when codec is nil.
+// encoder is the encoding an answer is written in: JSON, by json, when
+// codec is nil.
 type encoder struct {
+	json  JSONEncoder
 	codec *codec
 }
 
@@ -130,9 +132,9 @@ func (e encoder) mediaType() string {
 	return media
 }
 
-// encode is v in e: as encoding/json writes it, newline included, or as
-// the codec writes v. A problem whose details do not
-// encode is encoded without the ones that do not, and reported.
+// encode is v in e: as the binding's JSON encoder or the codec writes it.
+// A problem whose details do not encode is encoded without the ones that do
+// not, and reported.
 func (b *Binding) encode(r *http.Request, e encoder, v any) ([]byte, error) {
 	body, err := e.encode(v)
 	if err == nil {
@@ -172,7 +174,7 @@ func (e encoder) encode(v any) ([]byte, error) {
 		body, err := e.codec.Encode(v)
 		return body, err
 	}
-	body, err := httpjson.Encode(v)
+	body, err := e.json.Encode(v)
 	return body, err
 }
 
@@ -200,15 +202,16 @@ func encodableDetails(e encoder, details map[string]any) (map[string]any, error)
 func (b *Binding) negotiate(r *http.Request) encoder {
 	accept := r.Header.Values("Accept")
 	if len(b.codecs) == 0 || len(accept) == 0 {
-		return encoder{}
+		inJSON := encoder{json: b.json}
+		return inJSON
 	}
 	ranges := mediaRanges(accept)
-	best := encoder{}
+	best := encoder{json: b.json}
 	bestQuality := quality(ranges, httpjson.MediaType)
 	for i := range b.codecs {
 		q := quality(ranges, b.codecs[i].media)
 		if q > bestQuality {
-			best = encoder{codec: &b.codecs[i]}
+			best = encoder{json: b.json, codec: &b.codecs[i]}
 			bestQuality = q
 		}
 	}

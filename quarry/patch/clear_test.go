@@ -52,7 +52,7 @@ func TestParse_ClearingTakesRemove(t *testing.T) {
 		},
 		"create members": func(body string) error {
 			raw := map[string]any{}
-			require.NoError(t, core.DefaultConfig().GetCodec().Decode([]byte(body), &raw))
+			require.NoError(t, core.StdlibJSON{}.Decode([]byte(body), &raw))
 			_, err := patch.ParseMergeMembers(raw, schema, nil)
 			return err
 		},
