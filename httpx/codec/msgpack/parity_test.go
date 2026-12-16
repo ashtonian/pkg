@@ -15,10 +15,13 @@ import (
 	"net/netip"
 	"net/url"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ashtonian/pkg/httpx"
 )
 
 // The types below cover the ways encoding/json finds a value's document.
@@ -341,8 +344,8 @@ func TestCodecMatchesJSONDocuments(t *testing.T) {
 }
 
 // Every document decodes to the value encoding/json gives for it, whichever
-// source wrote it: the codec, or JSON text carried over, where an integral
-// float is an integer.
+// codec wrote it: text, binary types, or JSON text carried over, where an
+// integral float is an integer.
 func TestCodecMatchesJSONValues(t *testing.T) {
 	for _, value := range parityValues() {
 		t.Run(typeName(value), func(t *testing.T) {
@@ -358,12 +361,14 @@ func TestCodecMatchesJSONValues(t *testing.T) {
 			}
 			for _, source := range []struct {
 				name  string
+				codec httpx.Codec
 				value any
 			}{
-				{"value", value},
-				{"JSON text", json.RawMessage(document)},
+				{"text", Codec, value},
+				{"binary", New(WithBinaryTypes()), value},
+				{"JSON text", Codec, json.RawMessage(document)},
 			} {
-				data, err := Codec.Encode(source.value)
+				data, err := source.codec.Encode(source.value)
 				if err != nil {
 					t.Fatalf("%s: %v", source.name, err)
 				}
@@ -376,10 +381,37 @@ func TestCodecMatchesJSONValues(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				if source.name == "binary" {
+					// The timestamp extension has no zone.
+					assertSameInstants(t, gotText, wantText)
+					continue
+				}
 				assertSameDocument(t, gotText, wantText)
 			}
 		})
 	}
+}
+
+var rfc3339 = regexp.MustCompile(`"\d{4}-\d\d-\d\dT[^"]+"`)
+
+func assertSameInstants(t *testing.T, got, want []byte) {
+	t.Helper()
+	inUTC := func(document []byte) []byte {
+		document = rfc3339.ReplaceAllFunc(document, func(quoted []byte) []byte {
+			var at time.Time
+			err := json.Unmarshal(quoted, &at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text, err := json.Marshal(at.UTC())
+			if err != nil {
+				t.Fatal(err)
+			}
+			return text
+		})
+		return document
+	}
+	assertSameDocument(t, inUTC(got), inUTC(want))
 }
 
 // TestCodecDecodesLikeJSON decodes documents that fit their targets, or
@@ -541,9 +573,11 @@ func TestCodecRefusesWhatJSONRefuses(t *testing.T) {
 			if wantErr == nil {
 				t.Fatal("encoding/json accepts it")
 			}
-			data, err := Codec.Encode(tt.value)
-			if err == nil {
-				t.Fatalf("encoded as %x", data)
+			for _, codec := range []httpx.Codec{Codec, New(WithBinaryTypes())} {
+				data, err := codec.Encode(tt.value)
+				if err == nil {
+					t.Fatalf("encoded as %x", data)
+				}
 			}
 		})
 	}

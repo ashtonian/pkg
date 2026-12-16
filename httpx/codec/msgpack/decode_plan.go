@@ -77,6 +77,7 @@ func (b *decodeBuilder) decoder(t reflect.Type, quoted bool) decodeFunc {
 		}
 		return decodeNumber
 	}
+	_, holdsUUID := uuidField(t)
 	switch {
 	case t.Kind() == reflect.Pointer:
 		elem := b.plan(t.Elem(), quoted && t.Elem().Kind() != reflect.Pointer)
@@ -85,10 +86,18 @@ func (b *decodeBuilder) decoder(t reflect.Type, quoted bool) decodeFunc {
 	case t.Kind() == reflect.Interface:
 		return decodeInterface
 	case addressedHas[json.Unmarshaler](t):
+		if holdsUUID {
+			decode := decodeUUID(decodeJSONMethod, jsonFromUUID)
+			return decode
+		}
 		return decodeJSONMethod
 	case hasUnmarshalJSONFrom(t):
 		return decodeThroughJSON
 	case addressedHas[encoding.TextUnmarshaler](t):
+		if holdsUUID {
+			decode := decodeUUID(decodeTextMethod, textFromUUID)
+			return decode
+		}
 		return decodeTextMethod
 	case quoted:
 		return decodeQuoted

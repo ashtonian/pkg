@@ -37,6 +37,7 @@ type encoder struct {
 	counts   []int    // the member counts of the JSON text being converted
 	depth    int
 	pointers int
+	binary   bool
 }
 
 var encoders = sync.Pool{ //nolint:gochecknoglobals // buffers kept between calls
@@ -46,8 +47,9 @@ var encoders = sync.Pool{ //nolint:gochecknoglobals // buffers kept between call
 	}}
 
 // encode returns v's document.
-func encode(v any) ([]byte, error) {
+func encode(v any, binaryTypes bool) ([]byte, error) {
 	e := encoders.Get().(*encoder)
+	e.binary = binaryTypes
 	err := e.value(v)
 	if err == nil && uint64(len(e.buf)) > math.MaxUint32 {
 		err = errTooLarge
@@ -184,6 +186,15 @@ func (e *encoder) rawMessage(raw json.RawMessage) error {
 }
 
 func (e *encoder) time(t time.Time) error {
+	if e.binary {
+		// The extension holds an instant, and its JSON form is in UTC.
+		utc := t.UTC()
+		year := utc.Year()
+		if year >= 0 && year <= 9999 {
+			e.buf = appendTimestamp(e.buf, utc)
+			return nil
+		}
+	}
 	text, err := t.AppendText(e.scratch[:0])
 	if err != nil {
 		err = &json.MarshalerError{Type: reflect.TypeFor[time.Time](), Err: err}
@@ -195,12 +206,15 @@ func (e *encoder) time(t time.Time) error {
 }
 
 func (e *encoder) bytes(b []byte) {
-	if b == nil {
+	switch {
+	case b == nil:
 		e.buf = append(e.buf, codeNil)
-		return
+	case e.binary:
+		e.buf = appendBinary(e.buf, b)
+	default:
+		e.buf = appendStringHead(e.buf, base64.StdEncoding.EncodedLen(len(b)))
+		e.buf = base64.StdEncoding.AppendEncode(e.buf, b)
 	}
-	e.buf = appendStringHead(e.buf, base64.StdEncoding.EncodedLen(len(b)))
-	e.buf = base64.StdEncoding.AppendEncode(e.buf, b)
 }
 
 func (e *encoder) elements(values []any) error {

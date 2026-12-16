@@ -52,18 +52,20 @@ func decodeTargets() []any {
 
 // A document cut short anywhere is an error, and changes nothing.
 func TestDecodeRefusesEveryTruncation(t *testing.T) {
-	data, err := Codec.Encode(sampleEverything())
-	if err != nil {
-		t.Fatal(err)
-	}
-	for end := range data {
-		target := everything{Quoted: 7}
-		err = Codec.Decode(data[:end], &target)
-		if !errors.Is(err, io.ErrUnexpectedEOF) {
-			t.Fatalf("%d of %d bytes: error %v", end, len(data), err)
+	for _, codec := range []jsonCodec{{}, {binaryTypes: true}} {
+		data, err := codec.Encode(sampleEverything())
+		if err != nil {
+			t.Fatal(err)
 		}
-		if target.Quoted != 7 || target.List != nil {
-			t.Fatalf("%d of %d bytes changed the target", end, len(data))
+		for end := range data {
+			target := everything{Quoted: 7}
+			err = Codec.Decode(data[:end], &target)
+			if !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("%d of %d bytes: error %v", end, len(data), err)
+			}
+			if target.Quoted != 7 || target.List != nil {
+				t.Fatalf("%d of %d bytes changed the target", end, len(data))
+			}
 		}
 	}
 }
@@ -78,7 +80,7 @@ func TestDecodeSurvivesEveryByteChange(t *testing.T) {
 	}
 	value := sampleEverything()
 	value.Nested = nil // the same bytes again
-	data, err := Codec.Encode(value)
+	data, err := New(WithBinaryTypes()).Encode(value)
 	if err != nil {
 		t.Fatal(err)
 	}

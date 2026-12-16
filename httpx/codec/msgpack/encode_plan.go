@@ -100,6 +100,10 @@ func (b *encodeBuilder) jsonMethods(t reflect.Type, quoted bool) encodeFunc {
 	switch {
 	case addressedHas[json.Marshaler](t):
 		encode := encodeFunc(encodeJSONMethod)
+		id, ok := uuidField(t)
+		if ok {
+			encode = encodeJSONUUID(id)
+		}
 		if !has[json.Marshaler](t) {
 			encode = ifAddressable(encode, b.textMethods(t, quoted))
 		}
@@ -116,8 +120,8 @@ func (b *encodeBuilder) textMethods(t reflect.Type, quoted bool) encodeFunc {
 	case addressedHas[encoding.TextMarshaler](t):
 		encode := encodeFunc(encodeTextMethod)
 		switch {
-		case isUUIDArray(t) && writesStandardUUIDs(t):
-			encode = encodeUUID
+		case isUUID(t):
+			encode = encodeUUID(t)
 		case addressedHas[encoding.TextAppender](t):
 			encode = encodeAppendText
 		}
@@ -386,12 +390,69 @@ func (e *encoder) structure(v reflect.Value, fields []fieldEncoder) error {
 	return nil
 }
 
-// encodeUUID writes a UUID's text without asking its MarshalText for it.
-func encodeUUID(e *encoder, v reflect.Value) error {
-	id := uuidBytes(v)
-	e.buf = appendStringHead(e.buf, uuidTextLength)
-	e.buf = appendUUID(e.buf, id)
-	return nil
+// isUUID reports whether t has a UUID's shape: 16 bytes that write
+// themselves as text.
+func isUUID(t reflect.Type) bool {
+	matched := isUUIDArray(t) && addressedHas[encoding.TextMarshaler](t)
+	return matched
+}
+
+// encodeUUID writes t's values as their text or, with binary types, as their
+// 16 bytes. Only a value whose text is the standard one for its bytes is
+// written as bytes, so a 16-byte type that isn't a UUID keeps its own text.
+func encodeUUID(t reflect.Type) encodeFunc {
+	standard := writesStandardUUIDs(t)
+	encode := func(e *encoder, v reflect.Value) error {
+		id := uuidBytes(v)
+		if standard {
+			e.uuid(id)
+			return nil
+		}
+		marshaler, _ := methodsOf[encoding.TextMarshaler](v)
+		text, err := marshaler.MarshalText()
+		if err != nil {
+			err = &json.MarshalerError{Type: t, Err: err}
+			return err
+		}
+		e.scratch = appendUUID(e.scratch[:0], id)
+		if e.binary && string(text) == string(e.scratch) {
+			e.uuid(id)
+			return nil
+		}
+		e.buf = appendText(e.buf, text)
+		return nil
+	}
+	return encode
+}
+
+// encodeJSONUUID is encodeJSONMethod for a type that holds one UUID, at index
+// id. With binary types the UUID's own text is written as its 16 bytes, so
+// that a nullable ID has the form every other ID has.
+func encodeJSONUUID(id []int) encodeFunc {
+	encode := func(e *encoder, v reflect.Value) error {
+		if !e.binary {
+			err := encodeJSONMethod(e, v)
+			return err
+		}
+		marshaler, _ := methodsOf[json.Marshaler](v)
+		document, err := marshaler.MarshalJSON()
+		if err == nil {
+			held := uuidBytes(v.FieldByIndex(id))
+			text := appendUUID([]byte{'"'}, held)
+			text = append(text, '"')
+			if string(document) == string(text) {
+				e.uuid(held)
+				return nil
+			}
+			err = e.appendJSONText(document)
+		}
+		if err != nil {
+			err = &json.MarshalerError{Type: v.Type(), Err: err}
+			return err
+		}
+		return nil
+	}
+	return encode
 }
 
 // writesStandardUUIDs reports whether MarshalText is the standard form for
@@ -419,4 +480,13 @@ func writesStandardUUIDs(t reflect.Type) bool {
 		}
 	}
 	return true
+}
+
+func (e *encoder) uuid(id [uuidLength]byte) {
+	if e.binary {
+		e.buf = appendBinary(e.buf, id[:])
+		return
+	}
+	e.buf = appendStringHead(e.buf, uuidTextLength)
+	e.buf = appendUUID(e.buf, id)
 }

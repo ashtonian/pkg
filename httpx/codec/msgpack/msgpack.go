@@ -11,9 +11,10 @@
 //	httpx.EncodeRequest(req, msgpack.Codec, myValue)
 //	result, resp, err := httpx.Do[MyType](client, req)
 //
-// [Codec] carries the document encoding/json describes for a value, written
-// and read directly: no JSON text is made except for a type that has its own
-// JSON methods. [NativeCodec] follows msgpack tags and methods instead.
+// [Codec] and the codecs [New] returns carry the document encoding/json
+// describes for a value, written and read directly: no JSON text is made
+// except for a type that has its own JSON methods. [NativeCodec] follows
+// msgpack tags and methods instead.
 package msgpack
 
 import (
@@ -27,22 +28,49 @@ func init() {
 
 // Codec encodes the JSON data model as MessagePack, with IDs, times and
 // bytes as the text JSON has for them. JSON field selection, tags and
-// marshal methods apply in both directions. Use [NativeCodec] for native
-// MessagePack.
-var Codec httpx.Codec = jsonCodec{}
+// marshal methods apply in both directions. It is New() without options.
+// Use [NativeCodec] for native MessagePack.
+var Codec = New() //nolint:gochecknoglobals // the codec callers name, never reassigned here
 
 // NativeCodec uses msgpack tags, binary values, timestamp extensions and
 // MessagePack marshal methods. It does not honor json:"-". It is not
 // registered automatically; use it only with a matching native peer.
 var NativeCodec httpx.Codec = nativeCodec{}
 
+// Option configures a codec made with [New].
+type Option func(*jsonCodec)
+
+// WithBinaryTypes writes UUIDs as their 16 bytes, time.Time as MessagePack's
+// timestamp extension and byte slices as binary data, instead of the text
+// JSON has for them. The timestamp holds the instant without its zone.
+//
+// It changes only what is written. Every codec made with New reads both
+// forms, because the type being filled says what the bytes are.
+func WithBinaryTypes() Option {
+	option := func(c *jsonCodec) { c.binaryTypes = true }
+	return option
+}
+
+// New returns a codec for the JSON data model in MessagePack. The codec is
+// safe for concurrent use. New registers nothing: pass the codec where it is
+// used, or to [httpx.RegisterCodec].
+func New(opts ...Option) httpx.Codec {
+	var codec jsonCodec
+	for _, opt := range opts {
+		opt(&codec)
+	}
+	return codec
+}
+
 // jsonCodec is the JSON data model in MessagePack.
-type jsonCodec struct{}
+type jsonCodec struct {
+	binaryTypes bool
+}
 
 func (jsonCodec) ContentType() string { return httpx.ContentTypeMsgpack }
 
-func (jsonCodec) Encode(v any) ([]byte, error) {
-	data, err := encode(v)
+func (c jsonCodec) Encode(v any) ([]byte, error) {
+	data, err := encode(v, c.binaryTypes)
 	return data, err
 }
 

@@ -416,6 +416,40 @@ func decodeTextMethod(d *decoder, v reflect.Value) {
 	}
 }
 
+// decodeUUID reads 16 raw bytes as the UUID they are, and leaves any other
+// value to the type's own method. The method sees the UUID's text, so a type
+// that accepts only some UUIDs still refuses the rest.
+func decodeUUID(method decodeFunc, fromText func(v reflect.Value, text []byte) error) decodeFunc {
+	decodeID := func(d *decoder, v reflect.Value) {
+		h, pos, _ := readHead(d.data, d.pos)
+		if h.kind != wireBinary || h.n != uuidLength {
+			method(d, v)
+			return
+		}
+		d.pos = pos + uuidLength
+		id := [uuidLength]byte(d.data[pos:d.pos])
+		// No type that holds only a UUID can keep the text, so it needn't be
+		// its own.
+		d.scratch = appendUUID(d.scratch[:0], id)
+		err := fromText(v, d.scratch)
+		if err != nil {
+			d.fail(err)
+		}
+	}
+	return decodeID
+}
+
+func textFromUUID(v reflect.Value, text []byte) error {
+	err := v.Addr().Interface().(encoding.TextUnmarshaler).UnmarshalText(text)
+	return err
+}
+
+func jsonFromUUID(v reflect.Value, text []byte) error {
+	document := appendJSONString(nil, text)
+	err := v.Addr().Interface().(json.Unmarshaler).UnmarshalJSON(document)
+	return err
+}
+
 // decodeThroughJSON leaves the value to encoding/json, for the few types
 // whose JSON form depends on the Go release the program runs.
 func decodeThroughJSON(d *decoder, v reflect.Value) {

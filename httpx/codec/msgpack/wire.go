@@ -298,6 +298,12 @@ func appendMapHead(buf []byte, n int) []byte {
 	return buf
 }
 
+func appendBinary(buf, value []byte) []byte {
+	buf = appendCount(buf, int64(len(value)), codeBinary8, codeBinary16, codeBinary32)
+	buf = append(buf, value...)
+	return buf
+}
+
 // appendString writes s, each byte that is not UTF-8 replaced by U+FFFD as
 // encoding/json replaces it.
 func appendString(buf []byte, s string) []byte {
@@ -317,6 +323,26 @@ func appendText(buf, text []byte) []byte {
 	}
 	buf = appendStringHead(buf, len(text))
 	buf = append(buf, text...)
+	return buf
+}
+
+// appendTimestamp writes t as the timestamp extension, in the shortest of
+// its three forms: 32-bit seconds, 34-bit seconds with nanoseconds, or
+// 64-bit seconds with nanoseconds.
+func appendTimestamp(buf []byte, t time.Time) []byte {
+	seconds, nanoseconds := t.Unix(), uint64(t.Nanosecond())
+	switch {
+	case seconds>>34 != 0:
+		buf = append(buf, codeExt8, 12, timestampExtension)
+		buf = binary.BigEndian.AppendUint32(buf, uint32(nanoseconds))
+		buf = binary.BigEndian.AppendUint64(buf, uint64(seconds))
+	case nanoseconds != 0 || seconds > math.MaxUint32:
+		buf = append(buf, codeFixExt8, timestampExtension)
+		buf = binary.BigEndian.AppendUint64(buf, nanoseconds<<34|uint64(seconds))
+	default:
+		buf = append(buf, codeFixExt4, timestampExtension)
+		buf = binary.BigEndian.AppendUint32(buf, uint32(seconds))
+	}
 	return buf
 }
 

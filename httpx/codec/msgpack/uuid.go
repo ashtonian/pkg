@@ -39,6 +39,28 @@ func uuidBytes(v reflect.Value) [uuidLength]byte {
 	return id
 }
 
+// uuidField finds the UUID in t: t itself when it is an array of 16 bytes,
+// with an empty index, or the one such field of a struct that has nothing
+// else but a flag, as nullable IDs do.
+func uuidField(t reflect.Type) (index []int, ok bool) {
+	if isUUIDArray(t) {
+		return nil, true
+	}
+	isSmallStruct := t.Kind() == reflect.Struct && t.NumField() <= 2
+	if !isSmallStruct {
+		return nil, false
+	}
+	for field := range t.Fields() {
+		switch {
+		case isUUIDArray(field.Type) && !ok:
+			index, ok = field.Index, true
+		case field.Type.Kind() != reflect.Bool:
+			return nil, false
+		}
+	}
+	return index, ok
+}
+
 func isByte(t reflect.Type) bool {
 	matched := t.Kind() == reflect.Uint8
 	return matched

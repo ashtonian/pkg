@@ -1,6 +1,6 @@
 # httpx/codec/msgpack
 
-MessagePack codecs for [`httpx`](../../README.md). The default `Codec` carries the API's JSON data model in MessagePack, written from and read into Go values directly. `NativeCodec` explicitly selects the native semantics of `github.com/vmihailenco/msgpack/v5`. Importing the package registers the default for `application/msgpack` typed responses, and `httpx.EncodeRequest` accepts either codec for requests.
+MessagePack codecs for [`httpx`](../../README.md). The default `Codec` carries the API's JSON data model in MessagePack, written from and read into Go values directly; `New` returns the same model with options, such as IDs and times in binary. `NativeCodec` explicitly selects the native semantics of `github.com/vmihailenco/msgpack/v5`. Importing the package registers the default for `application/msgpack` typed responses, and `httpx.EncodeRequest` accepts either codec for requests.
 
 ## Installation
 
@@ -93,14 +93,18 @@ func Example() {
 
 | Selection | Type | Default | Description |
 |---|---|---|---|
-| `Codec` | `httpx.Codec` | Registered on import | JSON tags, field selection, omission rules and JSON/text marshal methods |
+| `Codec` | `httpx.Codec` | Registered on import | JSON tags, field selection, omission rules and JSON/text marshal methods; the same as `New()` |
+| `New(opts...)` | `httpx.Codec` | Not registered | The same model with the option below |
+| `WithBinaryTypes()` | `Option` | Off: JSON's text | Writes UUIDs as 16 raw bytes, `time.Time` as the timestamp extension and byte slices as binary |
 | `NativeCodec` | `httpx.Codec` | Explicit opt-in | Native MessagePack tags, binary values, extensions and marshal methods |
 | `httpx.WithMaxResponseBytes(n)` | `int64` decode option | 10 MiB | Bounds a typed helper's response read; direct codec calls receive the caller's byte slice |
 
-To use the native model for all typed MessagePack responses, call
-`httpx.RegisterCodec(msgpack.NativeCodec)` at startup. Both codecs use
-`application/msgpack`; endpoints must agree on the data model. Direct calls
-to `Codec` or `NativeCodec` do not depend on which one is registered.
+A codec is a value with no shared settings. Pass the one an endpoint needs,
+or register it at startup to use it for every typed MessagePack response:
+`httpx.RegisterCodec(msgpack.New(msgpack.WithBinaryTypes()))`. All of them use
+`application/msgpack`, and direct calls do not depend on which one is
+registered. `NativeCodec` has a different data model, so both endpoints must
+agree on it.
 
 ## Representation contract
 
@@ -117,9 +121,25 @@ tags do not override that model. Nothing passes through JSON text except:
   of the running program: the methods and struct tag options Go 1.27 added, and
   map keys that are neither strings, integers nor text.
 
-Byte slices are base64 strings, and UUIDs and times their JSON text. A native
-binary or timestamp value decodes into a `[]byte` or `time.Time` as it is, and
-into anything else as the text JSON has for it.
+### Binary types
+
+`WithBinaryTypes` changes how three kinds of value are written:
+
+| Go value | `Codec` | `WithBinaryTypes` |
+|---|---|---|
+| A 16-byte array, or a struct of one and a flag, whose text is a UUID's | 36-character string | 16 bytes of binary |
+| `time.Time` | RFC 3339 string with its offset | Timestamp extension: the instant, without its offset |
+| `[]byte` | Base64 string | Binary |
+
+Every codec made here reads both forms whatever its options, because the type
+being filled says what the bytes are. Raw UUID bytes reach a type's
+`UnmarshalText` or `UnmarshalJSON` as the UUID's text, so a type that accepts
+only some UUIDs still refuses the rest. With no such type to say so (`any`,
+`string`, `json.RawMessage`), a binary value reads as base64 and a timestamp as
+RFC 3339 in UTC. Map keys are always text, and so is what a type's own
+`MarshalJSON` writes, unless it is a nullable UUID. A peer that does not use
+this package needs MessagePack's binary and timestamp support, and has to know
+which fields are IDs.
 
 ### Numbers
 
@@ -170,6 +190,8 @@ that repeats a name makes a document Decode refuses.
 ## API / Interfaces
 
 - `Codec httpx.Codec` — JSON-model `Encode`, `Decode` and `ContentType`.
+- `New(opts ...Option) httpx.Codec` — the same model with options; safe for concurrent use.
+- `Option` — `WithBinaryTypes()`.
 - `NativeCodec httpx.Codec` — native `msgpack.Marshal` / `msgpack.Unmarshal` and the same content type.
 - Importing the package calls `httpx.RegisterCodec(Codec)`.
 
@@ -226,7 +248,7 @@ bytes do: a one-byte null still takes a whole element of a slice of structs.
 
 | File | Responsibility |
 |---|---|
-| `msgpack.go` | `Codec`, `NativeCodec` and default registration |
+| `msgpack.go` | `Codec`, `New`, its options, `NativeCodec` and default registration |
 | `encode.go`, `encode_plan.go` | Writing values; the cached plan for each Go type |
 | `decode.go`, `decode_plan.go` | Reading values; the cached plan for each Go type |
 | `fields.go` | The members `encoding/json` selects from a struct |
