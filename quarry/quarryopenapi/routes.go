@@ -86,7 +86,7 @@ func schemaKind(route exchange.Route) (routeKind, error) {
 // verb names what a route of kind does, as its operation's ID begins.
 func (k routeKind) verb() string {
 	verbs := map[routeKind]string{
-		kindList: "list", kindQuery: "query", kindHTTPQuery: "listByQuery", kindGet: "get", kindCreate: "create", kindReplace: "replace",
+		kindList: "list", kindQuery: "query", kindHTTPQuery: "httpQuery", kindGet: "get", kindCreate: "create", kindReplace: "replace",
 		kindUpdateOne: "update", kindUpdateMany: "updateMany", kindDeleteOne: "delete", kindDeleteMany: "deleteMany",
 		kindRestore: "restore", kindSchema: "getSchema", kindSchemas: "listSchemas",
 	}

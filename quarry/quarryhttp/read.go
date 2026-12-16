@@ -136,13 +136,8 @@ func (b *Binding) codecReading(contentType string) (codec, string, bool) {
 	if err != nil {
 		return codec{}, "", false
 	}
-	for _, c := range b.codecs {
-		jsonMedia, ok := c.reads[media]
-		if ok {
-			return c, jsonMedia, true
-		}
-	}
-	return codec{}, "", false
+	reader, ok := b.readers[media]
+	return reader.codec, reader.jsonMedia, ok
 }
 
 // transcode is the JSON text of data, a document in c's encoding.

@@ -157,7 +157,7 @@
           ],
           "summary": "List wire_items by a JSON body",
           "description": "A list whose parameters are one JSON document, for a filter too long for a URL. Cursors work across GET, QUERY and POST.",
-          "operationId": "listByQueryWireItem",
+          "operationId": "httpQueryWireItem",
           "parameters": [
             {
               "name": "Prefer",
@@ -249,22 +249,22 @@
               }
             },
             "400": {
-              "$ref": "#/components/responses/ListByQuery400"
+              "$ref": "#/components/responses/HttpQuery400"
             },
             "406": {
               "description": "No acceptable page representation."
             },
             "412": {
-              "$ref": "#/components/responses/ListByQuery412"
+              "$ref": "#/components/responses/HttpQuery412"
             },
             "415": {
-              "$ref": "#/components/responses/ListByQuery415"
+              "$ref": "#/components/responses/HttpQuery415"
             },
             "422": {
-              "$ref": "#/components/responses/ListByQuery422"
+              "$ref": "#/components/responses/HttpQuery422"
             },
             "500": {
-              "$ref": "#/components/responses/ListByQuery500"
+              "$ref": "#/components/responses/HttpQuery500"
             }
           }
         }
@@ -1609,7 +1609,7 @@
           ],
           "summary": "List wire_notes by a JSON body",
           "description": "A list whose parameters are one JSON document, for a filter too long for a URL. Cursors work across GET, QUERY and POST.",
-          "operationId": "listByQueryWireNote",
+          "operationId": "httpQueryWireNote",
           "parameters": [
             {
               "name": "Prefer",
@@ -1701,22 +1701,22 @@
               }
             },
             "400": {
-              "$ref": "#/components/responses/ListByQuery400"
+              "$ref": "#/components/responses/HttpQuery400"
             },
             "406": {
               "description": "No acceptable page representation."
             },
             "412": {
-              "$ref": "#/components/responses/ListByQuery412"
+              "$ref": "#/components/responses/HttpQuery412"
             },
             "415": {
-              "$ref": "#/components/responses/ListByQuery415"
+              "$ref": "#/components/responses/HttpQuery415"
             },
             "422": {
-              "$ref": "#/components/responses/ListByQuery422"
+              "$ref": "#/components/responses/HttpQuery422"
             },
             "500": {
-              "$ref": "#/components/responses/ListByQuery500"
+              "$ref": "#/components/responses/HttpQuery500"
             }
           }
         }
@@ -2693,7 +2693,7 @@
           ],
           "summary": "List wire_stock by a JSON body",
           "description": "A list whose parameters are one JSON document, for a filter too long for a URL. Cursors work across GET, QUERY and POST.",
-          "operationId": "listByQueryWireStock",
+          "operationId": "httpQueryWireStock",
           "parameters": [
             {
               "name": "Prefer",
@@ -2785,22 +2785,22 @@
               }
             },
             "400": {
-              "$ref": "#/components/responses/ListByQuery400"
+              "$ref": "#/components/responses/HttpQuery400"
             },
             "406": {
               "description": "No acceptable page representation."
             },
             "412": {
-              "$ref": "#/components/responses/ListByQuery412"
+              "$ref": "#/components/responses/HttpQuery412"
             },
             "415": {
-              "$ref": "#/components/responses/ListByQuery415"
+              "$ref": "#/components/responses/HttpQuery415"
             },
             "422": {
-              "$ref": "#/components/responses/ListByQuery422"
+              "$ref": "#/components/responses/HttpQuery422"
             },
             "500": {
-              "$ref": "#/components/responses/ListByQuery500"
+              "$ref": "#/components/responses/HttpQuery500"
             }
           }
         }
@@ -6976,6 +6976,126 @@
           }
         }
       },
+      "HttpQuery400": {
+        "description": "Refused:\n- E2102: preference not applied\n- E2112: invalid geo coordinates\n- E2113: invalid distance value\n- E2114: invalid geo polygon\n- E2115: geo operator not supported by dialect\n- E2116: invalid UUID",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2102",
+                    "E2112",
+                    "E2113",
+                    "E2114",
+                    "E2115",
+                    "E2116"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "HttpQuery412": {
+        "description": "Refused:\n- E2094: precondition failed",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2094"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "HttpQuery415": {
+        "description": "Refused:\n- E2123: unsupported media type",
+        "headers": {
+          "Accept": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Accept-Query": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2123"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "HttpQuery422": {
+        "description": "Refused:\n- E2061: query too expensive\n- E2062: invalid array value\n- E2063: input too large\n- E2065: sort value too large to page\n- E2067: invalid list parameter\n- E2071: unknown field\n- E2072: invalid operator\n- E2073: value type mismatch\n- E2074: depth exceeded\n- E2079: sort field not allowed\n- E2081: sort field limit exceeded\n- E2082: invalid cursor\n- E2083: invalid relation\n- E2086: invalid JSON\n- E2087: invalid enum value\n- E2088: array too large\n- E2089: max conditions exceeded",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2061",
+                    "E2062",
+                    "E2063",
+                    "E2065",
+                    "E2067",
+                    "E2071",
+                    "E2072",
+                    "E2073",
+                    "E2074",
+                    "E2079",
+                    "E2081",
+                    "E2082",
+                    "E2083",
+                    "E2086",
+                    "E2087",
+                    "E2088",
+                    "E2089"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "HttpQuery500": {
+        "description": "Refused:\n- E2122: tenant scope unbound",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2122"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
       "List400": {
         "description": "Refused:\n- E2102: preference not applied\n- E2112: invalid geo coordinates\n- E2113: invalid distance value\n- E2114: invalid geo polygon\n- E2115: geo operator not supported by dialect\n- E2116: invalid UUID",
         "content": {
@@ -7049,126 +7169,6 @@
         }
       },
       "List500": {
-        "description": "Refused:\n- E2122: tenant scope unbound",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Problem",
-              "properties": {
-                "code": {
-                  "enum": [
-                    "E2122"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      },
-      "ListByQuery400": {
-        "description": "Refused:\n- E2102: preference not applied\n- E2112: invalid geo coordinates\n- E2113: invalid distance value\n- E2114: invalid geo polygon\n- E2115: geo operator not supported by dialect\n- E2116: invalid UUID",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Problem",
-              "properties": {
-                "code": {
-                  "enum": [
-                    "E2102",
-                    "E2112",
-                    "E2113",
-                    "E2114",
-                    "E2115",
-                    "E2116"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      },
-      "ListByQuery412": {
-        "description": "Refused:\n- E2094: precondition failed",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Problem",
-              "properties": {
-                "code": {
-                  "enum": [
-                    "E2094"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      },
-      "ListByQuery415": {
-        "description": "Refused:\n- E2123: unsupported media type",
-        "headers": {
-          "Accept": {
-            "description": "The media types the route reads a request body in.",
-            "schema": {
-              "type": "string"
-            }
-          },
-          "Accept-Query": {
-            "description": "The media types the route reads a request body in.",
-            "schema": {
-              "type": "string"
-            }
-          }
-        },
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Problem",
-              "properties": {
-                "code": {
-                  "enum": [
-                    "E2123"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      },
-      "ListByQuery422": {
-        "description": "Refused:\n- E2061: query too expensive\n- E2062: invalid array value\n- E2063: input too large\n- E2065: sort value too large to page\n- E2067: invalid list parameter\n- E2071: unknown field\n- E2072: invalid operator\n- E2073: value type mismatch\n- E2074: depth exceeded\n- E2079: sort field not allowed\n- E2081: sort field limit exceeded\n- E2082: invalid cursor\n- E2083: invalid relation\n- E2086: invalid JSON\n- E2087: invalid enum value\n- E2088: array too large\n- E2089: max conditions exceeded",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Problem",
-              "properties": {
-                "code": {
-                  "enum": [
-                    "E2061",
-                    "E2062",
-                    "E2063",
-                    "E2065",
-                    "E2067",
-                    "E2071",
-                    "E2072",
-                    "E2073",
-                    "E2074",
-                    "E2079",
-                    "E2081",
-                    "E2082",
-                    "E2083",
-                    "E2086",
-                    "E2087",
-                    "E2088",
-                    "E2089"
-                  ]
-                }
-              }
-            }
-          }
-        }
-      },
-      "ListByQuery500": {
         "description": "Refused:\n- E2122: tenant scope unbound",
         "content": {
           "application/json": {

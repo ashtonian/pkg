@@ -143,7 +143,7 @@ func runSDKWireFixture(t *testing.T, b sqlBackend) {
 	}
 	checkWireBindings(t, b, sequence)
 	t.Run("QUERY", func(t *testing.T) {
-		checkQueryHTTP(t, wireServer(t, wireDB(t, b), quarryhttp.WithCodec(exchangetest.HexJSON)))
+		checkQueryHTTP(t, wireServer(t, wireDB(t, b), quarryhttp.WithQueryDiscovery(), quarryhttp.WithCodec(exchangetest.HexJSON)))
 	})
 }
 
@@ -208,6 +208,10 @@ func checkQueryHTTP(t *testing.T, server http.Handler) {
 		{"weak if-match", "{}", "If-Match", "W/" + tag, 412},
 		{"unsupported", "{}", "Accept", "text/plain", 406},
 		{"excluded", "{}", "Accept", "*/*;q=0", 406},
+		{"required profile", "{}", "Accept", `application/json;profile="urn:example:v2", application/json;q=0`, 406},
+		{"profile last", "{}", "Accept", `application/json;q=0, application/json;profile="urn:example:v2"`, 406},
+		{"quoted commas", "{}", "Accept", `text/plain;note="a, application/json, b"`, 406},
+		{"profile excluded", "{}", "Accept", `application/json;profile="v2";q=0, application/json`, 200},
 		{"missing type", "{}", "Content-Type", "", 415},
 		{"mismatched type", "{}", "Content-Type", "text/plain", 415},
 		{"patch type", "{}", "Content-Type", "application/merge-patch+x-hexjson", 415},

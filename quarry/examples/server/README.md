@@ -339,7 +339,7 @@ Stop the server with `kill %1`.
 
 Every route but `GET /readyz` and `GET /openapi.json` takes `Authorization: Bearer <token>` and serves the tenant the token names alone; without a token that verifies, it is 401 `E4010`.
 
-`quarryhttp.Binding.Mount` mounts `exchange.Routes` at `/api/products` and adds OPTIONS discovery. It mounts `exchange.SchemaRoutes` at `/api`. The binding speaks JSON and MessagePack (`quarryhttp.WithCodec(msgpack.Codec)`, httpx's codec, which carries the JSON data model): an answer is MessagePack where `Accept` prefers `application/msgpack` (`Vary: Accept`), and a body may be sent as `application/msgpack`, `application/merge-patch+msgpack` or `application/json-patch+msgpack`, read as the JSON it carries; one the codec does not decode is 422 `E2086`.
+`quarryhttp.Binding.Mount` mounts `exchange.Routes` at `/api/products`. The server enables OPTIONS discovery with `quarryhttp.WithQueryDiscovery()`. It mounts `exchange.SchemaRoutes` at `/api`. The binding speaks JSON and MessagePack (`quarryhttp.WithCodec(msgpack.Codec)`, httpx's codec, which carries the JSON data model): an answer is MessagePack where `Accept` prefers `application/msgpack` (`Vary: Accept`), and a body may be sent as `application/msgpack`, `application/merge-patch+msgpack` or `application/json-patch+msgpack`, read as the JSON it carries; one the codec does not decode is 422 `E2086`.
 
 | Route | SDK call | Served by |
 |---|---|---|

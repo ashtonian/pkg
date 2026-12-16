@@ -277,6 +277,10 @@ func TestNew_RefusesCodecsItCannotTellApart(t *testing.T) {
 	}{
 		{"nil", []quarryhttp.Codec{nil}, "WithCodec(nil)"},
 		{"JSON's type", []quarryhttp.Codec{testCodec{media: "application/json"}}, "both application/json"},
+		{"JSON patch", []quarryhttp.Codec{testCodec{media: "application/json-patch+json"}}, "application/json-patch+json"},
+		{"merge patch", []quarryhttp.Codec{testCodec{media: "application/merge-patch+json"}}, "application/merge-patch+json"},
+		{"alias first", []quarryhttp.Codec{testCodec{media: "application/x"}, testCodec{media: "application/merge-patch+x"}}, "application/merge-patch+x"},
+		{"alias last", []quarryhttp.Codec{testCodec{media: "application/merge-patch+x"}, testCodec{media: "application/x"}}, "application/merge-patch+x"},
 		{"wildcard", []quarryhttp.Codec{testCodec{media: "application/*"}}, "concrete media type"},
 		{"no subtype", []quarryhttp.Codec{testCodec{media: "example"}}, "concrete media type"},
 		{"no type", []quarryhttp.Codec{testCodec{media: ""}}, "codec content type"},
@@ -309,4 +313,29 @@ func (testCodec) Encode(v any) ([]byte, error) {
 func (testCodec) Decode(data []byte, v any) error {
 	err := json.Unmarshal(data, v)
 	return err
+}
+
+func TestSend_MediaParameters(t *testing.T) {
+	const media = `application/x-test; profile="a,b"; charset=UTF-8`
+	b, err := quarryhttp.New(quarryhttp.WithCodec(testCodec{media: media}))
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		accept string
+		want   string
+	}{
+		{`application/x-test;profile="a,b"`, media},
+		{`application/x-test;profile="a,B"`, "application/json"},
+		{"application/x-test;charset=utf-8", media},
+		{"application/x-test;charset=us-ascii", "application/json"},
+		{`application/x-test, application/x-test;profile="a,b";q=0`, "application/json"},
+		{`application/x-test;q=0, application/x-test;profile="a,b"`, media},
+	} {
+		t.Run(tt.accept, func(t *testing.T) {
+			req := get(t)
+			req.Header.Set("Accept", tt.accept)
+			w := httptest.NewRecorder()
+			b.Send(w, req, exchange.Response{Status: http.StatusOK, Body: "ok"})
+			assert.Equal(t, tt.want, w.Header().Get("Content-Type"))
+		})
+	}
 }

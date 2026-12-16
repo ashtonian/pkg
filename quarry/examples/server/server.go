@@ -115,7 +115,12 @@ func newServer(db database, cat catalog, tokens *tokens, log *slog.Logger, reque
 	s := &server{db: db, tokens: tokens, policies: policies, log: log, requestTimeout: requestTimeout, metrics: m}
 	// Answers are JSON, or MessagePack where Accept prefers it, and a body
 	// may arrive in either: httpx's codec carries the JSON data model.
-	s.binding, err = quarryhttp.New(quarryhttp.WithCodec(msgpack.Codec), quarryhttp.WithErrorHandler(s.fail), quarryhttp.WithReporter(s.responseFailed))
+	s.binding, err = quarryhttp.New(
+		quarryhttp.WithQueryDiscovery(),
+		quarryhttp.WithCodec(msgpack.Codec),
+		quarryhttp.WithErrorHandler(s.fail),
+		quarryhttp.WithReporter(s.responseFailed),
+	)
 	if err != nil {
 		err = fmt.Errorf("binding: %w", err)
 		return nil, err

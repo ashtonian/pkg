@@ -17,8 +17,7 @@ import (
 // parameters as ServeMux wildcards, each answered by Handler. A path that
 // is neither "" nor absolute, or that ends in "/", is refused; a pattern
 // that conflicts with one the router holds panics, as ServeMux.Handle
-// does. A collection with QUERY gets OPTIONS discovery unless routes
-// supply OPTIONS explicitly. CORS policy belongs to the application.
+// does. WithQueryDiscovery adds OPTIONS unless routes already supply it.
 func (b *Binding) Mount(router Router, path string, routes []exchange.Route) error {
 	if router == nil {
 		err := errors.New("quarryhttp: Mount needs a router")
@@ -31,7 +30,7 @@ func (b *Binding) Mount(router Router, path string, routes []exchange.Route) err
 	}
 	var methods []string
 	for _, route := range routes {
-		if route.Path == "" {
+		if b.queryDiscovery && route.Path == "" {
 			methods = append(methods, route.Method)
 		}
 		pattern := route.Method + " " + path

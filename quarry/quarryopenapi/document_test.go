@@ -185,6 +185,20 @@ func TestBuild_DescribesEveryRoute(t *testing.T) {
 	}
 }
 
+func TestBuild_QueryOperationIDs(t *testing.T) {
+	api := newDocAPI(t)
+	doc, err := quarryopenapi.Build(quarryopenapi.Info{Title: "products", Version: "1"}, api.reg,
+		quarryopenapi.Resource("/products", api.items, api.itemRoutes, quarryopenapi.Named("Product")),
+		quarryopenapi.Resource("/others", api.owners, api.ownerRoutes, quarryopenapi.Named("ByQueryProduct")),
+		quarryopenapi.Schemas("/api", api.schemaRoutes))
+	require.NoError(t, err)
+	products := doc.Paths["/products"]
+	listID := doc.Paths["/others"].Get.OperationID
+	assert.NotEqual(t, listID, products.AdditionalOperations["QUERY"].OperationID)
+	doc.UseOpenAPI32()
+	assert.NotEqual(t, listID, products.Query.OperationID)
+}
+
 func TestBuild_QueryExtension(t *testing.T) {
 	doc := newDocAPI(t).build(t)
 	path := "/api/items"
@@ -455,12 +469,12 @@ func TestBuild_RefusalsAnswerExchangeStatuses(t *testing.T) {
 func TestBuild_DocumentsAnUnsupportedMediaTypesFields(t *testing.T) {
 	doc := newDocAPI(t).build(t)
 	for name, fields := range map[string][]string{
-		"Query415":       {"Accept", "Accept-Post"},
-		"ListByQuery415": {"Accept", "Accept-Query"},
-		"Create415":      {"Accept", "Accept-Post"},
-		"Replace415":     {"Accept"},
-		"Update415":      {"Accept", "Accept-Patch"},
-		"UpdateMany415":  {"Accept", "Accept-Patch"},
+		"Query415":      {"Accept", "Accept-Post"},
+		"HttpQuery415":  {"Accept", "Accept-Query"},
+		"Create415":     {"Accept", "Accept-Post"},
+		"Replace415":    {"Accept"},
+		"Update415":     {"Accept", "Accept-Patch"},
+		"UpdateMany415": {"Accept", "Accept-Patch"},
 	} {
 		response, ok := doc.Components.Responses[name]
 		require.True(t, ok, "no %s", name)
@@ -530,6 +544,14 @@ func TestBuild_RefusesWhatItCannotDescribe(t *testing.T) {
 				quarryopenapi.Resource("/b", api.owners, api.ownerRoutes, quarryopenapi.Named("ThingFilter")),
 			},
 			want: "name the resource with Named",
+		},
+		{
+			name: "duplicate operation ID", info: info, reg: api.reg,
+			parts: []quarryopenapi.Part{
+				quarryopenapi.Resource("/a", api.items, api.itemRoutes, quarryopenapi.Named("Product")),
+				quarryopenapi.Resource("/b", api.owners, api.ownerRoutes, quarryopenapi.Named("ManyProduct")),
+			},
+			want: "operationId",
 		},
 		{
 			name: "named as a shared component", info: info, reg: api.reg,

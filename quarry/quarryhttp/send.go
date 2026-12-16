@@ -15,6 +15,7 @@ import (
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/exchange"
+	"github.com/ashtonian/pkg/quarry/internal/httpfield"
 	"github.com/ashtonian/pkg/quarry/internal/httpjson"
 )
 
@@ -101,7 +102,7 @@ func (b *Binding) accepted(media []string) []string {
 	all := slices.Clone(media)
 	for _, c := range b.codecs {
 		for _, jsonMedia := range media {
-			carried, ok := c.carrying(jsonMedia)
+			carried, ok := c.carries[jsonMedia]
 			if ok {
 				all = append(all, carried)
 			}
@@ -228,11 +229,12 @@ func (b *Binding) negotiate(r *http.Request) (encoder, bool) {
 	}
 	ranges := mediaRanges(accept)
 	best := encoder{}
-	bestQuality := quality(ranges, httpjson.MediaType)
+	bestQuality := quality(ranges, httpjson.MediaType, nil)
 	for i := range b.codecs {
-		q := quality(ranges, b.codecs[i].media)
+		c := &b.codecs[i]
+		q := quality(ranges, c.media, c.params)
 		if q > bestQuality {
-			best = encoder{codec: &b.codecs[i]}
+			best = encoder{codec: c}
 			bestQuality = q
 		}
 	}
@@ -244,6 +246,7 @@ func (b *Binding) negotiate(r *http.Request) (encoder, bool) {
 // "*/*", and its quality, 0 to 1000.
 type mediaRange struct {
 	kind, subtype string
+	params        map[string]string
 	quality       int
 }
 
@@ -252,14 +255,15 @@ type mediaRange struct {
 func mediaRanges(values []string) []mediaRange {
 	var ranges []mediaRange
 	for _, value := range values {
-		for element := range strings.SplitSeq(value, ",") {
+		for _, element := range httpfield.Split(value, ',') {
 			media, params, err := mime.ParseMediaType(strings.TrimSpace(element))
 			if err != nil {
 				continue
 			}
 			kind, subtype, _ := strings.Cut(media, "/")
 			q := qualityValue(params["q"])
-			ranges = append(ranges, mediaRange{kind: kind, subtype: subtype, quality: q})
+			delete(params, "q")
+			ranges = append(ranges, mediaRange{kind: kind, subtype: subtype, params: params, quality: q})
 		}
 	}
 	return ranges
@@ -281,9 +285,9 @@ func qualityValue(text string) int {
 
 // quality is the quality ranges give media: the most specific range's
 // that matches it (RFC 9110 §12.5.1), 0 for none.
-func quality(ranges []mediaRange, media string) int {
+func quality(ranges []mediaRange, media string, params map[string]string) int {
 	kind, subtype, _ := strings.Cut(media, "/")
-	best, specificity := 0, -1
+	best, specificity, parameters := 0, -1, 0
 	for _, mr := range ranges {
 		matched := 0
 		switch {
@@ -296,9 +300,28 @@ func quality(ranges []mediaRange, media string) int {
 		default:
 			continue
 		}
-		if matched > specificity {
-			best, specificity = mr.quality, matched
+		if matched < specificity || matched == specificity && len(mr.params) <= parameters {
+			continue
+		}
+		if mr.matchesParams(params) {
+			best, specificity, parameters = mr.quality, matched, len(mr.params)
 		}
 	}
 	return best
+}
+
+func (mr mediaRange) matchesParams(params map[string]string) bool {
+	for name, want := range mr.params {
+		got, ok := params[name]
+		if !ok {
+			return false
+		}
+		if name == "charset" && strings.EqualFold(want, got) {
+			continue
+		}
+		if want != got {
+			return false
+		}
+	}
+	return true
 }
