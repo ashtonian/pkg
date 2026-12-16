@@ -19,6 +19,7 @@ type routeKind int
 const (
 	kindList routeKind = iota + 1
 	kindQuery
+	kindHTTPQuery
 	kindGet
 	kindCreate
 	kindReplace
@@ -45,6 +46,8 @@ func resourceKind(route exchange.Route) (routeKind, error) {
 	switch {
 	case route.Operation == quarry.OperationList && route.Method == "GET" && route.Path == "":
 		return kindList, nil
+	case route.Operation == quarry.OperationList && route.Method == "QUERY" && route.Path == "":
+		return kindHTTPQuery, nil
 	case route.Operation == quarry.OperationList && route.Method == "POST" && route.Path == pathQuery:
 		return kindQuery, nil
 	case route.Operation == quarry.OperationGet && route.Method == "GET" && item:
@@ -83,7 +86,7 @@ func schemaKind(route exchange.Route) (routeKind, error) {
 // verb names what a route of kind does, as its operation's ID begins.
 func (k routeKind) verb() string {
 	verbs := map[routeKind]string{
-		kindList: "list", kindQuery: "query", kindGet: "get", kindCreate: "create", kindReplace: "replace",
+		kindList: "list", kindQuery: "query", kindHTTPQuery: "httpQuery", kindGet: "get", kindCreate: "create", kindReplace: "replace",
 		kindUpdateOne: "update", kindUpdateMany: "updateMany", kindDeleteOne: "delete", kindDeleteMany: "deleteMany",
 		kindRestore: "restore", kindSchema: "getSchema", kindSchemas: "listSchemas",
 	}
@@ -112,7 +115,7 @@ func (k routeKind) writes() bool {
 // refuses one in a media type it does not read.
 func (k routeKind) readsBody() bool {
 	switch k {
-	case kindQuery, kindCreate, kindReplace, kindUpdateOne, kindUpdateMany:
+	case kindQuery, kindHTTPQuery, kindCreate, kindReplace, kindUpdateOne, kindUpdateMany:
 		return true
 	}
 	return false
@@ -145,7 +148,7 @@ func (k routeKind) codes(requires bool) []core.Code {
 	// check constraint refuses.
 	written := []core.Code{quarry.ECodeConflict, quarry.ECodeReferenceViolated, quarry.ECodeCheckViolated}
 	switch k {
-	case kindList, kindQuery:
+	case kindList, kindQuery, kindHTTPQuery:
 		codes = append(codes, filter.Codes()...)
 	case kindGet:
 		codes = append(codes, quarry.ECodeNotFound, filter.ECodeUnknownField, filter.ECodeInvalidRelation)

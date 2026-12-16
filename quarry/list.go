@@ -19,7 +19,7 @@ import (
 // ListRequest is a list request validated against its resource: what the
 // caller asked for. Nothing in it is trusted — the server's decisions travel
 // in a Scope. Only a resource's parsers make one (ParseList, ParseListInput,
-// ParseListBody, ParseListPost), only that resource's BuildList compiles it
+// ParseListBody, ParseListRequest or ParseListPost), only that resource's BuildList compiles it
 // (ErrForeign), and its fields are read through methods: a server that
 // wants another request parses another ListInput.
 type ListRequest struct {

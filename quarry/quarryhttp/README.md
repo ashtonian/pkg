@@ -6,6 +6,7 @@ Quarry's `net/http` binding. It mounts the routes [`quarry/exchange`](../exchang
 
 ```go
 binding, err := quarryhttp.New(
+	quarryhttp.WithQueryDiscovery(),
 	quarryhttp.WithCodec(msgpack.Codec), // github.com/ashtonian/pkg/httpx/codec/msgpack
 	quarryhttp.WithErrorHandler(s.fail),
 	quarryhttp.WithReporter(s.responseFailed),
@@ -67,8 +68,9 @@ Put the request's deadline on its context (`r.WithContext`) before the binding's
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `WithCodec(c)` | `Codec` | none: JSON alone | Adds an encoding beside JSON ([encodings](#encodings)). Each added codec is one more; a codec without a media type, one claiming JSON's (`application/json`), or two of one type are refused by `New` |
+| `WithCodec(c)` | `Codec` | none: JSON alone | Adds an encoding beside JSON ([encodings](#encodings)). `New` rejects missing, wildcard or overlapping media types, including JSON and derived patch types |
 | `WithJSONEncoder(enc)` | `JSONEncoder` | `encoding/json`, as `json.Encoder` writes a value | Writes every answer sent in JSON, problems included ([another JSON encoder](#another-json-encoder)). `New` refuses nil |
+| `WithQueryDiscovery()` | `Option` | off | Register collection `OPTIONS` for [QUERY discovery](#query-discovery) |
 | `WithErrorHandler(fn)` | `func(http.ResponseWriter, *http.Request, error)` | 500 with no body | Answers what no route answers: an error a route leaves to the application (its scope function's, a failure no request is to blame for), a body read that failed (`*quarry.BodyReadError`), and an answer that does not encode or has no status. `fn` writes the whole response |
 | `WithReporter(fn)` | `func(*http.Request, error)` | none: dropped, the answers are the same | Reports what an answer could not carry: a problem's details that do not encode (`ErrUnencodableDetails`), a server failure a route answered without disclosing it (a schema document that does not encode, 500 E2120; a view function that failed, 500 E2121; a tenant on a resource that declares no tenancy, 500 E2122), and a `Write` that fails once the status is sent. It runs on the request's goroutine, so it must be safe for concurrent use |
 
@@ -79,7 +81,7 @@ The limits a request is read under are the routes': each `exchange.Route` states
 JSON is always spoken. `WithCodec` adds another encoding, whose `Codec` carries the JSON data model: `Encode` writes what `encoding/json` writes for a value (its members, field masks, `json:"-"` and `MarshalJSON` alike), and `Decode` into a `*json.RawMessage` gives a document's JSON text. `httpx/codec/msgpack`'s `Codec` is one; quarry imports no codec.
 
 - **Requests.** A body whose `Content-Type` is a codec's media type is read whole, to one byte past the route's `BodyLimit` (E2063 past it, measured on the bytes that arrived), and carried to JSON text, which the route reads as it reads JSON; a body that does not decode is E2086. A codec of type `application/x` also carries the patch media types: `application/merge-patch+x` is read as `application/merge-patch+json`, and `application/json-patch+x` as `application/json-patch+json`. A body of any other type, JSON's among them, is passed to the route as it arrived, for the route to read in the type it names or to refuse (415 E2123); an empty body is passed with the type its request names. A 415's `Accept`, and its `Accept-Patch` or `Accept-Post`, list the route's types and then each codec's type that carries to one of them ([body media types](../docs/http-errors.md#body-media-types)). A codec body that could not be read to its end reaches the route as a body whose read fails, so the route reports it as it reports a JSON body's (`*quarry.BodyReadError`).
-- **Answers.** An answer is written in the encoding the request's `Accept` prefers (RFC 9110 §12.5.1): the most specific range naming an encoding gives its quality, the higher quality wins, and JSON wins a tie or an `Accept` naming none of them. With any codec added, every answer carries `Vary: Accept`.
+- **Answers.** An answer is written in the encoding the request's `Accept` prefers (RFC 9110 §12.5.1): the most specific matching range sets each encoding's quality. Media parameters must match the response. More matching parameters win at equal type specificity. JSON wins a quality tie. When none match, QUERY pages return 406. Other answers fall back to JSON. QUERY always varies on `Accept`, as does every answer when codecs are enabled.
 - **Holding a codec to the contract.** `exchangetest.Check` replays recorded exchanges through a binding in a codec and compares each answer with the recorded JSON, numbers digit for digit; quarry runs it for every recorded exchange through quarryhttp with a second encoding. A codec that encodes Go values as they are (field names, `json:"-"` fields) fails it.
 
 ### Another JSON encoder
@@ -91,7 +93,13 @@ Before deploying one:
 1. **Hold it to recorded answers.** No check at startup can tell that an encoder writes every type an application answers with as `encoding/json` does. Record exchanges of the application's own routes through the default encoder (`exchangetest.Record`), and replay them through a binding built with the new one (`exchangetest.Check`): [`json_library_integration_test.go`](../examples/server/json_library_integration_test.go) does so with `github.com/goccy/go-json`.
 2. **Measure it on the application's routes.** A get's row (`quarry.Row`) and a masked list's items (`quarry.Partial`) write themselves with `encoding/json`, whichever encoder calls them, so there a library that is faster on plain structs can be slower. An unmasked list's items are the application's own rows.
 
-`ETag`s stay as they are: a tag names a row's state, not the bytes of an answer ([rowtag](../exchange/rowtag/README.md)). Request bodies are read by the resource's decoder, a setting of its own ([another JSON library](../docs/schema-configuration.md#another-json-library)).
+A row's and a schema document's `ETag` stay as they are: a tag names a state, not the bytes of an answer ([rowtag](../exchange/rowtag/README.md)). A [QUERY](../docs/http-errors.md#http-query) page's tag hashes the bytes sent, so a change of encoder changes it, and an encoder that orders a map's members anew each time gives a page no tag that matches. Request bodies are read by the resource's decoder, a setting of its own ([another JSON library](../docs/schema-configuration.md#another-json-library)).
+
+## QUERY discovery
+
+`WithQueryDiscovery()` lets `Mount` register `OPTIONS` on [QUERY](../docs/http-errors.md#http-query) collections unless the route table supplies it. `Allow` lists the mounted collection methods, including HEAD for GET. ServeMux also lists them on 405. `Accept-Query` on OPTIONS, QUERY results and QUERY media refusals lists JSON and the enabled codecs. A codec needs a concrete media type.
+
+Leave discovery off when the application handles OPTIONS, including catch-all preflights. If you enable discovery, handle browser preflights in middleware before routing and authentication. The binding sets no CORS policy.
 
 ## API Reference
 
@@ -103,7 +111,7 @@ Before deploying one:
 - `Codec` — `ContentType`, `Encode`, `Decode`: `httpx.Codec`'s shape.
 - `Router` — `Handle(pattern string, handler http.Handler)`; `*http.ServeMux` is one.
 - `JSONEncoder` — `Encode`: what writes answers in JSON ([another JSON encoder](#another-json-encoder)).
-- `Option`, `WithCodec`, `WithJSONEncoder`, `WithErrorHandler`, `WithReporter` — [configuration](#configuration).
+- `Option`, `WithCodec`, `WithJSONEncoder`, `WithQueryDiscovery`, `WithErrorHandler`, `WithReporter` — [configuration](#configuration).
 - `ErrNoPathValue` — a request whose route holds no value for a route parameter: a handler registered on a pattern without the route's wildcards, or a router that matched an empty segment. Behind `Mount` it never happens, so there it is a server defect.
 - `ErrUnencodableDetails` — reported for a problem's details left out of its answer.
 
@@ -143,7 +151,7 @@ The tests are unit tests over `httptest`; they need no database. The binding is 
 
 | File | Responsibility |
 |------|----------------|
-| `quarryhttp.go` | `Codec`, `JSONEncoder`, `Router`, `Option`, `WithCodec`, `WithJSONEncoder`, `WithErrorHandler`, `WithReporter`, `New`, `Binding`: a codec's media types, the patch types it carries, the default error answer |
+| `quarryhttp.go` | `Codec`, `JSONEncoder`, `Router`, `Option`, `WithCodec`, `WithJSONEncoder`, `WithQueryDiscovery`, `WithErrorHandler`, `WithReporter`, `New`, `Binding`: a codec's media types, the patch types it carries, the default error answer |
 | `mount.go` | `Mount`, `Handler`: routes registered in `ServeMux` syntax, each request read, served and sent |
 | `read.go` | `Read`, `ErrNoPathValue`: path values, the query, the collection's path, a codec's body carried to JSON text, a failed read passed to the route |
 | `send.go` | `Send`, `ErrUnencodableDetails`: the contract's header fields over the application's, `Accept` negotiation, JSON text written as it is, problems without the details that do not encode |

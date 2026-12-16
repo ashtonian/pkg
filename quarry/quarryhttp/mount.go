@@ -4,9 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/ashtonian/pkg/quarry/exchange"
+	"github.com/ashtonian/pkg/quarry/internal/httpjson"
 )
 
 // Mount registers each of routes on router below path, the collection's
@@ -15,7 +17,7 @@ import (
 // parameters as ServeMux wildcards, each answered by Handler. A path that
 // is neither "" nor absolute, or that ends in "/", is refused; a pattern
 // that conflicts with one the router holds panics, as ServeMux.Handle
-// does.
+// does. WithQueryDiscovery adds OPTIONS unless routes already supply it.
 func (b *Binding) Mount(router Router, path string, routes []exchange.Route) error {
 	if router == nil {
 		err := errors.New("quarryhttp: Mount needs a router")
@@ -26,12 +28,30 @@ func (b *Binding) Mount(router Router, path string, routes []exchange.Route) err
 		err := fmt.Errorf("quarryhttp: mount path %q is not absolute or ends in /", path)
 		return err
 	}
+	var methods []string
 	for _, route := range routes {
+		if b.queryDiscovery && route.Path == "" {
+			methods = append(methods, route.Method)
+		}
 		pattern := route.Method + " " + path
 		if route.Path != "" {
 			pattern += "/" + route.Path
 		}
 		router.Handle(pattern, b.Handler(route))
+	}
+	if slices.Contains(methods, "QUERY") && !slices.Contains(methods, http.MethodOptions) {
+		if slices.Contains(methods, http.MethodGet) && !slices.Contains(methods, http.MethodHead) {
+			methods = append(methods, http.MethodHead)
+		}
+		methods = append(methods, http.MethodOptions)
+		slices.Sort(methods)
+		allow := strings.Join(methods, ", ")
+		discover := func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Allow", allow)
+			h := exchange.ResponseHeader{AcceptQuery: []string{httpjson.MediaType}}
+			b.Send(w, r, exchange.Response{Status: http.StatusNoContent, Header: h})
+		}
+		router.Handle("OPTIONS "+path, http.HandlerFunc(discover))
 	}
 	return nil
 }

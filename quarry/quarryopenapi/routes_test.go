@@ -320,7 +320,14 @@ func listRefusals(api parityAPI) []raised {
 		raised{code: filter.ECodeInvalidRelation, on: api.items, call: queryCall(`{"include":["name"]}`)},
 		raised{code: quarry.ECodeUnsupportedMediaType, on: api.items, call: withBody(queryCall(""), "text/plain", `{}`)},
 	)
-	for _, kind := range []routeKind{kindList, kindQuery} {
+	for _, c := range out {
+		if c.call.method == "POST" && c.call.path == pathQuery {
+			c.call.method = "QUERY"
+			c.call.path = ""
+			out = append(out, c)
+		}
+	}
+	for _, kind := range []routeKind{kindList, kindQuery, kindHTTPQuery} {
 		out = append(out,
 			raised{code: exchange.ECodePreconditionFailed, kind: kind, unserved: "a list's If-Match is held to the page it read"},
 			raised{code: filter.ECodeCursorTooLarge, kind: kind, unserved: "the next page's cursor is built from the last row read"},
@@ -572,7 +579,7 @@ func TestRouteKinds_DocumentEveryCodeTheirRoutesRaise(t *testing.T) {
 		requires[kind] = requires[kind] || route.RequiresPrecondition
 	}
 	every := []routeKind{
-		kindList, kindQuery, kindGet, kindCreate, kindReplace, kindUpdateOne, kindUpdateMany,
+		kindList, kindQuery, kindHTTPQuery, kindGet, kindCreate, kindReplace, kindUpdateOne, kindUpdateMany,
 		kindDeleteOne, kindDeleteMany, kindRestore, kindSchema, kindSchemas,
 	}
 	assert.Equal(t, every, slices.Sorted(maps.Keys(provoked)), "every kind of route is served its refusals")

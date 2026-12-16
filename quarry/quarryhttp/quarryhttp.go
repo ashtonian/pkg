@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/ashtonian/pkg/quarry/internal/httpjson"
@@ -47,10 +48,18 @@ type Router interface {
 type Option func(*config)
 
 type config struct {
-	codecs  []Codec
-	json    JSONEncoder
-	onError func(w http.ResponseWriter, r *http.Request, err error)
-	report  func(r *http.Request, err error)
+	queryDiscovery bool
+	codecs         []Codec
+	json           JSONEncoder
+	onError        func(w http.ResponseWriter, r *http.Request, err error)
+	report         func(r *http.Request, err error)
+}
+
+// WithQueryDiscovery lets Mount register OPTIONS on QUERY collections.
+// Leave it off when the application handles OPTIONS.
+func WithQueryDiscovery() Option {
+	enable := func(cfg *config) { cfg.queryDiscovery = true }
+	return enable
 }
 
 // WithCodec adds an encoding beside JSON: a request whose Content-Type is
@@ -69,8 +78,9 @@ func WithCodec(c Codec) Option {
 // lists and problems alike: their bodies are the bytes it returns. Without
 // it that is encoding/json. What is JSON text already (exchange.JSONText, a
 // schema document) is sent as it is, and request bodies are read by the
-// resource's decoder (core.WithJSONDecoder). An ETag names a row's state
-// and not the answer's bytes, so changing the encoder changes no tag.
+// resource's decoder (core.WithJSONDecoder). A row's ETag names its state
+// and not the answer's bytes, so changing the encoder changes none; a QUERY
+// page's is a hash of its bytes, which enc must write alike for equal pages.
 //
 // No check at startup can tell that an encoder writes what encoding/json
 // does for every type an application answers with: before deploying one,
@@ -117,10 +127,12 @@ var ErrUnencodableDetails = errors.New("problem details cannot be encoded")
 // Binding reads requests into exchange's values and sends its answers,
 // in the encodings it was built with. It is safe for concurrent use.
 type Binding struct {
-	codecs  []codec
-	json    JSONEncoder
-	onError func(w http.ResponseWriter, r *http.Request, err error)
-	report  func(r *http.Request, err error)
+	queryDiscovery bool
+	readers        map[string]decoder
+	codecs         []codec
+	json           JSONEncoder
+	onError        func(w http.ResponseWriter, r *http.Request, err error)
+	report         func(r *http.Request, err error)
 }
 
 // codec is a Codec with the media types it carries: its own, as an answer
@@ -128,8 +140,9 @@ type Binding struct {
 // media type a route reads it as.
 type codec struct {
 	Codec
-	media string
-	reads map[string]string
+	media   string
+	params  map[string]string
+	carries map[string]string
 }
 
 // stdlibJSON is the default JSONEncoder: a value as json.Encoder writes it,
@@ -141,8 +154,13 @@ func (stdlibJSON) Encode(v any) ([]byte, error) {
 	return body, err
 }
 
-// New is the binding of the options given. A codec without a media type,
-// one claiming JSON's, two of one type, or a nil JSON encoder are refused.
+type decoder struct {
+	codec     codec
+	jsonMedia string
+}
+
+// New is the binding of the options given. It refuses a nil JSON encoder, and
+// ambiguous media types, including derived patch types.
 func New(opts ...Option) (*Binding, error) {
 	cfg := config{json: stdlibJSON{}}
 	for _, opt := range opts {
@@ -152,21 +170,31 @@ func New(opts ...Option) (*Binding, error) {
 		err := errors.New("quarryhttp: WithJSONEncoder(nil)")
 		return nil, err
 	}
-	b := &Binding{json: cfg.json, onError: cfg.onError, report: cfg.report}
+	b := &Binding{
+		queryDiscovery: cfg.queryDiscovery,
+		readers:        make(map[string]decoder),
+		json:           cfg.json,
+		onError:        cfg.onError,
+		report:         cfg.report,
+	}
 	if b.onError == nil {
 		b.onError = answerFailure
 	}
-	seen := map[string]bool{httpjson.MediaType: true}
+	jsonTypes := [...]string{httpjson.MediaType, mediaMergePatch, mediaJSONPatch}
 	for _, c := range cfg.codecs {
 		carried, err := newCodec(c)
 		if err != nil {
 			return nil, err
 		}
-		if seen[carried.media] {
-			err = fmt.Errorf("quarryhttp: two codecs, or a codec and JSON, are both %s", carried.media)
-			return nil, err
+		for _, jsonMedia := range jsonTypes {
+			media := carried.carries[jsonMedia]
+			_, taken := b.readers[media]
+			if taken || slices.Contains(jsonTypes[:], media) {
+				err = fmt.Errorf("quarryhttp: two codecs, or a codec and JSON, are both %s", media)
+				return nil, err
+			}
+			b.readers[media] = decoder{codec: carried, jsonMedia: jsonMedia}
 		}
-		seen[carried.media] = true
 		b.codecs = append(b.codecs, carried)
 	}
 	return b, nil
@@ -178,30 +206,23 @@ func newCodec(c Codec) (codec, error) {
 		err := errors.New("quarryhttp: WithCodec(nil)")
 		return codec{}, err
 	}
-	media, _, err := mime.ParseMediaType(c.ContentType())
+	media, params, err := mime.ParseMediaType(c.ContentType())
 	if err != nil {
 		err = fmt.Errorf("quarryhttp: codec content type %q: %w", c.ContentType(), err)
 		return codec{}, err
 	}
-	kind, subtype, _ := strings.Cut(media, "/")
-	reads := map[string]string{
-		media:                            httpjson.MediaType,
-		kind + "/merge-patch+" + subtype: mediaMergePatch,
-		kind + "/json-patch+" + subtype:  mediaJSONPatch,
+	kind, subtype, found := strings.Cut(media, "/")
+	if !found || strings.Contains(media, "*") {
+		err = fmt.Errorf("quarryhttp: codec needs a concrete media type, got %q", media)
+		return codec{}, err
 	}
-	carried := codec{Codec: c, media: media, reads: reads}
+	carries := map[string]string{
+		httpjson.MediaType: media,
+		mediaMergePatch:    kind + "/merge-patch+" + subtype,
+		mediaJSONPatch:     kind + "/json-patch+" + subtype,
+	}
+	carried := codec{Codec: c, media: media, params: params, carries: carries}
 	return carried, nil
-}
-
-// carrying is the media type c reads as jsonMedia, a type a route reads;
-// false for one c carries nothing to.
-func (c codec) carrying(jsonMedia string) (string, bool) {
-	for media, carried := range c.reads {
-		if carried == jsonMedia {
-			return media, true
-		}
-	}
-	return "", false
 }
 
 // The patch media types the routes read beside application/json.

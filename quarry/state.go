@@ -22,7 +22,7 @@ func (a *resourceAPI) Operations() []Operation {
 	return ops
 }
 
-// ListBodyLimit is the most bytes ParseListPost reads of a list body
+// ListBodyLimit is the most bytes ParseListBody reads of a list body
 // (core.ParserConfig.ListBodyLimit); a longer one is E2063.
 func (a *resourceAPI) ListBodyLimit() int {
 	r := a.core

@@ -2,7 +2,7 @@
 // the routes quarry/exchange builds and the TypeScript SDK and the Go
 // client call, mounted by quarryhttp: keyset-paginated lists with JSON or
 // flat-parameter filters, relation filters among them, read from a GET's
-// query string or a JSON body POSTed to the collection's /query, facets as
+// query string or a JSON body via QUERY or POST /query, facets as
 // a list for no rows (page_size=0), JSON Merge Patch updates under a role's
 // write policy, and schema discovery, each for the tenant a bearer token
 // names. It runs on the database its db settings name, which

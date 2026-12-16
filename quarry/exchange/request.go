@@ -5,6 +5,7 @@ import (
 	"io"
 	"iter"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/ashtonian/pkg/quarry/core"
@@ -21,7 +22,7 @@ type Header interface {
 // Request is what a binding read from one HTTP request, as exchange reads
 // it: nothing here is trusted.
 type Request struct {
-	// Method is the request's method: GET, POST, PUT, PATCH or DELETE.
+	// Method is the request's method: GET, QUERY, POST, PUT, PATCH or DELETE.
 	Method string
 	// Collection is the path the client addressed the resource's collection
 	// by, the path a created row's Location starts from: "/api/devices".
@@ -40,6 +41,17 @@ type Request struct {
 	Media string
 	// Body is the request's body as JSON text; nil for none.
 	Body io.Reader
+	// EncodeQuery selects and encodes a QUERY result for its validator.
+	// A zero QueryResult refuses negotiation (406). Nil uses JSON and
+	// leaves the page in Response.Body for the binding to encode.
+	EncodeQuery func(page any) (QueryResult, error)
+}
+
+// QueryResult is the selected representation of a QUERY page. A binding
+// providing Request.EncodeQuery sends these bytes unchanged.
+type QueryResult struct {
+	Media string
+	Data  []byte
 }
 
 // header is every value of the request's header fields named name.
@@ -53,7 +65,7 @@ func (r Request) header(name string) []string {
 
 // Response is what a binding sends: a status, the header fields of the
 // contract, and the answer, a value whose encoding/json form is the
-// document a client reads, or nil for no body (a 204 or a 304). The
+// document a client reads, a QueryResult, or nil for no body. The
 // binding owns the bytes: it encodes Body in the encoding the client
 // accepts, and sets every other field, the Content-Type and Content-Length
 // among them.
@@ -66,7 +78,7 @@ type Response struct {
 // ResponseHeader is the header fields an answer sets, the contract's own;
 // a field left empty is not sent. A binding sends them as All names them.
 type ResponseHeader struct {
-	// ETag is the answer's entity-tag: a row's state or a schema
+	// ETag is the answer's entity-tag: a QUERY result, a row or a schema
 	// document's revision, quoted.
 	ETag string
 	// Location is a created row's path.
@@ -85,12 +97,14 @@ type ResponseHeader struct {
 	// Accepted is what a 415 (E2123) names: the media types the route
 	// reads the refused body in.
 	Accepted Accepted
+	// AcceptQuery lists query document types supported at this target.
+	AcceptQuery []string
 }
 
 // Accepted is the media types a route reads a request's body in, which
 // a 415 (E2123) names, sent as Accept (RFC 9110 §15.5.16) and as the
 // refused request's method's own field: Accept-Patch (RFC 5789 §2.2) for
-// PATCH, Accept-Post for POST. A binding that carries other encodings to
+// PATCH, Accept-Post for POST and Accept-Query for QUERY. A binding that carries other encodings to
 // JSON adds the types it reads to Media before it sends them.
 type Accepted struct {
 	// Method is the refused request's method.
@@ -107,8 +121,28 @@ func (a Accepted) field() string {
 		return "Accept-Patch"
 	case "POST":
 		return "Accept-Post"
+	case "QUERY":
+		return "Accept-Query"
 	}
 	return ""
+}
+
+// RFC 10008 §3 uses structured fields. A media type starting with
+// a digit, for example, must be a string instead of a token.
+func queryTypes(media []string) string {
+	entries := make([]string, len(media))
+	for i, name := range media {
+		entries[i] = name
+		if name == "" {
+			continue
+		}
+		letter := name[0] >= 'a' && name[0] <= 'z' || name[0] >= 'A' && name[0] <= 'Z'
+		if !letter {
+			entries[i] = strconv.Quote(name)
+		}
+	}
+	list := strings.Join(entries, ", ")
+	return list
 }
 
 // All is each field h sends, by its name in HTTP, and its value: Vary once
@@ -125,13 +159,22 @@ func (h ResponseHeader) All() iter.Seq2[string, string] {
 				return
 			}
 		}
+		query := h.AcceptQuery
 		if len(h.Accepted.Media) > 0 {
 			listed := strings.Join(h.Accepted.Media, ", ")
 			if !yield("Accept", listed) {
 				return
 			}
 			field := h.Accepted.field()
-			if field != "" && !yield(field, listed) {
+			if field == "Accept-Query" {
+				query = h.Accepted.Media
+			} else if field != "" && !yield(field, listed) {
+				return
+			}
+		}
+		if len(query) > 0 {
+			types := queryTypes(query)
+			if !yield("Accept-Query", types) {
 				return
 			}
 		}

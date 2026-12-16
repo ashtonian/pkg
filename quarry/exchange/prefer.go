@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/httpfield"
 )
 
 // preference is one preference of a Prefer header field (RFC 7240 §2):
@@ -36,7 +37,7 @@ type preferenceParam struct {
 func parsePreferences(values []string) []preference {
 	var prefs []preference
 	for _, value := range values {
-		for _, element := range splitOutsideQuotes(value, ',') {
+		for _, element := range httpfield.Split(value, ',') {
 			raw := strings.TrimSpace(element)
 			if raw == "" {
 				continue
@@ -51,7 +52,7 @@ func parsePreferences(values []string) []preference {
 // parsePreference reads one list element of a Prefer field.
 func parsePreference(raw string) preference {
 	pref := preference{Raw: raw}
-	parts := splitOutsideQuotes(raw, ';')
+	parts := httpfield.Split(raw, ';')
 	name, value, ok := nameValue(parts[0])
 	if !ok {
 		pref.Malformed = true
@@ -119,29 +120,6 @@ func unquoteWord(word string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-// splitOutsideQuotes splits s at each sep outside a quoted string.
-func splitOutsideQuotes(s string, sep byte) []string {
-	var parts []string
-	start := 0
-	quoted, escaped := false, false
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch {
-		case escaped:
-			escaped = false
-		case quoted && c == '\\':
-			escaped = true
-		case c == '"':
-			quoted = !quoted
-		case !quoted && c == sep:
-			parts = append(parts, s[start:i])
-			start = i + 1
-		}
-	}
-	parts = append(parts, s[start:])
-	return parts
 }
 
 // isToken reports whether s is an RFC 9110 token: one or more tchar.
