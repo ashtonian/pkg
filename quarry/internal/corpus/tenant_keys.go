@@ -415,9 +415,17 @@ func runRelationKeysWithinATenant(t *testing.T, g tkGraph, db *sql.DB) {
 	})
 }
 
+// tkVisit is a row whose tenant may be NULL, as an ON DELETE SET NULL that
+// clears it needs on CockroachDB, which takes none over a NOT NULL column.
+type tkVisit struct {
+	ID       int64   `json:"id"        db:"id"        quarry:"filter,sort"`
+	TenantID *string `json:"tenant_id" db:"tenant_id"`
+	SiteID   *string `json:"site_id"   db:"site_id"   quarry:"filter"`
+}
+
 // setNullKeepsTheTenant: a SetNull rule on a foreign key that holds the
 // tenant clears the rest of it. PostgreSQL names the columns it clears; a
-// database that clears every one of them is refused before any request.
+// key that clears every one of them is refused before any request.
 func setNullKeepsTheTenant(t *testing.T, engine Engine) {
 	rels := tkRelations{
 		foreignKey: []string{"tenant_id", "site_id"},
@@ -434,12 +442,29 @@ func setNullKeepsTheTenant(t *testing.T, engine Engine) {
 			require.NoError(t, err)
 			assert.Equal(t, []string{"t1/10/-", "t1/2/-", "t1/3/-", "t2/2/s1"}, tkSiteIDs(t, db))
 		}
+		const clearsTheTenant = "SetNull clears (site_id) alone, and the key clears (tenant_id) too"
+		if b.engine != Cockroach {
+			p, db := b.open(t)
+			loadTk(t, db, "SET NULL")
+			g := tkResources(t, p, rels)
+			_, err := g.sites.Delete(t.Context(), quarry.ByKey(quarry.Key{"t1", "s1"}), t1)
+			declaration, ok := errors.AsType[*quarry.DeclarationError](err)
+			require.True(t, ok, "%v", err)
+			assert.Contains(t, declaration.Database, clearsTheTenant)
+		}
 		p, db := b.open(t)
-		loadTk(t, db, "SET NULL")
-		g := tkResources(t, p, rels)
-		_, err := g.sites.Delete(t.Context(), quarry.ByKey(quarry.Key{"t1", "s1"}), t1)
+		loadTk(t, db, "CASCADE")
+		dbtest.Exec(t, db, "CREATE TABLE tk_visits (id BIGINT NOT NULL PRIMARY KEY, tenant_id TEXT, site_id TEXT, "+
+			"FOREIGN KEY (tenant_id, site_id) REFERENCES tk_sites (tenant_id, id) ON DELETE SET NULL)")
+		sites := quarry.MustDefine[tkSite]("tk_sites", quarry.PrimaryKey("tenant_id", "id"), quarry.TenantColumn("tenant_id"), quarry.ClientKeys())
+		visits := quarry.MustDefine[tkVisit]("tk_visits", quarry.TenantColumn("tenant_id"))
+		model, err := quarry.NewModel(quarry.Related(sites, "visits", quarry.HasMany(visits, "site_id", quarry.OnDelete(quarry.SetNull))))
+		require.NoError(t, err)
+		quarrytest.BindModel(t, model, p)
+		err = p.Check(t.Context())
 		declaration, ok := errors.AsType[*quarry.DeclarationError](err)
 		require.True(t, ok, "%v", err)
-		assert.Contains(t, declaration.Database, "SetNull clears (site_id) alone, and the key clears (tenant_id) too")
+		assert.Equal(t, "tk_visits", declaration.Table)
+		assert.Contains(t, declaration.Database, clearsTheTenant)
 	})
 }
