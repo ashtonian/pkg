@@ -272,6 +272,7 @@ func sqlCases() []sqlCase {
 		{name: "RelationWrites_TargetKeySpelling", run: relationWritesTargetKeySpelling},
 		{name: "RelationWrites_TenantHeldInTheOwnersKey", covers: []Capability{RelationWrites, CreateRelations}, run: relationWritesATenantHeldInTheOwnersKey},
 		{name: "RelationKeys_WithinATenant", covers: []Capability{RelationFacets, Includes, Expansions, RelationWrites, CreateRelations}, run: relationKeysWithinATenant},
+		{name: "Restrict_HoldsWhereATriggerClears", covers: []Capability{DeleteRules}, only: []Kind{SQLite}, run: restrictHoldsWhereATriggerClears},
 		{name: "SetNull_KeepsTheTenant", covers: []Capability{DeleteRules}, run: setNullKeepsTheTenant},
 		{name: "Relation_TypedEdgesCountOnce", run: relationTypedEdgesCountOnce},
 

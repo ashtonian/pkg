@@ -402,6 +402,39 @@ func runRelationKeysWithinATenant(t *testing.T, g tkGraph, db *sql.DB) {
 	})
 }
 
+// restrictHoldsWhereATriggerClears: a NO ACTION foreign key whose column a
+// trigger clears before the delete carries out Restrict, so a delete of an
+// owner with related rows clears theirs, and SetNull, which the check cannot
+// see a trigger carry out, is refused.
+func restrictHoldsWhereATriggerClears(t *testing.T, engine Engine) {
+	t1 := quarry.Scope{Tenant: "t1"}
+	byKey := quarry.ByKey(quarry.Key{"t1", "s1"})
+	rels := tkRelations{foreignKey: []string{"site_id"}, pairs: quarry.Junction{Table: "tk_device_tags", Source: []string{"device_id"}, Target: []string{"tag_id"}, Tenant: "tenant_id"}}
+	open := func(t *testing.T, b sqlBackend, rule quarry.DeleteRule) (tkGraph, *sql.DB) {
+		p, db := b.open(t)
+		loadTk(t, db, "NO ACTION")
+		dbtest.Exec(t, db, "CREATE TRIGGER tk_clear_site BEFORE DELETE ON tk_sites BEGIN "+
+			"UPDATE tk_devices SET site_id = NULL WHERE tenant_id = OLD.tenant_id AND site_id = OLD.id; END")
+		rels.onDelete = rule
+		g := tkResources(t, p, rels)
+		return g, db
+	}
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		g, db := open(t, b, quarry.Restrict)
+		require.Equal(t, []string{"t1/10/s1", "t1/2/s1", "t1/3/-", "t2/2/s1"}, tkSiteIDs(t, db))
+		_, err := g.sites.Delete(t.Context(), byKey, t1)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"t1/10/-", "t1/2/-", "t1/3/-", "t2/2/s1"}, tkSiteIDs(t, db))
+
+		g, db = open(t, b, quarry.SetNull)
+		_, err = g.sites.Delete(t.Context(), byKey, t1)
+		declaration, ok := errors.AsType[*quarry.DeclarationError](err)
+		require.True(t, ok, "%v", err)
+		assert.Contains(t, declaration.Database, "ON DELETE NO ACTION")
+		assert.Equal(t, []string{"t1/10/s1", "t1/2/s1", "t1/3/-", "t2/2/s1"}, tkSiteIDs(t, db))
+	})
+}
+
 // tenantPlan is a table's one row per tenant, keyed by the tenant alone.
 type tenantPlan struct {
 	TenantID string `json:"tenant_id" db:"tenant_id" quarry:"sort"`
