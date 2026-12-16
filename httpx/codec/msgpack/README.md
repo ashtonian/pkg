@@ -152,8 +152,9 @@ before the library acts on them:
 
 Every other document decodes as `msgpack.Unmarshal` decodes it, to the same
 values and errors, so `NativeCodec.Decode` can replace it. Bytes after the first
-value are ignored, as they are there. A refusal can leave the target partly
-filled, as any decoding error of the library does.
+value are ignored, as they are there. Where `msgpack.Unmarshal` panics, Decode
+returns an error. A refusal can leave the target partly filled, as any decoding
+error of the library does.
 
 ## API / Interfaces
 
@@ -193,6 +194,12 @@ helper's bound or use a streaming protocol.
 - `msgpack: array at byte 10000: nesting exceeds 10000`: the sender nests
   without end, or the body is hostile. Check the sender for a structure that
   contains itself.
+- `msgpack: the decoder panicked decoding into *api.Event: reflect: call of
+  reflect.Value.IsNil on struct Value`: the body holds a nil for a `time.Time`
+  field, on which the library panics. Have the sender leave the field out, or
+  receive a `*time.Time`. Any other value after the type comes from a bug in the
+  library or in a type's own decode method: the error names the target, so
+  decode the same body into it in a test to get the stack trace.
 
 Typed helpers decode successful representations by content type. Check
 `resp.StatusCode` and close every non-nil response body, including after a

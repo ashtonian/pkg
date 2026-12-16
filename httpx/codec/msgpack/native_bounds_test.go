@@ -347,3 +347,49 @@ func checkSameAsLibrary(t *testing.T, data []byte, target reflect.Type, ok bool)
 		t.Errorf("into %v: got %.200v, the library %.200v", target, got.Elem(), want.Elem())
 	}
 }
+
+// faulty runs fault in place of decoding.
+type faulty struct{ fault func(*msgpack.Decoder) }
+
+func (f *faulty) DecodeMsgpack(dec *msgpack.Decoder) error {
+	f.fault(dec)
+	return nil
+}
+
+func TestNativeDecodeReturnsPanics(t *testing.T) {
+	type event struct {
+		At time.Time `msgpack:"at"`
+	}
+	nilTime := []byte{0x81, 0xa2, 'a', 't', 0xc0}
+	err := NativeCodec.Decode(nilTime, &event{})
+	text := fmt.Sprint(err)
+	if text != "msgpack: the decoder panicked decoding into *msgpack.event: reflect: call of reflect.Value.IsNil on struct Value" {
+		t.Errorf("nil for a time: error %v", err)
+	}
+
+	var used *msgpack.Decoder
+	target := &faulty{func(dec *msgpack.Decoder) {
+		used = dec
+		panic("index 7 is missing")
+	}}
+	err = NativeCodec.Decode([]byte{1}, target)
+	text = fmt.Sprint(err)
+	if text != "msgpack: the decoder panicked decoding into *msgpack.faulty: index 7 is missing" {
+		t.Errorf("a type's own panic: error %v", err)
+	}
+	pooled := msgpack.GetDecoder()
+	if pooled == used {
+		t.Error("the decoder went back to the pool after a panic")
+	}
+}
+
+func TestNativeDecodeLetsGoexitThrough(t *testing.T) {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		target := &faulty{func(*msgpack.Decoder) { runtime.Goexit() }}
+		err := NativeCodec.Decode([]byte{1}, target)
+		t.Errorf("the goroutine carried on, with error %v", err)
+	}()
+	<-done
+}

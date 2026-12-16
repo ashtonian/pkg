@@ -30,7 +30,7 @@ var Codec httpx.Codec = jsonCodec{}
 // MessagePack marshal methods. It does not honor json:"-". It is not
 // registered automatically; use it only with a matching native peer. Decode
 // refuses documents nested deeper than 10,000 levels and lengths beyond the
-// end of the data.
+// end of the data, and returns an error if the decoder panics.
 var NativeCodec httpx.Codec = nativeCodec{}
 
 type nativeCodec struct{}

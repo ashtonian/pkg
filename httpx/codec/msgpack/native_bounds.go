@@ -25,12 +25,21 @@ type nativeReader struct {
 	err  error
 }
 
-func decodeNative(data []byte, v any) error {
+// decodeNative returns a panic as an error: the library panics on a nil for a
+// time.Time field, which any sender can write.
+func decodeNative(data []byte, v any) (err error) {
+	defer func() {
+		p := recover() // nil for runtime.Goexit, which carries on
+		if p != nil {
+			err = fmt.Errorf("msgpack: the decoder panicked decoding into %T: %v", v, p)
+		}
+	}()
 	r := &nativeReader{data: data, body: -1}
 	r.Reset(data)
 	dec := msgpack.GetDecoder()
 	dec.Reset(r)
-	err := dec.Decode(v)
+	err = dec.Decode(v)
+	// Skipped after a panic, which can leave the decoder in any state.
 	msgpack.PutDecoder(dec)
 	return err
 }
