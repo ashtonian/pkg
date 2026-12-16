@@ -246,10 +246,11 @@ func TestResource_ListQuery(t *testing.T) {
 // default query parameter.
 func TestSearchParamDefault(t *testing.T) {
 	type Widget struct {
+		ID   string `json:"id"`
 		Name string `json:"name" quarry:"filter,search" filter_ops:"eq"`
 	}
 	reg := quarry.NewSchemaRegistry()
-	quarry.MustRegister[Widget](reg)
+	require.NoError(t, quarry.RegisterResource(reg, quarry.MustNew[Widget](onSQLite, "widgets")))
 	resp := reg.SchemaFor("widgets")
 	if resp == nil || resp.Search == nil {
 		t.Fatal("expected search schema")

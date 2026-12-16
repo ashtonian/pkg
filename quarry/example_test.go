@@ -125,8 +125,17 @@ func ExampleSchemaRegistry() {
 		Category string `json:"category" quarry:"filter,facet"  filter_ops:"eq,in" facet:"terms" enum:"electronics,books"`
 	}
 
+	products, err := quarry.New[Product](onPostgres, "products")
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
 	reg := quarry.NewSchemaRegistry()
-	quarry.MustRegister[Product](reg)
+	err = quarry.RegisterResource(reg, products)
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
 
 	schema := reg.SchemaFor("products")
 	fmt.Println("resource:", schema.Resource)
@@ -162,7 +171,11 @@ func ExampleNew_facetedListPage() {
 
 	// Schema discovery.
 	reg := quarry.NewSchemaRegistry()
-	quarry.MustRegisterResource(reg, tp)
+	err = quarry.RegisterResource(reg, tp)
+	if err != nil {
+		fmt.Println("error:", err)
+		return
+	}
 	schema := reg.SchemaFor("products")
 	fmt.Println("=== Schema ===")
 	fmt.Println("resource:", schema.Resource)

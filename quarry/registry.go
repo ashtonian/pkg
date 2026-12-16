@@ -12,22 +12,20 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
 // SchemaRegistry is the schema document's source: the schemas of each
-// registered name, served by SchemaFor, SchemaForContext and the
+// registered resource, served by SchemaFor, SchemaForContext and the
 // accessors. A name is registered once. It is safe for concurrent use.
 type SchemaRegistry struct {
-	mu        sync.RWMutex
-	entries   map[string]registryEntry
-	generator *core.SchemaGenerator
+	mu      sync.RWMutex
+	entries map[string]registryEntry
 }
 
-// registryEntry is the schemas registered as name; sort is nil without
+// registryEntry is the schemas of the resource registered as name; sort is nil without
 // sort fields and search nil without search fields. doc holds their
 // document, and view, set by RegisterResourceViews, is the schemas a
 // request sees.
@@ -41,28 +39,15 @@ type registryEntry struct {
 	create *patch.PatchSchema
 	doc    *documentCache
 	view   func(context.Context) (registryEntry, error)
-	// writes is what a registered resource's document states of its
-	// writes; nil for a schema registered without a resource (Register).
+	// writes is what the document states of the resource's writes.
 	writes *documentWrites
-	// mask maps the names a registered resource's field mask may name to
-	// their fields (Resource.maskable); nil for a schema registered without
-	// one (Register).
+	// mask maps the names the resource's field mask may name to their
+	// fields (Resource.maskable).
 	mask map[string]maskField
-	// list is a registered resource's list bounds, which are positive, and
-	// its totals; zero for a schema registered without one (Register). A
-	// value, so a view's entry, built per request, allocates nothing.
-	list listBounds
-	// tenancy is a registered resource's Tenancy; empty for a schema
-	// registered without one (Register).
+	// list is the resource's list bounds and its totals. A value, so a
+	// view's entry, built per request, allocates nothing.
+	list    listBounds
 	tenancy Tenancy
-}
-
-func newEntry(name string, fs *filter.ResourceSchema, ps *patch.PatchSchema, ss *filter.SortSchema, search *filter.SearchSchema, doc *documentCache) registryEntry {
-	if ss != nil && len(ss.Fields) == 0 {
-		ss = nil
-	}
-	e := registryEntry{name: name, filter: fs, patch: ps, sort: ss, search: search, doc: doc}
-	return e
 }
 
 // resourceEntry is the entry of a resource's schemas under its table, as
@@ -76,12 +61,14 @@ func resourceEntry(r *resourceCore) registryEntry {
 // declarationEntry is the entry of d's schemas under its table, its
 // document cached in doc.
 func declarationEntry(d *declaration, doc *documentCache) registryEntry {
-	e := newEntry(d.table, d.filterSchema, d.patchSchema, d.sortSchema, d.searchSchema, doc)
-	e.create = d.createSchema
-	e.writes = d.writes.document
-	e.mask = d.maskable
-	e.list = listBounds{pageSize: d.pageSize, maxPageSize: d.maxPageSize, maxExpand: d.maxExpand, deletedRows: d.deleted != "", totals: d.totals}
-	e.tenancy = d.tenancy()
+	e := registryEntry{
+		name: d.table, filter: d.filterSchema, patch: d.patchSchema, create: d.createSchema, search: d.searchSchema, doc: doc,
+		writes: d.writes.document, mask: d.maskable, tenancy: d.tenancy(),
+		list: listBounds{pageSize: d.pageSize, maxPageSize: d.maxPageSize, maxExpand: d.maxExpand, deletedRows: d.deleted != "", totals: d.totals},
+	}
+	if d.sortSchema != nil && len(d.sortSchema.Fields) > 0 {
+		e.sort = d.sortSchema
+	}
 	return e
 }
 
@@ -121,70 +108,18 @@ type documentWrites struct {
 	tenant  string
 }
 
-// NewSchemaRegistry creates a registry; opts configure the generator
-// Register[T] builds schemas with.
-func NewSchemaRegistry(opts ...core.GeneratorOption) *SchemaRegistry {
-	schemaRegistry := &SchemaRegistry{
-		entries:   make(map[string]registryEntry),
-		generator: core.NewSchemaGenerator(opts...),
-	}
-	return schemaRegistry
-}
-
-// Register generates T's filter, patch, create, sort and search schemas
-// with the registry's generator and registers them under T's table name,
-// for a type no Resource serves: schema-only discovery. It never mirrors a Resource:
-// the schemas have no relations, read set, computed columns or the
-// resource's options, so they can describe a grammar the resource does not
-// parse. Register a Resource with RegisterResource. A name already
-// registered is ErrRegistered, and the registry is unchanged.
-func Register[T any](r *SchemaRegistry) error {
-	// TypeFor, not TypeOf of a zero T: an interface T's zero value is nil,
-	// which has no type.
-	t := reflect.TypeFor[T]()
-	kind := t.Kind()
-	if kind == reflect.Pointer {
-		t = t.Elem()
-	}
-
-	filterSchema, err := filter.GenerateFilterSchema[T](r.generator)
-	if err != nil {
-		err = fmt.Errorf("quarry: registering %s: filter schema: %w", gowalker.TypeText(t), err)
-		return err
-	}
-	patchSchema, err := patch.GeneratePatchSchema[T](r.generator)
-	if err != nil {
-		err = fmt.Errorf("quarry: registering %s: patch schema: %w", gowalker.TypeText(t), err)
-		return err
-	}
-	sortSchema, err := filter.GenerateSortSchema[T](r.generator)
-	if err != nil {
-		err = fmt.Errorf("quarry: registering %s: sort schema: %w", gowalker.TypeText(t), err)
-		return err
-	}
-	searchSchema, err := filter.GenerateSearchSchema[T](r.generator)
-	if err != nil {
-		err = fmt.Errorf("quarry: registering %s: search schema: %w", gowalker.TypeText(t), err)
-		return err
-	}
-	createSchema, err := patch.GenerateCreateSchema[T](r.generator)
-	if err != nil {
-		err = fmt.Errorf("quarry: registering %s: create schema: %w", gowalker.TypeText(t), err)
-		return err
-	}
-	e := newEntry(filterSchema.Name, filterSchema, patchSchema, sortSchema, searchSchema, newDocumentCache())
-	e.create = createSchema
-	err = r.add(e)
-	return err
+// NewSchemaRegistry creates an empty registry.
+func NewSchemaRegistry() *SchemaRegistry {
+	registry := &SchemaRegistry{entries: make(map[string]registryEntry)}
+	return registry
 }
 
 // RegisterResource registers res's schemas under its table: its filter
 // schema (the relations its model declares included), patch, sort and
-// search schemas, the resource's own, not copies. A table already
-// registered, by another resource over it or by
-// Register, is ErrRegistered, and the registry is unchanged: register the
-// one resource whose grammar discovery describes. A view (WithPaths, In),
-// a value for one request, is not registered.
+// search schemas, the resource's own, not copies. A table another resource
+// over it registered is ErrRegistered, and the registry is unchanged:
+// register the one resource whose grammar discovery describes. A view
+// (WithPaths, In), a value for one request, is not registered.
 func RegisterResource[T any](r *SchemaRegistry, res *Resource[T]) error {
 	err := registrable(res)
 	if err != nil {
@@ -286,40 +221,6 @@ func (r *SchemaRegistry) add(entries ...registryEntry) error {
 	return nil
 }
 
-// MustRegister is like Register but panics with its error.
-func MustRegister[T any](r *SchemaRegistry) {
-	err := Register[T](r)
-	if err != nil {
-		panic(err)
-	}
-}
-
-// MustRegisterResource is like RegisterResource but panics with its error.
-func MustRegisterResource[T any](r *SchemaRegistry, res *Resource[T]) {
-	err := RegisterResource(r, res)
-	if err != nil {
-		panic(err)
-	}
-}
-
-// MustRegisterResources is like RegisterResources but panics with its
-// error.
-func MustRegisterResources(r *SchemaRegistry, rs *Resources) {
-	err := RegisterResources(r, rs)
-	if err != nil {
-		panic(err)
-	}
-}
-
-// MustRegisterResourceViews is like RegisterResourceViews but panics with
-// its error.
-func MustRegisterResourceViews[T any](r *SchemaRegistry, res *Resource[T], view func(context.Context) (*Resource[T], error)) {
-	err := RegisterResourceViews(r, res, view)
-	if err != nil {
-		panic(err)
-	}
-}
-
 func (r *SchemaRegistry) entry(resource string) (registryEntry, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -332,16 +233,14 @@ func (r *SchemaRegistry) entry(resource string) (registryEntry, bool) {
 func (r *SchemaRegistry) FilterSchema(resource string) (*filter.ResourceSchema, bool) {
 	e, ok := r.entry(resource)
 	resourceSchema := e.filter.Clone()
-	matched := ok && e.filter != nil
-	return resourceSchema, matched
+	return resourceSchema, ok
 }
 
 // PatchSchema returns a copy of the patch schema for the named resource.
 func (r *SchemaRegistry) PatchSchema(resource string) (*patch.PatchSchema, bool) {
 	e, ok := r.entry(resource)
 	patchSchema := e.patch.Clone()
-	matched := ok && e.patch != nil
-	return patchSchema, matched
+	return patchSchema, ok
 }
 
 // SortSchema returns a copy of the sort schema for the named resource;
@@ -408,25 +307,21 @@ type SchemaResponse struct {
 	// sends it as the document's ETag.
 	Revision string `json:"revision"`
 	// Key are the key columns, in key order: together they name one row, and
-	// every list ends its keyset with them. Absent for a schema registered
-	// without a key.
+	// every list ends its keyset with them.
 	Key []string `json:"key,omitempty"`
 	// Operations are the verbs the server serves a client for the
 	// resource (Operations), so a client or admin interface offers only
-	// those. Absent for a schema registered without a resource (Register),
-	// and for a resource that serves none (Operations()).
+	// those. Absent for a resource that serves none (Operations()).
 	Operations []Operation `json:"operations,omitempty"`
 	// KeySource is where a created row's key comes from: "client" (the
 	// create body names it), "generated" (the KeyGenerator makes it),
 	// "client_or_generated" (the create body names it, or the KeyGenerator
-	// makes it for a body that names none) or "database". Absent for a
-	// schema registered without a resource (Register).
+	// makes it for a body that names none) or "database".
 	KeySource KeySource `json:"key_source,omitempty"`
 	// Tenancy is whose rows the resource holds: "tenant" (each row is one
 	// tenant's, and a request reaches its scope's tenant's rows alone),
 	// "global" (no tenant's: a request reaches every row) or "none" (it
 	// declares neither, and a scope naming a tenant is refused, E2122).
-	// Absent for a schema registered without a resource (Register).
 	Tenancy Tenancy               `json:"tenancy,omitempty"`
 	Filter  *FilterSchemaResponse `json:"filter,omitempty"`
 	Patch   *PatchSchemaResponse  `json:"patch,omitempty"`
@@ -438,17 +333,12 @@ type SchemaResponse struct {
 	Replace *ReplaceSchemaResponse `json:"replace,omitempty"`
 	Sort    *SortSchemaResponse    `json:"sort,omitempty"`
 	Search  *SearchSchemaResponse  `json:"search,omitempty"`
-	// Mask is what a list's field mask may name. Absent for a schema
-	// registered without a resource (Register), whose mask it does not
-	// know.
+	// Mask is what a list's field mask may name.
 	Mask *MaskSchemaResponse `json:"mask,omitempty"`
 	// List is a list's page bounds, whether it may ask for deleted rows and
-	// the totals it may ask for. Absent for a schema registered without a
-	// resource (Register), whose lists it does not bound.
+	// the totals it may ask for.
 	List *ListSchemaResponse `json:"list,omitempty"`
-	// Write is the bounds of a multi-row write. Absent for a schema
-	// registered without a resource (Register), whose writes it does not
-	// bound.
+	// Write is the bounds of a multi-row write.
 	Write *WriteSchemaResponse `json:"write,omitempty"`
 	// Unique are the unique constraints the resource declares (Unique),
 	// in their declaration order: the conflict targets a create may name
@@ -881,33 +771,24 @@ func (e registryEntry) encoded() *builtDocument {
 
 // response builds the entry's schema document without its revision.
 func (e registryEntry) response() *SchemaResponse {
-	resp := &SchemaResponse{Version: SchemaVersion, Resource: e.name}
-	fields := slices.Sorted(maps.Keys(e.mask))
-	if fields != nil {
-		resp.Mask = &MaskSchemaResponse{Fields: fields}
-	}
-	if e.list != (listBounds{}) {
-		resp.List = e.list.response()
-	}
-	if e.writes != nil {
-		resp.Operations = slices.Clone(e.writes.operations)
-		resp.KeySource = e.writes.keySource
-	}
-	resp.Tenancy = e.tenancy
-	if e.filter != nil {
-		writes := newBodyWrites(e.patch, e.create)
-		facets := servesFacets(resp.Operations)
-		resp.Filter = filterSchemaToResponse(e.filter, writes, facets)
-		resp.Key = slices.Clone(e.filter.PrimaryKey)
-	}
-	if e.patch != nil {
-		resp.Patch = patchSchemaToResponse(e.patch)
-	}
-	resp.Create = e.createBody()
-	resp.Replace = e.replaceBody()
-	if e.writes != nil {
-		resp.Write = &WriteSchemaResponse{MaxRows: e.writes.maxRows, MaxPairs: e.writes.maxPairs}
-		resp.Unique = e.uniqueResponses()
+	maskFields := slices.Sorted(maps.Keys(e.mask))
+	bodies := newBodyWrites(e.patch, e.create)
+	facets := servesFacets(e.writes.operations)
+	resp := &SchemaResponse{
+		Version:    SchemaVersion,
+		Resource:   e.name,
+		Key:        slices.Clone(e.filter.PrimaryKey),
+		Operations: slices.Clone(e.writes.operations),
+		KeySource:  e.writes.keySource,
+		Tenancy:    e.tenancy,
+		Filter:     filterSchemaToResponse(e.filter, bodies, facets),
+		Patch:      patchSchemaToResponse(e.patch),
+		Create:     e.createBody(),
+		Replace:    e.replaceBody(),
+		Mask:       &MaskSchemaResponse{Fields: maskFields},
+		List:       e.list.response(),
+		Write:      &WriteSchemaResponse{MaxRows: e.writes.maxRows, MaxPairs: e.writes.maxPairs},
+		Unique:     e.uniqueResponses(),
 	}
 	if e.sort != nil {
 		resp.Sort = sortSchemaToResponse(e.sort)
@@ -1067,12 +948,9 @@ func valueSchemaToResponse(p *patch.PathSchema) ValueSchemaResponse {
 // resource whose server fills every column still refuses those a
 // response carries.
 func (e registryEntry) createBody() *BodySchemaResponse {
-	if e.create == nil {
-		return nil
-	}
 	body := &BodySchemaResponse{Fields: map[string]*BodyFieldResponse{}, MaxRelationValues: e.create.MaxRelationValues}
 	tagged := func(_ string, p *patch.PathSchema) bool { return p.Required }
-	written := bodySchemaToResponse(e.create, e.constantDefaults(), tagged)
+	written := bodySchemaToResponse(e.create, e.writes.defaults, tagged)
 	if written != nil {
 		body = written
 	}
@@ -1097,23 +975,16 @@ func (e registryEntry) createBody() *BodySchemaResponse {
 // writes nor holds a member: a resource that writes no member still holds
 // those a response carries, which a replace compares.
 func (e registryEntry) replaceBody() *ReplaceSchemaResponse {
-	if e.patch == nil {
-		return nil
-	}
 	carried := memberColumns(e.mask)
-	var defaulted map[string]bool
-	if e.writes != nil {
-		defaulted = e.writes.defaultedColumns
-	}
 	required := func(member string, p *patch.PathSchema) bool {
 		_, responds := carried[member]
-		requires := replaceRequires(p, responds, defaulted[p.SQLColumn])
+		requires := replaceRequires(p, responds, e.writes.defaultedColumns[p.SQLColumn])
 		return requires
 	}
 	replace := &ReplaceSchemaResponse{
 		BodySchemaResponse: BodySchemaResponse{Fields: map[string]*BodyFieldResponse{}, MaxRelationValues: e.patch.MaxRelationValues},
 	}
-	body := bodySchemaToResponse(e.patch, e.constantDefaults(), required)
+	body := bodySchemaToResponse(e.patch, e.writes.defaults, required)
 	if body != nil {
 		replace.BodySchemaResponse = *body
 	}
@@ -1137,21 +1008,9 @@ func (e registryEntry) replaceBody() *ReplaceSchemaResponse {
 	return replace
 }
 
-// constantDefaults are the constant defaults of a registered resource, by
-// member; nil for a schema registered without one.
-func (e registryEntry) constantDefaults() map[string]json.RawMessage {
-	if e.writes == nil {
-		return nil
-	}
-	return e.writes.defaults
-}
-
 // writesMember reports whether a body s validates writes member: a path of
 // the member alone that a body writes (writesWhole).
 func writesMember(s *patch.PatchSchema, member string) bool {
-	if s == nil {
-		return false
-	}
 	p, inSchema := s.Path(core.FormatPointer(member))
 	writes := inSchema && writesWhole(p)
 	return writes
@@ -1174,9 +1033,6 @@ func unwrittenMembers(s *patch.PatchSchema) map[string]bool {
 // writes: its paths of one member, each with its constant default from
 // defaults and required as required reports. Nil when s has none.
 func bodySchemaToResponse(s *patch.PatchSchema, defaults map[string]json.RawMessage, required func(member string, p *patch.PathSchema) bool) *BodySchemaResponse {
-	if s == nil {
-		return nil
-	}
 	fields := map[string]*BodyFieldResponse{}
 	for key, p := range s.Paths() {
 		member, ok := pathMember(key)
@@ -1216,7 +1072,7 @@ type bodyWrites struct {
 }
 
 // newBodyWrites reads which verbs take what from patchSchema and
-// createSchema, either of which may be nil.
+// createSchema.
 func newBodyWrites(patchSchema, createSchema *patch.PatchSchema) bodyWrites {
 	w := bodyWrites{columns: map[string][]Operation{}, relations: map[string][]Operation{}}
 	w.add(createSchema, []Operation{OperationCreate})
@@ -1228,9 +1084,6 @@ func newBodyWrites(patchSchema, createSchema *patch.PatchSchema) bodyWrites {
 // before: those of ops a body is, OperationCreate and OperationReplace, only
 // for a path a body writes (writesWhole).
 func (w bodyWrites) add(s *patch.PatchSchema, ops []Operation) {
-	if s == nil {
-		return
-	}
 	for key, p := range s.Paths() {
 		member, ok := pathMember(key)
 		if !ok {

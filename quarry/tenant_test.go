@@ -625,8 +625,7 @@ func TestDefine_RefusesGlobalWithTenantColumn(t *testing.T) {
 	assert.ErrorContains(t, err, `quarry: devices: Global and TenantColumn("tenant_id") exclude each other`)
 }
 
-// The schema document says whose rows a resource holds; a type registered
-// without a resource says nothing of it.
+// The schema document says whose rows a resource holds.
 func TestSchema_StatesTheTenancy(t *testing.T) {
 	tests := []struct {
 		name string
@@ -642,13 +641,6 @@ func TestSchema_StatesTheTenancy(t *testing.T) {
 			assert.Equal(t, tt.want, tt.doc.Tenancy)
 		})
 	}
-	reg := quarry.NewSchemaRegistry()
-	require.NoError(t, quarry.Register[quarrytest.UntenantedDevice](reg))
-	names := reg.ResourceNames()
-	require.Len(t, names, 1)
-	doc := reg.SchemaFor(names[0])
-	require.NotNil(t, doc)
-	assert.Empty(t, doc.Tenancy, "a type registered without a resource")
 }
 
 // unboundDevice is a device whose resource declares neither TenantColumn

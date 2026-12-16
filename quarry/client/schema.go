@@ -39,24 +39,21 @@ type Schema struct {
 	// If-None-Match: "<revision>" is answered 304 while it holds.
 	Revision string `json:"revision"`
 	// Key are the key columns, in key order: an item path has a segment per
-	// column (ItemPath). Absent for a schema registered without a key.
+	// column (ItemPath).
 	Key []string `json:"key,omitempty"`
 	// Operations are the verbs the server serves for the resource ("list",
 	// "facets", "get", "create", "replace", "update", "delete",
-	// "restore"): offer only those. Absent for a schema the server
-	// registered without a resource, and for a resource that serves none.
+	// "restore"): offer only those. Absent for a resource that serves none.
 	Operations []string `json:"operations,omitempty"`
 	// KeySource is where a created row's key comes from: "client" (the
 	// create body names it), "generated" (the server makes it),
 	// "client_or_generated" (the create body names it, or the server makes
 	// it for a body that names none, so the create section marks the key
-	// members optional) or "database". Absent for a schema the server
-	// registered without a resource.
+	// members optional) or "database".
 	KeySource string `json:"key_source,omitempty"`
 	// Tenancy is whose rows the resource holds: "tenant" (a request reaches
 	// its scope's tenant's rows alone), "global" (every row) or "none" (the
-	// server refuses a tenant-scoped request, E2122). Absent for a schema
-	// the server registered without a resource.
+	// server refuses a tenant-scoped request, E2122).
 	Tenancy string        `json:"tenancy,omitempty"`
 	Filter  *FilterSchema `json:"filter,omitempty"`
 	Patch   *PatchSchema  `json:"patch,omitempty"`
@@ -69,15 +66,10 @@ type Schema struct {
 	Sort    *SortSchema    `json:"sort,omitempty"`
 	Search  *SearchSchema  `json:"search,omitempty"`
 	// Mask is what a list's field mask (ListParams.Fields) may name.
-	// Absent for a schema the server registered without a resource, whose
-	// mask it does not know.
 	Mask *MaskSchema `json:"mask,omitempty"`
-	// List is a list's page bounds. Absent for a schema the server
-	// registered without a resource, whose lists it does not bound.
+	// List is a list's page bounds.
 	List *ListSchema `json:"list,omitempty"`
-	// Write is the bounds of a multi-row write. Absent for a schema the
-	// server registered without a resource, whose writes it does not
-	// bound.
+	// Write is the bounds of a multi-row write.
 	Write *WriteSchema `json:"write,omitempty"`
 	// Unique are the unique constraints the resource declares, in
 	// declaration order: the conflict targets a create may name

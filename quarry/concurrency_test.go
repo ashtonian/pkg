@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
-	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/providertest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
@@ -33,8 +32,8 @@ type filterBudgetDocument struct {
 // Registrations under new names run beside snapshots of a registered one,
 // and what a snapshot's reader changes stays in the snapshot.
 func TestSchemaRegistryConcurrentSnapshots(t *testing.T) {
-	r := quarry.NewSchemaRegistry(core.WithSQLTableName("items"))
-	quarry.MustRegister[registrySnapshotEntity](r)
+	r := quarry.NewSchemaRegistry()
+	require.NoError(t, quarry.RegisterResource(r, quarry.MustNew[registrySnapshotEntity](onPostgres, "items")))
 	var workers sync.WaitGroup
 	for w := range 8 {
 		workers.Go(func() {

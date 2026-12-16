@@ -216,7 +216,7 @@ Quarry writes some columns itself, and `Define` refuses a writability word on an
 
 ### Tenancy
 
-A resource declares whose rows it holds, and so what a scope's tenant (`Scope.Tenant`) does to them. The schema document names the declaration as `tenancy` (`quarry.Tenancy`), absent for a type registered without a resource:
+A resource declares whose rows it holds, and so what a scope's tenant (`Scope.Tenant`) does to them. The schema document names the declaration as `tenancy` (`quarry.Tenancy`):
 
 | Declaration | `tenancy` | A scope naming a tenant | A scope naming none |
 |---|---|---|---|
@@ -450,13 +450,13 @@ Request documents (JSON filters, JSON Patch and merge patch bodies) decode with 
 
 ## Schema discovery
 
-`quarry.NewSchemaRegistry` holds the schemas discovery serves, one entry per name. Register each `Resource` with `quarry.RegisterResource(registry, resource)` or `quarry.MustRegisterResource`: its filter schema (relations included), patch, sort and search schemas, under its table. `quarry.Register[T](registry)` or `quarry.MustRegister[T]` generate schemas for a type no `Resource` serves, with the registry's generator options; they never mirror a resource, which has its own relations, read set, computed columns and options. A name is registered once: a second registration under it, such as a second resource over the same table, is `quarry.ErrRegistered` and leaves the first in place, and a `WithPaths` view is not registered. `SchemaFor(name)` returns an independent snapshot of discovery metadata; `FilterSchema`, `PatchSchema`, `SortSchema` and `SearchSchema` return copies of one name's schemas; `ResourceNames` lists registrations. The registry does not execute queries or install your resource handlers.
+`quarry.NewSchemaRegistry` holds the schemas discovery serves, one entry per name. Register each `Resource` with `quarry.RegisterResource(registry, resource)`: its filter schema (relations included), patch, sort and search schemas, under its table; `quarry.RegisterResources` registers every resource a model bound. A name is registered once: a second registration under it, such as a second resource over the same table, is `quarry.ErrRegistered` and leaves the first in place, and a `WithPaths` view is not registered. `SchemaFor(name)` returns an independent snapshot of discovery metadata; `FilterSchema`, `PatchSchema`, `SortSchema` and `SearchSchema` return copies of one name's schemas; `ResourceNames` lists registrations. The registry does not execute queries or install your resource handlers.
 
 Every document carries a `revision`: the first 128 bits of the SHA-256 of its JSON with the revision empty, in hex. A document's `resource` and `revision` are its identity, the key a client caches it by; the same schemas give the same revision on every replica that runs the same code, and any change to what the document says changes it.
 
 The registry builds, hashes and encodes each document once, on its first request: nothing changes a resource's schemas once it is bound. `EncodedSchemaForContext(ctx, name)` returns that encoding, a read-only `EncodedSchema` with its `Revision`, its `ETag` (the revision quoted) and its JSON (`Len`, `WriteTo`); it is what the schema routes write, so a discovery request costs the view function and one write. `SchemaFor` and `SchemaForContext` build a document of the caller's own on each call and take its revision from the cache. The cache holds one document per resource or view the application holds, so its size is bounded by them, never by requests.
 
-A resource whose grammar differs per request, such as a tenant's declared custom fields ([per-request paths](queries.md#json-paths)), is registered with `quarry.RegisterResourceViews(registry, resource, view)` (or `MustRegisterResourceViews`), where `view func(context.Context) (*Resource[T], error)` returns the view a request sees: the resource itself, or one of its `WithPaths` views. `SchemaForContext(ctx, name)` is the document a request with `ctx` sees, the one the schema routes serve; `SchemaFor(name)` stays the resource's own. Serve the resource's routes with the same function (`exchange.WithViews`), so each request is parsed and run with the view its schema document describes, and discovery and parsing name the same fields:
+A resource whose grammar differs per request, such as a tenant's declared custom fields ([per-request paths](queries.md#json-paths)), is registered with `quarry.RegisterResourceViews(registry, resource, view)`, where `view func(context.Context) (*Resource[T], error)` returns the view a request sees: the resource itself, or one of its `WithPaths` views. `SchemaForContext(ctx, name)` is the document a request with `ctx` sees, the one the schema routes serve; `SchemaFor(name)` stays the resource's own. Serve the resource's routes with the same function (`exchange.WithViews`), so each request is parsed and run with the view its schema document describes, and discovery and parsing name the same fields:
 
 ```go
 func tenantView(ctx context.Context) (*quarry.Resource[Item], error) {
@@ -467,7 +467,8 @@ func tenantView(ctx context.Context) (*quarry.Resource[Item], error) {
 	return items.WithPaths(paths...)
 }
 
-quarry.MustRegisterResourceViews(registry, items, tenantView)
+err := quarry.RegisterResourceViews(registry, items, tenantView)
+// …
 schemas, err := exchange.SchemaRoutes(registry)
 // …
 routes, err := exchange.Routes(items, scopeOf, exchange.WithViews(tenantView))

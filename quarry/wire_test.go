@@ -184,7 +184,7 @@ func TestWireStringApply(t *testing.T) {
 
 func TestWireStringSchemaDocument(t *testing.T) {
 	reg := quarry.NewSchemaRegistry()
-	require.NoError(t, quarry.Register[quotedItem](reg))
+	require.NoError(t, quarry.RegisterResource(reg, quotedItems(t)))
 	doc := reg.SchemaFor("quoted_items")
 	require.NotNil(t, doc)
 	for name, want := range map[string]string{"id": "string", "big": "string", "ratio": "string", "on": "string", "opt": "string", "count": ""} {

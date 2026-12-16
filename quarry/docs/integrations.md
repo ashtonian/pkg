@@ -174,7 +174,7 @@ q, err := client.ListParams[Product]{
 }.Values()
 ```
 
-A handle builds conditions of its row, `client.Cond[Product]`; a relation's `Some` and `None` take conditions of its target's row (`Tag`), and an array's take conditions on its element. quarry's root package names the same types through type aliases (`quarry.Cond`, `quarry.Field`, `quarry.And` and the rest), so server code that builds a condition builds the value the Go client sends; a to-many relation's handle and a JSON Patch operation keep their `client` names there (`client.Relation`, `client.Operation`), since `quarry.Relation` is a declared relation and `quarry.Operation` a request's kind.
+A handle builds conditions of its row, `client.Cond[Product]`; a relation's `Some` and `None` take conditions of its target's row (`Tag`), and an array's take conditions on its element. Server code builds its conditions with the same types, such as those `Resource.Query` takes, so it builds the value the Go client sends.
 
 Patches are a struct of `client.Nullable` members with the `omitzero` option (a merge patch), or a `[]client.Operation` (a JSON Patch, which also adds and removes relation members). The client sends only what the grammar can express and leaves every other check to the server; its tests hold it to the same filter and patch corpora as the TypeScript SDK.
 

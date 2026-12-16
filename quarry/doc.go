@@ -42,11 +42,11 @@
 //
 // SchemaRegistry holds each registered resource's schema document, which
 // exchange.SchemaRoutes serve for frontend auto-generation of filter
-// sidebars, search UIs, and edit forms. A name is registered once;
-// Register[T] generates schemas for a type no Resource serves:
+// sidebars, search UIs, and edit forms. A name is registered once:
 //
 //	reg := quarry.NewSchemaRegistry()
-//	quarry.MustRegisterResource(reg, products)
+//	err := quarry.RegisterResource(reg, products)
+//	// …
 //	routes, err := exchange.SchemaRoutes(reg)
 //	// …
 //	binding, err := quarryhttp.New(quarryhttp.WithReporter(func(r *http.Request, err error) {

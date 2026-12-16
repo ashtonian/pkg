@@ -102,7 +102,7 @@ The value types are the caller's: an operand is encoded with encoding/json and i
 
 An element condition names no field: `tags.Some(client.Or(tag.Like("a%"), tag.Eq("b")))`, with `tag := tags.Element()`, encodes `{"tags":{"$some":{"$or":[{"$like":"a%"},{"$eq":"b"}]}}}`. Its row type is `ArrayElement[E]`, which only its array's `Some` and `None` take, so an element condition at the top of a filter, beside a field's or inside a relation, and a field's condition inside an array's `Some`, do not compile. The empty filter is any element: `tags.Some(client.Cond[client.ArrayElement[string]]{})`.
 
-quarry's root package names the same types (`quarry.Cond`, `quarry.Field` and the rest, through type aliases), so a condition server code builds is the value this client sends. A to-many relation's handle and a JSON Patch operation are reached as `client.Relation` and `client.Operation` there, since quarry's `Relation` and `Operation` are its own.
+Server code builds its conditions and sorts with these types too (`quarry.Resource.Query`), so a condition it builds is the value this client sends.
 
 A relative `Moment` is sent as the server's token (`now-1d`) and resolved by the server's clock, so the client's clock never skews it.
 
