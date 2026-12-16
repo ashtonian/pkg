@@ -48,6 +48,17 @@ func TestMsgpackCodec(t *testing.T) {
 	}
 }
 
+// The native package tests its bounds; this fails if NativeCodec stops using
+// them.
+func TestNativeCodecRefusesAFalseLength(t *testing.T) {
+	data := []byte{0xdf, 0x00, 0x20, 0x00, 0x00}
+	err := NativeCodec.Decode(data, new(any))
+	text := fmt.Sprint(err)
+	if text != "msgpack: map of length 2097152 at byte 0: at least 4194304 more bytes are due and 0 remain: unexpected EOF" {
+		t.Fatalf("error %v", err)
+	}
+}
+
 // A nil MessagePack value is the JSON data model's null: Do leaves a pointer
 // nil, as DecodeResponse does, and a zero-valued map still yields a non-nil
 // pointer. Both codecs follow it.

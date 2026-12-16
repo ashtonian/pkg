@@ -9,7 +9,7 @@ Optional codec implementations for `httpx`. Each codec lives in its own Go modul
 | `httpx/codec/msgpack` | MessagePack | `github.com/vmihailenco/msgpack/v5` |
 | `httpx/codec/proto` | Protocol Buffers | `google.golang.org/protobuf` |
 
-Each subpackage has its own `go.mod` and README — see the individual READMEs for usage and import paths.
+Each subpackage has its own `go.mod` and README — see the individual READMEs for usage and import paths. To decode native MessagePack without registering a codec, import [`httpx/codec/msgpack/native`](msgpack/README.md#which-package-to-import).
 
 ## References
 

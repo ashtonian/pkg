@@ -1,6 +1,6 @@
 //go:build unit
 
-package msgpack
+package native
 
 import (
 	"bytes"
@@ -17,14 +17,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ashtonian/pkg/httpx"
+	"github.com/ashtonian/pkg/httpx/codec/msgpack/internal/limit"
 	"github.com/vmihailenco/msgpack/v5"
 )
 
-type nativeTree struct {
-	Name     string                 `msgpack:"name"`
-	Children []nativeTree           `msgpack:"children"`
-	Named    map[string]*nativeTree `msgpack:"named"`
+type tree struct {
+	Name     string           `msgpack:"name"`
+	Children []tree           `msgpack:"children"`
+	Named    map[string]*tree `msgpack:"named"`
 }
 
 // pair writes two values in a row without a container, as the library lets a
@@ -71,9 +71,9 @@ func inUnknownField(value []byte) []byte {
 
 // A stack overflow ends the process, so each document is decoded in a child
 // running this same test.
-func TestNativeDecodeRefusesDeepNesting(t *testing.T) {
+func TestUnmarshalRefusesDeepNesting(t *testing.T) {
 	const childCase = "MSGPACK_NATIVE_NESTING_CASE"
-	size := int(httpx.DefaultMaxResponseBytes)
+	const size = 10 << 20 // what httpx reads of a response by default
 	arrays := bytes.Repeat([]byte{0x91}, size-16)
 	tests := []struct {
 		name   string
@@ -81,19 +81,19 @@ func TestNativeDecodeRefusesDeepNesting(t *testing.T) {
 		target any
 	}{
 		{"arrays into any", arrays, new(any)},
-		{"arrays into a struct's unknown field", inUnknownField(arrays), &nativeTree{}},
+		{"arrays into a struct's unknown field", inUnknownField(arrays), &tree{}},
 		{"arrays into a raw message", arrays, &msgpack.RawMessage{}},
 		{"maps into any", bytes.Repeat([]byte{0x81, 0xa0}, size/2), new(any)},
-		{"maps as map keys", inUnknownField(bytes.Repeat([]byte{0x81}, size-16)), &nativeTree{}},
-		{"a recursive type", bytes.Repeat([]byte("\x81\xa8children\x91"), size/11), &nativeTree{}},
+		{"maps as map keys", inUnknownField(bytes.Repeat([]byte{0x81}, size-16)), &tree{}},
+		{"a recursive type", bytes.Repeat([]byte("\x81\xa8children\x91"), size/11), &tree{}},
 		{"arrays in an extension read as a map", extension32(inUnknownField(arrays)), &map[string]any{}},
-		{"extensions read as maps", bytes.Repeat([]byte{0x81, 0xa5, 'n', 'a', 'm', 'e', 'd', 0xd4, 5, 0x81, 0xa0}, size/11), &nativeTree{}},
+		{"extensions read as maps", bytes.Repeat([]byte{0x81, 0xa5, 'n', 'a', 'm', 'e', 'd', 0xd4, 5, 0x81, 0xa0}, size/11), &tree{}},
 	}
 	running := os.Getenv(childCase)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			if running == tt.name {
-				err := NativeCodec.Decode(tt.data, tt.target)
+				err := Unmarshal(tt.data, tt.target)
 				refused := strings.Contains(fmt.Sprint(err), "nesting exceeds 10000")
 				if !refused {
 					t.Fatalf("error %v", err)
@@ -103,7 +103,7 @@ func TestNativeDecodeRefusesDeepNesting(t *testing.T) {
 			if running != "" {
 				t.Skip("another case's child")
 			}
-			child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestNativeDecodeRefusesDeepNesting$")
+			child := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestUnmarshalRefusesDeepNesting$")
 			child.Env = append(os.Environ(), childCase+"="+tt.name)
 			output, err := child.CombinedOutput()
 			if err != nil {
@@ -113,16 +113,16 @@ func TestNativeDecodeRefusesDeepNesting(t *testing.T) {
 	}
 }
 
-func TestNativeDecodeNestingLimit(t *testing.T) {
+func TestUnmarshalNestingLimit(t *testing.T) {
 	nested := func(depth int) []byte {
 		data := append(bytes.Repeat([]byte{0x91}, depth-1), 0x90)
 		return data
 	}
-	err := NativeCodec.Decode(nested(maxJSONDepth), new(any))
+	err := Unmarshal(nested(limit.MaxDepth), new(any))
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = NativeCodec.Decode(nested(maxJSONDepth+1), new(any))
+	err = Unmarshal(nested(limit.MaxDepth+1), new(any))
 	text := fmt.Sprint(err)
 	if text != "msgpack: array at byte 10000: nesting exceeds 10000" {
 		t.Fatalf("error %v", err)
@@ -131,7 +131,7 @@ func TestNativeDecodeNestingLimit(t *testing.T) {
 
 // Without the bounds the library allocates what these lengths claim, so they
 // stay small enough for a failing run to survive.
-func TestNativeDecodeRefusesFalseLengths(t *testing.T) {
+func TestUnmarshalRefusesFalseLengths(t *testing.T) {
 	headers := []struct {
 		name string
 		data []byte
@@ -156,14 +156,14 @@ func TestNativeDecodeRefusesFalseLengths(t *testing.T) {
 	}
 	for _, header := range headers {
 		kind := strings.Fields(strings.TrimPrefix(header.name, "fixed "))[0]
-		targets := []any{new(any), new([]any), new([]string), new(map[string]any), new(map[string]string), new(map[int]int), new(string), new([]byte), new(time.Time), new(msgpack.RawMessage), &nativeTree{}}
+		targets := []any{new(any), new([]any), new([]string), new(map[string]any), new(map[string]string), new(map[int]int), new(string), new([]byte), new(time.Time), new(msgpack.RawMessage), &tree{}}
 		for _, target := range targets {
 			t.Run(fmt.Sprintf("%s into %T", header.name, target), func(t *testing.T) {
 				checkRefusedLength(t, header.data, target, kind+" of length ", 0)
 			})
 		}
 		t.Run(header.name+" in an unknown field", func(t *testing.T) {
-			checkRefusedLength(t, inUnknownField(header.data), &nativeTree{}, kind+" of length ", 3)
+			checkRefusedLength(t, inUnknownField(header.data), &tree{}, kind+" of length ", 3)
 		})
 	}
 
@@ -188,10 +188,10 @@ func TestNativeDecodeRefusesFalseLengths(t *testing.T) {
 
 // The largest claims go no further than the reader: a decoder that believed
 // them would exhaust the machine running the test.
-func TestNativeReaderRefusesLargestLengths(t *testing.T) {
+func TestReaderRefusesLargestLengths(t *testing.T) {
 	for _, code := range []byte{0xdb, 0xc6, 0xc9, 0xdd, 0xdf} {
 		data := []byte{code, 0xff, 0xff, 0xff, 0xff, 5}
-		reader := &nativeReader{data: data, body: -1}
+		reader := &boundedReader{data: data, body: -1}
 		reader.Reset(data)
 		_, err := reader.ReadByte()
 		refused := strings.Contains(fmt.Sprint(err), " of length 4294967295 at byte 0: ")
@@ -209,7 +209,7 @@ func checkRefusedLength(t *testing.T, data []byte, target any, what string, at i
 	t.Helper()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	err := NativeCodec.Decode(data, target)
+	err := Unmarshal(data, target)
 	runtime.ReadMemStats(&after)
 	text := fmt.Sprint(err)
 	place := fmt.Sprintf(" at byte %d: ", at)
@@ -224,8 +224,8 @@ func checkRefusedLength(t *testing.T, data []byte, target any, what string, at i
 }
 
 // Whatever the library makes of a document that breaks neither bound, the
-// codec makes the same of it, so a caller can swap one for the other.
-func TestNativeDecodeMatchesLibrary(t *testing.T) {
+// Unmarshal makes the same of it, so a caller can swap one for the other.
+func TestUnmarshalMatchesLibrary(t *testing.T) {
 	msgpack.RegisterExt(42, (*opaque)(nil))
 	t.Cleanup(func() { msgpack.UnregisterExt(42) })
 
@@ -244,7 +244,7 @@ func TestNativeDecodeMatchesLibrary(t *testing.T) {
 		Ext   *opaque
 		Pairs []pair
 		Any   any
-		Tree  *nativeTree
+		Tree  *tree
 	}
 	var names []interned
 	for range 2 {
@@ -254,9 +254,9 @@ func TestNativeDecodeMatchesLibrary(t *testing.T) {
 	}
 	// Payloads that would break both bounds if they were read as values.
 	falseLength := &opaque{[]byte{0xdf, 0x00, 0x20, 0x00, 0x00}}
-	deep := &opaque{bytes.Repeat([]byte{0x81}, 2*maxJSONDepth)}
-	manyExtensions := make([]*opaque, 2*maxJSONDepth)
-	manyPairs := make([][]pair, 2*maxJSONDepth)
+	deep := &opaque{bytes.Repeat([]byte{0x81}, 2*limit.MaxDepth)}
+	manyExtensions := make([]*opaque, 2*limit.MaxDepth)
+	manyPairs := make([][]pair, 2*limit.MaxDepth)
 	for i := range manyExtensions {
 		manyExtensions[i] = &opaque{[]byte{}}
 		manyPairs[i] = []pair{{"a", i}, {"b", i}}
@@ -287,18 +287,18 @@ func TestNativeDecodeMatchesLibrary(t *testing.T) {
 			"extension": falseLength, "list": []any{1, "two", []any{}, map[string]any{}},
 			"map": map[string]any{"nested": map[string]any{"deeper": []any{nil, false}}},
 		}, true},
-		{"everything", everything{at, []byte{0xdd, 0xff}, 1.5, msgpack.RawMessage{0x92, 1, 0x81, 1, 2}, falseLength, []pair{{"a", 1}}, map[string]any{"list": []any{1, "two", nil}}, &nativeTree{Name: "root", Children: []nativeTree{{Name: "leaf"}}, Named: map[string]*nativeTree{"x": {Name: "y"}}}}, false},
+		{"everything", everything{at, []byte{0xdd, 0xff}, 1.5, msgpack.RawMessage{0x92, 1, 0x81, 1, 2}, falseLength, []pair{{"a", 1}}, map[string]any{"list": []any{1, "two", nil}}, &tree{Name: "root", Children: []tree{{Name: "leaf"}}, Named: map[string]*tree{"x": {Name: "y"}}}}, false},
 	}
 	for _, tt := range encoded {
 		t.Run(tt.name, func(t *testing.T) {
-			data, err := NativeCodec.Encode(tt.value)
+			data, err := Marshal(tt.value)
 			if err != nil {
 				t.Fatal(err)
 			}
 			checkSameAsLibrary(t, data, reflect.TypeOf(tt.value), true)
 			checkSameAsLibrary(t, data, reflect.TypeFor[any](), tt.intoAny)
 			checkSameAsLibrary(t, data, reflect.TypeFor[msgpack.RawMessage](), true)
-			checkSameAsLibrary(t, inUnknownField(data), reflect.TypeFor[nativeTree](), true)
+			checkSameAsLibrary(t, inUnknownField(data), reflect.TypeFor[tree](), true)
 		})
 	}
 
@@ -312,7 +312,7 @@ func TestNativeDecodeMatchesLibrary(t *testing.T) {
 		{"struct as an array", []byte{0x92, 1, 0x91, 0xa1, 'x'}, reflect.TypeFor[arrayEncoded](), true},
 		{"map in an extension", []byte{0xc7, 4, 5, 0x81, 0xa1, 'a', 1}, reflect.TypeFor[map[string]any](), true},
 		{"maps in extensions in a map", []byte{0x82, 0xa1, 'a', 0xd6, 5, 0x81, 0xa1, 'b', 1, 0xa1, 'c', 0xd6, 5, 0x81, 0xa1, 'd', 2}, reflect.TypeFor[map[string]map[string]int](), true},
-		{"unknown extension skipped", inUnknownField([]byte{0xc7, 5, 5, 0xdd, 0x00, 0x20, 0x00, 0x00}), reflect.TypeFor[nativeTree](), true},
+		{"unknown extension skipped", inUnknownField([]byte{0xc7, 5, 5, 0xdd, 0x00, 0x20, 0x00, 0x00}), reflect.TypeFor[tree](), true},
 		{"bytes after the value", []byte{1, 0xdd, 0x00, 0x20, 0x00, 0x00}, reflect.TypeFor[any](), true},
 		{"unknown extension", []byte{0xd4, 5, 0}, reflect.TypeFor[any](), false},
 		{"unused code", []byte{0xc1}, reflect.TypeFor[any](), false},
@@ -334,7 +334,7 @@ func checkSameAsLibrary(t *testing.T, data []byte, target reflect.Type, ok bool)
 	want := reflect.New(target)
 	wantErr := msgpack.Unmarshal(data, want.Interface())
 	got := reflect.New(target)
-	err := NativeCodec.Decode(data, got.Interface())
+	err := Unmarshal(data, got.Interface())
 	if ok && err != nil {
 		t.Errorf("into %v: %v", target, err)
 	}
@@ -356,14 +356,14 @@ func (f *faulty) DecodeMsgpack(dec *msgpack.Decoder) error {
 	return nil
 }
 
-func TestNativeDecodeReturnsPanics(t *testing.T) {
+func TestUnmarshalReturnsPanics(t *testing.T) {
 	type event struct {
 		At time.Time `msgpack:"at"`
 	}
 	nilTime := []byte{0x81, 0xa2, 'a', 't', 0xc0}
-	err := NativeCodec.Decode(nilTime, &event{})
+	err := Unmarshal(nilTime, &event{})
 	text := fmt.Sprint(err)
-	if text != "msgpack: the decoder panicked decoding into *msgpack.event: reflect: call of reflect.Value.IsNil on struct Value" {
+	if text != "msgpack: the decoder panicked decoding into *native.event: reflect: call of reflect.Value.IsNil on struct Value" {
 		t.Errorf("nil for a time: error %v", err)
 	}
 
@@ -372,9 +372,9 @@ func TestNativeDecodeReturnsPanics(t *testing.T) {
 		used = dec
 		panic("index 7 is missing")
 	}}
-	err = NativeCodec.Decode([]byte{1}, target)
+	err = Unmarshal([]byte{1}, target)
 	text = fmt.Sprint(err)
-	if text != "msgpack: the decoder panicked decoding into *msgpack.faulty: index 7 is missing" {
+	if text != "msgpack: the decoder panicked decoding into *native.faulty: index 7 is missing" {
 		t.Errorf("a type's own panic: error %v", err)
 	}
 	pooled := msgpack.GetDecoder()
@@ -383,12 +383,12 @@ func TestNativeDecodeReturnsPanics(t *testing.T) {
 	}
 }
 
-func TestNativeDecodeLetsGoexitThrough(t *testing.T) {
+func TestUnmarshalLetsGoexitThrough(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		target := &faulty{func(*msgpack.Decoder) { runtime.Goexit() }}
-		err := NativeCodec.Decode([]byte{1}, target)
+		err := Unmarshal([]byte{1}, target)
 		t.Errorf("the goroutine carried on, with error %v", err)
 	}()
 	<-done
