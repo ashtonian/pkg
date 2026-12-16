@@ -28,7 +28,9 @@ var Codec httpx.Codec = jsonCodec{}
 
 // NativeCodec uses msgpack tags, binary values, timestamp extensions and
 // MessagePack marshal methods. It does not honor json:"-". It is not
-// registered automatically; use it only with a matching native peer.
+// registered automatically; use it only with a matching native peer. Decode
+// refuses documents nested deeper than 10,000 levels and lengths beyond the
+// end of the data, and returns an error if the decoder panics.
 var NativeCodec httpx.Codec = nativeCodec{}
 
 type nativeCodec struct{}
@@ -39,6 +41,6 @@ func (nativeCodec) Encode(v any) ([]byte, error) {
 	return data, err
 }
 func (nativeCodec) Decode(data []byte, v any) error {
-	err := msgpack.Unmarshal(data, v)
+	err := decodeNative(data, v)
 	return err
 }

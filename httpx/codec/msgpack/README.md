@@ -138,12 +138,31 @@ string forms; native extension callbacks are not invoked by the default codec.
 Encoding and decoding materialize a JSON document and intermediate values.
 They buffer complete representations and are not streaming operations.
 `NativeCodec` delegates directly to the native library and supports its tags,
-binary/time values and custom extensions without JSON transcoding.
+binary/time values and custom extensions without JSON transcoding. Its Decode
+hands the library one value header at a time and refuses two kinds of document
+before the library acts on them:
+
+- Arrays and maps nested deeper than 10,000 levels, the default codec's bound.
+  The library recurses on nesting, and a Go stack overflow ends the process.
+- An array, map, string, binary value or extension longer than the rest of the
+  document. The lengths of nested arrays and maps count together, each value
+  as at least one byte. The library allocates what a length claims, and for a
+  map it also writes to that memory: five bytes claiming 5 million entries
+  took 350 MB of real memory. A body size limit does not help against that.
+
+Every other document decodes as `msgpack.Unmarshal` decodes it, to the same
+values and errors, so `NativeCodec.Decode` can replace it. Bytes after the first
+value are ignored, as they are there. Where `msgpack.Unmarshal` panics, Decode
+returns an error. A refusal can leave the target partly filled, as any decoding
+error of the library does.
+
+`NativeCodec.Encode` does not detect a value that contains itself: the library
+recurses until the stack overflows, which ends the process.
 
 ## API / Interfaces
 
 - `Codec httpx.Codec` — JSON-model `Encode`, `Decode` and `ContentType`.
-- `NativeCodec httpx.Codec` — native `msgpack.Marshal` / `msgpack.Unmarshal` and the same content type.
+- `NativeCodec httpx.Codec` — native `msgpack.Marshal` / `msgpack.Unmarshal` with bounds on what it decodes, and the same content type.
 - Importing the package calls `httpx.RegisterCodec(Codec)`.
 
 ## Build / Run / Test
@@ -167,6 +186,24 @@ unsupported values, inspect the representation under the application's
 privacy policy. For `ErrResponseTooLarge`, deliberately change the typed
 helper's bound or use a streaming protocol.
 
+`NativeCodec` names the value it refused and its byte offset:
+
+- `msgpack: map of length 5000000 at byte 0: at least 10000000 more bytes are
+  due and 0 remain: unexpected EOF`: the body was cut short, isn't
+  MessagePack, or is hostile. Compare its size with what the sender wrote.
+  The error matches `io.ErrUnexpectedEOF`. Code that passes the same bodies to
+  `msgpack.Unmarshal` itself has no such bound: a few bytes there can exhaust
+  memory whatever `httpx.WithMaxResponseBytes` allows.
+- `msgpack: array at byte 10000: nesting exceeds 10000`: the sender nests
+  without end, or the body is hostile. Check the sender for a structure that
+  contains itself.
+- `msgpack: the decoder panicked decoding into *api.Event: reflect: call of
+  reflect.Value.IsNil on struct Value`: the body holds a nil for a `time.Time`
+  field, on which the library panics. Have the sender leave the field out, or
+  receive a `*time.Time`. Any other value after the type comes from a bug in the
+  library or in a type's own decode method: the error names the target, so
+  decode the same body into it in a test to get the stack trace.
+
 Typed helpers decode successful representations by content type. Check
 `resp.StatusCode` and close every non-nil response body, including after a
 decode error; see [body ownership](../../docs/requests.md#optional-typed-calls).
@@ -179,6 +216,17 @@ The default follows JSON's field visibility and custom marshaler contract.
 sharing API structs with a native protocol. Apply response-size limits before
 decoding untrusted bodies; direct codec calls impose no separate byte limit.
 
+`NativeCodec`'s bounds cover what the library decodes. They do not cover:
+
+- a type's own `DecodeMsgpack`, `UnmarshalMsgpack` or extension decoder that
+  recurses by itself or calls `msgpack.Unmarshal` on its payload;
+- a map type whose values are that same type, such as
+  `type Tree map[string]Tree`, where extensions can hide nesting. Don't decode
+  untrusted documents into one;
+- the size of the target's elements. A one-byte value can fill a whole struct
+  in a slice, so the response-size limit still decides how much memory a valid
+  document takes.
+
 ## External Dependencies
 
 - `github.com/ashtonian/pkg/httpx` — codec interface, registration and typed helpers, required at a published version; the repository workspace supplies local source during development.
@@ -190,6 +238,7 @@ decoding untrusted bodies; direct codec calls impose no separate byte limit.
 |---|---|
 | `msgpack.go` | `Codec`, `NativeCodec` and default registration |
 | `jsonmodel.go` | JSON-model transcoding and wire validation |
+| `native_bounds.go` | `NativeCodec`'s nesting and length bounds |
 
 ## References
 
