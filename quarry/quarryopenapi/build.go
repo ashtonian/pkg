@@ -411,6 +411,14 @@ func (b *builder) add(at, method string, op *Operation) error {
 		item = &PathItem{}
 		b.doc.Paths[at] = item
 	}
+	if method == "QUERY" {
+		if item.AdditionalOperations[method] != nil {
+			err := fmt.Errorf("%s %s is routed twice", method, at)
+			return err
+		}
+		item.AdditionalOperations = map[string]*Operation{method: op}
+		return nil
+	}
 	slot := item.operation(method)
 	if slot == nil {
 		err := fmt.Errorf("%s %s: OpenAPI has no %s operation", method, at, method)

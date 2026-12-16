@@ -32,6 +32,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry/exchange/exchangetest"
+	"github.com/ashtonian/pkg/quarry/quarryopenapi"
 )
 
 var updateOpenAPI = flag.Bool("update", false, "rewrite openapi.json from the document the server serves") //nolint:gochecknoglobals // a test flag
@@ -250,7 +251,15 @@ func servedValidator(t *testing.T, srv *httptest.Server) validator.Validator {
 	if found {
 		return cached
 	}
-	v := openAPIValidator(t, data)
+	// Validate the served document, then expose its extension to the
+	// validator's native QUERY router for the HTTP exchanges.
+	openAPIValidator(t, data)
+	var doc quarryopenapi.Document
+	require.NoError(t, json.Unmarshal(data, &doc))
+	doc.UseOpenAPI32()
+	native, err := json.Marshal(&doc)
+	require.NoError(t, err)
+	v := openAPIValidator(t, native)
 	openAPIValidators.byETag[etag] = v
 	return v
 }

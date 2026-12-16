@@ -142,7 +142,11 @@ func newCodec(c Codec) (codec, error) {
 		err = fmt.Errorf("quarryhttp: codec content type %q: %w", c.ContentType(), err)
 		return codec{}, err
 	}
-	kind, subtype, _ := strings.Cut(media, "/")
+	kind, subtype, found := strings.Cut(media, "/")
+	if !found || strings.Contains(media, "*") {
+		err = fmt.Errorf("quarryhttp: codec needs a concrete media type, got %q", media)
+		return codec{}, err
+	}
 	reads := map[string]string{
 		media:                            httpjson.MediaType,
 		kind + "/merge-patch+" + subtype: mediaMergePatch,

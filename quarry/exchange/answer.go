@@ -1,10 +1,13 @@
 package exchange
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"slices"
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/client"
+	"github.com/ashtonian/pkg/quarry/internal/httpjson"
 )
 
 // The statuses the answers send.
@@ -38,14 +41,37 @@ func Found(req Request, row any, etag string) Response {
 	return res
 }
 
-// answerList answers a list: 200 with page, a filter.Page whose items may be
-// masked (quarry.Resource.ListPartial). A list has no tag, so If-Match
-// holds only as "*", and If-None-Match: * withholds it: 304 for a GET,
-// 412 for the POST of its query.
-func answerList(req Request, page any) Response {
+func answerList(req Request, tenant string, page any) (Response, error) {
 	h, _ := answerHeader(req, false)
-	res := evaluated(req, h, "", Response{Status: statusOK, Header: h, Body: page})
-	return res
+	if req.Method == "QUERY" {
+		h.CacheControl = perRequestCaching
+		h.AcceptQuery = []string{httpjson.MediaType}
+		var result QueryResult
+		var err error
+		if req.EncodeQuery == nil {
+			result.Media = httpjson.MediaType
+			result.Data, err = httpjson.Encode(page)
+		} else {
+			result, err = req.EncodeQuery(page)
+			page = result
+		}
+		if err != nil {
+			err = fmt.Errorf("encoding QUERY result: %w", err)
+			return Response{}, err
+		}
+		if result.Media == "" {
+			refused := Response{Status: 406, Header: h}
+			return refused, nil
+		}
+		// Recompute under the current policy before comparing validators.
+		digest := sha256.New()
+		prefix := fmt.Sprintf("%q %q %q ", req.Collection, tenant, result.Media)
+		digest.Write([]byte(prefix))
+		digest.Write(result.Data)
+		h.ETag = fmt.Sprintf(`"%x"`, digest.Sum(nil))
+	}
+	res := evaluated(req, h, h.ETag, Response{Status: statusOK, Header: h, Body: page})
+	return res, nil
 }
 
 // evaluated is answer, the read of a target tagged etag, under req's

@@ -148,8 +148,8 @@ type routes[T any] struct {
 // Routes is res's route table: the routes of the verbs its Operations
 // names, each served under the scope scopeOf gives the request.
 //
-//   - list: GET {collection}, and POST {collection}/query with the list
-//     in the body. page_size=0 asks for the facets and the total alone,
+//   - list: GET {collection}, or a list body on QUERY {collection}
+//     or POST {collection}/query. page_size=0 asks for the facets and the total alone,
 //     a total alone counted by quarry.Resource.Count; the facets
 //     parameter needs the facets operation.
 //   - get: GET {item}, one path segment per key column.
@@ -255,6 +255,7 @@ func (r *routes[T]) table(item string) []Route {
 		table = append(table, route)
 	}
 	add(quarry.OperationList, "GET", "", nil, 0, false, (*routes[T]).list)
+	add(quarry.OperationList, "QUERY", "", nil, listBody, false, (*routes[T]).list)
 	add(quarry.OperationList, "POST", "query", nil, listBody, false, (*routes[T]).list)
 	add(quarry.OperationGet, "GET", item, r.keyColumns, 0, false, (*routes[T]).get)
 	add(quarry.OperationCreate, "POST", "", nil, writeBody, true, (*routes[T]).create)
@@ -362,8 +363,8 @@ func (r *routes[T]) list(ctx context.Context, req Request, scope quarry.Scope) (
 		lr  *quarry.ListRequest
 		err error
 	)
-	if req.Method == "POST" {
-		lr, err = r.res.ParseListPost(req.Query, req.Media, req.Body)
+	if req.Method == "POST" || req.Method == "QUERY" {
+		lr, err = r.res.ParseListRequest(req.Query, req.Media, req.Body)
 	} else {
 		lr, err = r.res.ParseList(req.Query)
 	}
@@ -379,8 +380,8 @@ func (r *routes[T]) list(ctx context.Context, req Request, scope quarry.Scope) (
 	if err != nil {
 		return Response{}, err
 	}
-	listed := answerList(req, page)
-	return listed, nil
+	listed, err := answerList(req, scope.Tenant, page)
+	return listed, err
 }
 
 // page is the page a list answers: read under the request's field mask,

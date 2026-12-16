@@ -46,7 +46,7 @@ type database interface {
 }
 
 // server serves the products' routes quarry/exchange builds (lists by GET
-// and by a POST of the list body to /query, facets as a list for no rows;
+// and by a list body on QUERY or POST /query, facets as a list for no rows;
 // the get, replace, merge patch, delete and restore of one product, each
 // answer naming its state in an ETag; the create of one product or of a
 // batch; the merge patch and the delete of the products a batch's id[]
@@ -237,6 +237,18 @@ func openAPIDocument(reg *quarry.SchemaRegistry, cat catalog, products, schemas 
 	if err != nil {
 		err = fmt.Errorf("OpenAPI document: %w", err)
 		return nil, err
+	}
+	collection := doc.Paths[productsPath]
+	collection.Options = &quarryopenapi.Operation{
+		OperationID: "optionsProduct",
+		Summary:     "Discover collection methods and query formats",
+		Responses: map[string]*quarryopenapi.Response{
+			"204": {Description: "Collection capabilities.", Headers: map[string]*quarryopenapi.Header{
+				"Allow":        {Required: true, Schema: &quarryopenapi.Schema{Type: quarryopenapi.Types{"string"}}},
+				"Accept-Query": {Required: true, Schema: &quarryopenapi.Schema{Type: quarryopenapi.Types{"string"}}},
+			}},
+			"401": collection.Get.Responses["401"],
+		},
 	}
 	doc.Components.SecuritySchemes = map[string]*quarryopenapi.SecurityScheme{
 		bearerScheme: {Type: "http", Scheme: "bearer", Description: "A token the server signs, naming its holder's tenant and role."},

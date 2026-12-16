@@ -72,7 +72,7 @@ func (b *builder) resourceOperation(r *resource, kind routeKind, route exchange.
 	op.Parameters = append(op.Parameters, preferHeader(kind.writes()))
 	var err error
 	switch kind {
-	case kindList, kindQuery:
+	case kindList, kindQuery, kindHTTPQuery:
 		err = b.list(op, r, kind)
 	case kindGet:
 		err = b.get(op, r, route)
@@ -97,21 +97,34 @@ func (b *builder) resourceOperation(r *resource, kind routeKind, route exchange.
 	return op, nil
 }
 
-// list describes a list, by GET or by the POST of its body (kind).
+// list describes a list by URL or by document.
 func (b *builder) list(op *Operation, r *resource, kind routeKind) error {
 	page, err := b.pageRef(r)
 	if err != nil {
 		return err
 	}
 	op.Responses[statusOK] = &Response{Description: "A page of rows.", Content: jsonContent(page)}
-	if kind == kindQuery {
+	if kind == kindQuery || kind == kindHTTPQuery {
 		op.Summary = "List " + r.table + " by a JSON body"
-		op.Description = "A list whose parameters are one JSON document, for a filter too long for a URL. Its cursors continue on either transport."
+		op.Description = "A list whose parameters are one JSON document, for a filter too long for a URL. Cursors work across GET, QUERY and POST."
 		body, err := b.listBodyRef(r)
 		if err != nil {
 			return err
 		}
 		op.RequestBody = &RequestBody{Required: true, Content: jsonContent(body)}
+		if kind == kindHTTPQuery {
+			match := ifMatchHeader(false)
+			match.Description = "Require the selected page to match this ETag or * (412 otherwise)."
+			op.Parameters = append(op.Parameters, ifNoneMatchHeader(), match)
+			headers := map[string]*Header{
+				headerETag:         {Description: "The selected representation of the page.", Schema: &Schema{Type: Types{"string"}}},
+				"Accept-Query":     {Description: "Supported query document types.", Schema: &Schema{Type: Types{"string"}}},
+				headerCacheControl: {Description: "Caching policy for the scoped result.", Schema: &Schema{Type: Types{"string"}}},
+			}
+			op.Responses[statusOK].Headers = headers
+			op.Responses[statusNotModified] = &Response{Description: "If-None-Match matches the selected page.", Headers: headers}
+			op.Responses["406"] = &Response{Description: "No acceptable page representation."}
+		}
 		return nil
 	}
 	op.Summary = "List " + r.table

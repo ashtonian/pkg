@@ -277,6 +277,8 @@ func TestNew_RefusesCodecsItCannotTellApart(t *testing.T) {
 	}{
 		{"nil", []quarryhttp.Codec{nil}, "WithCodec(nil)"},
 		{"JSON's type", []quarryhttp.Codec{testCodec{media: "application/json"}}, "both application/json"},
+		{"wildcard", []quarryhttp.Codec{testCodec{media: "application/*"}}, "concrete media type"},
+		{"no subtype", []quarryhttp.Codec{testCodec{media: "example"}}, "concrete media type"},
 		{"no type", []quarryhttp.Codec{testCodec{media: ""}}, "codec content type"},
 		{"two of one type", []quarryhttp.Codec{testCodec{media: "application/x-test"}, testCodec{media: "application/x-test; charset=utf-8"}}, "both application/x-test"},
 	} {

@@ -998,6 +998,195 @@
         },
         "description": "Refused:\n- E5004: the request did not finish within its deadline"
       },
+      "ListByQuery400": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2102",
+                    "E2112",
+                    "E2113",
+                    "E2114",
+                    "E2115",
+                    "E2116",
+                    "E4001"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Refused:\n- E2102: preference not applied\n- E2112: invalid geo coordinates\n- E2113: invalid distance value\n- E2114: invalid geo polygon\n- E2115: geo operator not supported by dialect\n- E2116: invalid UUID\n- E4001: the request body could not be read"
+      },
+      "ListByQuery401": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E4010"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Refused:\n- E4010: the request carries no bearer token, or one that does not verify",
+        "headers": {
+          "WWW-Authenticate": {
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ListByQuery412": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2094"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Refused:\n- E2094: precondition failed"
+      },
+      "ListByQuery415": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2123"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Refused:\n- E2123: unsupported media type",
+        "headers": {
+          "Accept": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Accept-Query": {
+            "description": "The media types the route reads a request body in.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ListByQuery422": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2061",
+                    "E2062",
+                    "E2063",
+                    "E2065",
+                    "E2067",
+                    "E2071",
+                    "E2072",
+                    "E2073",
+                    "E2074",
+                    "E2079",
+                    "E2081",
+                    "E2082",
+                    "E2083",
+                    "E2086",
+                    "E2087",
+                    "E2088",
+                    "E2089"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Refused:\n- E2061: query too expensive\n- E2062: invalid array value\n- E2063: input too large\n- E2065: sort value too large to page\n- E2067: invalid list parameter\n- E2071: unknown field\n- E2072: invalid operator\n- E2073: value type mismatch\n- E2074: depth exceeded\n- E2079: sort field not allowed\n- E2081: sort field limit exceeded\n- E2082: invalid cursor\n- E2083: invalid relation\n- E2086: invalid JSON\n- E2087: invalid enum value\n- E2088: array too large\n- E2089: max conditions exceeded"
+      },
+      "ListByQuery500": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E2122",
+                    "E5001",
+                    "E5002"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Refused:\n- E2122: tenant scope unbound\n- E5001: internal error\n- E5002: the commit's outcome is unknown, so it may have been applied"
+      },
+      "ListByQuery503": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E5005"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Refused:\n- E5005: the database aborted the request to keep transactions serializable; nothing was kept",
+        "headers": {
+          "Retry-After": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ListByQuery504": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem",
+              "properties": {
+                "code": {
+                  "enum": [
+                    "E5004"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "description": "Refused:\n- E5004: the request did not finish within its deadline"
+      },
       "ListSchemas400": {
         "content": {
           "application/json": {
@@ -4976,6 +5165,32 @@
           "products"
         ]
       },
+      "options": {
+        "operationId": "optionsProduct",
+        "responses": {
+          "204": {
+            "description": "Collection capabilities.",
+            "headers": {
+              "Accept-Query": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Allow": {
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/List401"
+          }
+        },
+        "summary": "Discover collection methods and query formats"
+      },
       "patch": {
         "description": "One patch of every row the id[] keys name; a key that names none is a failed entry.",
         "operationId": "updateManyProduct",
@@ -5244,11 +5459,139 @@
         "tags": [
           "products"
         ]
+      },
+      "x-oai-additionalOperations": {
+        "QUERY": {
+          "description": "A list whose parameters are one JSON document, for a filter too long for a URL. Cursors work across GET, QUERY and POST.",
+          "operationId": "listByQueryProduct",
+          "parameters": [
+            {
+              "description": "handling=strict refuses a preference the route does not apply (E2102).",
+              "in": "header",
+              "name": "Prefer",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "description": "Withholds an unchanged answer: 304 while it names the target's state, or is \"*\".",
+              "in": "header",
+              "name": "If-None-Match",
+              "schema": {
+                "type": "string"
+              }
+            },
+            {
+              "description": "Require the selected page to match this ETag or * (412 otherwise).",
+              "in": "header",
+              "name": "If-Match",
+              "schema": {
+                "type": "string"
+              }
+            }
+          ],
+          "requestBody": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductListBody"
+                }
+              }
+            },
+            "required": true
+          },
+          "responses": {
+            "200": {
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/ProductPage"
+                  }
+                }
+              },
+              "description": "A page of rows.",
+              "headers": {
+                "Accept-Query": {
+                  "description": "Supported query document types.",
+                  "schema": {
+                    "type": "string"
+                  }
+                },
+                "Cache-Control": {
+                  "description": "Caching policy for the scoped result.",
+                  "schema": {
+                    "type": "string"
+                  }
+                },
+                "ETag": {
+                  "description": "The selected representation of the page.",
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "304": {
+              "description": "If-None-Match matches the selected page.",
+              "headers": {
+                "Accept-Query": {
+                  "description": "Supported query document types.",
+                  "schema": {
+                    "type": "string"
+                  }
+                },
+                "Cache-Control": {
+                  "description": "Caching policy for the scoped result.",
+                  "schema": {
+                    "type": "string"
+                  }
+                },
+                "ETag": {
+                  "description": "The selected representation of the page.",
+                  "schema": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "400": {
+              "$ref": "#/components/responses/ListByQuery400"
+            },
+            "401": {
+              "$ref": "#/components/responses/ListByQuery401"
+            },
+            "406": {
+              "description": "No acceptable page representation."
+            },
+            "412": {
+              "$ref": "#/components/responses/ListByQuery412"
+            },
+            "415": {
+              "$ref": "#/components/responses/ListByQuery415"
+            },
+            "422": {
+              "$ref": "#/components/responses/ListByQuery422"
+            },
+            "500": {
+              "$ref": "#/components/responses/ListByQuery500"
+            },
+            "503": {
+              "$ref": "#/components/responses/ListByQuery503"
+            },
+            "504": {
+              "$ref": "#/components/responses/ListByQuery504"
+            }
+          },
+          "summary": "List products by a JSON body",
+          "tags": [
+            "products"
+          ]
+        }
       }
     },
     "/api/products/query": {
       "post": {
-        "description": "A list whose parameters are one JSON document, for a filter too long for a URL. Its cursors continue on either transport.",
+        "description": "A list whose parameters are one JSON document, for a filter too long for a URL. Cursors work across GET, QUERY and POST.",
         "operationId": "queryProduct",
         "parameters": [
           {

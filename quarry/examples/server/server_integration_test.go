@@ -57,7 +57,9 @@ func send(t *testing.T, srv *apiServer, method, path, contentType, body string, 
 	res, err := srv.Client().Do(req)
 	require.NoError(t, err)
 	defer func() { assert.NoError(t, res.Body.Close()) }()
-	require.NoError(t, json.NewDecoder(res.Body).Decode(out))
+	if res.StatusCode != http.StatusNoContent {
+		require.NoError(t, json.NewDecoder(res.Body).Decode(out))
+	}
 	return res.StatusCode
 }
 
@@ -107,9 +109,7 @@ func TestServer_ListWalk(t *testing.T) {
 	})
 }
 
-// A list sent as a POST body to the collection's /query reads the pages a
-// GET reads, and each transport's cursors continue a walk on the other.
-func TestServer_ListThroughAPOSTBody(t *testing.T) {
+func TestServer_ListThroughABody(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		srv := b.server(t)
 		const doc = `{"price":{"$lte":50}}`
@@ -123,7 +123,7 @@ func TestServer_ListThroughAPOSTBody(t *testing.T) {
 			require.Equal(t, http.StatusOK, call(t, srv, http.MethodGet, "/api/products?"+q.Encode(), "", &p))
 			return p
 		}
-		post := func(cursor string) page {
+		byBody := func(method, path, cursor string) page {
 			t.Helper()
 			members := map[string]any{filter.ParamFilter: json.RawMessage(doc), filter.ParamSort: "-price", filter.ParamPageSize: 2, filter.ParamIncludeTotal: "exact"}
 			if cursor != "" {
@@ -132,7 +132,15 @@ func TestServer_ListThroughAPOSTBody(t *testing.T) {
 			body, err := json.Marshal(members)
 			require.NoError(t, err)
 			var p page
-			require.Equal(t, http.StatusOK, send(t, srv, http.MethodPost, "/api/products/query", "application/json", string(body), &p))
+			require.Equal(t, http.StatusOK, send(t, srv, method, path, "application/json", string(body), &p))
+			return p
+		}
+		post := func(cursor string) page {
+			p := byBody(http.MethodPost, "/api/products/query", cursor)
+			return p
+		}
+		query := func(cursor string) page {
+			p := byBody("QUERY", "/api/products", cursor)
 			return p
 		}
 		walk := func(transports ...func(cursor string) page) []page {
@@ -155,11 +163,13 @@ func TestServer_ListThroughAPOSTBody(t *testing.T) {
 		require.NotNil(t, want[0].PageInfo.TotalCount)
 		assert.Equal(t, int64(6), *want[0].PageInfo.TotalCount)
 		assert.Equal(t, want, walk(post), "a POST reads the pages a GET reads")
-		assert.Equal(t, want, walk(post, get), "each transport continues the other's cursors")
+		assert.Equal(t, want, walk(query))
+		assert.Equal(t, want, walk(post, query, get))
+		assert.Equal(t, want, walk(get, post, query))
 	})
 }
 
-func TestServer_POSTListRefusals(t *testing.T) {
+func TestServer_ListBodyRefusals(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		srv := b.server(t)
 		tests := []struct {
@@ -175,15 +185,21 @@ func TestServer_POSTListRefusals(t *testing.T) {
 			{"a body over the list body limit", "/api/products/query", "application/json", `{"cursor":"` + strings.Repeat("c", 80<<10) + `"}`, http.StatusUnprocessableEntity, client.CodeInputTooLarge, ""},
 		}
 		for _, tt := range tests {
-			t.Run(tt.name, func(t *testing.T) {
-				var body client.Error
-				status := send(t, srv, http.MethodPost, tt.path, tt.contentType, tt.body, &body)
-				assert.Equal(t, tt.status, status)
-				assert.Equal(t, tt.code, body.Code)
-				if tt.param != "" {
-					assert.Equal(t, tt.param, body.Details["parameter"])
-				}
-			})
+			for _, method := range []string{http.MethodPost, "QUERY"} {
+				t.Run(method+"/"+tt.name, func(t *testing.T) {
+					path := tt.path
+					if method == "QUERY" {
+						path = strings.Replace(path, "/query", "", 1)
+					}
+					var body client.Error
+					status := send(t, srv, method, path, tt.contentType, tt.body, &body)
+					assert.Equal(t, tt.status, status)
+					assert.Equal(t, tt.code, body.Code)
+					if tt.param != "" {
+						assert.Equal(t, tt.param, body.Details["parameter"])
+					}
+				})
+			}
 		}
 	})
 }
@@ -486,6 +502,7 @@ func TestServer_QueriesThatLoseAParameterAreRefused(t *testing.T) {
 			{http.MethodGet, "/api/products?category=books%", "", ""},
 			{http.MethodGet, "/api/products?category=books;x=1", "", ""},
 			{http.MethodGet, "/api/products?filter=%7B%22category%22%3A%22books%22%7D%", "", ""},
+			{"QUERY", "/api/products?filter=%zz", "application/json", `{}`},
 			{http.MethodPost, "/api/products/query?filter=%zz", "application/json", `{"filter":{"category":"books"}}`},
 			{http.MethodGet, "/api/products?facets=category&page_size=0&category=%zz", "", ""},
 			{http.MethodPatch, "/api/products?id[]=p02&id[]=%zz", "", `{"price":7}`},
@@ -543,6 +560,7 @@ func TestServer_RequestBodies(t *testing.T) {
 		require.NoError(t, err)
 		for _, tt := range []struct{ method, path string }{
 			{http.MethodPatch, "/api/products/p03"},
+			{"QUERY", "/api/products"},
 			{http.MethodPost, "/api/products/query"},
 		} {
 			logs.Reset()
@@ -615,6 +633,13 @@ func TestServer_SpeaksMessagePack(t *testing.T) {
 		require.Len(t, p.Items, 2)
 		assert.Equal(t, []string{"Go Programming", "Clean Code"}, []string{p.Items[0].Name, p.Items[1].Name})
 
+		status, header, data = sendMessagePack(t, srv, "QUERY", "/api/products", "application/msgpack", list)
+		require.Equal(t, http.StatusOK, status, string(data))
+		assert.Equal(t, "application/json, application/msgpack", header.Get("Accept-Query"))
+		var queried page
+		require.NoError(t, msgpack.Codec.Decode(data, &queried))
+		assert.Equal(t, p, queried)
+
 		patch := encodeMessagePack(t, map[string]any{"price": 12.5})
 		status, _, data = sendMessagePack(t, srv, http.MethodPatch, "/api/products/p02", "application/merge-patch+msgpack", patch)
 		require.Equal(t, http.StatusOK, status, string(data))
@@ -665,6 +690,7 @@ func TestServer_DeadlinesAndCancellationsAreNoServerFaults(t *testing.T) {
 
 		routes := []struct{ method, path, body string }{
 			{http.MethodGet, "/api/products", ""},
+			{"QUERY", "/api/products", `{"page_size":2}`},
 			{http.MethodPost, "/api/products/query", `{"page_size":2}`},
 			{http.MethodGet, "/api/products?facets=category&page_size=0", ""},
 			{http.MethodGet, "/api/products/p03", ""},
@@ -723,6 +749,8 @@ func TestServer_ServesEveryRouteItsREADMEDocuments(t *testing.T) {
 			status                    int
 		}{
 			{"GET /api/products", http.MethodGet, "/api/products?page_size=2", "", http.StatusOK},
+			{"QUERY /api/products", "QUERY", "/api/products", `{"page_size":2}`, http.StatusOK},
+			{"OPTIONS /api/products", http.MethodOptions, "/api/products", "", http.StatusNoContent},
 			{"POST /api/products/query", http.MethodPost, "/api/products/query", `{"page_size":2}`, http.StatusOK},
 			{"GET /api/products?page_size=0&facets=…", http.MethodGet, "/api/products?page_size=0&facets=category", "", http.StatusOK},
 			{"GET /api/products/{id}", http.MethodGet, "/api/products/p01", "", http.StatusOK},

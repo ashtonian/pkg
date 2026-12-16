@@ -3936,6 +3936,11 @@ type ClientInterface interface {
 	// Corresponds with GET /api/products (the `ListProduct` operationId).
 	ListProduct(ctx context.Context, params *ListProductParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// OptionsProduct Discover collection methods and query formats
+	//
+	// Corresponds with OPTIONS /api/products (the `OptionsProduct` operationId).
+	OptionsProduct(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// UpdateManyProductWithBody Patch products by key
 	//
 	// One patch of every row the id[] keys name; a key that names none is a failed entry.
@@ -3992,7 +3997,7 @@ type ClientInterface interface {
 
 	// QueryProductWithBody List products by a JSON body
 	//
-	// A list whose parameters are one JSON document, for a filter too long for a URL. Its cursors continue on either transport.
+	// A list whose parameters are one JSON document, for a filter too long for a URL. Cursors work across GET, QUERY and POST.
 	//
 	// Takes any type of body and a specified content type.
 	//
@@ -4001,7 +4006,7 @@ type ClientInterface interface {
 
 	// QueryProduct List products by a JSON body
 	//
-	// A list whose parameters are one JSON document, for a filter too long for a URL. Its cursors continue on either transport.
+	// A list whose parameters are one JSON document, for a filter too long for a URL. Cursors work across GET, QUERY and POST.
 	//
 	// Takes a body of the `application/json` content type.
 	//
@@ -4128,6 +4133,21 @@ func (c *Client) ListProduct(ctx context.Context, params *ListProductParams, req
 	return c.Client.Do(req)
 }
 
+// OptionsProduct Discover collection methods and query formats
+//
+// Corresponds with OPTIONS /api/products (the `OptionsProduct` operationId).
+func (c *Client) OptionsProduct(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewOptionsProductRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
 // UpdateManyProductWithBody Patch products by key
 //
 // One patch of every row the id[] keys name; a key that names none is a failed entry.
@@ -4244,7 +4264,7 @@ func (c *Client) CreateProduct(ctx context.Context, params *CreateProductParams,
 
 // QueryProductWithBody List products by a JSON body
 //
-// A list whose parameters are one JSON document, for a filter too long for a URL. Its cursors continue on either transport.
+// A list whose parameters are one JSON document, for a filter too long for a URL. Cursors work across GET, QUERY and POST.
 //
 // Takes any type of body and a specified content type.
 //
@@ -4263,7 +4283,7 @@ func (c *Client) QueryProductWithBody(ctx context.Context, params *QueryProductP
 
 // QueryProduct List products by a JSON body
 //
-// A list whose parameters are one JSON document, for a filter too long for a URL. Its cursors continue on either transport.
+// A list whose parameters are one JSON document, for a filter too long for a URL. Cursors work across GET, QUERY and POST.
 //
 // Takes a body of the `application/json` content type.
 //
@@ -5222,6 +5242,33 @@ func NewListProductRequest(server string, params *ListProductParams) (*http.Requ
 	return req, nil
 }
 
+// NewOptionsProductRequest constructs an http.Request for the OptionsProduct method
+func NewOptionsProductRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := "/api/products"
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodOptions, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewUpdateManyProductRequest calls the generic UpdateManyProduct builder with application/json body
 func NewUpdateManyProductRequest(server string, params *UpdateManyProductParams, body UpdateManyProductJSONRequestBody) (*http.Request, error) {
 	var bodyReader io.Reader
@@ -6025,6 +6072,13 @@ type ClientWithResponsesInterface interface {
 	// Corresponds with GET /api/products (the `ListProduct` operationId).
 	ListProductWithResponse(ctx context.Context, params *ListProductParams, reqEditors ...RequestEditorFn) (*ListProductResponse, error)
 
+	// OptionsProductWithResponse Discover collection methods and query formats
+	//
+	// Returns a wrapper object for the known response body format(s).
+	//
+	// Corresponds with OPTIONS /api/products (the `OptionsProduct` operationId).
+	OptionsProductWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*OptionsProductResponse, error)
+
 	// UpdateManyProductWithBodyWithResponse Patch products by key
 	//
 	// One patch of every row the id[] keys name; a key that names none is a failed entry.
@@ -6081,7 +6135,7 @@ type ClientWithResponsesInterface interface {
 
 	// QueryProductWithBodyWithResponse List products by a JSON body
 	//
-	// A list whose parameters are one JSON document, for a filter too long for a URL. Its cursors continue on either transport.
+	// A list whose parameters are one JSON document, for a filter too long for a URL. Cursors work across GET, QUERY and POST.
 	//
 	// Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -6090,7 +6144,7 @@ type ClientWithResponsesInterface interface {
 
 	// QueryProductWithResponse List products by a JSON body
 	//
-	// A list whose parameters are one JSON document, for a filter too long for a URL. Its cursors continue on either transport.
+	// A list whose parameters are one JSON document, for a filter too long for a URL. Cursors work across GET, QUERY and POST.
 	//
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	//
@@ -6416,6 +6470,62 @@ func (r ListProductResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r ListProductResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+// OptionsProductResponse204Headers the declared response headers of an HTTP 204 response for OptionsProduct
+type OptionsProductResponse204Headers struct {
+	AcceptQuery string
+	Allow       string
+}
+
+// OptionsProductResponse401Headers the declared response headers of an HTTP 401 response for OptionsProduct
+type OptionsProductResponse401Headers struct {
+	WWWAuthenticate string
+}
+
+type OptionsProductResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON401 the response for an HTTP 401 `application/json` response
+	JSON401 *List401
+	// Headers204 the parsed response headers for an HTTP 204 response
+	Headers204 *OptionsProductResponse204Headers
+	// Headers401 the parsed response headers for an HTTP 401 response
+	Headers401 *OptionsProductResponse401Headers
+}
+
+// GetJSON401 returns the response for an HTTP 401 `application/json` response
+func (r OptionsProductResponse) GetJSON401() *List401 {
+	return r.JSON401
+}
+
+// GetBody returns the raw response body bytes
+func (r OptionsProductResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r OptionsProductResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r OptionsProductResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r OptionsProductResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -7774,6 +7884,19 @@ func (c *ClientWithResponses) ListProductWithResponse(ctx context.Context, param
 	return ParseListProductResponse(rsp)
 }
 
+// OptionsProductWithResponse Discover collection methods and query formats
+//
+// Returns a wrapper object for the known response body format(s).
+//
+// Corresponds with OPTIONS /api/products (the `OptionsProduct` operationId).
+func (c *ClientWithResponses) OptionsProductWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*OptionsProductResponse, error) {
+	rsp, err := c.OptionsProduct(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseOptionsProductResponse(rsp)
+}
+
 // UpdateManyProductWithBodyWithResponse Patch products by key
 //
 // One patch of every row the id[] keys name; a key that names none is a failed entry.
@@ -7866,7 +7989,7 @@ func (c *ClientWithResponses) CreateProductWithResponse(ctx context.Context, par
 
 // QueryProductWithBodyWithResponse List products by a JSON body
 //
-// A list whose parameters are one JSON document, for a filter too long for a URL. Its cursors continue on either transport.
+// A list whose parameters are one JSON document, for a filter too long for a URL. Cursors work across GET, QUERY and POST.
 //
 // Takes any type of body and a specified content type, and returns a wrapper object for the known response body format(s).
 //
@@ -7881,7 +8004,7 @@ func (c *ClientWithResponses) QueryProductWithBodyWithResponse(ctx context.Conte
 
 // QueryProductWithResponse List products by a JSON body
 //
-// A list whose parameters are one JSON document, for a filter too long for a URL. Its cursors continue on either transport.
+// A list whose parameters are one JSON document, for a filter too long for a URL. Cursors work across GET, QUERY and POST.
 //
 // Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 //
@@ -8279,6 +8402,65 @@ func ParseListProductResponse(rsp *http.Response) (*ListProductResponse, error) 
 			headers.RetryAfter = &value
 		}
 		response.Headers503 = &headers
+	}
+
+	return response, nil
+}
+
+// ParseOptionsProductResponse parses an HTTP response from a OptionsProductWithResponse call
+func ParseOptionsProductResponse(rsp *http.Response) (*OptionsProductResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &OptionsProductResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		break // No content-type
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 401:
+		var dest List401
+		if err := runtime.JSONUnmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON401 = &dest
+
+	}
+
+	switch {
+	case rsp.StatusCode == 204:
+		var headers OptionsProductResponse204Headers
+		if values := rsp.Header.Values("Accept-Query"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Accept-Query", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.AcceptQuery = value
+		}
+		if values := rsp.Header.Values("Allow"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "Allow", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.Allow = value
+		}
+		response.Headers204 = &headers
+	case rsp.StatusCode == 401:
+		var headers OptionsProductResponse401Headers
+		if values := rsp.Header.Values("WWW-Authenticate"); len(values) > 0 {
+			var value string
+			if err := runtime.BindStyledParameterWithOptions("simple", "WWW-Authenticate", values[0], &value, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""}); err != nil {
+				return nil, err
+			}
+			headers.WWWAuthenticate = value
+		}
+		response.Headers401 = &headers
 	}
 
 	return response, nil

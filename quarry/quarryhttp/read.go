@@ -12,6 +12,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/exchange"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/httpjson"
 	"github.com/ashtonian/pkg/quarry/internal/reqbody"
 )
 
@@ -56,6 +57,15 @@ func (b *Binding) Read(r *http.Request, route exchange.Route) (exchange.Request,
 		Query:      query,
 		Header:     r.Header,
 	}
+	if req.Method == "QUERY" {
+		req.EncodeQuery = b.queryEncoder(r)
+		types := r.Header.Values("Content-Type")
+		codings := r.Header.Values("Content-Encoding")
+		if len(types) != 1 || len(codings) != 0 {
+			// Leave Media empty for the route's normal 415 after authorization.
+			return req, nil
+		}
+	}
 	if route.BodyLimit == 0 {
 		return req, nil
 	}
@@ -64,7 +74,7 @@ func (b *Binding) Read(r *http.Request, route exchange.Route) (exchange.Request,
 	contentType := r.Header.Get("Content-Type")
 	empty := r.Body == nil || r.Body == http.NoBody
 	carried, jsonMedia, ok := b.codecReading(contentType)
-	if !ok {
+	if !ok || req.Method == "QUERY" && jsonMedia != httpjson.MediaType {
 		req.Media = contentType
 		if !empty {
 			req.Body = r.Body

@@ -12,7 +12,7 @@ import (
 // Version is the OpenAPI version Build writes.
 const Version = "3.1.1"
 
-// Document is an OpenAPI 3.1 document (https://spec.openapis.org/oas/v3.1.1).
+// Document describes an OpenAPI 3.1 or 3.2 API.
 // Build returns one describing quarry's routes; an application adds its
 // own paths, components, servers and security to it before serving it.
 type Document struct {
@@ -23,6 +23,19 @@ type Document struct {
 	Components Components            `json:"components,omitzero"`
 	Security   []SecurityRequirement `json:"security,omitempty"`
 	Tags       []Tag                 `json:"tags,omitempty"`
+}
+
+// UseOpenAPI32 upgrades a document from Build to OpenAPI 3.2, where
+// QUERY has a native Path Item field. Call it before serving the document.
+func (d *Document) UseOpenAPI32() {
+	d.OpenAPI = "3.2.0"
+	for _, item := range d.Paths {
+		query := item.AdditionalOperations["QUERY"]
+		if query != nil {
+			item.Query = query
+			delete(item.AdditionalOperations, "QUERY")
+		}
+	}
 }
 
 // Info is the document's metadata: the API's title and version, which
@@ -53,17 +66,19 @@ type SecurityRequirement map[string][]string
 
 // PathItem is the operations on one path, by method.
 type PathItem struct {
-	Summary     string       `json:"summary,omitempty"`
-	Description string       `json:"description,omitempty"`
-	Get         *Operation   `json:"get,omitempty"`
-	Put         *Operation   `json:"put,omitempty"`
-	Post        *Operation   `json:"post,omitempty"`
-	Delete      *Operation   `json:"delete,omitempty"`
-	Options     *Operation   `json:"options,omitempty"`
-	Head        *Operation   `json:"head,omitempty"`
-	Patch       *Operation   `json:"patch,omitempty"`
-	Trace       *Operation   `json:"trace,omitempty"`
-	Parameters  []*Parameter `json:"parameters,omitempty"`
+	AdditionalOperations map[string]*Operation `json:"x-oai-additionalOperations,omitempty"`
+	Query                *Operation            `json:"query,omitempty"`
+	Summary              string                `json:"summary,omitempty"`
+	Description          string                `json:"description,omitempty"`
+	Get                  *Operation            `json:"get,omitempty"`
+	Put                  *Operation            `json:"put,omitempty"`
+	Post                 *Operation            `json:"post,omitempty"`
+	Delete               *Operation            `json:"delete,omitempty"`
+	Options              *Operation            `json:"options,omitempty"`
+	Head                 *Operation            `json:"head,omitempty"`
+	Patch                *Operation            `json:"patch,omitempty"`
+	Trace                *Operation            `json:"trace,omitempty"`
+	Parameters           []*Parameter          `json:"parameters,omitempty"`
 }
 
 // operation is the member of p that holds method's operation, nil for a

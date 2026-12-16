@@ -20,7 +20,7 @@ import (
 
 // Send writes res, exchange's answer to r: its header fields, then its
 // status, then its body encoded in the encoding r's Accept prefers among
-// JSON and the binding's codecs, JSON when it accepts none of them, with
+// JSON and the binding's codecs, JSON when it accepts none of them except for QUERY (406), with
 // its Content-Type and Content-Length. The body is encoded before anything
 // is written, or, JSON text already (exchange.JSONText) answered in JSON,
 // written as it is, its length known. Header fields add to what the
@@ -38,13 +38,13 @@ func (b *Binding) Send(w http.ResponseWriter, r *http.Request, res exchange.Resp
 		b.onError(w, r, err)
 		return
 	}
-	encoder := b.negotiate(r)
 	header := w.Header()
-	if len(b.codecs) > 0 {
+	if len(b.codecs) > 0 || r.Method == "QUERY" {
 		header.Add("Vary", "Accept")
 	}
 	sent := res.Header
 	sent.Accepted.Media = b.accepted(sent.Accepted.Media)
+	sent.AcceptQuery = b.accepted(sent.AcceptQuery)
 	for name, value := range sent.All() {
 		switch name {
 		case "Vary":
@@ -62,6 +62,12 @@ func (b *Binding) Send(w http.ResponseWriter, r *http.Request, res exchange.Resp
 		w.WriteHeader(res.Status)
 		return
 	}
+	result, encoded := res.Body.(exchange.QueryResult)
+	if encoded {
+		b.sendBytes(w, r, res.Status, result.Media, result.Data)
+		return
+	}
+	encoder, _ := b.negotiate(r)
 	text, isText := res.Body.(exchange.JSONText)
 	if isText && encoder.codec == nil {
 		b.sendText(w, r, res.Status, text)
@@ -72,12 +78,17 @@ func (b *Binding) Send(w http.ResponseWriter, r *http.Request, res exchange.Resp
 		b.onError(w, r, err)
 		return
 	}
-	header.Set("Content-Type", encoder.mediaType())
+	b.sendBytes(w, r, res.Status, encoder.mediaType(), body)
+}
+
+func (b *Binding) sendBytes(w http.ResponseWriter, r *http.Request, status int, media string, body []byte) {
+	header := w.Header()
+	header.Set("Content-Type", media)
 	header.Set("Content-Length", strconv.Itoa(len(body)))
-	w.WriteHeader(res.Status)
-	_, err = w.Write(body)
+	w.WriteHeader(status)
+	_, err := w.Write(body)
 	if err != nil {
-		b.reportError(r, fmt.Errorf("quarryhttp: writing %d response: %w", res.Status, err))
+		b.reportError(r, fmt.Errorf("quarryhttp: writing %d response: %w", status, err))
 	}
 }
 
@@ -193,14 +204,27 @@ func encodableDetails(e encoder, details map[string]any) (map[string]any, error)
 	return kept, err
 }
 
+func (b *Binding) queryEncoder(r *http.Request) func(any) (exchange.QueryResult, error) {
+	selected, acceptable := b.negotiate(r)
+	encode := func(page any) (exchange.QueryResult, error) {
+		if !acceptable {
+			return exchange.QueryResult{}, nil
+		}
+		body, err := selected.encode(page)
+		result := exchange.QueryResult{Media: selected.mediaType(), Data: body}
+		return result, err
+	}
+	return encode
+}
+
 // negotiate is the encoding r's Accept prefers (RFC 9110 §12.5.1): the
 // highest quality among JSON and the codecs, JSON first and then the
-// codecs in the order they were added among equals, and JSON when Accept
-// names none of them or r sends none.
-func (b *Binding) negotiate(r *http.Request) encoder {
+// codecs in the order they were added among equals. No match returns
+// JSON and false so older methods can keep their fallback.
+func (b *Binding) negotiate(r *http.Request) (encoder, bool) {
 	accept := r.Header.Values("Accept")
-	if len(b.codecs) == 0 || len(accept) == 0 {
-		return encoder{}
+	if len(accept) == 0 || len(b.codecs) == 0 && r.Method != "QUERY" {
+		return encoder{}, true
 	}
 	ranges := mediaRanges(accept)
 	best := encoder{}
@@ -212,7 +236,8 @@ func (b *Binding) negotiate(r *http.Request) encoder {
 			bestQuality = q
 		}
 	}
-	return best
+	acceptable := bestQuality > 0
+	return best, acceptable
 }
 
 // mediaRange is one element of an Accept field: a media type, "type/*" or

@@ -51,7 +51,13 @@ curl -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   http://127.0.0.1:8080/api/products/query
 ```
 
-The second request is the same list as a POST body to the collection's `/query` ([HTTP contract](../../docs/http-errors.md#the-same-request-as-a-post-body)), so `POST /api/products` stays the create route.
+The second request sends the same list as a POST body. The equivalent [QUERY](../../docs/http-errors.md#http-query) goes to the collection directly.
+
+```sh
+curl -X QUERY -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"filter":{"category":"books"},"sort":"-price","page_size":2}' \
+  http://127.0.0.1:8080/api/products
+```
 
 On PostgreSQL 17 or later, the database selected by the environment (the `db` and `auth` settings have no flags, so a DSN's password and the signing key stay out of the process list and shell history):
 
@@ -338,7 +344,9 @@ Each `/api/products` route is one `exchange.Routes(products, scopeOf, exchange.W
 | Route | SDK call | Served by |
 |---|---|---|
 | `GET /api/products` | `list` | `Resource.ParseList`, then `Resource.List` under the principal's tenant: the page, with the count and facets when asked; under a `fields` mask `Resource.ListPartial` selects only the masked columns and the page's own, and each product carries the masked members ([field mask](../../docs/queries.md#field-mask)) |
-| `POST /api/products/query` | `list` over the body transport | `Resource.ParseListPost`, then as the GET: the same pages, each transport's cursors continuing the other's |
+| `QUERY /api/products` | `list` | `Resource.ParseListRequest` with the GET scope and cursors. Send `If-None-Match` with the page ETag to revalidate |
+| `OPTIONS /api/products` | discovery | 204 with `Allow` and `Accept-Query` for JSON and MessagePack |
+| `POST /api/products/query` | `list` | Same document and page as QUERY |
 | `GET /api/products?page_size=0&facets=…` | `facets` | The list for no rows: a page with `"items": []` and the facets of the whole match (the total too with `include_total`); `cursor`, `sort`, `fields` or another page parameter beside it is 422 `E2067`, and so is `page_size=0` without facets or the total |
 | `GET /api/products/{id}` | `get` | A path parameter per key column; `Resource.ParseKey` reads the key, then `Resource.Get` under the principal's tenant, with the row's `include`, `fields`, `expand` and `fields[<relation>]` as a list's items take them: the product, its `ETag` its version, 304 for an `If-None-Match` that names it, or 404 `E2101` for a key that names no live product of the tenant |
 | `POST /api/products` | `create` | `Resource.ParseCreate` reads one product's body under the role's write policy, then `Resource.Create`: 201 `{"created": [product]}`, its `ETag` and its `Location`, `/api/products/{id}`; a required member left out is 422 `E2090`, a member quarry writes 422 `E2091`, a key another product holds 409 `E2093` |
@@ -368,7 +376,7 @@ Suppliers have no route: they are registered for schema discovery, so a client r
 
 `internal/productsapi` is a Go client [oapi-codegen](https://github.com/oapi-codegen/oapi-codegen) generates from `openapi.json` (`go tool oapi-codegen`, run by `go generate ./internal/productsapi`): the client a language quarry has no SDK for gets from the document alone. Its integration test lists, pages, filters by the JSON filter and the flat parameters, creates, merge-patches and gets a product on each database through it, and reads a 404's code from the generated problem type.
 
-Three checks hold the document to the server:
+The generated client uses POST for body lists. The 3.1 QUERY extension becomes a native operation through `UseOpenAPI32` for exchange validation. Both document versions are validated.
 
 - **The served document is the committed one.** `TestOpenAPI_TheDocumentIsRendered` compares what `GET /openapi.json` serves with `openapi.json`; after a change to the routes, regenerate it with `GOWORK=off go test -tags=integration -run TestOpenAPI_TheDocumentIsRendered . -update`, then the client with `GOWORK=off go generate ./internal/productsapi`. `make quarry-openapi-client-check` from the repository root regenerates the client into a temporary directory and fails on any difference.
 - **Every exchange of the integration tests validates.** Each test's server sends its HTTP client's traffic through a validator of the document it serves ([libopenapi-validator](https://github.com/pb33f/libopenapi-validator), independent of quarry): every answer, and every request the server accepted, sent as JSON. A query parameter or header the document does not declare fails, as does a body or answer its schema refuses. `TestOpenAPI_ValidationRefusesWhatTheDocumentDoesNot` shows the check is not vacuous: the same exchanges fail against a document that types an answer's member otherwise, or leaves out a parameter the server reads.
@@ -522,9 +530,9 @@ sequenceDiagram
     participant H as examples/server
     participant R as quarry.Resource
     participant DB as SQLite, PostgreSQL or CockroachDB
-    C->>H: GET /api/products?… or POST /api/products/query with a JSON body, and a bearer token
+    C->>H: GET /api/products?…, QUERY /api/products or POST /api/products/query with a JSON body, and a bearer token
     H->>H: authenticate: the token's principal (tenant, user, role), or 401 E4010
-    H->>R: exchange's list route: ParseList, or ParseListPost
+    H->>R: exchange's list route: ParseList or ParseListRequest
     H->>R: List(ctx, request, Scope{Tenant})
     R->>DB: page, count and facet statements under the tenant floor, then include statements
     DB-->>R: Rows, scanned through the resource's row contract
@@ -532,7 +540,7 @@ sequenceDiagram
     H-->>C: JSON page
 ```
 
-**Entry points:** An HTTP list request supplies its parameters in a GET's query string or a POST's `application/json` body; the scope comes from the verified token alone.
+**Entry points:** An HTTP list request supplies its parameters in a GET's query string or an `application/json` body on QUERY or POST; the scope comes from the verified token alone.
 
 **Exit points:** Database rows become a typed page and cursor metadata.
 

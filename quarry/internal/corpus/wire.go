@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -141,6 +142,89 @@ func runSDKWireFixture(t *testing.T, b sqlBackend) {
 		require.JSONEq(t, string(want), string(got), "wire fixture is stale; regenerate with -update")
 	}
 	checkWireBindings(t, b, sequence)
+	t.Run("QUERY", func(t *testing.T) {
+		checkQueryHTTP(t, wireServer(t, wireDB(t, b), quarryhttp.WithCodec(exchangetest.HexJSON)))
+	})
+}
+
+func checkQueryHTTP(t *testing.T, server http.Handler) {
+	t.Helper()
+	const media = "application/json"
+	hex := exchangetest.HexJSON.ContentType()
+	types := media + ", " + hex
+	send := func(method, body string, headers http.Header) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequestWithContext(t.Context(), method, wireItemsPrefix, strings.NewReader(body))
+		req.Header = headers
+		w := httptest.NewRecorder()
+		server.ServeHTTP(w, req)
+		return w
+	}
+	options := send("OPTIONS", "", nil)
+	require.Equal(t, http.StatusNoContent, options.Code)
+	assert.Equal(t, types, options.Header().Get("Accept-Query"))
+	methods := strings.Split(options.Header().Get("Allow"), ", ")
+	assert.ElementsMatch(t, []string{"GET", "HEAD", "QUERY", "POST", "DELETE", "OPTIONS", "PATCH"}, methods)
+	lower := send("query", "{}", nil)
+	require.Equal(t, http.StatusMethodNotAllowed, lower.Code)
+	assert.ElementsMatch(t, methods, strings.Split(lower.Header().Get("Allow"), ", "))
+
+	for _, h := range []http.Header{nil, {"Content-Type": {media, hex}}} {
+		bad := send("QUERY", "{}", h)
+		require.Equal(t, http.StatusUnsupportedMediaType, bad.Code)
+		assert.Equal(t, types, bad.Header().Get("Accept-Query"))
+	}
+	first := send("QUERY", "{}", http.Header{"Content-Type": {media}})
+	require.Equal(t, http.StatusOK, first.Code)
+	tag := first.Header().Get("ETag")
+	require.NotEmpty(t, tag)
+	assert.Equal(t, "private, no-cache", first.Header().Get("Cache-Control"))
+	assert.Equal(t, types, first.Header().Get("Accept-Query"))
+	assert.ElementsMatch(t, []string{"Prefer", "Accept"}, first.Header().Values("Vary"))
+	encoded, err := exchangetest.HexJSON.Encode(map[string]any{})
+	require.NoError(t, err)
+	other := send("QUERY", string(encoded), http.Header{"Content-Type": {hex}, "Accept": {hex}, "If-None-Match": {tag}})
+	require.Equal(t, http.StatusOK, other.Code)
+	assert.Equal(t, hex, other.Header().Get("Content-Type"))
+	otherTag := other.Header().Get("ETag")
+	require.NotEmpty(t, otherTag)
+	assert.NotEqual(t, tag, otherTag)
+	var decoded json.RawMessage
+	require.NoError(t, exchangetest.HexJSON.Decode(other.Body.Bytes(), &decoded))
+	assert.JSONEq(t, first.Body.String(), string(decoded))
+	cached := send("QUERY", "{}", http.Header{"Content-Type": {media}, "Accept": {hex}, "If-None-Match": {"W/" + otherTag}})
+	require.Equal(t, http.StatusNotModified, cached.Code)
+	assert.Empty(t, cached.Body.Bytes())
+	for _, field := range []string{"ETag", "Cache-Control", "Vary", "Accept-Query"} {
+		assert.Equal(t, other.Header().Values(field), cached.Header().Values(field), field)
+	}
+	for _, tt := range []struct {
+		name, body, field, value string
+		status                   int
+	}{
+		{"changed filter", `{"filter":` + wireNoRow + `}`, "If-None-Match", tag, 200},
+		{"range ignored", "{}", "Range", "bytes=0-1", 200},
+		{"wildcard", "{}", "If-None-Match", "*", 304},
+		{"weak if-match", "{}", "If-Match", "W/" + tag, 412},
+		{"unsupported", "{}", "Accept", "text/plain", 406},
+		{"excluded", "{}", "Accept", "*/*;q=0", 406},
+		{"missing type", "{}", "Content-Type", "", 415},
+		{"mismatched type", "{}", "Content-Type", "text/plain", 415},
+		{"patch type", "{}", "Content-Type", "application/merge-patch+x-hexjson", 415},
+		{"unsupported coding", "{}", "Content-Encoding", "gzip", 415},
+		{"bad hex", "{}", "Content-Type", hex, 422},
+		{"duplicate field", `{"sort":"id","sort":"name"}`, "Content-Type", media, 422},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := http.Header{"Content-Type": {media}}
+			h.Set(tt.field, tt.value)
+			got := send("QUERY", tt.body, h)
+			assert.Equal(t, tt.status, got.Code, got.Body.String())
+			if tt.status == http.StatusUnsupportedMediaType {
+				assert.Equal(t, types, got.Header().Get("Accept-Query"))
+			}
+		})
+	}
 }
 
 // checkWireBindings replays sequence, every exchange the fixture recorded in
@@ -429,6 +513,24 @@ func (r *wireRecorder) record(name string, req exchangetest.Request) exchangetes
 	return ex
 }
 
+func (r *wireRecorder) checkQuery(body json.RawMessage, want exchangetest.Exchange) exchangetest.Exchange {
+	r.t.Helper()
+	req := exchangetest.Request{Method: "QUERY", Path: "/wire_items", ContentType: "application/json", Body: body}
+	res, err := exchangetest.Record(r.t.Context(), r.binding, req)
+	require.NoError(r.t, err)
+	require.Equal(r.t, http.StatusOK, res.Status)
+	require.JSONEq(r.t, string(want.Response.Body), string(res.Body), want.Name)
+	require.NotEmpty(r.t, res.Header["ETag"])
+	req.Header = map[string]string{"If-None-Match": res.Header["ETag"]}
+	cached, err := exchangetest.Record(r.t.Context(), r.binding, req)
+	require.NoError(r.t, err)
+	require.Equal(r.t, http.StatusNotModified, cached.Status)
+	require.Equal(r.t, res.Header, cached.Header)
+	require.Empty(r.t, cached.Body)
+	ex := exchangetest.Exchange{Request: req, Response: res}
+	return ex
+}
+
 // listGET is the GET of the list q's parameters ask for.
 func listGET(q url.Values) exchangetest.Request {
 	request := exchangetest.Request{Method: http.MethodGet, Path: "/wire_items", Query: q}
@@ -504,6 +606,12 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 		q = from(page.PageInfo.EndCursor)
 	}
 	require.Len(t, wire.List, 3)
+	cursor := pageOf(t, wire.List[0]).PageInfo.EndCursor
+	next := json.RawMessage(`{"sort":"` + wire.Sort + `","page_size":` + pageSize + `,"include":["tags"],"facets":["name"],"cursor":"` + string(cursor) + `"}`)
+	second := rec.checkQuery(next, wire.List[1])
+	third, err := exchangetest.Record(t.Context(), rec.binding, listGET(from(pageOf(t, second).PageInfo.EndCursor)))
+	require.NoError(t, err)
+	require.JSONEq(t, string(wire.List[2].Response.Body), string(third.Body))
 
 	// The page before the walk's second: its start cursor seeks backwards.
 	rec.record("list_backward", listGET(from(pageOf(t, wire.List[1]).PageInfo.StartCursor)))
@@ -528,12 +636,15 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 	require.Equal(t, filter.PageInfo{HasNextPage: true, EndCursor: stockPage.PageInfo.EndCursor, TotalCount: new(int64(2)), TotalCountAtLeast: true}, stockPage.PageInfo)
 	body := json.RawMessage(`{"filter":` + wireNotEcho + `,"sort":"-name","page_size":` + pageSize + `,"include_total":"exact"}`)
 	rec.record("list_post", exchangetest.Request{Method: http.MethodPost, Path: "/wire_items/query", ContentType: "application/json", Body: body})
+	before := rec.checkQuery(body, wire.Exchanges["list_total"])
+	require.JSONEq(t, string(wire.Exchanges["list_post"].Response.Body), string(before.Response.Body))
 
 	// The same list under a field mask: each item has the masked members
 	// only, and the page info is the unmasked list's.
 	masked := maps.Clone(filtered)
 	masked.Set(filter.ParamFields, "name")
 	rec.record("list_masked", listGET(masked))
+	rec.checkQuery(json.RawMessage(`{"filter":`+wireNotEcho+`,"sort":"-name","page_size":`+pageSize+`,"include_total":"exact","fields":["name"]}`), wire.Exchanges["list_masked"])
 	var maskedPage struct{ Items []map[string]any }
 	require.NoError(t, json.Unmarshal(wire.Exchanges["list_masked"].Response.Body, &maskedPage))
 	require.NotEmpty(t, maskedPage.Items)
@@ -551,6 +662,7 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 	rec.record("list_expanded", listGET(expanded))
 	expandedBody := json.RawMessage(`{"sort":"` + wire.Sort + `","page_size":` + pageSize + `,"expand":["parts"],"` + filter.ExpandFieldsParam("parts") + `":["state"]}`)
 	rec.record("list_expanded_post", exchangetest.Request{Method: http.MethodPost, Path: "/wire_items/query", ContentType: "application/json", Body: expandedBody})
+	rec.checkQuery(expandedBody, wire.Exchanges["list_expanded"])
 	require.JSONEq(t, string(wire.Exchanges["list_expanded"].Response.Body), string(wire.Exchanges["list_expanded_post"].Response.Body))
 	var expandedPage struct {
 		Relations map[string]map[string][]string `json:"_relations"`
@@ -575,6 +687,7 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 	rec.record("facets", listGET(url.Values{filter.ParamFilter: {wireNotEcho}, filter.ParamFacets: {"name"}, filter.ParamPageSize: {"0"}}))
 	facetsBody := json.RawMessage(`{"filter":` + wireNotEcho + `,"facets":["name"],"page_size":0}`)
 	rec.record("facets_post", exchangetest.Request{Method: http.MethodPost, Path: "/wire_items/query", ContentType: "application/json", Body: facetsBody})
+	rec.checkQuery(facetsBody, wire.Exchanges["facets"])
 	require.JSONEq(t, string(wire.Exchanges["facets"].Response.Body), string(wire.Exchanges["facets_post"].Response.Body))
 	require.Contains(t, string(wire.Exchanges["facets"].Response.Body), `"items":[]`)
 	rec.record("error", listGET(url.Values{filter.ParamFilter: {wireUnknown}}))
@@ -612,6 +725,11 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 	require.Equal(t, []string{"d", "b"}, quarrytest.ItemIDs(pageOf(t, wire.Exchanges["list_view"]).Items, func(it wireItem) string { return it.ID }))
 
 	recordWireWrites(rec)
+	after, err := exchangetest.Record(t.Context(), rec.binding, before.Request)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, after.Status)
+	assert.NotEqual(t, before.Response.Header["ETag"], after.Header["ETag"])
+	assert.NotEqual(t, before.Response.Body, after.Body)
 
 	wantStatus := map[string]int{
 		"error": http.StatusUnprocessableEntity, "schema_not_found": http.StatusNotFound, "schema_not_modified": http.StatusNotModified,

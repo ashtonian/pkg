@@ -29,7 +29,7 @@ const (
 
 // ECodeUnsupportedMediaType is a request body whose Content-Type names a
 // media type its parser does not read, or names none: ParsePatchRequest's,
-// ParseCreateRequest's, ParseReplaceRequest's and ParseListPost's.
+// ParseCreateRequest's, ParseReplaceRequest's and ParseListRequest's.
 // Details[core.DetailAccept] lists the types it reads, in the order it
 // prefers them; exchange answers it 415 with them as Accept.
 const ECodeUnsupportedMediaType = core.CodeUnsupportedMediaType
@@ -102,8 +102,8 @@ func (r *resourceCore) readBody(body io.Reader, limit int, request string) ([]by
 	return data, nil
 }
 
-// ParseListBody validates a list request sent as one JSON document, a POST
-// body beside the query string ParseList reads. Its members are the list
+// ParseListBody validates a list request sent as one JSON document by QUERY
+// or POST. Its members are the list
 // parameters (filter.Param*): filter is the filter document itself, an
 // object; sort, cursor and search are strings in their grammars; page_size
 // is a positive integer; include_total is "exact" or "estimated";
@@ -232,33 +232,33 @@ func (r *resourceCore) listMember(in *ListInput, name string, raw json.RawMessag
 	return nil
 }
 
-// ParseListPost validates a list request a POST sends: its query string,
-// the value of its Content-Type header and its body, as a transport hands
-// them over (exchange's POST {collection}/query reads one with it). The
-// body is read with
-// ParseListBody. The query string carries only the parameters the endpoint
-// reads itself (AcceptParams), so one request cannot carry two filters, and
-// the body is application/json: another query parameter is E2067, and
-// another media type E2123.
+// ParseListPost validates the POST /query compatibility transport.
 func (a *resourceAPI) ParseListPost(query url.Values, contentType string, body io.Reader) (*ListRequest, error) {
+	list, err := a.ParseListRequest(query, contentType, body)
+	return list, err
+}
+
+// ParseListRequest validates a QUERY or POST list with ParseListBody.
+// Only AcceptParams may accompany the JSON document in the query string.
+func (a *resourceAPI) ParseListRequest(query url.Values, contentType string, body io.Reader) (*ListRequest, error) {
 	r := a.core
 	for _, name := range slices.Sorted(maps.Keys(query)) {
 		switch {
 		case a.Accepts(name):
 			continue
 		case name == r.searchParam:
-			err := listParamError(name, fmt.Sprintf("a POST list takes its search in the body member %q, not the query parameter %q", filter.ParamSearch, name))
+			err := listParamError(name, fmt.Sprintf("put the search in body member %q instead of query parameter %q", filter.ParamSearch, name))
 			return nil, err
 		}
-		err := listParamError(name, fmt.Sprintf("a POST list takes %q in its body, not its query string", name))
+		err := listParamError(name, fmt.Sprintf("put %q in the list body", name))
 		return nil, err
 	}
-	_, err := requestMedia(contentType, "POST list", httpjson.MediaType)
+	_, err := requestMedia(contentType, "list", httpjson.MediaType)
 	if err != nil {
 		return nil, err
 	}
-	listPost, err := a.ParseListBody(body)
-	return listPost, err
+	list, err := a.ParseListBody(body)
+	return list, err
 }
 
 // Accepts reports whether the endpoint reads query parameter name itself
