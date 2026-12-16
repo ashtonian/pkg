@@ -1,6 +1,7 @@
 package quarry
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -83,7 +84,8 @@ func columnNames[K KeyColumns](columns K) []string {
 
 // Junction is a many-to-many's pair table: Source holds the owner's key,
 // Target the target's, each a column per key column in key order, and
-// Tenant (optional) the tenant of each pair.
+// Tenant (optional) the tenant of each pair. Either list may leave out the
+// column that pairs with its key's tenant column: Tenant holds it.
 type Junction struct {
 	Table          string
 	Source, Target []string
@@ -100,7 +102,8 @@ func Through[S, T KeyColumns](table string, source S, target T) Junction {
 
 // HasMany relates each owner to the target rows whose foreignKey holds the
 // owner's key (devices have commands: commands.device_id); a key of
-// several columns takes a foreign key of as many, paired in key order.
+// several columns takes a foreign key of as many, paired in key order,
+// which may leave out the one that pairs the two tables' tenant columns.
 func HasMany[K KeyColumns](target AnyDefinition, foreignKey K, opts ...RelationOption) Relation {
 	hasMany := newRelation(core.HasMany, target, columnNames(foreignKey), opts)
 	return hasMany
@@ -108,7 +111,8 @@ func HasMany[K KeyColumns](target AnyDefinition, foreignKey K, opts ...RelationO
 
 // BelongsTo relates each owner to the target row its foreignKey columns
 // name (a command belongs to a device: commands.device_id); a target key
-// of several columns takes a foreign key of as many, paired in key order.
+// of several columns takes a foreign key of as many, paired in key order,
+// which may leave out the one that pairs the two tables' tenant columns.
 func BelongsTo[K KeyColumns](target AnyDefinition, foreignKey K, opts ...RelationOption) Relation {
 	belongsTo := newRelation(core.BelongsTo, target, columnNames(foreignKey), opts)
 	return belongsTo
@@ -244,7 +248,8 @@ const (
 	// to their own relations' rows what deleting them does.
 	Cascade = core.DeleteCascade
 	// SetNull sets the foreign key of the rows that hold a deleted owner's
-	// key to NULL; its columns must hold NULL.
+	// key to NULL, but their tenant column, which they keep; a column
+	// beside it must hold NULL.
 	SetNull = core.DeleteSetNull
 	// Orphan leaves the rows that hold a deleted owner's key as they are:
 	// a relation the schema enforces no foreign key of.
@@ -256,9 +261,8 @@ const (
 // Orphan. A soft delete changes no related row, as an update does not.
 // The schema carries the rule out, and the catalog check holds it to the
 // rule, the default included: Restrict, Cascade and SetNull need an
-// enforced foreign key
-// from the relation's columns to the owner's whose ON DELETE carries it
-// out, and Orphan none. A foreign key that restricts the delete fails it
+// enforced foreign key from the relation's columns to the owner's whose ON
+// DELETE carries it out, and Orphan none. A foreign key that restricts the delete fails it
 // with a *ConstraintError of kind ConstraintReference.
 func OnDelete(rule DeleteRule) RelationOption {
 	onDelete := func(r *Relation) {
@@ -436,12 +440,14 @@ func (r *declaration) relation(name string, rel Relation, target *declaration, o
 			}
 		}
 	}
-	// The relation's keys are the target's key, in its columns' types and
-	// wire forms: the filter shorthands and the membership patch both take
-	// them so.
-	targetKey := target.pk
-	keys := make([]patch.RelationKey, len(targetKey))
-	for i, c := range targetKey {
+	// The relation's keys are the target's key, without the tenant column
+	// the request's tenant fills (core.RelationSchema.NamedKey), in its
+	// columns' types and wire forms: the filter shorthands and the
+	// membership patch both take them so.
+	named := rs.NamedKey()
+	keys := make([]patch.RelationKey, len(named))
+	for i, at := range named {
+		c := target.pk[at]
 		typ, _ := target.columnType(c)
 		keys[i] = patch.RelationKey{Type: typ, Wire: target.columnWire(c)}
 	}
@@ -480,7 +486,7 @@ func (r *declaration) relation(name string, rel Relation, target *declaration, o
 		field.DataType, field.NumberKind, field.Wire = key.Type, key.NumberKind, keys[0].Wire
 		// A database enum's target keys are its labels, ordered by
 		// position, and a filter names no other.
-		field.Enum = rs.TargetTypes[0].Enum
+		field.Enum = rs.TargetTypes[named[0]].Enum
 		if field.Enum != nil {
 			field.EnumValues = field.Enum.Labels()
 		}
@@ -527,7 +533,7 @@ func (r *declaration) addRelation(name string, d *relatedField) error {
 }
 
 // relationOperators are the operators of a relation field of kind whose
-// target key has width columns: the key comparisons, which a key of several
+// keys have width columns: the key comparisons, which a key of several
 // columns has none of, the NULL tests, and the relation predicates.
 func relationOperators(kind core.RelationKind, width int) []filter.FilterOperator {
 	var ops []filter.FilterOperator
@@ -663,6 +669,12 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 	if rel.policy {
 		targetTenant = "" // the target's policy decides its rows
 	}
+	// The scope's tenant names the target's, so a key leaves it out; a key
+	// that is the tenant column alone has nothing else to name a row by.
+	keyTenant := ""
+	if targetTenant != "" && len(t.pk) > 1 && slices.Contains(t.pk, targetTenant) {
+		keyTenant = targetTenant
+	}
 
 	switch rel.kind {
 	case core.HasMany:
@@ -674,7 +686,8 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 		if len(local) == 0 {
 			local, held = slices.Clone(r.pk), r.table+"'s key"
 		}
-		err := pairColumns("foreign key", rel.foreignKey, held, local)
+		foreignKey := withKeyTenant(rel.foreignKey, targetTenant, local, r.tenant)
+		err := pairColumns("foreign key", foreignKey, held, local)
 		if err != nil {
 			err = fail("%v", err)
 			return nil, err
@@ -685,7 +698,7 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 				return nil, err
 			}
 		}
-		for _, c := range rel.foreignKey {
+		for _, c := range foreignKey {
 			if !targetHas(c) {
 				err = fail("foreign key %q is not a column of %s", c, t.table)
 				return nil, err
@@ -695,24 +708,23 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 		if !declared {
 			onDelete = core.DeleteRestrict
 		}
+		var setNull []string
 		switch onDelete {
 		case core.DeleteRestrict, core.DeleteCascade, core.DeleteOrphan:
 		case core.DeleteSetNull:
-			for _, c := range rel.foreignKey {
-				typ, _ := t.columnType(c)
-				if !core.IsNullableType(typ) {
-					err = fail("OnDelete(SetNull) sets foreign key %q of %s to NULL, which %s cannot hold", c, t.table, gowalker.TypeText(typ))
-					return nil, err
-				}
+			setNull, err = t.setNullColumns(foreignKey)
+			if err != nil {
+				err = fail("OnDelete(SetNull) %v", err)
+				return nil, err
 			}
 		default:
 			err = fail("OnDelete(%s) is no rule: Restrict, Cascade, SetNull or Orphan", onDelete)
 			return nil, err
 		}
 		relationSchema := &core.RelationSchema{
-			Kind: core.HasMany, JoinTable: t.table, SourceColumns: slices.Clone(rel.foreignKey), TargetColumns: targetKey,
+			Kind: core.HasMany, JoinTable: t.table, SourceColumns: slices.Clone(foreignKey), TargetColumns: targetKey, TargetKeyTenant: keyTenant,
 			OwnerKey: local, TenantColumn: targetTenant, DeletedColumn: t.deleted, Policy: rel.policy,
-			OnDelete: onDelete, OnDeleteDeclared: declared,
+			OnDelete: onDelete, OnDeleteDeclared: declared, SetNull: setNull,
 		}
 		return relationSchema, nil
 	case core.BelongsTo:
@@ -724,12 +736,13 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 		if len(remote) == 0 {
 			remote, held = slices.Clone(targetKey), t.table+"'s key"
 		}
-		err := pairColumns("foreign key", rel.foreignKey, held, remote)
+		foreignKey := withKeyTenant(rel.foreignKey, r.tenant, remote, targetTenant)
+		err := pairColumns("foreign key", foreignKey, held, remote)
 		if err != nil {
 			err = fail("%v", err)
 			return nil, err
 		}
-		for _, c := range rel.foreignKey {
+		for _, c := range foreignKey {
 			if !ownerHas(c) {
 				err = fail("foreign key %q is not a column of %s", c, r.table)
 				return nil, err
@@ -742,8 +755,8 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 			}
 		}
 		relationSchema := &core.RelationSchema{
-			Kind: core.BelongsTo, JoinTable: t.table, SourceColumns: remote, TargetColumns: targetKey,
-			OwnerKey: slices.Clone(rel.foreignKey), TenantColumn: targetTenant, DeletedColumn: t.deleted, Policy: rel.policy,
+			Kind: core.BelongsTo, JoinTable: t.table, SourceColumns: remote, TargetColumns: targetKey, TargetKeyTenant: keyTenant,
+			OwnerKey: slices.Clone(foreignKey), TenantColumn: targetTenant, DeletedColumn: t.deleted, Policy: rel.policy,
 			Unenforced: rel.unenforced,
 		}
 		return relationSchema, nil
@@ -771,18 +784,33 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 			err := fail("pair tenant column %q is not an identifier", j.Tenant)
 			return nil, err
 		}
-		err := pairColumns("pair table "+j.Table+"'s source", j.Source, r.table+"'s key", r.pk)
+		source := withKeyTenant(j.Source, j.Tenant, r.pk, r.tenant)
+		err := pairColumns("pair table "+j.Table+"'s source", source, r.table+"'s key", r.pk)
 		if err != nil {
 			err = fail("%v", err)
 			return nil, err
 		}
-		err = pairColumns("pair table "+j.Table+"'s target", j.Target, t.table+"'s key", targetKey)
+		// The pair's tenant is the scope's, in its own column or the
+		// owner's key's, and so is the target's.
+		pairTenant := j.Tenant
+		ownerTenant := slices.Index(r.pk, r.tenant)
+		if pairTenant == "" && r.tenant != "" && ownerTenant >= 0 {
+			pairTenant = source[ownerTenant]
+		}
+		pairTargets := withKeyTenant(j.Target, pairTenant, targetKey, targetTenant)
+		err = pairColumns("pair table "+j.Table+"'s target", pairTargets, t.table+"'s key", targetKey)
+		if err != nil && pairTenant == "" && keyTenant != "" && len(pairTargets) == len(targetKey)-1 {
+			err = fmt.Errorf("%w; only a pair table that names its tenant column (Junction.Tenant) leaves %s out", err, keyTenant)
+		}
 		if err != nil {
 			err = fail("%v", err)
 			return nil, err
+		}
+		if keyTenant != "" {
+			keyTenant = pairTargets[slices.Index(targetKey, keyTenant)]
 		}
 		relationSchema := &core.RelationSchema{
-			Kind: core.ManyToMany, JoinTable: j.Table, SourceColumns: slices.Clone(j.Source), TargetColumns: slices.Clone(j.Target),
+			Kind: core.ManyToMany, JoinTable: j.Table, SourceColumns: slices.Clone(source), TargetColumns: slices.Clone(pairTargets), TargetKeyTenant: keyTenant,
 			OwnerKey: slices.Clone(r.pk), TenantColumn: j.Tenant,
 			TargetTable: t.table, TargetKeys: targetKey, TargetTenant: targetTenant, TargetDeleted: t.deleted,
 			Policy: rel.policy,
@@ -797,20 +825,47 @@ func (r *declaration) relationSchema(name string, rel Relation, t *declaration) 
 // key can reference. A constraint among the live rows alone (LiveUnique) is
 // a partial index, which no foreign key can reference.
 func (r *declaration) holdsUnique(columns []string, tenant string) bool {
-	if backend.SameColumns(columns, r.pk) {
+	withTenant := append(slices.Clone(columns), tenant)
+	holds := func(unique []string) bool {
+		held := backend.SameColumns(columns, unique) || (tenant != "" && backend.SameColumns(withTenant, unique))
+		return held
+	}
+	if holds(r.pk) {
 		return true
 	}
-	withTenant := append(slices.Clone(columns), tenant)
 	for _, u := range r.writes.uniques {
-		if u.live {
-			continue
-		}
-		held := backend.SameColumns(columns, u.columns) || (tenant != "" && backend.SameColumns(withTenant, u.columns))
-		if held {
+		if !u.live && holds(u.columns) {
 			return true
 		}
 	}
 	return false
+}
+
+// setNullColumns are the columns of foreignKey, r's, a SetNull rule sets to
+// NULL: those whose fields can hold it, but r's tenant column, since the
+// row stays its tenant's. It refuses a key that has none.
+func (r *declaration) setNullColumns(foreignKey []string) ([]string, error) {
+	var setNull []string
+	notNull := ""
+	for _, c := range foreignKey {
+		typ, _ := r.columnType(c)
+		switch {
+		case c == r.tenant:
+		case core.IsNullableType(typ):
+			setNull = append(setNull, c)
+		case notNull == "":
+			notNull = fmt.Sprintf("sets foreign key %q of %s to NULL, which %s cannot hold", c, r.table, gowalker.TypeText(typ))
+		}
+	}
+	switch {
+	case len(setNull) > 0:
+		return setNull, nil
+	case notNull != "":
+		err := errors.New(notNull)
+		return nil, err
+	}
+	err := fmt.Errorf("keeps %s, %s's tenant column, and its foreign key (%s) has no other column to set to NULL", r.tenant, r.table, strings.Join(foreignKey, ", "))
+	return nil, err
 }
 
 // withTenantText is how a refusal of a reference within one tenant names
@@ -821,6 +876,20 @@ func withTenantText(tenant string) string {
 	}
 	text := " alone or with " + tenant
 	return text
+}
+
+// withKeyTenant are columns, a list that pairs by position with key, with
+// the pair of key's tenant column, keyTenant, where the list leaves it out:
+// tenant, the column of the list's own table that holds the tenant. Either
+// is empty where the two tables' tenants need not be one.
+func withKeyTenant(columns []string, tenant string, key []string, keyTenant string) []string {
+	at := slices.Index(key, keyTenant)
+	leftOut := tenant != "" && keyTenant != "" && at >= 0 && len(columns) > 0 && len(columns) == len(key)-1 && !slices.Contains(columns, tenant)
+	if !leftOut {
+		return columns
+	}
+	paired := slices.Insert(slices.Clone(columns), at, tenant)
+	return paired
 }
 
 // pairColumns refuses columns that cannot pair by position with the key

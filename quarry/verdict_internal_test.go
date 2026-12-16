@@ -402,11 +402,17 @@ func TestJudge_DeclaredUniques(t *testing.T) {
 // relation's, paired in any order, whose ON DELETE carries it out:
 // RESTRICT or NO ACTION for Restrict. Without one, or on a connection
 // that enforces none, it is refused. Orphan holds where the connection
-// enforces no such key. A read of no constraints judges none.
+// enforces no such key. SetNull holds only where the key clears none but
+// the columns the rule may (core.RelationSchema.SetNull). A read of no
+// constraints judges none.
 func TestJudge_DeleteRules(t *testing.T) {
 	owner := backend.ForeignKey{Name: "kids_owner", Columns: []string{"owner_id", "owner_region"}, Referenced: "owners", ReferencedColumns: []string{"id", "region"}}
 	with := func(fk backend.ForeignKey, onDelete string) backend.ForeignKey {
 		fk.OnDelete = onDelete
+		return fk
+	}
+	setting := func(fk backend.ForeignKey, columns ...string) backend.ForeignKey {
+		fk.OnDelete, fk.SetColumns = "SET NULL", columns
 		return fk
 	}
 	otherColumns := backend.ForeignKey{Name: "kids_other", Columns: []string{"owner_id", "owner_region"}, Referenced: "owners", ReferencedColumns: []string{"region", "id"}, OnDelete: "CASCADE"}
@@ -422,6 +428,7 @@ func TestJudge_DeleteRules(t *testing.T) {
 		// declares it rather than its being the default, Restrict.
 		rule       core.DeleteRule
 		declared   bool
+		setNull    []string
 		foreign    []backend.ForeignKey
 		unenforced bool
 		unread     bool
@@ -430,7 +437,17 @@ func TestJudge_DeleteRules(t *testing.T) {
 		{name: "the default, RESTRICT", rule: core.DeleteRestrict, foreign: []backend.ForeignKey{with(owner, "RESTRICT")}},
 		{name: "Restrict, NO ACTION", rule: core.DeleteRestrict, declared: true, foreign: []backend.ForeignKey{with(owner, "NO ACTION")}},
 		{name: "Cascade, one of two that reference the owner", rule: core.DeleteCascade, declared: true, foreign: []backend.ForeignKey{with(owner, "NO ACTION"), with(owner, "CASCADE")}},
-		{name: "SetNull, SET NULL", rule: core.DeleteSetNull, declared: true, foreign: []backend.ForeignKey{with(owner, "SET NULL")}},
+		{name: "SetNull, SET NULL", rule: core.DeleteSetNull, declared: true, setNull: []string{"owner_region", "owner_id"}, foreign: []backend.ForeignKey{with(owner, "SET NULL")}},
+		{name: "SetNull, SET NULL of one column", rule: core.DeleteSetNull, declared: true, setNull: []string{"owner_region", "owner_id"}, foreign: []backend.ForeignKey{setting(owner, "owner_id")}},
+		{name: "SetNull of one column, SET NULL of it", rule: core.DeleteSetNull, declared: true, setNull: []string{"owner_id"}, foreign: []backend.ForeignKey{with(owner, "SET NULL"), setting(owner, "owner_id")}},
+		{
+			name: "SetNull of one column, SET NULL of both", rule: core.DeleteSetNull, declared: true, setNull: []string{"owner_id"}, foreign: []backend.ForeignKey{with(owner, "SET NULL")},
+			want: refusal(`OnDelete(SetNull) of relation "kids"`, "its foreign key kids_owner (owner_id, owner_region) REFERENCES owners (id, region) ON DELETE SET NULL; SetNull clears (owner_id) alone, and the key clears (owner_region) too"),
+		},
+		{
+			name: "SetNull of one column, SET NULL of the other", rule: core.DeleteSetNull, declared: true, setNull: []string{"owner_id"}, foreign: []backend.ForeignKey{setting(owner, "owner_region")},
+			want: refusal(`OnDelete(SetNull) of relation "kids"`, "its foreign key kids_owner (owner_id, owner_region) REFERENCES owners (id, region) ON DELETE SET NULL (owner_region); SetNull clears (owner_id) alone, and the key clears (owner_region) too"),
+		},
 		{
 			name: "SetNull, SET DEFAULT", rule: core.DeleteSetNull, declared: true, foreign: []backend.ForeignKey{with(owner, "SET DEFAULT")},
 			want: refusal(`OnDelete(SetNull) of relation "kids"`, "its foreign key kids_owner (owner_id, owner_region) REFERENCES owners (id, region) ON DELETE SET DEFAULT"),
@@ -469,7 +486,7 @@ func TestJudge_DeleteRules(t *testing.T) {
 				Kind: core.HasMany, JoinTable: "kids",
 				SourceColumns: []string{"owner_region", "owner_id"}, SourceTypes: []core.TypeInfo{{}, {}},
 				TargetColumns: []string{"id"}, TargetTypes: []core.TypeInfo{{}},
-				OwnerKey: []string{"region", "id"}, OnDelete: tt.rule, OnDeleteDeclared: tt.declared,
+				OwnerKey: []string{"region", "id"}, OnDelete: tt.rule, OnDeleteDeclared: tt.declared, SetNull: tt.setNull,
 			}
 			desc := &backend.Resource{
 				Table:          "owners",

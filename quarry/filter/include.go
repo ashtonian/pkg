@@ -1024,6 +1024,15 @@ func includeKey(dialect Dialect, column string, t core.TypeInfo) string {
 	return key
 }
 
+// text is the text p's statement names a related row by, columns being the
+// values of its key's: those of the columns the scope's statements show
+// (shownKey).
+func (p ownerPairs) text(columns []string) string {
+	shown := shownKey(p.field.Relation, p.cfg.scope)
+	text := includeText(p.dialect, at(columns, shown))
+	return text
+}
+
 // includeText is the text an include names a key by, its columns' values
 // being exprs: one column's own text, several columns' core.KeyText.
 func includeText(dialect Dialect, exprs []string) string {

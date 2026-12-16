@@ -89,7 +89,9 @@ type TableConstraints struct {
 // reference ReferencedColumns of Referenced, paired in order, and
 // OnDelete is what deleting a referenced row does to the rows that
 // reference it, the rule's SQL words (NO ACTION, RESTRICT, CASCADE, SET
-// NULL, SET DEFAULT).
+// NULL, SET DEFAULT). SetColumns are the ones of Columns a SET rule names
+// to set, PostgreSQL's SET NULL (parent_id); empty where it names none and
+// sets every one.
 type ForeignKey struct {
 	// Name is the constraint's name; empty where the database keeps none
 	// (SQLite).
@@ -98,6 +100,7 @@ type ForeignKey struct {
 	Referenced        string
 	ReferencedColumns []string
 	OnDelete          string
+	SetColumns        []string
 }
 
 // UniqueIndex is a unique index the catalog declares: of a unique

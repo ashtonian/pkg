@@ -159,7 +159,7 @@ quarry: items: declares Unique("items_sku", "sku"), which table items does not h
 
 A constraint whose name the database holds over other columns is refused as such (`its unique index items_sku is over (sku, name)`), and one of a table with no unique index as `it holds no unique index`. Fix the migration, or the declaration, to agree.
 
-It refuses a has-many's `OnDelete`, declared or the default `Restrict`, that the related table's foreign keys do not carry out ([deletes](writes.md#pairs-and-the-rows-that-reference-a-row)). A foreign key counts when it references the owner's columns from the relation's, paired in any order. `Restrict` needs one whose `ON DELETE` is `NO ACTION` or `RESTRICT`, `Cascade` one of `CASCADE`, `SetNull` one of `SET NULL`, each on a connection that enforces it; `Orphan` needs none the connection enforces. The refusal is a `*DeclarationError` whose `Table` is the related table, naming its foreign keys, where the database keeps their names (not SQLite):
+It refuses a has-many's `OnDelete`, declared or the default `Restrict`, that the related table's foreign keys do not carry out ([deletes](writes.md#pairs-and-the-rows-that-reference-a-row)). A foreign key counts when it references the owner's columns from the relation's, paired in any order. `Restrict` needs one whose `ON DELETE` is `NO ACTION` or `RESTRICT`, `Cascade` one of `CASCADE`, `SetNull` one of `SET NULL` that clears neither the rows' tenant column nor one that holds no NULL, each on a connection that enforces it; `Orphan` needs none the connection enforces. The refusal is a `*DeclarationError` whose `Table` is the related table, naming its foreign keys, where the database keeps their names (not SQLite):
 
 ```
 quarry: owners: declares OnDelete(Restrict) of relation "kids" (the default), which table kids does not hold: its foreign key kids_owner_id (owner_id) REFERENCES owners (id) ON DELETE CASCADE
@@ -167,7 +167,9 @@ quarry: owners: declares OnDelete(Restrict) of relation "kids" (the default), wh
 quarry: owners: declares OnDelete(Cascade) of relation "kids", which table kids does not hold: the connection enforces no foreign key (PRAGMA foreign_keys is off)
 ```
 
-Declare the rule the foreign key carries out, change the key's `ON DELETE` in a migration, or, for rows meant to outlive their owner over a table with no foreign key, declare `quarry.OnDelete(quarry.Orphan)`. On SQLite open the database with foreign keys enforced (`quarrysql.Open` does; `_pragma=foreign_keys(1)` for `quarrysql.New`).
+A `SET NULL` that clears a column the rule keeps is refused with both, `… ON DELETE SET NULL; SetNull clears (site_id) alone, and the key clears (tenant_id) too`.
+
+Declare the rule the foreign key carries out, change the key's `ON DELETE` in a migration (`ON DELETE SET NULL (site_id)` for a key that clears the tenant column too, [on PostgreSQL 15 and later](relations.md#keys-that-hold-the-tenant)), or, for rows meant to outlive their owner over a table with no foreign key, declare `quarry.OnDelete(quarry.Orphan)`. On SQLite open the database with foreign keys enforced (`quarrysql.Open` does; `_pragma=foreign_keys(1)` for `quarrysql.New`).
 
 It refuses a belongs-to the table's foreign keys contradict ([references](writes.md#references)). An enforced one needs a foreign key from its columns to the columns it references, paired in any order, with the tenant columns paired too when both tables are tenant-scoped and the relation is not `PolicyScoped`, on a connection that enforces it; its `ON DELETE` must restrict unless a has-many over the same columns declares the rule, which the has-many's own check then holds. An `Unenforced` one must have no foreign key covering its columns that the connection enforces. The refusal is a `*DeclarationError` whose `Table` is the belongs-to's table:
 

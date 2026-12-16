@@ -522,6 +522,7 @@ func (r *declaration) resolveSchemas(cfg resourceConfig) error {
 		return err
 	}
 	r.filterSchema.PrimaryKey = slices.Clone(cfg.pk)
+	r.filterSchema.TenantColumn = cfg.tenant
 	r.setSearchParam()
 	err = r.checkQueryParams(r.filterSchema)
 	if err != nil {

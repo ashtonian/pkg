@@ -20,9 +20,9 @@ import (
 
 // expandedRows scans rows of columns (every column the resource reads
 // when nil), each a *Partial of the resource's row type under mask
-// (declaration.partialRow), by its key's text (core.KeyTextOf): the rows
-// of the target of an expansion.
-func (r *resourceCore) expandedRows(rows backend.Rows, columns []string, mask *fieldMask) (map[string]any, error) {
+// (declaration.partialRow), by its key's text, name of its normalized key:
+// the rows of the target of an expansion.
+func (r *resourceCore) expandedRows(rows backend.Rows, columns []string, mask *fieldMask, name func(core.Key) (string, error)) (map[string]any, error) {
 	items, err := r.scanRowsOver(rows, columns, 0)
 	if err != nil {
 		return nil, err
@@ -42,7 +42,7 @@ func (r *resourceCore) expandedRows(rows backend.Rows, columns []string, mask *f
 			return nil, err
 		}
 		var text string
-		text, err = core.KeyTextOf(kc.types, normalized)
+		text, err = name(normalized)
 		if err != nil {
 			return nil, err
 		}
@@ -125,6 +125,11 @@ func (r *resourceCore) newExpansion(field *filter.FieldSchema, target *resourceC
 			TargetColumns: slices.Clone(rs.OwnerKey), TargetTypes: rs.TargetTypes,
 			TargetTable: target.table, TargetKeys: rs.TargetColumns,
 			TargetTenant: rs.TenantColumn, TargetDeleted: rs.DeletedColumn, Policy: rs.Policy,
+		}
+		if rs.TargetKeyTenant != "" {
+			// The owner's column holding the target's tenant is the pair's.
+			at := slices.Index(rs.TargetColumns, rs.TargetKeyTenant)
+			read.Relation.TargetKeyTenant = rs.OwnerKey[at]
 		}
 		read.RelatedBy = r.correlationFields(r.pk)
 	}

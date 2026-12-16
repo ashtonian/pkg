@@ -80,7 +80,11 @@ type ResourceSchema struct {
 	// unique among the rows, and every list's keyset ends with each one its
 	// sort does not name. Resource construction declares them; they are
 	// never request input.
-	PrimaryKey   []string
+	PrimaryKey []string
+	// TenantColumn is the column holding the rows' tenant, empty for none.
+	// A request filters on it only where Fields declares it, in the key or
+	// not; policies, keysets and reads by key resolve it from SystemFields.
+	TenantColumn string
 	Fields       map[string]*FieldSchema
 	SystemFields map[string]*FieldSchema
 	// PolicyFields are the names server policies may use besides Fields and
@@ -107,14 +111,14 @@ type ResourceSchema struct {
 // RequestField resolves a field name a request filter uses, in either
 // grammar: a request field (Fields), or a key column (PrimaryKey) from
 // SystemFields. The tenant and soft-delete columns are system fields only
-// policies reach, unless the tenant is a key column; a request's handle on
-// deleted rows is include_deleted.
+// policies reach, a tenant column of the key included: the scope names the
+// tenant, and a request's handle on deleted rows is include_deleted.
 func (s *ResourceSchema) RequestField(name string) (*FieldSchema, bool) {
 	field, matched := s.Fields[name]
 	if matched {
 		return field, true
 	}
-	if name != "" && slices.Contains(s.PrimaryKey, name) {
+	if name != "" && name != s.TenantColumn && slices.Contains(s.PrimaryKey, name) {
 		f, ok := s.SystemFields[name]
 		return f, ok
 	}
@@ -133,7 +137,7 @@ func (s *ResourceSchema) RequestFields() iter.Seq2[string, *FieldSchema] {
 		}
 		for _, column := range s.PrimaryKey {
 			_, shadowed := s.Fields[column]
-			if shadowed || column == "" {
+			if shadowed || column == "" || column == s.TenantColumn {
 				continue
 			}
 			key, ok := s.SystemFields[column]

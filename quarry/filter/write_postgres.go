@@ -341,7 +341,8 @@ func pgRelationPairRows(d postgresFamily, rel *core.RelationSchema, pairs []core
 		err = fmt.Errorf("pairs: %w", err)
 		return core.PairRows{}, err
 	}
-	pairRows, err := set.pgRows(d, "p", columns, bind)
+	names := pairColumnNames(columns)
+	pairRows, err := set.pgRows(d, "p", names, bind)
 	if err != nil {
 		err = fmt.Errorf("pairs: %w", err)
 		return core.PairRows{}, err
@@ -351,17 +352,34 @@ func pgRelationPairRows(d postgresFamily, rel *core.RelationSchema, pairs []core
 		Targets: make([]string, len(rel.TargetColumns)),
 		From:    " FROM " + pairRows,
 	}
-	for i, c := range rel.SourceColumns {
-		rows.Sources[i] = qualified(d, "p", c)
+	for i := range rel.SourceColumns {
+		rows.Sources[i] = qualified(d, "p", names[i])
 	}
-	for i, c := range rel.TargetColumns {
-		rows.Targets[i] = qualified(d, "p", c)
+	for i := range rel.TargetColumns {
+		rows.Targets[i] = qualified(d, "p", names[len(rel.SourceColumns)+i])
 	}
 	rows.Tenant, err = pgPairTenant(d, rel, tenant, bind)
 	if err != nil {
 		return core.PairRows{}, err
 	}
 	return rows, nil
+}
+
+// pairColumnNames are the names pairs' rows read columns, a pair table's
+// source and then its target columns, under: each its own, but the second
+// of a column that holds the tenant in both keys, named apart.
+func pairColumnNames(columns []string) []string {
+	names := make([]string, len(columns))
+	for i, c := range columns {
+		names[i] = c
+		if slices.Contains(columns[:i], c) {
+			names[i] = nameApart(c, func(name string) bool {
+				held := namedIn(columns, name)
+				return held
+			})
+		}
+	}
+	return names
 }
 
 // pgPairTenant is the tenant every pair is written for, bound as one

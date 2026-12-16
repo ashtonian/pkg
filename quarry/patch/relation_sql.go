@@ -25,9 +25,10 @@ type RenderedRelationStatement struct {
 // RenderRelationOpOptions configures RenderRelationOp.
 type RenderRelationOpOptions struct {
 	// TenantValue is bound into every junction statement as the value of
-	// RelationSchema.TenantColumn. Required when the schema declares a
-	// TenantColumn: rendering fails without it unless Unscoped is set.
-	// Ignored for unscoped junctions.
+	// RelationSchema.TenantColumn, and completes the keys a relation names
+	// within the tenant (RelationSchema.TargetKeyTenant). Required when the
+	// schema declares either: rendering fails without it unless Unscoped is
+	// set, which completes no key. Ignored for other junctions.
 	TenantValue any
 	// Unscoped deliberately renders a tenant-scoped junction without a
 	// tenant predicate. Never set it on a request path.
@@ -77,7 +78,9 @@ const relationTarget = "target__"
 // (RelationSchema.SourceTypes, TargetTypes), so a decimal stored as "1.50"
 // is the pair of 1.5. Each op value is a target key: a scalar for a
 // one-column target key, a core.Key of a value per target column for a
-// longer one. Every key is written in its type's canonical form
+// longer one, and without the target's tenant column where the relation
+// reads one tenant (RelationSchema.TargetKeyTenant), which TenantValue
+// fills. Every key is written in its type's canonical form
 // (core.NormalizeScalar), the form the pair table's unique key compares.
 // With a target table (RelationSchema.TargetTable) the values name target
 // rows, compared with the target's key as a filter compares its type: the
@@ -93,9 +96,10 @@ const relationTarget = "target__"
 // No owners need no statements. An operation it cannot render is an error: a
 // relation whose columns do not pair or are not typed
 // (core.RelationSchema.Check), a tenant-scoped pair table without
-// RenderRelationOpOptions.TenantValue (or Unscoped), an add or remove with
-// no values, a null value, a key of another length than its columns, or a
-// value its column's type cannot hold.
+// RenderRelationOpOptions.TenantValue (or Unscoped), target keys the tenant
+// completes without TenantValue, an add or remove with no values, a null
+// value, a key of another length than its columns, or a value its column's
+// type cannot hold.
 func RenderRelationOp(op RelationPatchOp, dialect filter.Dialect, ownerKeys []core.Key, opts RenderRelationOpOptions) ([]RenderedRelationStatement, error) {
 	if op.Schema == nil {
 		err := errors.New("patch: relation patch op has nil schema")
@@ -118,7 +122,7 @@ func RenderRelationOp(op RelationPatchOp, dialect filter.Dialect, ownerKeys []co
 		err = fmt.Errorf("patch: relation %s: owner keys: %w", op.Field, err)
 		return nil, err
 	}
-	values, err := op.targetKeys()
+	values, err := op.targetKeys(opts.TenantValue)
 	if err != nil {
 		return nil, err
 	}
@@ -152,13 +156,19 @@ func RenderRelationOp(op RelationPatchOp, dialect filter.Dialect, ownerKeys []co
 }
 
 // check refuses options a relation's statements cannot be rendered with: a
-// tenant-scoped pair table without TenantValue (or Unscoped), a pair table
-// with one column for two of a pair's parts (core.RelationSchema.CheckPairs),
-// and a relation through a target table without the owner table, an owner key
-// pairing with its source columns, and the target's visibility.
+// tenant-scoped pair table without TenantValue (or Unscoped), target keys
+// the tenant completes (core.RelationSchema.TargetKeyTenant) without
+// TenantValue, a pair table with one column for two of a pair's parts
+// (core.RelationSchema.CheckPairs), and a relation through a target table
+// without the owner table, an owner key pairing with its source columns, and
+// the target's visibility.
 func (opts RenderRelationOpOptions) check(field string, rel *core.RelationSchema) error {
 	if rel.TenantColumn != "" && opts.TenantValue == nil && !opts.Unscoped {
 		err := fmt.Errorf("relation junction %s is tenant-scoped (%s): set TenantValue or Unscoped", rel.JoinTable, rel.TenantColumn)
+		return err
+	}
+	if rel.TargetKeyTenant != "" && opts.TenantValue == nil {
+		err := fmt.Errorf("relation %s: its keys name a row within the tenant %s.%s holds: set TenantValue", field, rel.JoinTable, rel.TargetKeyTenant)
 		return err
 	}
 	err := rel.CheckPairs(opts.Owner.Tenant)
@@ -210,18 +220,44 @@ func (op RelationPatchOp) check() error {
 
 // targetKeys are op's values as keys of its relation's target columns, each
 // normalized to its column's type (core.NormalizeKey): the targets a
-// replace or an add pairs, and a remove unpairs.
-func (op RelationPatchOp) targetKeys() ([]core.Key, error) {
+// replace or an add pairs, and a remove unpairs. tenant completes the keys
+// that name a row within it (core.RelationSchema.TargetKeyTenant).
+func (op RelationPatchOp) targetKeys(tenant any) ([]core.Key, error) {
 	if op.Schema == nil {
 		err := errors.New("patch: relation patch op has nil schema")
 		return nil, err
 	}
-	keys, err := relationValueKeys(op.Values, op.Schema.TargetColumns, op.Schema.TargetTypes)
+	columns, types := namedColumns(op.Schema)
+	keys, err := relationValueKeys(op.Values, columns, types)
 	if err != nil {
 		err = fmt.Errorf("patch: relation %s: values: %w", op.Field, err)
 		return nil, err
 	}
+	if op.Schema.TargetKeyTenant == "" {
+		return keys, nil
+	}
+	at := slices.Index(op.Schema.TargetColumns, op.Schema.TargetKeyTenant)
+	held, err := core.NormalizeKey(op.Schema.TargetTypes[at:at+1], core.Key{tenant})
+	if err != nil {
+		err = fmt.Errorf("patch: relation %s: tenant: %w", op.Field, err)
+		return nil, err
+	}
+	for i, key := range keys {
+		keys[i] = slices.Insert(slices.Clone(key), at, held[0])
+	}
 	return keys, nil
+}
+
+// namedColumns are the target columns a membership's values name a row of
+// rel by (core.RelationSchema.NamedKey), with their types.
+func namedColumns(rel *core.RelationSchema) ([]string, []core.TypeInfo) {
+	named := rel.NamedKey()
+	columns := make([]string, len(named))
+	types := make([]core.TypeInfo, len(named))
+	for i, at := range named {
+		columns[i], types[i] = rel.TargetColumns[at], rel.TargetTypes[at]
+	}
+	return columns, types
 }
 
 // relationValueKeys are a membership op's values as target keys of the
@@ -318,13 +354,13 @@ func storedKeys(keys []core.Key, columns []string, types []core.TypeInfo) error 
 // holds (storedKeys), as the values are given, before any store reads
 // them.
 func (op RelationPatchOp) checkStored() error {
-	rel := op.Schema
-	keys, err := valueKeys(op.Values, rel.TargetColumns)
+	columns, types := namedColumns(op.Schema)
+	keys, err := valueKeys(op.Values, columns)
 	if err != nil {
 		err = fmt.Errorf("relation %s: values: %w", op.Field, err)
 		return err
 	}
-	err = storedKeys(keys, rel.TargetColumns, rel.TargetTypes)
+	err = storedKeys(keys, columns, types)
 	return err
 }
 
@@ -392,7 +428,7 @@ func RenderRelationPairs(p RelationPairs, dialect filter.Dialect, opts RenderRel
 		}
 		op := RelationPatchOp{Field: p.Field, Schema: rel, Verb: RelationVerbAdd, Values: p.Targets[i]}
 		var targets []core.Key
-		targets, err = op.targetKeys()
+		targets, err = op.targetKeys(opts.TenantValue)
 		if err != nil {
 			return RenderedRelationStatement{}, err
 		}
@@ -870,19 +906,28 @@ func unheldKeys(exprs []string) []core.KeyColumn {
 }
 
 // insertHead is an insert of pair up to its select list: the pair table's
-// source and target columns, then its tenant column when the pair has one
-// and no key column holds it already, each written from pair's.
+// source and target columns, then its tenant column when the pair has one,
+// each written from pair's and once: a column that holds two parts of a
+// pair holds the tenant in both (core.RelationSchema.CheckPairs).
 //
 //	INSERT INTO j (source, target [, tenant]) SELECT …
 func (r relationRenderer) insertHead(pair newPair) string {
-	columns := slices.Concat(r.rel.SourceColumns, r.rel.TargetColumns)
-	values := make([]string, 0, len(columns)+1)
-	for _, k := range slices.Concat(pair.sources, pair.targets) {
-		values = append(values, k.Expr)
+	var columns, values []string
+	write := func(column, value string) {
+		if slices.Contains(columns, column) {
+			return
+		}
+		columns = append(columns, column)
+		values = append(values, value)
 	}
-	if r.hasTenant && !slices.Contains(columns, r.rel.TenantColumn) {
-		columns = append(columns, r.rel.TenantColumn)
-		values = append(values, pair.tenant)
+	for i, k := range pair.sources {
+		write(r.rel.SourceColumns[i], k.Expr)
+	}
+	for i, k := range pair.targets {
+		write(r.rel.TargetColumns[i], k.Expr)
+	}
+	if r.hasTenant {
+		write(r.rel.TenantColumn, pair.tenant)
 	}
 	head := "INSERT INTO " + r.d.QuoteIdent(r.rel.JoinTable) + " (" + columnList(r.d.QuoteIdent, columns) + ") SELECT " + strings.Join(values, ", ")
 	return head

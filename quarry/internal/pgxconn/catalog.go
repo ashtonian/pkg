@@ -66,22 +66,24 @@ LEFT JOIN resolved ON resolved.of_type = cols.of_type`
 // column is none); and a row for each foreign key ('f'), its name, its
 // columns, the table it references, by the name the parameters give it
 // where they name it and as the search path shows it otherwise, the
-// referenced columns, paired in order, and its ON DELETE action
-// (pg_constraint.confdeltype). A unique index's row ends with its predicate
-// as the database renders it (pg_get_expr), empty for an index over every
-// row (scanConstraints keeps a partial index only where it is over the rows
-// a column holds NULL in, backend.LiveColumn), its key columns that may
-// hold NULL, a NOT NULL added NOT VALID (PostgreSQL 18) being no promise of
-// the rows stored before it, and whether the index is valid. An index over
-// an expression holds no constraint a resource declares, and is left out.
+// referenced columns, paired in order, its ON DELETE action
+// (pg_constraint.confdeltype), and the columns that action names to set. A
+// unique index's row ends with its predicate as the database renders it
+// (pg_get_expr), empty for an index over every row (scanConstraints keeps a
+// partial index only where it is over the rows a column holds NULL in,
+// backend.LiveColumn), its key columns that may hold NULL, a NOT NULL added
+// NOT VALID (PostgreSQL 18) being no promise of the rows stored before it,
+// and whether the index is valid. An index over an expression holds no
+// constraint a resource declares, and is left out.
 //
 // The two differ in how the database names an index and in the columns it
-// adds to one (postgresIndexes, cockroachIndexes). Each step is
-// materialized, so it reads the named tables alone whatever else the
-// database holds.
+// adds to one (postgresIndexes, cockroachIndexes), and in whether a foreign
+// key names the columns it sets (postgresSetColumns, cockroachSetColumns).
+// Each step is materialized, so it reads the named tables alone whatever
+// else the database holds.
 const (
-	PostgreSQLConstraints  = constraintsHead + postgresIndexes + constraintsTail
-	CockroachDBConstraints = constraintsHead + cockroachIndexes + constraintsTail
+	PostgreSQLConstraints  = constraintsHead + postgresIndexes + postgresSetColumns + constraintsTail
+	CockroachDBConstraints = constraintsHead + cockroachIndexes + cockroachSetColumns + constraintsTail
 )
 
 // postgresIndexes are the names of the indexes the read is of, and no
@@ -120,6 +122,26 @@ implicit (index, col) AS MATERIALIZED (
 	WHERE s.implicit = 'YES' AND s.storing = 'NO'
 ),`
 
+// postgresSetColumns are the columns an ON DELETE SET NULL or SET DEFAULT
+// names to set. PostgreSQL 14 has neither the clause nor
+// pg_constraint.confdelsetcols, so the row is read as JSON, where a missing
+// column is one that is null.
+const postgresSetColumns = `
+set_columns (con, ord, col) AS MATERIALIZED (
+	SELECT con.oid, k.ord, a.attname::text
+	FROM pg_catalog.pg_constraint AS con
+	CROSS JOIN LATERAL jsonb_array_elements_text(NULLIF(to_jsonb(con) -> 'confdelsetcols', 'null')) WITH ORDINALITY AS k (attnum, ord)
+	JOIN pg_catalog.pg_attribute AS a ON a.attrelid = con.conrelid AND a.attnum = k.attnum::int2
+	WHERE con.conrelid IN (SELECT named.rel FROM named) AND con.contype = 'f'
+),`
+
+// cockroachSetColumns are none: CockroachDB has no list of the columns an ON
+// DELETE action sets.
+const cockroachSetColumns = `
+set_columns (con, ord, col) AS (
+	SELECT CAST(0 AS oid), 0, '' WHERE false
+),`
+
 const constraintsHead = `WITH named AS (
 	SELECT n.name, to_regclass(n.quoted) AS rel
 	FROM unnest($1::text[], $2::text[]) AS n (name, quoted)
@@ -148,7 +170,7 @@ SELECT named.name, 'u', relations.name, i.indisprimary,
 	ARRAY(SELECT keys.col FROM keys WHERE keys.index = i.indexrelid ORDER BY keys.ord),
 	'', ARRAY[]::text[], '', i.predicate,
 	ARRAY(SELECT keys.col FROM keys WHERE keys.index = i.indexrelid AND keys.nullable ORDER BY keys.ord),
-	i.indisvalid
+	i.indisvalid, ARRAY[]::text[]
 FROM named
 JOIN indexes AS i ON i.indrelid = named.rel
 JOIN relations ON relations.oid = i.indexrelid
@@ -170,7 +192,8 @@ SELECT named.name, 'f', con.conname::text, false,
 		JOIN pg_catalog.pg_attribute AS a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
 		ORDER BY k.ord
 	),
-	con.confdeltype::text, '', ARRAY[]::text[], true
+	con.confdeltype::text, '', ARRAY[]::text[], true,
+	ARRAY(SELECT set_columns.col FROM set_columns WHERE set_columns.con = con.oid ORDER BY set_columns.ord)
 FROM named
 JOIN pg_catalog.pg_constraint AS con ON con.conrelid = named.rel AND con.contype = 'f'
 ORDER BY 1, 2, 3`
@@ -241,15 +264,15 @@ func scanConstraints(rows filter.Rows, constraints map[string]backend.TableConst
 		var (
 			table, kind, name, referenced, action, predicate string
 			primary, valid                                   bool
-			columns, referencedColumns, nullable             []string
+			columns, referencedColumns, nullable, setColumns []string
 		)
-		err := rows.Scan(&table, &kind, &name, &primary, &columns, &referenced, &referencedColumns, &action, &predicate, &nullable, &valid)
+		err := rows.Scan(&table, &kind, &name, &primary, &columns, &referenced, &referencedColumns, &action, &predicate, &nullable, &valid, &setColumns)
 		if err != nil {
 			return err
 		}
 		c := constraints[table]
 		if kind == "f" {
-			fk := backend.ForeignKey{Name: name, Columns: columns, Referenced: referenced, ReferencedColumns: referencedColumns, OnDelete: deleteAction(action)}
+			fk := backend.ForeignKey{Name: name, Columns: columns, Referenced: referenced, ReferencedColumns: referencedColumns, OnDelete: deleteAction(action), SetColumns: setColumns}
 			c.Foreign = append(c.Foreign, fk)
 			constraints[table] = c
 			continue

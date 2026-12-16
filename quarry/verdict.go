@@ -194,7 +194,8 @@ func (s checkSubject) judge(resource string, read backend.CatalogRead) (*checkVe
 // tenant-scoped, may pair the related table's tenant column with the
 // owner's (ownerTenant) beside them. Restrict, Cascade and SetNull need
 // one, on a connection that enforces it, whose ON DELETE is the rule's:
-// NO ACTION or RESTRICT, CASCADE, SET NULL. Orphan needs none the
+// NO ACTION or RESTRICT, CASCADE, SET NULL of no other columns than the
+// rule may clear (core.RelationSchema.SetNull). Orphan needs none the
 // connection enforces from the relation's columns, whatever else it
 // pairs, since any would act on the rows.
 func onDeleteRefusal(resource, owner, ownerTenant, field string, rel *core.RelationSchema, read backend.CatalogRead) error {
@@ -237,11 +238,18 @@ func onDeleteRefusal(resource, owner, ownerTenant, field string, rel *core.Relat
 		return refusal
 	}
 	for _, fk := range references {
-		if carriesOut(rel.OnDelete, fk.OnDelete) {
+		if carriesOut(rel.OnDelete, fk.OnDelete) && len(keptColumns(rel, fk)) == 0 {
 			return nil
 		}
 	}
 	refusal.Database = "its foreign key " + describeForeignKeys(references)
+	for _, fk := range references {
+		kept := keptColumns(rel, fk)
+		if len(kept) > 0 {
+			refusal.Database += fmt.Sprintf("; SetNull clears (%s) alone, and the key clears (%s) too", strings.Join(rel.SetNull, ", "), strings.Join(kept, ", "))
+			break
+		}
+	}
 	return refusal
 }
 
@@ -354,6 +362,26 @@ func describeForeignKeys(fks []backend.ForeignKey) string {
 	return joined
 }
 
+// keptColumns are the columns fk sets to NULL on a delete that rel's SetNull
+// rule keeps: the rows' tenant column, or one that holds no NULL. Nil for a
+// foreign key or a rule of another kind.
+func keptColumns(rel *core.RelationSchema, fk backend.ForeignKey) []string {
+	if rel.OnDelete != core.DeleteSetNull || fk.OnDelete != "SET NULL" {
+		return nil
+	}
+	cleared := fk.SetColumns
+	if len(cleared) == 0 {
+		cleared = fk.Columns
+	}
+	var kept []string
+	for _, c := range cleared {
+		if !slices.Contains(rel.SetNull, c) {
+			kept = append(kept, c)
+		}
+	}
+	return kept
+}
+
 // deleteRuleName is rule as OnDelete's argument is written.
 func deleteRuleName(rule core.DeleteRule) string {
 	switch rule {
@@ -409,9 +437,12 @@ func samePairs(columns, referenced, from, to []string) bool {
 
 // describeForeignKey is a foreign key as a DeclarationError names it: its
 // name, when it has one, its columns, what it references and its ON
-// DELETE action.
+// DELETE action, with the columns the action names.
 func describeForeignKey(fk backend.ForeignKey) string {
 	described := "(" + strings.Join(fk.Columns, ", ") + ") REFERENCES " + fk.Referenced + " (" + strings.Join(fk.ReferencedColumns, ", ") + ") ON DELETE " + fk.OnDelete
+	if len(fk.SetColumns) > 0 {
+		described += " (" + strings.Join(fk.SetColumns, ", ") + ")"
+	}
 	if fk.Name != "" {
 		described = fk.Name + " " + described
 	}

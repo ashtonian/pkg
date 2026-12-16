@@ -130,8 +130,10 @@ func (p *FilterParser) relatedShorthand(n *FilterNode) (*FilterNode, error) {
 // `$some` with the target key equal to / among the values, `$ne` / `$nin`
 // the matching `$none`, `$null: true` no visible related row and
 // `$null: false` some. A relation compared by key alone is returned as is.
-// A target key of several columns takes only the NULL tests: a comparison
-// names one value.
+// The key is the one the relation names its target rows by
+// (core.RelationSchema.NamedKey): within the scope's tenant, the target's
+// key without its tenant column. One of several columns takes only the NULL
+// tests: a comparison names one value.
 func relatedShorthand(n *FilterNode) (*FilterNode, error) {
 	f := n.Field
 	if f == nil || f.Relation == nil || f.Related == nil {
@@ -145,11 +147,12 @@ func relatedShorthand(n *FilterNode) (*FilterNode, error) {
 		shorthand := &FilterNode{Field: f, Op: OpSome}
 		return shorthand, nil
 	}
-	if len(f.Relation.TargetColumns) != 1 {
+	named := f.Relation.NamedKey()
+	if len(named) != 1 {
 		err := invalidRelation(f, fmt.Sprintf("compares a key of several columns, which $%s cannot name; filter its target with $some", n.Op))
 		return nil, err
 	}
-	key, err := relatedKeyField(f, 0)
+	key, err := relatedKeyField(f, named[0])
 	if err != nil {
 		return nil, err
 	}

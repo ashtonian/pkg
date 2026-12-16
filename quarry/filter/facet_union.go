@@ -385,12 +385,13 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 				if rel != nil {
 					// Cast to TEXT so UNION ALL key columns line up with
 					// scalar terms facets that already cast.
-					key = relationKeyExpr(rel, dialect, names.junction)
+					shown := shownKey(rel, scope)
+					key = relationKeyExpr(rel, dialect, names.junction, shown)
 					in.WriteString(key)
 					// Owners, not junction rows: two rows pairing one owner with
 					// one target (typed edges) count the owner once.
 					in.WriteString(" AS k, COUNT(DISTINCT " + facetOwnerCount(m.owner, dialect, names.base) + ") AS c")
-					order := relationValueOrder(rel, dialect, names.junction)
+					order := relationValueOrder(rel, dialect, names.junction, shown)
 					ordered = order != ""
 					if ordered {
 						in.WriteString(", MIN(" + order + ") AS o")
@@ -608,24 +609,25 @@ func relationKeyColumns(rel *core.RelationSchema, dialect Dialect, junction stri
 }
 
 // relationValueOrder is the order of a relation facet's keys where their
-// text is not it: a target key of one numeric column, read on the
+// text is not it: a key shown by one numeric column, read on the
 // junction, aliased junction, as facetValueOrder reads a column. A key of
 // several columns is its text (core.KeyText), and so is ordered by it, as
 // FacetBuckets orders it.
-func relationValueOrder(rel *core.RelationSchema, dialect Dialect, junction string) string {
-	if len(rel.TargetColumns) != 1 {
+func relationValueOrder(rel *core.RelationSchema, dialect Dialect, junction string, shown []int) string {
+	if len(shown) != 1 {
 		return ""
 	}
-	column, t := rel.TargetColumns[0], rel.TargetTypes[0]
+	column, t := rel.TargetColumns[shown[0]], rel.TargetTypes[shown[0]]
 	valueOrder := facetValueOrder(keyField(column, qualified(dialect, junction, column), t), dialect)
 	return valueOrder
 }
 
-// relationKeyExpr renders the junction's target key as TEXT so the UNION
-// ALL key column lines up with scalar terms facets: one column's text, a
-// longer key's (keyText), the text includes name the key by.
-func relationKeyExpr(rel *core.RelationSchema, dialect Dialect, junction string) string {
-	columns := relationKeyColumns(rel, dialect, junction)
+// relationKeyExpr renders the shown columns of the junction's target key
+// (shownKey) as TEXT so the UNION ALL key column lines up with scalar terms
+// facets: one column's text, a longer key's (keyText), the text includes
+// name the key by.
+func relationKeyExpr(rel *core.RelationSchema, dialect Dialect, junction string, shown []int) string {
+	columns := at(relationKeyColumns(rel, dialect, junction), shown)
 	if len(columns) == 1 {
 		expr := dialect.textKey(columns[0])
 		return expr
