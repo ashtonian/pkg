@@ -51,7 +51,7 @@ const savepoint = "quarrypgx_update"
 // lifts statement_timeout before it commits, and its 57014 at COMMIT is a
 // cancel during the deferred triggers, which rolled the transaction back.
 func transportConfig() pgxconn.Config {
-	cfg := pgxconn.Config{Provider: Name, Savepoint: savepoint}
+	cfg := pgxconn.Config{Provider: Name, Savepoint: savepoint, Constraints: pgxconn.PostgreSQLConstraints}
 	return cfg
 }
 

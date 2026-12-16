@@ -56,6 +56,9 @@ type Config struct {
 	// Retry runs each transaction of the database's own, a write's
 	// (Transact) or a one-snapshot read's (Snapshot); nil runs each once.
 	Retry Retry
+	// Constraints is the statement ReadCatalog reads constraints with:
+	// PostgreSQLConstraints or CockroachDBConstraints.
+	Constraints string
 	// SkipConstraints reads the catalog's columns and enums alone, which
 	// the check still judges and the dialect types parameters by, and no
 	// constraint, so the check judges none (Settings.SkipConstraints).

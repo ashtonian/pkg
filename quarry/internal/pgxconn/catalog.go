@@ -59,36 +59,91 @@ FROM named
 LEFT JOIN cols ON cols.name = named.name
 LEFT JOIN resolved ON resolved.of_type = cols.of_type`
 
-// constraintsSQL reads the constraints of the tables its parameters name,
-// as catalogSQL's do: a row for each unique index over the table's own
-// columns ('u'), its name, whether it is the key's, and its key columns in
-// index order (an INCLUDE or STORING column is none); and a row for each
-// foreign key ('f'), its name, its columns, the table it references, by
-// the name the parameters give it where they name it and as the search
-// path shows it otherwise, the referenced columns, paired in order, and
-// its ON DELETE action (pg_constraint.confdeltype). A unique index's row
-// ends with its predicate as the database renders it (pg_get_expr), empty
-// for an index over every row: scanConstraints keeps a partial index only
-// where it is over the rows a column holds NULL in (backend.LiveColumn).
-// An index over an expression holds no constraint a resource declares,
-// and is left out. PostgreSQL and CockroachDB answer it alike.
-const constraintsSQL = `WITH named AS (
+// PostgreSQLConstraints and CockroachDBConstraints read the constraints of
+// the tables their parameters name, as catalogSQL's do: a row for each
+// unique index over the table's own columns ('u'), its name, whether it is
+// the key's, and its key columns in index order (an INCLUDE or STORING
+// column is none); and a row for each foreign key ('f'), its name, its
+// columns, the table it references, by the name the parameters give it
+// where they name it and as the search path shows it otherwise, the
+// referenced columns, paired in order, and its ON DELETE action
+// (pg_constraint.confdeltype). A unique index's row ends with its predicate
+// as the database renders it (pg_get_expr), empty for an index over every
+// row: scanConstraints keeps a partial index only where it is over the rows
+// a column holds NULL in (backend.LiveColumn). An index over an expression
+// holds no constraint a resource declares, and is left out.
+//
+// The two differ in how the database names an index and in the columns it
+// adds to one (postgresIndexes, cockroachIndexes). Each step is
+// materialized, so it reads the named tables alone whatever else the
+// database holds.
+const (
+	PostgreSQLConstraints  = constraintsHead + postgresIndexes + constraintsTail
+	CockroachDBConstraints = constraintsHead + cockroachIndexes + constraintsTail
+)
+
+// postgresIndexes are the names of the indexes the read is of, and no
+// implicit column: an index's key columns are the ones it was declared
+// over.
+const postgresIndexes = `
+relations (oid, name) AS MATERIALIZED (
+	SELECT c.oid, c.relname::text FROM pg_catalog.pg_class AS c
+	WHERE c.oid IN (SELECT indexes.indexrelid FROM indexes)
+),
+implicit (index, col) AS (
+	SELECT CAST(0 AS oid), '' WHERE false
+),`
+
+// cockroachIndexes are the names of every relation, in one pass of
+// pg_class: CockroachDB finds an index there by its oid by walking every
+// table, so a lookup per index would cost the schema's size each. Its
+// implicit columns are those CockroachDB put before the ones an index was
+// declared over, which pg_index lists among them: the shard column of a
+// hash-sharded index (USING HASH), and the partitioning columns of an
+// implicitly partitioned one (PARTITION ALL BY, REGIONAL BY ROW). The
+// constraint is over the declared columns alone: the shard is computed from
+// them, and CockroachDB checks an implicitly partitioned index's uniqueness
+// in every partition.
+const cockroachIndexes = `
+relations (oid, name, schema) AS MATERIALIZED (
+	SELECT c.oid, c.relname::text, n.nspname::text
+	FROM pg_catalog.pg_class AS c JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+),
+implicit (index, col) AS MATERIALIZED (
+	SELECT i.indexrelid, s.column_name::text
+	FROM indexes AS i
+	JOIN relations AS x ON x.oid = i.indexrelid
+	JOIN relations AS t ON t.oid = i.indrelid
+	JOIN information_schema.statistics AS s ON s.table_schema = t.schema AND s.table_name = t.name AND s.index_name = x.name
+	WHERE s.implicit = 'YES' AND s.storing = 'NO'
+),`
+
+const constraintsHead = `WITH named AS (
 	SELECT n.name, to_regclass(n.quoted) AS rel
 	FROM unnest($1::text[], $2::text[]) AS n (name, quoted)
+),
+indexes AS MATERIALIZED (
+	SELECT i.indexrelid, i.indrelid, i.indisprimary, i.indkey::int2[] AS indkey, i.indnkeyatts,
+		COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '') AS predicate
+	FROM pg_catalog.pg_index AS i
+	WHERE i.indrelid IN (SELECT named.rel FROM named) AND i.indisunique AND i.indexprs IS NULL
+),`
+
+const constraintsTail = `
+keys AS MATERIALIZED (
+	SELECT i.indexrelid AS index, k.ord, a.attname::text AS col
+	FROM indexes AS i
+	CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k (attnum, ord)
+	JOIN pg_catalog.pg_attribute AS a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+	WHERE k.ord <= i.indnkeyatts
+		AND NOT EXISTS (SELECT 1 FROM implicit WHERE implicit.index = i.indexrelid AND implicit.col = a.attname::text)
 )
-SELECT named.name, 'u', c.relname::text, i.indisprimary,
-	ARRAY(
-		SELECT a.attname::text
-		FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS k (attnum, ord)
-		JOIN pg_catalog.pg_attribute AS a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
-		WHERE k.ord <= i.indnkeyatts
-		ORDER BY k.ord
-	),
-	'', ARRAY[]::text[], '', COALESCE(pg_catalog.pg_get_expr(i.indpred, i.indrelid), '')
+SELECT named.name, 'u', relations.name, i.indisprimary,
+	ARRAY(SELECT keys.col FROM keys WHERE keys.index = i.indexrelid ORDER BY keys.ord),
+	'', ARRAY[]::text[], '', i.predicate
 FROM named
-JOIN pg_catalog.pg_index AS i ON i.indrelid = named.rel
-JOIN pg_catalog.pg_class AS c ON c.oid = i.indexrelid
-WHERE i.indisunique AND i.indexprs IS NULL
+JOIN indexes AS i ON i.indrelid = named.rel
+JOIN relations ON relations.oid = i.indexrelid
 UNION ALL
 SELECT named.name, 'f', con.conname::text, false,
 	ARRAY(
@@ -153,7 +208,7 @@ func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string
 			err := scanConstraints(rows, read.Constraints)
 			return err
 		}
-		steps = append(steps, sqlexec.Step{Name: core.StageConstraints, SQL: constraintsSQL, Args: args, Read: readConstraints})
+		steps = append(steps, sqlexec.Step{Name: core.StageConstraints, SQL: d.cfg.Constraints, Args: args, Read: readConstraints})
 	}
 	err := d.Send(ctx, op, steps...)
 	if err != nil {
@@ -170,7 +225,7 @@ func (d DB) ReadCatalog(ctx context.Context, op backend.Request, tables []string
 	return read, nil
 }
 
-// scanConstraints adds the rows of constraintsSQL to constraints: each
+// scanConstraints adds the rows of Config.Constraints to constraints: each
 // foreign key to its table's, and each unique index, but a partial one
 // over other rows than those a column holds NULL in.
 func scanConstraints(rows filter.Rows, constraints map[string]backend.TableConstraints) error {
