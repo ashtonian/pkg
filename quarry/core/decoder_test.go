@@ -92,7 +92,8 @@ func TestCheckJSONDecoder(t *testing.T) {
 			return err
 		}, "reads another document than the one sent: `{\"in\":[null,true,\"\\u00e9\\n\",{},[]]}` read as map[string]interface {}{\"in\":[]interface {}{interface {}(nil), true, \"é\\n\", map[string]interface {}{}, interface {}(nil)}}"},
 		{"a deep document is cut short", func(data []byte, v any) error {
-			if strings.Contains(string(data), strings.Repeat("[", 513)) {
+			tooDeep := strings.Repeat("[", 513)
+			if strings.Contains(string(data), tooDeep) {
 				err := errors.New("nested more than 512 deep")
 				return err
 			}
@@ -102,7 +103,8 @@ func TestCheckJSONDecoder(t *testing.T) {
 		{"nesting has no limit", func(data []byte, v any) error {
 			err := strict.Decode(data, v)
 			members, isAny := v.(*map[string]any)
-			if err == nil || !isAny || !strings.Contains(string(data), strings.Repeat("[", 10_000)) {
+			deep := strings.Repeat("[", 10_000)
+			if err == nil || !isAny || !strings.Contains(string(data), deep) {
 				return err
 			}
 			*members = map[string]any{"value": []any{}}
@@ -111,10 +113,11 @@ func TestCheckJSONDecoder(t *testing.T) {
 		{"the text of a member is not read", func(data []byte, v any) error {
 			err := strict.Decode(data, v)
 			members, isRaw := v.(*map[string]json.RawMessage)
-			if err == nil || !isRaw || !strings.Contains(string(data), strings.Repeat("[", 10_000)) {
+			deep := strings.Repeat("[", 10_000)
+			if err == nil || !isRaw || !strings.Contains(string(data), deep) {
 				return err
 			}
-			*members = map[string]json.RawMessage{"filter": json.RawMessage(strings.Repeat("[", 10_000))}
+			*members = map[string]json.RawMessage{"filter": json.RawMessage(deep)}
 			return nil
 		}, "reads a document nested without limit: `{\"filter\":[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[… (20011 bytes)` read as map[\"filter\":\"[[[[[[[[[[[[[[[[[[[[[[[[[[… (10016 bytes)"},
 		{"nothing decodes", func([]byte, any) error {

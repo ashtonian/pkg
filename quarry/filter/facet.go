@@ -99,8 +99,11 @@ func FacetBuckets(field *FieldSchema, counts map[string]int64, limit int) []Face
 // relation's target keys named by several columns (core.RelationSchema.
 // NamedKey) their text (core.KeyText), an array's elements', or f's own.
 func facetValueType(f *FieldSchema) core.FieldType {
-	if f.Relation != nil && len(f.Relation.NamedKey()) > 1 {
-		return core.FieldTypeString
+	if f.Relation != nil {
+		key := f.Relation.NamedKey()
+		if len(key) > 1 {
+			return core.FieldTypeString
+		}
 	}
 	if f.DataType == core.FieldTypeArray {
 		return f.Elem

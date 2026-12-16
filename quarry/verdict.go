@@ -238,7 +238,8 @@ func onDeleteRefusal(resource, owner, ownerTenant, field string, rel *core.Relat
 		return refusal
 	}
 	for _, fk := range references {
-		if carriesOut(rel.OnDelete, fk.OnDelete) && len(keptColumns(rel, fk)) == 0 {
+		kept := keptColumns(rel, fk)
+		if carriesOut(rel.OnDelete, fk.OnDelete) && len(kept) == 0 {
 			return nil
 		}
 	}
