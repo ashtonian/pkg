@@ -125,9 +125,10 @@ export interface WriteSchema {
 }
 
 /** A resource's list bounds and whether its lists may ask for deleted rows
- *  (mirrors Go quarry.ListSchemaResponse). A quarry server's bounds are
- *  positive integers, the default page size at most the maximum; the client
- *  refuses others ({@link checkListBounds}). */
+ *  (mirrors Go client.ListSchema). An endpoint may set page sizes of its own
+ *  (Go quarry.PageBounds), which no document states. A quarry server's bounds
+ *  are positive integers, the default page size at most the maximum; the
+ *  client refuses others ({@link checkListBounds}). */
 export interface ListSchema {
   /** The rows of a page that names no `page_size`. */
   default_page_size: number;

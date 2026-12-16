@@ -178,14 +178,14 @@ export class SchemaValidator {
   }
 
   /** Validate `expand` fields and the relations `fields[<relation>]`
-   *  masks name, for a page of `pageSize` rows (0 for the resource's
-   *  default). Throws unless each expanded field is an expandable relation
-   *  field (E2071 / E2083), each masked relation is expanded (E2067) and
-   *  the page carries at least one row of each expansion per item (E2067
-   *  on `page_size`), as the server; the masks' names are the targets' to
-   *  check (`validateExpandFields`). Expanded names are read as the server
-   *  reads them (`listNames`). A schema without `list` bounds no page. */
-  validateExpand(fields: readonly string[], masked: readonly string[] = [], pageSize = 0): void {
+   *  masks name. Throws unless each expanded field is an expandable relation
+   *  field (E2071 / E2083) and each masked relation is expanded (E2067), as
+   *  the server; the masks' names are the targets' to check
+   *  (`validateExpandFields`). Expanded names are read as the server reads
+   *  them (`listNames`). A page too large to carry one row of each expansion
+   *  per item (E2067 on `page_size`) is the server's to refuse: the endpoint
+   *  may set its own page sizes, which the schema document does not state. */
+  validateExpand(fields: readonly string[], masked: readonly string[] = []): void {
     const expanded = listNames(fields);
     this.checkExpanded(expanded);
     for (const relation of masked) {
@@ -193,10 +193,6 @@ export class SchemaValidator {
         const param = `fields[${relation}]`;
         throw new SchemaValidationError(param, Code.InvalidListParam, `${param} masks the rows of a relation the list does not expand`);
       }
-    }
-    const page = this.pageRows(pageSize);
-    if (page !== undefined && expanded.length > 0) {
-      this.expandShare(expanded.length, page);
     }
   }
 
@@ -207,10 +203,13 @@ export class SchemaValidator {
    *  {@link SchemaValidationError} for expansions the server refuses, in
    *  its order: a name of no field (E2071) or of a field that is no
    *  expandable relation (E2083), then a page too large to carry one row of
-   *  each expansion per item (E2067 on `page_size`). Undefined for a
-   *  relation `expand` does not name or one the schema does not bound, a
-   *  schema without the bounds, or a negative page size, which the server
-   *  refuses on its own. */
+   *  each expansion per item (E2067 on `page_size`). `pageSize` is read
+   *  under the resource's page sizes, the only ones the schema document
+   *  states. An endpoint may set its own: pass the rows of the page it
+   *  reads, and the answer is the server's there too. No request is held to
+   *  it. Undefined for a relation `expand` does not name or one the schema
+   *  does not bound, a schema without the bounds, or a negative page size,
+   *  which the server refuses on its own. */
   expandPerItem(relation: string, expand: readonly string[], pageSize = 0): number | undefined {
     const expanded = listNames(expand);
     const page = this.pageRows(pageSize);
@@ -240,9 +239,9 @@ export class SchemaValidator {
     }
   }
 
-  /** The rows the server reads a page of `pageSize` as: the default for
-   *  0, clamped to the maximum; undefined without the bounds or for a
-   *  negative size, which the server refuses on its own. */
+  /** The rows of a page of `pageSize` under the resource's page sizes: the
+   *  default for 0, clamped to the maximum; undefined without the bounds or
+   *  for a negative size, which the server refuses on its own. */
   private pageRows(pageSize: number): number | undefined {
     const list = this.schema.list;
     if (!list || pageSize < 0) {
