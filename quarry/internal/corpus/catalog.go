@@ -374,16 +374,17 @@ type cased struct {
 
 // catalogSQLiteColumnNames finds each column a SQLite statement can name:
 // in any ASCII case, as SQLite compares names, quoted or not, and a
-// generated column, which SQLite's pragma_table_info leaves out.
+// generated column, which SQLite's pragma_table_info leaves out. A declared
+// key and a declared unique constraint name their columns the same way.
 func catalogSQLiteColumnNames(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		p, db := b.open(t)
 		ctx := t.Context()
-		_, err := db.ExecContext(ctx, `CREATE TABLE cc_cased (N bigint PRIMARY KEY, "VERSION" bigint NOT NULL, Doubled bigint GENERATED ALWAYS AS (N * 2) VIRTUAL)`)
+		_, err := db.ExecContext(ctx, `CREATE TABLE cc_cased (N bigint PRIMARY KEY, "VERSION" bigint NOT NULL, Doubled bigint GENERATED ALWAYS AS (N * 2) VIRTUAL, UNIQUE ("VERSION", N))`)
 		require.NoError(t, err)
 		_, err = db.ExecContext(ctx, `INSERT INTO cc_cased (N, "VERSION") VALUES (3, 1)`)
 		require.NoError(t, err)
-		res := quarry.MustNew[cased](p, "cc_cased", quarry.PrimaryKey("n"))
+		res := quarry.MustNew[cased](p, "cc_cased", quarry.PrimaryKey("n"), quarry.Unique("cc_cased_version", "version", "n"))
 
 		require.NoError(t, p.Check(ctx))
 		req, err := res.ParseListInput(quarry.ListInput{})

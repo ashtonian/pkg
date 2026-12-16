@@ -297,6 +297,12 @@ func TestJudge_DeclaredUniques(t *testing.T) {
 			indexes:  []backend.UniqueIndex{{Columns: []string{"name", "sku"}}},
 		},
 		{
+			name:     "its columns as the database folds their names",
+			declared: []backend.Unique{skuName},
+			indexes:  []backend.UniqueIndex{{Columns: []string{"SKU", "Name"}}},
+			fold:     strings.ToLower,
+		},
+		{
 			name:     "an index of another name",
 			declared: []backend.Unique{sku},
 			indexes:  []backend.UniqueIndex{{Name: "other", Columns: []string{"sku"}}, {Name: "items_pkey", Columns: []string{"id"}, Primary: true}},

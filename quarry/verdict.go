@@ -462,11 +462,15 @@ func describeKeyProof(index backend.UniqueIndex) string {
 // indexes, holds it: one over its columns, in any order, named as it is or
 // unnamed (UniqueIndex.Name), over every row for a constraint over every
 // row, and partial on its deleted column being NULL for one among the live
-// rows (Unique.LiveOn), that column's name folded by fold, where the
+// rows (Unique.LiveOn), each column's name folded by fold, where the
 // database folds names (backend.CatalogRead.FoldName); nil when one does.
 func uniqueRefusal(resource, table string, u backend.Unique, indexes []backend.UniqueIndex, fold func(string) string) error {
 	if fold == nil {
 		fold = func(name string) string { return name }
+	}
+	sameColumns := func(index backend.UniqueIndex) bool {
+		same := backend.SameColumns(foldNames(index.Columns, fold), foldNames(u.Columns, fold))
+		return same
 	}
 	sameRows := func(index backend.UniqueIndex) bool {
 		same := fold(index.LiveOn) == fold(u.LiveOn)
@@ -474,7 +478,7 @@ func uniqueRefusal(resource, table string, u backend.Unique, indexes []backend.U
 	}
 	for _, index := range indexes {
 		named := index.Name == "" || index.Name == u.Name
-		if named && backend.SameColumns(index.Columns, u.Columns) && sameRows(index) {
+		if named && sameColumns(index) && sameRows(index) {
 			return nil
 		}
 	}
@@ -487,8 +491,8 @@ func uniqueRefusal(resource, table string, u backend.Unique, indexes []backend.U
 	var database string
 	for i, index := range indexes {
 		held[i] = describeIndex(index)
-		over := index.Name == u.Name || index.Name == "" && backend.SameColumns(index.Columns, u.Columns)
-		if index.Name != "" && index.Name == u.Name && !backend.SameColumns(index.Columns, u.Columns) {
+		over := index.Name == u.Name || index.Name == "" && sameColumns(index)
+		if index.Name != "" && index.Name == u.Name && !sameColumns(index) {
 			database = "its unique index " + u.Name + " is over (" + strings.Join(index.Columns, ", ") + ")"
 			continue
 		}
@@ -512,6 +516,15 @@ func uniqueRefusal(resource, table string, u backend.Unique, indexes []backend.U
 	}
 	err := &DeclarationError{Resource: resource, Table: table, Declared: declared, Database: database}
 	return err
+}
+
+// foldNames are names, each folded by fold.
+func foldNames(names []string, fold func(string) string) []string {
+	folded := make([]string, len(names))
+	for i, name := range names {
+		folded[i] = fold(name)
+	}
+	return folded
 }
 
 // describeIndex is a unique index as a DeclarationError names it: its
