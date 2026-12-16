@@ -339,13 +339,13 @@ Stop the server with `kill %1`.
 
 Every route but `GET /readyz` and `GET /openapi.json` takes `Authorization: Bearer <token>` and serves the tenant the token names alone; without a token that verifies, it is 401 `E4010`.
 
-Each `/api/products` route is one `exchange.Routes(products, scopeOf, exchange.WithTagger(…), exchange.WithPatchOptions(…))` builds for the verbs the products serve, every one (`Resource.Operations`), mounted at `/api/products` by `quarryhttp.Binding.Mount`; the schema routes are `exchange.SchemaRoutes(reg)`, mounted at `/api`. Each answers through the binding: its answer with `Vary: Prefer`, or its E-code's problem. The binding speaks JSON and MessagePack (`quarryhttp.WithCodec(msgpack.Codec)`, httpx's codec, which carries the JSON data model): an answer is MessagePack where `Accept` prefers `application/msgpack` (`Vary: Accept`), and a body may be sent as `application/msgpack`, `application/merge-patch+msgpack` or `application/json-patch+msgpack`, read as the JSON it carries; one the codec does not decode is 422 `E2086`.
+`quarryhttp.Binding.Mount` mounts `exchange.Routes` at `/api/products` and adds OPTIONS discovery. It mounts `exchange.SchemaRoutes` at `/api`. The binding speaks JSON and MessagePack (`quarryhttp.WithCodec(msgpack.Codec)`, httpx's codec, which carries the JSON data model): an answer is MessagePack where `Accept` prefers `application/msgpack` (`Vary: Accept`), and a body may be sent as `application/msgpack`, `application/merge-patch+msgpack` or `application/json-patch+msgpack`, read as the JSON it carries; one the codec does not decode is 422 `E2086`.
 
 | Route | SDK call | Served by |
 |---|---|---|
 | `GET /api/products` | `list` | `Resource.ParseList`, then `Resource.List` under the principal's tenant: the page, with the count and facets when asked; under a `fields` mask `Resource.ListPartial` selects only the masked columns and the page's own, and each product carries the masked members ([field mask](../../docs/queries.md#field-mask)) |
-| `QUERY /api/products` | `list` | `Resource.ParseListRequest` with the GET scope and cursors. Send `If-None-Match` with the page ETag to revalidate |
-| `OPTIONS /api/products` | discovery | 204 with `Allow` and `Accept-Query` for JSON and MessagePack |
+| `QUERY /api/products` | none | `Resource.ParseListRequest` with the GET scope and cursors. Send `If-None-Match` with the page ETag to revalidate |
+| `OPTIONS /api/products` | none | 204 with `Allow` and `Accept-Query` for JSON and MessagePack |
 | `POST /api/products/query` | `list` | Same document and page as QUERY |
 | `GET /api/products?page_size=0&facets=…` | `facets` | The list for no rows: a page with `"items": []` and the facets of the whole match (the total too with `include_total`); `cursor`, `sort`, `fields` or another page parameter beside it is 422 `E2067`, and so is `page_size=0` without facets or the total |
 | `GET /api/products/{id}` | `get` | A path parameter per key column; `Resource.ParseKey` reads the key, then `Resource.Get` under the principal's tenant, with the row's `include`, `fields`, `expand` and `fields[<relation>]` as a list's items take them: the product, its `ETag` its version, 304 for an `If-None-Match` that names it, or 404 `E2101` for a key that names no live product of the tenant |

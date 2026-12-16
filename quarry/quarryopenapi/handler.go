@@ -7,13 +7,15 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/ashtonian/pkg/quarry/exchange"
 )
 
-// DocumentMediaType is the media type Handler serves a document in, OpenAPI's
-// registered one.
-const DocumentMediaType = "application/vnd.oai.openapi+json;version=3.1"
+const mediaPrefix = "application/vnd.oai.openapi+json;version="
+
+// DocumentMediaType is the media type of Build's default document.
+const DocumentMediaType = mediaPrefix + version31
 
 // etagBytes is how much of the document's SHA-256 its ETag carries:
 // enough that two documents a server serves never share one.
@@ -32,14 +34,19 @@ func Handler(doc *Document) (http.Handler, error) {
 	}
 	sum := sha256.Sum256(body)
 	etag := `"` + base64.RawURLEncoding.EncodeToString(sum[:etagBytes]) + `"`
-	h := &documentHandler{body: body, etag: etag}
+	media := DocumentMediaType
+	if doc != nil && strings.HasPrefix(doc.OpenAPI, version32+".") {
+		media = mediaPrefix + version32
+	}
+	h := &documentHandler{body: body, etag: etag, media: media}
 	return h, nil
 }
 
 // documentHandler serves one encoded document.
 type documentHandler struct {
-	body []byte
-	etag string
+	body  []byte
+	etag  string
+	media string
 }
 
 // ServeHTTP answers r with the document, 304, or a refused precondition's
@@ -58,7 +65,7 @@ func (h *documentHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch res.Status {
 	case http.StatusOK:
-		header.Set("Content-Type", DocumentMediaType)
+		header.Set("Content-Type", h.media)
 		header.Set("Content-Length", strconv.Itoa(len(h.body)))
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(h.body) // a client that went away is no failure of the document's

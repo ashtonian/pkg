@@ -211,6 +211,11 @@ func TestBuild_QueryExtension(t *testing.T) {
 	assert.NotContains(t, string(wire), "x-oai-additionalOperations")
 	assert.Contains(t, string(wire), `"query":{`)
 	assert.Same(t, query, item.Query)
+	h, err := quarryopenapi.Handler(doc)
+	require.NoError(t, err)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/openapi.json", nil))
+	assert.Equal(t, "application/vnd.oai.openapi+json;version=3.2", rec.Header().Get("Content-Type"))
 	assert.Same(t, post, operation(doc, "POST", path+"/query"))
 }
 

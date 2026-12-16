@@ -9,8 +9,12 @@ import (
 	"strings"
 )
 
-// Version is the OpenAPI version Build writes.
-const Version = "3.1.1"
+const (
+	version31 = "3.1"
+	version32 = "3.2"
+	// Version is the default OpenAPI version Build writes.
+	Version = version31 + ".1"
+)
 
 // Document describes an OpenAPI 3.1 or 3.2 API.
 // Build returns one describing quarry's routes; an application adds its
@@ -28,7 +32,7 @@ type Document struct {
 // UseOpenAPI32 upgrades a document from Build to OpenAPI 3.2, where
 // QUERY has a native Path Item field. Call it before serving the document.
 func (d *Document) UseOpenAPI32() {
-	d.OpenAPI = "3.2.0"
+	d.OpenAPI = version32 + ".0"
 	for _, item := range d.Paths {
 		query := item.AdditionalOperations["QUERY"]
 		if query != nil {
