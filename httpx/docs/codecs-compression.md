@@ -95,6 +95,9 @@ for `msgpack` tags, binary values, timestamp extensions and native marshalers;
 it does not enforce `json:"-"`. Use it directly or register it at startup only
 when both endpoints agree on that native model. Switching to it changes the
 representation for all typed MessagePack responses in that process.
+To decode native MessagePack that does not arrive over HTTP, import
+[`codec/msgpack/native`](../codec/msgpack/README.md#which-package-to-import),
+which registers no codec.
 
 The API does not guess a vendor-specific `application/*+json` media type;
 register a codec for the exact type or explicitly call `DecodeResponse`
