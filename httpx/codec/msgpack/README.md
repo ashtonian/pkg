@@ -156,6 +156,9 @@ value are ignored, as they are there. Where `msgpack.Unmarshal` panics, Decode
 returns an error. A refusal can leave the target partly filled, as any decoding
 error of the library does.
 
+`NativeCodec.Encode` does not detect a value that contains itself: the library
+recurses until the stack overflows, which ends the process.
+
 ## API / Interfaces
 
 - `Codec httpx.Codec` — JSON-model `Encode`, `Decode` and `ContentType`.
