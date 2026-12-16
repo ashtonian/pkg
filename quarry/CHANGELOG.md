@@ -1,5 +1,44 @@
 # Changelog
 
+## [0.30.0](https://github.com/ashtonian/pkg/compare/quarry/v0.29.0...quarry/v0.30.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** a client generated from the OpenAPI document gets optional members that are not nullable for an answer's pointers, slices and maps with omitempty or omitzero: regenerate it, and test such a member for absence in place of null.
+* **quarry:** SchemaValidator.validateExpand in the TypeScript client takes no page size and refuses none: drop its third argument, and handle the server's E2067 on page_size as an ApiError, or call expandPerItem for the rows per item of a page.
+* **quarry:** ParseList, ParseListInput, ParseListBody, ParseListRequest and ParseListPost take ...quarry.ListParseOption last. Calls compile as they are; an interface that lists one of them, or a func value of its type, adds the parameter.
+* **quarry:** a relation to a resource keyed by (tenant, id) that binds the scope's tenant takes and returns "id" where it took and returned ["tenant","id"]: send {"tags":["red"]} for {"tags":[["t1","red"]]}, and read _relations, _expanded and facet keys without the tenant; a list with Scope.Governance still returns whole keys. A filter on the tenant column of a key that has other columns is E2071: tag the field quarry:"filter" to keep it. The catalog check refuses OnDelete(SetNull) over a foreign key that also clears the tenant column: declare ON DELETE SET NULL (site_id), or another rule where the database has no column list (SQLite, CockroachDB, PostgreSQL 14).
+* **quarry:** NewModel refuses a Writable many-to-many, and Define a patchable relation tag, whose pair table names one column for two of the owner's key, the related row's key and the tenant, unless each key that names it holds its own table's tenant column there: give each a column. patch.RenderRelationOp holds a pair table to the same rule: set RenderRelationOpOptions.Owner.Tenant where the owner's key shares its tenant column.
+* **quarry:** Get, GetPartial and GetMany return quarry.ErrKeyRepeated for a key more than one row has, and NewModel refuses Expandable on a relation whose target is declared UnverifiedKey: declare a key that names one row, or read the rows with List.
+* **quarry:** write core.WithJSONDecoder(d) for core.WithCodec(c); core.Codec is core.JSONDecoder, with Decode alone, and ParserConfig's Codec and GetCodec are JSONDecoder and Decoder. Define refuses a decoder that accepts repeated members, invalid UTF-8 or trailing text, changes a value, reads a document nested past 10,000 levels, or cannot read one nested 1,000 deep; core.CheckJSONDecoder runs the same check in a test.
+* **quarry:** use the types of github.com/ashtonian/pkg/quarry/client for the schema document: quarry.SchemaResponse is client.Schema, each quarry.XSchemaResponse and quarry.XResponse section is client.XSchema (GeoFieldConfigResponse is client.GeoConfigSchema), quarry.SchemaVersion is client.SchemaVersion, and a data type, operator or verb in them is a string.
+* **quarry:** check the error of RegisterResource, RegisterResources and RegisterResourceViews in place of the MustRegister functions, register a resource in place of Register[T], call NewSchemaRegistry without options, and import github.com/ashtonian/pkg/quarry/client for Cond, And, Or, Not, the field handles and the sorts.
+* **quarry:** a resource whose key its table does not hold unique fails Provider.Check and its first request; declare the columns of the primary key or of a NOT NULL unique constraint with quarry.PrimaryKey, add the constraint in a migration, or declare quarry.UnverifiedKey() on a resource that only reads.
+* **quarry:** quarry.Define, quarry.New and quarry.NewModel refuse an option that sets one value, such as TenantColumn, PrimaryKey, PageSize, WriteLimits or OnDelete, when it is given twice, the same value included; declare each once, with the value that used to come last.
+* **quarry:** filter.QueryParamLenient is removed.
+* **quarry:** filter.Dialect loses AssignedParam, ChangedCondition, ChangedDocumentCondition, MergePatch, ArrayAppend, MemberDocument, SetMember, RemoveMember, HasMember, IsObject, MonotonicStamp, RelationRows, RelationPairRows, InsertRows, InsertParams and ReturnsInsertOrder. patch.SQLDialect and patch.RelationDialect are removed: patch.BuildPatchSQL, patch.ComposedPatch.SQL and patch.RenderPreconditions take a filter.Dialect where they took a patch.SQLDialect, and patch.RenderRelationOp and patch.RenderRelationPairs one where they took a patch.RelationDialect.
+* **quarry:** these are unexported: in filter, AndSearch, CursorValue, IsValidOperator, ParseDistance, ParseFacetTag, ParseOperator, ResolveRelativeTime, ReverseDirection, SubstringPattern, ValidateGeoBoundingBox, ValidateGeoPoint, ValidateGeoPolygon, Document.Text, FacetRequest.TermsLimit, FieldSchema.AllowsOperator and ResourceSchema.FlatParamField; in patch, NewConstraintError, ComposedPatch.Empty, RelationPatchOp.Check and RelationPatchOp.TargetKeys; in exchange, Listed, Created, Updated, Deleted, Preferences, Preference and PreferenceParam. FieldSchema.EffectiveOperators lists the operators a field takes, OperatorKeys the grammar's operator keys, and a composed update's SQL reports Empty.
+* **quarry:** the SettleTimeout, CatalogTimeout, SkipCatalogCheck, RetryBackoff and RetryBackoffMax fields of quarrypgx.Config and quarrycrdb.Config move into an embedded struct the two share. They are still read and set as cfg.SettleTimeout, and their configuration keys are unchanged, but a composite literal can no longer name them, as it cannot name the pool settings.
+* **quarry:** quarry.NewProvider takes the internal sqlexec.Config in place of the internal backend.Provider, and quarry.NewTx takes the provider's name and the internal sqlexec.Tx in place of the internal backend.Transaction. Only quarry's provider packages could call either, and quarrysql, quarrypgx and quarrycrdb call the new forms.
+* **quarry:** quarry.StatementFailed is removed; the provider packages call internal/backend's. quarry.RetryPolicy is an alias of core.RetryPolicy, and quarry.StatementError and quarry.UnsupportedError are aliases of internal/backend's types, with the same fields and methods, so quarrypgx.Retries and quarrycrdb.Retries take the alias. quarrypgx.Database and quarrycrdb.Database embed pgxconn.Pools where they embedded pgxconn.Database, so their Database field is gone; Provider, Pool, Reader, Ping and Close are unchanged.
+
+### Features
+
+* **quarry:** check keys at startup, name related rows within the tenant, split the JSON codec ([#603](https://github.com/ashtonian/pkg/issues/603)) ([65ff02c](https://github.com/ashtonian/pkg/commit/65ff02c025089f1ae95d2ba4f01f2647c68cb9d8))
+* **quarry:** support HTTP QUERY on list routes ([#602](https://github.com/ashtonian/pkg/issues/602)) ([ef4fac4](https://github.com/ashtonian/pkg/commit/ef4fac4784fc3e04fe67829835ec79088f56c734)), refs [#593](https://github.com/ashtonian/pkg/issues/593)
+
+
+### Bug Fixes
+
+* **quarry:** describe the members an answer leaves out as optional, not nullable, in OpenAPI ([#606](https://github.com/ashtonian/pkg/issues/606)) ([e64d548](https://github.com/ashtonian/pkg/commit/e64d54855733e1d586415572c8616cea1738ae2c))
+* **quarry:** let an endpoint's default page exceed its resource's, and leave page size checks to the server ([#605](https://github.com/ashtonian/pkg/issues/605)) ([1870e67](https://github.com/ashtonian/pkg/commit/1870e67acae19988cf9dcf2ec6a1b164d4a6e934))
+
+
+### Code Refactoring
+
+* **quarry:** land the review's structural refactors and API pruning ([#595](https://github.com/ashtonian/pkg/issues/595)) ([8500faf](https://github.com/ashtonian/pkg/commit/8500faf01e921b7d8ab3fd36f534d8f9f234b360))
+
 ## [0.29.0](https://github.com/ashtonian/pkg/compare/quarry/v0.28.0...quarry/v0.29.0) (2026-12-14)
 
 

@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.30.0](https://github.com/ashtonian/pkg/compare/quarry/internal/pgxconn/v0.29.0...quarry/internal/pgxconn/v0.30.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** a relation to a resource keyed by (tenant, id) that binds the scope's tenant takes and returns "id" where it took and returned ["tenant","id"]: send {"tags":["red"]} for {"tags":[["t1","red"]]}, and read _relations, _expanded and facet keys without the tenant; a list with Scope.Governance still returns whole keys. A filter on the tenant column of a key that has other columns is E2071: tag the field quarry:"filter" to keep it. The catalog check refuses OnDelete(SetNull) over a foreign key that also clears the tenant column: declare ON DELETE SET NULL (site_id), or another rule where the database has no column list (SQLite, CockroachDB, PostgreSQL 14).
+* **quarry:** a resource whose key its table does not hold unique fails Provider.Check and its first request; declare the columns of the primary key or of a NOT NULL unique constraint with quarry.PrimaryKey, add the constraint in a migration, or declare quarry.UnverifiedKey() on a resource that only reads.
+* **quarry:** the SettleTimeout, CatalogTimeout, SkipCatalogCheck, RetryBackoff and RetryBackoffMax fields of quarrypgx.Config and quarrycrdb.Config move into an embedded struct the two share. They are still read and set as cfg.SettleTimeout, and their configuration keys are unchanged, but a composite literal can no longer name them, as it cannot name the pool settings.
+* **quarry:** quarry.StatementFailed is removed; the provider packages call internal/backend's. quarry.RetryPolicy is an alias of core.RetryPolicy, and quarry.StatementError and quarry.UnsupportedError are aliases of internal/backend's types, with the same fields and methods, so quarrypgx.Retries and quarrycrdb.Retries take the alias. quarrypgx.Database and quarrycrdb.Database embed pgxconn.Pools where they embedded pgxconn.Database, so their Database field is gone; Provider, Pool, Reader, Ping and Close are unchanged.
+
+### Features
+
+* **quarry:** check keys at startup, name related rows within the tenant, split the JSON codec ([#603](https://github.com/ashtonian/pkg/issues/603)) ([65ff02c](https://github.com/ashtonian/pkg/commit/65ff02c025089f1ae95d2ba4f01f2647c68cb9d8))
+
+
+### Code Refactoring
+
+* **quarry:** land the review's structural refactors and API pruning ([#595](https://github.com/ashtonian/pkg/issues/595)) ([8500faf](https://github.com/ashtonian/pkg/commit/8500faf01e921b7d8ab3fd36f534d8f9f234b360))
+
 ## [0.29.0](https://github.com/ashtonian/pkg/compare/quarry/internal/pgxconn/v0.28.0...quarry/internal/pgxconn/v0.29.0) (2026-12-14)
 
 
