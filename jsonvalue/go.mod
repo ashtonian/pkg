@@ -1,3 +1,5 @@
+// Deprecated: jsonvalue gets no further releases. Decode into a new value
+// with encoding/json and assign it once the decode succeeds.
 module github.com/ashtonian/pkg/jsonvalue
 
 go 1.27.0

@@ -1,12 +1,22 @@
 # jsonvalue
 
+> **Deprecated.** jsonvalue gets no further releases; its tags stay, so a project that requires one still builds. To move, decode into a new value and assign it once the decode succeeds, which is what `UnmarshalFresh` does. Where `UnmarshalPresent` refused a document that decodes to nil, check the new value for nil before the assignment:
+>
+> ```go
+> var fresh map[string]int
+> err := json.Unmarshal(data, &fresh)
+> if err != nil {
+>     return err
+> }
+> if fresh == nil {
+>     return errors.New("settings: the document is null")
+> }
+> settings = fresh
+> ```
+
 ## Overview
 
 Decode JSON into a fresh Go value, then replace the destination only after decoding succeeds. Reused maps retain no old keys, omitted struct fields return to their zero values, and decode errors leave the destination unchanged. `UnmarshalPresent` additionally rejects a nil Go representation for callers that distinguish an absent value from a stored document.
-
-## Packaging review
-
-Reassess whether these helpers belong in a combined utility package or whether this standalone module should be removed in favor of explicit decode-then-assign at call sites. Any consolidation or removal must preserve replacement-on-success and presence semantics, and migrate existing consumers before removing the public API.
 
 ## Quick start
 
