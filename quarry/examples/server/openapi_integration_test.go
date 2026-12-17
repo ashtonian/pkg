@@ -150,7 +150,7 @@ func wireValidator(t *testing.T) (validator.Validator, wireFixture) {
 	t.Helper()
 	document, err := os.ReadFile("../../testdata/sdk_wire_openapi.json")
 	require.NoError(t, err)
-	v := openAPIValidator(t, document, wireViewHeader)
+	v := exchangeValidator(t, document, wireViewHeader)
 	data, err := os.ReadFile("../../testdata/sdk_wire.json")
 	require.NoError(t, err)
 	var fixture wireFixture
@@ -251,16 +251,23 @@ func servedValidator(t *testing.T, srv *httptest.Server) validator.Validator {
 	if found {
 		return cached
 	}
-	// Validate the served document, then expose its extension to the
-	// validator's native QUERY router for the HTTP exchanges.
-	openAPIValidator(t, data)
+	v := exchangeValidator(t, data)
+	openAPIValidators.byETag[etag] = v
+	return v
+}
+
+// exchangeValidator is a validator of the exchanges data, an OpenAPI 3.1
+// document, describes, QUERY among them: it validates data, then routes by
+// the document's 3.2 form, where data's QUERY extension is an operation.
+func exchangeValidator(t *testing.T, data []byte, ignoredHeaders ...string) validator.Validator {
+	t.Helper()
+	openAPIValidator(t, data, ignoredHeaders...)
 	var doc quarryopenapi.Document
 	require.NoError(t, json.Unmarshal(data, &doc))
 	doc.UseOpenAPI32()
 	native, err := json.Marshal(&doc)
 	require.NoError(t, err)
-	v := openAPIValidator(t, native)
-	openAPIValidators.byETag[etag] = v
+	v := openAPIValidator(t, native, ignoredHeaders...)
 	return v
 }
 

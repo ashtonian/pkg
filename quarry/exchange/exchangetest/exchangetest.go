@@ -201,7 +201,9 @@ func Record(ctx context.Context, b Binding, req Request) (Response, error) {
 // (and Accept in an encoding beside JSON, which a binding of several
 // encodings varies by), and a body exactly when the record has one: in
 // encoding's media type, decoding to the recorded document, numbers equal
-// digit for digit.
+// digit for digit. A QUERY's ETag is of the page's encoded bytes, which
+// another encoder writes otherwise, so there an answer has a tag exactly when
+// the record does, whichever tag it is.
 //
 // Exchanges run on state like the recording's, so the binding must start
 // from the data the recording started from: a write in the sequence
@@ -241,8 +243,13 @@ func checkOne(ctx context.Context, b Binding, ex Exchange, encoding Codec) error
 	var mismatches []error
 	for _, name := range []string{"ETag", "Location", "Preference-Applied"} {
 		gotValue := strings.Join(got.Header.Values(name), ", ")
-		if gotValue != want.Header[name] {
-			mismatches = append(mismatches, fmt.Errorf("%s %q, recorded %q", name, gotValue, want.Header[name]))
+		wantValue := want.Header[name]
+		same := gotValue == wantValue
+		if name == "ETag" && ex.Request.Method == "QUERY" {
+			same = (gotValue == "") == (wantValue == "")
+		}
+		if !same {
+			mismatches = append(mismatches, fmt.Errorf("%s %q, recorded %q", name, gotValue, wantValue))
 		}
 	}
 	vary := varyMembers(got.Header.Values("Vary"))

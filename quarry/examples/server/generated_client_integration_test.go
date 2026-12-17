@@ -26,8 +26,9 @@ func generatedClient(t *testing.T, srv *apiServer) *productsapi.ClientWithRespon
 }
 
 // The generated client lists a page of products by a JSON filter and the
-// flat filters, walks to the next page by its cursor, creates a product
-// and merge-patches it, each answer decoded into the generated types.
+// flat filters, walks to the next page by its cursor, in the query string
+// and in a body, creates a product and merge-patches it, each answer decoded
+// into the generated types.
 func TestGeneratedClient_ListsCreatesAndPatches(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		srv := b.server(t)
@@ -56,6 +57,20 @@ func TestGeneratedClient_ListsCreatesAndPatches(t *testing.T) {
 		require.NotNil(t, second.JSON200)
 		require.NotEmpty(t, second.JSON200.Items)
 		assert.NotEqual(t, *first.JSON200.Items[0].Id, *second.JSON200.Items[0].Id)
+
+		// A body takes no flat filter, so the walk it continues has none.
+		plain, err := c.ListProductWithResponse(ctx, &productsapi.ListProductParams{PageSize: &pageSize})
+		require.NoError(t, err)
+		require.NotNil(t, plain.JSON200, string(plain.Body))
+		cursor := plain.JSON200.PageInfo.EndCursor
+		byGet, err := c.ListProductWithResponse(ctx, &productsapi.ListProductParams{PageSize: &pageSize, Cursor: cursor})
+		require.NoError(t, err)
+		require.NotNil(t, byGet.JSON200, string(byGet.Body))
+		require.NotEmpty(t, byGet.JSON200.Items)
+		byBody, err := c.QueryProductWithResponse(ctx, nil, productsapi.ProductListBody{PageSize: &pageSize, Cursor: cursor})
+		require.NoError(t, err)
+		require.NotNil(t, byBody.JSON200, string(byBody.Body))
+		assert.Equal(t, byGet.JSON200, byBody.JSON200, "a GET page's cursor continues in a body")
 
 		var cheap productsapi.ProductFilter
 		ceiling := 20.0

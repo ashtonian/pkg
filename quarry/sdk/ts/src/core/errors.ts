@@ -94,7 +94,7 @@ export class SchemaVersionError extends Error {
   }
 }
 
-/** A JSON payload the client sends: a patch body, a list's or a facet request's filter, a POST list body, a create or a replace body, a request method's body. */
+/** A JSON payload the client sends: a patch body, a list's or a facet request's filter, a list's body, a create or a replace body, a request method's body. */
 export type Payload = "patch" | "filter" | "list body" | "create body" | "replace body" | "request body";
 
 /**

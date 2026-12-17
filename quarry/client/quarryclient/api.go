@@ -24,7 +24,8 @@ import (
 type Config struct {
 	BaseURL          string `koanf:"base_url" validate:"required,url" desc:"The quarry server's API: an http or https origin and path prefix (https://api.example.com/api), with no query, fragment or credentials; every collection's path is below it"`
 	SchemaPrefix     string `koanf:"schema_prefix" desc:"Path below base_url of the schema routes ({prefix}/schemas/{name}, {prefix}/schemas); empty, they are beside the collections"`
-	MaxURLLength     int    `koanf:"max_url_length" default:"0" validate:"gte=0" desc:"Longest list URL, in bytes, sent as a GET; a longer list is sent as a JSON body in a POST to {collection}/query. 0 sends every list as a GET"`
+	MaxURLLength     int    `koanf:"max_url_length" default:"0" validate:"gte=0" desc:"Longest list URL, in bytes, sent as a GET; a longer list is sent as a JSON body by list_body_method. 0 sends every list as a GET"`
+	ListBodyMethod   string `koanf:"list_body_method" default:"POST" validate:"omitempty,oneof=POST QUERY" desc:"Method of a list past max_url_length: POST, to {collection}/query, or QUERY (RFC 10008), to the collection itself, which every proxy on the way must pass"`
 	MaxResponseBytes int64  `koanf:"max_response_bytes" default:"10485760" validate:"gte=0" desc:"Largest answer body a call reads, error bodies included; 0 is httpx.DefaultMaxResponseBytes (10 MiB)"`
 }
 
@@ -35,10 +36,11 @@ type API struct {
 	http *http.Client
 	// base is Config.BaseURL without a trailing slash, and schemaPrefix
 	// Config.SchemaPrefix without slashes at either end.
-	base         string
-	schemaPrefix string
-	maxURLLength int
-	maxBytes     int64
+	base           string
+	schemaPrefix   string
+	maxURLLength   int
+	listBodyMethod string
+	maxBytes       int64
 }
 
 // NewAPI is the API cfg describes, reached through httpClient. Build the
@@ -64,6 +66,15 @@ func NewAPI(cfg Config, httpClient *http.Client) (*API, error) {
 		err = fmt.Errorf("resource: max URL length %d is negative; 0 sends every list as a GET", cfg.MaxURLLength)
 		return nil, err
 	}
+	listBodyMethod := cfg.ListBodyMethod
+	switch listBodyMethod {
+	case "":
+		listBodyMethod = http.MethodPost
+	case http.MethodPost, httpx.MethodQuery:
+	default:
+		err = fmt.Errorf("resource: list body method %q is neither POST nor QUERY", cfg.ListBodyMethod)
+		return nil, err
+	}
 	if cfg.MaxResponseBytes < 0 {
 		err = fmt.Errorf("resource: max response bytes %d is negative; 0 is the default", cfg.MaxResponseBytes)
 		return nil, err
@@ -72,7 +83,7 @@ func NewAPI(cfg Config, httpClient *http.Client) (*API, error) {
 	if maxBytes == 0 {
 		maxBytes = httpx.DefaultMaxResponseBytes
 	}
-	api := &API{http: httpClient, base: base, schemaPrefix: prefix, maxURLLength: cfg.MaxURLLength, maxBytes: maxBytes}
+	api := &API{http: httpClient, base: base, schemaPrefix: prefix, maxURLLength: cfg.MaxURLLength, listBodyMethod: listBodyMethod, maxBytes: maxBytes}
 	return api, nil
 }
 
@@ -227,6 +238,37 @@ func (r request) unread(status int, reason string, err error) error {
 	return unread
 }
 
+// sender is the client r goes through: a.http, with httpx's QUERY redirect
+// policy for a QUERY when the caller set none. net/http's own sends a QUERY
+// on after a 301 or 302 as a GET without its body, which lists every row.
+func (a *API) sender(r request) *http.Client {
+	if r.method != httpx.MethodQuery || a.http.CheckRedirect != nil {
+		return a.http
+	}
+	// A copy: the caller's client may be in use elsewhere.
+	following := *a.http
+	following.CheckRedirect = httpx.CheckQueryRedirect
+	sender := &following
+	return sender
+}
+
+// droppedQuery is the status of the redirect after which net/http sent a
+// QUERY on as a GET without its body, under a policy that allowed it; 0 when
+// none did. A 303 asks for that GET, of a result the server names.
+func droppedQuery(resp *http.Response) int {
+	for req := resp.Request; req != nil && req.Response != nil; req = req.Response.Request {
+		from := req.Response
+		if from.Request == nil {
+			return 0
+		}
+		dropped := from.Request.Method == httpx.MethodQuery && req.Method != httpx.MethodQuery
+		if dropped && from.StatusCode != http.StatusSeeOther {
+			return from.StatusCode
+		}
+	}
+	return 0
+}
+
 // call sends r and reads its answer, returning its header. A 2xx body
 // decodes into out once shape, if any, accepts it; out nil reads no body.
 // Any other status is the *client.Error its body holds.
@@ -253,13 +295,21 @@ func (a *API) call(ctx context.Context, r request, out any, shape shape) (http.H
 	if r.body != nil {
 		req.Header.Set("Content-Type", r.contentType)
 	}
-	resp, err := a.http.Do(req)
+	sender := a.sender(r)
+	resp, err := sender.Do(req)
 	if err != nil {
 		err = r.failed(err)
 		return nil, err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		err = a.refused(r, resp)
+		return nil, err
+	}
+	redirect := droppedQuery(resp)
+	if redirect != 0 {
+		httpx.DrainAndClose(ctx, resp.Body, discardBytes)
+		reason := fmt.Sprintf("a %d redirect was followed as a GET without the QUERY's body, so this answers another request; let the client's CheckRedirect call httpx.CheckQueryRedirect", redirect)
+		err = r.unread(resp.StatusCode, reason, nil)
 		return nil, err
 	}
 	if out == nil {
