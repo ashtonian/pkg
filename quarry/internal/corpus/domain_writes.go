@@ -3,6 +3,8 @@
 package corpus
 
 import (
+	"database/sql/driver"
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -88,6 +90,59 @@ func writesKeepADomainsWholeValue(t *testing.T, engine Engine) {
 				require.Error(t, err)
 				holds(column.put, "a value too long")
 			})
+		}
+	})
+}
+
+// packedRow is a row of fm_packed: a document that writes its own column as
+// bytes, in a column of each JSON type.
+type packedRow struct {
+	ID    string          `json:"id"    db:"id"    quarry:"filter"`
+	Doc   *packedDocument `json:"doc"   db:"doc"   quarry:"patch"`
+	Plain *packedDocument `json:"plain" db:"plain" quarry:"patch"`
+	Held  *packedDocument `json:"held"  db:"held"  quarry:"patch"`
+}
+
+type packedDocument struct {
+	N int `json:"n"`
+}
+
+func (d packedDocument) Value() (driver.Value, error) {
+	type plain packedDocument
+	text, err := json.Marshal(plain(d))
+	return text, err
+}
+
+// A document a type writes as bytes is bound as its JSON text, in the
+// protocol modes that tell the driver no parameter's type too.
+func updatesBindADocumentsBytesAsText(t *testing.T, engine Engine) {
+	runInExecModes(t, engine, func(t *testing.T, b sqlBackend) {
+		provider, db := b.open(t)
+		if b.postgresFamily() {
+			dbtest.Exec(t, db, "CREATE DOMAIN packed_jsonb AS JSONB")
+		}
+		b.create(t, db, sqlTable{name: "fm_packed", key: []string{"id"}, columns: []sqlColumn{
+			column[string]("id").required(), column[*packedDocument]("doc").holding(Postgres, "JSONB"),
+			column[*packedDocument]("plain").holding(Postgres, "JSON"), column[*packedDocument]("held").holding(Postgres, "packed_jsonb"),
+		}})
+		ctx := t.Context()
+		r, err := quarry.New[packedRow](provider, "fm_packed", quarry.ClientKeys())
+		require.NoError(t, err)
+		_, err = r.Create(ctx, batch(t, r, `[{"id":"a"}]`), quarry.Scope{})
+		require.NoError(t, err)
+		want := packedRow{ID: "a"}
+		for _, column := range []struct {
+			name string
+			held **packedDocument
+		}{{"doc", &want.Doc}, {"plain", &want.Plain}, {"held", &want.Held}} {
+			*column.held = &packedDocument{N: 1}
+			parsed, err := r.ParsePatch([]byte(`[{"op":"replace","path":"/` + column.name + `","value":{"n":1}}]`))
+			require.NoError(t, err)
+			_, err = r.Update(ctx, parsed, quarry.ByID("a"), quarry.Scope{})
+			require.NoError(t, err, column.name)
+			got, err := r.Get(ctx, nil, quarry.Key{"a"}, quarry.Scope{})
+			require.NoError(t, err)
+			assert.Equal(t, want, got.Item, column.name)
 		}
 	})
 }

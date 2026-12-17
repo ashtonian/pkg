@@ -85,18 +85,18 @@ func (b byteText) Value() (driver.Value, error) {
 	return raw, nil
 }
 
-// The text a type writes as bytes is bound as a string for a column of text,
-// and left to the driver for any other.
-func TestAssignedValue_BindsTextForAColumnOfText(t *testing.T) {
+// The text a type writes as bytes is bound as a string for a column that reads
+// a document from its text, and left to the driver for any other.
+func TestAssignedValue_BindsADocumentsBytesAsText(t *testing.T) {
 	written := core.TypeInfo{Type: core.FieldTypeObject, Valuer: true}
 	value := byteText(`{"a":1}`)
 	for _, d := range catalogDialects(t, heldCatalog()) {
-		for _, column := range []string{"text", "text_domain", "short", "padded", "folded"} {
+		for _, column := range []string{"jsonb", "jsonb_domain", "json", "json_domain", "text", "text_domain", "short", "padded", "folded"} {
 			bound, err := d.AssignedValue("docs", column, value, written)
 			require.NoError(t, err)
 			assert.Equal(t, `{"a":1}`, bound, "%s, column %s", d.Name(), column)
 		}
-		for _, column := range []string{"jsonb", "json", "bytes", "absent"} {
+		for _, column := range []string{"bytes", "absent"} {
 			bound, err := d.AssignedValue("docs", column, value, written)
 			require.NoError(t, err)
 			assert.Equal(t, value, bound, "%s, column %s", d.Name(), column)
