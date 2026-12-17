@@ -55,13 +55,17 @@ The query string on either body transport may carry only the parameters the endp
 
 Replay the document with `If-None-Match` to revalidate. Quarry reapplies scope and policy, then tags the selected page using the collection path, tenant, response media type and encoded bytes. A match returns 304 with the same `ETag`, `Vary` and cache policy. A failed `If-Match` returns 412 E2094. The default `Cache-Control: private, no-cache` requires revalidation. Byte ranges are ignored. Use cursors for pagination.
 
-Allow the method and forward its body through every proxy or gateway. Verify this on your deployment before selecting QUERY. For browsers, handle preflight in application CORS middleware before authentication and expose the response headers the client reads. For example, for an allowed origin:
+A proxy, gateway, CDN or firewall on the way may refuse a method it does not know, or drop the body. quarry is tested behind none of them, so verify this on your deployment before selecting QUERY. quarry's clients report such a refusal, commonly a 405 or 501, as the call's error and do not send the list again as a `POST`: choose `POST` where QUERY does not get through.
+
+A browser sends a QUERY to another origin only after a preflight `OPTIONS`, whatever its headers, and only when the answer's `Access-Control-Allow-Methods` names `QUERY`. The preflight carries no credentials, so answer it in application CORS middleware, before authentication, and expose the response headers the client reads. For example, for an allowed origin:
 
 ```http
 Access-Control-Allow-Methods: GET, QUERY, POST
 Access-Control-Allow-Headers: Authorization, Content-Type, If-None-Match
 Access-Control-Expose-Headers: Accept-Query, ETag
 ```
+
+[`cors_integration_test.go`](../examples/server/cors_integration_test.go) holds such a middleware, and the example server behind it, to that exchange.
 
 ### One row's URL
 
