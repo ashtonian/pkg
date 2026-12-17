@@ -20,6 +20,16 @@ var ErrCommitUnknown = errors.New("commit outcome unknown")
 // (quarry.ErrSerialization).
 var ErrSerialization = errors.New("transaction aborted to keep transactions serializable")
 
+// Undone is err, the failure a transaction or a savepoint was rolled back
+// for, with the rollback's own failure joined: err itself when it has none.
+func Undone(err, rollback error) error {
+	if rollback == nil {
+		return err
+	}
+	joined := errors.Join(err, rollback)
+	return joined
+}
+
 // ErrSnapshotIsolation is a one-snapshot list in a transaction that takes
 // a snapshot per statement (quarry.ErrSnapshotIsolation).
 var ErrSnapshotIsolation = errors.New("the transaction takes a snapshot per statement, not one for the list")

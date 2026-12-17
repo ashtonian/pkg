@@ -252,7 +252,7 @@ func (d DB) transact(ctx context.Context, op backend.Request, settle time.Durati
 		// nothing to roll back.
 		undone := op.Settle(ctx, core.StageRollback, rollback, rollback)
 		if !errors.Is(undone, pgx.ErrTxClosed) {
-			err = errors.Join(err, backend.StatementFailed(op.Table, core.StageRollback, "", undone))
+			err = backend.Undone(err, backend.StatementFailed(op.Table, core.StageRollback, "", undone))
 		}
 		return err
 	}

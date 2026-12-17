@@ -69,7 +69,7 @@ func UnderSavepoint(ctx context.Context, op backend.Request, settle time.Duratio
 	}
 	err = apply(tx, op)
 	if err != nil {
-		err = errors.Join(err, undoSavepoint())
+		err = backend.Undone(err, undoSavepoint())
 		return err
 	}
 	release := func(ctx context.Context) error {

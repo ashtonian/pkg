@@ -277,7 +277,8 @@ func inTransaction(ctx context.Context, op backend.Request, conn *sql.Conn, body
 	}()
 	err := body()
 	if err != nil {
-		err = errors.Join(err, backend.StatementFailed(op.Table, core.StageRollback, "", op.Settle(ctx, core.StageRollback, undo, undo)))
+		undone := backend.StatementFailed(op.Table, core.StageRollback, "", op.Settle(ctx, core.StageRollback, undo, undo))
+		err = backend.Undone(err, undone)
 		return err
 	}
 	err = backend.StatementFailed(op.Table, core.StageCommit, "", op.Settle(ctx, core.StageCommit, settle(commit), undo))
