@@ -24,7 +24,7 @@ import (
 // call.
 func (SQLiteDialect) ChangedCondition(column, expr string, t core.TypeInfo) (string, error) {
 	stored := column + " COLLATE BINARY IS NOT " + expr
-	kind, byValue := canonical.KindOf(t)
+	kind, byValue := canonical.StoredKind(t)
 	if !byValue {
 		return stored, nil
 	}
@@ -50,6 +50,19 @@ func (SQLiteDialect) MonotonicStamp(column, bound string, step time.Duration) (s
 func (d SQLiteDialect) ChangedDocumentCondition(column, doc string) (string, error) {
 	changedDocumentCondition, err := d.ChangedCondition(column, doc, core.TypeInfo{Type: core.FieldTypeJSON})
 	return changedDocumentCondition, err
+}
+
+// AssignedDocument is doc's parse_canonical form (quarrysql), the one text
+// MarshalValue writes its value in: json_patch, json_set, json_remove and
+// json_insert keep the stored text's member order and each number as it was
+// written, and a UNIQUE column compares text.
+func (SQLiteDialect) AssignedDocument(doc string, t core.TypeInfo) string {
+	kind, ok := canonical.KindOf(t)
+	if !ok {
+		return doc
+	}
+	assigned := sqliteCanonical(doc, kind)
+	return assigned
 }
 
 // sqliteCanonical is expr's form as a value of kind, whose name holds no
@@ -154,7 +167,7 @@ func (d SQLiteDialect) RelationRows(rel *core.RelationSchema, owners, values []c
 			}
 			doc = scalars
 		}
-		arr, err := d.MarshalValue(doc, core.TypeInfo{Type: core.FieldTypeArray})
+		arr, err := core.StorageValue(core.TypeInfo{Type: core.FieldTypeArray}, doc)
 		if err != nil {
 			return "", err
 		}
@@ -196,7 +209,7 @@ func (d SQLiteDialect) RelationRows(rel *core.RelationSchema, owners, values []c
 // per pair, its source columns then its target columns by position, each
 // of no affinity, as RelationRows reads a longer key.
 func (d SQLiteDialect) RelationPairRows(rel *core.RelationSchema, pairs []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
-	arr, err := d.MarshalValue(pairs, core.TypeInfo{Type: core.FieldTypeArray})
+	arr, err := core.StorageValue(core.TypeInfo{Type: core.FieldTypeArray}, pairs)
 	if err != nil {
 		err = fmt.Errorf("pairs: %w", err)
 		return core.PairRows{}, err

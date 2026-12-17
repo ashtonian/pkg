@@ -1,6 +1,7 @@
 package core
 
 import (
+	"database/sql/driver"
 	"encoding"
 	"encoding/json"
 	"fmt"
@@ -120,6 +121,17 @@ type TypeInfo struct {
 	// Enum is the labels of a string column declared a database enum
 	// (SQLType SQLEnum), which order its values; nil for any other column.
 	Enum *Enum
+	// Valuer marks a document or array type that is a driver.Valuer, or
+	// whose pointer is: a column of it declared no JSON type (SQLType)
+	// holds the text the type writes, JSON or not (StorageValue).
+	Valuer bool
+}
+
+// WritesItself reports whether a column of type t holds what its type's
+// driver.Valuer writes (Valuer), since it declares no JSON type.
+func (t TypeInfo) WritesItself() bool {
+	ok := t.Valuer && !t.SQLType.IsJSON()
+	return ok
 }
 
 // TypeOf classifies the Go type of a field's column (pointers stripped).
@@ -140,7 +152,9 @@ type TypeInfo struct {
 //	struct                              object — a JSON document with a fixed shape
 //	[]byte, chan, func, …               any — no filter or patch semantics
 //
-// A document's members and elements are typed by MemberTypeOf.
+// A document or array type that is a driver.Valuer is marked one
+// (TypeInfo.Valuer). A document's members and elements are typed by
+// MemberTypeOf.
 func TypeOf(t reflect.Type) TypeInfo {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -151,7 +165,18 @@ func TypeOf(t reflect.Type) TypeInfo {
 		return typeOf
 	}
 	typeOf := MemberTypeOf(t)
+	if IsDocument(typeOf.Type) || typeOf.Type == FieldTypeArray {
+		typeOf.Valuer = isValuer(t)
+	}
 	return typeOf
+}
+
+// isValuer reports whether t or a pointer to it is a driver.Valuer, as a
+// write reads either (valuerOf).
+func isValuer(t reflect.Type) bool {
+	valuer := reflect.TypeFor[driver.Valuer]()
+	ok := t.Implements(valuer) || reflect.PointerTo(t).Implements(valuer)
+	return ok
 }
 
 // MemberTypeOf classifies the Go type of a JSON document's member or

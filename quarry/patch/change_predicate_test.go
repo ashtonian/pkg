@@ -47,7 +47,7 @@ func TestBuildPatchSQL_ChangePredicateSQL(t *testing.T) {
 			`"tags" = array_append(COALESCE("tags", '{}'), $1), "updated_at" = NOW(), "version" = "version" + 1`,
 			`(("tags" IS DISTINCT FROM array_append(COALESCE("tags", '{}'), $1) OR "tags"::text COLLATE "C" IS DISTINCT FROM (array_append(COALESCE("tags", '{}'), $1))::text))`},
 		{"a merge, sqlite", filter.SQLiteDialect{}, `{"doc":{"a":1}}`,
-			`"doc" = json_patch(COALESCE("doc", '{}'), ?1), "updated_at" = NOW(), "version" = "version" + 1`,
+			`"doc" = parse_canonical(json_patch(COALESCE("doc", '{}'), ?1), 'document'), "updated_at" = NOW(), "version" = "version" + 1`,
 			`(("doc" COLLATE BINARY IS NOT json_patch(COALESCE("doc", '{}'), ?1) AND ` +
 				`parse_canonical("doc", 'document') IS NOT parse_canonical(json_patch(COALESCE("doc", '{}'), ?1), 'document')))`},
 		{"a timestamp and a decimal, sqlite", filter.SQLiteDialect{}, `{"at":"2026-01-01T00:00:00Z","price":"1.50"}`,

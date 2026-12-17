@@ -272,12 +272,12 @@ func IntervalKey(v driver.Value) (driver.Value, error) {
 // Canonical is parse_canonical for one SQLite value of a column compared
 // as kind, a comparison kind's name ("document", "uuid", "array:uuid", …):
 // the form two values of one value share, which the change predicate of a
-// SkipUnchanged update compares (canonical.Value). NULL is nil, and a
-// scalar that holds no value of kind, a BLOB included, is itself. A
-// document or array that holds no JSON value is an error, which fails the
-// statement, and so is a kind that is not text naming a comparison kind.
-// It is exported for a SQLite driver other than modernc.org/sqlite to
-// register under CanonicalFunc.
+// SkipUnchanged update compares and a document or an array is stored in
+// (canonical.Value). NULL is nil, and a scalar that holds no value of kind,
+// a BLOB included, is itself. A document or array that holds no JSON value
+// is an error, which fails the statement, and so is a kind that is not text
+// naming a comparison kind. It is exported for a SQLite driver other than
+// modernc.org/sqlite to register under CanonicalFunc.
 func Canonical(v, kind driver.Value) (driver.Value, error) {
 	name, ok := kind.(string)
 	if !ok {

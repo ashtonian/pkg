@@ -14,8 +14,8 @@ import (
 )
 
 // Two stored values share a form exactly where they are one value: a
-// document as PostgreSQL's jsonb text, an array by each element's value, a
-// scalar by its canonical text.
+// document as jsonb's equality holds it, an array by each element's value,
+// a scalar by its canonical text.
 func TestText_OneFormPerValue(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -29,7 +29,9 @@ func TestText_OneFormPerValue(t *testing.T) {
 		{"a negative exponent", Document, `[1E-3]`, `[0.001]`, true},
 		{"a negative zero", Document, `{"a":-0}`, `{"a":0}`, true},
 		{"a negative zero with a scale", Document, `-0.0`, `0.0`, true},
-		{"a scale", Document, `{"a":1.0}`, `{"a":1}`, false},
+		{"a scale", Document, `{"a":1.0}`, `{"a":1}`, true},
+		{"numbers a float64 holds alike", Document, `{"a":9007199254740993}`, `{"a":9007199254740992}`, false},
+		{"a decimal past a float64's digits", Document, `{"a":0.12345678901234567891}`, `{"a":0.12345678901234567892}`, false},
 		{"a scale an exponent leaves", Document, `1.5e0`, `1.5`, true},
 		{"a number and its text", Document, `{"a":1}`, `{"a":"1"}`, false},
 		{"an extra member", Document, `{"a":1}`, `{"a":1,"b":null}`, false},
@@ -40,12 +42,12 @@ func TestText_OneFormPerValue(t *testing.T) {
 		{"a long exponent's value in another spelling", Document, `1e999999`, `10e999998`, true},
 		{"a value past a thousand digits in plain notation", Document, `1` + strings.Repeat("0", 1001), `1e1001`, true},
 		{"a fraction an exponent covers", Document, `1.0e1001`, `1e1001`, true},
-		{"a scale past a thousand digits", Document, `1e-1000`, `1.0e-1000`, false},
+		{"a scale past a thousand digits", Document, `1e-1000`, `1.0e-1000`, true},
 		{"a scale past a thousand digits in another spelling", Document, `1e-1000`, `0.1e-999`, true},
 		{"a long scale of zero", Document, `0e-999999999`, `-0.0e-999999998`, true},
-		{"another long scale of zero", Document, `0e-999999999`, `0e-999999998`, false},
+		{"another long scale of zero", Document, `0e-999999999`, `0e-999999998`, true},
 		{"an exponent past int64", Document, `1e99999999999999999999`, `10e99999999999999999998`, true},
-		{"a scale past int64", Document, `1.0e-99999999999999999999`, `1e-99999999999999999999`, false},
+		{"a scale past int64", Document, `1.0e-99999999999999999999`, `1e-99999999999999999999`, true},
 		{"text and bytes", Document, `{"a":1}`, []byte(`{"a": 1}`), true},
 		{"an array's spacing", "array:float", `[1, 2]`, `[1,2]`, true},
 		{"an array's negative zero", "array:float", `[-0]`, `[0]`, false},
@@ -55,7 +57,7 @@ func TestText_OneFormPerValue(t *testing.T) {
 		{"an array's decimals in another scale", "array:decimal", `[1.50,"2.0"]`, `["1.5",2]`, true},
 		{"an array's string and number", "array:string", `["1"]`, `[1]`, false},
 		{"an array's NULL elements", "array:uuid", `[null]`, `[null]`, true},
-		{"an array of no scalar type, as written", "array", `[1.0]`, `[1]`, false},
+		{"an array of no scalar type, as a document", "array", `[1.0,{"b":1,"a":2}]`, `[1,{"a":2,"b":1}]`, true},
 		{"a UUID's case and spelling", "uuid", "{0190A5B4-7C1E-7D8A-9B2C-3D4E5F6A7B8C}", "0190a5b47c1e7d8a9b2c3d4e5f6a7b8c", true},
 		{"another UUID", "uuid", "0190a5b4-7c1e-7d8a-9b2c-3d4e5f6a7b8c", "0190a5b4-7c1e-7d8a-9b2c-3d4e5f6a7b8d", false},
 		{"a decimal's scale", "decimal", "1.50", "1.5", true},
@@ -86,12 +88,12 @@ func TestText_OneFormPerValue(t *testing.T) {
 	}
 }
 
-// A document's form is its members sorted and unspaced, each number in its
-// form, whose length is linear in its literal's: no exponent is padded out.
+// A document's form is what encoding/json writes of it: its members sorted
+// and unspaced, its strings escaped for HTML, each number in its form.
 func TestText_DocumentForm(t *testing.T) {
-	got, err := Text(Document, `{"b": 1.50e1, "a": [1e2, -0, 1E-3, 1.0, -1.50, "<&>", 1e1000000000]}`)
+	got, err := Text(Document, `{"b": 1.50e1, "a": [1e2, -0, 1E-3, 1.0, -1.50, "<\u00e9\/>", 1e1000000000]}`)
 	require.NoError(t, err)
-	assert.Equal(t, `{"a":[1e2,0,1e-3,10e-1,-150e-2,"<&>",1e1000000000],"b":150e-1}`, got) //nolint:testifylint // the text is the form under test; JSONEq would take 150e-1 for 15
+	assert.Equal(t, `{"a":[100,0,0.001,1,-1.5,"\u003cé/\u003e",1e+1000000000],"b":15}`, got) //nolint:testifylint // the text is the form under test; JSONEq would take 1e2 for 100
 }
 
 func TestText_RefusesWhatHoldsNoValue(t *testing.T) {
@@ -128,7 +130,7 @@ func TestValue_ComparesAScalarThatHoldsNoValueAsStored(t *testing.T) {
 		v    any
 		want any
 	}{
-		{"a document", Document, `{"a": 1.0}`, `{"a":10e-1}`},
+		{"a document", Document, `{"a": 1.0}`, `{"a":1}`},
 		{"NULL", Document, nil, nil},
 		{"a BLOB of JSON text", Document, []byte(`{"b":1, "a":2}`), `{"a":2,"b":1}`},
 		{"an array", "array:uuid", `["0190A5B4-7C1E-7D8A-9B2C-3D4E5F6A7B8C"]`, `["0190a5b4-7c1e-7d8a-9b2c-3d4e5f6a7b8c"]`},
@@ -164,6 +166,35 @@ func TestValue_RefusesADocumentOrArrayThatHoldsNoJSON(t *testing.T) {
 			_, err := Value(tc.kind, tc.v)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.err)
+		})
+	}
+}
+
+// SQLite stores the JSON quarry encodes in its form. A scalar is canonical
+// already, and what a type writes itself (driver.Valuer) is its own text,
+// whether or not it reads as JSON, unless its column is declared JSON.
+func TestStored(t *testing.T) {
+	document := core.TypeInfo{Type: core.FieldTypeJSON}
+	for _, tc := range []struct {
+		name string
+		t    core.TypeInfo
+		v    any
+		want any
+	}{
+		{"a document", document, `{"b":1.0,"a":"<"}`, `{"a":"\u003c","b":1}`},
+		{"a document that is a number", document, `1.10`, `1.1`},
+		{"a string column declared JSON", core.TypeInfo{Type: core.FieldTypeString, SQLType: core.SQLJSON}, `"a\/b"`, `"a/b"`},
+		{"an array", core.TypeInfo{Type: core.FieldTypeArray, Elem: core.FieldTypeFloat}, `[1.0, 1e2]`, `[1,100]`},
+		{"NULL", document, nil, nil},
+		{"a driver.Valuer's text", core.TypeInfo{Type: core.FieldTypeObject, Valuer: true}, "1.10", "1.10"},
+		{"a driver.Valuer's bytes", core.TypeInfo{Type: core.FieldTypeJSON, Valuer: true}, []byte(`{"b":1,"a":2}`), []byte(`{"b":1,"a":2}`)},
+		{"a driver.Valuer of a column declared JSON", core.TypeInfo{Type: core.FieldTypeObject, SQLType: core.SQLJSONB, Valuer: true}, `{"b":1,"a":2}`, `{"a":2,"b":1}`},
+		{"text that is no JSON", document, "v1", "v1"},
+		{"a string", core.TypeInfo{Type: core.FieldTypeString}, `{"b":1,"a":2}`, `{"b":1,"a":2}`},
+		{"a decimal", core.TypeInfo{Type: core.FieldTypeDecimal}, "1.50", "1.50"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, Stored(tc.t, tc.v))
 		})
 	}
 }

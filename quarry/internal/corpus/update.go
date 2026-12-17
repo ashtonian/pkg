@@ -913,17 +913,17 @@ func skipUnchangedWritesOnlyRowsThePatchChanges(t *testing.T, engine Engine) {
 			assert.Equal(t, unchanged[0], n1)
 		})
 
-		// A merge keeps the stored document's key order, so a patch in
-		// another order reads as unchanged; a number's form counts, and an
-		// array's order.
-		t.Run("documents and arrays: key order does not count, a number's form does; arrays in order", func(t *testing.T) {
+		// A patch in another key order reads as unchanged, and an array's
+		// order counts. A number's scale counts where a read returns it:
+		// jsonb keeps 1.0, and SQLite stores it as 1.
+		t.Run("documents and arrays: key order does not count; arrays in order", func(t *testing.T) {
 			r, _ := loadNotes(t, b)
 			for _, tc := range []struct {
 				body    string
 				changed bool
 			}{
 				{`{"attrs":{"b":[2],"a":1}}`, false},
-				{`{"attrs":{"a":1.0}}`, true},
+				{`{"attrs":{"a":1.0}}`, b.engine != SQLite},
 				{`{"attrs":{"a":2}}`, true},
 				{`{"labels":["a","b"]}`, false},
 				{`{"labels":["b","a"]}`, true},

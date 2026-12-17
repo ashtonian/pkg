@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -22,6 +23,22 @@ import (
 type namedString string
 
 type point struct{ X, Y int }
+
+// ownText, ownList and pointerOwnText write their own column values.
+type ownText struct{ text string }
+
+func (o ownText) Value() (driver.Value, error) { return o.text, nil }
+
+type ownList []string
+
+func (o ownList) Value() (driver.Value, error) {
+	text := strings.Join(o, ",")
+	return text, nil
+}
+
+type pointerOwnText struct{ text string }
+
+func (p *pointerOwnText) Value() (driver.Value, error) { return p.text, nil }
 
 func TestTypeOf(t *testing.T) {
 	tests := []struct {
@@ -48,6 +65,12 @@ func TestTypeOf(t *testing.T) {
 		{"[]byte", reflect.TypeFor[[]byte](), core.TypeInfo{Type: core.FieldTypeAny}},
 		{"struct", reflect.TypeFor[point](), core.TypeInfo{Type: core.FieldTypeObject}},
 		{"chan", reflect.TypeFor[chan int](), core.TypeInfo{Type: core.FieldTypeAny}},
+		{"a struct that is a driver.Valuer", reflect.TypeFor[ownText](), core.TypeInfo{Type: core.FieldTypeObject, Valuer: true}},
+		{"a pointer to one", reflect.TypeFor[*ownText](), core.TypeInfo{Type: core.FieldTypeObject, Valuer: true}},
+		{"a slice that is a driver.Valuer", reflect.TypeFor[ownList](), core.TypeInfo{Type: core.FieldTypeArray, Elem: core.FieldTypeString, Valuer: true}},
+		{"a struct whose pointer is a driver.Valuer", reflect.TypeFor[pointerOwnText](), core.TypeInfo{Type: core.FieldTypeObject, Valuer: true}},
+		{"that pointer", reflect.TypeFor[*pointerOwnText](), core.TypeInfo{Type: core.FieldTypeObject, Valuer: true}},
+		{"a scalar that is a driver.Valuer", reflect.TypeFor[core.Date](), core.TypeInfo{Type: core.FieldTypeDate}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -145,7 +168,7 @@ func TestTypeOf_NullableWrapper(t *testing.T) {
 		{"google uuid.NullUUID", reflect.TypeFor[uuid.NullUUID](), core.TypeInfo{Type: core.FieldTypeUUID}, core.TypeInfo{Type: core.FieldTypeObject}},
 		{"decimal.NullDecimal", reflect.TypeFor[decimal.NullDecimal](), core.TypeInfo{Type: core.FieldTypeDecimal}, core.TypeInfo{Type: core.FieldTypeObject}},
 		// More than a value and its flag: no one value.
-		{"a value, a modifier and the flag", reflect.TypeFor[validInstant](), core.TypeInfo{Type: core.FieldTypeObject}, core.TypeInfo{Type: core.FieldTypeObject}},
+		{"a value, a modifier and the flag", reflect.TypeFor[validInstant](), core.TypeInfo{Type: core.FieldTypeObject, Valuer: true}, core.TypeInfo{Type: core.FieldTypeObject}},
 		{"a wrapper's fields without a Scanner", reflect.TypeFor[validInt64](), core.TypeInfo{Type: core.FieldTypeObject}, core.TypeInfo{Type: core.FieldTypeObject}},
 		{"a slice of wrappers is a document", reflect.TypeFor[[]sql.NullString](), core.TypeInfo{Type: core.FieldTypeJSON}, core.TypeInfo{Type: core.FieldTypeJSON}},
 		{"int64", reflect.TypeFor[int64](), core.TypeInfo{Type: core.FieldTypeInt, NumberKind: reflect.Int64}, core.TypeInfo{Type: core.FieldTypeInt, NumberKind: reflect.Int64}},

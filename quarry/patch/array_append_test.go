@@ -53,7 +53,7 @@ func TestBuildPatchSQL_ArrayAppend(t *testing.T) {
 			name:    "sqlite",
 			dialect: filter.SQLiteDialect{},
 			wantContain: []string{
-				`"photo_blob_keys" = json_insert`,
+				`"photo_blob_keys" = parse_canonical(json_insert(`,
 				`COALESCE("photo_blob_keys", '[]')`,
 				"'$[#]'",
 				"?1",

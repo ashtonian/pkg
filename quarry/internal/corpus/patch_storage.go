@@ -22,6 +22,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/internal/canonical"
 	"github.com/ashtonian/pkg/quarry/internal/patchtest"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
@@ -144,6 +145,11 @@ type storedPatchCase struct {
 	// engine whose stored row differs, for SQL and Apply alike.
 	changed bool
 	on      map[Kind]bool
+	// rescales marks a patch that writes a document's number at another
+	// display scale and changes nothing else. A jsonb column keeps the
+	// scale and a read returns it, so the update writes the row there;
+	// SQLite stores a number by its value, as Apply compares it.
+	rescales bool
 	// refused is the code of the error the update fails with, "" for none;
 	// a store's Apply fails it with the same error.
 	refused string
@@ -252,7 +258,7 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 		{name: "a member set to what a spaced document holds", seedSQL: storedSeedSQL("doc", `'{"a": 1}'`),
 			body: `[{"op":"replace","path":"/doc/a","value":1}]`},
 		{name: "a document number stored at another scale", seedSQL: storedSeedSQL("doc", `'{"a":1.0}'`),
-			body: `[{"op":"replace","path":"/doc","value":{"a":1}}]`, changed: true},
+			body: `[{"op":"replace","path":"/doc","value":{"a":1}}]`, rescales: true},
 		{name: "document numbers stored in another form", seedSQL: storedSeedSQL("doc", `'{"a":1e2,"b":-0,"c":1.50e1}'`),
 			body: `[{"op":"replace","path":"/doc","value":{"a":100,"b":0,"c":15.0}}]`},
 		{name: "json column numbers stored in another form", seedSQL: storedSeedSQL("raw", `'{"a":1e2,"b":-0,"c":1.50e1}'`),
@@ -262,7 +268,7 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 		{name: "a text column's document numbers stored in another form", seedSQL: storedSeedSQL("body", `'{"a":1e2,"b":-0,"c":1.50e1}'`),
 			body: `[{"op":"replace","path":"/body","value":{"a":100,"b":0,"c":15.0}}]`},
 		{name: "a text column's document number stored at another scale", seedSQL: storedSeedSQL("body", `'{"a":1.0}'`),
-			body: `[{"op":"replace","path":"/body","value":{"a":1}}]`, changed: true},
+			body: `[{"op":"replace","path":"/body","value":{"a":1}}]`, rescales: true},
 		{name: "the same slice of decimals, a document", body: `{"prices":["1.5"]}`},
 		{name: "a slice of decimals stored in another scale, a document of strings", seedSQL: storedSeedSQL("prices", `'["1.50"]'`),
 			body: `{"prices":["1.5"]}`, changed: true},
@@ -387,25 +393,25 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 		{name: "an append to a document", seed: storedDocumentSeed("doc", `[1]`), body: `[{"op":"array_append","path":"/doc","value":2}]`, refused: core.CodeOpNotSQLCompilable.String()},
 		{name: "an identity column counted", body: `{"rank":2}`, increments: []string{"id"}, refused: "identity"},
 	}
-	// A document's numbers compare by value and display scale exactly,
-	// however many digits they take: plain is 10^1001, past a float64's
-	// range, which exact, read as its text, holds.
+	// A document's numbers compare by value exactly, however many digits
+	// they take: plain is 10^1001, past a float64's range, which exact,
+	// read as its text, holds.
 	plain := "1" + strings.Repeat("0", 1001)
 	for _, n := range []struct {
 		name, stored, written string
-		changed               bool
+		changed, rescales     bool
 	}{
-		{"a document number past a thousand digits, stored in another exponent", "10e1000", "1e1001", false},
-		{"a document number past a thousand digits, stored in plain notation", plain, "1e1001", false},
-		{"a document number's fraction an exponent covers, past a thousand digits", "1.0e1001", "1e1001", false},
-		{"a document number past a thousand digits, stored at another display scale", plain + ".0", "1e1001", true},
-		{"another document number past a thousand digits", "1e1001", "1e1002", true},
-		{"a document number's scale past a thousand digits, stored in another spelling", "0.1e-999", "1e-1000", false},
-		{"a document number's scale past a thousand digits, written at another scale", "1e-1000", "1.0e-1000", true},
-		{"a document's zero at a scale past a thousand digits, stored negative", "-0.0e-1000", "0e-1001", false},
+		{"a document number past a thousand digits, stored in another exponent", "10e1000", "1e1001", false, false},
+		{"a document number past a thousand digits, stored in plain notation", plain, "1e1001", false, false},
+		{"a document number's fraction an exponent covers, past a thousand digits", "1.0e1001", "1e1001", false, false},
+		{"a document number past a thousand digits, stored at another display scale", plain + ".0", "1e1001", false, true},
+		{"another document number past a thousand digits", "1e1001", "1e1002", true, false},
+		{"a document number's scale past a thousand digits, stored in another spelling", "0.1e-999", "1e-1000", false, false},
+		{"a document number's scale past a thousand digits, written at another scale", "1e-1000", "1.0e-1000", false, true},
+		{"a document's zero at a scale past a thousand digits, stored negative", "-0.0e-1000", "0e-1001", false, false},
 	} {
 		cases = append(cases, storedPatchCase{name: n.name, seedSQL: storedSeedSQL("exact", `'{"a":`+n.stored+`}'`),
-			body: `[{"op":"replace","path":"/exact","value":{"a":` + n.written + `}}]`, changed: n.changed})
+			body: `[{"op":"replace","path":"/exact","value":{"a":` + n.written + `}}]`, changed: n.changed, rescales: n.rescales})
 	}
 	for _, column := range []string{"doc", "raw", "body"} {
 		cases = append(cases, storedMemberCases(column)...)
@@ -731,7 +737,11 @@ func (f *storedPatchFixture) apply(t *testing.T, tc storedPatchCase, parsed *pat
 	require.Len(t, write.Values, len(columns))
 	after := maps.Clone(before)
 	for i, column := range columns {
-		after[column] = f.cell(t, column, write.Values[i])
+		value := write.Values[i]
+		if f.b.engine == SQLite {
+			value = canonical.Stored(f.columns[column], value)
+		}
+		after[column] = f.cell(t, column, value)
 	}
 	return after, write.Changed, nil
 }
@@ -824,10 +834,11 @@ func sameRefusal(t *testing.T, sqlErr, memory error, code string) {
 // ComposedPatch_ApplyAgreesWithTheDatabase runs each case on the engine
 // and through Apply over the row's stored values: the row the update
 // leaves is the stored row with Apply's values written (stamp and counter
-// included), compared in filter.ColumnValue's domain; the update that
-// skips unchanged rows writes the row exactly when Apply reports it
-// changed; and a patch the update refuses Apply refuses with the same
-// error.
+// included), a document on SQLite in the one text of its value, compared in
+// filter.ColumnValue's domain; the update that skips unchanged rows writes
+// the row exactly when Apply reports it changed, but for a number jsonb
+// rescales (storedPatchCase.rescales); and a patch the update refuses Apply
+// refuses with the same error.
 func composedPatchApplyAgreesWithTheDatabase(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		f := newStoredPatchFixture(t, b)
@@ -861,6 +872,9 @@ func composedPatchApplyAgreesWithTheDatabase(t *testing.T, engine Engine) {
 					changed = override
 				}
 				assert.Equal(t, changed, memoryChanged, "Apply's verdict")
+				if tc.rescales {
+					changed = b.engine != SQLite
+				}
 				f.reset(t, tc)
 				res, err := f.r.Update(ctx, parsed, quarry.ByID(int64(1)), quarry.Scope{}, append(f.options(tc), quarry.SkipUnchanged())...)
 				require.NoError(t, err)
@@ -929,9 +943,10 @@ func composedPatchApplyAgreesWithTheDatabase(t *testing.T, engine Engine) {
 			for _, n := range []struct {
 				stored, written string
 				changed         bool
+				canonical       string
 			}{
-				{`{"a":1e200000}`, `{"a":10e199999}`, false},
-				{`{"a":1}`, `{"a":1e-200000}`, true},
+				{`{"a":1e200000}`, `{"a":10e199999}`, false, `{"a":1e+200000}`},
+				{`{"a":1}`, `{"a":1e-200000}`, true, `{"a":1e-200000}`},
 			} {
 				tc := storedPatchCase{body: `[{"op":"replace","path":"/exact","value":` + n.written + `}]`}
 				parsed := f.parse(t, tc.body)
@@ -966,7 +981,11 @@ func composedPatchApplyAgreesWithTheDatabase(t *testing.T, engine Engine) {
 				seed()
 				_, err = f.r.Update(t.Context(), parsed, quarry.ByID(int64(1)), quarry.Scope{}, f.options(tc)...)
 				require.NoError(t, err)
-				assert.Equal(t, n.written, f.storedText(t, "exact"))
+				held := n.written
+				if b.engine == SQLite {
+					held = n.canonical
+				}
+				assert.Equal(t, held, f.storedText(t, "exact"))
 			}
 		})
 

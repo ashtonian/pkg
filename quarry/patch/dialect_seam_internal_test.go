@@ -65,6 +65,11 @@ func (providerDialect) ChangedDocumentCondition(column, doc string) (string, err
 	return changedDocumentCondition, nil
 }
 
+func (providerDialect) AssignedDocument(doc string, t core.TypeInfo) string {
+	assigned := "stored(" + doc + ", " + string(t.Type) + ")"
+	return assigned
+}
+
 func (providerDialect) MergePatch(doc string, p map[string]any, bind func(any) string) (string, error) {
 	text, err := json.Marshal(p)
 	if err != nil {
@@ -178,15 +183,15 @@ func TestBuildPatchSQL_WritesThroughTheDialect(t *testing.T) {
 		args              []any
 	}{
 		{name: "a merge into a json column", body: `{"raw":{"a":1}}`,
-			set:     `"raw" = merge("raw", ?1)`,
+			set:     `"raw" = stored(merge("raw", ?1), json)`,
 			changed: `(changed("raw", merge("raw", ?1), json))`,
 			args:    []any{`{"a":1}`}},
 		{name: "an append", body: `[{"op":"array_append","path":"/tags","value":"x"}]`,
-			set:     `"tags" = append(things.tags, "tags", ?1)`,
+			set:     `"tags" = stored(append(things.tags, "tags", ?1), array)`,
 			changed: `(changed("tags", append(things.tags, "tags", ?1), array))`,
 			args:    []any{"x"}},
 		{name: "two appends", body: `[{"op":"array_append","path":"/tags","value":"x"},{"op":"array_append","path":"/tags","value":"y"}]`,
-			set:     `"tags" = append(things.tags, append(things.tags, "tags", ?1), ?2)`,
+			set:     `"tags" = stored(append(things.tags, append(things.tags, "tags", ?1), ?2), array)`,
 			changed: `(changed("tags", append(things.tags, append(things.tags, "tags", ?1), ?2), array))`,
 			args:    []any{"x", "y"}},
 		{name: "a column written whole", body: `{"tags":["x"]}`,
@@ -194,12 +199,12 @@ func TestBuildPatchSQL_WritesThroughTheDialect(t *testing.T) {
 			changed: `(changed("tags", assigned(things.tags, ?1), array))`,
 			args:    []any{[]any{"x"}}},
 		{name: "a member added", body: `[{"op":"add","path":"/doc/b/c","value":1}]`,
-			set:     `"doc" = set(doc("doc"), ?1, ?2)`,
+			set:     `"doc" = stored(set(doc("doc"), ?1, ?2), json)`,
 			pre:     `(object(doc("doc"), ?3))`,
 			changed: `(doc_changed("doc", set(doc("doc"), ?1, ?2)))`,
 			args:    []any{"b.c", "1", "b"}},
 		{name: "a member replaced and another removed", body: `[{"op":"replace","path":"/doc/a","value":2},{"op":"remove","path":"/doc/b"}]`,
-			set:     `"doc" = remove(set(doc("doc"), ?1, ?2), ?3)`,
+			set:     `"doc" = stored(remove(set(doc("doc"), ?1, ?2), ?3), json)`,
 			pre:     `(has(doc("doc"), ?4) AND has(doc("doc"), ?5))`,
 			changed: `(doc_changed("doc", remove(set(doc("doc"), ?1, ?2), ?3)))`,
 			args:    []any{"a", "2", "b", "a", "b"}},
