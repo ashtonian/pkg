@@ -264,7 +264,11 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation
 		if err != nil {
 			invalid := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid member '%s'%s: %v", raw.Path, at.phrase(), err),
 				at.options(core.WithPath(raw.Path), core.WithCause(err))...)
-			return nil, nil, invalid
+			_, isMember := errors.AsType[*memberError](err)
+			if !p.parse.findings || !isMember {
+				return nil, nil, invalid
+			}
+			findings = append(findings, Finding{Operation: at.index, Path: raw.Path, Member: raw.Path, Err: invalid})
 		}
 	}
 
@@ -297,9 +301,14 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation
 }
 
 // operationFailures frames the failures of the operation at, an op of
-// path, as the parsers report them: the first maxOperationFailures, the
-// first of them carrying how many there were.
+// path, as the parsers report them: a document's first member at fault
+// (memberError) alone, or else the first maxOperationFailures, the first of
+// them carrying how many there were.
 func operationFailures(failures []stepFailure, op PatchOp, path string, at position) error {
+	_, isMember := errors.AsType[*memberError](failures[0].cause)
+	if isMember {
+		failures = failures[:1]
+	}
 	failures = boundFailures(failures)
 	errs := make([]error, len(failures))
 	for j, f := range failures {
@@ -354,6 +363,15 @@ func (e *operationErrors) refuse(err error) {
 }
 
 func (e *operationErrors) keep(findings []Finding) {
+	// A refused operation names one member of a document, alone, and none
+	// beside a broken constraint checked before it.
+	member := slices.IndexFunc(findings, func(f Finding) bool {
+		isMember := f.Member != ""
+		return isMember
+	})
+	if member >= 0 {
+		findings = findings[:max(member, 1)]
+	}
 	errs := make([]error, len(findings))
 	for i, f := range findings {
 		errs[i] = f.Err
@@ -867,7 +885,11 @@ func normalizeTyped(t reflect.Type, v any) (any, error) {
 		if elem == reflect.Uint8 {
 			break // []byte travels as base64 text; the decoder decides
 		}
-		items, ok := core.AnySlice(v)
+		list, err := core.Deref(v) // a nullable list's pointer, from a Go value
+		if err != nil {
+			return nil, err
+		}
+		items, ok := core.AnySlice(list)
 		if !ok {
 			err := fmt.Errorf("expected an array, got %s", gowalker.TypeText(reflect.TypeOf(v)))
 			return nil, err
@@ -897,31 +919,17 @@ func normalizeTyped(t reflect.Type, v any) (any, error) {
 		typed, err := documentValue(v)
 		return typed, err
 	}
-	data, err := json.Marshal(v)
+	dst, err := decodeTyped(t, v)
 	if err != nil {
-		return nil, err
-	}
-	dst := reflect.New(t)
-	err = checkJSONMembers(t, data)
-	if err != nil {
-		return nil, err
-	}
-	err = core.StdlibJSON{}.Decode(data, dst.Interface())
-	if err != nil {
-		err = fmt.Errorf("value does not fit %s: %w", gowalker.TypeText(t), err)
 		return nil, err
 	}
 	// The driver encodes a database value; its JSON form ("200" for a
 	// decimal) is not what the column stores.
-	switch {
-	case t.Implements(valuerType):
-		typed := dst.Elem().Interface()
-		return typed, nil
-	case dst.Type().Implements(valuerType):
-		typed := dst.Interface()
-		return typed, nil
+	valuer, writes := databaseValue(dst)
+	if writes {
+		return valuer, nil
 	}
-	data, err = json.Marshal(dst.Elem().Interface())
+	data, err := json.Marshal(dst.Elem().Interface())
 	if err != nil {
 		return nil, err
 	}
@@ -931,6 +939,62 @@ func normalizeTyped(t reflect.Type, v any) (any, error) {
 		return nil, err
 	}
 	return canonical, nil
+}
+
+// decodeTyped is v decoded into a new t from its JSON, as a pointer to it.
+func decodeTyped(t reflect.Type, v any) (reflect.Value, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return reflect.Value{}, err
+	}
+	err = checkJSONMembers(t, data)
+	if err != nil {
+		return reflect.Value{}, err
+	}
+	dst := reflect.New(t)
+	err = core.StdlibJSON{}.Decode(data, dst.Interface())
+	if err != nil {
+		err = fmt.Errorf("value does not fit %s: %w", gowalker.TypeText(t), err)
+		return reflect.Value{}, err
+	}
+	return dst, nil
+}
+
+// databaseValue is what ptr points to as the driver.Valuer that writes it to
+// its column: the value, or ptr where only the pointer is one. It is false
+// for a type that is none.
+func databaseValue(ptr reflect.Value) (any, bool) {
+	switch {
+	case ptr.Type().Elem().Implements(valuerType):
+		value := ptr.Elem().Interface()
+		return value, true
+	case ptr.Type().Implements(valuerType):
+		value := ptr.Interface()
+		return value, true
+	}
+	return nil, false
+}
+
+// writingItself is value, a document or a list of elements, as the
+// driver.Valuer t is, or a pointer to t is.
+func writingItself(t reflect.Type, value any) (any, error) {
+	held := reflect.ValueOf(value)
+	typed := reflect.New(t)
+	heldType := held.Type()
+	switch heldType {
+	case typed.Type():
+		return value, nil
+	case t:
+		typed.Elem().Set(held)
+	default:
+		decoded, err := decodeTyped(t, value)
+		if err != nil {
+			return nil, err
+		}
+		typed = decoded
+	}
+	valuer, _ := databaseValue(typed)
+	return valuer, nil
 }
 
 var valuerType = reflect.TypeFor[driver.Valuer]()

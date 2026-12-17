@@ -105,11 +105,11 @@ var ErrKeyUnverified = errors.New("UnverifiedKey declares a resource that only r
 // the value with it.
 var ErrForeign = errors.New("not parsed by this resource")
 
-// ErrUnjudged is a patch that breaks declared constraints, parsed with
-// WithPatchFindings to keep them, given to a write without Judge, to a
-// build or to ApplyValidatedPatch (patch.ErrUnjudged): nothing would have
-// decided them, so nothing is written. It is the server's mistake, not the
-// request's, and carries no code. Give the update a Judge, or parse the
+// ErrUnjudged is a patch with findings, the broken constraints and document
+// members a parse WithPatchFindings keeps, given to a write without Judge,
+// to a build or to ApplyValidatedPatch (patch.ErrUnjudged): nothing would
+// have decided them, so nothing is written. It is the server's mistake, not
+// the request's, and carries no code. Give the update a Judge, or parse the
 // patch without the option.
 var ErrUnjudged = patch.ErrUnjudged
 

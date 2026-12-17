@@ -6,7 +6,7 @@ its own dependencies, version, changelog and releases.
 | Module | Import path | Purpose |
 |---|---|---|
 | [gowalker](gowalker/README.md) | `github.com/ashtonian/pkg/gowalker` | Struct-tag plumbing for libraries users configure with tags: field naming conventions, per-type metadata caching, inherited section tags, field readers/writers. |
-| [jsonvalue](jsonvalue/README.md) | `github.com/ashtonian/pkg/jsonvalue` | Fresh JSON value replacement with optional non-nil representation checks. |
+| [jsonvalue](jsonvalue/README.md) | `github.com/ashtonian/pkg/jsonvalue` | Deprecated. Fresh JSON value replacement with optional non-nil representation checks. |
 | [process](process/README.md) | `github.com/ashtonian/pkg/process` | Bounded native subprocesses with owned descendant cleanup and separate output caps. |
 | [onepassword](onepassword/README.md) | `github.com/ashtonian/pkg/onepassword` | Complete bounded read-only native vault observations and exact selected-ID batches. |
 | [state](state/README.md) | `github.com/ashtonian/pkg/state` | Durable bounded controller documents, canonical JSON identities and local lifetime locks. |
@@ -27,7 +27,6 @@ its own dependencies, version, changelog and releases.
 go get github.com/ashtonian/pkg/config@latest
 go get github.com/ashtonian/pkg/httpx@latest
 go get github.com/ashtonian/pkg/gowalker@latest
-go get github.com/ashtonian/pkg/jsonvalue@latest
 go get github.com/ashtonian/pkg/process@latest
 go get github.com/ashtonian/pkg/state@latest
 go get github.com/ashtonian/pkg/onepassword@latest

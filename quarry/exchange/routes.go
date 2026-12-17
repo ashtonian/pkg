@@ -71,8 +71,8 @@ type ScopeFunc func(ctx context.Context, req Request) (quarry.Scope, error)
 // PatchOptionsFunc gives the options a request's create, replace and
 // patch bodies are parsed with: request-scoped validators and policies
 // that close over the caller's identity (quarry.WithPatchConstraints,
-// quarry.WithPatchValidators), and the constraints a patch breaks left to
-// the update's judge (quarry.WithPatchFindings, with WithUpdateOptions).
+// quarry.WithPatchValidators), and what a patch breaks left to the update's
+// judge (quarry.WithPatchFindings, with WithUpdateOptions).
 type PatchOptionsFunc func(ctx context.Context, req Request) ([]quarry.PatchOption, error)
 
 // UpdateOptionsFunc gives the options a request's update, replace or

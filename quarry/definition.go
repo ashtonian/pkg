@@ -297,6 +297,10 @@ type declaration struct {
 	// driver reads from text (heldAsText), which a scan decodes where the
 	// result reports the column one of text (backend.Rows.Documents).
 	textDocuments []string
+	// scannedLists are the read columns declared no type whose fields hold
+	// a list that scans itself, which a result reads otherwise where the
+	// catalog declares the column a native array (rulesFor).
+	scannedLists []string
 	// access is what a request may learn of each column of T (ReadColumns,
 	// QueryOnlyColumns).
 	access map[string]columnAccess
@@ -611,6 +615,10 @@ func (r *declaration) resolveStorage(cfg resourceConfig) error {
 	for _, name := range r.read {
 		if r.heldAsText(name) {
 			r.textDocuments = append(r.textDocuments, name)
+		}
+		scans := scansList(r.columnFields[name].Type())
+		if scans && r.sqlTypes[name] == "" {
+			r.scannedLists = append(r.scannedLists, name)
 		}
 	}
 	return nil

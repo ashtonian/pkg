@@ -645,10 +645,12 @@ func (r *resourceCore) scanRowsOver(rows backend.Rows, columns []string, capacit
 
 // rulesFor are the scan rules for a result over columns (every column the
 // resource reads when nil) whose documents columns the database reports as
-// JSON documents: the resource's own for every column and no such report.
+// JSON documents: the resource's own for every column and no such report,
+// where the catalog declares none of its scannedLists a native array.
 // Its errors, as a scan's, are a statement's, which name the table.
 func (r *resourceCore) rulesFor(columns, documents []string) (*rowRules, error) {
-	if columns == nil && len(documents) == 0 {
+	arrays := slices.ContainsFunc(r.scannedLists, r.nativeArray)
+	if columns == nil && len(documents) == 0 && !arrays {
 		rulesFor := &r.scanRules
 		return rulesFor, nil
 	}

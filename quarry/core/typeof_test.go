@@ -79,6 +79,49 @@ func TestTypeOf(t *testing.T) {
 	}
 }
 
+// A document or list type that writes itself holds what it writes unless its
+// column is declared JSON, or is a native array: by declaration, by its
+// elements' type, or by what the catalog declares.
+func TestTypeInfo_WritesItself(t *testing.T) {
+	list := core.TypeOf(reflect.TypeFor[ownList]())
+	for _, tt := range []struct {
+		name     string
+		t        core.TypeInfo
+		declared core.SQLType
+		column   core.CatalogColumn
+		writes   bool
+	}{
+		{name: "a list", t: list, writes: true},
+		{name: "a list in a text column", t: list, column: core.CatalogColumn{Type: "text", Base: "text"}, writes: true},
+		{name: "a list declared JSON", t: list, declared: core.SQLJSONB},
+		{name: "a list declared an array", t: list, declared: core.SQLTextArray},
+		{name: "a list in a native array", t: list, column: core.CatalogColumn{Type: "text[]", Base: "text[]"}},
+		{name: "a list in a domain over a native array", t: list, column: core.CatalogColumn{Type: "words", Domain: true, Base: "character varying[]"}},
+		{name: "a list of intervals", t: core.TypeInfo{Type: core.FieldTypeArray, Elem: core.FieldTypeInterval, Valuer: true}},
+		{name: "a list of intervals declared JSON", t: core.TypeInfo{Type: core.FieldTypeArray, Elem: core.FieldTypeInterval, Valuer: true}, declared: core.SQLJSON},
+		{name: "a struct", t: core.TypeOf(reflect.TypeFor[ownText]()), writes: true},
+		{name: "a struct declared JSON", t: core.TypeOf(reflect.TypeFor[ownText]()), declared: core.SQLJSON},
+		{name: "a plain list", t: core.TypeOf(reflect.TypeFor[[]string]())},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.t.SQLType = tt.declared
+			assert.Equal(t, tt.writes, tt.t.StoredIn(tt.column).WritesItself())
+		})
+	}
+}
+
+// A list that writes itself is stored as it writes it, and as the JSON of
+// its elements where the column holds those.
+func TestStorageValue_OfAListThatWritesItself(t *testing.T) {
+	list := core.TypeOf(reflect.TypeFor[ownList]())
+	for storage, want := range map[core.SQLType]string{"": "a,b", core.SQLJSONB: `["a","b"]`, core.SQLTextArray: `["a","b"]`} {
+		list.SQLType = storage
+		stored, err := core.StorageValue(list, ownList{"a", "b"})
+		require.NoError(t, err)
+		assert.Equal(t, want, stored, "declared %q", storage)
+	}
+}
+
 // validInt64 has a nullable wrapper's fields but no Scanner or Valuer: no
 // driver reads it as one value.
 type validInt64 struct {

@@ -222,6 +222,39 @@ func TestInsertRows_WritesAnArrayOfText(t *testing.T) {
 	}
 }
 
+// An array column takes the text a type writes itself through a cast that
+// cuts no element, whatever JSON the text spells, and a list of scalars as
+// its elements.
+func TestInsertRows_CastsTheTextATypeWritesToAnArray(t *testing.T) {
+	written := core.TypeInfo{Type: core.FieldTypeJSON, Valuer: true}
+	for _, tt := range []struct {
+		base, cast string
+	}{
+		{"numeric[]", "numeric[]"},
+		{"character[]", "text[]"},
+		{"bit[]", "bit varying[]"},
+	} {
+		catalog := core.Catalog{"docs": {"held": {Type: "held_domain", Domain: true, Base: tt.base}}}
+		for _, d := range catalogDialects(t, catalog) {
+			var doc string
+			bind := func(v any) string {
+				doc, _ = v.(string)
+				return "$1"
+			}
+			insert := func(kind core.TypeInfo, stored any) string {
+				query, err := d.InsertRows("docs", []string{"held"}, []core.TypeInfo{kind}, [][]any{{stored}}, nil, bind)
+				require.NoError(t, err)
+				return query
+			}
+			query := insert(written, "{}")
+			assert.Equal(t, `[[{},{"held":"{}"}]]`, doc, "%s, %s", d.Name(), tt.base)
+			assert.Contains(t, query, "SELECT (src.doc -> 1 ->> 'held')::"+tt.cast+" FROM ", "%s, %s", d.Name(), tt.base)
+			insert(core.TypeInfo{Type: core.FieldTypeArray, Elem: core.FieldTypeString, Valuer: true}, `["1"]`)
+			assert.JSONEq(t, `[{"held":["1"]}]`, doc, "%s, %s", d.Name(), tt.base)
+		}
+	}
+}
+
 func TestInsertRows_JSONColumnsBindOneParameterAcrossBatchSizes(t *testing.T) {
 	const column = "owner's data"
 	catalog := core.Catalog{"docs": {

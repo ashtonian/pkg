@@ -6,6 +6,9 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -259,4 +262,181 @@ func TestApply_ComparesWhatATypeWritesItself(t *testing.T) {
 			assert.Equal(t, tc.changed, write.Changed)
 		})
 	}
+}
+
+// joined and pointerJoined are lists that write themselves as one text, the
+// second through its pointer, and lettered one of a type that refuses some
+// texts.
+type (
+	joined        []string
+	pointerJoined []string
+	lettered      []letter
+	letter        string
+)
+
+func (j joined) Value() (driver.Value, error) {
+	text := strings.Join(j, ",")
+	return text, nil
+}
+
+func (p *pointerJoined) Value() (driver.Value, error) {
+	text := strings.Join(*p, ";")
+	return text, nil
+}
+
+func (l lettered) Value() (driver.Value, error) {
+	text := fmt.Sprint(len(l))
+	return text, nil
+}
+
+func (l *letter) UnmarshalText(text []byte) error {
+	if len(text) != 1 {
+		err := fmt.Errorf("%q is no letter", text)
+		return err
+	}
+	*l = letter(text)
+	return nil
+}
+
+// pairs is a map that writes itself as text.
+type pairs map[string]int
+
+func (p pairs) Value() (driver.Value, error) {
+	text := fmt.Sprintf("%d pairs", len(p))
+	return text, nil
+}
+
+// listing is a row of lists, and a map, that write themselves.
+type listing struct {
+	ID      string           `json:"id"`
+	Words   joined           `json:"words"   db:"words"   quarry:"patch"`
+	Marks   pointerJoined    `json:"marks"   db:"marks"   quarry:"patch"`
+	Maybe   *joined          `json:"maybe"   db:"maybe"   quarry:"patch"`
+	Null    sql.Null[joined] `json:"null"    db:"null"    quarry:"patch"`
+	Letters lettered         `json:"letters" db:"letters" quarry:"patch"`
+	Pairs   pairs            `json:"pairs"   db:"pairs"   quarry:"patch"`
+}
+
+// A column written whole takes what its type writes of the value all the
+// patch's operations make, on every store: the operations fold over its
+// elements and members first. A column that clears to NULL calls no Value.
+func TestPatch_AColumnTakesWhatItsTypeWrites(t *testing.T) {
+	schema, err := patch.GeneratePatchSchema[listing](core.NewSchemaGenerator())
+	require.NoError(t, err)
+	require.NoError(t, schema.AddPath("/pairs/*", &patch.PathSchema{AllowedOps: []patch.PatchOp{patch.PatchOpAdd}, DataType: core.FieldTypeAny, SQLColumn: "pairs"}))
+	applier, err := patch.NewApplier[listing](core.NewSchemaGenerator(), nil)
+	require.NoError(t, err)
+	for _, tt := range []struct {
+		name, body string
+		stored     any
+		want       listing
+	}{
+		{"a list", `[{"op":"replace","path":"/words","value":["a","b"]}]`, "a,b", listing{Words: joined{"a", "b"}}},
+		{"a list whose pointer writes it", `[{"op":"replace","path":"/marks","value":["a","b"]}]`, "a;b", listing{Marks: pointerJoined{"a", "b"}}},
+		{"a nullable list", `[{"op":"replace","path":"/maybe","value":["a"]}]`, "a", listing{Maybe: &joined{"a"}}},
+		{"a wrapped list", `[{"op":"replace","path":"/null","value":["a"]}]`, "a", listing{Null: sql.Null[joined]{V: joined{"a"}, Valid: true}}},
+		{"no elements", `[{"op":"replace","path":"/marks","value":[]}]`, "", listing{Marks: pointerJoined{}}},
+		{"a removed list", `[{"op":"remove","path":"/marks"}]`, "", listing{Marks: pointerJoined{}}},
+		{"a removed nullable list", `[{"op":"remove","path":"/maybe"}]`, nil, listing{}},
+		{"elements appended to a whole write", `[{"op":"replace","path":"/words","value":["a"]},{"op":"array_append","path":"/words","value":"b"}]`, "a,b", listing{Words: joined{"a", "b"}}},
+		{"elements appended to a clear", `[{"op":"remove","path":"/marks"},{"op":"array_append","path":"/marks","value":"b"}]`, "b", listing{Marks: pointerJoined{"b"}}},
+		{"members added to a whole write", `[{"op":"replace","path":"/pairs","value":{"a":1}},{"op":"add","path":"/pairs/b","value":2}]`, "2 pairs", listing{Pairs: pairs{"a": 1, "b": 2}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			parsed, err := patch.NewParser(schema, nil).Parse([]byte(tt.body))
+			require.NoError(t, err)
+			update, err := patch.ComposePatch(parsed)
+			require.NoError(t, err)
+			write, err := update.Apply(func(string) (any, bool) { return nil, true })
+			require.NoError(t, err)
+			assert.Equal(t, []any{tt.stored}, write.Values)
+			for _, dialect := range []filter.Dialect{filter.PostgresDialect{}, filter.SQLiteDialect{}} {
+				built, err := patch.BuildPatchSQL(parsed, dialect)
+				require.NoError(t, err)
+				if tt.stored == nil {
+					assert.Empty(t, built.Args, dialect.Name())
+					continue
+				}
+				require.Len(t, built.Args, 1, dialect.Name())
+				bound, err := driver.DefaultParameterConverter.ConvertValue(built.Args[0])
+				require.NoError(t, err)
+				assert.Equal(t, tt.stored, bound, dialect.Name())
+			}
+			got, err := applier.Apply(parsed, listing{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, got)
+			composed, err := applier.Rows().Apply(update, reflect.ValueOf(listing{}), patch.RowReads{})
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, composed.Interface())
+		})
+	}
+}
+
+// A native array keeps the elements, as the path or the catalog declares it.
+func TestPatch_ANativeArrayTakesTheElements(t *testing.T) {
+	declared, err := patch.GeneratePatchSchema[listing](core.NewSchemaGenerator(core.WithColumnTypes(map[string]core.SQLType{"words": core.SQLTextArray})))
+	require.NoError(t, err)
+	undeclared, err := patch.GeneratePatchSchema[listing](core.NewSchemaGenerator())
+	require.NoError(t, err)
+	catalog := patch.WithCatalogColumns(map[string]core.CatalogColumn{"words": {Type: "text[]", Base: "text[]"}})
+	for _, tt := range []struct {
+		name   string
+		schema *patch.PatchSchema
+		opts   []patch.PatchSQLOption
+	}{
+		{"declared", declared, nil},
+		{"in the catalog", undeclared, []patch.PatchSQLOption{catalog}},
+	} {
+		for body, want := range map[string]struct {
+			bound, stored string
+		}{
+			`{"words":["a","b"]}`: {"{a,b}", `["a","b"]`},
+			`{"words":null}`:      {"{}", `[]`},
+		} {
+			t.Run(tt.name+", "+body, func(t *testing.T) {
+				parsed, err := patch.ParseMergePatch([]byte(body), tt.schema, nil)
+				require.NoError(t, err)
+				built, err := patch.BuildPatchSQL(parsed, filter.PostgresDialect{}, tt.opts...)
+				require.NoError(t, err)
+				assert.Equal(t, []any{want.bound}, built.Args)
+				update, err := patch.ComposePatch(parsed, tt.opts...)
+				require.NoError(t, err)
+				write, err := update.Apply(func(string) (any, bool) { return nil, true })
+				require.NoError(t, err)
+				assert.Equal(t, []any{want.stored}, write.Values)
+			})
+		}
+	}
+	parsed, err := patch.ParseMergePatch([]byte(`{"words":["a"]}`), undeclared, nil)
+	require.NoError(t, err)
+	update, err := patch.ComposePatch(parsed)
+	require.NoError(t, err)
+	_, err = update.SQL(filter.PostgresDialect{}, catalog)
+	assert.ErrorContains(t, err, "takes no composition option")
+}
+
+// Elements the list's type cannot hold have no text for it to write: the
+// patch is refused as a request's, naming the path.
+func TestPatch_AListItsTypeCannotHoldIsRefused(t *testing.T) {
+	schema, err := patch.GeneratePatchSchema[listing](core.NewSchemaGenerator())
+	require.NoError(t, err)
+	parsed, err := patch.ParseMergePatch([]byte(`{"letters":["a","bc"]}`), schema, nil)
+	require.NoError(t, err)
+	_, err = patch.ComposePatch(parsed)
+	coded, ok := errors.AsType[*core.Error](err)
+	require.True(t, ok, "%v", err)
+	assert.EqualValues(t, patch.ECodePatchValueInvalid, coded.Code)
+	assert.ErrorContains(t, err, "invalid value for path '/letters': value does not fit patch_test.lettered")
+}
+
+// A Go value is the list a pointer to it holds.
+func TestParseMergePatchMap_TakesAPointerToAList(t *testing.T) {
+	type noted struct {
+		Notes *[]string `json:"notes" db:"notes" quarry:"patch"`
+	}
+	schema, err := patch.GeneratePatchSchema[noted](core.NewSchemaGenerator())
+	require.NoError(t, err)
+	parsed, err := patch.ParseMergePatchMap(map[string]any{"notes": &[]string{"a"}}, schema, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []any{"a"}, parsed.Operations[0].Value)
 }

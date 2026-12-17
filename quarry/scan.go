@@ -37,11 +37,14 @@ import (
 // returned. NULL leaves the field zero. That holds for a column declared
 // JSON or JSONB (ColumnType), for the columns ScanJSON names, and on
 // SQLite, which stores them as JSON text, for every document and array
-// field (core.TypeOf) whose type is not an sql.Scanner. A timestamp on
-// SQLite is its text (core.FormatTimestamp) and is parsed. The provider's
-// dialect says which values it stores as text (filter.Dialect.StoresAsText);
-// New refuses a column of a type the dialect stores so and no scan
-// decodes. The driver scans every other column into its field.
+// field (core.TypeOf) whose type is not an sql.Scanner. A native array,
+// declared or found by the catalog check, fills a list field with its
+// elements, and a list type's own Scan reads only what its Value writes. A
+// timestamp on SQLite is its text (core.FormatTimestamp) and is parsed. The
+// provider's dialect says which values it stores as text
+// (filter.Dialect.StoresAsText); New refuses a column of a type the dialect
+// stores so and no scan decodes. The driver scans every other column into
+// its field.
 type RowScanner[T any] struct {
 	rules *rowRules
 	// scans keeps the scan slots (*scanSlot[T]) of rows scanned one at a
@@ -55,10 +58,10 @@ type RowScanner[T any] struct {
 type rowRules struct {
 	table   string
 	columns []rowColumn
-	// documents counts the columns decoded as stored documents, and texts
-	// the timestamps parsed from their text: a scan holds each its own
-	// holder (rowScan).
-	documents, texts int
+	// documents counts the columns decoded as stored documents, texts the
+	// timestamps parsed from their text, and arrays the native arrays read
+	// as their elements: a scan holds each its own holder (rowScan).
+	documents, texts, arrays int
 	// timestamps are the indexes of the columns the driver scans a
 	// timestamp into, which the scan then puts in UTC.
 	timestamps []int
@@ -70,7 +73,8 @@ type rowColumn struct {
 	field  *core.Field
 	decode rowDecode
 	// holder is the column's index among a scan's holders of its rule's
-	// kind: documents for decodeJSON, timestamp texts for decodeTimestamp.
+	// kind: documents for decodeJSON, timestamp texts for decodeTimestamp,
+	// arrays for decodeElements.
 	holder int
 	// decoder decodes a decodeJSON column's documents, compiled for the
 	// field's type.
@@ -93,6 +97,11 @@ const (
 	// decodeDriverUTC hands the driver a timestamp field itself, then puts
 	// the instant it scanned in UTC.
 	decodeDriverUTC
+	// decodeElements hands the driver a plain list for a native array's
+	// elements, which the field then takes: the list type's own sql.Scanner
+	// reads what the type writes itself, which the array does not hold
+	// (core.TypeInfo.WritesItself).
+	decodeElements
 )
 
 // ScanOption adjusts a RowScanner to what the driver learns from the
@@ -189,8 +198,8 @@ func (r *resourceCore) rowRulesOver(columns []string, opts ...ScanOption) (rowRu
 	rules := rowRules{table: r.table, columns: make([]rowColumn, len(columns))}
 	for i, name := range columns {
 		f := r.columnFields[name]
-		storage, declared := r.sqlTypes[name]
-		decode, err := rowDecodeOf(f.Type(), declared && storage.IsJSON() || slices.Contains(cfg.json, name), d)
+		json := r.sqlTypes[name].IsJSON() || slices.Contains(cfg.json, name)
+		decode, err := rowDecodeOf(f.Type(), json, r.nativeArray(name), d)
 		if err != nil {
 			err = fmt.Errorf("column %s: %w", name, err)
 			return rowRules{}, err
@@ -209,6 +218,9 @@ func (r *resourceCore) rowRulesOver(columns []string, opts ...ScanOption) (rowRu
 		case decodeTimestamp:
 			c.holder = rules.texts
 			rules.texts++
+		case decodeElements:
+			c.holder = rules.arrays
+			rules.arrays++
 		case decodeDriverUTC:
 			rules.timestamps = append(rules.timestamps, i)
 		}
@@ -217,21 +229,47 @@ func (r *resourceCore) rowRulesOver(columns []string, opts ...ScanOption) (rowRu
 	return rules, nil
 }
 
+// nativeArray reports whether column name is a native array, as the resource
+// declares it or the catalog read so far does.
+func (r *resourceCore) nativeArray(name string) bool {
+	declared := r.sqlTypes[name]
+	if declared != "" {
+		native := declared.IsArray()
+		return native
+	}
+	base := core.SQLType(r.catalogColumns()[name].Base)
+	native := base.IsArray()
+	return native
+}
+
+// scansList reports whether t is a list of scalars (core.FieldTypeArray)
+// that scans itself.
+func scansList(t reflect.Type) bool {
+	list := scans(t) && core.TypeOf(t).Type == core.FieldTypeArray
+	return list
+}
+
 // rowDecodeOf is the rule for a field of type t: json when the column holds
-// JSON by declaration or by the result's own type; otherwise the driver's,
-// unless d, the provider's dialect, stores t's values as text
-// (filter.Dialect.StoresAsText) and the driver cannot scan into t. A scan
-// decodes such text for a timestamp, a document and an array alone,
-// and refuses a storage that holds another type so, rather than hand its
-// text to a driver that cannot read it into t. A timestamp the driver scans
-// is put in UTC once the scan returns, whatever location the driver read it
-// in (pgx reads a timestamptz in the process's local zone), so every
-// provider answers the same text; the driver still scans the field itself,
-// which costs no allocation an sql.Scanner destination would.
-func rowDecodeOf(t reflect.Type, json bool, d filter.Dialect) (rowDecode, error) {
+// JSON by declaration or by the result's own type; the elements of a native
+// array for a list type that scans itself, which d, the provider's dialect,
+// holds as JSON text where it stores one as text; otherwise the driver's,
+// unless d stores t's values as text (filter.Dialect.StoresAsText) and the
+// driver cannot scan into t. A scan decodes such text for a timestamp, a
+// document and an array alone, and refuses a storage that holds another type
+// so, rather than hand its text to a driver that cannot read it into t. A
+// timestamp the driver scans is put in UTC once the scan returns, whatever
+// location the driver read it in (pgx reads a timestamptz in the process's
+// local zone), so every provider answers the same text; the driver still
+// scans the field itself, which costs no allocation an sql.Scanner
+// destination would.
+func rowDecodeOf(t reflect.Type, json, array bool, d filter.Dialect) (rowDecode, error) {
 	switch {
 	case json:
 		return decodeJSON, nil
+	case array && scansList(t) && d.StoresAsText(core.FieldTypeArray):
+		return decodeJSON, nil
+	case array && scansList(t):
+		return decodeElements, nil
 	case scans(t):
 		return decodeDriver, nil
 	}
@@ -370,6 +408,7 @@ type rowScan struct {
 	dest      []any
 	documents []heldDocument
 	texts     []timestampColumn
+	arrays    []heldElements
 }
 
 func newRowScan(rules *rowRules) *rowScan {
@@ -378,6 +417,7 @@ func newRowScan(rules *rowRules) *rowScan {
 		dest:      make([]any, len(rules.columns)),
 		documents: make([]heldDocument, rules.documents),
 		texts:     make([]timestampColumn, rules.texts),
+		arrays:    make([]heldElements, rules.arrays),
 	}
 	for i := range rules.columns {
 		c := &rules.columns[i]
@@ -387,6 +427,10 @@ func newRowScan(rules *rowRules) *rowScan {
 			s.dest[i] = &s.documents[c.holder]
 		case decodeTimestamp:
 			s.dest[i] = &s.texts[c.holder]
+		case decodeElements:
+			elements := newHeldElements(c.field.Type())
+			s.arrays[c.holder] = elements
+			s.dest[i] = elements.read.Interface()
 		}
 	}
 	return s
@@ -412,6 +456,8 @@ func (s *rowScan) row(v reflect.Value, scan func(dest ...any) error) error {
 			s.documents[c.holder].point(fv)
 		case decodeTimestamp:
 			s.texts[c.holder].target = fv
+		case decodeElements:
+			s.arrays[c.holder].target = fv
 		default:
 			s.dest[i] = fv.Addr().Interface()
 		}
@@ -422,6 +468,9 @@ func (s *rowScan) row(v reflect.Value, scan func(dest ...any) error) error {
 	}
 	for _, i := range s.rules.timestamps {
 		inUTC(s.dest[i])
+	}
+	for _, elements := range s.arrays {
+		elements.set()
 	}
 	for k := range s.documents {
 		doc := &s.documents[k]
@@ -458,6 +507,69 @@ func (s *rowScan) release() {
 	for k := range s.texts {
 		s.texts[k].target = reflect.Value{}
 	}
+	for k := range s.arrays {
+		s.arrays[k].target = reflect.Value{}
+		s.arrays[k].read.Elem().SetZero()
+	}
+}
+
+// heldElements holds a native array's elements as the driver's scan reads
+// them, for the row scan to set target to.
+type heldElements struct {
+	// target is the row's field, holding its zero value until set.
+	target reflect.Value
+	// read points to a pointer to a list of the field's elements, which the
+	// driver allocates for each row and leaves nil for NULL.
+	read reflect.Value
+}
+
+// newHeldElements holds the elements of a field of type t, a list type or
+// one that holds it: a pointer to it or a nullable wrapper of it.
+func newHeldElements(t reflect.Type) heldElements {
+	for {
+		wrapper, wrapped := core.NullWrapperOf(t)
+		if wrapped {
+			t = wrapper.ValueType()
+			continue
+		}
+		kind := t.Kind()
+		if kind != reflect.Pointer {
+			break
+		}
+		t = t.Elem()
+	}
+	list := reflect.SliceOf(t.Elem())
+	fixed := t.Kind() == reflect.Array
+	if fixed {
+		list = reflect.ArrayOf(t.Len(), t.Elem())
+	}
+	held := heldElements{read: reflect.New(reflect.PointerTo(list))}
+	return held
+}
+
+// set sets the field to the elements the driver read, leaving it zero for
+// NULL.
+func (h heldElements) set() {
+	read := h.read.Elem()
+	if read.IsNil() {
+		return
+	}
+	field := h.target
+	for {
+		wrapper, wrapped := core.NullWrapperOf(field.Type())
+		if wrapped {
+			field = wrapper.Set(field)
+			continue
+		}
+		kind := field.Kind()
+		if kind != reflect.Pointer {
+			break
+		}
+		field.Set(reflect.New(field.Type().Elem()))
+		field = field.Elem()
+	}
+	list := read.Elem().Convert(field.Type())
+	field.Set(list)
 }
 
 // heldDocument holds a stored document as the driver's scan hands it over,

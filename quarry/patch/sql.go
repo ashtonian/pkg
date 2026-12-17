@@ -133,6 +133,9 @@ type patchSQLConfig struct {
 	timeFunc        func() time.Time
 	changePredicate bool
 	findingsJudged  bool
+	// catalog is what the database's catalog declares of the columns, by
+	// name.
+	catalog map[string]core.CatalogColumn
 }
 
 // stampOption is a column a stamp option stamps: with at when fixed
@@ -156,16 +159,6 @@ type setOption struct {
 	null   bool
 }
 
-// schema is the path schema the change predicate compares a set as: a
-// timestamp, or NULL, which needs none.
-func (s setOption) schema() *PathSchema {
-	if s.null {
-		return nil
-	}
-	schema := &PathSchema{DataType: core.FieldTypeTimestamp}
-	return schema
-}
-
 // stored is the value a store writes the set as: the canonical timestamp
 // text a stamp is written as (core.FormatTimestamp), or nil for NULL.
 func (s setOption) stored() any {
@@ -177,10 +170,23 @@ func (s setOption) stored() any {
 }
 
 // WithFindingsJudged composes a patch with findings (WithFindings), which
-// is otherwise ErrUnjudged: whoever writes it has judged the constraints it
-// breaks against the row it leaves.
+// is otherwise ErrUnjudged: whoever writes it has judged them against the
+// row it leaves, and writes none with a finding that no judgment can accept
+// (Finding.Null, Finding.Member). Composing does not refuse those, since the
+// row they leave is what the judge is shown.
 func WithFindingsJudged() PatchSQLOption {
 	patchSQLOption := func(c *patchSQLConfig) { c.findingsJudged = true }
+	return patchSQLOption
+}
+
+// WithCatalogColumns composes the update for columns as the database's
+// catalog declares them, by name (core.Catalog's of the table): a list type
+// that writes itself (driver.Valuer) is its elements in a column the catalog
+// declares a native array, as in one its path declares one
+// (PathSchema.SQLType). Without it, such a column that declares no type
+// takes what the list's Value writes.
+func WithCatalogColumns(columns map[string]core.CatalogColumn) PatchSQLOption {
+	patchSQLOption := func(c *patchSQLConfig) { c.catalog = columns }
 	return patchSQLOption
 }
 
@@ -360,8 +366,8 @@ func BuildPatchSQL(patch *ParsedPatch, dialect filter.Dialect, opts ...PatchSQLO
 // ComposePatch's, and SQL refuses them.
 func (c *ComposedPatch) SQL(dialect filter.Dialect, opts ...PatchSQLOption) (*PatchSQLResult, error) {
 	cfg := newPatchSQLConfig(opts)
-	if len(cfg.sets) > 0 || len(cfg.stamps) > 0 || len(cfg.increments) > 0 || cfg.timeFunc != nil || cfg.findingsJudged {
-		err := errors.New("patch: ComposedPatch.SQL takes no composition option; pass WithAutoTimestamp, WithAutoTimestampSQL, WithIncrement and WithTimeFunc to ComposePatch")
+	if len(cfg.sets) > 0 || len(cfg.stamps) > 0 || len(cfg.increments) > 0 || cfg.timeFunc != nil || cfg.findingsJudged || cfg.catalog != nil {
+		err := errors.New("patch: ComposedPatch.SQL takes no composition option; pass WithAutoTimestamp, WithAutoTimestampSQL, WithIncrement, WithCatalogColumns and WithTimeFunc to ComposePatch")
 		return nil, err
 	}
 	d, err := sqlwrite.Of(dialect)
@@ -411,7 +417,7 @@ func (c *ComposedPatch) render(d sqlwrite.Dialect, cfg *patchSQLConfig) (*PatchS
 		}
 		b.assignments = append(b.assignments, ColumnAssignment{Column: set.column, Expression: value})
 		if cfg.changePredicate {
-			changed, err := changedSQL(d, d.QuoteIdent(set.column), columnWrite{expr: value, schema: set.schema()})
+			changed, err := changedSQL(d, d.QuoteIdent(set.column), columnWrite{expr: value, t: core.TypeInfo{Type: core.FieldTypeTimestamp}})
 			if err != nil {
 				err = fmt.Errorf("set %s: change predicate: %w", set.column, err)
 				return nil, err
@@ -470,11 +476,7 @@ func changedSQL(d sqlwrite.Dialect, col string, w columnWrite) (string, error) {
 		sql := col + " IS NOT NULL"
 		return sql, nil
 	}
-	var t core.TypeInfo
-	if w.schema != nil {
-		t = pathType(w.schema)
-	}
-	sql, err := d.ChangedCondition(col, w.expr, t)
+	sql, err := d.ChangedCondition(col, w.expr, w.t)
 	return sql, err
 }
 
@@ -668,12 +670,12 @@ func (b *setBuilder) assigned(column string, v any) (string, error) {
 // predicate compares the column with it as.
 type columnWrite struct {
 	expr string
-	// schema is the path schema of a column written whole, which it is
-	// compared as (sqlwrite.Dialect.ChangedCondition). members marks a document
+	// t is the type of a column written whole, which it is compared as
+	// (sqlwrite.Dialect.ChangedCondition). members marks a document
 	// whose members are written over the stored one, by a merge or member
 	// operations: quarry's document, whatever type wrote the one stored, and
 	// compared as such (sqlwrite.Dialect.ChangedDocumentCondition).
-	schema  *PathSchema
+	t       core.TypeInfo
 	members bool
 }
 
@@ -694,8 +696,7 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 		return merged, nil
 	case changeAppend:
 		expr := col
-		array := pathType(ch.ops[0].columnSchema())
-		elem := core.TypeInfo{Type: array.Elem, NumberKind: array.NumberKind}
+		elem := core.TypeInfo{Type: ch.t.Elem, NumberKind: ch.t.NumberKind}
 		for _, op := range ch.appends {
 			var err error
 			expr, err = b.dialect.ArrayAppend(b.table, ch.column, expr, op.appended(), elem, b.bind)
@@ -708,7 +709,7 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 				return columnWrite{}, err
 			}
 		}
-		appended := columnWrite{expr: expr, schema: ch.schema}
+		appended := columnWrite{expr: expr, t: ch.t}
 		return appended, nil
 	case changeMembers:
 		doc, err := b.dialect.MemberDocument(col)
@@ -731,10 +732,10 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 		return members, nil
 	}
 	if ch.value == nil {
-		cleared := columnWrite{expr: "NULL", schema: ch.schema}
+		cleared := columnWrite{expr: "NULL", t: ch.t}
 		return cleared, nil
 	}
-	val, err := b.dialect.AssignedValue(b.table, ch.column, ch.value, pathType(ch.base.Schema))
+	val, err := b.dialect.AssignedValue(b.table, ch.column, ch.value, ch.t)
 	if err != nil {
 		err = storageError(ch.base.Path, err)
 		return columnWrite{}, err
@@ -744,7 +745,7 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 		err = dialectError("write", ch.base.Path, err)
 		return columnWrite{}, err
 	}
-	bound := columnWrite{expr: expr, schema: ch.schema}
+	bound := columnWrite{expr: expr, t: ch.t}
 	return bound, nil
 }
 

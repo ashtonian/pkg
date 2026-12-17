@@ -641,14 +641,16 @@ func valuersStoreTheirOwnText(t *testing.T, engine Engine) {
 }
 
 // writtenRow is a row of fm_written, whose fields write their own column
-// values (driver.Valuer): text, a timestamp, and JSON in a column of each of
-// PostgreSQL's JSON types.
+// values (driver.Valuer): text, a timestamp, JSON in a column of each of
+// PostgreSQL's JSON types, and a list as text and as JSON.
 type writtenRow struct {
 	ID    string     `json:"id"    db:"id"    quarry:"filter"`
 	Code  rowCode    `json:"code"  db:"code"  quarry:"patch"`
 	At    rowInstant `json:"at"    db:"at"    quarry:"patch"`
 	Plain rowTags    `json:"plain" db:"plain" quarry:"patch" patch_ops:"replace"`
 	Tags  rowTags    `json:"tags"  db:"tags"  quarry:"patch" patch_ops:"replace"`
+	Words rowWords   `json:"words" db:"words" quarry:"patch"`
+	Lines rowLines   `json:"lines" db:"lines" quarry:"patch"`
 }
 
 // rowInstant is a struct that writes a time, as pgx's pgtype.Timestamptz
@@ -691,13 +693,14 @@ func skipUnchangedComparesWhatATypeWrites(t *testing.T, engine Engine) {
 		b.create(t, db, sqlTable{name: "fm_written", key: []string{"id"}, columns: []sqlColumn{
 			column[string]("id").required(), column[string]("code"), column[time.Time]("at"),
 			column[map[string]any]("plain").holding(Postgres, "JSON"), column[map[string]any]("tags"),
+			column[string]("words"), column[map[string]any]("lines"),
 		}})
 		r, err := quarry.New[writtenRow](provider, "fm_written", quarry.ClientKeys())
 		require.NoError(t, err)
 		require.NoError(t, provider.Check(t.Context()))
 		seeded := writtenRow{
 			ID: "a", Code: rowCode{text: "v1"}, At: rowInstant{at: time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)},
-			Plain: rowTags{"a": 1, "b": 2}, Tags: rowTags{"a": 1, "b": 2},
+			Plain: rowTags{"a": 1, "b": 2}, Tags: rowTags{"a": 1, "b": 2}, Words: rowWords{"x", "y"}, Lines: rowLines{"x", "y"},
 		}
 		parse := func(t *testing.T, column, value string) *patch.ParsedPatch {
 			t.Helper()
@@ -754,6 +757,12 @@ func skipUnchangedComparesWhatATypeWrites(t *testing.T, engine Engine) {
 			{name: "the jsonb stored", column: "tags", value: `{"a":1,"b":2}`},
 			{name: "other jsonb", column: "tags", value: `{"a":1,"b":3}`, changed: true},
 			{name: "the jsonb stored in another spelling", stored: `{"b": 2, "a": 1}`, column: "tags", value: `{"a":1,"b":2}`, changed: true, on: map[Kind]bool{Postgres: false}},
+			{name: "the list stored", column: "words", value: `["x","y"]`},
+			{name: "another list", column: "words", value: `["y","x"]`, changed: true},
+			{name: "the list stored as JSON", stored: `["x","y"]`, column: "words", value: `["x","y"]`, changed: true},
+			{name: "the list stored as an array literal", stored: `{x,y}`, column: "words", value: `["x","y"]`, changed: true},
+			{name: "the list's JSON stored", column: "lines", value: `["x","y"]`},
+			{name: "another list's JSON", column: "lines", value: `["x"]`, changed: true},
 		} {
 			changed := tc.changed
 			override, ok := onEngine(tc.on, b.engine)

@@ -46,12 +46,14 @@ func (CockroachDialect) ReturnsInsertOrder() bool { return false }
 // json_populate_recordset turns a JSON null into SQL NULL. CockroachDB
 // also interprets a JSON string as the text of another document. Keep
 // declared JSON columns in a separate object and read them with ->, where
-// only an absent member is SQL NULL.
+// only an absent member is SQL NULL. The text a type writes itself for an
+// array column ({1,2}, or {}, which is JSON too) is read from there with
+// ->>, since an array is populated from a JSON array's elements.
 func pgInsertRows(d postgresFamily, table string, columns []string, types []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error) {
 	var records, documents []insertMember
 	selected := make([]string, len(columns), len(columns)+len(exprs))
 	for j, column := range columns {
-		keeps, err := d.keepsText(table, column)
+		declared, err := d.insertedColumn(table, column)
 		if err != nil {
 			err = fmt.Errorf("column %s: %w", column, err)
 			return "", err
@@ -60,10 +62,17 @@ func pgInsertRows(d postgresFamily, table string, columns []string, types []core
 		if err != nil {
 			return "", err
 		}
-		member := insertMember{index: j, column: column, name: name, kind: types[j], text: keeps}
-		if types[j].SQLType.IsJSON() && !keeps {
+		member := insertMember{index: j, column: column, name: name, kind: types[j].StoredIn(declared), text: textTypeName(declared.Base), binary: declared.Base == "bytea"}
+		if member.kind.SQLType.IsJSON() && !member.text {
 			documents = append(documents, member)
 			selected[j] = "src.doc -> 1 -> " + d.QuoteLiteral(column)
+			continue
+		}
+		array := core.SQLType(declared.Base).IsArray()
+		if array && member.kind.WritesItself() {
+			member.text = true
+			documents = append(documents, member)
+			selected[j] = "(src.doc -> 1 ->> " + d.QuoteLiteral(column) + ")::" + castable(declared.Base)
 			continue
 		}
 		records = append(records, member)
@@ -114,7 +123,27 @@ type insertMember struct {
 	column string
 	name   []byte
 	kind   core.TypeInfo
-	text   bool
+	// text marks a member that keeps a document's text (pgTextValue), as a
+	// column the catalog declares one of text does, and binary one of a
+	// column it declares bytea.
+	text, binary bool
+}
+
+// value is stored, the member's column's value in its storage form, as the
+// member holds it: what a type writes itself as bytes is bytes to a bytea
+// column, whatever they spell, and text to any other.
+func (m insertMember) value(stored any) (json.RawMessage, error) {
+	raw, isBytes := stored.([]byte)
+	if m.binary && isBytes {
+		value, err := pgBytesMember(raw)
+		return value, err
+	}
+	if m.text {
+		value, err := pgTextValue(stored, m.kind)
+		return value, err
+	}
+	value, err := pgRecordValue(stored, m.kind)
+	return value, err
 }
 
 func writeInsertObject(doc *strings.Builder, row []any, members []insertMember, omitNull bool) error {
@@ -125,11 +154,7 @@ func writeInsertObject(doc *strings.Builder, row []any, members []insertMember, 
 		if omitNull && stored == nil {
 			continue
 		}
-		write := pgRecordValue
-		if member.text {
-			write = pgTextValue
-		}
-		value, err := write(stored, member.kind)
+		value, err := member.value(stored)
 		if err != nil {
 			err = fmt.Errorf("column %s: %w", member.column, err)
 			return err
@@ -171,8 +196,7 @@ func pgRecordValue(stored any, t core.TypeInfo) (json.RawMessage, error) {
 		member, err := pgJSONMember(stored)
 		return member, err
 	case isBytes && !core.IsKeyType(t.Type):
-		text := `\x` + hex.EncodeToString(raw)
-		member, err := json.Marshal(text)
+		member, err := pgBytesMember(raw)
 		return member, err
 	case t.Type == core.FieldTypeArray:
 		member, err := pgArrayMember(stored)
@@ -190,10 +214,18 @@ func pgRecordValue(stored any, t core.TypeInfo) (json.RawMessage, error) {
 	return member, err
 }
 
+// pgBytesMember is raw as bytea's hex text (\x…).
+func pgBytesMember(raw []byte) (json.RawMessage, error) {
+	text := `\x` + hex.EncodeToString(raw)
+	member, err := json.Marshal(text)
+	return member, err
+}
+
 // storedAsJSON reports whether the storage form of a value of type t
-// (core.StorageValue) is JSON text, or the text a Valuer writes in its place.
+// (core.StorageValue) is JSON text, or the text a Valuer writes in its
+// place: a document's, and a list's that writes itself.
 func storedAsJSON(t core.TypeInfo) bool {
-	stored := core.IsDocument(t.Type) || t.Type == core.FieldTypeGeo || t.SQLType.IsJSON()
+	stored := core.IsDocument(t.Type) || t.Type == core.FieldTypeGeo || t.SQLType.IsJSON() || t.WritesItself()
 	return stored
 }
 
@@ -315,25 +347,24 @@ func textMember(member json.RawMessage) (json.RawMessage, error) {
 	return text, err
 }
 
-// keepsText reports whether the catalog the dialect holds declares column of
-// table a type of text, through any domain. Without one it is false: the
-// insert's document is read as json, whose members keep their text but for a
-// string, which is unquoted, and null, which is SQL NULL.
-func (d PostgresDialect) keepsText(table, column string) (bool, error) {
-	keeps := declaresText(d.catalog, table, column)
-	return keeps, nil
+// insertedColumn is what the catalog the dialect holds declares of column of
+// table, nothing without one: the insert's document is then read as json,
+// whose members keep their text but for a string, which is unquoted, and
+// null, which is SQL NULL.
+func (d PostgresDialect) insertedColumn(table, column string) (core.CatalogColumn, error) {
+	if d.catalog == nil {
+		return core.CatalogColumn{}, nil
+	}
+	declared, _ := d.catalog.Column(table, column)
+	return declared, nil
 }
 
-// keepsText reports whether the catalog declares column of table a text
-// type, through any domain: CockroachDB reads the insert's document as
-// JSONB, which re-renders a document's text.
-func (d CockroachDialect) keepsText(table, column string) (bool, error) {
+// insertedColumn is what the catalog declares of column of table, which an
+// insert must know: CockroachDB reads the insert's document as JSONB, which
+// re-renders a document's text.
+func (d CockroachDialect) insertedColumn(table, column string) (core.CatalogColumn, error) {
 	declared, err := d.columnType(table, column)
-	if err != nil {
-		return false, err
-	}
-	keeps := textTypeName(declared.Base)
-	return keeps, nil
+	return declared, err
 }
 
 // textTypeName reports whether base, a type as format_type names it without
