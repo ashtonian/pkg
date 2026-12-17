@@ -205,8 +205,8 @@ function expandMasks(p: Projection): [string, readonly string[]][] {
   return sent;
 }
 
-// The same request as one JSON document, a POST body the server reads with
-// Resource.ParseListBody: the query parameters as members, the filter as a
+// The same request as one JSON document, the body of a POST or a QUERY, which
+// the server reads with Resource.ParseListBody: the query parameters as members, the filter as a
 // document and the name lists as arrays of the names the query lists
 // (wireNames); zero members are left out, and noRows is page_size 0.
 function buildListBody<T>(opts: ListOptions<T>, filter: Encoded<unknown> | undefined): Record<string, unknown> {
@@ -626,6 +626,15 @@ async function discardResponse(res: Response, url: string, limit: number): Promi
 
 const MAX_TIMEOUT_MS = 2 ** 32 - 1;
 
+const LIST_BODY_METHODS: ReadonlySet<string> = new Set(["POST", "QUERY"]);
+
+// checkListMethod throws for a method no list is sent by. Methods are
+// case-sensitive, and another one to the collection could write.
+function checkListMethod(method: string | undefined): void {
+  if (method === undefined || method === "GET" || LIST_BODY_METHODS.has(method)) return;
+  throw new RangeError(`a list's method must be "GET", "POST" or "QUERY", got ${JSON.stringify(method)}`);
+}
+
 const DEFAULT_SCHEMA_MAX_AGE_MS = 60_000;
 
 // Go quarryclient's max_response_bytes default (httpx.DefaultMaxResponseBytes).
@@ -665,16 +674,23 @@ export interface ClientConfig {
    *  `AbortSignal.timeout()` and combined with any caller-provided signal,
    *  so whichever fires first wins. */
   timeout?: number;
-  /** Opts `list`, `listAll` and `facets` into the POST body transport: the
-   *  longest list URL sent as a GET, in characters, past which the same
-   *  request is sent as a JSON body in a POST to `{collection}/query`.
-   *  Proxies and load balancers in front of a server cap URL length (8 KB
-   *  is common) below what a filter may hold. Unset, every list is a GET
-   *  unless a call passes `{ method: "POST" }`. quarry's routes serve the
-   *  POST (Go `exchange.Routes`); a server of its own routes it with
-   *  `Resource.ParseListPost`. `patchMany` always sends in the URL. Must be
-   *  a positive integer. */
+  /** Opts `list`, `listAll` and `facets` into a body transport: the longest
+   *  list URL sent as a GET, in characters, past which the same request is
+   *  sent as a JSON body by {@link ClientConfig.listBodyMethod}. Proxies and
+   *  load balancers in front of a server cap URL length (8 KB is common)
+   *  below what a filter may hold. Unset, every list is a GET unless a call
+   *  passes a `method`. `patchMany` always sends in the URL. Must be a
+   *  positive integer. */
   maxURLLength?: number;
+  /** The method of a list past {@link ClientConfig.maxURLLength}: `"POST"`,
+   *  the default, to `{collection}/query`, or `"QUERY"` (RFC 10008) to the
+   *  collection itself. quarry's routes serve both (Go `exchange.Routes`);
+   *  a server of its own routes them with `Resource.ParseListPost`. A
+   *  browser sends a QUERY to another origin only when the server's CORS
+   *  preflight answer allows the method, and a proxy on the way may refuse
+   *  it: the call fails with that answer, and is not sent again as a POST.
+   *  Without `maxURLLength` it has no effect. */
+  listBodyMethod?: "POST" | "QUERY";
   /** How long, in milliseconds, a cached schema document is fresh: a
    *  non-negative integer, `0` to fetch it again on every use, or
    *  `Infinity` to keep it until {@link Client.invalidateSchemas}. Defaults
@@ -730,7 +746,8 @@ export interface Resource<T, K extends ResourceKey = KeyValue, C = T> {
    * Fetch a filtered, sorted, paginated list with optional facets and count.
    * When `validateBeforeSend` is enabled, validates filter and sort against the schema.
    * A GET, unless `reqOpts.method` or {@link ClientConfig.maxURLLength}
-   * selects the POST body transport.
+   * selects a body transport, a POST or a QUERY. Each answers the same
+   * page, and a cursor from one continues on another.
    */
   list(this: void, opts?: ListOptions<C>, reqOpts?: ListRequestOptions): Promise<ListResult<T>>;
 
@@ -841,10 +858,9 @@ export interface Resource<T, K extends ResourceKey = KeyValue, C = T> {
   /**
    * Facet counts for facetable fields, optionally under a filter: the list
    * for no rows (`page_size=0`), which the server answers with the facets
-   * alone. A GET, or past {@link ClientConfig.maxURLLength} a POST of its
-   * body to `{collection}/query`.
+   * alone, on the transport {@link Resource.list} would take.
    */
-  facets(this: void, fields: FacetableField<C>[], opts?: FacetOptions<C>, reqOpts?: RequestOptions): Promise<FacetResult>;
+  facets(this: void, fields: FacetableField<C>[], opts?: FacetOptions<C>, reqOpts?: ListRequestOptions): Promise<FacetResult>;
 
   /**
    * Fetch the server-side schema for this resource, cached for
@@ -949,6 +965,7 @@ export function createClient(cfg: ClientConfig): Client {
   const validate = cfg.validateBeforeSend ?? false;
   const timeoutMs = cfg.timeout ?? 30_000;
   const maxURLLength = cfg.maxURLLength;
+  const listBodyMethod = cfg.listBodyMethod ?? "POST";
   const schemaMaxAge = cfg.schemaMaxAge ?? DEFAULT_SCHEMA_MAX_AGE_MS;
   const maxResponseBytes = cfg.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
   // AbortSignal.timeout throws on each request for a delay outside this
@@ -957,9 +974,12 @@ export function createClient(cfg: ClientConfig): Client {
     throw new RangeError(`timeout must be a positive integer of milliseconds up to ${String(MAX_TIMEOUT_MS)}, got ${String(timeoutMs)}`);
   }
   // NaN or Infinity would silently keep every list a GET, and zero or less
-  // silently send every list as a POST.
+  // silently send every list as a body.
   if (maxURLLength !== undefined && !(Number.isSafeInteger(maxURLLength) && maxURLLength > 0)) {
     throw new RangeError(`maxURLLength must be a positive integer, got ${String(maxURLLength)}`);
+  }
+  if (!LIST_BODY_METHODS.has(listBodyMethod)) {
+    throw new RangeError(`listBodyMethod must be "POST" or "QUERY", got ${JSON.stringify(listBodyMethod)}`);
   }
   // NaN or a negative age would silently fetch on every use, which 0 asks
   // for on purpose.
@@ -1330,6 +1350,7 @@ export function createClient(cfg: ClientConfig): Client {
       // the server's cursors would page forever.
       async function listPage(opts: ListOptions<C>, reqOpts: ListRequestOptions | undefined): Promise<{ page: ListResult<T>; url: string }> {
         checkRows(opts);
+        checkListMethod(reqOpts?.method);
         const filter = encodeFilter(opts.filter);
         if (validate) {
           await validated((reads) => validateRequest(name, opts, filter, reqOpts, reads), reqOpts?.signal);
@@ -1339,16 +1360,18 @@ export function createClient(cfg: ClientConfig): Client {
       }
 
       // listRequest is the request that lists opts: a GET of the collection,
-      // or a POST of its body to {collection}/query when reqOpts asks for
-      // one or the GET's URL is past maxURLLength.
-      function listRequest(opts: ListOptions<C>, filter: Encoded<unknown> | undefined, reqOpts: ListRequestOptions | undefined): { method: "GET" | "POST"; url: string; body: JSONText | undefined } {
+      // or its body, by the method reqOpts asks for or, when the GET's URL is
+      // past maxURLLength, by listBodyMethod. A POST goes to
+      // {collection}/query, as POST {collection} is the create route.
+      function listRequest(opts: ListOptions<C>, filter: Encoded<unknown> | undefined, reqOpts: ListRequestOptions | undefined): { method: "GET" | "POST" | "QUERY"; url: string; body: JSONText | undefined } {
         const target = `${collectionURL}${buildListQuery(opts, filter)}`;
         const tooLong = maxURLLength !== undefined && target.length > maxURLLength;
-        const method = reqOpts?.method ?? (tooLong ? "POST" : "GET");
-        if (method === "POST") {
-          return { method, url: queryURL, body: encodeJSON(buildListBody(opts, filter), "list body") };
+        const method = reqOpts?.method ?? (tooLong ? listBodyMethod : "GET");
+        if (method === "GET") {
+          return { method, url: target, body: undefined };
         }
-        return { method, url: target, body: undefined };
+        const url = method === "POST" ? queryURL : collectionURL;
+        return { method, url, body: encodeJSON(buildListBody(opts, filter), "list body") };
       }
 
       async function list(opts: ListOptions<C> = {}, reqOpts?: ListRequestOptions): Promise<ListResult<T>> {
@@ -1497,7 +1520,8 @@ export function createClient(cfg: ClientConfig): Client {
         return tagged(answer.body, answer.headers);
       }
 
-      async function facets(fields: FacetableField<C>[], opts: FacetOptions<C> = {}, reqOpts?: RequestOptions): Promise<FacetResult> {
+      async function facets(fields: FacetableField<C>[], opts: FacetOptions<C> = {}, reqOpts?: ListRequestOptions): Promise<FacetResult> {
+        checkListMethod(reqOpts?.method);
         const filter = encodeFilter(opts.filter);
         const listOpts: ListOptions<C> = { facets: fields, noRows: true };
         checkRows(listOpts);

@@ -344,9 +344,9 @@ Every route but `GET /readyz` and `GET /openapi.json` takes `Authorization: Bear
 | Route | SDK call | Served by |
 |---|---|---|
 | `GET /api/products` | `list` | `Resource.ParseList`, then `Resource.List` under the principal's tenant: the page, with the count and facets when asked; under a `fields` mask `Resource.ListPartial` selects only the masked columns and the page's own, and each product carries the masked members ([field mask](../../docs/queries.md#field-mask)) |
-| `QUERY /api/products` | none | `Resource.ParseListRequest` with the GET scope and cursors. Send `If-None-Match` with the page ETag to revalidate |
+| `QUERY /api/products` | `list` with the `QUERY` method | `Resource.ParseListRequest` with the GET scope and cursors. Send `If-None-Match` with the page ETag to revalidate |
 | `OPTIONS /api/products` | none | 204 with `Allow` and `Accept-Query` for JSON and MessagePack |
-| `POST /api/products/query` | `list` | Same document and page as QUERY |
+| `POST /api/products/query` | `list` with the `POST` method | Same document and page as QUERY |
 | `GET /api/products?page_size=0&facets=…` | `facets` | The list for no rows: a page with `"items": []` and the facets of the whole match (the total too with `include_total`); `cursor`, `sort`, `fields` or another page parameter beside it is 422 `E2067`, and so is `page_size=0` without facets or the total |
 | `GET /api/products/{id}` | `get` | A path parameter per key column; `Resource.ParseKey` reads the key, then `Resource.Get` under the principal's tenant, with the row's `include`, `fields`, `expand` and `fields[<relation>]` as a list's items take them: the product, its `ETag` its version, 304 for an `If-None-Match` that names it, or 404 `E2101` for a key that names no live product of the tenant |
 | `POST /api/products` | `create` | `Resource.ParseCreate` reads one product's body under the role's write policy, then `Resource.Create`: 201 `{"created": [product]}`, its `ETag` and its `Location`, `/api/products/{id}`; a required member left out is 422 `E2090`, a member quarry writes 422 `E2091`, a key another product holds 409 `E2093` |

@@ -45,7 +45,7 @@ function isGoSpace(c: number): boolean {
 
 /** names as either transport carries them: the query's value, the
  *  elements joined by commas, split at its commas as the server splits it,
- *  so a list's POST body names what its query names and the transport
+ *  so a list's body names what its query names and the transport
  *  never changes the request (Go client wireNames). Names that join to
  *  nothing are none: neither transport sends them. */
 export function wireNames(names: readonly string[]): string[] {
