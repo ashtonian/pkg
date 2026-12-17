@@ -114,11 +114,13 @@ func (PostgresDialect) ChangedDocumentCondition(column, doc string) (string, err
 // column read as jsonb: json has no equality operator, a text column's
 // equality is its text's, and jsonb's text is canonical — key order and
 // whitespace do not count, a number's written form does. A text column
-// that holds no JSON fails the cast, and so the statement. The cast to
-// json types a placeholder as json, which assigns to a jsonb, json or text
-// column.
+// that holds no JSON fails the cast, and so the statement. The cast
+// alone would type a placeholder as json, which a batch's CASE over its
+// rows cannot hold beside a jsonb or text column, so it takes the column's
+// type first.
 func pgDocumentChanged(column, expr string) string {
-	documentChanged := column + `::jsonb::text COLLATE "C" IS DISTINCT FROM (` + expr + ")::json::jsonb::text"
+	written := pgTypedAs(column, expr)
+	documentChanged := column + `::jsonb::text COLLATE "C" IS DISTINCT FROM (` + written + ")::json::jsonb::text"
 	return documentChanged
 }
 
