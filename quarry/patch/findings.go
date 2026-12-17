@@ -10,13 +10,14 @@ import (
 )
 
 // ErrUnjudged is returned for a patch with findings (WithFindings) given to
-// anything that writes or applies it without saying they were judged: the
-// constraints it breaks would otherwise be stored with nothing to say so.
+// anything that writes or applies it without saying they were judged: what
+// it breaks would otherwise be stored with nothing to say so.
 // It is the server's mistake, never the request's.
 var ErrUnjudged = errors.New("patch: the patch breaks constraints nothing judged")
 
-// Finding is a declared constraint an operation breaks, kept on the parsed
-// patch by a parse under WithFindings.
+// Finding is a declared constraint an operation breaks, or a member of a
+// typed document it could leave as the document's type never writes it, kept
+// on the parsed patch by a parse under WithFindings.
 type Finding struct {
 	// Operation is the operation's index in ParsedPatch.Operations.
 	Operation int
@@ -24,12 +25,21 @@ type Finding struct {
 	Path string
 	// Constraint names the broken constraint (core.ConstraintEnum, …) and
 	// Limit is the schema's, as ConstraintError holds them; both are empty
-	// for a Null.
+	// for a Null and a Member.
 	Constraint string
 	Limit      string
 	// Null reports a null written to, or a remove of, a field whose column
 	// holds none. No judgment can accept it: there is nothing to store.
 	Null bool
+	// Member is the path of a member of a typed document that the patch could
+	// leave as the document's type never writes it: missing, where the type
+	// always writes it, or empty, where the type leaves it out (omitempty,
+	// omitzero). It is Path itself for the member a JSON Patch removes and a
+	// path below it for a merge, and empty for any other finding. A merge's is
+	// found without the stored row, which may hold the rest of the document.
+	// No judgment can accept it: what the store would hold is not what the
+	// type writes.
+	Member string
 	// Err is the refusal a parse without WithFindings returns for it
 	// (E2077).
 	Err *core.Error
@@ -43,13 +53,16 @@ type parseConfig struct {
 }
 
 // WithFindings keeps the declared constraints a patch breaks (an enum, a
-// bound, an element count, a null where the column holds none) as findings
-// of the parsed patch (ParsedPatch.Findings) rather than refuse it, so that
-// the application can judge the row the patch would leave. Everything else
-// is refused as ever, with the error a parse without it returns: the
-// grammar, an unknown path, an operation a path does not allow, a value of
-// another type, a relation's keys, a validator whose failure is no
-// *ConstraintError, and the value of a test, which writes nothing.
+// bound, an element count, a null where the column holds none) and the
+// members of a typed document it could leave as the document's type never
+// writes them (Finding.Member) as findings of the parsed patch
+// (ParsedPatch.Findings) rather than refuse it, so that the application can
+// judge the row the patch would leave. Everything else is refused as ever,
+// with the error a parse without it returns: the grammar, an unknown path or
+// member, an operation a path does not allow, a value of another type, a
+// merge into a type with JSON methods of its own, a relation's keys, a
+// validator whose failure is no *ConstraintError, and the value of a test,
+// which writes nothing.
 //
 // A patch with findings is ErrUnjudged to everything that writes or applies
 // it, but for a composition told they were judged (WithFindingsJudged).
@@ -74,7 +87,8 @@ type nullError struct {
 func (e *nullError) Error() string { return e.reason }
 
 // finding is f as a finding, and whether it is one: the failure of a
-// declared constraint, or of a null the field does not hold.
+// declared constraint, of a null the field does not hold, or of a member
+// its document's type never writes so, whose path is below the operation's.
 func (f stepFailure) finding() (Finding, bool) {
 	if f.code != ECodePatchValueInvalid {
 		return Finding{}, false
@@ -87,6 +101,11 @@ func (f stepFailure) finding() (Finding, bool) {
 	_, isNull := errors.AsType[*nullError](f.cause)
 	if isNull {
 		finding := Finding{Null: true}
+		return finding, true
+	}
+	member, isMember := errors.AsType[*memberError](f.cause)
+	if isMember {
+		finding := Finding{Member: member.below}
 		return finding, true
 	}
 	return Finding{}, false
@@ -124,16 +143,20 @@ func findingsOf(failures []stepFailure, index int, op PatchOp, path string, at p
 		finding, _ := f.finding()
 		finding.Operation = index
 		finding.Path = path
+		if finding.Member != "" {
+			finding.Member = path + finding.Member
+		}
 		finding.Err = operationFailure(f, op, path, at)
 		findings = append(findings, finding)
 	}
 	return findings
 }
 
-// Findings are the declared constraints the patch breaks, in operation
-// order: none unless it was parsed WithFindings. An operation that breaks
-// more than ten keeps the first ten, the first's Err carrying how many
-// there were (DetailFailureCount).
+// Findings are the declared constraints the patch breaks and the document
+// members it could leave as their type never writes them, in operation
+// order: none unless it was parsed WithFindings. An operation that has more
+// than ten keeps the first ten, the first's Err carrying how many there were
+// (DetailFailureCount).
 func (p *ParsedPatch) Findings() []Finding {
 	findings := slices.Clone(p.findings)
 	return findings

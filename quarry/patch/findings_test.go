@@ -3,7 +3,9 @@
 package patch_test
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -160,6 +162,147 @@ func TestWithFindings_RefusesTheRest(t *testing.T) {
 	require.ErrorContains(t, err, "is not one of")
 }
 
+// documentRow holds typed documents: a struct whose members are written
+// always or left out when empty, a pointer to one, and a map of them.
+type documentRow struct {
+	ID      string                     `json:"id"      db:"id"`
+	Mode    string                     `json:"mode"    db:"mode"    quarry:"patch" enum:"on,off"`
+	Profile documentProfile            `json:"profile" db:"profile" quarry:"patch"`
+	Home    *documentAddress           `json:"home"    db:"home"    quarry:"patch"`
+	Sites   map[string]documentAddress `json:"sites"   db:"sites"   quarry:"patch"`
+}
+
+type documentProfile struct {
+	Name    string                  `json:"name"`
+	Email   string                  `json:"email"`
+	Limit   int                     `json:"limit,omitempty"`
+	Quota   int                     `json:"quota,omitempty,string"`
+	Labels  map[string]string       `json:"labels,omitempty"`
+	Address *documentAddress        `json:"address,omitempty"`
+	Seats   map[int]documentAddress `json:"seats,omitempty"`
+	Own     documentOwn             `json:"own"`
+}
+
+type documentAddress struct {
+	City string `json:"city"`
+	Zip  string `json:"zip"`
+}
+
+// documentOwn writes its own JSON.
+type documentOwn struct{ Text string }
+
+func (o documentOwn) MarshalJSON() ([]byte, error) {
+	text := []byte(`{"text":"` + o.Text + `"}`)
+	return text, nil
+}
+
+func documentSchema(t *testing.T, opts ...core.GeneratorOption) *patch.PatchSchema {
+	t.Helper()
+	schema, err := patch.GeneratePatchSchema[documentRow](core.NewSchemaGenerator(opts...))
+	require.NoError(t, err)
+	ops := []patch.PatchOp{patch.PatchOpAdd, patch.PatchOpReplace, patch.PatchOpRemove}
+	require.NoError(t, schema.AddPath("/profile/**", &patch.PathSchema{AllowedOps: ops, DataType: core.FieldTypeAny, SQLColumn: "profile"}))
+	return schema
+}
+
+// Under WithFindings a merge that could leave a typed document as its type
+// never writes it keeps each member at fault as a finding, at the member's
+// own path and in a fixed order, and the object as the client sent it. The
+// first one's error is the only one a default parse reports.
+func TestWithFindings_KeepsTheMembersADocumentIsLeftWithout(t *testing.T) {
+	tests := []struct {
+		name, merge string
+		members     []string
+		value       map[string]any
+	}{
+		{"members the type always writes, removed", `{"profile":{"name":null,"email":null}}`, []string{"/profile/email", "/profile/name"}, map[string]any{"name": nil, "email": nil}},
+		{"a member that writes its own JSON, removed", `{"profile":{"own":null}}`, []string{"/profile/own"}, map[string]any{"own": nil}},
+		{"part of an object that may be absent", `{"profile":{"address":{"city":"Oslo"}}}`, []string{"/profile/address/zip"}, map[string]any{"address": map[string]any{"city": "Oslo"}}},
+		{"a removal in an object that may be absent", `{"profile":{"address":{"zip":null}}}`, []string{"/profile/address/zip", "/profile/address/city"}, map[string]any{"address": map[string]any{"zip": nil}}},
+		{"part of a nullable field's object", `{"home":{}}`, []string{"/home/city", "/home/zip"}, map[string]any{}},
+		{"parts of a map's entries", `{"sites":{"b/c":{"city":"Oslo"},"a":{"zip":"1"},"d":null}}`, []string{"/sites/a/city", "/sites/b~1c/zip"},
+			map[string]any{"a": map[string]any{"zip": "1"}, "b/c": map[string]any{"city": "Oslo"}, "d": nil}},
+		{"an entry under the key the document holds", `{"profile":{"seats":{"01":{"city":"Oslo"}}}}`, []string{"/profile/seats/1/zip"},
+			map[string]any{"seats": map[string]any{"1": map[string]any{"city": "Oslo"}}}},
+		{"empty members the type leaves out", `{"profile":{"limit":0,"quota":"0","labels":{}}}`, []string{"/profile/labels", "/profile/limit", "/profile/quota"},
+			map[string]any{"limit": json.Number("0"), "quota": "0", "labels": map[string]any{}}},
+		{"a map the merge may empty", `{"profile":{"labels":{"a":null}}}`, []string{"/profile/labels"}, map[string]any{"labels": map[string]any{"a": nil}}},
+	}
+	declared := core.WithColumnTypes(map[string]core.SQLType{"profile": core.SQLJSONB, "home": core.SQLJSONB, "sites": core.SQLJSONB})
+	for column, schema := range map[string]*patch.PatchSchema{"of its Go type": documentSchema(t), "declared jsonb": documentSchema(t, declared)} {
+		for _, tt := range tests {
+			t.Run(tt.name+", a column "+column, func(t *testing.T) {
+				_, refused := patch.ParseMergePatch([]byte(tt.merge), schema, nil)
+				require.Error(t, refused)
+				parsed, err := patch.ParseMergePatch([]byte(tt.merge), schema, nil, patch.WithFindings())
+				require.NoError(t, err)
+				require.Len(t, parsed.Operations, 1)
+				op := parsed.Operations[0]
+				assert.Equal(t, tt.value, op.Value)
+
+				var members []string
+				for _, f := range parsed.Findings() {
+					members = append(members, f.Member)
+					assert.Equal(t, patch.Finding{Path: op.Path, Member: f.Member, Err: f.Err}, f)
+					assert.Equal(t, patch.ECodePatchValueInvalid.String(), f.Err.Code)
+				}
+				assert.Equal(t, tt.members, members)
+				require.EqualError(t, refused, parsed.Findings()[0].Err.Error())
+			})
+		}
+	}
+}
+
+// Removing the member with JSON Patch is the same finding, its own path the
+// operation's.
+func TestWithFindings_KeepsARemovedMember(t *testing.T) {
+	schema := documentSchema(t)
+	const body = `[{"op":"remove","path":"/profile/name"},{"op":"replace","path":"/mode","value":"bad"},{"op":"remove","path":"/profile/address/zip"},{"op":"remove","path":"/profile/limit"}]`
+	_, refused := patch.NewParser(schema, nil).Parse([]byte(body))
+	require.Error(t, refused)
+	parsed, err := patch.NewParser(schema, nil, patch.WithFindings()).Parse([]byte(body))
+	require.NoError(t, err)
+	require.Len(t, parsed.Operations, 4)
+	var found []string
+	var errs []error
+	for _, f := range parsed.Findings() {
+		found = append(found, fmt.Sprintf("%d %s %s%s", f.Operation, f.Path, f.Constraint, f.Member))
+		errs = append(errs, f.Err)
+	}
+	assert.Equal(t, []string{"0 /profile/name /profile/name", "1 /mode " + core.ConstraintEnum, "2 /profile/address/zip /profile/address/zip"}, found)
+	require.EqualError(t, errors.Join(errs...), refused.Error())
+}
+
+// A merge a document's type cannot take is refused under WithFindings as
+// without it, beside a member that would be a finding too.
+func TestWithFindings_RefusesWhatADocumentCannotHold(t *testing.T) {
+	schema := documentSchema(t)
+	tests := []struct{ name, merge, operations string }{
+		{"an unknown member", `{"mode":"bad","profile":{"name":null,"nope":1}}`, `[{"op":"remove","path":"/profile/name"},{"op":"remove","path":"/profile/nope"}]`},
+		{"a member in another case", `{"profile":{"email":null,"Name":"x"}}`, `[{"op":"remove","path":"/profile/Name"}]`},
+		{"a value of another type", `{"profile":{"name":null,"limit":"x"}}`, `[{"op":"remove","path":"/profile/name"},{"op":"replace","path":"/profile/limit","value":"x"}]`},
+		{"a key of another type", `{"profile":{"name":null,"seats":{"x":null}}}`, `[{"op":"remove","path":"/profile/seats/x"}]`},
+		{"an object of a type with its own JSON", `{"profile":{"own":{"Text":"x"}}}`, ""},
+		{"an object of a type with its own JSON, beside a removed member", `{"profile":{"email":null,"own":{"Text":"x"}}}`, ""},
+		{"text no database stores", `{"profile":{"name":null,"email":"a\u0000b"}}`, `[{"op":"remove","path":"/profile/name"},{"op":"replace","path":"/profile/email","value":"a\u0000b"}]`},
+		{"another operation", `{"nope":1,"profile":{"name":null,"email":null}}`, `[{"op":"remove","path":"/profile/name"},{"op":"remove","path":"/nope"}]`},
+	}
+	for _, tt := range tests {
+		for format, parse := range patchFormats() {
+			if format == "json patch" && tt.operations == "" {
+				continue
+			}
+			t.Run(tt.name+"/"+format, func(t *testing.T) {
+				_, refused := parse(schema, tt.merge, tt.operations)
+				require.Error(t, refused)
+				parsed, err := parse(schema, tt.merge, tt.operations, patch.WithFindings())
+				assert.Nil(t, parsed)
+				require.EqualError(t, err, refused.Error())
+			})
+		}
+	}
+}
+
 // An operation keeps its first findings and how many there were, as a
 // refusal does, and a failure that is no finding past them still refuses.
 func TestWithFindings_BoundsAnOperationsFindings(t *testing.T) {
@@ -169,6 +312,17 @@ func TestWithFindings_BoundsAnOperationsFindings(t *testing.T) {
 	findings := parsed.Findings()
 	require.Len(t, findings, 10)
 	assert.Equal(t, 101, findings[0].Err.Details[patch.DetailFailureCount])
+
+	var entries []string
+	for i := range 12 {
+		entries = append(entries, fmt.Sprintf(`"s%02d":{"city":"Oslo"}`, i))
+	}
+	parsed, err = patch.ParseMergePatch([]byte(`{"sites":{`+strings.Join(entries, ",")+`}}`), documentSchema(t), nil, patch.WithFindings())
+	require.NoError(t, err)
+	findings = parsed.Findings()
+	require.Len(t, findings, 10)
+	assert.Equal(t, "/sites/s09/zip", findings[9].Member)
+	assert.Equal(t, 12, findings[0].Err.Details[patch.DetailFailureCount])
 
 	schema := judgedSchema(t)
 	notYours := errors.New("not yours")

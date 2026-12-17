@@ -31,14 +31,46 @@ func checkJSONMembers(t reflect.Type, data []byte) error {
 	return nil
 }
 
-func normalizeMergeValue(ps *PathSchema, op PatchOp, v any) (any, error) {
+// memberError is the failure of an operation that would leave a member of a
+// typed document as the document's type never writes it: missing, where the
+// type always writes it, or empty, where the type leaves it out. The
+// operation itself can be carried out, and what it leaves decodes into the
+// type, so the row can be judged; SQL would store that document as it is.
+type memberError struct {
+	// below is the member's JSON Pointer below the operation's path, empty
+	// for the member the operation names.
+	below  string
+	reason string
+}
+
+func (e *memberError) Error() string { return e.reason }
+
+// newMemberError is the failure of member name of the object being merged.
+func newMemberError(name, format string, args ...any) *memberError {
+	failure := &memberError{below: core.FormatPointer(name), reason: fmt.Sprintf(format, args...)}
+	return failure
+}
+
+// membersOf are members, those of the value a merge names name and the
+// document holds as key, as members of the object around it.
+func membersOf(name, key string, members []*memberError) []*memberError {
+	around := make([]*memberError, len(members))
+	for i, member := range members {
+		around[i] = &memberError{below: core.FormatPointer(key) + member.below, reason: fmt.Sprintf("member %q: %s", name, member.reason)}
+	}
+	return around
+}
+
+// normalizeMergeValue is normalizeTypedMerge of v where ps declares a
+// document's type and v merges into it, else normalizeOpValue's value.
+func normalizeMergeValue(ps *PathSchema, op PatchOp, v any) (any, []*memberError, error) {
 	obj, object := v.(map[string]any)
 	if !object || ps.GoType == nil || ps.Relation != nil {
 		mergeValue, err := normalizeOpValue(ps, op, v, 1)
-		return mergeValue, err
+		return mergeValue, nil, err
 	}
-	mergeValue, err := normalizeTypedMerge(ps.GoType, obj, true, ps.SQLType.IsJSON())
-	return mergeValue, err
+	mergeValue, members, err := normalizeTypedMerge(ps.GoType, obj, true, ps.SQLType.IsJSON())
+	return mergeValue, members, err
 }
 
 // normalizeTypedMerge preserves the set of supplied members. Full replacement
@@ -46,20 +78,26 @@ func normalizeMergeValue(ps *PathSchema, op PatchOp, v any) (any, error) {
 // present means the existing canonical document necessarily contains this object.
 // Nullable objects and map entries can be absent, so their patch must also be a
 // complete canonical value when applied to an empty object.
-func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared bool) (any, error) {
+//
+// A merge that could leave members of the document as t never writes them
+// is returned whole, with a failure for each in a fixed order: an object's
+// supplied members by name, then the ones it lacks. An error is of a merge
+// that cannot be carried out, and comes with the members found before it.
+func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared bool) (any, []*memberError, error) {
 	for t.Kind() == reflect.Pointer {
 		present = false
 		t = t.Elem()
 	}
 	if untypedDocument(t) {
 		typedMerge, err := documentValue(obj)
-		return typedMerge, err
+		return typedMerge, nil, err
 	}
 	if core.CustomJSON(t) {
 		err := fmt.Errorf("object merge for custom JSON type %s is not supported; use JSON Patch replace", gowalker.TypeText(t))
-		return nil, err
+		return nil, nil, err
 	}
 
+	var members []*memberError
 	out := make(map[string]any, len(obj))
 	kind := t.Kind()
 	switch kind {
@@ -77,40 +115,41 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 			if canonicalize {
 				_, key, err := jsonkeys.CanonicalMapKey(t.Key(), name)
 				if err != nil {
-					return nil, err
+					return nil, members, err
 				}
 				canonical = key
 				err = claimJSONMapKey(sources, name, canonical)
 				if err != nil {
-					return nil, err
+					return nil, members, err
 				}
 			}
 			if value == nil {
 				out[canonical] = nil // map members can actually disappear
 				continue
 			}
-			n, err := normalizeMergeMember(t.Elem(), value, false, declared)
+			n, nested, err := normalizeMergeMember(t.Elem(), value, false, declared)
+			members = append(members, membersOf(name, canonical, nested)...)
 			if err != nil {
 				err = fmt.Errorf("member %q: %w", name, err)
-				return nil, err
+				return nil, members, err
 			}
 			out[canonical] = n
 		}
-		return out, nil
+		return out, members, nil
 	case reflect.Struct:
 		fields, err := mergeStructFields(t)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		// Decode once to check the entire input, including unknown nested fields.
 		canonical, err := normalizeMergeReplacement(t, obj, declared)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		encoded, ok := canonical.(map[string]any)
 		if !ok {
 			err = fmt.Errorf("object merge for %s does not encode an object; use JSON Patch replace", gowalker.TypeText(t))
-			return nil, err
+			return nil, nil, err
 		}
 		// Sorted, as the map branch is: the first failure reported must not
 		// depend on map order.
@@ -119,20 +158,25 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 			field, ok := fields[name]
 			if !ok {
 				err = fmt.Errorf("unknown or noncanonical JSON member %q in %s", name, gowalker.TypeText(t))
-				return nil, err
+				return nil, members, err
 			}
 			_, emitted := encoded[name]
 			if value == nil {
 				if rewritesRemovedMember(field) {
-					err = fmt.Errorf("deleting JSON member %q: %s would re-emit it; use JSON Patch replace", name, gowalker.TypeText(t))
-					return nil, err
+					members = append(members, newMemberError(name, "deleting JSON member %q: %s would re-emit it; use JSON Patch replace", name, gowalker.TypeText(t)))
 				}
 				out[name] = nil
 				continue
 			}
 			if !emitted {
-				err = fmt.Errorf("JSON member %q is omitted by %s; use null to delete it or JSON Patch replace", name, gowalker.TypeText(t))
-				return nil, err
+				members = append(members, newMemberError(name, "JSON member %q is omitted by %s; use null to delete it or JSON Patch replace", name, gowalker.TypeText(t)))
+				// The type's encoding holds no form of it: the client's stands.
+				out[name], err = documentValue(value)
+				if err != nil {
+					err = fmt.Errorf("member %q: %w", name, err)
+					return nil, members, err
+				}
+				continue
 			}
 			// Full typed decoding above already checks scalar field values,
 			// including json:",string". Objects need partial-merge validation;
@@ -142,10 +186,11 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 			if object {
 				matched := fieldOmits(field) && mergeMayOmitMap(field.Type(), nested)
 				if matched {
-					err = fmt.Errorf("JSON member %q may become empty and omitted; use JSON Patch replace", name)
-					return nil, err
+					members = append(members, newMemberError(name, "JSON member %q may become empty and omitted; use JSON Patch replace", name))
 				}
-				n, err = normalizeMergeMember(field.Type(), value, present && !fieldOmits(field), declared)
+				var below []*memberError
+				n, below, err = normalizeMergeMember(field.Type(), value, present && !fieldOmits(field), declared)
+				members = append(members, membersOf(name, name, below)...)
 			} else {
 				_, array := core.AnySlice(value)
 				if array && !declared {
@@ -157,7 +202,7 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 			}
 			if err != nil {
 				err = fmt.Errorf("member %q: %w", name, err)
-				return nil, err
+				return nil, members, err
 			}
 			out[name] = n
 		}
@@ -165,15 +210,14 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 			for _, name := range slices.Sorted(maps.Keys(encoded)) {
 				_, supplied := out[name]
 				if !supplied {
-					err = fmt.Errorf("object merge into potentially absent %s must supply member %q; use JSON Patch replace", gowalker.TypeText(t), name)
-					return nil, err
+					members = append(members, newMemberError(name, "object merge into potentially absent %s must supply member %q; use JSON Patch replace", gowalker.TypeText(t), name))
 				}
 			}
 		}
-		return out, nil
+		return out, members, nil
 	default:
 		err := fmt.Errorf("merging an object into %s: it holds no members", gowalker.TypeText(t))
-		return nil, err
+		return nil, nil, err
 	}
 }
 
@@ -233,9 +277,10 @@ func normalizeDeclaredJSON(t reflect.Type, value any) (any, error) {
 // under another name (two names for one key), a member of a value that has
 // none, the remove of a struct member the type writes again
 // (rewritesRemovedMember), and a value an add or a replace writes that does
-// not decode as the member. SQL writes a stored document without decoding it, so this is what
-// holds that document to its type. Below an interface, json.RawMessage or a
-// type that decodes itself, the document's shape is its own.
+// not decode as the member. The removed member alone is a memberError. SQL
+// writes a stored document without decoding it, so this is what holds that
+// document to its type. Below an interface, json.RawMessage or a type that
+// decodes itself, the document's shape is its own.
 func checkDocumentMember(schema *PatchSchema, op PatchOp, path string, value any) error {
 	tokens, err := core.ParsePointer(path)
 	if err != nil {
@@ -273,8 +318,8 @@ func checkDocumentMember(schema *PatchSchema, op PatchOp, path string, value any
 				return memberErr
 			}
 			if op == PatchOpRemove && i == len(tokens)-2 && rewritesRemovedMember(f) {
-				removingMemberErr := fmt.Errorf("removing member %q: %s writes it again as its zero value; replace it instead", token, gowalker.TypeText(t))
-				return removingMemberErr
+				removed := &memberError{reason: fmt.Sprintf("removing member %q: %s writes it again as its zero value; replace it instead", token, gowalker.TypeText(t))}
+				return removed
 			}
 			t = f.Type()
 		case t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8:
@@ -552,17 +597,17 @@ func missingJSONMember(field *core.Field, value reflect.Value) (any, bool, error
 	return member, present, nil
 }
 
-func normalizeMergeMember(t reflect.Type, value any, present, declared bool) (any, error) {
+func normalizeMergeMember(t reflect.Type, value any, present, declared bool) (any, []*memberError, error) {
 	obj, ok := value.(map[string]any)
 	if ok {
-		mergeMember, err := normalizeTypedMerge(t, obj, present, declared)
-		return mergeMember, err
+		mergeMember, members, err := normalizeTypedMerge(t, obj, present, declared)
+		return mergeMember, members, err
 	}
 	normalized, err := normalizeMergeReplacement(t, value, declared)
 	if err == nil && declared {
 		err = rejectCustomObjectMerge(t, value, normalized)
 	}
-	return normalized, err
+	return normalized, nil, err
 }
 
 func normalizeMergeReplacement(t reflect.Type, value any, declared bool) (any, error) {

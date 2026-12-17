@@ -37,7 +37,8 @@ type JudgedRow[T any] struct {
 	Patched T
 	// Patch is the patch the update applies to the row, an UpdateBatch's its
 	// own (RowUpdate.Patch) and a replace's the one its body makes. Findings
-	// are the declared constraints it breaks (WithPatchFindings), and
+	// are the declared constraints it breaks and the document members it could
+	// leave as their type never writes them (WithPatchFindings), and
 	// AffectedPaths the fields it writes.
 	Patch *patch.ParsedPatch
 }
@@ -59,9 +60,13 @@ type JudgedRow[T any] struct {
 // runs their statements and nothing would call fn.
 //
 // With Judge an update takes a patch parsed with findings
-// (WithPatchFindings), which fn then decides: nothing else refuses them. A
-// null for a column that holds none (patch.Finding.Null) stays refused
-// after fn accepts the rows, with the finding's own error.
+// (WithPatchFindings), which fn then decides: nothing else refuses them,
+// but for two kinds that stay refused after fn accepts the rows, with the
+// finding's own error. They are a null for a column that holds none
+// (patch.Finding.Null) and a member of a typed document that the patch could
+// leave as the type never writes it (patch.Finding.Member): Patched holds
+// the document the patch leaves, a missing member at its zero value, so fn
+// can answer for it first.
 //
 // Fn runs inside the update's transaction, with its target rows locked. It
 // must be quick, and must not use the resource's provider: a request of its
@@ -161,7 +166,7 @@ func (r *resourceCore) judging(ctx context.Context, c updateConfig, options back
 				return refusal
 			}
 		}
-		err = refusedNull(rows)
+		err = refusedFinding(rows)
 		return err
 	}
 	return judging
@@ -233,12 +238,13 @@ func (r *resourceCore) judgedRows(targets rowSlice, options backend.UpdateOption
 	return rows, nil
 }
 
-// refusedNull is the refusal of the first null the rows' patches write to
-// a column that holds none, which no judge can accept.
-func refusedNull(rows []judgedRow) error {
+// refusedFinding is the refusal of the first finding of the rows' patches
+// that no judge can accept: a null for a column that holds none, or a
+// document member left as its type never writes it.
+func refusedFinding(rows []judgedRow) error {
 	for _, row := range rows {
 		for _, finding := range row.patch.Findings() {
-			if finding.Null {
+			if finding.Null || finding.Member != "" {
 				return finding.Err
 			}
 		}

@@ -264,7 +264,11 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation
 		if err != nil {
 			invalid := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid member '%s'%s: %v", raw.Path, at.phrase(), err),
 				at.options(core.WithPath(raw.Path), core.WithCause(err))...)
-			return nil, nil, invalid
+			_, isMember := errors.AsType[*memberError](err)
+			if !p.parse.findings || !isMember {
+				return nil, nil, invalid
+			}
+			findings = append(findings, Finding{Operation: at.index, Path: raw.Path, Member: raw.Path, Err: invalid})
 		}
 	}
 
@@ -297,9 +301,14 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation
 }
 
 // operationFailures frames the failures of the operation at, an op of
-// path, as the parsers report them: the first maxOperationFailures, the
-// first of them carrying how many there were.
+// path, as the parsers report them: a document's first member at fault
+// (memberError) alone, or else the first maxOperationFailures, the first of
+// them carrying how many there were.
 func operationFailures(failures []stepFailure, op PatchOp, path string, at position) error {
+	_, isMember := errors.AsType[*memberError](failures[0].cause)
+	if isMember {
+		failures = failures[:1]
+	}
 	failures = boundFailures(failures)
 	errs := make([]error, len(failures))
 	for j, f := range failures {
@@ -354,6 +363,15 @@ func (e *operationErrors) refuse(err error) {
 }
 
 func (e *operationErrors) keep(findings []Finding) {
+	// A refused operation names one member of a document, alone, and none
+	// beside a broken constraint checked before it.
+	member := slices.IndexFunc(findings, func(f Finding) bool {
+		isMember := f.Member != ""
+		return isMember
+	})
+	if member >= 0 {
+		findings = findings[:max(member, 1)]
+	}
 	errs := make([]error, len(findings))
 	for i, f := range findings {
 		errs[i] = f.Err
