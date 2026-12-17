@@ -184,11 +184,13 @@ type columnChange struct {
 	// ops are the column's operations in patch order; the first names the
 	// field a failure to render reports (fieldPath).
 	ops []*PatchOperation
-	// schema is the path schema a column written whole is compared as
-	// (sqlwrite.Dialect.ChangedCondition); members are compared as a document.
-	schema *PathSchema
-	// value is what changeSet writes, nil for NULL, bound as base's path
-	// declares it; stored is its storage form, computed once.
+	// t is the column's type, as its path and the catalog declare it
+	// (folder.columnType): a column written whole is bound and compared as
+	// it (sqlwrite.Dialect.ChangedCondition), and members are compared as a
+	// document.
+	t core.TypeInfo
+	// value is what changeSet writes, nil for NULL, and base the operation
+	// that wrote it; stored is its storage form, computed once.
 	value  any
 	base   *PatchOperation
 	stored func() (any, error)
@@ -270,7 +272,7 @@ func compose(p *ParsedPatch, cfg *patchSQLConfig) (*ComposedPatch, error) {
 		}
 		columnOps[col] = append(columnOps[col], op)
 	}
-	f := &folder{index: index}
+	f := &folder{index: index, catalog: cfg.catalog}
 	for _, col := range columns {
 		ch, err := f.column(col, columnOps[col])
 		if err != nil {
@@ -326,6 +328,17 @@ func composeStamps(cfg *patchSQLConfig) []stampedColumn {
 type folder struct {
 	index         map[*PatchOperation]int
 	preconditions []Precondition
+	// catalog is what the database's catalog declares of the columns, by
+	// name (WithCatalogColumns).
+	catalog map[string]core.CatalogColumn
+}
+
+// columnType is the type of the column col whose field schema declares, as
+// the column stores it (core.TypeInfo.StoredIn).
+func (f *folder) columnType(col string, schema *PathSchema) core.TypeInfo {
+	declared := pathType(schema)
+	stored := declared.StoredIn(f.catalog[col])
+	return stored
 }
 
 // column folds one column's ordered operations into one change. A merge
@@ -337,7 +350,7 @@ type folder struct {
 // array's end) fold onto its value, so one value is written; appends with
 // no base apply to the stored column.
 func (f *folder) column(col string, ops []*PatchOperation) (*columnChange, error) {
-	last := ops[len(ops)-1].columnSchema()
+	t := f.columnType(col, ops[len(ops)-1].columnSchema())
 	if slices.ContainsFunc(ops, func(op *PatchOperation) bool { return op.Merge }) {
 		if len(ops) != 1 {
 			err := fmt.Errorf("patch: column %s: a merge shares its column with another operation, which no parser produces", col)
@@ -349,7 +362,7 @@ func (f *folder) column(col string, ops []*PatchOperation) (*columnChange, error
 			err = dialectError(string(ops[0].Op), ops[0].Path, err)
 			return nil, err
 		}
-		merged := &columnChange{column: col, kind: changeMerge, ops: ops, schema: last, merge: obj}
+		merged := &columnChange{column: col, kind: changeMerge, ops: ops, t: t, merge: obj}
 		merged.mergeDocument = sync.OnceValues(func() (any, error) {
 			v, err := documentOf(obj)
 			return v, err
@@ -381,7 +394,7 @@ func (f *folder) column(col string, ops []*PatchOperation) (*columnChange, error
 		}
 	}
 	if start < 0 {
-		appended := &columnChange{column: col, kind: changeAppend, ops: ops, schema: last, appends: later}
+		appended := &columnChange{column: col, kind: changeAppend, ops: ops, t: t, appends: later}
 		return appended, nil
 	}
 	base := ops[start]
@@ -405,24 +418,34 @@ func (f *folder) column(col string, ops []*PatchOperation) (*columnChange, error
 		elems = append(elems, op.appended())
 		value = elems
 	}
-	column := setChange(col, ops, last, base, value)
-	return column, nil
+	column, err := f.setChange(col, ops, base, value)
+	return column, err
 }
 
 // setChange is the change writing col whole as value, nil for NULL, bound
-// as base's path declares it and compared as schema.
-func setChange(col string, ops []*PatchOperation, schema *PathSchema, base *PatchOperation, value any) *columnChange {
-	ch := &columnChange{column: col, kind: changeSet, ops: ops, schema: schema}
+// and compared as base's path declares it. Operations fold over a document's
+// and a list's elements, so a column whose type writes itself takes the
+// value as that type here, once it is whole.
+func (f *folder) setChange(col string, ops []*PatchOperation, base *PatchOperation, value any) (*columnChange, error) {
+	ch := &columnChange{column: col, kind: changeSet, ops: ops, t: f.columnType(col, base.Schema)}
 	if value == nil {
-		return ch
+		return ch, nil
+	}
+	if ch.t.WritesItself() {
+		var err error
+		value, err = writingItself(columnType(base.Schema.GoType), value)
+		if err != nil {
+			refused := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid value for path '%s': %v", base.Path, err),
+				core.WithPath(base.Path), core.WithCause(err))
+			return nil, refused
+		}
 	}
 	ch.value, ch.base = value, base
-	t := pathType(base.Schema)
 	ch.stored = sync.OnceValues(func() (any, error) {
-		storageValue, err := core.StorageValue(t, value)
+		storageValue, err := core.StorageValue(ch.t, value)
 		return storageValue, err
 	})
-	return ch
+	return ch, nil
 }
 
 // pathType is the column type a path schema declares: its field type and
@@ -504,8 +527,8 @@ func (f *folder) document(col string, ops []*PatchOperation) (*columnChange, err
 	if !d.folded {
 		value, _ = wholeValue(d.base)
 	}
-	document := setChange(col, ops, d.base.Schema, d.base, value)
-	return document, nil
+	document, err := f.setChange(col, ops, d.base, value)
+	return document, err
 }
 
 func (d *documentFold) apply(op *PatchOperation) error {

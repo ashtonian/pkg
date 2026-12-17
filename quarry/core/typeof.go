@@ -122,16 +122,44 @@ type TypeInfo struct {
 	// (SQLType SQLEnum), which order its values; nil for any other column.
 	Enum *Enum
 	// Valuer marks a document or array type that is a driver.Valuer, or
-	// whose pointer is: a column of it declared no JSON type (SQLType)
-	// holds the text the type writes, JSON or not (StorageValue).
+	// whose pointer is: a column of it that is neither declared a JSON type
+	// nor a native array holds the text the type writes, JSON or not
+	// (WritesItself, StorageValue).
 	Valuer bool
 }
 
 // WritesItself reports whether a column of type t holds what its type's
-// driver.Valuer writes (Valuer), since it declares no JSON type.
+// driver.Valuer writes (Valuer). One declared a JSON type holds the value's
+// JSON, and a native array the list's elements, which the database reads
+// one by one, whatever the type would write.
 func (t TypeInfo) WritesItself() bool {
-	ok := t.Valuer && !t.SQLType.IsJSON()
+	ok := t.Valuer && !t.SQLType.IsJSON() && !t.NativeArray()
 	return ok
+}
+
+// NativeArray reports whether a column of type t is a native array by its
+// declaration (SQLType) or, declared none, by its elements' type
+// (ImpliedSQLType): an array of intervals is one. SQLite, which has no
+// native array, holds one's elements as JSON.
+func (t TypeInfo) NativeArray() bool {
+	storage := t.SQLType
+	if storage == "" {
+		storage, _ = ImpliedSQLType(t)
+	}
+	native := storage.IsArray()
+	return native
+}
+
+// StoredIn is t as column, which the database's catalog declares, holds it:
+// a list type that writes itself is a native array of its elements in a
+// column the catalog declares one, as in a column the resource declares one
+// (SQLType), and any other type is t.
+func (t TypeInfo) StoredIn(column CatalogColumn) TypeInfo {
+	base := SQLType(column.Base)
+	if t.Type == FieldTypeArray && t.WritesItself() && base.IsArray() {
+		t.SQLType = base
+	}
+	return t
 }
 
 // TypeOf classifies the Go type of a field's column (pointers stripped).

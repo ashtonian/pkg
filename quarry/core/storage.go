@@ -67,8 +67,9 @@ func StoredInteger(v any) error {
 //   - A date and a timestamp are their canonical text (StoredScalar): a
 //     Valuer read as the value it writes, a timestamp UTC at a fixed width
 //     (TimestampLayout), so text order is time order.
-//   - A driver.Valuer, unless the column declares JSON storage, is the
-//     value it writes, NULL for nil.
+//   - A driver.Valuer, unless the column declares JSON storage or is a
+//     native array (TypeInfo.NativeArray), is the value it writes, NULL for
+//     nil.
 //   - A document (json, object), a geo shape (a point a JSONB column
 //     holds, filter's geo tag) and an array are their JSON text, a list
 //     of timestamps with each element its canonical text. A nil array is
@@ -98,7 +99,7 @@ func StorageValue(t TypeInfo, v any) (driver.Value, error) {
 		return text, err
 	}
 	_, valuer := v.(driver.Valuer)
-	if valuer && !t.SQLType.IsJSON() {
+	if valuer && !t.SQLType.IsJSON() && !t.NativeArray() {
 		storageValue, err := driver.DefaultParameterConverter.ConvertValue(v)
 		return storageValue, err
 	}

@@ -133,26 +133,33 @@ func (d PostgresDialect) AssignedDocument(table, column, doc string, t core.Type
 	return assigned
 }
 
-// AssignedValue is value as MarshalValue binds it, and as text where the
-// catalog the dialect holds declares column of table json, jsonb or one of
-// text.
+// AssignedValue is value as MarshalValue binds it, as text where the catalog
+// the dialect holds declares column of table json, jsonb or one of text, and
+// as a native array's elements where it declares one, whatever the list's type
+// writes itself.
 func (d PostgresDialect) AssignedValue(table, column string, value any, t core.TypeInfo) (any, error) {
 	bound, err := pgAssignedValue(d.catalog, table, column, value, t)
 	return bound, err
 }
 
-// pgAssignedValue is value as MarshalValue binds it, but for a document whose
-// type writes its text as bytes, bound as a string for a column catalog
-// declares json, jsonb or one of text: pgx sends bytes to a parameter whose
-// type it does not know (a citext, a CockroachDB domain, any parameter in the
-// exec and simple protocol modes) as bytea's hex.
+// pgAssignedValue is value as MarshalValue binds it for column as catalog,
+// nil for none, declares it (core.TypeInfo.StoredIn), but for a type that
+// writes its text as bytes, bound as a string for a column declared json,
+// jsonb or one of text: pgx sends bytes to a parameter whose type it does not
+// know (a citext, a CockroachDB domain, any parameter in the exec and simple
+// protocol modes) as bytea's hex.
 func pgAssignedValue(catalog *core.Catalog, table, column string, value any, t core.TypeInfo) (any, error) {
+	var declared core.CatalogColumn
+	if catalog != nil {
+		declared, _ = catalog.Column(table, column)
+	}
+	t = t.StoredIn(declared)
 	bound, err := pgMarshalValue(value, t)
 	if err != nil {
 		return nil, err
 	}
 	_, valuer := bound.(driver.Valuer)
-	if !valuer || !core.IsDocument(t.Type) || !readsDocumentText(catalog, table, column) {
+	if !valuer || !t.WritesItself() || !readsDocumentText(declared) {
 		return bound, nil
 	}
 	written, err := core.StorageValue(t, bound)
@@ -167,27 +174,11 @@ func pgAssignedValue(catalog *core.Catalog, table, column string, value any, t c
 	return text, nil
 }
 
-// readsDocumentText reports whether catalog, nil for none, declares column of
-// table a type that reads a document from its text, through any domain: json,
-// jsonb or one of text.
-func readsDocumentText(catalog *core.Catalog, table, column string) bool {
-	if catalog == nil {
-		return false
-	}
-	declared, _ := catalog.Column(table, column)
+// readsDocumentText reports whether declared, a column's type, reads a
+// document from its text, through any domain: json, jsonb or one of text.
+func readsDocumentText(declared core.CatalogColumn) bool {
 	reads := declared.Base == "json" || declared.Base == "jsonb" || textTypeName(declared.Base)
 	return reads
-}
-
-// declaresText reports whether catalog, nil for none, declares column of
-// table a type of text, through any domain.
-func declaresText(catalog *core.Catalog, table, column string) bool {
-	if catalog == nil {
-		return false
-	}
-	declared, _ := catalog.Column(table, column)
-	text := textTypeName(declared.Base)
-	return text
 }
 
 // pgAssignedDocument is doc, the jsonb document a merge or the member

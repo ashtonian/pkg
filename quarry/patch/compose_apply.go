@@ -313,7 +313,7 @@ func (ch *columnChange) appendTo(r *storedRow) (any, error) {
 		}
 		elems = append(elems, op.appended())
 	}
-	v, err := core.StorageValue(pathType(ch.ops[0].columnSchema()), elems)
+	v, err := core.StorageValue(ch.t, elems)
 	if err != nil {
 		err = storageError(ch.ops[0].Path, err)
 		return nil, err
@@ -330,8 +330,7 @@ func (ch *columnChange) compareType() core.TypeInfo {
 		document := core.TypeInfo{Type: core.FieldTypeJSON}
 		return document
 	}
-	compareType := pathType(ch.schema)
-	return compareType
+	return ch.t
 }
 
 // storedEqual reports whether a and b, two stored values of a column of

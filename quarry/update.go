@@ -670,7 +670,7 @@ func (r *resourceCore) updateOptions(cfg updateConfig, now time.Time) (backend.U
 	if version != "" {
 		increments = slices.Insert(increments, 0, version)
 	}
-	options := backend.UpdateOptions{SkipUnchanged: cfg.skipUnchanged, Stamps: stamps, Increments: increments, FindingsJudged: len(cfg.judges) > 0}
+	options := backend.UpdateOptions{SkipUnchanged: cfg.skipUnchanged, Stamps: stamps, Increments: increments, FindingsJudged: len(cfg.judges) > 0, Columns: r.catalogColumns()}
 	return options, nil
 }
 
