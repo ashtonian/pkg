@@ -56,7 +56,7 @@ func (d SQLiteDialect) ChangedDocumentCondition(column, doc string) (string, err
 // MarshalValue writes its value in: json_patch, json_set, json_remove and
 // json_insert keep the stored text's member order and each number as it was
 // written, and a UNIQUE column compares text.
-func (SQLiteDialect) AssignedDocument(doc string, t core.TypeInfo) string {
+func (SQLiteDialect) AssignedDocument(_, _, doc string, t core.TypeInfo) string {
 	kind, ok := canonical.KindOf(t)
 	if !ok {
 		return doc

@@ -36,6 +36,9 @@ type PostgresDialect struct {
 	dialect.Postgres
 	Collation            PostgresCollation
 	ContainmentMaxValues int
+	// catalog is what WithCatalog gave, nil for none: a pointer, so the
+	// dialect stays comparable.
+	catalog *core.Catalog
 }
 
 // DefaultContainmentMaxValues is the largest `$in` set a jsonb path
@@ -1144,12 +1147,18 @@ func (PostgresDialect) numberMember(kind, text string) string {
 	return numberMember
 }
 
-// WithCatalog is d: PostgreSQL types every parameter pgx binds itself, an
-// untyped literal (the simple protocol's) by the column it meets, a domain
-// parameter as its base type is read.
-func (d PostgresDialect) WithCatalog(core.Catalog) Dialect { return d }
+// WithCatalog is the dialect writing a document as the json or text catalog
+// declares its column (AssignedDocument).
+// PostgreSQL types every parameter pgx binds itself, an untyped literal (the
+// simple protocol's) by the column it meets, a domain parameter as its base
+// type is read, so no other render reads the catalog.
+func (d PostgresDialect) WithCatalog(catalog core.Catalog) Dialect {
+	d.catalog = &catalog
+	return d
+}
 
-// Typed is nil: PostgreSQL types every parameter itself (WithCatalog).
+// Typed is nil, whatever catalog the dialect holds: PostgreSQL types every
+// parameter itself (WithCatalog).
 func (PostgresDialect) Typed(iter.Seq[string]) error { return nil }
 
 // castArray is param: PostgreSQL types an array by the column it meets.

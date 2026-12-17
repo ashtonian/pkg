@@ -387,7 +387,7 @@ func (c *ComposedPatch) render(d sqlwrite.Dialect, cfg *patchSQLConfig) (*PatchS
 		}
 		assigned := write.expr
 		if ch.kind != changeSet {
-			assigned = d.AssignedDocument(write.expr, ch.compareType())
+			assigned = d.AssignedDocument(b.table, ch.column, write.expr, ch.compareType())
 		}
 		b.assignments = append(b.assignments, ColumnAssignment{Column: ch.column, Expression: assigned})
 		if cfg.changePredicate {

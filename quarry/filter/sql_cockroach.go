@@ -46,9 +46,11 @@ import (
 // an array compared with a CITEXT column's values, or a CITEXT[] column,
 // to CITEXT[] (castArray), and a value written whole to a domain-typed
 // column to the domain's base type, or one written to a CITEXT[] column to
-// CITEXT[] (AssignedParam). It casts nothing else: an enum or a STRING
-// column, or a domain's compared with a value, types every parameter
-// itself, and a cast to STRING would refuse an enum's. The catalog tells
+// CITEXT[] (AssignedParam). A document a patch builds over the stored one is
+// cast to a column of text (AssignedDocument), where it has the catalog. It
+// casts nothing else: an enum or a STRING column, or a domain's compared
+// with a value, types every parameter itself, and a cast to STRING would
+// refuse an enum's. The catalog tells
 // it a CITEXT[] column apart too, which CockroachDB appends to through no
 // function, in any mode (ArrayAppend). Without the catalog of a table it
 // can tell none of these apart, so each render that may need the cast
@@ -939,8 +941,12 @@ func (CockroachDialect) MonotonicStamp(column, bound string, step time.Duration)
 	return stamp, nil
 }
 
-// AssignedDocument is doc, as PostgresDialect's is.
-func (CockroachDialect) AssignedDocument(doc string, _ core.TypeInfo) string { return doc }
+// AssignedDocument is PostgresDialect.AssignedDocument: CockroachDB reads the
+// same SQL, and assigns a JSONB document where no catalog declares the column.
+func (d CockroachDialect) AssignedDocument(table, column, doc string, t core.TypeInfo) string {
+	assigned := pgAssignedDocument(d.catalog, table, column, doc, t)
+	return assigned
+}
 
 // MergePatch is PostgresDialect.MergePatch: CockroachDB reads the same SQL.
 func (d CockroachDialect) MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error) {

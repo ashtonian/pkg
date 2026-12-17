@@ -124,8 +124,36 @@ func pgDocumentChanged(column, expr string) string {
 	return documentChanged
 }
 
-// AssignedDocument is doc: jsonb and a typed array compare by value.
-func (PostgresDialect) AssignedDocument(doc string, _ core.TypeInfo) string { return doc }
+// AssignedDocument is doc in its column's type, where the dialect's catalog
+// (WithCatalog) declares it (pgAssignedDocument), and doc otherwise: jsonb
+// and a typed array compare by value.
+func (d PostgresDialect) AssignedDocument(table, column, doc string, t core.TypeInfo) string {
+	assigned := pgAssignedDocument(d.catalog, table, column, doc, t)
+	return assigned
+}
+
+// pgAssignedDocument is doc, the jsonb document a merge or the member
+// methods built, cast to json or text where catalog declares column of table
+// one, through any domain. A SET clause assigns jsonb to either, but a batch
+// assigns through a CASE beside the stored column, whose branches need one
+// type. Every type of text but citext takes text: a cast to the column's own
+// would cut the document to a character's default width of one. CockroachDB
+// reads no placeholder as both citext and text, so citext takes its own.
+func pgAssignedDocument(catalog *core.Catalog, table, column, doc string, t core.TypeInfo) string {
+	if catalog == nil || !core.IsDocument(t.Type) {
+		return doc
+	}
+	declared, _ := catalog.Column(table, column)
+	switch {
+	case declared.Base == "json", declared.Base == "citext":
+		assigned := doc + "::" + declared.Base
+		return assigned
+	case textTypeName(declared.Base):
+		assigned := doc + "::text"
+		return assigned
+	}
+	return doc
+}
 
 // MergePatch compiles the merge level by level over jsonb (pgMerge):
 // PostgreSQL has no RFC 7396 function. The document is read as jsonb

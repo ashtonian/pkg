@@ -118,8 +118,9 @@ type Dialect interface {
 	// those columns typed: a SQL provider compiles each request for the
 	// dialect its check's catalog types (quarry.Provider.Check), and a
 	// statement compiled for the dialect without one binds as the database
-	// types it. CockroachDialect casts what CockroachDB types otherwise; a
-	// dialect whose database types every parameter is itself.
+	// types it. CockroachDialect casts what CockroachDB types otherwise, and
+	// it and PostgresDialect write a document as the json or text its column
+	// holds; a dialect that needs no column's type is itself.
 	WithCatalog(catalog core.Catalog) Dialect
 
 	// Typed reports whether the dialect binds the parameters of a
