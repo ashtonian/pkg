@@ -168,6 +168,7 @@ func sqlCases() []sqlCase {
 		{name: "RowTags_NameTheState", covers: []Capability{RowTags}, run: rowTagsNameTheState},
 		{name: "RowTags_DigestWhatTheScopeRelates", covers: []Capability{RowTags}, run: rowTagsDigestWhatTheScopeRelates},
 		{name: "RowTags_ExcludeServerFields", covers: []Capability{RowTags, ConditionalWrites}, run: rowTagsExcludeServerFields},
+		{name: "RowTags_AnUnencodableAnswerCarriesNone", run: unencodableAnswersCarryNoTag},
 		{name: "Transact_CommitsOrRollsBack", covers: []Capability{Transact}, run: transactCommitsOrRollsBack},
 		{name: "Transact_RunsAgainOnlyWhereThePolicyDoes", covers: []Capability{Transact}, run: transactRunsAgainOnlyWhereThePolicyDoes},
 		{name: "Transact_RunsAgainAfterALostRace", only: []Kind{Cockroach}, covers: []Capability{Transact}, run: transactRunsAgainAfterALostRace},

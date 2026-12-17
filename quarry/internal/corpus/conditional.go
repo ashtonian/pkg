@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"net/http"
+	"net/http/httptest"
 	"net/textproto"
 	"net/url"
 	"slices"
@@ -21,9 +23,11 @@ import (
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/client"
 	"github.com/ashtonian/pkg/quarry/exchange"
+	"github.com/ashtonian/pkg/quarry/exchange/exchangetest"
 	"github.com/ashtonian/pkg/quarry/exchange/rowtag"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
+	"github.com/ashtonian/pkg/quarry/quarryhttp"
 )
 
 // conditionalWritesSerialize: writers that all read one state of a row and
@@ -458,6 +462,80 @@ func conditionalOnTheRoutes(t *testing.T, engine Engine) {
 		for _, id := range []string{"zz", "h1"} {
 			requireProblem(t, restore(id, tagged), http.StatusNotFound, client.CodeNotFound)
 			requireProblem(t, restore(id, textproto.MIMEHeader{"If-None-Match": {"*"}}), http.StatusNotFound, client.CodeNotFound)
+		}
+	})
+}
+
+// weighedItem is a versioned row whose weight a column of floats may hold
+// as an infinity, which JSON has no number for.
+type weighedItem struct {
+	ID      string  `json:"id"      db:"id"      quarry:"filter,sort"`
+	Name    string  `json:"name"    db:"name"    quarry:"patch"`
+	Weight  float64 `json:"weight"  db:"weight"  quarry:"server"`
+	Version int64   `json:"version" db:"version" quarry:"filter"`
+}
+
+// unencodableAnswersCarryNoTag: a stored row JSON cannot carry is the
+// application's failure to answer, on a get, a HEAD, a list and a write,
+// and that answer carries none of the row's: no ETag, which a client would
+// send back as the state of a row it never received, no Vary, no caching.
+// What the application set itself stays, and a row JSON can carry beside it
+// is answered with its tag.
+func unencodableAnswersCarryNoTag(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		table := sqlTable{name: "weighed_items", key: []string{"id"}, columns: []sqlColumn{
+			column[string]("id"), column[string]("name"), column[float64]("weight"), column[int64]("version"),
+		}}
+		b.load(t, db, table, [][]any{{"w1", "endless", math.Inf(1), int64(1)}, {"w2", "light", 0.5, int64(1)}})
+		r, err := quarry.New[weighedItem](p, "weighed_items", quarry.VersionColumn("version"))
+		require.NoError(t, err)
+		version, err := rowtag.Version(r)
+		require.NoError(t, err)
+		routes, err := exchange.Routes(r, func(context.Context, exchange.Request) (quarry.Scope, error) {
+			return quarry.Scope{}, nil
+		}, exchange.WithTagger[weighedItem](version))
+		require.NoError(t, err)
+
+		var failures []error
+		binding, err := quarryhttp.New(quarryhttp.WithCodec(exchangetest.HexJSON),
+			quarryhttp.WithErrorHandler(func(w http.ResponseWriter, _ *http.Request, err error) {
+				failures = append(failures, err)
+				w.WriteHeader(http.StatusInternalServerError)
+			}))
+		require.NoError(t, err)
+		mux := http.NewServeMux()
+		require.NoError(t, binding.Mount(mux, "/items", routes))
+		handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Request-Id", "r1")
+			w.Header().Set("Vary", "Origin")
+			mux.ServeHTTP(w, r)
+		})
+		send := func(method, path, body string) *httptest.ResponseRecorder {
+			req := httptest.NewRequestWithContext(t.Context(), method, path, strings.NewReader(body))
+			if body != "" {
+				req.Header.Set("Content-Type", "application/merge-patch+json")
+			}
+			w := httptest.NewRecorder()
+			handler.ServeHTTP(w, req)
+			return w
+		}
+
+		w := send(http.MethodGet, "/items/w2", "")
+		require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+		assert.Equal(t, `"1"`, w.Header().Get("ETag"))
+		for _, request := range []struct{ method, path, body string }{
+			{http.MethodGet, "/items/w1", ""},
+			{http.MethodHead, "/items/w1", ""},
+			{http.MethodGet, "/items", ""},
+			{http.MethodPatch, "/items/w1", `{"name":"renamed"}`},
+		} {
+			failures = nil
+			w = send(request.method, request.path, request.body)
+			assert.Equal(t, http.StatusInternalServerError, w.Code, "%s %s", request.method, request.path)
+			assert.Equal(t, http.Header{"X-Request-Id": {"r1"}, "Vary": {"Origin"}}, w.Header(), "%s %s", request.method, request.path)
+			require.Len(t, failures, 1, "%s %s", request.method, request.path)
+			require.ErrorContains(t, failures[0], "unsupported value: +Inf", "%s %s", request.method, request.path)
 		}
 	})
 }
