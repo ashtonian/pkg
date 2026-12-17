@@ -670,8 +670,9 @@ type columnWrite struct {
 	expr string
 	// schema is the path schema of a column written whole, which it is
 	// compared as (sqlwrite.Dialect.ChangedCondition). members marks a document
-	// whose members are written over the stored one, compared as such
-	// (sqlwrite.Dialect.ChangedDocumentCondition).
+	// whose members are written over the stored one, by a merge or member
+	// operations: quarry's document, whatever type wrote the one stored, and
+	// compared as such (sqlwrite.Dialect.ChangedDocumentCondition).
 	schema  *PathSchema
 	members bool
 }
@@ -689,7 +690,7 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 			err = dialectError(string(op.Op), op.Path, err)
 			return columnWrite{}, err
 		}
-		merged := columnWrite{expr: expr, schema: ch.schema}
+		merged := columnWrite{expr: expr, members: true}
 		return merged, nil
 	case changeAppend:
 		expr := col

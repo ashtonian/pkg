@@ -428,6 +428,7 @@ func sqlCases() []sqlCase {
 		{name: "MergePatch_MapKeys", covers: []Capability{MergePatch}, run: mergePatchMapKeys},
 		{name: "PathPatches", covers: []Capability{DocumentMembers}, run: pathPatches},
 		{name: "SkipUnchanged_IntervalsCompareStoredText", covers: []Capability{SkipUnchanged}, run: skipUnchangedIntervalsCompareStoredText},
+		{name: "SkipUnchanged_MergesCompareDocuments", covers: []Capability{SkipUnchanged}, run: skipUnchangedMergesCompareDocuments},
 		{name: "SkipUnchanged_Relations", covers: []Capability{SkipUnchanged}, run: skipUnchangedRelations},
 		{name: "SkipUnchanged_RowKeys", covers: []Capability{SkipUnchanged}, run: skipUnchangedRowKeys},
 		{name: "SkipUnchanged_WritesOnlyRowsThePatchChanges", covers: []Capability{SkipUnchanged}, run: skipUnchangedWritesOnlyRowsThePatchChanges},

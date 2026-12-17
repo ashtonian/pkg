@@ -68,9 +68,9 @@ func pgMonotonicStamp(column, bound string, step time.Duration) string {
 	return stamp
 }
 
-// ChangedDocumentCondition compares the column and the jsonb document the
-// member methods built by their canonical jsonb text, whatever type the
-// column has.
+// ChangedDocumentCondition compares the column and the jsonb document a
+// merge or the member methods built by their canonical jsonb text, whatever
+// type the column has.
 func (PostgresDialect) ChangedDocumentCondition(column, doc string) (string, error) {
 	changedDocumentCondition := pgDocumentChanged(column, doc)
 	return changedDocumentCondition, nil

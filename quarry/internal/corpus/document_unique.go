@@ -574,6 +574,42 @@ func valuersStoreTheirOwnText(t *testing.T, engine Engine) {
 	})
 }
 
+// A merge into the JSON such a type wrote makes a document of it, which is
+// compared as one: spacing and member order are no change, on any database
+// and to ComposedPatch.Apply alike.
+func skipUnchangedMergesCompareDocuments(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		provider, db := b.open(t)
+		b.create(t, db, sqlTable{name: "fm_tags", key: []string{"id"}, columns: []sqlColumn{column[string]("id").required(), column[string]("tags")}})
+		r, err := quarry.New[taggedRow](provider, "fm_tags", quarry.ClientKeys())
+		require.NoError(t, err)
+		const stored = `{"b": 1, "a":2}`
+		_, err = db.ExecContext(t.Context(), "INSERT INTO fm_tags (id, tags) VALUES ('a', "+b.dialect.Placeholder(1)+")", stored)
+		require.NoError(t, err)
+		for _, tc := range []struct {
+			body    string
+			changed bool
+		}{
+			{`{"tags":{"a":2}}`, false},
+			{`{"tags":{"c":null}}`, false},
+			{`{"tags":{"a":3}}`, true},
+		} {
+			t.Run(tc.body, func(t *testing.T) {
+				parsed, err := r.ParseMergePatch([]byte(tc.body))
+				require.NoError(t, err)
+				composed, err := patch.ComposePatch(parsed)
+				require.NoError(t, err)
+				applied, err := composed.Apply(func(string) (any, bool) { return stored, true })
+				require.NoError(t, err)
+				assert.Equal(t, tc.changed, applied.Changed, "Apply's verdict")
+				res, err := r.Update(t.Context(), parsed, quarry.ByID("a"), quarry.Scope{}, quarry.SkipUnchanged())
+				require.NoError(t, err)
+				assert.Equal(t, tc.changed, len(res.Changed) == 1, "the row is written")
+			})
+		}
+	})
+}
+
 // What an in-place write makes of the JSON such a type wrote is quarry's
 // document, in the one text encoding/json gives the value too.
 func valuersJSONMergesIntoOneText(t *testing.T, engine Engine) {

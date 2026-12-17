@@ -78,9 +78,9 @@ type Dialect interface {
 	ChangedCondition(column, expr string, t core.TypeInfo) (string, error)
 	// ChangedDocumentCondition is ChangedCondition for a JSON document
 	// column whose members the patch writes over the stored document:
-	// doc is the document the member methods built from MemberDocument's,
-	// so it has the type MemberDocument reads the column as, whatever JSON
-	// type, or text, the column is declared.
+	// doc is the document MergePatch built, or the member methods from
+	// MemberDocument's, so it has the type MemberDocument reads the column
+	// as, whatever JSON type, or text, the column is declared.
 	ChangedDocumentCondition(column, doc string) (string, error)
 
 	// MergePatch merges the RFC 7396 patch object into the JSON document

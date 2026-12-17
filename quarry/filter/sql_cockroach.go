@@ -930,9 +930,9 @@ func crdbNumberScales(doc string) string {
 	return numberScales
 }
 
-// ChangedDocumentCondition compares the column and the JSONB document the
-// member methods built as ChangedCondition compares a document column
-// (crdbDocumentChanged).
+// ChangedDocumentCondition compares the column and the JSONB document a
+// merge or the member methods built as ChangedCondition compares a document
+// column (crdbDocumentChanged).
 func (CockroachDialect) ChangedDocumentCondition(column, doc string) (string, error) {
 	changedDocumentCondition := crdbDocumentChanged(column, doc)
 	return changedDocumentCondition, nil
