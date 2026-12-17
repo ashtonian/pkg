@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/ashtonian/pkg/compare/httpx/codec/msgpack/v0.3.1...httpx/codec/msgpack/v0.4.0) (2026-12-17)
+
+
+### Features
+
+* **httpx:** decode native msgpack without registering a codec ([#609](https://github.com/ashtonian/pkg/issues/609)) ([205d15f](https://github.com/ashtonian/pkg/commit/205d15f76718ebb696022a257a8a4b02fa979115))
+
 ## [0.3.1](https://github.com/ashtonian/pkg/compare/httpx/codec/msgpack/v0.3.0...httpx/codec/msgpack/v0.3.1) (2026-12-16)
 
 
