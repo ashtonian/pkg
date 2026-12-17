@@ -10,6 +10,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/exactjson"
 )
 
 // Projection reads a query's page into U under the field mask derived from U.
@@ -76,12 +77,13 @@ func (p Projection[T, U]) Page(ctx context.Context, scope Scope, opts ...ListOpt
 	}
 	projected := make([]U, len(page.Items))
 	out := withItems(page, projected)
+	decoder := exactjson.For(reflect.TypeFor[U]())
 	for i := range page.Items {
 		data, encodeErr := json.Marshal(&page.Items[i])
 		if encodeErr != nil {
 			return nil, encodeErr
 		}
-		err = json.Unmarshal(data, &out.Items[i])
+		err = decoder.Unmarshal(data, &out.Items[i])
 		if err != nil {
 			typ := reflect.TypeFor[U]()
 			name := gowalker.TypeText(typ)

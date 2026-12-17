@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 )
 
@@ -40,6 +41,14 @@ func (p Page[T]) MarshalJSON() ([]byte, error) {
 	return data, err
 }
 
+// UnmarshalJSONFrom decodes a list's answer, a number an any
+// receives as the digits sent (Unmarshal).
+func (p *Page[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	type page Page[T]
+	err := unmarshalAnswer(dec, (*page)(p))
+	return err
+}
+
 // ExpandedRows decodes the rows page expanded for relation (Page.Expanded)
 // into U, the relation's target row type or a narrower one for its mask, by
 // the key text Page.Relations names them by. It is nil when the page holds
@@ -60,7 +69,7 @@ func ExpandedRowsOf[U any](expanded map[string]map[string]json.RawMessage, relat
 	out := make(map[string]U, len(rows))
 	for key, row := range rows {
 		var v U
-		err := json.Unmarshal(row, &v)
+		err := Unmarshal(row, &v)
 		if err != nil {
 			err = fmt.Errorf("client: decode expanded %s row %s: %w", relation, key, err)
 			return nil, err

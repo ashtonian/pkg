@@ -313,6 +313,11 @@ func sqlCases() []sqlCase {
 		{name: "DocumentDepth_LeavesOtherTenantsLists", covers: []Capability{Tenants, JSONPaths}, run: documentDepthLeavesOtherTenantsLists},
 		{name: "DocumentDepth_RefusedBeforeAnyWrite", covers: []Capability{Creates, Replaces, MergePatch, patchOp(patch.PatchOpReplace), patchOp(patch.PatchOpAdd), JSONPaths}, run: documentDepthRefusedBeforeAnyWrite},
 
+		{name: "DocumentNumbers_KeepTheirDigits", run: documentNumbersKeepTheirDigits},
+		{name: "DocumentNumbers_KeepTheirDigitsThroughAPatch", run: documentNumbersKeepTheirDigitsThroughAPatch},
+		{name: "DocumentNumbers_ResumeAWalk", run: documentNumbersResumeAWalk},
+		{name: "DocumentNumbers_SurviveAReadAndAWrite", run: documentNumbersSurviveAReadAndAWrite},
+
 		{name: "ArrayAppendKeepsElementTypes", only: []Kind{SQLite}, run: arrayAppendKeepsElementTypes},
 		{name: "BuildPatchSQL_ChangePredicate", run: buildPatchSQLChangePredicate},
 		{name: "BuildPatchSQL_FoldsOrderedOps", run: buildPatchSQLFoldsOrderedOps},

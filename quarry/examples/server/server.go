@@ -409,8 +409,9 @@ func isBodyReadError(err error) bool {
 }
 
 // responseFailed logs what a response could not carry: a schema document
-// or error details that would not encode are defects; a response that could
-// not be written was dropped.
+// or error details that would not encode are defects; an answer MessagePack
+// does not hold was sent in JSON, and one that could not be written was
+// dropped.
 func (s *server) responseFailed(r *http.Request, err error) {
 	level := slog.LevelWarn
 	if errors.Is(err, quarry.ECodeSchemaEncodingFailed) || errors.Is(err, quarryhttp.ErrUnencodableDetails) {

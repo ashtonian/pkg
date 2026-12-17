@@ -51,7 +51,7 @@ The query string on either body transport may carry only the parameters the endp
 
 ### HTTP QUERY
 
-`QUERY` is case-sensitive, safe and idempotent ([RFC 10008](https://www.rfc-editor.org/rfc/rfc10008.html)). Send one explicit `Content-Type` and no content coding. `Accept-Query` lists supported types on QUERY results and media refusals. Enable `quarryhttp.WithQueryDiscovery()` to advertise them on `OPTIONS {collection}`. A missing, repeated or unsupported type is 415 E2123. A malformed document in a supported format is 422 E2086. If no page encoding satisfies `Accept`, the response is 406 with no body.
+`QUERY` is case-sensitive, safe and idempotent ([RFC 10008](https://www.rfc-editor.org/rfc/rfc10008.html)). Send one explicit `Content-Type` and no content coding. `Accept-Query` lists supported types on QUERY results and media refusals. Enable `quarryhttp.WithQueryDiscovery()` to advertise them on `OPTIONS {collection}`. A missing, repeated or unsupported type is 415 E2123. A malformed document in a supported format is 422 E2086. If no encoding that carries the page satisfies `Accept`, the response is 406 with no body; an encoding does not carry a page that holds a number it has no form for ([encodings](../quarryhttp/README.md#encodings)).
 
 Replay the document with `If-None-Match` to revalidate. Quarry reapplies scope and policy, then tags the selected page using the collection path, tenant, response media type and encoded bytes. A match returns 304 with the same `ETag`, `Vary` and cache policy. A failed `If-Match` returns 412 E2094. The default `Cache-Control: private, no-cache` requires revalidation. Byte ranges are ignored. Use cursors for pagination.
 

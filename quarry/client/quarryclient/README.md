@@ -184,6 +184,8 @@ A list's includes and expansions (`ListParams.Include`, `Expand`, `ExpandFields`
 
 `Pages` sends nothing until its first iteration. Each range over the sequence it returns is a walk of its own from the cursor it was given, so the sequence can be ranged again, and from several goroutines at once. A walk ends after a failed call, when the loop breaks, and at the last page, and it fails with a `*ResponseError` rather than loop when a page says it has a next page but gives no `end_cursor`, or gives back the cursor it was asked with.
 
+A number an `any` receives in an answer, a row's `map[string]any` among them, is a `json.Number` of the digits the server sent ([Numbers in an answer](../README.md#numbers-in-an-answer)), in what `Do` decodes for the application's own routes too. Sent back, it is the same number.
+
 ## Errors
 
 | Error | When | Match with |

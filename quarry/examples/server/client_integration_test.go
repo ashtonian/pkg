@@ -6,6 +6,7 @@ package main
 // routes on every backend: what a generated Go SDK sends and reads.
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -273,6 +274,37 @@ func TestClient_ReadsAndWritesRows(t *testing.T) {
 		require.Len(t, back.Updated, 1)
 		assert.Nil(t, back.Updated[0].DeletedAt)
 		assert.InDelta(t, 32.0, back.Updated[0].Price, 0, "the row comes back as the delete left it")
+	})
+}
+
+// A row read through the client, changed and sent back whole keeps the
+// numbers of its labels, which the replace writes as they were.
+func TestClient_AReplaceKeepsALabelsDigits(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		ctx := t.Context()
+		products := productsAt(t, b.server(t), quarryclient.Config{})
+		key := quarryclient.Key{"p02"}
+		labels := map[string]any{"brand": "zephyr", "serial": json.Number("9007199254740993"), "ratio": json.Number("0.1234567890123456789")}
+
+		patched, err := products.Patch(ctx, key, productPatch{Labels: client.Set(labels)})
+		require.NoError(t, err)
+		require.Len(t, patched.Updated, 1)
+		assert.Equal(t, labels, patched.Updated[0].Labels)
+
+		row, err := products.Get(ctx, key, client.GetParams{})
+		require.NoError(t, err)
+		changed := row.Item
+		changed.Price = 32
+		_, err = products.Replace(ctx, key, changed, quarryclient.IfMatch(row.ETag))
+		require.NoError(t, err)
+
+		var stored struct {
+			Labels json.RawMessage `json:"labels"`
+		}
+		err = products.Do(ctx, http.MethodGet, key, quarryclient.Call{}, &stored)
+		require.NoError(t, err)
+		assert.Contains(t, string(stored.Labels), "9007199254740993")
+		assert.Contains(t, string(stored.Labels), "0.1234567890123456789")
 	})
 }
 

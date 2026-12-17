@@ -5,6 +5,7 @@ package quarryclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"iter"
 	"math"
@@ -575,6 +576,57 @@ func TestClient_RetriesTheListQueryPOSTAndNotACreate(t *testing.T) {
 // Patches go to the row's path, or the collection's with an id[] per row:
 // a merge patch as application/json, a JSON Patch document as
 // application/json-patch+json.
+// A number an any receives keeps the digits the server sent in every answer a
+// call decodes, the rows of a caller's own route included.
+func TestClient_KeepsANumbersDigits(t *testing.T) {
+	type labelled struct {
+		ID     string         `json:"id"`
+		Labels map[string]any `json:"labels"`
+	}
+	const row = `{"id":"d1","labels":{"serial":9007199254740993}}`
+	want := labelled{ID: "d1", Labels: map[string]any{"serial": json.Number("9007199254740993")}}
+	srv, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", jsonMediaType)
+		body := `{"updated":[` + row + `]}`
+		switch r.URL.Path {
+		case "/api/devices":
+			body = `{"items":[` + row + `],"page_info":{"has_next_page":false}}`
+		case "/api/devices/d1":
+			if r.Method == http.MethodGet {
+				body = row
+			}
+		case "/api/devices/d1/similar":
+			body = `[` + row + `]`
+		default:
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			body = `{"code":"E2067","message":"m","details":{"limit":9007199254740993}}`
+		}
+		_, _ = io.WriteString(w, body)
+	})
+	devices := newClient[labelled, labelled, devicePatch](t, newAPI(t, srv, Config{BaseURL: "/api"}), "devices")
+	ctx := t.Context()
+
+	page, err := devices.List(ctx, client.ListParams[labelled]{})
+	must(t, err)
+	checkDeep(t, []labelled{want}, page.Items)
+	got, err := devices.Get(ctx, Key{"d1"}, client.GetParams{})
+	must(t, err)
+	checkDeep(t, want, got.Item)
+	replaced, err := devices.Replace(ctx, Key{"d1"}, want)
+	must(t, err)
+	checkDeep(t, []labelled{want}, replaced.Updated)
+	var similar []labelled
+	err = devices.Do(ctx, http.MethodGet, Key{"d1"}, Call{Path: "similar"}, &similar)
+	must(t, err)
+	checkDeep(t, []labelled{want}, similar)
+	_, err = devices.Get(ctx, Key{"d2"}, client.GetParams{})
+	refused, ok := errors.AsType[*client.Error](err)
+	if !ok {
+		t.Fatalf("got %v, want a *client.Error", err)
+	}
+	checkDeep(t, map[string]any{"limit": json.Number("9007199254740993")}, refused.Details)
+}
+
 func TestClient_PatchesSendTheirDocument(t *testing.T) {
 	srv, rec := serve(t, answer(http.StatusOK, jsonMediaType, `{"updated":[{"id":"d1","name":"pump"}]}`))
 	devices := newClient[device, device, devicePatch](t, newAPI(t, srv, Config{BaseURL: "/api", MaxURLLength: 1}), "devices")

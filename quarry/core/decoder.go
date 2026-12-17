@@ -2,14 +2,13 @@ package core
 
 import (
 	"encoding/json"
-	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"reflect"
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
+	"github.com/ashtonian/pkg/quarry/internal/exactjson"
 )
 
 // JSONDecoder decodes request documents, JSON text: filters, patches, and
@@ -34,30 +33,9 @@ type JSONDecoder interface {
 type StdlibJSON struct{}
 
 func (StdlibJSON) Decode(data []byte, v any) error {
-	err := jsonv2.Unmarshal(data, v, requestJSON)
+	err := exactjson.For(reflect.TypeOf(v)).UnmarshalStrict(data, v)
 	return err
 }
-
-// requestJSON is how StdlibJSON decodes: encoding/json's options with
-// duplicate names and invalid UTF-8 refused, and numbers in an `any` kept
-// as their literal.
-var requestJSON = jsonv2.JoinOptions( //nolint:gochecknoglobals // immutable options, built once
-	json.DefaultOptionsV1(),
-	jsontext.AllowDuplicateNames(false),
-	jsontext.AllowInvalidUTF8(false),
-	jsonv2.WithUnmarshalers(jsonv2.UnmarshalFromFunc(func(dec *jsontext.Decoder, v *any) error {
-		peekKind := dec.PeekKind()
-		if peekKind != '0' {
-			return errors.ErrUnsupported
-		}
-		raw, err := dec.ReadValue()
-		if err != nil {
-			return err
-		}
-		*v = json.Number(raw)
-		return nil
-	})),
-)
 
 // CheckJSONDecoder holds d to what the parsers rely on their decoder for,
 // so that a filter selects the rows its client named and a patch writes the

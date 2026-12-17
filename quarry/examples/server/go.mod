@@ -26,7 +26,6 @@ require (
 	github.com/apapsch/go-jsonmerge/v2 v2.0.0 // indirect
 	github.com/ashtonian/pkg/gowalker v0.10.1 // indirect
 	github.com/ashtonian/pkg/httpx v0.7.0 // indirect
-	github.com/ashtonian/pkg/jsonvalue v0.1.1 // indirect
 	github.com/ashtonian/pkg/quarry/internal/pgxconn v0.30.0 // indirect; x-release-please-version
 	github.com/bahlo/generic-list-go v0.2.0 // indirect
 	github.com/basgys/goxml2json v1.1.1-0.20231018121955-e66ee54ceaad // indirect

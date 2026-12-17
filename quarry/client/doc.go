@@ -49,4 +49,7 @@
 //		})
 //	}
 //	err := json.Unmarshal(body, &page)
+//
+// A number an any receives, in a map[string]any of the row, is a json.Number
+// of the digits sent. Unmarshal decodes a value of any other type so.
 package client

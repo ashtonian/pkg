@@ -13,7 +13,6 @@ require (
 )
 
 require (
-	github.com/ashtonian/pkg/jsonvalue v0.1.1 // indirect
 	github.com/ashtonian/pkg/quarry/client v0.30.0 // indirect; x-release-please-version
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/evanphx/json-patch/v5 v5.9.11 // indirect

@@ -297,7 +297,7 @@ func decodeAnswer(r request, resp *http.Response, data []byte, out any, shape sh
 			return err
 		}
 	}
-	err := json.Unmarshal(data, out)
+	err := client.Unmarshal(data, out)
 	if err != nil {
 		err = r.unread(resp.StatusCode, notJSON(resp, err), err)
 		return err

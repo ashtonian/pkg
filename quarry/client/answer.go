@@ -1,6 +1,9 @@
 package client
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"encoding/json/jsontext"
+)
 
 // FacetsAnswer is the counts a list for no rows answers beside its
 // total (page_size=0 with facets): the buckets by field.
@@ -72,6 +75,14 @@ func (a CreateAnswer[T]) MarshalJSON() ([]byte, error) {
 	return data, err
 }
 
+// UnmarshalJSONFrom decodes a create's answer, a number an any
+// receives as the digits sent (Unmarshal).
+func (a *CreateAnswer[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	type answer CreateAnswer[T]
+	err := unmarshalAnswer(dec, (*answer)(a))
+	return err
+}
+
 // orEmpty is s, or an empty slice for nil, which JSON writes as [].
 func orEmpty[E any](s []E) []E {
 	if s == nil {
@@ -108,6 +119,14 @@ func (a PatchAnswer[T]) MarshalJSON() ([]byte, error) {
 	return data, err
 }
 
+// UnmarshalJSONFrom decodes a patch's, replace's or restore's answer, a number an any
+// receives as the digits sent (Unmarshal).
+func (a *PatchAnswer[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	type answer PatchAnswer[T]
+	err := unmarshalAnswer(dec, (*answer)(a))
+	return err
+}
+
 // DeleteAnswer is a delete's answer, for one row or the rows a batch
 // names: Deleted holds the rows as they were before the delete, and
 // Failed, for a batch, the keys that matched no row.
@@ -128,6 +147,14 @@ func (a DeleteAnswer[T]) MarshalJSON() ([]byte, error) {
 	}{deleted, a.Failed}
 	data, err := json.Marshal(answer)
 	return data, err
+}
+
+// UnmarshalJSONFrom decodes a delete's answer, a number an any
+// receives as the digits sent (Unmarshal).
+func (a *DeleteAnswer[T]) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	type answer DeleteAnswer[T]
+	err := unmarshalAnswer(dec, (*answer)(a))
+	return err
 }
 
 // Failure is one key of a batch write that matched no row: the key's

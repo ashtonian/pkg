@@ -2,6 +2,7 @@ package client
 
 import (
 	"encoding/json"
+	"encoding/json/jsontext"
 	"fmt"
 	"strings"
 )
@@ -100,6 +101,14 @@ type Error struct {
 	FieldErrors []FieldError `json:"-"`
 }
 
+// UnmarshalJSONFrom decodes quarry's error body, a number in Details as the
+// digits sent (Unmarshal).
+func (e *Error) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	type refused Error
+	err := unmarshalAnswer(dec, (*refused)(e))
+	return err
+}
+
 // ErrorResponse is the answer to a refused request, as DecodeErrorResponse
 // reads it.
 type ErrorResponse struct {
@@ -175,7 +184,7 @@ func decodeMember[T any](members map[string]json.RawMessage, name string, v *T) 
 		return false
 	}
 	var decoded T
-	err := json.Unmarshal(raw, &decoded)
+	err := Unmarshal(raw, &decoded)
 	if err != nil {
 		return false
 	}
