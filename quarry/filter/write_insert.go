@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/core"
@@ -124,10 +125,11 @@ func writeInsertObject(doc *strings.Builder, row []any, members []insertMember, 
 		if omitNull && stored == nil {
 			continue
 		}
-		value, err := pgRecordValue(stored, member.kind)
-		if err == nil && member.text {
-			value, err = textMember(value)
+		write := pgRecordValue
+		if member.text {
+			write = pgTextValue
 		}
+		value, err := write(stored, member.kind)
 		if err != nil {
 			err = fmt.Errorf("column %s: %w", member.column, err)
 			return err
@@ -164,9 +166,8 @@ func pgRecordValue(stored any, t core.TypeInfo) (json.RawMessage, error) {
 		}
 	}
 	raw, isBytes := stored.([]byte)
-	storedAsJSON := core.IsDocument(t.Type) || t.Type == core.FieldTypeGeo || t.SQLType.IsJSON()
 	switch {
-	case storedAsJSON:
+	case storedAsJSON(t):
 		member, err := pgJSONMember(stored)
 		return member, err
 	case isBytes && !core.IsKeyType(t.Type):
@@ -187,6 +188,13 @@ func pgRecordValue(stored any, t core.TypeInfo) (json.RawMessage, error) {
 	}
 	member, err := json.Marshal(stored)
 	return member, err
+}
+
+// storedAsJSON reports whether the storage form of a value of type t
+// (core.StorageValue) is JSON text, or the text a Valuer writes in its place.
+func storedAsJSON(t core.TypeInfo) bool {
+	stored := core.IsDocument(t.Type) || t.Type == core.FieldTypeGeo || t.SQLType.IsJSON()
+	return stored
 }
 
 // pgJSONMember is stored, a document's storage form, as the member that
@@ -253,6 +261,50 @@ func pgArrayMember(stored any) (json.RawMessage, error) {
 	return member, err
 }
 
+// pgTextValue is stored, a value of type t in its storage form, as the member
+// that writes it to a column of text. A document is a JSON string of exactly
+// its text, which the column then holds as it does an update's parameter; one
+// that is the JSON null is SQL NULL, unless its column is declared JSON or its
+// type writes the text itself. Any other value is pgRecordValue's member as
+// text (textMember).
+func pgTextValue(stored any, t core.TypeInfo) (json.RawMessage, error) {
+	if !storedAsJSON(t) {
+		value, err := pgRecordValue(stored, t)
+		if err != nil {
+			return nil, err
+		}
+		member, err := textMember(value)
+		return member, err
+	}
+	var text string
+	switch v := stored.(type) {
+	case nil:
+		null := json.RawMessage("null")
+		return null, nil
+	case string:
+		text = v
+	case []byte:
+		text = string(v)
+	default:
+		value, err := json.Marshal(stored)
+		if err != nil {
+			return nil, err
+		}
+		member, err := textMember(value)
+		return member, err
+	}
+	if !utf8.ValidString(text) {
+		err := errors.New("a document's stored text is not valid UTF-8, which no column of text holds")
+		return nil, err
+	}
+	if text == "null" && !t.Valuer && !t.SQLType.IsJSON() {
+		null := json.RawMessage("null")
+		return null, nil
+	}
+	member, err := json.Marshal(text)
+	return member, err
+}
+
 // textMember is member, a row's member, as a column that keeps text reads
 // it: a string or null as it is, anything else its JSON text as a string.
 func textMember(member json.RawMessage) (json.RawMessage, error) {
@@ -263,9 +315,14 @@ func textMember(member json.RawMessage) (json.RawMessage, error) {
 	return text, err
 }
 
-// keepsText is false: PostgreSQL reads the insert's document as json,
-// whose members keep their text.
-func (PostgresDialect) keepsText(string, string) (bool, error) { return false, nil }
+// keepsText reports whether the catalog the dialect holds declares column of
+// table a type of text, through any domain. Without one it is false: the
+// insert's document is read as json, whose members keep their text but for a
+// string, which is unquoted, and null, which is SQL NULL.
+func (d PostgresDialect) keepsText(table, column string) (bool, error) {
+	keeps := declaresText(d.catalog, table, column)
+	return keeps, nil
+}
 
 // keepsText reports whether the catalog declares column of table a text
 // type, through any domain: CockroachDB reads the insert's document as
@@ -279,17 +336,12 @@ func (d CockroachDialect) keepsText(table, column string) (bool, error) {
 	return keeps, nil
 }
 
-// textTypeName reports whether base, a type as format_type names it, is
-// one of text.
+// textTypeName reports whether base, a type as format_type names it without
+// its length (core.CatalogColumn.Base), is one of text.
 func textTypeName(base string) bool {
 	switch base {
-	case "text", "citext", "name", `"char"`:
+	case "text", "character varying", "character", "bpchar", "citext", "name", `"char"`:
 		return true
-	}
-	for _, prefix := range []string{"character varying", "character", "bpchar"} {
-		if strings.HasPrefix(base, prefix) {
-			return true
-		}
 	}
 	return false
 }

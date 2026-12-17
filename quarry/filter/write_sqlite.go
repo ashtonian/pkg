@@ -52,11 +52,18 @@ func (d SQLiteDialect) ChangedDocumentCondition(column, doc string) (string, err
 	return changedDocumentCondition, err
 }
 
+// AssignedValue is MarshalValue's: SQLite stores the value bound, of any type,
+// in a column of any type.
+func (d SQLiteDialect) AssignedValue(_, _ string, value any, t core.TypeInfo) (any, error) {
+	bound, err := d.MarshalValue(value, t)
+	return bound, err
+}
+
 // AssignedDocument is doc's parse_canonical form (quarrysql), the one text
 // MarshalValue writes its value in: json_patch, json_set, json_remove and
 // json_insert keep the stored text's member order and each number as it was
 // written, and a UNIQUE column compares text.
-func (SQLiteDialect) AssignedDocument(doc string, t core.TypeInfo) string {
+func (SQLiteDialect) AssignedDocument(_, _, doc string, t core.TypeInfo) string {
 	kind, ok := canonical.KindOf(t)
 	if !ok {
 		return doc

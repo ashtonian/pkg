@@ -61,12 +61,23 @@ type Dialect interface {
 	// wrapping core.ErrCatalogUnchecked; any other dialect returns param.
 	AssignedParam(table, column, param string) (string, error)
 
-	// AssignedDocument is what the SET clause assigns a column written in
-	// place: doc is the finished document or array, of type t, that
-	// MergePatch, ArrayAppend or the member methods built. A database that
-	// holds a document as text stores the one text of its value, the form
-	// MarshalValue writes; one that holds it by value returns doc.
-	AssignedDocument(doc string, t core.TypeInfo) string
+	// AssignedValue is value, written whole to column of table (patch.WithTable;
+	// "" when unnamed), as AssignedParam's parameter binds it: MarshalValue's,
+	// but the text a type that writes itself gives as bytes is a string where
+	// the dialect's catalog declares the column json, jsonb or one of text,
+	// since a driver writes bytes as it would to a column of bytes wherever it
+	// is not told the parameter's type.
+	AssignedValue(table, column string, value any, t core.TypeInfo) (any, error)
+
+	// AssignedDocument is what the SET clause assigns column of table
+	// (patch.WithTable; "" when unnamed), written in place: doc is the
+	// finished document or array, of type t, that MergePatch, ArrayAppend or
+	// the member methods built. A database that holds a document as text
+	// stores the one text of its value, the form MarshalValue writes; one
+	// that holds it by value returns doc, in the column's own type where the
+	// dialect's catalog (filter.Dialect.WithCatalog) declares it another than
+	// the methods build.
+	AssignedDocument(table, column, doc string, t core.TypeInfo) string
 
 	// ChangedCondition is the null-safe condition, one operand a caller
 	// may AND or OR, that column, written whole, set to expr reads back

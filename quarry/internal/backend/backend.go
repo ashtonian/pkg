@@ -30,11 +30,13 @@ import (
 // Rows are one result's rows as a provider reads them.
 type Rows interface {
 	filter.Rows
-	// Documents names the result's columns the database reports as JSON
-	// documents (PostgreSQL's json and jsonb), which a row scan decodes as
-	// documents whatever the resource declares. Nil from a database that
-	// reports no column types (SQLite).
-	Documents() []string
+	// Documents names the result's columns that hold JSON documents by the
+	// type the database reports for each, which a row scan decodes as
+	// documents whatever the resource declares: PostgreSQL's json and jsonb,
+	// and a type of text for one of inText, the columns whose fields hold a
+	// document no driver reads from text. Nil from a database that reports
+	// no column types (SQLite).
+	Documents(inText []string) []string
 }
 
 // Resource is a resource's descriptor: what an executor knows of the table

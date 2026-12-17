@@ -118,4 +118,4 @@ func (r *docRows) Scan(dest ...any) error {
 
 func (*docRows) Err() error { return nil }
 
-func (*docRows) Documents() []string { return nil }
+func (*docRows) Documents([]string) []string { return nil }

@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -124,8 +125,93 @@ func pgDocumentChanged(column, expr string) string {
 	return documentChanged
 }
 
-// AssignedDocument is doc: jsonb and a typed array compare by value.
-func (PostgresDialect) AssignedDocument(doc string, _ core.TypeInfo) string { return doc }
+// AssignedDocument is doc in its column's type, where the dialect's catalog
+// (WithCatalog) declares it (pgAssignedDocument), and doc otherwise: jsonb
+// and a typed array compare by value.
+func (d PostgresDialect) AssignedDocument(table, column, doc string, t core.TypeInfo) string {
+	assigned := pgAssignedDocument(d.catalog, table, column, doc, t)
+	return assigned
+}
+
+// AssignedValue is value as MarshalValue binds it, and as text where the
+// catalog the dialect holds declares column of table json, jsonb or one of
+// text.
+func (d PostgresDialect) AssignedValue(table, column string, value any, t core.TypeInfo) (any, error) {
+	bound, err := pgAssignedValue(d.catalog, table, column, value, t)
+	return bound, err
+}
+
+// pgAssignedValue is value as MarshalValue binds it, but for a document whose
+// type writes its text as bytes, bound as a string for a column catalog
+// declares json, jsonb or one of text: pgx sends bytes to a parameter whose
+// type it does not know (a citext, a CockroachDB domain, any parameter in the
+// exec and simple protocol modes) as bytea's hex.
+func pgAssignedValue(catalog *core.Catalog, table, column string, value any, t core.TypeInfo) (any, error) {
+	bound, err := pgMarshalValue(value, t)
+	if err != nil {
+		return nil, err
+	}
+	_, valuer := bound.(driver.Valuer)
+	if !valuer || !core.IsDocument(t.Type) || !readsDocumentText(catalog, table, column) {
+		return bound, nil
+	}
+	written, err := core.StorageValue(t, bound)
+	if err != nil {
+		return nil, err
+	}
+	raw, isBytes := written.([]byte)
+	if !isBytes {
+		return bound, nil
+	}
+	text := string(raw)
+	return text, nil
+}
+
+// readsDocumentText reports whether catalog, nil for none, declares column of
+// table a type that reads a document from its text, through any domain: json,
+// jsonb or one of text.
+func readsDocumentText(catalog *core.Catalog, table, column string) bool {
+	if catalog == nil {
+		return false
+	}
+	declared, _ := catalog.Column(table, column)
+	reads := declared.Base == "json" || declared.Base == "jsonb" || textTypeName(declared.Base)
+	return reads
+}
+
+// declaresText reports whether catalog, nil for none, declares column of
+// table a type of text, through any domain.
+func declaresText(catalog *core.Catalog, table, column string) bool {
+	if catalog == nil {
+		return false
+	}
+	declared, _ := catalog.Column(table, column)
+	text := textTypeName(declared.Base)
+	return text
+}
+
+// pgAssignedDocument is doc, the jsonb document a merge or the member
+// methods built, cast to json or text where catalog declares column of table
+// one, through any domain. A SET clause assigns jsonb to either, but a batch
+// assigns through a CASE beside the stored column, whose branches need one
+// type. Every type of text but citext takes text: a cast to the column's own
+// would cut the document to a character's default width of one. CockroachDB
+// reads no placeholder as both citext and text, so citext takes its own.
+func pgAssignedDocument(catalog *core.Catalog, table, column, doc string, t core.TypeInfo) string {
+	if catalog == nil || !core.IsDocument(t.Type) {
+		return doc
+	}
+	declared, _ := catalog.Column(table, column)
+	switch {
+	case declared.Base == "json", declared.Base == "citext":
+		assigned := doc + "::" + declared.Base
+		return assigned
+	case textTypeName(declared.Base):
+		assigned := doc + "::text"
+		return assigned
+	}
+	return doc
+}
 
 // MergePatch compiles the merge level by level over jsonb (pgMerge):
 // PostgreSQL has no RFC 7396 function. The document is read as jsonb

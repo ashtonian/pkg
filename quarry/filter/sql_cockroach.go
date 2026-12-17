@@ -46,9 +46,11 @@ import (
 // an array compared with a CITEXT column's values, or a CITEXT[] column,
 // to CITEXT[] (castArray), and a value written whole to a domain-typed
 // column to the domain's base type, or one written to a CITEXT[] column to
-// CITEXT[] (AssignedParam). It casts nothing else: an enum or a STRING
-// column, or a domain's compared with a value, types every parameter
-// itself, and a cast to STRING would refuse an enum's. The catalog tells
+// CITEXT[] (AssignedParam). A document a patch builds over the stored one is
+// cast to a column of text (AssignedDocument), where it has the catalog. It
+// casts nothing else: an enum or a STRING column, or a domain's compared
+// with a value, types every parameter itself, and a cast to STRING would
+// refuse an enum's. The catalog tells
 // it a CITEXT[] column apart too, which CockroachDB appends to through no
 // function, in any mode (ArrayAppend). Without the catalog of a table it
 // can tell none of these apart, so each render that may need the cast
@@ -205,9 +207,9 @@ func mayHoldText(t core.FieldType) bool {
 	return true
 }
 
-// AssignedParam is param cast to the domain's base type when the catalog
-// declares column of table a domain, and to CITEXT[] when it declares the
-// column CITEXT[] (CockroachDialect); param for any other column.
+// AssignedParam is param cast to the domain's base type (castable) when the
+// catalog declares column of table a domain, and to CITEXT[] when it declares
+// the column CITEXT[] (CockroachDialect); param for any other column.
 func (d CockroachDialect) AssignedParam(table, column, param string) (string, error) {
 	declared, err := d.columnType(table, column)
 	if err != nil {
@@ -216,13 +218,27 @@ func (d CockroachDialect) AssignedParam(table, column, param string) (string, er
 	}
 	switch {
 	case declared.Domain:
-		cast := param + "::" + declared.Base
+		cast := param + "::" + castable(declared.Base)
 		return cast, nil
 	case declared.Base == "citext[]":
 		cast := param + "::CITEXT[]"
 		return cast, nil
 	}
 	return param, nil
+}
+
+// castable is base, a type named without its length
+// (core.CatalogColumn.Base), as a cast that keeps a value whole: SQL reads
+// CHARACTER and BIT with no length as a length of one, and cuts the value to
+// it. The column's own type then holds the value to the length it declares.
+func castable(base string) string {
+	switch base {
+	case "character":
+		return "text"
+	case "bit":
+		return "bit varying"
+	}
+	return base
 }
 
 // postgresFamily is a dialect of a database that reads PostgreSQL's SQL:
@@ -939,8 +955,18 @@ func (CockroachDialect) MonotonicStamp(column, bound string, step time.Duration)
 	return stamp, nil
 }
 
-// AssignedDocument is doc, as PostgresDialect's is.
-func (CockroachDialect) AssignedDocument(doc string, _ core.TypeInfo) string { return doc }
+// AssignedValue is PostgresDialect.AssignedValue.
+func (d CockroachDialect) AssignedValue(table, column string, value any, t core.TypeInfo) (any, error) {
+	bound, err := pgAssignedValue(d.catalog, table, column, value, t)
+	return bound, err
+}
+
+// AssignedDocument is PostgresDialect.AssignedDocument: CockroachDB reads the
+// same SQL, and assigns a JSONB document where no catalog declares the column.
+func (d CockroachDialect) AssignedDocument(table, column, doc string, t core.TypeInfo) string {
+	assigned := pgAssignedDocument(d.catalog, table, column, doc, t)
+	return assigned
+}
 
 // MergePatch is PostgresDialect.MergePatch: CockroachDB reads the same SQL.
 func (d CockroachDialect) MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error) {

@@ -93,9 +93,9 @@ func (recording) Attempts(_ context.Context, op backend.Request, attempt func(ba
 // noRows is a statement's result with no rows.
 type noRows struct{}
 
-func (noRows) Next() bool          { return false }
-func (noRows) Err() error          { return nil }
-func (noRows) Documents() []string { return nil }
+func (noRows) Next() bool                  { return false }
+func (noRows) Err() error                  { return nil }
+func (noRows) Documents([]string) []string { return nil }
 
 func (noRows) Scan(...any) error {
 	err := errors.New("noRows: no row to scan")

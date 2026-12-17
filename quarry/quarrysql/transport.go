@@ -415,4 +415,4 @@ func query(ctx context.Context, q querier, step sqlexec.Step, span backend.Stage
 // rows are a statement's rows; SQLite reports no column types.
 type rows struct{ *sql.Rows }
 
-func (rows) Documents() []string { return nil }
+func (rows) Documents([]string) []string { return nil }

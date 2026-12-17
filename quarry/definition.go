@@ -293,6 +293,10 @@ type declaration struct {
 	// resource does not declare JSON, cannot be decoded as a stored
 	// document (jsonkeys.CheckDecodable): RowScanner refuses ScanJSON on it.
 	undecodable map[string]error
+	// textDocuments are the read columns whose fields hold a document no
+	// driver reads from text (heldAsText), which a scan decodes where the
+	// result reports the column one of text (backend.Rows.Documents).
+	textDocuments []string
 	// access is what a request may learn of each column of T (ReadColumns,
 	// QueryOnlyColumns).
 	access map[string]columnAccess
@@ -601,7 +605,15 @@ func (r *declaration) resolveStorage(cfg resourceConfig) error {
 		return err
 	}
 	err = r.checkScannable()
-	return err
+	if err != nil {
+		return err
+	}
+	for _, name := range r.read {
+		if r.heldAsText(name) {
+			r.textDocuments = append(r.textDocuments, name)
+		}
+	}
+	return nil
 }
 
 // resolveQueryFields refuses a field a request sorts, filters, facets or
