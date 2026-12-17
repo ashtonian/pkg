@@ -141,9 +141,12 @@ export interface ResourceSendOptions<K extends ResourceKey = KeyValue, B = unkno
 export interface ListRequestOptions extends RequestOptions {
   /** The list's transport: `"GET"` sends its parameters in the query
    *  string, `"POST"` the same request as a JSON body to
-   *  `{collection}/query`, which quarry's routes serve (Go
-   *  `exchange.Routes`; a server of its own reads it with
-   *  `Resource.ParseListPost`). Unset, a list is a GET unless
-   *  `ClientConfig.maxURLLength` is set and its URL would be longer. */
-  method?: "GET" | "POST";
+   *  `{collection}/query`, and `"QUERY"` (RFC 10008) that body to the
+   *  collection itself. quarry's routes serve all three (Go
+   *  `exchange.Routes`; a server of its own reads the body with
+   *  `Resource.ParseListPost`), and each answers the same page. Any other
+   *  method is a `RangeError` before sending. Unset, a list is a GET unless
+   *  `ClientConfig.maxURLLength` is set and its URL would be longer, and
+   *  then a `ClientConfig.listBodyMethod`. */
+  method?: "GET" | "POST" | "QUERY";
 }

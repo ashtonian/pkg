@@ -880,11 +880,11 @@ func TestColumnStorage_AppliedJSONMatchesSQLDecode(t *testing.T) {
 	assert.Equal(t, expected, applied.Data)
 	assert.Equal(t, 1, applied.Data.Count)
 
-	p, err = r.ParseMergePatch([]byte(`{"dynamic":{"count":1}}`))
+	p, err = r.ParseMergePatch([]byte(`{"dynamic":{"count":9007199254740993}}`))
 	require.NoError(t, err)
 	applied, err = r.ApplyValidatedPatch(p, applied)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"count": float64(1)}, applied.Dynamic)
+	assert.Equal(t, map[string]any{"count": json.Number("9007199254740993")}, applied.Dynamic)
 	assert.Equal(t, expected, applied.Data)
 }
 

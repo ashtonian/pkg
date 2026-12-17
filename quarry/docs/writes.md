@@ -192,6 +192,7 @@ The parsers take `PatchOption`s, as `ParseMergePatch` does ([policy](patches.md#
 - A key the scope reaches no row of, none, another tenant's or a soft-deleted one, is `quarry.ErrNotFound`: a replace never creates a row; creating is `Create`'s.
 - A replace that names members it holds to the stored row reads the row first under its lock (the `current` stage), the sink compares them, and only then does the `owner` statement write, reaching that row alone: a row restored after `current` read none is not found, never written uncompared ([locked targets](patches.md#locked-targets)).
 - Under `SkipUnchanged` a replace that writes the stored values reports the row `Unchanged` and leaves its `UpdatedAt` and version, so an ETag computed from the row does not move. One that writes the stored columns and moves a membership writes the row: `Changed`, stamped and counted ([membership writes](patches.md#membership-writes)).
+- With `quarry.Judge` the members a replace holds are compared first, and the function then sees the row it would leave ([judging rows](patches.md#judging-rows)). The body's broken constraints are refused when it is parsed, as ever.
 - Its stages run under `quarry.OperationReplace`.
 
 A conditional replace runs in the application's own `Provider.Transact`, after a get with `ForUpdate` that checks the row is as the client read it (below).

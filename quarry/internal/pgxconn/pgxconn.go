@@ -179,9 +179,10 @@ func (d DB) Attempts(ctx context.Context, op backend.Request, attempt func(op ba
 // writeAgain reports whether a write's attempt that failed with err may
 // run again: after a serialization failure alone, which kept nothing. A
 // commit whose outcome is unknown never does, whatever it wraps, since the
-// write may have been applied.
+// write may have been applied, nor does a write the application refused
+// (backend.Refusal): the failure is the application's, not the database's.
 func writeAgain(err error) bool {
-	ok := errors.Is(err, backend.ErrSerialization) && !errors.Is(err, backend.ErrCommitUnknown)
+	ok := errors.Is(err, backend.ErrSerialization) && !errors.Is(err, backend.ErrCommitUnknown) && !backend.Refused(err)
 	return ok
 }
 
@@ -252,7 +253,7 @@ func (d DB) transact(ctx context.Context, op backend.Request, settle time.Durati
 		// nothing to roll back.
 		undone := op.Settle(ctx, core.StageRollback, rollback, rollback)
 		if !errors.Is(undone, pgx.ErrTxClosed) {
-			err = errors.Join(err, backend.StatementFailed(op.Table, core.StageRollback, "", undone))
+			err = backend.Undone(err, backend.StatementFailed(op.Table, core.StageRollback, "", undone))
 		}
 		return err
 	}

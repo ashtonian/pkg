@@ -61,6 +61,13 @@ type Dialect interface {
 	// wrapping core.ErrCatalogUnchecked; any other dialect returns param.
 	AssignedParam(table, column, param string) (string, error)
 
+	// AssignedDocument is what the SET clause assigns a column written in
+	// place: doc is the finished document or array, of type t, that
+	// MergePatch, ArrayAppend or the member methods built. A database that
+	// holds a document as text stores the one text of its value, the form
+	// MarshalValue writes; one that holds it by value returns doc.
+	AssignedDocument(doc string, t core.TypeInfo) string
+
 	// ChangedCondition is the null-safe condition, one operand a caller
 	// may AND or OR, that column, written whole, set to expr reads back
 	// other than it does; t is the column's type and declared storage as
@@ -71,9 +78,9 @@ type Dialect interface {
 	ChangedCondition(column, expr string, t core.TypeInfo) (string, error)
 	// ChangedDocumentCondition is ChangedCondition for a JSON document
 	// column whose members the patch writes over the stored document:
-	// doc is the document the member methods built from MemberDocument's,
-	// so it has the type MemberDocument reads the column as, whatever JSON
-	// type, or text, the column is declared.
+	// doc is the document MergePatch built, or the member methods from
+	// MemberDocument's, so it has the type MemberDocument reads the column
+	// as, whatever JSON type, or text, the column is declared.
 	ChangedDocumentCondition(column, doc string) (string, error)
 
 	// MergePatch merges the RFC 7396 patch object into the JSON document

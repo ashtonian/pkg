@@ -58,15 +58,19 @@ type RowWrite struct {
 //     holds, a NULL one left NULL.
 //
 // Changed compares each patch column's stored and written values null-safe:
-// a document as PostgreSQL's jsonb text compares it (member order aside, a
-// number by its value and scale, exactly) and a native array element by
-// element, each by its type's value, in the forms SQLite's change
-// predicate compares (canonical.Text); a float with its zero's sign; an
-// interval by its canonical text, so P30D written over a stored P1M, one
-// value, changes the row as it does on every SQL provider; and any other
-// value as its column's type orders it (core.CompareCanonical): a
-// timestamp by its instant, a decimal by its value. A scalar that holds no
-// value of its column's type compares as stored, as SQLite compares it.
+// a document as jsonb's equality compares it (member order aside, a number
+// by its value, exactly) and a native array element by element, each by its
+// type's value, in the forms SQLite's change predicate compares
+// (canonical.Text); a float with its zero's sign; an interval by its
+// canonical text, so P30D written over a stored P1M, one value, changes the
+// row as it does on every SQL provider; and any other value as its column's
+// type orders it (core.CompareCanonical): a timestamp by its instant, a
+// decimal by its value. What a document or array type writes itself
+// (core.TypeInfo.WritesItself), and a scalar that holds no value of its
+// column's type, compare as stored, as SQLite compares them. PostgreSQL and
+// CockroachDB reach another verdict where a column keeps more of a number
+// than its value: a document's at another scale, 1.0 over 1, and an array's
+// float zero of the other sign change their row.
 func (c *ComposedPatch) Apply(row StoredRow) (RowWrite, error) {
 	if !c.Assigns() {
 		return RowWrite{}, nil
@@ -317,17 +321,14 @@ func (ch *columnChange) appendTo(r *storedRow) (any, error) {
 	return v, nil
 }
 
-// compareType is the type ch's column is compared as: a column written
-// whole as its path declares, a merged or member-written one as a
-// document, an appended one as an array.
+// compareType is the type ch's column is compared, and stored, as: a
+// merged or member-written one as a document, and one written whole or
+// appended to as its path declares.
 func (ch *columnChange) compareType() core.TypeInfo {
 	switch ch.kind {
 	case changeMerge, changeMembers:
 		document := core.TypeInfo{Type: core.FieldTypeJSON}
 		return document
-	case changeAppend:
-		array := core.TypeInfo{Type: core.FieldTypeArray}
-		return array
 	}
 	compareType := pathType(ch.schema)
 	return compareType
@@ -340,7 +341,7 @@ func storedEqual(t core.TypeInfo, a, b any) (bool, error) {
 		ok := a == nil && b == nil
 		return ok, nil
 	}
-	kind, byForm := canonical.KindOf(t)
+	kind, byForm := canonical.StoredKind(t)
 	if byForm && (kind == canonical.Document || kind.IsArray()) {
 		x, err := canonical.Text(kind, a)
 		if err != nil {

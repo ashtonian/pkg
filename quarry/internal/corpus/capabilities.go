@@ -115,6 +115,8 @@ const (
 	RelationWrites  Capability = "Relation membership changes"
 	Batches         Capability = "Batches (`Resource.UpdateBatch`)"
 	SkipUnchanged   Capability = "Skipping unchanged rows (`quarry.SkipUnchanged`)"
+	Judges          Capability = "Rows judged before they are written (`quarry.Judge`)"
+	Findings        Capability = "Broken constraints left to the judge (`quarry.WithPatchFindings`)"
 	Stamps          Capability = "Stamps (`quarry.Stamp`)"
 	DatabaseStamps  Capability = "Stamps the database evaluates (`quarry.StampSQL`)"
 	Counters        Capability = "Counters (`quarry.Increment`)"
@@ -276,6 +278,8 @@ func capabilityTables() []capabilityTable {
 			{capability: RelationWrites},
 			{capability: Batches},
 			{capability: SkipUnchanged},
+			{capability: Judges},
+			{capability: Findings},
 			{capability: Stamps},
 			{capability: DatabaseStamps},
 			{capability: Counters},

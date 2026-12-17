@@ -3,13 +3,17 @@
 package quarrysql_test
 
 import (
+	"fmt"
 	"strconv"
 	"testing"
+
+	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
+	"github.com/ashtonian/pkg/quarry/patch"
 	"github.com/ashtonian/pkg/quarry/quarrysql"
 )
 
@@ -55,6 +59,80 @@ func BenchmarkStages(b *testing.B) {
 		ended := counter.Ended()
 		if ended == 0 {
 			b.Fatal("no stage was observed")
+		}
+	})
+}
+
+// benchDocument is a row of bench_documents: a document of ten members,
+// about 250 bytes.
+type benchDocument struct {
+	ID    int64          `json:"id"    db:"id"    quarry:"filter"`
+	Attrs map[string]any `json:"attrs" db:"attrs" quarry:"patch"`
+}
+
+// BenchmarkWriteDocuments writes a document in each of 4,096 rows of an
+// in-memory database: the merge's UPDATE alone, the update that reads the
+// rows back, the same skipping unchanged rows where each changes and where
+// none does, and the rows' create.
+func BenchmarkWriteDocuments(b *testing.B) {
+	const rows = 4096
+	db := quarrysql.MemoryDB(b)
+	dbtest.Exec(b, db, `CREATE TABLE bench_documents (id INTEGER PRIMARY KEY, attrs TEXT)`)
+	p, err := quarrysql.New(b.Context(), db)
+	require.NoError(b, err)
+	r := quarry.MustNew[benchDocument](p, "bench_documents", quarry.ClientKeys(), quarry.WriteLimits(quarry.Limits{MaxRows: rows}))
+	creates := make([]*quarry.CreateRequest, rows)
+	for i := range creates {
+		body := fmt.Sprintf(`{"id":%d,"attrs":{"color":"blue","count":%d,"dims":{"w":10,"h":2.5,"d":4},"label":"item %d","maker":"acme works","notes":"a line of text about the item","price":19.95,"stock":true,"tags":["a","b","c"],"tier":3}}`, i+1, i, i)
+		creates[i], err = r.ParseCreate([]byte(body))
+		require.NoError(b, err)
+	}
+	create := func(b *testing.B) {
+		b.Helper()
+		_, err := r.Create(b.Context(), creates, quarry.Scope{})
+		require.NoError(b, err)
+	}
+	merges := make([]*patch.ParsedPatch, 2)
+	for i := range merges {
+		merges[i], err = r.ParseMergePatch(fmt.Appendf(nil, `{"attrs":{"count":%d,"tier":%d}}`, -1-i, 4+i))
+		require.NoError(b, err)
+	}
+	all, err := r.ParseFilter(`{"id":{"$gte":0}}`)
+	require.NoError(b, err)
+	create(b)
+
+	b.Run("merge statement", func(b *testing.B) {
+		for i := 0; b.Loop(); i++ {
+			set, err := patch.BuildPatchSQL(merges[i%2], filter.SQLiteDialect{})
+			require.NoError(b, err)
+			_, err = db.ExecContext(b.Context(), "UPDATE bench_documents SET "+set.SetClause, set.Args...)
+			require.NoError(b, err)
+		}
+	})
+	for _, bench := range []struct {
+		name   string
+		merges []*patch.ParsedPatch
+		opts   []quarry.UpdateOption
+	}{
+		{"merge", merges, nil},
+		{"merge skipping unchanged, changed", merges, []quarry.UpdateOption{quarry.SkipUnchanged()}},
+		{"merge skipping unchanged, unchanged", merges[1:], []quarry.UpdateOption{quarry.SkipUnchanged()}},
+	} {
+		b.Run(bench.name, func(b *testing.B) {
+			_, err := r.Update(b.Context(), merges[1], quarry.ByFilter(all), quarry.Scope{})
+			require.NoError(b, err)
+			for i := 0; b.Loop(); i++ {
+				_, err := r.Update(b.Context(), bench.merges[i%len(bench.merges)], quarry.ByFilter(all), quarry.Scope{}, bench.opts...)
+				require.NoError(b, err)
+			}
+		})
+	}
+	b.Run("create", func(b *testing.B) {
+		for b.Loop() {
+			b.StopTimer()
+			dbtest.Exec(b, db, `DELETE FROM bench_documents`)
+			b.StartTimer()
+			create(b)
 		}
 	})
 }

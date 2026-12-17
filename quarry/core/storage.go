@@ -58,9 +58,10 @@ func StoredInteger(v any) error {
 
 // StorageValue is v, a Go value of a column of type t, as a row stores it:
 // the one form every value a row holds is written in. SQLite's dialect
-// binds it (filter.SQLiteDialect.MarshalValue), and a provider that holds
-// rows itself stores it. It is a driver.Value: nil, int64, float64, bool,
-// []byte, string or time.Time.
+// binds it (filter.SQLiteDialect.MarshalValue), a document or an array in
+// the one text of its value, and a provider that holds rows itself stores
+// it. It is a driver.Value: nil, int64, float64, bool, []byte, string or
+// time.Time.
 //
 //   - nil and a nil pointer are SQL NULL, as a driver writes them.
 //   - A date and a timestamp are their canonical text (StoredScalar): a

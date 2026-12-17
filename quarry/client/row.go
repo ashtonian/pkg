@@ -87,7 +87,8 @@ type rowMembers struct {
 
 // UnmarshalJSON decodes data, one JSON object, into the row's own members
 // and Item, which receives the object without them, its members in the
-// order sent. It leaves ETag as it was, and a JSON null leaves r as it is.
+// order sent, a number an any receives as the digits sent (Unmarshal). It
+// leaves ETag as it was, and a JSON null leaves r as it is.
 func (r *Row[T]) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	if string(trimmed) == "null" {
@@ -98,7 +99,7 @@ func (r *Row[T]) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	var item T
-	err = json.Unmarshal(object, &item)
+	err = Unmarshal(object, &item)
 	if err != nil {
 		return err
 	}

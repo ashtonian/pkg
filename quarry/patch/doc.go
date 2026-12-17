@@ -31,6 +31,12 @@
 //
 //	parsed, err := patch.ParseMergePatch(body, schema, nil)
 //
+// Both refuse a patch at the first declared constraint it breaks. Under
+// [WithFindings] they keep the broken constraints as [ParsedPatch.Findings]
+// instead, for an application that judges the row the patch would leave;
+// everything that writes or applies such a patch is [ErrUnjudged] until it
+// is told the findings were judged ([WithFindingsJudged]).
+//
 // # SQL Generation
 //
 // [BuildPatchSQL] converts a [ParsedPatch] into a parameterized SQL SET clause,

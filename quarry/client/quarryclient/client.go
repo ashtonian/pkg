@@ -81,9 +81,11 @@ func NewClient[T, C, P any](api *API, path string, opts ...ClientOption) (*Clien
 }
 
 // List is one page of the list p describes: a GET of the collection with p
-// as its query, or, when that URL is longer than Config.MaxURLLength, a POST
-// of p as the list body (client.ListParams.Body) to {collection}/query. p's
-// error (client.ListParams.Values) fails the call before anything is sent.
+// as its query, or, when that URL is longer than Config.MaxURLLength, p as
+// the list body (client.ListParams.Body) by Config.ListBodyMethod: a POST to
+// {collection}/query, or a QUERY of the collection. Each answers the same
+// page, and a cursor from one continues on another. p's error
+// (client.ListParams.Values) fails the call before anything is sent.
 func (c *Client[T, C, P]) List(ctx context.Context, p client.ListParams[T]) (client.Page[T], error) {
 	page, err := c.ListInto[T](ctx, p)
 	return page, err
@@ -114,10 +116,10 @@ func (c *Client[T, C, P]) list[U any](ctx context.Context, p client.ListParams[T
 }
 
 // listRequest is the request that lists p: a GET of the collection with p
-// as its query, or a POST of p's body to {collection}/query when that URL
-// is longer than Config.MaxURLLength. The POST reads as the GET does, so
-// it is declared safe to replay, which httpx's RetryTransport otherwise
-// refuses a POST.
+// as its query, or p's body by Config.ListBodyMethod when that URL is longer
+// than Config.MaxURLLength. The POST reads as the GET does, so it is declared
+// safe to replay, which httpx's RetryTransport otherwise refuses a POST; a
+// QUERY is safe by its method.
 func (c *Client[T, C, P]) listRequest(p client.ListParams[T]) (request, error) {
 	q, err := p.Values()
 	if err != nil {
@@ -132,7 +134,12 @@ func (c *Client[T, C, P]) listRequest(p client.ListParams[T]) (request, error) {
 	if err != nil {
 		return request{}, err
 	}
-	r = request{method: http.MethodPost, url: joinURL(c.url, "query"), body: body, contentType: jsonMediaType, replaySafe: true}
+	r = request{method: c.api.listBodyMethod, url: c.url, body: body, contentType: jsonMediaType}
+	if r.method == http.MethodPost {
+		// POST {collection} is the create route.
+		r.url = joinURL(c.url, "query")
+		r.replaySafe = true
+	}
 	return r, nil
 }
 
@@ -192,8 +199,7 @@ type FacetParams[T any] struct {
 
 // Facets is the counts p asks for: the list of p for no rows
 // (client.ListParams.NoRows), which the server answers with the facets
-// alone. It is sent as List sends a list, a GET or, past
-// Config.MaxURLLength, a POST to {collection}/query.
+// alone. It is sent as List sends a list.
 func (c *Client[T, C, P]) Facets(ctx context.Context, p FacetParams[T]) (client.FacetsAnswer, error) {
 	params := client.ListParams[T]{Filter: p.Filter, Search: p.Search, IncludeDeleted: p.IncludeDeleted, Facets: p.Facets, NoRows: true}
 	r, err := c.listRequest(params)

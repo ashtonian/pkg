@@ -6,6 +6,7 @@ package main
 // routes on every backend: what a generated Go SDK sends and reads.
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"testing"
@@ -91,7 +92,7 @@ func TestClient_ConfigLoadsThroughPkgConfig(t *testing.T) {
 	srv := sqliteBackend().server(t)
 	cfg, err := config.Decode[quarryclient.Config](t.Context(), map[string]any{"base_url": srv.URL + "/api", "max_url_length": 2048})
 	require.NoError(t, err)
-	assert.Equal(t, quarryclient.Config{BaseURL: srv.URL + "/api", MaxURLLength: 2048, MaxResponseBytes: 10 << 20}, *cfg)
+	assert.Equal(t, quarryclient.Config{BaseURL: srv.URL + "/api", MaxURLLength: 2048, ListBodyMethod: http.MethodPost, MaxResponseBytes: 10 << 20}, *cfg)
 	api, err := quarryclient.NewAPI(*cfg, srv.httpClient())
 	require.NoError(t, err)
 	products, err := quarryclient.NewClient[Product, newProduct, productPatch](api, "products")
@@ -106,18 +107,33 @@ func TestClient_ConfigLoadsThroughPkgConfig(t *testing.T) {
 	_, err = config.Decode[quarryclient.Config](t.Context(), map[string]any{"base_url": "http://127.0.0.1", "max_url_length": -1})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "max_url_length")
+	_, err = config.Decode[quarryclient.Config](t.Context(), map[string]any{"base_url": "http://127.0.0.1", "list_body_method": "PUT"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "list_body_method")
 }
 
-// A walk follows the server's cursors to the last page, as a GET query or,
-// past the URL bound, as POST bodies.
-func TestClient_WalksThePagesOnEitherTransport(t *testing.T) {
+// listTransports are the configurations that send a list by GET, and its
+// body by POST and by QUERY.
+func listTransports() map[string]quarryclient.Config {
+	transports := map[string]quarryclient.Config{
+		"GET":   {},
+		"POST":  {MaxURLLength: 1},
+		"QUERY": {MaxURLLength: 1, ListBodyMethod: "QUERY"},
+	}
+	return transports
+}
+
+// A walk follows the server's cursors to the last page on each transport,
+// and the cursor of one transport's page continues the walk on every other.
+func TestClient_WalksThePagesOnEachTransport(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
 		srv := b.server(t)
 		f := productCatalog()
 		params := client.ListParams[Product]{Filter: f.Category.Eq("books"), Sort: client.Sort[Product]{f.Price.Desc()}, PageSize: 2, IncludeTotal: client.TotalExact}
-		for _, bound := range []int{0, 1} {
+		for method, cfg := range listTransports() {
+			products := productsAt(t, srv, cfg)
 			var names []string
-			for page, err := range productsAt(t, srv, quarryclient.Config{MaxURLLength: bound}).Pages(t.Context(), params) {
+			for page, err := range products.Pages(t.Context(), params) {
 				require.NoError(t, err)
 				require.NotNil(t, page.PageInfo.TotalCount)
 				assert.Equal(t, int64(3), *page.PageInfo.TotalCount)
@@ -125,14 +141,27 @@ func TestClient_WalksThePagesOnEitherTransport(t *testing.T) {
 					names = append(names, p.Name)
 				}
 			}
-			assert.Equal(t, []string{"Go Programming", "Clean Code", "Design Patterns"}, names, "max URL length %d", bound)
+			assert.Equal(t, []string{"Go Programming", "Clean Code", "Design Patterns"}, names, method)
+
+			first, err := products.List(t.Context(), params)
+			require.NoError(t, err)
+			next := params
+			next.Cursor = first.PageInfo.EndCursor
+			for other, cfg := range listTransports() {
+				second, err := productsAt(t, srv, cfg).List(t.Context(), next)
+				require.NoError(t, err)
+				require.Len(t, second.Items, 1)
+				assert.Equal(t, "Design Patterns", second.Items[0].Name, "a %s page's cursor, continued by %s", method, other)
+				assert.False(t, second.PageInfo.HasNextPage)
+			}
 		}
 	})
 }
 
 func TestClient_CountsFacets(t *testing.T) {
 	eachBackend(t, func(t *testing.T, b backend) {
-		products := productsAt(t, b.server(t), quarryclient.Config{})
+		srv := b.server(t)
+		products := productsAt(t, srv, quarryclient.Config{})
 		f := productCatalog()
 		counts, err := products.Facets(t.Context(), quarryclient.FacetParams[Product]{Facets: []string{"category"}, Filter: f.Price.Lte(50)})
 		require.NoError(t, err)
@@ -141,6 +170,12 @@ func TestClient_CountsFacets(t *testing.T) {
 		page, err := products.List(t.Context(), client.ListParams[Product]{Filter: f.Price.Lte(50), Facets: []string{"category"}, PageSize: 1})
 		require.NoError(t, err)
 		assert.Equal(t, counts.Facets, page.Facets, "a page carries the counts of the whole matched population")
+
+		for method, cfg := range listTransports() {
+			same, err := productsAt(t, srv, cfg).Facets(t.Context(), quarryclient.FacetParams[Product]{Facets: []string{"category"}, Filter: f.Price.Lte(50)})
+			require.NoError(t, err)
+			assert.Equal(t, counts, same, method)
+		}
 	})
 }
 
@@ -273,6 +308,37 @@ func TestClient_ReadsAndWritesRows(t *testing.T) {
 		require.Len(t, back.Updated, 1)
 		assert.Nil(t, back.Updated[0].DeletedAt)
 		assert.InDelta(t, 32.0, back.Updated[0].Price, 0, "the row comes back as the delete left it")
+	})
+}
+
+// A row read through the client, changed and sent back whole keeps the
+// numbers of its labels, which the replace writes as they were.
+func TestClient_AReplaceKeepsALabelsDigits(t *testing.T) {
+	eachBackend(t, func(t *testing.T, b backend) {
+		ctx := t.Context()
+		products := productsAt(t, b.server(t), quarryclient.Config{})
+		key := quarryclient.Key{"p02"}
+		labels := map[string]any{"brand": "zephyr", "serial": json.Number("9007199254740993"), "ratio": json.Number("0.1234567890123456789")}
+
+		patched, err := products.Patch(ctx, key, productPatch{Labels: client.Set(labels)})
+		require.NoError(t, err)
+		require.Len(t, patched.Updated, 1)
+		assert.Equal(t, labels, patched.Updated[0].Labels)
+
+		row, err := products.Get(ctx, key, client.GetParams{})
+		require.NoError(t, err)
+		changed := row.Item
+		changed.Price = 32
+		_, err = products.Replace(ctx, key, changed, quarryclient.IfMatch(row.ETag))
+		require.NoError(t, err)
+
+		var stored struct {
+			Labels json.RawMessage `json:"labels"`
+		}
+		err = products.Do(ctx, http.MethodGet, key, quarryclient.Call{}, &stored)
+		require.NoError(t, err)
+		assert.Contains(t, string(stored.Labels), "9007199254740993")
+		assert.Contains(t, string(stored.Labels), "0.1234567890123456789")
 	})
 }
 

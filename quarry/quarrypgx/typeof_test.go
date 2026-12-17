@@ -26,7 +26,7 @@ func TestTypeOf_PgtypeWrappers(t *testing.T) {
 		{"pgtype.Text", reflect.TypeFor[pgtype.Text](), core.TypeInfo{Type: core.FieldTypeString}, core.TypeInfo{Type: core.FieldTypeObject}},
 		{"pgtype.Bool", reflect.TypeFor[pgtype.Bool](), core.TypeInfo{Type: core.FieldTypeBool}, core.TypeInfo{Type: core.FieldTypeObject}},
 		// More than a value and its flag: no one value.
-		{"pgtype.Timestamptz", reflect.TypeFor[pgtype.Timestamptz](), core.TypeInfo{Type: core.FieldTypeObject}, core.TypeInfo{Type: core.FieldTypeObject}},
+		{"pgtype.Timestamptz", reflect.TypeFor[pgtype.Timestamptz](), core.TypeInfo{Type: core.FieldTypeObject, Valuer: true}, core.TypeInfo{Type: core.FieldTypeObject}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

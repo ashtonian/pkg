@@ -20,6 +20,37 @@ var ErrCommitUnknown = errors.New("commit outcome unknown")
 // (quarry.ErrSerialization).
 var ErrSerialization = errors.New("transaction aborted to keep transactions serializable")
 
+// Refusal is an application's judgment of a write's rows (quarry.Judge)
+// carried out of the write's transaction: Err as the application returned
+// it, whatever it wraps, so no transport reads a failure of its own in it
+// and runs the write again. The root package returns Err alone.
+type Refusal struct {
+	Err error
+}
+
+func (e *Refusal) Error() string {
+	msg := e.Err.Error()
+	return msg
+}
+
+func (e *Refusal) Unwrap() error { return e.Err }
+
+// Refused reports whether err is, or was joined to, a Refusal.
+func Refused(err error) bool {
+	_, refused := errors.AsType[*Refusal](err)
+	return refused
+}
+
+// Undone is err, the failure a transaction or a savepoint was rolled back
+// for, with the rollback's own failure joined: err itself when it has none.
+func Undone(err, rollback error) error {
+	if rollback == nil {
+		return err
+	}
+	joined := errors.Join(err, rollback)
+	return joined
+}
+
 // ErrSnapshotIsolation is a one-snapshot list in a transaction that takes
 // a snapshot per statement (quarry.ErrSnapshotIsolation).
 var ErrSnapshotIsolation = errors.New("the transaction takes a snapshot per statement, not one for the list")

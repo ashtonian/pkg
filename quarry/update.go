@@ -322,8 +322,13 @@ func (p *UpdatePlan) Reread(owners []Key) (*Statement, error) {
 // the resource's tables.
 func (a *resourceAPI) BuildUpdate(p patch.Input, target Target, s Scope, opts ...UpdateOption) (*UpdatePlan, error) {
 	r := a.core
+	cfg := newUpdateConfig(opts)
+	err := cfg.unjudged(r.table, "BuildUpdate")
+	if err != nil {
+		return nil, err
+	}
 	now := r.cfg.Now()
-	req, err := r.composeUpdate(p, target, s, opts, now)
+	req, err := r.composeUpdate(p, target, s, cfg, now)
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +365,7 @@ func (r *resourceCore) updatePlan(compiled *sqlplan.Update, req backend.UpdateRe
 // runs it: the target's keys as the key columns hold them, the WHERE's
 // filter (updateFilter), the scope its relations are reached under, the
 // options, and the catalog its statements are typed by (composeList).
-func (r *resourceCore) composeUpdate(body patch.Input, target Target, s Scope, opts []UpdateOption, now time.Time) (backend.UpdateRequest, error) {
+func (r *resourceCore) composeUpdate(body patch.Input, target Target, s Scope, cfg updateConfig, now time.Time) (backend.UpdateRequest, error) {
 	p, err := patch.Prepare(body, r.patchSchema, r.cfg)
 	if err != nil {
 		return backend.UpdateRequest{}, err
@@ -369,7 +374,6 @@ func (r *resourceCore) composeUpdate(body patch.Input, target Target, s Scope, o
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	cfg := newUpdateConfig(opts)
 	limits, err := r.writeTarget(target, cfg.limits)
 	if err != nil {
 		return backend.UpdateRequest{}, err
@@ -392,6 +396,7 @@ func (r *resourceCore) composeUpdate(body patch.Input, target Target, s Scope, o
 		return backend.UpdateRequest{}, err
 	}
 	req.MaxPairs = limits.MaxPairs
+	req.Judged = len(cfg.judges) > 0
 	return req, nil
 }
 
@@ -645,8 +650,14 @@ func newUpdateConfig(opts []UpdateOption) updateConfig {
 
 // updateOptions are cfg's options as an update at now carries them: the
 // declared lifecycle columns' stamp and increment beside the call's, each
-// column checked against the resource.
+// column checked against the resource, and each judge against its rows.
 func (r *resourceCore) updateOptions(cfg updateConfig, now time.Time) (backend.UpdateOptions, error) {
+	for _, j := range cfg.judges {
+		err := j.check(r)
+		if err != nil {
+			return backend.UpdateOptions{}, err
+		}
+	}
 	stamps, err := r.stamps(cfg.stamps, now)
 	if err != nil {
 		return backend.UpdateOptions{}, err
@@ -659,7 +670,7 @@ func (r *resourceCore) updateOptions(cfg updateConfig, now time.Time) (backend.U
 	if version != "" {
 		increments = slices.Insert(increments, 0, version)
 	}
-	options := backend.UpdateOptions{SkipUnchanged: cfg.skipUnchanged, Stamps: stamps, Increments: increments}
+	options := backend.UpdateOptions{SkipUnchanged: cfg.skipUnchanged, Stamps: stamps, Increments: increments, FindingsJudged: len(cfg.judges) > 0}
 	return options, nil
 }
 
@@ -724,7 +735,12 @@ func (kc keyColumns) checkTargets(want, keys []Key) error {
 // the plan.
 func (a *resourceAPI) BuildUpdateBatch(rows []RowUpdate, scope Scope, opts ...UpdateOption) (*UpdateBatchPlan, error) {
 	r := a.core
-	req, err := r.composeBatch(rows, scope, opts)
+	cfg := newUpdateConfig(opts)
+	err := cfg.unjudged(r.table, "BuildUpdateBatch")
+	if err != nil {
+		return nil, err
+	}
+	req, err := r.composeBatch(rows, scope, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -745,8 +761,7 @@ func (a *resourceAPI) BuildUpdateBatch(rows []RowUpdate, scope Scope, opts ...Up
 // rows in key order, each row's filter, the floor and policy ANDed with its
 // own policy and its key, and the catalog its statements are typed by
 // (composeList).
-func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, opts []UpdateOption) (backend.UpdateBatchRequest, error) {
-	cfg := newUpdateConfig(opts)
+func (r *resourceCore) composeBatch(rows []RowUpdate, scope Scope, cfg updateConfig) (backend.UpdateBatchRequest, error) {
 	limits, err := r.limits(cfg.limits)
 	if err != nil {
 		return backend.UpdateBatchRequest{}, err

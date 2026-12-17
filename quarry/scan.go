@@ -10,9 +10,9 @@ import (
 	"database/sql"
 
 	"github.com/ashtonian/pkg/gowalker"
-	"github.com/ashtonian/pkg/jsonvalue"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/exactjson"
 	"github.com/ashtonian/pkg/quarry/internal/jsonkeys"
 )
 
@@ -72,6 +72,9 @@ type rowColumn struct {
 	// holder is the column's index among a scan's holders of its rule's
 	// kind: documents for decodeJSON, timestamp texts for decodeTimestamp.
 	holder int
+	// decoder decodes a decodeJSON column's documents, compiled for the
+	// field's type.
+	decoder exactjson.Decoder
 	// keys validates the member spelling of a decodeJSON column's
 	// documents, compiled for the field's type.
 	keys jsonkeys.Validator
@@ -112,7 +115,8 @@ func ScanJSON(columns ...string) ScanOption {
 var scannerType = reflect.TypeFor[sql.Scanner]()
 
 // RowScanner builds the scanner for rows of a statement over Columns. A
-// ScanJSON column the resource does not read is an error.
+// number an any receives in a JSON document is a json.Number of the stored
+// digits. A ScanJSON column the resource does not read is an error.
 func (r *Resource[T]) RowScanner(opts ...ScanOption) (*RowScanner[T], error) {
 	rules, err := r.core.rowRules(opts...)
 	if err != nil {
@@ -196,6 +200,7 @@ func (r *resourceCore) rowRulesOver(columns []string, opts ...ScanOption) (rowRu
 		case decodeJSON:
 			c.holder = rules.documents
 			rules.documents++
+			c.decoder = exactjson.For(f.Type())
 			c.keys, err = jsonkeys.ValidatorFor(f.Type())
 			if err != nil {
 				err = fmt.Errorf("column %s: %w", name, err)
@@ -473,14 +478,14 @@ func hold[S string | []byte](h *heldDocument, text S) {
 }
 
 // decode decodes the held document into the row's field: NULL leaves it
-// zero; a document decodes in place (jsonvalue.UnmarshalPresent of a zero
-// value), to be present and spelled as encoding/json writes the field's
-// type, or the row fails.
+// zero; a document decodes in place, keeping the digits of a number in an
+// any (exactjson), to be present and spelled as encoding/json writes the
+// field's type, or the row fails.
 func (h *heldDocument) decode() error {
 	if h.null {
 		return nil
 	}
-	err := jsonvalue.UnmarshalPresent(h.text, h.target.Addr().Interface())
+	err := h.column.decoder.UnmarshalPresent(h.text, h.target.Addr().Interface())
 	if err != nil {
 		return err
 	}

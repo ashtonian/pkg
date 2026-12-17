@@ -32,9 +32,10 @@
 // distance that is not positive, a relative time finer than a second).
 //
 // The routes are those quarry/exchange builds (exchange.Routes): a list is a
-// GET of the collection's path or a POST of its "/query", its facets a list
-// with page_size=0, a create a POST of the collection's path, and a get,
-// replace, patch or delete a GET, PUT, PATCH or DELETE of the item's path
+// GET of the collection's path, or its body in a QUERY of that path or a
+// POST of its "/query", its facets a list with page_size=0, a create a POST
+// of the collection's path, and a get, replace, patch or delete a GET, PUT,
+// PATCH or DELETE of the item's path
 // (the collection's, a slash and ItemPath). A refused request's answer,
 // quarry's error body or an RFC 9457 problem document, reads with
 // DecodeErrorResponse:
@@ -49,4 +50,7 @@
 //		})
 //	}
 //	err := json.Unmarshal(body, &page)
+//
+// A number an any receives, in a map[string]any of the row, is a json.Number
+// of the digits sent. Unmarshal decodes a value of any other type so.
 package client

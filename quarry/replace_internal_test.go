@@ -54,7 +54,7 @@ func TestSameStoredValue_ComparesAsTheColumnDoes(t *testing.T) {
 		{"another instant", typeOf(time.Time{}), `"2026-11-20T09:00:00Z"`, `"2026-11-20T09:00:01Z"`, false},
 		{"a timestamp that is none", typeOf(time.Time{}), `"2026-11-20T09:00:00Z"`, `"yesterday"`, false},
 		{"a document with its members in another order", typeOf(map[string]any{}), `{"a":1,"b":[true,null]}`, `{ "b": [true, null], "a": 1 }`, true},
-		{"a document with a number at another scale", typeOf(map[string]any{}), `{"a":1}`, `{"a":1.0}`, false},
+		{"a document with a number at another scale", typeOf(map[string]any{}), `{"a":1}`, `{"a":1.0}`, true},
 		{"another document", typeOf(map[string]any{}), `{"a":1}`, `{"a":2}`, false},
 		{"an array of UUIDs in upper case", typeOf([]uuid.UUID{}), `["0b5d0c4e-1a2b-4c3d-8e9f-0a1b2c3d4e5f"]`, `["0B5D0C4E-1A2B-4C3D-8E9F-0A1B2C3D4E5F"]`, true},
 		{"an array in another order", typeOf([]string{}), `["a","b"]`, `["b","a"]`, false},

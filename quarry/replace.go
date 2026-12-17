@@ -324,19 +324,24 @@ func (r *resourceCore) replace(ctx context.Context, req *ReplaceRequest, key Key
 	if err != nil {
 		return rowsUpdate{}, err
 	}
-	update, err := r.composeReplaceUpdate(ctx, req, key, s, opts)
+	cfg := newUpdateConfig(opts)
+	update, err := r.composeReplaceUpdate(ctx, req, key, s, cfg)
 	if err != nil {
 		return rowsUpdate{}, err
 	}
 	sink := &updateSink{r: r, keys: 1}
-	if update.Judged {
-		sink.judge = func(targets rowSlice) error {
-			judged := r.judgeHeld(req.held, targets)
-			return judged
+	judge := r.judging(ctx, cfg, update.Options, onePatch(update.Patch))
+	sink.judge = func(targets rowSlice) error {
+		heldErr := r.judgeHeld(req.held, targets)
+		if heldErr != nil || judge == nil {
+			return heldErr
 		}
+		judged := judge(targets)
+		return judged
 	}
 	err = r.exec.Update(ctx, update, sink)
 	if err != nil {
+		err = refusedBy(err)
 		return rowsUpdate{}, err
 	}
 	replaced := sink.result()
@@ -402,7 +407,12 @@ func (r *Resource[T]) BuildReplace(ctx context.Context, req *ReplaceRequest, key
 
 // buildReplace is the update BuildReplace's plan runs.
 func (r *resourceCore) buildReplace(ctx context.Context, req *ReplaceRequest, key Key, s Scope, opts []UpdateOption) (*UpdatePlan, error) {
-	update, err := r.composeReplaceUpdate(ctx, req, key, s, opts)
+	cfg := newUpdateConfig(opts)
+	err := cfg.unjudged(r.table, "BuildReplace")
+	if err != nil {
+		return nil, err
+	}
+	update, err := r.composeReplaceUpdate(ctx, req, key, s, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -419,18 +429,18 @@ func (r *resourceCore) buildReplace(ctx context.Context, req *ReplaceRequest, ke
 // OperationReplace, and judged (backend.UpdateRequest.Judged) when the
 // body named members the replace does not write. The DefaultFuncs of the
 // members it resets read the instant the update stamps from (WriteTime).
-func (r *resourceCore) composeReplaceUpdate(ctx context.Context, req *ReplaceRequest, key Key, s Scope, opts []UpdateOption) (backend.UpdateRequest, error) {
+func (r *resourceCore) composeReplaceUpdate(ctx context.Context, req *ReplaceRequest, key Key, s Scope, cfg updateConfig) (backend.UpdateRequest, error) {
 	now := r.cfg.Now()
 	parsed, err := r.composeReplace(withWriteTime(ctx, now), req)
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
-	update, err := r.composeUpdate(parsed, ByKey(key), s, opts, now)
+	update, err := r.composeUpdate(parsed, ByKey(key), s, cfg, now)
 	if err != nil {
 		return backend.UpdateRequest{}, err
 	}
 	update.Operation = OperationReplace
-	update.Judged = len(req.held) > 0
+	update.Judged = update.Judged || len(req.held) > 0
 	return update, nil
 }
 

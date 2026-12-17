@@ -53,7 +53,8 @@ type stampedColumn struct {
 // ComposePatch composes p for any store, with the options that decide what
 // the update writes beyond the patch: WithSetTimestamp, WithSetNull,
 // WithAutoTimestamp, WithAutoTimestampAt, WithMonotonicTimestamp,
-// WithAutoTimestampSQL, WithIncrement and WithTimeFunc. The rendering
+// WithAutoTimestampSQL, WithIncrement and WithTimeFunc, and with
+// WithFindingsJudged, which admits a patch with findings. The rendering
 // options, WithStartParam, WithTable and WithChangePredicate, are SQL's:
 // pass them to ComposedPatch.SQL. It refuses what BuildPatchSQL refuses,
 // with the same errors: test (E2068), move and copy, an array element
@@ -61,7 +62,8 @@ type stampedColumn struct {
 // an array index where the document's type does not make its parent an
 // object, array_append below a field or on a document (E2070), a member
 // operation the patch's own operations make fail (E2077), a relation verb
-// a relation does not take, and a patch no parser produced (ErrUnparsed).
+// a relation does not take, a patch no parser produced (ErrUnparsed), and
+// one with findings nothing judged (ErrUnjudged).
 func ComposePatch(p *ParsedPatch, opts ...PatchSQLOption) (*ComposedPatch, error) {
 	cfg := newPatchSQLConfig(opts)
 	if cfg.startParam != 0 || cfg.table != "" || cfg.changePredicate {
@@ -220,6 +222,12 @@ func compose(p *ParsedPatch, cfg *patchSQLConfig) (*ComposedPatch, error) {
 	err = checkParsed(p)
 	if err != nil {
 		return nil, err
+	}
+	if !cfg.findingsJudged {
+		err = checkJudged(p)
+		if err != nil {
+			return nil, err
+		}
 	}
 	c := &ComposedPatch{sets: slices.Clone(cfg.sets)}
 	var (
@@ -429,6 +437,7 @@ func pathType(schema *PathSchema) core.TypeInfo {
 		t.Elem = declared.Elem
 	}
 	t.NumberKind = declared.NumberKind
+	t.Valuer = declared.Valuer
 	return t
 }
 

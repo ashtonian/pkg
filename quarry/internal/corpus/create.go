@@ -1025,7 +1025,7 @@ func createStoresValuesAsAnUpdateDoes(t *testing.T, engine Engine) {
 		ctx := t.Context()
 		const members = `"attrs":{"env":"prod","n":2},"dims":{"w":3,"unit":"cm"},"raw":{"k":[1,2]},"tags":["x","y"],"scores":[1,2],"seen":["2026-11-20T09:00:00Z"]`
 		want := createdDoc{
-			ID: "a", Attrs: map[string]any{"env": "prod", "n": float64(2)}, Dims: &createdDims{W: 3, Unit: "cm"},
+			ID: "a", Attrs: map[string]any{"env": "prod", "n": json.Number("2")}, Dims: &createdDims{W: 3, Unit: "cm"},
 			Raw: json.RawMessage(`{"k":[1,2]}`), Tags: []string{"x", "y"}, Scores: []int64{1, 2}, Seen: []time.Time{createClock},
 		}
 

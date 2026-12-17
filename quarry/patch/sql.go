@@ -132,6 +132,7 @@ type patchSQLConfig struct {
 	increments      []string
 	timeFunc        func() time.Time
 	changePredicate bool
+	findingsJudged  bool
 }
 
 // stampOption is a column a stamp option stamps: with at when fixed
@@ -173,6 +174,14 @@ func (s setOption) stored() any {
 	}
 	stored := core.FormatTimestamp(s.at)
 	return stored
+}
+
+// WithFindingsJudged composes a patch with findings (WithFindings), which
+// is otherwise ErrUnjudged: whoever writes it has judged the constraints it
+// breaks against the row it leaves.
+func WithFindingsJudged() PatchSQLOption {
+	patchSQLOption := func(c *patchSQLConfig) { c.findingsJudged = true }
+	return patchSQLOption
 }
 
 // WithStartParam offsets the SET clause's placeholders by n: the first is
@@ -351,7 +360,7 @@ func BuildPatchSQL(patch *ParsedPatch, dialect filter.Dialect, opts ...PatchSQLO
 // ComposePatch's, and SQL refuses them.
 func (c *ComposedPatch) SQL(dialect filter.Dialect, opts ...PatchSQLOption) (*PatchSQLResult, error) {
 	cfg := newPatchSQLConfig(opts)
-	if len(cfg.sets) > 0 || len(cfg.stamps) > 0 || len(cfg.increments) > 0 || cfg.timeFunc != nil {
+	if len(cfg.sets) > 0 || len(cfg.stamps) > 0 || len(cfg.increments) > 0 || cfg.timeFunc != nil || cfg.findingsJudged {
 		err := errors.New("patch: ComposedPatch.SQL takes no composition option; pass WithAutoTimestamp, WithAutoTimestampSQL, WithIncrement and WithTimeFunc to ComposePatch")
 		return nil, err
 	}
@@ -376,7 +385,11 @@ func (c *ComposedPatch) render(d sqlwrite.Dialect, cfg *patchSQLConfig) (*PatchS
 		if err != nil {
 			return nil, err
 		}
-		b.assignments = append(b.assignments, ColumnAssignment{Column: ch.column, Expression: write.expr})
+		assigned := write.expr
+		if ch.kind != changeSet {
+			assigned = d.AssignedDocument(write.expr, ch.compareType())
+		}
+		b.assignments = append(b.assignments, ColumnAssignment{Column: ch.column, Expression: assigned})
 		if cfg.changePredicate {
 			changed, err := changedSQL(d, d.QuoteIdent(ch.column), write)
 			if err != nil {
@@ -649,22 +662,24 @@ func (b *setBuilder) assigned(column string, v any) (string, error) {
 	return typed, nil
 }
 
-// columnWrite is what one column's operations fold to: the expression the
-// SET clause assigns, and what the change predicate compares the column
-// with it as.
+// columnWrite is what one column's operations fold to: the expression of
+// its new value, which the SET clause assigns (a document or array written
+// in place through sqlwrite.Dialect.AssignedDocument), and what the change
+// predicate compares the column with it as.
 type columnWrite struct {
 	expr string
 	// schema is the path schema of a column written whole, which it is
 	// compared as (sqlwrite.Dialect.ChangedCondition). members marks a document
-	// whose members are written over the stored one, compared as such
-	// (sqlwrite.Dialect.ChangedDocumentCondition).
+	// whose members are written over the stored one, by a merge or member
+	// operations: quarry's document, whatever type wrote the one stored, and
+	// compared as such (sqlwrite.Dialect.ChangedDocumentCondition).
 	schema  *PathSchema
 	members bool
 }
 
-// columnExpr renders one column's change as the SQL expression the SET
-// clause assigns it: a value bound as its path declares it, or NULL; a
-// merge into, appends to or member writes over the stored column.
+// columnExpr renders one column's change as the SQL expression of its new
+// value: a value bound as its path declares it, or NULL; a merge into,
+// appends to or member writes over the stored column.
 func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 	col := b.dialect.QuoteIdent(ch.column)
 	switch ch.kind {
@@ -675,7 +690,7 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 			err = dialectError(string(op.Op), op.Path, err)
 			return columnWrite{}, err
 		}
-		merged := columnWrite{expr: expr, schema: ch.schema}
+		merged := columnWrite{expr: expr, members: true}
 		return merged, nil
 	case changeAppend:
 		expr := col

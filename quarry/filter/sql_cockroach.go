@@ -859,18 +859,19 @@ func (d CockroachDialect) search(schema *SearchSchema, query string, startIdx in
 // compared by its canonical form (crdbDocumentChanged), and a MAC address,
 // which a STRING column holds as written, by its canonical text
 // (crdbMACText), an array's element by element. The stored comparison goes
-// first, so a row holding the very text written costs no rewrite.
+// first, so a row holding the very text written costs no rewrite. What a type
+// writes itself is neither, and compares as it does on PostgreSQL.
 func (CockroachDialect) ChangedCondition(column, expr string, t core.TypeInfo) (string, error) {
+	if t.WritesItself() {
+		changedCondition := pgStoredChanged(column, expr)
+		return changedCondition, nil
+	}
 	kind, byForm := canonical.KindOf(t)
 	switch {
 	case byForm && kind == canonical.Document:
-		written := expr
-		if crdbPlaceholder(expr) {
-			// CockroachDB types a placeholder by its cast, and a JSONB one
-			// assigns to no STRING column a document may be stored in: read
-			// as the column first, the placeholder takes the column's type.
-			written = "(CASE WHEN false THEN " + column + " ELSE " + expr + " END)"
-		}
+		// A placeholder cast to JSONB is a JSONB one, which assigns to no
+		// STRING column a document may be stored in.
+		written := pgTypedAs(column, expr)
 		changedCondition := crdbDocumentChanged(column, written)
 		return changedCondition, nil
 	case t.Type == core.FieldTypeMACAddr:
@@ -882,13 +883,6 @@ func (CockroachDialect) ChangedCondition(column, expr string, t core.TypeInfo) (
 	}
 	changedCondition, err := pgChangedCondition(column, expr, t)
 	return changedCondition, err
-}
-
-// crdbPlaceholder reports whether expr is a bare placeholder ($n).
-func crdbPlaceholder(expr string) bool {
-	digits, ok := strings.CutPrefix(expr, "$")
-	matched := ok && digits != "" && strings.Trim(digits, "0123456789") == ""
-	return matched
 }
 
 // crdbMACText is text, a MAC address in a spelling core.ParseMACAddr reads
@@ -930,9 +924,9 @@ func crdbNumberScales(doc string) string {
 	return numberScales
 }
 
-// ChangedDocumentCondition compares the column and the JSONB document the
-// member methods built as ChangedCondition compares a document column
-// (crdbDocumentChanged).
+// ChangedDocumentCondition compares the column and the JSONB document a
+// merge or the member methods built as ChangedCondition compares a document
+// column (crdbDocumentChanged).
 func (CockroachDialect) ChangedDocumentCondition(column, doc string) (string, error) {
 	changedDocumentCondition := crdbDocumentChanged(column, doc)
 	return changedDocumentCondition, nil
@@ -944,6 +938,9 @@ func (CockroachDialect) MonotonicStamp(column, bound string, step time.Duration)
 	stamp := pgMonotonicStamp(column, bound, step)
 	return stamp, nil
 }
+
+// AssignedDocument is doc, as PostgresDialect's is.
+func (CockroachDialect) AssignedDocument(doc string, _ core.TypeInfo) string { return doc }
 
 // MergePatch is PostgresDialect.MergePatch: CockroachDB reads the same SQL.
 func (d CockroachDialect) MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error) {

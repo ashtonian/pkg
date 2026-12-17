@@ -78,8 +78,9 @@
 // more than one way by value too:
 //
 //   - parse_canonical(x, kind) is the form two stored values of one value
-//     share — a document as jsonb's text compares it, each number exactly;
-//     an array element by element by each element's value; a decimal,
+//     share, which quarry stores a document or an array in — a document as
+//     jsonb's equality compares it, each number by its value, exactly; an
+//     array element by element by each element's value; a decimal,
 //     UUID, timestamp or value type by its canonical text — NULL for NULL,
 //     x itself where it is a scalar that holds no value of kind, and an
 //     error where it is a document or array that holds no JSON value.

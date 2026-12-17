@@ -173,7 +173,7 @@ func changeCases() []changeCase {
 		{name: "document numbers stored in another form", seedSQL: `UPDATE things SET doc = '{"a":1e2,"b":-0,"c":1.50e1}'`,
 			patch: `[{"op":"replace","path":"/doc","value":{"a":100,"b":0,"c":15.0}}]`},
 		{name: "a document number stored in another form", seedSQL: `UPDATE things SET doc = '{"a":1.0}'`,
-			patch: `[{"op":"replace","path":"/doc","value":{"a":1}}]`, changed: true},
+			patch: `[{"op":"replace","path":"/doc","value":{"a":1}}]`, changed: true, on: map[string]bool{string(SQLite): false}},
 		{name: "another document", seed: `[{"op":"replace","path":"/doc","value":{"a":1}}]`, patch: `[{"op":"replace","path":"/doc","value":{"a":2}}]`, changed: true},
 		{name: "a merge that sets what is there", seed: `[{"op":"replace","path":"/doc","value":{"a":1,"b":{"c":2}}}]`, patch: `{"doc":{"b":{"c":2}}}`},
 		{name: "a merge deleting a missing member", seed: `[{"op":"replace","path":"/doc","value":{"a":1}}]`, patch: `{"doc":{"z":null}}`},

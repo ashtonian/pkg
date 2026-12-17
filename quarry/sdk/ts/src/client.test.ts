@@ -3,6 +3,8 @@
 // shapes rather than to its own types.
 
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 import { type Client, createClient } from "./client.js";
 // ApiError and the problem types come through the package's public entry points.
@@ -82,6 +84,8 @@ describe("listAll", () => {
 
 describe("list", () => {
   const filtered = { filter: { name: { $ne: "echo" } }, sort: [{ field: "name" as const, order: "desc" as const }], pageSize: 2, includeTotal: "exact" as const };
+  const masked = { ...filtered, fields: ["name"] };
+  const expanded = { sort: wire.sort, pageSize: wire.page_size, expand: ["parts"], expandFields: { parts: ["state"] } };
 
   it("reads total_count over GET", async () => {
     const items = client(replay(exchange("list_total")).fetch).resource<WireItem>("wire_items");
@@ -134,28 +138,41 @@ describe("list", () => {
   it("reads a list under a field mask as the members it names", async () => {
     const recorded = exchange<ListResult<WireItem>>("list_masked");
     const items = client(replay(recorded).fetch).resource<WireItem>("wire_items");
-    const res = await items.list({ ...filtered, fields: ["name"] });
+    const res = await items.list(masked);
     expect(res).toEqual(recorded.response.body);
     expect(res.items.map((i) => Object.keys(i))).toEqual(res.items.map(() => ["name"]));
     expect(res.page_info).toEqual(exchange<ListResult<WireItem>>("list_total").response.body.page_info);
   });
 
-  it("reads a list's expanded rows, by GET and by POST, as the server wrote them", async () => {
-    const expanded = { sort: wire.sort, pageSize: wire.page_size, expand: ["parts"], expandFields: { parts: ["state"] } };
+  it("reads a list's expanded rows as the server wrote them", async () => {
     const recorded = exchange<ListResult<WireItem>>("list_expanded");
-    const items = client(replay(recorded, exchange("list_expanded_post")).fetch).resource<WireItem>("wire_items");
-    const res = await items.list(expanded);
+    const res = await client(replay(recorded).fetch).resource<WireItem>("wire_items").list(expanded);
     expect(res).toEqual(recorded.response.body);
-    expect(await items.list(expanded, { method: "POST" })).toEqual(res);
     expect(res._relations?.["parts"]).toEqual({ b: ["p1", "p2"], d: ["p4"] });
     expect(res._truncated?.["parts"]).toEqual(["b"]);
     expect(res._expanded?.["parts"]).toEqual({ p1: { state: "ok" }, p2: { state: "worn" }, p4: { state: "worn" } });
   });
 
-  it("sends the recorded list body over POST, and reads the page GET reads", async () => {
-    const items = client(replay(exchange("list_post")).fetch).resource<WireItem>("wire_items");
-    const res = await items.list(filtered, { method: "POST" });
-    expect(res).toEqual(exchange("list_total").response.body);
+  // One request as the server recorded it over each transport: a page with
+  // its total, one under a field mask, the walk's second page with its
+  // includes and facets from the cursor its first gave by GET, expanded
+  // rows, and facets alone.
+  describe.each([
+    { what: "a page and its total", get: exchange("list_total"), body: "list", opts: filtered },
+    { what: "a field mask", get: exchange("list_masked"), body: "list_masked", opts: masked },
+    { what: "a cursor another transport gave", get: wire.list[1] as WireCall, body: "list_next", opts: { ...walk, cursor: page(0).page_info.end_cursor ?? "" } },
+    { what: "expanded rows", get: exchange("list_expanded"), body: "list_expanded", opts: expanded },
+    { what: "facets alone", get: exchange("facets"), body: "facets", opts: { filter: filtered.filter, facets: ["name" as const], noRows: true } },
+  ])("$what, over each transport", ({ get, body, opts }) => {
+    it.each([
+      { method: "GET" as const, recorded: get },
+      { method: "POST" as const, recorded: exchange(`${body}_post`) },
+      { method: "QUERY" as const, recorded: exchange(`${body}_query`) },
+    ])("$method sends the recorded request and reads the page GET reads", async ({ method, recorded }) => {
+      expect(recorded.request.method).toBe(method);
+      const items = client(replay(recorded).fetch).resource<WireItem>("wire_items");
+      expect(await items.list(opts, { method })).toEqual(get.response.body);
+    });
   });
 
   it("reads a parse error body as the handler wrote it", async () => {
@@ -215,11 +232,11 @@ describe("list transport", () => {
   const empty = { items: [], page_info: { has_next_page: false, has_prev_page: false } };
   const p = (name: string): string => wire.params[name] ?? `missing ${name}`;
   const big = { name: { $in: Array.from({ length: 200 }, (_, i) => `name-${String(i).padStart(4, "0")}`) } };
-  const withMaxURLLength = (fetchFn: typeof globalThis.fetch, maxURLLength: number) =>
-    createClient({ baseURL: "https://api.test", fetch: fetchFn, maxURLLength });
+  const withMaxURLLength = (fetchFn: typeof globalThis.fetch, maxURLLength: number, listBodyMethod?: "POST" | "QUERY") =>
+    createClient({ baseURL: "https://api.test", fetch: fetchFn, maxURLLength, ...(listBodyMethod && { listBodyMethod }) });
 
-  // A server without a POST list route answers 405, or hands the body to its
-  // create handler, so the body transport is the caller's to switch on.
+  // A server without a body list route answers 405, or hands a POST to its
+  // create handler, so a body transport is the caller's to switch on.
   it("keeps every list a GET, however long, unless maxURLLength is configured", async () => {
     const server = fakeServer(() => json(empty));
     const items = client(server.fetch).resource<WireItem>("items", { schema: "wire_items" });
@@ -234,9 +251,13 @@ describe("list transport", () => {
     expect(first?.url.href.length).toBeGreaterThan(16 << 10);
   });
 
-  it("sends a list past a configured maxURLLength as a POST body with the same members", async () => {
+  it.each([
+    { listBodyMethod: undefined, method: "POST", path: "/items/query" },
+    { listBodyMethod: "POST" as const, method: "POST", path: "/items/query" },
+    { listBodyMethod: "QUERY" as const, method: "QUERY", path: "/items" },
+  ])("sends a list past a configured maxURLLength as a body with the same members, listBodyMethod $listBodyMethod", async ({ listBodyMethod, method, path }) => {
     const server = fakeServer(() => json(empty));
-    await withMaxURLLength(server.fetch, 2000).resource<WireItem>("items", { schema: "wire_items" }).list({
+    await withMaxURLLength(server.fetch, 2000, listBodyMethod).resource<WireItem>("items", { schema: "wire_items" }).list({
       filter: big,
       sort: "-name",
       cursor: "c1",
@@ -248,9 +269,10 @@ describe("list transport", () => {
       facets: ["name"],
     });
     const call = server.calls[0];
-    expect(call?.method).toBe("POST");
-    expect(call?.url.pathname).toBe("/items/query");
+    expect(call?.method).toBe(method);
+    expect(call?.url.pathname).toBe(path);
     expect(call?.url.search).toBe("");
+    expect(call?.headers.get("Content-Type")).toBe("application/json");
     // Member names come from the Go filter.Param* constants.
     expect(call?.body).toEqual({
       [p("ParamFilter")]: big,
@@ -265,24 +287,52 @@ describe("list transport", () => {
     });
   });
 
-  it("keeps a list a GET up to a configured maxURLLength and a POST past it", async () => {
+  it("keeps a list a GET up to a configured maxURLLength and a body past it", async () => {
     const server = fakeServer(() => json(empty));
     const opts = { filter: { name: "alpha" } };
     await client(server.fetch).resource<WireItem>("items", { schema: "wire_items" }).list(opts);
     const length = server.calls[0]?.url.href.length ?? 0;
     expect(length).toBeGreaterThan(0);
     await withMaxURLLength(server.fetch, length).resource<WireItem>("items", { schema: "wire_items" }).list(opts);
+    await withMaxURLLength(server.fetch, length, "QUERY").resource<WireItem>("items", { schema: "wire_items" }).list(opts);
     await withMaxURLLength(server.fetch, length - 1).resource<WireItem>("items", { schema: "wire_items" }).list(opts);
-    expect(server.calls.map((c) => c.method)).toEqual(["GET", "GET", "POST"]);
+    await withMaxURLLength(server.fetch, length - 1, "QUERY").resource<WireItem>("items", { schema: "wire_items" }).list(opts);
+    expect(server.calls.map((c) => c.method)).toEqual(["GET", "GET", "GET", "POST", "QUERY"]);
   });
 
-  it("lets method force either transport", async () => {
-    const server = fakeServer(() => json(empty));
+  it("lets method force a transport, whatever the configuration says", async () => {
+    const server = fakeServer(() => json({ ...empty, facets: {} }));
     await client(server.fetch).resource<WireItem>("items", { schema: "wire_items" }).list({ filter: { name: "alpha" } }, { method: "POST" });
     await withMaxURLLength(server.fetch, 2000).resource<WireItem>("items", { schema: "wire_items" }).list({ filter: big }, { method: "GET" });
-    expect(server.calls.map((c) => c.method)).toEqual(["POST", "GET"]);
+    await withMaxURLLength(server.fetch, 2000).resource<WireItem>("items", { schema: "wire_items" }).list({ filter: big }, { method: "QUERY" });
+    await withMaxURLLength(server.fetch, 30, "QUERY").resource<WireItem>("items", { schema: "wire_items" }).facets(["name"], {}, { method: "POST" });
+    expect(server.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual(["POST /items/query", "GET /items", "QUERY /items", "POST /items/query"]);
     expect(server.calls[0]?.body).toEqual({ [p("ParamFilter")]: { name: "alpha" } });
     expect(server.calls[1]?.url.searchParams.get(p("ParamFilter"))).toBe(JSON.stringify(big));
+    expect(server.calls[2]?.body).toEqual({ [p("ParamFilter")]: big });
+  });
+
+  // QUERY is case-sensitive, and another method to the collection could write.
+  it("refuses a method no list has, per call and as listBodyMethod, before sending", async () => {
+    const server = fakeServer(() => json(empty));
+    const items = client(server.fetch).resource<WireItem>("items", { schema: "wire_items" });
+    for (const method of ["query", "DELETE", ""]) {
+      await expect(items.list({}, { method: method as "QUERY" }), method).rejects.toThrow(RangeError);
+    }
+    for (const method of ["GET", "query", ""]) {
+      expect(() => createClient({ baseURL: "https://api.test", listBodyMethod: method as "QUERY" }), method).toThrow(RangeError);
+    }
+    expect(server.calls).toHaveLength(0);
+  });
+
+  // A proxy or server that does not take QUERY is the call's error: nothing
+  // is sent again by another method.
+  it("sends a refused QUERY once", async () => {
+    for (const status of [405, 501]) {
+      const server = fakeServer(() => new Response("<html>no</html>", { status, headers: { "Content-Type": "text/html" } }));
+      await expect(client(server.fetch).resource<WireItem>("items").list({}, { method: "QUERY" })).rejects.toMatchObject({ name: "ApiError", status });
+      expect(server.calls).toHaveLength(1);
+    }
   });
 
   it("refuses a maxURLLength that is not a positive integer", () => {
@@ -291,7 +341,34 @@ describe("list transport", () => {
     }
   });
 
-  it("follows cursors through POST pages", async () => {
+  // Over HTTP, through the platform's fetch: it sends a QUERY's body, and
+  // sends both on at any redirect but a 303, which asks for a GET.
+  it.each([301, 302, 303, 307, 308])("reads a QUERY's page through a %i redirect", async (status) => {
+    const received: string[] = [];
+    const server = createServer((req, res) => {
+      let body = "";
+      req.setEncoding("utf8").on("data", (chunk: string) => { body += chunk; }).on("end", () => {
+        received.push(`${req.method ?? ""} ${req.url ?? ""} ${body}`);
+        if (req.url === "/items") {
+          res.writeHead(status, { Location: "/moved/items" }).end();
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(empty));
+      });
+    });
+    await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve); });
+    try {
+      const { port } = server.address() as AddressInfo;
+      const items = createClient({ baseURL: `http://127.0.0.1:${String(port)}` }).resource<WireItem>("items");
+      await expect(items.list({ filter: { name: "alpha" } }, { method: "QUERY" })).resolves.toEqual(empty);
+    } finally {
+      await new Promise((resolve) => { server.close(resolve); server.closeAllConnections(); });
+    }
+    const body = '{"filter":{"name":"alpha"}}';
+    expect(received).toEqual([`QUERY /items ${body}`, status === 303 ? "GET /moved/items " : `QUERY /moved/items ${body}`]);
+  });
+
+  it.each(["POST", "QUERY"] as const)("follows cursors through %s pages", async (method) => {
     const server = fakeServer(({ body }) => {
       const cursor = (body as Record<string, unknown> | undefined)?.[p("ParamCursor")] ?? "";
       const recorded = wire.list.find((c) => (c.request.query?.[p("ParamCursor")]?.[0] ?? "") === cursor);
@@ -299,21 +376,24 @@ describe("list transport", () => {
     });
     const items = client(server.fetch).resource<WireItem>("items", { schema: "wire_items" });
     const names: string[] = [];
-    for await (const page of items.listAll({ sort: wire.sort, pageSize: wire.page_size }, { method: "POST" })) {
+    for await (const page of items.listAll({ sort: wire.sort, pageSize: wire.page_size }, { method })) {
       names.push(...page.items.map((i) => i.name));
     }
     expect(names).toEqual(["alpha", "bravo", "charlie", "delta", "echo"]);
-    expect(server.calls.every((c) => c.method === "POST")).toBe(true);
+    expect(server.calls.every((c) => c.method === method)).toBe(true);
   });
 
   // Facets are a list for no rows, so they take the list's body form; a
   // patch's ids have none in the server contract.
-  it("sends facets past maxURLLength as a POST of a list for no rows, and patchMany in the URL", async () => {
+  it.each([
+    { listBodyMethod: "POST" as const, sent: "POST /items/query" },
+    { listBodyMethod: "QUERY" as const, sent: "QUERY /items" },
+  ])("sends facets past maxURLLength as a $listBodyMethod of a list for no rows, and patchMany in the URL", async ({ listBodyMethod, sent }) => {
     const server = fakeServer(() => json({ ...noRows(), updated: [] }));
-    const items = withMaxURLLength(server.fetch, 30).resource<WireItem>("items", { schema: "wire_items" });
+    const items = withMaxURLLength(server.fetch, 30, listBodyMethod).resource<WireItem>("items", { schema: "wire_items" });
     await items.facets(["name"], { filter: big, includeDeleted: true });
     await items.patchMany(["a", "b"], { name: "bravo" });
-    expect(server.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual(["POST /items/query", "PATCH /items"]);
+    expect(server.calls.map((c) => `${c.method} ${c.url.pathname}`)).toEqual([sent, "PATCH /items"]);
     expect(server.calls[0]?.body).toEqual({ [p("ParamFilter")]: big, [p("ParamFacets")]: ["name"], [p("ParamIncludeDeleted")]: true, [p("ParamPageSize")]: 0 });
     expect(server.calls[1]?.url.searchParams.getAll("id[]")).toEqual(["a", "b"]);
   });
@@ -337,7 +417,7 @@ describe("list transport", () => {
   }
   const noRowsCases = (JSON.parse(readFileSync(new URL("../../../testdata/no_rows_conformance.json", import.meta.url), "utf8")) as { cases: NoRowsCase[] }).cases;
 
-  it.each(noRowsCases)("refuses a list for no rows as the server does, on either transport: $name", async (c) => {
+  it.each(noRowsCases)("refuses a list for no rows as the server does, on each transport: $name", async (c) => {
     const opts: ListOptions<WireItem> = {};
     if (c.no_rows) opts.noRows = true;
     if (c.page_size) opts.pageSize = c.page_size;
@@ -351,7 +431,7 @@ describe("list transport", () => {
     if (c.include_total) opts.includeTotal = c.include_total;
     const server = fakeServer((call) => json(isNoRows(call) ? noRows() : page(0)));
     const items = client(server.fetch).resource<WireItem>("items", { schema: "wire_items" });
-    const sends = [() => items.list(opts), () => items.list(opts, { method: "POST" })];
+    const sends = (["GET", "POST", "QUERY"] as const).map((method) => () => items.list(opts, { method }));
     for (const send of sends) {
       if (c.error) {
         await expect(send()).rejects.toMatchObject({ name: "SchemaValidationError", code: c.error.code, field: c.error.parameter, detail: c.error.message });
@@ -376,44 +456,45 @@ describe("list transport", () => {
     expect(server.calls).toHaveLength(0);
   });
 
-  // A name list whose names join to nothing is sent on neither transport,
-  // so beside noRows it shapes no rows.
-  it("sends no name list whose names join to nothing, on either transport", async () => {
+  // A name list whose names join to nothing is sent on no transport, so
+  // beside noRows it shapes no rows.
+  it("sends no name list whose names join to nothing, on any transport", async () => {
     const server = fakeServer(() => json(noRows()));
     const items = client(server.fetch).resource<WireItem>("items", { schema: "wire_items" });
     const blank: ListOptions<WireItem> = { noRows: true, includeTotal: "exact", include: [""] as never, fields: [""], expand: [""], expandFields: { parts: [""] }, facets: [""] as never };
     await items.list(blank);
     await items.list(blank, { method: "POST" });
+    await items.list(blank, { method: "QUERY" });
     expect(server.calls[0]?.url.search).toBe("?page_size=0&include_total=exact");
     expect(server.calls[1]?.body).toEqual({ page_size: 0, include_total: "exact" });
+    expect(server.calls[2]?.body).toEqual({ page_size: 0, include_total: "exact" });
   });
 
   // The Go side (TestFilterConformance_ThroughBothListTransports) holds that
   // the server reads ?filter= and a body's filter member alike; this holds
-  // that the client sends each corpus filter unchanged on both.
-  it("sends every filter conformance input unchanged on both transports", async () => {
+  // that the client sends each corpus filter unchanged on every transport.
+  it("sends every filter conformance input unchanged on each transport", async () => {
     const corpus = JSON.parse(
       readFileSync(new URL("../../../testdata/filter_conformance.json", import.meta.url), "utf8"),
     ) as { cases: { name: string; input: Record<string, unknown>; tsApplicable?: boolean }[] };
     const cases = corpus.cases.filter((c) => c.tsApplicable !== false);
     expect(cases.length).toBeGreaterThan(0);
 
-    const server = fakeServer(() => json(empty));
-    const items = client(server.fetch).resource<WireItem>("items", { schema: "wire_items" });
     for (const c of cases) {
-      await items.list({ filter: c.input }, { method: "GET" });
-      await items.list({ filter: c.input }, { method: "POST" });
-    }
-    cases.forEach((c, i) => {
-      const get = server.calls[2 * i];
-      const post = server.calls[2 * i + 1];
-      // An empty filter filters nothing, so neither transport sends it.
+      const server = fakeServer(() => json(empty));
+      const items = client(server.fetch).resource<WireItem>("items", { schema: "wire_items" });
+      for (const method of ["GET", "POST", "QUERY"] as const) {
+        await items.list({ filter: c.input }, { method });
+      }
+      const [get, post, query] = server.calls;
+      // An empty filter filters nothing, so no transport sends it.
       const sent = Object.keys(c.input).length > 0;
-      expect(get?.method, c.name).toBe("GET");
+      expect(server.calls.map((call) => call.method), c.name).toEqual(["GET", "POST", "QUERY"]);
       expect(JSON.parse(get?.url.searchParams.get(p("ParamFilter")) ?? "null"), c.name).toEqual(sent ? c.input : null);
-      expect(post?.method, c.name).toBe("POST");
-      expect(post?.body, c.name).toEqual(sent ? { [p("ParamFilter")]: c.input } : {});
-    });
+      for (const call of [post, query]) {
+        expect(call?.body, c.name).toEqual(sent ? { [p("ParamFilter")]: c.input } : {});
+      }
+    }
   });
 });
 
@@ -808,18 +889,19 @@ describe("patch", () => {
 });
 
 describe("facets", () => {
-  it("sends the recorded list for no rows, by GET and past maxURLLength by POST, and reads its counts", async () => {
+  it("sends the recorded list for no rows, by GET and past maxURLLength by listBodyMethod, and reads its counts", async () => {
     const recorded = exchange<{ facets: FacetResult }>("facets").response.body;
-    const server = replay(exchange("facets"), exchange("facets_post"));
+    const server = replay(exchange("facets"), exchange("facets_post"), exchange("facets_query"));
     const filter = { name: { $ne: "echo" } };
     const res = await client(server.fetch).resource<WireItem>("wire_items").facets(["name"], { filter });
     expect(res).toEqual(recorded.facets);
     expect(res["name"]?.map((b) => b.key)).toEqual(["alpha", "bravo", "charlie", "delta"]);
     const bound = (server.calls[0]?.url.href.length ?? 0) - 1;
-    const bounded = createClient({ baseURL: "https://api.test", fetch: server.fetch, maxURLLength: bound });
-    const posted = await bounded.resource<WireItem>("wire_items").facets(["name"], { filter });
-    expect(posted).toEqual(exchange<{ facets: FacetResult }>("facets_post").response.body.facets);
-    expect(server.calls.map((c) => c.method)).toEqual(["GET", "POST"]);
+    for (const listBodyMethod of ["POST", "QUERY"] as const) {
+      const bounded = createClient({ baseURL: "https://api.test", fetch: server.fetch, maxURLLength: bound, listBodyMethod });
+      expect(await bounded.resource<WireItem>("wire_items").facets(["name"], { filter }), listBodyMethod).toEqual(recorded.facets);
+    }
+    expect(server.calls.map((c) => c.method)).toEqual(["GET", "POST", "QUERY"]);
   });
 
   it("sends the search the counts describe", async () => {

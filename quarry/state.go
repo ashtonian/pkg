@@ -182,7 +182,7 @@ func appendPart(dst []byte, s string) []byte {
 // an integer or float column's number by its value, whatever its
 // spelling; and otherwise, or for data its kind cannot read, the JSON
 // document's canonical text (canonical.Document: whatever the spacing and
-// member order, a number by its value and scale). Each form carries its
+// member order, a number by its value). Each form carries its
 // own prefix, so no text of one form is another's. Data that is no JSON is
 // an error.
 func storedText(t core.TypeInfo, data []byte) (string, error) {
