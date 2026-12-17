@@ -678,6 +678,175 @@ func judgeDecidesFindings(t *testing.T, engine Engine) {
 	})
 }
 
+// judgedPlace is a row of jd_places: a document whose type writes one
+// member always and leaves the others out when they are empty, and one of
+// entries that write both their members.
+type judgedPlace struct {
+	ID      string                   `json:"id"      db:"id"      quarry:"filter"`
+	Mode    string                   `json:"mode"    db:"mode"    quarry:"filter,patch" enum:"on,off"`
+	Profile judgedProfile            `json:"profile" db:"profile" quarry:"patch"`
+	Sites   map[string]judgedAddress `json:"sites"   db:"sites"   quarry:"patch"`
+}
+
+type judgedProfile struct {
+	Name    string            `json:"name"`
+	Limit   int               `json:"limit,omitempty"`
+	Labels  map[string]string `json:"labels,omitempty"`
+	Address *judgedAddress    `json:"address,omitempty"`
+}
+
+type judgedAddress struct {
+	City string `json:"city"`
+	Zip  string `json:"zip"`
+}
+
+// judgeSeesTheDocumentItCannotAccept: a patch that could leave a typed
+// document as its type never writes it, without a member the type always
+// writes or with an empty one it leaves out, is shown to the judge as any
+// finding is, with the document it leaves. The judge's own refusal is the
+// update's; the row it accepts is refused with the parse's error, whatever
+// the update targets and though the stored row completes the merge, and
+// nothing is written.
+func judgeSeesTheDocumentItCannotAccept(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		p, db := b.open(t)
+		bare := judgedPlace{ID: "bare", Mode: "on", Profile: judgedProfile{Name: "Ann"}, Sites: map[string]judgedAddress{}}
+		whole := judgedPlace{
+			ID: "whole", Mode: "on",
+			Profile: judgedProfile{Name: "Bo", Labels: map[string]string{"a": "b"}, Address: &judgedAddress{City: "Oslo", Zip: "0150"}},
+			Sites:   map[string]judgedAddress{"hq": {City: "Rome", Zip: "00118"}},
+		}
+		rows := sqlTable{name: "jd_places", key: []string{"id"}, columns: []sqlColumn{
+			column[string]("id"), column[string]("mode").required(), column[judgedProfile]("profile").required(),
+			column[map[string]judgedAddress]("sites").required(),
+		}}
+		b.load(t, db, rows, recordRows(t, rows, []judgedPlace{bare, whole}))
+		r, err := quarry.New[judgedPlace](p, "jd_places", quarry.CustomizeSchemas(func(s quarry.Schemas) error {
+			ops := []patch.PatchOp{patch.PatchOpAdd, patch.PatchOpReplace, patch.PatchOpRemove}
+			err := s.Patch.AddPath("/profile/**", &patch.PathSchema{AllowedOps: ops, DataType: core.FieldTypeAny, SQLColumn: "profile"})
+			return err
+		}))
+		require.NoError(t, err)
+		require.NoError(t, p.Check(t.Context()))
+		ctx := t.Context()
+		on, err := r.ParseFilter(`{"mode":"on"}`)
+		require.NoError(t, err)
+		stored := func() [][]any {
+			rows := b.tableRows(t, db, "jd_places", "id", "mode", "profile", "sites")
+			return rows
+		}
+		before := stored()
+
+		tests := []struct {
+			name, body string
+			row        judgedPlace
+			findings   []string // each finding's constraint or member
+			patched    func(row *judgedPlace)
+		}{
+			{"a member removed", `{"profile":{"name":null}}`, bare, []string{"/profile/name"}, func(row *judgedPlace) { row.Profile.Name = "" }},
+			{"a member removed beside a broken enum", `{"profile":{"name":null},"mode":"idle"}`, bare, []string{core.ConstraintEnum, "/profile/name"}, func(row *judgedPlace) {
+				row.Mode, row.Profile.Name = "idle", ""
+			}},
+			{"an object the row lacks, in part", `{"profile":{"address":{"city":"Bergen"}}}`, bare, []string{"/profile/address/zip"}, func(row *judgedPlace) {
+				row.Profile.Address = &judgedAddress{City: "Bergen"}
+			}},
+			{"an object the row holds, in part", `{"profile":{"address":{"city":"Bergen"}}}`, whole, []string{"/profile/address/zip"}, func(row *judgedPlace) {
+				row.Profile.Address = &judgedAddress{City: "Bergen", Zip: "0150"}
+			}},
+			{"an entry the row lacks, in part", `{"sites":{"lab":{"zip":"75001"}}}`, whole, []string{"/sites/lab/city"}, func(row *judgedPlace) {
+				row.Sites = map[string]judgedAddress{"hq": {City: "Rome", Zip: "00118"}, "lab": {Zip: "75001"}}
+			}},
+			{"an empty member the type leaves out", `{"profile":{"limit":0}}`, bare, []string{"/profile/limit"}, func(*judgedPlace) {}},
+			{"a map's last entry removed", `{"profile":{"labels":{"a":null}}}`, whole, []string{"/profile/labels"}, func(row *judgedPlace) { row.Profile.Labels = map[string]string{} }},
+			{"a JSON Patch removing a member", `[{"op":"remove","path":"/profile/name"}]`, whole, []string{"/profile/name"}, func(row *judgedPlace) { row.Profile.Name = "" }},
+			{"a JSON Patch removing a nested member beside a broken enum", `[{"op":"remove","path":"/profile/address/zip"},{"op":"replace","path":"/mode","value":"idle"}]`, whole,
+				[]string{"/profile/address/zip", core.ConstraintEnum}, func(row *judgedPlace) {
+					row.Mode, row.Profile.Address = "idle", &judgedAddress{City: "Oslo"}
+				}},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				parse, batches := r.ParseMergePatch, true
+				if strings.HasPrefix(tt.body, "[") {
+					// A batch writes no document member the stored row decides.
+					parse, batches = r.ParsePatch, false
+				}
+				_, plain := parse([]byte(tt.body))
+				assert.Equal(t, patch.ECodePatchValueInvalid.String(), codeOf(t, plain))
+				parsed, err := parse([]byte(tt.body), quarry.WithPatchFindings())
+				require.NoError(t, err)
+				var found []string
+				var refusal *core.Error
+				for _, finding := range parsed.Findings() {
+					found = append(found, finding.Constraint+finding.Member)
+					if finding.Member != "" {
+						refusal = finding.Err
+					}
+				}
+				assert.Equal(t, tt.findings, found)
+				require.ErrorContains(t, plain, refusal.Error())
+				patched := tt.row
+				tt.patched(&patched)
+
+				key := quarry.Key{tt.row.ID}
+				batch := []quarry.RowUpdate{{Key: key, Patch: parsed}}
+				writes := map[string]func(opts ...quarry.UpdateOption) error{
+					"by key": func(opts ...quarry.UpdateOption) error {
+						_, err := r.Update(ctx, parsed, quarry.ByID(tt.row.ID), quarry.Scope{}, opts...)
+						return err
+					},
+					"by key, skipping unchanged rows": func(opts ...quarry.UpdateOption) error {
+						_, err := r.Update(ctx, parsed, quarry.ByID(tt.row.ID), quarry.Scope{}, append(opts, quarry.SkipUnchanged())...)
+						return err
+					},
+				}
+				if batches {
+					writes["by filter"] = func(opts ...quarry.UpdateOption) error {
+						_, err := r.Update(ctx, parsed, quarry.ByFilter(on), quarry.Scope{}, opts...)
+						return err
+					}
+					writes["a batch"] = func(opts ...quarry.UpdateOption) error {
+						_, err := r.UpdateBatch(ctx, batch, quarry.Scope{}, opts...)
+						return err
+					}
+				}
+				for name, write := range writes {
+					require.ErrorIs(t, write(), quarry.ErrUnjudged, name)
+
+					refused := &judgments[judgedPlace]{err: errors.New("the application's own")}
+					assert.Same(t, refused.err, write(quarry.Judge(refused.judge)), name)
+
+					accepted := &judgments[judgedPlace]{}
+					assert.Same(t, refusal, write(quarry.Judge(accepted.judge)), name)
+					require.Len(t, accepted.calls, 1, name)
+					seen := slices.IndexFunc(accepted.calls[0], func(row quarry.JudgedRow[judgedPlace]) bool {
+						isTarget := row.Stored.ID == tt.row.ID
+						return isTarget
+					})
+					require.GreaterOrEqual(t, seen, 0, name)
+					assert.Equal(t, tt.row, accepted.calls[0][seen].Stored, name)
+					assert.Equal(t, patched, accepted.calls[0][seen].Patched, name)
+				}
+				_, err = r.BuildUpdate(parsed, quarry.ByID(tt.row.ID), quarry.Scope{})
+				require.ErrorIs(t, err, quarry.ErrUnjudged)
+				_, err = r.BuildUpdateBatch(batch, quarry.Scope{})
+				require.ErrorIs(t, err, quarry.ErrUnjudged)
+				_, err = r.ApplyValidatedPatch(parsed, tt.row)
+				require.ErrorIs(t, err, quarry.ErrUnjudged)
+				assert.Equal(t, before, stored(), "nothing is written")
+			})
+		}
+
+		t.Run("a body written whole is refused as ever", func(t *testing.T) {
+			const body = `{"id":"new","mode":"on","profile":{"name":null},"sites":{}}`
+			_, plain := r.ParseCreate([]byte(body))
+			require.Error(t, plain)
+			_, err := r.ParseCreate([]byte(body), quarry.WithPatchFindings())
+			require.EqualError(t, err, plain.Error())
+		})
+	})
+}
+
 // judgeRunsAgainWithTheUpdate: an update CockroachDB aborts to keep
 // transactions serializable is judged again as it runs again, on the rows
 // the new attempt reads, and one the judge refuses is not run again,

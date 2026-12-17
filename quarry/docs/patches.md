@@ -125,13 +125,25 @@ A parser refuses a patch at the first declared constraint it breaks. An applicat
 parsed, err := products.ParsePatchRequest(contentType, body, quarry.WithPatchFindings())
 for _, finding := range parsed.Findings() {
 	// finding.Path "/state", finding.Constraint core.ConstraintEnum, finding.Limit the enum's values;
-	// finding.Null for a null the column cannot hold; finding.Err the E2077 a parse without the option returns
+	// finding.Null for a null the column cannot hold; finding.Member "/profile/name" for a document member
+	// left as its type never writes it; finding.Err the E2077 a parse without the option returns
 }
 ```
 
-A finding is a broken `enum`, `min`, `max`, `minlen`, `maxlen`, `minitems` or `maxitems`, a validator's `*patch.ConstraintError`, or a null for a field whose column holds none; a value that breaks several has one for each, up to the first ten of one operation. Everything else is refused with the error a parse without the option returns: the grammar, an unknown member, an operation the field does not allow, a value of another type, a relation's keys, the [policy](#policy) and the request's validators.
+A finding is a broken `enum`, `min`, `max`, `minlen`, `maxlen`, `minitems` or `maxitems`, a validator's `*patch.ConstraintError`, a null for a field whose column holds none, or a member of a typed document that the patch could leave as the document's type never writes it; a value that breaks several has one for each, up to the first ten of one operation. Everything else is refused with the error a parse without the option returns: the grammar, an unknown member, an operation the field does not allow, a value of another type, a merge into a type with JSON methods of its own, a relation's keys, the [policy](#policy) and the request's validators.
 
-A patch with findings is written by an update with a `Judge` and by nothing else. An update without one, `ApplyValidatedPatch`, `patch.Applier.Apply`, `patch.ComposePatch`, `patch.BuildPatchSQL` and the builds return `quarry.ErrUnjudged` (`patch.ErrUnjudged`) and write nothing: the handler forgot the option, so answer it as the server's own failure. An application that writes the patch to a store of its own judges it itself and composes it with `patch.WithFindingsJudged()` ([composed updates](#composed-updates)). The option changes a patch's parse alone; a create's and a replace's body are refused as ever.
+SQL writes a document without decoding it, so a merge patch is held to the Go type of the document it merges into. Four merges are that last kind of finding, each naming the member in `Finding.Member` by its path in the row:
+
+| Merge patch | `Finding.Member` | What the row would hold |
+|---|---|---|
+| `{"profile":{"name":null}}`, where the type always writes `name` | `/profile/name` | A profile without its name |
+| `{"profile":{"address":{"city":"Oslo"}}}`, where the profile may have no address | `/profile/address/zip` | An address without its zip, unless the row holds one |
+| `{"profile":{"limit":0}}`, where `limit` is `omitempty` | `/profile/limit` | A zero the type leaves out |
+| `{"profile":{"labels":{"a":null}}}`, where `labels` is an `omitempty` map | `/profile/labels` | An empty map the type leaves out, unless the row holds another label |
+
+A JSON Patch `remove` of a member the type always writes is the first one, its `Member` the operation's `Path`. `Path` is the field for a merge (`/profile`), as for every other finding. A merge of several such members has a finding for each, while a parse without the option names the first. The parse reads no row, so a partial object is a finding even where the row holds the rest of it.
+
+A patch with findings is written by an update with a `Judge` and by nothing else. An update without one, `ApplyValidatedPatch`, `patch.Applier.Apply`, `patch.ComposePatch`, `patch.BuildPatchSQL` and the builds return `quarry.ErrUnjudged` (`patch.ErrUnjudged`) and write nothing: the handler forgot the option, so answer it as the server's own failure. An application that writes the patch to a store of its own judges it itself, refuses one with a `Null` or a `Member` finding, which no judgment can accept, and composes it with `patch.WithFindingsJudged()` ([composed updates](#composed-updates)). The option changes a patch's parse alone; a create's and a replace's body are refused as ever.
 
 ### Appending to an array
 
@@ -309,7 +321,8 @@ A value the column rounds as it stores it — a timestamp finer than the column'
 judge := quarry.Judge(func(ctx context.Context, rows []quarry.JudgedRow[Product]) error {
 	for _, row := range rows {
 		// row.Key names the row, row.Stored is it as it stands, row.Patched as the patch
-		// leaves it, and row.Patch.Findings() the constraints the patch breaks.
+		// leaves it, and row.Patch.Findings() the constraints the patch breaks and
+		// the document members it could leave as their type never writes them.
 		err := validate(row.Patched)
 		if err != nil {
 			return err
@@ -325,7 +338,7 @@ An error from `fn` stops the update, writes nothing to any row, and is returned 
 - **What it is called with.** One call holds every target row the scope admits, the ones the patch leaves as they are included, in no set order. A filter's rows and a batch's come together; each batch row's `Patch` is its own. With no target row it is not called, and the update reports none, as without it.
 - **What `Patched` holds.** What the `UPDATE` returns, except for what only the database computes, which keeps its stored value: a computed column (`ReadExpr`), the `UpdatedAt` stamp and the call's `Stamp` and `StampSQL` columns, the version and the `Increment` columns. Three more differ in form: a value its column's type rewrites is the patch's own (a decimal before its column's scale, a string before its padding), an untyped document in a text column is the same document in other text, and a column the resource does not read (`ReadColumns`) and a relation field are empty, as in `Stored`. Two updates of one row are judged one after the other, the second against what the first wrote.
 - **What it costs.** No statement when the update already reads its targets before it writes them: under `SkipUnchanged`, for a filter, several keys or a batch, and for a patch that writes members of a document. An update of one key without any of these sends one more, the locking read (`Current`).
-- **A null the column cannot hold** (`Finding.Null`) stays refused after `fn` accepts the rows, with the finding's E2077: there is nothing to store.
+- **What it cannot accept.** A null the column cannot hold (`Finding.Null`), since there is nothing to store, and a document member the patch could leave as its type never writes it (`Finding.Member`) stay refused after `fn` accepts the rows, with the finding's E2077. `fn` still sees the document the patch leaves, a missing member at its zero value, so a validator of whole rows answers "name is required" at `/profile/name` for a patch as it does for a create.
 - **It runs while rows are locked.** Keep it quick, and read what it needs from the database before the update: it must not use the resource's provider, whose pool may have no connection left for it, and on which its statement would wait for a lock this update holds. SQLite has one writer, so every other write waits for it.
 - **It may be called again.** A provider that runs an update again after a serialization failure (`RetryPolicy`; CockroachDB's default isolation makes this ordinary) calls it with the rows the new attempt read, so it must do nothing a second call would repeat, such as sending an event. An update `fn` refused is never run again, whatever its error wraps. Inside `Provider.Transact` the application returns the error itself, under [Transact's rule](writes.md#transactions-run-again).
 - **A batch is judged whole.** `UpdateBatch` reads every chunk's rows, calls `fn` once with all of them, and only then writes the first chunk, so there is nothing to undo when a row of the last chunk is refused.
@@ -447,7 +460,7 @@ JSON Patch `test` checks the supplied document shape; missing struct members are
 | `WithIncrement(col)` | string | none | Also set `col` to `col + 1` (once, even if the patch sets it); repeat for each counter. `col` must be an identifier and differ from the timestamp column |
 | `WithSetTimestamp(col, at)` | string, `time.Time` | none | Also set `col` to `at` as a change the update makes itself: unlike a stamp, written only beside a column the patch assigns, it is a column the update assigns, so an update whose patch assigns none still writes, stamps and counts its rows, and `WithChangePredicate` compares it. A soft delete writes its deleted column so. Each column is named once among the sets, stamps and counters |
 | `WithSetNull(col)` | string | none | `WithSetTimestamp` with `col` set to NULL: a restore clears its deleted column so |
-| `WithFindingsJudged()` | — | off: `ErrUnjudged` | Compose a patch with [findings](#keeping-broken-constraints), which the caller has judged against the row it leaves; `ComposePatch` and `BuildPatchSQL` alone |
+| `WithFindingsJudged()` | — | off: `ErrUnjudged` | Compose a patch with [findings](#keeping-broken-constraints), which the caller has judged against the row it leaves, refusing a `Null` and a `Member` itself; `ComposePatch` and `BuildPatchSQL` alone |
 | `WithTimeFunc(fn)` | `func() time.Time` | `time.Now().UTC` | Clock for `WithAutoTimestamp` |
 | `WithChangePredicate()` | — | off | Also render `PatchSQLResult.ChangePredicate`: true for a row the patch's columns change, over the SET clause's own placeholders and without the timestamp or increments; [Skipping unchanged rows](#skipping-unchanged-rows) defines its comparisons, each the dialect's `ChangedCondition`, or `ChangedDocumentCondition` for a document whose members the patch writes |
 

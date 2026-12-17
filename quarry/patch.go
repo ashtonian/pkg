@@ -166,13 +166,15 @@ func (c patchOptConfig) hold(parsed *patch.ParsedPatch) (*patch.ParsedPatch, err
 }
 
 // WithPatchFindings keeps the declared constraints a patch breaks (an enum,
-// a bound, an element count, a null for a column that holds none) as the
-// patch's findings (patch.ParsedPatch.Findings) rather than refuse the
-// body, so that the function of the update's Judge option is the one judge
-// of the row it would leave. Everything else a parse refuses it still
-// refuses, with the same error: the grammar, an unknown member, an
-// operation a field does not allow, a value of another type, and the policy
-// and validators of the other options (patch.WithFindings).
+// a bound, an element count, a null for a column that holds none), and the
+// members of a typed document it could leave as the document's type never
+// writes them (patch.Finding.Member), as the patch's findings
+// (patch.ParsedPatch.Findings) rather than refuse the body, so that the
+// function of the update's Judge option is the one judge of the row it would
+// leave. Everything else a parse refuses it still refuses, with the same
+// error: the grammar, an unknown member, an operation a field does not
+// allow, a value of another type, and the policy and validators of the other
+// options (patch.WithFindings).
 //
 // A patch with findings is written by an update with Judge alone: any
 // other write, ApplyValidatedPatch and a build are ErrUnjudged. The option

@@ -100,9 +100,10 @@ func newValueChecker(schema *PatchSchema, config *core.ParserConfig) valueChecke
 // validators pass, and an array set whole holds the path's element counts. value is
 // what the operation writes, at a path depth tokens deep. It returns the
 // normalized value and the failures: the first of the first three checks,
-// else every validator's and the count's, in order. The value beside
-// failures that are all findings (stepFailure.finding) is the one the
-// operation would write; beside any other failure it is nil.
+// else every validator's and the count's, in order. The members a merge
+// would leave as their document's type never writes them (memberError) come
+// before those. The value beside failures that are all findings
+// (stepFailure.finding) is the one the operation would write.
 //
 // merge marks an RFC 7396 member: an object merges into the document rather
 // than replacing it, and a null reports that the field is not nullable
@@ -185,19 +186,23 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 		// membership verbs'.
 		var (
 			normalized any
+			members    []*memberError
 			err        error
 		)
 		if merge {
-			normalized, err = normalizeMergeValue(ps, op, value)
+			normalized, members, err = normalizeMergeValue(ps, op, value)
 		} else {
 			normalized, err = normalizeOpValue(ps, op, value, depth)
+		}
+		for _, member := range members {
+			failures = append(failures, invalidValue(member)...)
 		}
 		if err == nil {
 			err = core.CheckValueText(normalized)
 		}
 		if err != nil {
-			stepFailures := invalidValue(err)
-			return nil, stepFailures
+			failures = append(failures, invalidValue(err)...)
+			return nil, failures
 		}
 		if relation {
 			var tooMany *stepFailure
@@ -209,8 +214,8 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 		} else {
 			tooDeep := c.documentDepth(ps, op, normalized, depth)
 			if tooDeep != nil {
-				stepFailures := []stepFailure{*tooDeep}
-				return nil, stepFailures
+				failures = append(failures, *tooDeep)
+				return nil, failures
 			}
 		}
 		checked := normalized
@@ -224,7 +229,7 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 			}
 		}
 		value = normalized
-		failures = validate(ps, checked)
+		failures = append(failures, validate(ps, checked)...)
 	}
 	err := checkItems(ps, op, value, depth)
 	if err != nil {

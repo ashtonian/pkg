@@ -177,8 +177,10 @@ func (s setOption) stored() any {
 }
 
 // WithFindingsJudged composes a patch with findings (WithFindings), which
-// is otherwise ErrUnjudged: whoever writes it has judged the constraints it
-// breaks against the row it leaves.
+// is otherwise ErrUnjudged: whoever writes it has judged them against the
+// row it leaves, and writes none with a finding that no judgment can accept
+// (Finding.Null, Finding.Member). Composing does not refuse those, since the
+// row they leave is what the judge is shown.
 func WithFindingsJudged() PatchSQLOption {
 	patchSQLOption := func(c *patchSQLConfig) { c.findingsJudged = true }
 	return patchSQLOption
