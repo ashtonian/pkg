@@ -437,6 +437,7 @@ func pathType(schema *PathSchema) core.TypeInfo {
 		t.Elem = declared.Elem
 	}
 	t.NumberKind = declared.NumberKind
+	t.Valuer = declared.Valuer
 	return t
 }
 

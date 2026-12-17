@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
@@ -192,5 +193,70 @@ func TestPatch_ADocumentElementTakesNullAsJSONWritesIt(t *testing.T) {
 	} {
 		_, err := patch.NewParser(schema, nil).Parse([]byte(body))
 		assert.ErrorContains(t, err, "null is not valid for sql.NullString", body)
+	}
+}
+
+// instant is a struct that stores a time, as pgtype.Timestamptz does.
+type instant struct{ at time.Time }
+
+func (i *instant) UnmarshalText(text []byte) error {
+	err := i.at.UnmarshalText(text)
+	return err
+}
+
+func (i instant) MarshalText() ([]byte, error) {
+	text, err := i.at.MarshalText()
+	return text, err
+}
+
+func (i instant) Value() (driver.Value, error) { return i.at, nil }
+
+// label is a struct that stores text of its own.
+type label struct{ text string }
+
+func (l *label) UnmarshalText(text []byte) error {
+	l.text = string(text)
+	return nil
+}
+
+func (l label) MarshalText() ([]byte, error) {
+	text := []byte(l.text)
+	return text, nil
+}
+
+func (l label) Value() (driver.Value, error) { return l.text, nil }
+
+// What a type writes itself is no document to Apply: text that reads as
+// JSON is compared as text, and text that does not, or a time, is no error.
+func TestApply_ComparesWhatATypeWritesItself(t *testing.T) {
+	type Row struct {
+		ID    string  `json:"id"`
+		Label label   `json:"label" db:"label" quarry:"patch" patch_ops:"replace"`
+		At    instant `json:"at" db:"at" quarry:"patch" patch_ops:"replace"`
+	}
+	schema, err := patch.GeneratePatchSchema[Row](core.NewSchemaGenerator())
+	require.NoError(t, err)
+	noon := time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, body string
+		stored     any
+		changed    bool
+	}{
+		{"the text stored", `{"label":"1.10"}`, "1.10", false},
+		{"text that reads as the same number", `{"label":"1.10"}`, "1.1", true},
+		{"text that reads as the same document", `{"label":"{\"b\":1,\"a\":2}"}`, `{"a":2,"b":1}`, true},
+		{"text that is no JSON", `{"label":"v1"}`, "v2", true},
+		{"the instant stored", `{"at":"2026-01-02T12:00:00Z"}`, noon, false},
+		{"another instant", `{"at":"2026-01-02T12:00:01Z"}`, noon, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			parsed, err := patch.ParseMergePatch([]byte(tc.body), schema, nil)
+			require.NoError(t, err)
+			update, err := patch.ComposePatch(parsed)
+			require.NoError(t, err)
+			write, err := update.Apply(func(string) (any, bool) { return tc.stored, true })
+			require.NoError(t, err)
+			assert.Equal(t, tc.changed, write.Changed)
+		})
 	}
 }

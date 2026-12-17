@@ -88,6 +88,9 @@ func pgDocumentChanged(column, expr string) string {
 	return documentChanged
 }
 
+// AssignedDocument is doc: jsonb and a typed array compare by value.
+func (PostgresDialect) AssignedDocument(doc string, _ core.TypeInfo) string { return doc }
+
 // MergePatch compiles the merge level by level over jsonb (pgMerge):
 // PostgreSQL has no RFC 7396 function. The document is read as jsonb
 // whatever its column's type (MemberDocument), since no cast makes a json

@@ -1,9 +1,11 @@
-// Package canonical is the form a stored value takes when an update asks
-// whether its write changes a column: the one rule SQLite's change
-// predicate (filter.SQLiteDialect, through the parse_canonical function
-// quarrysql registers) and patch.ComposedPatch.Apply both follow, so each
-// compares a column by its value, as PostgreSQL's typed columns do,
-// whatever text another writer stored.
+// Package canonical is the one form two stored values of one value share.
+// SQLite's dialect stores every document and array in it, so a UNIQUE
+// column, which compares text there, holds equal ones equal as a jsonb
+// column does. An update compares a column by it to ask whether its write
+// changes a row: the one rule SQLite's change predicate
+// (filter.SQLiteDialect, through the parse_canonical function quarrysql
+// registers) and patch.ComposedPatch.Apply both follow, whatever text
+// another writer stored.
 package canonical
 
 import (
@@ -33,9 +35,9 @@ const SQLiteFunc = "parse_canonical"
 // scalar type.
 type Kind string
 
-// Document compares a JSON document as PostgreSQL's jsonb text compares:
-// its members whatever their order and spacing, and a number by its value
-// and the scale its literal gives, exactly, whatever its length.
+// Document compares a JSON document as jsonb's equality does: its members
+// whatever their order and spacing, and a number by its value, exactly,
+// whatever its length.
 const Document Kind = "document"
 
 const arrayKind = "array"
@@ -66,6 +68,17 @@ func KindOf(t core.TypeInfo) (Kind, bool) {
 	return "", false
 }
 
+// StoredKind is KindOf for a column's value as a row stores it: false too
+// for a column whose type writes its own value (core.TypeInfo.WritesItself),
+// whose text may read as a document and be none, such as the code "1.10".
+func StoredKind(t core.TypeInfo) (Kind, bool) {
+	if t.WritesItself() {
+		return "", false
+	}
+	kind, ok := KindOf(t)
+	return kind, ok
+}
+
 // ParseKind is the Kind named name, false for a name no Kind has.
 func ParseKind(name string) (Kind, bool) {
 	kind := Kind(name)
@@ -93,17 +106,16 @@ func valueType(t core.FieldType) bool {
 // form a row stores it (core.StorageValue), or as SQLite hands it to a
 // function — in the form two values of one value share:
 //
-//   - Document: the document v's JSON text holds (Decode), its members
-//     sorted, unspaced, and each number in the one spelling of its value
-//     and display scale (numberForm), the literal's fractional digits less
-//     its exponent, which is what jsonb's text keeps of a number: 1e2, 100
-//     and 10e1 as 1e2, 1.50e1 and 15.0 as 150e-1, -0 as 0, and 1.0, 10e-1,
-//     apart from 1. The form never pads, so its cost is linear in v's.
+//   - Document: the document v's JSON text holds (Decode) as encoding/json
+//     writes one, its members sorted and unspaced, and each number in the
+//     one spelling of its value (numberForm): 100, 1e2 and 100.0 as 100,
+//     -0 as 0. The form's length is linear in v's.
 //   - an array: the array v's JSON text holds, unspaced, each element in
 //     its type's canonical value (core.NormalizeStored), as PostgreSQL's
 //     typed array holds it: a UUID in lower case, a timestamp at its
 //     instant, a float by its value, keeping the sign of zero; an element
-//     that holds no value of its type as written.
+//     that holds no value of its type as written, and an element of no
+//     scalar type as a document.
 //   - a decimal: its canonical decimal text (core.DecimalText), as
 //     parse_decimal reads an INTEGER, a REAL or TEXT (decimals.Value).
 //   - any other Kind: the canonical text of the value v holds
@@ -114,11 +126,11 @@ func valueType(t core.FieldType) bool {
 func Text(kind Kind, v any) (string, error) {
 	switch {
 	case kind == Document:
-		doc, err := Decode(v)
-		if err != nil {
-			return "", err
+		stored, isText := v.(string)
+		if isText && inForm(stored) {
+			return stored, nil
 		}
-		text, err := encode(numerics(doc))
+		text, err := documentForm(v)
 		return text, err
 	case kind.IsArray():
 		elems, err := Decode(v)
@@ -148,8 +160,26 @@ func Text(kind Kind, v any) (string, error) {
 	return text, nil
 }
 
+// Stored is v, a value of a column of type t in core.StorageValue's form,
+// as SQLite stores it: JSON quarry encoded, a document or an array, in its
+// Text form, so that equal ones are stored as one text, and anything else as
+// it is: so is text that is no JSON, which only a driver.Valuer held in an
+// interface writes to such a column.
+func Stored(t core.TypeInfo, v any) any {
+	kind, ok := StoredKind(t)
+	if v == nil || !ok || kind != Document && !kind.IsArray() {
+		return v
+	}
+	text, err := Text(kind, v)
+	if err != nil {
+		return v
+	}
+	return text
+}
+
 // Value is v, a SQLite value of a column compared as kind, in its Text
-// form, which SQLite's change predicate compares; NULL is NULL.
+// form, which SQLite's dialect stores a patched document in and its change
+// predicate compares; NULL is NULL.
 //
 // A document or an array that holds no JSON value — text or a BLOB that is
 // not one JSON value, or not valid UTF-8 — is an error, as PostgreSQL's
@@ -222,19 +252,26 @@ func Decode(v any) (any, error) {
 	return doc, nil
 }
 
-// encode is doc's JSON text, members sorted and unspaced, with no HTML
-// escaping, which would only lengthen the form.
+// documentForm is Text for the Document v holds.
+func documentForm(v any) (string, error) {
+	doc, err := Decode(v)
+	if err != nil {
+		return "", err
+	}
+	text, err := encode(numerics(doc))
+	return text, err
+}
+
+// encode is doc's JSON text as encoding/json writes it, members sorted and
+// unspaced, which is how core.StorageValue writes a map.
 func encode(doc any) (string, error) {
-	var b strings.Builder
-	enc := json.NewEncoder(&b)
-	enc.SetEscapeHTML(false)
-	err := enc.Encode(doc)
+	data, err := json.Marshal(doc)
 	if err != nil {
 		err = fmt.Errorf("encoding the stored document: %w", err)
 		return "", err
 	}
-	trimmed := strings.TrimSuffix(b.String(), "\n")
-	return trimmed, nil
+	text := string(data)
+	return text, nil
 }
 
 // numerics is doc, a decoded document, with each number in its form
@@ -258,11 +295,15 @@ func numerics(doc any) any {
 
 // elements is doc, a decoded array, with each element in its canonical
 // value as a value of elem (core.NormalizeStored), rewritten in place. An
-// element that holds none, and the elements of an array of no scalar
-// type, are kept as written.
+// element that holds none is kept as written, and the elements of an array
+// of no scalar type are documents (numerics).
 func elements(elem core.FieldType, doc any) any {
+	if !core.IsKeyType(elem) {
+		doc = numerics(doc)
+		return doc
+	}
 	elems, ok := doc.([]any)
-	if !ok || !core.IsKeyType(elem) {
+	if !ok {
 		return doc
 	}
 	for i, e := range elems {

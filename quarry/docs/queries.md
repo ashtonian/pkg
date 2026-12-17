@@ -566,7 +566,7 @@ SQLite finds the same rows with `instr(quarry_fold("products"."name"), ?2) > 0`,
 ```text
 {"name":"Cordless drill","stock":null,"attrs":{"color":"blue","legacy":null}}
 postgres SET "attrs" = (COALESCE(jsonb_path_query_first("attrs"::jsonb, 'strict $ ? (@.type() == "object")'), '{}'::jsonb) - $1::text[] || $2::jsonb), "name" = $3, "stock" = NULL [{legacy} {"color":"blue"} Cordless drill]
-sqlite   SET "attrs" = json_patch(COALESCE("attrs", '{}'), ?1), "name" = ?2, "stock" = NULL [{"color":"blue","legacy":null} Cordless drill]
+sqlite   SET "attrs" = parse_canonical(json_patch(COALESCE("attrs", '{}'), ?1), 'document'), "name" = ?2, "stock" = NULL [{"color":"blue","legacy":null} Cordless drill]
 [{"op":"array_append","path":"/tags","value":"clearance"},{"op":"replace","path":"/price","value":19.99}]
 postgres SET "tags" = array_append(COALESCE("tags", '{}'), $1), "price" = $2 [clearance 19.99]
 [{"op":"add","path":"/reviews","value":["0190f3c2-…-000000000002"]}]

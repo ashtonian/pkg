@@ -945,6 +945,9 @@ func (CockroachDialect) MonotonicStamp(column, bound string, step time.Duration)
 	return stamp, nil
 }
 
+// AssignedDocument is doc, as PostgresDialect's is.
+func (CockroachDialect) AssignedDocument(doc string, _ core.TypeInfo) string { return doc }
+
 // MergePatch is PostgresDialect.MergePatch: CockroachDB reads the same SQL.
 func (d CockroachDialect) MergePatch(doc string, patch map[string]any, bind func(any) string) (string, error) {
 	mergePatch, err := pgMergePatch(d, doc, patch, bind)

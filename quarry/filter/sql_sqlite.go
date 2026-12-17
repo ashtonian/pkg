@@ -12,6 +12,7 @@ import (
 
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/canonical"
 	"github.com/ashtonian/pkg/quarry/internal/decimals"
 	"github.com/ashtonian/pkg/quarry/internal/dialect"
 	"github.com/ashtonian/pkg/quarry/internal/geo"
@@ -493,10 +494,15 @@ func geoUnsupported(d dialect.Dialect, field *FieldSchema, op FilterOperator, sh
 // MarshalValue is value as a SQLite column of type t stores it
 // (core.StorageValue), which the driver binds as it is: a timestamp as its
 // canonical text, so text order is time order, and a document or an array
-// as its JSON text.
+// as the one JSON text of its value (canonical.Stored), so a UNIQUE column,
+// which compares text, holds equal ones equal.
 func (SQLiteDialect) MarshalValue(value any, t core.TypeInfo) (any, error) {
 	storageValue, err := core.StorageValue(t, value)
-	return storageValue, err
+	if err != nil {
+		return nil, err
+	}
+	stored := canonical.Stored(t, storageValue)
+	return stored, nil
 }
 
 // StoresAsText reports the values MarshalValue writes as text: a

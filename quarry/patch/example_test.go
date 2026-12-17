@@ -47,7 +47,7 @@ func Example() {
 	fmt.Println(set.SetClause, set.Args)
 	// Output:
 	// "name" = $1, "tags" = array_append(COALESCE("tags", '{}'), $2)
-	// "labels" = json_patch(COALESCE("labels", '{}'), ?1) [{"floor":2,"legacy":null}]
+	// "labels" = parse_canonical(json_patch(COALESCE("labels", '{}'), ?1), 'document') [{"floor":2,"legacy":null}]
 }
 
 func ExampleParser_Parse() {

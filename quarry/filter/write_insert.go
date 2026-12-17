@@ -10,6 +10,7 @@ import (
 
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/canonical"
 )
 
 // InsertRows binds one JSON array. Each row carries the values read
@@ -294,9 +295,10 @@ func textTypeName(base string) bool {
 }
 
 // InsertRows renders rows as a VALUES list, a parameter per value, then
-// exprs. Each value is in its storage form already, which is what SQLite
-// binds (MarshalValue), so it is bound as it is.
-func (d SQLiteDialect) InsertRows(_ string, columns []string, _ []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error) {
+// exprs. Each value is in its storage form already, so it is bound as
+// MarshalValue binds that form: as it is, but a document or an array in the
+// one text of its value (canonical.Stored).
+func (d SQLiteDialect) InsertRows(_ string, columns []string, types []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error) {
 	var b strings.Builder
 	b.WriteString("VALUES ")
 	for i, row := range rows {
@@ -312,7 +314,8 @@ func (d SQLiteDialect) InsertRows(_ string, columns []string, _ []core.TypeInfo,
 			if j > 0 {
 				b.WriteString(", ")
 			}
-			b.WriteString(bind(stored))
+			value := canonical.Stored(types[j], stored)
+			b.WriteString(bind(value))
 		}
 		for _, expr := range exprs {
 			b.WriteString(", " + expr)

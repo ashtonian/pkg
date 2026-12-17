@@ -385,7 +385,11 @@ func (c *ComposedPatch) render(d sqlwrite.Dialect, cfg *patchSQLConfig) (*PatchS
 		if err != nil {
 			return nil, err
 		}
-		b.assignments = append(b.assignments, ColumnAssignment{Column: ch.column, Expression: write.expr})
+		assigned := write.expr
+		if ch.kind != changeSet {
+			assigned = d.AssignedDocument(write.expr, ch.compareType())
+		}
+		b.assignments = append(b.assignments, ColumnAssignment{Column: ch.column, Expression: assigned})
 		if cfg.changePredicate {
 			changed, err := changedSQL(d, d.QuoteIdent(ch.column), write)
 			if err != nil {
@@ -658,9 +662,10 @@ func (b *setBuilder) assigned(column string, v any) (string, error) {
 	return typed, nil
 }
 
-// columnWrite is what one column's operations fold to: the expression the
-// SET clause assigns, and what the change predicate compares the column
-// with it as.
+// columnWrite is what one column's operations fold to: the expression of
+// its new value, which the SET clause assigns (a document or array written
+// in place through sqlwrite.Dialect.AssignedDocument), and what the change
+// predicate compares the column with it as.
 type columnWrite struct {
 	expr string
 	// schema is the path schema of a column written whole, which it is
@@ -671,9 +676,9 @@ type columnWrite struct {
 	members bool
 }
 
-// columnExpr renders one column's change as the SQL expression the SET
-// clause assigns it: a value bound as its path declares it, or NULL; a
-// merge into, appends to or member writes over the stored column.
+// columnExpr renders one column's change as the SQL expression of its new
+// value: a value bound as its path declares it, or NULL; a merge into,
+// appends to or member writes over the stored column.
 func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 	col := b.dialect.QuoteIdent(ch.column)
 	switch ch.kind {

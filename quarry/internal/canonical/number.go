@@ -6,60 +6,98 @@ import (
 	"strings"
 )
 
+// maxPaddedZeros is the most zeros numberForm writes after an integer's
+// last nonzero digit: past any integer a program counts with, and few
+// enough that a short literal of a large exponent stays short.
+const maxPaddedZeros = 100
+
+// maxLeadingZeros is the most zeros numberForm writes between the point and
+// a fraction's first nonzero digit, as encoding/json writes a float64: 1e-6
+// is 0.000001, and 1e-7 is 1e-7.
+const maxLeadingZeros = 5
+
 // numberForm is literal, a JSON number as written, in the one spelling
-// every literal of its value and display scale shares, which is where
-// jsonb's text equality holds two numbers equal: numeric writes a number
-// as its value padded to its display scale, the literal's fractional
-// digits less its exponent, none below zero (1e2, 100 and 10e1 are 100;
-// 1.50e1 is 15.0; 1.0 is not 1; -0 is 0).
+// every literal of its value shares, as jsonb's equality holds two numbers
+// equal: 1, 1.0 and 10e-1 are 1, and -0 is 0. No digit of the value is
+// rounded, whatever its length.
 //
-// The form is built from the literal's parts and never pads: its length
-// is linear in the literal's, so 1e100000 costs what its text costs and an
-// exponent of any size compares exactly. A number with no display scale is
-// its coefficient without leading or trailing zeros, the trailing zeros
-// folded into the exponent (100 is 1e2). One with a display scale S is its
-// coefficient without leading zeros at exponent -S (15.0 is 150e-1): a JSON
-// number spells its scale by its digits, so the zeros the scale counts
-// stay. Zero is 0, or 0e-S; it has no sign.
+// It is the spelling encoding/json gives a float64 and an integer, carried
+// to any number of digits: plain notation, so that an integer reads back
+// into a Go integer and SQLite's json_extract reads it as an INTEGER, and
+// for a fraction below 1e-6 one digit before the point and an exponent
+// (1.5e-7). An integer ending in more than maxPaddedZeros zeros takes the
+// exponent too (1e+400). A float64 from 1e21 up, which encoding/json writes
+// with one, stays in plain notation, as the integer it is.
+//
+// The form is built from the literal's parts: it is at most maxPaddedZeros
+// longer, so 1e100000 costs what its text costs and an exponent of any size
+// compares exactly.
 func numberForm(literal json.Number) json.Number {
 	text := string(literal)
-	negative := strings.HasPrefix(text, "-")
-	text = strings.TrimPrefix(text, "-")
-	mantissa, exp := text, ""
-	e := strings.IndexAny(text, "eE")
+	unsigned := strings.TrimPrefix(text, "-")
+	mantissa, exp := unsigned, ""
+	e := strings.IndexAny(unsigned, "eE")
 	if e >= 0 {
-		mantissa, exp = text[:e], text[e+1:]
+		mantissa, exp = unsigned[:e], unsigned[e+1:]
 	}
 	whole, fraction, _ := strings.Cut(mantissa, ".")
 	coefficient := strings.TrimLeft(whole+fraction, "0")
-	exponent := parseInteger(exp)
-	sign := ""
-	if negative && coefficient != "" {
-		sign = "-"
-	}
-
-	scale := exponent.add(-len(fraction)).negate()
-	if scale.positive() {
-		if coefficient == "" {
-			form := json.Number("0e-" + scale.digits)
-			return form
-		}
-		form := json.Number(sign + coefficient + "e-" + scale.digits)
-		return form
-	}
-	if coefficient == "" {
+	digits := strings.TrimRight(coefficient, "0")
+	if digits == "" {
 		return "0"
 	}
-	digits := strings.TrimRight(coefficient, "0")
-	// With no display scale the exponent is at least the fraction's
-	// length, so the value's exponent is not negative.
-	power := exponent.add(len(coefficient) - len(digits) - len(fraction))
-	if power.digits == "" {
-		form := json.Number(sign + digits)
+	sign := ""
+	if unsigned != text {
+		sign = "-"
+	}
+	// The value is digits * 10^power.
+	power := parseInteger(exp).add(len(coefficient) - len(digits) - len(fraction))
+	plain, ok := plainNumber(digits, power)
+	if ok {
+		form := json.Number(sign + plain)
 		return form
 	}
-	form := json.Number(sign + digits + "e" + power.digits)
+	form := json.Number(sign + scientificNumber(digits, power))
 	return form
+}
+
+// plainNumber is digits * 10^power in plain notation, false where that
+// takes more zeros than numberForm writes.
+func plainNumber(digits string, power integer) (string, bool) {
+	shift, ok := power.small()
+	if !ok || shift > maxPaddedZeros {
+		return "", false
+	}
+	if shift >= 0 {
+		plain := digits + strings.Repeat("0", shift)
+		return plain, true
+	}
+	point := len(digits) + shift
+	if point > 0 {
+		plain := digits[:point] + "." + digits[point:]
+		return plain, true
+	}
+	if point < -maxLeadingZeros {
+		return "", false
+	}
+	plain := "0." + strings.Repeat("0", -point) + digits
+	return plain, true
+}
+
+// scientificNumber is digits * 10^power as one digit before the point and
+// a signed exponent.
+func scientificNumber(digits string, power integer) string {
+	exponent := power.add(len(digits) - 1)
+	sign := "+"
+	if exponent.negative {
+		sign = "-"
+	}
+	mantissa := digits[:1]
+	if len(digits) > 1 {
+		mantissa += "." + digits[1:]
+	}
+	scientific := mantissa + "e" + sign + exponent.digits
+	return scientific
 }
 
 // integer is an integer of any size: its sign and its decimal digits
@@ -118,15 +156,20 @@ func (n integer) add(k int) integer {
 	return sum
 }
 
-func (n integer) negate() integer {
-	negated := n
-	negated.negative = !n.negative && n.digits != ""
-	return negated
-}
-
-func (n integer) positive() bool {
-	positive := !n.negative && n.digits != ""
-	return positive
+// small is n as an int, false for an integer of smallDigits digits or
+// more, which no literal's length reaches.
+func (n integer) small() (int, bool) {
+	if len(n.digits) >= smallDigits {
+		return 0, false
+	}
+	if n.digits == "" {
+		return 0, true
+	}
+	v, _ := strconv.Atoi(n.digits) // at most 17 decimal digits
+	if n.negative {
+		v = -v
+	}
+	return v, true
 }
 
 // addDigits is the decimal digits of digits + k.
