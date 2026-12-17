@@ -183,6 +183,7 @@ func TestServer_ListBodyRefusals(t *testing.T) {
 			{"a form body", "/api/products/query", "application/x-www-form-urlencoded", "filter=%7B%7D", http.StatusUnsupportedMediaType, client.CodeUnsupportedMediaType, ""},
 			{"an unknown member", "/api/products/query", "application/json", `{"filtr":{"category":"books"}}`, http.StatusUnprocessableEntity, client.CodeInvalidListParam, "filtr"},
 			{"a body over the list body limit", "/api/products/query", "application/json", `{"cursor":"` + strings.Repeat("c", 80<<10) + `"}`, http.StatusUnprocessableEntity, client.CodeInputTooLarge, ""},
+			{"a filter past the cost budget", "/api/products/query", "application/json", `{"filter":{"$or":[` + strings.Repeat(`{"name":{"$contains":"a"}},`, 9) + `{"name":"b"}]}}`, http.StatusUnprocessableEntity, client.CodeQueryTooExpensive, ""},
 		}
 		for _, tt := range tests {
 			for _, method := range []string{http.MethodPost, "QUERY"} {
