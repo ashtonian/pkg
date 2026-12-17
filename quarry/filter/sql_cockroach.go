@@ -207,9 +207,9 @@ func mayHoldText(t core.FieldType) bool {
 	return true
 }
 
-// AssignedParam is param cast to the domain's base type when the catalog
-// declares column of table a domain, and to CITEXT[] when it declares the
-// column CITEXT[] (CockroachDialect); param for any other column.
+// AssignedParam is param cast to the domain's base type (castable) when the
+// catalog declares column of table a domain, and to CITEXT[] when it declares
+// the column CITEXT[] (CockroachDialect); param for any other column.
 func (d CockroachDialect) AssignedParam(table, column, param string) (string, error) {
 	declared, err := d.columnType(table, column)
 	if err != nil {
@@ -218,13 +218,27 @@ func (d CockroachDialect) AssignedParam(table, column, param string) (string, er
 	}
 	switch {
 	case declared.Domain:
-		cast := param + "::" + declared.Base
+		cast := param + "::" + castable(declared.Base)
 		return cast, nil
 	case declared.Base == "citext[]":
 		cast := param + "::CITEXT[]"
 		return cast, nil
 	}
 	return param, nil
+}
+
+// castable is base, a type named without its length
+// (core.CatalogColumn.Base), as a cast that keeps a value whole: SQL reads
+// CHARACTER and BIT with no length as a length of one, and cuts the value to
+// it. The column's own type then holds the value to the length it declares.
+func castable(base string) string {
+	switch base {
+	case "character":
+		return "text"
+	case "bit":
+		return "bit varying"
+	}
+	return base
 }
 
 // postgresFamily is a dialect of a database that reads PostgreSQL's SQL:

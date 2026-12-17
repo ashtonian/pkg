@@ -114,6 +114,7 @@ func sqlCases() []sqlCase {
 		{name: "Create_RereadsComputedColumns", covers: []Capability{ComputedColumns, CreateRelations}, run: createRereadsComputedColumns},
 		{name: "Create_StoresValuesAsAnUpdateDoes", covers: []Capability{Creates, MergePatch}, run: createStoresValuesAsAnUpdateDoes},
 		{name: "Create_StoresTheTextAnUpdateDoes", covers: []Capability{Creates, MergePatch}, run: createStoresTheTextAnUpdateDoes},
+		{name: "Writes_KeepADomainsWholeValue", covers: []Capability{Creates, MergePatch, Batches, Upserts}, run: writesKeepADomainsWholeValue},
 		{name: "Create_PreservesJSONNull", covers: []Capability{Creates}, run: createPreservesJSONNull},
 		{name: "Create_StampsTheDatabaseEvaluates", covers: []Capability{DatabaseStamps}, run: createStampsTheDatabaseEvaluates},
 		{name: "Create_TakesTheDatabasesKeys", covers: []Capability{DatabaseFills, CreateRelations}, run: createTakesTheDatabasesKeys},
