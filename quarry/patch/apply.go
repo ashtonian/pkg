@@ -11,8 +11,8 @@ import (
 	"unsafe"
 
 	"github.com/ashtonian/pkg/gowalker"
-	"github.com/ashtonian/pkg/jsonvalue"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/internal/exactjson"
 	"github.com/ashtonian/pkg/quarry/internal/jsonmerge"
 )
 
@@ -573,7 +573,8 @@ func assignStoredJSON(dst reflect.Value, value any) error {
 	if err != nil {
 		return err
 	}
-	err = jsonvalue.UnmarshalPresent(data, dst.Addr().Interface())
+	dst.SetZero()
+	err = exactjson.For(dst.Type()).UnmarshalPresent(data, dst.Addr().Interface())
 	return err
 }
 

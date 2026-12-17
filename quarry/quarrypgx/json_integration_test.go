@@ -91,7 +91,7 @@ func TestJSONStorage_QueryAndUpdateEveryExecMode(t *testing.T) {
 	require.NoError(t, err)
 	want := jsonRecord{
 		JSONFields: JSONFields{Text: "hello", Bytes: []byte("a")}, ID: "full", Number: 7, Flag: true,
-		Object: jsonObject{Name: "original"}, Keys: map[int]string{1: "one"}, Dynamic: map[string]any{"value": float64(1)},
+		Object: jsonObject{Name: "original"}, Keys: map[int]string{1: "one"}, Dynamic: map[string]any{"value": json.Number("1")},
 		Raw: json.RawMessage(`null`), Pointer: new("pointed"), Decoded: jsonDecoded{Value: "custom", Calls: 1},
 		Native: []string{"native"}, Binary: []byte("a"), Secret: "private",
 	}

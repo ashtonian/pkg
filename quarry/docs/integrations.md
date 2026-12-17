@@ -120,7 +120,7 @@ Generated query code joins the same way. sqlc's `New(tx)` takes the `pgx.Tx` or 
 
 ## Row contract
 
-A row scans into the resource's type by column, never by position or by a driver's name mapping, which can disagree with the column a field compiles to: each column into the field the resource compiled it from, a stored document decoded with presence and key checks, SQLite's JSON and timestamp text decoded; fields of columns `quarry.ReadColumns` leaves out stay zero, and a `quarry.ReadExpr` column scans its expression's value. A statement of the application's own over the table selects `devices.Columns()`, in that order, and reads its rows through `devices.Query(ctx, quarry.Statement{SQL: …, Args: …})`; one it runs on its own driver scans each row through `devices.RowScanner()`.
+A row scans into the resource's type by column, never by position or by a driver's name mapping, which can disagree with the column a field compiles to: each column into the field the resource compiled it from, a stored document decoded with presence and key checks, a number in an `any` as a `json.Number` of its stored digits ([numbers in a stored document](schema-configuration.md#numbers-in-a-stored-document)), SQLite's JSON and timestamp text decoded; fields of columns `quarry.ReadColumns` leaves out stay zero, and a `quarry.ReadExpr` column scans its expression's value. A statement of the application's own over the table selects `devices.Columns()`, in that order, and reads its rows through `devices.Query(ctx, quarry.Statement{SQL: …, Args: …})`; one it runs on its own driver scans each row through `devices.RowScanner()`.
 
 ## TypeScript client
 

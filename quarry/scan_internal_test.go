@@ -13,9 +13,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/ashtonian/pkg/jsonvalue"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
+	"github.com/ashtonian/pkg/quarry/internal/exactjson"
 	"github.com/ashtonian/pkg/quarry/internal/jsonkeys"
 )
 
@@ -162,8 +162,7 @@ type rawDocRow struct {
 // and none of its destinations or holders, and a result allocated for its
 // rows never grows: a result of ten times the rows, each allocated for its
 // rows, allocates that decode's allocations a row more and nothing else.
-// The decode's own count is measured, as encoding/json and jsonvalue make
-// it.
+// The decode's own count is measured (exactjson).
 func TestScanRowsOver_AllocatesOnlyTheRowsValues(t *testing.T) {
 	if raceEnabled {
 		t.Skip("the race detector's instrumentation allocates")
@@ -223,15 +222,16 @@ func rawDocText() []any {
 }
 
 // rawDocDecodeAllocs is the allocations decoding rawDocText's document
-// into a zero field takes, as encoding/json and jsonvalue make them.
+// into a zero field takes (exactjson).
 func rawDocDecodeAllocs(t *testing.T) float64 {
 	t.Helper()
 	doc := []byte(rawDocText()[1].(string))
+	decoder := exactjson.For(reflect.TypeFor[json.RawMessage]())
 	var decoded json.RawMessage
 	var decodeErr error
 	decode := testing.AllocsPerRun(20, func() {
 		decoded = nil
-		decodeErr = jsonvalue.UnmarshalPresent(doc, &decoded)
+		decodeErr = decoder.UnmarshalPresent(doc, &decoded)
 	})
 	require.NoError(t, decodeErr)
 	return decode

@@ -130,7 +130,7 @@ func rowScannerStorage(t *testing.T, engine Engine) {
 		}
 		assert.Equal(t, storedRow{
 			ID: "a", At: at, Until: &until, Counts: map[string]int{"x": 1}, Settings: &storedSettings{Theme: "dark"},
-			Tags: []string{"p", "q"}, Spans: []core.Interval{{Days: 1}}, Raw: json.RawMessage(`null`), Dynamic: []any{float64(1), "two"},
+			Tags: []string{"p", "q"}, Spans: []core.Interval{{Days: 1}}, Raw: json.RawMessage(`null`), Dynamic: []any{json.Number("1"), "two"},
 			Every: core.Interval{Microseconds: 3_600_000_000},
 		}, rows[0])
 		assert.Equal(t, storedRow{ID: "b", At: at, Every: core.Interval{Months: 1}}, rows[1], "NULL leaves a field zero")

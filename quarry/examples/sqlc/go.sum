@@ -1,7 +1,5 @@
 github.com/ashtonian/pkg/gowalker v0.10.1 h1:no+BVIKoeimLH0U3SBJWzl54Vfr1kg0eVb6iyLeA93g=
 github.com/ashtonian/pkg/gowalker v0.10.1/go.mod h1:xJM4ID4zwmfvussuRaLJMGn+3bUeNGLlETMCdOfmn0o=
-github.com/ashtonian/pkg/jsonvalue v0.1.1 h1:i/H8UUL+qUQTSj/XJo6Q0SklhqPMiyT82LA5HOxr3+E=
-github.com/ashtonian/pkg/jsonvalue v0.1.1/go.mod h1:bt3GZ4sYHK2uHQXRc+/msoqE1lVvyeLF3rz6m5QjP5M=
 github.com/davecgh/go-spew v1.1.0/go.mod h1:J7Y8YcW2NihsgmVo/mv3lAwl/skON4iLHjSsI+c5H38=
 github.com/dustin/go-humanize v1.1.0 h1:dbKTrvD0klcbBV/h4AWJdMuZogJACoMlvWIWZ5b2xWg=
 github.com/dustin/go-humanize v1.1.0/go.mod h1:hc1CvRkJMsgxqjmjMQF3QNRAZBwY8AXBAzKYoSX9sFI=

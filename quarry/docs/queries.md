@@ -86,7 +86,7 @@ A path's set joins its members as a relation, which PostgreSQL hashes in every p
 
 ## JSON documents
 
-A `map[string]any` or `json.RawMessage` field is a JSON document (`jsonb` on PostgreSQL, JSON text on SQLite); a struct field is too, once given `filter_ops`. The document's own operators compare, contain and test it as a whole; its members filter, sort and facet once declared as [JSON paths](#json-paths):
+A `map[string]any` or `json.RawMessage` field is a JSON document (`jsonb` on PostgreSQL, JSON text on SQLite); a struct field is too, once given `filter_ops`. The document's own operators compare, contain and test it as a whole; its members filter, sort and facet once declared as [JSON paths](#json-paths). A row's document holds its numbers as stored, a `json.Number` in an `any` ([numbers in a stored document](schema-configuration.md#numbers-in-a-stored-document)):
 
 <!-- output of Example_jsonDocuments -->
 ```text

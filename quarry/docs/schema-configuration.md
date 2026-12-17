@@ -462,6 +462,27 @@ Request documents (JSON filters, JSON Patch and merge patch bodies) decode with 
 | `KeyTextOf(types, key)` / `CanonicalText(t, v)` | A key's, or one value's, canonical text, each value normalized as its column's type: equal for two keys a database holds exactly when it holds them equal (`"1.50"` and `1.5`, one instant in two zones, `-0` and `0`, a UUID in any spelling), and the text includes, facets (`filter.FacetKeys`) and typed lookups name the value by, which the statements write too. A timestamp written to PostgreSQL is held at the microsecond (`filter.Dialect.StoredKeyValue`), so two texts a fraction of one apart name one value there ([Timestamps](#timestamps)). NULL, NaN, the infinities and a document are errors. `NormalizedKeyText(types, key)` is the same text of a key `NormalizeKey` already gave, read without normalizing it again |
 | `SchemaGenerator.FieldType(field)` | Go classification combined with declared physical `SQLType`; JSON scalar/slice fields become documents, typed objects retain members, and native arrays remain arrays |
 
+### Numbers in a stored document
+
+A row's JSON document decodes as `encoding/json` decodes it into the field's type, but for a number an `any` receives: at any depth of a `map[string]any`, a `[]any`, an `any`, or a struct's member of one of these, it is a `json.Number` of the stored digits, not a `float64`, which would round `9007199254740993` and `0.1234567890123456789`. So a document read and written back is the document that was stored, a [sort](queries.md#json-paths) by a member resumes where its page ended, and a row patched in Go (`ApplyValidatedPatch`) holds the digits the update stores. It holds for every row quarry reads: `Get`, `List` and its projections, the rows a write answers with, `Resource.Query` and `RowScanner`.
+
+A `json.Number` is a string type: `n.Int64()` and `n.Float64()` read its number, `n.String()` its digits, and `encoding/json` writes it as a number. A member the application computes with is better declared, in a struct field of the type it has:
+
+```go
+type Reading struct {
+	ID    string         `json:"id" db:"id" quarry:"pk"`
+	Attrs map[string]any `json:"attrs" db:"attrs"`
+}
+
+celsius, ok := reading.Attrs["celsius"].(json.Number)
+if !ok {
+	return errors.New("the reading has no temperature")
+}
+degrees, err := celsius.Float64()
+```
+
+PostgreSQL's `jsonb`, which CockroachDB stores `json` as too, keeps a number's value and scale, not its spelling: `1e2` reads as `100`. SQLite and PostgreSQL's `json` keep the text that was stored. A type that decodes itself (`UnmarshalJSON`) reads its numbers as it chooses. An answer is in JSON where the encoding a client asked for holds no such number ([encodings](../quarryhttp/README.md#encodings)).
+
 ## Schema discovery
 
 `quarry.NewSchemaRegistry` holds the schemas discovery serves, one entry per name. Register each `Resource` with `quarry.RegisterResource(registry, resource)`: its filter schema (relations included), patch, sort and search schemas, under its table; `quarry.RegisterResources` registers every resource a model bound. A name is registered once: a second registration under it, such as a second resource over the same table, is `quarry.ErrRegistered` and leaves the first in place, and a `WithPaths` view is not registered. `SchemaFor(name)` returns an independent snapshot of discovery metadata; `FilterSchema`, `PatchSchema`, `SortSchema` and `SearchSchema` return copies of one name's schemas; `ResourceNames` lists registrations. The registry does not execute queries or install your resource handlers.

@@ -112,7 +112,7 @@ Struct tags, column mappers, naming conventions and `WithColumnTypes` are truste
 
 ## Dependencies
 
-- *Imports*: stdlib (`uuid`, `encoding/json/v2`, `database/sql`, `net/netip`, `net`), `github.com/ashtonian/pkg/gowalker`
+- *Imports*: stdlib (`uuid`, `encoding/json`, `database/sql`, `net/netip`, `net`), `github.com/ashtonian/pkg/gowalker`, `quarry/internal/{exactjson,shapes}` (the decode requests and rows share, compiled field shapes)
 - *Imported by*: `quarry`, `quarry/filter`, `quarry/patch`, `quarry/quarryhttp`, `quarry/quarrypgx`, `quarry/filter/filtertest`, `quarry/internal/decimals`, `quarry/internal/canonical`, the example server, and applications that use quarry's types
 - *Package boundary*: shared Quarry types; no sibling Quarry package imports
 

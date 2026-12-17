@@ -656,6 +656,73 @@ func TestServer_SpeaksMessagePack(t *testing.T) {
 	})
 }
 
+// A number in a product's labels, an untyped document, is answered with the
+// digits it was stored with: in JSON whatever they are, and in MessagePack
+// those its integers hold. An answer with a wider one is in JSON, by its
+// Content-Type, whatever route gives it: a get and the 304 that follows, a
+// page, the row a write returns. A QUERY that accepts MessagePack alone is
+// 406.
+func TestServer_AnswersADocumentsNumbersAsStored(t *testing.T) {
+	const (
+		path        = "/api/products/p02"
+		messagePack = "application/msgpack"
+		wide        = `"serial":123456789012345678901234567890`
+	)
+	eachBackend(t, func(t *testing.T, b backend) {
+		srv := b.server(t)
+		// labels is the labels of the one product data, JSON text, holds.
+		labels := func(t *testing.T, data []byte) string {
+			t.Helper()
+			var row struct {
+				Labels json.RawMessage `json:"labels"`
+			}
+			require.NoError(t, json.Unmarshal(data, &row), string(data))
+			text := string(row.Labels)
+			return text
+		}
+
+		var answer client.PatchAnswer[json.RawMessage]
+		require.Equal(t, http.StatusOK, call(t, srv, http.MethodPatch, path, `{"labels":{"serial":9007199254740993,"weight":0.5}}`, &answer))
+		require.Len(t, answer.Updated, 1)
+		var read json.RawMessage
+		require.Equal(t, http.StatusOK, call(t, srv, http.MethodGet, path, "", &read))
+		for _, data := range []json.RawMessage{answer.Updated[0], read} {
+			assert.Contains(t, labels(t, data), `"serial":9007199254740993`)
+		}
+		status, header, data := sendMessagePack(t, srv, http.MethodGet, path, "", nil)
+		require.Equal(t, http.StatusOK, status, string(data))
+		assert.Equal(t, messagePack, header.Get("Content-Type"))
+		var carried json.RawMessage
+		require.NoError(t, msgpack.Codec.Decode(data, &carried))
+		assert.JSONEq(t, labels(t, read), labels(t, carried))
+		assert.Contains(t, labels(t, carried), `"serial":9007199254740993`)
+
+		require.Equal(t, http.StatusOK, call(t, srv, http.MethodPatch, path, `{"labels":{`+wide+`}}`, &answer))
+		price := encodeMessagePack(t, map[string]any{"price": 77.5})
+		for _, tt := range []struct {
+			method, path, contentType string
+			body                      []byte
+		}{
+			{http.MethodGet, path, "", nil},
+			{http.MethodGet, "/api/products?sort=id", "", nil},
+			{http.MethodPatch, path, "application/merge-patch+msgpack", price},
+		} {
+			status, header, data = sendMessagePack(t, srv, tt.method, tt.path, tt.contentType, tt.body)
+			require.Equal(t, http.StatusOK, status, "%s %s: %s", tt.method, tt.path, data)
+			assert.Equal(t, "application/json", header.Get("Content-Type"), "%s %s", tt.method, tt.path)
+			assert.Contains(t, header.Values("Vary"), "Accept", "%s %s", tt.method, tt.path)
+			assert.Contains(t, string(data), wide, "%s %s", tt.method, tt.path)
+		}
+		var patched Product
+		require.Equal(t, http.StatusOK, call(t, srv, http.MethodGet, path, "", &patched))
+		assert.InDelta(t, 77.5, patched.Price, 0)
+
+		status, _, data = sendMessagePack(t, srv, "QUERY", "/api/products", messagePack, encodeMessagePack(t, map[string]any{"sort": "id"}))
+		assert.Equal(t, http.StatusNotAcceptable, status, string(data))
+		assert.Empty(t, data)
+	})
+}
+
 // A list for no rows refuses the list parameters that shape a page instead
 // of validating and ignoring them, and asks for facets or the total.
 func TestServer_AListForNoRowsRefusesPageParameters(t *testing.T) {
