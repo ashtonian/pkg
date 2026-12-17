@@ -67,6 +67,8 @@ type updateConfig struct {
 	writeConfig
 	increments    []string
 	skipUnchanged bool
+	// judges are the call's Judge options, in the order given.
+	judges []judge
 }
 
 type deleteConfig struct {
@@ -90,10 +92,6 @@ func (o createOption) applyCreate(c *createConfig) { o(c) }
 type updateOption func(*updateConfig)
 
 func (o updateOption) applyUpdate(c *updateConfig) { o(c) }
-
-// applyUpdate makes c, a configuration composed in full, an option: an
-// update a create composes runs under it as it stands.
-func (c updateConfig) applyUpdate(to *updateConfig) { *to = c }
 
 // Stamp sets column to at on every row the write writes: an update's
 // rows whose columns or relation memberships it writes, and a soft

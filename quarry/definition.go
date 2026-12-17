@@ -59,6 +59,7 @@ func Define[T any](table string, opts ...ResourceOption) (*Definition[T], error)
 			return nil, err
 		}
 	}
+	decl.rowApplier = applier.Rows()
 	def := &Definition[T]{decl: decl, applier: applier, doc: newDocumentCache()}
 	return def, nil
 }
@@ -239,6 +240,8 @@ type declaration struct {
 	// resource reads (partialRowOf): the one function of T the core
 	// calls.
 	partialRow func(row reflect.Value, mask *fieldMask) any
+	// rowApplier applies an update's patch to a row of T (judgedRows).
+	rowApplier patch.RowApplier
 	table      string
 	// pk are the key columns, in key order, keyOption the option that
 	// declared them, as a refusal names it, and keyUnverified reports

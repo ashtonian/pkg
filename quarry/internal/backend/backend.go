@@ -376,7 +376,8 @@ type UpdateRequest struct {
 	Operation core.Operation
 	// Judged asks the executor to hand the sink the target rows as they
 	// stand, under the update's lock and before anything is written, and
-	// to stop when the sink refuses them (UpdateSink.Judge).
+	// to stop when the sink refuses them (UpdateSink.Judge). A batch's are
+	// always handed over, since it reads them all (BatchSink.Judge).
 	Judged bool
 }
 
@@ -488,6 +489,10 @@ type UpdateOptions struct {
 	// Increments are integer columns moved one up on every update that
 	// writes a column, in the order they were named.
 	Increments []string
+	// FindingsJudged admits a patch with findings (patch.WithFindings): the
+	// sink's Judge holds the rows it would leave to the application's
+	// judgment (quarry.Judge) before any is written.
+	FindingsJudged bool
 }
 
 // Set is a column an update writes as its own change
@@ -849,6 +854,10 @@ type BatchSink interface {
 	// Check refuses the targets when a part's rows are not exactly its
 	// keys, before the batch writes (quarry.ErrUpdateBatchTargets).
 	Check() error
+	// Judge refuses the targets of every part together, once Check has
+	// passed and before the batch writes any, while its locks hold them. The
+	// executor returns its error with nothing written.
+	Judge() error
 	// Changed scans the rows the batch wrote of part, as it left them.
 	Changed(part int, rows Rows) error
 	// Split ends the batch's reads: each part's unchanged rows are its
@@ -884,6 +893,9 @@ func (o UpdateOptions) Compose(p *patch.ParsedPatch) (*patch.ComposedPatch, erro
 	}
 	for _, column := range o.Increments {
 		opts = append(opts, patch.WithIncrement(column))
+	}
+	if o.FindingsJudged {
+		opts = append(opts, patch.WithFindingsJudged())
 	}
 	compose, err := patch.ComposePatch(p, opts...)
 	return compose, err

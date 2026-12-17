@@ -16,6 +16,9 @@ type rowSlice struct {
 	// v is a settable []T, so the slice grows in place; its elements, as
 	// every slice's, are addressable.
 	v reflect.Value
+	// rules are the rules the rows were scanned by; nil for rows no scan
+	// made, or made of several.
+	rules *rowRules
 }
 
 // newRowSlice is make([]T, length, capacity) for of, []T: never nil.

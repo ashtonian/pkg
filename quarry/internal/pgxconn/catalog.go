@@ -20,9 +20,9 @@ import (
 // column, and one with no column for a table the search path finds none of.
 // Each column's type is resolved through any domains it is over
 // (typbasetype, recursively) to the base its values are, and an enum base's
-// labels are read in their sort order. A timestamp base's precision is the
-// column's type modifier (timestamptz(3)), else the first a domain over it
-// declares, -1 when none does. The two differ in how they find the tables
+// labels are read in their sort order. A timestamp base's precision, and an
+// array of timestamps', is the column's type modifier (timestamptz(3)), else
+// the first a domain over it declares, -1 when none does. The two differ in how they find the tables
 // (postgresNames, cockroachNames).
 const (
 	PostgreSQLColumns  = `WITH RECURSIVE` + postgresNames + columnsTail
@@ -88,7 +88,7 @@ SELECT named.name, named.rel IS NOT NULL,
 	COALESCE(format_type(resolved.base, NULL), ''),
 	COALESCE(resolved.enum, false),
 	(SELECT array_agg(e.enumlabel::text ORDER BY e.enumsortorder) FROM pg_catalog.pg_enum AS e WHERE resolved.enum AND e.enumtypid = resolved.base),
-	CASE WHEN resolved.base IN ('timestamp'::regtype::oid, 'timestamptz'::regtype::oid)
+	CASE WHEN resolved.base IN ('timestamp'::regtype::oid, 'timestamptz'::regtype::oid, 'timestamp[]'::regtype::oid, 'timestamptz[]'::regtype::oid)
 		THEN CASE WHEN cols.typmod <> -1 THEN cols.typmod ELSE resolved.typmod END
 	END
 FROM named
@@ -401,7 +401,7 @@ const microsecondDigits = 6
 
 // timestampResolution is the step a timestamp column stores at precision,
 // its fractional digits of a second (-1 for the default, a microsecond),
-// and zero for nil, a column that is no timestamp.
+// and zero for nil, a column that holds no timestamps.
 func timestampResolution(precision *int32) time.Duration {
 	if precision == nil {
 		return 0

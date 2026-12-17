@@ -7,6 +7,7 @@ import (
 
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/backend"
+	"github.com/ashtonian/pkg/quarry/patch"
 )
 
 // Code identifies a parse error without an application error catalog.
@@ -103,6 +104,14 @@ var ErrKeyUnverified = errors.New("UnverifiedKey declares a resource that only r
 // resource compiles and applies only what its own schemas validated; parse
 // the value with it.
 var ErrForeign = errors.New("not parsed by this resource")
+
+// ErrUnjudged is a patch that breaks declared constraints, parsed with
+// WithPatchFindings to keep them, given to a write without Judge, to a
+// build or to ApplyValidatedPatch (patch.ErrUnjudged): nothing would have
+// decided them, so nothing is written. It is the server's mistake, not the
+// request's, and carries no code. Give the update a Judge, or parse the
+// patch without the option.
+var ErrUnjudged = patch.ErrUnjudged
 
 // ErrWriteScope is a write built with a Scope that reaches past the rows
 // it writes: Governance on any write, which reaches its own tenant's rows

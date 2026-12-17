@@ -502,6 +502,7 @@ Parser limits, the JSON decoder, the clock and schema-generation options are `co
 |--------|------|---------|-------------|
 | `quarry.WithPatchConstraints(pc)` | `quarry.PatchOption` | none | Holds the operations to `patch.PatchPolicyConstraints` inside `ParsePatch`, `ParseMergePatch`, `MergePatchMap`, `ValidateOperations`, `ApplyPatch` and the create parsers ([policy](patches.md#policy)) |
 | `quarry.WithPatchValidators(validators...)` | `quarry.PatchOption` | none | The request's `patch.PatchValidator`s, after the policy's: checks that close over who is asking. Repeated, they add up in order |
+| `quarry.WithPatchFindings()` | `quarry.PatchOption` | off: a broken constraint refuses the body | Keeps the declared constraints a patch breaks on it (`ParsedPatch.Findings`) for the update's `quarry.Judge` to decide; without one the write is `ErrUnjudged`. A create's and a replace's body are refused as ever ([findings](patches.md#keeping-broken-constraints)) |
 
 Builder options (`filter.List*`, `filter.With*`, `patch.With*`) are in [queries](queries.md#configuration) and [patches](patches.md#configuration).
 

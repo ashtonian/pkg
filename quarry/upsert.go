@@ -700,7 +700,7 @@ func (u *upsertRun) mergeBatch(ctx context.Context, exec sqlexec.Executor, batch
 	if len(batch) == 0 {
 		return nil
 	}
-	req, err := u.r.composeBatch(batch, u.scope, []UpdateOption{u.composed.upsert.update})
+	req, err := u.r.composeBatch(batch, u.scope, u.composed.upsert.update)
 	if err != nil {
 		return err
 	}
@@ -725,7 +725,7 @@ func (u *upsertRun) mergeBatch(ctx context.Context, exec sqlexec.Executor, batch
 func (u *upsertRun) mergeAlone(ctx context.Context, exec sqlexec.Executor, at int, key Key, byKey map[string]int) error {
 	upsert := u.composed.upsert
 	now := u.r.cfg.Now()
-	req, err := u.r.composeUpdate(upsert.merges[at].patch, ByKeys(key), u.scope, []UpdateOption{upsert.update}, now)
+	req, err := u.r.composeUpdate(upsert.merges[at].patch, ByKeys(key), u.scope, upsert.update, now)
 	if err != nil {
 		err = batchRowError(err, at)
 		return err
@@ -763,7 +763,7 @@ func (u *upsertRun) revive(ctx context.Context, exec sqlexec.Executor, positions
 	if len(deleted) == 0 {
 		return nil
 	}
-	req, target, err := u.r.composeRestore(ByKeys(deleted...), u.scope, []UpdateOption{u.composed.upsert.update})
+	req, target, err := u.r.composeRestore(ByKeys(deleted...), u.scope, u.composed.upsert.update)
 	if err != nil {
 		return err
 	}

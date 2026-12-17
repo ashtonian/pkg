@@ -347,6 +347,9 @@ type batchSink struct {
 	r     *resourceCore
 	parts []batchPart
 	res   rowsUpdate
+	// judge refuses the rows of every part as they stand (Judge); nil for a
+	// batch nothing judges.
+	judge func(targets rowSlice) error
 }
 
 // batchPart is one part of a batch: its keys, its targets as they stood,
@@ -382,6 +385,22 @@ func (s *batchSink) Check() error {
 	return nil
 }
 
+// Judge refuses the targets of every part together, so no part is written
+// when one of another is refused.
+func (s *batchSink) Judge() error {
+	if s.judge == nil {
+		return nil
+	}
+	var targets rowSlice
+	for _, part := range s.parts {
+		targets.pushAll(part.targets)
+		// The parts read the same columns of one table.
+		targets.rules = part.targets.rules
+	}
+	err := s.judge(targets)
+	return err
+}
+
 func (s *batchSink) Changed(part int, rows backend.Rows) error {
 	if part < 0 || part >= len(s.parts) {
 		err := fmt.Errorf("quarry: %s: update batch part %d of %d", s.r.table, part, len(s.parts))
@@ -393,7 +412,7 @@ func (s *batchSink) Changed(part int, rows backend.Rows) error {
 	return err
 }
 
-func (s *batchSink) Reset() { *s = batchSink{r: s.r} }
+func (s *batchSink) Reset() { *s = batchSink{r: s.r, judge: s.judge} }
 
 // Split builds the result: as Changed the rows each part wrote, part by
 // part, and as Unchanged the targets each part's writes left.
