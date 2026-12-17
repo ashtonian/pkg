@@ -4,7 +4,9 @@ package exchangetest_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"testing"
@@ -26,9 +28,9 @@ type gadget struct {
 	Secret string `json:"-"`
 }
 
-// gadgetRoutes serve gadgets without a store: a list, a row with its ETag,
-// a patch that answers the JSON text and media type it read, and a delete
-// with no body.
+// gadgetRoutes serve gadgets without a store: a list, the same list by
+// QUERY with an ETag of its encoded bytes, a row with its ETag, a patch that
+// answers the JSON text and media type it read, and a delete with no body.
 func gadgetRoutes() []exchange.Route {
 	header := func(etag string) exchange.ResponseHeader {
 		h := exchange.ResponseHeader{ETag: etag, Vary: []string{"Prefer"}}
@@ -37,6 +39,26 @@ func gadgetRoutes() []exchange.Route {
 	list := func(context.Context, exchange.Request) (exchange.Response, error) {
 		body := []gadget{{ID: "g1", Serial: 9007199254740993, Secret: "s"}}
 		res := exchange.Response{Status: http.StatusOK, Header: header(""), Body: body}
+		return res, nil
+	}
+	query := func(ctx context.Context, req exchange.Request) (exchange.Response, error) {
+		res, err := list(ctx, req)
+		if err != nil {
+			return exchange.Response{}, err
+		}
+		data, err := json.Marshal(res.Body)
+		if err != nil {
+			return exchange.Response{}, err
+		}
+		if req.EncodeQuery != nil {
+			encoded, err := req.EncodeQuery(res.Body)
+			if err != nil {
+				return exchange.Response{}, err
+			}
+			data = encoded.Data
+			res.Body = encoded
+		}
+		res.Header = header(fmt.Sprintf(`"%x"`, sha256.Sum256(data)))
 		return res, nil
 	}
 	get := func(_ context.Context, req exchange.Request) (exchange.Response, error) {
@@ -59,6 +81,7 @@ func gadgetRoutes() []exchange.Route {
 	}
 	routes := []exchange.Route{
 		{Method: "GET", Path: "", Serve: list},
+		{Method: "QUERY", Path: "", BodyLimit: 1024, Serve: query},
 		{Method: "GET", Path: "{id}", Params: []string{"id"}, Serve: get},
 		{Method: "PATCH", Path: "{id}", Params: []string{"id"}, BodyLimit: 1024, Serve: patch},
 		{Method: "DELETE", Path: "{id}", Params: []string{"id"}, Serve: remove},
@@ -74,6 +97,7 @@ func recorded(t *testing.T) []exchangetest.Exchange {
 	var exchanges []exchangetest.Exchange
 	for name, req := range map[string]exchangetest.Request{
 		"list":   {Method: "GET", Path: "/gadgets"},
+		"query":  {Method: "QUERY", Path: "/gadgets", ContentType: "application/json", Body: json.RawMessage(`{}`)},
 		"get":    {Method: "GET", Path: "/gadgets/a%2Fb"},
 		"patch":  {Method: "PATCH", Path: "/gadgets/g1", ContentType: "application/merge-patch+json", Body: json.RawMessage(`{"serial":9007199254740993}`)},
 		"delete": {Method: "DELETE", Path: "/gadgets/g1"},
@@ -157,6 +181,18 @@ func TestCheck_ReportsEachMismatch(t *testing.T) {
 			require.Error(t, mismatch)
 			assert.ErrorContains(t, mismatch, tt.want)
 		})
+	}
+	// A QUERY's tag is of its encoded bytes, so only its presence is held.
+	untagged := func(ctx context.Context, req exchangetest.Sent) (exchangetest.Received, error) {
+		got, err := router.RoundTrip(ctx, req)
+		got.Header.Del("ETag")
+		return got, err
+	}
+	for _, ex := range recorded(t) {
+		if ex.Name == "query" {
+			mismatch := exchangetest.Check(t.Context(), exchangetest.BindingFunc(untagged), []exchangetest.Exchange{ex}, exchangetest.JSON)
+			require.ErrorContains(t, mismatch, `ETag "", recorded`)
+		}
 	}
 	same := json.RawMessage(`{"serial":7.0,"id":"a/b"}`)
 	get := exchangetest.Exchange{Name: "get", Request: exchangetest.Request{Method: "GET", Path: "/gadgets/a%2Fb"},
