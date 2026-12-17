@@ -27,12 +27,13 @@ type JudgedRow[T any] struct {
 	// read it, but for the columns the database computes, which hold the
 	// stored value: a computed column (ReadExpr), the UpdatedAt column and a
 	// Stamp's or StampSQL's, and the version and an Increment's. A column
-	// whose type rewrites what it is given, such as a NUMERIC(12,2) its
-	// scale, holds the patch's value before that, and an untyped document in
-	// a text column the same document in text of its own. A column the
-	// resource does not read (ReadColumns) and a relation field, whose
-	// memberships no update's row holds, are empty here as in Stored: what
-	// the patch does to them is in Patch alone.
+	// whose type rewrites what it is given holds the patch's value before
+	// that: a NUMERIC(12,2) its scale, and a document its numbers' spelling
+	// and its members' order. An untyped document in a text column is the
+	// same document in text of its own. A column the resource does not read
+	// (ReadColumns) and a relation field, whose memberships no update's row
+	// holds, are empty here as in Stored: what the patch does to them is in
+	// Patch alone.
 	Patched T
 	// Patch is the patch the update applies to the row, an UpdateBatch's its
 	// own (RowUpdate.Patch) and a replace's the one its body makes. Findings

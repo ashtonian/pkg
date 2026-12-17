@@ -481,7 +481,7 @@ if !ok {
 degrees, err := celsius.Float64()
 ```
 
-PostgreSQL's `jsonb`, which CockroachDB stores `json` as too, keeps a number's value and scale, not its spelling: `1e2` reads as `100`. SQLite and PostgreSQL's `json` keep the text that was stored. A type that decodes itself (`UnmarshalJSON`) reads its numbers as it chooses. An answer is in JSON where the encoding a client asked for holds no such number ([encodings](../quarryhttp/README.md#encodings)).
+Every database keeps the number's value, and its own spelling of it: `1.50` and `1e2` read as `1.50` and `100` from PostgreSQL's `jsonb`, as `1.50` and `1E+2` from CockroachDB, and as `1.5` and `100` from SQLite, which holds [one text per value](../quarrysql/README.md#stored-documents-and-arrays). PostgreSQL's `json` keeps the text that was stored. `Int64` refuses a spelling with a point or an exponent, whole number or not; `Float64` reads every one. A type that decodes itself (`UnmarshalJSON`) reads its numbers as it chooses. An answer is in JSON where the encoding a client asked for holds no such number ([encodings](../quarryhttp/README.md#encodings)).
 
 ## Schema discovery
 
