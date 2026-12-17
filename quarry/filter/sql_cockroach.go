@@ -231,7 +231,13 @@ func (d CockroachDialect) AssignedParam(table, column, param string) (string, er
 // (core.CatalogColumn.Base), as a cast that keeps a value whole: SQL reads
 // CHARACTER and BIT with no length as a length of one, and cuts the value to
 // it. The column's own type then holds the value to the length it declares.
+// An array's elements are held so too.
 func castable(base string) string {
+	element, array := strings.CutSuffix(base, "[]")
+	if array {
+		elements := castable(element) + "[]"
+		return elements
+	}
 	switch base {
 	case "character":
 		return "text"
@@ -279,12 +285,12 @@ type postgresFamily interface {
 	// told it is typed: param itself where the database types it, and an
 	// error where the dialect cannot tell how it must be typed.
 	castArray(f *FieldSchema, param string) (string, error)
-	// keepsText reports whether column of table holds text, which a
-	// document an insert writes to it must reach as its text: where the
-	// database reads the insert's document as JSONB (CockroachDB), which
-	// re-renders a member's text as the column would not keep it
-	// (pgInsertRows).
-	keepsText(table, column string) (bool, error)
+	// insertedColumn is what the catalog the dialect holds declares of
+	// column of table, whose type decides how an insert's document carries
+	// a value to it (pgInsertRows): an error where the dialect cannot tell
+	// and the database reads the document as JSONB (CockroachDB), which
+	// re-renders a member's text as a column of text would not keep it.
+	insertedColumn(table, column string) (core.CatalogColumn, error)
 	// keyIn is KeyIn with each column read as read renders it (pgKeyIn).
 	keyIn(table string, read func(column string) string, columns []string, types []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error)
 }

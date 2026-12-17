@@ -901,31 +901,17 @@ func normalizeTyped(t reflect.Type, v any) (any, error) {
 		typed, err := documentValue(v)
 		return typed, err
 	}
-	data, err := json.Marshal(v)
+	dst, err := decodeTyped(t, v)
 	if err != nil {
-		return nil, err
-	}
-	dst := reflect.New(t)
-	err = checkJSONMembers(t, data)
-	if err != nil {
-		return nil, err
-	}
-	err = core.StdlibJSON{}.Decode(data, dst.Interface())
-	if err != nil {
-		err = fmt.Errorf("value does not fit %s: %w", gowalker.TypeText(t), err)
 		return nil, err
 	}
 	// The driver encodes a database value; its JSON form ("200" for a
 	// decimal) is not what the column stores.
-	switch {
-	case t.Implements(valuerType):
-		typed := dst.Elem().Interface()
-		return typed, nil
-	case dst.Type().Implements(valuerType):
-		typed := dst.Interface()
-		return typed, nil
+	valuer, writes := databaseValue(dst)
+	if writes {
+		return valuer, nil
 	}
-	data, err = json.Marshal(dst.Elem().Interface())
+	data, err := json.Marshal(dst.Elem().Interface())
 	if err != nil {
 		return nil, err
 	}
@@ -935,6 +921,62 @@ func normalizeTyped(t reflect.Type, v any) (any, error) {
 		return nil, err
 	}
 	return canonical, nil
+}
+
+// decodeTyped is v decoded into a new t from its JSON, as a pointer to it.
+func decodeTyped(t reflect.Type, v any) (reflect.Value, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return reflect.Value{}, err
+	}
+	err = checkJSONMembers(t, data)
+	if err != nil {
+		return reflect.Value{}, err
+	}
+	dst := reflect.New(t)
+	err = core.StdlibJSON{}.Decode(data, dst.Interface())
+	if err != nil {
+		err = fmt.Errorf("value does not fit %s: %w", gowalker.TypeText(t), err)
+		return reflect.Value{}, err
+	}
+	return dst, nil
+}
+
+// databaseValue is what ptr points to as the driver.Valuer that writes it to
+// its column: the value, or ptr where only the pointer is one. It is false
+// for a type that is none.
+func databaseValue(ptr reflect.Value) (any, bool) {
+	switch {
+	case ptr.Type().Elem().Implements(valuerType):
+		value := ptr.Elem().Interface()
+		return value, true
+	case ptr.Type().Implements(valuerType):
+		value := ptr.Interface()
+		return value, true
+	}
+	return nil, false
+}
+
+// writingItself is value, a document or a list of elements, as the
+// driver.Valuer t is, or a pointer to t is.
+func writingItself(t reflect.Type, value any) (any, error) {
+	held := reflect.ValueOf(value)
+	typed := reflect.New(t)
+	heldType := held.Type()
+	switch heldType {
+	case typed.Type():
+		return value, nil
+	case t:
+		typed.Elem().Set(held)
+	default:
+		decoded, err := decodeTyped(t, value)
+		if err != nil {
+			return nil, err
+		}
+		typed = decoded
+	}
+	valuer, _ := databaseValue(typed)
+	return valuer, nil
 }
 
 var valuerType = reflect.TypeFor[driver.Valuer]()

@@ -4,6 +4,8 @@ package filter_test
 
 import (
 	"database/sql/driver"
+	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -105,4 +107,30 @@ func TestAssignedValue_BindsADocumentsBytesAsText(t *testing.T) {
 	bound, err := filter.PostgresDialect{}.AssignedValue("docs", "text", value, written)
 	require.NoError(t, err)
 	assert.Equal(t, value, bound, "without a catalog")
+}
+
+// joinedText is a list that writes its elements as one text.
+type joinedText []string
+
+func (j joinedText) Value() (driver.Value, error) {
+	text := strings.Join(j, ",")
+	return text, nil
+}
+
+// A list that writes itself is left to its type but in a native array, which
+// takes the elements.
+func TestAssignedValue_BindsANativeArraysElements(t *testing.T) {
+	list := core.TypeOf(reflect.TypeFor[joinedText]())
+	value := joinedText{"a", "b"}
+	for _, d := range catalogDialects(t, heldCatalog()) {
+		for column, want := range map[string]any{"tags": "{a,b}", "text": value, "absent": value} {
+			bound, err := d.AssignedValue("docs", column, value, list)
+			require.NoError(t, err)
+			assert.Equal(t, want, bound, "%s, column %s", d.Name(), column)
+		}
+	}
+	list.SQLType = core.SQLTextArray
+	bound, err := filter.PostgresDialect{}.AssignedValue("docs", "tags", value, list)
+	require.NoError(t, err)
+	assert.Equal(t, "{a,b}", bound, "declared, without a catalog")
 }

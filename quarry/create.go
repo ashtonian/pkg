@@ -473,7 +473,7 @@ func (r *resourceCore) createValues(ctx context.Context, row *CreateRequest, ten
 		if p == nil {
 			continue
 		}
-		err := values.apply(p)
+		err := values.apply(p, r.catalogColumns())
 		if err != nil {
 			return createRow{}, err
 		}
@@ -513,10 +513,10 @@ func (r *resourceCore) createValues(ctx context.Context, row *CreateRequest, ten
 	return values, nil
 }
 
-// apply writes p's columns into the row and keeps its relation members'
-// targets.
-func (c *createRow) apply(p *patch.ParsedPatch) error {
-	composed, err := patch.ComposePatch(p)
+// apply writes p's columns into the row, as the catalog declares them, and
+// keeps its relation members' targets.
+func (c *createRow) apply(p *patch.ParsedPatch, catalog map[string]core.CatalogColumn) error {
+	composed, err := patch.ComposePatch(p, patch.WithCatalogColumns(catalog))
 	if err != nil {
 		return err
 	}
@@ -574,7 +574,7 @@ func (r *resourceCore) applyDefaults(ctx context.Context, row *createRow) error 
 		err = fmt.Errorf("a default is not a value its field takes: %s", err.Error())
 		return err
 	}
-	err = row.apply(parsed)
+	err = row.apply(parsed, r.catalogColumns())
 	return err
 }
 

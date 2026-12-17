@@ -323,6 +323,13 @@ func (p *Provider) typing() core.Catalog {
 	return columns
 }
 
+// catalogColumns are the columns of the resource's table as the catalog
+// reads so far found them (Provider.typing), by name.
+func (r *resourceCore) catalogColumns() map[string]core.CatalogColumn {
+	columns := r.provider.typing()[r.table]
+	return columns
+}
+
 // keyConstraint is the name of table's key constraint as the provider's
 // catalog reads found it (catalog.keys): "" for a provider that reads no
 // catalog, and for a table no read found a named one of.

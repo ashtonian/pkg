@@ -286,6 +286,7 @@ func TestRowDecodeOf_DecodesOnlyTheTextItReads(t *testing.T) {
 		name    string
 		t       reflect.Type
 		json    bool
+		array   bool
 		d       textStoring
 		want    rowDecode
 		refused bool
@@ -296,6 +297,11 @@ func TestRowDecodeOf_DecodesOnlyTheTextItReads(t *testing.T) {
 		{name: "raw JSON stored as text", t: reflect.TypeFor[json.RawMessage](), d: all, want: decodeJSON},
 		{name: "an array stored as text", t: reflect.TypeFor[[]string](), d: all, want: decodeJSON},
 		{name: "a scanner the driver fills", t: reflect.TypeFor[core.Interval](), d: all, want: decodeDriver},
+		{name: "a list that scans itself", t: reflect.TypeFor[scannedWords](), d: textStoring{}, want: decodeDriver},
+		{name: "a list that scans itself, stored as text", t: reflect.TypeFor[scannedWords](), d: all, want: decodeDriver},
+		{name: "a native array of a list that scans itself", t: reflect.TypeFor[scannedWords](), array: true, d: textStoring{}, want: decodeElements},
+		{name: "a native array stored as text of a list that scans itself", t: reflect.TypeFor[*scannedWords](), array: true, d: all, want: decodeJSON},
+		{name: "a native array of a plain list", t: reflect.TypeFor[[]string](), array: true, d: textStoring{}, want: decodeDriver},
 		{name: "a timestamp stored as itself", t: reflect.TypeFor[time.Time](), d: textStoring{}, want: decodeDriverUTC},
 		{name: "a nullable timestamp stored as itself", t: reflect.TypeFor[*time.Time](), d: textStoring{}, want: decodeDriverUTC},
 		{name: "a timestamp wrapper the driver fills", t: reflect.TypeFor[sql.NullTime](), d: textStoring{}, want: decodeDriver},
@@ -304,7 +310,7 @@ func TestRowDecodeOf_DecodesOnlyTheTextItReads(t *testing.T) {
 		{name: "a string stored as text", t: reflect.TypeFor[string](), d: all, refused: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := rowDecodeOf(tc.t, tc.json, tc.d)
+			got, err := rowDecodeOf(tc.t, tc.json, tc.array, tc.d)
 			if tc.refused {
 				require.ErrorContains(t, err, "provider texty stores")
 				return
@@ -348,4 +354,12 @@ func TestTextDocuments_AreWhatNoDriverReadsFromText(t *testing.T) {
 		ColumnType("declared", core.SQLJSON), ReadColumns("id", "map", "list", "struct", "pointer", "any", "raw", "scanner", "bytes", "text", "array", "declared"))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"map", "list", "struct", "pointer"}, r.core.textDocuments)
+}
+
+// scannedWords is a list that scans itself.
+type scannedWords []string
+
+func (*scannedWords) Scan(any) error {
+	err := errors.New("the driver scans the elements")
+	return err
 }

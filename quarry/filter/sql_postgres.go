@@ -749,7 +749,8 @@ func pgJSONBPoint(d dialect.Dialect, field *FieldSchema) string {
 // One text in every query mode, whatever type stores the field: pgx
 // encodes a typed Go value only into its own type's column, and into any
 // other as a text that differs by mode. A Valuer of an array or a
-// document writes its own encoding. An integer, or an integer array's
+// document writes its own encoding, but to a native array
+// (core.TypeInfo.NativeArray). An integer, or an integer array's
 // element, above int64 is core.ErrIntegerBeyondStorage: no PostgreSQL
 // integer column holds it, so the write would fail once it ran.
 func (PostgresDialect) MarshalValue(value any, t core.TypeInfo) (any, error) {
@@ -769,7 +770,7 @@ func pgMarshalValue(value any, t core.TypeInfo) (any, error) {
 		return marshalValue, err
 	}
 	_, ok := value.(driver.Valuer)
-	if ok && !t.SQLType.IsJSON() {
+	if ok && !t.SQLType.IsJSON() && !t.NativeArray() {
 		return value, nil
 	}
 	switch t.Type {

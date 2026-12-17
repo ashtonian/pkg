@@ -398,7 +398,7 @@ func (r *resourceCore) composeMerge(row *CreateRequest, resolution ConflictResol
 	if err != nil {
 		return rowMerge{}, err
 	}
-	composed, err := patch.ComposePatch(merge.patch)
+	composed, err := patch.ComposePatch(merge.patch, patch.WithCatalogColumns(r.catalogColumns()))
 	if err != nil {
 		return rowMerge{}, err
 	}

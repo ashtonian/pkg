@@ -231,7 +231,7 @@ func (a *applier) writeChange(dst reflect.Value, f *core.Field, ch *columnChange
 			dst.SetZero()
 			return nil
 		}
-		if ch.schema.SQLType.IsJSON() {
+		if ch.t.SQLType.IsJSON() {
 			err := assignStoredJSON(dst, ch.value)
 			return err
 		}
@@ -397,14 +397,14 @@ func omitsMembers(t reflect.Type, member []string) bool {
 }
 
 // holdsTimestamps reports a change of a column that holds timestamps: one,
-// or an array of them. A document holds their text as it was sent.
+// or an array of them. A document holds their text as it was sent, and a
+// list that writes itself what its type makes of them.
 func (ch *columnChange) holdsTimestamps() bool {
 	if ch.kind != changeSet && ch.kind != changeAppend {
 		return false
 	}
-	t := pathType(ch.schema)
-	element := t.Type == core.FieldTypeArray && t.Elem == core.FieldTypeTimestamp
-	holds := t.Type == core.FieldTypeTimestamp || element
+	element := ch.t.Type == core.FieldTypeArray && ch.t.Elem == core.FieldTypeTimestamp && !ch.t.WritesItself()
+	holds := ch.t.Type == core.FieldTypeTimestamp || element
 	return holds
 }
 

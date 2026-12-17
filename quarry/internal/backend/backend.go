@@ -495,6 +495,11 @@ type UpdateOptions struct {
 	// sink's Judge holds the rows it would leave to the application's
 	// judgment (quarry.Judge) before any is written.
 	FindingsJudged bool
+	// Columns are what the database's catalog declares of the resource's
+	// columns, by name, which tell a native array from a column a list type
+	// writes itself (patch.WithCatalogColumns). Nil where the provider reads
+	// no catalog.
+	Columns map[string]core.CatalogColumn
 }
 
 // Set is a column an update writes as its own change
@@ -899,6 +904,7 @@ func (o UpdateOptions) Compose(p *patch.ParsedPatch) (*patch.ComposedPatch, erro
 	if o.FindingsJudged {
 		opts = append(opts, patch.WithFindingsJudged())
 	}
+	opts = append(opts, patch.WithCatalogColumns(o.Columns))
 	compose, err := patch.ComposePatch(p, opts...)
 	return compose, err
 }
