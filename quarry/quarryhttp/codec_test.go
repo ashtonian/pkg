@@ -11,6 +11,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -194,6 +195,158 @@ func TestCodec_NegotiatesTheAnswersEncoding(t *testing.T) {
 			assert.Equal(t, tt.want, resp.header.Get("Content-Type"))
 		})
 	}
+}
+
+// refusingCodec is a codec of media that refuses an answer holding refuses
+// in its JSON text, as one of 64-bit integers refuses a wider one.
+type refusingCodec struct {
+	testCodec
+	refuses string
+}
+
+func (c refusingCodec) Encode(v any) ([]byte, error) {
+	data, err := c.testCodec.Encode(v)
+	if err == nil && bytes.Contains(data, []byte(c.refuses)) {
+		err = errors.New("integer beyond 64 bits")
+	}
+	return data, err
+}
+
+// A codec that refuses an answer is no encoding it is available in: the
+// answer is in the encoding the request prefers of the others, and JSON
+// when it accepts none, but for a QUERY, which is 406. Each refusal is
+// reported, and the answer keeps its status, its ETag and Vary.
+func TestCodec_AnswersWithoutACodecThatRefusesTheAnswer(t *testing.T) {
+	const wide = `{"n":123456789012345678901234567890}`
+	var rec recorder
+	b := newBinding(t, &rec,
+		quarryhttp.WithCodec(refusingCodec{testCodec{"application/x-narrow"}, "1234567890123"}),
+		quarryhttp.WithCodec(refusingCodec{testCodec{"application/x-wide"}, "unencodable"}),
+	)
+	page := func(text string) exchange.Route {
+		body := json.RawMessage(text)
+		serve := func(_ context.Context, req exchange.Request) (exchange.Response, error) {
+			res := exchange.Response{Status: http.StatusOK, Header: exchange.ResponseHeader{ETag: `"7"`}, Body: body}
+			if req.EncodeQuery == nil {
+				return res, nil
+			}
+			result, err := req.EncodeQuery(body)
+			if err != nil {
+				return exchange.Response{}, err
+			}
+			res.Body = result
+			if result.Media == "" {
+				res = exchange.Response{Status: http.StatusNotAcceptable}
+			}
+			return res, nil
+		}
+		route := exchange.Route{Serve: serve}
+		return route
+	}
+	for _, tt := range []struct {
+		name, body, accept string
+		// want is the answer's media type, query a QUERY's when it differs:
+		// "406" for none.
+		want, query string
+		refused     []string
+	}{
+		{name: "a value the codec carries", body: `{"n":1}`, accept: "application/x-narrow", want: "application/x-narrow"},
+		{name: "JSON alone left", body: wide, accept: "application/x-narrow", want: "application/json", query: "406", refused: []string{"x-narrow"}},
+		{name: "JSON accepted", body: wide, accept: "application/x-narrow, application/json;q=0.1", want: "application/json", refused: []string{"x-narrow"}},
+		{name: "another codec preferred to JSON", body: wide, accept: "application/x-narrow, application/x-wide;q=0.5, application/json;q=0.1", want: "application/x-wide", refused: []string{"x-narrow"}},
+		{name: "every codec refuses", body: `{"n":1234567890123,"s":"unencodable"}`, accept: "application/x-wide, */*;q=0.1", want: "application/json", refused: []string{"x-wide"}},
+		{name: "each codec asked once", body: `{"n":1234567890123,"s":"unencodable"}`, accept: "application/x-wide, application/x-narrow;q=0.5", want: "application/json", query: "406", refused: []string{"x-wide", "x-narrow"}},
+		{name: "JSON preferred", body: wide, accept: "application/json, application/x-narrow;q=0.5", want: "application/json"},
+	} {
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPatch, "QUERY"} {
+			t.Run(tt.name+"/"+method, func(t *testing.T) {
+				before := len(rec.reported())
+				req := httptest.NewRequestWithContext(t.Context(), method, "/docs", http.NoBody)
+				req.Header.Set("Accept", tt.accept)
+				w := httptest.NewRecorder()
+				b.Handler(page(tt.body)).ServeHTTP(w, req)
+				want := tt.want
+				if method == "QUERY" && tt.query != "" {
+					want = tt.query
+				}
+				assert.Equal(t, []string{"Accept"}, w.Header().Values("Vary"))
+				if want == "406" {
+					assert.Equal(t, http.StatusNotAcceptable, w.Code)
+					assert.Zero(t, w.Body.Len())
+				} else {
+					assert.Equal(t, http.StatusOK, w.Code)
+					assert.Equal(t, want, w.Header().Get("Content-Type"))
+					assert.Equal(t, `"7"`, w.Header().Get("ETag"))
+					assert.Equal(t, strconv.Itoa(w.Body.Len()), w.Header().Get("Content-Length"))
+					assert.Equal(t, tt.body, strings.TrimSpace(w.Body.String()))
+				}
+				reported := rec.reported()[before:]
+				require.Len(t, reported, len(tt.refused))
+				for i, media := range tt.refused {
+					require.ErrorIs(t, reported[i], quarryhttp.ErrCodecRefused)
+					require.ErrorContains(t, reported[i], media)
+					require.ErrorContains(t, reported[i], "integer beyond 64 bits")
+				}
+				assert.Empty(t, rec.handled())
+			})
+		}
+	}
+}
+
+// An answer that encodes in JSON no more than in the codec is the server's
+// failure, in a QUERY that accepts the codec alone too, and not a refusal to
+// report or a 406; JSON text a codec refuses is sent as it is.
+func TestCodec_AnAnswerNoEncodingCarries(t *testing.T) {
+	var rec recorder
+	b := newBinding(t, &rec, quarryhttp.WithCodec(refusingCodec{testCodec{"application/x-narrow"}, "wide"}))
+	send := func(method string, body any) *httptest.ResponseRecorder {
+		req := httptest.NewRequestWithContext(t.Context(), method, "/docs", http.NoBody)
+		req.Header.Set("Accept", "application/x-narrow")
+		w := httptest.NewRecorder()
+		b.Handler(exchange.Route{Serve: func(_ context.Context, req exchange.Request) (exchange.Response, error) {
+			if req.EncodeQuery != nil {
+				_, err := req.EncodeQuery(body)
+				return exchange.Response{}, err
+			}
+			res := exchange.Response{Status: http.StatusOK, Body: body}
+			return res, nil
+		}}).ServeHTTP(w, req)
+		return w
+	}
+	for _, method := range []string{http.MethodGet, "QUERY"} {
+		before := len(rec.handled())
+		w := send(method, map[string]float64{"n": math.NaN()})
+		assert.Equal(t, http.StatusServiceUnavailable, w.Code, method)
+		require.Len(t, rec.handled(), before+1, method)
+		require.ErrorContains(t, rec.handled()[before], "unsupported value", method)
+	}
+	assert.Empty(t, rec.reported())
+
+	const text = `{"name": "wide"}`
+	w := send(http.MethodGet, jsonText(text))
+	assert.Equal(t, "application/json", w.Header().Get("Content-Type"))
+	assert.Contains(t, w.Body.String(), text, "its spacing kept")
+	require.Len(t, rec.reported(), 1)
+	assert.ErrorIs(t, rec.reported()[0], quarryhttp.ErrCodecRefused)
+}
+
+// jsonText is an answer that is JSON text already.
+type jsonText string
+
+func (j jsonText) MarshalJSON() ([]byte, error) {
+	data := []byte(j)
+	return data, nil
+}
+
+func (j jsonText) Len() int {
+	n := len(j)
+	return n
+}
+
+func (j jsonText) WriteTo(w io.Writer) (int64, error) {
+	n, err := io.WriteString(w, string(j))
+	written := int64(n)
+	return written, err
 }
 
 // brokenBody is a request body the client stopped sending partway.

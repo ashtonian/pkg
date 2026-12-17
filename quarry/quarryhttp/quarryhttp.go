@@ -67,8 +67,9 @@ func WithQueryDiscovery() Option {
 // Accept prefers it. A codec of type application/x carries the three JSON
 // media types the routes read: application/x stands for application/json,
 // application/merge-patch+x for application/merge-patch+json and
-// application/json-patch+x for application/json-patch+json. With any codec
-// added, every answer carries Vary: Accept.
+// application/json-patch+x for application/json-patch+json. An answer c
+// refuses to encode is sent in another encoding, by its own Content-Type
+// (Send). With any codec added, every answer carries Vary: Accept.
 func WithCodec(c Codec) Option {
 	withCodec := func(cfg *config) { cfg.codecs = append(cfg.codecs, c) }
 	return withCodec
@@ -105,6 +106,9 @@ func WithErrorHandler(fn func(w http.ResponseWriter, r *http.Request, err error)
 // it answered:
 //   - a problem's details that do not encode, left out of the answer, as
 //     an error matching ErrUnencodableDetails (errors.Is) naming each;
+//   - an answer the codec the request prefers refused, sent in another
+//     encoding, or a QUERY's 406 when the request accepts no other, as an
+//     error matching ErrCodecRefused naming the codec and its reason;
 //   - a server failure a route answered without disclosing it (a schema
 //     document that does not encode, 500 E2120; a view function that
 //     failed, 500 E2121; a tenant on a resource that declares no tenancy,
@@ -123,6 +127,11 @@ func WithReporter(fn func(r *http.Request, err error)) Option {
 // ErrUnencodableDetails reports details of a problem that do not encode;
 // the problem is answered with the details that do.
 var ErrUnencodableDetails = errors.New("problem details cannot be encoded")
+
+// ErrCodecRefused reports an answer a codec did not encode, as when its
+// encoding holds no number as wide as one in the answer. The answer is sent
+// without that codec (Binding.Send).
+var ErrCodecRefused = errors.New("codec refused the answer")
 
 // Binding reads requests into exchange's values and sends its answers,
 // in the encodings it was built with. It is safe for concurrent use.
