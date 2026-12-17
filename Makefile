@@ -1,5 +1,5 @@
 # Published modules. Each has its own go.mod, tags and releases.
-CORE_MODULES := gowalker jsonvalue
+CORE_MODULES := gowalker
 CONFIG_MODULES := config config/kongprovider
 HTTPX_MODULES := httpx httpx/oauth2 httpx/codec/msgpack httpx/codec/proto httpx/compress/brotli
 NATIVE_MODULES := process state onepassword
@@ -74,7 +74,7 @@ GOLANGCI_LINT_EVERY := GOTOOLCHAIN=go1.27.4 $(LINT_TOOLCHAIN) run --new-from-mer
 # (golang/go#83598).
 RACE := -race
 # Every published module's release check; CI passes only the changed ones.
-RELEASE_CHECKS := config-release-check kongprovider-release-check native-release-check jsonvalue-release-check gowalker-release-check httpx-release-check quarry-release-check quarry-client-release-check quarryclient-release-check
+RELEASE_CHECKS := config-release-check kongprovider-release-check native-release-check gowalker-release-check httpx-release-check quarry-release-check quarry-client-release-check quarryclient-release-check
 MODULE_PATH := github.com/ashtonian/pkg
 # The GitHub repository, owner/name, that the release tools read GitHub's API for.
 GITHUB_REPO := $(MODULE_PATH:github.com/%=%)
@@ -109,13 +109,13 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-jsonvalue jsonvalue-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-quarry-unit test-quarry-integration quarry-postgres-up quarry-postgres-down test-quarry-cockroach test-quarry-cross-server quarry-cockroach-up quarry-cockroach-down test-quarry-sdk quarry-sdk-release-check quarry-sdk-registry-check quarry-release-check test-quarry-client quarry-client-release-check quarryclient-release-check lint release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check quarry-example-check quarry-server-example-check quarry-sqlc-example-check quarry-sqlc-generate quarry-sqlc-generate-check vulncheck cookbook-integration cookbook-postgres-up cookbook-postgres-down release-please-check release-pr-check release-merge ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-quarry-unit test-quarry-integration quarry-postgres-up quarry-postgres-down test-quarry-cockroach test-quarry-cross-server quarry-cockroach-up quarry-cockroach-down test-quarry-sdk quarry-sdk-release-check quarry-sdk-registry-check quarry-release-check test-quarry-client quarry-client-release-check quarryclient-release-check lint release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check quarry-example-check quarry-server-example-check quarry-sqlc-example-check quarry-sqlc-generate quarry-sqlc-generate-check vulncheck cookbook-integration cookbook-postgres-up cookbook-postgres-down release-please-check release-pr-check release-merge ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
 ## the test cache cannot see: processes it starts, servers, files outside
 ## its module.
-test: test-native-unit test-native-integration test-jsonvalue test-gowalker test-config test-httpx-unit test-httpx-integration test-quarry-race-all test-quarry-integration test-quarry-client test-quarry-sdk
+test: test-native-unit test-native-integration test-gowalker test-config test-httpx-unit test-httpx-integration test-quarry-race-all test-quarry-integration test-quarry-client test-quarry-sdk
 
 test-native-unit:
 	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),$(NATIVE_MODULES),unit)
@@ -125,12 +125,6 @@ test-native-integration:
 
 native-release-check:
 	bash tools/check-native-release.sh
-
-test-jsonvalue:
-	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),jsonvalue)
-
-jsonvalue-release-check:
-	bash tools/check-jsonvalue-release.sh
 
 test-gowalker:
 	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),gowalker)
