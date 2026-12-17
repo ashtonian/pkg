@@ -43,10 +43,10 @@ func (SQLiteDialect) MonotonicStamp(column, bound string, step time.Duration) (s
 	return stamp, nil
 }
 
-// ChangedDocumentCondition compares the document the member methods built
-// with the stored one as ChangedCondition compares a document column: by
-// their text, then by their JSON value, since json_set and json_remove
-// return the stored document's text unspaced.
+// ChangedDocumentCondition compares the document a merge or the member
+// methods built with the stored one as ChangedCondition compares a document
+// column: by their text, then by their JSON value, since json_patch,
+// json_set and json_remove return the stored document's text unspaced.
 func (d SQLiteDialect) ChangedDocumentCondition(column, doc string) (string, error) {
 	changedDocumentCondition, err := d.ChangedCondition(column, doc, core.TypeInfo{Type: core.FieldTypeJSON})
 	return changedDocumentCondition, err

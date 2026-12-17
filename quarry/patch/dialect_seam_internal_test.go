@@ -184,7 +184,7 @@ func TestBuildPatchSQL_WritesThroughTheDialect(t *testing.T) {
 	}{
 		{name: "a merge into a json column", body: `{"raw":{"a":1}}`,
 			set:     `"raw" = stored(merge("raw", ?1), json)`,
-			changed: `(changed("raw", merge("raw", ?1), json))`,
+			changed: `(doc_changed("raw", merge("raw", ?1)))`,
 			args:    []any{`{"a":1}`}},
 		{name: "an append", body: `[{"op":"array_append","path":"/tags","value":"x"}]`,
 			set:     `"tags" = stored(append(things.tags, "tags", ?1), array)`,

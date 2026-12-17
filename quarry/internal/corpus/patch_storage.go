@@ -145,11 +145,12 @@ type storedPatchCase struct {
 	// engine whose stored row differs, for SQL and Apply alike.
 	changed bool
 	on      map[Kind]bool
-	// rescales marks a patch that writes a document's number at another
-	// display scale and changes nothing else. A jsonb column keeps the
-	// scale and a read returns it, so the update writes the row there;
-	// SQLite stores a number by its value, as Apply compares it.
-	rescales bool
+	// byValue marks a patch that writes the number stored, equal by value, in
+	// a form jsonb or float8[] keeps apart and a read there returns: a
+	// document's at another display scale, an array's zero of the other sign.
+	// The update writes the row there and leaves it on SQLite, which stores
+	// the value alone, as Apply compares it.
+	byValue bool
 	// refused is the code of the error the update fails with, "" for none;
 	// a store's Apply fails it with the same error.
 	refused string
@@ -258,7 +259,7 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 		{name: "a member set to what a spaced document holds", seedSQL: storedSeedSQL("doc", `'{"a": 1}'`),
 			body: `[{"op":"replace","path":"/doc/a","value":1}]`},
 		{name: "a document number stored at another scale", seedSQL: storedSeedSQL("doc", `'{"a":1.0}'`),
-			body: `[{"op":"replace","path":"/doc","value":{"a":1}}]`, rescales: true},
+			body: `[{"op":"replace","path":"/doc","value":{"a":1}}]`, byValue: true},
 		{name: "document numbers stored in another form", seedSQL: storedSeedSQL("doc", `'{"a":1e2,"b":-0,"c":1.50e1}'`),
 			body: `[{"op":"replace","path":"/doc","value":{"a":100,"b":0,"c":15.0}}]`},
 		{name: "json column numbers stored in another form", seedSQL: storedSeedSQL("raw", `'{"a":1e2,"b":-0,"c":1.50e1}'`),
@@ -268,7 +269,7 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 		{name: "a text column's document numbers stored in another form", seedSQL: storedSeedSQL("body", `'{"a":1e2,"b":-0,"c":1.50e1}'`),
 			body: `[{"op":"replace","path":"/body","value":{"a":100,"b":0,"c":15.0}}]`},
 		{name: "a text column's document number stored at another scale", seedSQL: storedSeedSQL("body", `'{"a":1.0}'`),
-			body: `[{"op":"replace","path":"/body","value":{"a":1}}]`, rescales: true},
+			body: `[{"op":"replace","path":"/body","value":{"a":1}}]`, byValue: true},
 		{name: "the same slice of decimals, a document", body: `{"prices":["1.5"]}`},
 		{name: "a slice of decimals stored in another scale, a document of strings", seedSQL: storedSeedSQL("prices", `'["1.50"]'`),
 			body: `{"prices":["1.5"]}`, changed: true},
@@ -304,7 +305,9 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 		{name: "the value types added at their arrays' ends in other spellings", body: `[{"op":"add","path":"/days/-","value":"2028-02-29"},` +
 			`{"op":"add","path":"/clocks/-","value":"10:30:00.500"},{"op":"add","path":"/spans/-","value":"PT90M"},{"op":"add","path":"/addrs/-","value":"2001:0DB8::0001"},` +
 			`{"op":"add","path":"/subnets/-","value":"2001:DB8::/32"},{"op":"add","path":"/macs/-","value":"08-00-2B-01-02-04"}]`, changed: true},
-		{name: "an array's float zero of the other sign", seed: func(r *storedPatchRow) { r.Ratios = []float64{math.Copysign(0, -1)} }, body: `{"ratios":[0]}`, changed: true},
+		{name: "an array's float zero of the other sign", seed: func(r *storedPatchRow) { r.Ratios = []float64{math.Copysign(0, -1)} }, body: `{"ratios":[0]}`, byValue: true},
+		{name: "an array's negative float zero over the other", seed: func(r *storedPatchRow) { r.Ratios = []float64{0} }, body: `{"ratios":[-0.0]}`, byValue: true},
+		{name: "an array's float zero stored negative by another writer", only: SQLite, seedSQL: map[Kind]string{SQLite: `UPDATE patch_rows SET ratios = '[-0.0]'`}, body: `{"ratios":[0]}`},
 		{name: "an array's float in another form", seed: func(r *storedPatchRow) { r.Ratios = []float64{100} }, body: `{"ratios":[1e2]}`},
 		{name: "a UUID array in upper case", body: `{"refs":["0190A5B4-7C1E-7D8A-9B2C-3D4E5F6A7B8C"]}`},
 		{name: "timestamps replaced in another offset", body: `{"times":["2025-12-31T19:00:00-05:00"]}`},
@@ -399,7 +402,7 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 	plain := "1" + strings.Repeat("0", 1001)
 	for _, n := range []struct {
 		name, stored, written string
-		changed, rescales     bool
+		changed, byValue      bool
 	}{
 		{"a document number past a thousand digits, stored in another exponent", "10e1000", "1e1001", false, false},
 		{"a document number past a thousand digits, stored in plain notation", plain, "1e1001", false, false},
@@ -411,7 +414,7 @@ func storedPatchCases(t *testing.T) []storedPatchCase {
 		{"a document's zero at a scale past a thousand digits, stored negative", "-0.0e-1000", "0e-1001", false, false},
 	} {
 		cases = append(cases, storedPatchCase{name: n.name, seedSQL: storedSeedSQL("exact", `'{"a":`+n.stored+`}'`),
-			body: `[{"op":"replace","path":"/exact","value":{"a":` + n.written + `}}]`, changed: n.changed, rescales: n.rescales})
+			body: `[{"op":"replace","path":"/exact","value":{"a":` + n.written + `}}]`, changed: n.changed, byValue: n.byValue})
 	}
 	for _, column := range []string{"doc", "raw", "body"} {
 		cases = append(cases, storedMemberCases(column)...)
@@ -836,9 +839,9 @@ func sameRefusal(t *testing.T, sqlErr, memory error, code string) {
 // leaves is the stored row with Apply's values written (stamp and counter
 // included), a document on SQLite in the one text of its value, compared in
 // filter.ColumnValue's domain; the update that skips unchanged rows writes
-// the row exactly when Apply reports it changed, but for a number jsonb
-// rescales (storedPatchCase.rescales); and a patch the update refuses Apply
-// refuses with the same error.
+// the row exactly when Apply reports it changed, but for a number PostgreSQL
+// keeps another form of (storedPatchCase.byValue); and a patch the update
+// refuses Apply refuses with the same error.
 func composedPatchApplyAgreesWithTheDatabase(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		f := newStoredPatchFixture(t, b)
@@ -872,7 +875,7 @@ func composedPatchApplyAgreesWithTheDatabase(t *testing.T, engine Engine) {
 					changed = override
 				}
 				assert.Equal(t, changed, memoryChanged, "Apply's verdict")
-				if tc.rescales {
+				if tc.byValue {
 					changed = b.engine != SQLite
 				}
 				f.reset(t, tc)

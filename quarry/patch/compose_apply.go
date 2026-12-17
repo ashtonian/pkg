@@ -68,8 +68,9 @@ type RowWrite struct {
 // decimal by its value. What a document or array type writes itself
 // (core.TypeInfo.WritesItself), and a scalar that holds no value of its
 // column's type, compare as stored, as SQLite compares them. PostgreSQL and
-// CockroachDB reach another verdict on one write: a document's number at
-// another scale, 1.0 over 1, changes their row, since jsonb keeps the scale.
+// CockroachDB reach another verdict where a column keeps more of a number
+// than its value: a document's at another scale, 1.0 over 1, and an array's
+// float zero of the other sign change their row.
 func (c *ComposedPatch) Apply(row StoredRow) (RowWrite, error) {
 	if !c.Assigns() {
 		return RowWrite{}, nil

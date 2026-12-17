@@ -53,6 +53,7 @@ func TestChangedCondition_IsOneOperandUnderAnd(t *testing.T) {
 		{Type: core.FieldTypeInterval},
 		{Type: core.FieldTypeMACAddr},
 		{Type: core.FieldTypeJSON},
+		{Type: core.FieldTypeObject, Valuer: true},
 		{Type: core.FieldTypeArray, Elem: core.FieldTypeString},
 		{Type: core.FieldTypeArray, Elem: core.FieldTypeMACAddr},
 		{},
