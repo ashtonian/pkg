@@ -253,14 +253,15 @@ func scansList(t reflect.Type) bool {
 // JSON by declaration or by the result's own type; the elements of a native
 // array for a list type that scans itself, which d, the provider's dialect,
 // holds as JSON text where it stores one as text; otherwise the driver's,
-// unless d stores t's values as text (filter.Dialect.StoresAsText) and the driver cannot scan into t. A scan
-// decodes such text for a timestamp, a document and an array alone,
-// and refuses a storage that holds another type so, rather than hand its
-// text to a driver that cannot read it into t. A timestamp the driver scans
-// is put in UTC once the scan returns, whatever location the driver read it
-// in (pgx reads a timestamptz in the process's local zone), so every
-// provider answers the same text; the driver still scans the field itself,
-// which costs no allocation an sql.Scanner destination would.
+// unless d stores t's values as text (filter.Dialect.StoresAsText) and the
+// driver cannot scan into t. A scan decodes such text for a timestamp, a
+// document and an array alone, and refuses a storage that holds another type
+// so, rather than hand its text to a driver that cannot read it into t. A
+// timestamp the driver scans is put in UTC once the scan returns, whatever
+// location the driver read it in (pgx reads a timestamptz in the process's
+// local zone), so every provider answers the same text; the driver still
+// scans the field itself, which costs no allocation an sql.Scanner
+// destination would.
 func rowDecodeOf(t reflect.Type, json, array bool, d filter.Dialect) (rowDecode, error) {
 	switch {
 	case json:
