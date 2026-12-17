@@ -167,6 +167,7 @@ func sqlCases() []sqlCase {
 		{name: "Judge_HoldsWritersOneAfterTheOther", covers: []Capability{Judges}, run: judgeHoldsWritersOneAfterTheOther},
 		{name: "Judge_SendsNoStatementMore", covers: []Capability{Judges, SkipUnchanged}, run: judgeSendsNoStatementMore},
 		{name: "Judge_DecidesFindings", covers: []Capability{Judges, Findings}, run: judgeDecidesFindings},
+		{name: "Judge_ThroughRoutes", covers: []Capability{Judges, Findings, Replaces, Restores}, run: judgeThroughRoutes},
 		{name: "Judge_RunsAgainWithTheUpdate", only: []Kind{Cockroach}, covers: []Capability{Judges}, run: judgeRunsAgainWithTheUpdate},
 		{name: "ForUpdate_HoldsOtherWriters", only: []Kind{Postgres, Cockroach}, covers: []Capability{LockingReads}, run: forUpdateHoldsOtherWriters},
 		{name: "Conditional_WritesSerialize", covers: []Capability{LockingReads, ConditionalWrites}, run: conditionalWritesSerialize},

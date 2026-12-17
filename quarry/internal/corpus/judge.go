@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"reflect"
 	"slices"
 	"strings"
@@ -20,6 +21,8 @@ import (
 
 	"github.com/ashtonian/pkg/quarry"
 	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/exchange"
+	"github.com/ashtonian/pkg/quarry/exchange/exchangetest"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -734,6 +737,95 @@ func judgeSeesReplacesAndRestores(t *testing.T, engine Engine) {
 		for _, row := range judged.calls[0] {
 			assert.Nil(t, row.Patched.DeletedAt)
 			assert.Equal(t, row.Stored.ID == "j6", row.Stored.DeletedAt != nil)
+		}
+	})
+}
+
+// judgeThroughRoutes: the routes run each update, replace and restore under
+// the options an application gives for its request
+// (exchange.WithUpdateOptions), a patch parsed with the findings its parse
+// options keep: the judge's own quarry.Error is the answer's problem, and
+// any other error the application's, with nothing written.
+func judgeThroughRoutes(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		r, db := openJudged(t, b)
+		refused := errors.New("the application's own")
+		var judged []string
+		var answer func(row quarry.JudgedRow[judgedItem]) error
+		judge := quarry.Judge(func(_ context.Context, rows []quarry.JudgedRow[judgedItem]) error {
+			for _, row := range rows {
+				judged = append(judged, fmt.Sprintf("%s %s", row.Stored.ID, row.Patched.Mode))
+				err := answer(row)
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		routes, err := exchange.Routes(r, func(context.Context, exchange.Request) (quarry.Scope, error) {
+			scope := quarry.Scope{Tenant: "t1"}
+			return scope, nil
+		}, exchange.WithPatchOptions(func(context.Context, exchange.Request) ([]quarry.PatchOption, error) {
+			opts := []quarry.PatchOption{quarry.WithPatchFindings()}
+			return opts, nil
+		}), exchange.WithUpdateOptions(func(context.Context, exchange.Request) ([]quarry.UpdateOption, error) {
+			opts := []quarry.UpdateOption{judge}
+			return opts, nil
+		}))
+		require.NoError(t, err)
+		router, err := exchangetest.NewRouter(exchangetest.Mount{Prefix: "/items", Routes: routes})
+		require.NoError(t, err)
+		findings := func(row quarry.JudgedRow[judgedItem]) error {
+			for _, finding := range row.Patch.Findings() {
+				return finding.Err
+			}
+			return nil
+		}
+		accept := func(quarry.JudgedRow[judgedItem]) error { return nil }
+		refuse := func(quarry.JudgedRow[judgedItem]) error { return refused }
+		const whole = `{"name":"new","mode":"off","rank":2,"tags":["b"],"attrs":{},"seen":[]}`
+		for _, tt := range []struct {
+			name, method, path, body string
+			ids                      []string
+			answer                   func(row quarry.JudgedRow[judgedItem]) error
+			judged                   []string
+			status                   int
+		}{
+			{"a patch its findings refuse", http.MethodPatch, "/items/j1", `{"mode":"idle"}`, nil, findings, []string{"j1 idle"}, http.StatusUnprocessableEntity},
+			{"a patch the application refuses", http.MethodPatch, "/items/j1", `{"mode":"idle"}`, nil, refuse, []string{"j1 idle"}, 0},
+			{"a patch", http.MethodPatch, "/items/j1", `{"mode":"idle"}`, nil, accept, []string{"j1 idle"}, http.StatusOK},
+			{"a batch", http.MethodPatch, "/items", `{"mode":"idle"}`, []string{"j2", "j3"}, accept, []string{"j2 idle", "j3 idle"}, http.StatusOK},
+			{"a replace", http.MethodPut, "/items/j4", whole, nil, accept, []string{"j4 off"}, http.StatusOK},
+			{"a replace refused", http.MethodPut, "/items/j5", whole, nil, refuse, []string{"j5 off"}, 0},
+			{"a restore", http.MethodPost, "/items/j6/restore", "", nil, accept, []string{"j6 on"}, http.StatusOK},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				judged, answer = nil, tt.answer
+				columns := []string{"id", "name", "mode", "version", "deleted_at"}
+				before := b.tableRows(t, db, "jd_items", columns...)
+				req := exchangetest.Request{Method: tt.method, Path: tt.path}
+				if tt.ids != nil {
+					req.Query = map[string][]string{"id[]": tt.ids}
+				}
+				if tt.body != "" {
+					req.ContentType, req.Body = "application/json", json.RawMessage(tt.body)
+				}
+				res, err := exchangetest.Record(t.Context(), router, req)
+				slices.Sort(judged)
+				assert.Equal(t, tt.judged, judged)
+				if tt.status == 0 {
+					require.ErrorIs(t, err, refused)
+				} else {
+					require.NoError(t, err)
+					require.Equal(t, tt.status, res.Status, string(res.Body))
+				}
+				after := b.tableRows(t, db, "jd_items", columns...)
+				if tt.status == http.StatusOK {
+					assert.NotEqual(t, before, after)
+					return
+				}
+				assert.Equal(t, before, after, "nothing is written")
+			})
 		}
 	})
 }

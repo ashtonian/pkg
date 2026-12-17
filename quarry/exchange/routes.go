@@ -71,8 +71,15 @@ type ScopeFunc func(ctx context.Context, req Request) (quarry.Scope, error)
 // PatchOptionsFunc gives the options a request's create, replace and
 // patch bodies are parsed with: request-scoped validators and policies
 // that close over the caller's identity (quarry.WithPatchConstraints,
-// quarry.WithPatchValidators).
+// quarry.WithPatchValidators), and the constraints a patch breaks left to
+// the update's judge (quarry.WithPatchFindings, with WithUpdateOptions).
 type PatchOptionsFunc func(ctx context.Context, req Request) ([]quarry.PatchOption, error)
+
+// UpdateOptionsFunc gives the options a request's update, replace or
+// restore runs with, such as the application's own judgment of the rows it
+// would leave (quarry.Judge). The request's method tells them apart: PATCH,
+// PUT and POST.
+type UpdateOptionsFunc func(ctx context.Context, req Request) ([]quarry.UpdateOption, error)
 
 // Option configures Routes.
 type Option func(*options)
@@ -85,6 +92,7 @@ type options struct {
 	views   any
 	require bool
 	patch   PatchOptionsFunc
+	update  UpdateOptionsFunc
 	list    []quarry.ListParseOption
 }
 
@@ -112,6 +120,15 @@ func RequirePreconditions() Option {
 func WithPatchOptions(fn PatchOptionsFunc) Option {
 	withPatchOptions := func(o *options) { o.patch = fn }
 	return withPatchOptions
+}
+
+// WithUpdateOptions has each update, replace and restore run with the
+// options fn gives for its request. An error a quarry.Judge among them
+// returns is answered as the verb's own errors are: a quarry.Error as its
+// problem, and any other returned to the application (Route.Serve).
+func WithUpdateOptions(fn UpdateOptionsFunc) Option {
+	withUpdateOptions := func(o *options) { o.update = fn }
+	return withUpdateOptions
 }
 
 // WithListOptions has every list parsed with opts, whichever form its
@@ -153,6 +170,7 @@ type routes[T any] struct {
 	tagger  Tagger[T]
 	require bool
 	patch   PatchOptionsFunc
+	update  UpdateOptionsFunc
 	// listOptions are what each list is parsed with, and pageSize the rows
 	// one that names no page size reads under them.
 	listOptions []quarry.ListParseOption
@@ -191,7 +209,7 @@ func Routes[T any](res *quarry.Resource[T], scopeOf ScopeFunc, opts ...Option) (
 	for _, opt := range opts {
 		opt(&o)
 	}
-	r := &routes[T]{res: res, scopeOf: scopeOf, require: o.require, patch: o.patch, listOptions: o.list, keyColumns: res.PrimaryKeyColumns()}
+	r := &routes[T]{res: res, scopeOf: scopeOf, require: o.require, patch: o.patch, update: o.update, listOptions: o.list, keyColumns: res.PrimaryKeyColumns()}
 	if o.tagger != nil {
 		tagger, ok := o.tagger.(Tagger[T])
 		if !ok {
@@ -389,6 +407,15 @@ func (r *routes[T]) patchOptions(ctx context.Context, req Request) ([]quarry.Pat
 		return nil, nil
 	}
 	opts, err := r.patch(ctx, req)
+	return opts, err
+}
+
+// updateOptions are the options req's update, replace or restore runs with.
+func (r *routes[T]) updateOptions(ctx context.Context, req Request) ([]quarry.UpdateOption, error) {
+	if r.update == nil {
+		return nil, nil
+	}
+	opts, err := r.update(ctx, req)
 	return opts, err
 }
 
@@ -730,8 +757,12 @@ func (r *routes[T]) replace(ctx context.Context, req Request, scope quarry.Scope
 	if err != nil {
 		return Response{}, err
 	}
+	writing, err := r.updateOptions(ctx, req)
+	if err != nil {
+		return Response{}, err
+	}
 	replacing := func(ctx context.Context, in *quarry.Resource[T]) (quarry.UpdateResult[T], error) {
-		res, replaceErr := in.Replace(ctx, put, key, scope)
+		res, replaceErr := in.Replace(ctx, put, key, scope, writing...)
 		return res, replaceErr
 	}
 	written, err := Conditional(ctx, r.res, key, scope, req, r.tagger, r.taggedUpdates(scope, replacing))
@@ -790,8 +821,12 @@ func (r *routes[T]) updateOne(ctx context.Context, req Request, scope quarry.Sco
 	if err != nil {
 		return Response{}, err
 	}
+	writing, err := r.updateOptions(ctx, req)
+	if err != nil {
+		return Response{}, err
+	}
 	updating := func(ctx context.Context, in *quarry.Resource[T]) (quarry.UpdateResult[T], error) {
-		res, updateErr := in.Update(ctx, parsed, quarry.ByKey(key), scope)
+		res, updateErr := in.Update(ctx, parsed, quarry.ByKey(key), scope, writing...)
 		return res, updateErr
 	}
 	written, err := Conditional(ctx, r.res, key, scope, req, r.tagger, r.taggedUpdates(scope, updating))
@@ -815,9 +850,13 @@ func (r *routes[T]) updateMany(ctx context.Context, req Request, scope quarry.Sc
 	if err != nil {
 		return Response{}, err
 	}
+	writing, err := r.updateOptions(ctx, req)
+	if err != nil {
+		return Response{}, err
+	}
 	var res quarry.UpdateResult[T]
 	if len(targets.keys) > 0 {
-		res, err = r.res.Update(ctx, parsed, quarry.ByKeys(targets.keys...), scope)
+		res, err = r.res.Update(ctx, parsed, quarry.ByKeys(targets.keys...), scope, writing...)
 		if err != nil {
 			return Response{}, err
 		}
@@ -891,8 +930,12 @@ func (r *routes[T]) restore(ctx context.Context, req Request, scope quarry.Scope
 		err = r.unrestorable(ctx, key, scope, refused)
 		return Response{}, err
 	}
+	writing, err := r.updateOptions(ctx, req)
+	if err != nil {
+		return Response{}, err
+	}
 	restoring := func(ctx context.Context, in *quarry.Resource[T]) (quarry.UpdateResult[T], error) {
-		res, restoreErr := in.Restore(ctx, quarry.ByKey(key), scope)
+		res, restoreErr := in.Restore(ctx, quarry.ByKey(key), scope, writing...)
 		return res, restoreErr
 	}
 	written, err := tagging(ctx, r.res, r.tagger, r.taggedUpdates(scope, restoring))

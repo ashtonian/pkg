@@ -330,6 +330,8 @@ An error from `fn` stops the update, writes nothing to any row, and is returned 
 - **A batch is judged whole.** `UpdateBatch` reads every chunk's rows, calls `fn` once with all of them, and only then writes the first chunk, so there is nothing to undo when a row of the last chunk is refused.
 - **The builds refuse it.** `BuildUpdate`, `BuildUpdateBatch`, `BuildReplace` and `BuildRestore` return statements for the caller to run, and nothing would call `fn`. A create takes no `UpdateOption`, so the merge of `MergeExisting` into an existing row is not judged.
 
+The routes take both options for each request: `exchange.WithPatchOptions` the parse's and `exchange.WithUpdateOptions` the update's ([exchange configuration](../exchange/README.md#configuration)).
+
 ## Composed updates
 
 `BuildPatchSQL` is two steps, and a store that is not a SQL database takes the first. `patch.ComposePatch(parsed, opts...)` decides what the update writes: each column's operations folded as [SQL compilation](#sql-compilation) describes, columns in the order the patch first touches them, the server's stamped and counted columns dropped from the patch, the stamp and counters, the [document-member preconditions](#document-members) the stored row decides, and the relation operations. It refuses every patch `BuildPatchSQL` refuses, with the same error. `ComposedPatch.SQL(dialect, opts...)` renders it for a dialect; `BuildPatchSQL(p, d, opts...)` is exactly the two. Each step takes its own options ([configuration](#configuration)) and refuses the other's.
