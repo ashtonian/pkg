@@ -6,7 +6,6 @@ its own dependencies, version, changelog and releases.
 | Module | Import path | Purpose |
 |---|---|---|
 | [gowalker](gowalker/README.md) | `github.com/ashtonian/pkg/gowalker` | Struct-tag plumbing for libraries users configure with tags: field naming conventions, per-type metadata caching, inherited section tags, field readers/writers. |
-| [jsonvalue](jsonvalue/README.md) | `github.com/ashtonian/pkg/jsonvalue` | Deprecated. Fresh JSON value replacement with optional non-nil representation checks. |
 | [process](process/README.md) | `github.com/ashtonian/pkg/process` | Bounded native subprocesses with owned descendant cleanup and separate output caps. |
 | [onepassword](onepassword/README.md) | `github.com/ashtonian/pkg/onepassword` | Complete bounded read-only native vault observations and exact selected-ID batches. |
 | [state](state/README.md) | `github.com/ashtonian/pkg/state` | Durable bounded controller documents, canonical JSON identities and local lifetime locks. |
@@ -35,7 +34,7 @@ go get github.com/ashtonian/pkg/quarry/client@latest
 go get github.com/ashtonian/pkg/quarry/client/quarryclient@latest
 ```
 
-Process, state, onepassword, quarry and its clients, gowalker, jsonvalue, config and its Kong provider require **Go 1.27 or later**; httpx
+Process, state, onepassword, quarry and its clients, gowalker, config and its Kong provider require **Go 1.27 or later**; httpx
 requires **Go 1.26 or later**. Install only the modules you need. Add the Kong provider for Kong CLI integration;
 add httpx's MessagePack, protobuf or Brotli module only for that wire format.
 

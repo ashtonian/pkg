@@ -27,7 +27,6 @@ CHECKS = {
     "config-release-check": ("config/",),
     "kongprovider-release-check": ("config/kongprovider/",),
     "native-release-check": ("process/", "state/", "onepassword/", "tools/check-native-release.sh"),
-    "jsonvalue-release-check": ("jsonvalue/", "tools/check-jsonvalue-release.sh"),
     "gowalker-release-check": ("gowalker/", "tools/check-gowalker-release.sh"),
     "httpx-release-check": ("httpx/", "tools/check-httpx-release.sh"),
     "quarry-release-check": ("quarry/", "tools/check-quarry-release.sh"),
@@ -39,7 +38,7 @@ CHECKS = {
     "release-please-check": ("tools/release-please/", "tools/check-pnpm"),
     # The documentation check reads every module's Markdown, API and comments,
     # the workspace's and those kept out of it, and its allow list.
-    "docs-check": ("config/", "gowalker/", "httpx/", "jsonvalue/", "onepassword/", "quarry/", "process/", "state/",
+    "docs-check": ("config/", "gowalker/", "httpx/", "onepassword/", "quarry/", "process/", "state/",
                    ".doccheck.json"),
 }
 # Modules nested in another module's directory are not part of its archive,

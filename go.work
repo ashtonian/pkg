@@ -9,7 +9,6 @@ use (
 	./process
 	./state
 	./gowalker
-	./jsonvalue
 	./quarry
 	./quarry/client
 	./quarry/client/quarryclient

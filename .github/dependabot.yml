@@ -17,7 +17,6 @@ updates:
       - /httpx/examples/gin
       - /httpx/internal/bench
       - /httpx/oauth2
-      - /jsonvalue
       - /onepassword
       - /process
       - /quarry
