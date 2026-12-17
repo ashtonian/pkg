@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.32.0](https://github.com/ashtonian/pkg/compare/quarry/quarrycrdb/v0.31.0...quarry/quarrycrdb/v0.32.0) (2026-12-17)
+
+
+### Miscellaneous Chores
+
+* **quarry/quarrycrdb:** Synchronize quarry versions
+
 ## [0.31.0](https://github.com/ashtonian/pkg/compare/quarry/quarrycrdb/v0.30.0...quarry/quarrycrdb/v0.31.0) (2026-12-17)
 
 
