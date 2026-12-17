@@ -113,7 +113,7 @@ func answerKind(t *testing.T, name string, c wireCall) string {
 		return kindSchema
 	case req.Query.Get(paramPageSize) == "0", strings.Contains(string(req.Body), `"page_size":0`):
 		return kindFacets
-	case req.Method == http.MethodGet && collection, req.Method == http.MethodPost && segments[len(segments)-1] == "query":
+	case req.Method == http.MethodGet && collection, req.Method == "QUERY", req.Method == http.MethodPost && segments[len(segments)-1] == "query":
 		return kindPage
 	case req.Method == http.MethodGet:
 		return kindRow
@@ -333,13 +333,19 @@ func TestWire_RequestsAreTheRecordedOnes(t *testing.T) {
 	}
 
 	facets := ListParams[item]{Filter: name.Ne("echo"), Facets: []string{"name"}, NoRows: true}
-	for exchange, params := range map[string]ListParams[item]{"list_post": filtered, "list_expanded_post": expanded, "facets_post": facets} {
+	var first Page[wireItem]
+	must(t, json.Unmarshal(wire.List[0].Response.Body, &first))
+	next := ListParams[item]{Sort: Sort[item]{name.Asc()}, PageSize: wire.PageSize, Include: []string{"tags"}, Facets: []string{"name"}, Cursor: first.PageInfo.EndCursor}
+	for exchange, params := range map[string]ListParams[item]{"list": filtered, "list_masked": masked, "list_next": next, "list_expanded": expanded, "facets": facets} {
 		body, err := params.Body()
 		must(t, err)
-		post := call(exchange).Request
+		post, query := call(exchange+"_post").Request, call(exchange+"_query").Request
 		check(t, http.MethodPost, post.Method, exchange)
 		check(t, "/wire_items/query", post.Path, exchange)
 		checkJSON(t, string(post.Body), string(body), exchange)
+		check(t, "QUERY", query.Method, exchange)
+		check(t, "/wire_items", query.Path, exchange)
+		checkJSON(t, string(query.Body), string(body), exchange)
 	}
 
 	// A row's routes are its item path, an action's below it.

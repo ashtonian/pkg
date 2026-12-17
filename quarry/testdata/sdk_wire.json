@@ -879,6 +879,59 @@
         }
       }
     },
+    "facets_query": {
+      "request": {
+        "method": "QUERY",
+        "path": "/wire_items",
+        "content_type": "application/json",
+        "body": {
+          "filter": {
+            "name": {
+              "$ne": "echo"
+            }
+          },
+          "facets": [
+            "name"
+          ],
+          "page_size": 0
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "ETag": "\"73ed141cb939e0c393ed5ff5c7d69ffeb1dfcdca40d3a2aaf81e0aa2b9c0e30a\"",
+          "Vary": "Accept, Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "items": [],
+          "page_info": {
+            "has_next_page": false,
+            "has_prev_page": false
+          },
+          "facets": {
+            "name": [
+              {
+                "key": "alpha",
+                "count": 1
+              },
+              {
+                "key": "bravo",
+                "count": 1
+              },
+              {
+                "key": "charlie",
+                "count": 1
+              },
+              {
+                "key": "delta",
+                "count": 1
+              }
+            ]
+          }
+        }
+      }
+    },
     "get": {
       "request": {
         "method": "GET",
@@ -1536,6 +1589,81 @@
         }
       }
     },
+    "list_expanded_query": {
+      "request": {
+        "method": "QUERY",
+        "path": "/wire_items",
+        "content_type": "application/json",
+        "body": {
+          "sort": "name",
+          "page_size": 2,
+          "expand": [
+            "parts"
+          ],
+          "fields[parts]": [
+            "state"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "ETag": "\"8d6bc4a0e7c1a7918ce88f858f6ed8fd976a83b7ddc14ea808c5cbe013e07746\"",
+          "Vary": "Accept, Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "items": [
+            {
+              "id": "b",
+              "name": "alpha",
+              "labels": {},
+              "unit/si~v": null
+            },
+            {
+              "id": "d",
+              "name": "bravo",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ],
+          "page_info": {
+            "has_next_page": true,
+            "has_prev_page": false,
+            "end_cursor": "gqFnzgAAAAOhcIGhZpKDoW6kbmFtZaF2pWJyYXZvoWSjYXNjg6FuomlkoXahZKFko2FzYw"
+          },
+          "_relations": {
+            "parts": {
+              "b": [
+                "p1",
+                "p2"
+              ],
+              "d": [
+                "p4"
+              ]
+            }
+          },
+          "_truncated": {
+            "parts": [
+              "b"
+            ]
+          },
+          "_expanded": {
+            "parts": {
+              "p1": {
+                "state": "ok"
+              },
+              "p2": {
+                "state": "worn"
+              },
+              "p4": {
+                "state": "worn"
+              }
+            }
+          }
+        }
+      }
+    },
     "list_masked": {
       "request": {
         "method": "GET",
@@ -1582,6 +1710,236 @@
         }
       }
     },
+    "list_masked_post": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_items/query",
+        "content_type": "application/json",
+        "body": {
+          "filter": {
+            "name": {
+              "$ne": "echo"
+            }
+          },
+          "sort": "-name",
+          "page_size": 2,
+          "include_total": "exact",
+          "fields": [
+            "name"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "items": [
+            {
+              "name": "delta"
+            },
+            {
+              "name": "charlie"
+            }
+          ],
+          "page_info": {
+            "has_next_page": true,
+            "has_prev_page": false,
+            "end_cursor": "gqFnzgAAAAOhcIGhZpKDoW6kbmFtZaF2p2NoYXJsaWWhZKRkZXNjg6FuomlkoXahZaFkpGRlc2M",
+            "total_count": 4
+          }
+        }
+      }
+    },
+    "list_masked_query": {
+      "request": {
+        "method": "QUERY",
+        "path": "/wire_items",
+        "content_type": "application/json",
+        "body": {
+          "filter": {
+            "name": {
+              "$ne": "echo"
+            }
+          },
+          "sort": "-name",
+          "page_size": 2,
+          "include_total": "exact",
+          "fields": [
+            "name"
+          ]
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "ETag": "\"90f147761697715063e0d33c7d710848cabd7899d66bda3b3f5159a634a7d49a\"",
+          "Vary": "Accept, Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "items": [
+            {
+              "name": "delta"
+            },
+            {
+              "name": "charlie"
+            }
+          ],
+          "page_info": {
+            "has_next_page": true,
+            "has_prev_page": false,
+            "end_cursor": "gqFnzgAAAAOhcIGhZpKDoW6kbmFtZaF2p2NoYXJsaWWhZKRkZXNjg6FuomlkoXahZaFkpGRlc2M",
+            "total_count": 4
+          }
+        }
+      }
+    },
+    "list_next_post": {
+      "request": {
+        "method": "POST",
+        "path": "/wire_items/query",
+        "content_type": "application/json",
+        "body": {
+          "sort": "name",
+          "page_size": 2,
+          "include": [
+            "tags"
+          ],
+          "facets": [
+            "name"
+          ],
+          "cursor": "gqFnzgAAAAOhcIGhZpKDoW6kbmFtZaF2pWJyYXZvoWSjYXNjg6FuomlkoXahZKFko2FzYw"
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "items": [
+            {
+              "id": "e",
+              "name": "charlie",
+              "labels": {},
+              "unit/si~v": null
+            },
+            {
+              "id": "c",
+              "name": "delta",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ],
+          "page_info": {
+            "has_next_page": true,
+            "has_prev_page": true,
+            "start_cursor": "gqFnzgAAAAOhcIKhZpKDoW6kbmFtZaF2p2NoYXJsaWWhZKNhc2ODoW6iaWShdqFloWSjYXNjoXLD",
+            "end_cursor": "gqFnzgAAAAOhcIGhZpKDoW6kbmFtZaF2pWRlbHRhoWSjYXNjg6FuomlkoXahY6Fko2FzYw"
+          },
+          "facets": {
+            "name": [
+              {
+                "key": "alpha",
+                "count": 1
+              },
+              {
+                "key": "bravo",
+                "count": 1
+              },
+              {
+                "key": "charlie",
+                "count": 1
+              },
+              {
+                "key": "delta",
+                "count": 1
+              },
+              {
+                "key": "echo",
+                "count": 1
+              }
+            ]
+          }
+        }
+      }
+    },
+    "list_next_query": {
+      "request": {
+        "method": "QUERY",
+        "path": "/wire_items",
+        "content_type": "application/json",
+        "body": {
+          "sort": "name",
+          "page_size": 2,
+          "include": [
+            "tags"
+          ],
+          "facets": [
+            "name"
+          ],
+          "cursor": "gqFnzgAAAAOhcIGhZpKDoW6kbmFtZaF2pWJyYXZvoWSjYXNjg6FuomlkoXahZKFko2FzYw"
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "ETag": "\"618f3adeda584567d2c02f6598a0020432521a479493d875aa965b30bf1dcdab\"",
+          "Vary": "Accept, Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "items": [
+            {
+              "id": "e",
+              "name": "charlie",
+              "labels": {},
+              "unit/si~v": null
+            },
+            {
+              "id": "c",
+              "name": "delta",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ],
+          "page_info": {
+            "has_next_page": true,
+            "has_prev_page": true,
+            "start_cursor": "gqFnzgAAAAOhcIKhZpKDoW6kbmFtZaF2p2NoYXJsaWWhZKNhc2ODoW6iaWShdqFloWSjYXNjoXLD",
+            "end_cursor": "gqFnzgAAAAOhcIGhZpKDoW6kbmFtZaF2pWRlbHRhoWSjYXNjg6FuomlkoXahY6Fko2FzYw"
+          },
+          "facets": {
+            "name": [
+              {
+                "key": "alpha",
+                "count": 1
+              },
+              {
+                "key": "bravo",
+                "count": 1
+              },
+              {
+                "key": "charlie",
+                "count": 1
+              },
+              {
+                "key": "delta",
+                "count": 1
+              },
+              {
+                "key": "echo",
+                "count": 1
+              }
+            ]
+          }
+        }
+      }
+    },
     "list_post": {
       "request": {
         "method": "POST",
@@ -1602,6 +1960,53 @@
         "status": 200,
         "header": {
           "Vary": "Prefer"
+        },
+        "content_type": "application/json",
+        "body": {
+          "items": [
+            {
+              "id": "c",
+              "name": "delta",
+              "labels": {},
+              "unit/si~v": null
+            },
+            {
+              "id": "e",
+              "name": "charlie",
+              "labels": {},
+              "unit/si~v": null
+            }
+          ],
+          "page_info": {
+            "has_next_page": true,
+            "has_prev_page": false,
+            "end_cursor": "gqFnzgAAAAOhcIGhZpKDoW6kbmFtZaF2p2NoYXJsaWWhZKRkZXNjg6FuomlkoXahZaFkpGRlc2M",
+            "total_count": 4
+          }
+        }
+      }
+    },
+    "list_query": {
+      "request": {
+        "method": "QUERY",
+        "path": "/wire_items",
+        "content_type": "application/json",
+        "body": {
+          "filter": {
+            "name": {
+              "$ne": "echo"
+            }
+          },
+          "sort": "-name",
+          "page_size": 2,
+          "include_total": "exact"
+        }
+      },
+      "response": {
+        "status": 200,
+        "header": {
+          "ETag": "\"e244fe5b669f725c3acbc0d9c92728d2645d096d64ff4153ec26820d0a023abd\"",
+          "Vary": "Accept, Prefer"
         },
         "content_type": "application/json",
         "body": {

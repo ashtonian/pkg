@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ashtonian/pkg/httpx"
 	"github.com/ashtonian/pkg/quarry/client"
 )
 
@@ -253,15 +254,6 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 			t.Errorf("the total is %v, at least %t; want at least 2", bounded.PageInfo.TotalCount, bounded.PageInfo.TotalCountAtLeast)
 		}
 
-		type named struct {
-			Name string `json:"name"`
-		}
-		masked := filtered
-		masked.Fields = []string{"name"}
-		narrow, err := items.ListInto[named](ctx, masked)
-		must(t, err)
-		check(t, "delta", narrow.Items[0].Name)
-
 		empty, err := items.List(ctx, client.ListParams[wireItem]{Filter: client.NewField[wireItem, string]("id").Eq("zz"), IncludeTotal: client.TotalExact, Include: []string{"tags"}, Facets: []string{"name"}})
 		must(t, err)
 		if empty.Items == nil || len(empty.Items) != 0 {
@@ -269,60 +261,66 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		}
 	})
 
-	t.Run("a list URL past the bound is a POST body", func(t *testing.T) {
-		q, err := filtered.Values()
-		must(t, err)
-		getURL := srv.URL + "/wire_items?" + q.Encode()
-		for limit, exchange := range map[int]string{len(getURL) - 1: "list_post", len(getURL): "list_total"} {
-			bounded := newAPI(t, srv, Config{MaxURLLength: limit})
-			before := served.count(exchange)
-			page, err := newClient[wireItem, wireItemCreate, wireItemPatch](t, bounded, "wire_items").List(ctx, filtered)
+	t.Run("a list is one page over each transport", func(t *testing.T) {
+		eachTransport(t, srv, served, filtered, "list_total", "list", func(t *testing.T, items wireItems, recorded string) {
+			page, err := items.List(ctx, filtered)
 			must(t, err)
-			check(t, before+1, served.count(exchange), "the bound", limit, "sends", exchange)
-			checkJSON(t, string(wire.Exchanges[exchange].Response.Body), encode(t, page), exchange)
-		}
+			checkJSON(t, recorded, encode(t, page))
+		})
+	})
+
+	t.Run("a list under a field mask", func(t *testing.T) {
+		masked := filtered
+		masked.Fields = []string{"name"}
+		eachTransport(t, srv, served, masked, "list_masked", "list_masked", func(t *testing.T, items wireItems, recorded string) {
+			page, err := items.ListInto[wireItemName](ctx, masked)
+			must(t, err)
+			checkJSON(t, recorded, encode(t, page))
+		})
+	})
+
+	// The walk's second page, with its includes and facets, from the cursor
+	// its first page gave by GET; its own cursor is the one GET gives.
+	t.Run("a cursor continues over each transport", func(t *testing.T) {
+		var first client.Page[wireItem]
+		must(t, json.Unmarshal(wire.List[0].Response.Body, &first))
+		next := client.ListParams[wireItem]{Sort: client.Sort[wireItem]{name.Asc()}, PageSize: wire.PageSize, Include: []string{"tags"}, Facets: []string{"name"}, Cursor: first.PageInfo.EndCursor}
+		eachTransport(t, srv, served, next, "list[1]", "list_next", func(t *testing.T, items wireItems, recorded string) {
+			page, err := items.List(ctx, next)
+			must(t, err)
+			checkJSON(t, recorded, encode(t, page))
+		})
 	})
 
 	t.Run("a list's expansions", func(t *testing.T) {
 		expanded := client.ListParams[wireItem]{Sort: client.Sort[wireItem]{name.Asc()}, PageSize: wire.PageSize, Expand: []string{"parts"}, ExpandFields: map[string][]string{"parts": {"state"}}}
-		q, err := expanded.Values()
-		must(t, err)
-		getURL := srv.URL + "/wire_items?" + q.Encode()
 		type partState struct {
 			State string `json:"state"`
 		}
-		for limit, exchange := range map[int]string{len(getURL) - 1: "list_expanded_post", len(getURL): "list_expanded"} {
-			bounded := newAPI(t, srv, Config{MaxURLLength: limit})
-			before := served.count(exchange)
-			page, err := newClient[wireItem, wireItemCreate, wireItemPatch](t, bounded, "wire_items").List(ctx, expanded)
+		eachTransport(t, srv, served, expanded, "list_expanded", "list_expanded", func(t *testing.T, items wireItems, recorded string) {
+			page, err := items.List(ctx, expanded)
 			must(t, err)
-			check(t, before+1, served.count(exchange), "the bound", limit, "sends", exchange)
-			checkJSON(t, string(wire.Exchanges[exchange].Response.Body), encode(t, page), exchange)
+			checkJSON(t, recorded, encode(t, page))
 
-			checkDeep(t, []string{"p1", "p2"}, page.Relations["parts"]["b"], exchange)
-			checkDeep(t, []string{"b"}, page.Truncated["parts"], exchange, "the first owner's parts are cut at the relation's cap")
+			checkDeep(t, []string{"p1", "p2"}, page.Relations["parts"]["b"])
+			checkDeep(t, []string{"b"}, page.Truncated["parts"], "the first owner's parts are cut at the relation's cap")
 			parts, err := client.ExpandedRows[partState](page, "parts")
 			must(t, err)
-			checkDeep(t, map[string]partState{"p1": {"ok"}, "p2": {"worn"}, "p4": {"worn"}}, parts, exchange)
-		}
+			checkDeep(t, map[string]partState{"p1": {"ok"}, "p2": {"worn"}, "p4": {"worn"}}, parts)
+		})
 	})
 
 	t.Run("facets are a list for no rows", func(t *testing.T) {
 		params := FacetParams[wireItem]{Filter: name.Ne("echo"), Facets: []string{"name"}}
-		q, err := client.ListParams[wireItem]{Filter: params.Filter, Facets: params.Facets, NoRows: true}.Values()
-		must(t, err)
-		getURL := srv.URL + "/wire_items?" + q.Encode()
-		for limit, exchange := range map[int]string{len(getURL) - 1: "facets_post", len(getURL): "facets"} {
-			bounded := newAPI(t, srv, Config{MaxURLLength: limit})
-			before := served.count(exchange)
-			counts, err := newClient[wireItem, wireItemCreate, wireItemPatch](t, bounded, "wire_items").Facets(ctx, params)
+		asList := client.ListParams[wireItem]{Filter: params.Filter, Facets: params.Facets, NoRows: true}
+		eachTransport(t, srv, served, asList, "facets", "facets", func(t *testing.T, items wireItems, recorded string) {
+			counts, err := items.Facets(ctx, params)
 			must(t, err)
-			check(t, before+1, served.count(exchange), "the bound", limit, "sends", exchange)
-			checkDeep(t, client.FacetBucket{Key: "alpha", Count: 1}, counts.Facets["name"][0], exchange)
-			var recorded client.FacetsAnswer
-			must(t, json.Unmarshal(wire.Exchanges[exchange].Response.Body, &recorded))
-			checkDeep(t, recorded, counts, exchange)
-		}
+			checkDeep(t, client.FacetBucket{Key: "alpha", Count: 1}, counts.Facets["name"][0])
+			var want client.FacetsAnswer
+			must(t, json.Unmarshal([]byte(recorded), &want))
+			checkDeep(t, want, counts)
+		})
 	})
 
 	t.Run("patches", func(t *testing.T) {
@@ -422,6 +420,36 @@ func TestWire_EveryExchangeThroughTheClient(t *testing.T) {
 		if count == 0 && !unsent[name] {
 			t.Errorf("no call sent the recorded exchange %s", name)
 		}
+	}
+}
+
+// wireItems is a client of the recorded resource.
+type wireItems = *Client[wireItem, wireItemCreate, wireItemPatch]
+
+// eachTransport runs send, the list params describes, through a client that
+// sends it by GET, one that sends its body by POST and one by QUERY, the
+// list's URL at the client's bound or one past it. Each must send the
+// exchange recorded for its transport, get or body's _post or _query, and is
+// given get's recorded answer: the three answer one page.
+func eachTransport(t *testing.T, srv *httptest.Server, served *replay, params client.ListParams[wireItem], get, body string, send func(t *testing.T, items wireItems, recorded string)) {
+	t.Helper()
+	q, err := params.Values()
+	must(t, err)
+	length := len(srv.URL + "/wire_items?" + q.Encode())
+	for _, tt := range []struct {
+		cfg      Config
+		exchange string
+	}{
+		{Config{MaxURLLength: length, ListBodyMethod: httpx.MethodQuery}, get},
+		{Config{MaxURLLength: length - 1}, body + "_post"},
+		{Config{MaxURLLength: length - 1, ListBodyMethod: httpx.MethodQuery}, body + "_query"},
+	} {
+		t.Run(tt.exchange, func(t *testing.T) {
+			items := newClient[wireItem, wireItemCreate, wireItemPatch](t, newAPI(t, srv, tt.cfg), "wire_items")
+			before := served.count(tt.exchange)
+			send(t, items, string(served.calls[get].Response.Body))
+			check(t, before+1, served.count(tt.exchange), "requests that sent", tt.exchange)
+		})
 	}
 }
 

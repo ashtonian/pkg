@@ -532,22 +532,26 @@ func (r *wireRecorder) record(name string, req exchangetest.Request) exchangetes
 	return ex
 }
 
-func (r *wireRecorder) checkQuery(body json.RawMessage, want exchangetest.Exchange) exchangetest.Exchange {
+// recordBodies records the list body asks for over both body transports, as
+// name_post and name_query, each answering get's page, and holds the
+// QUERY's tag to revalidate it. It returns the QUERY.
+func (r *wireRecorder) recordBodies(name string, body json.RawMessage, get exchangetest.Exchange) exchangetest.Exchange {
 	r.t.Helper()
-	req := exchangetest.Request{Method: "QUERY", Path: "/wire_items", ContentType: "application/json", Body: body}
-	res, err := exchangetest.Record(r.t.Context(), r.binding, req)
-	require.NoError(r.t, err)
-	require.Equal(r.t, http.StatusOK, res.Status)
-	require.JSONEq(r.t, string(want.Response.Body), string(res.Body), want.Name)
-	require.NotEmpty(r.t, res.Header["ETag"])
-	req.Header = map[string]string{"If-None-Match": res.Header["ETag"]}
-	cached, err := exchangetest.Record(r.t.Context(), r.binding, req)
+	post := r.record(name+"_post", exchangetest.Request{Method: http.MethodPost, Path: wireItemsPrefix + "/query", ContentType: "application/json", Body: body})
+	query := r.record(name+"_query", exchangetest.Request{Method: "QUERY", Path: wireItemsPrefix, ContentType: "application/json", Body: body})
+	for _, ex := range []exchangetest.Exchange{post, query} {
+		require.Equal(r.t, http.StatusOK, ex.Response.Status, ex.Name)
+		require.JSONEq(r.t, string(get.Response.Body), string(ex.Response.Body), "%s answers the page %s does", ex.Name, get.Name)
+	}
+	require.NotEmpty(r.t, query.Response.Header["ETag"])
+	conditional := query.Request
+	conditional.Header = map[string]string{"If-None-Match": query.Response.Header["ETag"]}
+	cached, err := exchangetest.Record(r.t.Context(), r.binding, conditional)
 	require.NoError(r.t, err)
 	require.Equal(r.t, http.StatusNotModified, cached.Status)
-	require.Equal(r.t, res.Header, cached.Header)
+	require.Equal(r.t, query.Response.Header, cached.Header)
 	require.Empty(r.t, cached.Body)
-	ex := exchangetest.Exchange{Request: req, Response: res}
-	return ex
+	return query
 }
 
 // listGET is the GET of the list q's parameters ask for.
@@ -627,7 +631,9 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 	require.Len(t, wire.List, 3)
 	cursor := pageOf(t, wire.List[0]).PageInfo.EndCursor
 	next := json.RawMessage(`{"sort":"` + wire.Sort + `","page_size":` + pageSize + `,"include":["tags"],"facets":["name"],"cursor":"` + string(cursor) + `"}`)
-	second := rec.checkQuery(next, wire.List[1])
+	// The walk's second page by either body, from the cursor a GET answered;
+	// the QUERY's own cursor continues it by GET.
+	second := rec.recordBodies("list_next", next, wire.List[1])
 	third, err := exchangetest.Record(t.Context(), rec.binding, listGET(from(pageOf(t, second).PageInfo.EndCursor)))
 	require.NoError(t, err)
 	require.JSONEq(t, string(wire.List[2].Response.Body), string(third.Body))
@@ -654,16 +660,14 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 	require.NoError(t, json.Unmarshal(wire.Exchanges["list_total_at_least"].Response.Body, &stockPage))
 	require.Equal(t, filter.PageInfo{HasNextPage: true, EndCursor: stockPage.PageInfo.EndCursor, TotalCount: new(int64(2)), TotalCountAtLeast: true}, stockPage.PageInfo)
 	body := json.RawMessage(`{"filter":` + wireNotEcho + `,"sort":"-name","page_size":` + pageSize + `,"include_total":"exact"}`)
-	rec.record("list_post", exchangetest.Request{Method: http.MethodPost, Path: "/wire_items/query", ContentType: "application/json", Body: body})
-	before := rec.checkQuery(body, wire.Exchanges["list_total"])
-	require.JSONEq(t, string(wire.Exchanges["list_post"].Response.Body), string(before.Response.Body))
+	before := rec.recordBodies("list", body, wire.Exchanges["list_total"])
 
 	// The same list under a field mask: each item has the masked members
 	// only, and the page info is the unmasked list's.
 	masked := maps.Clone(filtered)
 	masked.Set(filter.ParamFields, "name")
 	rec.record("list_masked", listGET(masked))
-	rec.checkQuery(json.RawMessage(`{"filter":`+wireNotEcho+`,"sort":"-name","page_size":`+pageSize+`,"include_total":"exact","fields":["name"]}`), wire.Exchanges["list_masked"])
+	rec.recordBodies("list_masked", json.RawMessage(`{"filter":`+wireNotEcho+`,"sort":"-name","page_size":`+pageSize+`,"include_total":"exact","fields":["name"]}`), wire.Exchanges["list_masked"])
 	var maskedPage struct{ Items []map[string]any }
 	require.NoError(t, json.Unmarshal(wire.Exchanges["list_masked"].Response.Body, &maskedPage))
 	require.NotEmpty(t, maskedPage.Items)
@@ -671,7 +675,7 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 		require.Equal(t, []string{"name"}, slices.Sorted(maps.Keys(item)))
 	}
 
-	// The first page with each item's parts, by GET and by POST: the parts'
+	// The first page with each item's parts, by GET and by body: the parts'
 	// keys in _relations, the rows under their own mask in _expanded, and
 	// the item with more parts than the expansion carries in _truncated.
 	expanded := url.Values{
@@ -680,9 +684,7 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 	}
 	rec.record("list_expanded", listGET(expanded))
 	expandedBody := json.RawMessage(`{"sort":"` + wire.Sort + `","page_size":` + pageSize + `,"expand":["parts"],"` + filter.ExpandFieldsParam("parts") + `":["state"]}`)
-	rec.record("list_expanded_post", exchangetest.Request{Method: http.MethodPost, Path: "/wire_items/query", ContentType: "application/json", Body: expandedBody})
-	rec.checkQuery(expandedBody, wire.Exchanges["list_expanded"])
-	require.JSONEq(t, string(wire.Exchanges["list_expanded"].Response.Body), string(wire.Exchanges["list_expanded_post"].Response.Body))
+	rec.recordBodies("list_expanded", expandedBody, wire.Exchanges["list_expanded"])
 	var expandedPage struct {
 		Relations map[string]map[string][]string `json:"_relations"`
 		Truncated map[string][]string            `json:"_truncated"`
@@ -702,12 +704,10 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 	require.Contains(t, string(wire.Exchanges["list_empty"].Response.Body), `"items":[]`)
 
 	// Facets ride the list: page_size=0 reads no rows, only the facets,
-	// by GET and by the body form.
+	// by GET and by either body.
 	rec.record("facets", listGET(url.Values{filter.ParamFilter: {wireNotEcho}, filter.ParamFacets: {"name"}, filter.ParamPageSize: {"0"}}))
 	facetsBody := json.RawMessage(`{"filter":` + wireNotEcho + `,"facets":["name"],"page_size":0}`)
-	rec.record("facets_post", exchangetest.Request{Method: http.MethodPost, Path: "/wire_items/query", ContentType: "application/json", Body: facetsBody})
-	rec.checkQuery(facetsBody, wire.Exchanges["facets"])
-	require.JSONEq(t, string(wire.Exchanges["facets"].Response.Body), string(wire.Exchanges["facets_post"].Response.Body))
+	rec.recordBodies("facets", facetsBody, wire.Exchanges["facets"])
 	require.Contains(t, string(wire.Exchanges["facets"].Response.Body), `"items":[]`)
 	rec.record("error", listGET(url.Values{filter.ParamFilter: {wireUnknown}}))
 	rec.record("schema", exchangetest.Request{Method: http.MethodGet, Path: "/schemas/wire_items"})
@@ -766,9 +766,9 @@ func buildSDKWire(t *testing.T, b sqlBackend) ([]byte, []exchangetest.Exchange) 
 		require.Contains(t, call.Response.Header["Vary"], "Prefer", "%s: every answer varies by Prefer", name)
 	}
 	require.Equal(t, []string{
-		"create", "create_conflict", "create_many", "create_optional_key", "create_upsert", "create_upsert_created", "create_upsert_existing", "delete", "delete_composite_key", "delete_many", "error", "facets", "facets_post",
-		"get", "get_expanded", "get_masked", "get_not_found", "get_not_modified", "list_backward", "list_empty", "list_estimated", "list_expanded", "list_expanded_post",
-		"list_masked", "list_post", "list_total", "list_total_at_least", "list_view", "patch", "patch_composite_key", "patch_many", "patch_minimal",
+		"create", "create_conflict", "create_many", "create_optional_key", "create_upsert", "create_upsert_created", "create_upsert_existing", "delete", "delete_composite_key", "delete_many", "error", "facets", "facets_post", "facets_query",
+		"get", "get_expanded", "get_masked", "get_not_found", "get_not_modified", "list_backward", "list_empty", "list_estimated", "list_expanded", "list_expanded_post", "list_expanded_query",
+		"list_masked", "list_masked_post", "list_masked_query", "list_next_post", "list_next_query", "list_post", "list_query", "list_total", "list_total_at_least", "list_view", "patch", "patch_composite_key", "patch_many", "patch_minimal",
 		"preference_refused", "replace", "replace_stale", "restore_composite_key", "schema", "schema_not_found", "schema_not_modified", "schema_optional_key",
 		"schema_view", "schemas",
 	}, slices.Sorted(maps.Keys(wire.Exchanges)))

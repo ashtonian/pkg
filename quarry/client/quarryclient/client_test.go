@@ -86,6 +86,8 @@ func TestNewAPI_RefusesAnAPIItCannotReach(t *testing.T) {
 		{"a query in the schema prefix", Config{BaseURL: "https://example.com", SchemaPrefix: "meta?x"}, "query or fragment"},
 		{"a control character in the schema prefix", Config{BaseURL: "https://example.com", SchemaPrefix: "meta\tx"}, `control character, and byte 4 is '\t'`},
 		{"a negative URL bound", Config{BaseURL: "https://example.com", MaxURLLength: -1}, "negative"},
+		{"a list body method quarry does not serve", Config{BaseURL: "https://example.com", ListBodyMethod: http.MethodPut}, `"PUT" is neither POST nor QUERY`},
+		{"a list body method in another case", Config{BaseURL: "https://example.com", ListBodyMethod: "query"}, `"query" is neither POST nor QUERY`},
 		{"a negative body bound", Config{BaseURL: "https://example.com", MaxResponseBytes: -1}, "negative"},
 	}
 	for _, tt := range cases {
@@ -534,42 +536,155 @@ func TestClient_DoSendsTheCallsHeader(t *testing.T) {
 	check(t, jsonMediaType, sent.Get("Content-Type"))
 }
 
-// Behind httpx's RetryTransport, the POST a list too long for a URL takes
-// is retried on a retryable status, as the GET of the same list is: it
+// Behind httpx's RetryTransport, a list too long for a URL is retried on a
+// retryable status, by POST and by QUERY, as the GET of the same list is: it
 // reads and changes nothing. A create, a write the server does not
 // deduplicate, is sent once.
-func TestClient_RetriesTheListQueryPOSTAndNotACreate(t *testing.T) {
-	var mu sync.Mutex
-	answered := map[string]bool{}
+func TestClient_RetriesAListBodyAndNotACreate(t *testing.T) {
+	for method, sent := range map[string]string{http.MethodPost: "POST /api/devices/query", httpx.MethodQuery: "QUERY /api/devices"} {
+		t.Run(method, func(t *testing.T) {
+			var mu sync.Mutex
+			answered := map[string]bool{}
+			srv, rec := serve(t, func(w http.ResponseWriter, r *http.Request) {
+				mu.Lock()
+				route := r.Method + " " + r.URL.Path
+				first := !answered[route]
+				answered[route] = true
+				mu.Unlock()
+				if first {
+					w.WriteHeader(http.StatusServiceUnavailable)
+					return
+				}
+				answer(http.StatusOK, jsonMediaType, onePump)(w, r)
+			})
+			retrying, err := httpx.NewRetryTransport(srv.Client().Transport, httpx.WithMaxAttempts(2), httpx.WithBackoff(time.Millisecond, time.Millisecond, 2))
+			must(t, err)
+			api, err := NewAPI(Config{BaseURL: srv.URL + "/api", MaxURLLength: 1, ListBodyMethod: method}, &http.Client{Transport: retrying, Timeout: 10 * time.Second})
+			must(t, err)
+			devices := newClient[device, device, devicePatch](t, api, "devices")
+
+			page, err := devices.List(t.Context(), client.ListParams[device]{Search: "pump"})
+			must(t, err, "the list body, retried")
+			checkDeep(t, []device{{ID: "d1", Name: "pump"}}, page.Items)
+			_, err = devices.Create(t.Context(), device{ID: "d1", Name: "pump"})
+			check(t, http.StatusServiceUnavailable, errorAs[*client.Error](t, err).Status, "the create, sent once")
+
+			requests := rec.sent()
+			var routes []string
+			for _, r := range requests {
+				routes = append(routes, r.method+" "+r.path)
+			}
+			checkDeep(t, []string{sent, sent, "POST /api/devices"}, routes)
+			check(t, `{"search":"pump"}`, requests[0].body)
+			check(t, requests[0], requests[1], "the retry sends the request again")
+		})
+	}
+}
+
+// onePump is a list's answer of one row and no next page.
+const onePump = `{"items":[{"id":"d1","name":"pump"}],"page_info":{"has_next_page":false,"has_prev_page":false}}`
+
+// A 401 to a QUERY refreshes the token and sends the same body again, as it
+// does for every list.
+func TestClient_ReplaysAQueryWithARefreshedToken(t *testing.T) {
 	srv, rec := serve(t, func(w http.ResponseWriter, r *http.Request) {
-		mu.Lock()
-		first := !answered[r.URL.Path]
-		answered[r.URL.Path] = true
-		mu.Unlock()
-		if first {
-			w.WriteHeader(http.StatusServiceUnavailable)
+		authorization := r.Header.Get("Authorization")
+		if authorization != "Bearer fresh" {
+			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		w.Header().Set("Content-Type", jsonMediaType)
-		_, _ = w.Write([]byte(`{"items":[{"id":"d1","name":"pump"}],"page_info":{"has_next_page":false,"has_prev_page":false}}`))
+		answer(http.StatusOK, jsonMediaType, onePump)(w, r)
 	})
-	retrying, err := httpx.NewRetryTransport(srv.Client().Transport, httpx.WithMaxAttempts(2), httpx.WithBackoff(time.Millisecond, time.Millisecond, 2))
+	refresh := func(context.Context) (string, time.Time, error) { return "fresh", time.Time{}, nil }
+	tokens, err := httpx.NewTokenSource("stale", time.Time{}, refresh)
 	must(t, err)
-	api, err := NewAPI(Config{BaseURL: srv.URL + "/api", MaxURLLength: 1}, &http.Client{Transport: retrying, Timeout: 10 * time.Second})
+	t.Cleanup(func() { must(t, tokens.Close()) })
+	transport, err := httpx.NewTokenTransport(srv.Client().Transport, httpx.TokenBinding{URL: srv.URL, Source: tokens})
 	must(t, err)
-	devices := newClient[device, device, devicePatch](t, api, "devices")
+	api, err := NewAPI(Config{BaseURL: srv.URL, MaxURLLength: 1, ListBodyMethod: httpx.MethodQuery}, &http.Client{Transport: transport, Timeout: 10 * time.Second})
+	must(t, err)
 
-	page, err := devices.List(t.Context(), client.ListParams[device]{})
-	must(t, err, "the query POST, retried")
+	page, err := newClient[device, device, devicePatch](t, api, "devices").List(t.Context(), client.ListParams[device]{Search: "pump"})
+	must(t, err)
 	checkDeep(t, []device{{ID: "d1", Name: "pump"}}, page.Items)
-	_, err = devices.Create(t.Context(), device{ID: "d1", Name: "pump"})
-	check(t, http.StatusServiceUnavailable, errorAs[*client.Error](t, err).Status, "the create, sent once")
+	query := recorded{httpx.MethodQuery, "/devices", "", jsonMediaType, `{"search":"pump"}`}
+	checkDeep(t, []recorded{query, query}, rec.sent())
+}
 
-	var paths []string
-	for _, sent := range rec.sent() {
-		paths = append(paths, sent.method+" "+sent.path)
+// A redirect sends the QUERY on with its body, whichever client the API was
+// given, and a 303 reads the result it names by GET. net/http alone would
+// follow a 301 or 302 with a GET of the collection, every row of it.
+func TestClient_FollowsAQuerysRedirect(t *testing.T) {
+	built, err := httpx.NewClient()
+	must(t, err)
+	query := recorded{httpx.MethodQuery, "/moved/devices", "", jsonMediaType, `{"search":"pump"}`}
+	for _, tt := range []struct {
+		status int
+		want   recorded
+	}{
+		{http.StatusMovedPermanently, query},
+		{http.StatusFound, query},
+		{http.StatusSeeOther, recorded{method: http.MethodGet, path: "/moved/devices"}},
+		{http.StatusTemporaryRedirect, query},
+		{http.StatusPermanentRedirect, query},
+	} {
+		for name, httpClient := range map[string]*http.Client{"a plain client": {Timeout: 10 * time.Second}, "httpx's client": built} {
+			t.Run(strconv.Itoa(tt.status)+" through "+name, func(t *testing.T) {
+				srv, rec := serve(t, func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/devices" {
+						http.Redirect(w, r, "/moved/devices", tt.status)
+						return
+					}
+					answer(http.StatusOK, jsonMediaType, onePump)(w, r)
+				})
+				api, err := NewAPI(Config{BaseURL: srv.URL, MaxURLLength: 1, ListBodyMethod: httpx.MethodQuery}, httpClient)
+				must(t, err)
+				page, err := newClient[device, device, devicePatch](t, api, "devices").List(t.Context(), client.ListParams[device]{Search: "pump"})
+				must(t, err)
+				checkDeep(t, []device{{ID: "d1", Name: "pump"}}, page.Items)
+				check(t, tt.want, rec.sent()[1])
+			})
+		}
 	}
-	checkDeep(t, []string{"POST /api/devices/query", "POST /api/devices/query", "POST /api/devices"}, paths)
+}
+
+// A redirect that cannot carry the QUERY is an error, never another list's
+// rows: one to another origin is the redirect's own status, and one the
+// caller's policy let net/http turn into a GET is a *ResponseError.
+func TestClient_RefusesARedirectThatLosesTheQuery(t *testing.T) {
+	elsewhere, reached := serve(t, answer(http.StatusOK, jsonMediaType, onePump))
+	away, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, elsewhere.URL+"/devices", http.StatusPermanentRedirect)
+	})
+	devices := newClient[device, device, devicePatch](t, newAPI(t, away, Config{MaxURLLength: 1, ListBodyMethod: httpx.MethodQuery}), "devices")
+	_, err := devices.List(t.Context(), client.ListParams[device]{Search: "pump"})
+	check(t, http.StatusPermanentRedirect, errorAs[*client.Error](t, err).Status)
+	check(t, 0, len(reached.sent()), "requests to the other origin")
+
+	srv, _ := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/devices" {
+			http.Redirect(w, r, "/moved/devices", http.StatusMovedPermanently)
+			return
+		}
+		answer(http.StatusOK, jsonMediaType, onePump)(w, r)
+	})
+	lenient := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return nil }}
+	api, err := NewAPI(Config{BaseURL: srv.URL, MaxURLLength: 1, ListBodyMethod: httpx.MethodQuery}, lenient)
+	must(t, err)
+	_, err = newClient[device, device, devicePatch](t, api, "devices").List(t.Context(), client.ListParams[device]{Search: "pump"})
+	checkErrorHas(t, errorAs[*ResponseError](t, err), "301", "without the QUERY's body", "httpx.CheckQueryRedirect")
+}
+
+// A server or proxy that does not take QUERY is the call's error: nothing
+// is sent again by another method.
+func TestClient_ARefusedQueryIsNotSentAsAPOST(t *testing.T) {
+	for _, status := range []int{http.StatusMethodNotAllowed, http.StatusNotImplemented} {
+		srv, rec := serve(t, answer(status, "text/html", "<html>no</html>"))
+		devices := newClient[device, device, devicePatch](t, newAPI(t, srv, Config{MaxURLLength: 1, ListBodyMethod: httpx.MethodQuery}), "devices")
+		_, err := devices.List(t.Context(), client.ListParams[device]{})
+		check(t, status, errorAs[*client.Error](t, err).Status)
+		check(t, 1, len(rec.sent()), "requests sent")
+	}
 }
 
 // Patches go to the row's path, or the collection's with an id[] per row:
@@ -748,46 +863,54 @@ func TestAPI_ARequestThatCannotBeBuiltFailsWithoutItsQuery(t *testing.T) {
 }
 
 // The list body a long URL becomes is the one client.ListParams.Body
-// encodes, sent to {collection}/query, naming what the query names; facets
-// are sent the same way, as a list for no rows.
-func TestClient_ALongListIsAPOSTOfItsBody(t *testing.T) {
-	srv, rec := serve(t, answer(http.StatusOK, jsonMediaType, `{"items":[],"page_info":{"has_next_page":false}}`))
-	params := client.ListParams[device]{Filter: client.NewField[device, string]("id").In("a", "b"), PageSize: 10, Fields: []string{"id,name"}}
-	q, err := params.Values()
-	must(t, err)
-	limit := len(srv.URL + "/devices?" + q.Encode())
-	for _, bound := range []int{0, limit, limit - 1} {
-		devices := newClient[device, device, devicePatch](t, newAPI(t, srv, Config{MaxURLLength: bound}), "devices")
-		_, err := devices.List(t.Context(), params)
-		must(t, err)
-	}
-	body, err := params.Body()
-	must(t, err)
-	sent := rec.sent()
-	check(t, recorded{http.MethodGet, "/devices", q.Encode(), "", ""}, sent[0], "no bound")
-	check(t, recorded{http.MethodGet, "/devices", q.Encode(), "", ""}, sent[1], "a URL at the bound")
-	check(t, recorded{http.MethodPost, "/devices/query", "", jsonMediaType, string(body)}, sent[2], "a URL past the bound")
-	var members map[string]json.RawMessage
-	must(t, json.Unmarshal([]byte(sent[2].body), &members))
-	checkJSON(t, `["id","name"]`, string(members["fields"]), "the names the query lists, whichever the transport")
-
-	srv, rec = serve(t, answer(http.StatusOK, jsonMediaType, `{"items":[],"page_info":{"has_next_page":false},"facets":{"name":[{"key":"a","count":2}]}}`))
-	counts := FacetParams[device]{Filter: client.NewField[device, string]("id").In("a", "b"), Facets: []string{"name"}}
+// encodes, naming what the query names, sent by the configured method: a
+// POST to {collection}/query unless the configuration says QUERY, which goes
+// to the collection. Facets are sent the same way, as a list for no rows.
+func TestClient_ALongListIsItsBodyByTheConfiguredMethod(t *testing.T) {
+	list := client.ListParams[device]{Filter: client.NewField[device, string]("id").In("a", "b"), PageSize: 10, Fields: []string{"id,name"}}
+	counts := FacetParams[device]{Filter: list.Filter, Facets: []string{"name"}}
 	asList := client.ListParams[device]{Filter: counts.Filter, Facets: counts.Facets, NoRows: true}
-	q, err = asList.Values()
-	must(t, err)
-	check(t, "0", q.Get("page_size"), "a list for no rows")
-	limit = len(srv.URL + "/devices?" + q.Encode())
-	for _, bound := range []int{0, limit - 1} {
-		devices := newClient[device, device, devicePatch](t, newAPI(t, srv, Config{MaxURLLength: bound}), "devices")
-		answer, err := devices.Facets(t.Context(), counts)
-		must(t, err)
-		checkDeep(t, []client.FacetBucket{{Key: "a", Count: 2}}, answer.Facets["name"])
+	calls := map[string]struct {
+		params client.ListParams[device]
+		body   string
+		send   func(c *Client[device, device, devicePatch]) error
+	}{
+		"a list": {list, `{"filter":{"id":{"$in":["a","b"]}},"page_size":10,"fields":["id","name"]}`, func(c *Client[device, device, devicePatch]) error {
+			_, err := c.List(t.Context(), list)
+			return err
+		}},
+		"facets": {asList, `{"filter":{"id":{"$in":["a","b"]}},"facets":["name"],"page_size":0}`, func(c *Client[device, device, devicePatch]) error {
+			answer, err := c.Facets(t.Context(), counts)
+			checkDeep(t, []client.FacetBucket{{Key: "a", Count: 2}}, answer.Facets["name"])
+			return err
+		}},
 	}
-	body, err = asList.Body()
-	must(t, err)
-	checkJSON(t, `{"filter":{"id":{"$in":["a","b"]}},"facets":["name"],"page_size":0}`, string(body))
-	sent = rec.sent()
-	check(t, recorded{http.MethodGet, "/devices", q.Encode(), "", ""}, sent[0], "facets with no bound")
-	check(t, recorded{http.MethodPost, "/devices/query", "", jsonMediaType, string(body)}, sent[1], "facets past the bound")
+	methods := map[string]recorded{
+		"":                {method: http.MethodPost, path: "/devices/query"},
+		http.MethodPost:   {method: http.MethodPost, path: "/devices/query"},
+		httpx.MethodQuery: {method: httpx.MethodQuery, path: "/devices"},
+	}
+	for name, call := range calls {
+		for method, want := range methods {
+			t.Run(name+" by "+strconv.Quote(method), func(t *testing.T) {
+				srv, rec := serve(t, answer(http.StatusOK, jsonMediaType, `{"items":[],"page_info":{"has_next_page":false},"facets":{"name":[{"key":"a","count":2}]}}`))
+				q, err := call.params.Values()
+				must(t, err)
+				limit := len(srv.URL + "/devices?" + q.Encode())
+				for _, bound := range []int{0, limit, limit - 1} {
+					devices := newClient[device, device, devicePatch](t, newAPI(t, srv, Config{MaxURLLength: bound, ListBodyMethod: method}), "devices")
+					must(t, call.send(devices))
+				}
+				sent := rec.sent()
+				get := recorded{http.MethodGet, "/devices", q.Encode(), "", ""}
+				check(t, get, sent[0], "no bound")
+				check(t, get, sent[1], "a URL at the bound")
+				body, err := call.params.Body()
+				must(t, err)
+				want.contentType, want.body = jsonMediaType, string(body)
+				check(t, want, sent[2], "a URL past the bound")
+				checkJSON(t, call.body, sent[2].body)
+			})
+		}
+	}
 }

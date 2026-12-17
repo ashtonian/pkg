@@ -91,7 +91,7 @@ func envelopeOf(e recordedExchange) string {
 		return "schema_list"
 	case strings.HasPrefix(path, "/schemas/"):
 		return "schema"
-	case e.Request.Method == http.MethodGet && collection, strings.HasSuffix(path, "/query"):
+	case e.Request.Method == http.MethodGet && collection, e.Request.Method == "QUERY", strings.HasSuffix(path, "/query"):
 		return "page"
 	case e.Request.Method == http.MethodGet:
 		return "row"
