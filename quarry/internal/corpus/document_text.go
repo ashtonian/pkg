@@ -4,9 +4,11 @@ package corpus
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -292,6 +294,123 @@ func documentsReadBackFromEachColumnType(t *testing.T, engine Engine) {
 				require.NoError(t, err)
 				_, err = r.Get(ctx, nil, quarry.Key{"b"}, quarry.Scope{})
 				require.ErrorContains(t, err, "column shape: ", "text that is no JSON")
+			})
+		}
+	})
+}
+
+// writtenText is a row of a table of text columns: what types that write
+// their own column hold, documents, and an array of another type of text.
+type writtenText struct {
+	ID    string          `json:"id"    db:"id"    quarry:"filter"`
+	Code  rowCode         `json:"code"  db:"code"  quarry:"patch"`
+	Mark  rowMark         `json:"mark"  db:"mark"  quarry:"patch"`
+	Bytes rowBytes        `json:"bytes" db:"bytes" quarry:"patch"`
+	Doc   json.RawMessage `json:"doc"   db:"doc"   quarry:"patch"`
+	Label heldLabel       `json:"label" db:"label" quarry:"patch"`
+	Names []string        `json:"names" db:"names" quarry:"patch"`
+}
+
+// rowBytes is rowCode writing its text as bytes, as a driver.Valuer that
+// returns what json.Marshal gives it does.
+type rowBytes struct{ rowCode }
+
+func (b rowBytes) Value() (driver.Value, error) {
+	text := []byte(b.text)
+	return text, nil
+}
+
+func (b *rowBytes) Scan(src any) error {
+	raw, ok := src.([]byte)
+	if ok {
+		src = string(raw)
+	}
+	err := b.rowCode.Scan(src)
+	return err
+}
+
+// heldLabel is a document that is a JSON string.
+type heldLabel struct{ text string }
+
+func (l heldLabel) MarshalText() ([]byte, error) {
+	text := []byte(l.text)
+	return text, nil
+}
+
+func (l *heldLabel) UnmarshalText(text []byte) error {
+	l.text = string(text)
+	return nil
+}
+
+// A create stores the text an update does in a column of text: what a type
+// writes itself exactly, whether it reads as JSON or not, and a document as
+// its JSON text, a string quoted.
+func createStoresTheTextAnUpdateDoes(t *testing.T, engine Engine) {
+	runInExecModes(t, engine, func(t *testing.T, b sqlBackend) {
+		provider, db := b.open(t)
+		heldTypes(t, b, db)
+		for i, declared := range []string{"TEXT", "held_text", "VARCHAR(64)", "CITEXT"} {
+			t.Run(declared, func(t *testing.T) {
+				table := sqlTable{name: "fm_texts_" + strconv.Itoa(i), key: []string{"id"}, columns: []sqlColumn{column[string]("id").required()}}
+				texts := []string{"code", "mark", "bytes", "doc", "label"}
+				for _, name := range texts {
+					table.columns = append(table.columns, column[string](name).holding(Postgres, declared))
+				}
+				table.columns = append(table.columns, column[[]string]("names").holding(Postgres, "VARCHAR(20)[]"))
+				b.create(t, db, table)
+				ctx := t.Context()
+				r, err := quarry.New[writtenText](provider, table.name, quarry.ClientKeys())
+				require.NoError(t, err)
+				require.NoError(t, provider.Check(ctx))
+				held := func(t *testing.T, id string) map[string]sql.NullString {
+					t.Helper()
+					read := make([]sql.NullString, len(texts))
+					dest := make([]any, len(texts))
+					for i := range read {
+						dest[i] = &read[i]
+					}
+					row := db.QueryRowContext(ctx, "SELECT "+strings.Join(texts, ", ")+" FROM "+table.name+" WHERE id = "+b.dialect.Placeholder(1), id)
+					require.NoError(t, row.Scan(dest...))
+					held := map[string]sql.NullString{}
+					for i, name := range texts {
+						held[name] = read[i]
+					}
+					return held
+				}
+				for _, text := range []string{`"q"`, `null`, `true`, `1.10`, `{"b":1, "a":2}`, `[1, 2]`, `v1`, ``} {
+					t.Run(text, func(t *testing.T) {
+						_, err := db.ExecContext(ctx, "DELETE FROM "+table.name)
+						require.NoError(t, err)
+						doc := text
+						if !json.Valid([]byte(text)) {
+							doc = strconv.Quote(text)
+						}
+						quoted := strconv.Quote(text)
+						body := `"code":` + quoted + `,"mark":` + quoted + `,"bytes":` + quoted + `,"doc":` + doc + `,"label":` + quoted + `,"names":["x","y z"]`
+						made, err := r.Create(ctx, batch(t, r, `[{"id":"created",`+body+`},{"id":"updated","code":"1","mark":"1","bytes":"1"}]`), quarry.Scope{})
+						require.NoError(t, err)
+						require.Len(t, made.Created, 2)
+						parsed, err := r.ParseMergePatch([]byte(`{` + body + `}`))
+						require.NoError(t, err)
+						if doc[0] == '{' {
+							parsed, err = r.ParsePatch([]byte(`[{"op":"replace","path":"/code","value":` + quoted + `},{"op":"replace","path":"/mark","value":` + quoted +
+								`},{"op":"replace","path":"/bytes","value":` + quoted + `},{"op":"replace","path":"/doc","value":` + doc + `},{"op":"replace","path":"/label","value":` + quoted + `}]`))
+							require.NoError(t, err)
+						}
+						_, err = r.Update(ctx, parsed, quarry.ByID("updated"), quarry.Scope{})
+						require.NoError(t, err)
+						created := held(t, "created")
+						assert.Equal(t, held(t, "updated"), created, "the created row's columns are the updated row's")
+						for _, name := range []string{"code", "mark", "bytes"} {
+							assert.Equal(t, sql.NullString{String: text, Valid: true}, created[name], "column %s", name)
+						}
+						got, err := r.Get(ctx, nil, quarry.Key{"created"}, quarry.Scope{})
+						require.NoError(t, err)
+						assert.Equal(t, rowCode{text: text}, got.Item.Code)
+						assert.Equal(t, heldLabel{text: text}, got.Item.Label)
+						assert.Equal(t, []string{"x", "y z"}, got.Item.Names)
+					})
+				}
 			})
 		}
 	})

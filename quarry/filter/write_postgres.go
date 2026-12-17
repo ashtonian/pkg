@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -130,6 +131,50 @@ func pgDocumentChanged(column, expr string) string {
 func (d PostgresDialect) AssignedDocument(table, column, doc string, t core.TypeInfo) string {
 	assigned := pgAssignedDocument(d.catalog, table, column, doc, t)
 	return assigned
+}
+
+// AssignedValue is value as MarshalValue binds it, and as text where the
+// catalog the dialect holds declares column of table one of text.
+func (d PostgresDialect) AssignedValue(table, column string, value any, t core.TypeInfo) (any, error) {
+	bound, err := pgAssignedValue(d.catalog, table, column, value, t)
+	return bound, err
+}
+
+// pgAssignedValue is value as MarshalValue binds it, but for a document whose
+// type writes its text as bytes, bound for a column catalog declares one of
+// text: pgx sends bytes to a parameter it does not know is text (a citext, a
+// CockroachDB domain, any parameter in the exec and simple protocol modes) as
+// bytea's hex.
+func pgAssignedValue(catalog *core.Catalog, table, column string, value any, t core.TypeInfo) (any, error) {
+	bound, err := pgMarshalValue(value, t)
+	if err != nil {
+		return nil, err
+	}
+	_, valuer := bound.(driver.Valuer)
+	if !valuer || !core.IsDocument(t.Type) || !declaresText(catalog, table, column) {
+		return bound, nil
+	}
+	written, err := core.StorageValue(t, bound)
+	if err != nil {
+		return nil, err
+	}
+	raw, isBytes := written.([]byte)
+	if !isBytes {
+		return bound, nil
+	}
+	text := string(raw)
+	return text, nil
+}
+
+// declaresText reports whether catalog, nil for none, declares column of
+// table a type of text, through any domain.
+func declaresText(catalog *core.Catalog, table, column string) bool {
+	if catalog == nil {
+		return false
+	}
+	declared, _ := catalog.Column(table, column)
+	text := textTypeName(declared.Base)
+	return text
 }
 
 // pgAssignedDocument is doc, the jsonb document a merge or the member

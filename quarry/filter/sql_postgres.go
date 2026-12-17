@@ -1148,7 +1148,7 @@ func (PostgresDialect) numberMember(kind, text string) string {
 }
 
 // WithCatalog is the dialect writing a document as the json or text catalog
-// declares its column (AssignedDocument).
+// declares its column: AssignedDocument, AssignedValue and InsertRows.
 // PostgreSQL types every parameter pgx binds itself, an untyped literal (the
 // simple protocol's) by the column it meets, a domain parameter as its base
 // type is read, so no other render reads the catalog.

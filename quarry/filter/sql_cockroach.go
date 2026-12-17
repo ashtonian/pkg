@@ -941,6 +941,12 @@ func (CockroachDialect) MonotonicStamp(column, bound string, step time.Duration)
 	return stamp, nil
 }
 
+// AssignedValue is PostgresDialect.AssignedValue.
+func (d CockroachDialect) AssignedValue(table, column string, value any, t core.TypeInfo) (any, error) {
+	bound, err := pgAssignedValue(d.catalog, table, column, value, t)
+	return bound, err
+}
+
 // AssignedDocument is PostgresDialect.AssignedDocument: CockroachDB reads the
 // same SQL, and assigns a JSONB document where no catalog declares the column.
 func (d CockroachDialect) AssignedDocument(table, column, doc string, t core.TypeInfo) string {

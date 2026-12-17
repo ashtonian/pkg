@@ -65,6 +65,11 @@ func (providerDialect) ChangedDocumentCondition(column, doc string) (string, err
 	return changedDocumentCondition, nil
 }
 
+func (d providerDialect) AssignedValue(_, _ string, value any, t core.TypeInfo) (any, error) {
+	bound, err := d.MarshalValue(value, t)
+	return bound, err
+}
+
 func (providerDialect) AssignedDocument(table, column, doc string, t core.TypeInfo) string {
 	assigned := "stored(" + table + "." + column + ", " + doc + ", " + string(t.Type) + ")"
 	return assigned

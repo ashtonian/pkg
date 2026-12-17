@@ -734,7 +734,7 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 		cleared := columnWrite{expr: "NULL", schema: ch.schema}
 		return cleared, nil
 	}
-	val, err := b.dialect.MarshalValue(ch.value, pathType(ch.base.Schema))
+	val, err := b.dialect.AssignedValue(b.table, ch.column, ch.value, pathType(ch.base.Schema))
 	if err != nil {
 		err = storageError(ch.base.Path, err)
 		return columnWrite{}, err

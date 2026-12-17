@@ -3,6 +3,7 @@
 package filter_test
 
 import (
+	"database/sql/driver"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -75,4 +76,33 @@ func TestAssignedDocument_TakesTheColumnsType(t *testing.T) {
 	for _, d := range []sqlwrite.Dialect{filter.PostgresDialect{}, filter.CockroachDialect{}} {
 		assert.Equal(t, "(doc)", d.AssignedDocument("docs", "text", "(doc)", document), "%s without a catalog", d.Name())
 	}
+}
+
+type byteText []byte
+
+func (b byteText) Value() (driver.Value, error) {
+	raw := []byte(b)
+	return raw, nil
+}
+
+// The text a type writes as bytes is bound as a string for a column of text,
+// and left to the driver for any other.
+func TestAssignedValue_BindsTextForAColumnOfText(t *testing.T) {
+	written := core.TypeInfo{Type: core.FieldTypeObject, Valuer: true}
+	value := byteText(`{"a":1}`)
+	for _, d := range catalogDialects(t, heldCatalog()) {
+		for _, column := range []string{"text", "text_domain", "short", "padded", "folded"} {
+			bound, err := d.AssignedValue("docs", column, value, written)
+			require.NoError(t, err)
+			assert.Equal(t, `{"a":1}`, bound, "%s, column %s", d.Name(), column)
+		}
+		for _, column := range []string{"jsonb", "json", "bytes", "absent"} {
+			bound, err := d.AssignedValue("docs", column, value, written)
+			require.NoError(t, err)
+			assert.Equal(t, value, bound, "%s, column %s", d.Name(), column)
+		}
+	}
+	bound, err := filter.PostgresDialect{}.AssignedValue("docs", "text", value, written)
+	require.NoError(t, err)
+	assert.Equal(t, value, bound, "without a catalog")
 }
