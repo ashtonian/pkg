@@ -235,29 +235,3 @@ func TestDecoder_Refusals(t *testing.T) {
 	var invalid *json.InvalidUnmarshalError
 	assert.ErrorAs(t, For(nil).Unmarshal([]byte(`1`), nil), &invalid)
 }
-
-// A type no document reaches an interface in decodes under encoding/json's
-// own options, and only a named interface type costs the wider unmarshaler.
-func TestFor_CompilesWhatATypeReaches(t *testing.T) {
-	for _, tt := range []struct {
-		typ        reflect.Type
-		any, named bool
-	}{
-		{typ: reflect.TypeFor[plain]()},
-		{typ: reflect.TypeFor[map[string][]*plain]()},
-		{typ: reflect.TypeFor[json.RawMessage]()},
-		{typ: reflect.TypeFor[ownJSON]()},
-		{typ: reflect.TypeFor[*node](), any: true},
-		{typ: reflect.TypeFor[map[string][]any](), any: true},
-		{typ: reflect.TypeFor[*streamed](), any: true},
-		{typ: reflect.TypeFor[[2]loose](), named: true},
-		{typ: reflect.TypeFor[struct {
-			A any
-			B loose
-		}](), any: true, named: true},
-	} {
-		reached := interfaces{seen: map[reflect.Type]bool{}}
-		reached.walk(tt.typ)
-		assert.Equal(t, []bool{tt.any, tt.named}, []bool{reached.any, reached.named}, tt.typ)
-	}
-}

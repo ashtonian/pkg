@@ -101,7 +101,8 @@ func (n Nullable[T]) MarshalJSON() ([]byte, error) {
 	return nil, ErrAbsentMember
 }
 
-// UnmarshalJSON reads null as Null and any other value as Set.
+// UnmarshalJSON reads null as Null and any other value as Set, a number an
+// any receives as the digits sent (Unmarshal).
 func (n *Nullable[T]) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	if bytes.Equal(trimmed, []byte("null")) {
@@ -109,7 +110,7 @@ func (n *Nullable[T]) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	var v T
-	err := json.Unmarshal(data, &v)
+	err := Unmarshal(data, &v)
 	if err != nil {
 		return err
 	}
