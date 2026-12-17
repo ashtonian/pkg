@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -548,7 +549,7 @@ func valuersStoreTheirOwnText(t *testing.T, engine Engine) {
 		holds := func(t *testing.T, text string) {
 			t.Helper()
 			var code, mark string
-			require.NoError(t, db.QueryRowContext(t.Context(), `SELECT code, mark FROM fm_codes WHERE id = ?`, text).Scan(&code, &mark))
+			require.NoError(t, db.QueryRowContext(t.Context(), "SELECT code, mark FROM fm_codes WHERE id = "+b.dialect.Placeholder(1), text).Scan(&code, &mark))
 			assert.Equal(t, text, code)
 			assert.Equal(t, text, mark, "a driver.Valuer on the pointer")
 		}
@@ -564,12 +565,169 @@ func valuersStoreTheirOwnText(t *testing.T, engine Engine) {
 				_, err = r.Create(t.Context(), []*quarry.CreateRequest{req}, quarry.Scope{})
 				require.NoError(t, err)
 				holds(t, tc.code)
-				_, err = db.ExecContext(t.Context(), `UPDATE fm_codes SET code = ?, mark = ? WHERE id = ?`, tc.other, tc.other, tc.code)
+				_, err = db.ExecContext(t.Context(), "UPDATE fm_codes SET code = "+b.dialect.Placeholder(1)+", mark = "+b.dialect.Placeholder(2)+" WHERE id = "+b.dialect.Placeholder(3), tc.other, tc.other, tc.code)
 				require.NoError(t, err)
 				assert.Equal(t, 1, update(t, tc.code), "it replaces %s", tc.other)
 				holds(t, tc.code)
 				assert.Zero(t, update(t, tc.code), "the row holds it")
 			})
+		}
+	})
+}
+
+// writtenRow is a row of fm_written, whose fields write their own column
+// values (driver.Valuer): text, a timestamp, and JSON in a column of each of
+// PostgreSQL's JSON types.
+type writtenRow struct {
+	ID    string     `json:"id"    db:"id"    quarry:"filter"`
+	Code  rowCode    `json:"code"  db:"code"  quarry:"patch"`
+	At    rowInstant `json:"at"    db:"at"    quarry:"patch"`
+	Plain rowTags    `json:"plain" db:"plain" quarry:"patch" patch_ops:"replace"`
+	Tags  rowTags    `json:"tags"  db:"tags"  quarry:"patch" patch_ops:"replace"`
+}
+
+// rowInstant is a struct that writes a time, as pgx's pgtype.Timestamptz
+// does.
+type rowInstant struct{ at time.Time }
+
+func (i rowInstant) Value() (driver.Value, error) { return i.at, nil }
+
+func (i *rowInstant) Scan(src any) error {
+	switch v := src.(type) {
+	case time.Time:
+		i.at = v.UTC() // pgx reads one in the process's zone
+		return nil
+	case string: // modernc's SQLite stores a time as its String
+		at, err := time.Parse("2006-01-02 15:04:05 -0700 MST", v)
+		i.at = at
+		return err
+	}
+	err := fmt.Errorf("an instant is a time, not %T", src)
+	return err
+}
+
+func (i rowInstant) MarshalText() ([]byte, error) {
+	text, err := i.at.MarshalText()
+	return text, err
+}
+
+func (i *rowInstant) UnmarshalText(text []byte) error {
+	err := i.at.UnmarshalText(text)
+	return err
+}
+
+// An update that skips unchanged rows compares what a type writes itself
+// with what the column stores, in the column's own type: text that is no
+// JSON, a timestamp, and JSON in a json column, for whose type PostgreSQL
+// has no equality.
+func skipUnchangedComparesWhatATypeWrites(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		provider, db := b.open(t)
+		b.create(t, db, sqlTable{name: "fm_written", key: []string{"id"}, columns: []sqlColumn{
+			column[string]("id").required(), column[string]("code"), column[time.Time]("at"),
+			column[map[string]any]("plain").holding(Postgres, "JSON"), column[map[string]any]("tags"),
+		}})
+		r, err := quarry.New[writtenRow](provider, "fm_written", quarry.ClientKeys())
+		require.NoError(t, err)
+		require.NoError(t, provider.Check(t.Context()))
+		seeded := writtenRow{
+			ID: "a", Code: rowCode{text: "v1"}, At: rowInstant{at: time.Date(2026, 1, 2, 12, 0, 0, 0, time.UTC)},
+			Plain: rowTags{"a": 1, "b": 2}, Tags: rowTags{"a": 1, "b": 2},
+		}
+		parse := func(t *testing.T, column, value string) *patch.ParsedPatch {
+			t.Helper()
+			parsed, err := r.ParsePatch([]byte(`[{"op":"replace","path":"/` + column + `","value":` + value + `}]`))
+			require.NoError(t, err)
+			return parsed
+		}
+		// Each writes value to column of the row and reports the rows it
+		// changed.
+		verbs := []struct {
+			name  string
+			write func(t *testing.T, column, value string) (int, error)
+			// merges marks the verb that merges JSON into the stored
+			// document.
+			merges bool
+		}{
+			{name: "an update", write: func(t *testing.T, column, value string) (int, error) {
+				res, err := r.Update(t.Context(), parse(t, column, value), quarry.ByID("a"), quarry.Scope{}, quarry.SkipUnchanged())
+				changed := len(res.Changed)
+				return changed, err
+			}},
+			{name: "a batch", write: func(t *testing.T, column, value string) (int, error) {
+				rows := []quarry.RowUpdate{{Key: quarry.Key{"a"}, Patch: parse(t, column, value)}}
+				res, err := r.UpdateBatch(t.Context(), rows, quarry.Scope{}, quarry.SkipUnchanged())
+				changed := len(res.Changed)
+				return changed, err
+			}},
+			{name: "an upsert", merges: true, write: func(t *testing.T, column, value string) (int, error) {
+				req, err := r.ParseCreate([]byte(`{"id":"a","` + column + `":` + value + `}`))
+				require.NoError(t, err)
+				res, err := r.Create(t.Context(), []*quarry.CreateRequest{req}, quarry.Scope{}, quarry.OnConflict(quarry.KeyConflict, quarry.MergeExisting()))
+				changed := len(res.Updated)
+				return changed, err
+			}},
+		}
+		for _, tc := range []struct {
+			name string
+			// stored is the text another writer left in column, none for
+			// the seeded value.
+			stored, column, value string
+			changed               bool
+			on                    map[Kind]bool
+		}{
+			{name: "the text stored", column: "code", value: `"v1"`},
+			{name: "other text", column: "code", value: `"v2"`, changed: true},
+			{name: "text that reads as the number stored", stored: "1.1", column: "code", value: `"1.10"`, changed: true},
+			{name: "text that reads as the document stored", stored: `{"b":1, "a":2}`, column: "code", value: `"{\"a\":2,\"b\":1}"`, changed: true},
+			{name: "the instant stored", column: "at", value: `"2026-01-02T12:00:00Z"`},
+			{name: "another instant", column: "at", value: `"2026-01-02T12:00:01Z"`, changed: true},
+			{name: "the JSON stored", column: "plain", value: `{"a":1,"b":2}`},
+			{name: "other JSON", column: "plain", value: `{"a":1,"b":3}`, changed: true},
+			// CockroachDB's JSON is JSONB, which holds one text of both.
+			{name: "the JSON stored in another spelling", stored: `{"b": 2, "a": 1}`, column: "plain", value: `{"a":1,"b":2}`, changed: true, on: map[Kind]bool{Cockroach: false}},
+			{name: "the jsonb stored", column: "tags", value: `{"a":1,"b":2}`},
+			{name: "other jsonb", column: "tags", value: `{"a":1,"b":3}`, changed: true},
+			{name: "the jsonb stored in another spelling", stored: `{"b": 2, "a": 1}`, column: "tags", value: `{"a":1,"b":2}`, changed: true, on: map[Kind]bool{Postgres: false}},
+		} {
+			changed := tc.changed
+			override, ok := onEngine(tc.on, b.engine)
+			if ok {
+				changed = override
+			}
+			for _, verb := range verbs {
+				if verb.merges && (tc.column == "plain" || tc.column == "tags") {
+					continue
+				}
+				t.Run(tc.name+", "+verb.name, func(t *testing.T) {
+					_, err := db.ExecContext(t.Context(), "DELETE FROM fm_written")
+					require.NoError(t, err)
+					req, err := r.ServerCreate(seeded)
+					require.NoError(t, err)
+					_, err = r.Create(t.Context(), []*quarry.CreateRequest{req}, quarry.Scope{})
+					require.NoError(t, err)
+					if tc.stored != "" {
+						_, err = db.ExecContext(t.Context(), "UPDATE fm_written SET "+tc.column+" = "+b.dialect.Placeholder(1), tc.stored)
+						require.NoError(t, err)
+					}
+					want := 0
+					if changed {
+						want = 1
+					}
+					for _, rows := range []int{want, 0} {
+						written, err := verb.write(t, tc.column, tc.value)
+						require.NoError(t, err)
+						assert.Equal(t, rows, written, "rows written")
+					}
+					item, err := r.Get(t.Context(), nil, quarry.Key{"a"}, quarry.Scope{})
+					require.NoError(t, err)
+					held, err := json.Marshal(item.Item)
+					require.NoError(t, err)
+					var members map[string]json.RawMessage
+					require.NoError(t, json.Unmarshal(held, &members))
+					assert.JSONEq(t, tc.value, string(members[tc.column]))
+				})
+			}
 		}
 	})
 }

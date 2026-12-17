@@ -17,14 +17,19 @@ import (
 // ChangedCondition is column IS DISTINCT FROM expr and, where a type's
 // equality is coarser than the text a read returns, their texts compared
 // under "C" collation; a document compares by its canonical jsonb text,
-// whatever its column's type, and a decimal by value alone. It is one
-// operand, which a caller may AND or OR.
+// whatever its column's type, a decimal by value alone, and what a type
+// writes itself by the column's text (pgStoredChanged). It is one operand,
+// which a caller may AND or OR.
 func (PostgresDialect) ChangedCondition(column, expr string, t core.TypeInfo) (string, error) {
 	changedCondition, err := pgChangedCondition(column, expr, t)
 	return changedCondition, err
 }
 
 func pgChangedCondition(column, expr string, t core.TypeInfo) (string, error) {
+	if t.WritesItself() {
+		changedCondition := pgStoredChanged(column, expr)
+		return changedCondition, nil
+	}
 	kind, byForm := canonical.KindOf(t)
 	switch {
 	case byForm && kind == canonical.Document:
@@ -48,6 +53,35 @@ func pgChangedCondition(column, expr string, t core.TypeInfo) (string, error) {
 	// caller ANDs it beside a tenant predicate.
 	changedCondition := "(" + column + " IS DISTINCT FROM " + expr + " OR " + column + `::text COLLATE "C" IS DISTINCT FROM (` + expr + ")::text)"
 	return changedCondition, nil
+}
+
+// pgStoredChanged compares a column whose type writes its own value
+// (core.TypeInfo.WritesItself) with expr by the text the column's type
+// gives each. It asks nothing else of either: the value may be no JSON, and
+// the column's type may have no equality operator, as json has none.
+func pgStoredChanged(column, expr string) string {
+	written := pgTypedAs(column, expr)
+	storedChanged := column + `::text COLLATE "C" IS DISTINCT FROM (` + written + ")::text"
+	return storedChanged
+}
+
+// pgTypedAs is expr, a value written to column, typed as the column where it
+// is a bare placeholder: a cast would type the placeholder itself, which the
+// SET clause then assigns, and a CASE gives its branches one type without
+// comparing them.
+func pgTypedAs(column, expr string) string {
+	if !pgPlaceholder(expr) {
+		return expr
+	}
+	typed := "(CASE WHEN false THEN " + column + " ELSE " + expr + " END)"
+	return typed
+}
+
+// pgPlaceholder reports whether expr is a bare placeholder ($n).
+func pgPlaceholder(expr string) bool {
+	digits, ok := strings.CutPrefix(expr, "$")
+	matched := ok && digits != "" && strings.Trim(digits, "0123456789") == ""
+	return matched
 }
 
 // MonotonicStamp is the later of bound and the stored stamp plus step
