@@ -32,6 +32,8 @@ type uniqueDocument struct {
 	Attrs map[string]any  `json:"attrs" db:"attrs" quarry:"patch"`
 	Raw   json.RawMessage `json:"raw"   db:"raw"   quarry:"patch"`
 	Refs  []uuid.UUID     `json:"refs"  db:"refs"  quarry:"patch"`
+	// Ratios holds a float by its value, whose zero a sign does not change.
+	Ratios []float64 `json:"ratios" db:"ratios" quarry:"patch"`
 }
 
 func openUniqueDocuments(t *testing.T, b sqlBackend) (*quarry.Resource[uniqueDocument], *sql.DB) {
@@ -39,13 +41,14 @@ func openUniqueDocuments(t *testing.T, b sqlBackend) (*quarry.Resource[uniqueDoc
 	provider, db := b.open(t)
 	table := sqlTable{name: "un_documents", key: []string{"id"}, columns: []sqlColumn{
 		column[string]("id").required(), column[map[string]any]("attrs"), column[json.RawMessage]("raw"), column[[]uuid.UUID]("refs"),
+		column[[]float64]("ratios"),
 	}}
 	members := []patch.PatchOp{patch.PatchOpAdd, patch.PatchOpReplace, patch.PatchOpRemove}
 	options := []quarry.Option{quarry.ClientKeys(), quarry.CustomizeSchemas(func(s quarry.Schemas) error {
 		err := s.Patch.AddPath("/attrs/**", &patch.PathSchema{AllowedOps: members, DataType: core.FieldTypeAny, SQLColumn: "attrs"})
 		return err
 	})}
-	for _, name := range []string{"attrs", "raw", "refs"} {
+	for _, name := range []string{"attrs", "raw", "refs", "ratios"} {
 		table.unique = append(table.unique, sqlUnique{name: "un_documents_" + name, columns: []string{name}})
 	}
 	b.create(t, db, table)
@@ -141,10 +144,13 @@ func uniqueDocumentsRefuseEqualValues(t *testing.T, engine Engine) {
 			{"an upsert merges", `"attrs":{"a":1,"z":1}`, `"attrs":{"z":1}`, "attrs", upsertDocument, `{"id":"b","attrs":{"a":1.0}}`},
 			{"a create", `"attrs":{"a":1,"z":1}`, "", "attrs", createDocument, `{"id":"b","attrs":{"z":1.0,"a":1}}`},
 			{"a create of a document as written", `"raw":{"a":1,"z":1}`, "", "raw", createDocument, `{"id":"b","raw":{"z":1.0,"a":1}}`},
-			{"a replace", `"raw":{"a":1,"z":1}`, `"raw":{"z":1}`, "raw", replaceDocument, `{"raw":{"z":1.0,"a":1},"attrs":null,"refs":null}`},
+			{"a replace", `"raw":{"a":1,"z":1}`, `"raw":{"z":1}`, "raw", replaceDocument, `{"raw":{"z":1.0,"a":1},"attrs":null,"refs":null,"ratios":null}`},
 			{"a document written whole", `"raw":{"a":1,"z":1}`, `"raw":{"z":1}`, "raw", patchDocument, `[{"op":"replace","path":"/raw","value":{"z":1.0,"a":1}}]`},
 			{"an element is appended", `"refs":["0190a5b4-7c1e-7d8a-9b2c-3d4e5f6a7b8c"]`, `"refs":[]`, "refs", patchDocument,
 				`[{"op":"array_append","path":"/refs","value":"0190A5B4-7C1E-7D8A-9B2C-3D4E5F6A7B8C"}]`},
+			{"a create of an array's zero of the other sign", `"ratios":[0,1]`, "", "ratios", createDocument, `{"id":"b","ratios":[-0.0,1]}`},
+			{"an array's zero of the other sign, written whole", `"ratios":[-0.0,1]`, `"ratios":[1]`, "ratios", patchDocument, `[{"op":"replace","path":"/ratios","value":[0,1]}]`},
+			{"a zero of the other sign is appended", `"ratios":[1,0]`, `"ratios":[1]`, "ratios", patchDocument, `[{"op":"array_append","path":"/ratios","value":-0.0}]`},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				_, err := db.ExecContext(t.Context(), "DELETE FROM un_documents")
@@ -369,6 +375,10 @@ func documentsStoreOneText(t *testing.T, engine Engine) {
 			assertHolds(t, db, "ratios", "a", `[1,15,20]`)
 			assertHolds(t, db, "refs", "a", `[`+ref+`]`)
 			assertHolds(t, db, "refs", "b", `[`+ref+`]`)
+			update(t, `{"ratios":[-0.0]}`)
+			assertHolds(t, db, "ratios", "a", `[0]`)
+			update(t, `[{"op":"array_append","path":"/ratios","value":-0.0}]`)
+			assertHolds(t, db, "ratios", "a", `[0,0]`)
 		})
 
 		// Text another writer stored in another spelling is the same

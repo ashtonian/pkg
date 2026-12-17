@@ -113,9 +113,9 @@ func valueType(t core.FieldType) bool {
 //   - an array: the array v's JSON text holds, unspaced, each element in
 //     its type's canonical value (core.NormalizeStored), as PostgreSQL's
 //     typed array holds it: a UUID in lower case, a timestamp at its
-//     instant, a float by its value, keeping the sign of zero; an element
-//     that holds no value of its type as written, and an element of no
-//     scalar type as a document.
+//     instant, a float by its value as a float64 holds it, -0 as 0, which
+//     float8[] equates; an element that holds no value of its type as
+//     written, and an element of no scalar type as a document.
 //   - a decimal: its canonical decimal text (core.DecimalText), as
 //     parse_decimal reads an INTEGER, a REAL or TEXT (decimals.Value).
 //   - any other Kind: the canonical text of the value v holds
@@ -311,9 +311,14 @@ func elements(elem core.FieldType, doc any) any {
 			continue
 		}
 		normalized, err := core.NormalizeStored(elem, reflect.Invalid, e)
-		if err == nil {
-			elems[i] = normalized
+		if err != nil {
+			continue
 		}
+		f, isFloat := normalized.(float64)
+		if isFloat && f == 0 {
+			normalized = 0.0 // -0 equals it and is written apart
+		}
+		elems[i] = normalized
 	}
 	return elems
 }
