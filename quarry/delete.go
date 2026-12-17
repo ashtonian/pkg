@@ -235,7 +235,12 @@ func (r *resourceCore) delete(ctx context.Context, target Target, s Scope, opts 
 // unchanged. Its refusals are Restore's.
 func (a *resourceAPI) BuildRestore(target Target, s Scope, opts ...UpdateOption) (*UpdatePlan, error) {
 	r := a.core
-	req, _, err := r.composeRestore(target, s, opts)
+	cfg := newUpdateConfig(opts)
+	err := cfg.unjudged(r.table, "BuildRestore")
+	if err != nil {
+		return nil, err
+	}
+	req, _, err := r.composeRestore(target, s, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -275,13 +280,15 @@ func (r *resourceCore) restore(ctx context.Context, target Target, s Scope, opts
 	if err != nil {
 		return rowsUpdate{}, err
 	}
-	req, keys, err := r.composeRestore(target, s, opts)
+	cfg := newUpdateConfig(opts)
+	req, keys, err := r.composeRestore(target, s, cfg)
 	if err != nil {
 		return rowsUpdate{}, err
 	}
-	sink := &updateSink{r: r, keys: len(keys.ids)}
+	sink := &updateSink{r: r, keys: len(keys.ids), judge: r.judging(ctx, cfg, req.Options, onePatch(req.Patch))}
 	err = r.exec.Update(ctx, req, sink)
 	if err != nil {
+		err = refusedBy(err)
 		return rowsUpdate{}, err
 	}
 	restored := sink.result()
@@ -367,12 +374,11 @@ func (r *resourceCore) composeSoftDelete(keys []Key, targetFilter *filter.Filter
 
 // composeRestore is the update that restores target under scope s
 // (Restore, BuildRestore), and the target's keys, each once.
-func (r *resourceCore) composeRestore(target Target, s Scope, opts []UpdateOption) (backend.UpdateRequest, keyTarget, error) {
+func (r *resourceCore) composeRestore(target Target, s Scope, cfg updateConfig) (backend.UpdateRequest, keyTarget, error) {
 	if r.deleted == "" {
 		err := fmt.Errorf("quarry: %s: restore: the resource declares no deleted column (DeletedColumn): %w", r.table, ErrUnsupported)
 		return backend.UpdateRequest{}, keyTarget{}, err
 	}
-	cfg := newUpdateConfig(opts)
 	cfg.skipUnchanged = true
 	limits, err := r.writeTarget(target, cfg.limits)
 	if err != nil {
@@ -403,6 +409,7 @@ func (r *resourceCore) composeRestore(target Target, s Scope, opts []UpdateOptio
 		return backend.UpdateRequest{}, keyTarget{}, err
 	}
 	req.Operation = OperationRestore
+	req.Judged = len(cfg.judges) > 0
 	return req, keys, nil
 }
 

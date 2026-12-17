@@ -9,23 +9,25 @@ import (
 // ParsePatch validates and parses a JSON Patch document.
 func (a *resourceAPI) ParsePatch(body []byte, opts ...PatchOption) (*patch.ParsedPatch, error) {
 	r := a.core
-	parsed, err := patch.NewParser(r.patchSchema, r.cfg).Parse(body)
+	cfg := newPatchOptConfig(opts)
+	parsed, err := patch.NewParser(r.patchSchema, r.cfg, cfg.parse...).Parse(body)
 	if err != nil {
 		return nil, err
 	}
-	patchOptions, err := applyPatchOptions(parsed, opts)
-	return patchOptions, err
+	held, err := cfg.hold(parsed)
+	return held, err
 }
 
 // ParseMergePatch validates and parses a JSON Merge Patch (RFC 7396) body.
 func (a *resourceAPI) ParseMergePatch(body []byte, opts ...PatchOption) (*patch.ParsedPatch, error) {
 	r := a.core
-	parsed, err := patch.ParseMergePatch(body, r.patchSchema, r.cfg)
+	cfg := newPatchOptConfig(opts)
+	parsed, err := patch.ParseMergePatch(body, r.patchSchema, r.cfg, cfg.parse...)
 	if err != nil {
 		return nil, err
 	}
-	mergePatch, err := applyPatchOptions(parsed, opts)
-	return mergePatch, err
+	held, err := cfg.hold(parsed)
+	return held, err
 }
 
 // MergePatchMap validates a JSON Merge Patch given as a map — decoded
@@ -34,12 +36,13 @@ func (a *resourceAPI) ParseMergePatch(body []byte, opts ...PatchOption) (*patch.
 // included) replaces, nil removes. No JSON round trip.
 func (a *resourceAPI) MergePatchMap(m map[string]any, opts ...PatchOption) (*patch.ParsedPatch, error) {
 	r := a.core
-	parsed, err := patch.ParseMergePatchMap(m, r.patchSchema, r.cfg)
+	cfg := newPatchOptConfig(opts)
+	parsed, err := patch.ParseMergePatchMap(m, r.patchSchema, r.cfg, cfg.parse...)
 	if err != nil {
 		return nil, err
 	}
-	patchMap, err := applyPatchOptions(parsed, opts)
-	return patchMap, err
+	held, err := cfg.hold(parsed)
+	return held, err
 }
 
 // ServerMergePatchMap is MergePatchMap for a write the server makes, which
@@ -60,12 +63,13 @@ func (r *resourceCore) serverMergePatchMap(m map[string]any) (*patch.ParsedPatch
 // value types, limits. Use it instead of assembling a ParsedPatch by hand.
 func (a *resourceAPI) ValidateOperations(ops []patch.RawPatchOp, opts ...PatchOption) (*patch.ParsedPatch, error) {
 	r := a.core
-	parsed, err := patch.NewParser(r.patchSchema, r.cfg).ParseOps(ops)
+	cfg := newPatchOptConfig(opts)
+	parsed, err := patch.NewParser(r.patchSchema, r.cfg, cfg.parse...).ParseOps(ops)
 	if err != nil {
 		return nil, err
 	}
-	validateOperations, err := applyPatchOptions(parsed, opts)
-	return validateOperations, err
+	held, err := cfg.hold(parsed)
+	return held, err
 }
 
 // ValidateServerOperations is ValidateOperations for a write the server
@@ -76,16 +80,13 @@ func (a *resourceAPI) ValidateServerOperations(ops []patch.RawPatchOp) (*patch.P
 	return validateServerOperations, err
 }
 
+// applyPatchOptions holds parsed, a create's, replace's or merge's
+// operations, to opts. Their bodies are parsed without WithPatchFindings'
+// findings, which only an update's Judge decides.
 func applyPatchOptions(parsed *patch.ParsedPatch, opts []PatchOption) (*patch.ParsedPatch, error) {
-	var cfg patchOptConfig
-	for _, o := range opts {
-		o(&cfg)
-	}
-	err := patch.ApplyPolicy(parsed, cfg.policy, cfg.validators...)
-	if err != nil {
-		return nil, err
-	}
-	return parsed, nil
+	cfg := newPatchOptConfig(opts)
+	held, err := cfg.hold(parsed)
+	return held, err
 }
 
 // ParseServerMergePatch parses a JSON Merge Patch the server itself writes:
@@ -101,7 +102,8 @@ func (a *resourceAPI) ParseServerMergePatch(body []byte) (*patch.ParsedPatch, er
 
 // ApplyValidatedPatch applies an already-parsed patch to target and returns
 // the patched value, never mutating target (patch.Applier). A patch this
-// resource did not parse, by hand or against another schema, is ErrForeign.
+// resource did not parse, by hand or against another schema, is ErrForeign,
+// and one with findings (WithPatchFindings) ErrUnjudged.
 func (r *Resource[T]) ApplyValidatedPatch(parsed *patch.ParsedPatch, target T) (T, error) {
 	err := r.core.ownsPatch(parsed, "patch")
 	if err != nil {
@@ -141,6 +143,44 @@ type PatchOption func(*patchOptConfig)
 type patchOptConfig struct {
 	policy     *patch.PatchPolicyConstraints
 	validators []patch.PatchValidator
+	// parse are the options of the patch's parse (WithPatchFindings).
+	parse []patch.ParseOption
+}
+
+// newPatchOptConfig is opts applied in order.
+func newPatchOptConfig(opts []PatchOption) patchOptConfig {
+	var cfg patchOptConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	return cfg
+}
+
+// hold is parsed, refused where it breaks the policy or a validator.
+func (c patchOptConfig) hold(parsed *patch.ParsedPatch) (*patch.ParsedPatch, error) {
+	err := patch.ApplyPolicy(parsed, c.policy, c.validators...)
+	if err != nil {
+		return nil, err
+	}
+	return parsed, nil
+}
+
+// WithPatchFindings keeps the declared constraints a patch breaks (an enum,
+// a bound, an element count, a null for a column that holds none) as the
+// patch's findings (patch.ParsedPatch.Findings) rather than refuse the
+// body, so that the function of the update's Judge option is the one judge
+// of the row it would leave. Everything else a parse refuses it still
+// refuses, with the same error: the grammar, an unknown member, an
+// operation a field does not allow, a value of another type, and the policy
+// and validators of the other options (patch.WithFindings).
+//
+// A patch with findings is written by an update with Judge alone: any
+// other write, ApplyValidatedPatch and a build are ErrUnjudged. The option
+// changes a patch's parse, not a create's or replace's, whose bodies are
+// refused as ever.
+func WithPatchFindings() PatchOption {
+	patchOption := func(c *patchOptConfig) { c.parse = append(c.parse, patch.WithFindings()) }
+	return patchOption
 }
 
 // WithPatchConstraints holds the parsed operations to pc: its forbidden
@@ -161,7 +201,9 @@ func WithPatchValidators(validators ...patch.PatchValidator) PatchOption {
 	return patchOption
 }
 
-// Merge supplies an application merge-patch struct to Update or BuildUpdate.
+// Merge supplies an application merge-patch struct to Update or BuildUpdate,
+// which parses it and refuses the constraints it breaks: parse it first
+// (MergePatchMap with WithPatchFindings) to leave them to Judge.
 func Merge(value any) patch.Input {
 	input := patch.Merge(value)
 	return input

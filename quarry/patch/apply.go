@@ -63,13 +63,15 @@ type applier struct {
 	fieldNameTag string
 	// fields maps a top-level patch path's field name to T's field.
 	fields map[string]*core.Field
+	// columns maps a column to T's field holding it (RowApplier).
+	columns map[string]*core.Field
 	// unwritable are the names in fields that core.Field.CheckWritable
 	// refuses, sorted (CheckSchema).
 	unwritable []string
-	// quoted maps each field encoding/json quotes (core.Field.Quoted) to a
-	// one-member struct holding it under the string option, which its
+	// quoted maps each of fields encoding/json quotes (core.Field.Quoted)
+	// to a one-member struct holding it under the string option, which its
 	// document is read and written through.
-	quoted map[string]reflect.Type
+	quoted map[*core.Field]reflect.Type
 }
 
 // NewApplier builds the applier for T, naming fields with gen, the generator
@@ -102,6 +104,7 @@ func newApplier(gen *core.SchemaGenerator, cfg *core.ParserConfig, typ reflect.T
 		gen:          gen,
 		fieldNameTag: gen.FieldNameTag(),
 		fields:       fields,
+		columns:      columnFields(gen, walk),
 		unwritable:   unwritableFields(fields),
 		quoted:       quotedForms(fields),
 	}
@@ -133,6 +136,19 @@ func patchFields(gen *core.SchemaGenerator, walk *core.StructFields) map[string]
 	return m
 }
 
+// columnFields maps each column to T's field holding it. A field whose
+// column the generator refuses is in no schema, so no patch writes it.
+func columnFields(gen *core.SchemaGenerator, walk *core.StructFields) map[string]*core.Field {
+	m := make(map[string]*core.Field, walk.Len())
+	for f := range walk.Fields() {
+		column, ok, err := gen.FieldColumn(f)
+		if err == nil && ok {
+			m[column] = f
+		}
+	}
+	return m
+}
+
 // unwritableFields returns the names of the fields a patch cannot write
 // (core.Field.CheckWritable), sorted.
 func unwritableFields(fields map[string]*core.Field) []string {
@@ -151,14 +167,14 @@ func unwritableFields(fields map[string]*core.Field) []string {
 const quotedMember = "value"
 
 // quotedForms builds applier.quoted.
-func quotedForms(fields map[string]*core.Field) map[string]reflect.Type {
-	forms := make(map[string]reflect.Type)
-	for name, f := range fields {
+func quotedForms(fields map[string]*core.Field) map[*core.Field]reflect.Type {
+	forms := make(map[*core.Field]reflect.Type)
+	for _, f := range fields {
 		if !f.Quoted() {
 			continue
 		}
 		tag := reflect.StructTag("json:" + strconv.Quote(quotedMember+",string"))
-		forms[name] = reflect.StructOf([]reflect.StructField{{Name: "Value", Type: f.Type(), Tag: tag}})
+		forms[f] = reflect.StructOf([]reflect.StructField{{Name: "Value", Type: f.Type(), Tag: tag}})
 	}
 	return forms
 }
@@ -199,7 +215,7 @@ func (a *applier) document(target reflect.Value, ops []*PatchOperation) (map[str
 			if err != nil {
 				continue // behind a nil embedded pointer
 			}
-			doc[name], err = a.fieldDocument(name, value)
+			doc[name], err = a.fieldDocument(field, value)
 			if err != nil {
 				err = fmt.Errorf("patch: encoding field %s: %w", name, err)
 				return nil, err
@@ -209,16 +225,16 @@ func (a *applier) document(target reflect.Value, ops []*PatchOperation) (map[str
 	return doc, nil
 }
 
-// fieldDocument is the document of value, the field named name: a nullable
+// fieldDocument is the document of value, the field f's: a nullable
 // wrapper's value, or null, as its column holds it, where encoding/json
 // would write the wrapper's own fields.
-func (a *applier) fieldDocument(name string, value reflect.Value) (any, error) {
-	w, wrapped := wrapperField(a.fields[name])
+func (a *applier) fieldDocument(f *core.Field, value reflect.Value) (any, error) {
+	w, wrapped := wrapperField(f)
 	if wrapped {
 		doc, err := wrappedDocument(w, value)
 		return doc, err
 	}
-	form, ok := a.quoted[name]
+	form, ok := a.quoted[f]
 	if !ok {
 		encoded := value.Interface()
 		if value.CanAddr() {
@@ -258,16 +274,16 @@ func valueDocument(v any) (any, error) {
 	return doc, err
 }
 
-// setField sets dst, the field named name, from its document: NULL for a
-// nullable wrapper's null, and otherwise what encoding/json decodes into
-// the field of a T.
-func (a *applier) setField(dst reflect.Value, name string, doc any) error {
-	w, wrapped := wrapperField(a.fields[name])
+// setField sets dst, the field f, from its document: NULL for a nullable
+// wrapper's null, and otherwise what encoding/json decodes into the field of
+// a T.
+func (a *applier) setField(dst reflect.Value, f *core.Field, doc any) error {
+	w, wrapped := wrapperField(f)
 	if wrapped {
 		err := assignWrapped(dst, w, doc)
 		return err
 	}
-	form, ok := a.quoted[name]
+	form, ok := a.quoted[f]
 	if !ok {
 		value, err := decodeInto(dst.Type(), doc)
 		if err != nil {
@@ -377,7 +393,8 @@ func (a *applier) checkSchema(schema *PatchSchema) error {
 // never writes target or anything target points to: the patch writes a
 // workingCopy, so a patch that succeeds and one that fails part-way alike
 // leave the caller's value, and any pointer it kept to an embedded parent,
-// as they were. A patch no parser produced is ErrUnparsed.
+// as they were. A patch no parser produced is ErrUnparsed, and one with
+// findings ErrUnjudged: the value would hold what they refuse.
 func (a *Applier[T]) Apply(parsed *ParsedPatch, target T) (T, error) {
 	out := target
 	err := a.applier.apply(parsed, reflect.ValueOf(&out).Elem())
@@ -393,6 +410,10 @@ func (a *Applier[T]) Apply(parsed *ParsedPatch, target T) (T, error) {
 // parent, it copies before writing (workingCopy).
 func (a *applier) apply(parsed *ParsedPatch, out reflect.Value) error {
 	err := checkParsed(parsed)
+	if err != nil {
+		return err
+	}
+	err = checkJudged(parsed)
 	if err != nil {
 		return err
 	}
@@ -865,7 +886,7 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 			dst.SetZero()
 			continue
 		}
-		err = a.setField(dst, name, value)
+		err = a.setField(dst, a.fields[name], value)
 		if err != nil {
 			err = core.NewError(ECodePatchValueInvalid, fmt.Sprintf("setting field %s: %v", name, err),
 				core.WithPath(pointer), core.WithCause(err))

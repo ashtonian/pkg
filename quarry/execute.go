@@ -503,10 +503,11 @@ func (r *resourceCore) queryStatement(ctx context.Context, st Statement) (rowSli
 // resource is scoped to (In), settled only once every row has scanned: an
 // error means nothing it wrote is kept, unless errors.Is(err,
 // ErrCommitUnknown). On a SQL provider its statements run in order.
-// Current goes first when the plan has it (SkipUnchanged, or a patch of
-// document members), locking every target; then Conflict, whose row fails
+// Current goes first when the plan has it (SkipUnchanged, Judge, or a patch
+// of document members), locking every target; then Conflict, whose row fails
 // the update before anything is written (E2077); then Lock, which takes a
-// multi-row target's rows in key order; then Owner. A ByFilter target
+// multi-row target's rows in key order; then, with Judge, the application's
+// function over the target rows; then Owner. A ByFilter target
 // that matches more rows than its MaxRows (Limits) fails the update with
 // ErrTooManyRows, and nothing is written; a target naming more keys than
 // MaxRows is refused before anything runs. A patch that changes relation
@@ -529,14 +530,16 @@ func (r *resourceCore) update(ctx context.Context, p patch.Input, target Target,
 	if err != nil {
 		return rowsUpdate{}, err
 	}
+	cfg := newUpdateConfig(opts)
 	now := r.cfg.Now()
-	req, err := r.composeUpdate(p, target, s, opts, now)
+	req, err := r.composeUpdate(p, target, s, cfg, now)
 	if err != nil {
 		return rowsUpdate{}, err
 	}
-	sink := &updateSink{r: r, keys: len(req.Keys)}
+	sink := &updateSink{r: r, keys: len(req.Keys), judge: r.judging(ctx, cfg, req.Options, onePatch(req.Patch))}
 	err = r.exec.Update(ctx, req, sink)
 	if err != nil {
+		err = refusedBy(err)
 		return rowsUpdate{}, err
 	}
 	updated := sink.result()
@@ -547,8 +550,9 @@ func (r *resourceCore) update(ctx context.Context, p patch.Input, target Target,
 // (WithLimits, over the resource's WriteLimits), as BuildUpdateBatch does,
 // and applies them in one transaction, held as Update holds its own. On a SQL provider every chunk's Current goes first,
 // locking its targets in key order, and each chunk's rows must be exactly
-// its keys (ErrUpdateBatchTargets otherwise, and nothing is written); every
-// Owner then goes. The result holds as Changed the rows the owners wrote,
+// its keys (ErrUpdateBatchTargets otherwise, and nothing is written); then, with
+// Judge, the application's function over every chunk's rows; every Owner
+// then goes. The result holds as Changed the rows the owners wrote,
 // chunk by chunk, and as Unchanged the locked rows a SkipUnchanged owner
 // left as they were.
 func (r *Resource[T]) UpdateBatch(ctx context.Context, rows []RowUpdate, s Scope, opts ...UpdateOption) (UpdateResult[T], error) {
@@ -566,13 +570,19 @@ func (r *resourceCore) updateBatch(ctx context.Context, rows []RowUpdate, s Scop
 	if err != nil {
 		return rowsUpdate{}, err
 	}
-	req, err := r.composeBatch(rows, s, opts)
+	cfg := newUpdateConfig(opts)
+	req, err := r.composeBatch(rows, s, cfg)
 	if err != nil {
 		return rowsUpdate{}, err
 	}
-	sink := &batchSink{r: r}
+	judge, err := r.batchJudging(ctx, cfg, req)
+	if err != nil {
+		return rowsUpdate{}, err
+	}
+	sink := &batchSink{r: r, judge: judge}
 	err = r.exec.UpdateBatch(ctx, req, sink)
 	if err != nil {
+		err = refusedBy(err)
 		return rowsUpdate{}, err
 	}
 	return sink.res, nil
@@ -612,6 +622,7 @@ func (r *resourceCore) scanRowsOver(rows backend.Rows, columns []string, capacit
 			}
 			scan = newRowScan(rules)
 			out = newRowSlice(r.rowsType, capacity, capacity)
+			out.rules = rules
 		}
 		allocated := out.len()
 		if scanned == allocated {

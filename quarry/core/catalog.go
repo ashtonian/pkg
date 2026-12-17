@@ -44,10 +44,11 @@ type CatalogColumn struct {
 	// their sort order.
 	Enum   bool
 	Labels []string
-	// Resolution is the finest step a timestamp column stores, by the
-	// precision its type declares, through any domain: a microsecond for
-	// one that declares none, a millisecond for timestamptz(3), a second
-	// for timestamptz(0). It is zero for a column of any other type.
+	// Resolution is the finest step a timestamp column, or one of an array
+	// of them, stores, by the precision its type declares, through any
+	// domain: a microsecond for one that declares none, a millisecond for
+	// timestamptz(3), a second for timestamptz(0). It is zero for a column of
+	// any other type.
 	Resolution time.Duration
 }
 

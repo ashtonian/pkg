@@ -53,6 +53,16 @@ func TestAgain_SaysWhichFailuresRunAgain(t *testing.T) {
 	}
 }
 
+// A write the application's judge refused never runs again, though its error
+// wraps a serialization failure of the judge's own, and though undoing the
+// transaction failed beside it.
+func TestWriteAgain_NotAfterARefusal(t *testing.T) {
+	serialization := backend.StatementFailed("accounts", core.StageOwner, "", classify(refusal("40001")))
+	refused := &backend.Refusal{Err: fmt.Errorf("reading the quota: %w", serialization)}
+	assert.False(t, writeAgain(refused))
+	assert.False(t, writeAgain(backend.Undone(refused, io.ErrUnexpectedEOF)))
+}
+
 // The retry hears that an attempt may run again only from a failed one, as
 // the transaction's rule says; without a retry each attempt runs once.
 func TestDB_AttemptsReportWhetherEachMayRunAgain(t *testing.T) {

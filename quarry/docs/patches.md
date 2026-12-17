@@ -117,6 +117,22 @@ A merge patch is bounded like the JSON Patch it stands for: a member nested `d` 
 
 Every value a patch or a body writes is also bounded by `MaxDocumentDepth` (default 64, at most 1,000): the document it leaves at its field nests at most that many levels, arrays and objects alike, or the operation is refused with E2074 naming its path before any SQL is built. That covers a merge patch member (an array inside a merging object counts here, at the depth the merge places it), a JSON Patch `add`, `replace`, `test` and `array_append` value, and each member of a create or replace body. A value starts as many levels below its field as its path names members (`/attrs/a/b` starts two down), and an appended element one further. SQLite's JSON functions read no document nested more than 1,000 levels, so a deeper one stored would fail every filter, `$contains`, path sort, path facet and merge that reads the column, for every tenant whose list scans the row. As a second line, the value a SQLite update binds whole and every created row's value are held to 1,000 levels in their stored form (`core.ErrDocumentBeyondStorage`, the same E2074), which matters only to a parser built directly with a `MaxDocumentDepth` that `Validate` would refuse.
 
+### Keeping broken constraints
+
+A parser refuses a patch at the first declared constraint it breaks. An application that validates whole rows, reports every broken rule at once and words the messages itself parses with `quarry.WithPatchFindings()` instead: the constraints the patch breaks stay on it as `parsed.Findings()`, in patch order, and the function of the update's [`Judge`](#judging-rows) decides the rows.
+
+```go
+parsed, err := products.ParsePatchRequest(contentType, body, quarry.WithPatchFindings())
+for _, finding := range parsed.Findings() {
+	// finding.Path "/state", finding.Constraint core.ConstraintEnum, finding.Limit the enum's values;
+	// finding.Null for a null the column cannot hold; finding.Err the E2077 a parse without the option returns
+}
+```
+
+A finding is a broken `enum`, `min`, `max`, `minlen`, `maxlen`, `minitems` or `maxitems`, a validator's `*patch.ConstraintError`, or a null for a field whose column holds none; a value that breaks several has one for each, up to the first ten of one operation. Everything else is refused with the error a parse without the option returns: the grammar, an unknown member, an operation the field does not allow, a value of another type, a relation's keys, the [policy](#policy) and the request's validators.
+
+A patch with findings is written by an update with a `Judge` and by nothing else. An update without one, `ApplyValidatedPatch`, `patch.Applier.Apply`, `patch.ComposePatch`, `patch.BuildPatchSQL` and the builds return `quarry.ErrUnjudged` (`patch.ErrUnjudged`) and write nothing: the handler forgot the option, so answer it as the server's own failure. An application that writes the patch to a store of its own judges it itself and composes it with `patch.WithFindingsJudged()` ([composed updates](#composed-updates)). The option changes a patch's parse alone; a create's and a replace's body are refused as ever.
+
 ### Appending to an array
 
 `array_append` is an extension operation: it appends one element to an array, initializing a missing or null array. A Go fixed-size array (`[2]int`) cannot grow, so it is not given `array_append` and declaring it in `patch_ops` fails schema generation. A null appended element is valid only when the element type is nullable: `[]*int` can contain null, `[]int` cannot. Nullable pointer elements are also preserved during whole-array replacement.
@@ -211,6 +227,7 @@ The binding costs a round trip on PostgreSQL and CockroachDB: `Update` sends the
 | `Increment(column)` | Set the integer `column` to one more than it holds on every row the update writes — a counter the server moves; `RETURNING` reports the moved value. Repeat for each counter; composes with the stamps. A lifecycle column is refused |
 | `WithLimits(l)` | Bound the call's rows, over the resource's `WriteLimits` limit by limit: a target naming more keys than `l.MaxRows`, or a filter matching more rows, fails with `ErrTooManyRows` and writes nothing, as does a patch whose relation operations name more junction rows over the target than `l.MaxPairs` (E2098) ([write limits](schema-configuration.md#write-limits)) |
 | `SkipUnchanged()` | Update only the target rows the patch's columns change, so a row the patch leaves as it is keeps its stamp and counters and `RETURNING` omits it; `plan.Current` reads every target row. See [Skipping unchanged rows](#skipping-unchanged-rows) |
+| `Judge(fn)` | Call `fn` with every target row, as it stands and as the patch leaves it, under the row locks and before anything is written; its error stops the update and is returned as it is. `fn` must not use the resource's provider. The builds refuse it. See [Judging rows](#judging-rows) |
 | `Scope.Governance`, `Scope.IncludeDeleted` | Refused with `ErrWriteScope`: an update reaches only its own tenant's live rows |
 
 The options are typed by the writes they apply to: `Stamp`, `StampSQL` and `WithLimits` are `WriteOption`s, which every write takes, and `Increment` and `SkipUnchanged` are `UpdateOption`s, which `Update`, `UpdateBatch`, `BuildUpdate` and `BuildUpdateBatch` take; a `CreateOption` or `DeleteOption` configures only its own verb. The compiler refuses an option a call does not take.
@@ -282,6 +299,38 @@ A patch with columns and relations changes the memberships of every target row, 
 | Cleared value | A slice or map field clears to empty, unchanged when already empty; others to NULL | The same |
 
 A value the column rounds as it stores it — a timestamp finer than the column's precision, a decimal beyond a `numeric(p,s)` scale — is compared as the patch gave it, so sending it again counts as changed every time and writes what the column already holds. A document in a PostgreSQL `json` or `text` column is read as `jsonb` wherever a patch compares it, merges into it or writes its members, as a `jsonb` one is; a merge's or member write's jsonb result assigns back to the column as jsonb's text. A stored document or array that is not JSON fails an update that skips unchanged rows on every store — PostgreSQL's cast to `jsonb`, SQLite's `parse_canonical` and `Apply` refuse it alike — and the resource refuses to read it; an update that compares nothing replaces it. A scalar that holds no value of its column's type, which only SQLite stores — text that is no UUID or timestamp, a legacy midnight timestamp in a date column, a BLOB — compares as stored there and in `Apply`, so it counts as changed and the write stores quarry's text; the resource reads only the legacy date, as its date. A value PostgreSQL's type holds that quarry's does not (a time of `24:00:00`, an infinite timestamp or interval) never equals one quarry writes, so it counts as changed too. A document number outside `numeric`'s range (more than 131072 digits before the point, or a display scale past 16383, such as `1e200000`), which a `json` or `text` column holds and a `jsonb` one cannot, fails a PostgreSQL update that compares it, stored or written, with `value overflows numeric format` (`22003`), as it fails a merge or member write into it; SQLite and `Apply` compare it exactly, and an update that compares nothing writes it. On SQLite, a column with no affinity (an untyped or `ANY` column) compares an integer and a real of one value as equal although a read reports their storage classes apart; scanned into the field's Go type they read the same. Each assigned expression runs up to twice in the WHERE for every target row and once more in the SET clause for the rows that change, so a merge costs up to three times what it does unguarded. On SQLite a by-value column calls `parse_canonical` twice for each row whose stored text differs from the written one, and not at all for a row that holds it.
+
+### Judging rows
+
+`quarry.Judge(fn)` calls the application's function with the rows an update is about to write, under their row locks and before anything is written:
+
+```go
+judge := quarry.Judge(func(ctx context.Context, rows []quarry.JudgedRow[Product]) error {
+	for _, row := range rows {
+		// row.Key names the row, row.Stored is it as it stands, row.Patched as the patch
+		// leaves it, and row.Patch.Findings() the constraints the patch breaks.
+		err := validate(row.Patched)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+})
+res, err := products.Update(ctx, parsed, quarry.ByID(id), scope, judge)
+```
+
+An error from `fn` stops the update, writes nothing to any row, and is returned as `fn` returned it, so `errors.As` and `==` find the application's own type. The option works on `Update` by any target, `UpdateBatch`, `Replace` and `Restore`; several `Judge`s run in the order given, and the first to refuse ends the update.
+
+- **What it is called with.** One call holds every target row the scope admits, the ones the patch leaves as they are included, in no set order. A filter's rows and a batch's come together; each batch row's `Patch` is its own. With no target row it is not called, and the update reports none, as without it.
+- **What `Patched` holds.** What the `UPDATE` returns, except for what only the database computes, which keeps its stored value: a computed column (`ReadExpr`), the `UpdatedAt` stamp and the call's `Stamp` and `StampSQL` columns, the version and the `Increment` columns. Three more differ in form: a value its column's type rewrites is the patch's own (a decimal before its column's scale, a string before its padding), an untyped document in a text column is the same document in other text, and a column the resource does not read (`ReadColumns`) and a relation field are empty, as in `Stored`. Two updates of one row are judged one after the other, the second against what the first wrote.
+- **What it costs.** No statement when the update already reads its targets before it writes them: under `SkipUnchanged`, for a filter, several keys or a batch, and for a patch that writes members of a document. An update of one key without any of these sends one more, the locking read (`Current`).
+- **A null the column cannot hold** (`Finding.Null`) stays refused after `fn` accepts the rows, with the finding's E2077: there is nothing to store.
+- **It runs while rows are locked.** Keep it quick, and read what it needs from the database before the update: it must not use the resource's provider, whose pool may have no connection left for it, and on which its statement would wait for a lock this update holds. SQLite has one writer, so every other write waits for it.
+- **It may be called again.** A provider that runs an update again after a serialization failure (`RetryPolicy`; CockroachDB's default isolation makes this ordinary) calls it with the rows the new attempt read, so it must do nothing a second call would repeat, such as sending an event. An update `fn` refused is never run again, whatever its error wraps. Inside `Provider.Transact` the application returns the error itself, under [Transact's rule](writes.md#transactions-run-again).
+- **A batch is judged whole.** `UpdateBatch` reads every chunk's rows, calls `fn` once with all of them, and only then writes the first chunk, so there is nothing to undo when a row of the last chunk is refused.
+- **The builds refuse it.** `BuildUpdate`, `BuildUpdateBatch`, `BuildReplace` and `BuildRestore` return statements for the caller to run, and nothing would call `fn`. A create takes no `UpdateOption`, so the merge of `MergeExisting` into an existing row is not judged.
+
+The routes take both options for each request: `exchange.WithPatchOptions` the parse's and `exchange.WithUpdateOptions` the update's ([exchange configuration](../exchange/README.md#configuration)).
 
 ## Composed updates
 
@@ -384,7 +433,7 @@ JSON Patch `test` checks the supplied document shape; missing struct members are
 
 ## Configuration
 
-`PatchSQLOption`s for `BuildPatchSQL`. `ComposePatch` takes the ones that decide what the update writes (`WithAutoTimestamp`, `WithAutoTimestampAt`, `WithMonotonicTimestamp`, `WithAutoTimestampSQL`, `WithIncrement`, `WithSetTimestamp`, `WithSetNull`, `WithTimeFunc`) and `ComposedPatch.SQL` the ones that decide how its SQL reads (`WithStartParam`, `WithTable`, `WithChangePredicate`); each refuses the other's ([composed updates](#composed-updates)):
+`PatchSQLOption`s for `BuildPatchSQL`. `ComposePatch` takes the ones that decide what the update writes (`WithAutoTimestamp`, `WithAutoTimestampAt`, `WithMonotonicTimestamp`, `WithAutoTimestampSQL`, `WithIncrement`, `WithSetTimestamp`, `WithSetNull`, `WithFindingsJudged`, `WithTimeFunc`) and `ComposedPatch.SQL` the ones that decide how its SQL reads (`WithStartParam`, `WithTable`, `WithChangePredicate`); each refuses the other's ([composed updates](#composed-updates)):
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
@@ -397,6 +446,7 @@ JSON Patch `test` checks the supplied document shape; missing struct members are
 | `WithIncrement(col)` | string | none | Also set `col` to `col + 1` (once, even if the patch sets it); repeat for each counter. `col` must be an identifier and differ from the timestamp column |
 | `WithSetTimestamp(col, at)` | string, `time.Time` | none | Also set `col` to `at` as a change the update makes itself: unlike a stamp, written only beside a column the patch assigns, it is a column the update assigns, so an update whose patch assigns none still writes, stamps and counts its rows, and `WithChangePredicate` compares it. A soft delete writes its deleted column so. Each column is named once among the sets, stamps and counters |
 | `WithSetNull(col)` | string | none | `WithSetTimestamp` with `col` set to NULL: a restore clears its deleted column so |
+| `WithFindingsJudged()` | — | off: `ErrUnjudged` | Compose a patch with [findings](#keeping-broken-constraints), which the caller has judged against the row it leaves; `ComposePatch` and `BuildPatchSQL` alone |
 | `WithTimeFunc(fn)` | `func() time.Time` | `time.Now().UTC` | Clock for `WithAutoTimestamp` |
 | `WithChangePredicate()` | — | off | Also render `PatchSQLResult.ChangePredicate`: true for a row the patch's columns change, over the SET clause's own placeholders and without the timestamp or increments; [Skipping unchanged rows](#skipping-unchanged-rows) defines its comparisons, each the dialect's `ChangedCondition`, or `ChangedDocumentCondition` for a document whose members the patch writes |
 

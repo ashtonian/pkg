@@ -98,8 +98,11 @@ func newValueChecker(schema *PatchSchema, config *core.ParserConfig) valueChecke
 // normalizes (a relation's keys once each, within the limit) with every
 // string in it valid UTF-8 without U+0000 (core.CheckValueText), its
 // validators pass, and an array set whole holds the path's element counts. value is
-// what the operation writes, at a path depth tokens deep. It returns the normalized value, or the failures: the first of the
-// first three checks, else every validator's and the count's, in order.
+// what the operation writes, at a path depth tokens deep. It returns the
+// normalized value and the failures: the first of the first three checks,
+// else every validator's and the count's, in order. The value beside
+// failures that are all findings (stepFailure.finding) is the one the
+// operation would write; beside any other failure it is nil.
 //
 // merge marks an RFC 7396 member: an object merges into the document rather
 // than replacing it, and a null reports that the field is not nullable
@@ -227,11 +230,7 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 	if err != nil {
 		failures = append(failures, splitFailures(err)...)
 	}
-	if len(failures) > 0 {
-		stepFailures := boundFailures(failures)
-		return nil, stepFailures
-	}
-	return value, nil
+	return value, failures
 }
 
 // documentDepth refuses, with E2074, a value whose path holds a document or

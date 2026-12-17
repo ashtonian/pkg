@@ -18,6 +18,7 @@ digest, err := rowtag.Digest(res)
 routes, err := exchange.Routes(res, scopeOf,
 	exchange.WithTagger(digest),
 	exchange.WithPatchOptions(patchOptions),
+	exchange.WithUpdateOptions(updateOptions),
 )
 // …
 schemas, err := exchange.SchemaRoutes(registry)
@@ -111,7 +112,8 @@ Every route reads `Prefer` (RFC 7240 §2: several fields, comma lists, parameter
 |--------|------|---------|-------------|
 | `WithTagger(t)` | `Tagger[T]` | none: no `ETag`, and `If-Match` naming a tag is 412 | Names each row's state for `ETag`, 304 and conditional writes. A tagger of another row type is refused |
 | `RequirePreconditions()` | — | off | A one-row replace, patch or delete without `If-Match` is 428 E2095. Refused without a tagger |
-| `WithPatchOptions(fn)` | `PatchOptionsFunc` | none | The options each create, replace and patch body is parsed with for its request: request-scoped validators and policies (`quarry.WithPatchConstraints`, `quarry.WithPatchValidators`) |
+| `WithPatchOptions(fn)` | `PatchOptionsFunc` | none | The options each create, replace and patch body is parsed with for its request: request-scoped validators and policies (`quarry.WithPatchConstraints`, `quarry.WithPatchValidators`), and `quarry.WithPatchFindings`, which needs a `quarry.Judge` in `WithUpdateOptions` |
+| `WithUpdateOptions(fn)` | `UpdateOptionsFunc` | none | The options each update, replace and restore runs with for its request, such as the application's judgment of the rows it would leave (`quarry.Judge`, [judging rows](../docs/patches.md#judging-rows)). A `quarry.Error` its function returns is answered as a problem, any other error returned to the application |
 | `WithListOptions(opts...)` | `...quarry.ListParseOption` | none: the resource's page sizes | The options every list is parsed with, over GET, QUERY and POST alike: `quarry.PageBounds(def, max)` gives these routes' lists a default page size of their own, above or below the resource's, and may lower its maximum; the lists the server reads for itself keep the resource's sizes. Refused when the bounds are none, or the resource serves no list |
 | `WithViews(fn)` | `ViewFunc[T]` | none: every request is served by the resource itself | Picks the view of the resource each request is parsed and run with, after its scope: the function the resource was registered with (`quarry.RegisterResourceViews`), so a request names what its schema document advertises (a tenant's declared fields). It runs on every request. Its parse error is answered as its problem; any other error, and a resource that is not the routes' nor a view of it (`Resource.IsViewOf`), is left to the application. A function of another row type is refused |
 
@@ -134,7 +136,7 @@ The body limits are the resource's: a list body `Resource.ListBodyLimit` (`core.
 - `ParseQuery(raw string) (url.Values, error)` — a query string decoded whole, or refused whole as E2067 when any of it does not decode (an invalid percent-escape, a `;`): `url.URL.Query` drops such a pair, so a filter the request named would vanish and the list widen.
 - `Negotiate(accept, offers []string) (int, bool)` — which of the media types a server can answer in a request's `Accept` values prefer (RFC 9110 §12.5.1): the index of the offer of the highest quality, the first of equals, and the first of all without `Accept`. The most specific range that matches an offer gives its quality, each of the range's parameters being one the offer carries. False when none is acceptable: answer 406, or fall back to the first. quarryhttp chooses an answer's encoding with it, and so can a handler of the application's own.
 - `Tagger[T]` (`Reads`, `Tag`), `TagFunc[T]`, `Tag`, `Conditional`, `ErrNoTag`, `ErrPrecondition` — [conditional requests](#conditional-requests).
-- `ScopeFunc`, `PatchOptionsFunc`, `ViewFunc`, `Option`, `WithTagger`, `RequirePreconditions`, `WithPatchOptions`, `WithListOptions`, `WithViews` — [configuration](#configuration).
+- `ScopeFunc`, `PatchOptionsFunc`, `UpdateOptionsFunc`, `ViewFunc`, `Option`, `WithTagger`, `RequirePreconditions`, `WithPatchOptions`, `WithUpdateOptions`, `WithListOptions`, `WithViews` — [configuration](#configuration).
 - `ECodePreconditionFailed` (E2094), `ECodePreconditionRequired` (E2095), `ECodePreferenceRefused` (E2102) — the contract's own codes, which no store verb raises.
 - `ParamOnConflict` (`on_conflict`), `ParamResolution` (`resolution`), `ResolutionMerge` (`merge`), `ResolutionSkip` (`skip`), `ParamIDs` (`id[]`) — the query parameters a create that resolves conflicts and a batch read, and a resolution's values.
 
@@ -186,7 +188,7 @@ On every engine, the corpus (`internal/corpus/conditional.go`) holds `Conditiona
 |------|----------------|
 | `doc.go` | The package documentation |
 | `request.go` | `Request`, `Header`, `QueryResult`, `Response`, `ResponseHeader` and `All`, `ParseQuery` |
-| `routes.go` | `Routes`, its options, `ScopeFunc`, `PatchOptionsFunc`, `ViewFunc`, `Route`, `JSONText`: the route table and each verb's route, each request's view, item paths, batches, failures, one-row writes' parameter refusal |
+| `routes.go` | `Routes`, its options, `ScopeFunc`, `PatchOptionsFunc`, `UpdateOptionsFunc`, `ViewFunc`, `Route`, `JSONText`: the route table and each verb's route, each request's view, item paths, batches, failures, one-row writes' parameter refusal |
 | `answer.go` | `Found` and each verb's answer under preconditions and preferences |
 | `schema.go` | `SchemaRoutes`: the documents as JSON text, their `ETag` and 304, `Cache-Control` for views, E2078, E2120, E2121 |
 | `problem.go` | `Problem`, `ErrNoError`, the contract's codes and their errors |

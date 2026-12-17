@@ -40,3 +40,15 @@ func TestStatementFailed(t *testing.T) {
 		})
 	}
 }
+
+// The failure a transaction was rolled back for is returned as it is, and
+// joined to the rollback's own only when that failed too.
+func TestUndone(t *testing.T) {
+	cause := errors.New("the application's own")
+	assert.Same(t, cause, Undone(cause, nil))
+
+	rollback := errors.New("connection lost")
+	err := Undone(cause, rollback)
+	require.ErrorIs(t, err, cause)
+	require.ErrorIs(t, err, rollback)
+}

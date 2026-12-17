@@ -498,8 +498,9 @@ func (e Executor) rereadSteps(req backend.UpdateRequest, plan *sqlplan.Update, c
 
 // UpdateBatch runs the batch in one transaction, held as Update holds its
 // own. Every chunk's Current goes first, locking its targets in key order,
-// and each chunk's rows must be exactly its keys (backend.BatchSink.Check),
-// or nothing is written; every Owner then goes. A batch of no rows sends
+// and each chunk's rows must be exactly its keys (backend.BatchSink.Check)
+// and pass the sink's judgment (backend.BatchSink.Judge), or nothing is
+// written; every Owner then goes. A batch of no rows sends
 // nothing.
 func (e Executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchRequest, sink backend.BatchSink) error {
 	plan, err := sqlplan.CompileBatch(e.dialect, req)
@@ -527,6 +528,10 @@ func (e Executor) UpdateBatch(ctx context.Context, req backend.UpdateBatchReques
 			return err
 		}
 		err = sink.Check()
+		if err != nil {
+			return err
+		}
+		err = sink.Judge()
 		if err != nil {
 			return err
 		}
