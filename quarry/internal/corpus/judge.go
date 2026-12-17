@@ -23,6 +23,7 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/exchange"
 	"github.com/ashtonian/pkg/quarry/exchange/exchangetest"
+	"github.com/ashtonian/pkg/quarry/internal/canonical"
 	"github.com/ashtonian/pkg/quarry/patch"
 )
 
@@ -340,7 +341,7 @@ func sameRow(t *testing.T, want, got any, what string, except ...string) {
 		if isText {
 			// An untyped document the driver read from a text column as text.
 			gotText, _ := held.FieldByIndex(f.Index).Interface().(string)
-			assert.Equal(t, jsonDocument(t, []byte(text)), jsonDocument(t, []byte(gotText)), "%s: column %s", what, name)
+			assert.Equal(t, documentValue(t, text), documentValue(t, gotText), "%s: column %s", what, name)
 			continue
 		}
 		assert.Equal(t, compared(t, value), compared(t, held.FieldByIndex(f.Index)), "%s: column %s", what, name)
@@ -361,13 +362,10 @@ func compared(t *testing.T, v reflect.Value) any {
 		if held == nil {
 			return nil
 		}
-		document := []any{"a document", jsonDocument(t, held)}
+		document := []any{"a document", documentValue(t, string(held))}
 		return document
 	case json.Number:
-		// A number of an untyped document is its value, whichever Go type
-		// the row's decoder gives it.
-		value, err := held.Float64()
-		require.NoError(t, err, held)
+		value := documentValue(t, held.String())
 		return value
 	}
 	kind := v.Kind()
@@ -413,14 +411,14 @@ func compared(t *testing.T, v reflect.Value) any {
 	return value
 }
 
-// jsonDocument is text decoded, its numbers by their text.
-func jsonDocument(t *testing.T, text []byte) any {
+// documentValue is the one text of the JSON value text holds: a number by its
+// value, every digit counted, since a judge is shown the patch's spelling and
+// the returned row holds the database's.
+func documentValue(t *testing.T, text string) string {
 	t.Helper()
-	dec := json.NewDecoder(strings.NewReader(string(text)))
-	dec.UseNumber()
-	var document any
-	require.NoError(t, dec.Decode(&document), "%s", text)
-	return document
+	value, err := canonical.Text(canonical.Document, text)
+	require.NoError(t, err, text)
+	return value
 }
 
 // judgeSeesTimestampsAsTheDatabaseHoldsThem: a timestamp sent finer than
