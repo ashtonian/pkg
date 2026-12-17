@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.2](https://github.com/ashtonian/pkg/compare/jsonvalue/v0.1.1...jsonvalue/v0.1.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **quarry:** store what list types write, let Judge decide incomplete documents, and deprecate jsonvalue ([#619](https://github.com/ashtonian/pkg/issues/619)) ([d0d7f94](https://github.com/ashtonian/pkg/commit/d0d7f949928a716fbde5e25c7dadc5ccf90bc855))
+
 ## [0.1.1](https://github.com/ashtonian/pkg/compare/jsonvalue/v0.1.0...jsonvalue/v0.1.1) (2026-12-02)
 
 

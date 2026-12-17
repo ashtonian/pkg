@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.32.0](https://github.com/ashtonian/pkg/compare/quarry/quarrysql/v0.31.0...quarry/quarrysql/v0.32.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** a column of a list type that is a driver.Valuer, or whose pointer is, holds what the type's Value writes, and its Scan reads it, unless the column is declared core.SQLJSON or core.SQLJSONB or is a native array. The rows quarry wrote to such a column earlier need one of two changes. They hold the list's elements, not the type's text: on SQLite as JSON (["x","y"]); on PostgreSQL and CockroachDB as JSON after a create, with each number and boolean a string (["1","2"]), and as an array literal ({x,y}) after an update. On PostgreSQL and CockroachDB first make every row JSON: UPDATE t SET c = array_to_json(c::text[])::text WHERE c LIKE '{%' for a list of strings, and UPDATE t SET c = array_to_json(translate(c, '[]', '{}')::bigint[])::text for one of integers (boolean[] or float8[] for those); a list of structs or maps is JSON already. Then either declare the column JSON, quarry.ColumnType("c", core.SQLJSONB), and rewrite nothing, or rewrite the rows: read each through a resource that declares the column JSON and write it through one that does not, in one Provider.Transact. On SQLite an element filter, a facet and array_append on such a column fail unless the type writes JSON, and a type with a Value and no Scan is not read: declare the column JSON, or core.SQLTextArray for a list of strings, which both read SQLite's rows as they are.
+
+### Bug Fixes
+
+* **quarry:** store what list types write, let Judge decide incomplete documents, and deprecate jsonvalue ([#619](https://github.com/ashtonian/pkg/issues/619)) ([d0d7f94](https://github.com/ashtonian/pkg/commit/d0d7f949928a716fbde5e25c7dadc5ccf90bc855))
+
 ## [0.31.0](https://github.com/ashtonian/pkg/compare/quarry/quarrysql/v0.30.0...quarry/quarrysql/v0.31.0) (2026-12-17)
 
 
