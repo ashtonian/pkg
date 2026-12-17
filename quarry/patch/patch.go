@@ -867,7 +867,11 @@ func normalizeTyped(t reflect.Type, v any) (any, error) {
 		if elem == reflect.Uint8 {
 			break // []byte travels as base64 text; the decoder decides
 		}
-		items, ok := core.AnySlice(v)
+		list, err := core.Deref(v) // a nullable list's pointer, from a Go value
+		if err != nil {
+			return nil, err
+		}
+		items, ok := core.AnySlice(list)
 		if !ok {
 			err := fmt.Errorf("expected an array, got %s", gowalker.TypeText(reflect.TypeOf(v)))
 			return nil, err

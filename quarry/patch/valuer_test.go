@@ -260,3 +260,15 @@ func TestApply_ComparesWhatATypeWritesItself(t *testing.T) {
 		})
 	}
 }
+
+// A Go value is the list a pointer to it holds.
+func TestParseMergePatchMap_TakesAPointerToAList(t *testing.T) {
+	type noted struct {
+		Notes *[]string `json:"notes" db:"notes" quarry:"patch"`
+	}
+	schema, err := patch.GeneratePatchSchema[noted](core.NewSchemaGenerator())
+	require.NoError(t, err)
+	parsed, err := patch.ParseMergePatchMap(map[string]any{"notes": &[]string{"a"}}, schema, nil)
+	require.NoError(t, err)
+	assert.Equal(t, []any{"a"}, parsed.Operations[0].Value)
+}
