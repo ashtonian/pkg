@@ -171,6 +171,55 @@ func uniqueDocumentsRefuseEqualValues(t *testing.T, engine Engine) {
 	})
 }
 
+// spannedRow is a row of un_spans, each of whose interval columns holds a
+// unique constraint.
+type spannedRow struct {
+	ID    string          `json:"id"    db:"id"    quarry:"filter"`
+	Span  *core.Interval  `json:"span"  db:"span"  quarry:"patch"`
+	Spans []core.Interval `json:"spans" db:"spans" quarry:"patch"`
+}
+
+// A unique constraint over intervals is PostgreSQL's to hold by value: a
+// read returns the units an interval was written with, so each database
+// stores them, and SQLite's and CockroachDB's unique indexes tell P1M from
+// P30D, which filters find equal on all three.
+func uniqueIntervalsCompareAsStored(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		provider, db := b.open(t)
+		b.create(t, db, sqlTable{
+			name: "un_spans", key: []string{"id"},
+			columns: []sqlColumn{column[string]("id").required(), column[core.Interval]("span"), column[[]core.Interval]("spans")},
+			unique:  []sqlUnique{{name: "un_spans_span", columns: []string{"span"}}, {name: "un_spans_spans", columns: []string{"spans"}}},
+		})
+		r, err := quarry.New[spannedRow](provider, "un_spans", quarry.ClientKeys())
+		require.NoError(t, err)
+		for _, tc := range []struct {
+			name, a, b string
+			refused    bool
+		}{
+			{"an interval in the units stored", `"span":"P1M"`, `"span":"P1M"`, true},
+			{"an equal interval in other units", `"span":"P1M"`, `"span":"P30D"`, b.engine == Postgres},
+			{"an array in the units stored", `"spans":["P1M","PT1H"]`, `"spans":["P1M","PT60M"]`, true},
+			{"an equal array in other units", `"spans":["P1M"]`, `"spans":["P30D"]`, b.engine == Postgres},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := db.ExecContext(t.Context(), "DELETE FROM un_spans")
+				require.NoError(t, err)
+				for i, body := range []string{`{"id":"a",` + tc.a + `}`, `{"id":"b",` + tc.b + `}`} {
+					req, err := r.ParseCreate([]byte(body))
+					require.NoError(t, err)
+					_, err = r.Create(t.Context(), []*quarry.CreateRequest{req}, quarry.Scope{})
+					if i == 1 && tc.refused {
+						require.ErrorIs(t, err, quarry.ErrConflict)
+						continue
+					}
+					require.NoError(t, err, body)
+				}
+			})
+		}
+	})
+}
+
 // formDocument is a row of fm_documents: documents a map, raw JSON, a
 // struct and a string hold, and typed arrays.
 type formDocument struct {
@@ -379,6 +428,12 @@ func documentsStoreOneText(t *testing.T, engine Engine) {
 			assertHolds(t, db, "ratios", "a", `[0]`)
 			update(t, `[{"op":"array_append","path":"/ratios","value":-0.0}]`)
 			assertHolds(t, db, "ratios", "a", `[0,0]`)
+			// An append rewrites the array another writer stored, each
+			// element as the float64 it is.
+			_, err := db.ExecContext(t.Context(), `UPDATE fm_documents SET ratios = '[0.1234567890123456789]' WHERE id = 'a'`)
+			require.NoError(t, err)
+			update(t, `[{"op":"array_append","path":"/ratios","value":2}]`)
+			assertHolds(t, db, "ratios", "a", `[0.12345678901234568,2]`)
 		})
 
 		// Text another writer stored in another spelling is the same
