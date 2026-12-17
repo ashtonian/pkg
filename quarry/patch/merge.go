@@ -10,8 +10,9 @@ import (
 	"github.com/ashtonian/pkg/quarry/core"
 )
 
-// ParseMergePatch parses a JSON Merge Patch (RFC 7396) body into a ParsedPatch.
-func ParseMergePatch(body []byte, schema *PatchSchema, config *core.ParserConfig) (*ParsedPatch, error) {
+// ParseMergePatch parses a JSON Merge Patch (RFC 7396) body into a
+// ParsedPatch, under opts.
+func ParseMergePatch(body []byte, schema *PatchSchema, config *core.ParserConfig, opts ...ParseOption) (*ParsedPatch, error) {
 	if schema == nil {
 		return nil, errNoSchema
 	}
@@ -29,7 +30,7 @@ func ParseMergePatch(body []byte, schema *PatchSchema, config *core.ParserConfig
 		err = core.NewError(ECodeInvalidJSON, "invalid JSON Merge Patch syntax", core.WithCause(err))
 		return nil, err
 	}
-	mergePatch, err := ParseMergePatchMap(raw, schema, config)
+	mergePatch, err := ParseMergePatchMap(raw, schema, config, opts...)
 	return mergePatch, err
 }
 
@@ -40,8 +41,8 @@ func ParseMergePatch(body []byte, schema *PatchSchema, config *core.ParserConfig
 // whatever encoding/json writes as null: nil, or a nil pointer, map or
 // slice. It avoids the JSON round trip of building a body only to parse it
 // again.
-func ParseMergePatchMap(raw map[string]any, schema *PatchSchema, config *core.ParserConfig) (*ParsedPatch, error) {
-	mergePatch, err := parseMergeMap(raw, schema, config, patchOps)
+func ParseMergePatchMap(raw map[string]any, schema *PatchSchema, config *core.ParserConfig, opts ...ParseOption) (*ParsedPatch, error) {
+	mergePatch, err := parseMergeMap(raw, schema, config, patchOps, newParseConfig(opts))
 	return mergePatch, err
 }
 
@@ -51,13 +52,13 @@ func ParseMergePatchMap(raw map[string]any, schema *PatchSchema, config *core.Pa
 // the document holds no operations a client could count: its members are
 // the schema's.
 func ParseMergeMembers(raw map[string]any, schema *PatchSchema, config *core.ParserConfig) (*ParsedPatch, error) {
-	members, err := parseMergeMap(raw, schema, config, memberOps)
+	members, err := parseMergeMap(raw, schema, config, memberOps, parseConfig{})
 	return members, err
 }
 
 // parseMergeMap is ParseMergePatchMap of raw as form: a merge patch,
-// bounded by MaxOperations, or a document's members.
-func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserConfig, form opsForm) (*ParsedPatch, error) {
+// bounded by MaxOperations, or a document's members, parsed under cfg.
+func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserConfig, form opsForm, cfg parseConfig) (*ParsedPatch, error) {
 	if schema == nil {
 		return nil, errNoSchema
 	}
@@ -94,19 +95,20 @@ func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserC
 
 	// Sorted walk: map order would make the operation list — and so the SQL
 	// SET clause and apply order — vary run to run.
-	var failures []error
-	for _, key := range slices.Sorted(maps.Keys(raw)) {
-		var operation *PatchOperation
-		operation, err = validateMergeMember(schema, checker, key, raw[key], form)
-		if err != nil {
-			failures = append(failures, err)
+	var failures operationErrors
+	for i, key := range slices.Sorted(maps.Keys(raw)) {
+		operation, findings, memberErr := validateMergeMember(schema, checker, key, raw[key], form, cfg, i)
+		if memberErr != nil {
+			failures.refuse(memberErr)
 			continue
 		}
 		result.Operations = append(result.Operations, operation)
+		result.findings = append(result.findings, findings...)
+		failures.keep(findings)
 	}
-	if len(failures) > 0 {
-		joinedErr := errors.Join(failures...)
-		return nil, joinedErr
+	err = failures.refusal()
+	if err != nil {
+		return nil, err
 	}
 
 	result.AffectedPaths = affectedPaths(result.Operations)
@@ -115,8 +117,9 @@ func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserC
 }
 
 // validateMergeMember validates value as the member key of raw, a merge
-// patch or, by form, the members of a document written whole.
-func validateMergeMember(schema *PatchSchema, checker valueChecker, key string, value any, form opsForm) (*PatchOperation, error) {
+// patch or, by form, the members of a document written whole, and returns
+// the operation it is, the index-th, with the findings cfg keeps of it.
+func validateMergeMember(schema *PatchSchema, checker valueChecker, key string, value any, form opsForm, cfg parseConfig, index int) (*PatchOperation, []Finding, error) {
 	path := core.FormatPointer(key)
 	err := core.CheckText(key)
 	var pathSchema *PathSchema
@@ -126,7 +129,7 @@ func validateMergeMember(schema *PatchSchema, checker valueChecker, key string, 
 	if err != nil {
 		err = core.NewError(ECodePatchFieldNotFound, fmt.Sprintf("path '%s': %v", path, err),
 			core.WithPath(path), core.WithCause(err))
-		return nil, err
+		return nil, nil, err
 	}
 	// RFC 7396: null removes the member, any other value replaces it, and
 	// only an object in the patch merges. A Go value normalizes to an object
@@ -137,20 +140,15 @@ func validateMergeMember(schema *PatchSchema, checker valueChecker, key string, 
 	}
 	_, merges := value.(map[string]any)
 	value, failures := checker.check(pathSchema, op, value, 1, true, form == memberOps)
-	if len(failures) > 0 {
-		errs := make([]error, len(failures))
-		for i, f := range failures {
-			if f.code == ECodeOpNotAllowed {
-				errs[i] = core.NewError(f.code, fmt.Sprintf("operation '%s' not allowed on path '%s'", op, path), core.WithPath(path))
-				continue
-			}
-			errs[i] = core.NewError(f.code, fmt.Sprintf("invalid value for path '%s': %v", path, f.cause), f.options(core.WithPath(path))...)
-		}
-		err = errors.Join(errs...)
-		return nil, err
+	// A member has no index its client wrote: its path names it.
+	var named position
+	if cfg.refuses(pathSchema, op, failures) {
+		err = operationFailures(failures, op, path, named)
+		return nil, nil, err
 	}
+	findings := findingsOf(failures, index, op, path, named)
 	mergeMember := &PatchOperation{Op: op, Path: path, Value: value, Schema: pathSchema, Merge: merges}
-	return mergeMember, nil
+	return mergeMember, findings, nil
 }
 
 // jsonNulls returns obj with each member encoding/json writes as null — a

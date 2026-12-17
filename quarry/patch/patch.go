@@ -18,12 +18,13 @@ type Parser struct {
 	schema  *PatchSchema
 	config  *core.ParserConfig
 	decoder core.JSONDecoder
+	parse   parseConfig
 }
 
-// NewParser creates a new patch Parser.
-func NewParser(schema *PatchSchema, config *core.ParserConfig) *Parser {
+// NewParser creates a new patch Parser, which parses under opts.
+func NewParser(schema *PatchSchema, config *core.ParserConfig, opts ...ParseOption) *Parser {
 	config = config.Effective()
-	parser := &Parser{schema: schema, config: config, decoder: config.Decoder()}
+	parser := &Parser{schema: schema, config: config, decoder: config.Decoder(), parse: newParseConfig(opts)}
 	return parser
 }
 
@@ -163,18 +164,20 @@ func (p *Parser) validateOps(ops []RawPatchOp, form opsForm) (*ParsedPatch, erro
 		indexed:    form == patchOps,
 	}
 
-	var failures []error
+	var failures operationErrors
 	for i, raw := range ops {
 		at := position{index: i, indexed: form == patchOps}
-		operation, err := p.validateOperation(raw, at)
+		operation, findings, err := p.validateOperation(raw, at)
 		if err != nil {
-			failures = append(failures, err)
+			failures.refuse(err)
 			continue
 		}
 		result.Operations = append(result.Operations, operation)
+		result.findings = append(result.findings, findings...)
+		failures.keep(findings)
 	}
-	if len(failures) > 0 {
-		err := errors.Join(failures...)
+	err := failures.refusal()
+	if err != nil {
 		return nil, err
 	}
 
@@ -211,11 +214,13 @@ func (at position) options(opts ...core.ErrorOption) []core.ErrorOption {
 	return options
 }
 
-func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation, error) {
+// validateOperation validates raw, the operation at, and returns it with
+// the findings a parse under WithFindings keeps of it.
+func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation, []Finding, error) {
 	if !isValidPatchOp(raw.Op) {
 		err := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("invalid operation '%s'%s", raw.Op, at.phrase()),
 			at.options()...)
-		return nil, err
+		return nil, nil, err
 	}
 	op := PatchOp(raw.Op)
 	if opTakesValue(op) && !raw.present() {
@@ -224,12 +229,12 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation
 		// operation is malformed, not a clear.
 		err := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("'value' required for %s%s", raw.Op, at.phrase()),
 			at.options(core.WithPath(raw.Path))...)
-		return nil, err
+		return nil, nil, err
 	}
 
 	pathSchema, depth, err := p.resolvePath(raw.Path, at)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	// An operation carries only the value it writes: a remove writes null
@@ -242,22 +247,24 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation
 	checker := newValueChecker(p.schema, p.config)
 	supplied := value
 	value, failures := checker.check(pathSchema, op, value, depth, false, false)
-	if len(failures) > 0 {
+	if p.parse.refuses(pathSchema, op, failures) {
 		err = operationFailures(failures, op, raw.Path, at)
-		return nil, err
+		return nil, nil, err
 	}
-	array, element, failures := p.arrayEnd(checker, op, raw.Path, supplied)
-	if len(failures) > 0 {
+	array, element, appendFailures := p.arrayEnd(checker, op, raw.Path, supplied)
+	failures = append(failures, unnamed(appendFailures, failures)...)
+	if p.parse.refuses(pathSchema, op, failures) {
 		err = operationFailures(failures, op, raw.Path, at)
-		return nil, err
+		return nil, nil, err
 	}
+	findings := findingsOf(failures, at.index, op, raw.Path, at)
 
 	if depth > 1 {
 		err = checkDocumentMember(p.schema, op, raw.Path, value)
 		if err != nil {
 			invalid := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid member '%s'%s: %v", raw.Path, at.phrase(), err),
 				at.options(core.WithPath(raw.Path), core.WithCause(err))...)
-			return nil, invalid
+			return nil, nil, invalid
 		}
 	}
 
@@ -266,7 +273,7 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation
 		if raw.From == "" {
 			newErrorErr := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("'from' required for %s%s", raw.Op, at.phrase()),
 				at.options(core.WithPath(raw.Path))...)
-			return nil, newErrorErr
+			return nil, nil, newErrorErr
 		}
 		// The source must itself be a schema path: move/copy read it, and
 		// an unlisted source would expose a field the schema never made
@@ -275,39 +282,94 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation
 		var fromDepth int
 		from, fromDepth, err = p.resolvePath(raw.From, at)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		transfer := checkTransfer(op, from, fromDepth, pathSchema, depth)
 		if transfer != nil {
 			err = core.NewError(transfer.code, fmt.Sprintf("%s from '%s' to '%s'%s: %s", op, raw.From, raw.Path, at.phrase(), transfer.msg),
 				at.options(core.WithPath(raw.Path), core.WithCause(transfer.cause))...)
-			return nil, err
+			return nil, nil, err
 		}
 		fromSchema = from
 	}
 	parsed := &PatchOperation{Op: op, Path: raw.Path, From: raw.From, Value: value, Schema: pathSchema, fromSchema: fromSchema, array: array, element: element}
-	return parsed, nil
+	return parsed, findings, nil
 }
 
 // operationFailures frames the failures of the operation at, an op of
-// path, as the parser reports them.
+// path, as the parsers report them: the first maxOperationFailures, the
+// first of them carrying how many there were.
 func operationFailures(failures []stepFailure, op PatchOp, path string, at position) error {
+	failures = boundFailures(failures)
 	errs := make([]error, len(failures))
 	for j, f := range failures {
-		if f.code == ECodeOpNotAllowed && f.cause != nil {
-			errs[j] = core.NewError(f.code, fmt.Sprintf("operation '%s' not allowed on path '%s'%s: %v", op, path, at.phrase(), f.cause),
-				at.options(core.WithPath(path))...)
-			continue
-		}
-		if f.code == ECodeOpNotAllowed {
-			errs[j] = core.NewError(f.code, fmt.Sprintf("operation '%s' not allowed on path '%s'%s", op, path, at.phrase()),
-				at.options(core.WithPath(path))...)
-			continue
-		}
-		errs[j] = core.NewError(f.code, fmt.Sprintf("invalid value for path '%s'%s: %v", path, at.phrase(), f.cause),
-			f.options(at.options(core.WithPath(path))...)...)
+		errs[j] = operationFailure(f, op, path, at)
 	}
 	err := errors.Join(errs...)
+	return err
+}
+
+// operationFailure frames f, a failure of the operation at, an op of path.
+func operationFailure(f stepFailure, op PatchOp, path string, at position) *core.Error {
+	if f.code == ECodeOpNotAllowed && f.cause != nil {
+		failure := core.NewError(f.code, fmt.Sprintf("operation '%s' not allowed on path '%s'%s: %v", op, path, at.phrase(), f.cause),
+			at.options(core.WithPath(path))...)
+		return failure
+	}
+	if f.code == ECodeOpNotAllowed {
+		failure := core.NewError(f.code, fmt.Sprintf("operation '%s' not allowed on path '%s'%s", op, path, at.phrase()),
+			at.options(core.WithPath(path))...)
+		return failure
+	}
+	failure := core.NewError(f.code, fmt.Sprintf("invalid value for path '%s'%s: %v", path, at.phrase(), f.cause),
+		f.options(at.options(core.WithPath(path))...)...)
+	return failure
+}
+
+// unnamed are the failures whose cause named does not report already, by
+// its text: an add at an array's end is held to its element's path and to
+// the array's, which may declare one constraint.
+func unnamed(failures, named []stepFailure) []stepFailure {
+	kept := slices.DeleteFunc(slices.Clone(failures), func(f stepFailure) bool {
+		repeated := slices.ContainsFunc(named, func(n stepFailure) bool {
+			same := f.cause != nil && n.cause != nil && f.cause.Error() == n.cause.Error()
+			return same
+		})
+		return repeated
+	})
+	return kept
+}
+
+// operationErrors gathers what a parse reports of its operations, in their
+// order. Findings alone refuse nothing; beside a refusal they are reported
+// with it, as a parse without WithFindings reports them.
+type operationErrors struct {
+	errs    []error
+	refused bool
+}
+
+func (e *operationErrors) refuse(err error) {
+	e.errs = append(e.errs, err)
+	e.refused = true
+}
+
+func (e *operationErrors) keep(findings []Finding) {
+	errs := make([]error, len(findings))
+	for i, f := range findings {
+		errs[i] = f.Err
+	}
+	err := errors.Join(errs...)
+	if err != nil {
+		e.errs = append(e.errs, err)
+	}
+}
+
+// refusal is the parse's error, nil when no operation was refused.
+func (e *operationErrors) refusal() error {
+	if !e.refused {
+		return nil
+	}
+	err := errors.Join(e.errs...)
 	return err
 }
 
@@ -316,7 +378,8 @@ func operationFailures(failures []stepFailure, op PatchOp, path string, at posit
 // of the field takes it: normalized as the field's element and held to the
 // field's validators. The add is that append, and compiles to it. The path
 // the add resolved to, the element's, allows it and validates it too, as
-// for any add. Nil for any other operation.
+// for any add. Nil for any other operation. The element comes with the
+// failures of the constraints it breaks (valueChecker.check).
 func (p *Parser) arrayEnd(checker valueChecker, op PatchOp, path string, value any) (*PathSchema, any, []stepFailure) {
 	if op != PatchOpAdd {
 		return nil, nil, nil
@@ -330,10 +393,7 @@ func (p *Parser) arrayEnd(checker valueChecker, op PatchOp, path string, value a
 		return nil, nil, nil
 	}
 	element, failures := checker.appendedElement(array, value)
-	if len(failures) > 0 {
-		return nil, nil, failures
-	}
-	return array, element, nil
+	return array, element, failures
 }
 
 // resolvePath validates a JSON Pointer (RFC 6901 syntax, valid UTF-8
@@ -518,7 +578,7 @@ func checkNullability(ps *PathSchema, op PatchOp, value any, depth int) error {
 		err := newConstraintError(core.ConstraintMinItems, strconv.Itoa(*ps.Bounds.MinItems), reason)
 		return err
 	}
-	err := errors.New(reason)
+	err := &nullError{reason: reason}
 	return err
 }
 

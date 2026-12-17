@@ -377,7 +377,8 @@ func (a *applier) checkSchema(schema *PatchSchema) error {
 // never writes target or anything target points to: the patch writes a
 // workingCopy, so a patch that succeeds and one that fails part-way alike
 // leave the caller's value, and any pointer it kept to an embedded parent,
-// as they were. A patch no parser produced is ErrUnparsed.
+// as they were. A patch no parser produced is ErrUnparsed, and one with
+// findings ErrUnjudged: the value would hold what they refuse.
 func (a *Applier[T]) Apply(parsed *ParsedPatch, target T) (T, error) {
 	out := target
 	err := a.applier.apply(parsed, reflect.ValueOf(&out).Elem())
@@ -393,6 +394,10 @@ func (a *Applier[T]) Apply(parsed *ParsedPatch, target T) (T, error) {
 // parent, it copies before writing (workingCopy).
 func (a *applier) apply(parsed *ParsedPatch, out reflect.Value) error {
 	err := checkParsed(parsed)
+	if err != nil {
+		return err
+	}
+	err = checkJudged(parsed)
 	if err != nil {
 		return err
 	}

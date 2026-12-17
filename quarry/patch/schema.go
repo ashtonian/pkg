@@ -528,6 +528,8 @@ type ParsedPatch struct {
 	// refusal of one names its index; a merge patch's and a document's
 	// members are named by their path alone.
 	indexed bool
+	// findings are the constraints the patch breaks (Findings).
+	findings []Finding
 }
 
 // ParsedFor reports whether a parser validated the patch against schema: a

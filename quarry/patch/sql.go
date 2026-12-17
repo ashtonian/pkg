@@ -132,6 +132,7 @@ type patchSQLConfig struct {
 	increments      []string
 	timeFunc        func() time.Time
 	changePredicate bool
+	findingsJudged  bool
 }
 
 // stampOption is a column a stamp option stamps: with at when fixed
@@ -173,6 +174,14 @@ func (s setOption) stored() any {
 	}
 	stored := core.FormatTimestamp(s.at)
 	return stored
+}
+
+// WithFindingsJudged composes a patch with findings (WithFindings), which
+// is otherwise ErrUnjudged: whoever writes it has judged the constraints it
+// breaks against the row it leaves.
+func WithFindingsJudged() PatchSQLOption {
+	patchSQLOption := func(c *patchSQLConfig) { c.findingsJudged = true }
+	return patchSQLOption
 }
 
 // WithStartParam offsets the SET clause's placeholders by n: the first is
@@ -351,7 +360,7 @@ func BuildPatchSQL(patch *ParsedPatch, dialect filter.Dialect, opts ...PatchSQLO
 // ComposePatch's, and SQL refuses them.
 func (c *ComposedPatch) SQL(dialect filter.Dialect, opts ...PatchSQLOption) (*PatchSQLResult, error) {
 	cfg := newPatchSQLConfig(opts)
-	if len(cfg.sets) > 0 || len(cfg.stamps) > 0 || len(cfg.increments) > 0 || cfg.timeFunc != nil {
+	if len(cfg.sets) > 0 || len(cfg.stamps) > 0 || len(cfg.increments) > 0 || cfg.timeFunc != nil || cfg.findingsJudged {
 		err := errors.New("patch: ComposedPatch.SQL takes no composition option; pass WithAutoTimestamp, WithAutoTimestampSQL, WithIncrement and WithTimeFunc to ComposePatch")
 		return nil, err
 	}
