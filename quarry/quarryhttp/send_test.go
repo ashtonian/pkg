@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -240,6 +241,62 @@ func TestSend_HandsWhatItCannotSendToTheErrorHandler(t *testing.T) {
 			assert.Zero(t, w.Body.Len())
 		})
 	}
+}
+
+// An answer that does not encode leaves no header field of its own on the
+// error handler's answer: no entity-tag of the row, which a client would
+// keep for a state it did not receive, and no Vary or caching of it. What
+// the application set before stays as it set it.
+func TestSend_LeavesNoHeaderOfAnAnswerThatDoesNotEncode(t *testing.T) {
+	unencodable := map[string]float64{"weight": math.Inf(1)}
+	page := client.Page[map[string]float64]{Items: []map[string]float64{unencodable}}
+	row := exchange.ResponseHeader{ETag: `"7"`, CacheControl: "private, no-cache", Vary: []string{"Prefer"}}
+	created := exchange.ResponseHeader{ETag: `"1"`, Location: "/devices/d1", PreferenceApplied: "return=representation"}
+	var rec recorder
+	b := newBinding(t, &rec, quarryhttp.WithCodec(testCodec{"application/x-test"}))
+	for _, tt := range []struct {
+		name, method string
+		res          exchange.Response
+	}{
+		{"get", http.MethodGet, exchange.Response{Status: http.StatusOK, Header: row, Body: unencodable}},
+		{"head", http.MethodHead, exchange.Response{Status: http.StatusOK, Header: row, Body: unencodable}},
+		{"list", http.MethodGet, exchange.Response{Status: http.StatusOK, Body: page}},
+		{"create", http.MethodPost, exchange.Response{Status: http.StatusCreated, Header: created, Body: unencodable}},
+		{"patch", http.MethodPatch, exchange.Response{Status: http.StatusOK, Header: row, Body: unencodable}},
+	} {
+		for name, own := range map[string]http.Header{
+			"alone":                  {},
+			"the application's kept": {"X-Request-Id": {"r1"}, "Vary": {"Origin"}, "Cache-Control": {"no-store"}, "Etag": {`"app"`}},
+		} {
+			t.Run(tt.name+"/"+name, func(t *testing.T) {
+				w := httptest.NewRecorder()
+				maps.Copy(w.Header(), own.Clone())
+				r := httptest.NewRequestWithContext(t.Context(), tt.method, "/devices", http.NoBody)
+				b.Send(w, r, tt.res)
+				assert.Equal(t, http.StatusServiceUnavailable, w.Code)
+				assert.Equal(t, own, w.Header())
+			})
+		}
+	}
+}
+
+// An error handler that answers through Send sends its own answer's fields,
+// once.
+func TestSend_AnswersItsOwnFailureForTheErrorHandler(t *testing.T) {
+	var b *quarryhttp.Binding
+	b, err := quarryhttp.New(quarryhttp.WithCodec(testCodec{"application/x-test"}),
+		quarryhttp.WithErrorHandler(func(w http.ResponseWriter, r *http.Request, _ error) {
+			b.Send(w, r, exchange.Response{Status: http.StatusInternalServerError, Body: client.Error{Code: "APP_FAILED", Message: "failed"}})
+		}))
+	require.NoError(t, err)
+	w := httptest.NewRecorder()
+	row := exchange.ResponseHeader{ETag: `"7"`, Vary: []string{"Prefer"}}
+	b.Send(w, get(t), exchange.Response{Status: http.StatusOK, Header: row, Body: math.NaN()})
+	assert.Equal(t, http.StatusInternalServerError, w.Code)
+	assert.JSONEq(t, `{"code":"APP_FAILED","message":"failed"}`, w.Body.String())
+	assert.Equal(t, http.Header{
+		"Content-Type": {"application/json"}, "Content-Length": {strconv.Itoa(w.Body.Len())}, "Vary": {"Accept"},
+	}, w.Header())
 }
 
 // An answer's header fields add to the application's: Vary joins its
