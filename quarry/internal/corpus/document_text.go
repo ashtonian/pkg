@@ -6,12 +6,14 @@ import (
 	"database/sql"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/dbtest"
 	"github.com/ashtonian/pkg/quarry/internal/quarrytest"
 	"github.com/ashtonian/pkg/quarry/patch"
@@ -195,6 +197,101 @@ func mergesWriteEachColumnType(t *testing.T, engine Engine) {
 				holds(t, c.name, "b", stored)
 				holds(t, c.name, "c", merged)
 				holds(t, c.name, "f", merged)
+			})
+		}
+	})
+}
+
+// typedRow is a row of a table holding a document of each kind of Go type a
+// driver reads from no text.
+type typedRow struct {
+	ID    string         `json:"id"    db:"id"    quarry:"filter"`
+	Attrs map[string]any `json:"attrs" db:"attrs" quarry:"patch"`
+	List  []heldShape    `json:"list"  db:"list"  quarry:"patch"`
+	Shape heldShape      `json:"shape" db:"shape" quarry:"patch"`
+	Size  *heldShape     `json:"size"  db:"size"  quarry:"patch"`
+}
+
+type heldShape struct {
+	W    int    `json:"w"`
+	Unit string `json:"unit"`
+}
+
+// A map, a slice and a struct read back from a column of any type that holds
+// a document's text, whoever wrote it: a create, an update and an upsert
+// return the row they leave, and a get and a list read it.
+func documentsReadBackFromEachColumnType(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		provider, db := b.open(t)
+		heldTypes(t, b, db)
+		for i, declared := range []string{"JSONB", "held_jsonb", "JSON", "held_json", "TEXT", "held_text", "VARCHAR(64)", "CHAR(64)", "CITEXT"} {
+			t.Run(declared, func(t *testing.T) {
+				table := sqlTable{name: "fm_typed_" + strconv.Itoa(i), key: []string{"id"}, columns: []sqlColumn{
+					column[string]("id").required(), column[map[string]any]("attrs").holding(Postgres, declared), column[[]heldShape]("list").holding(Postgres, declared),
+					column[heldShape]("shape").holding(Postgres, declared), column[*heldShape]("size").holding(Postgres, declared),
+				}}
+				b.create(t, db, table)
+				ctx := t.Context()
+				r, err := quarry.New[typedRow](provider, table.name, quarry.ClientKeys(), quarry.CustomizeSchemas(func(s quarry.Schemas) error {
+					err := s.Patch.AddPath("/attrs/**", &patch.PathSchema{AllowedOps: []patch.PatchOp{patch.PatchOpAdd, patch.PatchOpRemove}, DataType: core.FieldTypeAny, SQLColumn: "attrs"})
+					return err
+				}))
+				require.NoError(t, err)
+				require.NoError(t, provider.Check(ctx))
+				holds := func(t *testing.T, want typedRow) {
+					t.Helper()
+					got, err := r.Get(ctx, nil, quarry.Key{want.ID}, quarry.Scope{})
+					require.NoError(t, err)
+					assert.Equal(t, want, got.Item, "a get of row %s", want.ID)
+				}
+				want := typedRow{
+					ID: "a", Attrs: map[string]any{"k": json.Number("1"), "n": map[string]any{"x": "y"}}, List: []heldShape{{W: 1, Unit: "cm"}, {W: 2}},
+					Shape: heldShape{W: 3, Unit: "m"}, Size: &heldShape{W: 4},
+				}
+
+				_, err = db.ExecContext(ctx, "INSERT INTO "+table.name+` (id, attrs, list, shape, size) VALUES ('a', '{ "k": 1, "n": {"x": "y"} }', '[{"w": 1, "unit": "cm"}, {"w": 2, "unit": ""}]', '{"w": 3, "unit": "m"}', '{"w": 4, "unit": ""}'), ('null', NULL, NULL, NULL, NULL)`)
+				require.NoError(t, err)
+				holds(t, want)
+				holds(t, typedRow{ID: "null"})
+
+				made, err := r.Create(ctx, batch(t, r, `[{"id":"b","attrs":{"k":1,"n":{"x":"y"}},"list":[{"w":1,"unit":"cm"},{"w":2,"unit":""}],"shape":{"w":3,"unit":"m"},"size":{"w":4,"unit":""}}]`), quarry.Scope{})
+				require.NoError(t, err)
+				want.ID = "b"
+				assert.Equal(t, []typedRow{want}, made.Created, "the row a create returns")
+				holds(t, want)
+
+				merged, err := r.ParseMergePatch([]byte(`{"attrs":{"k":null,"n":{"z":[true]}},"list":[{"w":5,"unit":"in"}],"shape":{"w":6},"size":null}`))
+				require.NoError(t, err)
+				want.Attrs, want.List, want.Shape.W, want.Size = map[string]any{"n": map[string]any{"x": "y", "z": []any{true}}}, []heldShape{{W: 5, Unit: "in"}}, 6, nil
+				updated, err := r.Update(ctx, merged, quarry.ByID("b"), quarry.Scope{}, quarry.SkipUnchanged())
+				require.NoError(t, err)
+				assert.Equal(t, []typedRow{want}, updated.Changed, "the row an update returns")
+				updated, err = r.Update(ctx, merged, quarry.ByID("b"), quarry.Scope{}, quarry.SkipUnchanged())
+				require.NoError(t, err)
+				assert.Empty(t, updated.Changed, "the row holds the merged documents")
+
+				members, err := r.ParsePatch([]byte(`[{"op":"add","path":"/attrs/n/w","value":{"v":"1"}},{"op":"remove","path":"/attrs/n/z"}]`))
+				require.NoError(t, err)
+				want.Attrs = map[string]any{"n": map[string]any{"x": "y", "w": map[string]any{"v": "1"}}}
+				updated, err = r.Update(ctx, members, quarry.ByID("b"), quarry.Scope{})
+				require.NoError(t, err)
+				assert.Equal(t, []typedRow{want}, updated.Changed, "the row a member write returns")
+
+				upserted, err := r.Create(ctx, batch(t, r, `[{"id":"b","attrs":{"n":{"w":null}},"size":{"w":7,"unit":"ft"}}]`), quarry.Scope{}, quarry.OnConflict(quarry.KeyConflict, quarry.MergeExisting()))
+				require.NoError(t, err)
+				want.Attrs, want.Size = map[string]any{"n": map[string]any{"x": "y"}}, &heldShape{W: 7, Unit: "ft"}
+				assert.Equal(t, []typedRow{want}, upserted.Updated, "the row an upsert returns")
+				page := listPage(t, r, listAll(t, r), quarry.Scope{})
+				require.Len(t, page.Items, 3)
+				assert.Contains(t, page.Items, want, "a list")
+
+				if b.postgresFamily() && i < 4 {
+					return
+				}
+				_, err = db.ExecContext(ctx, "UPDATE "+table.name+" SET shape = 'no JSON' WHERE id = 'b'")
+				require.NoError(t, err)
+				_, err = r.Get(ctx, nil, quarry.Key{"b"}, quarry.Scope{})
+				require.ErrorContains(t, err, "column shape: ", "text that is no JSON")
 			})
 		}
 	})

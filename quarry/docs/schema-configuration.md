@@ -490,8 +490,9 @@ Every database keeps the number's value, and its own spelling of it: `1.50` and 
 
 ### Documents in json and text columns
 
-A document field's column is `jsonb`, but PostgreSQL and CockroachDB hold it as well in a `json` column or in one of text (`text`, `varchar`, `char` or `citext`), directly or through a domain. `storage:"json"` and `storage:"text"` ([struct tags](#struct-tags)) tell its filters so; a write learns the type from the database.
+A document field's column is `jsonb`, but PostgreSQL and CockroachDB hold it as well in a `json` column or in one of text (`text`, `varchar`, `char` or `citext`), directly or through a domain. `storage:"json"` and `storage:"text"` ([struct tags](#struct-tags)) tell its filters so; a read and a write learn the type from the database.
 
+- **Read.** A map, a slice, a struct or a pointer to one decodes from the column's text as it does from `jsonb`. Text that is no JSON is the read's error, naming the column. The driver itself scans the text into a `json.RawMessage` or another slice of bytes, an `any`, an `sql.Scanner` and a type with pgx's `ScanText` or `ScanBytes`. A `quarry.RowScanner` over an application's own rows decodes a text column only when `quarry.ScanJSON` names it. A slice of scalars, such as `[]string`, is a native array, so a `text` column that holds one as JSON declares it: `quarry.ColumnType("tags", core.SQLJSON)`.
 - **A merge or a member write.** The column stores the text `jsonb` gives the document it makes (`{"a": 2, "b": 1}`), so it can differ from the text of the same document written whole. An update, a batch and a merging upsert store a merge's document alike; a batch refuses a member write ([update batches](operations.md#varied-native-update-batches)).
 
 A merge is written as the column's type only once the catalog check has read it ([the catalog check](operations.md#the-catalog-check)), as it has before any request runs. SQL compiled before it, or for a `filter.PostgresDialect` given no catalog (`WithCatalog`), takes every document column for `jsonb`: a `SET` clause still writes one of `json` or text, but a batch that merges into it fails (`42804` or `42846`).

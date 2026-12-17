@@ -285,6 +285,45 @@ func (r *declaration) checkScannable() error {
 	return nil
 }
 
+// heldAsText reports whether read column name, where its database type is
+// one of text, holds a document only a scan decodes: the column declares no
+// JSON type, which is decoded whatever holds it, and no driver reads text
+// into its field's type, a map, a slice or a struct (readsText).
+func (r *declaration) heldAsText(name string) bool {
+	if r.sqlTypes[name].IsJSON() {
+		return false
+	}
+	t := r.columnFields[name].Type()
+	held := core.IsDocument(core.TypeOf(t).Type) && !readsText(t)
+	return held
+}
+
+// readsText reports whether a driver scans a column's text into t, a
+// document's type, pointers stripped: an sql.Scanner, an interface, raw JSON
+// or another slice of bytes, and a type with a method pgx hands a text to.
+func readsText(t reflect.Type) bool {
+	if scans(t) {
+		return true
+	}
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	kind := t.Kind()
+	if kind == reflect.Interface {
+		return true
+	}
+	if kind == reflect.Slice {
+		elem := t.Elem().Kind()
+		bytes := elem == reflect.Uint8
+		return bytes
+	}
+	pointer := reflect.PointerTo(t)
+	_, takesText := pointer.MethodByName("ScanText")
+	_, takesBytes := pointer.MethodByName("ScanBytes")
+	reads := takesText || takesBytes
+	return reads
+}
+
 // Scan reads one row. scan is the driver's row scan (sql.Rows.Scan,
 // pgx.Rows.Scan), called once with one destination per column; drivers
 // name the column that failed in its error. Stored documents are decoded

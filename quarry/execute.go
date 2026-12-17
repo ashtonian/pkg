@@ -616,7 +616,7 @@ func (r *resourceCore) scanRowsOver(rows backend.Rows, columns []string, capacit
 	)
 	for rows.Next() {
 		if scan == nil {
-			rules, err := r.rulesFor(columns, rows.Documents())
+			rules, err := r.rulesFor(columns, rows.Documents(r.textDocuments))
 			if err != nil {
 				return rowSlice{}, err
 			}

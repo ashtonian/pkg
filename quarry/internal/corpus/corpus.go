@@ -194,6 +194,7 @@ func sqlCases() []sqlCase {
 		{name: "UniqueIntervals_CompareAsStored", covers: []Capability{UniqueConstraints}, run: uniqueIntervalsCompareAsStored},
 		{name: "Documents_StoreOneText", only: []Kind{SQLite}, run: documentsStoreOneText},
 		{name: "Documents_MergeInEachColumnType", covers: []Capability{MergePatch, Batches, Upserts, SkipUnchanged}, run: mergesWriteEachColumnType},
+		{name: "Documents_ReadBackFromEachColumnType", covers: []Capability{Creates, MergePatch, DocumentMembers, Upserts, SkipUnchanged}, run: documentsReadBackFromEachColumnType},
 		{name: "Valuers_StoreTheirOwnText", run: valuersStoreTheirOwnText},
 		{name: "Valuers_JSONMergesIntoOneText", only: []Kind{SQLite}, run: valuersJSONMergesIntoOneText},
 		{name: "References_HoldTheRowsTheyName", covers: []Capability{References, Tenants}, run: referencesHoldTheRowsTheyName},

@@ -314,3 +314,38 @@ func TestRowDecodeOf_DecodesOnlyTheTextItReads(t *testing.T) {
 		})
 	}
 }
+
+// bytesRead and textRead are documents with a method pgx hands a column's text
+// to.
+type (
+	bytesRead struct{ N int }
+	textRead  struct{ N int }
+)
+
+func (*bytesRead) ScanBytes([]byte) error { return nil }
+
+func (*textRead) ScanText(any) error { return nil }
+
+// A scan decodes, from a column the result reports one of text, only the
+// documents no driver reads text into.
+func TestTextDocuments_AreWhatNoDriverReadsFromText(t *testing.T) {
+	type documentsRow struct {
+		ID       string          `json:"id"       db:"id"`
+		Map      map[string]int  `json:"map"      db:"map"`
+		List     []decodedJSON   `json:"list"     db:"list"`
+		Struct   decodedJSON     `json:"struct"   db:"struct"`
+		Pointer  *decodedJSON    `json:"pointer"  db:"pointer"`
+		Any      any             `json:"any"      db:"any"`
+		Raw      json.RawMessage `json:"raw"      db:"raw"`
+		Scanner  core.Interval   `json:"scanner"  db:"scanner"`
+		Bytes    bytesRead       `json:"bytes"    db:"bytes"`
+		Text     *textRead       `json:"text"     db:"text"`
+		Array    []string        `json:"array"    db:"array"`
+		Declared map[string]int  `json:"declared" db:"declared"`
+		Unread   map[string]int  `json:"unread"   db:"unread"`
+	}
+	r, err := New[documentsRow](compiling(t, filter.PostgresDialect{}), "documents",
+		ColumnType("declared", core.SQLJSON), ReadColumns("id", "map", "list", "struct", "pointer", "any", "raw", "scanner", "bytes", "text", "array", "declared"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"map", "list", "struct", "pointer"}, r.core.textDocuments)
+}
