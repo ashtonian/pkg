@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.31.0](https://github.com/ashtonian/pkg/compare/quarry/internal/pgxconn/v0.30.0...quarry/internal/pgxconn/v0.31.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** a number in an untyped JSON column (map[string]any, []any, any, or one nested in a struct) reads as a json.Number, not a float64. Code that asserts v.(float64) on such a member now panics, or gets false with the second result: assert v.(json.Number) and call Float64 or Int64, add a json.Number case to a type switch, or declare the member in a struct field of its type. An expected document in a test holds json.Number("2"), not float64(2). A row whose document holds a number float64 rounds, or one stored with trailing zeros (1.50), gets another rowtag.Digest tag, so an ETag a client kept for it no longer matches. An answer asked for in MessagePack is in JSON, by its Content-Type, where its document holds an integer beyond 64 bits or a number beyond float64's range, the first of which was sent rounded before: decode answers by their Content-Type, accept application/json too on a QUERY (406 without it), or store such a number as a string.
+
+### Features
+
+* **quarry:** keep a document's numbers exact, judge patched rows and send lists by QUERY ([#612](https://github.com/ashtonian/pkg/issues/612)) ([17899a2](https://github.com/ashtonian/pkg/commit/17899a25179c6de5481d8f43dcb6cf2b9a2b4138)), refs [#608](https://github.com/ashtonian/pkg/issues/608) [#604](https://github.com/ashtonian/pkg/issues/604)
+
+
+### Bug Fixes
+
+* **quarry:** read and write documents in text and json columns as in jsonb ([#615](https://github.com/ashtonian/pkg/issues/615)) ([72e5ca9](https://github.com/ashtonian/pkg/commit/72e5ca9bee8d1121e922d01399e25abba4ed44ca))
+
 ## [0.30.0](https://github.com/ashtonian/pkg/compare/quarry/internal/pgxconn/v0.29.0...quarry/internal/pgxconn/v0.30.0) (2026-12-16)
 
 

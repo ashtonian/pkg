@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.31.0](https://github.com/ashtonian/pkg/compare/quarry/client/v0.30.0...quarry/client/v0.31.0) (2026-12-17)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** a number an any receives in an answer quarry/client or quarryclient decodes is a json.Number, not a float64: in a row's map[string]any, []any or any, in a Nullable's value, in an Error's Details and in what quarryclient's Do decodes. Assert v.(json.Number) and call Float64 or Int64 where v.(float64) was asserted, add a json.Number case to a type switch, or declare the member in a struct field of its type. A struct that embeds Page, CreateAnswer, PatchAnswer, DeleteAnswer or Error now decodes as that answer alone, as it already encoded for all but Error, and the members it declares beside the answer are left unset with no error: hold the answer in a named field, or decode the body into the answer and then into a struct of the other members.
+
+### Features
+
+* **quarry:** keep a document's numbers exact, judge patched rows and send lists by QUERY ([#612](https://github.com/ashtonian/pkg/issues/612)) ([17899a2](https://github.com/ashtonian/pkg/commit/17899a25179c6de5481d8f43dcb6cf2b9a2b4138)), refs [#608](https://github.com/ashtonian/pkg/issues/608)
+
 ## [0.30.0](https://github.com/ashtonian/pkg/compare/quarry/client/v0.29.0...quarry/client/v0.30.0) (2026-12-16)
 
 
