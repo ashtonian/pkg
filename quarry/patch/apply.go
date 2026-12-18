@@ -759,7 +759,11 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 			if err != nil {
 				return err
 			}
-			doc[tokens[0]] = jsonmerge.Apply(doc[tokens[0]], value)
+			merged, err := mergeField(op, doc[tokens[0]], value)
+			if err != nil {
+				return err
+			}
+			doc[tokens[0]] = merged
 			i++
 		case op.Op == PatchOpTest:
 			// RFC 6902 §4.6: the target must exist and equal the value as
@@ -910,6 +914,23 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 	return nil
 }
 
+// mergeField is value, op's merge object, merged into stored, its field's
+// document: where the field holds no object and op writes its merged
+// object whole (PatchOperation.mergedWhole), that object, or the refusal
+// of it, as the SQL update writes it.
+func mergeField(op *PatchOperation, stored, value any) (any, error) {
+	_, object := stored.(map[string]any)
+	if op.mergedWhole == nil || object {
+		merged := jsonmerge.Apply(stored, value)
+		return merged, nil
+	}
+	if op.wholeRefusal != nil {
+		return nil, op.wholeRefusal
+	}
+	whole, err := documentValue(op.mergedWhole)
+	return whole, err
+}
+
 // validateTransferValue validates a copy's or move's source value, resolved
 // from the document as the operation applies (after the operations before
 // it), against its destination.
@@ -919,7 +940,11 @@ func validateTransferValue(op *PatchOperation, value any, index int) error {
 		err = checkNullability(op.Schema, PatchOpAdd, value, len(tokens))
 	}
 	if err == nil {
-		value, err = normalizeOpValue(op.Schema, PatchOpAdd, value, len(tokens), operationPatch)
+		var members []*memberError
+		value, members, err = normalizeOpValue(op.Schema, PatchOpAdd, value, len(tokens), operationPatch)
+		if err == nil && len(members) > 0 {
+			err = members[0]
+		}
 	}
 	if err == nil {
 		for _, validate := range op.Schema.Validators {
@@ -927,6 +952,12 @@ func validateTransferValue(op *PatchOperation, value any, index int) error {
 			if err != nil {
 				break
 			}
+		}
+	}
+	if err == nil && len(tokens) == 1 {
+		violations := memberViolations(op.Schema, value)
+		if len(violations) > 0 {
+			err = fmt.Errorf("member %s: %w", violations[0].below, violations[0].cause)
 		}
 	}
 	if err != nil {

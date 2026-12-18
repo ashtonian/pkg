@@ -480,8 +480,12 @@ type PatchOperation struct {
 	// mergedWhole is, for a merge into a typed document (mergeWritesWhole),
 	// the merged object written whole, as its type writes it: what the merge
 	// stores where the column holds no object to merge into, such as NULL.
-	// nil for any other operation.
-	mergedWhole any
+	// nil for any other operation. wholeRefusal is, where that whole write
+	// is refused (a member it leaves without a value a patch needs, or a
+	// member constraint it breaks), the error of an update that meets such
+	// a column (Precondition.Err).
+	mergedWhole  any
+	wholeRefusal *core.Error
 	// emptiable are the maps and lists of the field's typed document, each
 	// by its members' names below the field, that the operation may leave
 	// empty and the document's type leaves out when they are empty: the

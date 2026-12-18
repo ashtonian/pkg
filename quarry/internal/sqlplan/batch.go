@@ -30,8 +30,9 @@ type Chunk struct {
 // CompileBatch compiles req's rows for d through the same typed
 // expressions, floors and options as CompileUpdate, in chunks whose
 // statements bind at most req.MaxParameters parameters (the dialect's
-// conservative budget when zero). A row that changes relations, or writes
-// a member of a JSON document the stored row must decide, is refused.
+// conservative budget when zero). A row that changes relations, or whose
+// JSON document the stored row must decide (backend.Resource.CheckBatchRow),
+// is refused.
 func CompileBatch(untyped filter.Dialect, req backend.UpdateBatchRequest) (*Batch, error) {
 	d, err := Typed(untyped, req.Catalog, req.Resource)
 	if err != nil {

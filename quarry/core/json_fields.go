@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"fmt"
 	"reflect"
 	"strings"
@@ -12,11 +13,15 @@ import (
 // JSONFieldsOf walks struct type t (or a pointer to one) as encoding/json
 // names its members: gowalker's WithJSONFields under the json tag, with a
 // name two fields tie for dropped as encoding/json drops it. These are the
-// members a stored document of type t holds. No other tag is read, so a
-// document type is named the same wherever it is stored and whatever tags
-// other libraries put on it; a tag reflect cannot read whole is refused, as
-// it is on a row. A Field carries its name, type and route, and of its Tags
-// only FieldNameOptions; StructFieldsOf is the walk with quarry's row rules.
+// members a stored document of type t holds. Names come from the json tag
+// alone, so a document type is named the same wherever it is stored and
+// whatever tags other libraries put on it; a tag reflect cannot read whole
+// is refused, as it is on a row. A Field carries its name, type and route,
+// of its Tags only FieldNameOptions, and the rules a write holds a member
+// to: its constraint tags (Enum, Bounds) and its default, default_on and
+// required tags (MemberRules). A rule tag it cannot read is kept as the
+// field's CheckMemberRules error, never a failure of the walk, which reads
+// stored documents too. StructFieldsOf is the walk with quarry's row rules.
 // Each type is walked once.
 func JSONFieldsOf(t reflect.Type) (*StructFields, error) {
 	for t.Kind() == reflect.Pointer {
@@ -46,7 +51,13 @@ var jsonFields = gowalker.NewTypeCache(
 				continue
 			}
 			_, options, _ := strings.Cut(d.GoField.Tag.Get(JSONTagKey), ",")
-			f := &Field{goName: d.GoField.Name, typ: d.GoField.Type, route: d.Index, external: d.Field.Name(), tags: Tags{FieldNameOptions: options}, unwritable: shapes.CheckWritable(d.Field)}
+			enum, bounds, constraintsErr := readConstraints(d.GoField)
+			rules, rulesErr := readMemberRules(d.GoField)
+			f := &Field{
+				goName: d.GoField.Name, typ: d.GoField.Type, route: d.Index, external: d.Field.Name(), tags: Tags{FieldNameOptions: options},
+				enum: enum, bounds: bounds, rules: rules, rulesErr: errors.Join(constraintsErr, rulesErr),
+				unwritable: shapes.CheckWritable(d.Field),
+			}
 			out.fields = append(out.fields, f)
 			out.external[f.external] = f
 		}

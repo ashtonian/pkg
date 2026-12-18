@@ -213,8 +213,7 @@ func TestDeclaredJSONReplacementRejectsMissingCodecZero(t *testing.T) {
 		Value declaredRejectZero `json:"member"`
 	}
 	_, err := declaredJSONParser(reflect.TypeFor[row]()).Parse([]byte(`[{"op":"replace","path":"/value","value":{}}]`))
-	require.ErrorContains(t, err, `member "member"`)
-	require.ErrorContains(t, err, "empty custom value is not representable")
+	require.ErrorContains(t, err, `member "member" needs a value: patch_test.declaredRejectZero has no zero value a document holds`)
 }
 
 func declaredJSONParser(typ reflect.Type) *patch.Parser {

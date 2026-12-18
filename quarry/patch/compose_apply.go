@@ -146,7 +146,7 @@ func (p Precondition) holds(doc any) bool {
 		_, found := documentMember(doc, p.Member)
 		return found
 	}
-	parent, found := documentMember(doc, p.Member[:len(p.Member)-1])
+	parent, found := documentMember(doc, p.holder())
 	if !found {
 		return false
 	}

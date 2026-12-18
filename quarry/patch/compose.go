@@ -384,6 +384,12 @@ func (f *folder) column(col string, ops []*PatchOperation) (*columnChange, error
 			}
 			merged.whole = whole
 		}
+		if ops[0].wholeRefusal != nil {
+			// Where the column holds no document the merge would write its
+			// object whole, which is refused: the row must hold one.
+			need := Precondition{Op: f.index[ops[0]], Path: ops[0].Path, Column: col, refusal: ops[0].wholeRefusal}
+			f.preconditions = append(f.preconditions, need)
+		}
 		return merged, nil
 	}
 	if slices.ContainsFunc(ops, func(op *PatchOperation) bool {

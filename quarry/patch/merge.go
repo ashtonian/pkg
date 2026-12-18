@@ -128,6 +128,7 @@ func validateMergeMember(schema *PatchSchema, checker valueChecker, key string, 
 		op = PatchOpRemove
 	}
 	_, merges := value.(map[string]any)
+	sent := value
 	value, failures := checker.check(pathSchema, op, value, 1, true, operationPatch)
 	// A member has no index its client wrote: its path names it.
 	var named position
@@ -142,13 +143,30 @@ func validateMergeMember(schema *PatchSchema, checker valueChecker, key string, 
 		mergeMember.emptiable = mergeEmptiable(pathSchema.GoType, merged, nil)
 	}
 	if merges && mergeWritesWhole(pathSchema) {
-		mergeMember.mergedWhole, err = mergedWhole(pathSchema, value)
+		var refused []stepFailure
+		// From the object sent: the normalized one fills what it writes
+		// whole with zero values where a whole write resolves it.
+		mergeMember.mergedWhole, refused, err = mergedWhole(pathSchema, sent)
 		if err != nil {
 			err = operationFailures(invalidValue(err), op, path, named)
 			return nil, nil, err
 		}
+		if len(refused) > 0 {
+			mergeMember.wholeRefusal = wholeRefusal(refused[0], op, path)
+		}
 	}
 	return mergeMember, findings, nil
+}
+
+// wholeRefusal is failure, of the merged object a merge, op of path, writes
+// whole where its column holds no object (mergedWhole), as the update that
+// meets such a column fails: the parse cannot tell whether it will, and a
+// merge into a stored document leaves the members it does not name as
+// they are.
+func wholeRefusal(failure stepFailure, op PatchOp, path string) *core.Error {
+	failure.cause = fmt.Errorf("the field holds no document, so the merge writes its object whole: %w", failure.cause)
+	refusal := operationFailure(failure, op, path, position{})
+	return refusal
 }
 
 // jsonNulls returns obj with each member encoding/json writes as null — a

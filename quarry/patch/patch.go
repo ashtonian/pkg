@@ -106,25 +106,26 @@ func ParseCreateMembers(raw map[string]any, schema *PatchSchema, config *core.Pa
 	return members, err
 }
 
-// writeOperation is the write a parse serves: a patch, whose operations
-// (a JSON Patch document's, or a merge patch's members) its client counts
-// and orders; a replace, whose members each write their field whole over
-// the stored row (ParseMembers); or a create, whose members each write
-// their field whole into a new row, where a null clears nothing stored
-// (ParseCreateMembers). A value written whole is resolved for its operation
-// (resolveDocument).
-type writeOperation uint8
+// writeOperation is the write a parse serves, one of core's
+// WriteOperations, which a document member's default and required tags are
+// scoped to: a patch, whose operations (a JSON Patch document's, or a merge
+// patch's members) its client counts and orders; a replace, whose members
+// each write their field whole over the stored row (ParseMembers); or a
+// create, whose members each write their field whole into a new row,
+// where a null clears nothing stored (ParseCreateMembers). A value written
+// whole is resolved for its operation (resolveDocument).
+type writeOperation = core.WriteOperations
 
 const (
-	operationPatch writeOperation = iota
-	operationReplace
-	operationCreate
+	operationPatch   = core.WritePatch
+	operationReplace = core.WriteReplace
+	operationCreate  = core.WriteCreate
 )
 
-// counted reports whether o's operations are a patch's, which its client
-// counts (MaxOperations) and names by index.
-func (o writeOperation) counted() bool {
-	counted := o == operationPatch
+// counted reports whether operation's operations are a patch's, which its
+// client counts (MaxOperations) and names by index.
+func counted(operation writeOperation) bool {
+	counted := operation == operationPatch
 	return counted
 }
 
@@ -191,7 +192,7 @@ func rawOpFrom(doc map[string]any, i int) (RawPatchOp, error) {
 // its path alone for a document's members. Only a JSON Patch document is
 // bounded by MaxOperations.
 func (p *Parser) validateOps(ops []RawPatchOp, operation writeOperation) (*ParsedPatch, error) {
-	if operation.counted() && p.schema.MaxOperations > 0 && len(ops) > p.schema.MaxOperations {
+	if counted(operation) && p.schema.MaxOperations > 0 && len(ops) > p.schema.MaxOperations {
 		err := core.NewError(ECodeTooManyOps, fmt.Sprintf("too many operations: %d exceeds maximum %d", len(ops), p.schema.MaxOperations))
 		return nil, err
 	}
@@ -199,13 +200,13 @@ func (p *Parser) validateOps(ops []RawPatchOp, operation writeOperation) (*Parse
 	result := &ParsedPatch{
 		Operations: make([]*PatchOperation, 0, len(ops)),
 		schema:     p.schema,
-		indexed:    operation.counted(),
+		indexed:    counted(operation),
 	}
 
 	var failures operationErrors
 	written := wholeWrites{}
 	for i, raw := range ops {
-		at := position{index: i, indexed: operation.counted()}
+		at := position{index: i, indexed: counted(operation)}
 		parsed, findings, err := p.validateOperation(raw, at, operation, written)
 		if err != nil {
 			failures.refuse(err)
@@ -344,6 +345,9 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position, operation writeO
 			return nil, nil, refused
 		}
 		transfer := checkTransfer(op, from, fromDepth, pathSchema, depth)
+		if transfer == nil && op == PatchOpMove && fromDepth > 1 {
+			transfer = movedMember(p.schema, raw.From)
+		}
 		if transfer != nil {
 			err = core.NewError(transfer.code, fmt.Sprintf("%s from '%s' to '%s'%s: %s", op, raw.From, raw.Path, at.phrase(), transfer.msg),
 				at.options(core.WithPath(raw.Path), core.WithCause(transfer.cause))...)
@@ -388,8 +392,9 @@ func operationFailure(f stepFailure, op PatchOp, path string, at position) *core
 			at.options(core.WithPath(path))...)
 		return failure
 	}
-	failure := core.NewError(f.code, fmt.Sprintf("invalid value for path '%s'%s: %v", path, at.phrase(), f.cause),
-		f.options(at.options(core.WithPath(path))...)...)
+	where := path + f.below
+	failure := core.NewError(f.code, fmt.Sprintf("invalid value for path '%s'%s: %v", where, at.phrase(), f.cause),
+		f.options(at.options(core.WithPath(where))...)...)
 	return failure
 }
 
@@ -581,6 +586,23 @@ func checkTransfer(op PatchOp, from *PathSchema, fromDepth int, to *PathSchema, 
 	return nil
 }
 
+// movedMember is the refusal of a move from from, a member of a typed
+// document a patch requires, which a move removes; nil for any other
+// source, and for one the path walk refuses, which applying the move
+// reports.
+func movedMember(schema *PatchSchema, from string) *transferError {
+	member, err := typedMemberAt(schema, from)
+	if err != nil || member == nil {
+		return nil
+	}
+	required := member.requiredRemoval()
+	if required == nil {
+		return nil
+	}
+	transfer := &transferError{ECodePatchValueInvalid, "the source " + required.Error(), required}
+	return transfer
+}
+
 // wireName describes a wire form for messages.
 func wireName(w core.Wire) string {
 	if w == core.WireString {
@@ -696,6 +718,13 @@ func checkItems(ps *PathSchema, op PatchOp, value any, depth int) error {
 		return nil
 	}
 	n := array.Len()
+	err := itemCountFailure(b, n)
+	return err
+}
+
+// itemCountFailure is the failure of n elements outside b's element
+// counts, nil within them.
+func itemCountFailure(b core.Bounds, n int) error {
 	if b.MinItems != nil && n < *b.MinItems {
 		err := constraintFailure(core.ConstraintMinItems, strconv.Itoa(*b.MinItems), "%d elements is fewer than the minimum %d", n, *b.MinItems)
 		return err
@@ -709,18 +738,29 @@ func checkItems(ps *PathSchema, op PatchOp, value any, depth int) error {
 
 // normalizeOpValue is normalizeValue of v, the value of an operation of a
 // write serving operation, once a value an add or a replace writes whole
-// at its field is resolved for operation (resolveDocument).
-func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int, operation writeOperation) (any, error) {
+// at its field is resolved for operation (resolveDocument), with the
+// members the resolution refuses. A document that leaves a member without
+// a value it needs may not normalize, a member of a type that writes no
+// zero value failing to encode: its refusal is those members, beside the
+// value as resolved.
+func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int, operation writeOperation) (any, []*memberError, error) {
 	whole := depth == 1 && (op == PatchOpReplace || op == PatchOpAdd) && ps.Relation == nil
+	var members []*memberError
 	if whole && ps.GoType != nil {
-		resolved, err := resolveDocument(ps.GoType, operation, v)
+		resolved, refused, err := resolveDocument(ps.GoType, operation, v)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		v = resolved
+		v, members = resolved, refused
 	}
 	normalized, err := normalizeValue(ps, op, v, depth)
-	return normalized, err
+	if err != nil && len(members) > 0 {
+		return v, members, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return normalized, members, nil
 }
 
 // normalizeValue validates an operation's value against its path schema

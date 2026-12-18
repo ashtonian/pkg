@@ -66,6 +66,10 @@ type stepFailure struct {
 	code    core.Code
 	cause   error
 	details []core.ErrorOption // core.WithDetail entries
+	// below is the pointer, below the operation's path, of the member of
+	// its value whose constraint the failure is of; empty for the value
+	// itself.
+	below string
 }
 
 // options are the options framing f: at, which places the operation, then
@@ -99,15 +103,17 @@ func newValueChecker(schema *PatchSchema, config *core.ParserConfig) valueChecke
 // operation is allowed on the path, a clear is nullable, the value
 // normalizes (a relation's keys once each, within the limit) with every
 // string in it valid UTF-8 without U+0000 (core.CheckValueText), its
-// validators pass, and an array set whole holds the path's element counts. value is
-// what the operation writes, at a path depth tokens deep. It returns the
-// normalized value and the failures: the first of the first three checks,
-// else every validator's and the count's, in order. The members a merge, or
-// an operation on a member of a typed document (valueChecker.member), would
-// leave as their document's type never writes them (memberError) come
-// before those. The value beside failures that are all findings
-// (stepFailure.finding) is the one the operation would write: an add's or a
-// replace's of such a member as the member's type writes it.
+// validators pass, the members of a typed document it writes hold their
+// constraint tags (memberViolations), and an array set whole holds the
+// path's element counts. value is what the operation writes, at a path
+// depth tokens deep. It returns the normalized value and the failures: the
+// first of the first three checks, else every validator's, the members'
+// and the count's, in order. The members a merge, or a whole write of a
+// typed document or of a member of one (valueChecker.member), would leave
+// as their document's type never writes them or without a value they need
+// (memberError) come before those. The value beside failures that are all
+// findings (stepFailure.finding) is the one the operation would write: an
+// add's or a replace's of such a member as the member's type writes it.
 //
 // merge marks an RFC 7396 member: an object merges into the document rather
 // than replacing it, and a null reports that the field is not nullable
@@ -200,7 +206,9 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 		} else {
 			value, members, err = c.writtenMember(op, value)
 			if err == nil {
-				normalized, err = normalizeOpValue(ps, op, value, depth, operation)
+				var resolved []*memberError
+				normalized, resolved, err = normalizeOpValue(ps, op, value, depth, operation)
+				members = append(members, resolved...)
 			}
 		}
 		for _, member := range members {
@@ -239,6 +247,9 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 		}
 		value = normalized
 		failures = append(failures, validate(ps, checked)...)
+		if op != PatchOpTest {
+			failures = append(failures, c.memberViolations(ps, normalized, depth)...)
+		}
 	}
 	err := checkItems(ps, op, value, depth)
 	if err != nil {
@@ -248,22 +259,62 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 }
 
 // writtenMember is value as an add or a replace of c.member writes it
-// (typedMember.written), with the member that leaves as its document's
-// type never writes it; value itself for any other operation.
+// (typedMember.written), with the members that leaves as its document's
+// type never writes them or without a value they need; value itself for
+// any other operation.
 func (c valueChecker) writtenMember(op PatchOp, value any) (any, []*memberError, error) {
 	writes := op == PatchOpAdd || op == PatchOpReplace
 	if c.member == nil || !writes {
 		return value, nil, nil
 	}
-	written, member, err := c.member.written(op, value)
+	written, members, err := c.member.written(op, value)
+	return written, members, err
+}
+
+// memberViolations are the member constraints value, the normalized value
+// of an operation at a path depth tokens deep, breaks: of the typed
+// document it writes whole or merges into at its field, or of the member
+// of one it writes (typedMember.violations).
+func (c valueChecker) memberViolations(ps *PathSchema, value any, depth int) []stepFailure {
+	if depth == 1 {
+		violations := memberViolations(ps, value)
+		return violations
+	}
+	if c.member == nil {
+		return nil
+	}
+	violations, err := c.member.violations(value)
 	if err != nil {
-		return nil, nil, err
+		failures := invalidValue(err)
+		return failures
 	}
-	if member != nil {
-		members := []*memberError{member}
-		return written, members, nil
+	return violations
+}
+
+// memberViolations are the member constraints value breaks, what a write
+// sets the field ps to whole, or the object it merges into it, which holds
+// the members the merge writes: each member it holds against its
+// constraint tags, at any depth (documentRules.violations).
+func memberViolations(ps *PathSchema, value any) []stepFailure {
+	if ps.GoType == nil || ps.Relation != nil || value == nil {
+		return nil
 	}
-	return written, nil, nil
+	rules, err := rulesOf(ps.GoType)
+	if err != nil {
+		failures := invalidValue(err)
+		return failures
+	}
+	if rules == nil || !rules.constrained {
+		return nil
+	}
+	document, err := checkedDocument(value)
+	if err != nil {
+		failures := invalidValue(err)
+		return failures
+	}
+	var failures []stepFailure
+	rules.violations(document, nil, &failures)
+	return failures
 }
 
 // documentDepth refuses, with E2074, a value whose path holds a document or

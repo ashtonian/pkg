@@ -356,7 +356,7 @@ func writeMember(doc any, op PatchOp, member []string, value any) {
 func (p Precondition) fails(doc any, omits bool) bool {
 	need := p.Member
 	if !p.Exists {
-		need = p.Member[:len(p.Member)-1]
+		need = p.holder()
 	}
 	for _, token := range need {
 		parent, object := doc.(map[string]any)

@@ -13,29 +13,48 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/sqlwrite"
 )
 
-// A Precondition is what one JSON Patch operation on a member of a JSON
-// document column needs of the document as stored for RFC 6902 to apply it:
-// the member itself, for a replace or a remove, or the object it is added
-// to, for an add. BuildPatchSQL settles what the patch's earlier operations
-// decide and leaves the rest to the stored row.
+// A Precondition is what one operation on a JSON document column needs of
+// the document as stored: for RFC 6902 to apply a JSON Patch operation on
+// a member, the member itself, for a replace or a remove, or the object it
+// is added to, for an add; and for a merge patch whose object a whole
+// write of the field refuses (a member it leaves without a value a patch
+// needs, or a member constraint it breaks), a document to merge into,
+// where it would otherwise write that object whole. BuildPatchSQL settles
+// what the patch's earlier operations decide and leaves the rest to the
+// stored row.
 type Precondition struct {
 	// Op is the operation's index in the patch, and Path its path.
 	Op   int
 	Path string
 	// Column holds the document, and Member is the pointer's tokens below
-	// the field the column stores.
+	// the field the column stores: none for a merge's, whose object the
+	// document itself must be.
 	Column string
 	Member []string
 	// Exists is set when the member must exist; otherwise the object it is
 	// added to must.
 	Exists bool
+	// refusal is a merge's error where the column holds no document: why
+	// a whole write of its object is refused.
+	refusal *core.Error
+}
+
+// holder is the pointer's tokens of the object p needs where the member
+// itself need not exist: the member's parent, or the document itself for
+// a merge's.
+func (p Precondition) holder() []string {
+	if len(p.Member) == 0 {
+		return nil
+	}
+	holder := p.Member[:len(p.Member)-1]
+	return holder
 }
 
 // RenderPreconditions renders pre for d. all is true of a row exactly when
 // every precondition holds of its stored documents; firstUnmet is the Op of
 // the first that does not, or NULL when all hold. Both use the same
-// placeholders, which bind binds and returns. A precondition naming no
-// member is an error: BuildPatchSQL makes none.
+// placeholders, which bind binds and returns. A precondition that a member
+// exists naming no member is an error: BuildPatchSQL makes none.
 func RenderPreconditions(dialect filter.Dialect, pre []Precondition, bind func(any) string) (all, firstUnmet string, err error) {
 	if len(pre) == 0 {
 		return "", "", nil
@@ -48,7 +67,7 @@ func RenderPreconditions(dialect filter.Dialect, pre []Precondition, bind func(a
 	var unmet strings.Builder
 	unmet.WriteString("CASE")
 	for i, p := range pre {
-		if len(p.Member) == 0 {
+		if p.Exists && len(p.Member) == 0 {
 			err = fmt.Errorf("patch: precondition of operation %d (%s) names no member of column %s", p.Op, p.Path, p.Column)
 			return "", "", err
 		}
@@ -80,7 +99,7 @@ func (p Precondition) condition(d sqlwrite.Dialect, bind func(any) string) (stri
 		condition, err = d.HasMember(doc, p.Member, bind)
 		return condition, err
 	}
-	condition, err := d.IsObject(doc, p.Member[:len(p.Member)-1], bind)
+	condition, err := d.IsObject(doc, p.holder(), bind)
 	return condition, err
 }
 
@@ -226,8 +245,12 @@ func memberType(t reflect.Type, name string) reflect.Type {
 }
 
 // Err is the error of an operation whose precondition the document does not
-// meet, as the document path reports it: E2077, naming the operation.
+// meet, as the document path reports it: E2077, naming the operation, or
+// for a merge, the refusal of its object written whole.
 func (p Precondition) Err() error {
+	if p.refusal != nil {
+		return p.refusal
+	}
 	msg := fmt.Sprintf("operation %d: %s does not exist", p.Op, p.Path)
 	if !p.Exists {
 		msg = fmt.Sprintf("operation %d: %s has no object to be added to", p.Op, p.Path)

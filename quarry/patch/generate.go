@@ -141,6 +141,15 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, fields schemaF
 			err = fmt.Errorf("field %s: %w", field.GoName(), err)
 			return nil, err
 		}
+		// So are the rules its document's members declare (rulesOf), which
+		// every write of the field reads.
+		if tags.Relation == "" {
+			_, err = rulesOf(field.Type())
+			if err != nil {
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
+			}
+		}
 		fieldName := field.External()
 		if serverField {
 			fieldName, _ = serverFieldName(g, field)

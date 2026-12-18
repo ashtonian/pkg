@@ -98,6 +98,11 @@ type Field struct {
 	// storage tag declares one (databaseEnum); nil otherwise.
 	dbEnum *Enum
 	bounds Bounds
+	// rules are a document member's default, default_on and required tags,
+	// and rulesErr why its rule tags, those or the constraint tags, cannot
+	// be read; both set only by JSONFieldsOf (MemberRules).
+	rules    MemberRules
+	rulesErr error
 	// unwritable is CheckWritable's answer, decided when the walk is built
 	// (shapes.CheckWritable).
 	unwritable error
@@ -141,6 +146,17 @@ func (f *Field) Bounds() Bounds {
 	bounds := f.bounds.Clone()
 	return bounds
 }
+
+// MemberRules returns what the field's default, default_on and required
+// tags declare of it as a typed document's member. JSONFieldsOf reads them;
+// a field of any other walk has none.
+func (f *Field) MemberRules() MemberRules { return f.rules }
+
+// CheckMemberRules returns why JSONFieldsOf could not read the field's rule
+// tags as a document member's: its default, default_on and required tags
+// or its constraint tags. nil when it could, and for a field of any other
+// walk.
+func (f *Field) CheckMemberRules() error { return f.rulesErr }
 
 // Hidden reports a field the field-name tag hides: it has columns, but no
 // name a request can use (relations and server fields name themselves).

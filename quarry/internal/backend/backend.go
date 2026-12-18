@@ -944,11 +944,12 @@ func (r *Resource) CheckUpdate(update *patch.ComposedPatch) error {
 }
 
 // CheckBatchRow refuses a row of an update batch that the batch cannot
-// write as one keyed row: one that changes relations, one that writes a
-// member of a JSON document the stored row must decide (a batch locks and
-// checks its rows by key alone; which operation a row's document fails is
-// a single update's to report), and one that assigns an identity column
-// (CheckUpdate).
+// write as one keyed row: one that changes relations, one whose JSON
+// document the stored row must decide (patch.Precondition: a member write,
+// or a merge whose object a whole write refuses where the column holds no
+// document; a batch locks and checks its rows by key alone, and which
+// operation a row's document fails is a single update's to report), and
+// one that assigns an identity column (CheckUpdate).
 func (r *Resource) CheckBatchRow(key core.Key, update *patch.ComposedPatch) error {
 	relationOps := update.RelationOps()
 	if len(relationOps) != 0 {
@@ -957,7 +958,7 @@ func (r *Resource) CheckBatchRow(key core.Key, update *patch.ComposedPatch) erro
 	}
 	preconditions := update.Preconditions()
 	if len(preconditions) != 0 {
-		refused := core.NewError(patch.ECodeOpNotSQLCompilable, fmt.Sprintf("row %v: a batch update does not compile an operation below a JSON document field that the stored row must decide; update the row with BuildUpdate", key),
+		refused := core.NewError(patch.ECodeOpNotSQLCompilable, fmt.Sprintf("row %v: a batch update does not compile an operation on a JSON document field that the stored row must decide, below the field or a merge whose object a whole write refuses; update the row with BuildUpdate", key),
 			core.WithPath(preconditions[0].Path))
 		return refused
 	}

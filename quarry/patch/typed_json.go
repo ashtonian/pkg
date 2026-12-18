@@ -87,8 +87,8 @@ func membersOf(name, key string, members []*memberError) []*memberError {
 func normalizeMergeValue(ps *PathSchema, op PatchOp, v any) (any, []*memberError, error) {
 	obj, object := v.(map[string]any)
 	if !object || ps.GoType == nil || ps.Relation != nil {
-		mergeValue, err := normalizeOpValue(ps, op, v, 1, operationPatch)
-		return mergeValue, nil, err
+		mergeValue, members, err := normalizeOpValue(ps, op, v, 1, operationPatch)
+		return mergeValue, members, err
 	}
 	err := mergeIntoWrittenText(ps)
 	if err != nil {
@@ -227,17 +227,28 @@ func mergeWritesWhole(ps *PathSchema) bool {
 	return writes
 }
 
-// mergedWhole is merge, the normalized object of a merge patch into the
-// field ps, merged into no document and written whole as its type writes
-// it: what the merge stores where the column holds no object.
-func mergedWhole(ps *PathSchema, merge any) (any, error) {
+// mergedWhole is merge, a merge patch's object into the field ps as sent,
+// merged into no document and written whole as its type writes it, with a
+// patch's defaults: what the merge stores where the column holds no
+// object. The failures are why that whole write is refused: a member it
+// leaves without a value a patch needs (resolveDocument), and a member
+// constraint it breaks (memberViolations).
+func mergedWhole(ps *PathSchema, merge any) (any, []stepFailure, error) {
 	patch, err := documentOf(merge)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	document := jsonmerge.Apply(nil, patch)
-	whole, err := normalizeOpValue(ps, PatchOpReplace, document, 1, operationPatch)
-	return whole, err
+	whole, members, err := normalizeOpValue(ps, PatchOpReplace, document, 1, operationPatch)
+	if err != nil {
+		return nil, nil, err
+	}
+	var failures []stepFailure
+	for _, member := range members {
+		failures = append(failures, invalidValue(member)...)
+	}
+	failures = append(failures, memberViolations(ps, whole)...)
+	return whole, failures, nil
 }
 
 // normalizeTypedMerge preserves the set of supplied members. Full replacement
@@ -246,10 +257,13 @@ func mergedWhole(ps *PathSchema, merge any) (any, error) {
 // Nullable objects and map entries can be absent, so their patch must also be a
 // complete canonical value when applied to an empty object.
 //
-// A merge that could leave members of the document as t never writes them
-// is returned whole, with a failure for each in a fixed order: an object's
-// supplied members by name, then the ones it lacks. An error is of a merge
-// that cannot be carried out, and comes with the members found before it.
+// A member the merge writes whole, a value neither an object nor null, is
+// resolved for a patch first (resolveMergeMembers). A merge that could
+// leave members of the document as t never writes them, or without a value
+// a patch needs, is returned whole, with a failure for each in a fixed
+// order: those of the members it writes whole, then an object's supplied
+// members by name, then the ones it lacks. An error is of a merge that
+// cannot be carried out, and comes with the members found before it.
 func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared bool) (any, []*memberError, error) {
 	for t.Kind() == reflect.Pointer {
 		present = false
@@ -264,7 +278,14 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 		return nil, nil, err
 	}
 
-	var members []*memberError
+	rules, err := rulesOf(t)
+	if err != nil {
+		return nil, nil, err
+	}
+	obj, members, err := resolveMergeMembers(rules, obj)
+	if err != nil {
+		return nil, members, err
+	}
 	out := make(map[string]any, len(obj))
 	kind := t.Kind()
 	switch kind {
@@ -306,21 +327,21 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 	case reflect.Struct:
 		fields, err := mergeStructFields(t)
 		if err != nil {
-			return nil, nil, err
+			return nil, members, err
 		}
 		// Decode once to check the entire input, including unknown nested fields.
 		canonical, err := normalizeMergeReplacement(t, obj, declared)
 		if err != nil {
-			return nil, nil, err
+			return nil, members, err
 		}
 		canonical, err = memberDocument(canonical)
 		if err != nil {
-			return nil, nil, err
+			return nil, members, err
 		}
 		encoded, ok := canonical.(map[string]any)
 		if !ok {
 			err = fmt.Errorf("object merge into %s, which does not encode an object, is not supported; set it whole with JSON Patch add", gowalker.TypeText(t))
-			return nil, nil, err
+			return nil, members, err
 		}
 		// Sorted, as the map branch is: the first failure reported must not
 		// depend on map order.
@@ -333,7 +354,10 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 			}
 			_, emitted := encoded[name]
 			if value == nil {
-				if rewritesRemovedMember(field) {
+				switch {
+				case rules.members[name].rules.Required.Has(core.WritePatch):
+					members = append(members, newMemberError(name, "member %q is required on patch, so a merge cannot delete it", name))
+				case rewritesRemovedMember(field):
 					members = append(members, rewrittenMember(t, name, field))
 				}
 				out[name] = nil
@@ -388,55 +412,154 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 	}
 }
 
+// resolveMergeMembers is obj, a merge patch's object into a document of the
+// rules' type, with each member it writes whole, a value neither an object,
+// which merges, nor null, which deletes, resolved as a patch resolves the
+// value of a member it writes (typedMember.resolve), and the members that
+// leaves without a value a patch needs, by their pointers below obj. obj is
+// not changed.
+func resolveMergeMembers(rules *documentRules, obj map[string]any) (map[string]any, []*memberError, error) {
+	if rules == nil || (rules.kind != reflect.Struct && rules.kind != reflect.Map) {
+		return obj, nil, nil
+	}
+	r := newDocumentResolver(operationPatch)
+	out := obj
+	changed := false
+	for _, name := range slices.Sorted(maps.Keys(obj)) {
+		value := obj[name]
+		_, object := value.(map[string]any)
+		null := jsonNil(reflect.ValueOf(value))
+		if object || null {
+			continue
+		}
+		var resolved any
+		var valueChanged bool
+		var err error
+		at := []string{name}
+		if rules.kind == reflect.Map {
+			resolved, valueChanged, err = r.entry(rules, value, 1, at)
+		} else {
+			member, named := rules.members[name]
+			if !named {
+				// The merge refuses a member no field takes.
+				continue
+			}
+			resolved, _, valueChanged, err = r.member(member, value, 1, at)
+		}
+		if err != nil {
+			err = fmt.Errorf("member %q: %w", name, err)
+			return nil, r.failures, err
+		}
+		if !valueChanged {
+			continue
+		}
+		if !changed {
+			out = maps.Clone(obj)
+			changed = true
+		}
+		out[name] = resolved
+	}
+	return out, r.failures, nil
+}
+
 // resolveDocument is v, the value a write serving operation sets a field of
 // type t to whole, resolved to t's members: the one place a whole write
 // decides what its document leaves out. A struct member the document
-// leaves out, or sends as a null its type holds none of, has no value, and
-// the decode gives it its zero value. A map entry, or a list element within
-// the document, sent as such a null takes its element's zero value, a
-// struct's as an object that names no member. v is not changed: a document
-// this resolves is a copy.
-func resolveDocument(t reflect.Type, operation writeOperation, v any) (any, error) {
-	r := documentResolver{onPath: map[uintptr]bool{}}
-	resolved, _, err := r.value(t, v, 0)
-	return resolved, err
+// leaves out, or sends as a null its type holds none of, has no value: it
+// takes its default for operation, else is refused where operation
+// requires it, else takes its zero value, which the decode gives it, but
+// for a struct held by value whose members' rules fill it, written as an
+// object that names no member (documentResolver.missing). A map entry, or
+// a list element within the document, sent as such a null takes its
+// element's zero value, a struct's as an object that names no member. The
+// members refused come back as memberErrors, by their pointers below the
+// field. v is not changed: a document this resolves is a copy.
+func resolveDocument(t reflect.Type, operation writeOperation, v any) (any, []*memberError, error) {
+	rules, err := rulesOf(t)
+	if err != nil {
+		return nil, nil, err
+	}
+	r := newDocumentResolver(operation)
+	resolved, _, err := r.value(rules, v, 0, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	return resolved, r.failures, nil
 }
 
 // documentResolver resolves a decoded document written whole as a value of
-// a Go type (resolveDocument). A type that decodes itself (core.CustomJSON)
-// owns what it reads, an interface or json.RawMessage holds any document,
-// and a Go value that is no decoded document is its type's already. onPath
-// holds the objects and lists being resolved: a Go value that holds itself
-// is left at the cycle, which encoding it then refuses.
+// a Go type, for the write it serves (resolveDocument), by the type's rules
+// (rulesOf). A type that decodes itself (core.CustomJSON) owns what it
+// reads, an interface or json.RawMessage holds any document, and a Go
+// value that is no decoded document is its type's already. onPath holds
+// the objects and lists being resolved: a Go value that holds itself is
+// left at the cycle, which encoding it then refuses. failures are the
+// members left without a value they need, in the order found. root names
+// the value resolved where it is itself a member (typedMember.resolve).
 type documentResolver struct {
-	onPath map[uintptr]bool
+	operation writeOperation
+	onPath    map[uintptr]bool
+	failures  []*memberError
+	root      string
 }
 
-// value is v, a value of t depth levels below its field, resolved, and
-// whether resolving changed it.
-func (r documentResolver) value(t reflect.Type, v any, depth int) (any, bool, error) {
-	if depth > maxDocumentDepth {
-		// Nothing decodes deeper; the decode refuses what nests further.
-		return v, false, nil
+func newDocumentResolver(operation writeOperation) *documentResolver {
+	r := &documentResolver{operation: operation, onPath: map[uintptr]bool{}}
+	return r
+}
+
+// fail records the member at at, the pointer's tokens below the value
+// resolved, as left without a value it needs, for reason.
+func (r *documentResolver) fail(at []string, format string, args ...any) {
+	failure := &memberError{below: core.FormatPointer(at...), reason: r.phrase(at) + " " + fmt.Sprintf(format, args...)}
+	r.failures = append(r.failures, failure)
+}
+
+// phrase names the member at at in a message: by its name, and by its
+// pointer below the value resolved where it is nested deeper; the value
+// itself by its root name.
+func (r *documentResolver) phrase(at []string) string {
+	if len(at) == 0 {
+		root := fmt.Sprintf("member %q", r.root)
+		return root
 	}
-	t = derefType(t)
-	if untypedDocument(t) || core.CustomJSON(t) {
+	name := fmt.Sprintf("member %q", at[len(at)-1])
+	if len(at) == 1 {
+		return name
+	}
+	phrase := name + " at " + core.FormatPointer(at...)
+	return phrase
+}
+
+// value is v, a value of the rules' type depth levels below its field, at
+// at, resolved, and whether resolving changed it.
+func (r *documentResolver) value(rules *documentRules, v any, depth int, at []string) (any, bool, error) {
+	if depth > maxDocumentDepth || rules == nil {
+		// Nothing decodes deeper; the decode refuses what nests further.
 		return v, false, nil
 	}
 	switch value := v.(type) {
 	case map[string]any:
-		resolved, changed, err := r.object(t, value, depth)
-		return resolved, changed, err
+		switch rules.kind {
+		case reflect.Struct:
+			resolved, changed, err := r.object(rules, value, depth, at)
+			return resolved, changed, err
+		case reflect.Map:
+			resolved, changed, err := r.entries(rules, value, depth, at)
+			return resolved, changed, err
+		}
 	case []any:
-		resolved, changed, err := r.list(t, value, depth)
-		return resolved, changed, err
+		if rules.kind == reflect.Slice || rules.kind == reflect.Array {
+			resolved, changed, err := r.list(rules, value, depth, at)
+			return resolved, changed, err
+		}
 	}
 	return v, false, nil
 }
 
 // enter marks container, a map or a slice that holds something, as being
 // resolved, and reports false where it already is: a cycle.
-func (r documentResolver) enter(container reflect.Value) (uintptr, bool) {
+func (r *documentResolver) enter(container reflect.Value) (uintptr, bool) {
 	at := container.Pointer()
 	if r.onPath[at] {
 		return at, false
@@ -445,70 +568,142 @@ func (r documentResolver) enter(container reflect.Value) (uintptr, bool) {
 	return at, true
 }
 
-// object is obj, an object decoding into t, resolved: a struct, whose
-// members encoding/json matches by name, exactly or else in any case, or a
-// map, whose members are its entries.
-func (r documentResolver) object(t reflect.Type, obj map[string]any, depth int) (map[string]any, bool, error) {
-	kind := t.Kind()
-	if len(obj) == 0 || (kind != reflect.Struct && kind != reflect.Map) {
-		return obj, false, nil
-	}
-	at, entered := r.enter(reflect.ValueOf(obj))
-	if !entered {
-		return obj, false, nil
-	}
-	defer delete(r.onPath, at)
-	var fields map[string]*core.Field
-	if kind == reflect.Struct {
-		var err error
-		fields, err = mergeStructFields(t)
-		if err != nil {
-			return nil, false, err
+// object is obj, an object decoding into a struct of the rules, resolved:
+// each member it sends, which encoding/json matches by name, exactly or
+// else in any case, then each it leaves without a value (missing).
+func (r *documentResolver) object(rules *documentRules, obj map[string]any, depth int, at []string) (map[string]any, bool, error) {
+	if len(obj) > 0 {
+		key, entered := r.enter(reflect.ValueOf(obj))
+		if !entered {
+			return obj, false, nil
 		}
+		defer delete(r.onPath, key)
 	}
 	out := obj
 	changed := false
-	for _, name := range slices.Sorted(maps.Keys(obj)) {
-		member := obj[name]
-		var memberType reflect.Type
-		switch kind {
-		case reflect.Struct:
-			field := decodedField(fields, name)
-			if field == nil {
-				// The decode refuses a member no field takes.
-				continue
-			}
-			memberType = field.Type()
-		default:
-			memberType = t.Elem()
+	set := func(name string, value any) {
+		if !changed {
+			out = maps.Clone(obj)
+			changed = true
 		}
-		null := jsonNil(reflect.ValueOf(member))
-		var resolved any
-		var memberChanged bool
-		var err error
-		switch {
-		case null && holdsJSONNull(memberType):
+		out[name] = value
+	}
+	var given map[string]bool
+	if rules.fills {
+		given = make(map[string]bool, len(obj))
+	}
+	for _, name := range slices.Sorted(maps.Keys(obj)) {
+		member := rules.decoded(name)
+		if member == nil {
+			// The decode refuses a member no field takes.
 			continue
-		case null && kind == reflect.Struct:
-			// A null the member holds none of is no value: the member is
-			// resolved as one the document leaves out.
+		}
+		if given != nil {
+			given[member.name] = true
+		}
+		resolved, present, memberChanged, err := r.member(member, obj[name], depth+1, append(slices.Clip(at), member.name))
+		if err != nil {
+			err = fmt.Errorf("member %q: %w", name, err)
+			return nil, false, err
+		}
+		switch {
+		case !present:
 			if !changed {
 				out = maps.Clone(obj)
 				changed = true
 			}
 			delete(out, name)
-			continue
-		case null:
-			resolved, err = r.zero(memberType, depth+1)
-			memberChanged = true
-		default:
-			resolved, memberChanged, err = r.value(memberType, member, depth+1)
+		case memberChanged:
+			set(name, resolved)
 		}
+	}
+	if given == nil {
+		return out, changed, nil
+	}
+	for _, member := range rules.ordered {
+		if given[member.name] {
+			continue
+		}
+		resolved, present, err := r.missing(member, depth+1, append(slices.Clip(at), member.name))
+		if err != nil {
+			err = fmt.Errorf("member %q: %w", member.name, err)
+			return nil, false, err
+		}
+		if present {
+			set(member.name, resolved)
+		}
+	}
+	return out, changed, nil
+}
+
+// member is v, the value an object sends for struct member m at at,
+// resolved, whether m has a value, and whether resolving changed v. A null
+// m holds none of is no value (missing); one it holds is its value, but
+// where a patch requires m, which a patch can neither remove nor set to
+// null.
+func (r *documentResolver) member(m *memberRule, v any, depth int, at []string) (any, bool, bool, error) {
+	null := jsonNil(reflect.ValueOf(v))
+	switch {
+	case null && holdsJSONNull(m.t):
+		if r.operation == operationPatch && m.rules.Required.Has(core.WritePatch) {
+			r.fail(at, "is required on patch, so it cannot be null")
+		}
+		return v, true, false, nil
+	case null:
+		resolved, present, err := r.missing(m, depth, at)
+		return resolved, present, true, err
+	}
+	resolved, changed, err := r.value(m.doc, v, depth, at)
+	return resolved, true, changed, err
+}
+
+// missing is the value of struct member m at at where a whole write gives
+// it none, and whether it has one: its default for the write, which is
+// resolved as any value; else none, refused where the write requires m or
+// its type writes no zero value (memberRule.unwritten); else, for a struct
+// held by value whose members' rules fill it, an object that names no
+// member, resolved as any other; else none, so that the decode gives it
+// its zero value.
+func (r *documentResolver) missing(m *memberRule, depth int, at []string) (any, bool, error) {
+	switch {
+	case m.rules.DefaultOn.Has(r.operation):
+		value, _ := copyDocument(m.defaultValue, 0)
+		resolved, _, err := r.value(m.doc, value, depth, at)
+		return resolved, true, err
+	case m.rules.Required.Has(r.operation):
+		r.fail(at, "is required on %s", r.operation)
+		return nil, false, nil
+	case m.unwritten:
+		r.fail(at, "needs a value: %s has no zero value a document holds", gowalker.TypeText(m.t))
+		return nil, false, nil
+	case m.opens && m.doc != nil && m.doc.fills:
+		resolved, _, err := r.object(m.doc, map[string]any{}, depth, at)
+		return resolved, true, err
+	}
+	return nil, false, nil
+}
+
+// entries is obj, an object decoding into a map of the rules, resolved: a
+// null entry its value type holds none of takes the value type's zero
+// value (zero).
+func (r *documentResolver) entries(rules *documentRules, obj map[string]any, depth int, at []string) (map[string]any, bool, error) {
+	if len(obj) == 0 {
+		return obj, false, nil
+	}
+	key, entered := r.enter(reflect.ValueOf(obj))
+	if !entered {
+		return obj, false, nil
+	}
+	defer delete(r.onPath, key)
+	out := obj
+	changed := false
+	for _, name := range slices.Sorted(maps.Keys(obj)) {
+		resolved, entryChanged, err := r.entry(rules, obj[name], depth+1, append(slices.Clip(at), name))
 		if err != nil {
 			err = fmt.Errorf("member %q: %w", name, err)
 			return nil, false, err
 		}
-		if !memberChanged {
+		if !entryChanged {
 			continue
 		}
 		if !changed {
@@ -520,38 +715,43 @@ func (r documentResolver) object(t reflect.Type, obj map[string]any, depth int) 
 	return out, changed, nil
 }
 
-// list is items, a list decoding into t, resolved. A list written at its
-// field (depth 0) keeps its elements to normalizeValue, which refuses a
-// null its element type holds none of; within a document such a null is
-// the element's zero value.
-func (r documentResolver) list(t reflect.Type, items []any, depth int) ([]any, bool, error) {
-	kind := t.Kind()
-	list := (kind == reflect.Slice || kind == reflect.Array) && t.Elem().Kind() != reflect.Uint8
-	if len(items) == 0 || !list {
+// entry is v, an entry of a map, or an element of a list within a
+// document, of the rules, resolved, and whether resolving changed it: a
+// null the rules' element type holds none of is its zero value.
+func (r *documentResolver) entry(rules *documentRules, v any, depth int, at []string) (any, bool, error) {
+	null := jsonNil(reflect.ValueOf(v))
+	switch {
+	case null && holdsJSONNull(rules.elemType):
+		return v, false, nil
+	case null:
+		resolved, err := r.zero(rules.elemType, rules.elem, depth, at)
+		return resolved, true, err
+	}
+	resolved, changed, err := r.value(rules.elem, v, depth, at)
+	return resolved, changed, err
+}
+
+// list is items, a list decoding into a slice or an array of the rules,
+// resolved. A list written at its field (depth 0) keeps its elements to
+// normalizeValue, which refuses a null its element type holds none of;
+// within a document such a null is the element's zero value.
+func (r *documentResolver) list(rules *documentRules, items []any, depth int, at []string) ([]any, bool, error) {
+	if len(items) == 0 {
 		return items, false, nil
 	}
-	at, entered := r.enter(reflect.ValueOf(items))
+	key, entered := r.enter(reflect.ValueOf(items))
 	if !entered {
 		return items, false, nil
 	}
-	defer delete(r.onPath, at)
-	elem := t.Elem()
+	defer delete(r.onPath, key)
 	out := items
 	changed := false
 	for i, item := range items {
 		null := jsonNil(reflect.ValueOf(item))
-		var resolved any
-		var itemChanged bool
-		var err error
-		switch {
-		case null && (depth == 0 || holdsJSONNull(elem)):
+		if depth == 0 && null {
 			continue
-		case null:
-			resolved, err = r.zero(elem, depth+1)
-			itemChanged = true
-		default:
-			resolved, itemChanged, err = r.value(elem, item, depth+1)
 		}
+		resolved, itemChanged, err := r.entry(rules, item, depth+1, append(slices.Clip(at), strconv.Itoa(i)))
 		if err != nil {
 			err = fmt.Errorf("element %d: %w", i, err)
 			return nil, false, err
@@ -568,14 +768,14 @@ func (r documentResolver) list(t reflect.Type, items []any, depth int) ([]any, b
 	return out, changed, nil
 }
 
-// zero is the document of t's zero value, which a map entry or a list
-// element within a document takes for a null t holds none of: for a struct
-// encoding/json decodes, an object that names no member, resolved as any
-// other; for any other type, its own JSON of its zero value.
-func (r documentResolver) zero(t reflect.Type, depth int) (any, error) {
+// zero is the document of t's zero value, of rules, which a map entry or a
+// list element within a document takes for a null t holds none of: for a
+// struct encoding/json decodes, an object that names no member, resolved
+// as any other; for any other type, its own JSON of its zero value.
+func (r *documentResolver) zero(t reflect.Type, rules *documentRules, depth int, at []string) (any, error) {
 	kind := t.Kind()
-	if kind == reflect.Struct && !core.CustomJSON(t) {
-		empty, _, err := r.object(t, map[string]any{}, depth)
+	if rules != nil && rules.kind == reflect.Struct && kind == reflect.Struct {
+		empty, _, err := r.object(rules, map[string]any{}, depth, at)
 		return empty, err
 	}
 	data, err := json.Marshal(reflect.Zero(t).Interface())
@@ -588,23 +788,6 @@ func (r documentResolver) zero(t reflect.Type, depth int) (any, error) {
 		return nil, err
 	}
 	return document, nil
-}
-
-// decodedField is the field of fields, by its JSON name, that encoding/json
-// decodes member name into: the one named name, else one named name in
-// another case. nil for none.
-func decodedField(fields map[string]*core.Field, name string) *core.Field {
-	field, exact := fields[name]
-	if exact {
-		return field
-	}
-	for _, candidate := range slices.Sorted(maps.Keys(fields)) {
-		if strings.EqualFold(candidate, name) {
-			folded := fields[candidate]
-			return folded
-		}
-	}
-	return nil
 }
 
 // untypedDocument reports a type that holds any JSON document: an interface,
@@ -672,6 +855,9 @@ type typedMember struct {
 	holder     *core.Field
 	holderPath []string
 	declared   bool
+	// rule is field's rule in parent (memberRule), nil in a map or a list,
+	// and holderRule holder's, nil without one.
+	rule, holderRule *memberRule
 }
 
 // typedMemberAt is the member path names below a field whose Go type
@@ -697,6 +883,7 @@ func typedMemberAt(schema *PatchSchema, path string) (*typedMember, error) {
 	t := column.GoType
 	var holder *core.Field
 	var holderPath []string
+	var holderRule *memberRule
 	for i, token := range tokens[1:] {
 		for t != nil && t.Kind() == reflect.Pointer {
 			t = t.Elem()
@@ -706,6 +893,7 @@ func typedMemberAt(schema *PatchSchema, path string) (*typedMember, error) {
 		}
 		parent := t
 		var field *core.Field
+		var rule *memberRule
 		switch {
 		case t.Kind() == reflect.Map:
 			err = checkMapKey(t, token)
@@ -717,6 +905,10 @@ func typedMemberAt(schema *PatchSchema, path string) (*typedMember, error) {
 			field = jsonMember(t, token)
 			if field == nil {
 				err = fmt.Errorf("%s has no member %q", gowalker.TypeText(t), token)
+				return nil, err
+			}
+			rule, err = memberRuleOf(t, token)
+			if err != nil {
 				return nil, err
 			}
 			t = field.Type()
@@ -731,10 +923,10 @@ func typedMemberAt(schema *PatchSchema, path string) (*typedMember, error) {
 		}
 		last := i == len(tokens)-2
 		if last {
-			member := &typedMember{parent: parent, name: token, t: t, field: field, holder: holder, holderPath: holderPath, declared: column.SQLType.IsJSON()}
+			member := &typedMember{parent: parent, name: token, t: t, field: field, holder: holder, holderPath: holderPath, declared: column.SQLType.IsJSON(), rule: rule, holderRule: holderRule}
 			return member, nil
 		}
-		holder, holderPath = field, slices.Clip(tokens[1:i+2])
+		holder, holderPath, holderRule = field, slices.Clip(tokens[1:i+2]), rule
 	}
 	return nil, nil
 }
@@ -757,73 +949,84 @@ func checkMapKey(t reflect.Type, token string) error {
 
 // written is value, which an add or a replace writes whole as m, as m's
 // type writes it there, the way a whole write of the field writes it
-// (typedMember.write). The memberError is of an operation whose document
-// m's type writes by no value: one m's type leaves out once written, and an
-// add to a fixed-size array, which changes how many elements it holds. The
-// value it comes with is the one sent.
-func (m *typedMember) written(op PatchOp, value any) (any, *memberError, error) {
+// (typedMember.write). The memberErrors are of an operation whose document
+// m's type writes by no value: one m's type leaves out once written, an add
+// to a fixed-size array, which changes how many elements it holds, and one
+// that leaves a member, m or one within it, without a value it needs
+// (resolveDocument). The value they come with is the one sent, or for the
+// last, the one written.
+func (m *typedMember) written(op PatchOp, value any) (any, []*memberError, error) {
 	parentKind := m.parent.Kind()
 	if op == PatchOpAdd && parentKind == reflect.Array {
-		resized := m.resized()
+		resized := []*memberError{m.resized()}
 		return value, resized, nil
 	}
-	written, present, err := m.write(value)
+	written, present, members, err := m.write(value)
 	if err != nil {
-		return nil, nil, err
+		return nil, members, err
 	}
-	if !present {
-		omitted := &memberError{reason: fmt.Sprintf("%s leaves out %s when it is empty; remove it instead", gowalker.TypeText(m.parent), slotName(m.parent, m.name))}
+	if !present && len(members) == 0 {
+		omitted := []*memberError{{reason: fmt.Sprintf("%s leaves out %s when it is empty; remove it instead", gowalker.TypeText(m.parent), slotName(m.parent, m.name))}}
 		return value, omitted, nil
 	}
-	return written, nil, nil
+	return written, members, nil
 }
 
-// write is value as m's type writes it, and false where the type leaves m
-// out. The value is resolved as a whole write of m's parent resolves its
-// member (typedMember.resolve), so a null that m, or a member, entry or
-// element within it, holds none of is no value, then decoded as m, which
-// refuses a value that does not fit it, and encoded again: a part of an
-// object is filled with its members' zero values, and a number has its
-// type's one spelling.
-func (m *typedMember) write(value any) (any, bool, error) {
-	member, present, err := m.resolve(value)
+// write is value as m's type writes it, false where the type leaves m out,
+// and the members left without a value they need. The value is resolved
+// as a whole write of m's parent resolves its member (typedMember.resolve),
+// so a null that m, or a member, entry or element within it, holds none of
+// is no value, then decoded as m, which refuses a value that does not fit
+// it, and encoded again: a part of an object is filled with its members'
+// defaults or zero values, and a number has its type's one spelling.
+func (m *typedMember) write(value any) (any, bool, []*memberError, error) {
+	member, present, members, err := m.resolve(value)
 	if err != nil {
-		return nil, false, err
+		return nil, false, members, err
+	}
+	if len(members) > 0 {
+		// Refused for what it leaves out, which may not encode: a member of
+		// a type that writes no zero value.
+		return member, true, members, nil
 	}
 	if present {
 		err = checkMemberFits(m.parent, m.name, member)
 		if err != nil {
-			return nil, false, err
+			return nil, false, members, err
 		}
 	}
 	written, present, err := writtenMember(m.t, m.options(), member, present, m.declared)
 	if err != nil {
 		err = fmt.Errorf("member %q: %w", m.name, err)
-		return nil, false, err
+		return nil, false, members, err
 	}
-	return written, present, nil
+	return written, present, members, nil
 }
 
 // resolve is value, which an add or a replace writes as m, resolved as a
-// whole write resolves its document (resolveDocument), within an object of
-// m's parent that holds m alone: a null m holds none of is no value, false,
-// as a struct member's is, or its zero value, as a map entry's is, and the
-// document within it is resolved as any other. An element of a list within
-// a document resolves as a map's entry does.
-func (m *typedMember) resolve(value any) (any, bool, error) {
-	parent := m.parent
-	kind := parent.Kind()
-	if kind == reflect.Slice || kind == reflect.Array {
-		parent = reflect.MapOf(reflect.TypeFor[string](), parent.Elem())
+// whole write resolves its document (resolveDocument) for a patch, as m
+// alone: a null m holds none of is no value, false, as a struct member's
+// is, which takes its patch default, or else its zero value, as a map
+// entry's or a list element's does, and the document within it is
+// resolved as any other. The memberErrors are of m, or of a member within
+// it, left without a value a patch needs: required on patch, or of a type
+// that writes no zero value.
+func (m *typedMember) resolve(value any) (any, bool, []*memberError, error) {
+	r := newDocumentResolver(operationPatch)
+	r.root = m.name
+	if m.rule != nil {
+		member, present, _, err := r.member(m.rule, value, 1, nil)
+		return member, present, r.failures, err
 	}
-	document := map[string]any{m.name: value}
-	resolved, err := resolveDocument(parent, operationPatch, document)
+	rules, err := rulesOf(m.parent)
 	if err != nil {
-		return nil, false, err
+		return nil, false, nil, err
 	}
-	object, _ := resolved.(map[string]any)
-	member, present := object[m.name]
-	return member, present, nil
+	if rules == nil {
+		return value, true, nil, nil
+	}
+	member, _, err := r.entry(rules, value, 1, nil)
+	return member, true, r.failures, err
 }
 
 // options are the tag options encoding/json writes m by: its struct
@@ -836,15 +1039,19 @@ func (m *typedMember) options() string {
 	return options
 }
 
-// removal is the memberError of a remove of m that leaves a document m's
-// type writes by no value, nil for one that leaves one it writes: the
-// remove of a struct member the type writes again (rewritesRemovedMember),
-// and of a fixed-size array's element. A remove that empties a map or a
-// list the type leaves out when it is empty leaves a document it writes,
-// since the update drops the member (emptiable).
+// removal is the memberError of a remove of m that a patch may not make or
+// that leaves a document m's type writes by no value, nil for one that
+// leaves one it writes: the remove of a member a patch requires
+// (requiredRemoval), of a struct member the type writes again
+// (rewritesRemovedMember), and of a fixed-size array's element. A remove
+// that empties a map or a list the type leaves out when it is empty leaves
+// a document it writes, since the update drops the member (emptiable).
 func (m *typedMember) removal() *memberError {
 	parentKind := m.parent.Kind()
+	required := m.requiredRemoval()
 	switch {
+	case required != nil:
+		return required
 	case m.field != nil && rewritesRemovedMember(m.field):
 		removed := &memberError{reason: fmt.Sprintf("removing member %q: %s writes it again as its zero value; replace it instead", m.name, gowalker.TypeText(m.parent))}
 		return removed
@@ -853,6 +1060,17 @@ func (m *typedMember) removal() *memberError {
 		return resized
 	}
 	return nil
+}
+
+// requiredRemoval is the memberError of an operation that removes m, a
+// member a patch requires, which a patch can neither remove nor set to
+// null; nil for any other member.
+func (m *typedMember) requiredRemoval() *memberError {
+	if m.rule == nil || !m.rule.rules.Required.Has(core.WritePatch) {
+		return nil
+	}
+	required := &memberError{reason: fmt.Sprintf("member %q is required on patch, so it cannot be removed", m.name)}
+	return required
 }
 
 // emptiable is what a remove of m may leave empty of the members a type
