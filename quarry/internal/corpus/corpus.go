@@ -210,6 +210,7 @@ func sqlCases() []sqlCase {
 		{name: "TypedWrites_RefuseNullForANonNullableDocument", covers: []Capability{Creates, Replaces, MergePatch}, run: typedWritesRefuseNullForANonNullableDocument},
 		{name: "TypedMembers_WriteTheMemberWhole", covers: []Capability{DocumentMembers, Findings}, run: typedMembersWriteTheMemberWhole},
 		{name: "TypedMembers_DropAMemberARemoveEmpties", covers: []Capability{DocumentMembers, MergePatch, Findings}, run: typedMembersDropAMemberARemoveEmpties},
+		{name: "TypedMembers_MoveHoldsItsSourceAsARemove", covers: []Capability{DocumentMembers, Findings, patchOp(patch.PatchOpMove)}, run: typedMembersMoveHoldsItsSourceAsARemove},
 		{name: "TypedMembers_SpellNumbersAsTheTypeDoes", covers: []Capability{DocumentMembers}, run: typedMembersSpellNumbersAsTheTypeDoes},
 		{name: "TypedMembers_FoldNamesInAValue", covers: []Capability{DocumentMembers}, run: typedMembersFoldNamesInAValue},
 		{name: "TypedMembers_NameARemedyThatWorks", covers: []Capability{DocumentMembers, MergePatch}, run: typedMembersNameARemedyThatWorks},

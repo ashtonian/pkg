@@ -494,8 +494,10 @@ type PatchOperation struct {
 	// parent of an entry a remove takes out, and a map whose merge only
 	// deletes keys. An update drops each one it leaves empty, after the
 	// field's last operation, so the document is one its type writes
-	// (dropEmptied).
-	emptiable [][]string
+	// (dropEmptied). fromEmptiable are those of a move's source field, which
+	// the move removes its source from.
+	emptiable     [][]string
+	fromEmptiable [][]string
 }
 
 // appends reports whether op appends one element to a native array: an

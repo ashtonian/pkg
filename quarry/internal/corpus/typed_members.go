@@ -21,10 +21,11 @@ import (
 // replace is a whole write of the member it names, and an operation whose
 // document the type writes by no value is refused.
 
-// memberPaths makes the members of v's document patchable by JSON Patch.
-func memberPaths() quarry.Option {
+// memberPaths makes the members of v's document patchable by JSON Patch:
+// add, replace and remove, and the operations more names.
+func memberPaths(more ...patch.PatchOp) quarry.Option {
 	option := quarry.CustomizeSchemas(func(s quarry.Schemas) error {
-		ops := []patch.PatchOp{patch.PatchOpAdd, patch.PatchOpReplace, patch.PatchOpRemove}
+		ops := append([]patch.PatchOp{patch.PatchOpAdd, patch.PatchOpReplace, patch.PatchOpRemove}, more...)
 		err := s.Patch.AddPath("/v/**", &patch.PathSchema{AllowedOps: ops, DataType: core.FieldTypeAny, SQLColumn: "v"})
 		return err
 	})
@@ -348,6 +349,74 @@ func typedMembersDropAMemberARemoveEmpties(t *testing.T, engine Engine) {
 			require.NoError(t, err)
 			assert.Equal(t, stored.Item, applied, "it reads back as ApplyValidatedPatch leaves it")
 		})
+	})
+}
+
+// ruleMoved holds a fixed-size array beside the members ruleEmptied holds
+// and one a patch requires.
+type ruleMoved struct {
+	ruleEmptied
+	Pair [2]string `json:"pair"`
+	Ref  *string   `json:"ref" required:"patch"`
+}
+
+// typedMembersMoveHoldsItsSourceAsARemove holds a JSON Patch move from a
+// member of a typed document to what a remove of that member is held to,
+// since the move removes it: a member the type writes again, a member a
+// patch requires and a fixed-size array's element are refused, as a
+// finding with the source under WithPatchFindings, and nothing is written.
+// A move of the last entry of a map or a list the type leaves out when it
+// is empty drops the map or the list, so the row ApplyValidatedPatch
+// leaves, which alone applies a move, reads back as it is stored; one that
+// leaves an entry keeps it.
+func typedMembersMoveHoldsItsSourceAsARemove(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		document := column[map[string]any]("v")
+		seed := `{"name":"n","meta":{"a":"1"},"tags":["x"],"kept":{"k":"v"},"zeroed":{"z":"0"},"inner":{"meta":{"a":"1"}},"sites":{"hq":{"meta":{"a":"1"}}},"pair":["p","q"],"ref":"r"}`
+		moves := []patch.PatchOp{patch.PatchOpMove}
+		refused := ruleTable{name: "tm_moved_refused", column: document, opts: []quarry.Option{memberPaths(moves...)}, seed: seed}
+		checkMemberRefusals[ruleMoved](t, b, refused, []memberRefusal{
+			{"a member the type writes again", `[{"op":"move","from":"/v/name","path":"/v/kept/n"}]`, "/v/name"},
+			{"a member a patch requires", `[{"op":"move","from":"/v/ref","path":"/v/kept/r"}]`, "/v/ref"},
+			{"a fixed-size array's element", `[{"op":"move","from":"/v/pair/0","path":"/v/kept/p"}]`, "/v/pair"},
+		})
+
+		table := ruleTable{name: "tm_moved", column: document, opts: []quarry.Option{memberPaths(moves...)}, seed: seed}
+		r, db := ruleRows[ruleMoved](t, b, table)
+		w := ruleWriter[ruleMoved]{b: b, db: db, r: r, table: table}
+		for _, tt := range []struct{ name, operations, whole string }{
+			{"the last key", `[{"op":"move","from":"/v/meta/a","path":"/v/kept/a"}]`,
+				withMember(t, withoutMember(t, seed, "meta"), "/kept", `{"k":"v","a":"1"}`)},
+			{"the last element of a list", `[{"op":"move","from":"/v/tags/0","path":"/v/kept/t"}]`,
+				withMember(t, withoutMember(t, seed, "tags"), "/kept", `{"k":"v","t":"x"}`)},
+			{"the last key of a map within a map's entry", `[{"op":"move","from":"/v/sites/hq/meta/a","path":"/v/kept/a"}]`,
+				withMember(t, withMember(t, seed, "/sites/hq", `{}`), "/kept", `{"k":"v","a":"1"}`)},
+			{"the last key into its own map", `[{"op":"move","from":"/v/meta/a","path":"/v/meta/b"}]`,
+				withMember(t, seed, "/meta", `{"b":"1"}`)},
+			{"the last key of a map the type writes as {}", `[{"op":"move","from":"/v/kept/k","path":"/v/meta/k"}]`,
+				withMember(t, withMember(t, seed, "/kept", `{}`), "/meta", `{"a":"1","k":"v"}`)},
+		} {
+			t.Run(tt.name, func(t *testing.T) {
+				w.reset(t, true)
+				row, err := r.Get(t.Context(), nil, quarry.Key{"a"}, quarry.Scope{})
+				require.NoError(t, err)
+				judged, err := w.parse(tt.operations, quarry.WithPatchFindings())
+				require.NoError(t, err)
+				assert.Empty(t, judged.Findings())
+				parsed, err := w.parse(tt.operations)
+				require.NoError(t, err)
+				applied, err := r.ApplyValidatedPatch(parsed, row.Item)
+				require.NoError(t, err)
+				assert.Equal(t, w.decoded(t, tt.whole).V, applied.V)
+				replace, err := r.ServerReplace(applied)
+				require.NoError(t, err)
+				_, err = r.Replace(t.Context(), replace, quarry.Key{"a"}, quarry.Scope{})
+				require.NoError(t, err)
+				stored, err := r.Get(t.Context(), nil, quarry.Key{"a"}, quarry.Scope{})
+				require.NoError(t, err)
+				assert.Equal(t, stored.Item, applied, "it reads back as ApplyValidatedPatch leaves it")
+			})
+		}
 	})
 }
 

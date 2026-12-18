@@ -731,6 +731,22 @@ func sharesMemory(t reflect.Type) bool {
 	return false
 }
 
+// dropEmptiedAt drops from doc, the target's document form, each of the
+// members emptiable names below the field path names that holds an empty
+// object or an empty array (dropEmptied).
+func dropEmptiedAt(doc map[string]any, path string, emptiable [][]string) error {
+	if len(emptiable) == 0 {
+		return nil
+	}
+	tokens, err := core.ParsePointer(path)
+	if err != nil {
+		err = fmt.Errorf("patch: path %q: %w", path, err)
+		return err
+	}
+	dropEmptied(doc[tokens[0]], emptiable)
+	return nil
+}
+
 // applyDocument applies a patch through the target's document form: read
 // the fields the operations name as JSON (document), apply each run of
 // RFC 6902 operations with json-patch and each RFC 7396 merge object with
@@ -835,15 +851,14 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 	// when they are empty is dropped after its last operation, as the
 	// composed update drops it.
 	for _, op := range ops {
-		if len(op.emptiable) == 0 {
-			continue
-		}
-		tokens, pointerErr := core.ParsePointer(op.Path)
-		if pointerErr != nil {
-			err = fmt.Errorf("patch: path %q: %w", op.Path, pointerErr)
+		err = dropEmptiedAt(doc, op.Path, op.emptiable)
+		if err != nil {
 			return err
 		}
-		dropEmptied(doc[tokens[0]], op.emptiable)
+		err = dropEmptiedAt(doc, op.From, op.fromEmptiable)
+		if err != nil {
+			return err
+		}
 	}
 
 	storage := make(map[string]core.SQLType)

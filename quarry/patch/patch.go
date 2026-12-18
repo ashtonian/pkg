@@ -287,22 +287,14 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position, operation writeO
 	if opTakesValue(op) || (pathSchema.Relation != nil && op == PatchOpRemove) {
 		value = normalizeNilPointer(raw.Value)
 	}
-	checker := newValueChecker(p.schema, p.config)
-	// A member of a field's typed document is held to the document's type
-	// as its value is checked; a path the type refuses is reported after
-	// what the checks find, as a value the path's schema refuses would be.
-	var memberErr error
-	if depth > 1 {
-		// A column whose type writes itself has no members to walk unless
-		// it is declared JSON, so it is refused before the type is read.
-		err = written.belowText(p.schema, raw.Path)
-		if err != nil {
-			refused := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid member '%s'%s: %v", raw.Path, at.phrase(), err),
-				at.options(core.WithPath(raw.Path), core.WithCause(err))...)
-			return nil, nil, refused
-		}
-		checker.member, memberErr = typedMemberAt(p.schema, raw.Path)
+	// A column whose type writes itself has no members to walk unless it
+	// is declared JSON, so it is refused before the type is read.
+	err = written.belowText(p.schema, raw.Path)
+	if err != nil {
+		refused := invalidMember(raw.Path, at, err)
+		return nil, nil, refused
 	}
+	checker, memberErr := p.checkerOf(raw.Path, depth)
 	supplied := value
 	value, failures := checker.check(pathSchema, op, value, depth, false, operation)
 	if p.parse.refuses(pathSchema, op, failures) {
@@ -316,13 +308,13 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position, operation writeO
 		return nil, nil, err
 	}
 	if memberErr != nil {
-		invalid := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid member '%s'%s: %v", raw.Path, at.phrase(), memberErr),
-			at.options(core.WithPath(raw.Path), core.WithCause(memberErr))...)
+		invalid := invalidMember(raw.Path, at, memberErr)
 		return nil, nil, invalid
 	}
 	findings := findingsOf(failures, at.index, op, raw.Path, at)
 
 	var fromSchema *PathSchema
+	var fromEmptiable [][]string
 	if op == PatchOpMove || op == PatchOpCopy {
 		if raw.From == "" {
 			newErrorErr := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("'from' required for %s%s", raw.Op, at.phrase()),
@@ -344,22 +336,94 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position, operation writeO
 				at.options(core.WithPath(raw.Path), core.WithCause(err))...)
 			return nil, nil, refused
 		}
-		transfer := checkTransfer(op, from, fromDepth, pathSchema, depth)
-		if transfer == nil && op == PatchOpMove && fromDepth > 1 {
-			transfer = movedMember(p.schema, raw.From)
+		if op == PatchOpMove {
+			var removed []Finding
+			removed, fromEmptiable, err = p.removedSource(raw, from, fromDepth, at, operation)
+			if err != nil {
+				return nil, nil, err
+			}
+			findings = append(findings, removed...)
 		}
-		if transfer != nil {
-			err = core.NewError(transfer.code, fmt.Sprintf("%s from '%s' to '%s'%s: %s", op, raw.From, raw.Path, at.phrase(), transfer.msg),
-				at.options(core.WithPath(raw.Path), core.WithCause(transfer.cause))...)
-			return nil, nil, err
+		err = checkTransfer(from, fromDepth, pathSchema, depth)
+		if err != nil {
+			refused := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("%s from '%s' to '%s'%s: %v", op, raw.From, raw.Path, at.phrase(), err),
+				at.options(core.WithPath(raw.Path), core.WithCause(err))...)
+			return nil, nil, refused
 		}
 		fromSchema = from
 	}
-	parsed := &PatchOperation{Op: op, Path: raw.Path, From: raw.From, Value: value, Schema: pathSchema, fromSchema: fromSchema, array: array, element: element}
+	parsed := &PatchOperation{Op: op, Path: raw.Path, From: raw.From, Value: value, Schema: pathSchema, fromSchema: fromSchema, array: array, element: element, fromEmptiable: fromEmptiable}
 	if op == PatchOpRemove && checker.member != nil {
 		parsed.emptiable = checker.member.emptiable()
 	}
 	return parsed, findings, nil
+}
+
+// checkerOf is the checker of an operation at path, depth tokens deep: one
+// that holds a member of a field's typed document to the document's type
+// (typedMemberAt), with the error of a path that type refuses, which is
+// reported after what the checks find, as a value the path's schema
+// refuses would be.
+func (p *Parser) checkerOf(path string, depth int) (valueChecker, error) {
+	checker := newValueChecker(p.schema, p.config)
+	if depth <= 1 {
+		return checker, nil
+	}
+	var memberErr error
+	checker.member, memberErr = typedMemberAt(p.schema, path)
+	return checker, memberErr
+}
+
+// invalidMember is the refusal of the operation at, of path below a field,
+// whose typed document holds no such member as err says.
+func invalidMember(path string, at position, err error) *core.Error {
+	invalid := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid member '%s'%s: %v", path, at.phrase(), err),
+		at.options(core.WithPath(path), core.WithCause(err))...)
+	return invalid
+}
+
+// removedSource holds the source of raw, a move, which removes it (RFC 6902
+// §4.4), at from, fromDepth tokens deep, to what a remove of it is held to
+// (valueChecker.check): its field allows remove, holds null, is not
+// required on patch and its validators take null, and a member of a typed
+// document is one the document's type may lose (typedMember.removal). Each
+// failure is the remove's, saying the move makes it, and those that are
+// findings stay on a parse WithFindings, by the source's path. It returns
+// them, and what the remove may leave empty that the type leaves out when
+// it is empty (typedMember.emptiable).
+func (p *Parser) removedSource(raw RawPatchOp, from *PathSchema, fromDepth int, at position, operation writeOperation) ([]Finding, [][]string, error) {
+	checker, memberErr := p.checkerOf(raw.From, fromDepth)
+	_, failures := checker.check(from, PatchOpRemove, nil, fromDepth, false, operation)
+	failures = movedAway(failures, raw.Path)
+	if p.parse.refuses(from, PatchOpRemove, failures) {
+		err := operationFailures(failures, PatchOpMove, raw.From, at)
+		return nil, nil, err
+	}
+	if memberErr != nil {
+		invalid := invalidMember(raw.From, at, memberErr)
+		return nil, nil, invalid
+	}
+	findings := findingsOf(failures, at.index, PatchOpMove, raw.From, at)
+	if checker.member == nil {
+		return findings, nil, nil
+	}
+	emptiable := checker.member.emptiable()
+	return findings, emptiable, nil
+}
+
+// movedAway is failures, those of the remove a move to path makes of its
+// source, each saying the move makes it.
+func movedAway(failures []stepFailure, path string) []stepFailure {
+	moved := make([]stepFailure, len(failures))
+	for i, f := range failures {
+		if f.cause == nil {
+			f.cause = fmt.Errorf("the move to '%s' removes it, which its operations do not allow", path)
+		} else {
+			f.cause = fmt.Errorf("the move to '%s' removes it: %w", path, f.cause)
+		}
+		moved[i] = f
+	}
+	return moved
 }
 
 // operationFailures frames the failures of the operation at, an op of
@@ -538,73 +602,27 @@ func opTakesValue(op PatchOp) bool {
 	return false
 }
 
-// transferError is why a move or copy is refused, with the code to report.
-type transferError struct {
-	code  core.Code
-	msg   string
-	cause error
-}
-
-// checkTransfer applies a move's or copy's source-side rules. RFC 6902
-// §4.4 defines move as removing from and adding to path, so the source must
-// allow remove and, as a field, be nullable — otherwise a move would empty a
-// field its own remove refuses. Both operations write the source's value
-// into the destination, so two fields must hold the same type; members
-// inside JSON documents carry no static type and are checked when the
-// patched document decodes.
-func checkTransfer(op PatchOp, from *PathSchema, fromDepth int, to *PathSchema, toDepth int) *transferError {
-	if op == PatchOpMove {
-		if !from.AllowsOp(PatchOpRemove) {
-			transfer := &transferError{code: ECodeOpNotAllowed, msg: "the source does not allow remove"}
-			return transfer
-		}
-		if clearsRequired(from, PatchOpRemove, nil, fromDepth) {
-			transfer := &transferError{code: ECodeOpNotAllowed, msg: "the source is required on patch, so a move cannot remove it", cause: errRequiredOnPatch}
-			return transfer
-		}
-		err := checkNullability(from, PatchOpRemove, nil, fromDepth)
-		if err != nil {
-			transfer := &transferError{ECodePatchValueInvalid, "the source " + err.Error(), err}
-			return transfer
-		}
-		// The move writes null into its source, as a remove does.
-		for _, validator := range from.Validators {
-			err = validator(nil)
-			if err != nil {
-				transfer := &transferError{ECodePatchValueInvalid, "the source " + err.Error(), err}
-				return transfer
-			}
-		}
-	}
-	matched := fromDepth == 1 && toDepth == 1 && from.GoType != nil && to.GoType != nil && valueType(from.GoType) != valueType(to.GoType)
+// checkTransfer refuses a move or a copy, from from, fromDepth tokens
+// deep, to to, toDepth deep, whose source holds a value the destination
+// does not: both write the source's value into the destination, so two
+// fields must hold one type in one wire form. Members inside JSON
+// documents carry no static type and are checked when the patched document
+// decodes. A move's removal of its source is held as a remove of it
+// (Parser.removedSource).
+func checkTransfer(from *PathSchema, fromDepth int, to *PathSchema, toDepth int) error {
+	fields := fromDepth == 1 && toDepth == 1
+	matched := fields && from.GoType != nil && to.GoType != nil && valueType(from.GoType) != valueType(to.GoType)
 	if matched {
-		mismatch := &transferError{code: ECodePatchValueInvalid, msg: fmt.Sprintf("the source holds %s, the destination %s", gowalker.TypeText(from.GoType), gowalker.TypeText(to.GoType))}
+		mismatch := fmt.Errorf("the source holds %s, the destination %s", gowalker.TypeText(from.GoType), gowalker.TypeText(to.GoType))
 		return mismatch
 	}
-	if fromDepth == 1 && toDepth == 1 && from.Wire != to.Wire {
+	if fields && from.Wire != to.Wire {
 		// The document holds each in its own wire form; the value would not
 		// decode into the other.
-		transfer := &transferError{code: ECodePatchValueInvalid, msg: fmt.Sprintf("the source travels as %s, the destination as %s", wireName(from.Wire), wireName(to.Wire))}
-		return transfer
+		mismatch := fmt.Errorf("the source travels as %s, the destination as %s", wireName(from.Wire), wireName(to.Wire))
+		return mismatch
 	}
 	return nil
-}
-
-// movedMember is the refusal of a move from from, a member of a typed
-// document a patch requires, which a move removes; nil for any other
-// source, and for one the path walk refuses, which applying the move
-// reports.
-func movedMember(schema *PatchSchema, from string) *transferError {
-	member, err := typedMemberAt(schema, from)
-	if err != nil || member == nil {
-		return nil
-	}
-	required := member.requiredRemoval()
-	if required == nil {
-		return nil
-	}
-	transfer := &transferError{ECodePatchValueInvalid, "the source " + required.Error(), required}
-	return transfer
 }
 
 // wireName describes a wire form for messages.

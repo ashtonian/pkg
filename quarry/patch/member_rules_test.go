@@ -76,7 +76,7 @@ func TestParse_RefusesAMoveFromAMemberAPatchRequires(t *testing.T) {
 	parser := patch.NewParser(schema, nil)
 
 	_, err = parser.Parse([]byte(`[{"op":"move","from":"/doc/title","path":"/doc/note"}]`))
-	require.ErrorContains(t, err, `the source member "title" is required on patch, so it cannot be removed`)
+	require.ErrorContains(t, err, `the move to '/doc/note' removes it: member "title" is required on patch, so it cannot be removed`)
 	_, err = parser.Parse([]byte(`[{"op":"move","from":"/doc/note","path":"/doc/title"}]`))
 	require.NoError(t, err)
 }
