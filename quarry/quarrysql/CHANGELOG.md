@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.33.0](https://github.com/ashtonian/pkg/compare/quarry/quarrysql/v0.32.0...quarry/quarrysql/v0.33.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** a struct, map or list type with its own Value method whose field is tagged storage:"jsonb", "json" or "text" is now stored as its encoding/json JSON and read by decoding it, as under quarry.ColumnType(column, core.SQLJSONB); its Value and Scan are no longer called for that column. Drop the tag to keep them, which keeps the column opaque.
+* **quarry:** a filter, a sort or a facet that reads inside a column of a struct, map or list type that writes itself (driver.Valuer) is refused unless the column is declared JSON or a list's column is a native array. Requests that returned rows on v0.32.0 are refused: $eq, $ne, $contains, $has_key, member paths and element conditions on such a struct, map or list of documents in a json or jsonb column on PostgreSQL and CockroachDB, or holding the JSON its type writes on SQLite, and element conditions and facets on such a list of scalars holding JSON on SQLite. Declare the column JSON with quarry.ColumnType(column, core.SQLJSONB), or tag a text or json column's field storage:"text" or storage:"json", to keep them, or keep a list of scalars in a native array (quarry.ColumnType(column, core.SQLTextArray) for text). A filter_ops tag naming an operator but the NULL tests, a paths tag or an elements tag on such a column not declared JSON now fails quarry.New with the same remedy.
+* **quarry:** Provider.Check and a resource's first request refuse a DatabaseDefault column, or a key column under DatabaseKeys, that has no default in the schema, which a create used to fill with NULL or fail on. Give the column its DEFAULT, or make the key an identity, in a migration.
+* **quarry:** a merge patch into, or a JSON Patch operation below, a column of a struct or map type with its own Value method (or whose pointer has one), and an append to such a list type, are E2077 unless the column is declared JSON or, for a list, is a native array. Where Value wrote JSON these worked on v0.32.0; otherwise the database failed them. To keep merging into such a column or writing below it, declare it JSON with quarry.ColumnType(column, core.SQLJSONB), or tag a text or json column's field storage:"text" or storage:"json", after which its rows must hold JSON; to keep appending to such a list, keep it in a native array (quarry.ColumnType(column, core.SQLTextArray), or an array column the catalog reads); otherwise write the field whole.
+
+### Bug Fixes
+
+* **quarry:** one rule for what each write stores, with document member defaults, required fields and constraints ([#638](https://github.com/ashtonian/pkg/issues/638)) ([6f319ba](https://github.com/ashtonian/pkg/commit/6f319ba7a6a7cc03b21fdd525eea782e9fb4b32d))
+
 ## [0.32.0](https://github.com/ashtonian/pkg/compare/quarry/quarrysql/v0.31.0...quarry/quarrysql/v0.32.0) (2026-12-17)
 
 

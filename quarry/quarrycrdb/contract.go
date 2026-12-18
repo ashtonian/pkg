@@ -7,7 +7,7 @@ import "github.com/ashtonian/pkg/quarry/internal/backend"
 
 const releaseMajor = 0 // x-release-please-major
 
-const releaseMinor = 32 // x-release-please-minor
+const releaseMinor = 33 // x-release-please-minor
 
 const releasePatch = 0 // x-release-please-patch
 

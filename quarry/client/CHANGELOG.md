@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.0](https://github.com/ashtonian/pkg/compare/quarry/client/v0.32.0...quarry/client/v0.33.0) (2026-12-18)
+
+
+### Features
+
+* **quarry:** one rule for what each write stores, with document member defaults, required fields and constraints ([#638](https://github.com/ashtonian/pkg/issues/638)) ([6f319ba](https://github.com/ashtonian/pkg/commit/6f319ba7a6a7cc03b21fdd525eea782e9fb4b32d))
+
 ## [0.32.0](https://github.com/ashtonian/pkg/compare/quarry/client/v0.31.0...quarry/client/v0.32.0) (2026-12-17)
 
 
