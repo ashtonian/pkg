@@ -46,6 +46,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `RELEASE_CHECKS` | every module's release check | The checks `make release-check` runs |
 | `LINT_TOOLCHAIN` | `$(CURDIR)/tools/lint-toolchain` | Path to the launcher that verifies the pinned release and composes the lint configuration |
 | `LINT_ALL` | empty | Empty: golangci-lint in `make lint` reports only the issues on lines changed since the merge base with `origin/main`. `1`: every issue. The modules kept out of the workspace are held to every issue either way |
+| `LINT_JOBS` | empty | Empty: the go command builds as many packages at once as it has CPUs while `make lint` runs. A number: at most that many (go's `-p`). CI's lint job sets `1` in its environment, since compiling `quarry/internal/corpus` takes about 7 GB and two such compiles at once passed the runner's 16 Gi (#639) |
 | `DOCCHECK` | `github.com/ashtonian/ci/doccheck@v0.1.0` | The [doccheck](https://github.com/ashtonian/ci/tree/main/doccheck) release `make docs-check` runs, as `module@version` |
 | `MODARCHIVE` | `github.com/ashtonian/ci/modarchive@v0.1.0` | The [modarchive](https://github.com/ashtonian/ci/tree/main/modarchive) release the module archive checks run, as `module@version`; make exports it to their scripts, which refuse to run without it |
 | `RELEASE_MERGE_DRY_RUN` | empty | Empty: `make release-merge` merges the release PR its check passes. `1`: it prints the `git commit-tree` and `git push` commands instead |

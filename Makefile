@@ -265,6 +265,10 @@ quarry-sdk-release-check:
 ## modules take both tags in one pass: no file requires either tag's absence.
 ## golangci-lint reports only new issues unless LINT_ALL=1; gofmt and go fix
 ## report every one. make fix applies gofmt's and go fix's.
+## LINT_JOBS bounds how many packages the go command builds at once while
+## lint runs (go's -p), for a runner whose memory a full-width build exceeds.
+LINT_JOBS ?=
+lint: export GOFLAGS := $(strip $(GOFLAGS) $(if $(LINT_JOBS),-p=$(LINT_JOBS)))
 lint: lint-workflows
 	@unformatted="$$(git ls-files '*.go' | xargs $(GOFMT) -l)" || exit 1; \
 	if [ -n "$$unformatted" ]; then printf 'gofmt: run make fix\n%s\n' "$$unformatted"; exit 1; fi
