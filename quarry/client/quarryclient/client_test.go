@@ -177,6 +177,30 @@ func TestClient_SchemaIsTheNamedResourcesDocument(t *testing.T) {
 	check(t, "/api/meta/schemas", rec.sent()[3].path)
 }
 
+// schemaDocumentPath is the schema document quarry records with every
+// member set, member rules among them.
+const schemaDocumentPath = "../../testdata/schema_document.json"
+
+// Client.Schema reads the whole document quarry serves, the rules each
+// section holds a typed document's members to included, and keeps every
+// member of it.
+func TestClient_SchemaReadsTheMemberRules(t *testing.T) {
+	recorded := string(readCorpus(t, schemaDocumentPath))
+	srv, _ := serve(t, answer(http.StatusOK, jsonMediaType, recorded))
+	api := newAPI(t, srv, Config{BaseURL: "/api"})
+	entities := newClient[device, device, devicePatch](t, api, "doc_entities")
+	doc, err := entities.Schema(t.Context())
+	must(t, err)
+	encoded, err := json.Marshal(doc)
+	must(t, err)
+	checkJSON(t, recorded, string(encoded), "the document as served")
+	profile := doc.Create.Fields["profile"]
+	check(t, true, profile.Members["name"].Required, "a member required on create")
+	checkJSON(t, `"draft"`, string(profile.Members["status"].Default), "a member's default on create")
+	check(t, true, doc.Patch.Paths["/profile"].Members["home"].Required, "a member the patch section requires")
+	check(t, true, doc.Patch.Paths["/pinned"].Required, "a path required on patch")
+}
+
 // A 2xx the call cannot read is a *ResponseError naming the request without
 // its query, never an empty page, a patch that matched nothing or a bare
 // decoding error.
