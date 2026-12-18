@@ -13,6 +13,7 @@ import (
 	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/internal/jsonkeys"
+	"github.com/ashtonian/pkg/quarry/internal/jsonmerge"
 )
 
 // checkJSONMembers rejects members of data, a value encoded as JSON, that a
@@ -69,8 +70,50 @@ func normalizeMergeValue(ps *PathSchema, op PatchOp, v any) (any, []*memberError
 		mergeValue, err := normalizeOpValue(ps, op, v, 1, operationPatch)
 		return mergeValue, nil, err
 	}
-	mergeValue, members, err := normalizeTypedMerge(ps.GoType, obj, true, ps.SQLType.IsJSON())
+	t := ps.GoType
+	if mergeWritesWhole(ps) {
+		// A column that holds no object takes the merged object whole
+		// (mergedWhole), so the merge reaches only a stored document, even
+		// of a nullable type.
+		t = derefType(t)
+	}
+	mergeValue, members, err := normalizeTypedMerge(t, obj, true, ps.SQLType.IsJSON())
 	return mergeValue, members, err
+}
+
+// mergeWritesWhole reports whether a merge patch's object into the field ps
+// writes the merged object whole where the column holds no object to merge
+// into, such as NULL (mergedWhole): a struct document, which its type writes
+// with every member, that encoding/json decodes (no core.CustomJSON) and
+// that writes no text of its own (no driver.Valuer). A map's merge into {}
+// is the object its type writes, each new entry supplied whole, and an
+// untyped document takes the merge into {}, as RFC 7396 merges into a
+// target that is no object.
+func mergeWritesWhole(ps *PathSchema) bool {
+	if ps.GoType == nil || ps.Relation != nil {
+		return false
+	}
+	t := derefType(ps.GoType)
+	kind := t.Kind()
+	if kind != reflect.Struct || core.CustomJSON(t) {
+		return false
+	}
+	info := core.TypeOf(t)
+	writes := !info.Valuer
+	return writes
+}
+
+// mergedWhole is merge, the normalized object of a merge patch into the
+// field ps, merged into no document and written whole as its type writes
+// it: what the merge stores where the column holds no object.
+func mergedWhole(ps *PathSchema, merge any) (any, error) {
+	patch, err := documentOf(merge)
+	if err != nil {
+		return nil, err
+	}
+	document := jsonmerge.Apply(nil, patch)
+	whole, err := normalizeOpValue(ps, PatchOpReplace, document, 1, operationPatch)
+	return whole, err
 }
 
 // normalizeTypedMerge preserves the set of supplied members. Full replacement

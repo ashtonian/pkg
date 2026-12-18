@@ -320,3 +320,47 @@ func TestComposedPatch_ApplyChecksThePreconditionsInPatchOrder(t *testing.T) {
 	want := patch.RowWrite{Values: []any{"x", `{"a":{"c":1}}`}, Changed: true}
 	assert.Equal(t, want, write)
 }
+
+type composedAddress struct {
+	City string `json:"city"`
+	Zip  string `json:"zip"`
+}
+
+type composedAddressRow struct {
+	Home *composedAddress `json:"home" db:"home" quarry:"patch"`
+}
+
+// A merge into a typed document writes the merged object whole where the
+// row holds no document, as a write of it whole stores it, and merges into
+// a stored one.
+func TestComposedPatch_ApplyMergesIntoNullWhole(t *testing.T) {
+	schema, err := patch.GeneratePatchSchema[composedAddressRow](core.NewSchemaGenerator())
+	require.NoError(t, err)
+	merge, err := patch.ParseMergePatch([]byte(`{"home":{"city":"c"}}`), schema, nil)
+	require.NoError(t, err)
+	composed, err := patch.ComposePatch(merge)
+	require.NoError(t, err)
+	whole, err := patch.ComposePatch(composeReplace(t, schema, `{"city":"c","zip":""}`))
+	require.NoError(t, err)
+	written, err := whole.Apply(storedRow(map[string]any{"home": nil}))
+	require.NoError(t, err)
+
+	for _, stored := range []any{nil, `null`, `[]`} {
+		write, err := composed.Apply(storedRow(map[string]any{"home": stored}))
+		require.NoError(t, err)
+		assert.Equal(t, written, write, "a row holding %v", stored)
+	}
+	write, err := composed.Apply(storedRow(map[string]any{"home": `{"city":"s","zip":"z"}`}))
+	require.NoError(t, err)
+	require.Len(t, write.Values, 1)
+	assert.JSONEq(t, `{"city":"c","zip":"z"}`, write.Values[0].(string), "a stored document is merged into")
+}
+
+// composeReplace is a JSON Patch replacing home with value, parsed against
+// schema.
+func composeReplace(t *testing.T, schema *patch.PatchSchema, value string) *patch.ParsedPatch {
+	t.Helper()
+	parsed, err := patch.NewParser(schema, nil).Parse([]byte(`[{"op":"replace","path":"/home","value":` + value + `}]`))
+	require.NoError(t, err)
+	return parsed
+}

@@ -240,6 +240,11 @@ func (ch *columnChange) apply(r *storedRow) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		_, object := doc.(map[string]any)
+		if ch.whole != nil && !object {
+			whole, wholeErr := ch.whole.apply(r)
+			return whole, wholeErr
+		}
 		patch, err := ch.mergeDocument()
 		if err != nil {
 			err = fmt.Errorf("%s for %s: %w", ch.ops[0].Op, ch.ops[0].Path, err)

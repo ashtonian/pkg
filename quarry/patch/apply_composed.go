@@ -283,6 +283,11 @@ func writeText(dst reflect.Value, ch *columnChange, stored any) error {
 func (ch *columnChange) applyDocument(doc any) (any, error) {
 	switch ch.kind {
 	case changeMerge:
+		_, object := doc.(map[string]any)
+		if ch.whole != nil && !object {
+			whole, err := documentOf(ch.whole.value)
+			return whole, err
+		}
 		merge, err := ch.mergeDocument()
 		if err != nil {
 			return nil, err

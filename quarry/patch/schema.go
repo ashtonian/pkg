@@ -477,6 +477,11 @@ type PatchOperation struct {
 	// internal/jsonmerge; BuildPatchSQL compiles it to json_patch on SQLite
 	// and per-level jsonb construction on PostgreSQL, so sibling keys survive.
 	Merge bool
+	// mergedWhole is, for a merge into a typed document (mergeWritesWhole),
+	// the merged object written whole, as its type writes it: what the merge
+	// stores where the column holds no object to merge into, such as NULL.
+	// nil for any other operation.
+	mergedWhole any
 }
 
 // appends reports whether op appends one element to a native array: an

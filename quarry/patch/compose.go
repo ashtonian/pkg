@@ -195,9 +195,13 @@ type columnChange struct {
 	base   *PatchOperation
 	stored func() (any, error)
 	// merge is changeMerge's object, and mergeDocument its decoded JSON
-	// document, computed once.
+	// document, computed once. whole is, for a merge into a typed document,
+	// the changeSet of the merged object written whole, which the merge
+	// writes where the column holds no object to merge into
+	// (PatchOperation.mergedWhole).
 	merge         map[string]any
 	mergeDocument func() (any, error)
+	whole         *columnChange
 	// appends are changeAppend's operations, each appending its element
 	// (PatchOperation.appended).
 	appends []*PatchOperation
@@ -367,6 +371,13 @@ func (f *folder) column(col string, ops []*PatchOperation) (*columnChange, error
 			v, err := documentOf(obj)
 			return v, err
 		})
+		if ops[0].mergedWhole != nil {
+			whole, err := f.setChange(col, ops, ops[0], ops[0].mergedWhole)
+			if err != nil {
+				return nil, err
+			}
+			merged.whole = whole
+		}
 		return merged, nil
 	}
 	if slices.ContainsFunc(ops, func(op *PatchOperation) bool {

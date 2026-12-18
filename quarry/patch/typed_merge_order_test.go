@@ -17,10 +17,14 @@ type orderDims struct {
 	H int `json:"h"`
 }
 
+type orderBox struct {
+	Inner *orderDims `json:"inner"`
+}
+
 type orderRow struct {
-	ID   string     `json:"id" db:"id"`
-	Dims orderDims  `json:"dims" db:"dims" quarry:"patch"`
-	Opt  *orderDims `json:"opt" db:"opt" quarry:"patch"`
+	ID   string    `json:"id" db:"id"`
+	Dims orderDims `json:"dims" db:"dims" quarry:"patch"`
+	Box  orderBox  `json:"box" db:"box" quarry:"patch"`
 }
 
 // A typed struct merge refused for more than one member reports the same
@@ -30,7 +34,7 @@ func TestTypedMergeFailureIsDeterministic(t *testing.T) {
 	require.NoError(t, err)
 	for _, body := range []string{
 		`{"dims":{"w":null,"h":null}}`, // both members the type always emits
-		`{"opt":{}}`,                   // a possibly absent struct missing both
+		`{"box":{"inner":{}}}`,         // a possibly absent struct missing both
 	} {
 		messages := map[string]bool{}
 		for range 200 {

@@ -283,18 +283,34 @@ type ruleWriter[V any] struct {
 // table's seed and ruleNote.
 func (w ruleWriter[V]) reset(t *testing.T, seeded bool) {
 	t.Helper()
+	if !seeded {
+		w.hold(t)
+		return
+	}
+	w.hold(t, ruleStored{id: "a", v: w.table.seed})
+}
+
+// ruleStored is a row the table holds: its id and v's text, NULL for nil.
+type ruleStored struct {
+	id string
+	v  any
+}
+
+// hold empties the table, then stores rows, each holding ruleNote.
+func (w ruleWriter[V]) hold(t *testing.T, rows ...ruleStored) {
+	t.Helper()
 	table := w.b.dialect.QuoteIdent(w.table.name)
 	_, err := w.db.ExecContext(t.Context(), "DELETE FROM "+table)
 	require.NoError(t, err)
-	if !seeded {
-		return
-	}
 	values := w.b.dialect.Placeholder(1) + ", " + w.b.placeholder(2, w.table.column) + ", " + w.b.dialect.Placeholder(3)
-	_, err = w.db.ExecContext(t.Context(), "INSERT INTO "+table+" (id, v, note) VALUES ("+values+")", "a", w.table.seed, ruleNote)
-	require.NoError(t, err)
+	insert := "INSERT INTO " + table + " (id, v, note) VALUES (" + values + ")"
+	for _, row := range rows {
+		_, err = w.db.ExecContext(t.Context(), insert, row.id, row.v, ruleNote)
+		require.NoError(t, err)
+	}
 }
 
-// selectA is the statement reading expr of row a.
+// selectA is the statement reading expr of the row its parameter names.
 func (w ruleWriter[V]) selectA(expr string) string {
 	query := "SELECT " + expr + " FROM " + w.b.dialect.QuoteIdent(w.table.name) + " WHERE id = " + w.b.dialect.Placeholder(1)
 	return query
@@ -303,9 +319,16 @@ func (w ruleWriter[V]) selectA(expr string) string {
 // held is what row a holds of v.
 func (w ruleWriter[V]) held(t *testing.T) ruleHeld {
 	t.Helper()
+	held := w.heldBy(t, "a")
+	return held
+}
+
+// heldBy is what row id holds of v.
+func (w ruleWriter[V]) heldBy(t *testing.T, id string) ruleHeld {
+	t.Helper()
 	var text sql.NullString
-	require.NoError(t, w.db.QueryRowContext(t.Context(), w.selectA("CAST(v AS TEXT)"), "a").Scan(&text))
-	row, err := w.r.Get(t.Context(), nil, quarry.Key{"a"}, quarry.Scope{})
+	require.NoError(t, w.db.QueryRowContext(t.Context(), w.selectA("CAST(v AS TEXT)"), id).Scan(&text))
+	row, err := w.r.Get(t.Context(), nil, quarry.Key{id}, quarry.Scope{})
 	require.NoError(t, err)
 	read, err := json.Marshal(row.Item.V)
 	require.NoError(t, err)
@@ -858,5 +881,79 @@ func typedWritesRefuseNullForANonNullableDocument(t *testing.T, engine Engine) {
 				}
 			})
 		}
+	})
+}
+
+// typedWritesMergeIntoNullWritesWhole holds a merge patch into a typed
+// document column that holds no document (NULL) to a replace of the
+// merged object: an update, one that skips unchanged rows and an update
+// batch store the document as its type writes it, the column nullable or
+// not, declared JSON or not. A merge into a stored document merges into it.
+func typedWritesMergeIntoNullWritesWhole(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		document := column[map[string]any]("v")
+		declared := []quarry.Option{quarry.ColumnType("v", core.SQLJSONB)}
+		seed := `{"name":"s","limit":5,"home":null,"office":{"city":"o","zip":"p"},"nested":{"city":"x","zip":"y"},"labels":{"a":"b"},"tags":["s"],"any":{"q":1}}`
+		body := `{"name":"n","nested":{"city":"e"},"office":null}`
+		merged := `{"name":"n","limit":5,"home":null,"nested":{"city":"e","zip":"y"},"labels":{"a":"b"},"tags":["s"],"any":{"q":1}}`
+		checkMergeIntoNull[*ruleProfile](t, b, ruleTable{name: "tw_merge_profile_pointer", column: document, seed: seed}, body, merged)
+		checkMergeIntoNull[ruleProfile](t, b, ruleTable{name: "tw_merge_profile", column: document, seed: seed}, body, merged)
+		checkMergeIntoNull[*ruleProfile](t, b, ruleTable{name: "tw_merge_profile_declared", column: document, opts: declared, seed: seed}, body, merged)
+		checkMergeIntoNull[*ruleProfile](t, b, ruleTable{name: "tw_merge_profile_text", column: column[string]("v"), seed: seed}, body, merged)
+		checkMergeIntoNull[map[string]ruleAddress](t, b, ruleTable{name: "tw_merge_places", column: document, seed: `{"a":{"city":"x","zip":"y"}}`},
+			`{"k":{"city":"c","zip":"z"}}`, `{"a":{"city":"x","zip":"y"},"k":{"city":"c","zip":"z"}}`)
+	})
+}
+
+// assertSameDocument asserts that got holds the document want does, which
+// a read answers alike. Its text may be another spelling of it: a merge
+// stores, in a column of text on PostgreSQL and CockroachDB, the text jsonb
+// writes.
+func assertSameDocument(t *testing.T, want, got ruleHeld, msg string) {
+	t.Helper()
+	assert.JSONEq(t, want.text, got.text, msg)
+	assert.Equal(t, want.read, got.read, msg)
+}
+
+// checkMergeIntoNull merges body into v of row a, holding NULL, then holding
+// the table's seed, through each update, and holds what it stores to the
+// replace of body where v was NULL and to merged where the seed was. A batch
+// merges into both rows at once.
+func checkMergeIntoNull[V any](t *testing.T, b sqlBackend, table ruleTable, body, merged string) {
+	t.Run(table.name, func(t *testing.T) {
+		r, db := ruleRows[V](t, b, table)
+		w := ruleWriter[V]{b: b, db: db, r: r, table: table}
+		w.reset(t, true)
+		replaceErr := replaceRow(t, w, body)
+		require.NoError(t, replaceErr, "the replace")
+		whole := w.held(t)
+		parsed, err := r.ParseMergePatch([]byte(`{"v":` + body + `}`))
+		require.NoError(t, err)
+		for _, update := range []struct {
+			name string
+			opts []quarry.UpdateOption
+		}{{"an update", nil}, {"an update skipping unchanged rows", []quarry.UpdateOption{quarry.SkipUnchanged()}}} {
+			t.Run(update.name+" into NULL", func(t *testing.T) {
+				w.hold(t, ruleStored{id: "a"})
+				res, err := r.Update(t.Context(), parsed, quarry.ByID("a"), quarry.Scope{}, update.opts...)
+				require.NoError(t, err)
+				assert.Len(t, res.Changed, 1)
+				assertSameDocument(t, whole, w.held(t), "it stores what a replace of the merged object does")
+			})
+			t.Run(update.name+" into a stored document", func(t *testing.T) {
+				w.reset(t, true)
+				_, err := r.Update(t.Context(), parsed, quarry.ByID("a"), quarry.Scope{}, update.opts...)
+				require.NoError(t, err)
+				assert.JSONEq(t, merged, w.held(t).read)
+			})
+		}
+		t.Run("an update batch", func(t *testing.T) {
+			w.hold(t, ruleStored{id: "a"}, ruleStored{id: "b", v: table.seed})
+			rows := []quarry.RowUpdate{{Key: quarry.Key{"a"}, Patch: parsed}, {Key: quarry.Key{"b"}, Patch: parsed}}
+			_, err := r.UpdateBatch(t.Context(), rows, quarry.Scope{})
+			require.NoError(t, err)
+			assertSameDocument(t, whole, w.held(t), "the row holding NULL stores what a replace of the merged object does")
+			assert.JSONEq(t, merged, w.heldBy(t, "b").read, "the row holding a document merges into it")
+		})
 	})
 }
