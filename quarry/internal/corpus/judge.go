@@ -838,7 +838,7 @@ func judgeSeesTheDocumentItCannotAccept(t *testing.T, engine Engine) {
 		}
 
 		t.Run("a body written whole is refused as ever", func(t *testing.T) {
-			const body = `{"id":"new","mode":"on","profile":{"name":null},"sites":{}}`
+			const body = `{"id":"new","mode":"on","profile":{"name":"n","limit":"many"},"sites":{}}`
 			_, plain := r.ParseCreate([]byte(body))
 			require.Error(t, plain)
 			_, err := r.ParseCreate([]byte(body), quarry.WithPatchFindings())

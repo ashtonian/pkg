@@ -48,12 +48,7 @@ func (a *resourceAPI) MergePatchMap(m map[string]any, opts ...PatchOption) (*pat
 // ServerMergePatchMap is MergePatchMap for a write the server makes, which
 // may also set the `quarry:"server"` fields (ParseServerMergePatch).
 func (a *resourceAPI) ServerMergePatchMap(m map[string]any) (*patch.ParsedPatch, error) {
-	parsed, err := a.core.serverMergePatchMap(m)
-	return parsed, err
-}
-
-// serverMergePatchMap is ServerMergePatchMap.
-func (r *resourceCore) serverMergePatchMap(m map[string]any) (*patch.ParsedPatch, error) {
+	r := a.core
 	parsed, err := patch.ParseMergePatchMap(m, r.serverPatchSchema, r.cfg)
 	return parsed, err
 }

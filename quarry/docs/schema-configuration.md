@@ -315,7 +315,7 @@ A default fills a member a create body leaves out, and a replace resets an absen
 
 | Option | Value | In the schema document |
 |---|---|---|
-| `quarry.Default(column, value)` | `value`, held when `Define` runs to what a server patch of the column takes: type, `enum`, bounds and document schema (`ServerMergePatchMap`) | The member's `default`, in `create` and `replace` |
+| `quarry.Default(column, value)` | `value`, held when `Define` runs to what a server's create of the column takes: type, `enum`, bounds and document schema. A create and a replace's reset write it whole, so a default given as a map is stored as the document's type writes it | The member's `default`, in `create` and `replace` |
 | `quarry.GeneratedDefault(column)` | `fn(ctx)` of the `quarry.DefaultFunc` `Bind` is given (`WithDefaultFunc(column, fn)`), for each row a create fills or a replace resets, such as a value derived from the request's context, the write's instant (`quarry.WriteTime`) or a dependency; checked when the write runs | No `default` |
 | `quarry.DatabaseDefault(column)` | The database's default on create, read back with the row | No member: the resource never writes the column |
 

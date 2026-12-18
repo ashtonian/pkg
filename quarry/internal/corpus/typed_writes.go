@@ -16,6 +16,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/quarry"
+	"github.com/ashtonian/pkg/quarry/core"
+	"github.com/ashtonian/pkg/quarry/patch"
 )
 
 // The cases holding every write that sets a typed document whole to one
@@ -57,6 +59,67 @@ func (c *ruleCustom) UnmarshalJSON(data []byte) error {
 	var members map[string]string
 	err := json.Unmarshal(data, &members)
 	c.A = members["custom"]
+	return err
+}
+
+// ruleSpread holds a struct as a member, behind a pointer, as a map's
+// value and as a list's element.
+type ruleSpread struct {
+	Value   ruleAddress            `json:"value"`
+	Pointer *ruleAddress           `json:"pointer"`
+	Map     map[string]ruleAddress `json:"map"`
+	List    []ruleAddress          `json:"list"`
+}
+
+// ruleOmit has an omitempty map, typed numbers and an untyped member.
+type ruleOmit struct {
+	Name string            `json:"name"`
+	Meta map[string]string `json:"meta,omitempty"`
+	F    float64           `json:"f"`
+	I    int64             `json:"i"`
+	U    any               `json:"u"`
+}
+
+// rulePointJSON is a struct that writes its column as JSON.
+type rulePointJSON struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
+func (p rulePointJSON) Value() (driver.Value, error) {
+	data, err := json.Marshal(map[string]int{"x": p.X, "y": p.Y})
+	text := string(data)
+	return text, err
+}
+
+func (p *rulePointJSON) Scan(src any) error {
+	text, err := scannedText(src)
+	if err != nil {
+		return err
+	}
+	var members map[string]int
+	err = json.Unmarshal([]byte(text), &members)
+	p.X, p.Y = members["x"], members["y"]
+	return err
+}
+
+// rulePointText is a struct that writes its column as "x:y".
+type rulePointText struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
+func (p rulePointText) Value() (driver.Value, error) {
+	text := fmt.Sprintf("%d:%d", p.X, p.Y)
+	return text, nil
+}
+
+func (p *rulePointText) Scan(src any) error {
+	text, err := scannedText(src)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Sscanf(text, "%d:%d", &p.X, &p.Y)
 	return err
 }
 
@@ -128,6 +191,36 @@ func (l *ruleStopsJSON) Scan(src any) error {
 	err = json.Unmarshal([]byte(text), &stops)
 	*l = stops
 	return err
+}
+
+// ruleStopsText is a list that writes its column as "city/zip;city/zip".
+type ruleStopsText []ruleAddress
+
+func (l ruleStopsText) Value() (driver.Value, error) {
+	parts := make([]string, len(l))
+	for i, a := range l {
+		parts[i] = a.City + "/" + a.Zip
+	}
+	text := strings.Join(parts, ";")
+	return text, nil
+}
+
+func (l *ruleStopsText) Scan(src any) error {
+	text, err := scannedText(src)
+	if err != nil {
+		return err
+	}
+	stops := ruleStopsText{}
+	for _, part := range split(text, ";") {
+		city, zip, ok := strings.Cut(part, "/")
+		if !ok {
+			err = fmt.Errorf("ruleStopsText: %q is no city/zip pair", part)
+			return err
+		}
+		stops = append(stops, ruleAddress{City: city, Zip: zip})
+	}
+	*l = stops
+	return nil
 }
 
 // ruleRow is a row of a table holding one value, v, of type V, and a note
@@ -238,14 +331,27 @@ func (w ruleWriter[V]) decoded(t *testing.T, v string) ruleRow[V] {
 	return row
 }
 
+// members is the body naming v as a server's code would build it, its
+// numbers kept as written.
+func (w ruleWriter[V]) members(t *testing.T, v string) map[string]any {
+	t.Helper()
+	decoder := json.NewDecoder(strings.NewReader(`{"id":"a","v":` + v + `}`))
+	decoder.UseNumber()
+	var members map[string]any
+	require.NoError(t, decoder.Decode(&members))
+	return members
+}
+
 // rulePath is a write that sets v whole in row a: into an empty table, or,
 // when seeded, over the seeded row. keeps marks a write that leaves the
-// row's note as stored.
+// row's note as stored, and goValue one that writes v decoded into V, which
+// holds no null V does not.
 type rulePath[V any] struct {
-	name   string
-	seeded bool
-	keeps  bool
-	write  func(t *testing.T, w ruleWriter[V], v string) error
+	name    string
+	seeded  bool
+	keeps   bool
+	goValue bool
+	write   func(t *testing.T, w ruleWriter[V], v string) error
 }
 
 // replaceRow replaces row a, the seeded row, with a body naming v: the
@@ -257,6 +363,106 @@ func replaceRow[V any](t *testing.T, w ruleWriter[V], v string) error {
 	}
 	_, err = w.r.Replace(t.Context(), req, quarry.Key{"a"}, quarry.Scope{})
 	return err
+}
+
+// replacePaths are the other writes of v whole over the seeded row:
+// ServerReplace and a JSON Patch replace of the column.
+func replacePaths[V any]() []rulePath[V] {
+	paths := []rulePath[V]{
+		{name: "ServerReplace", seeded: true, goValue: true, write: func(t *testing.T, w ruleWriter[V], v string) error {
+			req, err := w.r.ServerReplace(w.decoded(t, v))
+			if err != nil {
+				return err
+			}
+			_, err = w.r.Replace(t.Context(), req, quarry.Key{"a"}, quarry.Scope{})
+			return err
+		}},
+		{name: "JSON Patch replace", seeded: true, keeps: true, write: func(t *testing.T, w ruleWriter[V], v string) error {
+			parsed, err := w.r.ParsePatch([]byte(`[{"op":"replace","path":"/v","value":` + v + `}]`))
+			if err != nil {
+				return err
+			}
+			_, err = w.r.Update(t.Context(), parsed, quarry.ByID("a"), quarry.Scope{})
+			return err
+		}},
+	}
+	return paths
+}
+
+// createPaths are the creates of row a naming v into an empty table: from
+// a body, a batch, the Go client's body (json.Marshal of the row), the
+// server's members and Go value, and an upsert's insert.
+func createPaths[V any]() []rulePath[V] {
+	create := func(t *testing.T, w ruleWriter[V], reqs []*quarry.CreateRequest, opts ...quarry.CreateOption) error {
+		_, err := w.r.Create(t.Context(), reqs, quarry.Scope{}, opts...)
+		return err
+	}
+	parsed := func(t *testing.T, w ruleWriter[V], body []byte, opts ...quarry.CreateOption) error {
+		req, err := w.r.ParseCreate(body)
+		if err != nil {
+			return err
+		}
+		err = create(t, w, []*quarry.CreateRequest{req}, opts...)
+		return err
+	}
+	paths := []rulePath[V]{
+		{name: "create", write: func(t *testing.T, w ruleWriter[V], v string) error {
+			err := parsed(t, w, []byte(`{"id":"a","v":`+v+`}`))
+			return err
+		}},
+		{name: "batch create", write: func(t *testing.T, w ruleWriter[V], v string) error {
+			reqs, err := w.r.ParseCreateBatch([]byte(`[{"id":"a","v":` + v + `}]`))
+			if err != nil {
+				return err
+			}
+			err = create(t, w, reqs)
+			return err
+		}},
+		{name: "Go client create", goValue: true, write: func(t *testing.T, w ruleWriter[V], v string) error {
+			// quarryclient's Create sends json.Marshal of its body.
+			body, err := json.Marshal(w.decoded(t, v))
+			require.NoError(t, err)
+			err = parsed(t, w, body)
+			return err
+		}},
+		{name: "ServerCreateMap", write: func(t *testing.T, w ruleWriter[V], v string) error {
+			req, err := w.r.ServerCreateMap(w.members(t, v))
+			if err != nil {
+				return err
+			}
+			err = create(t, w, []*quarry.CreateRequest{req})
+			return err
+		}},
+		{name: "ServerCreate", goValue: true, write: func(t *testing.T, w ruleWriter[V], v string) error {
+			req, err := w.r.ServerCreate(w.decoded(t, v))
+			if err != nil {
+				return err
+			}
+			err = create(t, w, []*quarry.CreateRequest{req})
+			return err
+		}},
+		{name: "upsert insert", write: func(t *testing.T, w ruleWriter[V], v string) error {
+			err := parsed(t, w, []byte(`{"id":"a","v":`+v+`}`), quarry.OnConflict(quarry.KeyConflict, quarry.MergeExisting()))
+			return err
+		}},
+	}
+	return paths
+}
+
+// wholePaths are the writes that set v whole, but for the replace each is
+// held to: createPaths, then replacePaths.
+func wholePaths[V any]() []rulePath[V] {
+	paths := append(createPaths[V](), replacePaths[V]()...)
+	return paths
+}
+
+// everyPath is every write that sets v whole: the replace (replaceRow),
+// wholePaths and upsertPaths.
+func everyPath[V any]() []rulePath[V] {
+	replace := rulePath[V]{name: "replace", seeded: true, write: replaceRow[V]}
+	paths := append([]rulePath[V]{replace}, wholePaths[V]()...)
+	paths = append(paths, upsertPaths[V]()...)
+	return paths
 }
 
 // upsertPaths are the upserts of row a naming v over the seeded row, from a
@@ -275,7 +481,7 @@ func upsertPaths[V any]() []rulePath[V] {
 			err = upsert(t, w, req)
 			return err
 		}},
-		{name: "ServerCreate upsert", seeded: true, keeps: true, write: func(t *testing.T, w ruleWriter[V], v string) error {
+		{name: "ServerCreate upsert", seeded: true, keeps: true, goValue: true, write: func(t *testing.T, w ruleWriter[V], v string) error {
 			row := w.decoded(t, v)
 			note := ruleNote
 			row.Note = &note
@@ -332,11 +538,16 @@ func typedWritesUpsertsWriteEachMemberWhole(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		document := column[map[string]any]("v")
 		text := column[string]("v")
+		written, err := json.Marshal(ruleProfile{Name: "n"})
+		require.NoError(t, err)
 		profileSeed := `{"name":"s","limit":5,"home":null,"office":{"city":"o","zip":"p"},"nested":{"city":"x","zip":"y"},"labels":{"a":"b"},"tags":["s"],"any":{"q":1}}`
-		checkWholeWrites(t, b, ruleTable{name: "tw_upsert_profile", column: document, seed: profileSeed}, []ruleBody{
+		profiles := []ruleBody{
 			{`{"name":"n"}`, `{"name":"n","home":null,"nested":{"city":"","zip":""},"labels":null,"tags":null,"any":null}`},
 			{`{"name":"n","labels":{"k":"v"},"any":{"z":1}}`, `{"name":"n","home":null,"nested":{"city":"","zip":""},"labels":{"k":"v"},"tags":null,"any":{"z":1}}`},
-		}, upsertPaths[ruleProfile]())
+			{string(written), string(written)},
+		}
+		checkWholeWrites(t, b, ruleTable{name: "tw_upsert_profile", column: document, seed: profileSeed}, profiles, upsertPaths[ruleProfile]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_upsert_profile_pointer", column: document, seed: profileSeed}, profiles, upsertPaths[*ruleProfile]())
 		checkWholeWrites(t, b, ruleTable{name: "tw_upsert_places", column: document, seed: `{"a":{"city":"x","zip":"y"}}`},
 			[]ruleBody{{`{"k":{"city":"c","zip":"z"}}`, `{"k":{"city":"c","zip":"z"}}`}},
 			upsertPaths[map[string]ruleAddress]())
@@ -346,9 +557,15 @@ func typedWritesUpsertsWriteEachMemberWhole(t *testing.T, engine Engine) {
 		checkWholeWrites(t, b, ruleTable{name: "tw_upsert_stops", column: document, seed: `[{"city":"x","zip":"y"}]`},
 			[]ruleBody{{`[{"city":"c","zip":"z"}]`, `[{"city":"c","zip":"z"}]`}},
 			upsertPaths[[]ruleAddress]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_upsert_custom", column: document, seed: `{"custom":"s"}`},
+			[]ruleBody{{`{"custom":"c"}`, `{"custom":"c"}`}},
+			upsertPaths[ruleCustom]())
 		checkWholeWrites(t, b, ruleTable{name: "tw_upsert_untyped", column: document, seed: `{"a":1,"k":{"y":1}}`},
 			[]ruleBody{{`{"k":{"z":null}}`, `{"k":{"z":null}}`}},
 			upsertPaths[map[string]any]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_upsert_point_json", column: text, seed: `{"x":1,"y":2}`},
+			[]ruleBody{{`{"x":5}`, `{"x":5,"y":0}`}},
+			upsertPaths[rulePointJSON]())
 		checkWholeWrites(t, b, ruleTable{name: "tw_upsert_tags_json", column: text, seed: `{"a":"b"}`},
 			[]ruleBody{{`{"k":"v"}`, `{"k":"v"}`}},
 			upsertPaths[ruleTagsJSON]())
@@ -358,5 +575,230 @@ func typedWritesUpsertsWriteEachMemberWhole(t *testing.T, engine Engine) {
 		checkWholeWrites(t, b, ruleTable{name: "tw_upsert_stops_json", column: text, seed: `[{"city":"x","zip":"y"}]`},
 			[]ruleBody{{`[{"city":"c","zip":"z"}]`, `[{"city":"c","zip":"z"}]`}},
 			upsertPaths[ruleStopsJSON]())
+	})
+}
+
+// typedWritesStoreWhatTheTypeWrites holds every write that sets a typed
+// document whole to one rule, for each kind of document: a create, a batch,
+// the Go client's create, ServerCreateMap, ServerCreate, an upsert's
+// insert, a replace, ServerReplace and a JSON Patch replace of the column
+// store the same text, the document as its type writes it. A create's member left out
+// takes its zero value, a null is kept where the type holds one, and a
+// partial struct is filled wherever it sits.
+func typedWritesStoreWhatTheTypeWrites(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		document := column[map[string]any]("v")
+		text := column[string]("v")
+		declared := []quarry.Option{quarry.ColumnType("v", core.SQLJSONB)}
+		written, err := json.Marshal(ruleProfile{Name: "n"})
+		require.NoError(t, err)
+		zero := `{"name":"","home":null,"nested":{"city":"","zip":""},"labels":null,"tags":null,"any":null}`
+		profileSeed := `{"name":"s","limit":5,"home":null,"office":{"city":"o","zip":"p"},"nested":{"city":"x","zip":"y"},"labels":{"a":"b"},"tags":["s"],"any":{"q":1}}`
+		profiles := []ruleBody{
+			{`{}`, zero},
+			{`{"name":"n"}`, `{"name":"n","home":null,"nested":{"city":"","zip":""},"labels":null,"tags":null,"any":null}`},
+			{string(written), string(written)},
+			{`{"name":"n","nested":{"city":"e"}}`, `{"name":"n","home":null,"nested":{"city":"e","zip":""},"labels":null,"tags":null,"any":null}`},
+			{`{"name":"n","limit":2,"home":{"city":"h","zip":"1"},"office":{"city":"o","zip":"2"},"nested":{"city":"e","zip":"3"},"labels":{"k":"v"},"tags":["t"],"raw":{"r":1},"any":{"x":1}}`, ""},
+			{`{"name":"n","home":{"city":"h"}}`, `{"name":"n","home":{"city":"h","zip":""},"nested":{"city":"","zip":""},"labels":null,"tags":null,"any":null}`},
+			{`{"name":"n","limit":0}`, `{"name":"n","home":null,"nested":{"city":"","zip":""},"labels":null,"tags":null,"any":null}`},
+			{`{"name":"n","home":null,"labels":null,"tags":null,"any":null}`, ""},
+			{`{"NAME":"n"}`, `{"name":"n","home":null,"nested":{"city":"","zip":""},"labels":null,"tags":null,"any":null}`},
+			{`{"name":"n","any":{"a":1.5,"c":null}}`, `{"name":"n","home":null,"nested":{"city":"","zip":""},"labels":null,"tags":null,"any":{"a":1.5,"c":null}}`},
+			{`{"name":"n","raw":{"r":null}}`, `{"name":"n","home":null,"nested":{"city":"","zip":""},"labels":null,"tags":null,"raw":{"r":null},"any":null}`},
+			{`{"name":"n","custom":{"custom":"c"}}`, ""},
+			{`{"name":"n","labels":{},"tags":[]}`, `{"name":"n","home":null,"nested":{"city":"","zip":""},"labels":{},"tags":[],"any":null}`},
+		}
+		checkWholeWrites(t, b, ruleTable{name: "tw_profile", column: document, seed: profileSeed}, profiles, wholePaths[ruleProfile]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_profile_text", column: text, seed: profileSeed}, profiles[:4], wholePaths[ruleProfile]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_profile_pointer", column: document, seed: profileSeed},
+			[]ruleBody{{`{}`, zero}, {`{"name":"n"}`, ""}, {string(written), string(written)}}, wholePaths[*ruleProfile]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_profile_declared", column: document, opts: declared, seed: profileSeed},
+			[]ruleBody{{`{}`, zero}, {`{"name":"n","nested":{"city":"e"}}`, ""}, {`{"name":"n","custom":{"custom":"c"}}`, ""}}, wholePaths[ruleProfile]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_spread", column: document, seed: `{"value":{"city":"a","zip":"b"},"pointer":null,"map":null,"list":null}`},
+			[]ruleBody{{`{"value":{"city":"c"},"pointer":{"city":"c"},"map":{"k":{"city":"c"}},"list":[{"city":"c"}]}`,
+				`{"value":{"city":"c","zip":""},"pointer":{"city":"c","zip":""},"map":{"k":{"city":"c","zip":""}},"list":[{"city":"c","zip":""}]}`}}, wholePaths[ruleSpread]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_places", column: document, seed: `{"a":{"city":"x","zip":"y"}}`},
+			[]ruleBody{{`{}`, `{}`}, {`{"k":{"city":"c"}}`, `{"k":{"city":"c","zip":""}}`}, {`{"k":{"City":"c","zip":"z"}}`, `{"k":{"city":"c","zip":"z"}}`}}, wholePaths[map[string]ruleAddress]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_stops", column: document, seed: `[{"city":"x","zip":"y"}]`},
+			[]ruleBody{{`[]`, `[]`}, {`[{"city":"c"}]`, `[{"city":"c","zip":""}]`}}, wholePaths[[]ruleAddress]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_custom", column: document, seed: `{"custom":"s"}`},
+			[]ruleBody{{`{"custom":"c"}`, `{"custom":"c"}`}, {`{}`, `{"custom":""}`}}, wholePaths[ruleCustom]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_omit", column: document, seed: `{"name":"a","meta":{"a":"b"},"f":1,"i":1,"u":1}`},
+			[]ruleBody{{`{"name":"n","f":100,"i":1,"u":100}`, ""}, {`{"name":"n","f":1.50,"i":1,"u":1.5}`, ""}, {`{"name":"n","meta":{},"f":0,"i":0,"u":null}`, `{"name":"n","f":0,"i":0,"u":null}`}}, wholePaths[ruleOmit]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_untyped", column: document, seed: `{"a":1}`},
+			[]ruleBody{{`{}`, `{}`}, {`{"a":null}`, `{"a":null}`}, {`{"z":{"y":null}}`, `{"z":{"y":null}}`}, {`{"a":1.5,"b":100}`, ""}}, wholePaths[map[string]any]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_any", column: document, seed: `{"a":1}`},
+			[]ruleBody{{`{"a":null}`, `{"a":null}`}, {`[1,null]`, `[1,null]`}, {`1.5`, `1.5`}}, wholePaths[any]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_raw", column: document, seed: `{"a":1}`},
+			[]ruleBody{{`{"a":null}`, `{"a":null}`}, {`[1,null]`, `[1,null]`}, {`{"b":1, "a" : 2}`, `{"a":2,"b":1}`}}, wholePaths[json.RawMessage]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_point_json", column: text, seed: `{"x":1,"y":2}`},
+			[]ruleBody{{`{"x":5}`, `{"x":5,"y":0}`}, {`{}`, `{"x":0,"y":0}`}}, wholePaths[rulePointJSON]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_point_declared", column: document, opts: declared, seed: `{"x":1,"y":2}`},
+			[]ruleBody{{`{"x":5}`, `{"x":5,"y":0}`}, {`{}`, `{"x":0,"y":0}`}}, wholePaths[rulePointJSON]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_point_text", column: text, seed: `1:2`},
+			[]ruleBody{{`{"x":5}`, `{"x":5,"y":0}`}, {`{}`, `{"x":0,"y":0}`}}, wholePaths[rulePointText]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_tags_json", column: text, seed: `{"a":"b"}`},
+			[]ruleBody{{`{"k":"v"}`, `{"k":"v"}`}, {`{}`, `{}`}}, wholePaths[ruleTagsJSON]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_tags_text", column: text, seed: `a=b`},
+			[]ruleBody{{`{"k":"v"}`, `{"k":"v"}`}, {`{"a":"b","c":"d"}`, `{"a":"b","c":"d"}`}}, wholePaths[ruleTagsText]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_stops_json", column: text, seed: `[{"city":"x","zip":"y"}]`},
+			[]ruleBody{{`[{"city":"c"}]`, `[{"city":"c","zip":""}]`}, {`[]`, `[]`}}, wholePaths[ruleStopsJSON]())
+		checkWholeWrites(t, b, ruleTable{name: "tw_stops_text", column: text, seed: `x/y`},
+			[]ruleBody{{`[{"city":"c","zip":"z"}]`, `[{"city":"c","zip":"z"}]`}}, wholePaths[ruleStopsText]())
+	})
+}
+
+// ruleChecked is a document whose column has a validator.
+type ruleChecked struct {
+	Mode  string `json:"mode"`
+	Title string `json:"title"`
+	Count int    `json:"count"`
+}
+
+// typedWritesValidateWhatTheTypeWrites holds a column's validators to the
+// document a write stores: every write of a partial document, a create, a
+// replace, an upsert and a JSON Patch replace among them, shows the
+// validator the document as its type writes it.
+func typedWritesValidateWhatTheTypeWrites(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		var seen []string
+		record := func(value any) error {
+			data, err := json.Marshal(value)
+			if err != nil {
+				return err
+			}
+			seen = append(seen, string(data))
+			return nil
+		}
+		validated := quarry.CustomizeSchemas(func(s quarry.Schemas) error {
+			for _, schema := range []*patch.PatchSchema{s.Patch, s.ServerPatch, s.Create} {
+				err := schema.UpdatePath("/v", func(ps *patch.PathSchema) { ps.Validators = append(ps.Validators, record) })
+				if err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		table := ruleTable{name: "tw_checked", column: column[map[string]any]("v"), opts: []quarry.Option{validated}, seed: `{"mode":"off","title":"t","count":1}`}
+		r, db := ruleRows[ruleChecked](t, b, table)
+		w := ruleWriter[ruleChecked]{b: b, db: db, r: r, table: table}
+		whole := `{"count":0,"mode":"on","title":""}`
+		for _, path := range everyPath[ruleChecked]() {
+			t.Run(path.name, func(t *testing.T) {
+				w.reset(t, path.seeded)
+				seen = nil
+				err := path.write(t, w, `{"mode":"on"}`)
+				require.NoError(t, err)
+				require.NotEmpty(t, seen, "the validator ran")
+				for _, value := range seen {
+					assert.JSONEq(t, whole, value)
+				}
+			})
+		}
+	})
+}
+
+// typedWritesDefaultWhatTheTypeWrites stores a column's Default given as a
+// map as its type writes it: on a create that leaves the column out, and on
+// a replace that resets it.
+func typedWritesDefaultWhatTheTypeWrites(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		table := ruleTable{name: "tw_defaulted", column: column[map[string]any]("v"),
+			opts: []quarry.Option{quarry.Default("v", map[string]any{"name": "d"})},
+			seed: `{"name":"s","home":null,"nested":{"city":"x","zip":"y"},"labels":null,"tags":null,"any":null}`}
+		r, db := ruleRows[ruleProfile](t, b, table)
+		w := ruleWriter[ruleProfile]{b: b, db: db, r: r, table: table}
+		whole := `{"name":"d","home":null,"nested":{"city":"","zip":""},"labels":null,"tags":null,"any":null}`
+
+		w.reset(t, false)
+		req, err := r.ParseCreate([]byte(`{"id":"a"}`))
+		require.NoError(t, err)
+		_, err = r.Create(t.Context(), []*quarry.CreateRequest{req}, quarry.Scope{})
+		require.NoError(t, err)
+		created := w.held(t)
+		assert.JSONEq(t, whole, created.read, "a create")
+
+		w.reset(t, true)
+		replace, err := r.ParseReplace([]byte(`{}`))
+		require.NoError(t, err)
+		_, err = r.Replace(t.Context(), replace, quarry.Key{"a"}, quarry.Scope{})
+		require.NoError(t, err)
+		assert.Equal(t, created, w.held(t), "a replace's reset stores what a create does")
+	})
+}
+
+// typedWritesTakeNullsTheTypeHoldsNoneAsNoValue holds every write that sets
+// a document whole, but for the Go values, which hold no such null, to one
+// reading of a null its member, map entry or element type holds none of:
+// no value. A struct member sent so is stored as one the body leaves out,
+// and a map entry or a list element within the document as its element's
+// zero value, a struct's with each member at its own. Each body stores what
+// a replace of the same document without those nulls stores.
+func typedWritesTakeNullsTheTypeHoldsNoneAsNoValue(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		document := column[map[string]any]("v")
+		profileSeed := `{"name":"s","home":null,"nested":{"city":"x","zip":"y"},"labels":null,"tags":null,"any":null}`
+		checkNoValue[ruleProfile](t, b, ruleTable{name: "tw_null_profile", column: document, seed: profileSeed}, []ruleNull{
+			{`{"name":null}`, `{}`},
+			{`{"name":"n","limit":null}`, `{"name":"n"}`},
+			{`{"name":"n","nested":null}`, `{"name":"n"}`},
+			{`{"name":"n","nested":{"city":null,"zip":"z"}}`, `{"name":"n","nested":{"zip":"z"}}`},
+			{`{"name":"n","labels":{"k":null}}`, `{"name":"n","labels":{"k":""}}`},
+			{`{"name":"n","tags":["t",null]}`, `{"name":"n","tags":["t",""]}`},
+			{`{"name":"n","home":{"city":null}}`, `{"name":"n","home":{}}`},
+		})
+		checkNoValue[*ruleProfile](t, b, ruleTable{name: "tw_null_profile_declared", column: document,
+			opts: []quarry.Option{quarry.ColumnType("v", core.SQLJSONB)}, seed: profileSeed}, []ruleNull{
+			{`{"name":null,"nested":{"city":null}}`, `{"nested":{}}`},
+			{`{"name":"n","labels":{"k":null}}`, `{"name":"n","labels":{"k":""}}`},
+		})
+		checkNoValue[map[string]ruleAddress](t, b, ruleTable{name: "tw_null_places", column: document, seed: `{"a":{"city":"x","zip":"y"}}`}, []ruleNull{
+			{`{"a":null}`, `{"a":{}}`},
+			{`{"a":{"city":null,"zip":"z"}}`, `{"a":{"zip":"z"}}`},
+		})
+		checkNoValue[[]ruleAddress](t, b, ruleTable{name: "tw_null_stops", column: document, seed: `[{"city":"x","zip":"y"}]`}, []ruleNull{
+			{`[{"city":null,"zip":"z"}]`, `[{"zip":"z"}]`},
+		})
+		checkNoValue[ruleSpread](t, b, ruleTable{name: "tw_null_spread", column: document, seed: `{"value":{"city":"a","zip":"b"},"pointer":null,"map":null,"list":null}`}, []ruleNull{
+			{`{"value":null,"map":{"k":null},"list":[null]}`, `{"map":{"k":{}},"list":[{}]}`},
+		})
+	})
+}
+
+// ruleNull is a body naming nulls its type holds none of, and the same
+// document without them.
+type ruleNull struct {
+	body string
+	same string
+}
+
+// checkNoValue writes each body through every path that sets v whole from
+// a document and holds what each stores to what a replace of its same
+// document stores.
+func checkNoValue[V any](t *testing.T, b sqlBackend, table ruleTable, nulls []ruleNull) {
+	t.Run(table.name, func(t *testing.T) {
+		r, db := ruleRows[V](t, b, table)
+		w := ruleWriter[V]{b: b, db: db, r: r, table: table}
+		for _, null := range nulls {
+			t.Run(null.body, func(t *testing.T) {
+				w.reset(t, true)
+				replaceErr := replaceRow(t, w, null.same)
+				require.NoError(t, replaceErr, "the replace of the same document")
+				want := w.held(t)
+				for _, path := range everyPath[V]() {
+					if path.goValue {
+						// A Go value holds no null its type does not.
+						continue
+					}
+					t.Run(path.name, func(t *testing.T) {
+						w.reset(t, path.seeded)
+						err := path.write(t, w, null.body)
+						require.NoError(t, err)
+						assert.Equal(t, want, w.held(t), "it stores what a replace of the document without the nulls does")
+					})
+				}
+			})
+		}
 	})
 }

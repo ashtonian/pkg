@@ -107,14 +107,13 @@ func newValueChecker(schema *PatchSchema, config *core.ParserConfig) valueChecke
 //
 // merge marks an RFC 7396 member: an object merges into the document rather
 // than replacing it, and a null reports that the field is not nullable
-// before that its remove is not allowed. whole marks a merge member of a
-// document written whole, a create body's, whose null clears nothing
-// stored, so it needs no remove.
+// before that its remove is not allowed. operation is the write the value
+// serves: a create's null clears nothing stored, so it needs no remove.
 //
 // Clearing a field's stored value needs remove by every spelling: a
 // remove, a merge member's null, and a replace or an add of null at the
 // field itself.
-func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, merge, whole bool) (any, []stepFailure) {
+func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, merge bool, operation writeOperation) (any, []stepFailure) {
 	notAllowed := []stepFailure{{code: ECodeOpNotAllowed}}
 	if merge {
 		err := checkNullability(ps, op, value, depth)
@@ -122,11 +121,7 @@ func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, me
 			stepFailures := invalidValue(err)
 			return nil, stepFailures
 		}
-		permitted := ps.AllowsOp(op)
-		if whole && op == PatchOpRemove {
-			permitted = true
-		}
-		if !permitted {
+		if !ps.AllowsOp(op) {
 			return nil, notAllowed
 		}
 	} else {
@@ -138,12 +133,13 @@ func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, me
 			stepFailures := invalidValue(err)
 			return nil, stepFailures
 		}
-		if clearsStored(ps, op, value, depth) && !ps.AllowsOp(PatchOpRemove) {
+		clears := operation != operationCreate && clearsStored(ps, op, value, depth)
+		if clears && !ps.AllowsOp(PatchOpRemove) {
 			clearing := []stepFailure{{code: ECodeOpNotAllowed, cause: errClearNeedsRemove}}
 			return nil, clearing
 		}
 	}
-	checkValue, cCheckValue := c.checkValue(ps, op, value, depth, merge)
+	checkValue, cCheckValue := c.checkValue(ps, op, value, depth, merge, operation)
 	return checkValue, cCheckValue
 }
 
@@ -156,7 +152,7 @@ var errClearNeedsRemove = errors.New("a null clears the field, which its operati
 // the array's element and ps's validators pass. An append clears nothing
 // and sets no element count, so this is check past the permission.
 func (c valueChecker) appendedElement(ps *PathSchema, value any) (any, []stepFailure) {
-	checkValue, cCheckValue := c.checkValue(ps, PatchOpArrayAppend, value, 1, false)
+	checkValue, cCheckValue := c.checkValue(ps, PatchOpArrayAppend, value, 1, false, operationPatch)
 	return checkValue, cCheckValue
 }
 
@@ -167,7 +163,7 @@ func invalidValue(err error) []stepFailure {
 }
 
 // checkValue is check once the operation is allowed and its clear nullable.
-func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth int, merge bool) (any, []stepFailure) {
+func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth int, merge bool, operation writeOperation) (any, []stepFailure) {
 	var failures []stepFailure
 	relation := ps.Relation != nil
 	if relation {
@@ -192,7 +188,7 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 		if merge {
 			normalized, members, err = normalizeMergeValue(ps, op, value)
 		} else {
-			normalized, err = normalizeOpValue(ps, op, value, depth)
+			normalized, err = normalizeOpValue(ps, op, value, depth, operation)
 		}
 		for _, member := range members {
 			failures = append(failures, invalidValue(member)...)
@@ -221,8 +217,8 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 		checked := normalized
 		if op == PatchOpTest {
 			// A test keeps the document it compares; validators judge the
-			// value as a replace normalizes it.
-			checked, err = normalizeOpValue(ps, PatchOpReplace, value, depth)
+			// value as a replace normalizes it, which writes nothing.
+			checked, err = normalizeValue(ps, PatchOpReplace, value, depth)
 			if err != nil {
 				stepFailures := invalidValue(err)
 				return nil, stepFailures

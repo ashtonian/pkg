@@ -905,7 +905,7 @@ func validateTransferValue(op *PatchOperation, value any, index int) error {
 		err = checkNullability(op.Schema, PatchOpAdd, value, len(tokens))
 	}
 	if err == nil {
-		value, err = normalizeOpValue(op.Schema, PatchOpAdd, value, len(tokens))
+		value, err = normalizeOpValue(op.Schema, PatchOpAdd, value, len(tokens), operationPatch)
 	}
 	if err == nil {
 		for _, validate := range op.Schema.Validators {

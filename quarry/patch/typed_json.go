@@ -66,7 +66,7 @@ func membersOf(name, key string, members []*memberError) []*memberError {
 func normalizeMergeValue(ps *PathSchema, op PatchOp, v any) (any, []*memberError, error) {
 	obj, object := v.(map[string]any)
 	if !object || ps.GoType == nil || ps.Relation != nil {
-		mergeValue, err := normalizeOpValue(ps, op, v, 1)
+		mergeValue, err := normalizeOpValue(ps, op, v, 1, operationPatch)
 		return mergeValue, nil, err
 	}
 	mergeValue, members, err := normalizeTypedMerge(ps.GoType, obj, true, ps.SQLType.IsJSON())
@@ -219,6 +219,225 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 		err := fmt.Errorf("merging an object into %s: it holds no members", gowalker.TypeText(t))
 		return nil, nil, err
 	}
+}
+
+// resolveDocument is v, the value a write serving operation sets a field of
+// type t to whole, resolved to t's members: the one place a whole write
+// decides what its document leaves out. A struct member the document
+// leaves out, or sends as a null its type holds none of, has no value, and
+// the decode gives it its zero value. A map entry, or a list element within
+// the document, sent as such a null takes its element's zero value, a
+// struct's as an object that names no member. v is not changed: a document
+// this resolves is a copy.
+func resolveDocument(t reflect.Type, operation writeOperation, v any) (any, error) {
+	r := documentResolver{onPath: map[uintptr]bool{}}
+	resolved, _, err := r.value(t, v, 0)
+	return resolved, err
+}
+
+// documentResolver resolves a decoded document written whole as a value of
+// a Go type (resolveDocument). A type that decodes itself (core.CustomJSON)
+// owns what it reads, an interface or json.RawMessage holds any document,
+// and a Go value that is no decoded document is its type's already. onPath
+// holds the objects and lists being resolved: a Go value that holds itself
+// is left at the cycle, which encoding it then refuses.
+type documentResolver struct {
+	onPath map[uintptr]bool
+}
+
+// value is v, a value of t depth levels below its field, resolved, and
+// whether resolving changed it.
+func (r documentResolver) value(t reflect.Type, v any, depth int) (any, bool, error) {
+	if depth > maxDocumentDepth {
+		// Nothing decodes deeper; the decode refuses what nests further.
+		return v, false, nil
+	}
+	t = derefType(t)
+	if untypedDocument(t) || core.CustomJSON(t) {
+		return v, false, nil
+	}
+	switch value := v.(type) {
+	case map[string]any:
+		resolved, changed, err := r.object(t, value, depth)
+		return resolved, changed, err
+	case []any:
+		resolved, changed, err := r.list(t, value, depth)
+		return resolved, changed, err
+	}
+	return v, false, nil
+}
+
+// enter marks container, a map or a slice that holds something, as being
+// resolved, and reports false where it already is: a cycle.
+func (r documentResolver) enter(container reflect.Value) (uintptr, bool) {
+	at := container.Pointer()
+	if r.onPath[at] {
+		return at, false
+	}
+	r.onPath[at] = true
+	return at, true
+}
+
+// object is obj, an object decoding into t, resolved: a struct, whose
+// members encoding/json matches by name, exactly or else in any case, or a
+// map, whose members are its entries.
+func (r documentResolver) object(t reflect.Type, obj map[string]any, depth int) (map[string]any, bool, error) {
+	kind := t.Kind()
+	if len(obj) == 0 || (kind != reflect.Struct && kind != reflect.Map) {
+		return obj, false, nil
+	}
+	at, entered := r.enter(reflect.ValueOf(obj))
+	if !entered {
+		return obj, false, nil
+	}
+	defer delete(r.onPath, at)
+	var fields map[string]*core.Field
+	if kind == reflect.Struct {
+		var err error
+		fields, err = mergeStructFields(t)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	out := obj
+	changed := false
+	for _, name := range slices.Sorted(maps.Keys(obj)) {
+		member := obj[name]
+		var memberType reflect.Type
+		switch kind {
+		case reflect.Struct:
+			field := decodedField(fields, name)
+			if field == nil {
+				// The decode refuses a member no field takes.
+				continue
+			}
+			memberType = field.Type()
+		default:
+			memberType = t.Elem()
+		}
+		null := jsonNil(reflect.ValueOf(member))
+		var resolved any
+		var memberChanged bool
+		var err error
+		switch {
+		case null && holdsJSONNull(memberType):
+			continue
+		case null && kind == reflect.Struct:
+			// A null the member holds none of is no value: the member is
+			// resolved as one the document leaves out.
+			if !changed {
+				out = maps.Clone(obj)
+				changed = true
+			}
+			delete(out, name)
+			continue
+		case null:
+			resolved, err = r.zero(memberType, depth+1)
+			memberChanged = true
+		default:
+			resolved, memberChanged, err = r.value(memberType, member, depth+1)
+		}
+		if err != nil {
+			err = fmt.Errorf("member %q: %w", name, err)
+			return nil, false, err
+		}
+		if !memberChanged {
+			continue
+		}
+		if !changed {
+			out = maps.Clone(obj)
+			changed = true
+		}
+		out[name] = resolved
+	}
+	return out, changed, nil
+}
+
+// list is items, a list decoding into t, resolved. A list written at its
+// field (depth 0) keeps its elements to normalizeValue, which refuses a
+// null its element type holds none of; within a document such a null is
+// the element's zero value.
+func (r documentResolver) list(t reflect.Type, items []any, depth int) ([]any, bool, error) {
+	kind := t.Kind()
+	list := (kind == reflect.Slice || kind == reflect.Array) && t.Elem().Kind() != reflect.Uint8
+	if len(items) == 0 || !list {
+		return items, false, nil
+	}
+	at, entered := r.enter(reflect.ValueOf(items))
+	if !entered {
+		return items, false, nil
+	}
+	defer delete(r.onPath, at)
+	elem := t.Elem()
+	out := items
+	changed := false
+	for i, item := range items {
+		null := jsonNil(reflect.ValueOf(item))
+		var resolved any
+		var itemChanged bool
+		var err error
+		switch {
+		case null && (depth == 0 || holdsJSONNull(elem)):
+			continue
+		case null:
+			resolved, err = r.zero(elem, depth+1)
+			itemChanged = true
+		default:
+			resolved, itemChanged, err = r.value(elem, item, depth+1)
+		}
+		if err != nil {
+			err = fmt.Errorf("element %d: %w", i, err)
+			return nil, false, err
+		}
+		if !itemChanged {
+			continue
+		}
+		if !changed {
+			out = slices.Clone(items)
+			changed = true
+		}
+		out[i] = resolved
+	}
+	return out, changed, nil
+}
+
+// zero is the document of t's zero value, which a map entry or a list
+// element within a document takes for a null t holds none of: for a struct
+// encoding/json decodes, an object that names no member, resolved as any
+// other; for any other type, its own JSON of its zero value.
+func (r documentResolver) zero(t reflect.Type, depth int) (any, error) {
+	kind := t.Kind()
+	if kind == reflect.Struct && !core.CustomJSON(t) {
+		empty, _, err := r.object(t, map[string]any{}, depth)
+		return empty, err
+	}
+	data, err := json.Marshal(reflect.Zero(t).Interface())
+	if err != nil {
+		return nil, err
+	}
+	var document any
+	err = decodeJSONDocument(data, &document)
+	if err != nil {
+		return nil, err
+	}
+	return document, nil
+}
+
+// decodedField is the field of fields, by its JSON name, that encoding/json
+// decodes member name into: the one named name, else one named name in
+// another case. nil for none.
+func decodedField(fields map[string]*core.Field, name string) *core.Field {
+	field, exact := fields[name]
+	if exact {
+		return field
+	}
+	for _, candidate := range slices.Sorted(maps.Keys(fields)) {
+		if strings.EqualFold(candidate, name) {
+			folded := fields[candidate]
+			return folded
+		}
+	}
+	return nil
 }
 
 // untypedDocument reports a type that holds any JSON document: an interface,

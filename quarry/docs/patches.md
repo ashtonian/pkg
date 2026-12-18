@@ -414,7 +414,8 @@ For a document with required integer members `w` and `h`:
 
 | Input | Behavior |
 |---|---|
-| JSON Patch `replace` with `{"w":9}` | Canonical whole value `{"w":9,"h":0}` |
+| A whole write of `{"w":9}`: a create (`ParseCreate`, a batch, `ServerCreateMap`, an upsert), a replace, or a JSON Patch `add` or `replace` at the column | Canonical whole value `{"w":9,"h":0}`, the same on every path |
+| `{"w":null}` in a whole write | No value, as if `w` were left out: `{"w":0,"h":0}`. A map entry, or a list element within the document, sent as such a null is its element's zero value |
 | Merge patch `{"w":9}` into an existing nonnullable document | Updates `w`; preserves `h` |
 | Unknown member | E2077 rather than silently losing a field on Go decode |
 | Merge deletes required `h` with `null` | E2077 because Go serialization would recreate `h` |

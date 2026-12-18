@@ -64,32 +64,44 @@ func (p *Parser) ParseOps(ops []RawPatchOp) (*ParsedPatch, error) {
 	if p.schema == nil {
 		return nil, errNoSchema
 	}
-	validateOps, err := p.validateOps(ops, patchOps)
+	validateOps, err := p.validateOps(ops, operationPatch)
 	return validateOps, err
 }
 
-// ParseMembers validates ops as the members of one document written whole,
-// a replace body's, each operation writing one member: as ParseOps
-// validates them, but a refusal names its member's path alone, with no
-// index, and MaxOperations does not bound them, since the document holds
-// no operations a client could count: its members are the schema's.
+// ParseMembers validates ops as the members of one document written whole
+// over a stored row, a replace body's, each operation writing one member:
+// as ParseOps validates them, but a refusal names its member's path alone,
+// with no index, and MaxOperations does not bound them, since the document
+// holds no operations a client could count: its members are the schema's.
 func (p *Parser) ParseMembers(ops []RawPatchOp) (*ParsedPatch, error) {
 	if p.schema == nil {
 		return nil, errNoSchema
 	}
-	members, err := p.validateOps(ops, memberOps)
+	members, err := p.validateOps(ops, operationReplace)
 	return members, err
 }
 
-// opsForm is what a list of operations is: a JSON Patch document's, which
-// its client counts and orders, or one per member of a document written
-// whole (ParseMembers, ParseMergeMembers).
-type opsForm int
+// writeOperation is the write a parse serves: a patch, whose operations
+// (a JSON Patch document's, or a merge patch's members) its client counts
+// and orders; a replace, whose members each write their field whole over
+// the stored row (ParseMembers); or a create, whose members each write
+// their field whole into a new row, where a null clears nothing stored
+// (ParseMergeMembers). A value written whole is resolved for its operation
+// (resolveDocument).
+type writeOperation uint8
 
 const (
-	patchOps opsForm = iota
-	memberOps
+	operationPatch writeOperation = iota
+	operationReplace
+	operationCreate
 )
+
+// counted reports whether o's operations are a patch's, which its client
+// counts (MaxOperations) and names by index.
+func (o writeOperation) counted() bool {
+	counted := o == operationPatch
+	return counted
+}
 
 // Parse validates and parses a JSON Patch document from JSON bytes.
 func (p *Parser) Parse(body []byte) (*ParsedPatch, error) {
@@ -122,7 +134,7 @@ func (p *Parser) Parse(body []byte) (*ParsedPatch, error) {
 		}
 		ops[i] = op
 	}
-	validateOps, err := p.validateOps(ops, patchOps)
+	validateOps, err := p.validateOps(ops, operationPatch)
 	return validateOps, err
 }
 
@@ -149,11 +161,12 @@ func rawOpFrom(doc map[string]any, i int) (RawPatchOp, error) {
 	return op, nil
 }
 
-// validateOps validates ops, each refusal naming its operation's index in
-// a JSON Patch document and its path alone for a document's members. Only
-// a JSON Patch document is bounded by MaxOperations.
-func (p *Parser) validateOps(ops []RawPatchOp, form opsForm) (*ParsedPatch, error) {
-	if form == patchOps && p.schema.MaxOperations > 0 && len(ops) > p.schema.MaxOperations {
+// validateOps validates ops, the operations of a write serving operation,
+// each refusal naming its operation's index in a JSON Patch document and
+// its path alone for a document's members. Only a JSON Patch document is
+// bounded by MaxOperations.
+func (p *Parser) validateOps(ops []RawPatchOp, operation writeOperation) (*ParsedPatch, error) {
+	if operation.counted() && p.schema.MaxOperations > 0 && len(ops) > p.schema.MaxOperations {
 		err := core.NewError(ECodeTooManyOps, fmt.Sprintf("too many operations: %d exceeds maximum %d", len(ops), p.schema.MaxOperations))
 		return nil, err
 	}
@@ -161,18 +174,18 @@ func (p *Parser) validateOps(ops []RawPatchOp, form opsForm) (*ParsedPatch, erro
 	result := &ParsedPatch{
 		Operations: make([]*PatchOperation, 0, len(ops)),
 		schema:     p.schema,
-		indexed:    form == patchOps,
+		indexed:    operation.counted(),
 	}
 
 	var failures operationErrors
 	for i, raw := range ops {
-		at := position{index: i, indexed: form == patchOps}
-		operation, findings, err := p.validateOperation(raw, at)
+		at := position{index: i, indexed: operation.counted()}
+		parsed, findings, err := p.validateOperation(raw, at, operation)
 		if err != nil {
 			failures.refuse(err)
 			continue
 		}
-		result.Operations = append(result.Operations, operation)
+		result.Operations = append(result.Operations, parsed)
 		result.findings = append(result.findings, findings...)
 		failures.keep(findings)
 	}
@@ -214,9 +227,10 @@ func (at position) options(opts ...core.ErrorOption) []core.ErrorOption {
 	return options
 }
 
-// validateOperation validates raw, the operation at, and returns it with
-// the findings a parse under WithFindings keeps of it.
-func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation, []Finding, error) {
+// validateOperation validates raw, the operation at of a write serving
+// operation, and returns it with the findings a parse under WithFindings
+// keeps of it.
+func (p *Parser) validateOperation(raw RawPatchOp, at position, operation writeOperation) (*PatchOperation, []Finding, error) {
 	if !isValidPatchOp(raw.Op) {
 		err := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("invalid operation '%s'%s", raw.Op, at.phrase()),
 			at.options()...)
@@ -246,7 +260,7 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation
 	}
 	checker := newValueChecker(p.schema, p.config)
 	supplied := value
-	value, failures := checker.check(pathSchema, op, value, depth, false, false)
+	value, failures := checker.check(pathSchema, op, value, depth, false, operation)
 	if p.parse.refuses(pathSchema, op, failures) {
 		err = operationFailures(failures, op, raw.Path, at)
 		return nil, nil, err
@@ -649,7 +663,23 @@ func checkItems(ps *PathSchema, op PatchOp, value any, depth int) error {
 	return nil
 }
 
-// normalizeOpValue validates an operation's value against its path schema
+// normalizeOpValue is normalizeValue of v, the value of an operation of a
+// write serving operation, once a value an add or a replace writes whole
+// at its field is resolved for operation (resolveDocument).
+func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int, operation writeOperation) (any, error) {
+	whole := depth == 1 && (op == PatchOpReplace || op == PatchOpAdd) && ps.Relation == nil
+	if whole && ps.GoType != nil {
+		resolved, err := resolveDocument(ps.GoType, operation, v)
+		if err != nil {
+			return nil, err
+		}
+		v = resolved
+	}
+	normalized, err := normalizeValue(ps, op, v, depth)
+	return normalized, err
+}
+
+// normalizeValue validates an operation's value against its path schema
 // and returns the canonical value, so an accepted operation
 // applies on every backend:
 //
@@ -661,7 +691,7 @@ func checkItems(ps *PathSchema, op PatchOp, value any, depth int) error {
 // type to shape its document holds one: their values are documents
 // (documentValue). Relation paths carry arrays of target IDs, normalized
 // element-wise.
-func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int) (any, error) {
+func normalizeValue(ps *PathSchema, op PatchOp, v any, depth int) (any, error) {
 	if depth != 1 {
 		opValue, err := documentValue(v)
 		return opValue, err

@@ -42,23 +42,36 @@ func ParseMergePatch(body []byte, schema *PatchSchema, config *core.ParserConfig
 // slice. It avoids the JSON round trip of building a body only to parse it
 // again.
 func ParseMergePatchMap(raw map[string]any, schema *PatchSchema, config *core.ParserConfig, opts ...ParseOption) (*ParsedPatch, error) {
-	mergePatch, err := parseMergeMap(raw, schema, config, patchOps, newParseConfig(opts))
+	mergePatch, err := parseMergeMap(raw, schema, config, newParseConfig(opts))
 	return mergePatch, err
 }
 
-// ParseMergeMembers validates raw as the members of one document written
-// whole, a create body's: each member as ParseMergePatchMap reads it,
-// bounded by the configuration's MaxDepth but not by MaxOperations, since
-// the document holds no operations a client could count: its members are
-// the schema's.
+// ParseMergeMembers validates raw as the members of a new row's document,
+// a create body's, each written whole into its field: as Parser.ParseMembers
+// validates a replace's members, each a replace of its field with the
+// member's value, so a document is stored as its type writes it, and a
+// relation's memberships are exactly the keys given. A null clears
+// nothing stored, so it needs no remove. A refusal names its member's path
+// alone, and MaxOperations does not bound the members, since the document
+// holds no operations a client could count: its members are the schema's.
 func ParseMergeMembers(raw map[string]any, schema *PatchSchema, config *core.ParserConfig) (*ParsedPatch, error) {
-	members, err := parseMergeMap(raw, schema, config, memberOps, parseConfig{})
+	if schema == nil {
+		return nil, errNoSchema
+	}
+	if raw == nil {
+		err := core.NewError(ECodeInvalidJSON, "a document's members are an object")
+		return nil, err
+	}
+	ops := make([]RawPatchOp, 0, len(raw))
+	for _, name := range slices.Sorted(maps.Keys(raw)) {
+		ops = append(ops, RawPatchOp{Op: string(PatchOpReplace), Path: core.FormatPointer(name), Value: raw[name], HasValue: true})
+	}
+	members, err := NewParser(schema, config).validateOps(ops, operationCreate)
 	return members, err
 }
 
-// parseMergeMap is ParseMergePatchMap of raw as form: a merge patch,
-// bounded by MaxOperations, or a document's members, parsed under cfg.
-func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserConfig, form opsForm, cfg parseConfig) (*ParsedPatch, error) {
+// parseMergeMap is ParseMergePatchMap of raw, parsed under cfg.
+func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserConfig, cfg parseConfig) (*ParsedPatch, error) {
 	if schema == nil {
 		return nil, errNoSchema
 	}
@@ -86,7 +99,7 @@ func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserC
 		err = core.NewError(ECodePathTooDeep, fmt.Sprintf("merge patch nests %d levels deep; maximum is %d", depth, config.MaxDepth))
 		return nil, err
 	}
-	if form == patchOps && schema.MaxOperations > 0 && ops > schema.MaxOperations {
+	if schema.MaxOperations > 0 && ops > schema.MaxOperations {
 		err = core.NewError(ECodeTooManyOps, fmt.Sprintf("too many operations: %d exceeds maximum %d", ops, schema.MaxOperations))
 		return nil, err
 	}
@@ -97,7 +110,7 @@ func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserC
 	// SET clause and apply order — vary run to run.
 	var failures operationErrors
 	for i, key := range slices.Sorted(maps.Keys(raw)) {
-		operation, findings, memberErr := validateMergeMember(schema, checker, key, raw[key], form, cfg, i)
+		operation, findings, memberErr := validateMergeMember(schema, checker, key, raw[key], cfg, i)
 		if memberErr != nil {
 			failures.refuse(memberErr)
 			continue
@@ -116,10 +129,10 @@ func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserC
 	return result, nil
 }
 
-// validateMergeMember validates value as the member key of raw, a merge
-// patch or, by form, the members of a document written whole, and returns
-// the operation it is, the index-th, with the findings cfg keeps of it.
-func validateMergeMember(schema *PatchSchema, checker valueChecker, key string, value any, form opsForm, cfg parseConfig, index int) (*PatchOperation, []Finding, error) {
+// validateMergeMember validates value as the member key of a merge patch
+// and returns the operation it is, the index-th, with the findings cfg
+// keeps of it.
+func validateMergeMember(schema *PatchSchema, checker valueChecker, key string, value any, cfg parseConfig, index int) (*PatchOperation, []Finding, error) {
 	path := core.FormatPointer(key)
 	err := core.CheckText(key)
 	var pathSchema *PathSchema
@@ -139,7 +152,7 @@ func validateMergeMember(schema *PatchSchema, checker valueChecker, key string, 
 		op = PatchOpRemove
 	}
 	_, merges := value.(map[string]any)
-	value, failures := checker.check(pathSchema, op, value, 1, true, form == memberOps)
+	value, failures := checker.check(pathSchema, op, value, 1, true, operationPatch)
 	// A member has no index its client wrote: its path names it.
 	var named position
 	if cfg.refuses(pathSchema, op, failures) {

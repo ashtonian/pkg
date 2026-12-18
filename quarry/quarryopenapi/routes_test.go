@@ -446,8 +446,10 @@ func writeRefusals(api parityAPI) []raised {
 	reference := verdicts[quarry.ECodeReferenceViolated]
 	check := verdicts[quarry.ECodeCheckViolated]
 
+	// A create writes each member whole, so a document is bounded by its
+	// depth, as a replace's is.
 	deep := `1`
-	for range core.DefaultConfig().MaxDepth + 1 {
+	for range core.DefaultConfig().MaxDocumentDepth + 1 {
 		deep = `{"a":` + deep + `}`
 	}
 	out := documentRefusals(api, create, createMembers)

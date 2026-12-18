@@ -773,10 +773,11 @@ func (r *declaration) checkWrittenDefault(d columnDefault, written bool) error {
 	return nil
 }
 
-// defaultDocument holds d's value to what a server patch of its column,
-// member, takes, and returns its JSON.
+// defaultDocument holds d's value to what a server's create of its column,
+// member, takes, written whole as a create writes the default, and returns
+// its JSON.
 func (r *declaration) defaultDocument(member string, d columnDefault) (json.RawMessage, error) {
-	_, err := patch.ParseMergePatchMap(map[string]any{member: d.value}, r.serverPatchSchema, r.cfg)
+	_, err := patch.ParseMergeMembers(map[string]any{member: d.value}, r.serverPatchSchema, r.cfg)
 	if err != nil {
 		err = fmt.Errorf("Default column %q: %w", d.column, err)
 		return nil, err
