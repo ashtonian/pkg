@@ -126,7 +126,7 @@ The schema document publishes the members' rules in the section of each write ([
 - a `default` that does not decode into its member, that breaks the member's constraints, or that leaves out a member its own type requires, on any operation it applies on;
 - a member required and defaulted on one operation;
 - an operation that is none of `create`, `replace` and `patch`, an empty or repeated one, and `default_on` without `default`;
-- a non-string member's `default` that is not JSON, and a constraint tag it cannot read or the member's type cannot hold: `enum` on what is no string or array of strings, and the bounds as a field's.
+- a non-string member's `default` that is not JSON, and a constraint tag it cannot read or the member's type cannot hold: `enum` on what is no string or array of strings, and the bounds as a field's, but for `minitems` and `maxitems`, which count the elements of a list of any element, a list of structs, maps or lists included, and no map.
 
 A default the application may change later belongs where it is read: keep the member a pointer with `omitempty`, and resolve its default when reading. A `default` tag, by contrast, stores its value in each row.
 

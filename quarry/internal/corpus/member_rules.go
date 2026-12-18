@@ -72,13 +72,15 @@ type mrSigned struct {
 	Note  string `json:"note"`
 }
 
-// mrBounded's members take each constraint tag a column takes.
+// mrBounded's members take each constraint tag a column takes, the element
+// counts on a list of structs too.
 type mrBounded struct {
-	Mode  string          `json:"mode,omitempty" enum:"auto,manual"`
-	Code  string          `json:"code,omitempty" minlen:"2" maxlen:"4"`
-	Count int             `json:"count,omitempty" min:"1" max:"9"`
-	Tags  []string        `json:"tags" minitems:"1" maxitems:"2" enum:"a,b,c"`
-	Inner *mrBoundedInner `json:"inner,omitempty"`
+	Mode  string           `json:"mode,omitempty" enum:"auto,manual"`
+	Code  string           `json:"code,omitempty" minlen:"2" maxlen:"4"`
+	Count int              `json:"count,omitempty" min:"1" max:"9"`
+	Tags  []string         `json:"tags" minitems:"1" maxitems:"2" enum:"a,b,c"`
+	Inner *mrBoundedInner  `json:"inner,omitempty"`
+	Lines []mrBoundedInner `json:"lines,omitempty" minitems:"2" maxitems:"3"`
 }
 
 // mrBoundedInner bounds a member nested below mrBounded.
@@ -506,7 +508,7 @@ func memberRulesHoldConstraintsOnEveryPath(t *testing.T, engine Engine) {
 		w := ruleWriter[mrBounded]{b: b, db: db, r: r, table: table}
 
 		t.Run("within the constraints", func(t *testing.T) {
-			whole := `{"mode":"manual","code":"ab","count":9,"tags":["b","c"],"inner":{"level":3}}`
+			whole := `{"mode":"manual","code":"ab","count":9,"tags":["b","c"],"inner":{"level":3},"lines":[{"level":1},{"level":3}]}`
 			for _, path := range mrPaths[mrBounded]() {
 				t.Run(path.name, func(t *testing.T) {
 					w.reset(t, path.seeded)
@@ -527,6 +529,8 @@ func memberRulesHoldConstraintsOnEveryPath(t *testing.T, engine Engine) {
 			{name: "maxitems", body: `{"tags":["a","b","c"]}`, member: "/v/tags", constraint: core.ConstraintMaxItems, limit: "2"},
 			{name: "an element's enum", body: `{"tags":["z"]}`, member: "/v/tags", constraint: core.ConstraintEnum, limit: "a,b,c"},
 			{name: "a nested member's max", body: `{"tags":["a"],"inner":{"level":4}}`, member: "/v/inner/level", constraint: core.ConstraintMax, limit: "3"},
+			{name: "minitems of a list of structs", body: `{"tags":["a"],"lines":[{"level":1}]}`, member: "/v/lines", constraint: core.ConstraintMinItems, limit: "2"},
+			{name: "maxitems of a list of structs", body: `{"tags":["a"],"lines":[{"level":1},{"level":1},{"level":1},{"level":1}]}`, member: "/v/lines", constraint: core.ConstraintMaxItems, limit: "3"},
 		}
 		for _, violation := range violations {
 			t.Run(violation.name, func(t *testing.T) {
@@ -851,6 +855,9 @@ func memberRulesDefineRefusals(t *testing.T, engine Engine) {
 			lengthOnNumber struct {
 				Count int `json:"count" minlen:"1"`
 			}
+			countOnMap struct {
+				Lines map[string]mrLine `json:"lines" minitems:"1"`
+			}
 			unreadableBound struct {
 				Count int `json:"count" min:"abc"`
 			}
@@ -901,6 +908,10 @@ func memberRulesDefineRefusals(t *testing.T, engine Engine) {
 			}},
 			{"a length bound on a number", `minlen and maxlen bound strings`, func() error {
 				_, err := quarry.New[ruleRow[lengthOnNumber]](provider, "mr_refused")
+				return err
+			}},
+			{"an element count on a map", `minitems and maxitems bound arrays, not json`, func() error {
+				_, err := quarry.New[ruleRow[countOnMap]](provider, "mr_refused")
 				return err
 			}},
 			{"a bound quarry cannot read", `min: "abc" is not a decimal number`, func() error {

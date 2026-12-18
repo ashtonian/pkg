@@ -7,6 +7,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -99,6 +100,50 @@ func TestBounds_CheckTheFieldType(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := tt.bounds.Check(tt.info)
+			if tt.want == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorContains(t, err, tt.want)
+		})
+	}
+}
+
+// codedList writes its own JSON, which need not be an array.
+type codedList []struct{ A int }
+
+func (codedList) MarshalJSON() ([]byte, error) {
+	data := []byte(`{}`)
+	return data, nil
+}
+
+// A document's member counts the elements of a list of any element, as
+// encoding/json writes it as an array, and holds the other bounds as a
+// field does.
+func TestBounds_CheckTheMemberType(t *testing.T) {
+	items := core.Bounds{MinItems: new(1), MaxItems: new(2)}
+	type line struct{ SKU string }
+	tests := []struct {
+		name   string
+		bounds core.Bounds
+		typ    reflect.Type
+		want   string
+	}{
+		{name: "a list of strings", bounds: items, typ: reflect.TypeFor[[]string]()},
+		{name: "a list of structs", bounds: items, typ: reflect.TypeFor[[]line]()},
+		{name: "a pointer to a list of structs", bounds: items, typ: reflect.TypeFor[*[]line]()},
+		{name: "a fixed-size array of structs", bounds: items, typ: reflect.TypeFor[[2]line]()},
+		{name: "a list of maps", bounds: items, typ: reflect.TypeFor[[]map[string]string]()},
+		{name: "a list of lists", bounds: items, typ: reflect.TypeFor[[][]string]()},
+		{name: "a list of decimals", bounds: items, typ: reflect.TypeFor[[]decimal.Decimal]()},
+		{name: "a map", bounds: items, typ: reflect.TypeFor[map[string]line](), want: "minitems and maxitems bound arrays, not json"},
+		{name: "bytes", bounds: items, typ: reflect.TypeFor[[]byte](), want: "minitems and maxitems bound arrays, not any"},
+		{name: "a list that writes its own JSON", bounds: items, typ: reflect.TypeFor[codedList](), want: "minitems and maxitems bound arrays, not json"},
+		{name: "a length on a list of structs", bounds: core.Bounds{MaxLen: new(3)}, typ: reflect.TypeFor[[]line](), want: "minlen and maxlen bound strings and arrays of strings, not json"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := tt.bounds.CheckMember(tt.typ)
 			if tt.want == "" {
 				assert.NoError(t, err)
 				return

@@ -63,6 +63,43 @@ func (b Bounds) CountsItems() bool {
 // a string or an array of strings, numeric bounds to an int, float or
 // decimal or an array of them, element counts to an array.
 func (b Bounds) Check(info TypeInfo) error {
+	err := b.check(info, info.Type == FieldTypeArray)
+	return err
+}
+
+// CheckMember refuses bounds a typed document's member of Go type t cannot
+// hold, as Check refuses a field's, but for element counts, which count a
+// list of any element: the document holds a list of structs, documents or
+// decimals as a JSON array too.
+func (b Bounds) CheckMember(t reflect.Type) error {
+	info := MemberTypeOf(t)
+	list := info.Type == FieldTypeArray || writesArray(t)
+	err := b.check(info, list)
+	return err
+}
+
+// writesArray reports whether encoding/json writes a value of t, behind any
+// pointers, as a JSON array: a slice or an array, but []byte, which it
+// writes as base64 text, and a type that writes its own JSON.
+func writesArray(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	kind := t.Kind()
+	sequence := kind == reflect.Slice || kind == reflect.Array
+	if !sequence {
+		return false
+	}
+	elem := t.Elem().Kind()
+	if elem == reflect.Uint8 {
+		return false
+	}
+	writes := !MarshalsJSON(t)
+	return writes
+}
+
+// check is Check of info, whose element counts list reports it takes.
+func (b Bounds) check(info TypeInfo, list bool) error {
 	elem := info.Type
 	if elem == FieldTypeArray {
 		elem = info.Elem
@@ -75,7 +112,7 @@ func (b Bounds) Check(info TypeInfo) error {
 		err := fmt.Errorf("min and max bound numbers and arrays of numbers, not %s", describeType(info))
 		return err
 	}
-	if b.CountsItems() && info.Type != FieldTypeArray {
+	if b.CountsItems() && !list {
 		err := fmt.Errorf("minitems and maxitems bound arrays, not %s", describeType(info))
 		return err
 	}

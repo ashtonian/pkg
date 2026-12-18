@@ -205,7 +205,7 @@ func (b *rulesBuilder) member(f *core.Field) (*memberRule, error) {
 	}
 	bounds := f.Bounds()
 	if !bounds.IsZero() {
-		err = bounds.Check(member.info)
+		err = bounds.CheckMember(t)
 		if err != nil {
 			return nil, err
 		}
