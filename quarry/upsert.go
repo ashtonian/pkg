@@ -357,10 +357,10 @@ func (r *resourceCore) checkMergeMembers(resolution ConflictResolution) error {
 // written whole, as a replace writes it (patch.Parser.ParseMembers),
 // validated by the patch schema, or by the server patch schema for a
 // request the server made, and held to the request's own parse options; a
-// null of a field whose operations allow no remove, and a member the patch
-// does not write that a response carries, the key and a `quarry:"create"`
-// field among them, are held to the stored values; any other member is
-// E2091.
+// null of a nullable field whose operations allow no remove, and a member
+// the patch does not write that a response carries, the key and a
+// `quarry:"create"` field among them, are held to the stored values; any
+// other member is E2091.
 func (r *resourceCore) composeMerge(row *CreateRequest, resolution ConflictResolution) (rowMerge, error) {
 	schema := r.patchSchema
 	if row.serverMade {

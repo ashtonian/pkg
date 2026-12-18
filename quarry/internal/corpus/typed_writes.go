@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -313,6 +314,15 @@ func (w ruleWriter[V]) held(t *testing.T) ruleHeld {
 		held.text = "NULL"
 	}
 	return held
+}
+
+// count is how many rows the table holds.
+func (w ruleWriter[V]) count(t *testing.T) int {
+	t.Helper()
+	var n int
+	query := "SELECT COUNT(*) FROM " + w.b.dialect.QuoteIdent(w.table.name)
+	require.NoError(t, w.db.QueryRowContext(t.Context(), query).Scan(&n))
+	return n
 }
 
 // note is row a's note.
@@ -797,6 +807,54 @@ func checkNoValue[V any](t *testing.T, b sqlBackend, table ruleTable, nulls []ru
 						require.NoError(t, err)
 						assert.Equal(t, want, w.held(t), "it stores what a replace of the document without the nulls does")
 					})
+				}
+			})
+		}
+	})
+}
+
+// typedWritesRefuseNullForANonNullableDocument refuses a null for a
+// document whose type holds none, a struct's, with one code on every path
+// that writes the column: E2077 at parse, naming the column, and nothing
+// written. A merge patch and a JSON Patch add of null are refused alike.
+func typedWritesRefuseNullForANonNullableDocument(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		type parser = func(*quarry.Resource[ruleRow[ruleProfile]], []byte, ...quarry.PatchOption) (*patch.ParsedPatch, error)
+		update := func(parse parser, body string) func(t *testing.T, w ruleWriter[ruleProfile], v string) error {
+			write := func(t *testing.T, w ruleWriter[ruleProfile], v string) error {
+				parsed, err := parse(w.r, []byte(fmt.Sprintf(body, v)))
+				if err != nil {
+					return err
+				}
+				_, err = w.r.Update(t.Context(), parsed, quarry.ByID("a"), quarry.Scope{})
+				return err
+			}
+			return write
+		}
+		paths := append(everyPath[ruleProfile](),
+			rulePath[ruleProfile]{name: "merge patch", seeded: true, write: update((*quarry.Resource[ruleRow[ruleProfile]]).ParseMergePatch, `{"v":%s}`)},
+			rulePath[ruleProfile]{name: "JSON Patch add", seeded: true, write: update((*quarry.Resource[ruleRow[ruleProfile]]).ParsePatch, `[{"op":"add","path":"/v","value":%s}]`)},
+		)
+		table := ruleTable{name: "tw_null_document", column: column[map[string]any]("v"),
+			seed: `{"name":"s","home":null,"nested":{"city":"x","zip":"y"},"labels":null,"tags":null,"any":null}`}
+		r, db := ruleRows[ruleProfile](t, b, table)
+		w := ruleWriter[ruleProfile]{b: b, db: db, r: r, table: table}
+		for _, path := range paths {
+			if path.goValue {
+				continue
+			}
+			t.Run(path.name, func(t *testing.T) {
+				w.reset(t, path.seeded)
+				rows := w.count(t)
+				err := path.write(t, w, "null")
+				refusal, ok := errors.AsType[*core.Error](err)
+				require.True(t, ok, "a request's error: %v", err)
+				assert.Equal(t, patch.ECodePatchValueInvalid.String(), refusal.Code, refusal.Message)
+				assert.Equal(t, "/v", refusal.Path)
+				assert.Contains(t, refusal.Message, "field is not nullable")
+				assert.Equal(t, rows, w.count(t), "nothing is written")
+				if path.seeded {
+					assert.JSONEq(t, table.seed, w.held(t).read, "nothing is written")
 				}
 			})
 		}

@@ -204,6 +204,7 @@ func sqlCases() []sqlCase {
 		{name: "TypedWrites_ValidateWhatTheTypeWrites", covers: []Capability{Creates, Replaces}, run: typedWritesValidateWhatTheTypeWrites},
 		{name: "TypedWrites_DefaultWhatTheTypeWrites", covers: []Capability{Creates, Replaces}, run: typedWritesDefaultWhatTheTypeWrites},
 		{name: "TypedWrites_TakeNullsTheTypeHoldsNoneAsNoValue", covers: []Capability{Creates, CreateBatches, Upserts, Replaces}, run: typedWritesTakeNullsTheTypeHoldsNoneAsNoValue},
+		{name: "TypedWrites_RefuseNullForANonNullableDocument", covers: []Capability{Creates, Replaces, MergePatch}, run: typedWritesRefuseNullForANonNullableDocument},
 		{name: "Valuers_StoreTheirOwnText", run: valuersStoreTheirOwnText},
 		{name: "Valuers_ListsStoreTheirOwnText", covers: []Capability{Creates, MergePatch, Batches, Upserts}, run: listValuersStoreTheirOwnText},
 		{name: "Valuers_ListsLeaveElementsToTheColumn", run: listValuersLeaveElementsToTheColumn},

@@ -57,7 +57,7 @@ type resetMember struct {
 
 // heldMember is a member a replace body names that the replace does not
 // write: its JSON name, its column and the value the body gives it.
-// clears marks a null of a field whose operations allow no remove
+// clears marks a null of a nullable field whose operations allow no remove
 // (patch.PathSchema.RefusesClear), held to the stored NULL rather than
 // written: a body carrying back the null a get answered writes nothing,
 // and one that would clear a stored value is refused as a patch's clear
@@ -89,7 +89,7 @@ type heldMember struct {
 // member no response carries whose operations allow no replace. A member
 // no field has is E2076, as in a patch.
 //
-// A null for a field whose operations allow no remove
+// A null for a nullable field whose operations allow no remove
 // (patch.PathSchema.RefusesClear) would clear what no patch may clear, so
 // Replace holds it to the stored row as well: it passes where the stored
 // value is NULL, so what a get answers goes back whole, and is E2064 where
