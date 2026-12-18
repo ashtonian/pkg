@@ -179,6 +179,27 @@ func TestParse_RefusesARemoveItsTypeWritesByNoValue(t *testing.T) {
 	}
 }
 
+// A number an add or a replace writes below a typed document takes the
+// spelling its type writes, as a whole write of the field gives it: a
+// float64's shortest text, one an exponent spells too. Below an interface
+// the number is stored as sent.
+func TestParse_WritesAMembersNumberAsItsTypeSpellsIt(t *testing.T) {
+	tests := []struct{ name, operation, want string }{
+		{"a float with trailing zeros", `{"op":"replace","path":"/profile/ratio","value":1.50}`, `1.5`},
+		{"a float as an exponent", `{"op":"replace","path":"/profile/ratio","value":1e2}`, `100`},
+		{"an untyped number", `{"op":"replace","path":"/profile/any","value":1.50}`, `1.50`},
+	}
+	for column, schema := range memberSchemas(t) {
+		for _, tt := range tests {
+			t.Run(tt.name+", a column "+column, func(t *testing.T) {
+				parsed, err := patch.NewParser(schema, nil).Parse([]byte(`[` + tt.operation + `]`))
+				require.NoError(t, err)
+				assert.Equal(t, tt.want, parsedValue(t, parsed))
+			})
+		}
+	}
+}
+
 // strictLabel refuses a null as it decodes, as core.Date does.
 type strictLabel string
 

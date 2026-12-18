@@ -350,3 +350,20 @@ func typedMembersDropAMemberARemoveEmpties(t *testing.T, engine Engine) {
 		})
 	})
 }
+
+// typedMembersSpellNumbersAsTheTypeDoes holds a number a JSON Patch writes
+// below a typed document to the spelling a replace of the document stores:
+// a float64's own text where PostgreSQL's jsonb kept 1.50 and CockroachDB's
+// 1E+2. A number below an interface keeps its spelling, as a replace keeps
+// it.
+func typedMembersSpellNumbersAsTheTypeDoes(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		seed := `{"name":"a","meta":{"a":"b"},"f":1,"i":1,"u":1}`
+		numbers := ruleTable{name: "tm_numbers", column: column[map[string]any]("v"), opts: []quarry.Option{memberPaths()}, seed: seed}
+		checkMemberWrites[ruleOmit](t, b, numbers, []memberWrite{
+			{"a float with trailing zeros", `[{"op":"replace","path":"/v/f","value":1.50}]`, withMember(t, seed, "/f", `1.5`)},
+			{"a float as an exponent", `[{"op":"replace","path":"/v/f","value":1e2}]`, withMember(t, seed, "/f", `100`)},
+			{"an untyped number", `[{"op":"replace","path":"/v/u","value":1.50}]`, withMember(t, seed, "/u", `1.50`)},
+		})
+	})
+}
