@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.33.0](https://github.com/ashtonian/pkg/compare/quarry/internal/pgxconn/v0.32.0...quarry/internal/pgxconn/v0.33.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* **quarry:** Provider.Check and a resource's first request refuse a DatabaseDefault column, or a key column under DatabaseKeys, that has no default in the schema, which a create used to fill with NULL or fail on. Give the column its DEFAULT, or make the key an identity, in a migration.
+
+### Bug Fixes
+
+* **quarry:** one rule for what each write stores, with document member defaults, required fields and constraints ([#638](https://github.com/ashtonian/pkg/issues/638)) ([6f319ba](https://github.com/ashtonian/pkg/commit/6f319ba7a6a7cc03b21fdd525eea782e9fb4b32d))
+
 ## [0.32.0](https://github.com/ashtonian/pkg/compare/quarry/internal/pgxconn/v0.31.0...quarry/internal/pgxconn/v0.32.0) (2026-12-17)
 
 
