@@ -65,6 +65,7 @@ CockroachDB reads PostgreSQL's SQL, and `filter.CockroachDialect` renders what i
 - a sort that includes a nullable, float, decimal or expression key is served by no CockroachDB index, so each page sorts the rows its filter selects;
 - `float32` terms facets refused;
 - JSON documents compared in PostgreSQL's canonical number form, with exponents bounded to ±100000;
+- every document column a create or an upsert inserts, declared JSON or only `JSONB` in the catalog, read from the statement's JSON with `->`, since CockroachDB reads a JSON string a row type takes as the text of a document;
 - containment served by an inverted index;
 - MAC addresses stored as `STRING`, networks as `INET`, intervals read as ISO 8601 text, timestamps at microseconds rounded half up;
 - intervals compared as an exact `DECIMAL` of seconds, since CockroachDB's own interval `=` disagrees with PostgreSQL's on fields of mixed signs, and indexed on that expression;

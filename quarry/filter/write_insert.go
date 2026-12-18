@@ -15,8 +15,9 @@ import (
 )
 
 // InsertRows binds one JSON array. Each row carries the values read
-// through the table type and, for declared JSON columns, the documents
-// to store verbatim. The SQL is independent of the batch size.
+// through the table type and, for columns the resource or the catalog
+// declares JSON, the documents to store verbatim. The SQL is independent
+// of the batch size.
 func (d PostgresDialect) InsertRows(table string, columns []string, types []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error) {
 	insertRows, err := pgInsertRows(d, table, columns, types, rows, exprs, bind)
 	return insertRows, err
@@ -44,11 +45,14 @@ func (CockroachDialect) InsertParams(int, int) int { return 1 }
 func (CockroachDialect) ReturnsInsertOrder() bool { return false }
 
 // json_populate_recordset turns a JSON null into SQL NULL. CockroachDB
-// also interprets a JSON string as the text of another document. Keep
-// declared JSON columns in a separate object and read them with ->, where
-// only an absent member is SQL NULL. The text a type writes itself for an
-// array column ({1,2}, or {}, which is JSON too) is read from there with
-// ->>, since an array is populated from a JSON array's elements.
+// also interprets a JSON string as the text of another document, so "s"
+// is no JSON and "{\"a\":1}" an object. Keep every column the resource or
+// the catalog declares JSON in a separate object and read them with ->,
+// where only an absent member is SQL NULL. A column only the catalog
+// declares JSON leaves a JSON null out, so it stays SQL NULL, as every
+// other write stores it. The text a type writes itself for an array
+// column ({1,2}, or {}, which is JSON too) is read from there with ->>,
+// since an array is populated from a JSON array's elements.
 func pgInsertRows(d postgresFamily, table string, columns []string, types []core.TypeInfo, rows [][]any, exprs []string, bind func(any) string) (string, error) {
 	var records, documents []insertMember
 	selected := make([]string, len(columns), len(columns)+len(exprs))
@@ -63,7 +67,10 @@ func pgInsertRows(d postgresFamily, table string, columns []string, types []core
 			return "", err
 		}
 		member := insertMember{index: j, column: column, name: name, kind: types[j].StoredIn(declared), text: textTypeName(declared.Base), binary: declared.Base == "bytea"}
-		if member.kind.SQLType.IsJSON() && !member.text {
+		declaredJSON := member.kind.SQLType.IsJSON()
+		holdsJSON := core.SQLType(declared.Base).IsJSON()
+		if (declaredJSON || holdsJSON) && !member.text {
+			member.nullIsNULL = !declaredJSON
 			documents = append(documents, member)
 			selected[j] = "src.doc -> 1 -> " + d.QuoteLiteral(column)
 			continue
@@ -127,6 +134,9 @@ type insertMember struct {
 	// column the catalog declares one of text does, and binary one of a
 	// column it declares bytea.
 	text, binary bool
+	// nullIsNULL marks a member read with -> whose JSON null is SQL NULL:
+	// one of a column only the catalog declares JSON.
+	nullIsNULL bool
 }
 
 // value is stored, the member's column's value in its storage form, as the
@@ -146,18 +156,24 @@ func (m insertMember) value(stored any) (json.RawMessage, error) {
 	return value, err
 }
 
-func writeInsertObject(doc *strings.Builder, row []any, members []insertMember, omitNull bool) error {
+// writeInsertObject writes members' values of row as one JSON object.
+// extracted marks the object read with ->, where a member is SQL NULL only
+// when absent, so a NULL is left out.
+func writeInsertObject(doc *strings.Builder, row []any, members []insertMember, extracted bool) error {
 	doc.WriteByte('{')
 	comma := false
 	for _, member := range members {
 		stored := row[member.index]
-		if omitNull && stored == nil {
+		if extracted && stored == nil {
 			continue
 		}
 		value, err := member.value(stored)
 		if err != nil {
 			err = fmt.Errorf("column %s: %w", member.column, err)
 			return err
+		}
+		if extracted && member.nullIsNULL && string(value) == "null" {
+			continue
 		}
 		if comma {
 			doc.WriteByte(',')

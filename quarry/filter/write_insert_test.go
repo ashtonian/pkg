@@ -103,7 +103,8 @@ func TestInsertRows_RefusesWhatTheDocumentCannotCarry(t *testing.T) {
 // An insert's document holds each storage form (core.StorageValue) as the
 // column's input reads it: a document's JSON text, whether a string or
 // bytes, as the document itself; a native array's JSON text as its
-// elements' texts; bytes as bytea's hex text; NULL as null.
+// elements' texts; bytes as bytea's hex text; NULL as null. A dialect that
+// knows the jsonb columns carries their documents apart from the record.
 func TestInsertRows_WritesEachStorageForm(t *testing.T) {
 	catalog := core.Catalog{"docs": {
 		"doc":    {Type: "jsonb", Base: "jsonb"},
@@ -123,20 +124,52 @@ func TestInsertRows_WritesEachStorageForm(t *testing.T) {
 		{Type: core.FieldTypeString},
 	}
 	rows := [][]any{{`{"a":1}`, []byte(`{"b":2}`), `["x","y"]`, `[1,2]`, []byte{0, 1}, nil}}
-	for _, d := range insertDialects(t, catalog) {
-		t.Run(d.Name(), func(t *testing.T) {
-			var bound []any
-			bind := func(v any) string {
-				bound = append(bound, v)
-				return "$1"
-			}
-			_, err := d.InsertRows("docs", columns, types, rows, nil, bind)
-			require.NoError(t, err)
-			require.Len(t, bound, 1)
-			doc, ok := bound[0].(string)
-			require.True(t, ok, "the rows bind as one document")
-			assert.JSONEq(t, `[{"doc":{"a":1},"raw":{"b":2},"tags":["x","y"],"scores":["1","2"],"blob":"\\x0001","note":null}]`, doc)
-		})
+	insert := func(t *testing.T, d sqlwrite.Dialect) string {
+		t.Helper()
+		var bound []any
+		bind := func(v any) string {
+			bound = append(bound, v)
+			return "$1"
+		}
+		_, err := d.InsertRows("docs", columns, types, rows, nil, bind)
+		require.NoError(t, err)
+		require.Len(t, bound, 1)
+		doc, ok := bound[0].(string)
+		require.True(t, ok, "the rows bind as one document")
+		return doc
+	}
+	for _, d := range catalogDialects(t, catalog) {
+		assert.JSONEq(t, `[[{"tags":["x","y"],"scores":["1","2"],"blob":"\\x0001","note":null},{"doc":{"a":1},"raw":{"b":2}}]]`, insert(t, d), d.Name())
+	}
+	untyped := insert(t, filter.PostgresDialect{})
+	assert.JSONEq(t, `[{"doc":{"a":1},"raw":{"b":2},"tags":["x","y"],"scores":["1","2"],"blob":"\\x0001","note":null}]`, untyped, "without a catalog")
+}
+
+// A column the catalog declares JSON is read from the insert's document with
+// ->, which keeps a JSON string a string, where CockroachDB would read a
+// record's string as the text of a document. A JSON null there is SQL NULL,
+// left out, unless the resource declares the column JSON.
+func TestInsertRows_ReadsEachJSONColumnAsItsDocument(t *testing.T) {
+	catalog := core.Catalog{"docs": {
+		"doc":  {Type: "jsonb", Base: "jsonb"},
+		"decl": {Type: "jsonb", Base: "jsonb"},
+		"held": {Type: "held", Domain: true, Base: "json"},
+	}}
+	columns := []string{"doc", "decl", "held"}
+	types := []core.TypeInfo{{Type: core.FieldTypeJSON}, {Type: core.FieldTypeJSON, SQLType: core.SQLJSONB}, {Type: core.FieldTypeJSON}}
+	rows := [][]any{{`"s"`, `"s"`, `"{\"a\":1}"`}, {`null`, `null`, `null`}, {nil, nil, nil}}
+	for _, d := range catalogDialects(t, catalog) {
+		var doc string
+		bind := func(v any) string {
+			doc, _ = v.(string)
+			return "$1"
+		}
+		query, err := d.InsertRows("docs", columns, types, rows, nil, bind)
+		require.NoError(t, err)
+		for _, column := range columns {
+			assert.Contains(t, query, "src.doc -> 1 -> '"+column+"'", d.Name())
+		}
+		assert.JSONEq(t, `[[{},{"doc":"s","decl":"s","held":"{\"a\":1}"}],[{},{"decl":null}],[{},{}]]`, doc, d.Name())
 	}
 }
 

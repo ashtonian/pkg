@@ -117,6 +117,7 @@ func sqlCases() []sqlCase {
 		{name: "Writes_KeepADomainsWholeValue", covers: []Capability{Creates, MergePatch, Batches, Upserts}, run: writesKeepADomainsWholeValue},
 		{name: "Update_BindsADocumentsBytesAsText", covers: []Capability{MergePatch}, run: updatesBindADocumentsBytesAsText},
 		{name: "Create_PreservesJSONNull", covers: []Capability{Creates}, run: createPreservesJSONNull},
+		{name: "Create_StoresUndeclaredDocuments", covers: []Capability{Creates, Upserts}, run: createStoresUndeclaredDocuments},
 		{name: "Create_StampsTheDatabaseEvaluates", covers: []Capability{DatabaseStamps}, run: createStampsTheDatabaseEvaluates},
 		{name: "Create_TakesTheDatabasesKeys", covers: []Capability{DatabaseFills, CreateRelations}, run: createTakesTheDatabasesKeys},
 		{name: "Create_ReadsBackTheDatabasesDefaults", covers: []Capability{DatabaseFills, Upserts}, run: createReadsBackTheDatabasesDefaults},
