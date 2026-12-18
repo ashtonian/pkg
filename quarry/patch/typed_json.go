@@ -127,8 +127,8 @@ func writesItself(ps *PathSchema) bool {
 // which holds the text its type writes.
 func writtenTextError(ps *PathSchema) error {
 	err := fmt.Errorf("column %q holds whatever text %s's Value method writes, which need not be JSON, so the database cannot reach inside it; "+
-		"write the field whole, or declare the column JSON with quarry.ColumnType(%q, core.SQLJSONB) so that it holds the value's JSON",
-		ps.SQLColumn, gowalker.TypeText(columnType(ps.GoType)), ps.SQLColumn)
+		"write the field whole, or declare the column JSON so that it holds the value's JSON: quarry.ColumnType(%q, core.SQLJSONB), or storage:%q or storage:%q on the field for a column of text or json",
+		ps.SQLColumn, gowalker.TypeText(columnType(ps.GoType)), ps.SQLColumn, core.StorageText, core.StorageJSON)
 	return err
 }
 

@@ -222,6 +222,7 @@ func sqlCases() []sqlCase {
 		{name: "Valuers_WholeWritesStoreWhatValueWrites", covers: []Capability{Creates, CreateBatches, Upserts, Replaces}, run: valuersWholeWritesStoreWhatValueWrites},
 		{name: "Valuers_MembersOnlyAsJSON", covers: []Capability{MergePatch, DocumentMembers}, run: valuersMembersOnlyAsJSON},
 		{name: "Valuers_FiltersOnMembersOnlyAsJSON", run: valuersFiltersOnMembersOnlyAsJSON},
+		{name: "Valuers_StorageTagsDeclareJSON", run: valuersStorageTagsDeclareJSON},
 		{name: "References_HoldTheRowsTheyName", covers: []Capability{References, Tenants}, run: referencesHoldTheRowsTheyName},
 		{name: "References_RestrictTheRowsTheyName", covers: []Capability{References, DeleteRules}, run: referencesRestrictTheRowsTheyName},
 		{name: "References_PolicyScopedNamesAnyTenantsRow", covers: []Capability{References}, run: referencesPolicyScopedNamesAnyTenantsRow},

@@ -82,8 +82,8 @@ func (w *writtenText) settled() bool {
 func (w *writtenText) reason() string {
 	if w.settled() {
 		reason := fmt.Sprintf("column %q holds whatever text %s's Value method writes, which need not be JSON, so the database cannot reach inside it; "+
-			"declare the column JSON with quarry.ColumnType(%q, core.SQLJSONB) so that it holds the value's JSON",
-			w.column, w.goType, w.column)
+			"declare the column JSON so that it holds the value's JSON: quarry.ColumnType(%q, core.SQLJSONB), or storage:%q or storage:%q on the field for a column of text or json",
+			w.column, w.goType, w.column, core.StorageText, core.StorageJSON)
 		return reason
 	}
 	reason := fmt.Sprintf("column %q holds whatever text %s's Value method writes, which need not be an array, so the database cannot reach its elements; "+

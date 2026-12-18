@@ -111,7 +111,10 @@ func UUIDText(v any) (text string, ok bool) {
 // TypeInfo is how a Go field type is advertised and stored.
 type TypeInfo struct {
 	Type FieldType
-	// SQLType is the explicit storage declaration, empty for Go-only inference.
+	// SQLType is the explicit storage declaration: the column's
+	// (WithColumnTypes), or the one its field's storage tag makes, a
+	// database enum's or a JSON type for a document that writes itself
+	// (SchemaGenerator.FieldType); empty for Go-only inference.
 	SQLType SQLType
 	// Elem is the element type of a FieldTypeArray; empty otherwise.
 	Elem FieldType
@@ -122,9 +125,9 @@ type TypeInfo struct {
 	// (SQLType SQLEnum), which order its values; nil for any other column.
 	Enum *Enum
 	// Valuer marks a document or array type that is a driver.Valuer, or
-	// whose pointer is: a column of it that is neither declared a JSON type
-	// nor a native array holds the text the type writes, JSON or not
-	// (WritesItself, StorageValue).
+	// whose pointer is: a column of it that is neither declared a JSON type,
+	// by its column type or its storage tag, nor a native array holds the
+	// text the type writes, JSON or not (WritesItself, StorageValue).
 	Valuer bool
 }
 

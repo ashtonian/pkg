@@ -277,9 +277,12 @@ func searchFields(ss *filter.SearchSchema) []filter.SearchField {
 // column declares (ColumnType), checked by declaredSQLTypes; the one a
 // value type implies where none is declared, since a value type owns its
 // SQL representation unless a declaration stores it as a JSON document;
-// and a database enum's (storage:"enum"), whose column declares no
-// ColumnType (core.FieldType refuses one).
-func sqlTypes(cfg resourceConfig, columns map[string]reflect.Type, enums map[string]*core.Enum) (map[string]core.SQLType, error) {
+// and the one the storage tag of a column's field declares where the
+// column declares none, which g reads (core.SchemaGenerator.FieldType): a
+// database enum's (storage:"enum"), whose column declares no ColumnType
+// (core.FieldType refuses one), and the JSON type of a document that
+// writes itself tagged storage:"jsonb", "json" or "text".
+func sqlTypes(cfg resourceConfig, columns map[string]reflect.Type, g *core.SchemaGenerator, fields map[string]*core.Field) (map[string]core.SQLType, error) {
 	types, err := declaredSQLTypes(cfg, columns)
 	if err != nil {
 		return nil, err
@@ -295,8 +298,19 @@ func sqlTypes(cfg resourceConfig, columns map[string]reflect.Type, enums map[str
 		}
 		types[name] = implied
 	}
-	for name := range enums {
-		types[name] = core.SQLEnum
+	for name, f := range fields {
+		_, declared := types[name]
+		if declared {
+			continue
+		}
+		info, fieldErr := g.FieldType(f)
+		if fieldErr != nil {
+			fieldErr = fmt.Errorf("column %s: %w", name, fieldErr)
+			return nil, fieldErr
+		}
+		if info.SQLType != "" {
+			types[name] = info.SQLType
+		}
 	}
 	return types, nil
 }
@@ -655,9 +669,12 @@ func (a *resourceAPI) VersionColumnName() string {
 }
 
 // ColumnSQLType returns the SQL type a column is read and written as: its
-// declaration (ColumnType), or, for a value type that declares none, the
-// type its Go type implies (core.ImpliedSQLType: a civil date, an interval,
-// an array of intervals). false means neither: the column holds its Go
+// declaration (ColumnType); for a value type that declares none, the type
+// its Go type implies (core.ImpliedSQLType: a civil date, an interval, an
+// array of intervals); or the one its field's storage tag declares
+// (core.SQLEnum for storage:"enum", and, for a document that writes
+// itself, core.SQLJSONB for storage:"jsonb" and core.SQLJSON for
+// storage:"json" or "text"). false means none: the column holds its Go
 // type's own representation. The returned value cannot mutate the
 // resource's metadata.
 func (a *resourceAPI) ColumnSQLType(column string) (core.SQLType, bool) {

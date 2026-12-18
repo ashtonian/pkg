@@ -17,9 +17,9 @@ import (
 type JSONStorage string
 
 const (
-	StorageJSONB JSONStorage = "jsonb"
-	StorageJSON  JSONStorage = "json"
-	StorageText  JSONStorage = "text"
+	StorageJSONB JSONStorage = core.StorageJSONB
+	StorageJSON  JSONStorage = core.StorageJSON
+	StorageText  JSONStorage = core.StorageText
 )
 
 // JSONPath locates a typed member inside a document column: a scalar, or

@@ -604,7 +604,7 @@ func (r *declaration) resolveReads(cfg resourceConfig, walk *core.StructFields) 
 // (sqlTypes) and refuses a read column no row scan can fill.
 func (r *declaration) resolveStorage(cfg resourceConfig) error {
 	var err error
-	r.sqlTypes, err = sqlTypes(cfg, r.tableColumns, r.enums)
+	r.sqlTypes, err = sqlTypes(cfg, r.tableColumns, r.gen, r.columnFields)
 	if err != nil {
 		return err
 	}

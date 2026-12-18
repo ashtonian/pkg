@@ -14,12 +14,25 @@ func WithColumnTypes(types map[string]SQLType) GeneratorOption {
 	return generatorOption
 }
 
+// The storage tags that say how a document field's column holds its JSON,
+// as jsonb, json or text: a filter reads a member of the last two through a
+// cast to jsonb. On a document that writes itself the tag declares the
+// column JSON (FieldType).
+const (
+	StorageJSONB = "jsonb"
+	StorageJSON  = "json"
+	StorageText  = "text"
+)
+
 // FieldType combines a field's Go representation with its declared storage.
 // JSON scalar and scalar-slice fields use document operators, while typed
 // objects retain their member schema and native arrays retain array semantics.
 // A field declared a database enum (StorageEnum) is a string of SQLType
 // SQLEnum whose Enum is its enum tag's labels; its column declares no other
-// type.
+// type. A document that writes itself (TypeInfo.Valuer) whose column
+// declares no type takes the JSON type its storage tag declares
+// (taggedJSON). A storage tag naming another JSON storage than the column's
+// declared JSON type is refused.
 func (g *SchemaGenerator) FieldType(field *Field) (TypeInfo, error) {
 	info := TypeOf(field.typ)
 	if field.tags.Relation != "" {
@@ -38,6 +51,10 @@ func (g *SchemaGenerator) FieldType(field *Field) (TypeInfo, error) {
 		return info, nil
 	}
 	if !declared {
+		tagged, ok := taggedJSON(info, field.tags.Storage)
+		if ok {
+			info.SQLType = tagged
+		}
 		return info, nil
 	}
 	if storage == SQLEnum {
@@ -57,12 +74,38 @@ func (g *SchemaGenerator) FieldType(field *Field) (TypeInfo, error) {
 	if err != nil {
 		return TypeInfo{}, err
 	}
+	tag := field.tags.Storage
+	if storage.IsJSON() && tag != "" && tag != string(storage) {
+		err = fmt.Errorf("storage %q conflicts with declared column type %q", tag, storage)
+		return TypeInfo{}, err
+	}
 	if storage.IsJSON() && !IsDocument(info.Type) {
 		fieldType := TypeInfo{Type: FieldTypeJSON, SQLType: storage}
 		return fieldType, nil
 	}
 	info.SQLType = storage
 	return info, nil
+}
+
+// taggedJSON is the JSON type a storage tag, tag, declares the column of a
+// document that writes itself, info (TypeInfo.Valuer): SQLJSONB for
+// StorageJSONB, and SQLJSON for StorageJSON and StorageText, which hold
+// the JSON's text as PostgreSQL's json does. The tag says the column holds
+// JSON, so it holds the value's JSON, as a column ColumnType declares JSON
+// does, rather than what Value writes (TypeInfo.WritesItself). ok is false
+// for any other tag, and for a type that writes no text of its own, whose
+// column holds its JSON whatever the tag says.
+func taggedJSON(info TypeInfo, tag string) (SQLType, bool) {
+	if !info.Valuer || !IsDocument(info.Type) {
+		return "", false
+	}
+	switch tag {
+	case StorageJSONB:
+		return SQLJSONB, true
+	case StorageJSON, StorageText:
+		return SQLJSON, true
+	}
+	return "", false
 }
 
 // declaredColumnType is the type WithColumnTypes declares field's column,
