@@ -568,7 +568,7 @@ func (r *resourceCore) applyDefaults(ctx context.Context, row *createRow) error 
 	if len(members) == 0 {
 		return nil
 	}
-	parsed, err := patch.ParseMergeMembers(members, r.serverPatchSchema, r.cfg)
+	parsed, err := patch.ParseCreateMembers(members, r.serverPatchSchema, r.cfg)
 	if err != nil {
 		err = fmt.Errorf("a default is not a value its field takes: %s", err.Error())
 		return err

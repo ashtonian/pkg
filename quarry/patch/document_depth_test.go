@@ -109,7 +109,7 @@ func TestMaxDocumentDepth_BoundsEveryWrittenValue(t *testing.T) {
 			return err
 		}},
 		{name: "a create body's member", path: "/doc", parse: func(t *testing.T, schema *patch.PatchSchema, depth int) error {
-			_, err := patch.ParseMergeMembers(map[string]any{"doc": decoded(t, nested(depth))}, schema, nil)
+			_, err := patch.ParseCreateMembers(map[string]any{"doc": decoded(t, nested(depth))}, schema, nil)
 			return err
 		}},
 		{name: "a server's Go value", path: "/doc", parse: func(t *testing.T, schema *patch.PatchSchema, depth int) error {

@@ -46,30 +46,6 @@ func ParseMergePatchMap(raw map[string]any, schema *PatchSchema, config *core.Pa
 	return mergePatch, err
 }
 
-// ParseMergeMembers validates raw as the members of a new row's document,
-// a create body's, each written whole into its field: as Parser.ParseMembers
-// validates a replace's members, each a replace of its field with the
-// member's value, so a document is stored as its type writes it, and a
-// relation's memberships are exactly the keys given. A null clears
-// nothing stored, so it needs no remove. A refusal names its member's path
-// alone, and MaxOperations does not bound the members, since the document
-// holds no operations a client could count: its members are the schema's.
-func ParseMergeMembers(raw map[string]any, schema *PatchSchema, config *core.ParserConfig) (*ParsedPatch, error) {
-	if schema == nil {
-		return nil, errNoSchema
-	}
-	if raw == nil {
-		err := core.NewError(ECodeInvalidJSON, "a document's members are an object")
-		return nil, err
-	}
-	ops := make([]RawPatchOp, 0, len(raw))
-	for _, name := range slices.Sorted(maps.Keys(raw)) {
-		ops = append(ops, RawPatchOp{Op: string(PatchOpReplace), Path: core.FormatPointer(name), Value: raw[name], HasValue: true})
-	}
-	members, err := NewParser(schema, config).validateOps(ops, operationCreate)
-	return members, err
-}
-
 // parseMergeMap is ParseMergePatchMap of raw, parsed under cfg.
 func parseMergeMap(raw map[string]any, schema *PatchSchema, config *core.ParserConfig, cfg parseConfig) (*ParsedPatch, error) {
 	if schema == nil {

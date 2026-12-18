@@ -114,7 +114,7 @@ func (r *resourceCore) clientCreate(members map[string]any, opts []PatchOption) 
 	if err != nil {
 		return nil, err
 	}
-	body, err := patch.ParseMergeMembers(members, r.createSchema, r.cfg)
+	body, err := patch.ParseCreateMembers(members, r.createSchema, r.cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -470,7 +470,7 @@ func (a *resourceAPI) ServerCreateMap(values map[string]any) (*CreateRequest, er
 	if err != nil {
 		return nil, err
 	}
-	body, err := patch.ParseMergeMembers(bodyMembers, r.createSchema, r.cfg)
+	body, err := patch.ParseCreateMembers(bodyMembers, r.createSchema, r.cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -486,7 +486,7 @@ func (a *resourceAPI) ServerCreateMap(values map[string]any) (*CreateRequest, er
 	if len(serverMembers) == 0 {
 		return req, nil
 	}
-	req.server, err = patch.ParseMergeMembers(serverMembers, r.serverPatchSchema, r.cfg)
+	req.server, err = patch.ParseCreateMembers(serverMembers, r.serverPatchSchema, r.cfg)
 	if err != nil {
 		return nil, err
 	}
