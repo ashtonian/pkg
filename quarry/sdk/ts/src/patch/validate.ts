@@ -14,7 +14,8 @@ import type { PatchOp, PatchSchema, ValueSchema } from "./types.js";
  * each key is a patchable top-level path (an RFC 6901 JSON Pointer, matched
  * against the schema's keys and its `*` / `**` patterns as the server
  * matches them), null
- * only where the path is nullable (and `remove` allowed), every other value
+ * only where the path is nullable (and `remove` allowed) and not required on
+ * patch, every other value
  * of the path's type — numbers integral and within the path's Go kind,
  * strings in its enum, values within its bounds, arrays of its element type
  * within its element counts (each element in the enum and bounds), a
@@ -54,6 +55,9 @@ function validateField(field: string, value: unknown, schema: PatchSchema): Sche
   const refusedNull = nullRefusal(field, value, pathSchema);
   if (refusedNull) {
     return [refusedNull];
+  }
+  if (value === null && pathSchema.required) {
+    return [new SchemaValidationError(field, Code.OpNotAllowed, `Field "${field}" is required on patch, so a patch can neither remove it nor set it to null`)];
   }
   // A relation's null is the clear, a replace with no keys, as the parser
   // reads it.
