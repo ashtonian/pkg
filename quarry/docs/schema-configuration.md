@@ -119,6 +119,8 @@ A member a whole write leaves out, or sends as a `null` its type holds none of, 
 
 The constraint tags (`enum`, `minlen`, `maxlen`, `min`, `max`, `minitems`, `maxitems`) hold a member on every write that sets it, at any depth, in a list's elements and a map's values: a whole write, `ServerCreate`, `ServerReplace` and `ServerMergePatchMap` of a Go value included, a merge patch's members, and a JSON Patch value below the document, whose element of a list is held to the list's `enum` and bounds. A member a write leaves out, and one its type leaves out when empty, is not held; a `null` passes every constraint but a `minitems` above zero on a slice. A refusal is the E2077 a column's constraint gives, its path the member's (`/profile/mode`) and its cause a `*patch.ConstraintError`; under `WithPatchFindings` a patch keeps it as a finding of the constraint ([keeping broken constraints](patches.md#keeping-broken-constraints)). An element added to a list below a document is held to its elements' constraints, but the list's element counts are left to the store.
 
+The schema document publishes the members' rules in the section of each write ([schema discovery](#schema-discovery)), and a `quarryopenapi` create or replace body states its own.
+
 `Define` refuses, naming the document type and the member:
 
 - a `default` that does not decode into its member, that breaks the member's constraints, or that leaves out a member its own type requires, on any operation it applies on;
@@ -292,7 +294,7 @@ type Ticket struct {
 - `replace`: a replace body must name it (E2090). A replace body must also name a member it could not reset, required or not: one a response carries that holds no NULL, or allows no `remove`, and declares no default on replace.
 - `patch`: a patch never needs to name it, but may neither remove it nor set it to `null`, by any spelling: a JSON Patch `remove`, a `replace` or an `add` of `null`, a `move` from it, a merge's `null`, and `ServerMergePatchMap`'s nil. Each is E2064, the field's operations offering no such clear on a patch. A create and a replace may still leave it out or write it `null`.
 
-`ServerCreate` and `ServerReplace` take a Go value, which carries every member, so a required member's zero value is written. A field names only the writes whose bodies carry it: every one for a `patch` field and `create` for a `create` field; a write that does not write the field, a `server` or a read-only one, fails schema generation naming it. So does a write the field's operations cannot write whole, a field required on `create` or `replace` whose `patch_ops` allow no `replace`. The schema document's `create` and `replace` sections mark each member they require `required`.
+`ServerCreate` and `ServerReplace` take a Go value, which carries every member, so a required member's zero value is written. A field names only the writes whose bodies carry it: every one for a `patch` field and `create` for a `create` field; a write that does not write the field, a `server` or a read-only one, fails schema generation naming it. So does a write the field's operations cannot write whole, a field required on `create` or `replace` whose `patch_ops` allow no `replace`. The schema document's `create` and `replace` sections mark each member they require `required`, and its `patch` section marks a path required on patch `required`, leaving `remove` out of a column's `allowed_ops`, so a client that offers only the operations a path takes offers no clear of it; a relation's `remove` names memberships to end, and stays.
 
 ### Tenancy
 
@@ -598,6 +600,17 @@ Whole values and merges are written as the column's type only once the catalog c
 ## Schema discovery
 
 `quarry.NewSchemaRegistry` holds the schemas discovery serves, one entry per name. Register each `Resource` with `quarry.RegisterResource(registry, resource)`: its filter schema (relations included), patch, sort and search schemas, under its table; `quarry.RegisterResources` registers every resource a model bound. A name is registered once: a second registration under it, such as a second resource over the same table, is `quarry.ErrRegistered` and leaves the first in place, and a `WithPaths` view is not registered. `SchemaFor(name)` returns an independent snapshot of discovery metadata; `FilterSchema`, `PatchSchema`, `SortSchema` and `SearchSchema` return copies of one name's schemas; `ResourceNames` lists registrations. The registry does not execute queries or install your resource handlers.
+
+Each `create`, `replace` and `patch` section describes a typed document's members by what a whole write of its own write does with them (`client.ValueSchema.Members`): every member that holds a rule on the write, or holds members that do, at any depth, through a list's `element` and a map's `values`. Each lists its value's type and constraints (`enum_values`, the bounds), and what the write does with it left out, or sent as a `null` its type holds none of: `required` where the write refuses it, by its `required` tag, by a type that writes no zero value (`core.Date`), by a struct held by value whose own members would be required, or by a zero value its constraints refuse (`min:"1"` on an `int`); and `default` where the write gives it more than its zero value, as its type writes it: its `default` tag's value on the write, or the object its own members' rules fill. In `patch` they are the rules of an object a patch writes whole: a merge into a column that holds no document, and a JSON Patch `add` or `replace` of an object or an element. A member that holds no rule is not listed. A type that holds itself is described to its first recurrence.
+
+```json
+"create": {"fields": {"profile": {"data_type": "object", "nullable": true, "members": {
+  "name":   {"data_type": "string", "required": true},
+  "status": {"data_type": "string", "default": "draft"},
+  "home":   {"data_type": "object", "default": {"city": "", "zip": "00000"},
+             "members": {"zip": {"data_type": "string", "default": "00000"}}}
+}}}}
+```
 
 Every document carries a `revision`: the first 128 bits of the SHA-256 of its JSON with the revision empty, in hex. A document's `resource` and `revision` are its identity, the key a client caches it by; the same schemas give the same revision on every replica that runs the same code, and any change to what the document says changes it.
 

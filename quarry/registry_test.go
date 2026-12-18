@@ -603,26 +603,51 @@ const schemaDocumentPath = "testdata/schema_document.json"
 // schemaDocEntity exercises every member of the schema document: field metadata,
 // enums, bounds, facets, search, geo, JSON paths, array elements, a junction
 // relation, a declared relation (schemaDocPart), patch paths of every kind,
-// create and replace bodies with required members, a default, members a
-// replace holds and members each refuses (Rating, which the service
-// fills), the version field, the write bounds and a unique constraint,
-// whose tenant column the document leaves out.
+// a path required on patch (Pinned), create and replace bodies with required
+// members, a default and one on create alone (Rank), a typed document's
+// member rules per section (Profile), members a replace holds and members
+// each refuses (Rating, which the service fills), the version field, the
+// write bounds and a unique constraint, whose tenant column the document
+// leaves out.
 type schemaDocEntity struct {
-	ID       string          `json:"id"        db:"id"        quarry:"filter,sort" indexed:"true"`
-	TenantID string          `json:"tenant_id" db:"tenant_id"`
-	Name     string          `json:"name"      db:"name"      quarry:"filter,sort,facet,search,patch" facet:"terms:10" label:"Name" description:"Display name" minlen:"1" maxlen:"64"`
-	Status   string          `json:"status"    db:"status"    quarry:"filter,patch" enum:"active,offline" patch_ops:"replace"`
-	Rank     int32           `json:"rank"      db:"rank"      quarry:"filter,sort,patch" min:"0" max:"100"`
-	Note     *string         `json:"note"      db:"note"      quarry:"patch"`
-	Scores   []int16         `json:"scores"    db:"scores"    quarry:"patch"`
-	Location map[string]any  `json:"location"  db:"location"  quarry:"filter" filter_ops:"near,within" geo:"jsonb" geo_srid:"4326"`
-	Meta     map[string]any  `json:"meta"      db:"meta"      quarry:"filter" paths:"region:string"`
-	Lines    []schemaDocLine `json:"lines"     db:"lines"     quarry:"filter"`
-	Tags     []string        `json:"tags"      db:"-"         quarry:"filter,include,patch" relation:"doc_tags,entity_id,tag_id,id,tenant_id"`
-	Serial   int64           `json:"serial,string" db:"serial" quarry:"filter,sort,patch"`
-	Code     string          `json:"code"      db:"code"      quarry:"filter,create" required:"create"`
-	Version  int64           `json:"version"   db:"version"`
-	Rating   float64         `json:"rating"    db:"-"`
+	ID       string            `json:"id"        db:"id"        quarry:"filter,sort" indexed:"true"`
+	TenantID string            `json:"tenant_id" db:"tenant_id"`
+	Name     string            `json:"name"      db:"name"      quarry:"filter,sort,facet,search,patch" facet:"terms:10" label:"Name" description:"Display name" minlen:"1" maxlen:"64"`
+	Status   string            `json:"status"    db:"status"    quarry:"filter,patch" enum:"active,offline" patch_ops:"replace"`
+	Rank     int32             `json:"rank"      db:"rank"      quarry:"filter,sort,patch" min:"0" max:"100"`
+	Note     *string           `json:"note"      db:"note"      quarry:"patch"`
+	Scores   []int16           `json:"scores"    db:"scores"    quarry:"patch"`
+	Location map[string]any    `json:"location"  db:"location"  quarry:"filter" filter_ops:"near,within" geo:"jsonb" geo_srid:"4326"`
+	Meta     map[string]any    `json:"meta"      db:"meta"      quarry:"filter" paths:"region:string"`
+	Lines    []schemaDocLine   `json:"lines"     db:"lines"     quarry:"filter"`
+	Tags     []string          `json:"tags"      db:"-"         quarry:"filter,include,patch" relation:"doc_tags,entity_id,tag_id,id,tenant_id"`
+	Serial   int64             `json:"serial,string" db:"serial" quarry:"filter,sort,patch"`
+	Code     string            `json:"code"      db:"code"      quarry:"filter,create" required:"create"`
+	Version  int64             `json:"version"   db:"version"`
+	Rating   float64           `json:"rating"    db:"-"`
+	Pinned   *string           `json:"pinned"    db:"pinned"    quarry:"patch" required:"patch"`
+	Profile  *schemaDocProfile `json:"profile" db:"profile" quarry:"patch"`
+}
+
+// schemaDocProfile's members take each rule a member takes: a requirement
+// and a default scoped to writes, a constraint, and rules below it in a
+// struct held by value, a list's elements and a map's values.
+type schemaDocProfile struct {
+	Name   string                      `json:"name" required:"create,replace"`
+	Status string                      `json:"status" default:"draft" default_on:"create"`
+	Mode   string                      `json:"mode,omitempty" enum:"auto,manual" default:"auto" default_on:"replace,patch"`
+	Home   schemaDocAddress            `json:"home"`
+	Stops  []schemaDocAddress          `json:"stops"`
+	Tags   []string                    `json:"tags" maxitems:"3" enum:"a,b"`
+	ByKey  map[string]schemaDocAddress `json:"by_key"`
+	Note   string                      `json:"note"`
+}
+
+// schemaDocAddress is required on patch alone, and defaulted on every
+// write.
+type schemaDocAddress struct {
+	City string `json:"city" required:"patch" maxlen:"32"`
+	Zip  string `json:"zip" default:"00000"`
 }
 
 type schemaDocLine struct {
@@ -647,7 +672,8 @@ type schemaDocPart struct {
 func schemaDocument(t *testing.T) *client.Schema {
 	t.Helper()
 	entities, err := quarry.Define[schemaDocEntity]("doc_entities", quarry.TenantColumn("tenant_id"),
-		quarry.Default("status", "active"), quarry.Unique("doc_entities_code", "tenant_id", "code"), quarry.TotalsUpTo(10_000))
+		quarry.Default("status", "active"), quarry.Default("rank", 1, quarry.DefaultOn(core.WriteCreate)),
+		quarry.Unique("doc_entities_code", "tenant_id", "code"), quarry.TotalsUpTo(10_000))
 	require.NoError(t, err)
 	parts, err := quarry.Define[schemaDocPart]("doc_parts", quarry.TenantColumn("tenant_id"))
 	require.NoError(t, err)
@@ -882,4 +908,151 @@ func TestSchemaDocument_MarksALiveUnique(t *testing.T) {
 		{Name: "schema_badges_code", Fields: []string{"code"}, Live: true},
 		{Name: "schema_badges_serial", Fields: []string{"serial"}},
 	}, doc.Unique)
+}
+
+// publishedDoc's members take each outcome a whole write gives a member it
+// leaves out: refused where a write requires it (Named on create), where
+// its type writes no zero value (Due) and where its zero value breaks its
+// bound (Count); a default on a write (Status on replace); an object its
+// own members' rules fill (Home), refused where they require one of
+// theirs (City on patch); and nothing (Note), which no section lists.
+type publishedDoc struct {
+	Named  string           `json:"named" required:"create"`
+	Status string           `json:"status" default:"draft" default_on:"replace"`
+	Count  int              `json:"count" min:"1"`
+	Due    core.Date        `json:"due"`
+	Home   publishedAddress `json:"home"`
+	Note   string           `json:"note"`
+}
+
+type publishedAddress struct {
+	City string `json:"city" required:"patch"`
+	Zip  string `json:"zip" default:"00000"`
+}
+
+type publishedRow struct {
+	ID  string        `json:"id"  db:"id"`
+	Doc *publishedDoc `json:"doc" db:"doc" quarry:"patch"`
+}
+
+// Each section lists a typed document's members as a whole write of its
+// write does with each left out: required exactly where the write refuses
+// it, and its default where the write gives it more than its zero value,
+// as its type writes it. A body that leaves out one member the section
+// marks required is refused, and one that leaves out any other is not.
+func TestSchemaDocument_PublishesWhatAWholeWriteDoesWithAMemberLeftOut(t *testing.T) {
+	res := quarry.MustNew[publishedRow](onSQLite, "published_rows", quarry.ClientKeys())
+	doc := registeredDocument(t, res)
+	sections := map[string]map[string]client.BodyFieldSchema{
+		"create":  doc.Create.Fields["doc"].Members,
+		"replace": doc.Replace.Fields["doc"].Members,
+		"patch":   doc.Patch.Paths["/doc"].Members,
+	}
+	type outcome struct {
+		required bool
+		def      string
+	}
+	home := `{"city":"","zip":"00000"}`
+	want := map[string]map[string]outcome{
+		"create":  {"named": {required: true}, "count": {required: true}, "due": {required: true}, "home": {def: home}},
+		"replace": {"status": {def: `"draft"`}, "count": {required: true}, "due": {required: true}, "home": {def: home}},
+		"patch":   {"count": {required: true}, "due": {required: true}, "home": {required: true}},
+	}
+	for section, members := range sections {
+		got := map[string]outcome{}
+		for name, m := range members {
+			got[name] = outcome{required: m.Required, def: string(m.Default)}
+		}
+		assert.Equal(t, want[section], got, section)
+		assert.Equal(t, "00000", decoded[string](t, members["home"].Members["zip"].Default), "%s: a nested member's default", section)
+		assert.Equal(t, section == "patch", members["home"].Members["city"].Required, "%s: a nested member's requirement", section)
+	}
+	assert.Equal(t, "1", doc.Create.Fields["doc"].Members["count"].Minimum, "a member's bound")
+
+	filled := map[string]string{"named": `"n"`, "status": `"s"`, "count": `1`, "due": `"2027-01-01"`, "home": `{"city":"c"}`, "note": `"x"`}
+	writes := map[string]func(document string) error{
+		"create": func(document string) error {
+			_, err := res.ParseCreate([]byte(`{"id":"a","doc":` + document + `}`))
+			return err
+		},
+		"replace": func(document string) error {
+			_, err := res.ParseReplace([]byte(`{"doc":` + document + `}`))
+			return err
+		},
+		"patch": func(document string) error {
+			_, err := res.ParsePatch([]byte(`[{"op":"replace","path":"/doc","value":` + document + `}]`))
+			return err
+		},
+	}
+	for section, write := range writes {
+		for _, left := range slices.Sorted(maps.Keys(filled)) {
+			t.Run(section+" without "+left, func(t *testing.T) {
+				members := map[string]json.RawMessage{}
+				for name, value := range filled {
+					if name != left {
+						members[name] = json.RawMessage(value)
+					}
+				}
+				document, err := json.Marshal(members)
+				require.NoError(t, err)
+				err = write(string(document))
+				if sections[section][left].Required {
+					var refusal *core.Error
+					require.ErrorAs(t, err, &refusal)
+					assert.Equal(t, patch.ECodePatchValueInvalid.String(), refusal.Code)
+					return
+				}
+				assert.NoError(t, err)
+			})
+		}
+	}
+}
+
+// decoded is raw decoded as a T.
+func decoded[T any](t *testing.T, raw json.RawMessage) T {
+	t.Helper()
+	var v T
+	require.NoError(t, json.Unmarshal(raw, &v))
+	return v
+}
+
+// pinnedRow's note and tags are required on patch.
+type pinnedRow struct {
+	ID   string   `json:"id"   db:"id"`
+	Note *string  `json:"note" db:"note" quarry:"patch" required:"patch"`
+	Tags []string `json:"tags" db:"-"    quarry:"patch" required:"patch" relation:"pinned_tags,row_id,tag_id"`
+}
+
+// A patch clears no field required on patch, a column's or a relation's,
+// by any spelling, while a relation's remove of some memberships stays a
+// patch's: the patch section marks both required, a column's operations
+// without remove and a relation's with it.
+func TestSchemaDocument_PatchClearsNoFieldItRequires(t *testing.T) {
+	res := quarry.MustNew[pinnedRow](onSQLite, "pinned_rows", quarry.ClientKeys())
+	doc := registeredDocument(t, res)
+	note := doc.Patch.Paths["/note"]
+	assert.True(t, note.Required)
+	assert.NotContains(t, note.AllowedOps, "remove", "a column's clear")
+	tags := doc.Patch.Paths["/tags"]
+	assert.True(t, tags.Required)
+	assert.Contains(t, tags.AllowedOps, "remove", "a relation's remove ends memberships")
+
+	for _, body := range []string{`{"note":null}`, `{"tags":null}`} {
+		_, err := res.ParseMergePatch([]byte(body))
+		var refusal *core.Error
+		require.ErrorAs(t, err, &refusal, body)
+		assert.Equal(t, patch.ECodeOpNotAllowed.String(), refusal.Code, body)
+	}
+	for _, body := range []string{`[{"op":"remove","path":"/note"}]`, `[{"op":"replace","path":"/tags","value":null}]`} {
+		_, err := res.ParsePatch([]byte(body))
+		var refusal *core.Error
+		require.ErrorAs(t, err, &refusal, body)
+		assert.Equal(t, patch.ECodeOpNotAllowed.String(), refusal.Code, body)
+	}
+	for _, body := range []string{`[{"op":"remove","path":"/tags","value":["t1"]}]`, `[{"op":"replace","path":"/tags","value":[]}]`} {
+		_, err := res.ParsePatch([]byte(body))
+		require.NoError(t, err, body)
+	}
+	_, err := res.ParseReplace([]byte(`{"note":null,"tags":null}`))
+	assert.NoError(t, err, "a replace is no patch")
 }

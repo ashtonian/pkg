@@ -651,7 +651,41 @@ func (r *declaration) declareWrites(cfg resourceConfig) (writeDeclaration, error
 		return writeDeclaration{}, err
 	}
 	w.document = r.documentWrites(w)
+	w.document.members, err = r.documentRules()
+	if err != nil {
+		return writeDeclaration{}, err
+	}
 	return w, nil
+}
+
+// documentRules are the rules each typed document path's whole writes hold
+// its members to, as the schema document publishes them
+// (patch.DocumentRulesOf): a create schema path's on create, a patch
+// schema path's on replace and on patch. A path whose document holds no
+// rule on a write has none for it.
+func (r *declaration) documentRules() (map[documentKey]*patch.DocumentValue, error) {
+	rules := map[documentKey]*patch.DocumentValue{}
+	for _, section := range []struct {
+		schema *patch.PatchSchema
+		ops    []core.WriteOperations
+	}{{r.createSchema, []core.WriteOperations{core.WriteCreate}}, {r.patchSchema, []core.WriteOperations{core.WriteReplace, core.WritePatch}}} {
+		for path, ps := range section.schema.Paths() {
+			if ps.GoType == nil || ps.Relation != nil {
+				continue
+			}
+			for _, op := range section.ops {
+				value, err := patch.DocumentRulesOf(ps.GoType, op)
+				if err != nil {
+					err = fmt.Errorf("patch path %s: %w", path, err)
+					return nil, err
+				}
+				if value != nil {
+					rules[documentKey{path: path, op: op}] = value
+				}
+			}
+		}
+	}
+	return rules, nil
 }
 
 // documentWrites is what the schema document states of w.

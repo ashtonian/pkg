@@ -105,6 +105,9 @@ type documentWrites struct {
 	// the writes it fills them on (DefaultOn): a replace that leaves their
 	// members out resets them to it.
 	defaultedColumns map[string]core.WriteOperations
+	// members are the rules a typed document path's whole writes hold its
+	// members to, by the path and the write (declaration.documentRules).
+	members map[documentKey]*patch.DocumentValue
 	// maxRows is the most rows one multi-row write names (Limits.MaxRows),
 	// and maxPairs the most junction rows its membership changes name
 	// (Limits.MaxPairs).
@@ -113,6 +116,13 @@ type documentWrites struct {
 	// tenant column, which the document's list of them leaves out.
 	uniques []uniqueConstraint
 	tenant  string
+}
+
+// documentKey is a path of a section's schema and the write the section
+// publishes the rules of.
+type documentKey struct {
+	path string
+	op   core.WriteOperations
 }
 
 // memberDefault is a member's constant default as JSON, and the writes it
@@ -427,7 +437,7 @@ func (e registryEntry) response() *client.Schema {
 		KeySource:  string(e.writes.keySource),
 		Tenancy:    string(e.tenancy),
 		Filter:     filterSchemaToResponse(e.filter, bodies, facets),
-		Patch:      patchSchemaToResponse(e.patch),
+		Patch:      patchSchemaToResponse(e.patch, e.writes.members),
 		Create:     e.createBody(),
 		Replace:    e.replaceBody(),
 		Mask:       &client.MaskSchema{Fields: maskFields},
@@ -562,10 +572,25 @@ func filterFieldToResponse(f *filter.FieldSchema, facets bool) client.FilterFiel
 	return resp
 }
 
-func patchSchemaToResponse(s *patch.PatchSchema) *client.PatchSchema {
+// patchSchemaToResponse is the patch section of s: each path's operations
+// and value, with the rules a patch holds the members of an object it
+// writes whole to, from members. A column's path required on patch takes
+// no remove, which would clear it; a relation's remove names memberships
+// to end, which a patch may.
+func patchSchemaToResponse(s *patch.PatchSchema, members map[documentKey]*patch.DocumentValue) *client.PatchSchema {
 	paths := map[string]client.PatchPathSchema{}
 	for key, p := range s.Paths() {
-		paths[key] = client.PatchPathSchema{AllowedOps: texts(p.AllowedOps), ValueSchema: valueSchemaToResponse(p)}
+		required := p.Required.Has(core.WritePatch)
+		ops := p.AllowedOps
+		if required && p.Relation == nil {
+			ops = slices.DeleteFunc(slices.Clone(ops), func(op patch.PatchOp) bool {
+				remove := op == patch.PatchOpRemove
+				return remove
+			})
+		}
+		value := valueSchemaToResponse(p)
+		documentToResponse(&value, members[documentKey{path: key, op: core.WritePatch}])
+		paths[key] = client.PatchPathSchema{AllowedOps: texts(ops), Required: required, ValueSchema: value}
 	}
 	schemaToResponse := &client.PatchSchema{Paths: paths, MaxOperations: s.MaxOperations, MaxRelationValues: s.MaxRelationValues}
 	return schemaToResponse
@@ -598,6 +623,57 @@ func valueSchemaToResponse(p *patch.PathSchema) client.ValueSchema {
 	return resp
 }
 
+// documentToResponse sets v's Members, or its Element or Values, to the
+// rules doc publishes of the document v describes; nothing for a nil doc.
+func documentToResponse(v *client.ValueSchema, doc *patch.DocumentValue) {
+	if doc == nil {
+		return
+	}
+	if doc.Members != nil {
+		v.Members = make(map[string]client.BodyFieldSchema, len(doc.Members))
+		for name, m := range doc.Members {
+			v.Members[name] = memberToResponse(m)
+		}
+	}
+	if doc.Elem == nil {
+		return
+	}
+	elem := documentValueToResponse(*doc.Elem)
+	t := doc.Type
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	kind := t.Kind()
+	if kind == reflect.Map {
+		v.Values = &elem
+		return
+	}
+	v.Element = &elem
+}
+
+// memberToResponse is document member m as a body field: its value, its
+// constraints, whether it is required and its default.
+func memberToResponse(m patch.DocumentMember) client.BodyFieldSchema {
+	bounds := m.Bounds.Clone()
+	field := client.BodyFieldSchema{ValueSchema: documentValueToResponse(m.DocumentValue), Required: m.Required, Default: slices.Clone(m.Default)}
+	field.Wire = string(m.Wire)
+	field.EnumValues = slices.Clone(m.Enum)
+	field.MinLength, field.MaxLength, field.Minimum, field.Maximum = bounds.MinLen, bounds.MaxLen, bounds.Min, bounds.Max
+	field.MinItems, field.MaxItems = bounds.MinItems, bounds.MaxItems
+	return field
+}
+
+// documentValueToResponse is document value d's schema: its type, and the
+// rules of the members, elements or values below it.
+func documentValueToResponse(d patch.DocumentValue) client.ValueSchema {
+	v := client.ValueSchema{DataType: string(d.Info.Type), Nullable: d.Nullable, Elem: string(d.Info.Elem)}
+	if d.Info.NumberKind != reflect.Invalid {
+		v.NumberKind = d.Info.NumberKind.String()
+	}
+	documentToResponse(&v, &d)
+	return v
+}
+
 // createBody is the document's create section: the create schema's
 // fields a create writes, and the members it refuses: those a response
 // carries that it does not write, and the schema's own it does not
@@ -610,7 +686,7 @@ func (e registryEntry) createBody() *client.BodySchema {
 		required := p.Required.Has(core.WriteCreate)
 		return required
 	}
-	written := bodySchemaToResponse(e.create, e.writes.defaults, core.WriteCreate, tagged)
+	written := bodySchemaToResponse(e.create, e.writes, core.WriteCreate, tagged)
 	if written != nil {
 		body = written
 	}
@@ -645,7 +721,7 @@ func (e registryEntry) replaceBody() *client.ReplaceSchema {
 	replace := &client.ReplaceSchema{
 		BodySchema: client.BodySchema{Fields: map[string]client.BodyFieldSchema{}, MaxRelationValues: e.patch.MaxRelationValues},
 	}
-	body := bodySchemaToResponse(e.patch, e.writes.defaults, core.WriteReplace, required)
+	body := bodySchemaToResponse(e.patch, e.writes, core.WriteReplace, required)
 	if body != nil {
 		replace.BodySchema = *body
 	}
@@ -692,9 +768,9 @@ func unwrittenMembers(s *patch.PatchSchema) map[string]bool {
 
 // bodySchemaToResponse is the body of op whose members are s's fields a
 // body writes: its paths of one member, each with its constant default
-// from defaults where it applies on op and required as required reports.
-// Nil when s has none.
-func bodySchemaToResponse(s *patch.PatchSchema, defaults map[string]memberDefault, op core.WriteOperations, required func(member string, p *patch.PathSchema) bool) *client.BodySchema {
+// from writes where it applies on op, required as required reports, and
+// the rules op holds a typed document's members to. Nil when s has none.
+func bodySchemaToResponse(s *patch.PatchSchema, writes *documentWrites, op core.WriteOperations, required func(member string, p *patch.PathSchema) bool) *client.BodySchema {
 	fields := map[string]client.BodyFieldSchema{}
 	for key, p := range s.Paths() {
 		member, ok := pathMember(key)
@@ -702,7 +778,8 @@ func bodySchemaToResponse(s *patch.PatchSchema, defaults map[string]memberDefaul
 			continue
 		}
 		field := client.BodyFieldSchema{ValueSchema: valueSchemaToResponse(p), Required: required(member, p)}
-		def, declared := defaults[member]
+		documentToResponse(&field.ValueSchema, writes.members[documentKey{path: key, op: op}])
+		def, declared := writes.defaults[member]
 		if declared && def.on.Has(op) {
 			field.Default = slices.Clone(def.document)
 		}

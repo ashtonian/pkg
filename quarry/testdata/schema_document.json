@@ -1,7 +1,7 @@
 {
   "version": 2,
   "resource": "doc_entities",
-  "revision": "4d9a55d3e84a7ad8de8a6179f46b1360",
+  "revision": "d41b2d4bf3e3effe4ea6b6e69dd07703",
   "key": [
     "id"
   ],
@@ -320,6 +320,94 @@
         "data_type": "string",
         "nullable": true
       },
+      "/pinned": {
+        "allowed_ops": [
+          "replace"
+        ],
+        "required": true,
+        "data_type": "string",
+        "nullable": true
+      },
+      "/profile": {
+        "allowed_ops": [
+          "replace",
+          "add",
+          "remove"
+        ],
+        "data_type": "object",
+        "nullable": true,
+        "members": {
+          "by_key": {
+            "data_type": "json",
+            "nullable": true,
+            "values": {
+              "data_type": "object",
+              "members": {
+                "city": {
+                  "data_type": "string",
+                  "max_length": 32,
+                  "required": true
+                },
+                "zip": {
+                  "data_type": "string",
+                  "default": "00000"
+                }
+              }
+            }
+          },
+          "home": {
+            "data_type": "object",
+            "members": {
+              "city": {
+                "data_type": "string",
+                "max_length": 32,
+                "required": true
+              },
+              "zip": {
+                "data_type": "string",
+                "default": "00000"
+              }
+            },
+            "required": true
+          },
+          "mode": {
+            "data_type": "string",
+            "enum_values": [
+              "auto",
+              "manual"
+            ],
+            "default": "auto"
+          },
+          "stops": {
+            "data_type": "json",
+            "nullable": true,
+            "element": {
+              "data_type": "object",
+              "members": {
+                "city": {
+                  "data_type": "string",
+                  "max_length": 32,
+                  "required": true
+                },
+                "zip": {
+                  "data_type": "string",
+                  "default": "00000"
+                }
+              }
+            }
+          },
+          "tags": {
+            "data_type": "array",
+            "nullable": true,
+            "enum_values": [
+              "a",
+              "b"
+            ],
+            "max_items": 3,
+            "elem": "string"
+          }
+        }
+      },
       "/rank": {
         "allowed_ops": [
           "replace"
@@ -401,11 +489,98 @@
         "data_type": "string",
         "nullable": true
       },
+      "pinned": {
+        "data_type": "string",
+        "nullable": true
+      },
+      "profile": {
+        "data_type": "object",
+        "nullable": true,
+        "members": {
+          "by_key": {
+            "data_type": "json",
+            "nullable": true,
+            "values": {
+              "data_type": "object",
+              "members": {
+                "city": {
+                  "data_type": "string",
+                  "max_length": 32
+                },
+                "zip": {
+                  "data_type": "string",
+                  "default": "00000"
+                }
+              }
+            }
+          },
+          "home": {
+            "data_type": "object",
+            "members": {
+              "city": {
+                "data_type": "string",
+                "max_length": 32
+              },
+              "zip": {
+                "data_type": "string",
+                "default": "00000"
+              }
+            },
+            "default": {
+              "city": "",
+              "zip": "00000"
+            }
+          },
+          "mode": {
+            "data_type": "string",
+            "enum_values": [
+              "auto",
+              "manual"
+            ]
+          },
+          "name": {
+            "data_type": "string",
+            "required": true
+          },
+          "status": {
+            "data_type": "string",
+            "default": "draft"
+          },
+          "stops": {
+            "data_type": "json",
+            "nullable": true,
+            "element": {
+              "data_type": "object",
+              "members": {
+                "city": {
+                  "data_type": "string",
+                  "max_length": 32
+                },
+                "zip": {
+                  "data_type": "string",
+                  "default": "00000"
+                }
+              }
+            }
+          },
+          "tags": {
+            "data_type": "array",
+            "nullable": true,
+            "enum_values": [
+              "a",
+              "b"
+            ],
+            "max_items": 3,
+            "elem": "string"
+          }
+        }
+      },
       "rank": {
         "data_type": "int",
         "minimum": "0",
         "maximum": "100",
-        "number_kind": "int32"
+        "number_kind": "int32",
+        "default": 1
       },
       "scores": {
         "data_type": "array",
@@ -462,6 +637,89 @@
       "note": {
         "data_type": "string",
         "nullable": true
+      },
+      "pinned": {
+        "data_type": "string",
+        "nullable": true
+      },
+      "profile": {
+        "data_type": "object",
+        "nullable": true,
+        "members": {
+          "by_key": {
+            "data_type": "json",
+            "nullable": true,
+            "values": {
+              "data_type": "object",
+              "members": {
+                "city": {
+                  "data_type": "string",
+                  "max_length": 32
+                },
+                "zip": {
+                  "data_type": "string",
+                  "default": "00000"
+                }
+              }
+            }
+          },
+          "home": {
+            "data_type": "object",
+            "members": {
+              "city": {
+                "data_type": "string",
+                "max_length": 32
+              },
+              "zip": {
+                "data_type": "string",
+                "default": "00000"
+              }
+            },
+            "default": {
+              "city": "",
+              "zip": "00000"
+            }
+          },
+          "mode": {
+            "data_type": "string",
+            "enum_values": [
+              "auto",
+              "manual"
+            ],
+            "default": "auto"
+          },
+          "name": {
+            "data_type": "string",
+            "required": true
+          },
+          "stops": {
+            "data_type": "json",
+            "nullable": true,
+            "element": {
+              "data_type": "object",
+              "members": {
+                "city": {
+                  "data_type": "string",
+                  "max_length": 32
+                },
+                "zip": {
+                  "data_type": "string",
+                  "default": "00000"
+                }
+              }
+            }
+          },
+          "tags": {
+            "data_type": "array",
+            "nullable": true,
+            "enum_values": [
+              "a",
+              "b"
+            ],
+            "max_items": 3,
+            "elem": "string"
+          }
+        }
       },
       "rank": {
         "data_type": "int",
@@ -540,6 +798,8 @@
       "meta",
       "name",
       "note",
+      "pinned",
+      "profile",
       "rank",
       "rating",
       "scores",

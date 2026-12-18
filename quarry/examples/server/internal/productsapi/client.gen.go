@@ -1142,26 +1142,73 @@ type ProductUpdated struct {
 type SchemaDocument struct {
 	Create *struct {
 		Fields *map[string]struct {
-			DataType   *string   `json:"data_type,omitempty"`
-			Default    any       `json:"default,omitempty"`
-			Elem       *string   `json:"elem,omitempty"`
+			DataType *string `json:"data_type,omitempty"`
+			Default  any     `json:"default,omitempty"`
+			Elem     *string `json:"elem,omitempty"`
+			Element  *struct {
+				DataType   *string         `json:"data_type,omitempty"`
+				Elem       *string         `json:"elem,omitempty"`
+				Element    *map[string]any `json:"element,omitempty"`
+				EnumValues *[]string       `json:"enum_values,omitempty"`
+				Key        *[]struct {
+					DataType   *string `json:"data_type,omitempty"`
+					NumberKind *string `json:"number_kind,omitempty"`
+					Wire       *string `json:"wire,omitempty"`
+				} `json:"key,omitempty"`
+				MaxItems   *int64                     `json:"max_items,omitempty"`
+				MaxLength  *int64                     `json:"max_length,omitempty"`
+				Maximum    *string                    `json:"maximum,omitempty"`
+				Members    *map[string]map[string]any `json:"members,omitempty"`
+				MinItems   *int64                     `json:"min_items,omitempty"`
+				MinLength  *int64                     `json:"min_length,omitempty"`
+				Minimum    *string                    `json:"minimum,omitempty"`
+				Nullable   *bool                      `json:"nullable,omitempty"`
+				NumberKind *string                    `json:"number_kind,omitempty"`
+				Relation   *bool                      `json:"relation,omitempty"`
+				Values     *map[string]any            `json:"values,omitempty"`
+				Wire       *string                    `json:"wire,omitempty"`
+			} `json:"element,omitempty"`
 			EnumValues *[]string `json:"enum_values,omitempty"`
 			Key        *[]struct {
 				DataType   *string `json:"data_type,omitempty"`
 				NumberKind *string `json:"number_kind,omitempty"`
 				Wire       *string `json:"wire,omitempty"`
 			} `json:"key,omitempty"`
-			MaxItems   *int64  `json:"max_items,omitempty"`
-			MaxLength  *int64  `json:"max_length,omitempty"`
-			Maximum    *string `json:"maximum,omitempty"`
-			MinItems   *int64  `json:"min_items,omitempty"`
-			MinLength  *int64  `json:"min_length,omitempty"`
-			Minimum    *string `json:"minimum,omitempty"`
-			Nullable   *bool   `json:"nullable,omitempty"`
-			NumberKind *string `json:"number_kind,omitempty"`
-			Relation   *bool   `json:"relation,omitempty"`
-			Required   *bool   `json:"required,omitempty"`
-			Wire       *string `json:"wire,omitempty"`
+			MaxItems   *int64                     `json:"max_items,omitempty"`
+			MaxLength  *int64                     `json:"max_length,omitempty"`
+			Maximum    *string                    `json:"maximum,omitempty"`
+			Members    *map[string]map[string]any `json:"members,omitempty"`
+			MinItems   *int64                     `json:"min_items,omitempty"`
+			MinLength  *int64                     `json:"min_length,omitempty"`
+			Minimum    *string                    `json:"minimum,omitempty"`
+			Nullable   *bool                      `json:"nullable,omitempty"`
+			NumberKind *string                    `json:"number_kind,omitempty"`
+			Relation   *bool                      `json:"relation,omitempty"`
+			Required   *bool                      `json:"required,omitempty"`
+			Values     *struct {
+				DataType   *string         `json:"data_type,omitempty"`
+				Elem       *string         `json:"elem,omitempty"`
+				Element    *map[string]any `json:"element,omitempty"`
+				EnumValues *[]string       `json:"enum_values,omitempty"`
+				Key        *[]struct {
+					DataType   *string `json:"data_type,omitempty"`
+					NumberKind *string `json:"number_kind,omitempty"`
+					Wire       *string `json:"wire,omitempty"`
+				} `json:"key,omitempty"`
+				MaxItems   *int64                     `json:"max_items,omitempty"`
+				MaxLength  *int64                     `json:"max_length,omitempty"`
+				Maximum    *string                    `json:"maximum,omitempty"`
+				Members    *map[string]map[string]any `json:"members,omitempty"`
+				MinItems   *int64                     `json:"min_items,omitempty"`
+				MinLength  *int64                     `json:"min_length,omitempty"`
+				Minimum    *string                    `json:"minimum,omitempty"`
+				Nullable   *bool                      `json:"nullable,omitempty"`
+				NumberKind *string                    `json:"number_kind,omitempty"`
+				Relation   *bool                      `json:"relation,omitempty"`
+				Values     *map[string]any            `json:"values,omitempty"`
+				Wire       *string                    `json:"wire,omitempty"`
+			} `json:"values,omitempty"`
+			Wire *string `json:"wire,omitempty"`
 		} `json:"fields"`
 		MaxRelationValues *int64    `json:"max_relation_values,omitempty"`
 		Refused           *[]string `json:"refused,omitempty"`
@@ -1218,38 +1265,131 @@ type SchemaDocument struct {
 			AllowedOps *[]string `json:"allowed_ops"`
 			DataType   *string   `json:"data_type,omitempty"`
 			Elem       *string   `json:"elem,omitempty"`
+			Element    *struct {
+				DataType   *string         `json:"data_type,omitempty"`
+				Elem       *string         `json:"elem,omitempty"`
+				Element    *map[string]any `json:"element,omitempty"`
+				EnumValues *[]string       `json:"enum_values,omitempty"`
+				Key        *[]struct {
+					DataType   *string `json:"data_type,omitempty"`
+					NumberKind *string `json:"number_kind,omitempty"`
+					Wire       *string `json:"wire,omitempty"`
+				} `json:"key,omitempty"`
+				MaxItems  *int64  `json:"max_items,omitempty"`
+				MaxLength *int64  `json:"max_length,omitempty"`
+				Maximum   *string `json:"maximum,omitempty"`
+				Members   *map[string]struct {
+					DataType   *string         `json:"data_type,omitempty"`
+					Default    any             `json:"default,omitempty"`
+					Elem       *string         `json:"elem,omitempty"`
+					Element    *map[string]any `json:"element,omitempty"`
+					EnumValues *[]string       `json:"enum_values,omitempty"`
+					Key        *[]struct {
+						DataType   *string `json:"data_type,omitempty"`
+						NumberKind *string `json:"number_kind,omitempty"`
+						Wire       *string `json:"wire,omitempty"`
+					} `json:"key,omitempty"`
+					MaxItems   *int64                     `json:"max_items,omitempty"`
+					MaxLength  *int64                     `json:"max_length,omitempty"`
+					Maximum    *string                    `json:"maximum,omitempty"`
+					Members    *map[string]map[string]any `json:"members,omitempty"`
+					MinItems   *int64                     `json:"min_items,omitempty"`
+					MinLength  *int64                     `json:"min_length,omitempty"`
+					Minimum    *string                    `json:"minimum,omitempty"`
+					Nullable   *bool                      `json:"nullable,omitempty"`
+					NumberKind *string                    `json:"number_kind,omitempty"`
+					Relation   *bool                      `json:"relation,omitempty"`
+					Required   *bool                      `json:"required,omitempty"`
+					Values     *map[string]any            `json:"values,omitempty"`
+					Wire       *string                    `json:"wire,omitempty"`
+				} `json:"members,omitempty"`
+				MinItems   *int64          `json:"min_items,omitempty"`
+				MinLength  *int64          `json:"min_length,omitempty"`
+				Minimum    *string         `json:"minimum,omitempty"`
+				Nullable   *bool           `json:"nullable,omitempty"`
+				NumberKind *string         `json:"number_kind,omitempty"`
+				Relation   *bool           `json:"relation,omitempty"`
+				Values     *map[string]any `json:"values,omitempty"`
+				Wire       *string         `json:"wire,omitempty"`
+			} `json:"element,omitempty"`
 			EnumValues *[]string `json:"enum_values,omitempty"`
 			Key        *[]struct {
 				DataType   *string `json:"data_type,omitempty"`
 				NumberKind *string `json:"number_kind,omitempty"`
 				Wire       *string `json:"wire,omitempty"`
 			} `json:"key,omitempty"`
-			MaxItems   *int64  `json:"max_items,omitempty"`
-			MaxLength  *int64  `json:"max_length,omitempty"`
-			Maximum    *string `json:"maximum,omitempty"`
-			MinItems   *int64  `json:"min_items,omitempty"`
-			MinLength  *int64  `json:"min_length,omitempty"`
-			Minimum    *string `json:"minimum,omitempty"`
-			Nullable   *bool   `json:"nullable,omitempty"`
-			NumberKind *string `json:"number_kind,omitempty"`
-			Relation   *bool   `json:"relation,omitempty"`
-			Wire       *string `json:"wire,omitempty"`
-		} `json:"paths"`
-	} `json:"patch,omitempty"`
-	Replace *struct {
-		Fields *map[string]struct {
-			DataType   *string   `json:"data_type,omitempty"`
-			Default    any       `json:"default,omitempty"`
-			Elem       *string   `json:"elem,omitempty"`
-			EnumValues *[]string `json:"enum_values,omitempty"`
-			Key        *[]struct {
-				DataType   *string `json:"data_type,omitempty"`
-				NumberKind *string `json:"number_kind,omitempty"`
-				Wire       *string `json:"wire,omitempty"`
-			} `json:"key,omitempty"`
-			MaxItems   *int64  `json:"max_items,omitempty"`
-			MaxLength  *int64  `json:"max_length,omitempty"`
-			Maximum    *string `json:"maximum,omitempty"`
+			MaxItems  *int64  `json:"max_items,omitempty"`
+			MaxLength *int64  `json:"max_length,omitempty"`
+			Maximum   *string `json:"maximum,omitempty"`
+			Members   *map[string]struct {
+				DataType *string `json:"data_type,omitempty"`
+				Default  any     `json:"default,omitempty"`
+				Elem     *string `json:"elem,omitempty"`
+				Element  *struct {
+					DataType   *string         `json:"data_type,omitempty"`
+					Elem       *string         `json:"elem,omitempty"`
+					Element    *map[string]any `json:"element,omitempty"`
+					EnumValues *[]string       `json:"enum_values,omitempty"`
+					Key        *[]struct {
+						DataType   *string `json:"data_type,omitempty"`
+						NumberKind *string `json:"number_kind,omitempty"`
+						Wire       *string `json:"wire,omitempty"`
+					} `json:"key,omitempty"`
+					MaxItems   *int64                     `json:"max_items,omitempty"`
+					MaxLength  *int64                     `json:"max_length,omitempty"`
+					Maximum    *string                    `json:"maximum,omitempty"`
+					Members    *map[string]map[string]any `json:"members,omitempty"`
+					MinItems   *int64                     `json:"min_items,omitempty"`
+					MinLength  *int64                     `json:"min_length,omitempty"`
+					Minimum    *string                    `json:"minimum,omitempty"`
+					Nullable   *bool                      `json:"nullable,omitempty"`
+					NumberKind *string                    `json:"number_kind,omitempty"`
+					Relation   *bool                      `json:"relation,omitempty"`
+					Values     *map[string]any            `json:"values,omitempty"`
+					Wire       *string                    `json:"wire,omitempty"`
+				} `json:"element,omitempty"`
+				EnumValues *[]string `json:"enum_values,omitempty"`
+				Key        *[]struct {
+					DataType   *string `json:"data_type,omitempty"`
+					NumberKind *string `json:"number_kind,omitempty"`
+					Wire       *string `json:"wire,omitempty"`
+				} `json:"key,omitempty"`
+				MaxItems   *int64                     `json:"max_items,omitempty"`
+				MaxLength  *int64                     `json:"max_length,omitempty"`
+				Maximum    *string                    `json:"maximum,omitempty"`
+				Members    *map[string]map[string]any `json:"members,omitempty"`
+				MinItems   *int64                     `json:"min_items,omitempty"`
+				MinLength  *int64                     `json:"min_length,omitempty"`
+				Minimum    *string                    `json:"minimum,omitempty"`
+				Nullable   *bool                      `json:"nullable,omitempty"`
+				NumberKind *string                    `json:"number_kind,omitempty"`
+				Relation   *bool                      `json:"relation,omitempty"`
+				Required   *bool                      `json:"required,omitempty"`
+				Values     *struct {
+					DataType   *string         `json:"data_type,omitempty"`
+					Elem       *string         `json:"elem,omitempty"`
+					Element    *map[string]any `json:"element,omitempty"`
+					EnumValues *[]string       `json:"enum_values,omitempty"`
+					Key        *[]struct {
+						DataType   *string `json:"data_type,omitempty"`
+						NumberKind *string `json:"number_kind,omitempty"`
+						Wire       *string `json:"wire,omitempty"`
+					} `json:"key,omitempty"`
+					MaxItems   *int64                     `json:"max_items,omitempty"`
+					MaxLength  *int64                     `json:"max_length,omitempty"`
+					Maximum    *string                    `json:"maximum,omitempty"`
+					Members    *map[string]map[string]any `json:"members,omitempty"`
+					MinItems   *int64                     `json:"min_items,omitempty"`
+					MinLength  *int64                     `json:"min_length,omitempty"`
+					Minimum    *string                    `json:"minimum,omitempty"`
+					Nullable   *bool                      `json:"nullable,omitempty"`
+					NumberKind *string                    `json:"number_kind,omitempty"`
+					Relation   *bool                      `json:"relation,omitempty"`
+					Values     *map[string]any            `json:"values,omitempty"`
+					Wire       *string                    `json:"wire,omitempty"`
+				} `json:"values,omitempty"`
+				Wire *string `json:"wire,omitempty"`
+			} `json:"members,omitempty"`
 			MinItems   *int64  `json:"min_items,omitempty"`
 			MinLength  *int64  `json:"min_length,omitempty"`
 			Minimum    *string `json:"minimum,omitempty"`
@@ -1257,7 +1397,125 @@ type SchemaDocument struct {
 			NumberKind *string `json:"number_kind,omitempty"`
 			Relation   *bool   `json:"relation,omitempty"`
 			Required   *bool   `json:"required,omitempty"`
-			Wire       *string `json:"wire,omitempty"`
+			Values     *struct {
+				DataType   *string         `json:"data_type,omitempty"`
+				Elem       *string         `json:"elem,omitempty"`
+				Element    *map[string]any `json:"element,omitempty"`
+				EnumValues *[]string       `json:"enum_values,omitempty"`
+				Key        *[]struct {
+					DataType   *string `json:"data_type,omitempty"`
+					NumberKind *string `json:"number_kind,omitempty"`
+					Wire       *string `json:"wire,omitempty"`
+				} `json:"key,omitempty"`
+				MaxItems  *int64  `json:"max_items,omitempty"`
+				MaxLength *int64  `json:"max_length,omitempty"`
+				Maximum   *string `json:"maximum,omitempty"`
+				Members   *map[string]struct {
+					DataType   *string         `json:"data_type,omitempty"`
+					Default    any             `json:"default,omitempty"`
+					Elem       *string         `json:"elem,omitempty"`
+					Element    *map[string]any `json:"element,omitempty"`
+					EnumValues *[]string       `json:"enum_values,omitempty"`
+					Key        *[]struct {
+						DataType   *string `json:"data_type,omitempty"`
+						NumberKind *string `json:"number_kind,omitempty"`
+						Wire       *string `json:"wire,omitempty"`
+					} `json:"key,omitempty"`
+					MaxItems   *int64                     `json:"max_items,omitempty"`
+					MaxLength  *int64                     `json:"max_length,omitempty"`
+					Maximum    *string                    `json:"maximum,omitempty"`
+					Members    *map[string]map[string]any `json:"members,omitempty"`
+					MinItems   *int64                     `json:"min_items,omitempty"`
+					MinLength  *int64                     `json:"min_length,omitempty"`
+					Minimum    *string                    `json:"minimum,omitempty"`
+					Nullable   *bool                      `json:"nullable,omitempty"`
+					NumberKind *string                    `json:"number_kind,omitempty"`
+					Relation   *bool                      `json:"relation,omitempty"`
+					Required   *bool                      `json:"required,omitempty"`
+					Values     *map[string]any            `json:"values,omitempty"`
+					Wire       *string                    `json:"wire,omitempty"`
+				} `json:"members,omitempty"`
+				MinItems   *int64          `json:"min_items,omitempty"`
+				MinLength  *int64          `json:"min_length,omitempty"`
+				Minimum    *string         `json:"minimum,omitempty"`
+				Nullable   *bool           `json:"nullable,omitempty"`
+				NumberKind *string         `json:"number_kind,omitempty"`
+				Relation   *bool           `json:"relation,omitempty"`
+				Values     *map[string]any `json:"values,omitempty"`
+				Wire       *string         `json:"wire,omitempty"`
+			} `json:"values,omitempty"`
+			Wire *string `json:"wire,omitempty"`
+		} `json:"paths"`
+	} `json:"patch,omitempty"`
+	Replace *struct {
+		Fields *map[string]struct {
+			DataType *string `json:"data_type,omitempty"`
+			Default  any     `json:"default,omitempty"`
+			Elem     *string `json:"elem,omitempty"`
+			Element  *struct {
+				DataType   *string         `json:"data_type,omitempty"`
+				Elem       *string         `json:"elem,omitempty"`
+				Element    *map[string]any `json:"element,omitempty"`
+				EnumValues *[]string       `json:"enum_values,omitempty"`
+				Key        *[]struct {
+					DataType   *string `json:"data_type,omitempty"`
+					NumberKind *string `json:"number_kind,omitempty"`
+					Wire       *string `json:"wire,omitempty"`
+				} `json:"key,omitempty"`
+				MaxItems   *int64                     `json:"max_items,omitempty"`
+				MaxLength  *int64                     `json:"max_length,omitempty"`
+				Maximum    *string                    `json:"maximum,omitempty"`
+				Members    *map[string]map[string]any `json:"members,omitempty"`
+				MinItems   *int64                     `json:"min_items,omitempty"`
+				MinLength  *int64                     `json:"min_length,omitempty"`
+				Minimum    *string                    `json:"minimum,omitempty"`
+				Nullable   *bool                      `json:"nullable,omitempty"`
+				NumberKind *string                    `json:"number_kind,omitempty"`
+				Relation   *bool                      `json:"relation,omitempty"`
+				Values     *map[string]any            `json:"values,omitempty"`
+				Wire       *string                    `json:"wire,omitempty"`
+			} `json:"element,omitempty"`
+			EnumValues *[]string `json:"enum_values,omitempty"`
+			Key        *[]struct {
+				DataType   *string `json:"data_type,omitempty"`
+				NumberKind *string `json:"number_kind,omitempty"`
+				Wire       *string `json:"wire,omitempty"`
+			} `json:"key,omitempty"`
+			MaxItems   *int64                     `json:"max_items,omitempty"`
+			MaxLength  *int64                     `json:"max_length,omitempty"`
+			Maximum    *string                    `json:"maximum,omitempty"`
+			Members    *map[string]map[string]any `json:"members,omitempty"`
+			MinItems   *int64                     `json:"min_items,omitempty"`
+			MinLength  *int64                     `json:"min_length,omitempty"`
+			Minimum    *string                    `json:"minimum,omitempty"`
+			Nullable   *bool                      `json:"nullable,omitempty"`
+			NumberKind *string                    `json:"number_kind,omitempty"`
+			Relation   *bool                      `json:"relation,omitempty"`
+			Required   *bool                      `json:"required,omitempty"`
+			Values     *struct {
+				DataType   *string         `json:"data_type,omitempty"`
+				Elem       *string         `json:"elem,omitempty"`
+				Element    *map[string]any `json:"element,omitempty"`
+				EnumValues *[]string       `json:"enum_values,omitempty"`
+				Key        *[]struct {
+					DataType   *string `json:"data_type,omitempty"`
+					NumberKind *string `json:"number_kind,omitempty"`
+					Wire       *string `json:"wire,omitempty"`
+				} `json:"key,omitempty"`
+				MaxItems   *int64                     `json:"max_items,omitempty"`
+				MaxLength  *int64                     `json:"max_length,omitempty"`
+				Maximum    *string                    `json:"maximum,omitempty"`
+				Members    *map[string]map[string]any `json:"members,omitempty"`
+				MinItems   *int64                     `json:"min_items,omitempty"`
+				MinLength  *int64                     `json:"min_length,omitempty"`
+				Minimum    *string                    `json:"minimum,omitempty"`
+				Nullable   *bool                      `json:"nullable,omitempty"`
+				NumberKind *string                    `json:"number_kind,omitempty"`
+				Relation   *bool                      `json:"relation,omitempty"`
+				Values     *map[string]any            `json:"values,omitempty"`
+				Wire       *string                    `json:"wire,omitempty"`
+			} `json:"values,omitempty"`
+			Wire *string `json:"wire,omitempty"`
 		} `json:"fields"`
 		Held              *[]string `json:"held,omitempty"`
 		MaxRelationValues *int64    `json:"max_relation_values,omitempty"`

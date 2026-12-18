@@ -3445,6 +3445,94 @@
                     "elem": {
                       "type": "string"
                     },
+                    "element": {
+                      "properties": {
+                        "data_type": {
+                          "type": "string"
+                        },
+                        "elem": {
+                          "type": "string"
+                        },
+                        "element": {
+                          "type": "object"
+                        },
+                        "enum_values": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "key": {
+                          "items": {
+                            "properties": {
+                              "data_type": {
+                                "type": "string"
+                              },
+                              "number_kind": {
+                                "type": "string"
+                              },
+                              "wire": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "max_items": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "max_length": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "maximum": {
+                          "type": "string"
+                        },
+                        "members": {
+                          "additionalProperties": {
+                            "type": "object"
+                          },
+                          "type": "object"
+                        },
+                        "min_items": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "min_length": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "minimum": {
+                          "type": "string"
+                        },
+                        "nullable": {
+                          "type": "boolean"
+                        },
+                        "number_kind": {
+                          "type": "string"
+                        },
+                        "relation": {
+                          "type": "boolean"
+                        },
+                        "values": {
+                          "type": "object"
+                        },
+                        "wire": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
                     "enum_values": {
                       "items": {
                         "type": "string"
@@ -3483,6 +3571,12 @@
                     "maximum": {
                       "type": "string"
                     },
+                    "members": {
+                      "additionalProperties": {
+                        "type": "object"
+                      },
+                      "type": "object"
+                    },
                     "min_items": {
                       "format": "int64",
                       "maximum": 9223372036854776000,
@@ -3509,6 +3603,94 @@
                     },
                     "required": {
                       "type": "boolean"
+                    },
+                    "values": {
+                      "properties": {
+                        "data_type": {
+                          "type": "string"
+                        },
+                        "elem": {
+                          "type": "string"
+                        },
+                        "element": {
+                          "type": "object"
+                        },
+                        "enum_values": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "key": {
+                          "items": {
+                            "properties": {
+                              "data_type": {
+                                "type": "string"
+                              },
+                              "number_kind": {
+                                "type": "string"
+                              },
+                              "wire": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "max_items": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "max_length": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "maximum": {
+                          "type": "string"
+                        },
+                        "members": {
+                          "additionalProperties": {
+                            "type": "object"
+                          },
+                          "type": "object"
+                        },
+                        "min_items": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "min_length": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "minimum": {
+                          "type": "string"
+                        },
+                        "nullable": {
+                          "type": "boolean"
+                        },
+                        "number_kind": {
+                          "type": "string"
+                        },
+                        "relation": {
+                          "type": "boolean"
+                        },
+                        "values": {
+                          "type": "object"
+                        },
+                        "wire": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
                     },
                     "wire": {
                       "type": "string"
@@ -3754,6 +3936,183 @@
                     "elem": {
                       "type": "string"
                     },
+                    "element": {
+                      "properties": {
+                        "data_type": {
+                          "type": "string"
+                        },
+                        "elem": {
+                          "type": "string"
+                        },
+                        "element": {
+                          "type": "object"
+                        },
+                        "enum_values": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "key": {
+                          "items": {
+                            "properties": {
+                              "data_type": {
+                                "type": "string"
+                              },
+                              "number_kind": {
+                                "type": "string"
+                              },
+                              "wire": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "max_items": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "max_length": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "maximum": {
+                          "type": "string"
+                        },
+                        "members": {
+                          "additionalProperties": {
+                            "properties": {
+                              "data_type": {
+                                "type": "string"
+                              },
+                              "default": {},
+                              "elem": {
+                                "type": "string"
+                              },
+                              "element": {
+                                "type": "object"
+                              },
+                              "enum_values": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "key": {
+                                "items": {
+                                  "properties": {
+                                    "data_type": {
+                                      "type": "string"
+                                    },
+                                    "number_kind": {
+                                      "type": "string"
+                                    },
+                                    "wire": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "max_items": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "max_length": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "maximum": {
+                                "type": "string"
+                              },
+                              "members": {
+                                "additionalProperties": {
+                                  "type": "object"
+                                },
+                                "type": "object"
+                              },
+                              "min_items": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "min_length": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "minimum": {
+                                "type": "string"
+                              },
+                              "nullable": {
+                                "type": "boolean"
+                              },
+                              "number_kind": {
+                                "type": "string"
+                              },
+                              "relation": {
+                                "type": "boolean"
+                              },
+                              "required": {
+                                "type": "boolean"
+                              },
+                              "values": {
+                                "type": "object"
+                              },
+                              "wire": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "object"
+                        },
+                        "min_items": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "min_length": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "minimum": {
+                          "type": "string"
+                        },
+                        "nullable": {
+                          "type": "boolean"
+                        },
+                        "number_kind": {
+                          "type": "string"
+                        },
+                        "relation": {
+                          "type": "boolean"
+                        },
+                        "values": {
+                          "type": "object"
+                        },
+                        "wire": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
                     "enum_values": {
                       "items": {
                         "type": "string"
@@ -3792,70 +4151,262 @@
                     "maximum": {
                       "type": "string"
                     },
-                    "min_items": {
-                      "format": "int64",
-                      "maximum": 9223372036854776000,
-                      "minimum": -9223372036854776000,
-                      "type": "integer"
-                    },
-                    "min_length": {
-                      "format": "int64",
-                      "maximum": 9223372036854776000,
-                      "minimum": -9223372036854776000,
-                      "type": "integer"
-                    },
-                    "minimum": {
-                      "type": "string"
-                    },
-                    "nullable": {
-                      "type": "boolean"
-                    },
-                    "number_kind": {
-                      "type": "string"
-                    },
-                    "relation": {
-                      "type": "boolean"
-                    },
-                    "wire": {
-                      "type": "string"
-                    }
-                  },
-                  "type": "object"
-                },
-                "type": [
-                  "object",
-                  "null"
-                ]
-              }
-            },
-            "type": "object"
-          },
-          "replace": {
-            "properties": {
-              "fields": {
-                "additionalProperties": {
-                  "properties": {
-                    "data_type": {
-                      "type": "string"
-                    },
-                    "default": {},
-                    "elem": {
-                      "type": "string"
-                    },
-                    "enum_values": {
-                      "items": {
-                        "type": "string"
-                      },
-                      "type": "array"
-                    },
-                    "key": {
-                      "items": {
+                    "members": {
+                      "additionalProperties": {
                         "properties": {
                           "data_type": {
                             "type": "string"
                           },
+                          "default": {},
+                          "elem": {
+                            "type": "string"
+                          },
+                          "element": {
+                            "properties": {
+                              "data_type": {
+                                "type": "string"
+                              },
+                              "elem": {
+                                "type": "string"
+                              },
+                              "element": {
+                                "type": "object"
+                              },
+                              "enum_values": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "key": {
+                                "items": {
+                                  "properties": {
+                                    "data_type": {
+                                      "type": "string"
+                                    },
+                                    "number_kind": {
+                                      "type": "string"
+                                    },
+                                    "wire": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "max_items": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "max_length": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "maximum": {
+                                "type": "string"
+                              },
+                              "members": {
+                                "additionalProperties": {
+                                  "type": "object"
+                                },
+                                "type": "object"
+                              },
+                              "min_items": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "min_length": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "minimum": {
+                                "type": "string"
+                              },
+                              "nullable": {
+                                "type": "boolean"
+                              },
+                              "number_kind": {
+                                "type": "string"
+                              },
+                              "relation": {
+                                "type": "boolean"
+                              },
+                              "values": {
+                                "type": "object"
+                              },
+                              "wire": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "enum_values": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "key": {
+                            "items": {
+                              "properties": {
+                                "data_type": {
+                                  "type": "string"
+                                },
+                                "number_kind": {
+                                  "type": "string"
+                                },
+                                "wire": {
+                                  "type": "string"
+                                }
+                              },
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "max_items": {
+                            "format": "int64",
+                            "maximum": 9223372036854776000,
+                            "minimum": -9223372036854776000,
+                            "type": "integer"
+                          },
+                          "max_length": {
+                            "format": "int64",
+                            "maximum": 9223372036854776000,
+                            "minimum": -9223372036854776000,
+                            "type": "integer"
+                          },
+                          "maximum": {
+                            "type": "string"
+                          },
+                          "members": {
+                            "additionalProperties": {
+                              "type": "object"
+                            },
+                            "type": "object"
+                          },
+                          "min_items": {
+                            "format": "int64",
+                            "maximum": 9223372036854776000,
+                            "minimum": -9223372036854776000,
+                            "type": "integer"
+                          },
+                          "min_length": {
+                            "format": "int64",
+                            "maximum": 9223372036854776000,
+                            "minimum": -9223372036854776000,
+                            "type": "integer"
+                          },
+                          "minimum": {
+                            "type": "string"
+                          },
+                          "nullable": {
+                            "type": "boolean"
+                          },
                           "number_kind": {
                             "type": "string"
+                          },
+                          "relation": {
+                            "type": "boolean"
+                          },
+                          "required": {
+                            "type": "boolean"
+                          },
+                          "values": {
+                            "properties": {
+                              "data_type": {
+                                "type": "string"
+                              },
+                              "elem": {
+                                "type": "string"
+                              },
+                              "element": {
+                                "type": "object"
+                              },
+                              "enum_values": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "key": {
+                                "items": {
+                                  "properties": {
+                                    "data_type": {
+                                      "type": "string"
+                                    },
+                                    "number_kind": {
+                                      "type": "string"
+                                    },
+                                    "wire": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "max_items": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "max_length": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "maximum": {
+                                "type": "string"
+                              },
+                              "members": {
+                                "additionalProperties": {
+                                  "type": "object"
+                                },
+                                "type": "object"
+                              },
+                              "min_items": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "min_length": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "minimum": {
+                                "type": "string"
+                              },
+                              "nullable": {
+                                "type": "boolean"
+                              },
+                              "number_kind": {
+                                "type": "string"
+                              },
+                              "relation": {
+                                "type": "boolean"
+                              },
+                              "values": {
+                                "type": "object"
+                              },
+                              "wire": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
                           },
                           "wire": {
                             "type": "string"
@@ -3863,22 +4414,7 @@
                         },
                         "type": "object"
                       },
-                      "type": "array"
-                    },
-                    "max_items": {
-                      "format": "int64",
-                      "maximum": 9223372036854776000,
-                      "minimum": -9223372036854776000,
-                      "type": "integer"
-                    },
-                    "max_length": {
-                      "format": "int64",
-                      "maximum": 9223372036854776000,
-                      "minimum": -9223372036854776000,
-                      "type": "integer"
-                    },
-                    "maximum": {
-                      "type": "string"
+                      "type": "object"
                     },
                     "min_items": {
                       "format": "int64",
@@ -3906,6 +4442,456 @@
                     },
                     "required": {
                       "type": "boolean"
+                    },
+                    "values": {
+                      "properties": {
+                        "data_type": {
+                          "type": "string"
+                        },
+                        "elem": {
+                          "type": "string"
+                        },
+                        "element": {
+                          "type": "object"
+                        },
+                        "enum_values": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "key": {
+                          "items": {
+                            "properties": {
+                              "data_type": {
+                                "type": "string"
+                              },
+                              "number_kind": {
+                                "type": "string"
+                              },
+                              "wire": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "max_items": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "max_length": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "maximum": {
+                          "type": "string"
+                        },
+                        "members": {
+                          "additionalProperties": {
+                            "properties": {
+                              "data_type": {
+                                "type": "string"
+                              },
+                              "default": {},
+                              "elem": {
+                                "type": "string"
+                              },
+                              "element": {
+                                "type": "object"
+                              },
+                              "enum_values": {
+                                "items": {
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              "key": {
+                                "items": {
+                                  "properties": {
+                                    "data_type": {
+                                      "type": "string"
+                                    },
+                                    "number_kind": {
+                                      "type": "string"
+                                    },
+                                    "wire": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "max_items": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "max_length": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "maximum": {
+                                "type": "string"
+                              },
+                              "members": {
+                                "additionalProperties": {
+                                  "type": "object"
+                                },
+                                "type": "object"
+                              },
+                              "min_items": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "min_length": {
+                                "format": "int64",
+                                "maximum": 9223372036854776000,
+                                "minimum": -9223372036854776000,
+                                "type": "integer"
+                              },
+                              "minimum": {
+                                "type": "string"
+                              },
+                              "nullable": {
+                                "type": "boolean"
+                              },
+                              "number_kind": {
+                                "type": "string"
+                              },
+                              "relation": {
+                                "type": "boolean"
+                              },
+                              "required": {
+                                "type": "boolean"
+                              },
+                              "values": {
+                                "type": "object"
+                              },
+                              "wire": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "object"
+                        },
+                        "min_items": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "min_length": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "minimum": {
+                          "type": "string"
+                        },
+                        "nullable": {
+                          "type": "boolean"
+                        },
+                        "number_kind": {
+                          "type": "string"
+                        },
+                        "relation": {
+                          "type": "boolean"
+                        },
+                        "values": {
+                          "type": "object"
+                        },
+                        "wire": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "wire": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "type": [
+                  "object",
+                  "null"
+                ]
+              }
+            },
+            "type": "object"
+          },
+          "replace": {
+            "properties": {
+              "fields": {
+                "additionalProperties": {
+                  "properties": {
+                    "data_type": {
+                      "type": "string"
+                    },
+                    "default": {},
+                    "elem": {
+                      "type": "string"
+                    },
+                    "element": {
+                      "properties": {
+                        "data_type": {
+                          "type": "string"
+                        },
+                        "elem": {
+                          "type": "string"
+                        },
+                        "element": {
+                          "type": "object"
+                        },
+                        "enum_values": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "key": {
+                          "items": {
+                            "properties": {
+                              "data_type": {
+                                "type": "string"
+                              },
+                              "number_kind": {
+                                "type": "string"
+                              },
+                              "wire": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "max_items": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "max_length": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "maximum": {
+                          "type": "string"
+                        },
+                        "members": {
+                          "additionalProperties": {
+                            "type": "object"
+                          },
+                          "type": "object"
+                        },
+                        "min_items": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "min_length": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "minimum": {
+                          "type": "string"
+                        },
+                        "nullable": {
+                          "type": "boolean"
+                        },
+                        "number_kind": {
+                          "type": "string"
+                        },
+                        "relation": {
+                          "type": "boolean"
+                        },
+                        "values": {
+                          "type": "object"
+                        },
+                        "wire": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    },
+                    "enum_values": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "key": {
+                      "items": {
+                        "properties": {
+                          "data_type": {
+                            "type": "string"
+                          },
+                          "number_kind": {
+                            "type": "string"
+                          },
+                          "wire": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "max_items": {
+                      "format": "int64",
+                      "maximum": 9223372036854776000,
+                      "minimum": -9223372036854776000,
+                      "type": "integer"
+                    },
+                    "max_length": {
+                      "format": "int64",
+                      "maximum": 9223372036854776000,
+                      "minimum": -9223372036854776000,
+                      "type": "integer"
+                    },
+                    "maximum": {
+                      "type": "string"
+                    },
+                    "members": {
+                      "additionalProperties": {
+                        "type": "object"
+                      },
+                      "type": "object"
+                    },
+                    "min_items": {
+                      "format": "int64",
+                      "maximum": 9223372036854776000,
+                      "minimum": -9223372036854776000,
+                      "type": "integer"
+                    },
+                    "min_length": {
+                      "format": "int64",
+                      "maximum": 9223372036854776000,
+                      "minimum": -9223372036854776000,
+                      "type": "integer"
+                    },
+                    "minimum": {
+                      "type": "string"
+                    },
+                    "nullable": {
+                      "type": "boolean"
+                    },
+                    "number_kind": {
+                      "type": "string"
+                    },
+                    "relation": {
+                      "type": "boolean"
+                    },
+                    "required": {
+                      "type": "boolean"
+                    },
+                    "values": {
+                      "properties": {
+                        "data_type": {
+                          "type": "string"
+                        },
+                        "elem": {
+                          "type": "string"
+                        },
+                        "element": {
+                          "type": "object"
+                        },
+                        "enum_values": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "key": {
+                          "items": {
+                            "properties": {
+                              "data_type": {
+                                "type": "string"
+                              },
+                              "number_kind": {
+                                "type": "string"
+                              },
+                              "wire": {
+                                "type": "string"
+                              }
+                            },
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "max_items": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "max_length": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "maximum": {
+                          "type": "string"
+                        },
+                        "members": {
+                          "additionalProperties": {
+                            "type": "object"
+                          },
+                          "type": "object"
+                        },
+                        "min_items": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "min_length": {
+                          "format": "int64",
+                          "maximum": 9223372036854776000,
+                          "minimum": -9223372036854776000,
+                          "type": "integer"
+                        },
+                        "minimum": {
+                          "type": "string"
+                        },
+                        "nullable": {
+                          "type": "boolean"
+                        },
+                        "number_kind": {
+                          "type": "string"
+                        },
+                        "relation": {
+                          "type": "boolean"
+                        },
+                        "values": {
+                          "type": "object"
+                        },
+                        "wire": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
                     },
                     "wire": {
                       "type": "string"
