@@ -508,13 +508,7 @@ func memberWithRules(shape *Schema, m client.BodyFieldSchema) *Schema {
 	var s *Schema
 	switch {
 	case document && shape != nil:
-		s = shape
-		if m.MinItems != nil {
-			s.MinItems = m.MinItems
-		}
-		if m.MaxItems != nil {
-			s.MaxItems = m.MaxItems
-		}
+		s = val.counted(shape)
 	default:
 		val.object = shape
 		s = val.schema()
@@ -677,7 +671,8 @@ func (b *builder) mergePatchSchema(r *resource) (*Schema, error) {
 			object.Properties[name] = v.schema()
 			continue
 		}
-		merged := &Schema{}
+		// A merge writes a list whole, so it holds the list's counts.
+		merged := v.counted(&Schema{})
 		if !v.nullable {
 			merged.Not = &Schema{Type: Types{"null"}}
 		}

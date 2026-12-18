@@ -225,6 +225,7 @@ func sqlCases() []sqlCase {
 		{name: "ColumnRules_DefaultPerOperation", covers: []Capability{Creates, CreateBatches, Upserts, Replaces, MergePatch, patchOp(patch.PatchOpRemove), patchOp(patch.PatchOpReplace)}, run: columnRulesDefaultPerOperation},
 		{name: "ColumnRules_RequiredPerOperation", covers: []Capability{Creates, CreateBatches, Upserts, Replaces, MergePatch, patchOp(patch.PatchOpRemove), patchOp(patch.PatchOpReplace), patchOp(patch.PatchOpAdd), patchOp(patch.PatchOpMove)}, run: columnRulesRequiredPerOperation},
 		{name: "ColumnRules_DefineRefusals", run: columnRulesDefineRefusals},
+		{name: "ColumnRules_CountAListOfStructs", covers: []Capability{Creates, CreateBatches, Upserts, Replaces, MergePatch, Findings}, run: columnRulesCountAListOfStructs},
 		{name: "Valuers_StoreTheirOwnText", run: valuersStoreTheirOwnText},
 		{name: "Valuers_ListsStoreTheirOwnText", covers: []Capability{Creates, MergePatch, Batches, Upserts}, run: listValuersStoreTheirOwnText},
 		{name: "Valuers_ListsLeaveElementsToTheColumn", run: listValuersLeaveElementsToTheColumn},

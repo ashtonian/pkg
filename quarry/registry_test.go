@@ -1056,3 +1056,28 @@ func TestSchemaDocument_PatchClearsNoFieldItRequires(t *testing.T) {
 	_, err := res.ParseReplace([]byte(`{"note":null,"tags":null}`))
 	assert.NoError(t, err, "a replace is no patch")
 }
+
+// countedLinesRow's lines, a list of structs, hold one or two.
+type countedLinesRow struct {
+	ID    string          `json:"id"    db:"id"`
+	Lines []schemaDocLine `json:"lines" db:"lines" quarry:"patch" minitems:"1" maxitems:"2"`
+}
+
+// The schema document publishes the element counts of a column that is a
+// list of structs, as an array column's, on its patch path and on the
+// create and replace members that write it.
+func TestSchemaDocument_PublishesTheCountsOfAListOfStructs(t *testing.T) {
+	res := quarry.MustNew[countedLinesRow](onSQLite, "counted_lines", quarry.ClientKeys())
+	doc := registeredDocument(t, res)
+	path := doc.Patch.Paths["/lines"]
+	for name, v := range map[string]client.ValueSchema{
+		"the patch path": path.ValueSchema, "the create member": doc.Create.Fields["lines"].ValueSchema,
+		"the replace member": doc.Replace.Fields["lines"].ValueSchema,
+	} {
+		assert.Equal(t, string(core.FieldTypeJSON), v.DataType, name)
+		assert.Equal(t, new(1), v.MinItems, name)
+		assert.Equal(t, new(2), v.MaxItems, name)
+		assert.False(t, v.Nullable, "%s: a list that must hold a line takes no null", name)
+	}
+	assert.NotContains(t, path.AllowedOps, "remove", "a remove would empty the list")
+}

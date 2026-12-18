@@ -251,7 +251,7 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, fields schemaF
 				err = fmt.Errorf("field %s: minlen, maxlen, min, max, minitems and maxitems do not apply to a relation", field.GoName())
 				return nil, err
 			}
-			err = bounds.Check(info)
+			err = bounds.Check(info, columnType(field.Type()))
 			if err != nil {
 				err = fmt.Errorf("field %s: %w", field.GoName(), err)
 				return nil, err

@@ -192,3 +192,63 @@ func TestBodySchemas_StateTheMemberRulesOfTheirWrite(t *testing.T) {
 		})
 	}
 }
+
+// countedRow's lines are a list of structs that holds one or two.
+type countedRow struct {
+	ID    string      `json:"id"    db:"id"`
+	Lines []ruledLine `json:"lines" db:"lines" quarry:"patch" minitems:"1" maxitems:"2"`
+}
+
+// A create body, a replace body and a merge patch hold a column that is a
+// list of structs to its element counts, as the schema document states
+// them, by the column's Go type where the row type is known and by the
+// document alone where it is not.
+func TestBodySchemas_CountAListOfStructs(t *testing.T) {
+	res := quarry.MustNew[countedRow](providertest.Compile(filter.SQLiteDialect{}), "counted_rows", quarry.ClientKeys())
+	reg := quarry.NewSchemaRegistry()
+	require.NoError(t, quarry.RegisterResource(reg, res))
+	doc := reg.SchemaFor("counted_rows")
+	require.NotNil(t, doc)
+	const one, two, three = `[{"sku":"s"}]`, `[{"sku":"s"},{"sku":"t"}]`, `[{"sku":"s"},{"sku":"t"},{"sku":"u"}]`
+	for _, row := range []struct {
+		name string
+		t    reflect.Type
+	}{{"by the Go type", reflect.TypeFor[countedRow]()}, {"by the document alone", nil}} {
+		t.Run(row.name, func(t *testing.T) {
+			b := newBuilder(Info{Title: "counts", Version: "1"}, reg)
+			r := &resource{table: doc.Resource, name: "Counted", doc: *doc, row: row.t}
+			bodies := map[string]func(*resource) (*Schema, error){"create": b.createSchema, "replace": b.replaceSchema, "merge": b.mergePatchSchema}
+			for name, body := range bodies {
+				schema, err := body(r)
+				require.NoError(t, err)
+				b.doc.Components.Schemas[name] = schema
+			}
+			for _, tc := range []struct {
+				component, body string
+				valid           bool
+			}{
+				{"create", `{"id":"a","lines":` + one + `}`, true},
+				{"create", `{"id":"a","lines":` + two + `}`, true},
+				{"create", `{"id":"a","lines":[]}`, false},
+				{"create", `{"id":"a","lines":` + three + `}`, false},
+				{"replace", `{"lines":` + one + `}`, true},
+				{"replace", `{"lines":[]}`, false},
+				{"replace", `{"lines":` + three + `}`, false},
+				{"merge", `{"lines":` + two + `}`, true},
+				{"merge", `{"lines":[]}`, false},
+				{"merge", `{"lines":` + three + `}`, false},
+				{"merge", `{"lines":null}`, false},
+			} {
+				schema := compileComponent(t, b.doc.Components.Schemas, tc.component)
+				input, err := jsonschema.UnmarshalJSON(strings.NewReader(tc.body))
+				require.NoError(t, err)
+				verdict := schema.Validate(input)
+				if tc.valid {
+					require.NoError(t, verdict, "%s %s", tc.component, tc.body)
+					continue
+				}
+				assert.Error(t, verdict, "%s %s", tc.component, tc.body)
+			}
+		})
+	}
+}

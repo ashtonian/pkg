@@ -56,7 +56,7 @@ A field walk (`StructFieldsOf`, `JSONFieldsOf`, `SchemaGenerator.StructFields`) 
 | `fields.go` | `StructFields` — one gowalker walk per struct type and tag pair, on `WithJSONFields` under the field-name tag: encoding/json field names with embedded structs promoted, hidden fields kept unnamed for columns, every tag parsed once (`Tags`); read-only handles whose accessors copy what a caller could change |
 | `violation.go` | `ConstraintError`, `ConstraintKind` and its constants, `ErrConflict`: a write's constraint violation, as every provider reports it |
 | `constraint.go` | The `Constraint*` names (each also the tag that declares it, and the constraint `patch.ConstraintError` names); `CheckEnumType` |
-| `bounds.go` | `Bounds` — the `minlen` / `maxlen` / `min` / `max` / `minitems` / `maxitems` tags, read and checked against the field's type (`Check`) or a document member's (`CheckMember`, whose element counts take a list of any element) |
+| `bounds.go` | `Bounds` — the `minlen` / `maxlen` / `min` / `max` / `minitems` / `maxitems` tags, read and checked against the type a column holds a field's value as (`Check`) or a document member's (`CheckMember`); element counts take a list of any element encoding/json writes as an array |
 | `typeof.go` | `TypeOf` — a column's Go type → storage model; `MemberTypeOf` — a document member's; `IsUUIDType` / `UUIDText` |
 | `nullable.go` | `IsNullableType` — whether a field's type holds NULL, probed once per type; `NullWrapper` / `NullWrapperOf` — a nullable wrapper's value and `Valid` fields |
 | `number.go` | Exact integer / float normalization and comparison, `NonFinite` |
