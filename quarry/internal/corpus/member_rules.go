@@ -624,15 +624,12 @@ func memberRulesNeedADateValue(t *testing.T, engine Engine) {
 		needs := map[string]string{
 			"create": `member "when" needs a value`, "replace": `member "when" needs a value`, "patch": `member "when" needs a value`,
 		}
-		// A merge into a stored document decodes the members it names, and
-		// encodes the date it leaves out, which writes no zero value; a Go
-		// value holds a date's zero value, which neither encodes nor
-		// decodes from null.
-		partialMerge := map[string]mrStored{"merge into NULL": {refused: map[string]string{"patch": "invalid civil date"}}}
+		// A Go value holds a date's zero value, which neither encodes nor
+		// decodes from null; a merge decodes the null it sends.
 		checkMemberRules[mrDated](t, b, ruleTable{name: "mr_dated", column: document, seed: seed}, []mrStored{
 			{body: `{"name":"n","when":"2026-12-18"}`, stored: map[string]string{"create": dated, "replace": dated, "patch": dated},
-				refused: map[string]string{"": "invalid civil date"}, paths: partialMerge},
-			{body: `{"name":"n"}`, refused: withGoValue(needs, "invalid civil date"), paths: partialMerge},
+				refused: map[string]string{"": "invalid civil date"}},
+			{body: `{"name":"n"}`, refused: withGoValue(needs, "invalid civil date")},
 			{body: `{"name":"n","when":null}`, refused: needs, skip: []string{""},
 				paths: map[string]mrStored{"merge into NULL": {refused: map[string]string{"patch": "a civil date cannot be null"}}}},
 		})
@@ -641,6 +638,163 @@ func memberRulesNeedADateValue(t *testing.T, engine Engine) {
 			{"a whole write without it", `[{"op":"replace","path":"/v","value":{"name":"n"}}]`, "/v/when"},
 			{"a null for it", `[{"op":"replace","path":"/v/when","value":null}]`, "/v/when"},
 		})
+	})
+}
+
+// mrStamped holds members whose zero value a document holds by no value: a
+// date, an address and a code of its own, at its top and in a struct held
+// by value, a pointer's target and a map's entry.
+type mrStamped struct {
+	Name  string                    `json:"name"`
+	When  core.Date                 `json:"when"`
+	Addr  core.Inet                 `json:"addr"`
+	Code  mrCode                    `json:"code"`
+	Inner mrStampedInner            `json:"inner"`
+	Extra *mrStampedInner           `json:"extra"`
+	ByKey map[string]mrStampedInner `json:"by_key"`
+}
+
+// mrStampedInner holds them below mrStamped.
+type mrStampedInner struct {
+	Note string    `json:"note"`
+	When core.Date `json:"when"`
+	Addr core.Inet `json:"addr"`
+	Code mrCode    `json:"code"`
+}
+
+// mrCode is a code whose own JSON refuses its zero value, as a type that
+// checks what it writes does.
+type mrCode string
+
+func (c mrCode) MarshalJSON() ([]byte, error) {
+	if c == "" {
+		err := errors.New("a code is empty")
+		return nil, err
+	}
+	data, err := json.Marshal(string(c))
+	return data, err
+}
+
+// memberRulesMergeLeavesWhatItDoesNotName holds a merge patch into a stored
+// typed document to the members it names: it writes those, at any depth,
+// and leaves the rest as stored, though a member it leaves out has a zero
+// value no document holds, declared JSON or not. Every Go applier leaves
+// what the update stores. A merge into a pointer's target or a map's entry,
+// which may be absent, names each member its type writes, those among
+// them, as a finding with the member under WithPatchFindings. A merge into
+// a NULL document writes its object whole, so a member it leaves out needs
+// a value there, and nothing is written.
+func memberRulesMergeLeavesWhatItDoesNotName(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		document := column[map[string]any]("v")
+		inner := `{"note":"x","when":"2027-01-01","addr":"192.0.2.9","code":"z"}`
+		seed := `{"name":"s","when":"2026-01-01","addr":"192.0.2.1","code":"c","inner":{"note":"n","when":"2026-01-02","addr":"192.0.2.2","code":"d"},` +
+			`"extra":null,"by_key":{"a":{"note":"n","when":"2026-01-03","addr":"192.0.2.3","code":"e"}}}`
+		merges := func(seed string) []memberWrite {
+			writes := []memberWrite{
+				{"a member at the top", `{"v":{"name":"x"}}`, withMember(t, seed, "/name", `"x"`)},
+				{"each kind at the top", `{"v":{"when":"2027-01-01","addr":"192.0.2.9","code":"z"}}`,
+					withMember(t, withMember(t, withMember(t, seed, "/when", `"2027-01-01"`), "/addr", `"192.0.2.9"`), "/code", `"z"`)},
+				{"a member of a struct held by value", `{"v":{"inner":{"note":"x"}}}`, withMember(t, seed, "/inner/note", `"x"`)},
+				{"a pointer's target, whole", `{"v":{"extra":` + inner + `}}`, withMember(t, seed, "/extra", inner)},
+				{"a map's entry, whole", `{"v":{"by_key":{"b":` + inner + `}}}`, withMember(t, seed, "/by_key/b", inner)},
+			}
+			return writes
+		}
+		declared := []quarry.Option{quarry.ColumnType("v", core.SQLJSONB)}
+		checkStoredMerges[mrStamped](t, b, ruleTable{name: "mr_stamped", column: document, seed: seed}, merges(seed))
+		checkStoredMerges[mrStamped](t, b, ruleTable{name: "mr_stamped_declared", column: document, opts: declared, seed: seed}, merges(seed))
+
+		t.Run("a part of what may be absent", func(t *testing.T) {
+			table := ruleTable{name: "mr_stamped_absent", column: document, seed: seed}
+			r, db := ruleRows[mrStamped](t, b, table)
+			w := ruleWriter[mrStamped]{b: b, db: db, r: r, table: table}
+			for _, tt := range []struct{ name, merge, member string }{
+				{"a pointer's target", `{"v":{"extra":{"note":"x"}}}`, "/v/extra/addr"},
+				{"a map's entry", `{"v":{"by_key":{"a":{"note":"x"}}}}`, "/v/by_key/a/addr"},
+			} {
+				t.Run(tt.name, func(t *testing.T) {
+					w.reset(t, true)
+					before := w.held(t)
+					err := w.patchRow(t, tt.merge)
+					assertRefused(t, err, `must supply member "addr"`)
+					parsed, err := w.parse(tt.merge, quarry.WithPatchFindings())
+					require.NoError(t, err)
+					findings := parsed.Findings()
+					require.NotEmpty(t, findings)
+					assert.Equal(t, tt.member, findings[0].Member)
+					assert.Equal(t, before, w.held(t), "nothing is written")
+				})
+			}
+		})
+
+		t.Run("into NULL", func(t *testing.T) {
+			table := ruleTable{name: "mr_stamped_null", column: document, seed: seed}
+			r, db := ruleRows[*mrStamped](t, b, table)
+			w := ruleWriter[*mrStamped]{b: b, db: db, r: r, table: table}
+			w.hold(t, ruleStored{id: "a"})
+			err := w.patchRow(t, `{"v":{"name":"x"}}`)
+			assertRefused(t, err, `member "addr" needs a value`)
+			assert.Equal(t, "NULL", w.held(t).text, "nothing is written")
+			whole := withMember(t, withMember(t, seed, "/name", `"x"`), "/extra", inner)
+			require.NoError(t, w.patchRow(t, `{"v":`+whole+`}`))
+			assert.JSONEq(t, whole, w.held(t).read)
+		})
+	})
+}
+
+// checkStoredMerges merges each write's merge patch into v of the seeded
+// row a and holds what the update stores to what a replace of v with the
+// write's whole document stores, the row's note kept. ApplyValidatedPatch
+// of the seeded row and ComposedPatch.Apply of its document leave what the
+// update stores. A batch decides no row's document, so it refuses a merge
+// whose object, written whole into a NULL document, would be refused
+// (E2070), and writes nothing.
+func checkStoredMerges[V any](t *testing.T, b sqlBackend, table ruleTable, writes []memberWrite) {
+	t.Run(table.name, func(t *testing.T) {
+		r, db := ruleRows[V](t, b, table)
+		w := ruleWriter[V]{b: b, db: db, r: r, table: table}
+		seeded := w.decoded(t, table.seed)
+		note := ruleNote
+		seeded.Note = &note
+		for _, write := range writes {
+			t.Run(write.name, func(t *testing.T) {
+				w.reset(t, true)
+				require.NoError(t, replaceRow(t, w, write.whole), "the replace")
+				replaced := w.held(t)
+				w.reset(t, true)
+				parsed, err := w.parse(write.operations)
+				require.NoError(t, err)
+				_, err = r.Update(t.Context(), parsed, quarry.ByID("a"), quarry.Scope{})
+				require.NoError(t, err)
+				patched := w.held(t)
+				assert.Equal(t, spelled(t, replaced.text), spelled(t, patched.text), "it stores what a replace does: %s", patched.text)
+				assert.Equal(t, replaced.read, patched.read)
+				assert.Equal(t, ruleNote, w.note(t), "it leaves the member it does not name")
+
+				stored, err := r.Get(t.Context(), nil, quarry.Key{"a"}, quarry.Scope{})
+				require.NoError(t, err)
+				applied, err := r.ApplyValidatedPatch(parsed, seeded)
+				require.NoError(t, err)
+				assert.Equal(t, stored.Item, applied, "ApplyValidatedPatch leaves the row the update stores")
+				composed, err := patch.ComposePatch(parsed)
+				require.NoError(t, err)
+				rowWrite, err := composed.Apply(func(string) (any, bool) { return table.seed, true })
+				require.NoError(t, err)
+				require.Len(t, rowWrite.Values, 1)
+				text, ok := rowWrite.Values[0].(string)
+				require.True(t, ok, "%T is no document text", rowWrite.Values[0])
+				assert.Equal(t, spelled(t, patched.text), spelled(t, text), "ComposedPatch.Apply writes what the update stores")
+
+				w.reset(t, true)
+				before := w.held(t)
+				_, err = r.UpdateBatch(t.Context(), []quarry.RowUpdate{{Key: quarry.Key{"a"}, Patch: parsed}}, quarry.Scope{})
+				refusal, ok := errors.AsType[*core.Error](err)
+				require.True(t, ok, "a request's error: %v", err)
+				assert.Equal(t, patch.ECodeOpNotSQLCompilable.String(), refusal.Code, refusal.Message)
+				assert.Equal(t, before, w.held(t), "nothing is written")
+			})
+		}
 	})
 }
 

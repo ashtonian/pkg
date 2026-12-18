@@ -2,7 +2,7 @@ package patch
 
 import (
 	"bytes"
-	"database/sql/driver"
+	"encoding"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -192,19 +192,6 @@ func (w wholeWrites) belowText(schema *PatchSchema, path string) error {
 	return refused
 }
 
-// memberDocument is canonical, the value normalizeTyped makes of an object
-// for a document's member, as the document holds it: a type that writes
-// itself (driver.Valuer) is, inside a document, what encoding/json writes
-// of it, not what its Value writes to a column.
-func memberDocument(canonical any) (any, error) {
-	_, valuer := canonical.(driver.Valuer)
-	if !valuer {
-		return canonical, nil
-	}
-	document, err := encodedJSONDocument(canonical)
-	return document, err
-}
-
 // mergeWritesWhole reports whether a merge patch's object into the field ps
 // writes the merged object whole where the column holds no object to merge
 // into, such as NULL (mergedWhole): a struct document, which its type writes
@@ -329,17 +316,16 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 		if err != nil {
 			return nil, members, err
 		}
-		// Decode once to check the entire input, including unknown nested fields.
-		canonical, err := normalizeMergeReplacement(t, obj, declared)
+		// Decode once to check the entire input, including unknown nested
+		// fields. Only the members the merge names are encoded again: one it
+		// leaves out keeps what the document stores, and its zero value may
+		// encode to nothing (core.Date's).
+		decoded, err := decodeTyped(t, obj)
 		if err != nil {
 			return nil, members, err
 		}
-		canonical, err = memberDocument(canonical)
-		if err != nil {
-			return nil, members, err
-		}
-		encoded, ok := canonical.(map[string]any)
-		if !ok {
+		textMarshaler := reflect.TypeFor[encoding.TextMarshaler]()
+		if t.Implements(textMarshaler) {
 			err = fmt.Errorf("object merge into %s, which does not encode an object, is not supported; set it whole with JSON Patch add", gowalker.TypeText(t))
 			return nil, members, err
 		}
@@ -352,7 +338,6 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 				err = fmt.Errorf("unknown or noncanonical JSON member %q in %s", name, gowalker.TypeText(t))
 				return nil, members, err
 			}
-			_, emitted := encoded[name]
 			if value == nil {
 				switch {
 				case rules.members[name].rules.Required.Has(core.WritePatch):
@@ -363,7 +348,15 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 				out[name] = nil
 				continue
 			}
-			if !emitted {
+			// The decode allocated any embedded struct the member is
+			// promoted from.
+			var decodedMember reflect.Value
+			decodedMember, err = field.Value(decoded.Elem())
+			if err != nil {
+				err = fmt.Errorf("member %q: %w", name, err)
+				return nil, members, err
+			}
+			if jsonFieldOmitted(field, decodedMember) {
 				members = append(members, newMemberError(name, "JSON member %q is omitted by %s when it is empty; use null to delete it", name, gowalker.TypeText(t)))
 				// The type's encoding holds no form of it: the client's stands.
 				out[name], err = documentValue(value)
@@ -373,18 +366,20 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 				}
 				continue
 			}
-			// Full typed decoding above already checks scalar field values,
-			// including json:",string". Objects need partial-merge validation;
-			// arrays replace whole but still need exact fixed-array lengths.
-			n := encoded[name]
+			// An object merges into the member, checked as a merge; any other
+			// value is the member written whole, as a whole write writes it,
+			// and an array still needs a fixed-size array's exact length,
+			// which decoding would fill or cut.
+			var n any
 			_, object := value.(map[string]any)
 			if object {
 				var below []*memberError
 				n, below, err = normalizeMergeMember(field.Type(), value, present && !fieldOmits(field), declared)
 				members = append(members, membersOf(name, name, below)...)
 			} else {
+				n, _, err = writtenMember(field.Type(), field.Tags().FieldNameOptions, value, true, declared)
 				_, array := core.AnySlice(value)
-				if array && !declared {
+				if err == nil && array && !declared {
 					_, err = normalizeTyped(field.Type(), value)
 				}
 			}
@@ -398,18 +393,35 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 			out[name] = n
 		}
 		if !present {
-			for _, name := range slices.Sorted(maps.Keys(encoded)) {
-				_, supplied := out[name]
-				if !supplied {
-					members = append(members, newMemberError(name, "object merge into %s, which may be absent, must supply member %q", gowalker.TypeText(t), name))
-				}
-			}
+			members = append(members, unsuppliedMembers(t, fields, decoded.Elem(), out)...)
 		}
 		return out, members, nil
 	default:
 		err := fmt.Errorf("merging an object into %s: it holds no members", gowalker.TypeText(t))
 		return nil, nil, err
 	}
+}
+
+// unsuppliedMembers are the failures of a merge into struct t, which may be
+// absent, of each member of fields the type writes of decoded, the merge's
+// object decoded, that the merge, normalized as out, does not supply: merged
+// into no object, it would leave them out. A member the type leaves out, as
+// it is empty or behind an embedded struct's nil pointer, needs none.
+func unsuppliedMembers(t reflect.Type, fields map[string]*core.Field, decoded reflect.Value, out map[string]any) []*memberError {
+	var members []*memberError
+	for _, name := range slices.Sorted(maps.Keys(fields)) {
+		_, supplied := out[name]
+		if supplied {
+			continue
+		}
+		field := fields[name]
+		value, err := field.Value(decoded)
+		if err != nil || jsonFieldOmitted(field, value) {
+			continue
+		}
+		members = append(members, newMemberError(name, "object merge into %s, which may be absent, must supply member %q", gowalker.TypeText(t), name))
+	}
+	return members
 }
 
 // resolveMergeMembers is obj, a merge patch's object into a document of the
