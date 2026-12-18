@@ -160,7 +160,9 @@ func ClientOrGeneratedKeys() ResourceOption {
 
 // DatabaseKeys makes the key columns' database defaults (an identity
 // column, gen_random_uuid()) fill each created row's key, read back with
-// the row, and a create body naming a key column refused.
+// the row, and a create body naming a key column refused. The catalog check
+// (Provider.Check) refuses a key column but the tenant's that the database
+// does not fill, as DatabaseDefault's.
 func DatabaseKeys() ResourceOption {
 	databaseKeys := func(c *resourceConfig) { c.setKeySource(KeySourceDatabase) }
 	return databaseKeys
@@ -307,12 +309,38 @@ func GeneratedDefault(column string) ResourceOption {
 // DatabaseKeys), the tenant, soft-delete or a lifecycle column, a computed
 // column, and a column with another default. A database default on a column
 // the resource writes is never consulted: quarry always sends that column,
-// so every provider stores the same row.
+// so every provider stores the same row. The catalog check (Provider.Check,
+// or the resource's first request) refuses, with a *DeclarationError, a
+// column the database does not fill: one with no default of its own or of
+// its domain that is no identity, no generated column and not SQLite's
+// rowid, where an insert would store NULL or fail on NOT NULL.
 func DatabaseDefault(column string) ResourceOption {
 	def := func(c *resourceConfig) {
 		c.defaults = append(c.defaults, columnDefault{column: column, kind: defaultDatabase})
 	}
 	return def
+}
+
+// filledColumns are the columns of the table a create leaves to the
+// database, in field order, each with the option that declares it so: under
+// DatabaseKeys the key columns but the tenant's, which the scope fills, and
+// each DatabaseDefault column.
+func (r *declaration) filledColumns() []backend.FilledColumn {
+	databaseKeys := r.writes.keys.kind() == KeySourceDatabase
+	var filled []backend.FilledColumn
+	for _, column := range r.columnOrder {
+		if databaseKeys && column != r.tenant && slices.Contains(r.pk, column) {
+			option := r.writes.keys.option() + "()"
+			filled = append(filled, backend.FilledColumn{Column: column, Option: option})
+			continue
+		}
+		def, defaulted := r.writes.defaults[column]
+		if defaulted && def.kind == defaultDatabase {
+			option := fmt.Sprintf("%s(%q)", def.kind.option(), column)
+			filled = append(filled, backend.FilledColumn{Column: column, Option: option})
+		}
+	}
+	return filled
 }
 
 // defaultKind is which option declared a column's default.

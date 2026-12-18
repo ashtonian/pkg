@@ -87,9 +87,22 @@ type Resource struct {
 	// field name: the rows its rows name, which an enforced reference's
 	// foreign key holds.
 	References []Reference
+	// Filled are the columns of Table a create leaves to the database
+	// (quarry.DatabaseKeys' key columns but the tenant's,
+	// quarry.DatabaseDefault's), in field order: the catalog check requires
+	// the database to fill each (core.CatalogColumn.HasDefault).
+	Filled []FilledColumn
 	// SQL is the SQL text the resource's statements are compiled around,
 	// which the root package renders for the provider's dialect.
 	SQL SQLResource
+}
+
+// FilledColumn is a column a create leaves to the database, and the option
+// that declares it so, as a refusal names it: DatabaseKeys(), or
+// DatabaseDefault("state").
+type FilledColumn struct {
+	Column string
+	Option string
 }
 
 // Reference is a belongs-to a resource declares (quarry.BelongsTo): each

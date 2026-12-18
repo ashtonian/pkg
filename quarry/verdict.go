@@ -19,9 +19,10 @@ import (
 // answer reaches.
 
 // checkSubject is what a resource's check reads and judges: the tables its
-// statements name, the columns of them they name, the key and the
-// unique constraints it declares of its own table, what deleting its
-// rows does to its has-many relations' rows, and the rows its rows name.
+// statements name, the columns of them they name, the columns of its own
+// table a create leaves to the database, the key and the unique
+// constraints it declares of its own table, what deleting its rows does to
+// its has-many relations' rows, and the rows its rows name.
 type checkSubject struct {
 	table string
 	// key are the key columns the table must hold unique, declared by
@@ -32,6 +33,7 @@ type checkSubject struct {
 	tenant  string
 	tables  []checkedTable
 	columns []checkedColumn
+	filled  []backend.FilledColumn
 	unique  []backend.Unique
 	// children are the resource's has-many relations, by field, whose
 	// OnDelete the foreign keys of their tables hold.
@@ -63,7 +65,7 @@ type checkedColumn struct {
 // an expression, and the key columns of each relation's pair or target
 // table, which its statements compare and order by.
 func checkSubjectOf(desc *backend.Resource) checkSubject {
-	s := checkSubject{table: desc.Table, keyOption: desc.KeyOption, tenant: desc.Tenant, unique: desc.Unique, parents: desc.References}
+	s := checkSubject{table: desc.Table, keyOption: desc.KeyOption, tenant: desc.Tenant, filled: desc.Filled, unique: desc.Unique, parents: desc.References}
 	if !desc.KeyUnverified {
 		s.key = desc.Key
 	}
@@ -156,6 +158,12 @@ func (s checkSubject) judge(resource string, read backend.CatalogRead) (*checkVe
 		notFound := errors.Join(missing...)
 		return nil, notFound
 	}
+	for _, f := range s.filled {
+		refusal := s.unfilledRefusal(resource, f, read)
+		if refusal != nil {
+			refusals = append(refusals, refusal)
+		}
+	}
 	constraints, judged := read.Constraints[s.table]
 	if judged {
 		unproven := s.keyRefusal(resource, constraints.Unique, read.FoldName)
@@ -183,6 +191,20 @@ func (s checkSubject) judge(resource string, read backend.CatalogRead) (*checkVe
 	}
 	verdict := &checkVerdict{refusal: errors.Join(refusals...)}
 	return verdict, nil
+}
+
+// unfilledRefusal is the *DeclarationError of f, a column of s's table a
+// create leaves to the database, that read found no default, identity or
+// generation expression of: an insert would store NULL in it, or fail on a
+// NOT NULL. nil when the database fills it.
+func (s checkSubject) unfilledRefusal(resource string, f backend.FilledColumn, read backend.CatalogRead) error {
+	declared, _ := read.Column(s.table, f.Column)
+	if declared.HasDefault {
+		return nil
+	}
+	database := "column " + f.Column + " has no default, identity or generation expression"
+	err := &DeclarationError{Resource: resource, Table: s.table, Declared: f.Option, Database: database}
+	return err
 }
 
 // onDeleteRefusal is the *DeclarationError of rel's OnDelete, the rule of

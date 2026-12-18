@@ -23,7 +23,8 @@ import (
 // Each row is of one table present, by its name in the parameter, and of
 // one kind: a column ('c', its name), generated and hidden ones included
 // (pragma_table_xinfo), as a statement may name each, with its place in the
-// primary key, 0 for none, and whether it is declared NOT NULL; or a key
+// primary key, 0 for none, whether it is declared NOT NULL, and whether it
+// declares a default or is generated, so the database fills it; or a key
 // column of a unique index over whole rows ('i', the index's name, its
 // origin and the column), in index order, and one with no index for a table
 // or view present without one. A table absent from every schema has no row. An
@@ -46,11 +47,12 @@ present AS (
 	FROM named
 	WHERE EXISTS (SELECT 1 FROM pragma_table_list(named.tbl) AS t WHERE named.schema IS NULL OR t.schema = named.schema)
 )
-SELECT present.name, 'c', col.name, '', NULL, col.cid, 0, '', col.pk, col."notnull"
+SELECT present.name, 'c', col.name, '', NULL, col.cid, 0, '', col.pk, col."notnull",
+	col.dflt_value IS NOT NULL OR col.hidden IN (2, 3)
 FROM present
 JOIN pragma_table_xinfo(present.tbl, present.schema) AS col
 UNION ALL
-SELECT present.name, 'i', coalesce(il.name, ''), coalesce(il.origin, ''), ii.name, coalesce(ii.seqno, 0), coalesce(il.partial, 0), coalesce(present.schema, ''), 0, 0
+SELECT present.name, 'i', coalesce(il.name, ''), coalesce(il.origin, ''), ii.name, coalesce(ii.seqno, 0), coalesce(il.partial, 0), coalesce(present.schema, ''), 0, 0, 0
 FROM present
 LEFT JOIN pragma_index_list(present.tbl, present.schema) AS il ON il."unique"
 LEFT JOIN pragma_index_info(il.name, present.schema) AS ii
@@ -319,10 +321,10 @@ func scanCatalog(rows backend.Rows, read backend.CatalogRead) ([]pendingIndex, e
 			table, kind, name, origin, schema string
 			column                            sql.NullString
 			// seq orders the rows alone.
-			seq, keyPlace    int
-			partial, notNull bool
+			seq, keyPlace            int
+			partial, notNull, filled bool
 		)
-		err := rows.Scan(&table, &kind, &name, &origin, &column, &seq, &partial, &schema, &keyPlace, &notNull)
+		err := rows.Scan(&table, &kind, &name, &origin, &column, &seq, &partial, &schema, &keyPlace, &notNull, &filled)
 		if err != nil {
 			return nil, err
 		}
@@ -334,7 +336,7 @@ func scanCatalog(rows backend.Rows, read backend.CatalogRead) ([]pendingIndex, e
 		}
 		if kind == "c" {
 			folded := read.FoldName(name)
-			read.Columns[table][folded] = core.CatalogColumn{}
+			read.Columns[table][folded] = core.CatalogColumn{HasDefault: filled}
 			keys[table].notNull[folded] = notNull
 			if keyPlace > 0 {
 				keys[table].columns = append(keys[table].columns, keyColumn{place: keyPlace, name: name})
@@ -366,6 +368,13 @@ func scanCatalog(rows backend.Rows, read backend.CatalogRead) ([]pendingIndex, e
 	}
 	for table, key := range keys {
 		constraints := read.Constraints[table]
+		rowid, isRowid := key.rowid(constraints.Unique)
+		if isRowid {
+			folded := read.FoldName(rowid)
+			column := read.Columns[table][folded]
+			column.HasDefault = true
+			read.Columns[table][folded] = column
+		}
 		constraints.Unique = key.complete(constraints.Unique, read.FoldName)
 		read.Constraints[table] = constraints
 	}
@@ -386,13 +395,31 @@ type keyColumn struct {
 	name  string
 }
 
+// rowid is the key column that is the table's rowid, an INTEGER PRIMARY KEY,
+// which SQLite fills when an insert leaves it out; false for a table whose
+// primary key has an index (indexes, its unique indexes), or that has none.
+// INTEGER PRIMARY KEY DESC and a WITHOUT ROWID table's key have one.
+func (k *tableKey) rowid(indexes []backend.UniqueIndex) (string, bool) {
+	if len(k.columns) != 1 || primaryIndexed(indexes) {
+		return "", false
+	}
+	column := k.columns[0].name
+	return column, true
+}
+
+// primaryIndexed reports whether indexes, a table's unique indexes, hold
+// one of its primary key: every primary key but the rowid's has one.
+func primaryIndexed(indexes []backend.UniqueIndex) bool {
+	indexed := slices.ContainsFunc(indexes, func(index backend.UniqueIndex) bool { return index.Primary })
+	return indexed
+}
+
 // complete is indexes, the table's unique indexes over every row, with the
 // primary key SQLite lists no index for and each one's columns that may
 // hold NULL. An INTEGER PRIMARY KEY is the table's rowid, so it has no
 // index, and it never holds NULL though nothing declares it NOT NULL.
 func (k *tableKey) complete(indexes []backend.UniqueIndex, fold func(string) string) []backend.UniqueIndex {
-	indexed := slices.ContainsFunc(indexes, func(index backend.UniqueIndex) bool { return index.Primary })
-	if len(k.columns) > 0 && !indexed {
+	if len(k.columns) > 0 && !primaryIndexed(indexes) {
 		slices.SortFunc(k.columns, func(a, b keyColumn) int {
 			order := cmp.Compare(a.place, b.place)
 			return order

@@ -86,6 +86,7 @@ func sqlCases() []sqlCase {
 		{name: "CatalogCheck_MatchesALiveUniqueToItsPartialIndex", covers: []Capability{LiveUniqueConstraints}, run: catalogLiveUniques},
 		{name: "CatalogCheck_HoldsTheReferences", covers: []Capability{References}, run: catalogHoldsTheReferences},
 		{name: "CatalogCheck_RetriesAFailedRead", only: []Kind{Postgres, Cockroach}, run: catalogRetry},
+		{name: "CatalogCheck_RefusesAColumnTheDatabaseDoesNotFill", covers: []Capability{DatabaseFills}, run: catalogDatabaseFills},
 
 		{name: "UnverifiedKey_OnlyReads", run: unverifiedKeyOnlyReads},
 		{name: "Get_RefusesAKeySeveralRowsHave", run: getRefusesARepeatedKey},

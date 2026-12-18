@@ -317,8 +317,9 @@ func (e *CatalogPanicError) Unwrap() []error {
 // catalog contradicts (Provider.Check): a key (PrimaryKey) no primary key
 // or unique constraint of the table holds unique, a unique constraint
 // (Unique) no unique index of the table holds, under its name and over its
-// columns, or a relation whose foreign keys do otherwise (OnDelete,
-// BelongsTo).
+// columns, a relation whose foreign keys do otherwise (OnDelete,
+// BelongsTo), or a column a create leaves to the database (DatabaseDefault,
+// DatabaseKeys) that the database does not fill.
 // quarry creates no constraint, and names a write's violation by the
 // declared one (ConstraintError), so the declaration and the migrations
 // must agree. A database that names no unique index after its constraint

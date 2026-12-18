@@ -29,9 +29,11 @@ var ErrCatalogUnchecked = errors.New("not yet read by a catalog check: call Prov
 // (filter.Dialect.WithCatalog). A Catalog handed on is not changed after.
 type Catalog map[string]map[string]CatalogColumn
 
-// CatalogColumn is a column's type as the database's catalog declares it.
-// Type names are as the database writes them (format_type): text, citext,
-// citext[], timestamp with time zone, an enum's or a domain's own name.
+// CatalogColumn is what the database's catalog declares of a column: its
+// type, and whether the database fills it. Type names are as the database
+// writes them (format_type): text, citext, citext[], timestamp with time
+// zone, an enum's or a domain's own name. SQLite declares no type a
+// resource could contradict, so its columns have none.
 type CatalogColumn struct {
 	// Type is the column's type.
 	Type string
@@ -50,6 +52,11 @@ type CatalogColumn struct {
 	// timestamptz(3), a second for timestamptz(0). It is zero for a column of
 	// any other type.
 	Resolution time.Duration
+	// HasDefault reports that the database fills the column when an insert
+	// leaves it out: the column or a domain it is declares a default (a
+	// serial's nextval, gen_random_uuid()), it is an identity or a generated
+	// column, or it is SQLite's rowid (an INTEGER PRIMARY KEY).
+	HasDefault bool
 }
 
 // Column is what c declares of column of table, and whether it declares it.

@@ -268,7 +268,7 @@ One option says where a created row's key comes from, served as the document's `
 | `quarry.ClientKeys()` (the default) | `client` (`quarry.KeySourceClient`) | Carries every key column but the tenant column, which the scope fills, each a required member: `writable` `["create"]` |
 | `quarry.GeneratedKeys()` | `generated` (`quarry.KeySourceGenerated`) | Names no key column; quarry asks the `quarry.KeyGenerator` `Bind` is given (`WithKeyGenerator(g)`) for each row's `quarry.Key`, `g.NewKey(ctx)`, in key order without the tenant column. The application implements it with the clock and entropy it injects, such as a UUIDv7 from an injected clock, so tests get deterministic keys; quarry ships none. `Bind` refuses the definition without a generator, and a nil one |
 | `quarry.ClientOrGeneratedKeys()` | `client_or_generated` (`quarry.KeySourceClientOrGenerated`) | Carries every key column but the tenant column, or none of them: each an optional member, `writable` `["create"]`, and a body naming part of the key is E2090. A key the body names is the row's, as under `ClientKeys`; a row whose body names none takes the generator's, as under `GeneratedKeys`, so `Bind` needs one (`WithKeyGenerator(g)`). One batch may mix both ([a key the client names or the server makes](writes.md#a-key-the-client-names-or-the-server-makes)) |
-| `quarry.DatabaseKeys()` | `database` (`quarry.KeySourceDatabase`) | Names no key column; the key columns' database defaults (an identity column, `gen_random_uuid()`) fill the key, read back with the row |
+| `quarry.DatabaseKeys()` | `database` (`quarry.KeySourceDatabase`) | Names no key column; the key columns' database defaults (an identity column, `gen_random_uuid()`, SQLite's `INTEGER PRIMARY KEY`) fill the key, read back with the row. The catalog check refuses a key column but the tenant's that the database does not fill, as it refuses a `DatabaseDefault` column (below) |
 
 ### Lifecycle columns
 
@@ -342,6 +342,14 @@ samples, err := quarry.MustDefine[Sample]("samples", quarry.CreatedAt("created_a
 ```
 
 `Default` and `GeneratedDefault` take a field a writability word writes that is not `required`. `DatabaseDefault` takes a column the resource never writes: a field with no writability word that is not the key (see `DatabaseKeys`), tenant, soft-delete, a lifecycle or a computed column. A database default on a column the resource writes is never consulted, since quarry always sends that column, so every provider stores the same row. A column has one default; a second is refused, naming both options.
+
+The column of a `DatabaseDefault` needs a default in the schema: `Provider.Check`, or the resource's first request, refuses one the database does not fill, with a `*quarry.DeclarationError` naming the table and the column ([the catalog check](operations.md#the-catalog-check)), since an insert would store NULL in it or fail on its `NOT NULL`. A default of the column or of a domain it is, an identity and a generated column count, on every provider:
+
+```
+quarry: drafts: declares DatabaseDefault("state"), which table drafts does not hold: column state has no default, identity or generation expression
+```
+
+Add the column's `DEFAULT` in a migration.
 
 ### Unique constraints
 

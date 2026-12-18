@@ -780,6 +780,7 @@ func (r *resourceCore) descriptor() *backend.Resource {
 		Computed:       r.readExprs != nil,
 		Unique:         r.writes.uniqueConstraints(r.deleted),
 		References:     r.references(),
+		Filled:         r.filledColumns(),
 		SQL:            backend.SQLResource{Projection: strings.Join(terms, ", "), Terms: terms},
 	}
 	return desc
