@@ -367,3 +367,37 @@ func typedMembersSpellNumbersAsTheTypeDoes(t *testing.T, engine Engine) {
 		})
 	})
 }
+
+// typedMembersFoldNamesInAValue writes a JSON Patch value below a typed
+// document that names a member in another case as a whole write of the
+// field folds it: the row stores what a replace of the document it leaves
+// stores, where the update stored the name as sent and every read of the
+// row then failed. A path names a stored member exactly, so one in another
+// case is refused at parse (E2077), under WithPatchFindings too, and nothing
+// is written.
+func typedMembersFoldNamesInAValue(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		document := column[map[string]any]("v")
+		seed := `{"name":"s","home":null,"nested":{"city":"x","zip":"y"},"labels":null,"tags":null,"any":null}`
+		names := ruleTable{name: "tm_names", column: document, opts: []quarry.Option{memberPaths()}, seed: seed}
+		checkMemberWrites[ruleProfile](t, b, names, []memberWrite{
+			{"an object's member in another case", `[{"op":"add","path":"/v/home","value":{"City":"h","zip":"z"}}]`, withMember(t, seed, "/home", `{"city":"h","zip":"z"}`)},
+			{"a nested struct's member in another case", `[{"op":"replace","path":"/v/nested","value":{"city":"c","ZIP":"z"}}]`, withMember(t, seed, "/nested", `{"city":"c","zip":"z"}`)},
+		})
+		paths := ruleTable{name: "tm_names_path", column: document, opts: []quarry.Option{memberPaths()}, seed: seed}
+		t.Run(paths.name, func(t *testing.T) {
+			r, db := ruleRows[ruleProfile](t, b, paths)
+			w := ruleWriter[ruleProfile]{b: b, db: db, r: r, table: paths}
+			w.reset(t, true)
+			before := w.held(t)
+			const operations = `[{"op":"replace","path":"/v/nested/City","value":"c"}]`
+			err := w.patchRow(t, operations)
+			refused, ok := errors.AsType[*core.Error](err)
+			require.True(t, ok, "a request's error: %v", err)
+			assert.Equal(t, patch.ECodePatchValueInvalid.String(), refused.Code)
+			_, err = r.ParsePatch([]byte(operations), quarry.WithPatchFindings())
+			require.EqualError(t, err, refused.Error(), "no judge can take it")
+			assert.Equal(t, before, w.held(t), "nothing is written")
+		})
+	})
+}

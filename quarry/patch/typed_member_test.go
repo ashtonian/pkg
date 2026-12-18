@@ -23,19 +23,20 @@ type memberRow struct {
 }
 
 type memberProfile struct {
-	Name   string            `json:"name"`
-	Limit  int               `json:"limit,omitempty"`
-	Quota  int               `json:"quota,omitempty,string"`
-	Ratio  float64           `json:"ratio"`
-	Home   *memberAddress    `json:"home"`
-	Office *memberAddress    `json:"office,omitempty"`
-	Nested memberAddress     `json:"nested"`
-	Labels map[string]string `json:"labels"`
-	Meta   map[string]string `json:"meta,omitempty"`
-	Tags   []string          `json:"tags,omitempty"`
-	Pair   [2]string         `json:"pair"`
-	Any    any               `json:"any"`
-	Own    documentOwn       `json:"own"`
+	Name   string                `json:"name"`
+	Limit  int                   `json:"limit,omitempty"`
+	Quota  int                   `json:"quota,omitempty,string"`
+	Ratio  float64               `json:"ratio"`
+	Home   *memberAddress        `json:"home"`
+	Office *memberAddress        `json:"office,omitempty"`
+	Nested memberAddress         `json:"nested"`
+	Labels map[string]string     `json:"labels"`
+	Meta   map[string]string     `json:"meta,omitempty"`
+	Tags   []string              `json:"tags,omitempty"`
+	Seats  map[int]memberAddress `json:"seats"`
+	Pair   [2]string             `json:"pair"`
+	Any    any                   `json:"any"`
+	Own    documentOwn           `json:"own"`
 }
 
 type memberAddress struct {
@@ -195,6 +196,44 @@ func TestParse_WritesAMembersNumberAsItsTypeSpellsIt(t *testing.T) {
 				parsed, err := patch.NewParser(schema, nil).Parse([]byte(`[` + tt.operation + `]`))
 				require.NoError(t, err)
 				assert.Equal(t, tt.want, parsedValue(t, parsed))
+			})
+		}
+	}
+}
+
+// A value an add or a replace writes below a typed document may name a
+// member in another case, and a map's key in another spelling, as a decode
+// reads them: the member is written as its type writes it, as a whole write
+// of the field folds them. A path names a stored member exactly, so one in
+// another case is refused, under WithFindings too.
+func TestParse_FoldsAMemberNamedOtherwise(t *testing.T) {
+	folded := []struct{ name, operation, want string }{
+		{"a struct member in another case", `{"op":"add","path":"/profile/home","value":{"City":"Oslo","zip":"0150"}}`, `{"city":"Oslo","zip":"0150"}`},
+		{"a nested struct's member in another case", `{"op":"replace","path":"/profile/nested","value":{"city":"Oslo","ZIP":"0150"}}`, `{"city":"Oslo","zip":"0150"}`},
+		{"an entry's member in another case", `{"op":"add","path":"/sites/hq","value":{"CITY":"Rome"}}`, `{"city":"Rome","zip":""}`},
+		{"a map key in another spelling", `{"op":"replace","path":"/profile/seats","value":{"01":{"city":"Oslo"}}}`, `{"1":{"city":"Oslo","zip":""}}`},
+	}
+	refused := []struct{ name, operation string }{
+		{"a member in another case", `{"op":"replace","path":"/profile/Name","value":"x"}`},
+		{"a nested member in another case", `{"op":"replace","path":"/profile/home/City","value":"x"}`},
+		{"a map key in another spelling", `{"op":"add","path":"/profile/seats/01","value":{"city":"Oslo"}}`},
+	}
+	for column, schema := range memberSchemas(t) {
+		for _, tt := range folded {
+			t.Run(tt.name+", a column "+column, func(t *testing.T) {
+				parsed, err := patch.NewParser(schema, nil).Parse([]byte(`[` + tt.operation + `]`))
+				require.NoError(t, err)
+				assert.JSONEq(t, tt.want, parsedValue(t, parsed))
+			})
+		}
+		for _, tt := range refused {
+			t.Run(tt.name+" in a path, a column "+column, func(t *testing.T) {
+				body := []byte(`[` + tt.operation + `]`)
+				_, refusal := patch.NewParser(schema, nil).Parse(body)
+				require.Error(t, refusal)
+				assert.Contains(t, refusal.Error(), "[E2077]")
+				_, err := patch.NewParser(schema, nil, patch.WithFindings()).Parse(body)
+				require.EqualError(t, err, refusal.Error())
 			})
 		}
 	}
