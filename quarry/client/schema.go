@@ -455,7 +455,9 @@ type ValueSchema struct {
 	// path, inclusively, as exact decimal text.
 	Minimum string `json:"minimum,omitempty"`
 	Maximum string `json:"maximum,omitempty"`
-	// MinItems and MaxItems bound an array path's element count.
+	// MinItems and MaxItems bound the element count of a list path: an
+	// array path's, or a document path's that holds a list, such as a
+	// column of structs.
 	MinItems *int `json:"min_items,omitempty"`
 	MaxItems *int `json:"max_items,omitempty"`
 	// Elem is an array path's element type.
