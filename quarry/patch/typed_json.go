@@ -260,7 +260,7 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 		return typedMerge, nil, err
 	}
 	if core.CustomJSON(t) {
-		err := fmt.Errorf("object merge for custom JSON type %s is not supported; use JSON Patch replace", gowalker.TypeText(t))
+		err := customObjectMerge(t)
 		return nil, nil, err
 	}
 
@@ -319,7 +319,7 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 		}
 		encoded, ok := canonical.(map[string]any)
 		if !ok {
-			err = fmt.Errorf("object merge for %s does not encode an object; use JSON Patch replace", gowalker.TypeText(t))
+			err = fmt.Errorf("object merge into %s, which does not encode an object, is not supported; set it whole with JSON Patch add", gowalker.TypeText(t))
 			return nil, nil, err
 		}
 		// Sorted, as the map branch is: the first failure reported must not
@@ -334,13 +334,13 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 			_, emitted := encoded[name]
 			if value == nil {
 				if rewritesRemovedMember(field) {
-					members = append(members, newMemberError(name, "deleting JSON member %q: %s would re-emit it; use JSON Patch replace", name, gowalker.TypeText(t)))
+					members = append(members, rewrittenMember(t, name, field))
 				}
 				out[name] = nil
 				continue
 			}
 			if !emitted {
-				members = append(members, newMemberError(name, "JSON member %q is omitted by %s; use null to delete it or JSON Patch replace", name, gowalker.TypeText(t)))
+				members = append(members, newMemberError(name, "JSON member %q is omitted by %s when it is empty; use null to delete it", name, gowalker.TypeText(t)))
 				// The type's encoding holds no form of it: the client's stands.
 				out[name], err = documentValue(value)
 				if err != nil {
@@ -377,7 +377,7 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 			for _, name := range slices.Sorted(maps.Keys(encoded)) {
 				_, supplied := out[name]
 				if !supplied {
-					members = append(members, newMemberError(name, "object merge into potentially absent %s must supply member %q; use JSON Patch replace", gowalker.TypeText(t), name))
+					members = append(members, newMemberError(name, "object merge into %s, which may be absent, must supply member %q", gowalker.TypeText(t), name))
 				}
 			}
 		}
@@ -1226,10 +1226,44 @@ func rejectCustomObjectMerge(t reflect.Type, value, normalized any) error {
 	// of a custom-encoded Go type merges into neither.
 	matched := (core.CustomJSON(t) && !untypedDocument(t)) || core.CustomJSON(reflect.TypeOf(value))
 	if matched {
-		err := fmt.Errorf("object merge for custom JSON type %s is not supported; use JSON Patch replace", gowalker.TypeText(t))
+		err := customObjectMerge(t)
 		return err
 	}
 	return nil
+}
+
+// customObjectMerge is the refusal of an object merged into t, a type that
+// codes itself as JSON (core.CustomJSON): only t's own decoder can tell what
+// such a merge leaves, so the client sets the value whole, which a JSON
+// Patch add does whether or not the document holds it.
+func customObjectMerge(t reflect.Type) error {
+	err := fmt.Errorf("object merge into %s, which codes itself as JSON, is not supported; set it whole with JSON Patch add", gowalker.TypeText(t))
+	return err
+}
+
+// rewrittenMember is the memberError of a merge's null for member name of
+// struct t, which t writes again once it is deleted (rewritesRemovedMember),
+// naming what makes the change: the value t writes for the member when it
+// is empty, which a merge sends but for a null, which it cannot, and an
+// object of a type that codes itself, which it cannot merge.
+func rewrittenMember(t reflect.Type, name string, field *core.Field) *memberError {
+	empty, _, err := missingJSONMember(field, reflect.Zero(field.Type()))
+	var text []byte
+	if err == nil {
+		text, err = json.Marshal(empty)
+	}
+	_, object := empty.(map[string]any)
+	remedy := fmt.Sprintf("send %s instead", text)
+	switch {
+	case err != nil:
+		remedy = "send a value instead"
+	case empty == nil:
+		remedy = "set it to null with JSON Patch replace"
+	case object && core.CustomJSON(derefType(field.Type())):
+		remedy = "set it whole with JSON Patch add"
+	}
+	failure := newMemberError(name, "deleting JSON member %q: %s writes it again as its zero value; %s", name, gowalker.TypeText(t), remedy)
+	return failure
 }
 
 func claimJSONMapKey(sources map[string]string, name, canonical string) error {
@@ -1247,7 +1281,6 @@ func claimJSONMapKey(sources map[string]string, name, canonical string) error {
 func mergeStructFields(t reflect.Type) (map[string]*core.Field, error) {
 	walk, err := core.JSONFieldsOf(t)
 	if err != nil {
-		err = fmt.Errorf("object merge into %w; use JSON Patch replace", err)
 		return nil, err
 	}
 	fields := make(map[string]*core.Field, walk.Len())

@@ -212,6 +212,7 @@ func sqlCases() []sqlCase {
 		{name: "TypedMembers_DropAMemberARemoveEmpties", covers: []Capability{DocumentMembers, MergePatch, Findings}, run: typedMembersDropAMemberARemoveEmpties},
 		{name: "TypedMembers_SpellNumbersAsTheTypeDoes", covers: []Capability{DocumentMembers}, run: typedMembersSpellNumbersAsTheTypeDoes},
 		{name: "TypedMembers_FoldNamesInAValue", covers: []Capability{DocumentMembers}, run: typedMembersFoldNamesInAValue},
+		{name: "TypedMembers_NameARemedyThatWorks", covers: []Capability{DocumentMembers, MergePatch}, run: typedMembersNameARemedyThatWorks},
 		{name: "Valuers_StoreTheirOwnText", run: valuersStoreTheirOwnText},
 		{name: "Valuers_ListsStoreTheirOwnText", covers: []Capability{Creates, MergePatch, Batches, Upserts}, run: listValuersStoreTheirOwnText},
 		{name: "Valuers_ListsLeaveElementsToTheColumn", run: listValuersLeaveElementsToTheColumn},

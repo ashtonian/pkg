@@ -380,10 +380,10 @@ func TestDeclaredJSONMergeRejectsCustomObjects(t *testing.T) {
 	}
 	for _, typ := range []reflect.Type{reflect.TypeFor[parent](), reflect.TypeFor[map[string]declaredItems](), reflect.TypeFor[map[string]any]()} {
 		_, err := patch.ParseMergePatchMap(map[string]any{"value": map[string]any{"items": declaredItems{"x"}}}, declaredJSONSchema(typ), nil)
-		require.ErrorContains(t, err, "use JSON Patch replace")
+		require.ErrorContains(t, err, "set it whole with JSON Patch add")
 	}
 	_, err := patch.ParseMergePatchMap(map[string]any{"value": map[string]any{"one": declaredObjectLabel("x")}}, declaredJSONSchema(reflect.TypeFor[map[string]any]()), nil)
-	require.ErrorContains(t, err, "use JSON Patch replace")
+	require.ErrorContains(t, err, "set it whole with JSON Patch add")
 	parsed, err := patch.ParseMergePatchMap(map[string]any{"value": declaredItems{"x"}}, declaredJSONSchema(reflect.TypeFor[declaredItems]()), nil)
 	require.NoError(t, err)
 	assert.False(t, parsed.Operations[0].Merge, "a top-level typed value replaces its complete encoded document")

@@ -43,7 +43,7 @@ func TestMergePatch_ATypeThatWritesItselfIsNoObject(t *testing.T) {
 	for _, typ := range []reflect.Type{reflect.TypeFor[codedV1](), reflect.TypeFor[codedV2]()} {
 		t.Run(typ.Name(), func(t *testing.T) {
 			_, err := patch.ParseMergePatchMap(map[string]any{"value": map[string]any{"A": 3}}, declaredJSONSchema(typ), nil)
-			require.ErrorContains(t, err, "object merge for custom JSON type patch_test."+typ.Name()+" is not supported")
+			require.ErrorContains(t, err, "object merge into patch_test."+typ.Name()+", which codes itself as JSON, is not supported")
 		})
 	}
 }

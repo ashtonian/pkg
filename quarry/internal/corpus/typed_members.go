@@ -401,3 +401,78 @@ func typedMembersFoldNamesInAValue(t *testing.T, engine Engine) {
 		})
 	})
 }
+
+// remedied is a patch of row a's v that a document's type refuses, what
+// its refusal tells the client to do, and the patches that do it, each with
+// the document a replace of v stores alike.
+type remedied struct {
+	name, refused, says string
+	remedies            []memberWrite
+}
+
+// checkRemedies holds each refusal's message to the remedy it names, and
+// each remedy to what it does: the row stores what a replace of the
+// document it leaves stores.
+func checkRemedies[V any](t *testing.T, b sqlBackend, table ruleTable, cases []remedied) {
+	t.Run(table.name, func(t *testing.T) {
+		r, db := ruleRows[V](t, b, table)
+		w := ruleWriter[V]{b: b, db: db, r: r, table: table}
+		for _, tt := range cases {
+			t.Run(tt.name, func(t *testing.T) {
+				w.reset(t, true)
+				err := w.patchRow(t, tt.refused)
+				refused, ok := errors.AsType[*core.Error](err)
+				require.True(t, ok, "a request's error: %v", err)
+				assert.Equal(t, patch.ECodePatchValueInvalid.String(), refused.Code)
+				assert.Contains(t, refused.Message, tt.says)
+			})
+		}
+	})
+	writes := []memberWrite{}
+	for _, tt := range cases {
+		for _, remedy := range tt.remedies {
+			writes = append(writes, memberWrite{name: tt.name + ", remedied by " + remedy.name, operations: remedy.operations, whole: remedy.whole})
+		}
+	}
+	remedies := table
+	remedies.name += "_remedied"
+	checkMemberWrites[V](t, b, remedies, writes)
+}
+
+// typedMembersNameARemedyThatWorks holds the refusal of each patch a
+// typed document's type refuses, a merge patch's and a JSON Patch's, to a
+// remedy the client can follow on its own path: what it names to do is
+// accepted, and stores the document a replace of it stores. A merge is
+// told what to merge, or the JSON Patch that does what no merge can; none
+// is told to send a JSON Patch replace that stores what the type never
+// writes.
+func typedMembersNameARemedyThatWorks(t *testing.T, engine Engine) {
+	runOn(t, engine, func(t *testing.T, b sqlBackend) {
+		document := column[map[string]any]("v")
+		seed := `{"name":"s","limit":5,"home":{"city":"h","zip":"1"},"office":{"city":"o","zip":"p"},"nested":{"city":"x","zip":"y"},"labels":{"a":"b"},"tags":["s"],"any":{"q":1},"custom":{"custom":"c"}}`
+		profiles := ruleTable{name: "tm_remedies", column: document, opts: []quarry.Option{memberPaths()}, seed: seed}
+		checkRemedies[ruleProfile](t, b, profiles, []remedied{
+			{"a merge deleting a string", `{"v":{"name":null}}`, `writes it again as its zero value; send "" instead`, []memberWrite{
+				{"its zero value", `{"v":{"name":""}}`, withMember(t, seed, "/name", `""`)},
+			}},
+			{"a merge deleting a pointer", `{"v":{"home":null}}`, "writes it again as its zero value; set it to null with JSON Patch replace", []memberWrite{
+				{"a JSON Patch replace of null", `[{"op":"replace","path":"/v/home","value":null}]`, withMember(t, seed, "/home", `null`)},
+			}},
+			{"a merge of an empty member the type leaves out", `{"v":{"limit":0}}`, `is omitted by corpus.ruleProfile when it is empty; use null to delete it`, []memberWrite{
+				{"a null", `{"v":{"limit":null}}`, withoutMember(t, seed, "limit")},
+			}},
+			{"a merge of part of an object that may be absent", `{"v":{"office":{"city":"c"}}}`, `which may be absent, must supply member "zip"`, []memberWrite{
+				{"the member", `{"v":{"office":{"city":"c","zip":""}}}`, withMember(t, seed, "/office", `{"city":"c","zip":""}`)},
+			}},
+			{"a merge into a type that codes itself", `{"v":{"custom":{"custom":"z"}}}`, "set it whole with JSON Patch add", []memberWrite{
+				{"a JSON Patch add", `[{"op":"add","path":"/v/custom","value":{"custom":"z"}}]`, withMember(t, seed, "/custom", `{"custom":"z"}`)},
+			}},
+			{"a JSON Patch removing a member the type writes again", `[{"op":"remove","path":"/v/name"}]`, "writes it again as its zero value; replace it instead", []memberWrite{
+				{"a replace", `[{"op":"replace","path":"/v/name","value":""}]`, withMember(t, seed, "/name", `""`)},
+			}},
+			{"a JSON Patch of an empty member the type leaves out", `[{"op":"add","path":"/v/limit","value":0}]`, `leaves out member "limit" when it is empty; remove it instead`, []memberWrite{
+				{"a remove", `[{"op":"remove","path":"/v/limit"}]`, withoutMember(t, seed, "limit")},
+			}},
+		})
+	})
+}
