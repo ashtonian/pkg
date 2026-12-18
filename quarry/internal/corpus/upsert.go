@@ -575,9 +575,9 @@ func createOnConflictTakesAsManyStatements(t *testing.T, engine Engine) {
 
 // createOnConflictWritesThePairs: a create with OnConflict on a unique
 // constraint writes the pairs of the rows it inserts, none for a row it
-// skips, and a merged row's pairs as its merge patch replaces them, by an
-// update of the row's own, reporting the row in Updated though only its
-// pairs changed. Under DatabaseKeys it tells the rows it inserted by their
+// skips, and a merged row's pairs as a replace writes them, by an update
+// of the row's own, reporting the row in Updated though only its pairs
+// changed. Under DatabaseKeys it tells the rows it inserted by their
 // values of the target, and KeyConflict is refused (E2104): the database
 // fills the key.
 func createOnConflictWritesThePairs(t *testing.T, engine Engine) {

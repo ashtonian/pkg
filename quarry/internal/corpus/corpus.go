@@ -199,6 +199,7 @@ func sqlCases() []sqlCase {
 		{name: "Documents_StoreOneText", only: []Kind{SQLite}, run: documentsStoreOneText},
 		{name: "Documents_MergeInEachColumnType", covers: []Capability{MergePatch, Batches, Upserts, SkipUnchanged}, run: mergesWriteEachColumnType},
 		{name: "Documents_ReadBackFromEachColumnType", covers: []Capability{Creates, MergePatch, DocumentMembers, Upserts, SkipUnchanged}, run: documentsReadBackFromEachColumnType},
+		{name: "TypedWrites_UpsertsWriteEachMemberWhole", covers: []Capability{Upserts, Replaces}, run: typedWritesUpsertsWriteEachMemberWhole},
 		{name: "Valuers_StoreTheirOwnText", run: valuersStoreTheirOwnText},
 		{name: "Valuers_ListsStoreTheirOwnText", covers: []Capability{Creates, MergePatch, Batches, Upserts}, run: listValuersStoreTheirOwnText},
 		{name: "Valuers_ListsLeaveElementsToTheColumn", run: listValuersLeaveElementsToTheColumn},

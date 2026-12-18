@@ -57,10 +57,14 @@ func SkipExisting() ConflictResolution {
 }
 
 // MergeExisting writes the members of a row that conflicts into the
-// existing row, as a merge patch of them writes it: under the update's
-// rules, its stamps and its policy (UpdateBatch with SkipUnchanged). The
-// row is reported in CreateResult.Updated when the merge changes it, and
-// in CreateResult.Existing when it does not.
+// existing row, each written whole as a replace writes it: a typed
+// document as its type writes it, an untyped one as sent, a relation's
+// memberships as exactly the keys given. Members the row does not name keep
+// their stored values. The write runs under the update's rules, its stamps
+// and its policy (UpdateBatch with SkipUnchanged). The row is reported in
+// CreateResult.Updated when the write changes it, and in
+// CreateResult.Existing when it does not. To merge into a stored document,
+// update the row with a merge patch (ParseMergePatch).
 func MergeExisting(opts ...MergeOption) ConflictResolution {
 	merge := ConflictResolution{merge: true}
 	for _, opt := range opts {
@@ -213,8 +217,8 @@ type composedUpsert struct {
 	update updateConfig
 }
 
-// rowMerge is what a merge writes of one row: patch, a merge patch of the
-// members it writes, nil for none, and held, the members it does not
+// rowMerge is what a merge writes of one row: patch, the members it writes,
+// each whole, nil for none, and held, the members it does not
 // write, each of which must hold the stored value (E2092). alone marks a
 // patch no update batch writes (backend.Resource.CheckBatchRow): one that
 // changes a relation's pairs, or a member of a JSON document the stored
@@ -349,20 +353,21 @@ func (r *resourceCore) checkMergeMembers(resolution ConflictResolution) error {
 
 // composeMerge composes what a merge writes of row (rowMerge): each member
 // it names, unless MergeMembers leaves it out, as a replace sorts a body's
-// members (clientReplace). A member the merge's patch writes whole goes in
-// a merge patch, validated by the patch schema, or by the server patch
-// schema for a request the server made, and held to the request's own
-// parse options; a null of a field whose operations allow no remove, and a
-// member the patch does not write that a response carries, the key and a
-// `quarry:"create"` field among them, are held to the stored values; any
-// other member is E2091.
+// members (clientReplace). A member the patch schema writes whole is
+// written whole, as a replace writes it (patch.Parser.ParseMembers),
+// validated by the patch schema, or by the server patch schema for a
+// request the server made, and held to the request's own parse options; a
+// null of a field whose operations allow no remove, and a member the patch
+// does not write that a response carries, the key and a `quarry:"create"`
+// field among them, are held to the stored values; any other member is
+// E2091.
 func (r *resourceCore) composeMerge(row *CreateRequest, resolution ConflictResolution) (rowMerge, error) {
 	schema := r.patchSchema
 	if row.serverMade {
 		schema = r.serverPatchSchema
 	}
 	carried := r.responseColumns()
-	writes := map[string]any{}
+	var writes []patch.RawPatchOp
 	var held []heldMember
 	for _, name := range slices.Sorted(maps.Keys(row.members)) {
 		if resolution.limited && !slices.Contains(resolution.members, name) {
@@ -377,7 +382,7 @@ func (r *resourceCore) composeMerge(row *CreateRequest, resolution ConflictResol
 		case writable && responds && column != "" && ps.RefusesClear(value):
 			held = append(held, heldMember{name: name, column: column, clears: true})
 		case writable:
-			writes[name] = value
+			writes = append(writes, patch.RawPatchOp{Op: replaceOp, Path: pointer, Value: value, HasValue: true})
 		case responds && column != "":
 			held = append(held, heldMember{name: name, column: column, value: value})
 		default:
@@ -390,7 +395,7 @@ func (r *resourceCore) composeMerge(row *CreateRequest, resolution ConflictResol
 	if len(writes) == 0 {
 		return merge, nil
 	}
-	parsed, err := patch.ParseMergeMembers(writes, schema, r.cfg)
+	parsed, err := patch.NewParser(schema, r.cfg).ParseMembers(writes)
 	if err != nil {
 		return rowMerge{}, err
 	}
@@ -634,8 +639,8 @@ func (u *upsertRun) conflict(at int) error {
 
 // merge resolves the conflicting rows by MergeExisting: it holds each
 // row's held members to its existing row (E2092), restores the
-// soft-deleted ones under Revive, then writes each row's merge patch into
-// its existing row in one update batch with SkipUnchanged, reporting a row
+// soft-deleted ones under Revive, then writes each row's members into its
+// existing row in one update batch with SkipUnchanged, reporting a row
 // the batch changed, or the restore brought back, in Updated, and every
 // other in Existing.
 func (u *upsertRun) merge(ctx context.Context, exec sqlexec.Executor) error {

@@ -141,7 +141,7 @@ func uniqueDocumentsRefuseEqualValues(t *testing.T, engine Engine) {
 			{"members are written over one another", `"attrs":{"a":1,"m":{"k":2},"z":1}`, `"attrs":{"q":1,"z":1}`, "attrs", patchDocument,
 				`[{"op":"add","path":"/attrs/m","value":{"k":1}},{"op":"replace","path":"/attrs/m/k","value":2.0},{"op":"add","path":"/attrs/a","value":1},{"op":"remove","path":"/attrs/q"}]`},
 			{"a batch merges", `"attrs":{"a":1,"z":1}`, `"attrs":{"z":1}`, "attrs", batchDocument, `{"attrs":{"a":1.0}}`},
-			{"an upsert merges", `"attrs":{"a":1,"z":1}`, `"attrs":{"z":1}`, "attrs", upsertDocument, `{"id":"b","attrs":{"a":1.0}}`},
+			{"an upsert writes the document whole", `"attrs":{"a":1,"z":1}`, `"attrs":{"z":1}`, "attrs", upsertDocument, `{"id":"b","attrs":{"z":1.0,"a":1}}`},
 			{"a create", `"attrs":{"a":1,"z":1}`, "", "attrs", createDocument, `{"id":"b","attrs":{"z":1.0,"a":1}}`},
 			{"a create of a document as written", `"raw":{"a":1,"z":1}`, "", "raw", createDocument, `{"id":"b","raw":{"z":1.0,"a":1}}`},
 			{"a replace", `"raw":{"a":1,"z":1}`, `"raw":{"z":1}`, "raw", replaceDocument, `{"raw":{"z":1.0,"a":1},"attrs":null,"refs":null,"ratios":null}`},
