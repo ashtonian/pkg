@@ -166,7 +166,8 @@ func (b *builder) addShared() error {
 		Properties:           map[string]*Schema{memberCreated: positions, memberUpdated: positions, memberExisting: positions},
 		AdditionalProperties: Boolean(false),
 	}
-	document, err := b.shapes.of(reflect.TypeFor[client.Schema](), false)
+	documents := newComponentShapes(false, documentComponent, b.component)
+	document, err := documents.of(reflect.TypeFor[client.Schema](), false)
 	if err != nil {
 		return err
 	}
@@ -186,6 +187,21 @@ func (b *builder) addShared() error {
 		}
 	}
 	return nil
+}
+
+// documentComponent is the component a struct type the schema document
+// holds is described as, once however many places hold it: its name in
+// package client below SchemaDocument (client.ValueSchema is
+// SchemaDocument.ValueSchema), which no resource's component takes. False
+// for the document itself, which is SchemaDocument, and for any other type.
+func documentComponent(t reflect.Type) (string, bool) {
+	document := reflect.TypeFor[client.Schema]()
+	held := t.PkgPath() == document.PkgPath() && t != document
+	if !held {
+		return "", false
+	}
+	name := componentSchemaDocument + "." + t.Name()
+	return name, true
 }
 
 // readShape is the reference to r's read shape, its component added on
