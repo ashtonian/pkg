@@ -52,7 +52,7 @@ Start with the [runnable package example](../README.md#quick-start). The focused
 | `relation_sql.go` | Relation statements: one delete and one insert builder, owners and values each one set parameter compared by type (`filter.Dialect.KeyIn`) and normalized by the one key rule (`core.NormalizeKey`), an insert without a target table reading the rows the dialect renders (`RelationRows`), the held-pair guard for columns whose stored form is not their value, junction tenancy and target visibility |
 | `policy.go` | Patch policy and value constraints, judged by what operations write (`writes.go`) |
 | `pattern.go` | Path patterns: token check, matching (`*` one token, `**` zero or more), specificity order |
-| `typed_json.go` | A merge patch's document values checked and normalized against the Go type of the member they write, map keys decoded and named as encoding/json does, and the members the merge could leave as that type never writes them (`memberError`); a JSON Patch member's name and value held to that type (`checkDocumentMember`) |
+| `typed_json.go` | A merge patch's document values checked and normalized against the Go type of the member they write, map keys decoded and named as encoding/json does, and the members the merge could leave as that type never writes them (`memberError`); a JSON Patch member's path held to that type and its value written whole as that type writes it, or refused where no value of it writes the document the operation leaves (`typedMember`) |
 | `writes.go` | The paths an operation writes and reads, and the members a written value holds |
 | `errors.go` | E-codes |
 

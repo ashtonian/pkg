@@ -763,6 +763,7 @@ func judgeSeesTheDocumentItCannotAccept(t *testing.T, engine Engine) {
 				[]string{"/profile/address/zip", core.ConstraintEnum}, func(row *judgedPlace) {
 					row.Mode, row.Profile.Address = "idle", &judgedAddress{City: "Oslo"}
 				}},
+			{"a JSON Patch adding an empty member the type leaves out", `[{"op":"add","path":"/profile/limit","value":0}]`, bare, []string{"/profile/limit"}, func(*judgedPlace) {}},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {

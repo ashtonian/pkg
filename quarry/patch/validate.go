@@ -77,10 +77,12 @@ func (f stepFailure) options(at ...core.ErrorOption) []core.ErrorOption {
 
 // valueChecker is what checks values against a schema's paths: the
 // schema's relation value limit and the configuration's document depth
-// (core.ParserConfig.MaxDocumentDepth).
+// (core.ParserConfig.MaxDocumentDepth), and, for an operation below a field,
+// the member of the field's typed document it names (typedMemberAt).
 type valueChecker struct {
 	maxRelationValues int
 	maxDocumentDepth  int
+	member            *typedMember
 }
 
 // newValueChecker is the checker of schema's values under config, which
@@ -100,10 +102,12 @@ func newValueChecker(schema *PatchSchema, config *core.ParserConfig) valueChecke
 // validators pass, and an array set whole holds the path's element counts. value is
 // what the operation writes, at a path depth tokens deep. It returns the
 // normalized value and the failures: the first of the first three checks,
-// else every validator's and the count's, in order. The members a merge
-// would leave as their document's type never writes them (memberError) come
+// else every validator's and the count's, in order. The members a merge, or
+// an operation on a member of a typed document (valueChecker.member), would
+// leave as their document's type never writes them (memberError) come
 // before those. The value beside failures that are all findings
-// (stepFailure.finding) is the one the operation would write.
+// (stepFailure.finding) is the one the operation would write: an add's or a
+// replace's of such a member as the member's type writes it.
 //
 // merge marks an RFC 7396 member: an object merges into the document rather
 // than replacing it, and a null reports that the field is not nullable
@@ -176,7 +180,13 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 	}
 	switch {
 	case op == PatchOpRemove && !relation:
-		failures = validate(ps, nil)
+		if c.member != nil {
+			removal := c.member.removal()
+			if removal != nil {
+				failures = invalidValue(removal)
+			}
+		}
+		failures = append(failures, validate(ps, nil)...)
 	case opTakesValue(op) || relation && op == PatchOpRemove:
 		// A relation's remove names members, normalized like the other
 		// membership verbs'.
@@ -188,7 +198,10 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 		if merge {
 			normalized, members, err = normalizeMergeValue(ps, op, value)
 		} else {
-			normalized, err = normalizeOpValue(ps, op, value, depth, operation)
+			value, members, err = c.writtenMember(op, value)
+			if err == nil {
+				normalized, err = normalizeOpValue(ps, op, value, depth, operation)
+			}
 		}
 		for _, member := range members {
 			failures = append(failures, invalidValue(member)...)
@@ -232,6 +245,25 @@ func (c valueChecker) checkValue(ps *PathSchema, op PatchOp, value any, depth in
 		failures = append(failures, splitFailures(err)...)
 	}
 	return value, failures
+}
+
+// writtenMember is value as an add or a replace of c.member writes it
+// (typedMember.written), with the member that leaves as its document's
+// type never writes it; value itself for any other operation.
+func (c valueChecker) writtenMember(op PatchOp, value any) (any, []*memberError, error) {
+	writes := op == PatchOpAdd || op == PatchOpReplace
+	if c.member == nil || !writes {
+		return value, nil, nil
+	}
+	written, member, err := c.member.written(op, value)
+	if err != nil {
+		return nil, nil, err
+	}
+	if member != nil {
+		members := []*memberError{member}
+		return written, members, nil
+	}
+	return written, nil, nil
 }
 
 // documentDepth refuses, with E2074, a value whose path holds a document or

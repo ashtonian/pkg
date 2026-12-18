@@ -112,7 +112,7 @@ var indexLike = regexp.MustCompile(`^\s*[+-]?[0-9]+\s*$|^-$`)
 // declares neither is judged by its tokens alone. It also refuses a member
 // below a type that decodes itself, whose document only its decoder judges;
 // the parser holds a member of any other declared type to it
-// (checkDocumentMember).
+// (typedMemberAt).
 func checkMemberPath(schema *PatchSchema, op *PatchOperation) error {
 	tokens, err := core.ParsePointer(op.Path)
 	if err != nil {

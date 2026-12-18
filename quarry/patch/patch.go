@@ -287,6 +287,21 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position, operation writeO
 		value = normalizeNilPointer(raw.Value)
 	}
 	checker := newValueChecker(p.schema, p.config)
+	// A member of a field's typed document is held to the document's type
+	// as its value is checked; a path the type refuses is reported after
+	// what the checks find, as a value the path's schema refuses would be.
+	var memberErr error
+	if depth > 1 {
+		// A column whose type writes itself has no members to walk unless
+		// it is declared JSON, so it is refused before the type is read.
+		err = written.belowText(p.schema, raw.Path)
+		if err != nil {
+			refused := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid member '%s'%s: %v", raw.Path, at.phrase(), err),
+				at.options(core.WithPath(raw.Path), core.WithCause(err))...)
+			return nil, nil, refused
+		}
+		checker.member, memberErr = typedMemberAt(p.schema, raw.Path)
+	}
 	supplied := value
 	value, failures := checker.check(pathSchema, op, value, depth, false, operation)
 	if p.parse.refuses(pathSchema, op, failures) {
@@ -299,23 +314,12 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position, operation writeO
 		err = operationFailures(failures, op, raw.Path, at)
 		return nil, nil, err
 	}
-	findings := findingsOf(failures, at.index, op, raw.Path, at)
-
-	if depth > 1 {
-		err = written.belowText(p.schema, raw.Path)
-		if err == nil {
-			err = checkDocumentMember(p.schema, op, raw.Path, value)
-		}
-		if err != nil {
-			invalid := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid member '%s'%s: %v", raw.Path, at.phrase(), err),
-				at.options(core.WithPath(raw.Path), core.WithCause(err))...)
-			_, isMember := errors.AsType[*memberError](err)
-			if !p.parse.findings || !isMember {
-				return nil, nil, invalid
-			}
-			findings = append(findings, Finding{Operation: at.index, Path: raw.Path, Member: raw.Path, Err: invalid})
-		}
+	if memberErr != nil {
+		invalid := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid member '%s'%s: %v", raw.Path, at.phrase(), memberErr),
+			at.options(core.WithPath(raw.Path), core.WithCause(memberErr))...)
+		return nil, nil, invalid
 	}
+	findings := findingsOf(failures, at.index, op, raw.Path, at)
 
 	var fromSchema *PathSchema
 	if op == PatchOpMove || op == PatchOpCopy {

@@ -34,11 +34,12 @@ type Finding struct {
 	// Member is the path of a member of a typed document that the patch could
 	// leave as the document's type never writes it: missing, where the type
 	// always writes it, or empty, where the type leaves it out (omitempty,
-	// omitzero). It is Path itself for the member a JSON Patch removes and a
-	// path below it for a merge, and empty for any other finding. A merge's is
-	// found without the stored row, which may hold the rest of the document.
-	// No judgment can accept it: what the store would hold is not what the
-	// type writes.
+	// omitzero). For a JSON Patch it is Path itself, or the map or list
+	// holding it where a remove of one of its entries may leave it empty or a
+	// fixed-size array would change length; for a merge a path below Path.
+	// It is empty for any other finding. It is found without the stored row,
+	// which may hold the rest of the document. No judgment can accept it:
+	// what the store would hold is not what the type writes.
 	Member string
 	// Err is the refusal a parse without WithFindings returns for it
 	// (E2077).
@@ -88,7 +89,8 @@ func (e *nullError) Error() string { return e.reason }
 
 // finding is f as a finding, and whether it is one: the failure of a
 // declared constraint, of a null the field does not hold, or of a member
-// its document's type never writes so, whose path is below the operation's.
+// its document's type never writes so, which findingsOf names by its path
+// (memberError.pointer).
 func (f stepFailure) finding() (Finding, bool) {
 	if f.code != ECodePatchValueInvalid {
 		return Finding{}, false
@@ -103,10 +105,9 @@ func (f stepFailure) finding() (Finding, bool) {
 		finding := Finding{Null: true}
 		return finding, true
 	}
-	member, isMember := errors.AsType[*memberError](f.cause)
+	_, isMember := errors.AsType[*memberError](f.cause)
 	if isMember {
-		finding := Finding{Member: member.below}
-		return finding, true
+		return Finding{}, true
 	}
 	return Finding{}, false
 }
@@ -143,8 +144,9 @@ func findingsOf(failures []stepFailure, index int, op PatchOp, path string, at p
 		finding, _ := f.finding()
 		finding.Operation = index
 		finding.Path = path
-		if finding.Member != "" {
-			finding.Member = path + finding.Member
+		member, isMember := errors.AsType[*memberError](f.cause)
+		if isMember {
+			finding.Member = member.pointer(path)
 		}
 		finding.Err = operationFailure(f, op, path, at)
 		findings = append(findings, finding)

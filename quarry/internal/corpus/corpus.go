@@ -208,6 +208,7 @@ func sqlCases() []sqlCase {
 		{name: "TypedWrites_MergeIntoNullWritesWhole", covers: []Capability{MergePatch, Batches, SkipUnchanged}, run: typedWritesMergeIntoNullWritesWhole},
 		{name: "TypedWrites_TakeNullsTheTypeHoldsNoneAsNoValue", covers: []Capability{Creates, CreateBatches, Upserts, Replaces}, run: typedWritesTakeNullsTheTypeHoldsNoneAsNoValue},
 		{name: "TypedWrites_RefuseNullForANonNullableDocument", covers: []Capability{Creates, Replaces, MergePatch}, run: typedWritesRefuseNullForANonNullableDocument},
+		{name: "TypedMembers_WriteTheMemberWhole", covers: []Capability{DocumentMembers, Findings}, run: typedMembersWriteTheMemberWhole},
 		{name: "Valuers_StoreTheirOwnText", run: valuersStoreTheirOwnText},
 		{name: "Valuers_ListsStoreTheirOwnText", covers: []Capability{Creates, MergePatch, Batches, Upserts}, run: listValuersStoreTheirOwnText},
 		{name: "Valuers_ListsLeaveElementsToTheColumn", run: listValuersLeaveElementsToTheColumn},

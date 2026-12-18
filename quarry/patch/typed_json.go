@@ -41,11 +41,29 @@ func checkJSONMembers(t reflect.Type, data []byte) error {
 type memberError struct {
 	// below is the member's JSON Pointer below the operation's path, empty
 	// for the member the operation names.
-	below  string
-	reason string
+	below string
+	// container marks the object or array holding the member the
+	// operation names instead: a remove of one of its entries may leave it
+	// empty.
+	container bool
+	reason    string
 }
 
 func (e *memberError) Error() string { return e.reason }
+
+// pointer is the member's JSON Pointer, for an operation on path.
+func (e *memberError) pointer(path string) string {
+	if !e.container {
+		member := path + e.below
+		return member
+	}
+	tokens, err := core.ParsePointer(path)
+	if err != nil || len(tokens) == 0 {
+		return path
+	}
+	holder := core.FormatPointer(tokens[:len(tokens)-1]...)
+	return holder
+}
 
 // newMemberError is the failure of member name of the object being merged.
 func newMemberError(name, format string, args ...any) *memberError {
@@ -643,73 +661,239 @@ func normalizeDeclaredJSON(t reflect.Type, value any) (any, error) {
 	return canonical, err
 }
 
-// checkDocumentMember refuses an operation below a field whose Go type
-// declares its document's shape, where ApplyValidatedPatch, decoding the
-// field once the patch applies, would refuse the result: a member a struct
-// does not name exactly, a map key encoding/json does not decode or writes
-// under another name (two names for one key), a member of a value that has
-// none, the remove of a struct member the type writes again
-// (rewritesRemovedMember), and a value an add or a replace writes that does
-// not decode as the member. The removed member alone is a memberError. SQL
-// writes a stored document without decoding it, so this is what holds that
-// document to its type. Below an interface, json.RawMessage or a type that
-// decodes itself, the document's shape is its own.
-func checkDocumentMember(schema *PatchSchema, op PatchOp, path string, value any) error {
+// typedMember is the member of a field's typed document that an
+// operation below the field names (typedMemberAt): member name of
+// parent, a struct, a map or a list, of type t. field is the struct field
+// it is, which tags how encoding/json writes it, nil in a map or a list.
+// declared marks a field declared JSON, which a whole write writes as
+// normalizeDeclaredJSON does.
+type typedMember struct {
+	parent   reflect.Type
+	name     string
+	t        reflect.Type
+	field    *core.Field
+	declared bool
+}
+
+// typedMemberAt is the member path names below a field whose Go type
+// declares its document's shape, nil where the field has no Go type or the
+// member is within an interface, a json.RawMessage or a type that decodes
+// itself, whose document's shape is its own. It refuses a path
+// ApplyValidatedPatch, decoding the field once the patch applies, would
+// refuse: a member a struct does not name exactly, a map key encoding/json
+// does not decode or writes under another name (two names for one key),
+// and a member of a value that has none. SQL writes a stored document
+// without decoding it, so this, with what an operation writes of the member
+// (typedMember.written) or leaves once it removes it
+// (typedMember.removal), is what holds that document to its type.
+func typedMemberAt(schema *PatchSchema, path string) (*typedMember, error) {
 	tokens, err := core.ParsePointer(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	field, ok := schema.pathSet().resolve(core.FormatPointer(tokens[0]))
+	column, ok := schema.pathSet().resolve(core.FormatPointer(tokens[0]))
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	t := field.GoType
+	t := column.GoType
 	for i, token := range tokens[1:] {
 		for t != nil && t.Kind() == reflect.Pointer {
 			t = t.Elem()
 		}
 		if t == nil || untypedDocument(t) || core.CustomJSON(t) {
-			return nil
+			return nil, nil
 		}
 		parent := t
+		var field *core.Field
 		switch {
 		case t.Kind() == reflect.Map:
-			_, canonical, err := jsonkeys.CanonicalMapKey(t.Key(), token)
+			err = checkMapKey(t, token)
 			if err != nil {
-				err = fmt.Errorf("member %q: %w", token, err)
-				return err
-			}
-			if canonical != token {
-				err = fmt.Errorf("member %q is the %s key encoding/json writes as %q", token, gowalker.TypeText(t.Key()), canonical)
-				return err
+				return nil, err
 			}
 			t = t.Elem()
 		case t.Kind() == reflect.Struct:
-			f := jsonMember(t, token)
-			if f == nil {
-				memberErr := fmt.Errorf("%s has no member %q", gowalker.TypeText(t), token)
-				return memberErr
+			field = jsonMember(t, token)
+			if field == nil {
+				err = fmt.Errorf("%s has no member %q", gowalker.TypeText(t), token)
+				return nil, err
 			}
-			if op == PatchOpRemove && i == len(tokens)-2 && rewritesRemovedMember(f) {
-				removed := &memberError{reason: fmt.Sprintf("removing member %q: %s writes it again as its zero value; replace it instead", token, gowalker.TypeText(t))}
-				return removed
-			}
-			t = f.Type()
+			t = field.Type()
 		case t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8:
-			encodesStringWhichErr := fmt.Errorf("%s encodes as a string, which has no members", gowalker.TypeText(t))
-			return encodesStringWhichErr
+			err = fmt.Errorf("%s encodes as a string, which has no members", gowalker.TypeText(t))
+			return nil, err
 		case t.Kind() == reflect.Slice || t.Kind() == reflect.Array:
 			t = t.Elem()
 		default:
-			membersErr := fmt.Errorf("%s has no members", gowalker.TypeText(t))
-			return membersErr
+			err = fmt.Errorf("%s has no members", gowalker.TypeText(t))
+			return nil, err
 		}
-		if i == len(tokens)-2 && (op == PatchOpAdd || op == PatchOpReplace) {
-			checkMemberFitsErr := checkMemberFits(parent, token, value)
-			return checkMemberFitsErr
+		last := i == len(tokens)-2
+		if last {
+			member := &typedMember{parent: parent, name: token, t: t, field: field, declared: column.SQLType.IsJSON()}
+			return member, nil
 		}
 	}
+	return nil, nil
+}
+
+// checkMapKey refuses token as a key of map type t where encoding/json does
+// not decode it, or writes the key it decodes under another name: the
+// document would hold two names for one key.
+func checkMapKey(t reflect.Type, token string) error {
+	_, canonical, err := jsonkeys.CanonicalMapKey(t.Key(), token)
+	if err != nil {
+		err = fmt.Errorf("member %q: %w", token, err)
+		return err
+	}
+	if canonical != token {
+		err = fmt.Errorf("member %q is the %s key encoding/json writes as %q", token, gowalker.TypeText(t.Key()), canonical)
+		return err
+	}
 	return nil
+}
+
+// written is value, which an add or a replace writes whole as m, as m's
+// type writes it there, the way a whole write of the field writes it
+// (typedMember.write). The memberError is of an operation whose document
+// m's type writes by no value: one m's type leaves out once written, and an
+// add to a fixed-size array, which changes how many elements it holds. The
+// value it comes with is the one sent.
+func (m *typedMember) written(op PatchOp, value any) (any, *memberError, error) {
+	parentKind := m.parent.Kind()
+	if op == PatchOpAdd && parentKind == reflect.Array {
+		resized := m.resized()
+		return value, resized, nil
+	}
+	written, present, err := m.write(value)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !present {
+		omitted := &memberError{reason: fmt.Sprintf("%s leaves out %s when it is empty; remove it instead", gowalker.TypeText(m.parent), slotName(m.parent, m.name))}
+		return value, omitted, nil
+	}
+	return written, nil, nil
+}
+
+// write is value as m's type writes it, and false where the type leaves m
+// out. The value is resolved as a whole write of m's parent resolves its
+// member (typedMember.resolve), so a null that m, or a member, entry or
+// element within it, holds none of is no value, then decoded as m, which
+// refuses a value that does not fit it, and encoded again: a part of an
+// object is filled with its members' zero values, and a number has its
+// type's one spelling.
+func (m *typedMember) write(value any) (any, bool, error) {
+	member, present, err := m.resolve(value)
+	if err != nil {
+		return nil, false, err
+	}
+	if present {
+		err = checkMemberFits(m.parent, m.name, member)
+		if err != nil {
+			return nil, false, err
+		}
+	}
+	written, present, err := writtenMember(m.t, m.options(), member, present, m.declared)
+	if err != nil {
+		err = fmt.Errorf("member %q: %w", m.name, err)
+		return nil, false, err
+	}
+	return written, present, nil
+}
+
+// resolve is value, which an add or a replace writes as m, resolved as a
+// whole write resolves its document (resolveDocument), within an object of
+// m's parent that holds m alone: a null m holds none of is no value, false,
+// as a struct member's is, or its zero value, as a map entry's is, and the
+// document within it is resolved as any other. An element of a list within
+// a document resolves as a map's entry does.
+func (m *typedMember) resolve(value any) (any, bool, error) {
+	parent := m.parent
+	kind := parent.Kind()
+	if kind == reflect.Slice || kind == reflect.Array {
+		parent = reflect.MapOf(reflect.TypeFor[string](), parent.Elem())
+	}
+	document := map[string]any{m.name: value}
+	resolved, err := resolveDocument(parent, operationPatch, document)
+	if err != nil {
+		return nil, false, err
+	}
+	object, _ := resolved.(map[string]any)
+	member, present := object[m.name]
+	return member, present, nil
+}
+
+// options are the tag options encoding/json writes m by: its struct
+// field's, none in a map or a list.
+func (m *typedMember) options() string {
+	if m.field == nil {
+		return ""
+	}
+	options := m.field.Tags().FieldNameOptions
+	return options
+}
+
+// removal is the memberError of a remove of m that leaves a document m's
+// type writes by no value, nil for one that leaves one it writes: the
+// remove of a struct member the type writes again (rewritesRemovedMember).
+func (m *typedMember) removal() *memberError {
+	if m.field != nil && rewritesRemovedMember(m.field) {
+		removed := &memberError{reason: fmt.Sprintf("removing member %q: %s writes it again as its zero value; replace it instead", m.name, gowalker.TypeText(m.parent))}
+		return removed
+	}
+	return nil
+}
+
+// resized is the memberError of an operation that changes how many elements
+// m's parent, a fixed-size array, holds.
+func (m *typedMember) resized() *memberError {
+	failure := &memberError{container: true, reason: fmt.Sprintf("%s holds exactly %d elements; replace the array whole instead", gowalker.TypeText(m.parent), m.parent.Len())}
+	return failure
+}
+
+// slotName names token, a member of parent, in a message: a struct's member,
+// a map's key, a list's element.
+func slotName(parent reflect.Type, token string) string {
+	kind := parent.Kind()
+	switch kind {
+	case reflect.Struct:
+		name := fmt.Sprintf("member %q", token)
+		return name
+	case reflect.Map:
+		name := fmt.Sprintf("key %q", token)
+		return name
+	}
+	name := "element " + token
+	return name
+}
+
+// writtenMember is value decoded as a member of type t tagged with options
+// and encoded again, as a whole write of a field declared JSON or not
+// writes it (normalizeMergeReplacement), or the member with no value where
+// present is false: the member as its type writes it, as a decoded JSON
+// document, and false where the type leaves it out.
+func writtenMember(t reflect.Type, options string, value any, present, declared bool) (any, bool, error) {
+	wrapped := map[string]any{}
+	if present {
+		wrapped["value"] = value
+	}
+	written, err := normalizeMergeReplacement(memberWrapper(t, options), wrapped, declared)
+	if err != nil {
+		return nil, false, err
+	}
+	document, _ := written.(map[string]any)
+	member, kept := document["value"]
+	return member, kept, nil
+}
+
+// memberWrapper is a struct of one member, "value", of type t tagged with
+// options, so that encoding/json applies them to a member alone as it does
+// in its own struct: omitempty, omitzero and ,string.
+func memberWrapper(t reflect.Type, options string) reflect.Type {
+	tag := reflect.StructTag("json:" + strconv.Quote("value,"+options))
+	wrapper := reflect.StructOf([]reflect.StructField{{Name: "Value", Type: t, Tag: tag}})
+	return wrapper
 }
 
 // checkMemberFits decodes value as member name of parent inside a
@@ -725,7 +909,8 @@ func checkMemberFits(parent reflect.Type, name string, value any) error {
 	if matched {
 		wrapped = slices.Concat([]byte("["), raw, []byte("]"))
 	} else {
-		key, err := json.Marshal(name)
+		var key []byte
+		key, err = json.Marshal(name)
 		if err != nil {
 			return err
 		}
@@ -949,9 +1134,7 @@ func jsonFieldOmitted(field *core.Field, value reflect.Value) bool {
 func missingJSONMember(field *core.Field, value reflect.Value) (any, bool, error) {
 	// The stdlib owns ,string and custom-method/addressability rules. Encoding
 	// this missing zero field cannot replay a supplied custom value's encoding.
-	wrapper := reflect.New(reflect.StructOf([]reflect.StructField{{
-		Name: "Value", Type: field.Type(), Tag: reflect.StructTag("json:" + strconv.Quote("value,"+field.Tags().FieldNameOptions)),
-	}})).Elem()
+	wrapper := reflect.New(memberWrapper(field.Type(), field.Tags().FieldNameOptions)).Elem()
 	wrapper.Field(0).Set(value)
 	raw, err := json.Marshal(wrapper.Interface())
 	if err != nil {
