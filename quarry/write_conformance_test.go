@@ -40,21 +40,23 @@ const (
 // bounds, a member that holds no NULL and has no default, a nullable
 // member, a nullable member a patch may set but never clear, a
 // create-only and a server-only member, a read-only column, a writable
-// relation, a member the service fills, which no column stores, and an
-// append-only array, which no body writes.
+// relation, a member the service fills, which no column stores, an
+// append-only array, which no body writes, and a nullable list of structs
+// with element counts.
 type confWrite struct {
-	ID     string   `json:"id"     db:"id"`
-	Name   string   `json:"name"   db:"name"   quarry:"patch" required:"create,replace" maxlen:"8"`
-	Status string   `json:"status" db:"status" quarry:"patch" enum:"open,closed"`
-	Rank   int32    `json:"rank"   db:"rank"   quarry:"patch" min:"0" max:"9"`
-	Note   *string  `json:"note"   db:"note"   quarry:"patch"`
-	Pin    *string  `json:"pin"    db:"pin"    quarry:"patch" patch_ops:"replace"`
-	Kind   *string  `json:"kind"   db:"kind"   quarry:"create"`
-	Secret *string  `json:"secret" db:"secret" quarry:"server"`
-	Seen   int64    `json:"seen"   db:"seen"`
-	Tags   []string `json:"tags"   db:"-"      quarry:"patch" relation:"conf_write_tags,write_id,tag_id"`
-	Score  float64  `json:"score"  db:"-"`
-	Log    []string `json:"log"    db:"log"    quarry:"patch" patch_ops:"array_append"`
+	ID     string      `json:"id"     db:"id"`
+	Name   string      `json:"name"   db:"name"   quarry:"patch" required:"create,replace" maxlen:"8"`
+	Status string      `json:"status" db:"status" quarry:"patch" enum:"open,closed"`
+	Rank   int32       `json:"rank"   db:"rank"   quarry:"patch" min:"0" max:"9"`
+	Note   *string     `json:"note"   db:"note"   quarry:"patch"`
+	Pin    *string     `json:"pin"    db:"pin"    quarry:"patch" patch_ops:"replace"`
+	Kind   *string     `json:"kind"   db:"kind"   quarry:"create"`
+	Secret *string     `json:"secret" db:"secret" quarry:"server"`
+	Seen   int64       `json:"seen"   db:"seen"`
+	Tags   []string    `json:"tags"   db:"-"      quarry:"patch" relation:"conf_write_tags,write_id,tag_id"`
+	Score  float64     `json:"score"  db:"-"`
+	Log    []string    `json:"log"    db:"log"    quarry:"patch" patch_ops:"array_append"`
+	Stops  *[]confLine `json:"stops" db:"stops" quarry:"patch" minitems:"1" maxitems:"2"`
 }
 
 // confWriteMaxRows is the most rows a create batch of confWrite holds.
@@ -107,13 +109,16 @@ func createInputs() []writeInput {
 		{"err_batch_past_the_maximum", `[{"id":"w1","name":"a"},{"id":"w2","name":"b"},{"id":"w3","name":"c"},{"id":"w4","name":"d"}]`},
 		{"err_batch_row_refused", `[{"id":"w1","name":"a"},{"id":"w2"}]`},
 		{"err_batch_element_not_an_object", `[{"id":"w1","name":"a"},"w2"]`},
+		{"list_of_structs_items_bounds", `{"id":"w1","name":"a","stops":[{"sku":"a","qty":1},{"sku":"b","qty":2}]}`},
+		{"err_list_of_structs_items_min", `{"id":"w1","name":"a","stops":[]}`},
+		{"err_list_of_structs_items_max", `{"id":"w1","name":"a","stops":[{"sku":"a","qty":1},{"sku":"b","qty":2},{"sku":"c","qty":3}]}`},
 	}
 	return inputs
 }
 
 func replaceInputs() []writeInput {
 	inputs := []writeInput{
-		{"the_row_as_read", `{"id":"w1","name":"a","status":"open","rank":1,"note":null,"pin":null,"kind":"k","secret":null,"seen":0,"tags":["t1"],"log":["e"]}`},
+		{"the_row_as_read", `{"id":"w1","name":"a","status":"open","rank":1,"note":null,"pin":null,"kind":"k","secret":null,"seen":0,"tags":["t1"],"log":["e"],"stops":null}`},
 		{"writable_members_alone", `{"name":"a","status":"closed","rank":1,"note":"n","pin":"p","tags":[]}`},
 		{"left_out_writable_members_reset", `{"name":"a","rank":1,"pin":null}`},
 		{"null_relation_empties_it", `{"name":"a","rank":1,"pin":null,"tags":null}`},
@@ -122,10 +127,12 @@ func replaceInputs() []writeInput {
 		{"err_member_that_takes_no_clear_left_out", `{"name":"a","rank":1}`},
 		{"err_unstored_member", `{"name":"a","rank":1,"pin":null,"score":1}`},
 		{"err_unknown_member", `{"name":"a","rank":1,"pin":null,"colour":"red"}`},
-		{"err_enum", `{"id":"w1","name":"a","status":"busy","rank":1,"note":null,"pin":null,"kind":"k","secret":null,"seen":0,"tags":["t1"]}`},
-		{"err_int_max", `{"id":"w1","name":"a","status":"open","rank":10,"note":null,"pin":null,"kind":"k","secret":null,"seen":0,"tags":["t1"]}`},
-		{"err_maxlen", `{"id":"w1","name":"abcdefghi","status":"open","rank":1,"note":null,"pin":null,"kind":"k","secret":null,"seen":0,"tags":["t1"]}`},
+		{"err_enum", `{"id":"w1","name":"a","status":"busy","rank":1,"note":null,"pin":null,"kind":"k","secret":null,"seen":0,"tags":["t1"],"stops":null}`},
+		{"err_int_max", `{"id":"w1","name":"a","status":"open","rank":10,"note":null,"pin":null,"kind":"k","secret":null,"seen":0,"tags":["t1"],"stops":null}`},
+		{"err_maxlen", `{"id":"w1","name":"abcdefghi","status":"open","rank":1,"note":null,"pin":null,"kind":"k","secret":null,"seen":0,"tags":["t1"],"stops":null}`},
 		{"err_not_an_object", `["w1"]`},
+		{"err_list_of_structs_items_min", `{"id":"w1","name":"a","status":"open","rank":1,"note":null,"pin":null,"kind":"k","secret":null,"seen":0,"tags":["t1"],"stops":[]}`},
+		{"err_list_of_structs_items_max", `{"id":"w1","name":"a","status":"open","rank":1,"note":null,"pin":null,"kind":"k","secret":null,"seen":0,"tags":["t1"],"stops":[{"sku":"a","qty":1},{"sku":"b","qty":2},{"sku":"c","qty":3}]}`},
 	}
 	return inputs
 }
