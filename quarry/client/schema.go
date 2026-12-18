@@ -369,9 +369,19 @@ type PatchSchema struct {
 }
 
 // PatchPathSchema is one patchable path: the operations it takes and what
-// the server checks a value against.
+// the server checks a value against. Its Members are those a patch holds
+// to their rules where it writes an object whole: a merge into a column
+// that holds no document, and a JSON Patch add or replace of an object or
+// of an element.
 type PatchPathSchema struct {
 	AllowedOps []string `json:"allowed_ops"`
+	// Required reports a field required on patch: a patch can neither
+	// remove it nor set it to null, so a column's AllowedOps holds no
+	// "remove", and a merge's null, a "replace" or "add" of null at the
+	// path and a "move" from it are refused (CodeOpNotAllowed). A
+	// relation's "remove" names memberships to end, which a patch may. A
+	// patch need not name it.
+	Required bool `json:"required,omitempty"`
 	ValueSchema
 }
 
@@ -405,17 +415,24 @@ type ReplaceSchema struct {
 	Held []string `json:"held,omitempty"`
 }
 
-// BodyFieldSchema is one member of a create or a replace body: what the
-// server checks its value against, whether the body must name it, and the
-// value it takes when absent.
+// BodyFieldSchema is one member of a create or a replace body, or of a
+// typed document a write sets whole (ValueSchema.Members): what the server
+// checks its value against, whether the write must give it a value, and
+// the value it takes when absent.
 type BodyFieldSchema struct {
 	ValueSchema
-	// Required reports a member the body must name
-	// (CodeRequiredMember): in a replace body, one tagged required or one
-	// the replace could not reset, whose field holds no NULL and declares
-	// no default.
+	// Required reports a member the write must give a value. A body must
+	// name its member (CodeRequiredMember): one required on the section's
+	// write, a key a create body names, and in a replace body one the
+	// replace could not reset, whose field holds no NULL and declares no
+	// default on replace. A whole write of the object that holds a
+	// document member must give it one: one left out, or sent as a null
+	// its type holds none of, is refused (CodePatchValueInvalid, at the
+	// member's path), as is one whose type writes no zero value and that
+	// takes no default.
 	Required bool `json:"required,omitempty"`
-	// Default is the value an absent member takes when the resource
+	// Default is the value an absent member takes on the section's write,
+	// as its type writes it, when the resource or the document's type
 	// declares a constant one; empty otherwise.
 	Default json.RawMessage `json:"default,omitempty"`
 }
@@ -453,6 +470,16 @@ type ValueSchema struct {
 	// whose target key has several: each key is then a JSON array of a
 	// value per column.
 	Key []RelationKeySchema `json:"key,omitempty"`
+	// Members are a typed document's members that a whole write of the
+	// section holds to a rule, by JSON name: a default or a requirement on
+	// the section's write, a constraint (EnumValues and the bounds), or
+	// members below it that hold one. A member that holds none is not
+	// listed: it takes any value its type does.
+	Members map[string]BodyFieldSchema `json:"members,omitempty"`
+	// Element is each element's schema of a list whose elements hold
+	// members with rules, and Values each value's of such a map.
+	Element *ValueSchema `json:"element,omitempty"`
+	Values  *ValueSchema `json:"values,omitempty"`
 }
 
 // RelationKeySchema is one target key column of a membership path: the type
