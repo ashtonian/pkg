@@ -9,8 +9,8 @@ import (
 
 // quarryTagKeys are the struct tag keys quarry reads on a walked field,
 // beside the generator's field-name and column tags: the quarry tag, the
-// keys readTags reads (textTags, boolTags) and the constraints
-// readConstraints reads.
+// keys readTags reads (textTags, boolTags), the constraints readConstraints
+// reads and the rule tags readRowRules reads.
 func quarryTagKeys() []string {
 	var t Tags
 	keys := []string{"quarry"}
@@ -21,6 +21,7 @@ func quarryTagKeys() []string {
 		keys = append(keys, s.key)
 	}
 	keys = append(keys, constraintTagKeys()...)
+	keys = append(keys, TagDefault, TagDefaultOn, TagRequired)
 	return keys
 }
 

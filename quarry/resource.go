@@ -986,19 +986,23 @@ func (r *declaration) checkTaggedPairs() error {
 	return nil
 }
 
-// checkRequiredWrites refuses a required path of the create or the patch
-// schema that no body writes (writesWhole): a body must name its member,
-// and naming it is E2091, so no create or replace could be written.
+// checkRequiredWrites refuses a path of the create schema required on
+// create, or of the patch schema required on replace, that no body writes
+// (writesWhole): a body must name its member, and naming it is E2091, so
+// no create or replace could be written.
 func (r *declaration) checkRequiredWrites() error {
-	for _, schema := range []*patch.PatchSchema{r.createSchema, r.patchSchema} {
-		if schema == nil {
+	for _, bodies := range []struct {
+		schema *patch.PatchSchema
+		op     core.WriteOperations
+	}{{r.createSchema, core.WriteCreate}, {r.patchSchema, core.WriteReplace}} {
+		if bodies.schema == nil {
 			continue
 		}
-		for path, ps := range schema.Paths() {
-			if !ps.Required || writesWhole(ps) {
+		for path, ps := range bodies.schema.Paths() {
+			if !ps.Required.Has(bodies.op) || writesWhole(ps) {
 				continue
 			}
-			err := fmt.Errorf("path %s is required, but its operations %v allow no replace, so no create or replace body can write it", path, ps.AllowedOps)
+			err := fmt.Errorf("path %s is required on %s, but its operations %v allow no replace, so no %s body can write it", path, bodies.op, ps.AllowedOps, bodies.op)
 			return err
 		}
 	}

@@ -199,7 +199,8 @@ func (r *resourceCore) replaceResets(members map[string]any, carried map[string]
 		if named || !writesWhole(ps) {
 			continue
 		}
-		_, defaulted := r.writes.defaults[ps.SQLColumn]
+		def, declared := r.writes.defaults[ps.SQLColumn]
+		defaulted := declared && def.appliesOn(core.WriteReplace)
 		_, responds := carried[name[0]]
 		if replaceRequires(ps, responds, defaulted) {
 			missing = append(missing, name[0])
@@ -219,13 +220,14 @@ func (r *resourceCore) replaceResets(members map[string]any, carried map[string]
 }
 
 // replaceRequires reports whether a replace body must name the member of
-// path p: one tagged required, or one a response carries (responds) that
-// declares no default (defaulted) and whose field holds no NULL or allows
-// no remove, which a replace that left it out could not reset to NULL. A
-// relation's member never is: left out, its memberships empty. The schema
-// document's replace section marks each such member required.
+// path p: one required on replace, or one a response carries (responds)
+// that declares no default a replace applies (defaulted) and whose field
+// holds no NULL or allows no remove, which a replace that left it out
+// could not reset to NULL. A relation's member never is: left out, its
+// memberships empty. The schema document's replace section marks each such
+// member required.
 func replaceRequires(p *patch.PathSchema, responds, defaulted bool) bool {
-	if p.Required {
+	if p.Required.Has(core.WriteReplace) {
 		return true
 	}
 	if !responds || p.Relation != nil || defaulted {
@@ -484,13 +486,13 @@ func (r *resourceCore) absentMembers(ctx context.Context, resets []resetMember) 
 }
 
 // resetValue is the value a replace resets the member of path ps to: no
-// keys for a relation, else its column's default, or NULL.
+// keys for a relation, else its column's default on replace, or NULL.
 func (r *resourceCore) resetValue(ctx context.Context, ps *patch.PathSchema) (any, error) {
 	if ps.Relation != nil {
 		return []any{}, nil
 	}
-	def, defaulted := r.writes.defaults[ps.SQLColumn]
-	if !defaulted {
+	def, declared := r.writes.defaults[ps.SQLColumn]
+	if !declared || !def.appliesOn(core.WriteReplace) {
 		return nil, nil
 	}
 	if def.kind != defaultGenerated {

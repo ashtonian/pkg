@@ -98,9 +98,8 @@ type Field struct {
 	// storage tag declares one (databaseEnum); nil otherwise.
 	dbEnum *Enum
 	bounds Bounds
-	// rules are a document member's default, default_on and required tags,
-	// and rulesErr why its rule tags, those or the constraint tags, cannot
-	// be read; both set only by JSONFieldsOf (MemberRules).
+	// rules are what the field's rule tags declare (MemberRules), and
+	// rulesErr why they cannot be read (CheckMemberRules).
 	rules    MemberRules
 	rulesErr error
 	// unwritable is CheckWritable's answer, decided when the walk is built
@@ -147,15 +146,18 @@ func (f *Field) Bounds() Bounds {
 	return bounds
 }
 
-// MemberRules returns what the field's default, default_on and required
-// tags declare of it as a typed document's member. JSONFieldsOf reads them;
-// a field of any other walk has none.
+// MemberRules returns what the field's rule tags declare. JSONFieldsOf
+// reads a typed document member's default, default_on and required tags;
+// StructFieldsOf reads a row field's required tag alone, a column's default
+// being the resource's Default option.
 func (f *Field) MemberRules() MemberRules { return f.rules }
 
-// CheckMemberRules returns why JSONFieldsOf could not read the field's rule
-// tags as a document member's: its default, default_on and required tags
-// or its constraint tags. nil when it could, and for a field of any other
-// walk.
+// CheckMemberRules returns why the walk could not read the field's rule
+// tags: as JSONFieldsOf reads a document member's, its default, default_on
+// and required tags or its constraint tags; as StructFieldsOf reads a row
+// field's, its required tag, a write it names that no body of it carries,
+// or a default or default_on tag, which a row field does not take. nil
+// when it could.
 func (f *Field) CheckMemberRules() error { return f.rulesErr }
 
 // Hidden reports a field the field-name tag hides: it has columns, but no
@@ -273,27 +275,26 @@ type Tags struct {
 // client writes it on every write), create (a client writes it when it
 // creates the row, and never changes it after) and server (only the
 // server's own writes set it). A field with none is read-only to a client.
-// required, beside patch or create, makes a create or replace body name the
-// field.
+// The writes that must give a field a value are its required tag's
+// (Field.MemberRules), not a capability.
 type Capability string
 
 const (
-	CapabilityFilter   Capability = "filter"
-	CapabilitySort     Capability = "sort"
-	CapabilityPatch    Capability = "patch"
-	CapabilityCreate   Capability = "create"
-	CapabilityRequired Capability = "required"
-	CapabilitySearch   Capability = "search"
-	CapabilityFacet    Capability = "facet"
-	CapabilityInclude  Capability = "include"
-	CapabilityServer   Capability = "server"
+	CapabilityFilter  Capability = "filter"
+	CapabilitySort    Capability = "sort"
+	CapabilityPatch   Capability = "patch"
+	CapabilityCreate  Capability = "create"
+	CapabilitySearch  Capability = "search"
+	CapabilityFacet   Capability = "facet"
+	CapabilityInclude Capability = "include"
+	CapabilityServer  Capability = "server"
 )
 
 // Capabilities are the values of a field's `quarry` tag. Excluded is
 // `quarry:"-"`, which also keeps a document's declared paths out of sorts.
 type Capabilities struct {
-	Filter, Sort, Patch, Create, Required, Search, Facet, Include, Server bool
-	Excluded                                                              bool
+	Filter, Sort, Patch, Create, Search, Facet, Include, Server bool
+	Excluded                                                    bool
 }
 
 // Has reports whether c grants capability.
@@ -307,8 +308,6 @@ func (c Capabilities) Has(capability Capability) bool {
 		return c.Patch
 	case CapabilityCreate:
 		return c.Create
-	case CapabilityRequired:
-		return c.Required
 	case CapabilitySearch:
 		return c.Search
 	case CapabilityFacet:
@@ -325,9 +324,9 @@ func (c Capabilities) Has(capability Capability) bool {
 // nothing; any other value must be a list of known capabilities, so a
 // misspelt one fails schema generation instead of silently turning a
 // capability off. A field is written one way (Capability): two of patch,
-// create and server, or required beside neither patch nor create, fail it
-// too, and so do facet and include without filter, which would turn
-// themselves off.
+// create and server fail it too, and so do facet and include without
+// filter, which would turn themselves off. required, which the required
+// tag declares, fails it naming the tag that says the same.
 func parseCapabilities(tag string) (Capabilities, error) {
 	var c Capabilities
 	if tag == "-" {
@@ -337,6 +336,7 @@ func parseCapabilities(tag string) (Capabilities, error) {
 	if tag == "" {
 		return c, nil
 	}
+	required := false
 	for part := range strings.SplitSeq(tag, ",") {
 		trimmed := strings.TrimSpace(part)
 		switch Capability(trimmed) {
@@ -349,8 +349,8 @@ func parseCapabilities(tag string) (Capabilities, error) {
 			c.Patch = true
 		case CapabilityCreate:
 			c.Create = true
-		case CapabilityRequired:
-			c.Required = true
+		case requiredCapability:
+			required = true
 		case CapabilitySearch:
 			c.Search = true
 		case CapabilityFacet:
@@ -363,6 +363,10 @@ func parseCapabilities(tag string) (Capabilities, error) {
 			err := fmt.Errorf("unknown quarry tag capability %q", strings.TrimSpace(part))
 			return Capabilities{}, err
 		}
+	}
+	if required {
+		err := c.requiredTagError()
+		return Capabilities{}, err
 	}
 	err := c.checkWritability()
 	if err != nil {
@@ -394,8 +398,25 @@ func (c Capabilities) checkFilterDependents() error {
 	return nil
 }
 
-// checkWritability refuses a tag that writes a field two ways, or requires
-// one no client body carries.
+// requiredCapability is the quarry tag value the required tag replaced.
+const requiredCapability Capability = "required"
+
+// requiredTagError is the refusal of required in a quarry tag that grants
+// c otherwise: it names the required tag that requires the field on the
+// writes c's tag did, every body that writes it.
+func (c Capabilities) requiredTagError() error {
+	replacement := `required:"create,replace" for a patch field, required:"create" for a create field`
+	switch {
+	case c.Patch:
+		replacement = `required:"create,replace"`
+	case c.Create:
+		replacement = `required:"create"`
+	}
+	err := fmt.Errorf("quarry tag capability required is the %s tag: write %s, which lists the writes that must name the field", TagRequired, replacement)
+	return err
+}
+
+// checkWritability refuses a tag that writes a field two ways.
 func (c Capabilities) checkWritability() error {
 	var ways []string
 	for _, way := range []struct {
@@ -410,11 +431,20 @@ func (c Capabilities) checkWritability() error {
 		err := fmt.Errorf("quarry tag names %s: a field is written one way, so name one of patch, create and server", strings.Join(ways, " and "))
 		return err
 	}
-	if c.Required && !c.Patch && !c.Create {
-		err := errors.New("quarry tag capability required needs patch or create: no client body carries the field otherwise")
-		return err
-	}
 	return nil
+}
+
+// writableOperations are the writes whose bodies carry a field of
+// capabilities c, which its required tag may name: every one for a patch
+// field, a create for a create field, none for any other.
+func (c Capabilities) writableOperations() WriteOperations {
+	switch {
+	case c.Patch:
+		return AllWriteOperations
+	case c.Create:
+		return WriteCreate
+	}
+	return 0
 }
 
 type fieldsKey struct{ name, column string }
@@ -566,7 +596,11 @@ func buildStructFields(s *gowalker.Schema, k fieldsKey) (*StructFields, error) {
 			return nil, err
 		}
 		out.refusedKeys = append(out.refusedKeys, refusedTagKeys(d, k)...)
-		f := &Field{goName: sf.Name, typ: sf.Type, route: d.Index, tags: tags, enum: enum, dbEnum: dbEnum, bounds: bounds, unwritable: shapes.CheckWritable(d.Field)}
+		rules, rulesErr := readRowRules(sf, tags.Quarry)
+		f := &Field{
+			goName: sf.Name, typ: sf.Type, route: d.Index, tags: tags, enum: enum, dbEnum: dbEnum, bounds: bounds,
+			rules: rules, rulesErr: rulesErr, unwritable: shapes.CheckWritable(d.Field),
+		}
 		if d.State == gowalker.Named {
 			f.external = d.Field.Name()
 			out.external[f.external] = f

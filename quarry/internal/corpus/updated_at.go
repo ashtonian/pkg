@@ -21,7 +21,7 @@ import (
 type stampedRow struct {
 	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
 	TenantID  string     `json:"-"          db:"tenant_id"`
-	Name      string     `json:"name"       db:"name"       quarry:"filter,patch,required"`
+	Name      string     `json:"name"       db:"name"       quarry:"filter,patch" required:"create,replace"`
 	UpdatedAt *time.Time `json:"updated_at" db:"updated_at"`
 	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
 }

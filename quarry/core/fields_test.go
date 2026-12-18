@@ -281,25 +281,26 @@ func TestStructFields_RefuseCapabilityAliases(t *testing.T) {
 	}
 }
 
-// A field is written one way: patch, create or server. required needs a
-// client body that carries the field, so it goes beside patch or create.
-// facet and include work through the field's filter schema, so each goes
-// beside filter.
+// A field is written one way: patch, create or server. facet and include
+// work through the field's filter schema, so each goes beside filter.
+// required is no capability: the required tag lists the writes that must
+// name a field, and the refusal names the one that requires it on the
+// writes the capability did.
 func TestStructFields_ReadWritability(t *testing.T) {
 	for _, tc := range []struct {
 		tag  string
 		want core.Capabilities
 		err  string
 	}{
-		{tag: "filter,patch,required", want: core.Capabilities{Filter: true, Patch: true, Required: true}},
+		{tag: "filter,patch", want: core.Capabilities{Filter: true, Patch: true}},
 		{tag: "create", want: core.Capabilities{Create: true}},
-		{tag: "create,required", want: core.Capabilities{Create: true, Required: true}},
 		{tag: "server", want: core.Capabilities{Server: true}},
 		{tag: "patch,create", err: "quarry tag names patch and create: a field is written one way, so name one of patch, create and server"},
 		{tag: "create,server", err: "quarry tag names create and server"},
 		{tag: "patch,server", err: "quarry tag names patch and server"},
-		{tag: "required", err: "quarry tag capability required needs patch or create"},
-		{tag: "server,required", err: "quarry tag capability required needs patch or create"},
+		{tag: "filter,patch,required", err: `quarry tag capability required is the required tag: write required:"create,replace", which lists the writes that must name the field`},
+		{tag: "required,create", err: `quarry tag capability required is the required tag: write required:"create", which`},
+		{tag: "required", err: `write required:"create,replace" for a patch field, required:"create" for a create field`},
 		{tag: "filter,facet,include", want: core.Capabilities{Filter: true, Facet: true, Include: true}},
 		{tag: "create,facet", err: "quarry tag capability facet needs filter"},
 		{tag: "sort,include", err: "quarry tag capability include needs filter"},
@@ -318,6 +319,48 @@ func TestStructFields_ReadWritability(t *testing.T) {
 			require.NoError(t, err)
 			tags := slices.Collect(walk.Fields())[0].Tags()
 			assert.Equal(t, tc.want, tags.Quarry)
+		})
+	}
+}
+
+// A row field's required tag lists the writes that must name it, read as a
+// document member's, and may name only the writes whose bodies carry the
+// field: every one for a patch field, a create for a create field. A row
+// field takes no default or default_on tag, a column's default being the
+// resource's Default option. The walk keeps a tag it cannot read as the
+// field's CheckMemberRules error, which the patch schema's generation
+// refuses.
+func TestStructFields_ReadARowFieldsRuleTags(t *testing.T) {
+	for _, tc := range []struct {
+		name, tag string
+		want      core.WriteOperations
+		err       string
+	}{
+		{name: "none", tag: `quarry:"patch"`},
+		{name: "a patch field on create and replace", tag: `quarry:"patch" required:"create,replace"`, want: core.WriteCreate | core.WriteReplace},
+		{name: "a patch field on patch", tag: `quarry:"patch" required:"patch"`, want: core.WritePatch},
+		{name: "a create field on create", tag: `quarry:"create" required:"create"`, want: core.WriteCreate},
+		{name: "a create field on replace", tag: `quarry:"create" required:"create,replace"`, err: `required:"create,replace" names replace, which does not write a create field: tag it quarry:"patch" to write it on every write`},
+		{name: "a server field", tag: `quarry:"server" required:"create"`, err: `required:"create" names create, which does not write the field: a client writes a field tagged quarry:"patch" on every write, and one tagged quarry:"create" on create`},
+		{name: "a read-only field", tag: `required:"patch"`, err: `required:"patch" names patch, which does not write the field: a client writes a field tagged quarry:"patch" on every write, and one tagged quarry:"create" on create`},
+		{name: "an unknown write", tag: `quarry:"patch" required:"update"`, err: `required:"update": unknown operation "update"; the operations are create, replace and patch`},
+		{name: "a default", tag: `quarry:"patch" default:"x"`, err: `default:"x" defaults a typed document's member; a column's default is the resource's quarry.Default or quarry.GeneratedDefault option`},
+		{name: "a default's writes", tag: `quarry:"patch" default_on:"create"`, err: `default_on:"create" defaults a typed document's member; a column's default is the resource's quarry.Default or quarry.GeneratedDefault option`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			typ := reflect.StructOf([]reflect.StructField{{
+				Name: "Name", Type: reflect.TypeFor[string](),
+				Tag: reflect.StructTag(`json:"name" ` + tc.tag),
+			}})
+			walk, err := core.StructFieldsOf(typ, "json", "db")
+			require.NoError(t, err, "the walk keeps what it cannot read on the field")
+			field := slices.Collect(walk.Fields())[0]
+			if tc.err != "" {
+				assert.EqualError(t, field.CheckMemberRules(), tc.err)
+				return
+			}
+			require.NoError(t, field.CheckMemberRules())
+			assert.Equal(t, core.MemberRules{Required: tc.want}, field.MemberRules())
 		})
 	}
 }
@@ -475,6 +518,7 @@ type misspeltRow struct {
 	Route  string `json:"route" path:"route"`
 	Code   string `json:"code" immutable:"true"`
 	Rank   int    `json:"rank" group:"basics" order:"1"`
+	Note   string `json:"note" quarry:"patch" requried:"create"`
 }
 
 // Schema generation refuses each walked field's tag key that misspells one
@@ -491,6 +535,7 @@ func TestSchemaGenerator_RefusesMisspeltTagKeys(t *testing.T) {
 		`field Secret of core_test.misspeltRow has tag key "Patch_Ops"; did you mean "patch_ops"?`,
 		`field Tags of core_test.misspeltSection has tag key "minItems"; did you mean "minitems"?`,
 		`field Route of core_test.misspeltRow has tag key "path"; did you mean "paths"?`,
+		`field Note of core_test.misspeltRow has tag key "requried"; did you mean "required"?`,
 		`field Code of core_test.misspeltRow has tag key "immutable", which quarry no longer reads: the schema document's writable lists the verbs that write a field; tag a field only a create sets quarry:"create"`,
 		`field Rank of core_test.misspeltRow has tag key "group", which quarry no longer reads: nothing in quarry reads a layout hint; an application that lays out its fields reads a key of its own`,
 		`field Rank of core_test.misspeltRow has tag key "order", which quarry no longer reads: nothing in quarry reads a layout hint; an application that lays out its fields reads a key of its own`,
@@ -501,9 +546,9 @@ func TestSchemaGenerator_RefusesMisspeltTagKeys(t *testing.T) {
 		assert.NotContains(t, err.Error(), foreign)
 	}
 
-	_, err = core.NewSchemaGenerator(core.WithForeignTagKeys("filter_op"), core.WithForeignTagKeys("Patch_Ops", "minItems", "path", "immutable", "group", "order")).StructFields(typ)
+	_, err = core.NewSchemaGenerator(core.WithForeignTagKeys("filter_op"), core.WithForeignTagKeys("Patch_Ops", "minItems", "path", "immutable", "group", "order", "requried")).StructFields(typ)
 	require.NoError(t, err)
-	_, err = core.NewSchemaGenerator(core.WithColumnTag("path"), core.WithForeignTagKeys("filter_op", "Patch_Ops", "minItems", "immutable", "group", "order")).StructFields(typ)
+	_, err = core.NewSchemaGenerator(core.WithColumnTag("path"), core.WithForeignTagKeys("filter_op", "Patch_Ops", "minItems", "immutable", "group", "order", "requried")).StructFields(typ)
 	require.NoError(t, err, "path is the column tag")
 
 	_, err = core.StructFieldsOf(typ, "json", "db")

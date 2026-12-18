@@ -558,6 +558,10 @@ func checkTransfer(op PatchOp, from *PathSchema, fromDepth int, to *PathSchema, 
 			transfer := &transferError{code: ECodeOpNotAllowed, msg: "the source does not allow remove"}
 			return transfer
 		}
+		if clearsRequired(from, PatchOpRemove, nil, fromDepth) {
+			transfer := &transferError{code: ECodeOpNotAllowed, msg: "the source is required on patch, so a move cannot remove it", cause: errRequiredOnPatch}
+			return transfer
+		}
 		err := checkNullability(from, PatchOpRemove, nil, fromDepth)
 		if err != nil {
 			transfer := &transferError{ECodePatchValueInvalid, "the source " + err.Error(), err}

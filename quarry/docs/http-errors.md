@@ -166,7 +166,7 @@ All known codes describe permanent failures and are listed below; retry and cata
 | E2061 | 422 | Filter cost exceeds `MaxCost` |
 | E2062 | 422 | `$in` / `$nin` value is not an array |
 | E2063 | 422 | Filter or patch body exceeds `MaxInputSize` (for a patch body read from a request, 1 MiB when `MaxInputSize` is unlimited), or a POST list body exceeds `MaxListBodySize` |
-| E2064 | 422 | Patch operation not allowed on the path, or a null that clears a field whose operations allow no `remove`: a JSON Patch `replace` or `add` of null, a merge-patch null, or a replace body's null over a stored value |
+| E2064 | 422 | Patch operation not allowed on the path, or a null that clears a field whose operations allow no `remove`: a JSON Patch `replace` or `add` of null, a merge-patch null, or a replace body's null over a stored value; and a patch that removes or nulls a field `required` on `patch`, or moves from it |
 | E2065 | 422 | Sort values at a page boundary too large for a cursor |
 | E2066 | 422 | Too many patch operations |
 | E2067 | 422 | Malformed or unsupported list parameter (`include_total=exact` on a resource that answers estimated totals alone included), a list parameter given twice, a query string that does not decode, or a query parameter a write route does not read (any but a batch's `id[]` and a create's `on_conflict` and `resolution`); a create's `on_conflict` naming no declared unique constraint, or `resolution=merge` on a resource that serves no update |
@@ -190,7 +190,7 @@ All known codes describe permanent failures and are listed below; retry and cata
 | E2087 | 422 | Value not in the enum |
 | E2088 | 422 | Array or document exceeds `MaxArraySize` |
 | E2089 | 422 | Too many filter conditions |
-| E2090 | 422 | A create body leaves out a member it must name: a `quarry:"required"` field, a key column under `ClientKeys`, or under `ClientOrGeneratedKeys` a key column when it names another; a replace body leaves out a `required` member, or one whose field holds no NULL and declares no default |
+| E2090 | 422 | A create body leaves out a member it must name: a field `required` on `create`, a key column under `ClientKeys`, or under `ClientOrGeneratedKeys` a key column when it names another; a replace body leaves out a member `required` on `replace`, or one whose field holds no NULL and declares no default on replace |
 | E2091 | 422 | A create body names a member a create does not take from a client: a server, read-only, tenant, lifecycle or computed field, or the key under `GeneratedKeys` or `DatabaseKeys`; a replace body names a member the resource stores no column of |
 | E2092 | 409 | A replace body carries a member the replace does not write (the key, the tenant, a lifecycle, `create`, `server`, computed or read-only field) with a value other than the stored one; nothing is written |
 | E2093 | 409 | A write the key or a declared `Unique` refuses: the value is held by another row; `details.key` or `details.constraint` names which, and `Index` the batch row (`quarry.ErrConflict`) |

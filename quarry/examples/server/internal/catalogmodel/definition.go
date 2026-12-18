@@ -21,10 +21,10 @@ import (
 type Product struct {
 	ID         string         `json:"id"          db:"id"          quarry:"filter,sort"`
 	TenantID   string         `json:"-"           db:"tenant_id"`
-	SupplierID string         `json:"supplier_id" db:"supplier_id" quarry:"filter,facet,create,required" facet:"terms:10" label:"Supplier"`
-	Name       string         `json:"name"        db:"name"        quarry:"filter,sort,patch,required" filter_ops:"eq,ilike,contains" label:"Name"`
-	Category   string         `json:"category"    db:"category"    quarry:"filter,facet,patch,required" facet:"terms:10" enum:"electronics,clothing,books,home" label:"Category"`
-	Price      float64        `json:"price"       db:"price"       quarry:"filter,sort,facet,patch,required" filter_ops:"gte,lte" facet:"range:0-50,50-100,100+" label:"Price"`
+	SupplierID string         `json:"supplier_id" db:"supplier_id" quarry:"filter,facet,create" required:"create" facet:"terms:10" label:"Supplier"`
+	Name       string         `json:"name"        db:"name"        quarry:"filter,sort,patch" required:"create,replace" filter_ops:"eq,ilike,contains" label:"Name"`
+	Category   string         `json:"category"    db:"category"    quarry:"filter,facet,patch" required:"create,replace" facet:"terms:10" enum:"electronics,clothing,books,home" label:"Category"`
+	Price      float64        `json:"price"       db:"price"       quarry:"filter,sort,facet,patch" required:"create,replace" filter_ops:"gte,lte" facet:"range:0-50,50-100,100+" label:"Price"`
 	Labels     map[string]any `json:"labels"      db:"labels"      quarry:"filter,patch" indexed:"true"`
 	CreatedAt  time.Time      `json:"created_at"  db:"created_at"  quarry:"filter,sort" sort_default:"desc"`
 	Version    int64          `json:"version"     db:"version"`

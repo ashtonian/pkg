@@ -344,11 +344,13 @@ type PathSchema struct {
 	// an array set whole, and by Nullable), for schema discovery.
 	Bounds    core.Bounds
 	SQLColumn string
-	// Required reports a member a create or a replace body must name: a
-	// field tagged `quarry:"required"`, and in a create schema a key
-	// column the body carries (GenerateCreateSchema). A patch need not
-	// name it.
-	Required bool
+	// Required are the writes that must give the path's member a value:
+	// those its field's required tag names (core.Field.MemberRules), and
+	// in a create schema WriteCreate for a key column the body carries
+	// (GenerateCreateSchema). A create or a replace body it holds must name
+	// the member; a patch, which need not name it, may neither remove it
+	// nor set it to null.
+	Required core.WriteOperations
 
 	// Relation is non-nil when the path patches an M2M relation rather
 	// than a scalar column. When set, BuildPatchSQL emits

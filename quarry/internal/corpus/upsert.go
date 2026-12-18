@@ -36,7 +36,7 @@ type upsertDevice struct {
 	TenantID  string     `json:"-"          db:"tenant_id"`
 	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
 	Serial    *string    `json:"serial"     db:"serial"     quarry:"filter,patch"`
-	Name      string     `json:"name"       db:"name"       quarry:"filter,patch,required"`
+	Name      string     `json:"name"       db:"name"       quarry:"filter,patch" required:"create,replace"`
 	Note      *string    `json:"note"       db:"note"       quarry:"filter,patch"`
 	Kind      *string    `json:"kind"       db:"kind"       quarry:"filter,create"`
 	CreatedAt time.Time  `json:"created_at" db:"created_at"`

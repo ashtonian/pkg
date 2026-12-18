@@ -37,7 +37,7 @@ type docOwner struct {
 // and the lifecycle columns a tagger and soft deletes read.
 type docItem struct {
 	ID        string         `json:"id"         db:"id"         quarry:"filter,sort"`
-	Name      string         `json:"name"       db:"name"       quarry:"filter,sort,patch,facet,search,required" facet:"terms:5"`
+	Name      string         `json:"name"       db:"name"       quarry:"filter,sort,patch,facet,search" required:"create,replace" facet:"terms:5"`
 	Serial    int64          `json:"serial,string" db:"serial"  quarry:"filter,patch"`
 	Live      bool           `json:"live,string" db:"live"      quarry:"filter,patch"`
 	Labels    map[string]any `json:"labels"     db:"labels"     quarry:"filter,patch"`

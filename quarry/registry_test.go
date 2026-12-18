@@ -85,7 +85,7 @@ func TestSchemaRegistry_NotFound(t *testing.T) {
 func TestSchemaRegistry_WritableFromTags(t *testing.T) {
 	type Entity struct {
 		ID    string `json:"id"    db:"id"    quarry:"filter"`
-		Name  string `json:"name"  db:"name"  quarry:"filter,patch,required"`
+		Name  string `json:"name"  db:"name"  quarry:"filter,patch" required:"create,replace"`
 		Kind  string `json:"kind"  db:"kind"  quarry:"filter,create"`
 		Token string `json:"token" db:"token" quarry:"filter,server"`
 	}
@@ -620,7 +620,7 @@ type schemaDocEntity struct {
 	Lines    []schemaDocLine `json:"lines"     db:"lines"     quarry:"filter"`
 	Tags     []string        `json:"tags"      db:"-"         quarry:"filter,include,patch" relation:"doc_tags,entity_id,tag_id,id,tenant_id"`
 	Serial   int64           `json:"serial,string" db:"serial" quarry:"filter,sort,patch"`
-	Code     string          `json:"code"      db:"code"      quarry:"filter,create,required"`
+	Code     string          `json:"code"      db:"code"      quarry:"filter,create" required:"create"`
 	Version  int64           `json:"version"   db:"version"`
 	Rating   float64         `json:"rating"    db:"-"`
 }

@@ -8,18 +8,18 @@ Declare each resource once (`quarry.Define`, [definitions and writes](#definitio
 
 | Tag | Example | Used by | Meaning |
 |-----|---------|---------|---------|
-| `quarry` | `"filter,sort,patch,facet,search,include"` | all | Subsystems the field joins; `"-"` excludes it. `patch` makes a client write the field in a create, replace and update, `create` in a create alone, and `server` the server alone (`ParseServerMergePatch`): one of the three at most, `required` beside `patch` or `create` making the member required ([who writes a field](#who-writes-a-field)). `facet` and `include` go beside `filter`, since a field is faceted and included through its filter schema; `sort` and `search` stand alone. Any other value fails schema generation |
+| `quarry` | `"filter,sort,patch,facet,search,include"` | all | Subsystems the field joins; `"-"` excludes it. `patch` makes a client write the field in a create, replace and update, `create` in a create alone, and `server` the server alone (`ParseServerMergePatch`): one of the three at most ([who writes a field](#who-writes-a-field)). The writes that must name a field are its `required` tag's; `required` here fails schema generation, naming the `required` tag that says the same (`required:"create,replace"` for a `patch` field, `required:"create"` for a `create` field). `facet` and `include` go beside `filter`, since a field is faceted and included through its filter schema; `sort` and `search` stand alone. Any other value fails schema generation |
 | `json` | `"name"` | all | External field name, as Go 1.27's encoding/json reads it: the tag's name, else the Go name; `"-"` hides the field from requests; `"-,"` names it `-` (`core.WithFieldNameTag` picks another tag) |
 | `db` | `"name"` | all | SQL column; must be an identifier; options after `,` are ignored; `"-"` is not a column. Default: snake_case of the external name, or of the Go name for a field `json:"-"` hides (`core.WithColumnTag` picks another tag) |
 | `filter_ops` | `"eq,ne,in"` | filter | Allowed operators; each must apply to the field (`filter.FieldOperators`: its type's, `filter.OperatorsFor`, and a [database enum](#database-enums)'s equality, sets and NULL tests alone) |
-| `patch_ops` | `"replace,remove"` | patch | Allowed operations; `remove` requires a type that holds NULL (`core.IsNullableType`: a pointer, slice, map, interface or a type such as `sql.NullInt64`), and not a slice `minitems` keeps non-empty. A create or a replace writes a field whole, so only where they allow `replace`: a replace holds any other, a create refuses it (E2091), and a `required` field without `replace` fails definition |
+| `patch_ops` | `"replace,remove"` | patch | Allowed operations; `remove` requires a type that holds NULL (`core.IsNullableType`: a pointer, slice, map, interface or a type such as `sql.NullInt64`), and not a slice `minitems` keeps non-empty. A create or a replace writes a field whole, so only where they allow `replace`: a replace holds any other, a create refuses it (E2091), and a field required on create or replace without `replace` fails definition |
 | `enum` | `"active,offline"`, `"'net 30, eom',' padded'"` | filter, patch | Allowed values of a string field, or of each element of an array of strings, a struct member's path included, and of a typed document's member on every write ([document member rules](#document-member-rules)). Plain values are comma-separated and trimmed; a value in single quotes keeps its commas and edge spaces, a doubled quote inside it is one quote (`'it''s'`), and `''` is the empty string. An empty plain value, an unterminated quote, or an enum on any other type fails generation. Beside `storage:"enum"` it lists a [database enum](#database-enums)'s labels in the order its type declares them |
 | `minlen`, `maxlen` | `"3"` | patch | Fewest and most characters of a string, inclusive (per element on array fields). Characters are Unicode code points, as a `CHAR(n)` / `VARCHAR(n)` column and `char_length` count them. A non-negative integer; `minlen` above `maxlen`, or either on a field that is not a string or an array of strings, fails schema generation |
 | `min`, `max` | `"0.01"`, `"1e6"` | patch | Least and greatest number, inclusive (per element on array fields). A decimal literal compared exactly with an int or decimal value, and at the field's precision with a float (`max:"0.1"` admits a `float32` field's 0.1). `min` above `max`, or either on a field that is not a number or an array of numbers, fails schema generation |
 | `minitems`, `maxitems` | `"1"`, `"8"` | patch | Fewest and most elements of an array, inclusive, as PostgreSQL's `cardinality` counts them. Checked on an array a `replace` or `add` sets whole; an element added, appended or removed is left to the store. A slice field with `minitems` above zero is not nullable: null and `remove` would empty it, so the schema drops `remove` and refuses null (E2077), while a pointer to a slice still clears to NULL. A non-negative integer; `minitems` above `maxitems`, either on a field that is not an array, or on a relation, fails schema generation |
-| `default` | `"draft"`, `"10"`, `"[]"` | patch | A typed document member's default, on the operations `default_on` lists: a string member's text as written, any other's JSON ([document member rules](#document-member-rules)) |
-| `default_on` | `"create,replace"` | patch | The operations a member's `default` applies on, from `create`, `replace` and `patch`; all three without it |
-| `required` | `"create,replace"` | patch | The operations whose whole writes must give a typed document member a value, from `create`, `replace` and `patch` ([document member rules](#document-member-rules)). On a row's field the column's requirement is `quarry:"required"` |
+| `default` | `"draft"`, `"10"`, `"[]"` | patch | A typed document member's default, on the operations `default_on` lists: a string member's text as written, any other's JSON ([document member rules](#document-member-rules)). A row's field takes none: a column's default is `quarry.Default` or `quarry.GeneratedDefault` ([defaults](#defaults)), and schema generation refuses the tag there, naming them |
+| `default_on` | `"create,replace"` | patch | The operations a member's `default` applies on, from `create`, `replace` and `patch`; all three without it. A row's field takes none: `quarry.DefaultOn` scopes a column's default |
+| `required` | `"create,replace"` | patch | The operations whose writes must give a typed document member ([document member rules](#document-member-rules)) or a row's field ([required fields](#required-fields)) a value, from `create`, `replace` and `patch` |
 | `indexed` | `"true"` | filter | Cost hint: the field is indexed. `"true"` or `"false"`; any other value fails schema generation |
 | `sort_default` | `"desc"` | sort | The default sort field and direction, `asc` or `desc`; on one sortable field at most. Any other value, a second field, or a field without `sort` fails generation |
 | `relation` | `"device_tags,device_id,tag_id[,pk[,tenant_col]]"`, `"stock_tags,warehouse_id+sku,tag_id,warehouse_id+sku"`, `"stock_tags,tag_id,warehouse_id+sku"` | filter, patch, facet, include | A virtual relation field: the table holding the pairs, its owner and target columns (see Relations); every part must be an identifier. A key of several columns joins them with `+`: an owner key in the owner and `pk` parts, paired by position, a target key in the target part, whose columns the struct the field's slice holds types ([pair tables](pair-tables.md)) |
@@ -270,9 +270,29 @@ A field is written one way, named by one word of its `quarry` tag, and the schem
 | `server` | The server alone (`ParseServerMergePatch`, `ServerMergePatchMap`), never a request | none |
 | none | No write: the database's, or quarry's (below) | none |
 
-`required` beside `patch` or `create` makes the member required in a create body, and in a replace body for a `patch` field; a field with no default is optional otherwise. Two writability words on one field, and `required` without `patch` or `create`, fail schema generation.
+Two writability words on one field fail schema generation.
 
 Quarry writes some columns itself, and `Define` refuses a writability word on any of them, naming the column and what writes it: a key column (its key source, below), the tenant column (`Scope.Tenant`), the soft-delete column (`Delete` and `Restore`, [deletes](writes.md#deletes)) and the lifecycle columns. A patch path `CustomizeSchemas` adds over one of them is refused the same way.
+
+### Required fields
+
+A field's `required` tag lists the writes that must give it a value, from `create`, `replace` and `patch`, as a [document member's](#document-member-rules) does:
+
+```go
+type Ticket struct {
+	ID     string  `json:"id"     db:"id"`
+	Title  string  `json:"title"  db:"title"  quarry:"patch" required:"create,replace"` // named by every create and replace body
+	Kind   string  `json:"kind"   db:"kind"   quarry:"create" required:"create"`        // named by every create body
+	Ref    *string `json:"ref"    db:"ref"    quarry:"patch" required:"patch"`          // never cleared by a patch
+	Note   *string `json:"note"   db:"note"   quarry:"patch"`
+}
+```
+
+- `create`: a create body, a batch's row, `ServerCreateMap` and an upsert's body must name the member, or are refused with E2090 naming it. A `null` names it, and writes NULL to a nullable field.
+- `replace`: a replace body must name it (E2090). A replace body must also name a member it could not reset, required or not: one a response carries that holds no NULL, or allows no `remove`, and declares no default on replace.
+- `patch`: a patch never needs to name it, but may neither remove it nor set it to `null`, by any spelling: a JSON Patch `remove`, a `replace` or an `add` of `null`, a `move` from it, a merge's `null`, and `ServerMergePatchMap`'s nil. Each is E2064, the field's operations offering no such clear on a patch. A create and a replace may still leave it out or write it `null`.
+
+`ServerCreate` and `ServerReplace` take a Go value, which carries every member, so a required member's zero value is written. A field names only the writes whose bodies carry it: every one for a `patch` field and `create` for a `create` field; a write that does not write the field, a `server` or a read-only one, fails schema generation naming it. So does a write the field's operations cannot write whole, a field required on `create` or `replace` whose `patch_ops` allow no `replace`. The schema document's `create` and `replace` sections mark each member they require `required`.
 
 ### Tenancy
 
@@ -362,9 +382,18 @@ A default fills a member a create body leaves out, and a replace resets an absen
 
 | Option | Value | In the schema document |
 |---|---|---|
-| `quarry.Default(column, value)` | `value`, held when `Define` runs to what a server's create of the column takes: type, `enum`, bounds and document schema. A create and a replace's reset write it whole, so a default given as a map is stored as the document's type writes it | The member's `default`, in `create` and `replace` |
-| `quarry.GeneratedDefault(column)` | `fn(ctx)` of the `quarry.DefaultFunc` `Bind` is given (`WithDefaultFunc(column, fn)`), for each row a create fills or a replace resets, such as a value derived from the request's context, the write's instant (`quarry.WriteTime`) or a dependency; checked when the write runs | No `default` |
+| `quarry.Default(column, value, opts...)` | `value`, held when `Define` runs to what a server's create of the column takes: type, `enum`, bounds and document schema. A create and a replace's reset write it whole, so a default given as a map is stored as the document's type writes it | The member's `default`, in the `create` and `replace` sections of the writes it applies on |
+| `quarry.GeneratedDefault(column, opts...)` | `fn(ctx)` of the `quarry.DefaultFunc` `Bind` is given (`WithDefaultFunc(column, fn)`), for each row a create fills or a replace resets, such as a value derived from the request's context, the write's instant (`quarry.WriteTime`) or a dependency; checked when the write runs | No `default` |
 | `quarry.DatabaseDefault(column)` | The database's default on create, read back with the row | No member: the resource never writes the column |
+
+`quarry.DefaultOn(ops...)` scopes a `Default` or a `GeneratedDefault` to the writes it lists, as a document member's `default_on` tag scopes its default: `core.WriteCreate` fills the column where a create leaves its member out (a create body, a batch's row, `ServerCreateMap` and an upsert's insert), and `core.WriteReplace` resets the column to it where a replace body leaves its member out. Without `DefaultOn` a default applies on both. A replace that leaves out a member whose default applies on create alone resets it to NULL, or, where its field holds no NULL, refuses it (E2090) and its section marks it `required`:
+
+```go
+quarry.Default("status", "open", quarry.DefaultOn(core.WriteCreate)) // a replace restates it
+quarry.GeneratedDefault("batch", quarry.DefaultOn(core.WriteReplace))  // a create leaves it NULL
+```
+
+A patch writes no row whole, so it leaves no column out for a default to fill: a patch that clears a defaulted column stores NULL, and `Define` refuses `core.WritePatch`. It refuses too a `DefaultOn` that lists no write, and a second one on a default.
 
 For a column declared `core.SQLJSON` or `core.SQLJSONB`, `Define` checks a constant default with the same member spelling rules as the row scanner. For example, a `map[int]string` accepts `{"1":"one"}` and refuses `{"01":"one"}`. The schema publishes the literal document, so its keys must already be canonical.
 
@@ -382,7 +411,7 @@ samples, err := quarry.MustDefine[Sample]("samples", quarry.CreatedAt("created_a
 	Bind(provider, quarry.WithClock(clock.Now), quarry.WithDefaultFunc("submitted_at", submitted))
 ```
 
-`Default` and `GeneratedDefault` take a field a writability word writes that is not `required`. `DatabaseDefault` takes a column the resource never writes: a field with no writability word that is not the key (see `DatabaseKeys`), tenant, soft-delete, a lifecycle or a computed column. A database default on a column the resource writes is never consulted, since quarry always sends that column, so every provider stores the same row. A column has one default; a second is refused, naming both options.
+`Default` and `GeneratedDefault` take a field a writability word writes that is not required on a write the default applies on: a field `required:"create"` takes a default on replace alone (`DefaultOn(core.WriteReplace)`), and its create bodies always name it. `DatabaseDefault` takes a column the resource never writes: a field with no writability word that is not the key (see `DatabaseKeys`), tenant, soft-delete, a lifecycle or a computed column. A database default on a column the resource writes is never consulted, since quarry always sends that column, so every provider stores the same row. A column has one default; a second is refused, naming both options.
 
 The column of a `DatabaseDefault` needs a default in the schema: `Provider.Check`, or the resource's first request, refuses one the database does not fill, with a `*quarry.DeclarationError` naming the table and the column ([the catalog check](operations.md#the-catalog-check)), since an insert would store NULL in it or fail on its `NOT NULL`. A default of the column or of a domain it is, an identity and a generated column count, on every provider:
 

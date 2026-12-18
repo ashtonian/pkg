@@ -81,7 +81,7 @@ overrides:
   - column: devices.tenant_id
     go_struct_tag: json:"-"
   - column: devices.name
-    go_struct_tag: quarry:"filter,sort,patch,required" filter_ops:"eq,ilike,contains"
+    go_struct_tag: quarry:"filter,sort,patch" required:"create,replace" filter_ops:"eq,ilike,contains"
 ```
 
 An override's `json` tag replaces the one `emit_json_tags` writes: sqlc v1.31.1 generates `db:"tenant_id" json:"-"`, so the tenant stays out of the API.

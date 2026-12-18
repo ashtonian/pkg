@@ -18,9 +18,10 @@ import (
 // The codes a create body and a create batch are refused with.
 const (
 	// ECodeRequiredMember is a create body without a member it must name: a
-	// `quarry:"required"` field, a key column under ClientKeys, or under
-	// ClientOrGeneratedKeys a key column that a body naming another leaves
-	// out.
+	// field whose required tag names create, a key column under ClientKeys,
+	// or under ClientOrGeneratedKeys a key column that a body naming
+	// another leaves out; and a replace body without one it must name
+	// (replaceRequires).
 	ECodeRequiredMember = core.CodeRequiredMember
 	// ECodeMemberNotWritable is a create body naming a member the client
 	// does not write on a create: a `quarry:"server"` or read-only field,
@@ -260,12 +261,12 @@ func memberColumns(maskable map[string]maskField) map[string]string {
 }
 
 // checkRequired refuses members, a create body's, that leave out a member
-// the create schema requires (patch.PathSchema.Required): E2090, naming
-// the first such member in member order.
+// the create schema requires on create (patch.PathSchema.Required): E2090,
+// naming the first such member in member order.
 func (r *resourceCore) checkRequired(members map[string]any) error {
 	var missing []string
 	for key, ps := range r.createSchema.Paths() {
-		if !ps.Required {
+		if !ps.Required.Has(core.WriteCreate) {
 			continue
 		}
 		name, err := core.ParsePointer(key)

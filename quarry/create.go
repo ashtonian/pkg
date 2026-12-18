@@ -537,8 +537,8 @@ func (c *createRow) apply(p *patch.ParsedPatch, catalog map[string]core.CatalogC
 }
 
 // applyDefaults writes the default of each column the row leaves out that
-// declares one (Default, or GeneratedDefault's DefaultFunc called with
-// ctx), written whole as a server's create member is, so a document is
+// declares one on create (Default, or GeneratedDefault's DefaultFunc called
+// with ctx; DefaultOn), written whole as a server's create member is, so a document is
 // stored as its type writes it, as a replace that resets the column stores
 // it. A DefaultFunc that fails, or returns a value its field does not take,
 // is the server's error, never a request's.
@@ -546,7 +546,7 @@ func (r *resourceCore) applyDefaults(ctx context.Context, row *createRow) error 
 	members := map[string]any{}
 	for _, column := range r.columnOrder {
 		def, ok := r.writes.defaults[column]
-		if !ok || def.kind == defaultDatabase {
+		if !ok || !def.appliesOn(core.WriteCreate) {
 			continue
 		}
 		_, set := row.columns[column]

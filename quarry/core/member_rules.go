@@ -174,6 +174,42 @@ func readMemberRules(sf reflect.StructField) (MemberRules, error) {
 	return rules, nil
 }
 
+// readRowRules reads the rule tags of sf, a row's field whose quarry tag
+// grants caps: its required tag, read as a member's (readMemberRules), which
+// may name only the writes whose bodies carry the field
+// (Capabilities.writableOperations). A default or default_on tag is an
+// error naming the option that defaults a column, so it is never ignored.
+func readRowRules(sf reflect.StructField, caps Capabilities) (MemberRules, error) {
+	for _, key := range []string{TagDefault, TagDefaultOn} {
+		text, tagged := sf.Tag.Lookup(key)
+		if tagged {
+			err := fmt.Errorf("%s:%q defaults a typed document's member; a column's default is the resource's quarry.Default or quarry.GeneratedDefault option", key, text)
+			return MemberRules{}, err
+		}
+	}
+	rules, err := readMemberRules(sf)
+	if err != nil {
+		return MemberRules{}, err
+	}
+	unwritable := rules.Required &^ caps.writableOperations()
+	if unwritable != 0 {
+		err = fmt.Errorf("%s:%q names %s, which %s", TagRequired, sf.Tag.Get(TagRequired), unwritable, unwrittenBy(caps))
+		return MemberRules{}, err
+	}
+	return rules, nil
+}
+
+// unwrittenBy says why a write that a field of capabilities caps does not
+// take cannot require it.
+func unwrittenBy(caps Capabilities) string {
+	if caps.Create {
+		reason := `does not write a create field: tag it quarry:"patch" to write it on every write`
+		return reason
+	}
+	reason := `does not write the field: a client writes a field tagged quarry:"patch" on every write, and one tagged quarry:"create" on create`
+	return reason
+}
+
 // defaultDocument is text, the default tag of a member of type t, as JSON:
 // quoted for a member whose kind is string, behind any pointers, and as
 // written, which must be JSON, for any other.

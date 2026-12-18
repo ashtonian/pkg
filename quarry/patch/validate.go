@@ -122,9 +122,10 @@ func newValueChecker(schema *PatchSchema, config *core.ParserConfig) valueChecke
 //
 // Clearing a field's stored value needs remove by every spelling: a
 // remove, a merge member's null, and a replace or an add of null at the
-// field itself.
+// field itself. A patch clears no field it requires (clearsRequired).
 func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, merge bool, operation writeOperation) (any, []stepFailure) {
 	notAllowed := []stepFailure{{code: ECodeOpNotAllowed}}
+	required := []stepFailure{{code: ECodeOpNotAllowed, cause: errRequiredOnPatch}}
 	if merge {
 		err := checkNullability(ps, op, value, depth)
 		if err != nil {
@@ -133,6 +134,9 @@ func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, me
 		}
 		if !ps.AllowsOp(op) {
 			return nil, notAllowed
+		}
+		if operation == operationPatch && clearsRequired(ps, op, value, depth) {
+			return nil, required
 		}
 	} else {
 		if !ps.AllowsOp(op) {
@@ -148,6 +152,9 @@ func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, me
 			clearing := []stepFailure{{code: ECodeOpNotAllowed, cause: errClearNeedsRemove}}
 			return nil, clearing
 		}
+		if operation == operationPatch && clearsRequired(ps, op, value, depth) {
+			return nil, required
+		}
 	}
 	checkValue, cCheckValue := c.checkValue(ps, op, value, depth, merge, operation)
 	return checkValue, cCheckValue
@@ -156,6 +163,27 @@ func (c valueChecker) check(ps *PathSchema, op PatchOp, value any, depth int, me
 // errClearNeedsRemove is why a replace or an add of null at a field is
 // refused where the field's operations allow no remove.
 var errClearNeedsRemove = errors.New("a null clears the field, which its operations allow no remove of")
+
+// errRequiredOnPatch is why a patch may not clear a field its required tag
+// names patch on.
+var errRequiredOnPatch = errors.New("the field is required on patch, so a patch can neither remove it nor set it to null")
+
+// clearsRequired reports whether op, depth path tokens deep with value,
+// clears ps, a field a patch requires (PathSchema.Required): a remove of a
+// column's field, or a null a replace or an add writes at the field
+// itself, a merge's included. A relation's remove names memberships to
+// end, which leaves the field.
+func clearsRequired(ps *PathSchema, op PatchOp, value any, depth int) bool {
+	if depth != 1 || !ps.Required.Has(core.WritePatch) {
+		return false
+	}
+	if op == PatchOpRemove {
+		column := ps.Relation == nil
+		return column
+	}
+	clears := clearsField(op, value)
+	return clears
+}
 
 // appendedElement is the check an array_append of the native array ps
 // holds its value to, whatever operations ps allows: value normalizes as

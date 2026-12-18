@@ -46,11 +46,11 @@ sql:
           - column: devices.tenant_id
             go_struct_tag: json:"-"
           - column: devices.name
-            go_struct_tag: quarry:"filter,sort,patch,required" filter_ops:"eq,ilike,contains"
+            go_struct_tag: quarry:"filter,sort,patch" required:"create,replace" filter_ops:"eq,ilike,contains"
           - column: devices.kind
-            go_struct_tag: quarry:"filter,facet,create,required" enum:"sensor,gateway,camera" facet:"terms:10"
+            go_struct_tag: quarry:"filter,facet,create" required:"create" enum:"sensor,gateway,camera" facet:"terms:10"
           - column: devices.firmware
-            go_struct_tag: quarry:"filter,sort,patch,required"
+            go_struct_tag: quarry:"filter,sort,patch" required:"create,replace"
           - column: devices.online
             go_struct_tag: quarry:"filter,facet,patch"
           - column: devices.created_at

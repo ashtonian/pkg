@@ -119,6 +119,13 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, fields schemaF
 
 	for field := range walk.Fields() {
 		tags := field.Tags()
+		// Every field's, held or not: a rule tag a schema would leave
+		// unread is refused rather than ignored.
+		err = field.CheckMemberRules()
+		if err != nil {
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
+		}
 		var held bool
 		held, err = fields.holds(g, field)
 		if err != nil {
@@ -293,7 +300,10 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, fields schemaF
 			fieldErr := fmt.Errorf("field %s: duplicate patch path %q", field.GoName(), path)
 			return nil, fieldErr
 		}
-		required := tags.Quarry.Required || fields.keys[sqlColumn]
+		required := field.MemberRules().Required
+		if fields.keys[sqlColumn] {
+			required |= core.WriteCreate
+		}
 		if membership != nil {
 			membership.Required = required
 			paths[path] = membership

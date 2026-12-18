@@ -44,7 +44,7 @@ const (
 // append-only array, which no body writes.
 type confWrite struct {
 	ID     string   `json:"id"     db:"id"`
-	Name   string   `json:"name"   db:"name"   quarry:"patch,required" maxlen:"8"`
+	Name   string   `json:"name"   db:"name"   quarry:"patch" required:"create,replace" maxlen:"8"`
 	Status string   `json:"status" db:"status" quarry:"patch" enum:"open,closed"`
 	Rank   int32    `json:"rank"   db:"rank"   quarry:"patch" min:"0" max:"9"`
 	Note   *string  `json:"note"   db:"note"   quarry:"patch"`
