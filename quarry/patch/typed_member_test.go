@@ -31,6 +31,8 @@ type memberProfile struct {
 	Office *memberAddress    `json:"office,omitempty"`
 	Nested memberAddress     `json:"nested"`
 	Labels map[string]string `json:"labels"`
+	Meta   map[string]string `json:"meta,omitempty"`
+	Tags   []string          `json:"tags,omitempty"`
 	Pair   [2]string         `json:"pair"`
 	Any    any               `json:"any"`
 	Own    documentOwn       `json:"own"`
@@ -131,6 +133,46 @@ func TestParse_RefusesAMemberItsTypeWritesByNoValue(t *testing.T) {
 				require.Len(t, findings, 1)
 				assert.Equal(t, tt.member, findings[0].Member)
 				assert.Equal(t, patch.ECodePatchValueInvalid.String(), findings[0].Err.Code)
+				require.EqualError(t, refused, findings[0].Err.Error())
+			})
+		}
+	}
+}
+
+// A remove below a typed document whose document the type writes by no
+// value is refused, and under WithFindings is a finding with the path of
+// the member at fault: a struct member the type writes again, and a
+// fixed-size array's element, its finding the array's. A remove that
+// leaves a document the type writes is neither, an entry of a map or a list
+// the type leaves out when it is empty among them: the update drops the
+// member where the remove empties it.
+func TestParse_RefusesARemoveItsTypeWritesByNoValue(t *testing.T) {
+	tests := []struct{ name, operation, member string }{
+		{"a member the type writes again", `{"op":"remove","path":"/profile/name"}`, "/profile/name"},
+		{"an element of a fixed-size array", `{"op":"remove","path":"/profile/pair/0"}`, "/profile/pair"},
+		{"a member of an entry", `{"op":"remove","path":"/sites/hq/zip"}`, "/sites/hq/zip"},
+		{"a key of a map the type leaves out when empty", `{"op":"remove","path":"/profile/meta/k"}`, ""},
+		{"an element of a list the type leaves out when empty", `{"op":"remove","path":"/profile/tags/0"}`, ""},
+		{"a key of a map the type writes when empty", `{"op":"remove","path":"/profile/labels/k"}`, ""},
+		{"a member the type leaves out when empty", `{"op":"remove","path":"/profile/meta"}`, ""},
+		{"a map's entry", `{"op":"remove","path":"/sites/hq"}`, ""},
+	}
+	for column, schema := range memberSchemas(t) {
+		for _, tt := range tests {
+			t.Run(tt.name+", a column "+column, func(t *testing.T) {
+				body := []byte(`[` + tt.operation + `]`)
+				_, refused := patch.NewParser(schema, nil).Parse(body)
+				parsed, err := patch.NewParser(schema, nil, patch.WithFindings()).Parse(body)
+				require.NoError(t, err)
+				findings := parsed.Findings()
+				if tt.member == "" {
+					require.NoError(t, refused)
+					assert.Empty(t, findings)
+					return
+				}
+				require.Error(t, refused)
+				require.Len(t, findings, 1)
+				assert.Equal(t, tt.member, findings[0].Member)
 				require.EqualError(t, refused, findings[0].Err.Error())
 			})
 		}

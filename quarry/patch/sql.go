@@ -704,6 +704,21 @@ func (b *setBuilder) mergeOrWhole(ch *columnChange, merged columnWrite) (columnW
 	return mergeOrWhole, nil
 }
 
+// dropEmpty is doc, the document ch's merge or member writes build, without
+// each member ch may leave empty (columnChange.drops) that it does
+// (sqlwrite.Dialect.DropEmptyMember).
+func (b *setBuilder) dropEmpty(ch *columnChange, doc string) (string, error) {
+	for _, member := range ch.drops {
+		var err error
+		doc, err = b.dialect.DropEmptyMember(doc, member, b.bind)
+		if err != nil {
+			err = dialectError("document", fieldPath(ch.ops[0]), err)
+			return "", err
+		}
+	}
+	return doc, nil
+}
+
 // columnWrite is what one column's operations fold to: the expression of
 // its new value, which the SET clause assigns (a document or array written
 // in place through sqlwrite.Dialect.AssignedDocument), and what the change
@@ -730,6 +745,10 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 		expr, err := b.dialect.MergePatch(col, ch.merge, b.bind)
 		if err != nil {
 			err = dialectError(string(op.Op), op.Path, err)
+			return columnWrite{}, err
+		}
+		expr, err = b.dropEmpty(ch, expr)
+		if err != nil {
 			return columnWrite{}, err
 		}
 		merged := columnWrite{expr: expr, members: true}
@@ -771,6 +790,10 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 				err = dialectError(string(e.op.Op), e.op.Path, err)
 				return columnWrite{}, err
 			}
+		}
+		doc, err = b.dropEmpty(ch, doc)
+		if err != nil {
+			return columnWrite{}, err
 		}
 		members := columnWrite{expr: doc, members: true}
 		return members, nil

@@ -52,6 +52,8 @@ type RowWrite struct {
 //     non-object one as {};
 //   - appends onto the stored array, a NULL one as [];
 //   - member writes over the stored document, in patch order;
+//   - after a merge or the member writes, a map or a list they leave empty
+//     that the document's type leaves out when empty, dropped;
 //   - each stamp as its canonical timestamp text (core.FormatTimestamp), a
 //     monotonic one (WithMonotonicTimestamp) at the later of its time and
 //     the stored stamp plus its step, and each counter one more than it
@@ -250,7 +252,11 @@ func (ch *columnChange) apply(r *storedRow) (any, error) {
 			err = fmt.Errorf("%s for %s: %w", ch.ops[0].Op, ch.ops[0].Path, err)
 			return nil, err
 		}
-		text, err := documentText(jsonmerge.Apply(doc, patch))
+		// The merge rebuilds every object on the way to a member it may
+		// empty, so dropping one changes neither the row nor the patch.
+		merged := jsonmerge.Apply(doc, patch)
+		dropEmptied(merged, ch.drops)
+		text, err := documentText(merged)
 		return text, err
 	case changeAppend:
 		appendTo, err := ch.appendTo(r)
@@ -278,6 +284,7 @@ func (ch *columnChange) apply(r *storedRow) (any, error) {
 				return nil, needErr
 			}
 		}
+		dropEmptied(doc, ch.drops)
 		text, documentTextErr := documentText(doc)
 		return text, documentTextErr
 	}

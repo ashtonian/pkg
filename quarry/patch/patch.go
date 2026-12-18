@@ -352,6 +352,9 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position, operation writeO
 		fromSchema = from
 	}
 	parsed := &PatchOperation{Op: op, Path: raw.Path, From: raw.From, Value: value, Schema: pathSchema, fromSchema: fromSchema, array: array, element: element}
+	if op == PatchOpRemove && checker.member != nil {
+		parsed.emptiable = checker.member.emptiable()
+	}
 	return parsed, findings, nil
 }
 

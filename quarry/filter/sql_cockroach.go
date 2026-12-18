@@ -1034,6 +1034,13 @@ func (CockroachDialect) IsObject(doc string, member []string, bind func(any) str
 	return isObject, err
 }
 
+// DropEmptyMember is PostgresDialect.DropEmptyMember: CockroachDB reads the
+// same SQL.
+func (CockroachDialect) DropEmptyMember(doc string, member []string, bind func(any) string) (string, error) {
+	dropped, err := pgDropEmptyMember(doc, member, bind)
+	return dropped, err
+}
+
 // RelationRows is PostgresDialect.RelationRows: CockroachDB reads the same SQL.
 func (d CockroachDialect) RelationRows(rel *core.RelationSchema, owners, values []core.Key, tenant *core.PairTenant, bind func(any) string) (core.PairRows, error) {
 	relationRows, err := pgRelationRows(d, rel, owners, values, tenant, bind)

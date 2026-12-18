@@ -207,6 +207,12 @@ type columnChange struct {
 	appends []*PatchOperation
 	// edits are changeMembers' member writes, in patch order.
 	edits []memberEdit
+	// drops are the maps and lists, each by its members' names below the
+	// field, that a merge or the member writes may leave empty and the
+	// document's type leaves out when they are empty
+	// (PatchOperation.emptiable): the update drops each one it leaves empty,
+	// after the merge or the last member write.
+	drops [][]string
 }
 
 // memberEdit is one add, replace or remove of a member of a stored
@@ -366,7 +372,7 @@ func (f *folder) column(col string, ops []*PatchOperation) (*columnChange, error
 			err = dialectError(string(ops[0].Op), ops[0].Path, err)
 			return nil, err
 		}
-		merged := &columnChange{column: col, kind: changeMerge, ops: ops, t: t, merge: obj}
+		merged := &columnChange{column: col, kind: changeMerge, ops: ops, t: t, merge: obj, drops: ops[0].emptiable}
 		merged.mergeDocument = sync.OnceValues(func() (any, error) {
 			v, err := documentOf(obj)
 			return v, err
@@ -524,6 +530,11 @@ type documentFold struct {
 	// overwritten marks an operation a later whole-field write replaces:
 	// RFC 6902 still requires its precondition, but it writes nothing.
 	overwritten bool
+	// drops are what the member operations since the last whole-field write
+	// may leave empty (columnChange.drops), each once, and dropping holds
+	// each one's pointer.
+	drops    [][]string
+	dropping map[string]bool
 }
 
 // A memberFact is what earlier operations made of one member of the stored
@@ -539,7 +550,7 @@ type memberFact struct {
 // operation's path declares it; otherwise its members are written over the
 // stored document.
 func (f *folder) document(col string, ops []*PatchOperation) (*columnChange, error) {
-	d := &documentFold{f: f, col: col, facts: map[string]memberFact{}}
+	d := &documentFold{f: f, col: col, facts: map[string]memberFact{}, dropping: map[string]bool{}}
 	whole := -1
 	for i, op := range ops {
 		tokens := memberTokens(op)
@@ -555,8 +566,11 @@ func (f *folder) document(col string, ops []*PatchOperation) (*columnChange, err
 		}
 	}
 	if !d.known {
-		members := &columnChange{column: col, kind: changeMembers, ops: ops, edits: d.edits}
+		members := &columnChange{column: col, kind: changeMembers, ops: ops, edits: d.edits, drops: d.drops}
 		return members, nil
+	}
+	if d.folded {
+		dropEmptied(d.doc, d.drops)
 	}
 	value := d.doc
 	if !d.folded {
@@ -583,6 +597,8 @@ func (d *documentFold) apply(op *PatchOperation) error {
 		}
 		d.known, d.doc, d.base, d.folded = true, doc, op, false
 		clear(d.facts)
+		d.drops = nil
+		clear(d.dropping)
 		return nil
 	}
 	if op.Op != PatchOpAdd && op.Op != PatchOpReplace && op.Op != PatchOpRemove {
@@ -598,6 +614,7 @@ func (d *documentFold) apply(op *PatchOperation) error {
 			return err
 		}
 	}
+	d.drop(op)
 	if d.known {
 		doc, ok := applyMember(d.doc, op.Op, member, value)
 		if !ok {
@@ -620,6 +637,19 @@ func (d *documentFold) apply(op *PatchOperation) error {
 	}
 	d.record(op.Op, member, value)
 	return nil
+}
+
+// drop keeps what op may leave empty (PatchOperation.emptiable) among the
+// members the column's update drops once they are empty.
+func (d *documentFold) drop(op *PatchOperation) {
+	for _, member := range op.emptiable {
+		pointer := core.FormatPointer(member...)
+		if d.dropping[pointer] {
+			continue
+		}
+		d.dropping[pointer] = true
+		d.drops = append(d.drops, member)
+	}
 }
 
 // need is the precondition op, a member operation, has of the document.

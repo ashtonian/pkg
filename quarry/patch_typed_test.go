@@ -852,7 +852,10 @@ func TestTypedDocumentMergeHonorsJSONStringTag(t *testing.T) {
 	}
 }
 
-func TestTypedDocumentMergeRejectsPotentiallyOmittedMap(t *testing.T) {
+// A merge that deletes the last key of a map the type leaves out when it is
+// empty drops the map, as a stored row reads back without it, and one that
+// adds a key keeps it.
+func TestTypedDocumentMergeDropsAMapItEmpties(t *testing.T) {
 	type document struct {
 		Labels map[string]string `json:"labels,omitempty"`
 	}
@@ -864,9 +867,16 @@ func TestTypedDocumentMergeRejectsPotentiallyOmittedMap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, parseErr := p.ParseMergePatch([]byte(`{"doc":{"labels":{"a":null}}}`))
-	if parseErr == nil {
-		t.Fatal("accepted merge that can empty and omit the labels map")
+	emptied, err := p.ParseMergePatch([]byte(`{"doc":{"labels":{"a":null}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dropped, err := p.ApplyValidatedPatch(emptied, row{Doc: document{Labels: map[string]string{"a": "old"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dropped.Doc.Labels != nil {
+		t.Fatalf("got %#v, want no labels", dropped)
 	}
 	parsed, err := p.ParseMergePatch([]byte(`{"doc":{"labels":{"a":null,"b":"new"}}}`))
 	if err != nil {

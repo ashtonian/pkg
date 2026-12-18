@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
@@ -259,6 +260,62 @@ func applyMember(doc any, op PatchOp, member []string, value any) (any, bool) {
 		obj[key] = value
 	}
 	return doc, true
+}
+
+// dropEmptied deletes from doc, a document as encoding/json decodes one,
+// each of the members emptiable names (PatchOperation.emptiable) that holds
+// an empty object or an empty array: its type leaves it out. It changes doc
+// in place, so doc is the caller's own along those members' paths. A path
+// reads through objects, and through arrays by index, as ApplyValidatedPatch
+// reaches a member within a list's element.
+func dropEmptied(doc any, emptiable [][]string) {
+	for _, member := range emptiable {
+		last := len(member) - 1
+		parent := doc
+		for _, token := range member[:last] {
+			parent = documentElement(parent, token)
+		}
+		object, ok := parent.(map[string]any)
+		if !ok {
+			continue
+		}
+		key := member[last]
+		if emptyDocument(object[key]) {
+			delete(object, key)
+		}
+	}
+}
+
+// documentElement is token of v, an object's member or an array's element
+// by index, nil where v holds none.
+func documentElement(v any, token string) any {
+	switch node := v.(type) {
+	case map[string]any:
+		element := node[token]
+		return element
+	case []any:
+		i, err := strconv.Atoi(token)
+		if err != nil || i < 0 || i >= len(node) {
+			return nil
+		}
+		element := node[i]
+		return element
+	}
+	return nil
+}
+
+// emptyDocument reports whether v, a decoded document, is an empty object
+// or an empty array.
+func emptyDocument(v any) bool {
+	switch node := v.(type) {
+	case map[string]any:
+		empty := len(node) == 0
+		return empty
+	case []any:
+		empty := len(node) == 0
+		return empty
+	}
+	return false
 }
 
 // documentMember is the member of v that tokens name, through objects only.

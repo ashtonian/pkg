@@ -225,7 +225,6 @@ func TestWithFindings_KeepsTheMembersADocumentIsLeftWithout(t *testing.T) {
 			map[string]any{"seats": map[string]any{"1": map[string]any{"city": "Oslo"}}}},
 		{"empty members the type leaves out", `{"profile":{"limit":0,"quota":"0","labels":{}}}`, []string{"/profile/labels", "/profile/limit", "/profile/quota"},
 			map[string]any{"limit": json.Number("0"), "quota": "0", "labels": map[string]any{}}},
-		{"a map the merge may empty", `{"profile":{"labels":{"a":null}}}`, []string{"/profile/labels"}, map[string]any{"labels": map[string]any{"a": nil}}},
 	}
 	declared := core.WithColumnTypes(map[string]core.SQLType{"profile": core.SQLJSONB, "home": core.SQLJSONB, "sites": core.SQLJSONB})
 	for column, schema := range map[string]*patch.PatchSchema{"of its Go type": documentSchema(t), "declared jsonb": documentSchema(t, declared)} {

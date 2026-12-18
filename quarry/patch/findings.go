@@ -34,9 +34,9 @@ type Finding struct {
 	// Member is the path of a member of a typed document that the patch could
 	// leave as the document's type never writes it: missing, where the type
 	// always writes it, or empty, where the type leaves it out (omitempty,
-	// omitzero). For a JSON Patch it is Path itself, or the map or list
-	// holding it where a remove of one of its entries may leave it empty or a
-	// fixed-size array would change length; for a merge a path below Path.
+	// omitzero). For a JSON Patch it is Path itself, or the fixed-size array
+	// holding it where the operation would change the array's length; for a
+	// merge a path below Path.
 	// It is empty for any other finding. It is found without the stored row,
 	// which may hold the rest of the document. No judgment can accept it:
 	// what the store would hold is not what the type writes.

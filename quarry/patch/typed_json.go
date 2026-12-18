@@ -42,9 +42,8 @@ type memberError struct {
 	// below is the member's JSON Pointer below the operation's path, empty
 	// for the member the operation names.
 	below string
-	// container marks the object or array holding the member the
-	// operation names instead: a remove of one of its entries may leave it
-	// empty.
+	// container marks the fixed-size array holding the member the
+	// operation names instead, whose length the operation would change.
 	container bool
 	reason    string
 }
@@ -354,12 +353,8 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 			// including json:",string". Objects need partial-merge validation;
 			// arrays replace whole but still need exact fixed-array lengths.
 			n := encoded[name]
-			nested, object := value.(map[string]any)
+			_, object := value.(map[string]any)
 			if object {
-				matched := fieldOmits(field) && mergeMayOmitMap(field.Type(), nested)
-				if matched {
-					members = append(members, newMemberError(name, "JSON member %q may become empty and omitted; use JSON Patch replace", name))
-				}
 				var below []*memberError
 				n, below, err = normalizeMergeMember(field.Type(), value, present && !fieldOmits(field), declared)
 				members = append(members, membersOf(name, name, below)...)
@@ -665,14 +660,18 @@ func normalizeDeclaredJSON(t reflect.Type, value any) (any, error) {
 // operation below the field names (typedMemberAt): member name of
 // parent, a struct, a map or a list, of type t. field is the struct field
 // it is, which tags how encoding/json writes it, nil in a map or a list.
-// declared marks a field declared JSON, which a whole write writes as
-// normalizeDeclaredJSON does.
+// holder is the struct field whose value parent is, nil where parent is
+// the field's own value or an entry of a map or a list, and holderPath its
+// members' names below the field. declared marks a field declared JSON,
+// which a whole write writes as normalizeDeclaredJSON does.
 type typedMember struct {
-	parent   reflect.Type
-	name     string
-	t        reflect.Type
-	field    *core.Field
-	declared bool
+	parent     reflect.Type
+	name       string
+	t          reflect.Type
+	field      *core.Field
+	holder     *core.Field
+	holderPath []string
+	declared   bool
 }
 
 // typedMemberAt is the member path names below a field whose Go type
@@ -696,6 +695,8 @@ func typedMemberAt(schema *PatchSchema, path string) (*typedMember, error) {
 		return nil, nil
 	}
 	t := column.GoType
+	var holder *core.Field
+	var holderPath []string
 	for i, token := range tokens[1:] {
 		for t != nil && t.Kind() == reflect.Pointer {
 			t = t.Elem()
@@ -730,9 +731,10 @@ func typedMemberAt(schema *PatchSchema, path string) (*typedMember, error) {
 		}
 		last := i == len(tokens)-2
 		if last {
-			member := &typedMember{parent: parent, name: token, t: t, field: field, declared: column.SQLType.IsJSON()}
+			member := &typedMember{parent: parent, name: token, t: t, field: field, holder: holder, holderPath: holderPath, declared: column.SQLType.IsJSON()}
 			return member, nil
 		}
+		holder, holderPath = field, slices.Clip(tokens[1:i+2])
 	}
 	return nil, nil
 }
@@ -836,13 +838,32 @@ func (m *typedMember) options() string {
 
 // removal is the memberError of a remove of m that leaves a document m's
 // type writes by no value, nil for one that leaves one it writes: the
-// remove of a struct member the type writes again (rewritesRemovedMember).
+// remove of a struct member the type writes again (rewritesRemovedMember),
+// and of a fixed-size array's element. A remove that empties a map or a
+// list the type leaves out when it is empty leaves a document it writes,
+// since the update drops the member (emptiable).
 func (m *typedMember) removal() *memberError {
-	if m.field != nil && rewritesRemovedMember(m.field) {
+	parentKind := m.parent.Kind()
+	switch {
+	case m.field != nil && rewritesRemovedMember(m.field):
 		removed := &memberError{reason: fmt.Sprintf("removing member %q: %s writes it again as its zero value; replace it instead", m.name, gowalker.TypeText(m.parent))}
 		return removed
+	case parentKind == reflect.Array:
+		resized := m.resized()
+		return resized
 	}
 	return nil
+}
+
+// emptiable is what a remove of m may leave empty of the members a type
+// leaves out when they are empty (PatchOperation.emptiable): m's parent,
+// where m is an entry of a map or a list its holder omits when empty.
+func (m *typedMember) emptiable() [][]string {
+	if m.holder == nil || !omitsEmpty(m.holder) {
+		return nil
+	}
+	emptiable := [][]string{m.holderPath}
+	return emptiable
 }
 
 // resized is the memberError of an operation that changes how many elements
@@ -850,6 +871,24 @@ func (m *typedMember) removal() *memberError {
 func (m *typedMember) resized() *memberError {
 	failure := &memberError{container: true, reason: fmt.Sprintf("%s holds exactly %d elements; replace the array whole instead", gowalker.TypeText(m.parent), m.parent.Len())}
 	return failure
+}
+
+// omitsEmpty reports whether encoding/json leaves struct member f out once
+// it is an empty map or list (omitempty).
+func omitsEmpty(f *core.Field) bool {
+	t := f.Type()
+	var empty reflect.Value
+	kind := t.Kind()
+	switch kind {
+	case reflect.Map:
+		empty = reflect.MakeMap(t)
+	case reflect.Slice:
+		empty = reflect.MakeSlice(t, 0, 0)
+	default:
+		return false
+	}
+	omits := jsonFieldOmitted(f, empty)
+	return omits
 }
 
 // slotName names token, a member of parent, in a message: a struct's member,
@@ -1241,9 +1280,48 @@ func fieldOmits(f *core.Field) bool {
 	return ok
 }
 
-// A merge containing only removals can empty an existing map. SQL preserves
-// that empty object, but an omission-sensitive Go field may disappear on encode.
-// A non-null member guarantees at least one key survives regardless of old data.
+// mergeEmptiable is what merge, the normalized object of a merge patch into
+// a document of type t, may leave empty of the maps t leaves out when they
+// are empty (PatchOperation.emptiable), each by its members' names below
+// the document, prefixed by at: a struct member omitted when empty whose
+// merge deletes keys and sets none (mergeMayOmitMap), at any depth.
+func mergeEmptiable(t reflect.Type, merge map[string]any, at []string) [][]string {
+	t = derefType(t)
+	if t == nil || untypedDocument(t) || core.CustomJSON(t) {
+		return nil
+	}
+	var emptiable [][]string
+	for _, name := range slices.Sorted(maps.Keys(merge)) {
+		nested, object := merge[name].(map[string]any)
+		if !object {
+			continue
+		}
+		path := append(slices.Clip(at), name)
+		var member reflect.Type
+		kind := t.Kind()
+		switch kind {
+		case reflect.Map:
+			member = t.Elem()
+		case reflect.Struct:
+			field := jsonMember(t, name)
+			if field == nil {
+				continue
+			}
+			member = field.Type()
+			if omitsEmpty(field) && mergeMayOmitMap(member, nested) {
+				emptiable = append(emptiable, path)
+			}
+		default:
+			continue
+		}
+		emptiable = append(emptiable, mergeEmptiable(member, nested, path)...)
+	}
+	return emptiable
+}
+
+// mergeMayOmitMap reports whether obj, merged into a map of type t, may
+// leave it empty: it deletes keys and sets none, so the map keeps only the
+// keys the row holds beside them. One it sets guarantees a key remains.
 func mergeMayOmitMap(t reflect.Type, obj map[string]any) bool {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()

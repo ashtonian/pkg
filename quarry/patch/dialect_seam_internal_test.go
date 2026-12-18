@@ -130,6 +130,11 @@ func (providerDialect) IsObject(doc string, member []string, bind func(any) stri
 	return isObject, nil
 }
 
+func (providerDialect) DropEmptyMember(doc string, member []string, bind func(any) string) (string, error) {
+	dropped := "dropped(" + doc + ", " + bind(strings.Join(member, ".")) + ")"
+	return dropped, nil
+}
+
 func (providerDialect) KeyIn(_, alias string, columns []string, _ []core.TypeInfo, keys []core.Key, member bool, bind func(any) string) (string, error) {
 	in := "in"
 	if !member {
@@ -161,17 +166,25 @@ func (providerDialect) RelationPairRows(_ *core.RelationSchema, pairs []core.Key
 	return rows, nil
 }
 
-// seamSchema declares a json column raw, a native array tags, and a
-// document doc whose members a patch writes at any depth.
+// seamProfile leaves its labels out when they are empty.
+type seamProfile struct {
+	Labels map[string]string `json:"labels,omitempty"`
+}
+
+// seamSchema declares a json column raw, a native array tags, a document
+// doc whose members a patch writes at any depth, and prof, a seamProfile
+// whose members a patch writes.
 func seamSchema(t *testing.T) *PatchSchema {
 	t.Helper()
 	ops := []PatchOp{PatchOpAdd, PatchOpReplace, PatchOpRemove}
 	s, err := NewPatchSchema("things", map[string]*PathSchema{
-		"/raw":    {AllowedOps: ops, DataType: core.FieldTypeJSON, SQLType: core.SQLJSON, SQLColumn: "raw"},
-		"/amount": {AllowedOps: ops, DataType: core.FieldTypeDecimal, SQLColumn: "amount"},
-		"/tags":   {AllowedOps: append(slices.Clone(ops), PatchOpArrayAppend), DataType: core.FieldTypeArray, SQLColumn: "tags", GoType: reflect.TypeFor[[]string]()},
-		"/doc":    {AllowedOps: ops, DataType: core.FieldTypeJSON, SQLType: core.SQLJSONB, SQLColumn: "doc"},
-		"/doc/**": {AllowedOps: ops, DataType: core.FieldTypeAny, SQLColumn: "doc"},
+		"/raw":     {AllowedOps: ops, DataType: core.FieldTypeJSON, SQLType: core.SQLJSON, SQLColumn: "raw"},
+		"/amount":  {AllowedOps: ops, DataType: core.FieldTypeDecimal, SQLColumn: "amount"},
+		"/tags":    {AllowedOps: append(slices.Clone(ops), PatchOpArrayAppend), DataType: core.FieldTypeArray, SQLColumn: "tags", GoType: reflect.TypeFor[[]string]()},
+		"/doc":     {AllowedOps: ops, DataType: core.FieldTypeJSON, SQLType: core.SQLJSONB, SQLColumn: "doc"},
+		"/doc/**":  {AllowedOps: ops, DataType: core.FieldTypeAny, SQLColumn: "doc"},
+		"/prof":    {AllowedOps: ops, DataType: core.FieldTypeJSON, SQLType: core.SQLJSONB, SQLColumn: "prof", GoType: reflect.TypeFor[seamProfile]()},
+		"/prof/**": {AllowedOps: ops, DataType: core.FieldTypeAny, SQLColumn: "prof"},
 	})
 	require.NoError(t, err)
 	return s
@@ -213,6 +226,11 @@ func TestBuildPatchSQL_WritesThroughTheDialect(t *testing.T) {
 			pre:     `(has(doc("doc"), ?4) AND has(doc("doc"), ?5))`,
 			changed: `(doc_changed("doc", remove(set(doc("doc"), ?1, ?2), ?3)))`,
 			args:    []any{"a", "2", "b", "a", "b"}},
+		{name: "an entry removed of a map the type leaves out when empty", body: `[{"op":"remove","path":"/prof/labels/a"}]`,
+			set:     `"prof" = stored(things.prof, dropped(remove(doc("prof"), ?1), ?2), json)`,
+			pre:     `(has(doc("prof"), ?3))`,
+			changed: `(doc_changed("prof", dropped(remove(doc("prof"), ?1), ?2)))`,
+			args:    []any{"labels.a", "labels", "labels.a"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var parsed *ParsedPatch

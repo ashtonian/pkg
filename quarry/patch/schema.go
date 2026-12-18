@@ -482,6 +482,14 @@ type PatchOperation struct {
 	// stores where the column holds no object to merge into, such as NULL.
 	// nil for any other operation.
 	mergedWhole any
+	// emptiable are the maps and lists of the field's typed document, each
+	// by its members' names below the field, that the operation may leave
+	// empty and the document's type leaves out when they are empty: the
+	// parent of an entry a remove takes out, and a map whose merge only
+	// deletes keys. An update drops each one it leaves empty, after the
+	// field's last operation, so the document is one its type writes
+	// (dropEmptied).
+	emptiable [][]string
 }
 
 // appends reports whether op appends one element to a native array: an

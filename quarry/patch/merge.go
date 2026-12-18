@@ -137,6 +137,10 @@ func validateMergeMember(schema *PatchSchema, checker valueChecker, key string, 
 	}
 	findings := findingsOf(failures, index, op, path, named)
 	mergeMember := &PatchOperation{Op: op, Path: path, Value: value, Schema: pathSchema, Merge: merges}
+	merged, object := value.(map[string]any)
+	if merges && object && pathSchema.GoType != nil {
+		mergeMember.emptiable = mergeEmptiable(pathSchema.GoType, merged, nil)
+	}
 	if merges && mergeWritesWhole(pathSchema) {
 		mergeMember.mergedWhole, err = mergedWhole(pathSchema, value)
 		if err != nil {

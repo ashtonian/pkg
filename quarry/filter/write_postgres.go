@@ -379,6 +379,21 @@ func pgIsObject(doc string, member []string, bind func(any) string) (string, err
 	return isObject, nil
 }
 
+// DropEmptyMember names doc once in a scalar subquery, as pgMerge names a
+// level's target, and compares the member with jsonb's empty object and
+// array.
+func (PostgresDialect) DropEmptyMember(doc string, member []string, bind func(any) string) (string, error) {
+	dropped, err := pgDropEmptyMember(doc, member, bind)
+	return dropped, err
+}
+
+func pgDropEmptyMember(doc string, member []string, bind func(any) string) (string, error) {
+	path := pgMemberPath(member, bind)
+	dropped := "(SELECT CASE WHEN _emptied.doc #> " + path + " IN ('{}'::jsonb, '[]'::jsonb) THEN _emptied.doc #- " + path +
+		" ELSE _emptied.doc END FROM (SELECT " + doc + " AS doc) AS _emptied)"
+	return dropped, nil
+}
+
 // pgMemberPath binds member as the text[] path #>, #- and jsonb_set take.
 // No token holds U+0000, which a text element cannot: patch refuses one
 // where it parses the path.

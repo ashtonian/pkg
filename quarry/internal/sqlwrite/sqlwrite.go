@@ -124,6 +124,12 @@ type Dialect interface {
 	// IsObject is true of a row whose doc's member, or doc itself when
 	// member is empty, is an object, and never NULL.
 	IsObject(doc string, member []string, bind func(any) string) (string, error)
+	// DropEmptyMember is doc without member where member is an empty
+	// object or an empty array, and doc otherwise: a map or a list a patch
+	// may leave empty that its document's type leaves out when it is empty.
+	// It reads doc once, however long the merge or the member writes that
+	// built it.
+	DropEmptyMember(doc string, member []string, bind func(any) string) (string, error)
 
 	// MonotonicStamp is the expression that stamps column, a timestamp
 	// column's quoted name, with the later of bound, the stamp's time as

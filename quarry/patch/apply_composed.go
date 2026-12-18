@@ -293,6 +293,7 @@ func (ch *columnChange) applyDocument(doc any) (any, error) {
 			return nil, err
 		}
 		merged := jsonmerge.Apply(doc, merge)
+		dropEmptied(merged, ch.drops)
 		return merged, nil
 	case changeAppend:
 		elems, array := doc.([]any)
@@ -315,6 +316,7 @@ func (ch *columnChange) applyDocument(doc any) (any, error) {
 			}
 			writeMember(doc, e.op.Op, e.member, value)
 		}
+		dropEmptied(doc, ch.drops)
 	}
 	return doc, nil
 }

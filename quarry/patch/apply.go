@@ -827,6 +827,20 @@ func (a *applier) applyDocument(parsed *ParsedPatch, target reflect.Value) error
 			i = j
 		}
 	}
+	// What the patch leaves empty of the maps and lists a type leaves out
+	// when they are empty is dropped after its last operation, as the
+	// composed update drops it.
+	for _, op := range ops {
+		if len(op.emptiable) == 0 {
+			continue
+		}
+		tokens, pointerErr := core.ParsePointer(op.Path)
+		if pointerErr != nil {
+			err = fmt.Errorf("patch: path %q: %w", op.Path, pointerErr)
+			return err
+		}
+		dropEmptied(doc[tokens[0]], op.emptiable)
+	}
 
 	storage := make(map[string]core.SQLType)
 	var names []string

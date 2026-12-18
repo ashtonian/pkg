@@ -209,6 +209,7 @@ func sqlCases() []sqlCase {
 		{name: "TypedWrites_TakeNullsTheTypeHoldsNoneAsNoValue", covers: []Capability{Creates, CreateBatches, Upserts, Replaces}, run: typedWritesTakeNullsTheTypeHoldsNoneAsNoValue},
 		{name: "TypedWrites_RefuseNullForANonNullableDocument", covers: []Capability{Creates, Replaces, MergePatch}, run: typedWritesRefuseNullForANonNullableDocument},
 		{name: "TypedMembers_WriteTheMemberWhole", covers: []Capability{DocumentMembers, Findings}, run: typedMembersWriteTheMemberWhole},
+		{name: "TypedMembers_DropAMemberARemoveEmpties", covers: []Capability{DocumentMembers, MergePatch, Findings}, run: typedMembersDropAMemberARemoveEmpties},
 		{name: "Valuers_StoreTheirOwnText", run: valuersStoreTheirOwnText},
 		{name: "Valuers_ListsStoreTheirOwnText", covers: []Capability{Creates, MergePatch, Batches, Upserts}, run: listValuersStoreTheirOwnText},
 		{name: "Valuers_ListsLeaveElementsToTheColumn", run: listValuersLeaveElementsToTheColumn},
@@ -344,6 +345,7 @@ func sqlCases() []sqlCase {
 		{name: "QuoteLiteral_ReadsAsItself", run: quoteLiteralReadsAsItself},
 
 		{name: "ChangedCondition_StaysInTheTenant", run: changedConditionStaysInTheTenant},
+		{name: "DropEmptyMember_DropsOnlyAnEmptyMember", run: dropEmptyMemberDropsOnlyAnEmptyMember},
 
 		{name: "PatternLength_AtTheBound", covers: []Capability{filterOn(core.FieldTypeString), Search}, run: patternLengthAtTheBound},
 		{name: "PatternLength_AtTheConfiguredMaximum", only: []Kind{SQLite}, run: patternLengthAtTheConfiguredMaximum},
