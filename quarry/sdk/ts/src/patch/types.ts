@@ -116,7 +116,10 @@ export interface ValueSchema {
    */
   minimum?: string;
   maximum?: string;
-  /** The fewest and most elements of an array path. */
+  /**
+   * The fewest and most elements of a list path: an array path, or a
+   * document path that holds a list, such as a column of structs.
+   */
   min_items?: number;
   max_items?: number;
   /** An array path's element type. */

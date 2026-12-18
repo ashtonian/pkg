@@ -19,7 +19,8 @@ import type { PatchOp, PatchSchema, ValueSchema } from "./types.js";
  * of the path's type — numbers integral and within the path's Go kind,
  * strings in its enum, values within its bounds, arrays of its element type
  * within its element counts (each element in the enum and bounds), a
- * relation's membership a list of keys of its element type, or of arrays of
+ * document's list within the counts its path states (a column of structs),
+ * a relation's membership a list of keys of its element type, or of arrays of
  * a value per key column for a target key of several, none null (a null
  * membership is the clear) —
  * and the operation count within the maximum, counting each
@@ -87,9 +88,9 @@ export function nullRefusal(field: string, value: unknown, path: ValueSchema): S
 /**
  * The failures of a value other than null for a field of the value schema
  * `path`, as the parser judges a patch's or a body's member: its type, enum
- * and bounds, an array's element type and counts, a relation's keys and
- * how many of them (`maxRelationValues`, 0 for no bound). Empty when it
- * passes.
+ * and bounds, an array's element type and counts, a document's list's
+ * counts, a relation's keys and how many of them (`maxRelationValues`, 0
+ * for no bound). Empty when it passes.
  */
 export function validateValue(field: string, value: unknown, path: ValueSchema, maxRelationValues: number): SchemaValidationError[] {
   if (path.relation) return validateMembership(field, value, path, maxRelationValues);
@@ -102,21 +103,33 @@ export function validateValue(field: string, value: unknown, path: ValueSchema, 
       return [new SchemaValidationError(field, Code.PatchValueInvalid, `Field "${field}" expects ${elementType} elements`)];
     }
     const failures = elementType ? value.flatMap(el => checkValueTags(field, el, elementType, path)) : [];
-    if (path.min_items !== undefined && value.length < path.min_items) {
-      failures.push(new SchemaValidationError(field, Code.PatchValueInvalid, `Field "${field}" must hold at least ${String(path.min_items)} elements, got ${String(value.length)}`,
-        { constraint: "minitems", limit: String(path.min_items) }));
-    }
-    if (path.max_items !== undefined && value.length > path.max_items) {
-      failures.push(new SchemaValidationError(field, Code.PatchValueInvalid, `Field "${field}" must hold at most ${String(path.max_items)} elements, got ${String(value.length)}`,
-        { constraint: "maxitems", limit: String(path.max_items) }));
-    }
+    failures.push(...itemCountFailures(field, value, path));
     return failures;
   }
   if (path.wire === "string") return validateQuotedValue(field, value, path);
   if (!scalarOK(value, path.data_type, path.number_kind)) {
     return [new SchemaValidationError(field, Code.PatchValueInvalid, `Field "${field}" expects ${path.data_type}, got ${typeof value}`)];
   }
-  return checkValueTags(field, value, path.data_type, path);
+  const failures = checkValueTags(field, value, path.data_type, path);
+  // A document's list (a column of structs) is counted as an array is; a
+  // value of another shape is the server's to judge.
+  if (Array.isArray(value)) failures.push(...itemCountFailures(field, value, path));
+  return failures;
+}
+
+// itemCountFailures are the counts a list breaks, its path's min_items and
+// max_items.
+function itemCountFailures(field: string, value: unknown[], path: ValueSchema): SchemaValidationError[] {
+  const failures: SchemaValidationError[] = [];
+  if (path.min_items !== undefined && value.length < path.min_items) {
+    failures.push(new SchemaValidationError(field, Code.PatchValueInvalid, `Field "${field}" must hold at least ${String(path.min_items)} elements, got ${String(value.length)}`,
+      { constraint: "minitems", limit: String(path.min_items) }));
+  }
+  if (path.max_items !== undefined && value.length > path.max_items) {
+    failures.push(new SchemaValidationError(field, Code.PatchValueInvalid, `Field "${field}" must hold at most ${String(path.max_items)} elements, got ${String(value.length)}`,
+      { constraint: "maxitems", limit: String(path.max_items) }));
+  }
+  return failures;
 }
 
 // validateMembership checks a relation's value as the parser does: a list of
