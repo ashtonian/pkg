@@ -203,13 +203,15 @@ func (p *Parser) validateOps(ops []RawPatchOp, operation writeOperation) (*Parse
 	}
 
 	var failures operationErrors
+	written := wholeWrites{}
 	for i, raw := range ops {
 		at := position{index: i, indexed: operation.counted()}
-		parsed, findings, err := p.validateOperation(raw, at, operation)
+		parsed, findings, err := p.validateOperation(raw, at, operation, written)
 		if err != nil {
 			failures.refuse(err)
 			continue
 		}
+		written.note(parsed)
 		result.Operations = append(result.Operations, parsed)
 		result.findings = append(result.findings, findings...)
 		failures.keep(findings)
@@ -253,9 +255,10 @@ func (at position) options(opts ...core.ErrorOption) []core.ErrorOption {
 }
 
 // validateOperation validates raw, the operation at of a write serving
-// operation, and returns it with the findings a parse under WithFindings
+// operation, the columns the patch's earlier operations write whole being
+// written, and returns it with the findings a parse under WithFindings
 // keeps of it.
-func (p *Parser) validateOperation(raw RawPatchOp, at position, operation writeOperation) (*PatchOperation, []Finding, error) {
+func (p *Parser) validateOperation(raw RawPatchOp, at position, operation writeOperation, written wholeWrites) (*PatchOperation, []Finding, error) {
 	if !isValidPatchOp(raw.Op) {
 		err := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("invalid operation '%s'%s", raw.Op, at.phrase()),
 			at.options()...)
@@ -299,7 +302,10 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position, operation writeO
 	findings := findingsOf(failures, at.index, op, raw.Path, at)
 
 	if depth > 1 {
-		err = checkDocumentMember(p.schema, op, raw.Path, value)
+		err = written.belowText(p.schema, raw.Path)
+		if err == nil {
+			err = checkDocumentMember(p.schema, op, raw.Path, value)
+		}
 		if err != nil {
 			invalid := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid member '%s'%s: %v", raw.Path, at.phrase(), err),
 				at.options(core.WithPath(raw.Path), core.WithCause(err))...)
@@ -326,6 +332,12 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position, operation writeO
 		from, fromDepth, err = p.resolvePath(raw.From, at)
 		if err != nil {
 			return nil, nil, err
+		}
+		err = written.belowText(p.schema, raw.From)
+		if err != nil {
+			refused := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("%s from '%s' to '%s'%s: %v", op, raw.From, raw.Path, at.phrase(), err),
+				at.options(core.WithPath(raw.Path), core.WithCause(err))...)
+			return nil, nil, refused
 		}
 		transfer := checkTransfer(op, from, fromDepth, pathSchema, depth)
 		if transfer != nil {

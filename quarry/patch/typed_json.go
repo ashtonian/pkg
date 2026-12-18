@@ -2,6 +2,7 @@ package patch
 
 import (
 	"bytes"
+	"database/sql/driver"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -63,12 +64,18 @@ func membersOf(name, key string, members []*memberError) []*memberError {
 }
 
 // normalizeMergeValue is normalizeTypedMerge of v where ps declares a
-// document's type and v merges into it, else normalizeOpValue's value.
+// document's type and v merges into it, else normalizeOpValue's value. An
+// object for a column that holds the text its type writes is refused
+// (mergeIntoWrittenText).
 func normalizeMergeValue(ps *PathSchema, op PatchOp, v any) (any, []*memberError, error) {
 	obj, object := v.(map[string]any)
 	if !object || ps.GoType == nil || ps.Relation != nil {
 		mergeValue, err := normalizeOpValue(ps, op, v, 1, operationPatch)
 		return mergeValue, nil, err
+	}
+	err := mergeIntoWrittenText(ps)
+	if err != nil {
+		return nil, nil, err
 	}
 	t := ps.GoType
 	if mergeWritesWhole(ps) {
@@ -79,6 +86,106 @@ func normalizeMergeValue(ps *PathSchema, op PatchOp, v any) (any, []*memberError
 	}
 	mergeValue, members, err := normalizeTypedMerge(t, obj, true, ps.SQLType.IsJSON())
 	return mergeValue, members, err
+}
+
+// writesItself reports whether ps is a document column that holds the text
+// its type's driver.Valuer writes (core.TypeInfo.WritesItself): a struct,
+// a map or a list of documents in a column not declared JSON. That text
+// need not be JSON, so the database can neither merge into it nor reach a
+// member or an element of it. A list of scalars, whose elements a SQL
+// update reaches only by appending, is left to the update's composition,
+// where the catalog says whether its column is a native array holding them
+// (appendToWrittenText); a path with no column is applied in Go, where the
+// type is what encoding/json writes.
+func writesItself(ps *PathSchema) bool {
+	document := ps.DataType == core.FieldTypeObject || ps.DataType == core.FieldTypeJSON
+	if !document || ps.SQLColumn == "" || ps.GoType == nil || ps.Relation != nil {
+		return false
+	}
+	writes := pathType(ps).WritesItself()
+	return writes
+}
+
+// writtenTextError is why the database cannot reach inside the column ps,
+// which holds the text its type writes.
+func writtenTextError(ps *PathSchema) error {
+	err := fmt.Errorf("column %q holds whatever text %s's Value method writes, which need not be JSON, so the database cannot reach inside it; "+
+		"write the field whole, or declare the column JSON with quarry.ColumnType(%q, core.SQLJSONB) so that it holds the value's JSON",
+		ps.SQLColumn, gowalker.TypeText(columnType(ps.GoType)), ps.SQLColumn)
+	return err
+}
+
+// mergeIntoWrittenText refuses a merge patch's object for the column ps
+// where it holds the text its struct or map type writes (writesItself). An
+// object merges into no list, declared JSON or not, which the merge itself
+// reports.
+func mergeIntoWrittenText(ps *PathSchema) error {
+	if !writesItself(ps) {
+		return nil
+	}
+	kind := derefType(ps.GoType).Kind()
+	if kind != reflect.Struct && kind != reflect.Map {
+		return nil
+	}
+	err := writtenTextError(ps)
+	return err
+}
+
+// wholeWrites are the columns, by path, that the operations of a patch so
+// far write whole. An operation below one of them folds into the value
+// written, in Go, rather than reaching what the column stores
+// (folder.document).
+type wholeWrites map[string]bool
+
+// note records op, an operation the parse took, where it writes its column
+// whole: a replace, an add, a remove, a move or a copy of the column
+// itself.
+func (w wholeWrites) note(op *PatchOperation) {
+	tokens, err := core.ParsePointer(op.Path)
+	if err != nil || len(tokens) != 1 {
+		return
+	}
+	switch op.Op {
+	case PatchOpReplace, PatchOpAdd, PatchOpRemove, PatchOpMove, PatchOpCopy:
+		w[core.FormatPointer(tokens[0])] = true
+	}
+}
+
+// belowText refuses an operation that reaches below the column path's
+// first token names, a member or an element of it, where that column holds
+// the text its type writes (writesItself) and no earlier operation of the
+// patch writes it whole.
+func (w wholeWrites) belowText(schema *PatchSchema, path string) error {
+	tokens, err := core.ParsePointer(path)
+	if err != nil {
+		return err
+	}
+	if len(tokens) < 2 {
+		return nil
+	}
+	columnPath := core.FormatPointer(tokens[0])
+	if w[columnPath] {
+		return nil
+	}
+	column, ok := schema.pathSet().resolve(columnPath)
+	if !ok || !writesItself(column) {
+		return nil
+	}
+	refused := writtenTextError(column)
+	return refused
+}
+
+// memberDocument is canonical, the value normalizeTyped makes of an object
+// for a document's member, as the document holds it: a type that writes
+// itself (driver.Valuer) is, inside a document, what encoding/json writes
+// of it, not what its Value writes to a column.
+func memberDocument(canonical any) (any, error) {
+	_, valuer := canonical.(driver.Valuer)
+	if !valuer {
+		return canonical, nil
+	}
+	document, err := encodedJSONDocument(canonical)
+	return document, err
 }
 
 // mergeWritesWhole reports whether a merge patch's object into the field ps
@@ -186,6 +293,10 @@ func normalizeTypedMerge(t reflect.Type, obj map[string]any, present, declared b
 		}
 		// Decode once to check the entire input, including unknown nested fields.
 		canonical, err := normalizeMergeReplacement(t, obj, declared)
+		if err != nil {
+			return nil, nil, err
+		}
+		canonical, err = memberDocument(canonical)
 		if err != nil {
 			return nil, nil, err
 		}

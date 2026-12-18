@@ -405,6 +405,10 @@ func (f *folder) column(col string, ops []*PatchOperation) (*columnChange, error
 		}
 	}
 	if start < 0 {
+		err := appendToWrittenText(t, later[0])
+		if err != nil {
+			return nil, err
+		}
 		appended := &columnChange{column: col, kind: changeAppend, ops: ops, t: t, appends: later}
 		return appended, nil
 	}
@@ -431,6 +435,26 @@ func (f *folder) column(col string, ops []*PatchOperation) (*columnChange, error
 	}
 	column, err := f.setChange(col, ops, base, value)
 	return column, err
+}
+
+// appendToWrittenText refuses op, the first append to a list the column
+// stores (changeAppend), where the column, of type t as the catalog has it,
+// holds the text the list's type writes (core.TypeInfo.WritesItself): the
+// database cannot append to that text. A native array holds the list's
+// elements, and a list the patch writes whole first is appended to here,
+// before it is written. Declaring the column JSON would make the list a
+// document, whose elements no update reaches either, so the refusal names
+// a native array.
+func appendToWrittenText(t core.TypeInfo, op *PatchOperation) error {
+	if !t.WritesItself() {
+		return nil
+	}
+	list := op.columnSchema()
+	message := fmt.Sprintf("%s of '%s': column %q holds whatever text %s's Value method writes, which need not be an array, so the database cannot append to it; "+
+		"write the list whole, or keep it in a native array of its elements, as the column's type in the database or quarry.ColumnType(%q, core.SQLTextArray) for text declares it",
+		op.Op, op.Path, list.SQLColumn, gowalker.TypeText(columnType(list.GoType)), list.SQLColumn)
+	err := core.NewError(ECodePatchValueInvalid, message, core.WithPath(op.Path))
+	return err
 }
 
 // setChange is the change writing col whole as value, nil for NULL, bound
