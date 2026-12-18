@@ -121,14 +121,12 @@ func BuildFacetQuery(
 // has no such facetable field, and when its configuration counts nothing
 // every backend counts alike (checkFacet) or its relation is invalid.
 func facetField(schema *ResourceSchema, req FacetRequest) (*FieldSchema, *FacetSchema, error) {
-	f, ok := schema.Fields[req.Field]
-	if !ok || !f.Facetable {
-		err := core.NewError(ECodeUnknownField, fmt.Sprintf("field '%s' is not facetable", req.Field),
-			core.WithField(req.Field))
+	f, err := schema.FacetField(req.Field)
+	if err != nil {
 		return nil, nil, err
 	}
 	cfg := f.facetConfig()
-	err := checkFacet(f, cfg)
+	err = checkFacet(f, cfg)
 	if err != nil {
 		err = fmt.Errorf("facet %q: %w", req.Field, err)
 		return nil, nil, err
@@ -204,6 +202,16 @@ func buildFacetQuery(schema *ResourceSchema, dialect Dialect, filterWhere string
 		if err != nil {
 			err = fmt.Errorf("BuildFacetQuery: %w", err)
 			return FacetQuery{}, err
+		}
+		if f.written != nil {
+			err = elementsHeld(dialect, f, ECodeUnknownField, fmt.Sprintf("facet field '%s' is not facetable", req.Field))
+			if err != nil {
+				_, coded := errors.AsType[*core.Error](err)
+				if !coded {
+					err = fmt.Errorf("BuildFacetQuery: %w", err)
+				}
+				return FacetQuery{}, err
+			}
 		}
 		var owner []string
 		if f.Relation != nil {

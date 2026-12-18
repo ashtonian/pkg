@@ -390,8 +390,11 @@ func policyValue(norm *FilterParser, field *FieldSchema, op FilterOperator, valu
 	}
 	matched := field.DataType != "" && !slices.Contains(FieldOperators(field), op)
 	if matched {
-		err := core.NewError(ECodeInvalidOperator, fmt.Sprintf("operator '%s' does not apply to %s field '%s'", op, field.DataType, field.ExternalName),
-			core.WithField(field.ExternalName))
+		message := fmt.Sprintf("operator '%s' does not apply to %s field '%s'", op, field.DataType, field.ExternalName)
+		if field.refuses(op) {
+			message += ": " + field.written.reason()
+		}
+		err := core.NewError(ECodeInvalidOperator, message, core.WithField(field.ExternalName))
 		return "", nil, err
 	}
 	switch value.(type) {

@@ -133,6 +133,13 @@ type Dialect interface {
 	// than once.
 	Typed(tables iter.Seq[string]) error
 
+	// catalogColumn is what the dialect's catalog (WithCatalog) declares of
+	// column of table, which decides whether the column of a list type
+	// that writes itself holds its elements (elementsHeld): none on SQLite,
+	// whose catalog declares no type, and an error wrapping
+	// core.ErrCatalogUnchecked where the dialect's catalog lacks table.
+	catalogColumn(table, column string) (core.CatalogColumn, error)
+
 	// elementRows is a FROM item yielding a row aliased alias per element
 	// of the array f holds — a JSON array document, an array path member or
 	// an array column — and none when f holds no array. `$some` / `$none`,
@@ -1146,6 +1153,14 @@ func (b *SQLBuilder) buildCondition(s *buildState, node *FilterNode) (string, er
 		return "", err
 	}
 	node = b.computed(node)
+	if node.Field.written != nil && !isNullTest(node.Op) {
+		// Not by its operator: `$every` is `$none` here (every).
+		what := fmt.Sprintf("field '%s' takes no condition on its elements", node.Field.ExternalName)
+		err := elementsHeld(b.dialect, node.Field, ECodeInvalidOperator, what)
+		if err != nil {
+			return "", err
+		}
+	}
 	if node.Field.Relation == nil && (node.Op == OpSome || node.Op == OpNone) {
 		if node.Field.Elements == nil && !isScalarArray(node.Field) {
 			err := noElements(node)

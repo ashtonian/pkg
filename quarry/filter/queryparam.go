@@ -175,7 +175,8 @@ func (p *QueryParamParser) Parse(params url.Values) (*FilterAST, error) {
 		fieldName, op := p.splitFieldOp(key)
 		field, ok := p.schema.RequestField(fieldName)
 		if !ok {
-			err := core.NewError(ECodeUnknownField, "unknown filter field '"+fieldName+"'", core.WithField(fieldName))
+			message := "unknown filter field '" + fieldName + "'" + p.schema.withheldReason(fieldName)
+			err := core.NewError(ECodeUnknownField, message, core.WithField(fieldName))
 			return nil, err
 		}
 		// Repeated values on an eq key coalesce into $in; on

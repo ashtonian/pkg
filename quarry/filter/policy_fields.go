@@ -125,6 +125,10 @@ func policyFieldSchema(g *core.SchemaGenerator, table string, field *core.Field,
 	if err != nil {
 		return nil, err
 	}
+	fs.written, err = fieldWrittenText(g, field, fs.DataType)
+	if err != nil {
+		return nil, err
+	}
 	fs.AllowedOperators = FieldOperators(fs)
 	if isScalarArray(fs) {
 		fs.Element = newElement(fs)

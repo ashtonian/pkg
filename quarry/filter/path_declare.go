@@ -63,6 +63,10 @@ func (s *ResourceSchema) WithPaths(decls ...PathDecl) (*ResourceSchema, error) {
 			err := fmt.Errorf("path %q names no member", d.Path)
 			return nil, err
 		}
+		err := belowWrittenText(d.Path, doc)
+		if err != nil {
+			return nil, err
+		}
 		f, err := newPathField(doc, strings.Split(members, "."), d, kindOf(d.elemOrType()))
 		if err != nil {
 			err = fmt.Errorf("path %q: %w", d.Path, err)
@@ -548,6 +552,11 @@ func (s *SortSchema) WithPaths(fields *ResourceSchema, decls ...PathDecl) (*Sort
 		}
 		if members == "" {
 			err := fmt.Errorf("sort path %q names no member", d.Path)
+			return nil, err
+		}
+		err := belowWrittenText(d.Path, doc)
+		if err != nil {
+			err = fmt.Errorf("sort %w", err)
 			return nil, err
 		}
 		_, dup := out.Fields[d.Path]

@@ -136,6 +136,13 @@ func (d CockroachDialect) columnType(table, column string) (core.CatalogColumn, 
 	return declared, nil
 }
 
+// catalogColumn is columnType's: what the dialect's catalog declares of
+// column of table.
+func (d CockroachDialect) catalogColumn(table, column string) (core.CatalogColumn, error) {
+	declared, err := d.columnType(table, column)
+	return declared, err
+}
+
 // uncheckedTables is core.ErrCatalogUnchecked naming tables, those the
 // dialect's catalog lacks, each once and in order; "" is the table a
 // statement left unnamed (patch.WithTable).

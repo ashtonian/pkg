@@ -249,8 +249,8 @@ func (p *FilterParser) parseLogical(op FilterOperator, value any, depth int) (*F
 func (p *FilterParser) parseFieldCondition(fieldName string, value any, depth int) (*FilterNode, error) {
 	field, ok := p.schema.RequestField(fieldName)
 	if !ok {
-		err := core.NewError(ECodeUnknownField, fmt.Sprintf("field '%s' is not filterable", fieldName),
-			core.WithField(fieldName))
+		message := fmt.Sprintf("field '%s' is not filterable", fieldName) + p.schema.withheldReason(fieldName)
+		err := core.NewError(ECodeUnknownField, message, core.WithField(fieldName))
 		return nil, err
 	}
 
@@ -261,8 +261,7 @@ func (p *FilterParser) parseFieldCondition(fieldName string, value any, depth in
 	}
 
 	if !field.allowsOperator(OpEq) {
-		err := core.NewError(ECodeInvalidOperator, fmt.Sprintf("operator 'eq' not allowed on field '%s'", field.ExternalName),
-			core.WithField(field.ExternalName))
+		err := operatorRefusal(field, OpEq)
 		return nil, err
 	}
 	value, err := fromWire(field, OpEq, value)
@@ -294,8 +293,7 @@ func (p *FilterParser) parseOperatorObject(field *FieldSchema, obj map[string]an
 			return nil, err
 		}
 		if !field.allowsOperator(op) {
-			err := core.NewError(ECodeInvalidOperator, fmt.Sprintf("operator '%s' not allowed on field '%s'", op, field.ExternalName),
-				core.WithField(field.ExternalName))
+			err := operatorRefusal(field, op)
 			return nil, err
 		}
 

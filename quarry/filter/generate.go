@@ -1,9 +1,11 @@
 package filter
 
 import (
+	"cmp"
 	"database/sql/driver"
 	"encoding"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -60,6 +62,7 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 	// candidates are the walk's fields as server policies may name them, in
 	// walk order.
 	var candidates []policyCandidate
+	var withheld map[string]*writtenText
 
 	for field := range walk.Fields() {
 		tags := field.Tags()
@@ -216,6 +219,17 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 			err = fmt.Errorf("field %s: %w", field.GoName(), err)
 			return nil, err
 		}
+		fs.written, err = fieldWrittenText(g, field, fs.DataType)
+		if err != nil {
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
+		}
+		if opsTag == "" {
+			// Of its type's defaults, a document whose column holds the text
+			// its type writes takes the NULL tests alone (FieldOperators): a
+			// request naming another is refused with why (operatorRefusal).
+			fs.AllowedOperators = slices.DeleteFunc(fs.AllowedOperators, fs.refuses)
+		}
 		err = CheckOperators(fs)
 		if err != nil {
 			err = fmt.Errorf("field %s: %w", field.GoName(), err)
@@ -235,10 +249,21 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 		fields[fieldName] = fs
 		candidates = append(candidates, requestCandidate(field, fs))
 		if core.IsDocument(fs.DataType) {
+			err = declaresBelowWrittenText(fs.written, tags)
+			if err != nil {
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
+			}
 			paths, err := documentPathFields(g, field, fs)
 			if err != nil {
 				err = fmt.Errorf("field %s: %w", field.GoName(), err)
 				return nil, err
+			}
+			if fs.written.settled() {
+				// The paths of its type's members tagged filter, which
+				// declaring the column JSON offers.
+				withheld = withhold(withheld, fs.written, pathNames(paths))
+				paths = nil
 			}
 			for _, p := range paths {
 				_, exists = fields[p.ExternalName]
@@ -254,7 +279,10 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 				err = fmt.Errorf("field %s: %w", field.GoName(), err)
 				return nil, err
 			}
-			if elems != nil {
+			switch {
+			case elems != nil && fs.written.settled():
+				fs.written.elements = true
+			case elems != nil:
 				fs.Elements = elems
 				fs.AllowedOperators = append(fs.AllowedOperators, OpSome, OpNone, OpEvery)
 			}
@@ -265,7 +293,7 @@ func generateFilterSchema(g *core.SchemaGenerator, t reflect.Type) (*ResourceSch
 	}
 
 	policyFields, refused := indexPolicyNames(candidates)
-	filterSchema := &ResourceSchema{Name: tableName, Fields: fields, PolicyFields: policyFields, policyRefused: refused}
+	filterSchema := &ResourceSchema{Name: tableName, Fields: fields, PolicyFields: policyFields, policyRefused: refused, withheld: withheld}
 	return filterSchema, nil
 }
 
@@ -296,6 +324,7 @@ func generateSortSchema(g *core.SchemaGenerator, t reflect.Type) (*SortSchema, e
 		return nil, err
 	}
 	fields := make(map[string]*SortFieldSchema)
+	var withheld map[string]*writtenText
 	var defaultField string
 	var defaultDir SortDirection
 
@@ -312,9 +341,9 @@ func generateSortSchema(g *core.SchemaGenerator, t reflect.Type) (*SortSchema, e
 		if !tags.Quarry.Excluded {
 			dt := info.Type
 			if core.IsDocument(dt) {
-				addDocSortPathsErr := addDocSortPaths(g, fields, tableName, field, dt)
-				if addDocSortPathsErr != nil {
-					err = fmt.Errorf("field %s: %w", field.GoName(), addDocSortPathsErr)
+				withheld, err = addDocSortPaths(g, fields, withheld, tableName, field, dt)
+				if err != nil {
+					err = fmt.Errorf("field %s: %w", field.GoName(), err)
 					return nil, err
 				}
 			}
@@ -405,7 +434,7 @@ func generateSortSchema(g *core.SchemaGenerator, t reflect.Type) (*SortSchema, e
 		maxFields = 3 // default
 	}
 	sortSchema := &SortSchema{
-		Fields: fields, DefaultField: defaultField, DefaultDir: defaultDir, MaxFields: maxFields,
+		Fields: fields, DefaultField: defaultField, DefaultDir: defaultDir, MaxFields: maxFields, withheld: withheld,
 	}
 	return sortSchema, nil
 }
@@ -497,33 +526,53 @@ var (
 	textMarshalerType = reflect.TypeFor[encoding.TextMarshaler]()
 )
 
-// addDocSortPaths adds the path sort keys a document field declares.
-func addDocSortPaths(g *core.SchemaGenerator, fields map[string]*SortFieldSchema, tableName string, field *core.Field, dt core.FieldType) error {
+// addDocSortPaths adds the path sort keys a document field declares to
+// fields. Where the field's column holds the text its type writes
+// (writtenText), it refuses a paths tag and returns withheld with the
+// names of the keys its type's members' sort tags imply instead, which
+// declaring the column JSON offers.
+func addDocSortPaths(g *core.SchemaGenerator, fields map[string]*SortFieldSchema, withheld map[string]*writtenText, tableName string, field *core.Field, dt core.FieldType) (map[string]*writtenText, error) {
 	name := field.External()
 	if name == "" {
-		return nil
+		return withheld, nil
 	}
 	expr, err := g.MappedExpr(tableName, name, dt, field.Tags().Column)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	column, err := g.ColumnName(name, field.Tags().Column)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	scalar, err := ScalarStorage(g, field)
+	if err != nil {
+		return nil, err
+	}
+	written, err := fieldWrittenText(g, field, cmp.Or(scalar.Type, dt))
+	if err != nil {
+		return nil, err
+	}
+	err = declaresBelowWrittenText(written, field.Tags())
+	if err != nil {
+		return nil, err
 	}
 	keys, err := docSortPaths(g, field, dt, tableName, column, expr)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if written.settled() {
+		withheld = withhold(withheld, written, slices.Sorted(maps.Keys(keys)))
+		return withheld, nil
 	}
 	for n, k := range keys {
 		_, dup := fields[n]
 		if dup {
 			err = fmt.Errorf("sort path %q collides with another sort field", n)
-			return err
+			return nil, err
 		}
 		fields[n] = k
 	}
-	return nil
+	return withheld, nil
 }
 
 // enumField refuses an enum on a field whose values are not strings: the

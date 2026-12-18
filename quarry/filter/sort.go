@@ -69,8 +69,12 @@ func ParseSort(schema *SortSchema, sortParam string) (*SortResult, error) {
 		}
 		fieldSchema, ok := schema.Fields[name]
 		if !ok {
-			err := core.NewError(ECodeSortFieldNotAllowed, fmt.Sprintf("sort field '%s' is not allowed", name),
-				core.WithField(name))
+			message := fmt.Sprintf("sort field '%s' is not allowed", name)
+			w, withheld := schema.withheld[name]
+			if withheld {
+				message += ": " + w.reason()
+			}
+			err := core.NewError(ECodeSortFieldNotAllowed, message, core.WithField(name))
 			return nil, err
 		}
 		named := slices.ContainsFunc(fields, func(f SortField) bool {
