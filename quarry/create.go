@@ -458,15 +458,14 @@ type createRow struct {
 }
 
 // nullRow is a row that holds NULL in every column, which a create's
-// members are applied to: a merge into a document member merges into {},
-// as into a stored NULL.
+// members are applied to.
 func nullRow(string) (any, bool) { return nil, true }
 
-// createValues composes row: its members (the body's, then the server's)
-// as a merge patch writes them into a row of NULLs, then the defaults of the
-// columns they leave out, then the key, the tenant and the stamps at a
-// time. A create's members are values a merge patch takes, so the values
-// are stored as an update stores them (patch.ComposedPatch.Apply).
+// createValues composes row: its members (the body's, then the server's),
+// each written whole into a row of NULLs, then the defaults of the columns
+// they leave out, then the key, the tenant and the stamps at a time. A
+// create writes each member as a replace writes it, so the values are
+// stored as an update stores them (patch.ComposedPatch.Apply).
 func (r *resourceCore) createValues(ctx context.Context, row *CreateRequest, tenant any, stamps []backend.Stamp) (createRow, error) {
 	values := createRow{columns: map[string]any{}, relations: map[string]patch.RelationPatchOp{}}
 	for _, p := range []*patch.ParsedPatch{row.body, row.server} {
@@ -538,16 +537,16 @@ func (c *createRow) apply(p *patch.ParsedPatch, catalog map[string]core.CatalogC
 }
 
 // applyDefaults writes the default of each column the row leaves out that
-// declares one (Default, or GeneratedDefault's DefaultFunc called with
-// ctx), held to what a server patch of the column takes, as
-// ServerMergePatchMap holds it. A DefaultFunc that fails, or returns a
-// value its field does not take, is the server's error, never a
-// request's.
+// declares one on create (Default, or GeneratedDefault's DefaultFunc called
+// with ctx; DefaultOn), written whole as a server's create member is, so a document is
+// stored as its type writes it, as a replace that resets the column stores
+// it. A DefaultFunc that fails, or returns a value its field does not take,
+// is the server's error, never a request's.
 func (r *resourceCore) applyDefaults(ctx context.Context, row *createRow) error {
 	members := map[string]any{}
 	for _, column := range r.columnOrder {
 		def, ok := r.writes.defaults[column]
-		if !ok || def.kind == defaultDatabase {
+		if !ok || !def.appliesOn(core.WriteCreate) {
 			continue
 		}
 		_, set := row.columns[column]
@@ -569,7 +568,7 @@ func (r *resourceCore) applyDefaults(ctx context.Context, row *createRow) error 
 	if len(members) == 0 {
 		return nil
 	}
-	parsed, err := r.serverMergePatchMap(members)
+	parsed, err := patch.ParseCreateMembers(members, r.serverPatchSchema, r.cfg)
 	if err != nil {
 		err = fmt.Errorf("a default is not a value its field takes: %s", err.Error())
 		return err

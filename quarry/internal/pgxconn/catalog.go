@@ -22,8 +22,11 @@ import (
 // (typbasetype, recursively) to the base its values are, and an enum base's
 // labels are read in their sort order. A timestamp base's precision, and an
 // array of timestamps', is the column's type modifier (timestamptz(3)), else
-// the first a domain over it declares, -1 when none does. The two differ in how they find the tables
-// (postgresNames, cockroachNames).
+// the first a domain over it declares, -1 when none does. A column the
+// database fills when an insert leaves it out has a default of its own
+// (atthasdef, a generation expression's included) or of a domain it is
+// (typdefault), or is an identity (attidentity). The two differ in how they
+// find the tables (postgresNames, cockroachNames).
 const (
 	PostgreSQLColumns  = `WITH RECURSIVE` + postgresNames + columnsTail
 	CockroachDBColumns = `WITH RECURSIVE` + cockroachNames + columnsTail
@@ -65,19 +68,21 @@ named AS MATERIALIZED (
 
 const columnsTail = `
 cols AS (
-	SELECT named.name, a.attname::text AS col, a.atttypid AS of_type, a.atttypmod AS typmod
+	SELECT named.name, a.attname::text AS col, a.atttypid AS of_type, a.atttypmod AS typmod,
+		a.atthasdef OR a.attidentity <> '' OR a.attgenerated <> '' AS filled
 	FROM named JOIN pg_catalog.pg_attribute AS a ON a.attrelid = named.rel
 	WHERE a.attnum > 0 AND NOT a.attisdropped
 ),
-bases (of_type, base, typmod) AS (
-	SELECT DISTINCT of_type, of_type, CAST(-1 AS int4) FROM cols
+bases (of_type, base, typmod, defaulted) AS (
+	SELECT DISTINCT of_type, of_type, CAST(-1 AS int4), false FROM cols
 	UNION ALL
-	SELECT bases.of_type, t.typbasetype, CASE WHEN bases.typmod = -1 THEN t.typtypmod ELSE bases.typmod END
+	SELECT bases.of_type, t.typbasetype, CASE WHEN bases.typmod = -1 THEN t.typtypmod ELSE bases.typmod END,
+		bases.defaulted OR t.typdefault IS NOT NULL
 	FROM bases JOIN pg_catalog.pg_type AS t ON t.oid = bases.base
 	WHERE t.typtype = 'd'
 ),
 resolved AS (
-	SELECT bases.of_type, bases.base, bases.typmod, t.typtype = 'e' AS enum
+	SELECT bases.of_type, bases.base, bases.typmod, t.typtype = 'e' AS enum, bases.defaulted
 	FROM bases JOIN pg_catalog.pg_type AS t ON t.oid = bases.base
 	WHERE t.typtype <> 'd'
 )
@@ -90,7 +95,8 @@ SELECT named.name, named.rel IS NOT NULL,
 	(SELECT array_agg(e.enumlabel::text ORDER BY e.enumsortorder) FROM pg_catalog.pg_enum AS e WHERE resolved.enum AND e.enumtypid = resolved.base),
 	CASE WHEN resolved.base IN ('timestamp'::regtype::oid, 'timestamptz'::regtype::oid, 'timestamp[]'::regtype::oid, 'timestamptz[]'::regtype::oid)
 		THEN CASE WHEN cols.typmod <> -1 THEN cols.typmod ELSE resolved.typmod END
-	END
+	END,
+	COALESCE(cols.filled OR resolved.defaulted, false)
 FROM named
 LEFT JOIN cols ON cols.name = named.name
 LEFT JOIN resolved ON resolved.of_type = cols.of_type`
@@ -374,7 +380,7 @@ func scanCatalog(rows filter.Rows, catalog core.Catalog) error {
 			c             core.CatalogColumn
 			precision     *int32
 		)
-		err := rows.Scan(&table, &present, &column, &c.Type, &c.Domain, &c.Base, &c.Enum, &c.Labels, &precision)
+		err := rows.Scan(&table, &present, &column, &c.Type, &c.Domain, &c.Base, &c.Enum, &c.Labels, &precision, &c.HasDefault)
 		if err != nil {
 			return err
 		}

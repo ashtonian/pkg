@@ -37,6 +37,12 @@ func (d SQLiteDialect) WithCatalog(core.Catalog) Dialect { return d }
 // Typed is nil: SQLite needs no catalog to bind a parameter (WithCatalog).
 func (SQLiteDialect) Typed(iter.Seq[string]) error { return nil }
 
+// catalogColumn declares nothing: SQLite's catalog declares no column a
+// type, and SQLite has no native array.
+func (SQLiteDialect) catalogColumn(string, string) (core.CatalogColumn, error) {
+	return core.CatalogColumn{}, nil
+}
+
 // AssignedParam is param: SQLite stores a written value as its column's
 // affinity takes it.
 func (SQLiteDialect) AssignedParam(_, _, param string) (string, error) { return param, nil }

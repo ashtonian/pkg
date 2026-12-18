@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SchemaValidationError, SchemaValidationErrors } from "../core/errors.js";
 import type { ConstraintFailure } from "../core/errors.js";
 import type { PatchSchema } from "./types.js";
+import { validateCreateBody, validateReplaceBody } from "./body.js";
 import { validatePatch } from "./validate.js";
 
 const schema: PatchSchema = {
@@ -13,11 +14,16 @@ const schema: PatchSchema = {
   },
 };
 
-function caught(input: Record<string, unknown>, schema: PatchSchema): SchemaValidationError {
+function thrownBy(validate: () => void): SchemaValidationError {
   let error: unknown;
-  try { validatePatch(input, schema); } catch (caught) { error = caught; }
+  try { validate(); } catch (caught) { error = caught; }
   expect(error).toBeInstanceOf(SchemaValidationError);
   if (!(error instanceof SchemaValidationError)) throw new Error("missing schema failure");
+  return error;
+}
+
+function caught(input: Record<string, unknown>, schema: PatchSchema): SchemaValidationError {
+  const error = thrownBy(() => { validatePatch(input, schema); });
   return error;
 }
 
@@ -46,6 +52,25 @@ describe("declared patch constraints", () => {
       expect(caught({ value }, { paths: { "/value": path }, max_operations: 50 })).toMatchObject(expected);
     });
   }
+
+  it("counts the elements of a document path's list, and leaves a value of another shape to the server", () => {
+    const lines: PatchSchema = {
+      max_operations: 50,
+      paths: { "/lines": { data_type: "json", allowed_ops: ["replace", "add"], min_items: 1, max_items: 2 } },
+    };
+    expect(caught({ lines: [] }, lines)).toMatchObject({ field: "lines", code: "E2077", constraint: "minitems", limit: "1" });
+    expect(caught({ lines: [{ sku: "a" }, { sku: "b" }, { sku: "c" }] }, lines)).toMatchObject({ field: "lines", code: "E2077", constraint: "maxitems", limit: "2" });
+    expect(() => { validatePatch({ lines: [{ sku: "a" }, { sku: "b" }] }, lines); }).not.toThrow();
+    expect(() => { validatePatch({ lines: { sku: "a" } }, lines); }).not.toThrow();
+  });
+
+  it("counts a create body's and a replace body's document list", () => {
+    const field = { data_type: "json" as const, min_items: 1, max_items: 2 };
+    const body = { fields: { lines: field }, max_relation_values: 0 };
+    expect(thrownBy(() => { validateCreateBody({ lines: [] }, body); })).toMatchObject({ field: "lines", code: "E2077", constraint: "minitems", limit: "1" });
+    expect(thrownBy(() => { validateReplaceBody({ lines: [{}, {}, {}] }, body); })).toMatchObject({ field: "lines", code: "E2077", constraint: "maxitems", limit: "2" });
+    expect(() => { validateCreateBody({ lines: [{ sku: "a" }] }, body); }).not.toThrow();
+  });
 
   it("does not invent a declared constraint for a type mismatch", () => {
     const error = caught({ title: 12 }, schema);

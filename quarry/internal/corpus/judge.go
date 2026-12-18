@@ -757,12 +757,12 @@ func judgeSeesTheDocumentItCannotAccept(t *testing.T, engine Engine) {
 				row.Sites = map[string]judgedAddress{"hq": {City: "Rome", Zip: "00118"}, "lab": {Zip: "75001"}}
 			}},
 			{"an empty member the type leaves out", `{"profile":{"limit":0}}`, bare, []string{"/profile/limit"}, func(*judgedPlace) {}},
-			{"a map's last entry removed", `{"profile":{"labels":{"a":null}}}`, whole, []string{"/profile/labels"}, func(row *judgedPlace) { row.Profile.Labels = map[string]string{} }},
 			{"a JSON Patch removing a member", `[{"op":"remove","path":"/profile/name"}]`, whole, []string{"/profile/name"}, func(row *judgedPlace) { row.Profile.Name = "" }},
 			{"a JSON Patch removing a nested member beside a broken enum", `[{"op":"remove","path":"/profile/address/zip"},{"op":"replace","path":"/mode","value":"idle"}]`, whole,
 				[]string{"/profile/address/zip", core.ConstraintEnum}, func(row *judgedPlace) {
 					row.Mode, row.Profile.Address = "idle", &judgedAddress{City: "Oslo"}
 				}},
+			{"a JSON Patch adding an empty member the type leaves out", `[{"op":"add","path":"/profile/limit","value":0}]`, bare, []string{"/profile/limit"}, func(*judgedPlace) {}},
 		}
 		for _, tt := range tests {
 			t.Run(tt.name, func(t *testing.T) {
@@ -838,7 +838,7 @@ func judgeSeesTheDocumentItCannotAccept(t *testing.T, engine Engine) {
 		}
 
 		t.Run("a body written whole is refused as ever", func(t *testing.T) {
-			const body = `{"id":"new","mode":"on","profile":{"name":null},"sites":{}}`
+			const body = `{"id":"new","mode":"on","profile":{"name":"n","limit":"many"},"sites":{}}`
 			_, plain := r.ParseCreate([]byte(body))
 			require.Error(t, plain)
 			_, err := r.ParseCreate([]byte(body), quarry.WithPatchFindings())

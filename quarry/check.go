@@ -49,7 +49,13 @@ import (
 // a unique constraint the resource declares (Unique)
 // that no unique index of its table holds under its name and over its
 // columns; a provider opened with SkipCatalogCheck (quarrysql, quarrypgx,
-// quarrycrdb) reads no constraint and judges none. A refusal is cached:
+// quarrycrdb) reads no constraint and judges none. It refuses, with a
+// *DeclarationError too, a column a create leaves to the database (a
+// DatabaseDefault column, a key column under DatabaseKeys but the tenant's)
+// that the database does not fill, by a default of its own or of its
+// domain, as an identity or a generated column, or as SQLite's rowid; this
+// is a fact of the columns, so PostgreSQL and CockroachDB judge it under
+// SkipCatalogCheck too. A refusal is cached:
 // the resource is refused for its life, by every Check and every request
 // of it, and the catalog is not read again for it.
 //

@@ -3966,223 +3966,10 @@
         "type": "object",
         "properties": {
           "create": {
-            "type": "object",
-            "properties": {
-              "fields": {
-                "type": [
-                  "object",
-                  "null"
-                ],
-                "additionalProperties": {
-                  "type": "object",
-                  "properties": {
-                    "data_type": {
-                      "type": "string"
-                    },
-                    "default": {},
-                    "elem": {
-                      "type": "string"
-                    },
-                    "enum_values": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "key": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "data_type": {
-                            "type": "string"
-                          },
-                          "number_kind": {
-                            "type": "string"
-                          },
-                          "wire": {
-                            "type": "string"
-                          }
-                        }
-                      }
-                    },
-                    "max_items": {
-                      "type": "integer",
-                      "format": "int64",
-                      "minimum": -9223372036854775808,
-                      "maximum": 9223372036854775807
-                    },
-                    "max_length": {
-                      "type": "integer",
-                      "format": "int64",
-                      "minimum": -9223372036854775808,
-                      "maximum": 9223372036854775807
-                    },
-                    "maximum": {
-                      "type": "string"
-                    },
-                    "min_items": {
-                      "type": "integer",
-                      "format": "int64",
-                      "minimum": -9223372036854775808,
-                      "maximum": 9223372036854775807
-                    },
-                    "min_length": {
-                      "type": "integer",
-                      "format": "int64",
-                      "minimum": -9223372036854775808,
-                      "maximum": 9223372036854775807
-                    },
-                    "minimum": {
-                      "type": "string"
-                    },
-                    "nullable": {
-                      "type": "boolean"
-                    },
-                    "number_kind": {
-                      "type": "string"
-                    },
-                    "relation": {
-                      "type": "boolean"
-                    },
-                    "required": {
-                      "type": "boolean"
-                    },
-                    "wire": {
-                      "type": "string"
-                    }
-                  }
-                }
-              },
-              "max_relation_values": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": -9223372036854775808,
-                "maximum": 9223372036854775807
-              },
-              "refused": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            }
+            "$ref": "#/components/schemas/SchemaDocument.BodySchema"
           },
           "filter": {
-            "type": "object",
-            "properties": {
-              "fields": {
-                "type": [
-                  "object",
-                  "null"
-                ],
-                "additionalProperties": {
-                  "type": "object",
-                  "properties": {
-                    "data_type": {
-                      "type": "string"
-                    },
-                    "description": {
-                      "type": "string"
-                    },
-                    "elem": {
-                      "type": "string"
-                    },
-                    "element": {
-                      "type": "object"
-                    },
-                    "elements": {
-                      "type": "object",
-                      "additionalProperties": {
-                        "type": "object"
-                      }
-                    },
-                    "enum_values": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "expand_limit": {
-                      "type": "integer",
-                      "format": "int64",
-                      "minimum": -9223372036854775808,
-                      "maximum": 9223372036854775807
-                    },
-                    "expandable": {
-                      "type": "boolean"
-                    },
-                    "facetable": {
-                      "type": "boolean"
-                    },
-                    "geo_config": {
-                      "type": "object",
-                      "properties": {
-                        "srid": {
-                          "type": "integer",
-                          "format": "int64",
-                          "minimum": -9223372036854775808,
-                          "maximum": 9223372036854775807
-                        },
-                        "storage_type": {
-                          "type": "string"
-                        }
-                      }
-                    },
-                    "includable": {
-                      "type": "boolean"
-                    },
-                    "indexed": {
-                      "type": "boolean"
-                    },
-                    "label": {
-                      "type": "string"
-                    },
-                    "name": {
-                      "type": "string"
-                    },
-                    "number_kind": {
-                      "type": "string"
-                    },
-                    "operators": {
-                      "type": [
-                        "array",
-                        "null"
-                      ],
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "range_facet": {
-                      "type": "boolean"
-                    },
-                    "relation": {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "type": "string"
-                        },
-                        "target": {
-                          "type": "string"
-                        }
-                      }
-                    },
-                    "searchable": {
-                      "type": "boolean"
-                    },
-                    "wire": {
-                      "type": "string"
-                    },
-                    "writable": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/schemas/SchemaDocument.FilterSchema"
           },
           "key": {
             "type": "array",
@@ -4194,59 +3981,10 @@
             "type": "string"
           },
           "list": {
-            "type": "object",
-            "properties": {
-              "default_page_size": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": -9223372036854775808,
-                "maximum": 9223372036854775807
-              },
-              "deleted_rows": {
-                "type": "boolean"
-              },
-              "max_expand_rows": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": -9223372036854775808,
-                "maximum": 9223372036854775807
-              },
-              "max_page_size": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": -9223372036854775808,
-                "maximum": 9223372036854775807
-              },
-              "totals": {
-                "type": [
-                  "array",
-                  "null"
-                ],
-                "items": {
-                  "type": "string"
-                }
-              },
-              "totals_up_to": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": -9223372036854775808,
-                "maximum": 9223372036854775807
-              }
-            }
+            "$ref": "#/components/schemas/SchemaDocument.ListSchema"
           },
           "mask": {
-            "type": "object",
-            "properties": {
-              "fields": {
-                "type": [
-                  "array",
-                  "null"
-                ],
-                "items": {
-                  "type": "string"
-                }
-              }
-            }
+            "$ref": "#/components/schemas/SchemaDocument.MaskSchema"
           },
           "operations": {
             "type": "array",
@@ -4255,221 +3993,10 @@
             }
           },
           "patch": {
-            "type": "object",
-            "properties": {
-              "max_operations": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": -9223372036854775808,
-                "maximum": 9223372036854775807
-              },
-              "max_relation_values": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": -9223372036854775808,
-                "maximum": 9223372036854775807
-              },
-              "paths": {
-                "type": [
-                  "object",
-                  "null"
-                ],
-                "additionalProperties": {
-                  "type": "object",
-                  "properties": {
-                    "allowed_ops": {
-                      "type": [
-                        "array",
-                        "null"
-                      ],
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "data_type": {
-                      "type": "string"
-                    },
-                    "elem": {
-                      "type": "string"
-                    },
-                    "enum_values": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "key": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "data_type": {
-                            "type": "string"
-                          },
-                          "number_kind": {
-                            "type": "string"
-                          },
-                          "wire": {
-                            "type": "string"
-                          }
-                        }
-                      }
-                    },
-                    "max_items": {
-                      "type": "integer",
-                      "format": "int64",
-                      "minimum": -9223372036854775808,
-                      "maximum": 9223372036854775807
-                    },
-                    "max_length": {
-                      "type": "integer",
-                      "format": "int64",
-                      "minimum": -9223372036854775808,
-                      "maximum": 9223372036854775807
-                    },
-                    "maximum": {
-                      "type": "string"
-                    },
-                    "min_items": {
-                      "type": "integer",
-                      "format": "int64",
-                      "minimum": -9223372036854775808,
-                      "maximum": 9223372036854775807
-                    },
-                    "min_length": {
-                      "type": "integer",
-                      "format": "int64",
-                      "minimum": -9223372036854775808,
-                      "maximum": 9223372036854775807
-                    },
-                    "minimum": {
-                      "type": "string"
-                    },
-                    "nullable": {
-                      "type": "boolean"
-                    },
-                    "number_kind": {
-                      "type": "string"
-                    },
-                    "relation": {
-                      "type": "boolean"
-                    },
-                    "wire": {
-                      "type": "string"
-                    }
-                  }
-                }
-              }
-            }
+            "$ref": "#/components/schemas/SchemaDocument.PatchSchema"
           },
           "replace": {
-            "type": "object",
-            "properties": {
-              "fields": {
-                "type": [
-                  "object",
-                  "null"
-                ],
-                "additionalProperties": {
-                  "type": "object",
-                  "properties": {
-                    "data_type": {
-                      "type": "string"
-                    },
-                    "default": {},
-                    "elem": {
-                      "type": "string"
-                    },
-                    "enum_values": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    },
-                    "key": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "data_type": {
-                            "type": "string"
-                          },
-                          "number_kind": {
-                            "type": "string"
-                          },
-                          "wire": {
-                            "type": "string"
-                          }
-                        }
-                      }
-                    },
-                    "max_items": {
-                      "type": "integer",
-                      "format": "int64",
-                      "minimum": -9223372036854775808,
-                      "maximum": 9223372036854775807
-                    },
-                    "max_length": {
-                      "type": "integer",
-                      "format": "int64",
-                      "minimum": -9223372036854775808,
-                      "maximum": 9223372036854775807
-                    },
-                    "maximum": {
-                      "type": "string"
-                    },
-                    "min_items": {
-                      "type": "integer",
-                      "format": "int64",
-                      "minimum": -9223372036854775808,
-                      "maximum": 9223372036854775807
-                    },
-                    "min_length": {
-                      "type": "integer",
-                      "format": "int64",
-                      "minimum": -9223372036854775808,
-                      "maximum": 9223372036854775807
-                    },
-                    "minimum": {
-                      "type": "string"
-                    },
-                    "nullable": {
-                      "type": "boolean"
-                    },
-                    "number_kind": {
-                      "type": "string"
-                    },
-                    "relation": {
-                      "type": "boolean"
-                    },
-                    "required": {
-                      "type": "boolean"
-                    },
-                    "wire": {
-                      "type": "string"
-                    }
-                  }
-                }
-              },
-              "held": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              },
-              "max_relation_values": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": -9223372036854775808,
-                "maximum": 9223372036854775807
-              },
-              "refused": {
-                "type": "array",
-                "items": {
-                  "type": "string"
-                }
-              }
-            }
+            "$ref": "#/components/schemas/SchemaDocument.ReplaceSchema"
           },
           "resource": {
             "type": "string"
@@ -4478,64 +4005,10 @@
             "type": "string"
           },
           "search": {
-            "type": "object",
-            "properties": {
-              "enabled": {
-                "type": "boolean"
-              },
-              "fields": {
-                "type": [
-                  "array",
-                  "null"
-                ],
-                "items": {
-                  "type": "string"
-                }
-              },
-              "language": {
-                "type": "string"
-              },
-              "member": {
-                "type": "string"
-              },
-              "mode": {
-                "type": "string"
-              },
-              "param": {
-                "type": "string"
-              }
-            }
+            "$ref": "#/components/schemas/SchemaDocument.SearchSchema"
           },
           "sort": {
-            "type": "object",
-            "properties": {
-              "default_dir": {
-                "type": "string"
-              },
-              "default_field": {
-                "type": "string"
-              },
-              "fields": {
-                "type": [
-                  "object",
-                  "null"
-                ],
-                "additionalProperties": {
-                  "type": "object",
-                  "properties": {
-                    "indexed": {
-                      "type": "boolean"
-                    }
-                  }
-                }
-              },
-              "max_fields": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": -9223372036854775808,
-                "maximum": 9223372036854775807
-              }
-            }
+            "$ref": "#/components/schemas/SchemaDocument.SortSchema"
           },
           "tenancy": {
             "type": "string"
@@ -4543,24 +4016,7 @@
           "unique": {
             "type": "array",
             "items": {
-              "type": "object",
-              "properties": {
-                "fields": {
-                  "type": [
-                    "array",
-                    "null"
-                  ],
-                  "items": {
-                    "type": "string"
-                  }
-                },
-                "live": {
-                  "type": "boolean"
-                },
-                "name": {
-                  "type": "string"
-                }
-              }
+              "$ref": "#/components/schemas/SchemaDocument.UniqueSchema"
             }
           },
           "version": {
@@ -4570,21 +4026,632 @@
             "maximum": 9223372036854775807
           },
           "write": {
-            "type": "object",
-            "properties": {
-              "max_pairs": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": -9223372036854775808,
-                "maximum": 9223372036854775807
-              },
-              "max_rows": {
-                "type": "integer",
-                "format": "int64",
-                "minimum": -9223372036854775808,
-                "maximum": 9223372036854775807
-              }
+            "$ref": "#/components/schemas/SchemaDocument.WriteSchema"
+          }
+        }
+      },
+      "SchemaDocument.BodyFieldSchema": {
+        "type": "object",
+        "properties": {
+          "data_type": {
+            "type": "string"
+          },
+          "default": {},
+          "elem": {
+            "type": "string"
+          },
+          "element": {
+            "$ref": "#/components/schemas/SchemaDocument.ValueSchema"
+          },
+          "enum_values": {
+            "type": "array",
+            "items": {
+              "type": "string"
             }
+          },
+          "key": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchemaDocument.RelationKeySchema"
+            }
+          },
+          "max_items": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "max_length": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "maximum": {
+            "type": "string"
+          },
+          "members": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SchemaDocument.BodyFieldSchema"
+            }
+          },
+          "min_items": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "min_length": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "minimum": {
+            "type": "string"
+          },
+          "nullable": {
+            "type": "boolean"
+          },
+          "number_kind": {
+            "type": "string"
+          },
+          "relation": {
+            "type": "boolean"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "values": {
+            "$ref": "#/components/schemas/SchemaDocument.ValueSchema"
+          },
+          "wire": {
+            "type": "string"
+          }
+        }
+      },
+      "SchemaDocument.BodySchema": {
+        "type": "object",
+        "properties": {
+          "fields": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SchemaDocument.BodyFieldSchema"
+            }
+          },
+          "max_relation_values": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "refused": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SchemaDocument.FilterFieldSchema": {
+        "type": "object",
+        "properties": {
+          "data_type": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "elem": {
+            "type": "string"
+          },
+          "element": {
+            "$ref": "#/components/schemas/SchemaDocument.FilterFieldSchema"
+          },
+          "elements": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SchemaDocument.FilterFieldSchema"
+            }
+          },
+          "enum_values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "expand_limit": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "expandable": {
+            "type": "boolean"
+          },
+          "facetable": {
+            "type": "boolean"
+          },
+          "geo_config": {
+            "$ref": "#/components/schemas/SchemaDocument.GeoConfigSchema"
+          },
+          "includable": {
+            "type": "boolean"
+          },
+          "indexed": {
+            "type": "boolean"
+          },
+          "label": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "number_kind": {
+            "type": "string"
+          },
+          "operators": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "range_facet": {
+            "type": "boolean"
+          },
+          "relation": {
+            "$ref": "#/components/schemas/SchemaDocument.RelationSchema"
+          },
+          "searchable": {
+            "type": "boolean"
+          },
+          "wire": {
+            "type": "string"
+          },
+          "writable": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SchemaDocument.FilterSchema": {
+        "type": "object",
+        "properties": {
+          "fields": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SchemaDocument.FilterFieldSchema"
+            }
+          }
+        }
+      },
+      "SchemaDocument.GeoConfigSchema": {
+        "type": "object",
+        "properties": {
+          "srid": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "storage_type": {
+            "type": "string"
+          }
+        }
+      },
+      "SchemaDocument.ListSchema": {
+        "type": "object",
+        "properties": {
+          "default_page_size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "deleted_rows": {
+            "type": "boolean"
+          },
+          "max_expand_rows": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "max_page_size": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "totals": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "totals_up_to": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          }
+        }
+      },
+      "SchemaDocument.MaskSchema": {
+        "type": "object",
+        "properties": {
+          "fields": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SchemaDocument.PatchPathSchema": {
+        "type": "object",
+        "properties": {
+          "allowed_ops": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "data_type": {
+            "type": "string"
+          },
+          "elem": {
+            "type": "string"
+          },
+          "element": {
+            "$ref": "#/components/schemas/SchemaDocument.ValueSchema"
+          },
+          "enum_values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "key": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchemaDocument.RelationKeySchema"
+            }
+          },
+          "max_items": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "max_length": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "maximum": {
+            "type": "string"
+          },
+          "members": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SchemaDocument.BodyFieldSchema"
+            }
+          },
+          "min_items": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "min_length": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "minimum": {
+            "type": "string"
+          },
+          "nullable": {
+            "type": "boolean"
+          },
+          "number_kind": {
+            "type": "string"
+          },
+          "relation": {
+            "type": "boolean"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "values": {
+            "$ref": "#/components/schemas/SchemaDocument.ValueSchema"
+          },
+          "wire": {
+            "type": "string"
+          }
+        }
+      },
+      "SchemaDocument.PatchSchema": {
+        "type": "object",
+        "properties": {
+          "max_operations": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "max_relation_values": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "paths": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SchemaDocument.PatchPathSchema"
+            }
+          }
+        }
+      },
+      "SchemaDocument.RelationKeySchema": {
+        "type": "object",
+        "properties": {
+          "data_type": {
+            "type": "string"
+          },
+          "number_kind": {
+            "type": "string"
+          },
+          "wire": {
+            "type": "string"
+          }
+        }
+      },
+      "SchemaDocument.RelationSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          }
+        }
+      },
+      "SchemaDocument.ReplaceSchema": {
+        "type": "object",
+        "properties": {
+          "fields": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SchemaDocument.BodyFieldSchema"
+            }
+          },
+          "held": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "max_relation_values": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "refused": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SchemaDocument.SearchSchema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "fields": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "language": {
+            "type": "string"
+          },
+          "member": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "param": {
+            "type": "string"
+          }
+        }
+      },
+      "SchemaDocument.SortFieldSchema": {
+        "type": "object",
+        "properties": {
+          "indexed": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SchemaDocument.SortSchema": {
+        "type": "object",
+        "properties": {
+          "default_dir": {
+            "type": "string"
+          },
+          "default_field": {
+            "type": "string"
+          },
+          "fields": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SchemaDocument.SortFieldSchema"
+            }
+          },
+          "max_fields": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          }
+        }
+      },
+      "SchemaDocument.UniqueSchema": {
+        "type": "object",
+        "properties": {
+          "fields": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "live": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "SchemaDocument.ValueSchema": {
+        "type": "object",
+        "properties": {
+          "data_type": {
+            "type": "string"
+          },
+          "elem": {
+            "type": "string"
+          },
+          "element": {
+            "$ref": "#/components/schemas/SchemaDocument.ValueSchema"
+          },
+          "enum_values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "key": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SchemaDocument.RelationKeySchema"
+            }
+          },
+          "max_items": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "max_length": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "maximum": {
+            "type": "string"
+          },
+          "members": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SchemaDocument.BodyFieldSchema"
+            }
+          },
+          "min_items": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "min_length": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "minimum": {
+            "type": "string"
+          },
+          "nullable": {
+            "type": "boolean"
+          },
+          "number_kind": {
+            "type": "string"
+          },
+          "relation": {
+            "type": "boolean"
+          },
+          "values": {
+            "$ref": "#/components/schemas/SchemaDocument.ValueSchema"
+          },
+          "wire": {
+            "type": "string"
+          }
+        }
+      },
+      "SchemaDocument.WriteSchema": {
+        "type": "object",
+        "properties": {
+          "max_pairs": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
+          },
+          "max_rows": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": -9223372036854775808,
+            "maximum": 9223372036854775807
           }
         }
       },

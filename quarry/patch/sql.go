@@ -3,10 +3,12 @@ package patch
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/ashtonian/pkg/gowalker"
 	"github.com/ashtonian/pkg/quarry/core"
 	"github.com/ashtonian/pkg/quarry/filter"
 	"github.com/ashtonian/pkg/quarry/internal/sqlwrite"
@@ -664,6 +666,59 @@ func (b *setBuilder) assigned(column string, v any) (string, error) {
 	return typed, nil
 }
 
+// mergeOrWhole is merged, the merge of ch into its column, where the column
+// holds an object, and ch's merged object written whole (columnChange.whole)
+// where it holds none, such as NULL: one document, assigned as any merge's
+// is (sqlwrite.Dialect.AssignedDocument), its whole branch the object's
+// stored JSON text read as a document.
+func (b *setBuilder) mergeOrWhole(ch *columnChange, merged columnWrite) (columnWrite, error) {
+	op := ch.ops[0]
+	stored, err := ch.whole.stored()
+	if err != nil {
+		err = storageError(op.Path, err)
+		return columnWrite{}, err
+	}
+	text, isText := stored.(string)
+	if !isText {
+		storedType := gowalker.TypeText(reflect.TypeOf(stored))
+		err = fmt.Errorf("patch: column %s: the merged document is stored as %s, not JSON text", ch.column, storedType)
+		return columnWrite{}, err
+	}
+	whole, err := b.dialect.MemberDocument(b.bind(text))
+	if err != nil {
+		err = dialectError(string(op.Op), op.Path, err)
+		return columnWrite{}, err
+	}
+	column, err := b.dialect.MemberDocument(b.dialect.QuoteIdent(ch.column))
+	if err != nil {
+		err = dialectError(string(op.Op), op.Path, err)
+		return columnWrite{}, err
+	}
+	isObject, err := b.dialect.IsObject(column, nil, b.bind)
+	if err != nil {
+		err = dialectError(string(op.Op), op.Path, err)
+		return columnWrite{}, err
+	}
+	document := "(CASE WHEN " + isObject + " THEN " + merged.expr + " ELSE " + whole + " END)"
+	mergeOrWhole := columnWrite{expr: document, members: true}
+	return mergeOrWhole, nil
+}
+
+// dropEmpty is doc, the document ch's merge or member writes build, without
+// each member ch may leave empty (columnChange.drops) that it does
+// (sqlwrite.Dialect.DropEmptyMember).
+func (b *setBuilder) dropEmpty(ch *columnChange, doc string) (string, error) {
+	for _, member := range ch.drops {
+		var err error
+		doc, err = b.dialect.DropEmptyMember(doc, member, b.bind)
+		if err != nil {
+			err = dialectError("document", fieldPath(ch.ops[0]), err)
+			return "", err
+		}
+	}
+	return doc, nil
+}
+
 // columnWrite is what one column's operations fold to: the expression of
 // its new value, which the SET clause assigns (a document or array written
 // in place through sqlwrite.Dialect.AssignedDocument), and what the change
@@ -692,8 +747,16 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 			err = dialectError(string(op.Op), op.Path, err)
 			return columnWrite{}, err
 		}
+		expr, err = b.dropEmpty(ch, expr)
+		if err != nil {
+			return columnWrite{}, err
+		}
 		merged := columnWrite{expr: expr, members: true}
-		return merged, nil
+		if ch.whole == nil {
+			return merged, nil
+		}
+		merged, err = b.mergeOrWhole(ch, merged)
+		return merged, err
 	case changeAppend:
 		expr := col
 		elem := core.TypeInfo{Type: ch.t.Elem, NumberKind: ch.t.NumberKind}
@@ -727,6 +790,10 @@ func (b *setBuilder) columnExpr(ch *columnChange) (columnWrite, error) {
 				err = dialectError(string(e.op.Op), e.op.Path, err)
 				return columnWrite{}, err
 			}
+		}
+		doc, err = b.dropEmpty(ch, doc)
+		if err != nil {
+			return columnWrite{}, err
 		}
 		members := columnWrite{expr: doc, members: true}
 		return members, nil

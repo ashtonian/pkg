@@ -25,7 +25,7 @@ type (
 		A          int `json:"a"`
 	}
 	foreignTagDoc struct {
-		A int `json:"a" min:"abc"`
+		A int `json:"a" validate:"min=abc"`
 	}
 	tieX1  struct{ X int }
 	tieX2  struct{ X int }

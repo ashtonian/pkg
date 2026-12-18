@@ -41,7 +41,7 @@ type parityTag struct {
 type parityItem struct {
 	ID        int64          `json:"id"       db:"id"       quarry:"filter,sort"`
 	Owner     uuid.UUID      `json:"owner"    db:"owner"    quarry:"filter"`
-	Name      string         `json:"name"     db:"name"     quarry:"filter,sort,patch,required" patch_ops:"replace,test,move"`
+	Name      string         `json:"name"     db:"name"     quarry:"filter,sort,patch" required:"create,replace" patch_ops:"replace,test,move"`
 	Note      *string        `json:"note"     db:"note"     quarry:"patch" patch_ops:"replace,remove,move"`
 	Status    string         `json:"status"   db:"status"   quarry:"filter,patch,facet" enum:"active,offline" facet:"terms:5"`
 	Rank      int64          `json:"rank"     db:"rank"     quarry:"filter,sort,patch"`
@@ -446,8 +446,10 @@ func writeRefusals(api parityAPI) []raised {
 	reference := verdicts[quarry.ECodeReferenceViolated]
 	check := verdicts[quarry.ECodeCheckViolated]
 
+	// A create writes each member whole, so a document is bounded by its
+	// depth, as a replace's is.
 	deep := `1`
-	for range core.DefaultConfig().MaxDepth + 1 {
+	for range core.DefaultConfig().MaxDocumentDepth + 1 {
 		deep = `{"a":` + deep + `}`
 	}
 	out := documentRefusals(api, create, createMembers)

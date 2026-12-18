@@ -141,7 +141,7 @@ func uniqueDocumentsRefuseEqualValues(t *testing.T, engine Engine) {
 			{"members are written over one another", `"attrs":{"a":1,"m":{"k":2},"z":1}`, `"attrs":{"q":1,"z":1}`, "attrs", patchDocument,
 				`[{"op":"add","path":"/attrs/m","value":{"k":1}},{"op":"replace","path":"/attrs/m/k","value":2.0},{"op":"add","path":"/attrs/a","value":1},{"op":"remove","path":"/attrs/q"}]`},
 			{"a batch merges", `"attrs":{"a":1,"z":1}`, `"attrs":{"z":1}`, "attrs", batchDocument, `{"attrs":{"a":1.0}}`},
-			{"an upsert merges", `"attrs":{"a":1,"z":1}`, `"attrs":{"z":1}`, "attrs", upsertDocument, `{"id":"b","attrs":{"a":1.0}}`},
+			{"an upsert writes the document whole", `"attrs":{"a":1,"z":1}`, `"attrs":{"z":1}`, "attrs", upsertDocument, `{"id":"b","attrs":{"z":1.0,"a":1}}`},
 			{"a create", `"attrs":{"a":1,"z":1}`, "", "attrs", createDocument, `{"id":"b","attrs":{"z":1.0,"a":1}}`},
 			{"a create of a document as written", `"raw":{"a":1,"z":1}`, "", "raw", createDocument, `{"id":"b","raw":{"z":1.0,"a":1}}`},
 			{"a replace", `"raw":{"a":1,"z":1}`, `"raw":{"z":1}`, "raw", replaceDocument, `{"raw":{"z":1.0,"a":1},"attrs":null,"refs":null,"ratios":null}`},
@@ -806,17 +806,19 @@ func skipUnchangedComparesWhatATypeWrites(t *testing.T, engine Engine) {
 	})
 }
 
-// A merge into the JSON such a type wrote makes a document of it, which is
-// compared as one: spacing and member order are no change, on any database
-// and to ComposedPatch.Apply alike.
+// A merge into a column declared JSON, of a type that writes itself, merges
+// into the document the column holds, which is compared as one: spacing and
+// member order are no change, on any database and to ComposedPatch.Apply
+// alike.
 func skipUnchangedMergesCompareDocuments(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		provider, db := b.open(t)
-		b.create(t, db, sqlTable{name: "fm_tags", key: []string{"id"}, columns: []sqlColumn{column[string]("id").required(), column[string]("tags")}})
-		r, err := quarry.New[taggedRow](provider, "fm_tags", quarry.ClientKeys())
+		tags := column[map[string]any]("tags")
+		b.create(t, db, sqlTable{name: "fm_tags", key: []string{"id"}, columns: []sqlColumn{column[string]("id").required(), tags}})
+		r, err := quarry.New[taggedRow](provider, "fm_tags", quarry.ClientKeys(), quarry.ColumnType("tags", core.SQLJSONB))
 		require.NoError(t, err)
 		const stored = `{"b": 1, "a":2}`
-		_, err = db.ExecContext(t.Context(), "INSERT INTO fm_tags (id, tags) VALUES ('a', "+b.dialect.Placeholder(1)+")", stored)
+		_, err = db.ExecContext(t.Context(), "INSERT INTO fm_tags (id, tags) VALUES ('a', "+b.placeholder(1, tags)+")", stored)
 		require.NoError(t, err)
 		for _, tc := range []struct {
 			body    string
@@ -842,8 +844,9 @@ func skipUnchangedMergesCompareDocuments(t *testing.T, engine Engine) {
 	})
 }
 
-// What an in-place write makes of the JSON such a type wrote is quarry's
-// document, in the one text encoding/json gives the value too.
+// What an in-place write makes of a column declared JSON, of a type that
+// writes itself, is quarry's document, in the one text encoding/json gives
+// the value too.
 func valuersJSONMergesIntoOneText(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		provider, db := b.open(t)
@@ -853,7 +856,7 @@ func valuersJSONMergesIntoOneText(t *testing.T, engine Engine) {
 			key:     []string{"id"},
 			unique:  []sqlUnique{{name: "fm_tags_tags", columns: []string{"tags"}}},
 		})
-		r, err := quarry.New[taggedRow](provider, "fm_tags", quarry.ClientKeys())
+		r, err := quarry.New[taggedRow](provider, "fm_tags", quarry.ClientKeys(), quarry.ColumnType("tags", core.SQLJSONB))
 		require.NoError(t, err)
 		for _, row := range []taggedRow{{ID: "a", Tags: rowTags{"b": 1, "a": 2}}, {ID: "b", Tags: rowTags{"b": 1}}} {
 			req, err := r.ServerCreate(row)

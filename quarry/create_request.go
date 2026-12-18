@@ -18,9 +18,10 @@ import (
 // The codes a create body and a create batch are refused with.
 const (
 	// ECodeRequiredMember is a create body without a member it must name: a
-	// `quarry:"required"` field, a key column under ClientKeys, or under
-	// ClientOrGeneratedKeys a key column that a body naming another leaves
-	// out.
+	// field whose required tag names create, a key column under ClientKeys,
+	// or under ClientOrGeneratedKeys a key column that a body naming
+	// another leaves out; and a replace body without one it must name
+	// (replaceRequires).
 	ECodeRequiredMember = core.CodeRequiredMember
 	// ECodeMemberNotWritable is a create body naming a member the client
 	// does not write on a create: a `quarry:"server"` or read-only field,
@@ -37,8 +38,9 @@ const (
 )
 
 // CreateRequest is one row a create writes, validated against its
-// resource: the members its body names, each held to what a merge patch of
-// its field takes (type, enum, bounds, document schema, PatchPolicy). Only
+// resource: the members its body names, each written whole and held to what
+// a replace of its field takes (type, enum, bounds, document schema,
+// PatchPolicy). Only
 // a resource's parsers make one (ParseCreate, ParseCreateBatch,
 // ParseCreateRequest, ServerCreate, ServerCreateMap), and only that
 // resource's creates write it (ErrForeign).
@@ -62,12 +64,15 @@ type CreateRequest struct {
 }
 
 // ParseCreate validates body, one JSON object, as a create of one row: its
-// members by their JSON names, as a merge patch names them, each held to
-// what a merge patch of its field takes, the memberships of Writable
-// relations included. A member the client does not write on a create is
-// E2091 naming it; a member no field has is E2076, as in a patch; a
-// required member, or a key column under ClientKeys, that the body leaves
-// out is E2090. Under ClientOrGeneratedKeys the body names every key
+// members by their JSON names, each written whole and held to what a
+// replace of its field takes, the memberships of Writable relations
+// included. A typed document is stored as its type writes it: decoded into
+// its Go type and encoded again, a member it leaves out at its zero value,
+// and a null where its type holds none is E2077, as in a replace. A member
+// the client does not write on a create is E2091 naming it; a member no
+// field has is E2076, as in a patch; a required member, or a key column
+// under ClientKeys, that the body leaves out is E2090. Under
+// ClientOrGeneratedKeys the body names every key
 // column but the tenant's, or none and takes the KeyGenerator's key, and
 // one naming part of the key is E2090. A key value whose text (KeyTexts)
 // is "", "." or ".." is E2077 naming its member: URL parsing drops such a
@@ -110,7 +115,7 @@ func (r *resourceCore) clientCreate(members map[string]any, opts []PatchOption) 
 	if err != nil {
 		return nil, err
 	}
-	body, err := patch.ParseMergeMembers(members, r.createSchema, r.cfg)
+	body, err := patch.ParseCreateMembers(members, r.createSchema, r.cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -203,7 +208,7 @@ func (r *resourceCore) checkKeyPath(body *patch.ParsedPatch) error {
 // checkCreateMembers refuses a member of members, a create body's, that
 // schema does not write (writesWhole) and that names a response field or
 // a path of schema: E2091, naming the first in member order. A member no
-// field has is left to the merge patch's validation (E2076).
+// field has is left to the members' validation (E2076).
 func (r *resourceCore) checkCreateMembers(members map[string]any, schema *patch.PatchSchema) error {
 	responseColumns := r.responseColumns()
 	for _, name := range slices.Sorted(maps.Keys(members)) {
@@ -256,12 +261,12 @@ func memberColumns(maskable map[string]maskField) map[string]string {
 }
 
 // checkRequired refuses members, a create body's, that leave out a member
-// the create schema requires (patch.PathSchema.Required): E2090, naming
-// the first such member in member order.
+// the create schema requires on create (patch.PathSchema.Required): E2090,
+// naming the first such member in member order.
 func (r *resourceCore) checkRequired(members map[string]any) error {
 	var missing []string
 	for key, ps := range r.createSchema.Paths() {
-		if !ps.Required {
+		if !ps.Required.Has(core.WriteCreate) {
 			continue
 		}
 		name, err := core.ParsePointer(key)
@@ -444,8 +449,8 @@ func (r *declaration) leaveZeroKey(members map[string]any) {
 
 // ServerCreateMap is a create the server makes of values, a body's members
 // by their JSON names: those a create body takes, and those only the server
-// writes (`quarry:"server"`), each held to what a merge patch of its field
-// takes. A member left out takes its default at the create, or NULL; a
+// writes (`quarry:"server"`), each written whole as ParseCreate writes it.
+// A member left out takes its default at the create, or NULL; a
 // required member or a key column under ClientKeys left out is E2090, as
 // is part of the key under ClientOrGeneratedKeys, where values naming none
 // of the key take the KeyGenerator's, and a member no write sets E2091.
@@ -466,7 +471,7 @@ func (a *resourceAPI) ServerCreateMap(values map[string]any) (*CreateRequest, er
 	if err != nil {
 		return nil, err
 	}
-	body, err := patch.ParseMergeMembers(bodyMembers, r.createSchema, r.cfg)
+	body, err := patch.ParseCreateMembers(bodyMembers, r.createSchema, r.cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -482,7 +487,7 @@ func (a *resourceAPI) ServerCreateMap(values map[string]any) (*CreateRequest, er
 	if len(serverMembers) == 0 {
 		return req, nil
 	}
-	req.server, err = patch.ParseMergeMembers(serverMembers, r.serverPatchSchema, r.cfg)
+	req.server, err = patch.ParseCreateMembers(serverMembers, r.serverPatchSchema, r.cfg)
 	if err != nil {
 		return nil, err
 	}

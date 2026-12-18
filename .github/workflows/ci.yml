@@ -182,7 +182,7 @@ jobs:
               "quarry/testdata/error_codes.json": ["./quarry/client"],
               "quarry/testdata/error_bodies.json": ["./quarry/client", "./httpx"],
               "quarry/testdata/request_paths.json": ["./quarry/client/quarryclient"],
-              "quarry/testdata/schema_document.json": ["./quarry/client"],
+              "quarry/testdata/schema_document.json": ["./quarry/client", "./quarry/client/quarryclient", "./quarry/quarryopenapi"],
               "quarry/testdata/expand_conformance.json": ["./quarry/client"],
               "quarry/testdata/no_rows_conformance.json": ["./quarry/client"],
               "quarry/testdata/client_requests.json": ["./quarry/client", "./quarry/quarrypgx", "./quarry/quarrysql"],
@@ -686,6 +686,11 @@ jobs:
       - name: actionlint, go vet on the declared Go floor, staticcheck and golangci-lint on Go 1.27.4
         env:
           GOTOOLCHAIN: local
+          # Compiling quarry/internal/corpus peaks near 7 GB, and a build two
+          # wide compiled it twice at once (the package and its test variant)
+          # past the runner's 16 Gi, so the pod was OOM-killed. One at a time
+          # keeps the peak under it until #639 shrinks the compile.
+          LINT_JOBS: "1"
         run: |
           go version | grep -F ' go1.27.0 '
           make lint

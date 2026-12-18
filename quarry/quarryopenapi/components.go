@@ -166,7 +166,8 @@ func (b *builder) addShared() error {
 		Properties:           map[string]*Schema{memberCreated: positions, memberUpdated: positions, memberExisting: positions},
 		AdditionalProperties: Boolean(false),
 	}
-	document, err := b.shapes.of(reflect.TypeFor[client.Schema](), false)
+	documents := newComponentShapes(false, documentComponent, b.component)
+	document, err := documents.of(reflect.TypeFor[client.Schema](), false)
 	if err != nil {
 		return err
 	}
@@ -186,6 +187,21 @@ func (b *builder) addShared() error {
 		}
 	}
 	return nil
+}
+
+// documentComponent is the component a struct type the schema document
+// holds is described as, once however many places hold it: its name in
+// package client below SchemaDocument (client.ValueSchema is
+// SchemaDocument.ValueSchema), which no resource's component takes. False
+// for the document itself, which is SchemaDocument, and for any other type.
+func documentComponent(t reflect.Type) (string, bool) {
+	document := reflect.TypeFor[client.Schema]()
+	held := t.PkgPath() == document.PkgPath() && t != document
+	if !held {
+		return "", false
+	}
+	name := componentSchemaDocument + "." + t.Name()
+	return name, true
 }
 
 // readShape is the reference to r's read shape, its component added on
@@ -436,7 +452,9 @@ func (b *builder) answerSchema(r *resource, suffix, description string, rows []s
 }
 
 // member is the schema of a body member's value, as the document states
-// it; a document member of a row type b knows is described by its Go type.
+// it; a document member of a row type b knows is described by its Go type,
+// and the rules the body's write holds its members to are stated on it
+// (withMemberRules).
 func (b *builder) member(r *resource, name string, v client.ValueSchema) (*Schema, error) {
 	val := bodyValue(v)
 	document := val.dataType == core.FieldTypeObject || val.dataType == core.FieldTypeJSON
@@ -448,7 +466,67 @@ func (b *builder) member(r *resource, name string, v client.ValueSchema) (*Schem
 		val.object = shape
 	}
 	schema := val.schema()
+	schema = withMemberRules(schema, v)
 	return schema, nil
+}
+
+// withMemberRules is s, the schema of a value v describes, with the rules v
+// states of the members below it, as the schema document states them for
+// the body's write: each member's constraints and default, and each it
+// requires among its object's required, at any depth, through a list's
+// items and a map's values. A member s does not describe, where no Go type
+// is known, is described by the document alone. s is the caller's own:
+// shapes builds each schema anew.
+func withMemberRules(s *Schema, v client.ValueSchema) *Schema {
+	if len(v.Members) > 0 && s.Properties == nil {
+		s.Properties = make(map[string]*Schema, len(v.Members))
+	}
+	for _, name := range slices.Sorted(maps.Keys(v.Members)) {
+		member := v.Members[name]
+		s.Properties[name] = memberWithRules(s.Properties[name], member)
+		if member.Required && !slices.Contains(s.Required, name) {
+			s.Required = append(s.Required, name)
+		}
+	}
+	if v.Element != nil {
+		s.Items = withMemberRules(orAnything(s.Items), *v.Element)
+	}
+	if v.Values != nil {
+		s.AdditionalProperties = withMemberRules(orAnything(s.AdditionalProperties), *v.Values)
+	}
+	return s
+}
+
+// memberWithRules is the schema of document member m, whose Go type
+// describes it as shape (nil where none is known), with m's rules: a
+// document keeps its shape, its element counts and the rules below it
+// stated on it, and any other value is the one the document states, its
+// enum and bounds included. Its default is m's.
+func memberWithRules(shape *Schema, m client.BodyFieldSchema) *Schema {
+	val := bodyValue(m.ValueSchema)
+	document := val.dataType == core.FieldTypeObject || val.dataType == core.FieldTypeJSON
+	var s *Schema
+	switch {
+	case document && shape != nil:
+		s = val.counted(shape)
+	default:
+		val.object = shape
+		s = val.schema()
+	}
+	s = withMemberRules(s, m.ValueSchema)
+	if len(m.Default) > 0 {
+		s.Default = m.Default
+	}
+	return s
+}
+
+// orAnything is s, or the schema of any value where there is none.
+func orAnything(s *Schema) *Schema {
+	if s != nil && s.boolean == nil {
+		return s
+	}
+	anything := &Schema{}
+	return anything
 }
 
 // memberShape is the schema of r's row member name, by its Go type; nil
@@ -587,13 +665,14 @@ func (b *builder) mergePatchSchema(r *resource) (*Schema, error) {
 			continue
 		}
 		v := bodyValue(path.ValueSchema)
-		v.nullable = path.Nullable && slices.Contains(path.AllowedOps, string(patch.PatchOpRemove))
+		v.nullable = path.Nullable && slices.Contains(path.AllowedOps, string(patch.PatchOpRemove)) && !path.Required
 		document := v.dataType == core.FieldTypeObject || v.dataType == core.FieldTypeJSON
 		if !document {
 			object.Properties[name] = v.schema()
 			continue
 		}
-		merged := &Schema{}
+		// A merge writes a list whole, so it holds the list's counts.
+		merged := v.counted(&Schema{})
 		if !v.nullable {
 			merged.Not = &Schema{Type: Types{"null"}}
 		}

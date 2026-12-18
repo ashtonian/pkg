@@ -1162,6 +1162,22 @@ func (d PostgresDialect) WithCatalog(catalog core.Catalog) Dialect {
 // parameter itself (WithCatalog).
 func (PostgresDialect) Typed(iter.Seq[string]) error { return nil }
 
+// catalogColumn is what the dialect's catalog declares of column of table,
+// and an error wrapping core.ErrCatalogUnchecked where it lacks table.
+func (d PostgresDialect) catalogColumn(table, column string) (core.CatalogColumn, error) {
+	if d.catalog == nil {
+		refused := uncheckedTables([]string{table})
+		return core.CatalogColumn{}, refused
+	}
+	columns, held := (*d.catalog)[table]
+	if !held {
+		refused := uncheckedTables([]string{table})
+		return core.CatalogColumn{}, refused
+	}
+	declared := columns[column]
+	return declared, nil
+}
+
 // castArray is param: PostgreSQL types an array by the column it meets.
 func (PostgresDialect) castArray(_ *FieldSchema, param string) (string, error) { return param, nil }
 

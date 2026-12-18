@@ -85,8 +85,9 @@ type createOptions struct {
 type Resolution string
 
 const (
-	// Merge writes the row's members into the existing row, as a merge
-	// patch of them would, reporting the row in client.CreateAnswer.Updated
+	// Merge writes each of the row's members into the existing row whole,
+	// as a replace writes it; members the row does not name keep their
+	// stored values. It reports the row in client.CreateAnswer.Updated
 	// when that changes it and in Existing when it does not. The server
 	// serves it only beside its update operation.
 	Merge Resolution = "merge"

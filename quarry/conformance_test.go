@@ -851,6 +851,8 @@ type confPatch struct {
 	Amount   decimal.Decimal `json:"amount"    db:"amount"    quarry:"patch" min:"0.01" max:"999.99"`
 	Codes    []string        `json:"codes"     db:"codes"     quarry:"patch" maxlen:"2"`
 	Zones    []string        `json:"zones"     db:"zones"     quarry:"patch" minitems:"1" maxitems:"2"`
+	// Stops is a list of structs, a document column, with Zones' counts.
+	Stops []confLine `json:"stops" db:"stops" quarry:"patch" minitems:"1" maxitems:"2"`
 	// Pinned is nullable, but its only operation is replace: null, a
 	// remove, is not one it takes.
 	Pinned *string `json:"pinned" db:"pinned" quarry:"patch" patch_ops:"replace"`
@@ -958,6 +960,10 @@ func patchInputs() []patchCase {
 		{Name: "err_items_min", Input: map[string]any{"zones": []any{}}},
 		{Name: "err_items_max", Input: map[string]any{"zones": []any{"a", "b", "c"}}},
 		{Name: "err_items_clear", Input: map[string]any{"zones": nil}},
+		{Name: "list_of_structs_items_bounds", Input: map[string]any{"stops": []any{map[string]any{"sku": "a", "qty": 1}, map[string]any{"sku": "b", "qty": 2}}}},
+		{Name: "err_list_of_structs_items_min", Input: map[string]any{"stops": []any{}}},
+		{Name: "err_list_of_structs_items_max", Input: map[string]any{"stops": []any{map[string]any{"sku": "a", "qty": 1}, map[string]any{"sku": "b", "qty": 2}, map[string]any{"sku": "c", "qty": 3}}}},
+		{Name: "err_list_of_structs_items_clear", Input: map[string]any{"stops": nil}},
 		{Name: "quoted_int64_max", Input: map[string]any{"serial": "9223372036854775807"}},
 		{Name: "quoted_int64_min", Input: map[string]any{"serial": "-9223372036854775808"}},
 		{Name: "err_quoted_bare_number", Input: map[string]any{"serial": json.Number("9007199254740993")}},

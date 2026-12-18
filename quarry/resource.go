@@ -277,9 +277,12 @@ func searchFields(ss *filter.SearchSchema) []filter.SearchField {
 // column declares (ColumnType), checked by declaredSQLTypes; the one a
 // value type implies where none is declared, since a value type owns its
 // SQL representation unless a declaration stores it as a JSON document;
-// and a database enum's (storage:"enum"), whose column declares no
-// ColumnType (core.FieldType refuses one).
-func sqlTypes(cfg resourceConfig, columns map[string]reflect.Type, enums map[string]*core.Enum) (map[string]core.SQLType, error) {
+// and the one the storage tag of a column's field declares where the
+// column declares none, which g reads (core.SchemaGenerator.FieldType): a
+// database enum's (storage:"enum"), whose column declares no ColumnType
+// (core.FieldType refuses one), and the JSON type of a document that
+// writes itself tagged storage:"jsonb", "json" or "text".
+func sqlTypes(cfg resourceConfig, columns map[string]reflect.Type, g *core.SchemaGenerator, fields map[string]*core.Field) (map[string]core.SQLType, error) {
 	types, err := declaredSQLTypes(cfg, columns)
 	if err != nil {
 		return nil, err
@@ -295,8 +298,19 @@ func sqlTypes(cfg resourceConfig, columns map[string]reflect.Type, enums map[str
 		}
 		types[name] = implied
 	}
-	for name := range enums {
-		types[name] = core.SQLEnum
+	for name, f := range fields {
+		_, declared := types[name]
+		if declared {
+			continue
+		}
+		info, fieldErr := g.FieldType(f)
+		if fieldErr != nil {
+			fieldErr = fmt.Errorf("column %s: %w", name, fieldErr)
+			return nil, fieldErr
+		}
+		if info.SQLType != "" {
+			types[name] = info.SQLType
+		}
 	}
 	return types, nil
 }
@@ -655,9 +669,12 @@ func (a *resourceAPI) VersionColumnName() string {
 }
 
 // ColumnSQLType returns the SQL type a column is read and written as: its
-// declaration (ColumnType), or, for a value type that declares none, the
-// type its Go type implies (core.ImpliedSQLType: a civil date, an interval,
-// an array of intervals). false means neither: the column holds its Go
+// declaration (ColumnType); for a value type that declares none, the type
+// its Go type implies (core.ImpliedSQLType: a civil date, an interval, an
+// array of intervals); or the one its field's storage tag declares
+// (core.SQLEnum for storage:"enum", and, for a document that writes
+// itself, core.SQLJSONB for storage:"jsonb" and core.SQLJSON for
+// storage:"json" or "text"). false means none: the column holds its Go
 // type's own representation. The returned value cannot mutate the
 // resource's metadata.
 func (a *resourceAPI) ColumnSQLType(column string) (core.SQLType, bool) {
@@ -780,6 +797,7 @@ func (r *resourceCore) descriptor() *backend.Resource {
 		Computed:       r.readExprs != nil,
 		Unique:         r.writes.uniqueConstraints(r.deleted),
 		References:     r.references(),
+		Filled:         r.filledColumns(),
 		SQL:            backend.SQLResource{Projection: strings.Join(terms, ", "), Terms: terms},
 	}
 	return desc
@@ -968,19 +986,23 @@ func (r *declaration) checkTaggedPairs() error {
 	return nil
 }
 
-// checkRequiredWrites refuses a required path of the create or the patch
-// schema that no body writes (writesWhole): a body must name its member,
-// and naming it is E2091, so no create or replace could be written.
+// checkRequiredWrites refuses a path of the create schema required on
+// create, or of the patch schema required on replace, that no body writes
+// (writesWhole): a body must name its member, and naming it is E2091, so
+// no create or replace could be written.
 func (r *declaration) checkRequiredWrites() error {
-	for _, schema := range []*patch.PatchSchema{r.createSchema, r.patchSchema} {
-		if schema == nil {
+	for _, bodies := range []struct {
+		schema *patch.PatchSchema
+		op     core.WriteOperations
+	}{{r.createSchema, core.WriteCreate}, {r.patchSchema, core.WriteReplace}} {
+		if bodies.schema == nil {
 			continue
 		}
-		for path, ps := range schema.Paths() {
-			if !ps.Required || writesWhole(ps) {
+		for path, ps := range bodies.schema.Paths() {
+			if !ps.Required.Has(bodies.op) || writesWhole(ps) {
 				continue
 			}
-			err := fmt.Errorf("path %s is required, but its operations %v allow no replace, so no create or replace body can write it", path, ps.AllowedOps)
+			err := fmt.Errorf("path %s is required on %s, but its operations %v allow no replace, so no %s body can write it", path, bodies.op, ps.AllowedOps, bodies.op)
 			return err
 		}
 	}

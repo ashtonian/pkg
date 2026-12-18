@@ -13,9 +13,23 @@ export interface PatchSchema {
   max_relation_values?: number;
 }
 
-/** A single patchable path (mirrors Go client.PatchPathSchema): the operations it takes and what its value must be. */
+/**
+ * A single patchable path (mirrors Go client.PatchPathSchema): the
+ * operations it takes and what its value must be. Its `members` are those
+ * a patch holds to their rules where it writes an object whole: a merge
+ * into a column that holds no document, and a JSON Patch `add` or
+ * `replace` of an object or an element.
+ */
 export interface PatchPathSchema extends ValueSchema {
   allowed_ops: PatchOp[];
+  /**
+   * A field required on patch: a patch can neither remove it nor set it to
+   * null, so a column's `allowed_ops` holds no `remove`, and a merge's
+   * null, a `replace` or `add` of null and a `move` from it are refused
+   * (E2064). A relation's `remove` names memberships to end, which a patch
+   * may. A patch need not name it.
+   */
+  required?: boolean;
 }
 
 /**
@@ -53,18 +67,26 @@ export interface ReplaceBodySchema extends BodySchema {
   held?: string[];
 }
 
-/** A member of a create or a replace body (mirrors Go client.BodyFieldSchema). */
+/**
+ * A member of a create or a replace body, or of a typed document a write
+ * sets whole ({@link ValueSchema.members}) (mirrors Go
+ * client.BodyFieldSchema).
+ */
 export interface BodyFieldSchema extends ValueSchema {
   /**
-   * The body must name the member (E2090): a field tagged required; in a
-   * create body a key the client names; in a replace body a member a
-   * response carries that declares no default and whose field holds no
-   * NULL or allows no `remove`, which the replace could not reset to NULL.
+   * The write must give the member a value. A body must name it (E2090):
+   * a field required on the section's write; in a create body a key the
+   * client names; in a replace body a member a response carries that
+   * declares no default on replace and whose field holds no NULL or allows
+   * no `remove`, which the replace could not reset to NULL. A whole write
+   * of the object that holds a document member refuses to leave it out, or
+   * to take a null its type holds none of (E2077, at the member's path).
    */
   required?: boolean;
   /**
-   * The constant an absent member takes. Absent when the member has none,
-   * or when the server computes its default per row.
+   * The value an absent member takes on the section's write, as its type
+   * writes it. Absent when the member has none, or when the server
+   * computes its default per row.
    */
   default?: unknown;
 }
@@ -94,7 +116,10 @@ export interface ValueSchema {
    */
   minimum?: string;
   maximum?: string;
-  /** The fewest and most elements of an array path. */
+  /**
+   * The fewest and most elements of a list path: an array path, or a
+   * document path that holds a list, such as a column of structs.
+   */
   min_items?: number;
   max_items?: number;
   /** An array path's element type. */
@@ -109,6 +134,17 @@ export interface ValueSchema {
    * A one-column key's type is `elem`'s.
    */
   key?: RelationKeyColumn[];
+  /**
+   * A typed document's members that a whole write of the section holds to
+   * a rule, by JSON name: a default or a requirement on the section's
+   * write, a constraint (`enum_values` and the bounds), or members below it
+   * that hold one. A member that holds none is not listed.
+   */
+  members?: Record<string, BodyFieldSchema>;
+  /** Each element's schema of a list whose elements hold members with rules. */
+  element?: ValueSchema;
+  /** Each value's schema of a map whose values hold members with rules. */
+  values?: ValueSchema;
 }
 
 /** A target key column of a membership path (mirrors Go client.RelationKeySchema). */

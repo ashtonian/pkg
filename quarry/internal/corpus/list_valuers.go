@@ -7,6 +7,7 @@ import (
 	"database/sql/driver"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -801,10 +802,13 @@ func (p *rowPairs) Scan(src any) error {
 }
 
 // An operation on an element of a list that writes itself, as one on a
-// member of a map that does, is the database's on the text the column holds:
-// text that is no array fails the statement, and the row is as it was.
-// SQLite, which stores an array as JSON text, reads the JSON a type writes as
-// one.
+// member of a map that does, would be the database's on the text the
+// column holds, JSON or not: it is refused before any statement, an append
+// when the update is composed and an operation below the map when the patch
+// parses, and the row is as it was. So is a filter or a facet that reads
+// the elements or the members: the list's when the list is compiled, the
+// map's when the filter parses, on SQLite too, which would read the JSON a
+// type writes as an array (Valuers_FiltersOnMembersOnlyAsJSON).
 func valuersElementsAreTheColumnsText(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		provider, db := b.open(t)
@@ -827,55 +831,60 @@ func valuersElementsAreTheColumnsText(t *testing.T, engine Engine) {
 		require.NoError(t, err)
 		_, err = r.Create(t.Context(), []*quarry.CreateRequest{req}, quarry.Scope{})
 		require.NoError(t, err)
-		for _, body := range []string{
-			`[{"op":"array_append","path":"/words","value":"z"}]`,
-			`[{"op":"add","path":"/words/-","value":"z"}]`,
-			`[{"op":"add","path":"/pairs/z","value":"1"}]`,
+		for _, tc := range []struct {
+			body string
+			// parses marks an operation the parse takes, refused once the
+			// update is composed against the catalog.
+			parses bool
+		}{
+			{`[{"op":"array_append","path":"/words","value":"z"}]`, true},
+			{`[{"op":"add","path":"/words/-","value":"z"}]`, true},
+			{`[{"op":"array_append","path":"/lines","value":"z"}]`, true},
+			{`[{"op":"add","path":"/pairs/z","value":"1"}]`, false},
 		} {
-			t.Run(body, func(t *testing.T) {
-				p, err := r.ParsePatch([]byte(body))
-				require.NoError(t, err)
-				_, err = r.Update(t.Context(), p, quarry.ByID("a"), quarry.Scope{})
-				var failed *quarry.StatementError
-				require.ErrorAs(t, err, &failed)
+			t.Run(tc.body, func(t *testing.T) {
+				p, err := r.ParsePatch([]byte(tc.body))
+				if tc.parses {
+					require.NoError(t, err)
+					_, err = r.Update(t.Context(), p, quarry.ByID("a"), quarry.Scope{})
+				}
+				refusal, ok := errors.AsType[*core.Error](err)
+				require.True(t, ok, "%v", err)
+				assert.Equal(t, patch.ECodePatchValueInvalid.String(), refusal.Code)
+				assert.Contains(t, refusal.Message, "Value method writes")
 				read, err := r.Get(t.Context(), nil, quarry.Key{"a"}, quarry.Scope{})
 				require.NoError(t, err)
 				assert.Equal(t, seeded, read.Item)
 			})
 		}
-		for _, query := range []url.Values{
-			{filter.ParamFilter: {`{"words":{"$contains":["x"]}}`}},
-			{filter.ParamFilter: {`{"words":{"$some":{"$eq":"x"}}}`}},
-			{filter.ParamFilter: {`{"words":{"$every":{"$eq":"x"}}}`}},
-			{filter.ParamFilter: {`{"pairs":{"$contains":{"k":"v"}}}`}},
-			{filter.ParamFacets: {"words"}},
+		for _, tc := range []struct {
+			query url.Values
+			code  core.Code
+			// parses marks a list's read, which the parse takes, refused
+			// once the list is compiled against the catalog.
+			parses bool
+		}{
+			{url.Values{filter.ParamFilter: {`{"words":{"$contains":["x"]}}`}}, filter.ECodeInvalidOperator, true},
+			{url.Values{filter.ParamFilter: {`{"words":{"$some":{"$eq":"x"}}}`}}, filter.ECodeInvalidOperator, true},
+			{url.Values{filter.ParamFilter: {`{"words":{"$every":{"$eq":"x"}}}`}}, filter.ECodeInvalidOperator, true},
+			{url.Values{filter.ParamFilter: {`{"lines":{"$contains":["y"]}}`}}, filter.ECodeInvalidOperator, true},
+			{url.Values{filter.ParamFilter: {`{"lines":{"$every":{"$in":["x","y"]}}}`}}, filter.ECodeInvalidOperator, true},
+			{url.Values{filter.ParamFilter: {`{"pairs":{"$contains":{"k":"v"}}}`}}, filter.ECodeInvalidOperator, false},
+			{url.Values{filter.ParamFacets: {"words"}}, filter.ECodeUnknownField, true},
+			{url.Values{filter.ParamFacets: {"lines"}}, filter.ECodeUnknownField, true},
 		} {
-			t.Run(query.Encode(), func(t *testing.T) {
-				req, err := r.ParseList(query)
-				require.NoError(t, err)
-				_, err = r.List(t.Context(), req, quarry.Scope{})
-				var failed *quarry.StatementError
-				require.ErrorAs(t, err, &failed)
+			t.Run(tc.query.Encode(), func(t *testing.T) {
+				req, err := r.ParseList(tc.query)
+				if tc.parses {
+					require.NoError(t, err)
+					_, err = r.List(t.Context(), req, quarry.Scope{})
+				}
+				refusal, ok := errors.AsType[*core.Error](err)
+				require.True(t, ok, "%v", err)
+				assert.Equal(t, tc.code.String(), refusal.Code)
+				assert.Contains(t, refusal.Message, "Value method writes")
 			})
 		}
-		if b.engine != SQLite {
-			return
-		}
-		t.Run("JSON the type writes", func(t *testing.T) {
-			p, err := r.ParsePatch([]byte(`[{"op":"array_append","path":"/lines","value":"z"}]`))
-			require.NoError(t, err)
-			_, err = r.Update(t.Context(), p, quarry.ByID("a"), quarry.Scope{})
-			require.NoError(t, err)
-			for _, condition := range []string{`{"$contains":["z"]}`, `{"$every":{"$in":["x","y","z"]}}`} {
-				req, err := r.ParseList(url.Values{filter.ParamFilter: {`{"lines":` + condition + `}`}, filter.ParamFacets: {"lines"}})
-				require.NoError(t, err)
-				res, err := r.List(t.Context(), req, quarry.Scope{})
-				require.NoError(t, err)
-				require.Len(t, res.Items, 1, condition)
-				assert.Equal(t, rowLines{"x", "y", "z"}, res.Items[0].Lines)
-				assert.Len(t, res.Facets["lines"], 3)
-			}
-		})
 	})
 }
 

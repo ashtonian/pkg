@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -64,32 +65,69 @@ func (p *Parser) ParseOps(ops []RawPatchOp) (*ParsedPatch, error) {
 	if p.schema == nil {
 		return nil, errNoSchema
 	}
-	validateOps, err := p.validateOps(ops, patchOps)
+	validateOps, err := p.validateOps(ops, operationPatch)
 	return validateOps, err
 }
 
-// ParseMembers validates ops as the members of one document written whole,
-// a replace body's, each operation writing one member: as ParseOps
-// validates them, but a refusal names its member's path alone, with no
-// index, and MaxOperations does not bound them, since the document holds
-// no operations a client could count: its members are the schema's.
+// ParseMembers validates ops as the members of one document written whole
+// over a stored row, a replace body's, each operation writing one member:
+// as ParseOps validates them, but a refusal names its member's path alone,
+// with no index, and MaxOperations does not bound them, since the document
+// holds no operations a client could count: its members are the schema's.
 func (p *Parser) ParseMembers(ops []RawPatchOp) (*ParsedPatch, error) {
 	if p.schema == nil {
 		return nil, errNoSchema
 	}
-	members, err := p.validateOps(ops, memberOps)
+	members, err := p.validateOps(ops, operationReplace)
 	return members, err
 }
 
-// opsForm is what a list of operations is: a JSON Patch document's, which
-// its client counts and orders, or one per member of a document written
-// whole (ParseMembers, ParseMergeMembers).
-type opsForm int
+// ParseCreateMembers validates raw as the members of a new row's document,
+// a create body's, each written whole into its field: as Parser.ParseMembers
+// validates a replace's members, each a replace of its field with the
+// member's value, so a document is stored as its type writes it, and a
+// relation's memberships are exactly the keys given. A null clears
+// nothing stored, so it needs no remove. A refusal names its member's path
+// alone, and MaxOperations does not bound the members, since the document
+// holds no operations a client could count: its members are the schema's.
+func ParseCreateMembers(raw map[string]any, schema *PatchSchema, config *core.ParserConfig) (*ParsedPatch, error) {
+	if schema == nil {
+		return nil, errNoSchema
+	}
+	if raw == nil {
+		err := core.NewError(ECodeInvalidJSON, "a document's members are an object")
+		return nil, err
+	}
+	ops := make([]RawPatchOp, 0, len(raw))
+	for _, name := range slices.Sorted(maps.Keys(raw)) {
+		ops = append(ops, RawPatchOp{Op: string(PatchOpReplace), Path: core.FormatPointer(name), Value: raw[name], HasValue: true})
+	}
+	members, err := NewParser(schema, config).validateOps(ops, operationCreate)
+	return members, err
+}
+
+// writeOperation is the write a parse serves, one of core's
+// WriteOperations, which a document member's default and required tags are
+// scoped to: a patch, whose operations (a JSON Patch document's, or a merge
+// patch's members) its client counts and orders; a replace, whose members
+// each write their field whole over the stored row (ParseMembers); or a
+// create, whose members each write their field whole into a new row,
+// where a null clears nothing stored (ParseCreateMembers). A value written
+// whole is resolved for its operation (resolveDocument).
+type writeOperation = core.WriteOperations
 
 const (
-	patchOps opsForm = iota
-	memberOps
+	operationPatch   = core.WritePatch
+	operationReplace = core.WriteReplace
+	operationCreate  = core.WriteCreate
 )
+
+// counted reports whether operation's operations are a patch's, which its
+// client counts (MaxOperations) and names by index.
+func counted(operation writeOperation) bool {
+	counted := operation == operationPatch
+	return counted
+}
 
 // Parse validates and parses a JSON Patch document from JSON bytes.
 func (p *Parser) Parse(body []byte) (*ParsedPatch, error) {
@@ -122,7 +160,7 @@ func (p *Parser) Parse(body []byte) (*ParsedPatch, error) {
 		}
 		ops[i] = op
 	}
-	validateOps, err := p.validateOps(ops, patchOps)
+	validateOps, err := p.validateOps(ops, operationPatch)
 	return validateOps, err
 }
 
@@ -149,11 +187,12 @@ func rawOpFrom(doc map[string]any, i int) (RawPatchOp, error) {
 	return op, nil
 }
 
-// validateOps validates ops, each refusal naming its operation's index in
-// a JSON Patch document and its path alone for a document's members. Only
-// a JSON Patch document is bounded by MaxOperations.
-func (p *Parser) validateOps(ops []RawPatchOp, form opsForm) (*ParsedPatch, error) {
-	if form == patchOps && p.schema.MaxOperations > 0 && len(ops) > p.schema.MaxOperations {
+// validateOps validates ops, the operations of a write serving operation,
+// each refusal naming its operation's index in a JSON Patch document and
+// its path alone for a document's members. Only a JSON Patch document is
+// bounded by MaxOperations.
+func (p *Parser) validateOps(ops []RawPatchOp, operation writeOperation) (*ParsedPatch, error) {
+	if counted(operation) && p.schema.MaxOperations > 0 && len(ops) > p.schema.MaxOperations {
 		err := core.NewError(ECodeTooManyOps, fmt.Sprintf("too many operations: %d exceeds maximum %d", len(ops), p.schema.MaxOperations))
 		return nil, err
 	}
@@ -161,18 +200,20 @@ func (p *Parser) validateOps(ops []RawPatchOp, form opsForm) (*ParsedPatch, erro
 	result := &ParsedPatch{
 		Operations: make([]*PatchOperation, 0, len(ops)),
 		schema:     p.schema,
-		indexed:    form == patchOps,
+		indexed:    counted(operation),
 	}
 
 	var failures operationErrors
+	written := wholeWrites{}
 	for i, raw := range ops {
-		at := position{index: i, indexed: form == patchOps}
-		operation, findings, err := p.validateOperation(raw, at)
+		at := position{index: i, indexed: counted(operation)}
+		parsed, findings, err := p.validateOperation(raw, at, operation, written)
 		if err != nil {
 			failures.refuse(err)
 			continue
 		}
-		result.Operations = append(result.Operations, operation)
+		written.note(parsed)
+		result.Operations = append(result.Operations, parsed)
 		result.findings = append(result.findings, findings...)
 		failures.keep(findings)
 	}
@@ -214,9 +255,11 @@ func (at position) options(opts ...core.ErrorOption) []core.ErrorOption {
 	return options
 }
 
-// validateOperation validates raw, the operation at, and returns it with
-// the findings a parse under WithFindings keeps of it.
-func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation, []Finding, error) {
+// validateOperation validates raw, the operation at of a write serving
+// operation, the columns the patch's earlier operations write whole being
+// written, and returns it with the findings a parse under WithFindings
+// keeps of it.
+func (p *Parser) validateOperation(raw RawPatchOp, at position, operation writeOperation, written wholeWrites) (*PatchOperation, []Finding, error) {
 	if !isValidPatchOp(raw.Op) {
 		err := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("invalid operation '%s'%s", raw.Op, at.phrase()),
 			at.options()...)
@@ -244,9 +287,16 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation
 	if opTakesValue(op) || (pathSchema.Relation != nil && op == PatchOpRemove) {
 		value = normalizeNilPointer(raw.Value)
 	}
-	checker := newValueChecker(p.schema, p.config)
+	// A column whose type writes itself has no members to walk unless it
+	// is declared JSON, so it is refused before the type is read.
+	err = written.belowText(p.schema, raw.Path)
+	if err != nil {
+		refused := invalidMember(raw.Path, at, err)
+		return nil, nil, refused
+	}
+	checker, memberErr := p.checkerOf(raw.Path, depth)
 	supplied := value
-	value, failures := checker.check(pathSchema, op, value, depth, false, false)
+	value, failures := checker.check(pathSchema, op, value, depth, false, operation)
 	if p.parse.refuses(pathSchema, op, failures) {
 		err = operationFailures(failures, op, raw.Path, at)
 		return nil, nil, err
@@ -257,22 +307,14 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation
 		err = operationFailures(failures, op, raw.Path, at)
 		return nil, nil, err
 	}
+	if memberErr != nil {
+		invalid := invalidMember(raw.Path, at, memberErr)
+		return nil, nil, invalid
+	}
 	findings := findingsOf(failures, at.index, op, raw.Path, at)
 
-	if depth > 1 {
-		err = checkDocumentMember(p.schema, op, raw.Path, value)
-		if err != nil {
-			invalid := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid member '%s'%s: %v", raw.Path, at.phrase(), err),
-				at.options(core.WithPath(raw.Path), core.WithCause(err))...)
-			_, isMember := errors.AsType[*memberError](err)
-			if !p.parse.findings || !isMember {
-				return nil, nil, invalid
-			}
-			findings = append(findings, Finding{Operation: at.index, Path: raw.Path, Member: raw.Path, Err: invalid})
-		}
-	}
-
 	var fromSchema *PathSchema
+	var fromEmptiable [][]string
 	if op == PatchOpMove || op == PatchOpCopy {
 		if raw.From == "" {
 			newErrorErr := core.NewError(ECodeInvalidPatchOp, fmt.Sprintf("'from' required for %s%s", raw.Op, at.phrase()),
@@ -288,16 +330,100 @@ func (p *Parser) validateOperation(raw RawPatchOp, at position) (*PatchOperation
 		if err != nil {
 			return nil, nil, err
 		}
-		transfer := checkTransfer(op, from, fromDepth, pathSchema, depth)
-		if transfer != nil {
-			err = core.NewError(transfer.code, fmt.Sprintf("%s from '%s' to '%s'%s: %s", op, raw.From, raw.Path, at.phrase(), transfer.msg),
-				at.options(core.WithPath(raw.Path), core.WithCause(transfer.cause))...)
-			return nil, nil, err
+		err = written.belowText(p.schema, raw.From)
+		if err != nil {
+			refused := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("%s from '%s' to '%s'%s: %v", op, raw.From, raw.Path, at.phrase(), err),
+				at.options(core.WithPath(raw.Path), core.WithCause(err))...)
+			return nil, nil, refused
+		}
+		if op == PatchOpMove {
+			var removed []Finding
+			removed, fromEmptiable, err = p.removedSource(raw, from, fromDepth, at, operation)
+			if err != nil {
+				return nil, nil, err
+			}
+			findings = append(findings, removed...)
+		}
+		err = checkTransfer(from, fromDepth, pathSchema, depth)
+		if err != nil {
+			refused := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("%s from '%s' to '%s'%s: %v", op, raw.From, raw.Path, at.phrase(), err),
+				at.options(core.WithPath(raw.Path), core.WithCause(err))...)
+			return nil, nil, refused
 		}
 		fromSchema = from
 	}
-	parsed := &PatchOperation{Op: op, Path: raw.Path, From: raw.From, Value: value, Schema: pathSchema, fromSchema: fromSchema, array: array, element: element}
+	parsed := &PatchOperation{Op: op, Path: raw.Path, From: raw.From, Value: value, Schema: pathSchema, fromSchema: fromSchema, array: array, element: element, fromEmptiable: fromEmptiable}
+	if op == PatchOpRemove && checker.member != nil {
+		parsed.emptiable = checker.member.emptiable()
+	}
 	return parsed, findings, nil
+}
+
+// checkerOf is the checker of an operation at path, depth tokens deep: one
+// that holds a member of a field's typed document to the document's type
+// (typedMemberAt), with the error of a path that type refuses, which is
+// reported after what the checks find, as a value the path's schema
+// refuses would be.
+func (p *Parser) checkerOf(path string, depth int) (valueChecker, error) {
+	checker := newValueChecker(p.schema, p.config)
+	if depth <= 1 {
+		return checker, nil
+	}
+	var memberErr error
+	checker.member, memberErr = typedMemberAt(p.schema, path)
+	return checker, memberErr
+}
+
+// invalidMember is the refusal of the operation at, of path below a field,
+// whose typed document holds no such member as err says.
+func invalidMember(path string, at position, err error) *core.Error {
+	invalid := core.NewError(ECodePatchValueInvalid, fmt.Sprintf("invalid member '%s'%s: %v", path, at.phrase(), err),
+		at.options(core.WithPath(path), core.WithCause(err))...)
+	return invalid
+}
+
+// removedSource holds the source of raw, a move, which removes it (RFC 6902
+// §4.4), at from, fromDepth tokens deep, to what a remove of it is held to
+// (valueChecker.check): its field allows remove, holds null, is not
+// required on patch and its validators take null, and a member of a typed
+// document is one the document's type may lose (typedMember.removal). Each
+// failure is the remove's, saying the move makes it, and those that are
+// findings stay on a parse WithFindings, by the source's path. It returns
+// them, and what the remove may leave empty that the type leaves out when
+// it is empty (typedMember.emptiable).
+func (p *Parser) removedSource(raw RawPatchOp, from *PathSchema, fromDepth int, at position, operation writeOperation) ([]Finding, [][]string, error) {
+	checker, memberErr := p.checkerOf(raw.From, fromDepth)
+	_, failures := checker.check(from, PatchOpRemove, nil, fromDepth, false, operation)
+	failures = movedAway(failures, raw.Path)
+	if p.parse.refuses(from, PatchOpRemove, failures) {
+		err := operationFailures(failures, PatchOpMove, raw.From, at)
+		return nil, nil, err
+	}
+	if memberErr != nil {
+		invalid := invalidMember(raw.From, at, memberErr)
+		return nil, nil, invalid
+	}
+	findings := findingsOf(failures, at.index, PatchOpMove, raw.From, at)
+	if checker.member == nil {
+		return findings, nil, nil
+	}
+	emptiable := checker.member.emptiable()
+	return findings, emptiable, nil
+}
+
+// movedAway is failures, those of the remove a move to path makes of its
+// source, each saying the move makes it.
+func movedAway(failures []stepFailure, path string) []stepFailure {
+	moved := make([]stepFailure, len(failures))
+	for i, f := range failures {
+		if f.cause == nil {
+			f.cause = fmt.Errorf("the move to '%s' removes it, which its operations do not allow", path)
+		} else {
+			f.cause = fmt.Errorf("the move to '%s' removes it: %w", path, f.cause)
+		}
+		moved[i] = f
+	}
+	return moved
 }
 
 // operationFailures frames the failures of the operation at, an op of
@@ -330,8 +456,9 @@ func operationFailure(f stepFailure, op PatchOp, path string, at position) *core
 			at.options(core.WithPath(path))...)
 		return failure
 	}
-	failure := core.NewError(f.code, fmt.Sprintf("invalid value for path '%s'%s: %v", path, at.phrase(), f.cause),
-		f.options(at.options(core.WithPath(path))...)...)
+	where := path + f.below
+	failure := core.NewError(f.code, fmt.Sprintf("invalid value for path '%s'%s: %v", where, at.phrase(), f.cause),
+		f.options(at.options(core.WithPath(where))...)...)
 	return failure
 }
 
@@ -475,50 +602,25 @@ func opTakesValue(op PatchOp) bool {
 	return false
 }
 
-// transferError is why a move or copy is refused, with the code to report.
-type transferError struct {
-	code  core.Code
-	msg   string
-	cause error
-}
-
-// checkTransfer applies a move's or copy's source-side rules. RFC 6902
-// §4.4 defines move as removing from and adding to path, so the source must
-// allow remove and, as a field, be nullable — otherwise a move would empty a
-// field its own remove refuses. Both operations write the source's value
-// into the destination, so two fields must hold the same type; members
-// inside JSON documents carry no static type and are checked when the
-// patched document decodes.
-func checkTransfer(op PatchOp, from *PathSchema, fromDepth int, to *PathSchema, toDepth int) *transferError {
-	if op == PatchOpMove {
-		if !from.AllowsOp(PatchOpRemove) {
-			transfer := &transferError{code: ECodeOpNotAllowed, msg: "the source does not allow remove"}
-			return transfer
-		}
-		err := checkNullability(from, PatchOpRemove, nil, fromDepth)
-		if err != nil {
-			transfer := &transferError{ECodePatchValueInvalid, "the source " + err.Error(), err}
-			return transfer
-		}
-		// The move writes null into its source, as a remove does.
-		for _, validator := range from.Validators {
-			err = validator(nil)
-			if err != nil {
-				transfer := &transferError{ECodePatchValueInvalid, "the source " + err.Error(), err}
-				return transfer
-			}
-		}
-	}
-	matched := fromDepth == 1 && toDepth == 1 && from.GoType != nil && to.GoType != nil && valueType(from.GoType) != valueType(to.GoType)
+// checkTransfer refuses a move or a copy, from from, fromDepth tokens
+// deep, to to, toDepth deep, whose source holds a value the destination
+// does not: both write the source's value into the destination, so two
+// fields must hold one type in one wire form. Members inside JSON
+// documents carry no static type and are checked when the patched document
+// decodes. A move's removal of its source is held as a remove of it
+// (Parser.removedSource).
+func checkTransfer(from *PathSchema, fromDepth int, to *PathSchema, toDepth int) error {
+	fields := fromDepth == 1 && toDepth == 1
+	matched := fields && from.GoType != nil && to.GoType != nil && valueType(from.GoType) != valueType(to.GoType)
 	if matched {
-		mismatch := &transferError{code: ECodePatchValueInvalid, msg: fmt.Sprintf("the source holds %s, the destination %s", gowalker.TypeText(from.GoType), gowalker.TypeText(to.GoType))}
+		mismatch := fmt.Errorf("the source holds %s, the destination %s", gowalker.TypeText(from.GoType), gowalker.TypeText(to.GoType))
 		return mismatch
 	}
-	if fromDepth == 1 && toDepth == 1 && from.Wire != to.Wire {
+	if fields && from.Wire != to.Wire {
 		// The document holds each in its own wire form; the value would not
 		// decode into the other.
-		transfer := &transferError{code: ECodePatchValueInvalid, msg: fmt.Sprintf("the source travels as %s, the destination as %s", wireName(from.Wire), wireName(to.Wire))}
-		return transfer
+		mismatch := fmt.Errorf("the source travels as %s, the destination as %s", wireName(from.Wire), wireName(to.Wire))
+		return mismatch
 	}
 	return nil
 }
@@ -638,6 +740,13 @@ func checkItems(ps *PathSchema, op PatchOp, value any, depth int) error {
 		return nil
 	}
 	n := array.Len()
+	err := itemCountFailure(b, n)
+	return err
+}
+
+// itemCountFailure is the failure of n elements outside b's element
+// counts, nil within them.
+func itemCountFailure(b core.Bounds, n int) error {
 	if b.MinItems != nil && n < *b.MinItems {
 		err := constraintFailure(core.ConstraintMinItems, strconv.Itoa(*b.MinItems), "%d elements is fewer than the minimum %d", n, *b.MinItems)
 		return err
@@ -649,7 +758,34 @@ func checkItems(ps *PathSchema, op PatchOp, value any, depth int) error {
 	return nil
 }
 
-// normalizeOpValue validates an operation's value against its path schema
+// normalizeOpValue is normalizeValue of v, the value of an operation of a
+// write serving operation, once a value an add or a replace writes whole
+// at its field is resolved for operation (resolveDocument), with the
+// members the resolution refuses. A document that leaves a member without
+// a value it needs may not normalize, a member of a type that writes no
+// zero value failing to encode: its refusal is those members, beside the
+// value as resolved.
+func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int, operation writeOperation) (any, []*memberError, error) {
+	whole := depth == 1 && (op == PatchOpReplace || op == PatchOpAdd) && ps.Relation == nil
+	var members []*memberError
+	if whole && ps.GoType != nil {
+		resolved, refused, err := resolveDocument(ps.GoType, operation, v)
+		if err != nil {
+			return nil, nil, err
+		}
+		v, members = resolved, refused
+	}
+	normalized, err := normalizeValue(ps, op, v, depth)
+	if err != nil && len(members) > 0 {
+		return v, members, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return normalized, members, nil
+}
+
+// normalizeValue validates an operation's value against its path schema
 // and returns the canonical value, so an accepted operation
 // applies on every backend:
 //
@@ -661,7 +797,7 @@ func checkItems(ps *PathSchema, op PatchOp, value any, depth int) error {
 // type to shape its document holds one: their values are documents
 // (documentValue). Relation paths carry arrays of target IDs, normalized
 // element-wise.
-func normalizeOpValue(ps *PathSchema, op PatchOp, v any, depth int) (any, error) {
+func normalizeValue(ps *PathSchema, op PatchOp, v any, depth int) (any, error) {
 	if depth != 1 {
 		opValue, err := documentValue(v)
 		return opValue, err

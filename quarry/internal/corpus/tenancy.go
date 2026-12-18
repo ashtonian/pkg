@@ -24,7 +24,7 @@ import (
 type tenancyDevice struct {
 	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
 	TenantID  *string    `json:"-"          db:"tenant_id"`
-	Name      string     `json:"name"       db:"name"       quarry:"filter,patch,facet,required" facet:"terms:10"`
+	Name      string     `json:"name"       db:"name"       quarry:"filter,patch,facet" required:"create,replace" facet:"terms:10"`
 	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
 }
 

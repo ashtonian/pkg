@@ -28,7 +28,7 @@ import (
 type refSupplier struct {
 	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
 	TenantID  string     `json:"-"          db:"tenant_id"`
-	Name      string     `json:"name"       db:"name"       quarry:"filter,patch,required"`
+	Name      string     `json:"name"       db:"name"       quarry:"filter,patch" required:"create,replace"`
 	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
 }
 
@@ -36,7 +36,7 @@ type refProduct struct {
 	ID         string  `json:"id"          db:"id"          quarry:"filter,sort"`
 	TenantID   string  `json:"-"           db:"tenant_id"`
 	SupplierID *string `json:"supplier_id" db:"supplier_id" quarry:"filter,patch"`
-	Name       string  `json:"name"        db:"name"        quarry:"filter,patch,required"`
+	Name       string  `json:"name"        db:"name"        quarry:"filter,patch" required:"create,replace"`
 }
 
 // referenceTables are rf_suppliers, unique over (tenant_id, id) as a key
@@ -314,7 +314,7 @@ func catalogHoldsTheReferences(t *testing.T, engine Engine) {
 type refBin struct {
 	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
 	TenantID  string     `json:"-"          db:"tenant_id"`
-	Code      string     `json:"code"       db:"code"       quarry:"filter,patch,required"`
+	Code      string     `json:"code"       db:"code"       quarry:"filter,patch" required:"create,replace"`
 	DeletedAt *time.Time `json:"deleted_at" db:"deleted_at"`
 }
 

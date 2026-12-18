@@ -169,8 +169,10 @@ func CatalogTimeout(d time.Duration) Option {
 // the resource with quarry.ErrTableNotFound or quarry.ErrColumnNotFound;
 // and a unique constraint a resource declares
 // (quarry.Unique) that no index holds goes unnoticed until a write
-// violates the index the database does hold; and no has-many's OnDelete
-// is held to the schema's foreign keys. Violations are named alike either
+// violates the index the database does hold; no has-many's OnDelete
+// is held to the schema's foreign keys; and a column a resource leaves to
+// the database (quarry.DatabaseDefault, quarry.DatabaseKeys) that it does not
+// fill stores NULL, or fails its NOT NULL. Violations are named alike either
 // way: SQLite reports a violation's columns, by which the provider finds
 // the declared constraint or the key.
 func SkipCatalogCheck() Option {

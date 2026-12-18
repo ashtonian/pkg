@@ -27,11 +27,57 @@ func TestSchema_DocumentsRoundTrip(t *testing.T) {
 		roundTrip[Schema](t, filterConformancePath+" "+name, doc)
 	}
 
-	var patches struct {
-		Schema json.RawMessage `json:"schema"`
+	for _, path := range []string{patchConformancePath, createConformancePath, replaceConformancePath} {
+		var corpus struct {
+			Schema json.RawMessage `json:"schema"`
+		}
+		decodeCorpus(t, path, &corpus)
+		roundTrip[Schema](t, path, corpus.Schema)
 	}
-	decodeCorpus(t, patchConformancePath, &patches)
-	roundTrip[Schema](t, patchConformancePath, patches.Schema)
+}
+
+// A section's members carry the rules a whole write of the section holds a
+// typed document's members to, at any depth: each member's value, its
+// requirement and its default as its type writes it, a list's element's
+// and a map's value's, and a path a patch may not clear.
+func TestSchema_ReadsMemberRules(t *testing.T) {
+	body := json.RawMessage(`{"version":2,"resource":"orders","revision":"r",` +
+		`"patch":{"paths":{"/ref":{"allowed_ops":["replace"],"required":true,"data_type":"string","nullable":true}},"max_operations":50,"max_relation_values":1000},` +
+		`"create":{"fields":{"profile":{"data_type":"object","nullable":true,"members":{` +
+		`"name":{"data_type":"string","required":true},` +
+		`"mode":{"data_type":"string","enum_values":["auto","manual"],"default":"auto"},` +
+		`"home":{"data_type":"object","members":{"city":{"data_type":"string","max_length":8}}},` +
+		`"lines":{"data_type":"array","elem":"object","element":{"data_type":"object","members":{"qty":{"data_type":"int","number_kind":"int","default":1}}}},` +
+		`"by_key":{"data_type":"object","values":{"data_type":"object","members":{"sku":{"data_type":"string","required":true}}}}` +
+		`}}},"max_relation_values":1000}}`)
+	doc := roundTrip[Schema](t, "a document with member rules", body)
+	if !doc.Patch.Paths["/ref"].Required {
+		t.Error("the patch section's path required on patch")
+	}
+	profile := doc.Create.Fields["profile"]
+	if !profile.Members["name"].Required {
+		t.Error("a member required on create")
+	}
+	def := string(profile.Members["mode"].Default)
+	if def != `"auto"` {
+		t.Errorf("the member's default is %s, want \"auto\"", def)
+	}
+	enum := profile.Members["mode"].EnumValues
+	if len(enum) != 2 {
+		t.Errorf("the member's enum is %v", enum)
+	}
+	maxLength := profile.Members["home"].Members["city"].MaxLength
+	if maxLength == nil || *maxLength != 8 {
+		t.Errorf("a nested member's bound is %v", maxLength)
+	}
+	lines := profile.Members["lines"].Element
+	if lines == nil || string(lines.Members["qty"].Default) != "1" {
+		t.Errorf("a list's element's member: %+v", lines)
+	}
+	values := profile.Members["by_key"].Values
+	if values == nil || !values.Members["sku"].Required {
+		t.Errorf("a map's value's member: %+v", values)
+	}
 }
 
 // expandCase is one case of quarry's expansion table

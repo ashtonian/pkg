@@ -87,7 +87,7 @@ type wireStock struct {
 // names none.
 type wireNote struct {
 	ID   string `json:"id"   db:"id"   quarry:"filter,sort"`
-	Text string `json:"text" db:"text" quarry:"patch,required"`
+	Text string `json:"text" db:"text" quarry:"patch" required:"create,replace"`
 }
 
 // wireNoteKeys numbers the keys it makes from one, note-1 first: a

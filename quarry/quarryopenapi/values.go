@@ -207,18 +207,36 @@ func (v value) base(operand bool) *Schema {
 		return s
 	case core.FieldTypeJSON:
 		if v.object != nil {
-			return v.object
+			s := v.counted(v.object)
+			return s
 		}
 	case core.FieldTypeGeo:
 		s := geoSchema()
 		return s
 	}
 	// json and any: whatever JSON the member holds.
-	s := &Schema{}
+	s := v.counted(&Schema{})
 	if operand {
 		s.Not = &Schema{Type: Types{"null"}}
 	}
 	return s
+}
+
+// counted is s, the schema of a document v describes, with the element
+// counts v states of the list it holds, each in place of s's own; s itself
+// where v states none.
+func (v value) counted(s *Schema) *Schema {
+	if v.minItems == nil && v.maxItems == nil {
+		return s
+	}
+	held := new(*s)
+	if v.minItems != nil {
+		held.MinItems = v.minItems
+	}
+	if v.maxItems != nil {
+		held.MaxItems = v.maxItems
+	}
+	return held
 }
 
 // integer is an int's schema: a JSON integer within its Go kind's range,

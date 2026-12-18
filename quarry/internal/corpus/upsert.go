@@ -36,7 +36,7 @@ type upsertDevice struct {
 	TenantID  string     `json:"-"          db:"tenant_id"`
 	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
 	Serial    *string    `json:"serial"     db:"serial"     quarry:"filter,patch"`
-	Name      string     `json:"name"       db:"name"       quarry:"filter,patch,required"`
+	Name      string     `json:"name"       db:"name"       quarry:"filter,patch" required:"create,replace"`
 	Note      *string    `json:"note"       db:"note"       quarry:"filter,patch"`
 	Kind      *string    `json:"kind"       db:"kind"       quarry:"filter,create"`
 	CreatedAt time.Time  `json:"created_at" db:"created_at"`
@@ -575,9 +575,9 @@ func createOnConflictTakesAsManyStatements(t *testing.T, engine Engine) {
 
 // createOnConflictWritesThePairs: a create with OnConflict on a unique
 // constraint writes the pairs of the rows it inserts, none for a row it
-// skips, and a merged row's pairs as its merge patch replaces them, by an
-// update of the row's own, reporting the row in Updated though only its
-// pairs changed. Under DatabaseKeys it tells the rows it inserted by their
+// skips, and a merged row's pairs as a replace writes them, by an update
+// of the row's own, reporting the row in Updated though only its pairs
+// changed. Under DatabaseKeys it tells the rows it inserted by their
 // values of the target, and KeyConflict is refused (E2104): the database
 // fills the key.
 func createOnConflictWritesThePairs(t *testing.T, engine Engine) {

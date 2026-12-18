@@ -119,6 +119,13 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, fields schemaF
 
 	for field := range walk.Fields() {
 		tags := field.Tags()
+		// Every field's, held or not: a rule tag a schema would leave
+		// unread is refused rather than ignored.
+		err = field.CheckMemberRules()
+		if err != nil {
+			err = fmt.Errorf("field %s: %w", field.GoName(), err)
+			return nil, err
+		}
 		var held bool
 		held, err = fields.holds(g, field)
 		if err != nil {
@@ -140,6 +147,15 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, fields schemaF
 		if err != nil {
 			err = fmt.Errorf("field %s: %w", field.GoName(), err)
 			return nil, err
+		}
+		// So are the rules its document's members declare (rulesOf), which
+		// every write of the field reads.
+		if tags.Relation == "" {
+			_, err = rulesOf(field.Type())
+			if err != nil {
+				err = fmt.Errorf("field %s: %w", field.GoName(), err)
+				return nil, err
+			}
 		}
 		fieldName := field.External()
 		if serverField {
@@ -235,7 +251,7 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, fields schemaF
 				err = fmt.Errorf("field %s: minlen, maxlen, min, max, minitems and maxitems do not apply to a relation", field.GoName())
 				return nil, err
 			}
-			err = bounds.Check(info)
+			err = bounds.Check(info, columnType(field.Type()))
 			if err != nil {
 				err = fmt.Errorf("field %s: %w", field.GoName(), err)
 				return nil, err
@@ -284,7 +300,10 @@ func generatePatchSchema(g *core.SchemaGenerator, t reflect.Type, fields schemaF
 			fieldErr := fmt.Errorf("field %s: duplicate patch path %q", field.GoName(), path)
 			return nil, fieldErr
 		}
-		required := tags.Quarry.Required || fields.keys[sqlColumn]
+		required := field.MemberRules().Required
+		if fields.keys[sqlColumn] {
+			required |= core.WriteCreate
+		}
 		if membership != nil {
 			membership.Required = required
 			paths[path] = membership

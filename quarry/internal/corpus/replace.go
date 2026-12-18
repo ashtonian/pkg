@@ -29,7 +29,7 @@ import (
 type replacedItem struct {
 	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
 	TenantID  string     `json:"-"          db:"tenant_id"`
-	Name      string     `json:"name"       db:"name"       quarry:"filter,patch,required"`
+	Name      string     `json:"name"       db:"name"       quarry:"filter,patch" required:"create,replace"`
 	SKU       *string    `json:"sku"        db:"sku"        quarry:"filter,patch"`
 	State     string     `json:"state"      db:"state"      quarry:"filter,patch" enum:"open,closed"`
 	Rank      int64      `json:"rank"       db:"rank"       quarry:"filter,patch"`
@@ -46,7 +46,7 @@ type replacedItem struct {
 type clearOnlyItem struct {
 	ID        string     `json:"id"         db:"id"`
 	TenantID  string     `json:"-"          db:"tenant_id"`
-	Name      string     `json:"name"       db:"name"       quarry:"patch,required"`
+	Name      string     `json:"name"       db:"name"       quarry:"patch" required:"create,replace"`
 	SKU       *string    `json:"sku"        db:"sku"        quarry:"patch" patch_ops:"remove"`
 	State     string     `json:"state"      db:"state"      quarry:"patch" enum:"open,closed"`
 	Rank      int64      `json:"rank"       db:"rank"       quarry:"patch"`
@@ -63,7 +63,7 @@ type clearOnlyItem struct {
 type setOnlyItem struct {
 	ID        string     `json:"id"         db:"id"`
 	TenantID  string     `json:"-"          db:"tenant_id"`
-	Name      string     `json:"name"       db:"name"       quarry:"patch,required"`
+	Name      string     `json:"name"       db:"name"       quarry:"patch" required:"create,replace"`
 	SKU       *string    `json:"sku"        db:"sku"        quarry:"patch" patch_ops:"replace"`
 	State     string     `json:"state"      db:"state"      quarry:"patch" enum:"open,closed"`
 	Rank      int64      `json:"rank"       db:"rank"       quarry:"patch"`

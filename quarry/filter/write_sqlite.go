@@ -147,6 +147,16 @@ func (SQLiteDialect) IsObject(doc string, member []string, bind func(any) string
 	return isObject, nil
 }
 
+// DropEmptyMember names doc once in a scalar subquery and looks for an
+// entry of the member with json_each, which walks an object's members and
+// an array's elements alike.
+func (SQLiteDialect) DropEmptyMember(doc string, member []string, bind func(any) string) (string, error) {
+	path := sqliteMemberPath(member, bind)
+	dropped := "(SELECT CASE WHEN json_type(_emptied.doc, " + path + ") IN ('object', 'array') AND NOT EXISTS (SELECT 1 FROM json_each(_emptied.doc, " + path + "))" +
+		" THEN json_remove(_emptied.doc, " + path + ") ELSE _emptied.doc END FROM (SELECT " + doc + " AS doc) AS _emptied)"
+	return dropped, nil
+}
+
 // sqliteMemberPath binds member's JSON path (dialect.SQLiteJSONPath). It
 // escapes a double quote or a backslash inside a quoted label, which SQLite
 // reads as written from dialect.SQLiteMinVersion, the oldest release

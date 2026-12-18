@@ -123,7 +123,8 @@ func CatalogTimeout(d time.Duration) Option {
 // of another unique constraint: its *quarry.ConstraintError has Key unset
 // and the database's name of the key's constraint. A violation of a
 // declared constraint is still named by it. The check still reads the
-// columns and judges the enums resources declare.
+// columns and judges the enums resources declare and the columns they leave
+// to the database (quarry.DatabaseDefault, quarry.DatabaseKeys).
 func SkipCatalogCheck() Option {
 	option := func(cfg *config) { cfg.SkipConstraints = true }
 	return option

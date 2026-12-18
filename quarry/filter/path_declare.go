@@ -63,6 +63,10 @@ func (s *ResourceSchema) WithPaths(decls ...PathDecl) (*ResourceSchema, error) {
 			err := fmt.Errorf("path %q names no member", d.Path)
 			return nil, err
 		}
+		err := belowWrittenText(d.Path, doc)
+		if err != nil {
+			return nil, err
+		}
 		f, err := newPathField(doc, strings.Split(members, "."), d, kindOf(d.elemOrType()))
 		if err != nil {
 			err = fmt.Errorf("path %q: %w", d.Path, err)
@@ -378,24 +382,26 @@ func documentPathFields(g *core.SchemaGenerator, field *core.Field, doc *FieldSc
 	return out, nil
 }
 
+// fieldStorage is field's storage tag, or, where it has none, the JSON type
+// its column declares (quarry.ColumnType): how its paths read the column.
+// core.SchemaGenerator.FieldType refuses a tag naming another JSON storage
+// than the declared one, and reads a JSON tag on a type that writes itself
+// as a JSON declaration (storage:"text" as core.SQLJSON), so the tag says
+// how the column holds the JSON either way.
 func fieldStorage(g *core.SchemaGenerator, field *core.Field) (string, error) {
 	info, err := g.FieldType(field)
 	if err != nil {
 		return "", err
 	}
 	tag := field.Tags().Storage
-	if info.SQLType.IsJSON() {
-		storage := string(info.SQLType)
-		if tag != "" && tag != storage {
-			err = fmt.Errorf("storage %q conflicts with declared column type %q", tag, storage)
-			return "", err
-		}
-		return storage, nil
-	}
 	if tag == core.StorageEnum {
 		// The tag declares a database enum column, a relation's target
 		// key's among them, which the field walk checked: no document.
 		return "", nil
+	}
+	if tag == "" && info.SQLType.IsJSON() {
+		storage := string(info.SQLType)
+		return storage, nil
 	}
 	return tag, nil
 }
@@ -548,6 +554,11 @@ func (s *SortSchema) WithPaths(fields *ResourceSchema, decls ...PathDecl) (*Sort
 		}
 		if members == "" {
 			err := fmt.Errorf("sort path %q names no member", d.Path)
+			return nil, err
+		}
+		err := belowWrittenText(d.Path, doc)
+		if err != nil {
+			err = fmt.Errorf("sort %w", err)
 			return nil, err
 		}
 		_, dup := out.Fields[d.Path]

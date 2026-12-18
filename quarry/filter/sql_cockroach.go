@@ -136,6 +136,13 @@ func (d CockroachDialect) columnType(table, column string) (core.CatalogColumn, 
 	return declared, nil
 }
 
+// catalogColumn is columnType's: what the dialect's catalog declares of
+// column of table.
+func (d CockroachDialect) catalogColumn(table, column string) (core.CatalogColumn, error) {
+	declared, err := d.columnType(table, column)
+	return declared, err
+}
+
 // uncheckedTables is core.ErrCatalogUnchecked naming tables, those the
 // dialect's catalog lacks, each once and in order; "" is the table a
 // statement left unnamed (patch.WithTable).
@@ -1032,6 +1039,13 @@ func (CockroachDialect) HasMember(doc string, member []string, bind func(any) st
 func (CockroachDialect) IsObject(doc string, member []string, bind func(any) string) (string, error) {
 	isObject, err := pgIsObject(doc, member, bind)
 	return isObject, err
+}
+
+// DropEmptyMember is PostgresDialect.DropEmptyMember: CockroachDB reads the
+// same SQL.
+func (CockroachDialect) DropEmptyMember(doc string, member []string, bind func(any) string) (string, error) {
+	dropped, err := pgDropEmptyMember(doc, member, bind)
+	return dropped, err
 }
 
 // RelationRows is PostgresDialect.RelationRows: CockroachDB reads the same SQL.

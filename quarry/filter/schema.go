@@ -1,6 +1,7 @@
 package filter
 
 import (
+	"fmt"
 	"iter"
 	"reflect"
 	"slices"
@@ -107,6 +108,10 @@ type ResourceSchema struct {
 	// policyRefused are the names a generated schema refuses to policies,
 	// with the error each returns (PolicyField).
 	policyRefused map[string]error
+	// withheld are the member paths generation offers none of, each below
+	// a document column that holds the text its type writes (writtenText),
+	// by the name a request would filter or facet one by.
+	withheld map[string]*writtenText
 }
 
 // RequestField resolves a field name a request filter uses, in either
@@ -125,6 +130,20 @@ func (s *ResourceSchema) RequestField(name string) (*FieldSchema, bool) {
 		return f, ok
 	}
 	return nil, false
+}
+
+// FacetField is the field of s a list's facets name, which must be
+// facetable: E2071 when s has no such field, saying why where name is a
+// member path withheld below a document column that holds the text its
+// type writes.
+func (s *ResourceSchema) FacetField(name string) (*FieldSchema, error) {
+	f, ok := s.Fields[name]
+	if ok && f.Facetable {
+		return f, nil
+	}
+	message := fmt.Sprintf("facet field '%s' does not exist or is not facetable", name) + s.withheldReason(name)
+	err := core.NewError(ECodeUnknownField, message, core.WithField(name))
+	return nil, err
 }
 
 // namesKeyColumn reports that a request may name column as part of the key.
@@ -257,6 +276,11 @@ type FieldSchema struct {
 	// lookup read through its qualified name, of a field moved onto an
 	// alias of its table, or the array column of an element.
 	stored ColumnRef
+	// written is the text the field's column holds where its type writes
+	// itself (writtenText): a document's field takes the NULL tests alone,
+	// and a list's operators but those read the column only where the
+	// catalog declares it a native array. Nil for any other field.
+	written *writtenText
 }
 
 // storedColumn is the table column whose values the field compares, the
@@ -415,6 +439,11 @@ type SortSchema struct {
 	DefaultField string
 	DefaultDir   SortDirection
 	MaxFields    int
+
+	// withheld are the member sort keys generation offers none of, each
+	// below a document column that holds the text its type writes
+	// (writtenText), by name.
+	withheld map[string]*writtenText
 }
 
 // SortFieldSchema defines a single sortable field. ORDER BY and keyset

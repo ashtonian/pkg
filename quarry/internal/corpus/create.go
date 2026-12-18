@@ -36,7 +36,7 @@ import (
 type createdItem struct {
 	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
 	TenantID  string     `json:"-"          db:"tenant_id"`
-	Name      string     `json:"name"       db:"name"       quarry:"filter,patch,required"`
+	Name      string     `json:"name"       db:"name"       quarry:"filter,patch" required:"create,replace"`
 	SKU       *string    `json:"sku"        db:"sku"        quarry:"filter,patch"`
 	State     string     `json:"state"      db:"state"      quarry:"filter,patch" enum:"open,closed"`
 	Rank      int64      `json:"rank"       db:"rank"       quarry:"filter,patch"`
@@ -465,7 +465,7 @@ func createBindsEachResourcesDependencies(t *testing.T, engine Engine) {
 // fills with the write's instant (quarry.WriteTime).
 type writeTimed struct {
 	ID          string    `json:"id"           db:"id"           quarry:"filter,sort"`
-	Name        string    `json:"name"         db:"name"         quarry:"patch,required"`
+	Name        string    `json:"name"         db:"name"         quarry:"patch" required:"create,replace"`
 	SubmittedAt time.Time `json:"submitted_at" db:"submitted_at" quarry:"patch"`
 	CreatedAt   time.Time `json:"created_at"   db:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"   db:"updated_at"`

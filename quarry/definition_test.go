@@ -21,7 +21,7 @@ import (
 type issue struct {
 	ID        string     `json:"id"         db:"id"         quarry:"filter,sort"`
 	TenantID  string     `json:"tenant_id"  db:"tenant_id"`
-	Title     string     `json:"title"      db:"title"      quarry:"filter,patch,required"`
+	Title     string     `json:"title"      db:"title"      quarry:"filter,patch" required:"create,replace"`
 	State     string     `json:"state"      db:"state"      quarry:"filter,patch" enum:"open,closed"`
 	Kind      string     `json:"kind"       db:"kind"       quarry:"filter,create"`
 	Note      *string    `json:"note"       db:"note"       quarry:"patch"`
@@ -219,6 +219,14 @@ func TestDefine_RefusesWriteDeclarations(t *testing.T) {
 		ID   string `json:"id"   db:"id"`
 		Name string `json:"name" db:"name" quarry:"filter,required"`
 	}
+	type defaultTagged struct {
+		ID   string `json:"id"   db:"id"`
+		Name string `json:"name" db:"name" quarry:"patch" default:"n"`
+	}
+	type requiredUnwritten struct {
+		ID   string `json:"id"   db:"id"`
+		Kind string `json:"kind" db:"kind" quarry:"create" required:"create,patch"`
+	}
 	define := func(opts ...quarry.ResourceOption) func() error {
 		f := func() error {
 			_, err := quarry.Define[issue]("tickets", issueOptions(opts...)...)
@@ -262,12 +270,18 @@ func TestDefine_RefusesWriteDeclarations(t *testing.T) {
 		{"parser options that set the clock", define(quarry.ParserOptions(func(c *core.ParserConfig) { c.Clock = time.Now })),
 			`quarry: tickets: parser options set the clock, which is the resource's: give it to Bind (WithClock)`},
 		{"a default of a field no write sets", define(quarry.Default("serial", 1)), `Default column "serial" is a field no write sets`},
-		{"a default of a required field", define(quarry.Default("title", "x")), `Default column "title" is required, so a create never leaves it out`},
+		{"a default of a required field", define(quarry.Default("title", "x")), `Default column "title" is required on create and replace, where a body always names it, so the default never applies there`},
 		{"a default its field refuses", define(quarry.Default("state", "lost")), `Default column "state"`},
 		{"a default of the right type for another", define(quarry.Default("note", 7)), `Default column "note"`},
 		{"two defaults of one column", define(quarry.Default("state", "open"), quarry.DatabaseDefault("state")), `Default and DatabaseDefault both default column "state"`},
-		{"a generated default of a required field", define(quarry.GeneratedDefault("title")), `GeneratedDefault column "title" is required, so a create never leaves it out`},
+		{"a generated default of a required field", define(quarry.GeneratedDefault("title")), `GeneratedDefault column "title" is required on create and replace, where a body always names it`},
 		{"a generated default of a field no write sets", define(quarry.GeneratedDefault("serial")), `GeneratedDefault column "serial" is a field no write sets`},
+		{"a default on a write that requires its field", define(quarry.Default("title", "x", quarry.DefaultOn(core.WriteReplace))), `Default column "title" is required on replace, where a body always names it`},
+		{"a default on patch", define(quarry.Default("state", "open", quarry.DefaultOn(core.WriteCreate, core.WritePatch))), `Default column "state": DefaultOn lists patch, but a patch writes no row whole, so it leaves no column out for a default to fill`},
+		{"a generated default on patch", define(quarry.GeneratedDefault("note", quarry.DefaultOn(core.WritePatch))), `GeneratedDefault column "note": DefaultOn lists patch`},
+		{"a default on no write", define(quarry.Default("state", "open", quarry.DefaultOn())), `Default column "state": DefaultOn lists no write`},
+		{"a default on what is no write", define(quarry.Default("state", "open", quarry.DefaultOn(core.WriteOperations(8)))), `Default column "state": DefaultOn lists 0x8, which is no write`},
+		{"a default scoped twice", define(quarry.Default("state", "open", quarry.DefaultOn(core.WriteCreate), quarry.DefaultOn(core.WriteReplace))), `Default column "state" is given DefaultOn 2 times; list its writes in one`},
 		{"a default of a lifecycle column", define(quarry.Default("created_at", time.Time{})), `Default column "created_at" is the key, tenant, deleted or a lifecycle column`},
 		{"a database default of a written field", define(quarry.DatabaseDefault("note")), `DatabaseDefault column "note" is a field the resource writes`},
 		{"a database default of the key", define(quarry.DatabaseDefault("id")), `DatabaseDefault column "id" is the key, tenant, deleted or a lifecycle column`},
@@ -307,10 +321,18 @@ func TestDefine_RefusesWriteDeclarations(t *testing.T) {
 			_, err := quarry.Define[twoWords]("rows")
 			return err
 		}, `field Name: quarry tag names patch and create: a field is written one way`},
-		{"required without a body", func() error {
+		{"required as a capability", func() error {
 			_, err := quarry.Define[requiredAlone]("rows")
 			return err
-		}, `quarry tag capability required needs patch or create`},
+		}, `field Name: quarry tag capability required is the required tag: write required:"create,replace" for a patch field, required:"create" for a create field`},
+		{"a field's default tag", func() error {
+			_, err := quarry.Define[defaultTagged]("rows")
+			return err
+		}, `field Name: default:"n" defaults a typed document's member; a column's default is the resource's quarry.Default or quarry.GeneratedDefault option`},
+		{"required on a write that does not write the field", func() error {
+			_, err := quarry.Define[requiredUnwritten]("rows")
+			return err
+		}, `field Kind: required:"create,patch" names patch, which does not write a create field`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			assert.ErrorContains(t, tc.build(), tc.want)
@@ -336,6 +358,15 @@ func TestSchema_StatesTheWrites(t *testing.T) {
 	require.NotNil(t, doc.Replace)
 	assert.ElementsMatch(t, []string{"title", "state", "note"}, slices.Collect(maps.Keys(doc.Replace.Fields)))
 	assert.JSONEq(t, `"open"`, string(doc.Replace.Fields["state"].Default))
+
+	onCreate := quarry.MustDefine[issue]("tickets", issueOptions(quarry.Default("state", "open", quarry.DefaultOn(core.WriteCreate)))...).Schema()
+	assert.JSONEq(t, `"open"`, string(onCreate.Create.Fields["state"].Default), "a default on create")
+	assert.Nil(t, onCreate.Replace.Fields["state"].Default, "is no replace's")
+	assert.True(t, onCreate.Replace.Fields["state"].Required, "which cannot reset a column that holds no NULL")
+	onReplace := quarry.MustDefine[issue]("tickets", issueOptions(quarry.Default("state", "open", quarry.DefaultOn(core.WriteReplace)))...).Schema()
+	assert.Nil(t, onReplace.Create.Fields["state"].Default, "a default on replace is no create's")
+	assert.JSONEq(t, `"open"`, string(onReplace.Replace.Fields["state"].Default))
+	assert.False(t, onReplace.Replace.Fields["state"].Required, "a replace resets the column to it")
 
 	every := []string{"create", "replace", "update"}
 	fields := doc.Filter.Fields

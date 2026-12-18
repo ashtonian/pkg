@@ -26,11 +26,41 @@ type shapes struct {
 	// itself is described as an object the second time instead of
 	// without end.
 	walking map[reflect.Type]bool
+	// components are the struct types described once each, as a component
+	// referred to wherever the type is used, itself included.
+	components *componentTypes
+}
+
+// componentTypes are the struct types a shapes describes as components:
+// name names the component of a type, false for a type described where it
+// is used, and add adds a component to the document.
+type componentTypes struct {
+	name      func(t reflect.Type) (string, bool)
+	add       func(name string, schema *Schema) (*Schema, error)
+	described map[reflect.Type]bool
 }
 
 func newShapes(request bool) *shapes {
 	s := &shapes{request: request, walking: make(map[reflect.Type]bool)}
 	return s
+}
+
+// newComponentShapes is newShapes, describing each struct type name names
+// as a component, added with add.
+func newComponentShapes(request bool, name func(t reflect.Type) (string, bool), add func(name string, schema *Schema) (*Schema, error)) *shapes {
+	s := newShapes(request)
+	s.components = &componentTypes{name: name, add: add, described: make(map[reflect.Type]bool)}
+	return s
+}
+
+// component is the name of the component t is described as, false for
+// none.
+func (s *shapes) component(t reflect.Type) (string, bool) {
+	if s.components == nil {
+		return "", false
+	}
+	name, named := s.components.name(t)
+	return name, named
 }
 
 // rawJSON is the type of a member holding any JSON.
@@ -156,8 +186,14 @@ func (s *shapes) mapping(t reflect.Type) (*Schema, error) {
 }
 
 // object is a struct's schema: its members by their json names, each
-// optional.
+// optional; for a type described as a component, the reference to it, the
+// component added on first use.
 func (s *shapes) object(t reflect.Type) (*Schema, error) {
+	name, named := s.component(t)
+	if named && (s.walking[t] || s.components.described[t]) {
+		ref := RefTo(name)
+		return ref, nil
+	}
 	if s.walking[t] {
 		recursive := &Schema{Type: Types{"object"}}
 		return recursive, nil
@@ -181,7 +217,12 @@ func (s *shapes) object(t reflect.Type) (*Schema, error) {
 		}
 		object.Properties[f.External()] = member
 	}
-	return object, nil
+	if !named {
+		return object, nil
+	}
+	s.components.described[t] = true
+	ref, err := s.components.add(name, object)
+	return ref, err
 }
 
 // member is the schema of struct member f. An answer never writes null for a

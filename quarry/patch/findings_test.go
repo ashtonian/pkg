@@ -219,14 +219,12 @@ func TestWithFindings_KeepsTheMembersADocumentIsLeftWithout(t *testing.T) {
 		{"a member that writes its own JSON, removed", `{"profile":{"own":null}}`, []string{"/profile/own"}, map[string]any{"own": nil}},
 		{"part of an object that may be absent", `{"profile":{"address":{"city":"Oslo"}}}`, []string{"/profile/address/zip"}, map[string]any{"address": map[string]any{"city": "Oslo"}}},
 		{"a removal in an object that may be absent", `{"profile":{"address":{"zip":null}}}`, []string{"/profile/address/zip", "/profile/address/city"}, map[string]any{"address": map[string]any{"zip": nil}}},
-		{"part of a nullable field's object", `{"home":{}}`, []string{"/home/city", "/home/zip"}, map[string]any{}},
 		{"parts of a map's entries", `{"sites":{"b/c":{"city":"Oslo"},"a":{"zip":"1"},"d":null}}`, []string{"/sites/a/city", "/sites/b~1c/zip"},
 			map[string]any{"a": map[string]any{"zip": "1"}, "b/c": map[string]any{"city": "Oslo"}, "d": nil}},
 		{"an entry under the key the document holds", `{"profile":{"seats":{"01":{"city":"Oslo"}}}}`, []string{"/profile/seats/1/zip"},
 			map[string]any{"seats": map[string]any{"1": map[string]any{"city": "Oslo"}}}},
 		{"empty members the type leaves out", `{"profile":{"limit":0,"quota":"0","labels":{}}}`, []string{"/profile/labels", "/profile/limit", "/profile/quota"},
 			map[string]any{"limit": json.Number("0"), "quota": "0", "labels": map[string]any{}}},
-		{"a map the merge may empty", `{"profile":{"labels":{"a":null}}}`, []string{"/profile/labels"}, map[string]any{"labels": map[string]any{"a": nil}}},
 	}
 	declared := core.WithColumnTypes(map[string]core.SQLType{"profile": core.SQLJSONB, "home": core.SQLJSONB, "sites": core.SQLJSONB})
 	for column, schema := range map[string]*patch.PatchSchema{"of its Go type": documentSchema(t), "declared jsonb": documentSchema(t, declared)} {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
@@ -12,29 +13,48 @@ import (
 	"github.com/ashtonian/pkg/quarry/internal/sqlwrite"
 )
 
-// A Precondition is what one JSON Patch operation on a member of a JSON
-// document column needs of the document as stored for RFC 6902 to apply it:
-// the member itself, for a replace or a remove, or the object it is added
-// to, for an add. BuildPatchSQL settles what the patch's earlier operations
-// decide and leaves the rest to the stored row.
+// A Precondition is what one operation on a JSON document column needs of
+// the document as stored: for RFC 6902 to apply a JSON Patch operation on
+// a member, the member itself, for a replace or a remove, or the object it
+// is added to, for an add; and for a merge patch whose object a whole
+// write of the field refuses (a member it leaves without a value a patch
+// needs, or a member constraint it breaks), a document to merge into,
+// where it would otherwise write that object whole. BuildPatchSQL settles
+// what the patch's earlier operations decide and leaves the rest to the
+// stored row.
 type Precondition struct {
 	// Op is the operation's index in the patch, and Path its path.
 	Op   int
 	Path string
 	// Column holds the document, and Member is the pointer's tokens below
-	// the field the column stores.
+	// the field the column stores: none for a merge's, whose object the
+	// document itself must be.
 	Column string
 	Member []string
 	// Exists is set when the member must exist; otherwise the object it is
 	// added to must.
 	Exists bool
+	// refusal is a merge's error where the column holds no document: why
+	// a whole write of its object is refused.
+	refusal *core.Error
+}
+
+// holder is the pointer's tokens of the object p needs where the member
+// itself need not exist: the member's parent, or the document itself for
+// a merge's.
+func (p Precondition) holder() []string {
+	if len(p.Member) == 0 {
+		return nil
+	}
+	holder := p.Member[:len(p.Member)-1]
+	return holder
 }
 
 // RenderPreconditions renders pre for d. all is true of a row exactly when
 // every precondition holds of its stored documents; firstUnmet is the Op of
 // the first that does not, or NULL when all hold. Both use the same
-// placeholders, which bind binds and returns. A precondition naming no
-// member is an error: BuildPatchSQL makes none.
+// placeholders, which bind binds and returns. A precondition that a member
+// exists naming no member is an error: BuildPatchSQL makes none.
 func RenderPreconditions(dialect filter.Dialect, pre []Precondition, bind func(any) string) (all, firstUnmet string, err error) {
 	if len(pre) == 0 {
 		return "", "", nil
@@ -47,7 +67,7 @@ func RenderPreconditions(dialect filter.Dialect, pre []Precondition, bind func(a
 	var unmet strings.Builder
 	unmet.WriteString("CASE")
 	for i, p := range pre {
-		if len(p.Member) == 0 {
+		if p.Exists && len(p.Member) == 0 {
 			err = fmt.Errorf("patch: precondition of operation %d (%s) names no member of column %s", p.Op, p.Path, p.Column)
 			return "", "", err
 		}
@@ -79,7 +99,7 @@ func (p Precondition) condition(d sqlwrite.Dialect, bind func(any) string) (stri
 		condition, err = d.HasMember(doc, p.Member, bind)
 		return condition, err
 	}
-	condition, err := d.IsObject(doc, p.Member[:len(p.Member)-1], bind)
+	condition, err := d.IsObject(doc, p.holder(), bind)
 	return condition, err
 }
 
@@ -112,7 +132,7 @@ var indexLike = regexp.MustCompile(`^\s*[+-]?[0-9]+\s*$|^-$`)
 // declares neither is judged by its tokens alone. It also refuses a member
 // below a type that decodes itself, whose document only its decoder judges;
 // the parser holds a member of any other declared type to it
-// (checkDocumentMember).
+// (typedMemberAt).
 func checkMemberPath(schema *PatchSchema, op *PatchOperation) error {
 	tokens, err := core.ParsePointer(op.Path)
 	if err != nil {
@@ -225,8 +245,12 @@ func memberType(t reflect.Type, name string) reflect.Type {
 }
 
 // Err is the error of an operation whose precondition the document does not
-// meet, as the document path reports it: E2077, naming the operation.
+// meet, as the document path reports it: E2077, naming the operation, or
+// for a merge, the refusal of its object written whole.
 func (p Precondition) Err() error {
+	if p.refusal != nil {
+		return p.refusal
+	}
 	msg := fmt.Sprintf("operation %d: %s does not exist", p.Op, p.Path)
 	if !p.Exists {
 		msg = fmt.Sprintf("operation %d: %s has no object to be added to", p.Op, p.Path)
@@ -259,6 +283,62 @@ func applyMember(doc any, op PatchOp, member []string, value any) (any, bool) {
 		obj[key] = value
 	}
 	return doc, true
+}
+
+// dropEmptied deletes from doc, a document as encoding/json decodes one,
+// each of the members emptiable names (PatchOperation.emptiable) that holds
+// an empty object or an empty array: its type leaves it out. It changes doc
+// in place, so doc is the caller's own along those members' paths. A path
+// reads through objects, and through arrays by index, as ApplyValidatedPatch
+// reaches a member within a list's element.
+func dropEmptied(doc any, emptiable [][]string) {
+	for _, member := range emptiable {
+		last := len(member) - 1
+		parent := doc
+		for _, token := range member[:last] {
+			parent = documentElement(parent, token)
+		}
+		object, ok := parent.(map[string]any)
+		if !ok {
+			continue
+		}
+		key := member[last]
+		if emptyDocument(object[key]) {
+			delete(object, key)
+		}
+	}
+}
+
+// documentElement is token of v, an object's member or an array's element
+// by index, nil where v holds none.
+func documentElement(v any, token string) any {
+	switch node := v.(type) {
+	case map[string]any:
+		element := node[token]
+		return element
+	case []any:
+		i, err := strconv.Atoi(token)
+		if err != nil || i < 0 || i >= len(node) {
+			return nil
+		}
+		element := node[i]
+		return element
+	}
+	return nil
+}
+
+// emptyDocument reports whether v, a decoded document, is an empty object
+// or an empty array.
+func emptyDocument(v any) bool {
+	switch node := v.(type) {
+	case map[string]any:
+		empty := len(node) == 0
+		return empty
+	case []any:
+		empty := len(node) == 0
+		return empty
+	}
+	return false
 }
 
 // documentMember is the member of v that tokens name, through objects only.

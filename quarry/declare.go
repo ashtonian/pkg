@@ -160,7 +160,9 @@ func ClientOrGeneratedKeys() ResourceOption {
 
 // DatabaseKeys makes the key columns' database defaults (an identity
 // column, gen_random_uuid()) fill each created row's key, read back with
-// the row, and a create body naming a key column refused.
+// the row, and a create body naming a key column refused. The catalog check
+// (Provider.Check) refuses a key column but the tenant's that the database
+// does not fill, as DatabaseDefault's.
 func DatabaseKeys() ResourceOption {
 	databaseKeys := func(c *resourceConfig) { c.setKeySource(KeySourceDatabase) }
 	return databaseKeys
@@ -232,7 +234,7 @@ func (k keySource) bodyColumns(pk []string, tenant string) []string {
 // schema under ClientOrGeneratedKeys, where the KeyGenerator makes the key
 // of a body that names none, and keeps them (optionalKey). No key field
 // is tagged required: a key column takes no writability tag
-// (checkWritableColumns), and required needs one.
+// (checkWritableColumns), and the required tag needs one.
 func (r *declaration) optionalKeyMembers(keys keySource) error {
 	source := keys.kind()
 	if source != KeySourceClientOrGenerated {
@@ -251,7 +253,7 @@ func (r *declaration) optionalKeyMembers(keys keySource) error {
 			err := fmt.Errorf("ClientOrGeneratedKeys: key column %q is no member of a create body", column)
 			return err
 		}
-		err := r.createSchema.UpdatePath(path, func(p *patch.PathSchema) { p.Required = false })
+		err := r.createSchema.UpdatePath(path, func(p *patch.PathSchema) { p.Required &^= core.WriteCreate })
 		if err != nil {
 			return err
 		}
@@ -274,15 +276,19 @@ func scopedKeyColumns(pk []string, tenant string) []string {
 
 // Default fills column with value when a create leaves its member out, on
 // every provider alike, and a replace resets an absent optional member to
-// it. value is held to what a server patch of the column takes, its type,
-// enum, bounds and document schema included (ServerMergePatchMap), and
-// the schema document gives it as the member's default. The column is a
-// field a client or the server writes (`quarry:"patch"`, `"create"` or
-// `"server"`), not `required`, and has one default (Default,
-// GeneratedDefault or DatabaseDefault); Define refuses any other.
-func Default(column string, value any) ResourceOption {
+// it. DefaultOn scopes it to one of the two. value is held to what a server
+// patch of the column takes, its type, enum, bounds and document schema
+// included (ServerMergePatchMap), and the schema document gives it as the
+// member's default in the create and the replace section it applies on.
+// The column is a field a client or the server writes (`quarry:"patch"`,
+// `"create"` or `"server"`), not required on a write the default applies
+// on (its required tag), and has one default (Default, GeneratedDefault or
+// DatabaseDefault); Define refuses any other.
+func Default(column string, value any, opts ...DefaultOption) ResourceOption {
 	def := func(c *resourceConfig) {
-		c.defaults = append(c.defaults, columnDefault{column: column, value: value, kind: defaultValue})
+		d := columnDefault{column: column, value: value, kind: defaultValue}
+		d.scope(opts)
+		c.defaults = append(c.defaults, d)
 	}
 	return def
 }
@@ -293,12 +299,45 @@ func Default(column string, value any) ResourceOption {
 // (WithDefaultFunc), which refuses the definition without one
 // (ErrBindOptionMissing). Its value is checked when the write runs, and the
 // schema document gives the member no default. Define holds the column to
-// Default's rules.
-func GeneratedDefault(column string) ResourceOption {
+// Default's rules, DefaultOn's included.
+func GeneratedDefault(column string, opts ...DefaultOption) ResourceOption {
 	def := func(c *resourceConfig) {
-		c.defaults = append(c.defaults, columnDefault{column: column, kind: defaultGenerated})
+		d := columnDefault{column: column, kind: defaultGenerated}
+		d.scope(opts)
+		c.defaults = append(c.defaults, d)
 	}
 	return def
+}
+
+// DefaultOption shapes a column's Default or GeneratedDefault.
+type DefaultOption func(*columnDefault)
+
+// DefaultOn scopes a column's default to the writes ops lists, as a typed
+// document member's default_on tag scopes its default: core.WriteCreate
+// fills the column where a create leaves its member out (a create body, a
+// batch create, ServerCreateMap, an upsert's insert), and
+// core.WriteReplace resets it to the default where a replace body leaves
+// its member out. Without DefaultOn the default applies on both. A patch
+// writes no row whole, so it leaves no column out for a default to fill:
+// Define refuses core.WritePatch, as it refuses a list of no write and a
+// second DefaultOn on one default.
+func DefaultOn(ops ...core.WriteOperations) DefaultOption {
+	on := func(d *columnDefault) {
+		var listed core.WriteOperations
+		for _, op := range ops {
+			listed |= op
+		}
+		d.on |= listed
+		d.scopes++
+	}
+	return on
+}
+
+// scope applies opts to d.
+func (d *columnDefault) scope(opts []DefaultOption) {
+	for _, opt := range opts {
+		opt(d)
+	}
 }
 
 // DatabaseDefault leaves column, which the resource never writes, to the
@@ -307,12 +346,38 @@ func GeneratedDefault(column string) ResourceOption {
 // DatabaseKeys), the tenant, soft-delete or a lifecycle column, a computed
 // column, and a column with another default. A database default on a column
 // the resource writes is never consulted: quarry always sends that column,
-// so every provider stores the same row.
+// so every provider stores the same row. The catalog check (Provider.Check,
+// or the resource's first request) refuses, with a *DeclarationError, a
+// column the database does not fill: one with no default of its own or of
+// its domain that is no identity, no generated column and not SQLite's
+// rowid, where an insert would store NULL or fail on NOT NULL.
 func DatabaseDefault(column string) ResourceOption {
 	def := func(c *resourceConfig) {
 		c.defaults = append(c.defaults, columnDefault{column: column, kind: defaultDatabase})
 	}
 	return def
+}
+
+// filledColumns are the columns of the table a create leaves to the
+// database, in field order, each with the option that declares it so: under
+// DatabaseKeys the key columns but the tenant's, which the scope fills, and
+// each DatabaseDefault column.
+func (r *declaration) filledColumns() []backend.FilledColumn {
+	databaseKeys := r.writes.keys.kind() == KeySourceDatabase
+	var filled []backend.FilledColumn
+	for _, column := range r.columnOrder {
+		if databaseKeys && column != r.tenant && slices.Contains(r.pk, column) {
+			option := r.writes.keys.option() + "()"
+			filled = append(filled, backend.FilledColumn{Column: column, Option: option})
+			continue
+		}
+		def, defaulted := r.writes.defaults[column]
+		if defaulted && def.kind == defaultDatabase {
+			option := fmt.Sprintf("%s(%q)", def.kind.option(), column)
+			filled = append(filled, backend.FilledColumn{Column: column, Option: option})
+		}
+	}
+	return filled
 }
 
 // defaultKind is which option declared a column's default.
@@ -335,15 +400,27 @@ func (k defaultKind) option() string {
 }
 
 // columnDefault is a column's default: value, the value of the function
-// Bind gives the column (bindings.defaultFuncs), or the database's. member
-// is the member a body names the column by, and document the value as the
-// schema document gives it, for a value.
+// Bind gives the column (bindings.defaultFuncs), or the database's. on are
+// the writes a value's or a function's applies on (DefaultOn), and scopes
+// how many DefaultOn options listed them. member is the member a body
+// names the column by, and document the value as the schema document gives
+// it, for a value.
 type columnDefault struct {
 	column   string
 	value    any
 	kind     defaultKind
+	on       core.WriteOperations
+	scopes   int
 	member   string
 	document json.RawMessage
+}
+
+// appliesOn reports whether the default fills its column where op leaves
+// its member out: a value's or a function's on the writes DefaultOn
+// lists, never the database's, which only an insert consults.
+func (d columnDefault) appliesOn(op core.WriteOperations) bool {
+	applies := d.kind != defaultDatabase && d.on.Has(op)
+	return applies
 }
 
 // Unique declares a unique constraint the table holds under name over
@@ -574,24 +651,61 @@ func (r *declaration) declareWrites(cfg resourceConfig) (writeDeclaration, error
 		return writeDeclaration{}, err
 	}
 	w.document = r.documentWrites(w)
+	w.document.members, err = r.documentRules()
+	if err != nil {
+		return writeDeclaration{}, err
+	}
 	return w, nil
+}
+
+// documentRules are the rules each typed document path's whole writes hold
+// its members to, as the schema document publishes them
+// (patch.DocumentRulesOf): a create schema path's on create, a patch
+// schema path's on replace and on patch. A path whose document holds no
+// rule on a write has none for it.
+func (r *declaration) documentRules() (map[documentKey]*patch.DocumentValue, error) {
+	rules := map[documentKey]*patch.DocumentValue{}
+	for _, section := range []struct {
+		schema *patch.PatchSchema
+		ops    []core.WriteOperations
+	}{{r.createSchema, []core.WriteOperations{core.WriteCreate}}, {r.patchSchema, []core.WriteOperations{core.WriteReplace, core.WritePatch}}} {
+		for path, ps := range section.schema.Paths() {
+			if ps.GoType == nil || ps.Relation != nil {
+				continue
+			}
+			for _, op := range section.ops {
+				value, err := patch.DocumentRulesOf(ps.GoType, op)
+				if err != nil {
+					err = fmt.Errorf("patch path %s: %w", path, err)
+					return nil, err
+				}
+				if value != nil {
+					rules[documentKey{path: path, op: op}] = value
+				}
+			}
+		}
+	}
+	return rules, nil
 }
 
 // documentWrites is what the schema document states of w.
 func (r *declaration) documentWrites(w writeDeclaration) *documentWrites {
 	doc := &documentWrites{
-		operations: w.operations, keySource: w.keys.kind(), defaultedColumns: map[string]bool{}, maxRows: w.limits.MaxRows, maxPairs: w.limits.MaxPairs,
+		operations: w.operations, keySource: w.keys.kind(), defaultedColumns: map[string]core.WriteOperations{}, maxRows: w.limits.MaxRows, maxPairs: w.limits.MaxPairs,
 		uniques: slices.Clone(w.uniques), tenant: r.tenant,
 	}
 	for _, d := range w.defaults {
-		doc.defaultedColumns[d.column] = true
+		if d.kind == defaultDatabase {
+			continue
+		}
+		doc.defaultedColumns[d.column] = d.on
 		if d.document == nil {
 			continue
 		}
 		if doc.defaults == nil {
-			doc.defaults = map[string]json.RawMessage{}
+			doc.defaults = map[string]memberDefault{}
 		}
-		doc.defaults[d.member] = d.document
+		doc.defaults[d.member] = memberDefault{document: d.document, on: d.on}
 	}
 	return doc
 }
@@ -738,11 +852,9 @@ func (r *declaration) checkDefaults(decls []columnDefault, w writeDeclaration) (
 			if written {
 				err = fmt.Errorf("DatabaseDefault column %q is a field the resource writes, so the database's default is never consulted", d.column)
 			}
-		case defaultGenerated:
-			err = r.checkWrittenDefault(d, written)
 		default:
-			err = r.checkWrittenDefault(d, written)
-			if err == nil {
+			d.on, err = r.checkWrittenDefault(d, written)
+			if err == nil && d.kind == defaultValue {
 				d.document, err = r.defaultDocument(member, d)
 			}
 		}
@@ -755,28 +867,60 @@ func (r *declaration) checkDefaults(decls []columnDefault, w writeDeclaration) (
 	return defaults, nil
 }
 
-// checkWrittenDefault refuses a Default or GeneratedDefault on a column no
-// write sets from a body or the server (written false), and one a body
-// must name.
-func (r *declaration) checkWrittenDefault(d columnDefault, written bool) error {
+// scoped are the writes d applies on: those its one DefaultOn lists, a
+// create's or a replace's, or both without one. A second DefaultOn, a list
+// of no write or of one no default fills, and a patch, which writes no row
+// whole, are errors.
+func (d columnDefault) scoped() (core.WriteOperations, error) {
+	option := d.kind.option()
+	switch {
+	case d.scopes == 0:
+		return core.WriteCreate | core.WriteReplace, nil
+	case d.scopes > 1:
+		err := fmt.Errorf("%s column %q is given DefaultOn %d times; list its writes in one", option, d.column, d.scopes)
+		return 0, err
+	case d.on == 0:
+		err := fmt.Errorf("%s column %q: DefaultOn lists no write; list core.WriteCreate, core.WriteReplace or both", option, d.column)
+		return 0, err
+	case d.on&^core.AllWriteOperations != 0:
+		err := fmt.Errorf("%s column %q: DefaultOn lists %#x, which is no write; list core.WriteCreate, core.WriteReplace or both", option, d.column, uint8(d.on&^core.AllWriteOperations))
+		return 0, err
+	case d.on.Has(core.WritePatch):
+		err := fmt.Errorf("%s column %q: DefaultOn lists patch, but a patch writes no row whole, so it leaves no column out for a default to fill; list core.WriteCreate, core.WriteReplace or both", option, d.column)
+		return 0, err
+	}
+	return d.on, nil
+}
+
+// checkWrittenDefault returns the writes d, a Default or a
+// GeneratedDefault, applies on (scoped), refusing one on a column no write
+// sets from a body or the server (written false), and one a body must
+// name on a write the default applies on.
+func (r *declaration) checkWrittenDefault(d columnDefault, written bool) (core.WriteOperations, error) {
 	option := d.kind.option()
 	if !written {
 		err := fmt.Errorf("%s column %q is a field no write sets: tag it patch, create or server, or declare DatabaseDefault", option, d.column)
-		return err
+		return 0, err
+	}
+	on, err := d.scoped()
+	if err != nil {
+		return 0, err
 	}
 	f := r.columnFields[d.column]
-	required := f.Tags().Quarry.Required
-	if required {
-		err := fmt.Errorf("%s column %q is required, so a create never leaves it out", option, d.column)
-		return err
+	both := f.MemberRules().Required & on
+	if both != 0 {
+		writes := strings.Join(both.Names(), " and ")
+		err = fmt.Errorf("%s column %q is required on %s, where a body always names it, so the default never applies there; scope the default to other writes with DefaultOn, or leave %s out of the field's required tag", option, d.column, writes, writes)
+		return 0, err
 	}
-	return nil
+	return on, nil
 }
 
-// defaultDocument holds d's value to what a server patch of its column,
-// member, takes, and returns its JSON.
+// defaultDocument holds d's value to what a server's create of its column,
+// member, takes, written whole as a create writes the default, and returns
+// its JSON.
 func (r *declaration) defaultDocument(member string, d columnDefault) (json.RawMessage, error) {
-	_, err := patch.ParseMergePatchMap(map[string]any{member: d.value}, r.serverPatchSchema, r.cfg)
+	_, err := patch.ParseCreateMembers(map[string]any{member: d.value}, r.serverPatchSchema, r.cfg)
 	if err != nil {
 		err = fmt.Errorf("Default column %q: %w", d.column, err)
 		return nil, err

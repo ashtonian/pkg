@@ -11,9 +11,9 @@ import (
 type Device struct {
 	ID        string    `db:"id" json:"id" quarry:"filter,sort"`
 	TenantID  string    `db:"tenant_id" json:"-"`
-	Name      string    `db:"name" filter_ops:"eq,ilike,contains" json:"name" quarry:"filter,sort,patch,required"`
-	Kind      string    `db:"kind" enum:"sensor,gateway,camera" facet:"terms:10" json:"kind" quarry:"filter,facet,create,required"`
-	Firmware  string    `db:"firmware" json:"firmware" quarry:"filter,sort,patch,required"`
+	Name      string    `db:"name" filter_ops:"eq,ilike,contains" json:"name" quarry:"filter,sort,patch" required:"create,replace"`
+	Kind      string    `db:"kind" enum:"sensor,gateway,camera" facet:"terms:10" json:"kind" quarry:"filter,facet,create" required:"create"`
+	Firmware  string    `db:"firmware" json:"firmware" quarry:"filter,sort,patch" required:"create,replace"`
 	Online    bool      `db:"online" json:"online" quarry:"filter,facet,patch"`
 	CreatedAt time.Time `db:"created_at" json:"created_at" quarry:"filter,sort"`
 	Version   int64     `db:"version" json:"version"`

@@ -243,13 +243,16 @@ func enumOnly(ops []FilterOperator) []FilterOperator {
 }
 
 // FieldOperators returns the operators fs may declare: its data type's
-// (OperatorsFor), a relation's without `$contains`, and a database enum's
-// (fs.Enum) equality, sets and NULL tests alone.
+// (OperatorsFor), a relation's without `$contains`, a database enum's
+// (fs.Enum) equality, sets and NULL tests alone, and the NULL tests alone
+// for a document whose column holds the text its type writes
+// (writtenText).
 func FieldOperators(fs *FieldSchema) []FilterOperator {
 	ops := OperatorsFor(fs.DataType, fs.Relation != nil)
 	if fs.Enum != nil {
 		ops = enumOnly(ops)
 	}
+	ops = slices.DeleteFunc(ops, fs.refuses)
 	return ops
 }
 
@@ -288,6 +291,10 @@ func CheckOperators(fs *FieldSchema) error {
 				kind = "relation (" + kind + " target)"
 			case fs.Enum != nil:
 				kind = "database enum"
+			}
+			if fs.refuses(op) {
+				err := fmt.Errorf("operator %q does not apply to field %s (allowed: %v): %s", op, fs.ExternalName, allowed, fs.written.reason())
+				return err
 			}
 			err := fmt.Errorf("operator %q does not apply to %s fields (allowed: %v)", op, kind, allowed)
 			return err

@@ -283,11 +283,17 @@ func writeText(dst reflect.Value, ch *columnChange, stored any) error {
 func (ch *columnChange) applyDocument(doc any) (any, error) {
 	switch ch.kind {
 	case changeMerge:
+		_, object := doc.(map[string]any)
+		if ch.whole != nil && !object {
+			whole, err := documentOf(ch.whole.value)
+			return whole, err
+		}
 		merge, err := ch.mergeDocument()
 		if err != nil {
 			return nil, err
 		}
 		merged := jsonmerge.Apply(doc, merge)
+		dropEmptied(merged, ch.drops)
 		return merged, nil
 	case changeAppend:
 		elems, array := doc.([]any)
@@ -310,6 +316,7 @@ func (ch *columnChange) applyDocument(doc any) (any, error) {
 			}
 			writeMember(doc, e.op.Op, e.member, value)
 		}
+		dropEmptied(doc, ch.drops)
 	}
 	return doc, nil
 }
@@ -349,7 +356,7 @@ func writeMember(doc any, op PatchOp, member []string, value any) {
 func (p Precondition) fails(doc any, omits bool) bool {
 	need := p.Member
 	if !p.Exists {
-		need = p.Member[:len(p.Member)-1]
+		need = p.holder()
 	}
 	for _, token := range need {
 		parent, object := doc.(map[string]any)

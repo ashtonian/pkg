@@ -82,8 +82,9 @@ func holdDocuments(t *testing.T, b sqlBackend, db *sql.DB, table string, kind sq
 }
 
 // A merge builds a document from the stored one, whatever type holds it: an
-// update, a batch and an upsert that merges leave the same document, beside
-// rows that write it whole, clear it or leave it as it is.
+// update and a batch leave the same document, beside rows that write it
+// whole, clear it or leave it as it is; an upsert writes the document
+// whole in each type.
 func mergesWriteEachColumnType(t *testing.T, engine Engine) {
 	runOn(t, engine, func(t *testing.T, b sqlBackend) {
 		provider, db := b.open(t)
@@ -187,15 +188,15 @@ func mergesWriteEachColumnType(t *testing.T, engine Engine) {
 					})
 				}
 			}
-			t.Run(c.declared+", an upsert", func(t *testing.T) {
+			t.Run(c.declared+", an upsert writes each document whole", func(t *testing.T) {
 				seed(t, c.name)
-				rows := batch(t, r, `[{"id":"a","`+c.name+`":`+merged+`},{"id":"b","`+c.name+`":{"a":1}},{"id":"c","`+c.name+`":`+merged+`},{"id":"f","`+c.name+`":`+merged+`}]`)
+				rows := batch(t, r, `[{"id":"a","`+c.name+`":`+merged+`},{"id":"b","`+c.name+`":`+stored+`},{"id":"c","`+c.name+`":`+merged+`},{"id":"f","`+c.name+`":`+merged+`}]`)
 				res, err := r.Create(ctx, rows, quarry.Scope{}, quarry.OnConflict(quarry.KeyConflict, quarry.MergeExisting()))
 				require.NoError(t, err)
-				assert.Equal(t, []string{"a", "c"}, quarrytest.ItemIDs(res.Updated, heldID), "rows merged")
+				assert.Equal(t, []string{"a", "c"}, quarrytest.ItemIDs(res.Updated, heldID), "rows written")
 				assert.Equal(t, []string{"b"}, quarrytest.ItemIDs(res.Existing, heldID), "rows left as they were")
 				assert.Equal(t, []string{"f"}, quarrytest.ItemIDs(res.Created, heldID), "rows created")
-				holds(t, c.name, "a", after)
+				holds(t, c.name, "a", merged)
 				holds(t, c.name, "b", stored)
 				holds(t, c.name, "c", merged)
 				holds(t, c.name, "f", merged)
@@ -281,7 +282,7 @@ func documentsReadBackFromEachColumnType(t *testing.T, engine Engine) {
 
 				upserted, err := r.Create(ctx, batch(t, r, `[{"id":"b","attrs":{"n":{"w":null}},"size":{"w":7,"unit":"ft"}}]`), quarry.Scope{}, quarry.OnConflict(quarry.KeyConflict, quarry.MergeExisting()))
 				require.NoError(t, err)
-				want.Attrs, want.Size = map[string]any{"n": map[string]any{"x": "y"}}, &heldShape{W: 7, Unit: "ft"}
+				want.Attrs, want.Size = map[string]any{"n": map[string]any{"w": nil}}, &heldShape{W: 7, Unit: "ft"}
 				assert.Equal(t, []typedRow{want}, upserted.Updated, "the row an upsert returns")
 				page := listPage(t, r, listAll(t, r), quarry.Scope{})
 				require.Len(t, page.Items, 3)

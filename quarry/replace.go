@@ -57,7 +57,7 @@ type resetMember struct {
 
 // heldMember is a member a replace body names that the replace does not
 // write: its JSON name, its column and the value the body gives it.
-// clears marks a null of a field whose operations allow no remove
+// clears marks a null of a nullable field whose operations allow no remove
 // (patch.PathSchema.RefusesClear), held to the stored NULL rather than
 // written: a body carrying back the null a get answered writes nothing,
 // and one that would clear a stored value is refused as a patch's clear
@@ -89,7 +89,7 @@ type heldMember struct {
 // member no response carries whose operations allow no replace. A member
 // no field has is E2076, as in a patch.
 //
-// A null for a field whose operations allow no remove
+// A null for a nullable field whose operations allow no remove
 // (patch.PathSchema.RefusesClear) would clear what no patch may clear, so
 // Replace holds it to the stored row as well: it passes where the stored
 // value is NULL, so what a get answers goes back whole, and is E2064 where
@@ -199,7 +199,8 @@ func (r *resourceCore) replaceResets(members map[string]any, carried map[string]
 		if named || !writesWhole(ps) {
 			continue
 		}
-		_, defaulted := r.writes.defaults[ps.SQLColumn]
+		def, declared := r.writes.defaults[ps.SQLColumn]
+		defaulted := declared && def.appliesOn(core.WriteReplace)
 		_, responds := carried[name[0]]
 		if replaceRequires(ps, responds, defaulted) {
 			missing = append(missing, name[0])
@@ -219,13 +220,14 @@ func (r *resourceCore) replaceResets(members map[string]any, carried map[string]
 }
 
 // replaceRequires reports whether a replace body must name the member of
-// path p: one tagged required, or one a response carries (responds) that
-// declares no default (defaulted) and whose field holds no NULL or allows
-// no remove, which a replace that left it out could not reset to NULL. A
-// relation's member never is: left out, its memberships empty. The schema
-// document's replace section marks each such member required.
+// path p: one required on replace, or one a response carries (responds)
+// that declares no default a replace applies (defaulted) and whose field
+// holds no NULL or allows no remove, which a replace that left it out
+// could not reset to NULL. A relation's member never is: left out, its
+// memberships empty. The schema document's replace section marks each such
+// member required.
 func replaceRequires(p *patch.PathSchema, responds, defaulted bool) bool {
-	if p.Required {
+	if p.Required.Has(core.WriteReplace) {
 		return true
 	}
 	if !responds || p.Relation != nil || defaulted {
@@ -484,13 +486,13 @@ func (r *resourceCore) absentMembers(ctx context.Context, resets []resetMember) 
 }
 
 // resetValue is the value a replace resets the member of path ps to: no
-// keys for a relation, else its column's default, or NULL.
+// keys for a relation, else its column's default on replace, or NULL.
 func (r *resourceCore) resetValue(ctx context.Context, ps *patch.PathSchema) (any, error) {
 	if ps.Relation != nil {
 		return []any{}, nil
 	}
-	def, defaulted := r.writes.defaults[ps.SQLColumn]
-	if !defaulted {
+	def, declared := r.writes.defaults[ps.SQLColumn]
+	if !declared || !def.appliesOn(core.WriteReplace) {
 		return nil, nil
 	}
 	if def.kind != defaultGenerated {

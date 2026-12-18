@@ -382,11 +382,7 @@ func (r *resourceCore) parseListInputAt(in ListInput, now time.Time, opts ...Lis
 }
 
 func (r *resourceCore) facetName(name string) error {
-	f, ok := r.filterSchema.Fields[name]
-	if ok && f.Facetable {
-		return nil
-	}
-	err := unknownListField(fmt.Sprintf("facet field '%s' does not exist or is not facetable", name), name)
+	_, err := r.filterSchema.FacetField(name)
 	return err
 }
 

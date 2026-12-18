@@ -18,14 +18,15 @@ import (
 // conf_writes: the key and the required member as values, always sent,
 // and every other member a create writes absent unless set.
 type confWriteCreate struct {
-	ID     string             `json:"id"`
-	Name   string             `json:"name"`
-	Status Nullable[string]   `json:"status,omitzero"`
-	Rank   Nullable[int32]    `json:"rank,omitzero"`
-	Note   Nullable[string]   `json:"note,omitzero"`
-	Pin    Nullable[string]   `json:"pin,omitzero"`
-	Kind   Nullable[string]   `json:"kind,omitzero"`
-	Tags   Nullable[[]string] `json:"tags,omitzero"`
+	ID     string               `json:"id"`
+	Name   string               `json:"name"`
+	Status Nullable[string]     `json:"status,omitzero"`
+	Rank   Nullable[int32]      `json:"rank,omitzero"`
+	Note   Nullable[string]     `json:"note,omitzero"`
+	Pin    Nullable[string]     `json:"pin,omitzero"`
+	Kind   Nullable[string]     `json:"kind,omitzero"`
+	Tags   Nullable[[]string]   `json:"tags,omitzero"`
+	Stops  Nullable[[]confLine] `json:"stops,omitzero"`
 }
 
 // confWriteRow is conf_writes' row as a get answers it, which a replace
@@ -42,7 +43,8 @@ type confWriteRow struct {
 	Seen   int64    `json:"seen"`
 	Tags   []string `json:"tags"`
 	// Log is append-only: a replace holds it as read, or leaves it out.
-	Log []string `json:"log,omitempty"`
+	Log   []string    `json:"log,omitempty"`
+	Stops *[]confLine `json:"stops"`
 }
 
 func createBuilt() map[string]any {
@@ -59,6 +61,9 @@ func createBuilt() map[string]any {
 		"batch":                                []confWriteCreate{{ID: "w1", Name: "a"}, {ID: "w2", Name: "b", Tags: Set([]string{"t1"})}},
 		"batch_at_the_maximum":                 []confWriteCreate{{ID: "w1", Name: "a"}, {ID: "w2", Name: "b"}, {ID: "w3", Name: "c"}},
 		"err_batch_past_the_maximum":           []confWriteCreate{{ID: "w1", Name: "a"}, {ID: "w2", Name: "b"}, {ID: "w3", Name: "c"}, {ID: "w4", Name: "d"}},
+		"list_of_structs_items_bounds":         confWriteCreate{ID: "w1", Name: "a", Stops: Set([]confLine{{SKU: "a", Qty: 1}, {SKU: "b", Qty: 2}})},
+		"err_list_of_structs_items_min":        confWriteCreate{ID: "w1", Name: "a", Stops: Set([]confLine{})},
+		"err_list_of_structs_items_max":        confWriteCreate{ID: "w1", Name: "a", Stops: Set([]confLine{{SKU: "a", Qty: 1}, {SKU: "b", Qty: 2}, {SKU: "c", Qty: 3}})},
 	}
 	return built
 }
@@ -93,11 +98,17 @@ func replaceBuilt() map[string]any {
 	ranked.Rank = 10
 	long := unlogged
 	long.Name = "abcdefghi"
+	emptied := unlogged
+	emptied.Stops = &[]confLine{}
+	crowded := unlogged
+	crowded.Stops = &[]confLine{{SKU: "a", Qty: 1}, {SKU: "b", Qty: 2}, {SKU: "c", Qty: 3}}
 	built := map[string]any{
-		"the_row_as_read": read,
-		"err_enum":        busy,
-		"err_int_max":     ranked,
-		"err_maxlen":      long,
+		"the_row_as_read":               read,
+		"err_enum":                      busy,
+		"err_int_max":                   ranked,
+		"err_maxlen":                    long,
+		"err_list_of_structs_items_min": emptied,
+		"err_list_of_structs_items_max": crowded,
 	}
 	return built
 }

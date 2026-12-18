@@ -2,7 +2,7 @@
   "schema": {
     "version": 2,
     "resource": "conf_writes",
-    "revision": "10b6bdd4274e575b1248b71a9d9c9275",
+    "revision": "14989cc0e13d3e538546a1a463ec1368",
     "key": [
       "id"
     ],
@@ -88,6 +88,17 @@
             "closed"
           ]
         },
+        "/stops": {
+          "allowed_ops": [
+            "replace",
+            "add",
+            "remove"
+          ],
+          "data_type": "json",
+          "nullable": true,
+          "min_items": 1,
+          "max_items": 2
+        },
         "/tags": {
           "allowed_ops": [
             "replace",
@@ -140,6 +151,12 @@
           ],
           "default": "open"
         },
+        "stops": {
+          "data_type": "json",
+          "nullable": true,
+          "min_items": 1,
+          "max_items": 2
+        },
         "tags": {
           "data_type": "array",
           "nullable": true,
@@ -186,6 +203,12 @@
           ],
           "default": "open"
         },
+        "stops": {
+          "data_type": "json",
+          "nullable": true,
+          "min_items": 1,
+          "max_items": 2
+        },
         "tags": {
           "data_type": "array",
           "nullable": true,
@@ -218,6 +241,7 @@
         "secret",
         "seen",
         "status",
+        "stops",
         "tags"
       ]
     },
@@ -254,7 +278,8 @@
         ],
         "log": [
           "e"
-        ]
+        ],
+        "stops": null
       },
       "valid": true
     },
@@ -352,7 +377,8 @@
         "seen": 0,
         "tags": [
           "t1"
-        ]
+        ],
+        "stops": null
       },
       "valid": false,
       "errorCode": "E2077"
@@ -371,7 +397,8 @@
         "seen": 0,
         "tags": [
           "t1"
-        ]
+        ],
+        "stops": null
       },
       "valid": false,
       "errorCode": "E2077"
@@ -390,7 +417,8 @@
         "seen": 0,
         "tags": [
           "t1"
-        ]
+        ],
+        "stops": null
       },
       "valid": false,
       "errorCode": "E2077"
@@ -402,6 +430,59 @@
       ],
       "valid": false,
       "errorCode": "E2086"
+    },
+    {
+      "name": "err_list_of_structs_items_min",
+      "input": {
+        "id": "w1",
+        "name": "a",
+        "status": "open",
+        "rank": 1,
+        "note": null,
+        "pin": null,
+        "kind": "k",
+        "secret": null,
+        "seen": 0,
+        "tags": [
+          "t1"
+        ],
+        "stops": []
+      },
+      "valid": false,
+      "errorCode": "E2077"
+    },
+    {
+      "name": "err_list_of_structs_items_max",
+      "input": {
+        "id": "w1",
+        "name": "a",
+        "status": "open",
+        "rank": 1,
+        "note": null,
+        "pin": null,
+        "kind": "k",
+        "secret": null,
+        "seen": 0,
+        "tags": [
+          "t1"
+        ],
+        "stops": [
+          {
+            "sku": "a",
+            "qty": 1
+          },
+          {
+            "sku": "b",
+            "qty": 2
+          },
+          {
+            "sku": "c",
+            "qty": 3
+          }
+        ]
+      },
+      "valid": false,
+      "errorCode": "E2077"
     }
   ]
 }

@@ -2,7 +2,7 @@
   "schema": {
     "version": 2,
     "resource": "conf_patches",
-    "revision": "e214950532db60f736f72ca02a236876",
+    "revision": "3fa1579d8feebc470aa765359f573cec",
     "key": [
       "id"
     ],
@@ -307,6 +307,15 @@
             "offline"
           ]
         },
+        "/stops": {
+          "allowed_ops": [
+            "replace",
+            "add"
+          ],
+          "data_type": "json",
+          "min_items": 1,
+          "max_items": 2
+        },
         "/tags": {
           "allowed_ops": [
             "replace",
@@ -479,6 +488,11 @@
             "active",
             "offline"
           ]
+        },
+        "stops": {
+          "data_type": "json",
+          "min_items": 1,
+          "max_items": 2
         },
         "tags": {
           "data_type": "array",
@@ -657,6 +671,12 @@
           ],
           "required": true
         },
+        "stops": {
+          "data_type": "json",
+          "min_items": 1,
+          "max_items": 2,
+          "required": true
+        },
         "tags": {
           "data_type": "array",
           "nullable": true,
@@ -706,6 +726,7 @@
         "share",
         "small",
         "status",
+        "stops",
         "tags",
         "zones"
       ]
@@ -1202,6 +1223,59 @@
       "name": "err_items_clear",
       "input": {
         "zones": null
+      },
+      "valid": false,
+      "errorCode": "E2077"
+    },
+    {
+      "name": "list_of_structs_items_bounds",
+      "input": {
+        "stops": [
+          {
+            "qty": 1,
+            "sku": "a"
+          },
+          {
+            "qty": 2,
+            "sku": "b"
+          }
+        ]
+      },
+      "valid": true
+    },
+    {
+      "name": "err_list_of_structs_items_min",
+      "input": {
+        "stops": []
+      },
+      "valid": false,
+      "errorCode": "E2077"
+    },
+    {
+      "name": "err_list_of_structs_items_max",
+      "input": {
+        "stops": [
+          {
+            "qty": 1,
+            "sku": "a"
+          },
+          {
+            "qty": 2,
+            "sku": "b"
+          },
+          {
+            "qty": 3,
+            "sku": "c"
+          }
+        ]
+      },
+      "valid": false,
+      "errorCode": "E2077"
+    },
+    {
+      "name": "err_list_of_structs_items_clear",
+      "input": {
+        "stops": null
       },
       "valid": false,
       "errorCode": "E2077"

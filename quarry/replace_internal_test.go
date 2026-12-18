@@ -86,7 +86,7 @@ type ledger struct {
 // requiredLedger is a ledger whose entries a body must name and none may.
 type requiredLedger struct {
 	ID      string   `json:"id"      db:"id"`
-	Entries []string `json:"entries" db:"entries" quarry:"patch,required" patch_ops:"array_append"`
+	Entries []string `json:"entries" db:"entries" quarry:"patch" required:"create,replace" patch_ops:"array_append"`
 }
 
 // A member whose operations allow no replace is written by the patches
@@ -150,15 +150,15 @@ func TestBodies_LeaveAMemberOnlyItsPatchesWrite(t *testing.T) {
 	assert.Equal(t, []string{"update"}, doc.Filter.Fields["entries"].Writable)
 
 	_, err = New[requiredLedger](p, "required_ledgers")
-	require.ErrorContains(t, err, "path /entries is required, but its operations [array_append] allow no replace")
+	require.ErrorContains(t, err, "path /entries is required on create, but its operations [array_append] allow no replace, so no create body can write it")
 }
 
 // escapedNames are required members whose keys sort apart from their
 // names: "a/b" is key /a~1b, after /ab.
 type escapedNames struct {
 	ID    string `json:"id"  db:"id"`
-	AB    string `json:"ab"  db:"ab"  quarry:"patch,required"`
-	ASlab string `json:"a/b" db:"a_b" quarry:"patch,required"`
+	AB    string `json:"ab"  db:"ab"  quarry:"patch" required:"create,replace"`
+	ASlab string `json:"a/b" db:"a_b" quarry:"patch" required:"create,replace"`
 }
 
 // A create and a replace that leave out required members name the first
