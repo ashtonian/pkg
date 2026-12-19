@@ -81,7 +81,7 @@ OWNERS = json.loads(scope_input("go-owners"))
 
 class ReleaseChecks(unittest.TestCase):
     def test_archive_examples_remain_required_for_prose(self):
-        self.assertEqual(ci.release_checks(["quarry/docs/queries.md"]), ["quarry-release-check", "docs-check"])
+        self.assertEqual(ci.release_checks(["httpx/docs/requests.md"]), ["httpx-release-check", "docs-check"])
         modules = job("modules")
         self.assertIn("contains(needs.scope.outputs.jobs, '\"modules\"')", modules)
         self.assertIn("needs.scope.outputs.checks", modules)
@@ -94,34 +94,16 @@ class ReleaseChecks(unittest.TestCase):
 
     def test_release_checks_follow_the_changed_modules(self):
         cases = {
-            ("quarry/internal/dialect/dialect.go",): ["quarry-release-check", "docs-check"],
-            ("quarry/sdk/ts/src/client.ts", "quarry/README.md"): ["quarry-release-check", "docs-check"],
-            # quarry/client is a module of its own, which quarry and the
-            # resource client require at the version they release at: their
-            # checks archive it beside their own.
-            ("quarry/client/page.go",): ["quarry-release-check", "quarry-client-release-check", "quarryclient-release-check",
-                                         "docs-check"],
-            ("tools/check-quarry-client-release.sh",): ["quarry-client-release-check"],
-            # The resource client is a module of its own, nested in the
-            # client's, requiring the client's release.
-            ("quarry/client/quarryclient/client.go",): ["quarryclient-release-check", "docs-check"],
-            ("tools/check-quarryclient-release.sh",): ["quarryclient-release-check"],
-            ("quarry/testdata/client_requests.json",): ["quarry-release-check", "docs-check"],
             ("httpx/codec/proto/codec.go",): ["httpx-release-check", "docs-check"],
             ("tools/check-httpx-release.sh",): ["httpx-release-check"],
             ("state/store.go", "onepassword/client.go"): ["native-release-check", "docs-check"],
             ("config/watch.go",): ["config-release-check", "cookbook-check", "docs-check"],
             ("config/kongprovider/load.go",): ["kongprovider-release-check", "cookbook-check", "docs-check"],
             ("config/examples/cookbook/main.go",): ["cookbook-check", "docs-check"],
-            # The examples' checks run in a job of their own (quarry-example).
-            ("quarry/examples/server/server.go", "quarry/examples/server/go.mod"): ["docs-check"],
-            ("quarry/examples/sqlc/fleet/fleet.go", "quarry/examples/sqlc/go.mod"): ["docs-check"],
             ("config/watch.go", "gowalker/walker.go"): ["config-release-check", "gowalker-release-check", "cookbook-check", "docs-check"],
-            (".doccheck.json",): ["docs-check"],
             ("httpx/examples/gin/main.go",): ["httpx-release-check", "docs-check"],
-            ("tools/release-please/first-parent.mjs",): ["release-please-check"],
-            ("tools/check-pnpm.mjs", "tools/check-pnpm.test.mjs"): ["release-please-check"],
-            ("tools/check-quarry-sdk-release.sh",): [],
+            ("release-please-config.json",): ["release-config-check"],
+            (".release-please-manifest.json",): ["release-config-check"],
             ("CONTRIBUTING.md", "README.md"): [],
             (): [],
         }
@@ -145,52 +127,44 @@ class ReleaseChecks(unittest.TestCase):
     def test_shared_unknown_or_unavailable_inputs_run_every_release_check(self):
         every = list(ci.CHECKS)
         for path in ("Makefile", "go.work", ".github/workflows/ci.yml", "tools/ci_release_checks.py",
-                     ".release-please-manifest.json", "new-module/go.mod"):
+                     "new-module/go.mod"):
             with self.subTest(path=path):
-                self.assertEqual(ci.release_checks(["quarry/list.go", path]), every)
+                self.assertEqual(ci.release_checks(["httpx/client.go", path]), every)
         self.assertEqual(ci.release_checks(None), every)
-
 
     def test_lint_configuration_runs_every_lint(self):
         # Every package's lint, the cookbook's with it (the scope selects lint
-        # by its own paths, so "all"), and the examples' (quarry-example); no
-        # release check lints, so the modules job does not run.
+        # by its own paths, so "all"); no release check lints, so the modules
+        # job does not run.
         paths = [".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"]
         self.assertCountEqual(ci.LINT_CONFIG, paths)
         self.assertCountEqual(SCOPE_JOBS["lint"]["paths"], paths)
         for path in paths:
             with self.subTest(path=path):
                 self.assertTrue(ignored(path))
-                self.assertTrue(selects(SCOPE_JOBS["quarry-example"], path))
-                jobs, checks = ci.plan(["modules", "lint", "quarry-example"], [path])
-                self.assertEqual((jobs, checks), (["quarry-example", "lint"], []))
+                jobs, checks = ci.plan(["modules", "lint"], [path])
+                self.assertEqual((jobs, checks), (["lint"], []))
                 self.assertTrue(ci.lints_cookbook(checks, {"lint": "all"}))
         # new-from-merge-base needs main's history in the lint job's checkout.
         self.assertIn("fetch-depth: 0", job("lint"))
 
-    def test_the_modules_kept_out_of_the_workspace_lint_every_issue(self):
-        # Their jobs fetch no merge base, so each target reports every issue.
+    def test_the_cookbook_lints_every_issue(self):
         every = "GOLANGCI_LINT_EVERY := GOTOOLCHAIN=go1.27.4 $(LINT_TOOLCHAIN) run --new-from-merge-base=\n"
         self.assertIn(every, MAKEFILE)
-        for target, module, tags in (("lint-cookbook", "$(COOKBOOK)", ""),
-                                     ("quarry-server-example-check", "$(QUARRY_EXAMPLE)", " --build-tags=unit,integration"),
-                                     ("quarry-sqlc-example-check", "$(QUARRY_SQLC_EXAMPLE)", " --build-tags=integration")):
-            with self.subTest(target=target):
-                recipe = re.split(rf"\n{target}:[^\n]*\n\t", MAKEFILE, maxsplit=1)[1].split("\n", 1)[0]
-                self.assertTrue(recipe.startswith(f"cd {module} && "), recipe)
-                self.assertIn(f" && GOWORK=off $(GOLANGCI_LINT_EVERY){tags} ./...", recipe)
-        # Each job that runs them installs the pinned toolchain first, so a
-        # failed download fails a step of its own, from the lock's release.
+        recipe = re.split(r"\nlint-cookbook:[^\n]*\n\t", MAKEFILE, maxsplit=1)[1].split("\n", 1)[0]
+        self.assertTrue(recipe.startswith("cd $(COOKBOOK) && "), recipe)
+        self.assertIn(" && GOWORK=off $(GOLANGCI_LINT_EVERY) ./...", recipe)
+        # The job that runs it installs the pinned toolchain first, so a failed
+        # download fails a step of its own, from the lock's release.
         lock = json.loads((ROOT / ".lint-toolchain.lock.json").read_text())
         pin = job("lint").split("uses: ashtonian/golangci-lint@", 1)[1].split("\n", 1)[0]
         self.assertTrue(pin.endswith(f" # {lock['version']}"), pin)
-        self.assertIn(f"uses: ashtonian/golangci-lint@{pin}\n", job("quarry-example"))
 
 
 class Plan(unittest.TestCase):
     def test_the_modules_job_runs_only_with_a_release_check(self):
         self.assertEqual(ci.plan(["test", "modules"], ["CONTRIBUTING.md"]), (["test"], []))
-        self.assertEqual(ci.plan(["test", "modules"], ["quarry/list.go"]), (["test", "modules"], ["quarry-release-check", "docs-check"]))
+        self.assertEqual(ci.plan(["test", "modules"], ["httpx/client.go"]), (["test", "modules"], ["httpx-release-check", "docs-check"]))
 
     def test_the_cookbook_lints_whenever_its_check_runs(self):
         self.assertEqual(ci.plan(["modules"], ["config/examples/cookbook/main.go"]),
@@ -205,28 +179,28 @@ class Plan(unittest.TestCase):
             ci.plan(["deploy"], [])
 
     def test_main_reads_the_scope_and_writes_jobs_for_acceptance(self):
-        quarry = f"{MODULE_PATH}/quarry/filter"
+        gowalker = f"{MODULE_PATH}/gowalker"
         with tempfile.TemporaryDirectory() as directory:
             files, parent_files, output = Path(directory, "files"), Path(directory, "parent"), Path(directory, "output")
-            files.write_text("quarry/filter/sql.go\nhttpx/client.go\n")
-            parent_files.write_text("quarry/filter/sql.go\n")
+            files.write_text("gowalker/walker.go\nhttpx/client.go\n")
+            parent_files.write_text("gowalker/walker.go\n")
             env = {"SCOPE_JOBS": '["test","modules"]', "SCOPE_FULL": "false",
                    "SCOPE_FILES": str(files), "GITHUB_OUTPUT": str(output),
-                   "SCOPE_SELECTIONS": json.dumps({"test": [quarry, f"{MODULE_PATH}/httpx"],
+                   "SCOPE_SELECTIONS": json.dumps({"test": [gowalker, f"{MODULE_PATH}/httpx"],
                                                    "modules": "all"}),
-                   "SCOPE_PARENT_SELECTIONS": json.dumps({"test": [quarry], "modules": "all"}),
+                   "SCOPE_PARENT_SELECTIONS": json.dumps({"test": [gowalker], "modules": "all"}),
                    "SCOPE_PARENT_FILES": str(parent_files)}
             with patch.dict(os.environ, env, clear=True), contextlib.redirect_stdout(io.StringIO()):
                 ci.main()
             values = dict(line.split("=", 1) for line in output.read_text().splitlines())
             self.assertEqual(json.loads(values["jobs"]), ["test", "modules"])
-            self.assertEqual(values["checks"], "httpx-release-check quarry-release-check docs-check")
+            self.assertEqual(values["checks"], "gowalker-release-check httpx-release-check docs-check")
             self.assertEqual(values["lint-cookbook"], "false")
-            self.assertEqual(json.loads(values["selections"])["modules"], ["httpx-release-check", "quarry-release-check", "docs-check"])
+            self.assertEqual(json.loads(values["selections"])["modules"], ["gowalker-release-check", "httpx-release-check", "docs-check"])
             # The pull request's run, measured from the merge's first parent,
-            # made only quarry's release check: it does not cover this push's.
+            # made only gowalker's release check: it does not cover this push's.
             self.assertEqual(json.loads(values["parent-selections"]),
-                             {"test": [quarry], "modules": ["quarry-release-check", "docs-check"]})
+                             {"test": [gowalker], "modules": ["gowalker-release-check", "docs-check"]})
             for full, listing in (("true", str(files)), ("false", "")):
                 with self.subTest(full=full, listing=listing):
                     self.assertIsNone(ci.changed_paths({"SCOPE_FULL": full, "SCOPE_FILES": listing}))
@@ -293,10 +267,6 @@ class Scope(unittest.TestCase):
             return [f"./{module}/..." for module in modules]
         self.assertEqual(SCOPE_JOBS["test-darwin"]["go"], patterns(make_list("NATIVE_MODULES") + make_list("CONFIG_MODULES")))
         self.assertEqual(SCOPE_JOBS["minimum-go"]["go"], patterns(make_list("HTTPX_MODULES")))
-        cockroach = make_list("QUARRY_COCKROACH_MODULES")
-        self.assertEqual(SCOPE_JOBS["quarry-postgres"]["go"], patterns([m for m in make_list("QUARRY_MODULES") if m not in cockroach]))
-        self.assertEqual(SCOPE_JOBS["quarry-cockroach"]["go"], patterns(cockroach))
-        self.assertLessEqual(set(cockroach), set(make_list("QUARRY_MODULES")))
         darwin = re.findall(r"run: make (\S+)", job("test-darwin"))
         self.assertEqual(darwin, ["test-native-unit", "test-native-integration", "test-config"])
 
@@ -315,69 +285,8 @@ class Scope(unittest.TestCase):
         self.assertIn("COOKBOOK_REQUIRE_PG: '1'", job("cookbook-postgres"))
         self.assertEqual(re.findall(r"run: make (\S+)", job("cookbook-postgres")), ["cookbook-integration"])
 
-    def test_quarry_example_runs_its_walkthrough_on_every_makefile_server(self):
-        # The example replaces Quarry, every provider, its Go client and the
-        # resource client with the working tree, outside the workspace the
-        # package graph loads: any file of quarry's runs it.
-        globs = SCOPE_JOBS["quarry-example"]
-        for path in ("quarry/examples/server/README.md", "quarry/examples/server/go.sum", "quarry/examples/sqlc/fleet/fleet.go",
-                     "quarry/examples/sqlc/sql/postgres/schema.sql", "quarry/list.go",
-                     "quarry/quarrypgx/open.go", "quarry/quarrycrdb/open.go", "quarry/internal/pgxconn/pool.go",
-                     "quarry/docs/queries.md", "quarry/go.mod", "quarry/client/page.go", "quarry/client/quarryclient/client.go"):
-            with self.subTest(path=path):
-                self.assertTrue(selects(globs, path))
-        self.assertFalse(selects(globs, "config/load.go"))
-        example_mod = (ROOT / "quarry/examples/server/go.mod").read_text()
-        for module in ("quarry/client", "quarry/client/quarryclient"):
-            with self.subTest(module=module):
-                self.assertIn(f"github.com/ashtonian/pkg/{module} => ../../{module.removeprefix('quarry/')}\n", example_mod)
-        # quarry-example-check checks both examples, the sqlc example's
-        # transaction tests on the PostgreSQL server this job starts.
-        self.assertIn("\nquarry-example-check: quarry-server-example-check quarry-sqlc-example-check\n", MAKEFILE)
-        # Its check runs here alone, on servers the Makefile starts, required.
-        self.assertNotIn("quarry-example-check", ci.CHECKS)
-        example = job("quarry-example")
-        self.assertIn("QUARRY_REQUIRE_PG: '1'", example)
-        self.assertIn("QUARRY_REQUIRE_COCKROACH: '1'", example)
-        # Both servers are up here alone, so the tests that need both run here.
-        self.assertIn('eval "$(make -s quarry-postgres-up)"\n          eval "$(make -s quarry-cockroach-up)"\n'
-                      "          make quarry-example-check\n          make test-quarry-cross-server\n", example)
-        self.assertIn("if: always()\n        run: make quarry-postgres-down", example)
-        self.assertIn("if: always()\n        run: make quarry-cockroach-down", example)
-        self.assertNotIn("services:", example)
-
-    def test_quarry_sqlc_regenerates_with_the_pinned_sqlc_when_its_inputs_change(self):
-        # The regeneration is path-filtered to what sqlc reads and writes; the
-        # example's own code runs quarry-example, never this job.
-        globs = SCOPE_JOBS["quarry-sqlc"]
-        for path in ("quarry/examples/sqlc/sqlc.yaml", "quarry/examples/sqlc/sql/postgres/queries.sql",
-                     "quarry/examples/sqlc/sql/sqlite/schema.sql", "quarry/examples/sqlc/internal/pgdb/models.go"):
-            with self.subTest(path=path):
-                self.assertTrue(selects(globs, path))
-        for path in ("quarry/examples/sqlc/fleet/fleet.go", "quarry/examples/sqlc/README.md", "quarry/list.go"):
-            with self.subTest(path=path):
-                self.assertFalse(selects(globs, path))
-        self.assertTrue(ignored("quarry/examples/sqlc/fleet/fleet.go"))
-        self.assertEqual(re.findall(r"run: make (\S+)", job("quarry-sqlc")), ["quarry-sqlc-generate-check"])
-        sqlc = MAKEFILE.split("\nSQLC := ", 1)[1].split("\n", 1)[0]
-        self.assertRegex(sqlc, r"^go run github\.com/sqlc-dev/sqlc/cmd/sqlc@v[0-9]+\.[0-9]+\.[0-9]+$")
-        recipe = re.split(r"\nquarry-sqlc-generate-check:[^\n]*\n\t", MAKEFILE, maxsplit=1)[1].split("\n", 1)[0]
-        self.assertEqual(recipe, "cd $(QUARRY_SQLC_EXAMPLE) && $(SQLC) diff")
-        self.assertNotIn("quarry-sqlc-generate-check", ci.CHECKS)
-
-    def test_quarry_cockroach_runs_the_corpus_on_the_makefile_server(self):
-        cockroach = job("quarry-cockroach")
-        self.assertIn("QUARRY_REQUIRE_COCKROACH: '1'", cockroach)
-        self.assertIn('eval "$(make -s quarry-cockroach-up)"\n          make test-quarry-cockroach\n', cockroach)
-        self.assertEqual(re.findall(r"run: make (\S+)", cockroach), ["quarry-cockroach-down"])
-        self.assertIn("if: always()\n        run: make quarry-cockroach-down", cockroach)
-        # The server CI runs is the one the Makefile pins by digest.
-        image = MAKEFILE.split("\nQUARRY_CRDB_IMAGE ?= ", 1)[1].split("\n", 1)[0]
-        self.assertRegex(image, r"^cockroachdb/cockroach:v[0-9.]+@sha256:[0-9a-f]{64}$")
-        self.assertNotIn("cockroachdb/cockroach", WORKFLOW)
-
     def test_go_jobs_cover_what_the_change_reaches(self):
-        for name in ("test", "test-darwin", "quarry-postgres", "quarry-cockroach", "lint"):
+        for name in ("test", "test-darwin", "lint"):
             with self.subTest(job=name):
                 self.assertIn(f"PACKAGES: ${{{{ contains(needs.scope.outputs.wide-jobs, '\"{name}\"') && 'all' "
                               "|| needs.scope.outputs.go-args }}", job(name))
@@ -403,8 +312,7 @@ class Scope(unittest.TestCase):
         for module in sorted(workspace):
             with self.subTest(module=module):
                 self.assertFalse(ignored(module + "/x.go"))
-        self.assertTrue(ignored("quarry/sdk/ts/src/client.ts"))
-        self.assertFalse(ignored("quarry/testdata/sdk_wire.json"))
+        self.assertFalse(ignored("httpx/testdata/error_bodies.json"))
         docs = [p for p in tracked if re.match(r"^[^/]+/docs/", p) and not p.endswith(".md")]
         self.assertTrue(all(not ignored(p) for p in docs), docs)
 
@@ -446,27 +354,6 @@ class Scope(unittest.TestCase):
         self.assertIn("  schedule:\n", NIGHTLY)
 
 
-class PnpmContract(unittest.TestCase):
-    """tools/check-pnpm.mjs holds every pnpm project to one pnpm release and a
-    one-document lockfile; it runs before each project's install, and a change
-    to it runs the jobs that install them."""
-
-    def test_every_pnpm_install_checks_the_contract_first(self):
-        tracked = subprocess.check_output(["git", "-C", str(ROOT), "ls-files", "-z", "--", "*pnpm-lock.yaml"]).decode().split("\0")
-        projects = [str(PurePosixPath(p).parent) for p in tracked if PurePosixPath(p).name == "pnpm-lock.yaml"]
-        self.assertTrue(projects)
-        for project in projects:
-            with self.subTest(project=project):
-                install = f"cd {project} && pnpm install --frozen-lockfile"
-                before = MAKEFILE.split(install, 1)[0]
-                target = re.findall(r"^([\w-]+):", before, re.M)[-1]
-                commands = make_dry_run.dry_run(target, timeout=30).splitlines()
-                installs = [i for i, command in enumerate(commands) if install in command]
-                self.assertTrue(installs, target)
-                self.assertIn("node tools/check-pnpm.mjs", commands[:installs[0]], target)
-        self.assertIn("tools/check-pnpm.mjs", SCOPE_JOBS["quarry-sdk"])
-
-
 class Make(unittest.TestCase):
     def recipe(self, target, packages):
         return make_dry_run.dry_run(target, timeout=30, PACKAGES=packages).strip()
@@ -474,22 +361,22 @@ class Make(unittest.TestCase):
     def test_make_covers_exactly_the_listed_packages(self):
         self.assertEqual(self.recipe("test-gowalker", "all").split()[-1], "./gowalker/...")
         # A nested module's packages belong to it, not to the module around it.
-        listed = f"{MODULE_PATH}/config/kongprovider {MODULE_PATH}/quarry"
+        listed = f"{MODULE_PATH}/config/kongprovider {MODULE_PATH}/httpx"
         self.assertTrue(self.recipe("test-config", listed).endswith(f" {MODULE_PATH}/config/kongprovider"))
-        self.assertEqual(self.recipe("test-gowalker", f"{MODULE_PATH}/quarry"), 'echo "no covered packages in gowalker"')
-        self.assertEqual(self.recipe("test-quarry-unit", f"{MODULE_PATH}/quarry {MODULE_PATH}/quarry/filter"),
-                         f"go test -tags=unit {MODULE_PATH}/quarry {MODULE_PATH}/quarry/filter")
+        self.assertEqual(self.recipe("test-gowalker", f"{MODULE_PATH}/httpx"), 'echo "no covered packages in gowalker"')
+        self.assertEqual(self.recipe("test-httpx-unit", f"{MODULE_PATH}/httpx {MODULE_PATH}/httpx/oauth2"),
+                         f"go test -race -tags=unit {MODULE_PATH}/httpx {MODULE_PATH}/httpx/oauth2")
         # A full scope lists each module's path/...
         full = f"{MODULE_PATH}/config/... {MODULE_PATH}/config/kongprovider/... {MODULE_PATH}/httpx/..."
         self.assertTrue(self.recipe("test-config", full).endswith(f"{MODULE_PATH}/config/... {MODULE_PATH}/config/kongprovider/..."))
 
     def test_make_drops_a_listed_package_its_tags_exclude(self):
-        # Every file of quarry/internal/dbtest is tagged unit or integration; go
-        # refuses it named under -tags=concurrency, where quarry/... skips it.
-        listed = f"{MODULE_PATH}/quarry/internal/dbtest {MODULE_PATH}/quarry/core"
-        self.assertTrue(self.recipe("test-quarry-race", listed).endswith(f"-tags=concurrency {MODULE_PATH}/quarry/core"))
-        self.assertTrue(self.recipe("test-quarry-unit", listed).endswith(f"-tags=unit {listed}"))
-        self.assertTrue(self.recipe("test-quarry-race", f"{MODULE_PATH}/quarry/...").endswith(f"-tags=concurrency {MODULE_PATH}/quarry/..."))
+        # go refuses a package named explicitly whose files the tags all exclude,
+        # where a ./... pattern skips it. No package here is one, so a directory
+        # without Go files stands for it.
+        listed = f"{MODULE_PATH}/httpx/docs {MODULE_PATH}/httpx"
+        self.assertTrue(self.recipe("test-httpx-unit", listed).endswith(f"-tags=unit {MODULE_PATH}/httpx"))
+        self.assertTrue(self.recipe("test-httpx-unit", f"{MODULE_PATH}/httpx/...").endswith(f"-tags=unit {MODULE_PATH}/httpx/..."))
 
 
 if __name__ == "__main__":

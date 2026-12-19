@@ -42,30 +42,28 @@ jobs:
       contents: write
       pull-requests: write
     outputs:
-      release_shas: ${{ steps.release.outputs.release_shas }}
+      release-shas: ${{ steps.release.outputs.release-shas }}
     runs-on: arc-pkg
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/release-please-tool
-      # release-pr.yml's token and its account, the RELEASE_PLEASE_AUTHOR
-      # repository variable: this job creates the releases and labels each
+      # release-pr.yml's token: this job creates the releases and labels each
       # merged release PR tagged.
       - id: release
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
-        run: node tools/release-please/run.mjs --skip-github-pull-request
+        uses: ashtonian/go-ci-actions/release-please@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
+        with:
+          command: release
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
 
   # A release commit's go.work.sum must hold the go.mod checksums its tags
-  # serve (tools/release-please, go.work.sum). A release PR merged behind a
-  # push to main holds checksums of other go.mod files. The check runs after
-  # release-please whatever its result, so a release whose tagging failed is
-  # checked too: every commit the push brought that changed the manifest, and
-  # every commit release-please tagged. It fails naming the lines to commit;
-  # it never holds the tags back, which are right, and whose absence would
-  # fail every build.
+  # serve. A release PR merged behind a push to main holds checksums of other
+  # go.mod files. The check runs after release-please whatever its result, so
+  # a release whose tagging failed is checked too: every commit the push
+  # brought that changed the manifest, and every commit release-please tagged.
+  # It fails naming the lines to commit; it never holds the tags back, which
+  # are right, and whose absence would fail every build.
   release-sums:
     needs: release-please
     if: ${{ !cancelled() && github.actor_id == '4212452' }}
@@ -80,14 +78,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # Node.js alone: the release commit checks import nothing of release-please.
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ashtonian/go-ci-actions/release-please@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
         with:
-          node-version: 'lts/*'
-      - env:
-          PUSHED: ${{ github.event.before }}..${{ github.sha }}
-          RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}
-        run: node tools/release-please/check-release-sums.mjs --pushed "$PUSHED" --release-shas "$RELEASE_SHAS"
+          command: check-release-sums
+          release-shas: ${{ needs.release-please.outputs.release-shas }}
 
   # Every push's CI, once release-please has tagged what the push released:
   # its go.mod files may require those versions. A go.work.sum that

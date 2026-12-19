@@ -62,7 +62,7 @@ class TestCache(unittest.TestCase):
 
     def test_unit_targets_replay_unless_told_to_rerun(self):
         unit = sorted(target for target, recipe in rules().items() if COUNT in recipe)
-        self.assertIn("test-quarry-unit", unit)
+        self.assertIn("test-httpx-unit", unit)
         for target in unit:
             with self.subTest(target=target):
                 replayed, rerun = dry_run(target, count=""), dry_run(target, count=RERUN)
@@ -71,15 +71,12 @@ class TestCache(unittest.TestCase):
                 self.assertTrue(all(RERUN in line.split() for line in rerun), rerun)
 
     def test_tests_with_outside_state_always_rerun(self):
-        recipes = rules()
-        # quarry's client tests read quarry/testdata, outside both modules, which
-        # no test cache key holds.
-        self.assertIn(RERUN, recipes["test-quarry-client"])
-        for target, recipe in recipes.items():
-            if re.search(r",integration\)", recipe):
-                with self.subTest(target=target):
-                    self.assertIn(RERUN, recipe)
-                    self.assertNotIn(COUNT, recipe)
+        integration = {target: recipe for target, recipe in rules().items() if re.search(r",integration\)", recipe)}
+        self.assertIn("test-httpx-integration", integration)
+        for target, recipe in integration.items():
+            with self.subTest(target=target):
+                self.assertIn(RERUN, recipe)
+                self.assertNotIn(COUNT, recipe)
 
     def test_make_test_reruns_everything_at_the_nightly_count(self):
         commands = dry_run("test", count=RERUN)

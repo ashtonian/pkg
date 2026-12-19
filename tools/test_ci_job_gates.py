@@ -12,7 +12,7 @@ import json
 import unittest
 
 from ci_expressions import calls_status, job_runs, parse
-from ci_workflows import conditions, gate, jobs, needs, stop_steps, upstream
+from ci_workflows import conditions, gate, jobs, needs, upstream
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = {path.name: path.read_text() for path in sorted((ROOT / ".github/workflows").glob("*.yml"))}
@@ -27,15 +27,6 @@ REPOSITORY = "ashtonian/pkg"
 STATUS_GATES = {
     ("ci.yml", "accepted"),
     ("release-please.yml", "release-sums"),
-}
-
-# The steps that run whatever the steps before them did: each stops a
-# database server its job started (tools/db-up.sh, through make).
-STOP_STEPS = {
-    ("ci.yml", "quarry-cockroach", "quarry-cockroach-down"),
-    ("ci.yml", "quarry-example", "quarry-postgres-down"),
-    ("ci.yml", "quarry-example", "quarry-cockroach-down"),
-    ("ci.yml", "quarry-benchmarks", "quarry-cockroach-down"),
 }
 
 
@@ -81,15 +72,12 @@ class StatusFunctions(unittest.TestCase):
             if gate(text, name) is not None and calls_status(parse(gate(text, name)))
         }
         self.assertEqual(calling, STATUS_GATES)
-        # Nor does any step's, in a workflow or a composite action, but the
-        # always() of each step that stops a server.
-        stops = {(file, name, target) for file, text in WORKFLOWS.items() for name, target in stop_steps(text)}
-        self.assertEqual(stops, STOP_STEPS)
+        # Nor does any step's, in a workflow or a composite action.
         job_gates = {gate(WORKFLOWS[file], name) for file, name in STATUS_GATES}
         for file, text in {**WORKFLOWS, **ACTIONS}.items():
             calling = [condition for condition in conditions(text) if condition not in job_gates and calls_status(parse(condition))]
             with self.subTest(file=file):
-                self.assertEqual(calling, ["always()"] * len({stop for stop in STOP_STEPS if stop[0] == file}))
+                self.assertEqual(calling, [])
 
     def test_every_other_job_needs_every_upstream_success(self):
         for file, text in WORKFLOWS.items():
@@ -154,8 +142,8 @@ class CancelledJob(unittest.TestCase):
         # cancels a run whole; any of them can still end cancelled alone.
         every = {"scope": {"jobs": json.dumps(jobs(CI))}}
         owners = {"pull_request": {"user": {"id": int(OWNER)}, "head": {"repo": {"full_name": REPOSITORY}}}}
-        # Only the nightly workflow requests profiles and vulnerability scans.
-        for event, idle in (("pull_request", {"quarry-benchmarks", "vulncheck"}), ("workflow_dispatch", {"quarry-benchmarks", "vulncheck"})):
+        # Only the nightly workflow requests vulnerability scans.
+        for event, idle in (("pull_request", {"vulncheck"}), ("workflow_dispatch", {"vulncheck"})):
             ran = simulate(CI, event, outputs=every, payload=owners)
             self.assertEqual({job for job, result in ran.items() if result == "skipped"}, idle, event)
             for name in set(jobs(CI)) - idle - {"accepted"}:

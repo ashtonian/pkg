@@ -13,7 +13,7 @@ import ci_release_checks as ci
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
-CHECK = "tools/release-please/check-commits.mjs"
+CHECK = "command: check-commits"
 NOTES = (WORKFLOWS / "release-notes.yml").read_text()
 CI = (WORKFLOWS / "ci.yml").read_text()
 
@@ -39,16 +39,10 @@ class ReleaseNotesCheck(unittest.TestCase):
         # The pull requests ci's scope runs for.
         self.assertEqual(gate(NOTES, "commits"), gate(CI, "scope"))
         self.assertIn("fetch-depth: 0", NOTES)
-        self.assertIn("uses: ./.github/actions/release-please-tool", NOTES)
-        self.assertIn('--base "origin/$BASE_REF" --head "$HEAD_SHA" --body-file "$RUNNER_TEMP/description.md"', NOTES)
-        for line in ("BASE_REF: ${{ github.base_ref }}", "HEAD_SHA: ${{ github.event.pull_request.head.sha }}",
-                     "DESCRIPTION: ${{ github.event.pull_request.body }}"):
-            with self.subTest(line=line):
-                self.assertIn(line, NOTES)
-
-    def test_its_tests_run_with_the_release_please_check(self):
-        self.assertEqual(ci.release_checks(["tools/release-please/commit-messages.mjs"]), ["release-please-check"])
-        self.assertEqual(ci.release_checks(["tools/release-please/check-commits.mjs"]), ["release-please-check"])
+        self.assertIn("persist-credentials: false", NOTES)
+        # The base, head and description are the action's defaults, the event's.
+        self.assertRegex(NOTES, r"        uses: ashtonian/go-ci-actions/release-please@[0-9a-f]{40} # v[0-9.]+\n"
+                                r"        with:\n          command: check-commits\n$")
 
 
 if __name__ == "__main__":

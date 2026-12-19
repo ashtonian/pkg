@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -280,25 +278,19 @@ func TestDecodeProblemKeepsTheRequestsSecretsOutOfItsURIs(t *testing.T) {
 	}
 }
 
-// errorBodiesPath is quarry's corpus of error answers, in the repository
-// beside this module; a module archive does not carry it.
-const errorBodiesPath = "../quarry/testdata/error_bodies.json"
-
-// errorBodyCase is one answer of quarry's corpus: a body is JSON, or text
-// when it is none, and its want problem is absent for a body that is none.
+// errorBodyCase is one answer of testdata/error_bodies.json: a body is JSON,
+// or text when it is none, and its problem is absent for a body that is none.
 type errorBodyCase struct {
 	Name        string          `json:"name"`
 	ContentType string          `json:"content_type"`
 	URL         string          `json:"url"`
 	Body        json.RawMessage `json:"body"`
 	Text        *string         `json:"text"`
-	Want        struct {
-		Problem json.RawMessage `json:"problem"`
-	} `json:"want"`
+	Problem     json.RawMessage `json:"problem"`
 }
 
-// problemMembers is p as quarry's corpus writes a problem: its members that
-// are set, and its extensions.
+// problemMembers is p as the corpus writes a problem: its members that are
+// set, and its extensions.
 func problemMembers(p *Problem) map[string]any {
 	extensions := map[string]any{}
 	for name, raw := range p.Extensions {
@@ -322,16 +314,11 @@ func problemMembers(p *Problem) map[string]any {
 	return members
 }
 
-// With application/json accepted, DecodeProblem recognises the problems in
-// quarry's corpus of error answers that quarry's Go and TypeScript clients
-// do, and reads each alike; every other body is ErrNotProblem and replays as
+// With application/json accepted, DecodeProblem reads each problem in the
+// corpus of error answers; every other body is ErrNotProblem and replays as
 // sent, or, sent as application/problem+json, fails to decode.
-func TestDecodeProblemReadsQuarrysErrorBodies(t *testing.T) {
-	_, err := os.Stat(filepath.Dir(errorBodiesPath))
-	if errors.Is(err, fs.ErrNotExist) {
-		t.Skipf("%s is quarry's testdata, in the repository beside this module; a module archive does not carry it", errorBodiesPath)
-	}
-	data, err := os.ReadFile(errorBodiesPath)
+func TestDecodeProblemReadsTheErrorBodies(t *testing.T) {
+	data, err := os.ReadFile("testdata/error_bodies.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +345,7 @@ func TestDecodeProblemReadsQuarrysErrorBodies(t *testing.T) {
 				resp.Request, _ = http.NewRequestWithContext(t.Context(), http.MethodGet, c.URL, nil)
 			}
 			p, err := DecodeProblem(resp, WithProblemMediaTypes(ContentTypeJSON))
-			if c.Want.Problem == nil {
+			if c.Problem == nil {
 				if p != nil {
 					t.Fatalf("read a problem %+v from a body that is none", p)
 				}
@@ -382,7 +369,7 @@ func TestDecodeProblemReadsQuarrysErrorBodies(t *testing.T) {
 				t.Fatalf("read no problem: %v", err)
 			}
 			var want any
-			err = json.Unmarshal(c.Want.Problem, &want)
+			err = json.Unmarshal(c.Problem, &want)
 			if err != nil {
 				t.Fatal(err)
 			}

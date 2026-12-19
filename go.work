@@ -1,39 +1,18 @@
 go 1.27.0
 
 // Every published module, so a change to one is tested against the others'
-// working trees. The config cookbook, httpx Gin example and benchmarks,
-// Quarry server example, and release tooling have separate dependency graphs
-// and checks.
+// working trees. The config cookbook and httpx's Gin example and benchmarks
+// have separate dependency graphs and checks.
 use (
-	./onepassword
-	./process
-	./state
-	./gowalker
-	./quarry
-	./quarry/client
-	./quarry/client/quarryclient
-	./quarry/internal/pgxconn
-	./quarry/quarrycrdb
-	./quarry/quarrypgx
-	./quarry/quarrysql
 	./config
 	./config/kongprovider
+	./gowalker
 	./httpx
-	./httpx/oauth2
 	./httpx/codec/msgpack
 	./httpx/codec/proto
 	./httpx/compress/brotli
-)
-
-// quarry's modules release together at one version, and each requires the
-// others it uses at that version: the providers require quarry and pgxconn,
-// their shared internal module, and quarryclient requires quarry/client.
-// Before a version is tagged the go command cannot read its go.mod from the
-// proxy when it loads the workspace's whole module graph, as go vet and go
-// test do; the workspace's own copies answer for them. release-please moves
-// these pins with the group's version.
-replace (
-	github.com/ashtonian/pkg/quarry v0.33.1 => ./quarry // x-release-please-version
-	github.com/ashtonian/pkg/quarry/client v0.33.1 => ./quarry/client // x-release-please-version
-	github.com/ashtonian/pkg/quarry/internal/pgxconn v0.33.1 => ./quarry/internal/pgxconn // x-release-please-version
+	./httpx/oauth2
+	./onepassword
+	./process
+	./state
 )

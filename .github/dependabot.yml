@@ -19,15 +19,6 @@ updates:
       - /httpx/oauth2
       - /onepassword
       - /process
-      - /quarry
-      - /quarry/client
-      - /quarry/client/quarryclient
-      - /quarry/examples/server
-      - /quarry/examples/sqlc
-      - /quarry/internal/pgxconn
-      - /quarry/quarrycrdb
-      - /quarry/quarrypgx
-      - /quarry/quarrysql
       - /state
     schedule:
       interval: weekly
@@ -36,41 +27,14 @@ updates:
     groups:
       go:
         patterns: ["*"]
-    ignore:
-      # quarry's modules require each other at their own release (the
-      # providers quarry and pgxconn, quarryclient quarry/client), which
-      # release-please writes as it releases them together.
-      - dependency-name: github.com/ashtonian/pkg/quarry*
     commit-message:
       prefix: chore
       include: scope
 
-  # The pnpm projects: the quarry TypeScript SDK and the release-please runner.
-  - package-ecosystem: npm
-    directories:
-      - /quarry/sdk/ts
-      - /tools/release-please
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
-    groups:
-      npm:
-        patterns: ["*"]
-    # The SDK is published, so the default strategy would widen its
-    # development tools' ranges instead of raising them.
-    versioning-strategy: increase
-    commit-message:
-      prefix: chore
-      include: scope
-
-  # The workflows, and each composite action's own action.yml. One group, so
-  # an action both pin is raised in one pull request.
+  # The workflows.
   - package-ecosystem: github-actions
     directories:
       - /
-      - /.github/actions/quarry-sdk-checks
-      - /.github/actions/release-please-tool
     schedule:
       interval: weekly
     cooldown:

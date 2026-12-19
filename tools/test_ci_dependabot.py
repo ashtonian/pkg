@@ -1,8 +1,7 @@
 """Dependabot updates every dependency manifest the repository tracks.
 
 .github/dependabot.yml names its directories one by one, so a new Go module,
-pnpm project or composite action goes without updates until it is added
-there. These tests derive each list from the tracked tree and fail when the
+or composite action goes without updates until it is added there. These tests derive each list from the tracked tree and fail when the
 configuration misses a directory or names one that holds no manifest.
 """
 from pathlib import Path, PurePosixPath
@@ -47,17 +46,8 @@ class Dependabot(unittest.TestCase):
         # The walk the documentation check reads modules by: published modules,
         # the examples, httpx's benchmarks and the tools alike.
         modules = configured(tracked_dirs("go.mod"))
-        self.assertIn("/quarry", modules)
+        self.assertIn("/httpx", modules)
         self.assertEqual(self.updates["gomod"], modules)
-
-    def test_every_pnpm_project_is_updated(self):
-        projects = tracked_dirs("package.json")
-        for project in projects:
-            with self.subTest(project=str(project)):
-                self.assertTrue((ROOT / project / "pnpm-lock.yaml").is_file(),
-                                "the repository's Node.js projects lock their dependencies with pnpm")
-        self.assertIn("/quarry/sdk/ts", configured(projects))
-        self.assertEqual(self.updates["npm"], configured(projects))
 
     def test_every_composite_action_is_updated(self):
         # "/" covers .github/workflows and a root action.yml; any other
