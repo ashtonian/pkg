@@ -11,7 +11,6 @@ import posixpath
 import re
 import unittest
 
-from ci_expressions import evaluate
 from ci_workflows import job, jobs, needs
 from test_ci_release_checks import scope_input
 
@@ -21,6 +20,7 @@ CI = (WORKFLOWS / "ci.yml").read_text()
 RELEASE = (WORKFLOWS / "release-please.yml").read_text()
 RELEASE_PR = (WORKFLOWS / "release-pr.yml").read_text()
 ACTIONLINT = (ROOT / ".github/actionlint.yaml").read_text()
+ACTION = re.compile(r"uses: ashtonian/go-ci-actions/release-please@(\S+ # v\S+)\n        with:\n((?:          .+\n?)+)")
 
 
 def workflow_run(workflow):
@@ -64,6 +64,31 @@ def step(text, uses):
     return re.split(r"\n      - ", text.split(f"    uses: {uses}", 1)[1], maxsplit=1)[0]
 
 
+def release_tool(text):
+    """The inputs of a job's one release-please action step."""
+    found = ACTION.findall(text)
+    if len(found) != 1:
+        raise AssertionError(f"{len(found)} release-please steps; one is expected")
+    return dict(line.strip().split(": ", 1) for line in found[0][1].splitlines())
+
+
+class ReleaseTools(unittest.TestCase):
+    """The release-please action's steps, in every workflow."""
+
+    def test_every_workflow_pins_one_commit(self):
+        # make release-tools takes the commit from release-please.yml, so the
+        # checks run locally are the workflows'.
+        pins = {pin for path in WORKFLOWS.glob("*.yml") for pin, _ in ACTION.findall(path.read_text())}
+        self.assertEqual(len(pins), 1, pins)
+        self.assertRegex(pins.pop(), r"^[0-9a-f]{40} # v\d+\.\d+\.\d+$")
+
+    def test_no_release_tool_runs_on_a_checkout_that_kept_its_credentials(self):
+        for path in sorted(WORKFLOWS.glob("*.yml")):
+            text = path.read_text()
+            with self.subTest(workflow=path.name):
+                self.assertEqual(text.count("uses: actions/checkout@"), text.count("persist-credentials: false"))
+
+
 class OnePushPipeline(unittest.TestCase):
     def test_ci_runs_on_pull_requests_and_main_only_through_the_pipeline(self):
         self.assertEqual(triggers(CI), ["pull_request", "workflow_dispatch", "workflow_call"])
@@ -83,23 +108,16 @@ class OnePushPipeline(unittest.TestCase):
         # One at a time; a newer push's pending run replaces an older one's.
         self.assertEqual(concurrency(release_pr), {"group": "release-please-pr", "cancel-in-progress": "false"})
         self.assertIn("          fetch-depth: 0\n", release_pr)
-        self.assertIn("      - uses: ./.github/actions/release-please-tool\n", release_pr)
-        # It builds the release PR, then checks the build is release-please's
-        # whenever it built one, with a token that reads and the account
-        # release-please's commits are authored by.
-        steps = re.split(r"\n      - ", release_pr.split("\n    steps:\n", 1)[1])
-        build, check = steps[-2:]
-        self.assertRegex(build, r"^id: release\n")
-        self.assertIn("        run: node tools/release-please/run.mjs --skip-github-release\n", build)
-        condition = re.search(r"^if: (.+)$", check, re.M)[1]
-        for created, want in (("true", True), ("false", False), ("", False)):
-            with self.subTest(prs_created=created):
-                self.assertIs(evaluate(condition, {"steps": {"release": {"outputs": {"prs_created": created}}}}), want)
-        self.assertIn("          GITHUB_TOKEN: ${{ github.token }}\n", check)
-        self.assertIn("          RELEASE_PLEASE_AUTHOR: ${{ vars.RELEASE_PLEASE_AUTHOR }}\n", check)
-        self.assertRegex(check, r"\n        run: node tools/release-please/check-release-sums\.mjs --pull-request --build-only\n?$")
-        # The pipeline only tags.
-        self.assertEqual(re.findall(r"run\.mjs (--\S+)", RELEASE), ["--skip-github-pull-request"])
+        # It builds the release PR, then checks the build is release-please's,
+        # with the account release-please's commits are authored by.
+        self.assertEqual(release_tool(release_pr), {
+            "command": "release-pr",
+            "token": "${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}",
+            "release-please-author": "${{ vars.RELEASE_PLEASE_AUTHOR }}",
+        })
+        # The pipeline only tags, with the same token.
+        self.assertEqual(release_tool(job(RELEASE, "release-please")),
+                         {"command": "release", "token": "${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}"})
 
     def test_every_push_runs_ci_once_its_releases_are_tagged(self):
         # The release job creates the tags; a go.work.sum release-sums finds
@@ -169,15 +187,12 @@ class OnePushPipeline(unittest.TestCase):
         sums = job(RELEASE, "release-sums")
         self.assertEqual(needs(RELEASE, "release-sums"), ["release-please"])
         self.assertEqual(permissions(sums), {"contents": "read"})
-        self.assertIn("      release_shas: ${{ steps.release.outputs.release_shas }}\n", job(RELEASE, "release-please"))
+        self.assertIn("      release-shas: ${{ steps.release.outputs.release-shas }}\n", job(RELEASE, "release-please"))
         self.assertIn("          fetch-depth: 0\n", sums)
-        # Node.js and git alone: release-sums.test.mjs runs the checks from
-        # the tool's files without its dependencies.
-        self.assertNotIn("release-please-tool", sums)
-        self.assertIn("      - uses: actions/setup-node@", sums)
-        self.assertIn("          PUSHED: ${{ github.event.before }}..${{ github.sha }}\n", sums)
-        self.assertIn("          RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}\n", sums)
-        self.assertIn('        run: node tools/release-please/check-release-sums.mjs --pushed "$PUSHED" --release-shas "$RELEASE_SHAS"\n', sums)
+        self.assertEqual(release_tool(sums), {
+            "command": "check-release-sums",
+            "release-shas": "${{ needs.release-please.outputs.release-shas }}",
+        })
 
     def test_the_sdk_checks_live_in_the_composite_action(self):
         action = (ROOT / ".github/actions/quarry-sdk-checks/action.yml").read_text()

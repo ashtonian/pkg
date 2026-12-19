@@ -78,6 +78,11 @@ RELEASE_CHECKS := config-release-check kongprovider-release-check native-release
 MODULE_PATH := github.com/ashtonian/pkg
 # The GitHub repository, owner/name, that the release tools read GitHub's API for.
 GITHUB_REPO := $(MODULE_PATH:github.com/%=%)
+# The release tools run from a checkout of go-ci-actions at the commit the
+# release workflow pins, kept in a cache every repository that uses them shares.
+GO_CI_ACTIONS_SHA = $(shell sed -n 's|.*ashtonian/go-ci-actions/release-please@\([0-9a-f]\{40\}\).*|\1|p' .github/workflows/release-please.yml | head -n 1)
+RELEASE_TOOLS ?= $(HOME)/.cache/go-ci-actions
+RELEASE_PLEASE := $(RELEASE_TOOLS)/release-please
 # The packages the test and lint targets cover: "all", or the import paths CI's
 # change scope reaches (go-ci-actions scope's go-args).
 PACKAGES ?= all
@@ -109,7 +114,7 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-quarry-unit test-quarry-integration quarry-postgres-up quarry-postgres-down test-quarry-cockroach test-quarry-cross-server quarry-cockroach-up quarry-cockroach-down test-quarry-sdk quarry-sdk-release-check quarry-sdk-registry-check quarry-release-check test-quarry-client quarry-client-release-check quarryclient-release-check lint release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check quarry-example-check quarry-server-example-check quarry-sqlc-example-check quarry-sqlc-generate quarry-sqlc-generate-check vulncheck cookbook-integration cookbook-postgres-up cookbook-postgres-down release-please-check release-pr-check release-merge ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-quarry-unit test-quarry-integration quarry-postgres-up quarry-postgres-down test-quarry-cockroach test-quarry-cross-server quarry-cockroach-up quarry-cockroach-down test-quarry-sdk quarry-sdk-release-check quarry-sdk-registry-check quarry-release-check test-quarry-client quarry-client-release-check quarryclient-release-check lint release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check quarry-example-check quarry-server-example-check quarry-sqlc-example-check quarry-sqlc-generate quarry-sqlc-generate-check vulncheck cookbook-integration cookbook-postgres-up cookbook-postgres-down release-tools release-config-check release-pr-check release-merge ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
@@ -254,6 +259,7 @@ quarryclient-release-check:
 
 test-quarry-sdk:
 	node tools/check-pnpm.mjs
+	node --test tools/check-pnpm.test.mjs
 	cd quarry/sdk/ts && pnpm install --frozen-lockfile && pnpm run check && pnpm run check:compat && pnpm run lint && pnpm test && pnpm run build
 
 quarry-sdk-release-check:
@@ -435,35 +441,37 @@ docs-check:
 	GOWORK=off go run $(DOCCHECK) -root . -allow .doccheck.json
 	cd quarry && go test -tags=unit -count=1 -run '^TestDocTables$$' . && go test -tags=integration -count=1 -run '^TestCapabilityMatrix$$' ./internal/corpus/
 
-## release-please-check: the release workflow's runner (first-parent notes and their release-please wiring),
-## the release-notes check of a pull request's commits, and the repository's pnpm contract (tools/check-pnpm.mjs)
-release-please-check:
-	node tools/check-pnpm.mjs
-	node --test tools/check-pnpm.test.mjs
-	cd tools/release-please && pnpm install --frozen-lockfile && node --test
+## release-tools: the release tools at the commit the release workflow pins, in
+## RELEASE_TOOLS. The targets below run it.
+release-tools:
+	@test -n "$(GO_CI_ACTIONS_SHA)" || { echo 'no ashtonian/go-ci-actions/release-please pin in .github/workflows/release-please.yml' >&2; exit 2; }
+	@test -d $(RELEASE_TOOLS)/.git || git init -q $(RELEASE_TOOLS)
+	@test "$$(git -C $(RELEASE_TOOLS) rev-parse -q --verify HEAD)" = "$(GO_CI_ACTIONS_SHA)" || { \
+	  git -C $(RELEASE_TOOLS) fetch -q --depth 1 https://github.com/ashtonian/go-ci-actions $(GO_CI_ACTIONS_SHA) && \
+	  git -C $(RELEASE_TOOLS) checkout -q --detach FETCH_HEAD; }
+	@cd $(RELEASE_PLEASE) && npm ci --ignore-scripts --no-audit --no-fund --silent
 
-## release-pr-check: the open release PR's merge into main, as origin has both branches now
-## (tools/release-please/check-release-sums.mjs): it is release-please's build on main's current head, its commits
-## made by GitHub for release-please's account, releases something, and its go.work.sum holds the go.mod checksums
-## that release requires. It changes nothing: make release-merge runs the same check and merges. It reads GitHub's
-## API with GITHUB_TOKEN, else gh auth token's.
-release-pr-check:
-	node tools/check-pnpm.mjs
-	cd tools/release-please && pnpm install --frozen-lockfile && \
-		GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node check-release-sums.mjs --pull-request --repo $(GITHUB_REPO)
+## release-config-check: the release-please configuration against what a release
+## needs of it: the tags, any linked group, and every version a release moves.
+release-config-check: release-tools
+	node $(RELEASE_PLEASE)/check-config.mjs
 
-## release-merge: merge the open release PR (tools/release-please/release-merge.mjs): release-pr-check's check, then
-## a signed merge commit "<title> (#N)" of the head it passed onto the main it read, pushed in one atomic push that
-## moves main to it and keeps the release branch, each under a lease on the commit the check read, then the wait for
-## GitHub to show the release PR merged. It merges nothing the check refuses, when GitHub shows the release PR at
-## another head, while a workflow run that rebuilds the release PR is to come, when main has moved, or when the
-## release branch had moved by the time the push read origin's refs. Should GitHub close the release PR unmerged, or
-## follow a rebuild that releases the same, it lands the release on that merge under the release PR's notes.
-## RELEASE_MERGE_DRY_RUN=1 prints the commit and push commands instead of running them.
-release-merge:
-	node tools/check-pnpm.mjs
-	cd tools/release-please && pnpm install --frozen-lockfile && \
-		GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node release-merge.mjs --repo $(GITHUB_REPO) $(if $(RELEASE_MERGE_DRY_RUN),--dry-run)
+## release-pr-check: the open release PR's merge into main, as origin has both
+## branches now: it is release-please's build on main's current head, its
+## commits made by GitHub for release-please's account, releases something, and
+## its go.work.sum holds the go.mod checksums that release requires. It changes
+## nothing. It reads GitHub's API with GITHUB_TOKEN, else gh auth token's.
+release-pr-check: release-tools
+	GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node $(RELEASE_PLEASE)/check-release-sums.mjs --pull-request --repo $(GITHUB_REPO)
+
+## release-merge: merge the open release PR: release-pr-check's check, then a
+## signed merge commit of the head it passed onto the main it read, pushed under
+## a lease on both. It merges nothing the check refuses, nothing CI has not
+## passed for, and nothing once main or the release PR has moved.
+## RELEASE_MERGE_DRY_RUN=1 prints the commit and push commands instead of
+## running them. RELEASE_MERGE_SKIP_CI=1 merges whatever CI's result.
+release-merge: release-tools
+	GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node $(RELEASE_PLEASE)/release-merge.mjs --repo $(GITHUB_REPO) $(if $(RELEASE_MERGE_DRY_RUN),--dry-run) $(if $(RELEASE_MERGE_SKIP_CI),--skip-ci-check)
 
 ## ci: everything CI runs
-ci: lint lint-cookbook test release-check quarry-sdk-release-check quarry-sdk-registry-check cookbook-check quarry-example-check quarry-sqlc-generate-check release-please-check docs-check vulncheck
+ci: lint lint-cookbook test release-check quarry-sdk-release-check quarry-sdk-registry-check cookbook-check quarry-example-check quarry-sqlc-generate-check release-config-check docs-check vulncheck

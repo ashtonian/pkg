@@ -28,14 +28,10 @@ jobs:
           persist-credentials: false
           # The base branch and every commit the pull request brings.
           fetch-depth: 0
-      - uses: ./.github/actions/release-please-tool
-      # The base branch as checked out, so commits a sync merge brought from
-      # it count as main's, not the pull request's.
+      # It reads the pull request's base branch, head commit and description
+      # from the event, and the base as checked out, so commits a sync merge
+      # brought from it count as main's, not the pull request's.
       - name: Check the pull request's commits and commit override
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          DESCRIPTION: ${{ github.event.pull_request.body }}
-        run: |
-          printf '%s' "$DESCRIPTION" > "$RUNNER_TEMP/description.md"
-          node tools/release-please/check-commits.mjs --base "origin/$BASE_REF" --head "$HEAD_SHA" --body-file "$RUNNER_TEMP/description.md"
+        uses: ashtonian/go-ci-actions/release-please@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
+        with:
+          command: check-commits

@@ -27,9 +27,10 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make gowalker-release-check` | Gowalker archive downloaded into a fresh consumer, its tests, the README quick start and complete usage examples |
 | `make httpx-release-check` | Five module ZIPs downloaded by fresh consumers, both tagged lanes, Gin integration and benchmark smoke tests |
 | `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries; for a module that opts in, every Go file in a code map, every export named and every option in a table row ([doccheck](https://github.com/ashtonian/ci/tree/main/doccheck), at the release `DOCCHECK` pins, with the allow list `.doccheck.json`); and quarry's guide tables rendered from its code, its capability matrix included, against the code (`TestDocTables`, `TestCapabilityMatrix`) |
-| `make release-please-check` | The release workflow's release-please runner: first-parent release notes and their release-please wiring, the [release-notes check](#releases) of a pull request's commits ([tools/release-please](tools/release-please/README.md)), and the repository's pnpm contract |
-| `make release-pr-check` | The open release PR's merge into main, as `origin` has both now: release-please's build on main's head, its commits made by GitHub for release-please's account, releasing something, and holding the `go.work.sum` lines its release requires. It changes nothing: `make release-merge` runs the same check ([Releases](#releases)); it reads GitHub's API with `GITHUB_TOKEN`, else `gh auth token`'s |
-| `make release-merge` | Merges the open release PR: `make release-pr-check`'s check, then a signed merge commit of the head it passed onto the main it read, pushed atomically under a lease on each, once GitHub shows the release PR at that head and no workflow run that rebuilds it is to come; it waits for GitHub to show the release PR merged, and lands the release itself should GitHub close the release PR unmerged or follow a rebuild that releases the same ([Releases](#releases)) |
+| `make release-config-check` | The release-please configuration against what a release needs of it: the tags, any linked group, every version a release moves, and one release PR for all of it ([Release configuration](#release-configuration)) |
+| `make release-tools` | Fetches the release tools, go-ci-actions at the commit `release-please.yml` pins, into `RELEASE_TOOLS`; the release targets run it |
+| `make release-pr-check` | The open release PR's merge into main, as `origin` has both now: release-please's build on main's head, its commits made by GitHub for release-please's account, releasing something, and holding the `go.work.sum` lines its release requires. It changes nothing: `make release-merge` runs the same check ([Merging a release](#merging-a-release)); it reads GitHub's API with `GITHUB_TOKEN`, else `gh auth token`'s |
+| `make release-merge` | Merges the open release PR once CI has passed on it: `make release-pr-check`'s check, then a signed merge commit of the head it passed onto the main it read, pushed atomically under a lease on each ([Merging a release](#merging-a-release)) |
 | `make cookbook-check` | The [config cookbook](config/examples/cookbook), a module of runnable recipes |
 | `make cookbook-integration` | The cookbook's database tests: the settings-store recipe on SQLite, and on PostgreSQL through `COOKBOOK_POSTGRES_DSN` (`make cookbook-postgres-up` starts a server; see the [cookbook's README](config/examples/cookbook/README.md#build-run-and-test)) |
 | `make quarry-example-check` | Both Quarry examples, modules of their own, against the quarry working tree, on SQLite and on the servers `QUARRY_POSTGRES_DSN` and `QUARRY_COCKROACH_DSN` name (`make quarry-postgres-up` and `make quarry-cockroach-up` start them): `make quarry-server-example-check` and `make quarry-sqlc-example-check` |
@@ -50,6 +51,8 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `DOCCHECK` | `github.com/ashtonian/ci/doccheck@v0.1.0` | The [doccheck](https://github.com/ashtonian/ci/tree/main/doccheck) release `make docs-check` runs, as `module@version` |
 | `MODARCHIVE` | `github.com/ashtonian/ci/modarchive@v0.1.0` | The [modarchive](https://github.com/ashtonian/ci/tree/main/modarchive) release the module archive checks run, as `module@version`; make exports it to their scripts, which refuse to run without it |
 | `RELEASE_MERGE_DRY_RUN` | empty | Empty: `make release-merge` merges the release PR its check passes. `1`: it prints the `git commit-tree` and `git push` commands instead |
+| `RELEASE_MERGE_SKIP_CI` | empty | `1`: `make release-merge` merges whatever CI's result on the release PR |
+| `RELEASE_TOOLS` | `$(HOME)/.cache/go-ci-actions` | The checkout of go-ci-actions the release targets run, which every repository that uses them shares |
 | `UNIT_TEST_COUNT` | empty | `go test`'s count flag for the unit targets: `test-native-unit`, `test-gowalker`, `test-config`, `test-httpx-unit`, `test-quarry-unit`, `test-quarry-race` and `test-quarry-race-all`. Empty: a package replays its last passing result, shown `(cached)`, while its test binary and what its tests read are unchanged ([test cache](#test-cache)). `-count=1` reruns every test, as the nightly run does. Every other target passes `-count=1` itself |
 
 GitHub Actions runs workflows here only for the repository owner. The repository's Actions policy "Owner-only workflow execution" (Settings, Actions, Policies; `gh api repos/ashtonian/pkg/actions/policies`) enforces it: its only allowed actor is the owner, and its allowed events are `push`, `pull_request`, `workflow_dispatch`, `schedule`, `release`, `workflow_call` and `workflow_run`. A run another actor starts ends in `startup_failure` with `Actor is not allowed to trigger Actions workflows`; a workflow on any other event ends in `startup_failure` with `Event '<event>' is not allowed to trigger Actions workflows`, so a workflow change that adds an event adds it to the policy first. Pull requests opened by a bot, such as Dependabot updates or a release PR opened without the `RELEASE_PLEASE_TOKEN` secret, therefore get no checks: run CI on the branch with `gh workflow run ci.yml -R ashtonian/pkg --ref <branch>`, and the pull request shows the results. [Dependency updates](#dependency-updates) gives the procedure for Dependabot's.
@@ -83,7 +86,7 @@ unvalidated. The scope lists the workspace's packages with
 `go-ignore` lists what no workspace Go code reads: `CONTRIBUTING.md`, the root `README.md`,
 changelogs, the Markdown guides in `config/docs`, `gowalker/docs` and `httpx/docs` (quarry's
 are read by quarry's tests, which render their tables from the code), the SDK, the release-please manifest and configuration, the release, SDK and
-benchmark scripts, the local database script (`tools/db-up.sh`, which `tools/test_ci_db_up.py` checks), the lint toolchain's inputs, doccheck's allow list (`.doccheck.json`), the release-please runner, and the modules outside the workspace (the cookbook, the Gin example, httpx's
+benchmark scripts, the local database script (`tools/db-up.sh`, which `tools/test_ci_db_up.py` checks), the lint toolchain's inputs, doccheck's allow list (`.doccheck.json`), and the modules outside the workspace (the cookbook, the Gin example, httpx's
 benchmarks and the Quarry examples), whose own checks read them.
 Changes to the lint overlay, release pin or installer run lint over every package. A module manifest
 (`go.mod`, `go.sum`), `go.work`, `go.work.sum` or any other file no package owns reaches
@@ -208,10 +211,11 @@ workflow back on from the Actions tab.
 A module that requires another module of this repository requires a released version of it. When it needs an unreleased change, release the dependency first, then raise the requirement.
 
 Workspace development requires Go 1.27. The TypeScript SDK's targets also need Node.js
-22.13 or later (its `engines` floor, which CI runs exactly alongside the newest LTS) and pnpm 12; `make release-please-check` and `make release-pr-check` need both too. Every pnpm project here (`quarry/sdk/ts`,
-`tools/release-please`) pins the same pnpm release in `packageManager`. Both targets start with
+22.13 or later (its `engines` floor, which CI runs exactly alongside the newest LTS) and the pnpm
+release `quarry/sdk/ts/package.json` pins in `packageManager` (pnpm 12); `make test-quarry-sdk` starts with
 `tools/check-pnpm.mjs`, which refuses any other pnpm on `PATH` and names the command that installs the pinned one
-(`npm install --global pnpm@X.Y.Z`). Raise the pin in every project together.
+(`npm install --global pnpm@X.Y.Z`). The release targets need Node.js 22 or later, npm, and the
+GitHub CLI signed in (`gh auth login`) or a `GITHUB_TOKEN`.
 Gowalker is its own module at
 `github.com/ashtonian/pkg/gowalker`, released with `gowalker/v…` tags. Public modules contain source, tests,
 licenses and user documentation; project plans, reviews and audits stay outside
@@ -267,7 +271,7 @@ for releases at least seven days old:
 | Ecosystem | Directories | Commit prefix |
 |---|---|---|
 | Go modules | Every module in the repository, published or not: the modules `make docs-check` reads | `chore(deps)` |
-| npm | The pnpm projects: the quarry TypeScript SDK and the release-please runner. A `package.json` range is raised, never widened | `chore(deps)`, or `chore(deps-dev)` for development dependencies |
+| npm | The quarry TypeScript SDK. A `package.json` range is raised, never widened | `chore(deps)`, or `chore(deps-dev)` for development dependencies |
 | GitHub Actions | The workflows, and each composite action under `.github/actions`. The owner's own actions skip the cooldown | `ci` |
 
 The configuration names every directory, and
@@ -293,7 +297,9 @@ secrets, and a dependency update is code from outside the repository. For each o
    scoped jobs. The merge subject decides the release as [Releases](#releases) describes:
    Dependabot's `chore(deps): …` releases nothing.
 
-A new push to the branch, from a rebase or Dependabot's next update, needs a new run.
+A new push to the branch, from a rebase or Dependabot's next update, needs a new run. An update to
+go-ci-actions moves every pin of one of its actions together; the release targets then fetch the
+release tools at the new pin.
 
 ### Lint baseline
 
@@ -368,183 +374,70 @@ Every module is tagged with its directory as the prefix, as Go expects for a mod
 
 ## Releases
 
-Releases are cut by [release-please](https://github.com/googleapis/release-please) from [Conventional Commits](https://www.conventionalcommits.org) (`feat(config): …`, `fix(kongprovider): …`). Each commit counts toward the modules whose files it touches. release-please keeps one combined release pull request covering the modules with unreleased changes; merging it tags those modules, writes their changelogs and publishes a GitHub release per module. (One pull request per module is not possible here: a module below another, `config/kongprovider` below `config`, would need a release branch nested under the other's.) `feat` raises the minor version and `fix` the patch; a breaking change (`feat(config)!: …`) raises the minor version while the module is at `v0`.
+[release-please](https://github.com/googleapis/release-please) cuts the releases from [Conventional Commits](https://www.conventionalcommits.org) on main (`feat(config): …`, `fix(kongprovider): …`). It keeps one release pull request covering the modules with unreleased changes; merging it tags those modules, writes their changelogs and publishes a GitHub release per module. (One pull request per module is not possible here: a module below another, `config/kongprovider` below `config`, would need a release branch nested under the other's.) `feat` raises the minor version and `fix` the patch; a breaking change (`feat(config)!: …`) raises the minor version while the module is at `v0`. The workflows run release-please through go-ci-actions' `release-please` action, whose [guide](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please.md) is the reference for how it reads history, every check it makes and every error it prints. The stock `release-please-action` cannot load its plugins and refuses this configuration.
 
-Land feature branches with main as the first parent of a signed merge commit and a conventional subject describing the change. The repository's merge settings default that subject to the pull request's title with its number (`feat(quarry)!: … (#381)`) and leave the message empty, so title the pull request as its conventional summary; `gh pr merge N --merge --subject "<title> (#N)" --body ""` writes the same. Its diff must contain the feature, rather than only a later main-to-feature synchronization. This preserves the module change and release classification when older feature commits precede the latest release boundary.
+### Commits
 
-Release notes and versions come from main's first-parent history. The `release-please` workflow runs release-please through [`tools/release-please`](tools/release-please/README.md), whose `first-parent` plugin counts each pull request once, as its merge commit. The conventional commits on its branch hand that merge what they call for: the highest type (a `feat` merged as `fix(…)` still bumps the minor version), `BREAKING CHANGE` notes, `Release-As`, and closed issues. Each module counts only the branch commits that touched it, so a pull request that breaks one module and only adds a test to another releases the first and not the second: mark the breaking branch commit itself (`feat(httpx)!: …` or a `BREAKING CHANGE:` footer). The subject counts instead, as a floor, in every module the merge touched when no branch commit carries its type or `!`, and in one module when a branch commit touching it is older than its last release or not conventional. The merge subject is still the pull request's release-note entry, so make it the conventional summary of the whole change, with `!` when it breaks anything. The job warns when a branch commit raises a merge's type. Branch commits older than the last release, on a pull request merged after it, never reach release-please, so for such a pull request the merge subject alone decides its entry and bump. A merge whose message release-please cannot parse leaves its branch commits listed instead, so nothing is dropped. The stock `release-please-action` cannot load the plugin and refuses this repository's config. From a full clone, `pnpm -C tools/release-please install --frozen-lockfile`, then `GITHUB_TOKEN=… node tools/release-please/run.mjs --repo ashtonian/pkg --dry-run`, shows the release PR the current main would produce.
+Land a pull request as a signed merge commit with main as its first parent, titled as the conventional summary of the whole change: `gh pr merge N --merge --subject "<title> (#N)" --body ""`, which the repository's merge settings default to. Release notes come from main's first-parent history, so each pull request is one entry, its merge's subject. Put `!` in it when the change breaks anything.
 
-release-please drops a commit its parser cannot read, and with it the commit's type, `BREAKING CHANGE` notes and closed issues, and nothing fails. So every commit a pull request brings to main follows two rules:
+The conventional commits on the branch decide what the merge releases: the highest type among them, `BREAKING CHANGE` notes, `Release-As` and closed issues, counted per module by the files each commit touched. Mark the breaking branch commit itself (`feat(httpx)!: …` or a `BREAKING CHANGE:` footer). A pull request that breaks one module and only adds a test to another releases the first and not the second.
 
-- release-please must parse it. The subject is a conventional header (`type: description`, with an optional `(scope)` and `!`). A body line whose first word runs straight into `(`, with a second `(` or a line break before its `)`, reads as a footer token with a scope and fails the parser: `parse_decimal(CAST('10.50' AS BLOB)) was '10.5'` at the start of a line cost #287 its breaking note (#289). Since 17.12.0, release-please then indents each such line by a space and parses the message again, but it misses a line whose first word holds a thin, ideographic or other Unicode space the parser reads as part of a word, or that has a lone carriage return before the word or before its `)`, and then the whole message is lost. Write body text with plain spaces and line feeds.
-- A commit, or each entry of a message that holds several, carries at most one `BREAKING CHANGE` (or `BREAKING-CHANGE`) footer or paragraph: release-please keeps only the last. State every break in one.
+release-please drops a commit its parser cannot read, and with it the commit's type, notes and closed issues, and nothing fails. So every commit a pull request brings follows two rules:
 
-A pull request's `BEGIN_COMMIT_OVERRIDE … END_COMMIT_OVERRIDE` block, which release-please reads in place of each of its commits ([tools/release-please](tools/release-please/README.md)), follows the same rules, and one more: release-please starts a new entry only at a blank line followed by a header without `!` (`feat(…): `, `fix(…): `, or another of the standard types). A further `type(scope)!: ` header is read into the entry before it, which then loses its own breaking note or takes the next one's. Put each further breaking entry in its own `BEGIN_NESTED_COMMIT … END_NESTED_COMMIT` block, one entry per block.
+- The subject is a conventional header (`type: description`, with an optional `(scope)` and `!`), and no body line starts with a word running straight into `(` with a second `(` or a line break before its `)`, such as `parse_decimal(CAST('10.50' AS BLOB))`: it reads as a footer and can fail the parser.
+- A commit carries at most one `BREAKING CHANGE` footer or paragraph, since release-please keeps only the last. State every break in one.
 
-The `release notes` workflow checks this on every pull request, and again when its description changes. It reads, with release-please's own parser, each commit the pull request brings and the override, and fails naming each commit or override entry whose type, notes or references release-please would lose. A merge carries no release note of its own, so merges are not read; nor are a commit and its revert on the same branch, which count for nothing. With an override, a commit's problems only warn: release-please reads the override in its place. Run the check before pushing: `pnpm -C tools/release-please install --frozen-lockfile`, then `node tools/release-please/check-commits.mjs --base origin/main`. On main, the release job warns naming each merge whose entry lacks what release-please could not read of one of its branch commits; before the release PR merges, give that pull request's description an override stating its whole change. Once the release is published, repair it by hand: add what release-please would have written (the entry under its type's section, the `BREAKING CHANGE` note, the references) to that version's section of the module's `CHANGELOG.md`, in a `docs` commit of a feature pull request, which releases nothing, never in a release commit, and edit the GitHub release's notes to match the section.
+The `release notes` workflow checks both on every pull request, and again when its description changes, naming each commit whose type, notes or references would be lost. A `BEGIN_COMMIT_OVERRIDE … END_COMMIT_OVERRIDE` block in the description replaces each of the pull request's commits, follows the same rules, and is the fix once the commits cannot be reworded. Run the check before pushing, after `make release-tools`:
 
-Merge a release PR with `make release-merge`, never by hand. The release PR
-runs no CI (its author is release-please's token), so its check is the gate,
-and `make release-merge` merges only the head that check passed. The check
-fetches main and the release PR's branch,
-`release-please--branches--main`, from `origin` as they are now, and fails
-unless the branch is release-please's build on main's current head, changes a
-version in `.release-please-manifest.json`, and holds in `go.work.sum` the
-lines (below) that the released modules' `go.mod` files require. release-please
-builds the branch on the target branch's head as one chain of commits, each
-with the release PR's title as its message, up to 100 files a commit
-(code-suggester's `getBranchHead` and `commitAndPush`, which release-please
-vendors under `build/src/util/code-suggester`), so the chain's base is the
-head of main it was built from. release-please passes no author, committer or
-signature, so GitHub authors each of those commits as the token's account,
-commits it itself as `web-flow` and signs it. The check reads each commit from
-GitHub's API and requires the author to be the account the
-`RELEASE_PLEASE_AUTHOR` repository variable names (`github-actions[bot]`, the
-`GITHUB_TOKEN`'s, while it is unset), the committer `web-flow`, and a
-signature GitHub verified; an answer it cannot read fails the check. GitHub
-reports the author and committer accounts by the emails git recorded, so a
-commit pushed from a clone under release-please's and GitHub's identities
-reads as both: the evidence is the signature, which only a commit GitHub made
-carries, and on a commit GitHub made as `web-flow` the author names the
-account it made the commit for. The `release-pr` workflow runs the same check of
-the build on the release PR it has just built (`--build-only`), so a build the
-merge check would refuse fails that run. A release PR built from an earlier head fails,
-`release PR built from <X>, main is at <Y>; wait for release-pr to rebuild it`:
-the `release-pr` workflow rebuilds it only once the `release-please` run of
-main's newest push has finished, CI included. A branch that is no such chain
-(a merge of main into it, a commit pushed, amended or edited on GitHub by
-hand, whatever its message or the identity it claims) fails as
-`not release-please's build`.
+```bash
+node ~/.cache/go-ci-actions/release-please/check-commits.mjs --base origin/main
+```
 
-On a current build the merge commit gets the
-branch's tree, so that tree is what the check reads. `make release-merge` then
-lists the open release PR through GitHub's API, refuses unless GitHub shows it
-at the head the check read and it has the `autorelease: pending` label
-release-please finds a merged release PR by to tag it, and merges that head
-onto the main the check read, and nothing else. It makes the merge commit
-itself, signed with your commit-signing key: `git commit-tree -S -p <main>
--p <head> -m "<title> (#<N>)" <head>^{tree}`, the title being the one
-release-please gave the build. It refuses while a `release-pr` run, or a
-`release-please` run of a push to main, has yet to complete, since that
-`release-pr` run would rebuild the release PR as the merge lands. It then
-pushes the merge in one atomic push that moves main to it and keeps the
-release branch at the head, each under a lease on the commit the check read:
-`git push --atomic --force-with-lease=refs/heads/main:<main>
---force-with-lease=refs/heads/release-please--branches--main:<head> origin
-<merge>:refs/heads/main <head>:refs/heads/release-please--branches--main`.
-GitHub refuses the whole push if main has moved since the check, or the
-release branch had by the time the push read GitHub's refs, so a push to
-main, or a rebuild of the release PR, in the seconds between merges nothing,
-and the release is never merged with commits its notes do not name; run it
-again once `release-pr` has rebuilt the release PR. A rebuild landing within
-the push itself is not refused, since the push sends nothing for the branch;
-the refusal while `release-pr` runs keeps its rebuilds out of that second or
-two. GitHub marks the
-release PR merged by the push, as that merge commit, a second or two after it
-lands, then deletes the branch, as the repository deletes merged branches.
-The push leaves the branch because GitHub takes in a push that merges a pull
-request and deletes its branch in either order, and taking the deletion
-first it closes the pull request unmerged for good (#588). `make
-release-merge` waits for GitHub to show the release PR merged, up to two
-minutes, and the `release-please` run the push starts waits for it too before
-it creates releases, since release-please tags only a release PR GitHub shows
-merged. Should GitHub still leave the release PR unmerged, closed (its branch
-deleted by something else first) or following a rebuild that landed with the
-push and holds the merge's tree, `make release-merge` lands the release on
-the merge with nothing more in it, while main is still at the merge: a
-second signed merge, onto the first, of a head main lacks with the first's
-tree. For a closed release PR that head is a new release PR's, with the
-closed one's title, description and labels, since GitHub reopens no pull
-request whose head is in its base. Anything else it leaves for a person,
-naming the merge. GitHub's own merge (`gh pr merge`, the web
-interface) can do none of this: it takes a precondition on the release PR's
-head alone, none on main, so it can merge the release PR onto a push that
-landed after the check. Merging needs push access to main, a git identity
-(`user.name`, `user.email`), a commit-signing key (`user.signingkey`, and
-`gpg.format ssh` for an SSH key; GitHub shows the merge Verified once that key
-is registered with your account as a signing key), and a `GITHUB_TOKEN`
-(`gh auth token`'s through make) that can read Actions runs and, for a closed
-release PR, open pull requests and label them. `RELEASE_MERGE_DRY_RUN=1`
-prints the two commands instead, refusing as the merge does while a rebuild
-is to come, and `make release-pr-check` runs the check alone. A release PR merged by hand behind a push to main is caught after
-tagging by `release-sums` (below). The [release-please
-README](tools/release-please/README.md#operations) lists what each of
-`make release-merge`'s errors means and what to do.
+### Release configuration
 
-The check leaves one gap: a commit made through GitHub's API or web
-interface by the account `RELEASE_PLEASE_AUTHOR` names is committed and signed
-by `web-flow` too, and passes. While the variable is unset that account is
-`github-actions[bot]`, which no one signs in as, but every workflow job holding
-`contents: write` can commit as it through the API: today the `release-please`
-and `release-pr` jobs, and any job a workflow change adds, on runs only the
-repository's owner starts. A `RELEASE_PLEASE_TOKEN` secret moves the gap to
-whatever holds that token. Give release-please a GitHub App's token rather
-than a user's: the App's account (`<app-slug>[bot]`) is no one's to sign in as
-either, and GitHub signs the commits a bot makes through its API. A user's personal access
-token leaves the gap open to that user. GitHub's commit signature
-verification docs describe its signing of commits made in its web interface
-and, under "Signature verification for bots", of API requests authenticated
-as a GitHub App or bot; they say nothing of API commits made with a user's
-token. Whatever the token, the `release-pr` run that first builds the release
-PR with it checks that build (`--build-only`), so a token whose commits GitHub
-does not commit as `web-flow` and verify fails that run. An
-installation token lasts an hour, so a secret cannot hold one: the
-`release-pr` and `release-please` jobs would mint it from the App's key
-(`actions/create-github-app-token`) in place of the secret. Set
-`RELEASE_PLEASE_AUTHOR` to the App's account in the same change.
+`release-please-config.json` lists every released module under `packages`, keyed by its directory, and `.release-please-manifest.json` holds their released versions. `make release-config-check` simulates a release and fails on a pinned version no release would move, an `extra-files` entry that holds no version, and a configuration that would open more than one release PR. CI runs it whenever either file changes, and with every shared change.
 
-If a changelog needs a follow-up edit, do not fast-forward
-only that final commit onto main: release-please finds each module's boundary
-by the files changed in its release commit. A final commit that changes only
-one module can cause another module's old changes to appear unreleased.
-The configured `last-release-sha` is the shared history floor after config
-`v0.6.0` and gowalker `v0.2.0`; newer per-module releases still determine their
-own boundaries. Leave this floor in place unless intentionally resetting the
-release history.
+`last-release-sha` is the shared history floor after config `v0.6.0` and gowalker `v0.2.0`; each module's newer releases still set its own boundary. Leave it in place unless you mean to reset the release history. release-please finds a module's boundary by the files its release commit changed, so never fast-forward only the last commit of a release PR onto main: a commit that changes one module makes another's released changes look unreleased.
 
-When editing a release PR description, preserve the standalone `---` lines
-around the component `<details>` blocks. Release-please parses those boundaries
-to identify the versions to publish after merge.
+A new module uses `initial-version` to choose its first version; a `0.0.0` manifest entry is only a pre-release marker. A README that pins its module's version for `go run` or `go install` wraps each pinned block in `<!-- x-release-please-start-version -->` and `<!-- x-release-please-end -->` and lists the README as a `generic` extra file of its package, so each release moves the pin.
 
-New modules use `initial-version` in the release configuration to choose
-an initial version; a `0.0.0` manifest entry is only a pre-release marker.
-A README that pins its module's version for `go run` or `go install` wraps
-each pinned block in `<!-- x-release-please-start-version -->` and
-`<!-- x-release-please-end -->` and lists the README as a `generic` extra file
-of its package, so each release moves the pin; `make release-please-check`
-fails on a pin outside the markers.
-A module that replaces in-repo modules with their working trees, such as
-`quarry/examples/server` and `quarry/examples/sqlc`, builds against what those trees require, so `go mod
-tidy` raises its requirement to theirs. Where a release moves the trees'
-requirement (the provider modules' `quarry` line), the replacing module marks
-its own requirement `// x-release-please-version` and is a `generic` extra file
-of that package; `make release-please-check` simulates a release and fails on a
-requirement left below what a replaced tree requires.
-A release that raises a workspace module's requirement on a module it releases
-(the provider modules' `quarry` line) also writes, in `go.work.sum`, the
-checksum of that version's `go.mod`, which the go command checks in workspace
-mode and would otherwise record in the first build after the release. The
-release PR computes it from the `go.mod` it leaves, which its tag serves
-([go.work.sum](tools/release-please/README.md#goworksum)). Merged behind a push
-that changed a released module's `go.mod`, the tag serves another file, and
-every workspace build fails with `verifying <module>@<version>/go.mod: checksum
-mismatch`. The `release-please` workflow's `release-sums` job checks the
-release commit after the `release-please` job, whatever that job's result: on
-every push, each commit the push brought that changed a version in the
-manifest to one no tag on its history already releases, and each commit
-`release-please` tagged. On a mismatch it fails with
-the lines to commit, keeps the tags, and the push's CI does not run.
-Commit those lines to `go.work.sum` in a `chore` pull request.
-Published modules contain no local replacements. Validate candidate archives
-with `make httpx-release-check`, and verify public-proxy installation after
-release. Release a dependency before raising another module's requirement.
+To see the release pull request the current main would produce, after `make release-tools`:
 
-Candidate archives include tracked files and nonignored new files, respecting Git ignore rules after SDK builds. Deleted files and symlinked subtrees stay out. Source exports outside Git retain directory-based archive support; unexpected Git failures fail the check. The archive builder includes each module's MIT license and excludes nested
-modules from its parent ZIP. It rejects internal planning documents and
-references in published archives; retain only public API documentation,
-examples, tests and normal module files. References to HTTP standards remain
-valid. Candidate checks use isolated checksums and never
-write synthetic archive checksums into tracked `go.sum` files.
+```bash
+GITHUB_TOKEN="$(gh auth token)" node ~/.cache/go-ci-actions/release-please/run.mjs --repo ashtonian/pkg --dry-run
+```
+
+When editing a release PR's description, preserve the standalone `---` lines around the component `<details>` blocks: release-please reads the versions to publish from them after the merge. To correct a released changelog, edit its section in a `docs` commit, which releases nothing, and the GitHub release's notes to match.
+
+### Merging a release
+
+Merge the release PR with `make release-merge`, never by hand, once CI has passed on its head. No CI runs there by itself, since release-please's token opened the pull request, so start it and wait for it:
+
+```bash
+gh workflow run ci.yml -R ashtonian/pkg --ref release-please--branches--main
+gh run list -R ashtonian/pkg --workflow ci.yml --branch release-please--branches--main --event workflow_dispatch --limit 1
+gh run watch <run-id> -R ashtonian/pkg --exit-status
+```
+
+The run checks every job in full, and the merge's push reuses its passing jobs ([Development](#development)). `make release-merge` refuses without it, unless CI passed on the commit the release PR is built on. `RELEASE_MERGE_SKIP_CI=1` merges anyway: the release then gets its first CI after its tags exist, and a failure there leaves it tagged. When `release-pr` rebuilds the release PR its head moves: run CI again on the new one.
+
+`make release-merge` merges only a head its own check passed. The check, which `make release-pr-check` runs alone, fetches main and `release-please--branches--main` as `origin` has them, and fails unless the branch is release-please's own build on main's current head, its commits made and signed by GitHub for release-please's account, changing a version in the manifest, with the `go.work.sum` lines its release requires.
+
+The merge is a commit `make release-merge` makes and signs itself and pushes in one atomic push, under a lease on both branches. GitHub refuses the whole push if either has moved, so a release never merges with commits its notes do not name. It needs push access to main, a git identity with a commit-signing key, and a `GITHUB_TOKEN` (`gh auth token`'s through make) that can read Actions runs and open pull requests. `RELEASE_MERGE_DRY_RUN=1` prints the commands instead.
+
+- **`release PR built from <X>, main is at <Y>; wait for release-pr to rebuild it`**: the `release-pr` workflow rebuilds it once the `release-please` run of main's newest push has finished, CI included. Run the target again then.
+- **`release PR is not release-please's build: …`**: someone merged into, pushed to or edited the branch. Rerun the latest `release-pr` run, which rebuilds the branch, or push to main. Never merge such a branch.
+- **`release PR's merge does not hold in go.work.sum …`**: main changed a released module's `go.mod` after the release PR was built, or someone edited it. Wait for the next `release-pr` run, or rerun the last one, which writes the lines; never edit the release PR's `go.work.sum`.
+
+go-ci-actions' guide covers [every other refusal](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please.md#release-pr-check-and-merge) and a release PR GitHub [leaves unmerged](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please.md#release-pr-left-unmerged).
+
+release-please runs with the job's `GITHUB_TOKEN`, as `github-actions[bot]`. To run it as another account, set the `RELEASE_PLEASE_TOKEN` secret and, in the same change, name the account in the `RELEASE_PLEASE_AUTHOR` repository variable, which the checks compare the release PR's commits with. Use a GitHub App's account (`<app-slug>[bot]`), which no one signs in as, rather than a user's. An installation token lasts an hour, so the `release-please` and `release-pr` jobs would mint it from the App's key in place of the secret.
+
+### Module archives
+
+A module that requires another of this repository's modules requires a released version of it, so release a dependency before raising another module's requirement. Published modules contain no local replacements. Validate candidate archives with `make httpx-release-check`, and verify public-proxy installation after a release.
+
+Candidate archives include tracked files and nonignored new files, respecting Git ignore rules. Deleted files and symlinked subtrees stay out. Source exports outside Git retain directory-based archive support; unexpected Git failures fail the check. The archive builder includes each module's MIT license and excludes nested modules from its parent ZIP. It rejects internal planning documents and references in published archives; retain only public API documentation, examples, tests and normal module files. References to HTTP standards remain valid. Candidate checks use isolated checksums and never write synthetic archive checksums into tracked `go.sum` files.
 
 ### CI on main
 
@@ -567,7 +460,7 @@ the tagging.
 
 Once a push's `release-please` run has completed, whatever it concluded, the `release-pr`
 workflow (`.github/workflows/release-pr.yml`, `on: workflow_run`) opens or rebuilds the
-release PR on main's head ([tools/release-please](tools/release-please/README.md#operations)),
+release PR on main's head ([Merging a release](#merging-a-release)),
 for a push by the repository's owner only (the Actions policy above must allow `workflow_run`, or every `release-pr` run ends in `startup_failure` and the release PR stays as it was last built). It follows the run's tagging, since release-please
 opens no release PR while a merged one is untagged. Its runs wait one at a time
 (`concurrency: release-please-pr`), a newer push's pending run replacing an older one's so the
@@ -576,9 +469,8 @@ never cancels the `release-please` run later pushes are measured from (below). `
 names `release-please` by the workflow's `name:`, which `tools/test_ci_release_commit.py`
 holds equal, and runs only the default branch's copy of `release-pr.yml`: a change to it takes
 effect, and can be seen working, only once it is on main. Whenever it built a release PR, its
-last step checks the build is release-please's (`check-release-sums.mjs --pull-request
---build-only`, with the job's token and `${{ vars.RELEASE_PLEASE_AUTHOR }}`) and fails the run
-otherwise.
+action checks the build is release-please's, against the account `${{ vars.RELEASE_PLEASE_AUTHOR }}`
+names, and fails the run otherwise.
 
 The `release-please` job runs one run's job at a time and never cancels one
 (`concurrency: release-please-tags`, `cancel-in-progress: false`, `queue: max`). Up to 100
@@ -663,15 +555,16 @@ This repository is public. Docs, comments, tests, fixtures and tooling
 describe code outside it generically ("a downstream consumer", "any server
 built on quarry") and cite only this repository's files; an "Imported by" line
 lists this repository's packages. CI's change-scope job runs
-`tools/private_references.py`, which fails on any tracked text line matching
-a pattern in the `PRIVATE_REFERENCE_PATTERNS` Actions secret: one POSIX
+go-ci-actions' [`private-references`](https://github.com/ashtonian/go-ci-actions#private-references),
+which fails on any tracked text line or path matching a pattern in the `PRIVATE_REFERENCE_PATTERNS` Actions secret: one POSIX
 extended regular expression per line, matched case-insensitively, `#` lines
 ignored. The patterns stay in the secret because they name what they guard,
-and the check reports only `path:line`. Without the secret the check fails.
+and the check reports only `path:line`, or `tracked path #N` for a path. Without the secret the check fails.
 Run it locally with a file of the same patterns:
 
 ```bash
-python3 tools/private_references.py ~/path/to/private-patterns
+make release-tools
+python3 ~/.cache/go-ci-actions/lib/private_references.py ~/path/to/private-patterns
 ```
 
 To change the patterns, replace the secret

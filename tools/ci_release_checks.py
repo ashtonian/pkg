@@ -34,8 +34,9 @@ CHECKS = {
     "quarryclient-release-check": ("quarry/client/quarryclient/", "tools/check-quarryclient-release.sh"),
     # The cookbook replaces both config modules with their working trees.
     "cookbook-check": ("config/",),
-    # With the pnpm contract every pnpm project keeps, which it runs and tests.
-    "release-please-check": ("tools/release-please/", "tools/check-pnpm"),
+    # The release-please configuration, its versions and the files a release
+    # moves.
+    "release-config-check": ("release-please-config.json", ".release-please-manifest.json"),
     # The documentation check reads every module's Markdown, API and comments,
     # the workspace's and those kept out of it, and its allow list.
     "docs-check": ("config/", "gowalker/", "httpx/", "onepassword/", "quarry/", "process/", "state/",
@@ -59,7 +60,7 @@ ARCHIVED = {
 # their own job runs (the quarry benchmarks' and the SDK's), and the lint
 # toolchain's inputs.
 UNCHECKED = {"CONTRIBUTING.md", "README.md", "tools/bench-quarry.sh", *LINT_CONFIG}
-SDK_TOOLING = "tools/check-quarry-sdk-"
+SDK_TOOLING = ("tools/check-quarry-sdk-", "tools/check-pnpm")
 JOBS = ("test", "test-darwin", "quarry-postgres", "quarry-cockroach", "quarry-example", "quarry-sqlc", "cookbook-postgres", "quarry-sdk",
         "minimum-go", "modules", "lint")
 

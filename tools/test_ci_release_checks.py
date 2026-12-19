@@ -119,9 +119,9 @@ class ReleaseChecks(unittest.TestCase):
             ("config/watch.go", "gowalker/walker.go"): ["config-release-check", "gowalker-release-check", "cookbook-check", "docs-check"],
             (".doccheck.json",): ["docs-check"],
             ("httpx/examples/gin/main.go",): ["httpx-release-check", "docs-check"],
-            ("tools/release-please/first-parent.mjs",): ["release-please-check"],
-            ("tools/check-pnpm.mjs", "tools/check-pnpm.test.mjs"): ["release-please-check"],
-            ("tools/check-quarry-sdk-release.sh",): [],
+            ("release-please-config.json",): ["release-config-check"],
+            (".release-please-manifest.json",): ["release-config-check"],
+            ("tools/check-quarry-sdk-release.sh", "tools/check-pnpm.mjs"): [],
             ("CONTRIBUTING.md", "README.md"): [],
             (): [],
         }
@@ -145,7 +145,7 @@ class ReleaseChecks(unittest.TestCase):
     def test_shared_unknown_or_unavailable_inputs_run_every_release_check(self):
         every = list(ci.CHECKS)
         for path in ("Makefile", "go.work", ".github/workflows/ci.yml", "tools/ci_release_checks.py",
-                     ".release-please-manifest.json", "new-module/go.mod"):
+                     "new-module/go.mod"):
             with self.subTest(path=path):
                 self.assertEqual(ci.release_checks(["quarry/list.go", path]), every)
         self.assertEqual(ci.release_checks(None), every)

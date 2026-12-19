@@ -45,11 +45,10 @@ updates:
       prefix: chore
       include: scope
 
-  # The pnpm projects: the quarry TypeScript SDK and the release-please runner.
+  # The quarry TypeScript SDK.
   - package-ecosystem: npm
     directories:
       - /quarry/sdk/ts
-      - /tools/release-please
     schedule:
       interval: weekly
     cooldown:
@@ -70,7 +69,6 @@ updates:
     directories:
       - /
       - /.github/actions/quarry-sdk-checks
-      - /.github/actions/release-please-tool
     schedule:
       interval: weekly
     cooldown:
