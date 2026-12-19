@@ -1,0 +1,168 @@
+{
+  "cases": [
+    {
+      "name": "another format's error body is no problem",
+      "content_type": "application/json",
+      "body": {"code": "E2071", "message": "field 'colour' is not filterable", "details": {"field": "colour"}}
+    },
+    {
+      "name": "a problem of no standard member keeps every member as an extension",
+      "content_type": "application/problem+json",
+      "body": {"code": "E2071", "message": "field 'colour' is not filterable", "details": {"field": "colour"}},
+      "problem": {"type": "about:blank", "extensions": {"code": "E2071", "message": "field 'colour' is not filterable", "details": {"field": "colour"}}}
+    },
+    {
+      "name": "a problem with a code extension and field errors",
+      "content_type": "application/problem+json",
+      "body": {"type": "https://example.net/validation-error", "title": "Your request is not valid.", "status": 422, "detail": "2 members are invalid", "code": "E2077", "errors": [{"detail": "must be a positive integer", "pointer": "#/age"}, {"detail": "must be 'green', 'red' or 'blue'", "pointer": "#/profile/color", "code": "E2087"}]},
+      "problem": {"type": "https://example.net/validation-error", "title": "Your request is not valid.", "status": 422, "detail": "2 members are invalid", "extensions": {"code": "E2077", "errors": [{"detail": "must be a positive integer", "pointer": "#/age"}, {"detail": "must be 'green', 'red' or 'blue'", "pointer": "#/profile/color", "code": "E2087"}]}}
+    },
+    {
+      "name": "an about:blank problem with extensions, its media type with a parameter",
+      "content_type": "application/problem+json; charset=utf-8",
+      "body": {"type": "about:blank", "title": "Conflict", "status": 409, "detail": "a row with this key exists", "code": "E2093", "errors": [{"pointer": "/id", "detail": "a row with this key exists", "code": "E2093"}]},
+      "problem": {"type": "about:blank", "title": "Conflict", "status": 409, "detail": "a row with this key exists", "extensions": {"code": "E2093", "errors": [{"pointer": "/id", "detail": "a row with this key exists", "code": "E2093"}]}}
+    },
+    {
+      "name": "a problem of only a type",
+      "content_type": "application/problem+json",
+      "body": {"type": "https://example.com/probs/out-of-credit"},
+      "problem": {"type": "https://example.com/probs/out-of-credit", "extensions": {}}
+    },
+    {
+      "name": "a problem of a type and a title",
+      "content_type": "application/problem+json",
+      "body": {"type": "https://example.com/probs/out-of-credit", "title": "You do not have enough credit."},
+      "problem": {"type": "https://example.com/probs/out-of-credit", "title": "You do not have enough credit.", "extensions": {}}
+    },
+    {
+      "name": "a problem sent as JSON is one by its absolute type",
+      "content_type": "application/json",
+      "body": {"type": "https://example.com/probs/out-of-credit", "detail": "Your balance is 30."},
+      "problem": {"type": "https://example.com/probs/out-of-credit", "detail": "Your balance is 30.", "extensions": {}}
+    },
+    {
+      "name": "an about:blank problem sent as JSON is one by its title and status",
+      "content_type": "application/json",
+      "body": {"title": "Not Found", "status": 404},
+      "problem": {"type": "about:blank", "title": "Not Found", "status": 404, "extensions": {}}
+    },
+    {
+      "name": "a status written with a fraction or an exponent is an integer",
+      "content_type": "application/json",
+      "text": "{\"title\": \"Not Found\", \"status\": 4.04e2}",
+      "problem": {"type": "about:blank", "title": "Not Found", "status": 404, "extensions": {}}
+    },
+    {
+      "name": "a fractional status is no HTTP status, so no problem",
+      "content_type": "application/json",
+      "body": {"title": "Not Found", "status": 404.5}
+    },
+    {
+      "name": "JSON whose type is a bare word is no problem",
+      "content_type": "application/json",
+      "body": {"type": "error", "error": {"message": "bad"}}
+    },
+    {
+      "name": "JSON whose type is a relative reference is no problem without the media type",
+      "content_type": "application/json",
+      "body": {"type": "/probs/x", "detail": "d"}
+    },
+    {
+      "name": "JSON with only a status is no problem",
+      "content_type": "application/json",
+      "body": {"timestamp": "2026-11-20T00:00:00Z", "status": 500, "error": "Internal Server Error", "path": "/items"}
+    },
+    {
+      "name": "the problem media type alone makes a problem, whatever its case and parameters",
+      "content_type": "Application/Problem+JSON; charset=utf-8",
+      "body": {"detail": "the request is malformed"},
+      "problem": {"type": "about:blank", "detail": "the request is malformed", "extensions": {}}
+    },
+    {
+      "name": "another +json media type is not the problem type",
+      "content_type": "application/vnd.example.problem+json",
+      "body": {"detail": "the request is malformed"}
+    },
+    {
+      "name": "an empty type is about:blank",
+      "content_type": "application/problem+json",
+      "body": {"type": "", "title": "Bad Request"},
+      "problem": {"type": "about:blank", "title": "Bad Request", "extensions": {}}
+    },
+    {
+      "name": "standard members of the wrong JSON type are dropped",
+      "content_type": "application/problem+json",
+      "body": {"type": null, "title": 42, "status": "400", "detail": ["x"], "instance": {}, "balance": 30},
+      "problem": {"type": "about:blank", "extensions": {"balance": 30}}
+    },
+    {
+      "name": "a status outside 100-599 is dropped",
+      "content_type": "application/problem+json",
+      "body": {"title": "Bad Request", "status": 600},
+      "problem": {"type": "about:blank", "title": "Bad Request", "extensions": {}}
+    },
+    {
+      "name": "relative type and instance URIs resolve against the answer's URL",
+      "content_type": "application/problem+json",
+      "url": "https://api.example.com/v1/items",
+      "body": {"type": "/probs/out-of-credit", "instance": "accounts/12345/msgs/abc", "detail": "Your balance is 30."},
+      "problem": {"type": "https://api.example.com/probs/out-of-credit", "instance": "https://api.example.com/v1/accounts/12345/msgs/abc", "detail": "Your balance is 30.", "extensions": {}}
+    },
+    {
+      "name": "relative URIs resolve against the answer's URL without its credentials, query and fragment",
+      "content_type": "application/problem+json",
+      "url": "https://ana:secret@api.example.com/v1/items?filter=%7B%22owner%22%3A%22ana%22%7D#top",
+      "body": {"type": "#out-of-credit", "instance": "#msg-abc", "detail": "Your balance is 30."},
+      "problem": {"type": "https://api.example.com/v1/items#out-of-credit", "instance": "https://api.example.com/v1/items#msg-abc", "detail": "Your balance is 30.", "extensions": {}}
+    },
+    {
+      "name": "URIs stay as sent without the answer's URL, and an empty instance is dropped",
+      "content_type": "application/problem+json",
+      "body": {"type": "/probs/out-of-credit", "instance": ""},
+      "problem": {"type": "/probs/out-of-credit", "extensions": {}}
+    },
+    {
+      "name": "an empty extension is kept",
+      "content_type": "application/problem+json",
+      "body": {"type": "https://example.com/probs/x", "code": "", "detail": "d"},
+      "problem": {"type": "https://example.com/probs/x", "detail": "d", "extensions": {"code": ""}}
+    },
+    {
+      "name": "a numeric extension is kept",
+      "content_type": "application/problem+json",
+      "body": {"type": "https://example.com/probs/x", "code": 2093, "detail": "d"},
+      "problem": {"type": "https://example.com/probs/x", "detail": "d", "extensions": {"code": 2093}}
+    },
+    {
+      "name": "an array extension keeps every entry as sent",
+      "content_type": "application/problem+json",
+      "body": {"title": "Unprocessable Content", "status": 422, "code": "E2077", "errors": [{"pointer": 7, "detail": "kept"}, "loose text", null, ["x"], {"pointer": "/name", "detail": "too long", "code": "E2077", "limit": 64}]},
+      "problem": {"type": "about:blank", "title": "Unprocessable Content", "status": 422, "extensions": {"code": "E2077", "errors": [{"pointer": 7, "detail": "kept"}, "loose text", null, ["x"], {"pointer": "/name", "detail": "too long", "code": "E2077", "limit": 64}]}}
+    },
+    {
+      "name": "an object extension is kept as sent",
+      "content_type": "application/problem+json",
+      "body": {"title": "Bad Request", "status": 400, "errors": {"age": "must be a positive integer"}},
+      "problem": {"type": "about:blank", "title": "Bad Request", "status": 400, "extensions": {"errors": {"age": "must be a positive integer"}}}
+    },
+    {
+      "name": "a problem document that is no object is no problem",
+      "content_type": "application/problem+json",
+      "body": ["not", "a", "problem"]
+    },
+    {
+      "name": "a proxy's page",
+      "content_type": "text/html",
+      "text": "<html>bad gateway</html>"
+    },
+    {
+      "name": "no body"
+    },
+    {
+      "name": "JSON with no member of a problem is none",
+      "content_type": "application/json",
+      "body": {"error": "boom"}
+    }
+  ]
+}

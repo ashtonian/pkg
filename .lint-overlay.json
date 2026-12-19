@@ -7,20 +7,6 @@
       "exclusions": {
         "rules": [
           {
-            "path": "^quarry/filter/filtertest/filtertest\\.go$",
-            "linters": [
-              "gochecknoglobals"
-            ],
-            "text": "^Now is a global variable$"
-          },
-          {
-            "path": "^quarry/filter/filtertest/sets\\.go$",
-            "linters": [
-              "gochecknoglobals"
-            ],
-            "text": "^(recordSetCases|pathSetCases) is a global variable$"
-          },
-          {
             "path": "^httpx/logging\\.go$",
             "linters": [
               "errorlint"

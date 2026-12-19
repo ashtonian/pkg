@@ -9,16 +9,11 @@ coverage.*
 .vscode/
 .DS_Store
 
-# TypeScript dependencies and generated SDK output
-node_modules/
-/quarry/sdk/ts/dist/
-
 # Binaries go build leaves in a main package's directory
 /config/examples/quickstart/quickstart
 /config/kongprovider/examples/cli/cli
 /config/kongprovider/examples/reload/reload
 /httpx/examples/quickstart/quickstart
-/quarry/examples/server/server
 
 # Python bytecode from the tools/ tests
 __pycache__/

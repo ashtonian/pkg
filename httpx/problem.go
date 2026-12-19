@@ -148,8 +148,7 @@ func problemStatus(raw json.RawMessage) (int, bool) {
 // recognisably a problem: a JSON object whose type is an absolute URI, or
 // whose title is a string beside an HTTP status. application/json names no
 // format, and a lone status or a bare-word type is common in other error
-// formats, so neither is enough. quarry's Go and TypeScript clients hold the
-// same rule; all three replay quarry/testdata/error_bodies.json.
+// formats, so neither is enough. testdata/error_bodies.json holds the cases.
 func isProblemDocument(data []byte) bool {
 	var members map[string]json.RawMessage
 	err := json.Unmarshal(data, &members)

@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """Select the release checks a change requires, from go-ci-actions scope's result.
 
-Each release check reads only its module's tree, its own script and the trees
-of the modules it archives beside its own, with every other dependency, and the
-archive tool the Makefile pins, at the version pinned, so a change runs the
-checks of the module trees it touches. The scope selects the
-jobs; this narrows the modules job to those checks, drops it when none is
+Each release check reads only its modules' trees and its own script, with every
+other dependency, and the archive tool the Makefile pins, at the version pinned,
+so a change runs the checks of the module trees it touches. The scope selects
+the jobs; this narrows the modules job to those checks, drops it when none is
 selected, and adds lint when the cookbook check runs, since the cookbook lints
 with it.
 
@@ -19,8 +18,8 @@ import json
 import os
 from pathlib import Path
 
-# The lint toolchain's inputs. The lint job lints every package with them and
-# the quarry-example job its examples; no release check lints.
+# The lint toolchain's inputs. The lint job lints every package with them; no
+# release check lints.
 LINT_CONFIG = (".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain")
 # Make targets in the order release-check runs them, with the trees each reads.
 CHECKS = {
@@ -29,46 +28,27 @@ CHECKS = {
     "native-release-check": ("process/", "state/", "onepassword/", "tools/check-native-release.sh"),
     "gowalker-release-check": ("gowalker/", "tools/check-gowalker-release.sh"),
     "httpx-release-check": ("httpx/", "tools/check-httpx-release.sh"),
-    "quarry-release-check": ("quarry/", "tools/check-quarry-release.sh"),
-    "quarry-client-release-check": ("quarry/client/", "tools/check-quarry-client-release.sh"),
-    "quarryclient-release-check": ("quarry/client/quarryclient/", "tools/check-quarryclient-release.sh"),
     # The cookbook replaces both config modules with their working trees.
     "cookbook-check": ("config/",),
     # The release-please configuration, its versions and the files a release
     # moves.
     "release-config-check": ("release-please-config.json", ".release-please-manifest.json"),
     # The documentation check reads every module's Markdown, API and comments,
-    # the workspace's and those kept out of it, and its allow list.
-    "docs-check": ("config/", "gowalker/", "httpx/", "onepassword/", "quarry/", "process/", "state/",
-                   ".doccheck.json"),
+    # the workspace's and those kept out of it.
+    "docs-check": ("config/", "gowalker/", "httpx/", "onepassword/", "process/", "state/"),
 }
 # Modules nested in another module's directory are not part of its archive,
 # nor of a replacement by its directory.
 NESTED = {
     "config-release-check": ("config/kongprovider/", "config/examples/cookbook/"),
-    "quarry-release-check": ("quarry/examples/server/", "quarry/examples/sqlc/", "quarry/client/"),
-    "quarry-client-release-check": ("quarry/client/quarryclient/",),
 }
-# Modules a check archives from the working tree beside its own, since its
-# module requires them at the version they release with it: each tree, and
-# the modules nested in it, which that archive does not hold.
-ARCHIVED = {
-    "quarry-release-check": {"quarry/client/": ("quarry/client/quarryclient/",)},
-    "quarryclient-release-check": {"quarry/client/": ("quarry/client/quarryclient/",)},
-}
-# What no release check reads: prose outside every module, the scripts only
-# their own job runs (the quarry benchmarks' and the SDK's), and the lint
+# What no release check reads: prose outside every module, and the lint
 # toolchain's inputs.
-UNCHECKED = {"CONTRIBUTING.md", "README.md", "tools/bench-quarry.sh", *LINT_CONFIG}
-SDK_TOOLING = ("tools/check-quarry-sdk-", "tools/check-pnpm")
-JOBS = ("test", "test-darwin", "quarry-postgres", "quarry-cockroach", "quarry-example", "quarry-sqlc", "cookbook-postgres", "quarry-sdk",
-        "minimum-go", "modules", "lint")
+UNCHECKED = {"CONTRIBUTING.md", "README.md", *LINT_CONFIG}
+JOBS = ("test", "test-darwin", "cookbook-postgres", "minimum-go", "modules", "lint")
 
 
 def reads(check, path):
-    for tree, nested in ARCHIVED.get(check, {}).items():
-        if path.startswith(tree) and not any(path.startswith(n) for n in nested):
-            return True
     if any(path.startswith(nested) for nested in NESTED.get(check, ())):
         return False
     return any(path == tree or path.startswith(tree) for tree in CHECKS[check])
@@ -80,7 +60,7 @@ def release_checks(paths):
         return list(CHECKS)
     selected = set()
     for path in paths:
-        if path in UNCHECKED or path.startswith(SDK_TOOLING):
+        if path in UNCHECKED:
             continue
         owners = [check for check in CHECKS if reads(check, path)]
         if not owners:

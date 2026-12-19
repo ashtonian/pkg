@@ -9,9 +9,6 @@ its own dependencies, version, changelog and releases.
 | [process](process/README.md) | `github.com/ashtonian/pkg/process` | Bounded native subprocesses with owned descendant cleanup and separate output caps. |
 | [onepassword](onepassword/README.md) | `github.com/ashtonian/pkg/onepassword` | Complete bounded read-only native vault observations and exact selected-ID batches. |
 | [state](state/README.md) | `github.com/ashtonian/pkg/state` | Durable bounded controller documents, canonical JSON identities and local lifetime locks. |
-| [quarry](quarry/README.md) | `github.com/ashtonian/pkg/quarry` | Struct tags to validated HTTP filters, sorts, keyset pages and patches, compiled to PostgreSQL/SQLite plans; the TypeScript SDK. |
-| [quarry client](quarry/client/README.md) | `github.com/ashtonian/pkg/quarry/client` | The Go client of a quarry server, standard library only: typed request builders and the answers' types (pages, patch answers, coded errors, schema documents). |
-| [quarry resource client](quarry/client/quarryclient/README.md) | `github.com/ashtonian/pkg/quarry/client/quarryclient` | Sends quarry's requests over an httpx client and decodes the answers: lists with a POST fallback, page walks, facets, patches, schemas, coded errors, and the application's own routes. |
 | [config](config/README.md) | `github.com/ashtonian/pkg/config` | Typed, layered configuration with validation, hot reload and redaction. |
 | [httpx](httpx/README.md) | `github.com/ashtonian/pkg/httpx` | HTTP standards and resilience: retries, circuit breaking, caching, compression and request budgets for `net/http`. |
 | [Kong provider](config/kongprovider/README.md) | `github.com/ashtonian/pkg/config/kongprovider` | CLI flags as config overrides, with help derived from the config struct. |
@@ -19,6 +16,10 @@ its own dependencies, version, changelog and releases.
 | [httpx MessagePack](httpx/codec/msgpack/README.md) | `github.com/ashtonian/pkg/httpx/codec/msgpack` | MessagePack codecs for httpx: the API's JSON data model, or native MessagePack. Its `native` package decodes untrusted native MessagePack without httpx. |
 | [httpx Protocol Buffers](httpx/codec/proto/README.md) | `github.com/ashtonian/pkg/httpx/codec/proto` | A Protocol Buffers codec for httpx, registered for `application/protobuf`. |
 | [httpx brotli](httpx/compress/brotli/README.md) | `github.com/ashtonian/pkg/httpx/compress/brotli` | Brotli for httpx's compression layer. |
+
+Quarry, the struct-tag filter and SQL compiler, and its clients are at
+[github.com/ashtonian/quarry](https://github.com/ashtonian/quarry). The last versions under
+`github.com/ashtonian/pkg/quarry` stay available and are deprecated.
 
 ## Install
 
@@ -29,12 +30,9 @@ go get github.com/ashtonian/pkg/gowalker@latest
 go get github.com/ashtonian/pkg/process@latest
 go get github.com/ashtonian/pkg/state@latest
 go get github.com/ashtonian/pkg/onepassword@latest
-go get github.com/ashtonian/pkg/quarry@latest
-go get github.com/ashtonian/pkg/quarry/client@latest
-go get github.com/ashtonian/pkg/quarry/client/quarryclient@latest
 ```
 
-Process, state, onepassword, quarry and its clients, gowalker, config and its Kong provider require **Go 1.27 or later**; httpx
+Process, state, onepassword, gowalker, config and its Kong provider require **Go 1.27 or later**; httpx
 requires **Go 1.26 or later**. Install only the modules you need. Add the Kong provider for Kong CLI integration;
 add httpx's MessagePack, protobuf or Brotli module only for that wire format.
 
@@ -56,11 +54,6 @@ or the [standard-client example](httpx/README.md#quick-start).
 
 ## Documentation
 
-- [Quarry quick start](quarry/README.md): request parsing, SQL compilation, scopes and pages.
-- [Quarry TypeScript SDK](quarry/sdk/ts/README.md): schema discovery, validation and request builders.
-- [Quarry Go client](quarry/client/README.md): typed request builders, decoded answers and what a generated SDK emits.
-- [Quarry Go resource client](quarry/client/quarryclient/README.md): the requests sent over httpx and their answers decoded, the client a generated Go SDK binds each resource to.
-
 - [Gowalker quick start](gowalker/README.md): when to use it, picking a tag naming convention, reading your first tags.
 - [Gowalker recipes](gowalker/docs/usage.md): per-type metadata, `json`/`koanf` naming, nested sections, inherited tags, errors.
 - [httpx quick start](httpx/README.md): add compression, retry/backoff and ETag caching to a standard `http.Client`.
@@ -75,7 +68,7 @@ or the [standard-client example](httpx/README.md#quick-start).
 ## Versioning
 
 Modules release independently with path-prefixed tags such as
-`quarry/v0.1.0`, `gowalker/v0.1.0`, `config/v0.3.0`, `config/kongprovider/v0.1.0` and `httpx/v0.1.0`. During `v0`, minor releases
+`gowalker/v0.1.0`, `config/v0.3.0`, `config/kongprovider/v0.1.0` and `httpx/v0.1.0`. During `v0`, minor releases
 may change APIs; see [versioning](CONTRIBUTING.md#versioning) and each
 module's changelog.
 
@@ -85,4 +78,4 @@ module's changelog.
 
 ## CI artifacts
 
-Run `gh workflow run artifacts.yml` to verify runner storage after a configuration change. CI stores benchmark reports, validation receipts and verified SDK packages through the shared [SeaweedFS artifact actions](https://github.com/ashtonian/go-ci-actions/blob/v1.3.0/docs/artifacts.md). Configure the `CI_ARTIFACT_ENDPOINT` repository secret; jobs authenticate with GitHub OIDC, without storage keys. Retention and source/attempt checks remain in force. Unreadable acceptance evidence runs the selected checks. Historical GitHub receipts remain readable until expiry; new summaries expose S3 URIs and digests, retrieved through the shared download action or authenticated operator S3 access. `gh run download` applies only to historical GitHub artifacts. npm publishing and release assets retain their existing destinations.
+Run `gh workflow run artifacts.yml` to verify runner storage after a configuration change. CI stores validation receipts through the shared [SeaweedFS artifact actions](https://github.com/ashtonian/go-ci-actions/blob/v1.3.0/docs/artifacts.md). Configure the `CI_ARTIFACT_ENDPOINT` repository secret; jobs authenticate with GitHub OIDC, without storage keys. Retention and source/attempt checks remain in force. Unreadable acceptance evidence runs the selected checks. Historical GitHub receipts remain readable until expiry; new summaries expose S3 URIs and digests, retrieved through the shared download action or authenticated operator S3 access. `gh run download` applies only to historical GitHub artifacts.

@@ -258,8 +258,6 @@ an absolute URI, or its `title` a string beside an integer HTTP `status`. A
 lone `status` or a bare-word `type` is common in other error formats, so
 neither is enough. Any other `application/json` document returns
 `ErrNotProblem` after the bounded read, its body replaying the bytes read.
-quarry's Go and TypeScript clients recognise problems by the same rule, and
-all three replay `quarry/testdata/error_bodies.json`.
 
 Unselected media types return `ErrNotProblem` without reading or closing the
 body. With `WithProblemErrors`, those responses, and `application/json`

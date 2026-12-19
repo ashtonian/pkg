@@ -3,26 +3,10 @@ CORE_MODULES := gowalker
 CONFIG_MODULES := config config/kongprovider
 HTTPX_MODULES := httpx httpx/oauth2 httpx/codec/msgpack httpx/codec/proto httpx/compress/brotli
 NATIVE_MODULES := process state onepassword
-# quarry and its provider modules, which release together at one version;
-# quarry/internal/pgxconn is the pgx transport the PostgreSQL and CockroachDB
-# providers share.
-QUARRY_MODULES := quarry quarry/internal/pgxconn quarry/quarrypgx quarry/quarrycrdb quarry/quarrysql
-# The modules whose integration tests run on CockroachDB, in its own CI job;
-# the rest run on SQLite and PostgreSQL.
-QUARRY_COCKROACH_MODULES := quarry/quarrycrdb
-# The Go request builder and wire types (standard library only), and the
-# resource client over it and httpx: no SQL suites.
-QUARRY_CLIENT_MODULES := quarry/client quarry/client/quarryclient
-TAGGED_MODULES := $(HTTPX_MODULES) $(QUARRY_MODULES) $(QUARRY_CLIENT_MODULES) $(NATIVE_MODULES)
+TAGGED_MODULES := $(HTTPX_MODULES) $(NATIVE_MODULES)
 MODULES := $(CORE_MODULES) $(CONFIG_MODULES) $(TAGGED_MODULES)
 # Programs that use the published modules; tested, never published.
 COOKBOOK := config/examples/cookbook
-QUARRY_EXAMPLE := quarry/examples/server
-QUARRY_SQLC_EXAMPLE := quarry/examples/sqlc
-# sqlc generates the sqlc example's fixed queries; the committed code is
-# checked against this release (quarry-sqlc-generate-check). Its PostgreSQL
-# parser is cgo, so it builds with the host's C compiler.
-SQLC := go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
 # Staticcheck runs on Go 1.27.4 or later whatever toolchain vets. Earlier 1.27
 # releases write export data with a type's generic methods moved last, so its
 # facts for every method declared after a generic one belong to another method
@@ -32,9 +16,9 @@ STATICCHECK := GOTOOLCHAIN=go1.27.4 go run honnef.co/go/tools/cmd/staticcheck@v0
 # Three fixers are off. embedlit flattens literals of embedded structs, which
 # the tests of promoted fields spell out on purpose. omitzero deletes omitempty
 # from struct-typed fields, where only encoding/json ignores it: config's JSON
-# Schema and quarry's patch decoding read it, and their tests pin that. stditerators
-# turns Value.Field(i) walks into Value.Fields(), which also builds each field's
-# StructField: about ten times the cost of the walk it replaces.
+# Schema reads it, and its tests pin that. stditerators turns Value.Field(i)
+# walks into Value.Fields(), which also builds each field's StructField: about
+# ten times the cost of the walk it replaces.
 GOFIX := GOTOOLCHAIN=go1.27.4 go fix -embedlit=false -omitzero=false -stditerators=false
 GOFMT = $(shell GOTOOLCHAIN=go1.27.4 go env GOROOT)/bin/gofmt
 LINT_TOOLCHAIN ?= $(CURDIR)/tools/lint-toolchain
@@ -52,7 +36,7 @@ ACTIONLINT := go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -shellch
 GOVULNCHECK := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 # The programs kept out of the workspace, each with a dependency graph of its
 # own: the examples a consumer copies.
-VULNCHECK_PROGRAMS := $(COOKBOOK) $(QUARRY_EXAMPLE) $(QUARRY_SQLC_EXAMPLE) httpx/examples/gin
+VULNCHECK_PROGRAMS := $(COOKBOOK) httpx/examples/gin
 # The repository tools, released from github.com/ashtonian/ci and pinned here
 # as module@version. docs-check runs doccheck; the release scripts archive
 # with modarchive, which make exports to them.
@@ -62,9 +46,8 @@ export MODARCHIVE := github.com/ashtonian/ci/modarchive@v0.1.0
 # base with origin/main (.lint-overlay.json). 1: every issue.
 LINT_ALL ?=
 GOLANGCI_LINT := GOTOOLCHAIN=go1.27.4 $(LINT_TOOLCHAIN) run$(if $(LINT_ALL), --new-from-merge-base=)
-# The cookbook and the Quarry server and sqlc examples, kept out of the
-# workspace, are held to every issue whatever LINT_ALL says: each conforms in
-# full, and the jobs that check them fetch no merge base.
+# The cookbook, kept out of the workspace, is held to every issue whatever
+# LINT_ALL says: it conforms in full.
 GOLANGCI_LINT_EVERY := GOTOOLCHAIN=go1.27.4 $(LINT_TOOLCHAIN) run --new-from-merge-base=
 # The race build instruments every package, modernc.org/sqlite included, at
 # about five times the SQLite-backed suites' time. Excluding one package
@@ -74,7 +57,7 @@ GOLANGCI_LINT_EVERY := GOTOOLCHAIN=go1.27.4 $(LINT_TOOLCHAIN) run --new-from-mer
 # (golang/go#83598).
 RACE := -race
 # Every published module's release check; CI passes only the changed ones.
-RELEASE_CHECKS := config-release-check kongprovider-release-check native-release-check gowalker-release-check httpx-release-check quarry-release-check quarry-client-release-check quarryclient-release-check
+RELEASE_CHECKS := config-release-check kongprovider-release-check native-release-check gowalker-release-check httpx-release-check
 MODULE_PATH := github.com/ashtonian/pkg
 # The GitHub repository, owner/name, that the release tools read GitHub's API for.
 GITHUB_REPO := $(MODULE_PATH:github.com/%=%)
@@ -114,13 +97,12 @@ lint-dirs = $(strip $(filter ./%,$(1)) $(if $(filter-out ./%,$(1)),$(shell go li
 UNTAGGED_MODULES := $(CORE_MODULES) $(CONFIG_MODULES)
 LINT_TAGS := unit,integration
 
-.PHONY: test test-native-unit test-native-integration native-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration test-quarry-unit test-quarry-integration quarry-postgres-up quarry-postgres-down test-quarry-cockroach test-quarry-cross-server quarry-cockroach-up quarry-cockroach-down test-quarry-sdk quarry-sdk-release-check quarry-sdk-registry-check quarry-release-check test-quarry-client quarry-client-release-check quarryclient-release-check lint release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check quarry-example-check quarry-server-example-check quarry-sqlc-example-check quarry-sqlc-generate quarry-sqlc-generate-check vulncheck cookbook-integration cookbook-postgres-up cookbook-postgres-down release-tools release-config-check release-pr-check release-merge ci
+.PHONY: test test-native-unit test-native-integration native-release-check test-gowalker gowalker-release-check test-config test-httpx-unit test-httpx-integration lint lint-cookbook lint-workflows fix release-check config-release-check kongprovider-release-check httpx-release-check cookbook-check vulncheck docs-check cookbook-integration cookbook-postgres-up cookbook-postgres-down release-tools release-config-check release-pr-check release-merge ci
 
 ## test: every published module from the working tree (go.work), race detector on.
 ## The unit targets take UNIT_TEST_COUNT; -count=1 where a test depends on state
-## the test cache cannot see: processes it starts, servers, files outside
-## its module.
-test: test-native-unit test-native-integration test-gowalker test-config test-httpx-unit test-httpx-integration test-quarry-race-all test-quarry-integration test-quarry-client test-quarry-sdk
+## the test cache cannot see: processes it starts and servers.
+test: test-native-unit test-native-integration test-gowalker test-config test-httpx-unit test-httpx-integration
 
 test-native-unit:
 	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),$(NATIVE_MODULES),unit)
@@ -144,137 +126,12 @@ test-httpx-unit:
 test-httpx-integration:
 	$(call scoped,go test $(RACE) -count=1,$(HTTPX_MODULES),integration)
 
-.PHONY: test-quarry-race test-quarry-race-all lint-cookbook lint-workflows fix
-
-## test-quarry-unit: quarry unit tests, without the race detector.
-test-quarry-unit:
-	$(call scoped,go test $(UNIT_TEST_COUNT),$(QUARRY_MODULES),unit)
-
-## test-quarry-race: under the race detector, the quarry tests that run its code
-## on several goroutines (files tagged concurrency). Quarry starts no goroutines
-## of its own, so only these can race; the rest would cost a race build of
-## quarry's large test package for no coverage.
-test-quarry-race:
-	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),$(QUARRY_MODULES),concurrency)
-
-## test-quarry-race-all: every quarry unit test under the race detector.
-test-quarry-race-all:
-	$(call scoped,go test $(RACE) $(UNIT_TEST_COUNT),$(QUARRY_MODULES),unit)
-
-# SQLite always runs. Supply QUARRY_POSTGRES_DSN and QUARRY_POSTGIS_DSN for SQL parity.
-test-quarry-integration:
-	$(call scoped,go test $(RACE) -count=1 -timeout=15m,$(filter-out $(QUARRY_COCKROACH_MODULES),$(QUARRY_MODULES)),integration)
-
-## test-quarry-cockroach: the CockroachDB provider's integration tests, its
-## corpus run included, on the server QUARRY_COCKROACH_DSN names
-## (quarry-cockroach-up). They skip without it, unless QUARRY_REQUIRE_COCKROACH=1.
-## Under the race detector they take about 25 minutes on the node
-## quarry-cockroach-up starts; the timeout stays under the CI job's 45 minutes,
-## so a hang still ends with go test's stacks.
-test-quarry-cockroach:
-	$(call scoped,go test $(RACE) -count=1 -timeout=40m,$(QUARRY_COCKROACH_MODULES),integration)
-
-## test-quarry-cross-server: the pgx providers' tests that need both servers,
-## each provider's New refusing the other's, on QUARRY_POSTGRES_DSN and
-## QUARRY_COCKROACH_DSN. Each skips without its other server, as the
-## single-server suites run it, unless QUARRY_REQUIRE_PG=1 and
-## QUARRY_REQUIRE_COCKROACH=1, as CI's quarry-example job runs it.
-test-quarry-cross-server:
-	$(call scoped,go test $(RACE) -count=1 -timeout=5m -run '^TestNew_RefusesA(PostgreSQL|CockroachDB)Server$$',quarry/quarrypgx quarry/quarrycrdb,integration)
-
-# The PostgreSQL integration server: one PostGIS server serves both DSN
-# variables, as in CI. postgis/postgis publishes amd64 images only, so arm64
-# hosts run it emulated.
-QUARRY_PG_IMAGE ?= postgis/postgis:18-3.6
-QUARRY_PG_NAME ?= quarry-postgres
-QUARRY_PG_PORT ?= 55432
-QUARRY_PG_READY_SECONDS ?= 180
-QUARRY_PG_DSN = postgres://quarry:quarry@127.0.0.1:$(QUARRY_PG_PORT)/quarry?sslmode=disable
-# PgBouncer in front of it in transaction and statement pool mode, as in CI.
-QUARRY_PGBOUNCER_IMAGE ?= edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
-QUARRY_PGBOUNCER_TRANSACTION_PORT ?= 56432
-QUARRY_PGBOUNCER_STATEMENT_PORT ?= 56433
-QUARRY_PGBOUNCER_DSN = postgres://quarry:quarry@127.0.0.1:$(1)/quarry?sslmode=disable
-
-## quarry-postgres-up: start the PostgreSQL integration server and the
-## PgBouncer servers in front of it, and print the exports that point the
-## quarry tests at them: eval "$(make -s quarry-postgres-up)". A server that
-## stops while starting, or is not ready in time, is removed with the others
-## after its log is printed (tools/db-up.sh).
-quarry-postgres-up:
-	@bash tools/db-up.sh --engine postgres --name '$(QUARRY_PG_NAME)' --image '$(QUARRY_PG_IMAGE)' --platform linux/amd64 \
-		--port '$(QUARRY_PG_PORT)' --user quarry --ready-seconds '$(QUARRY_PG_READY_SECONDS)' \
-		--pgbouncer-image '$(QUARRY_PGBOUNCER_IMAGE)' \
-		--pgbouncer '$(QUARRY_PG_NAME)-pgbouncer-transaction:$(QUARRY_PGBOUNCER_TRANSACTION_PORT):transaction' \
-		--pgbouncer '$(QUARRY_PG_NAME)-pgbouncer-statement:$(QUARRY_PGBOUNCER_STATEMENT_PORT):statement'
-	@echo "export QUARRY_POSTGRES_DSN='$(QUARRY_PG_DSN)'"
-	@echo "export QUARRY_POSTGIS_DSN='$(QUARRY_PG_DSN)'"
-	@echo "export QUARRY_PGBOUNCER_TRANSACTION_DSN='$(call QUARRY_PGBOUNCER_DSN,$(QUARRY_PGBOUNCER_TRANSACTION_PORT))'"
-	@echo "export QUARRY_PGBOUNCER_STATEMENT_DSN='$(call QUARRY_PGBOUNCER_DSN,$(QUARRY_PGBOUNCER_STATEMENT_PORT))'"
-
-## quarry-postgres-down: stop and remove the PostgreSQL integration server,
-## its PgBouncer servers and their network.
-quarry-postgres-down:
-	docker rm -f $(QUARRY_PG_NAME) $(QUARRY_PG_NAME)-pgbouncer-transaction $(QUARRY_PG_NAME)-pgbouncer-statement
-	if docker network inspect $(QUARRY_PG_NAME)-net >/dev/null 2>&1; then docker network rm $(QUARRY_PG_NAME)-net; fi
-
-# The CockroachDB integration server, as CI's quarry-cockroach job provisions
-# it: one insecure node, pinned by digest (an index of amd64 and arm64
-# images), its memory bounded, a quarter of it the node's cache and a
-# quarter its SQL memory, and its diagnostics reporting off (tools/db-up.sh).
-QUARRY_CRDB_IMAGE ?= cockroachdb/cockroach:v26.4.1@sha256:13331054ac7b815bcf7d4396e3416d3ef53522be308b5c4a8155079f35fe58a1
-QUARRY_CRDB_NAME ?= quarry-cockroach
-QUARRY_CRDB_PORT ?= 56257
-QUARRY_CRDB_MEMORY ?= 2g
-QUARRY_CRDB_READY_SECONDS ?= 120
-QUARRY_CRDB_GC_TTL_SECONDS ?= 600
-QUARRY_CRDB_DSN = postgresql://root@127.0.0.1:$(QUARRY_CRDB_PORT)/quarry?sslmode=disable
-
-## quarry-cockroach-up: start the CockroachDB integration server and print the
-## export that points the quarry tests at it: eval "$(make -s quarry-cockroach-up)".
-## A server that stops while starting, or is not ready in time, is removed
-## after its log is printed (tools/db-up.sh).
-quarry-cockroach-up:
-	@bash tools/db-up.sh --engine cockroachdb --name '$(QUARRY_CRDB_NAME)' --image '$(QUARRY_CRDB_IMAGE)' \
-		--port '$(QUARRY_CRDB_PORT)' --user quarry --memory '$(QUARRY_CRDB_MEMORY)' --ready-seconds '$(QUARRY_CRDB_READY_SECONDS)' --gc-ttl-seconds '$(QUARRY_CRDB_GC_TTL_SECONDS)'
-	@echo "export QUARRY_COCKROACH_DSN='$(QUARRY_CRDB_DSN)'"
-
-## quarry-cockroach-down: stop and remove the CockroachDB integration server.
-quarry-cockroach-down:
-	docker rm -f $(QUARRY_CRDB_NAME)
-
-## test-quarry-client: quarry/client's and quarry/client/quarryclient's unit tests,
-## race detector on, against quarry's recorded wire and corpora (quarry/testdata).
-## Always -count=1: quarry/testdata is outside both modules, and go test's cache
-## checks no file a test reads outside its module, so a changed corpus would
-## replay the last passing result.
-test-quarry-client:
-	$(call scoped,go test $(RACE) -count=1,$(QUARRY_CLIENT_MODULES),unit)
-
-quarry-client-release-check:
-	bash tools/check-quarry-client-release.sh
-
-quarryclient-release-check:
-	bash tools/check-quarryclient-release.sh
-
-test-quarry-sdk:
-	node tools/check-pnpm.mjs
-	node --test tools/check-pnpm.test.mjs
-	cd quarry/sdk/ts && pnpm install --frozen-lockfile && pnpm run check && pnpm run check:compat && pnpm run lint && pnpm test && pnpm run build
-
-quarry-sdk-release-check:
-	bash tools/check-quarry-sdk-release.sh
-
 ## lint: actionlint over the workflows (lint-workflows), gofmt over every
 ## tracked Go file, then go vet, go fix -diff, staticcheck and golangci-lint
 ## over every published module's covered packages. Tagged
 ## modules take both tags in one pass: no file requires either tag's absence.
 ## golangci-lint reports only new issues unless LINT_ALL=1; gofmt and go fix
 ## report every one. make fix applies gofmt's and go fix's.
-## LINT_JOBS bounds how many packages the go command builds at once while
-## lint runs (go's -p), for a runner whose memory a full-width build exceeds.
-LINT_JOBS ?=
-lint: export GOFLAGS := $(strip $(GOFLAGS) $(if $(LINT_JOBS),-p=$(LINT_JOBS)))
 lint: lint-workflows
 	@unformatted="$$(git ls-files '*.go' | xargs $(GOFMT) -l)" || exit 1; \
 	if [ -n "$$unformatted" ]; then printf 'gofmt: run make fix\n%s\n' "$$unformatted"; exit 1; fi
@@ -321,9 +178,6 @@ config-release-check:
 kongprovider-release-check:
 	$(call standalone-check,config/kongprovider)
 
-quarry-release-check:
-	bash tools/check-quarry-release.sh
-
 ## gowalker-release-check: download, test and run the quick start from a module ZIP
 gowalker-release-check:
 	bash tools/check-gowalker-release.sh
@@ -353,75 +207,13 @@ COOKBOOK_PG_DSN = postgres://cookbook:cookbook@127.0.0.1:$(COOKBOOK_PG_PORT)/coo
 ## cookbook-postgres-up: start the cookbook's PostgreSQL server and print the
 ## export that points its tests at it: eval "$(make -s cookbook-postgres-up)".
 cookbook-postgres-up:
-	@bash tools/db-up.sh --engine postgres --name '$(COOKBOOK_PG_NAME)' --image '$(COOKBOOK_PG_IMAGE)' \
+	@bash tools/db-up.sh --name '$(COOKBOOK_PG_NAME)' --image '$(COOKBOOK_PG_IMAGE)' \
 		--port '$(COOKBOOK_PG_PORT)' --user cookbook --ready-seconds '$(COOKBOOK_PG_READY_SECONDS)'
 	@echo "export COOKBOOK_POSTGRES_DSN='$(COOKBOOK_PG_DSN)'"
 
 ## cookbook-postgres-down: stop and remove the cookbook's PostgreSQL server.
 cookbook-postgres-down:
 	docker rm -f $(COOKBOOK_PG_NAME)
-
-## quarry-example-check: check the Quarry examples, modules outside the
-## workspace, against the Quarry working tree: the server example
-## (quarry-server-example-check) and the sqlc example
-## (quarry-sqlc-example-check). Their tests run on SQLite, and on the servers
-## QUARRY_POSTGRES_DSN and QUARRY_COCKROACH_DSN name (quarry-postgres-up,
-## quarry-cockroach-up); those legs skip without them, unless
-## QUARRY_REQUIRE_PG=1 and QUARRY_REQUIRE_COCKROACH=1, as CI's quarry-example
-## job runs it.
-quarry-example-check: quarry-server-example-check quarry-sqlc-example-check
-
-## quarry-server-example-check: check the server example's generated query
-## catalogs (quarry-catalog-check) and OpenAPI client
-## (quarry-openapi-client-check), then tidy, vet, go fix -diff, staticcheck,
-## golangci-lint (every issue) and test it under race. Its tests, the
-## README's walkthrough among them, run on SQLite, and on PostgreSQL and
-## CockroachDB (quarry-example-check).
-quarry-server-example-check: quarry-catalog-check quarry-openapi-client-check
-	cd $(QUARRY_EXAMPLE) && GOWORK=off go mod tidy -diff && GOWORK=off go vet -tags=unit,integration ./... && GOWORK=off $(GOFIX) -diff -tags=unit,integration ./... && GOWORK=off $(STATICCHECK) -tags=unit,integration ./... && GOWORK=off $(GOLANGCI_LINT_EVERY) --build-tags=unit,integration ./... && GOWORK=off go test $(RACE) -tags=unit,integration -count=1 ./...
-
-## quarry-sqlc-example-check: tidy, vet, go fix -diff, staticcheck,
-## golangci-lint (every issue) and test the sqlc example under race: quarry and
-## sqlc in one transaction on SQLite, and on PostgreSQL (quarry-example-check).
-## Its generated code is checked by quarry-sqlc-generate-check.
-quarry-sqlc-example-check:
-	cd $(QUARRY_SQLC_EXAMPLE) && GOWORK=off go mod tidy -diff && GOWORK=off go vet -tags=integration ./... && GOWORK=off $(GOFIX) -diff -tags=integration ./... && GOWORK=off $(STATICCHECK) -tags=integration ./... && GOWORK=off $(GOLANGCI_LINT_EVERY) --build-tags=integration ./... && GOWORK=off go test $(RACE) -tags=integration -count=1 ./...
-
-## quarry-sqlc-generate: regenerate the sqlc example's fixed queries
-## (internal/pgdb, internal/litedb, internal/taggeddb) from its sqlc.yaml with
-## the pinned sqlc.
-quarry-sqlc-generate:
-	cd $(QUARRY_SQLC_EXAMPLE) && $(SQLC) generate
-
-## quarry-sqlc-generate-check: fail when the sqlc example's committed code
-## differs from what the pinned sqlc generates from its SQL and sqlc.yaml (sqlc
-## diff), as CI's quarry-sqlc job runs it; fix it with quarry-sqlc-generate.
-quarry-sqlc-generate-check:
-	cd $(QUARRY_SQLC_EXAMPLE) && $(SQLC) diff
-
-.PHONY: quarry-openapi-client-check
-## quarry-openapi-client-check: regenerate the Quarry server example's
-## OpenAPI client (internal/productsapi) from its openapi.json into a
-## temporary directory and fail when it differs from the committed one
-## (refresh it with go generate ./internal/productsapi there). The example's
-## tests hold openapi.json to the document the server serves.
-quarry-openapi-client-check:
-	cd $(QUARRY_EXAMPLE) && scratch=$$(mktemp -d) && trap 'rm -rf "$$scratch"' EXIT && \
-		GOWORK=off go tool oapi-codegen -config internal/productsapi/oapi-codegen.yaml -o "$$scratch/client.gen.go" openapi.json && \
-		diff -u internal/productsapi/client.gen.go "$$scratch/client.gen.go"
-
-.PHONY: quarry-catalog-check
-## quarry-catalog-check: regenerate the Quarry server example's query catalogs
-## into a temporary directory and fail on any file added, missing or changed
-## against internal/catalog (refresh them with go run ./cmd/generate there).
-quarry-catalog-check:
-	cd $(QUARRY_EXAMPLE) && scratch=$$(mktemp -d) && trap 'rm -rf "$$scratch"' EXIT && \
-		GOWORK=off go run ./cmd/generate -dir "$$scratch" && \
-		diff -ru internal/catalog "$$scratch"
-
-## quarry-sdk-registry-check: bounded registry availability and integrity checks
-quarry-sdk-registry-check:
-	node --test tools/check-quarry-sdk-registry.test.mjs
 
 ## vulncheck: govulncheck over every published module, in the workspace, and over each
 ## program kept out of it on its own go.mod, against the vulnerability database as it
@@ -434,12 +226,9 @@ vulncheck:
 	set -e; for m in $(VULNCHECK_PROGRAMS); do echo "vulncheck: $$m"; (cd $$m && GOWORK=off $(GOVULNCHECK) ./...); done
 
 ## docs-check: every module's Markdown, in the workspace or not, against its code: Go identifiers,
-## relative links and anchors, code maps (doccheck, with the allow list .doccheck.json); and quarry's
-## guide tables against the code they render from: its operator, option and error tables
-## (TestDocTables) and its capability matrix (TestCapabilityMatrix), which needs no database.
+## relative links and anchors, code maps (doccheck).
 docs-check:
-	GOWORK=off go run $(DOCCHECK) -root . -allow .doccheck.json
-	cd quarry && go test -tags=unit -count=1 -run '^TestDocTables$$' . && go test -tags=integration -count=1 -run '^TestCapabilityMatrix$$' ./internal/corpus/
+	GOWORK=off go run $(DOCCHECK) -root .
 
 ## release-tools: the release tools at the commit the release workflow pins, in
 ## RELEASE_TOOLS. The targets below run it.
@@ -474,4 +263,4 @@ release-merge: release-tools
 	GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node $(RELEASE_PLEASE)/release-merge.mjs --repo $(GITHUB_REPO) $(if $(RELEASE_MERGE_DRY_RUN),--dry-run) $(if $(RELEASE_MERGE_SKIP_CI),--skip-ci-check)
 
 ## ci: everything CI runs
-ci: lint lint-cookbook test release-check quarry-sdk-release-check quarry-sdk-registry-check cookbook-check quarry-example-check quarry-sqlc-generate-check release-config-check docs-check vulncheck
+ci: lint lint-cookbook test release-check cookbook-check release-config-check docs-check vulncheck

@@ -194,20 +194,6 @@ class OnePushPipeline(unittest.TestCase):
             "release-shas": "${{ needs.release-please.outputs.release-shas }}",
         })
 
-    def test_the_sdk_checks_live_in_the_composite_action(self):
-        action = (ROOT / ".github/actions/quarry-sdk-checks/action.yml").read_text()
-        self.assertRegex(job(CI, "quarry-sdk"), r"(?m)^      - uses: \./\.github/actions/quarry-sdk-checks$")
-        # Both Node.js legs, in order, and nothing that needs Go.
-        floor, lts = action.split("        node-version: 'lts/*'\n", 1)
-        self.assertIn("        node-version: '22.13.0'\n", floor)
-        for goal in ("test-quarry-sdk", "quarry-sdk-registry-check", "quarry-sdk-release-check"):
-            with self.subTest(leg="floor", goal=goal):
-                self.assertIn(f'make -C "${{{{ inputs.root }}}}" {goal}\n', floor)
-        self.assertIn("      run: pnpm test\n", lts)
-        self.assertIn('make -C "${{ inputs.root }}" quarry-sdk-release-check\n', lts)
-        self.assertNotRegex(action, r"\bgo (test|build|vet|run)\b|setup-go")
-        self.assertNotIn("test-quarry-sdk", CI)
-
     def test_every_run_fetches_the_repositorys_own_modules_from_their_tags(self):
         # GOPRIVATE implies GONOPROXY and GONOSUMDB. It is the path every
         # module of the repository's workspace is below, and nothing else, so
