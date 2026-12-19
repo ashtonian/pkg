@@ -19,10 +19,6 @@ on:
         description: Rerun every unit test, every quarry unit test under the race detector.
         type: boolean
         default: false
-      publishes:
-        description: The push's run publishes a Quarry release once this passes, so no later push's run replaces it.
-        type: boolean
-        default: false
     secrets:
       CI_ARTIFACT_ENDPOINT:
         required: true
@@ -40,11 +36,10 @@ permissions:
 # commit, so a cancelled push would hold the next one's base back. A push's
 # run still waiting behind another's is replaced by the next push's, which
 # covers both; its release-please.yml run then shows cancelled. A dispatched
-# run and a push's run that publishes, which publish waits for, each get a
-# group of their own and are never replaced. A called run's github context
-# is its caller's, so a push's group is ci-push-….
+# run gets a group of its own and is never replaced. A called run's github
+# context is its caller's, so a push's group is ci-push-….
 concurrency:
-  group: ci-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || inputs.publishes) && github.run_id || github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -526,7 +521,7 @@ jobs:
       # Before pnpm: points pnpm at the runner's in-cluster npm cache when it answers,
       # and leaves npmjs otherwise.
       - uses: ashtonian/go-ci-actions/npm-registry@32a1eeec10ffbfb7cc876c349beaa1389645803b # v1.14.1
-      # The SDK's checks, which every publication runs at its tag too.
+      # The SDK's checks.
       - uses: ./.github/actions/quarry-sdk-checks
   # The integration lane runs the database workload on every provider: the
   # PostgreSQL service and the CockroachDB node quarry-cockroach-up starts,

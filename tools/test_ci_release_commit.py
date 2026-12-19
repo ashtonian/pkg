@@ -5,8 +5,7 @@ release tags, so no CI on main runs before the tags exist, and none knows a
 release commit by its subject. ci.yml runs on pull requests itself, and every
 run fetches the repository's own modules from their tags, since the module
 proxy and checksum database may still answer a version requested before its
-tag existed as not found. A push publishes the Quarry release tagged at its
-commit; one no run can publish fails the push's run."""
+tag existed as not found."""
 from pathlib import Path
 import posixpath
 import re
@@ -22,7 +21,6 @@ CI = (WORKFLOWS / "ci.yml").read_text()
 RELEASE = (WORKFLOWS / "release-please.yml").read_text()
 RELEASE_PR = (WORKFLOWS / "release-pr.yml").read_text()
 ACTIONLINT = (ROOT / ".github/actionlint.yaml").read_text()
-RUNS = (ROOT / "tools/release-please/runs.mjs").read_text()
 
 
 def workflow_run(workflow):
@@ -69,7 +67,7 @@ def step(text, uses):
 class OnePushPipeline(unittest.TestCase):
     def test_ci_runs_on_pull_requests_and_main_only_through_the_pipeline(self):
         self.assertEqual(triggers(CI), ["pull_request", "workflow_dispatch", "workflow_call"])
-        self.assertEqual(triggers(RELEASE), ["push", "workflow_dispatch"])
+        self.assertEqual(triggers(RELEASE), ["push"])
         self.assertIn("  push:\n    branches: [main]\n", RELEASE)
 
     def test_the_release_pr_is_rebuilt_once_each_run_of_the_pipeline_on_main_finishes(self):
@@ -105,10 +103,10 @@ class OnePushPipeline(unittest.TestCase):
 
     def test_every_push_runs_ci_once_its_releases_are_tagged(self):
         # The release job creates the tags; a go.work.sum release-sums finds
-        # wrong would fail every build on its checksum; sdk-release says
-        # whether publish waits for this run. test_ci_job_gates.py runs the
-        # gate and the publishes input.
-        self.assertEqual(needs(RELEASE, "ci"), ["release-please", "release-sums", "sdk-release"])
+        # wrong would fail every build on its checksum. test_ci_job_gates.py
+        # runs the gate.
+        self.assertEqual(set(jobs(RELEASE)), {"release-please", "release-sums", "ci"})
+        self.assertEqual(needs(RELEASE, "ci"), ["release-please", "release-sums"])
         ci = job(RELEASE, "ci")
         self.assertIn("    uses: ./.github/workflows/ci.yml\n", ci)
         self.assertEqual(permissions(ci), permissions(CI))
@@ -126,7 +124,7 @@ class OnePushPipeline(unittest.TestCase):
     def test_release_please_jobs_run_one_at_a_time_and_none_is_cancelled(self):
         # Job level: a run's other jobs, ci among them, never wait on another
         # run's. queue: max keeps every waiting job, where single would
-        # cancel one, and with it its push's ci and publication.
+        # cancel one, and with it its push's ci.
         self.assertNotIn("\nconcurrency:", RELEASE)
         self.assertEqual(concurrency(job(RELEASE, "release-please")), {"group": "release-please-tags", "cancel-in-progress": "false", "queue": "max"})
         self.assertEqual(needs(RELEASE, "release-please"), [])
@@ -139,18 +137,15 @@ class OnePushPipeline(unittest.TestCase):
             with self.subTest(workflow=path.name):
                 self.assertEqual("queue:" in path.read_text(), path.name == "release-please.yml")
 
-    def test_a_publishing_pushs_ci_is_never_replaced_by_a_newer_one(self):
+    def test_a_dispatched_ci_is_never_replaced_by_a_newer_one(self):
         group = re.search(r"^  group: (.+)$", CI, re.M)[1]
-        self.assertEqual(group, "ci-${{ github.event_name }}-${{ (github.event_name == 'workflow_dispatch' || inputs.publishes) && github.run_id || github.ref }}")
+        self.assertEqual(group, "ci-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}")
         self.assertEqual(re.search(r"^  cancel-in-progress: (.+)$", CI, re.M)[1], "${{ github.event_name == 'pull_request' }}")
-        publishes = CI.split("\n      publishes:\n", 1)[1].split("\n    secrets:\n", 1)[0]
-        self.assertIn("type: boolean", publishes)
-        self.assertIn("default: false", publishes)
 
-    def test_a_newer_push_replaces_no_job_of_the_pipeline_but_a_non_publishing_ci(self):
+    def test_a_newer_push_replaces_no_job_of_the_pipeline_but_ci(self):
         # A replaced job leaves its run cancelled, no base for later pushes.
         # Every job-level group keeps its waiting jobs, and ci's, the called
-        # workflow's group, replaces only a push's ci that publishes nothing.
+        # workflow's group, replaces a push's ci that is still waiting.
         for name in jobs(RELEASE):
             with self.subTest(job=name):
                 group = concurrency(job(RELEASE, name))
@@ -184,104 +179,9 @@ class OnePushPipeline(unittest.TestCase):
         self.assertIn("          RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}\n", sums)
         self.assertIn('        run: node tools/release-please/check-release-sums.mjs --pushed "$PUSHED" --release-shas "$RELEASE_SHAS"\n', sums)
 
-    def test_a_push_selects_the_quarry_release_tagged_at_its_commit(self):
-        release = job(RELEASE, "sdk-release")
-        self.assertEqual(needs(RELEASE, "sdk-release"), ["release-please"])
-        # actions: read for the runs on the commits of releases an earlier
-        # push brought, which the run's release-please job tagged.
-        self.assertEqual(permissions(release), {"actions": "read", "contents": "read"})
-        # A checkout after the tagging, with every tag; Node.js alone, as
-        # publication.test.mjs runs it.
-        self.assertIn("          fetch-depth: 0\n", release)
-        self.assertNotIn("release-please-tool", release)
-        self.assertIn("          PUSHED: ${{ github.event.before }}..${{ github.sha }}\n", release)
-        self.assertIn("          RELEASE_SHAS: ${{ needs.release-please.outputs.release_shas }}\n", release)
-        self.assertIn("          GITHUB_TOKEN: ${{ github.token }}\n", release)
-        self.assertIn(
-            '        run: node tools/release-please/select-publication.mjs --path quarry --pushed "$PUSHED" '
-            '--release-shas "$RELEASE_SHAS" --workflow release-please.yml\n', release)
-        for output in ("tag", "refusals"):
-            with self.subTest(output=output):
-                self.assertIn(f"      {output}: ${{{{ steps.select.outputs.{output} }}}}\n", release)
-
-    def test_the_run_state_lookup_reads_this_workflows_jobs_by_their_api_names(self):
-        # runs.mjs finds a run's jobs by the names the jobs API gives them:
-        # the job's id when it sets no name.
-        names = dict(re.findall(r"(\w+): '([a-z-]+)'", re.search(r"^export const JOBS = \{(.+)\};$", RUNS, re.M)[1]))
-        self.assertEqual(names, {"release": "release-please", "sums": "release-sums", "select": "sdk-release", "publish": "publish"})
-        for name in names.values():
-            with self.subTest(job=name):
-                self.assertIn(name, jobs(RELEASE))
-                self.assertNotRegex(job(RELEASE, name), r"(?m)^    name:")
-        # And whether sdk-release selected a release by its marker step,
-        # which runs after the selection exactly when it output a tag.
-        marker = re.search(r"^export const SELECTED_STEP = '(.+)';$", RUNS, re.M)[1]
-        release = job(RELEASE, "sdk-release")
-        steps = re.split(r"\n      - ", release.split("\n    steps:\n", 1)[1])
-        named = [index for index, text in enumerate(steps) if re.match(rf"(- )?name: {re.escape(marker)}\n", text)]
-        self.assertEqual(len(named), 1, marker)
-        self.assertEqual(named[0], len(steps) - 1)
-        self.assertRegex(steps[named[0] - 1], r"^id: select\n")
-        condition = re.search(r"^        if: (.+)$", steps[named[0]], re.M)[1]
-        for tag, want in (("quarry/v1.2.3", True), ("", False)):
-            with self.subTest(tag=tag):
-                self.assertIs(evaluate(condition, {"steps": {"select": {"outputs": {"tag": tag}}}}), want)
-
-    def test_a_quarry_release_no_run_publishes_fails_the_push(self):
-        refused = job(RELEASE, "unpublished")
-        self.assertEqual(needs(RELEASE, "unpublished"), ["sdk-release"])
-        self.assertIn("          REFUSALS: ${{ needs.sdk-release.outputs.refusals }}\n", refused)
-        self.assertIn("          exit 1\n", refused)
-
-    def test_a_push_publishes_the_sdk_only_after_its_ci_passed(self):
-        self.assertEqual(needs(RELEASE, "publish"), ["sdk-release", "ci"])
-        self.assertIn("      RELEASE_TAG: ${{ inputs.tag || needs.sdk-release.outputs.tag }}\n", job(RELEASE, "publish"))
-        self.assertEqual(set(jobs(RELEASE)), {"release-please", "release-sums", "sdk-release", "ci", "publish", "unpublished", "published"})
-
-    def test_every_push_checks_the_release_at_its_commit_is_published(self):
-        published = job(RELEASE, "published")
-        self.assertEqual(permissions(published), {"contents": "read"})
-        # The tooling at the push's commit and Node.js alone: the tags come
-        # from the remote, the version from the registry.
-        self.assertNotIn("fetch-depth", published)
-        self.assertNotIn("release-please-tool", published)
-        self.assertIn("      - uses: actions/setup-node@", published)
-        self.assertIn("          PUBLISH_RESULT: ${{ needs.publish.result }}\n", published)
-        command = re.search(r"^        run: (node tools/release-please/check-published\.mjs .+)$", published, re.M)[1]
-        self.assertEqual(command, 'node tools/release-please/check-published.mjs --path quarry --package @ashtonian/quarry '
-                                  '--commit "$GITHUB_SHA" --publish-result "$PUBLISH_RESULT"')
-        # The package publish checks its identity against.
-        identity = re.search(r"assert\.equal\(pkg\.name, '(.+)'\);", job(RELEASE, "publish"))[1]
-        self.assertIn(f" --package {identity} ", command)
-
-    def test_publications_run_one_at_a_time_each_under_the_dist_tag_it_chose(self):
-        # Each publication chooses its dist-tag from the registry's latest, so
-        # none may read it while another publishes, and none is cancelled.
-        publish = job(RELEASE, "publish")
-        self.assertEqual(concurrency(publish), {"group": "quarry-sdk-publish", "cancel-in-progress": "false", "queue": "max"})
-        self.assertIn(
-            "        run: node tooling/tools/check-quarry-sdk-registry.mjs dist-tag artifacts/pack.json >> \"$GITHUB_OUTPUT\"\n", publish)
-        self.assertIn("          DIST_TAG: ${{ steps.dist-tag.outputs.tag }}\n", publish)
-        publishes = re.findall(r"^ *pnpm publish .*$", publish, re.M)
-        self.assertEqual(len(publishes), 1, publishes)
-        self.assertIn(' --tag "$DIST_TAG" ', publishes[0])
-        # The tag is chosen under the same condition as the publication, so a
-        # publication never runs without one.
-        guard = "        if: steps.registry.outputs.publish == 'true' && (github.event_name == 'push' || inputs.publish)\n"
-        chosen = publish.split("        id: dist-tag\n", 1)[1].split("\n      - ", 1)[0]
-        published = publish.split("      - name: Publish with npm trusted publishing\n", 1)[1].split("\n      - ", 1)[0]
-        self.assertIn(guard, chosen)
-        self.assertIn(guard, published)
-
-    def test_every_publication_runs_cis_sdk_checks_at_the_release_first(self):
-        # One composite action holds the checks: CI's quarry-sdk job and the
-        # publish job, at the release's own checkout, run the same steps.
+    def test_the_sdk_checks_live_in_the_composite_action(self):
         action = (ROOT / ".github/actions/quarry-sdk-checks/action.yml").read_text()
         self.assertRegex(job(CI, "quarry-sdk"), r"(?m)^      - uses: \./\.github/actions/quarry-sdk-checks$")
-        publish = job(RELEASE, "publish")
-        checks = publish.index("        uses: ./tooling/.github/actions/quarry-sdk-checks\n        with:\n          root: source\n")
-        self.assertLess(publish.index("      - name: Check out the immutable release\n"), checks)
-        self.assertLess(checks, publish.index("      - name: Pack and verify the released SDK\n"))
         # Both Node.js legs, in order, and nothing that needs Go.
         floor, lts = action.split("        node-version: 'lts/*'\n", 1)
         self.assertIn("        node-version: '22.13.0'\n", floor)
@@ -291,9 +191,7 @@ class OnePushPipeline(unittest.TestCase):
         self.assertIn("      run: pnpm test\n", lts)
         self.assertIn('make -C "${{ inputs.root }}" quarry-sdk-release-check\n', lts)
         self.assertNotRegex(action, r"\bgo (test|build|vet|run)\b|setup-go")
-        # The SDK's steps live in the action alone.
-        for workflow in (CI, RELEASE):
-            self.assertNotIn("test-quarry-sdk", workflow)
+        self.assertNotIn("test-quarry-sdk", CI)
 
     def test_every_run_fetches_the_repositorys_own_modules_from_their_tags(self):
         # GOPRIVATE implies GONOPROXY and GONOSUMDB. It is the path every
