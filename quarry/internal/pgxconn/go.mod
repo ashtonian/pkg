@@ -1,3 +1,4 @@
+// Deprecated: moved to github.com/ashtonian/quarry/internal/pgxconn.
 module github.com/ashtonian/pkg/quarry/internal/pgxconn
 
 go 1.27.0
