@@ -6,14 +6,14 @@ go 1.27.0
 require (
 	// quarry and this module release together at one version, which
 	// release-please writes here as it releases them.
-	github.com/ashtonian/pkg/quarry v0.33.0 // x-release-please-version
+	github.com/ashtonian/pkg/quarry v0.33.1 // x-release-please-version
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/stretchr/testify v1.12.1
 )
 
 require (
 	github.com/ashtonian/pkg/gowalker v0.10.1 // indirect
-	github.com/ashtonian/pkg/quarry/client v0.33.0 // indirect; x-release-please-version
+	github.com/ashtonian/pkg/quarry/client v0.33.1 // indirect; x-release-please-version
 	github.com/evanphx/json-patch/v5 v5.9.11 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect

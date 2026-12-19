@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.33.1](https://github.com/ashtonian/pkg/compare/quarry/v0.33.0...quarry/v0.33.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* **quarry:** deprecate the modules, moved to github.com/ashtonian/quarry ([#644](https://github.com/ashtonian/pkg/issues/644)) ([ae3df6a](https://github.com/ashtonian/pkg/commit/ae3df6a776e7308775ed20da934149f9a0223bbb))
+
 ## [0.33.0](https://github.com/ashtonian/pkg/compare/quarry/v0.32.0...quarry/v0.33.0) (2026-12-18)
 
 
