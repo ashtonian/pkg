@@ -126,11 +126,8 @@ client's and the resource client's included, since the examples replace them wit
   (`tools/ci_expressions.py`, following GitHub's expression reference). A job without a
   status function runs only once every job it needs, directly or through others, succeeded.
   The jobs that call one (`always()`, `cancelled()`, `failure()`, `success()`) are listed
-  there with the upstream results they run after: `accepted` after jobs the scope skipped,
-  `release-sums` after `release-please` whatever its result, `ci` after a failed
-  `sdk-release`, `publish` on a dispatch, without the push's jobs, `unpublished` whatever
-  else the run did once `sdk-release` refused a release, and `published` after everything,
-  whatever happened. A step calls one in one form: `if: always()` on a step whose only
+  there with the upstream results they run after: `accepted` after jobs the scope skipped, and
+  `release-sums` after `release-please` whatever its result. A step calls one in one form: `if: always()` on a step whose only
   command stops a database server its job started (`make quarry-postgres-down`,
   `make quarry-cockroach-down`), so no server outlives a failed job on the runner's docker;
   each such step is listed there by job and target. A status function anywhere else, in a
@@ -183,8 +180,7 @@ evidence, runs the push's scoped jobs. A changed nightly records Quarry profiles
 A newer run of the same PR cancels the older one. A run on `main` is never cancelled once
 it has started: each push is measured from the last green run, so a cancelled one would hold
 the next push's base back. A push's run still waiting behind another's is replaced by the
-next push's run, which covers both. A dispatched run, and the run of a push that publishes a
-Quarry release, which `publish` waits for, each have a concurrency group of their own and are
+next push's run, which covers both. A dispatched run has a concurrency group of its own and is
 never replaced ([CI on main](#ci-on-main)).
 
 One check runs apart from `ci.yml`: the `release notes` workflow ([Releases](#releases))
@@ -567,11 +563,7 @@ the tagging.
 |---|---|---|
 | `release-please` | nothing | Creates the releases every merged release PR describes, one run's job at a time |
 | `release-sums` | `release-please`, whatever its result | Checks the `go.work.sum` of each release commit the push brought or release-please tagged ([Releases](#releases)) |
-| `sdk-release` | `release-please` | Selects the Quarry release tagged at the push's commit, and the ones no run can publish, asking the Actions API about those its `release-please` job tagged for an earlier push ([Quarry SDK publication](#quarry-sdk-publication)) |
-| `ci` | `release-please`, `release-sums`, `sdk-release`, whatever the last's result | Runs `ci.yml` on the push; after a failed `sdk-release`, as a push that publishes nothing |
-| `publish` | `sdk-release`, `ci` | Publishes the selected Quarry release once `ci` has passed, one publication at a time, under the dist-tag it chooses ([Quarry SDK publication](#quarry-sdk-publication)) |
-| `unpublished` | `sdk-release`, whatever else the run did | Fails the run, one error per Quarry release no run can publish |
-| `published` | `release-sums`, `sdk-release`, `ci`, `publish`, whatever their results | Fails the run when a Quarry release is tagged at the push's commit, as the remote's tags are now, and neither this run's `publish` nor anything before it published it |
+| `ci` | `release-please`, `release-sums` | Runs `ci.yml` on the push |
 
 Once a push's `release-please` run has completed, whatever it concluded, the `release-pr`
 workflow (`.github/workflows/release-pr.yml`, `on: workflow_run`) opens or rebuilds the
@@ -594,11 +586,9 @@ jobs wait for the group, and GitHub starts them first in, first out by when each
 waiting, an order it does not guarantee
 ([`jobs.<job_id>.concurrency`](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idconcurrency));
 the default, `queue: single`, cancels a waiting job when another arrives, and with it that
-push's `ci` and publication. Nothing here needs the order: once a job ends, every release PR
+push's `ci`. Nothing here needs the order: once a job ends, every release PR
 merged before its push is tagged, by that run or another, so each push's `ci` starts after
-the tags its commit can require, whatever the commit's subject, and a Quarry release a later
-push's job tagged first is still its own push's run's to publish
-([Quarry SDK publication](#quarry-sdk-publication)). Two jobs at once would both try to create the
+the tags its commit can require, whatever the commit's subject. Two jobs at once would both try to create the
 same releases, and release-please fails the second (`DuplicateReleaseError`), skipping its
 push's `ci`. actionlint does not know the `queue` key yet
 ([rhysd/actionlint#654](https://github.com/rhysd/actionlint/pull/654)):
@@ -617,45 +607,28 @@ covers. The release checks set `GOPRIVATE` empty and serve the candidates they b
 file proxy, so the setting changes nothing for them.
 
 A push's `ci` run measures the push from the newest `release-please` run on `main` whose
-whole conclusion is success: every job, `publish`, `unpublished` and `published` included.
+whole conclusion is success.
 A run any job of which failed or was cancelled is no base, so the next push checks its
 changes again; acceptance reads its green base from the same runs (`history-workflow:
 release-please.yml`) and its receipts from `ci.yml`'s pull request runs. A push's `ci`
-waiting behind another's is replaced by the next push's, and its run shows cancelled, except
-a push whose run publishes a Quarry release (`publishes: true`): its `ci` has a concurrency
-group of its own, since `publish` waits for it. A replaced job leaves `cancelled()` false in
+waiting behind another's is replaced by the next push's, and its run shows cancelled. A replaced job leaves `cancelled()` false in
 the rest of its run (probed 2026-11-28, runs 46199840458 and 46199840477 of this
 repository), so a gate that calls `always()` or `!cancelled()`
-runs after it unless the gate reads that job's result: `publish` requires `ci`'s and
-`sdk-release`'s success, `unpublished` `sdk-release`'s, and `published` runs whatever they
-did and reads `publish`'s result itself. `tools/test_ci_job_gates.py` holds what every job
+runs after it unless the gate reads that job's result. `tools/test_ci_job_gates.py` holds what every job
 does when any other job of the run ends cancelled. The nightly is measured from its own
 scheduled runs.
 
 `tools/test_ci_release_commit.py` holds the triggers, the call, the concurrency groups of
-`release-please`, `ci` and `publish` and that a newer push replaces no other job, the actionlint ignore, the dist-tag `publish` passes,
-the job and step names `tools/release-please/runs.mjs` reads, the `release-sums`,
-`sdk-release` and `published` jobs, `release-pr.yml`'s trigger and job and its check of the build it made, the `GOPRIVATE` value and that no workflow or action
+`release-please` and `ci` and that a newer push replaces no other job, the actionlint ignore, the `release-sums`
+job, `release-pr.yml`'s trigger and job and its check of the build it made, the `GOPRIVATE` value and that no workflow or action
 sets `GOPRIVATE`, `GONOPROXY`, `GONOSUMDB`, `GOSUMDB`, `GOPROXY`, `GOINSECURE` or `GOFLAGS`
 besides, and that no workflow reads a commit's subject; `tools/test_ci_job_gates.py` holds
-when each job runs, and what `ci` passes as `publishes`;
-`tools/release-please/publication.test.mjs` and `runs.test.mjs` hold the Quarry release
-selection and the `published` check.
+when each job runs.
 
 - **The `release-please` run shows `ci` skipped**: the `release-please` or `release-sums`
   job failed. For `release-please`, fix the cause and rerun the run's failed jobs; `ci`
   follows. For `release-sums`, commit the `go.work.sum` lines its log names; the fix's own
-  push runs CI. A failed `sdk-release` skips only `publish` and `unpublished`: `ci` runs as
-  a push that publishes nothing, and rerunning the failed jobs selects the release again.
-- **`Quarry release not published` from the `published` job**: a Quarry release is tagged at
-  the push's commit and neither this run's `publish` nor a dispatch or earlier attempt
-  published it. The error says what `publish` did. After a failed `ci` or `publish`, or a
-  failed `sdk-release`, rerun the run's failed jobs. Otherwise, run the dispatch the error
-  names: after a failed `release-sums` (a rerun fails it again, and the dispatch needs no
-  Go), after a cancelled run, and when `publish` was skipped because another push's
-  `release-please` job tagged the commit after this run's `sdk-release` read the tags. The
-  check reads npm's version document; one the registry has not served yet fails it, and a
-  rerun of the job passes once it does.
+  push runs CI.
 - **`ci` cancelled, with `Canceling since a higher priority waiting request for
   ci-push-refs/heads/main exists`**: a later push's `ci` replaced it while it waited; that
   push measures from the same base and checks its changes. Nothing to do.
@@ -663,16 +636,7 @@ selection and the `published` check.
   `release-please-tags`. Check that job; its `timeout-minutes: 15` ends it, and the next
   waiting job starts.
 - **A run cancelled before its `release-please` job ran** (by hand, or the 101st job waiting
-  for the group): a later run tags its release, and that run's `sdk-release` finds no run on
-  the commit that publishes a Quarry release tagged there, so its `unpublished` job names it
-  ([Quarry SDK publication](#quarry-sdk-publication)). Rerun the cancelled run, or dispatch
-  the tag as the error says.
-- **A run cancelled after its `release-please` job tagged a Quarry release and before
-  `publish`**: no later run tagged that release, so none asks about it, and the cancelled
-  run's `published` job, which runs whatever the run did, fails naming it. Rerun the run,
-  and its `sdk-release` selects the tag again and `publish` follows its `ci`, or dispatch
-  the tag. A run cancelled after another run's `sdk-release` found it queued or in progress
-  is the same case.
+  for the group): a later run tags its release. Nothing to do.
 - **`unknown revision <dir>/vX.Y.Z` in a CI run**: git found no such tag. Check
   `git ls-remote --tags origin <dir>/vX.Y.Z`; if it is missing, the release is missing (see
   the `release-please` job's log).
@@ -764,46 +728,4 @@ Quarry requires Go 1.27 and publishes as `github.com/ashtonian/pkg/quarry`, with
 
 ## Quarry SDK publication
 
-The `release-please` workflow builds `@ashtonian/quarry` from a published stable `quarry/vX.Y.Z` tag on main. At the tag it runs the checks CI's `quarry-sdk` job runs, from the same composite action (`.github/actions/quarry-sdk-checks`): on Node.js 22.13.0, the engines floor, `make test-quarry-sdk` (type checks, lint, tests and corpora, then the build), `make quarry-sdk-registry-check` and `make quarry-sdk-release-check`; on the newest LTS, `pnpm test` and `make quarry-sdk-release-check` again. None of them needs Go or the workspace, so a push's publication and a dispatch's check the same things, whatever CI did on the commit. It then requires the tag, release manifest and SDK package to agree on the version, verifies the packed consumer, and retains the exact tarball before publishing. Repeating a run accepts an existing registry version only when its package integrity matches: `tools/check-quarry-sdk-registry.mjs needs-publish` reads npm's version document (`/@ashtonian%2Fquarry/X.Y.Z`), with a 30-second request deadline.
-
-`pnpm publish` moves the `latest` dist-tag to whatever it publishes unless told otherwise, so before publishing, `tools/check-quarry-sdk-registry.mjs dist-tag` reads the package's dist-tags (`/-/package/@ashtonian%2Fquarry/dist-tags`, which npm's CDN does not cache, with a 30-second request deadline) and chooses the tag the publication takes, by semver precedence, so that no dist-tag ever moves back to an older version:
-
-| Version to publish | dist-tag |
-|---|---|
-| Above `latest`, including the release of a pre-release `latest` | `latest` |
-| Below `latest`, and above its line's `release-<major>.<minor>` or with no such tag yet | `release-<major>.<minor>`, such as `release-0.19`. npm refuses a tag that reads as a semver range, such as `v0.19` |
-| Below `latest` and below its line's tag (a lower patch published after a higher one) | `backfill`, a fixed name nothing installs by; it points at the last such publication and means nothing else |
-| The version `latest` or its line's tag names | None: the step fails, since that version is published already |
-| A pre-release | None: the step fails, `publication is stable-only: X.Y.Z-… is a pre-release` |
-
-A registry that does not answer, or names no `latest`, fails the step and nothing is published; the first publication is the owner's (below). Publication is stable-only: `sdk-release` refuses a pre-release tag, which `unpublished` reports with `publication is stable-only` and no dispatch to try, `Validate release selection` refuses a pre-release tag or GitHub release before the build, and the dist-tag decision refuses a pre-release version as well. Publications run one at a time, none cancelled, in the job-level concurrency group `quarry-sdk-publish` with `queue: max`, so each reads `latest` after the one before it has published.
-
-npm scans packages before making them installable, so successful publication can precede availability by several minutes, and availability is not one fact. Each client resolves a version from its own form of the package metadata, which npm's CDN caches per form (`cache-control: public, max-age=300`, `vary: accept`): pnpm 12 reads the abbreviated document (`Accept: application/vnd.npm.install-v1+json; q=1.0, application/json; q=0.8, */*`), npm 12 the full one (`Accept: application/json`), and the version document is not cached at all. A probe of one form says nothing about another, so readiness is the consumer's own installation. The `wait` step (`tools/check-quarry-sdk-registry.mjs wait`) runs the `pnpm add` the consumer check runs, from a new project, store and metadata cache each attempt, until it installs the exact version; then npm's version document must name the bytes pnpm locked, and those must be the retained package's. The consumer check (`tools/check-quarry-sdk-release.sh --registry X.Y.Z`) installs through the same code and retries as well, since a cached copy can still lag the one the wait read.
-
-Both retry only pnpm's reports that the registry view it read lacks the version: `ERR_PNPM_NO_MATCHING_VERSION` (npm's `ETARGET`), a 404 for the package metadata or the tarball (npm's `E404`), and a version document not found after pnpm installed. The pause starts at 5 seconds and doubles to 30; no attempt starts after the bound, so a version that never appears fails once the attempt running at the bound ends. Every other failure stops at once: authentication and other HTTP errors, malformed metadata, integrity mismatches, consumer failures, and a `pnpm add` still running after 5 minutes. Neither step republishes the package.
-
-| Variable | Default | Description |
-|---|---|---|
-| `QUARRY_SDK_REGISTRY_WAIT_SECONDS` | `900` | Whole seconds the `wait` step retries installing the published version before it fails; npm's processing time. In the workflow, the step's `timeout-minutes: 16` stops it beyond that |
-| `QUARRY_SDK_REGISTRY_RETRY_SECONDS` | `300` | Whole seconds `check-quarry-sdk-release.sh --registry` retries a version not yet visible; the metadata cache's lifetime. `0` tries once. In the workflow, the step's `timeout-minutes: 10` stops it beyond that |
-| `QUARRY_SDK_DIR` | `quarry/sdk/ts` | The SDK whose tarball the release check packs and whose TypeScript compilers it runs |
-
-Each install passes pnpm `--ignore-scripts`, the public registry, `--config.fetch-timeout=30000`, `--config.fetch-retries=1` and `--config.minimum-release-age=0`, which admits the version however recently it was published.
-
-Configure npm trusted publishing for repository `ashtonian/pkg` and workflow filename `release-please.yml` in the package's npm settings. The workflow uses a GitHub-hosted runner, and `pnpm publish` exchanges the job's OIDC token with npm; it does not require a stored npm token. Creating the package for the first time requires an authenticated package owner. Dispatch the immutable tag with `publish=false`, download its retained tarball, publish those exact bytes with `pnpm publish <tarball> --access public --registry=https://registry.npmjs.org/`, then configure the trusted publisher for subsequent releases. Follow [npm's trusted publisher requirements](https://docs.npmjs.com/trusted-publishers/).
-
-The repository owner can prepare an already published tag without registry writes (the dispatch default):
-
-```bash
-gh workflow run release-please.yml -R ashtonian/pkg -f tag=quarry/vX.Y.Z
-```
-
-Add `--ref quarry/vX.Y.Z -f publish=true` to publish through the configured trusted publisher and verify registry consumption. Publication requires the workflow's commit to equal the selected release commit so npm provenance identifies the actual package source. A build-only run verifies registry consumption when that exact package already exists; an absent version leaves publication and registry acceptance unexecuted. A push publishes the Quarry release tagged at its commit once the push's `ci` run has passed, whichever run's `release-please` job created the tag, including with `GITHUB_TOKEN`: the `sdk-release` job selects it from the tags ([CI on main](#ci-on-main)). A push whose `sdk-release` or `ci` failed or was skipped publishes nothing; fix the cause, then rerun the run's failed jobs, or dispatch the tag. Every push run ends with its `published` job, whatever else happened: it reads the remote's tags as they are then, so a release another push's `release-please` job tagged at this commit after this run's selection counts too, and it fails the run, `Quarry release not published`, naming the dispatch, unless this run's `publish` succeeded or the registry holds the version already (`tools/release-please/check-published.mjs`). npm provenance attests the run's own commit, so a Quarry release tagged at a release commit the push brought before its head (two release commits pushed together, or one pushed with a later commit) has no run that publishes it. The `unpublished` job fails the push's run with an error per such release, `Quarry release not published`, naming the dispatch that publishes it, whose `publish` job runs the SDK checks at the tag first; that publication takes `release-<major>.<minor>` when a newer version is published already, so `latest` stays on the newer one. A run's `release-please` job can also tag a Quarry release at a commit an earlier push brought, when that push's run was cancelled before its own `release-please` job ran or runs it later. That release is the earlier push's run's to publish, so `sdk-release` asks the Actions API (`actions: read`) for that commit's push runs of `release-please.yml`, matched by the workflow's path, and their latest jobs. It refuses the release, with an `unpublished` error naming why, unless one run published it or is queued or in progress. A completed run that did not publish it counts as not publishing: one that failed before selecting the release ran its `published` job before the tag existed, so only this refusal names the release. A run does not count once its `release-please` job concluded anything but success, its `release-sums` job failed (a rerun fails it again), or its `sdk-release` job selected nothing (it read the tags before this one existed, and a rerun keeps its outputs). The jobs API shows a job's steps but not its outputs, so a later run reads the selection from the `Selected a release to publish` step, which runs only when `sdk-release` selected a release. A commit with no such run, and runs that cannot be read, refuse it too ([tools/release-please](tools/release-please/README.md#operations) lists the states). A release tagged at a commit after the push's head is that push's run's own. Manual dispatch supports artifact preparation and retries; it does not create a release PR or a GitHub release. For tags that predate this workflow's publication support, use the authenticated first-publication procedure above. A tag whose SDK has a `package-lock.json` and no `packageManager` field is built with npm: dispatch it with `--ref <tag>`, which runs that tag's own workflow, because this workflow sets pnpm up from the release's `packageManager` field. On authentication failure, verify the npm publisher's repository and workflow filename. On an integrity mismatch, inspect the retained artifact and registry version; do not change an existing tag or overwrite a published version.
-
-The registry steps log each retry as `@ashtonian/quarry@X.Y.Z: not installable from https://registry.npmjs.org/ yet (pnpm add exited with status 1 (ERR_PNPM_…)); retrying in N s`, with pnpm's own output above it.
-
-- **`… not installable from https://registry.npmjs.org/ within 900 s (N attempts; last: …); inspect npm processing/review status before retrying acceptance`** (the `wait` step): npm has not made the version installable. Check the package's page and the publisher's npm notifications for a held or rejected version. Once a fresh `pnpm add @ashtonian/quarry@X.Y.Z` installs it, rerun the failed jobs or dispatch the tag (`publish=false` accepts the existing version).
-- **`… within 300 s …`** (the consumer step, after `wait` passed): a cached copy of the metadata or tarball lagged past its lifetime. Rerun the failed jobs; the `wait` step passes at once and the consumer retries again.
-- **`installing @ashtonian/quarry@X.Y.Z from …: pnpm add exited with status 1 (ERR_PNPM_…)`**: a failure that is not a missing version, such as `HTTP status client error (403 Forbidden)` or a 5xx from the registry; pnpm's output above it says which. Nothing was retried. Rerun once the registry answers.
-- **`… published version has different bytes`**: the registry's version is not the retained tarball. Treat it as the integrity mismatch above.
-- **`TS2305: Module '"@ashtonian/quarry"' has no exported member …`** from `check-quarry-sdk-release.sh --registry` on an older release: the consumer program exercises the current SDK's API. Run that release tag's own `tools/check-quarry-sdk-release.sh` against its SDK instead.
+`@ashtonian/quarry` is published from [ashtonian/quarry](https://github.com/ashtonian/quarry), where quarry's modules and SDK now live. This repository publishes nothing to npm.

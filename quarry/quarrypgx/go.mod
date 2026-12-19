@@ -1,3 +1,4 @@
+// Deprecated: moved to github.com/ashtonian/quarry/quarrypgx.
 module github.com/ashtonian/pkg/quarry/quarrypgx
 
 go 1.27.0

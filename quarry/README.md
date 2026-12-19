@@ -1,5 +1,7 @@
 # github.com/ashtonian/pkg/quarry
 
+> **Moved to [github.com/ashtonian/quarry](https://github.com/ashtonian/quarry).** These modules get no further releases. Replace `github.com/ashtonian/pkg/quarry` with `github.com/ashtonian/quarry` in imports and `go.mod` files.
+
 Quarry parses resource API filters, sorts, pagination, search, facets, relations, patches, and create and replace bodies from Go struct tags, runs a resource's lists, gets, creates, replaces, updates, deletes and restores on the database the application's configuration names, and serves them as one HTTP contract ([`exchange`](exchange/README.md), bound to `net/http` by [`quarryhttp`](quarryhttp/README.md)) that a Go and a TypeScript client call: SQLite ([`quarrysql`](quarrysql/README.md)), PostgreSQL ([`quarrypgx`](quarrypgx/README.md)) or CockroachDB ([`quarrycrdb`](quarrycrdb/README.md)), one API on each, selected at startup ([`quarryprovider`](quarryprovider/README.md), [choosing a provider](docs/providers.md)). Requests compile to parameterized SQL in the provider's dialect; supported patches also apply to Go values. Your application owns its schema, authorization, the scope each request runs under, and any transaction it shares with quarry.
 
 ## Architecture
