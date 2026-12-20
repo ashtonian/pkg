@@ -38,7 +38,7 @@ func ExampleSource() {
 	defer grantClient.CloseIdleConnections()
 	cfg := &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: server.URL + "/token", AuthStyle: xoauth2.AuthStyleInParams}}
 	token := &xoauth2.Token{AccessToken: "old", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour)}
-	source, err := httpxoauth2.Source(cfg, token, nil)
+	source, err := httpxoauth2.Source(grantClient, cfg, token, nil)
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -50,8 +50,7 @@ func ExampleSource() {
 		return
 	}
 	defer client.CloseIdleConnections()
-	ctx := context.WithValue(context.Background(), xoauth2.HTTPClient, grantClient)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, server.URL, nil)
 	if err != nil {
 		fmt.Println(err)
 		return

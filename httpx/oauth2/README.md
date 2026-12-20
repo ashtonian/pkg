@@ -47,7 +47,7 @@ func ExampleSource() {
 	defer grantClient.CloseIdleConnections()
 	cfg := &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: server.URL + "/token", AuthStyle: xoauth2.AuthStyleInParams}}
 	token := &xoauth2.Token{AccessToken: "old", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour)}
-	source, err := httpxoauth2.Source(cfg, token, nil)
+	source, err := httpxoauth2.Source(grantClient, cfg, token, nil)
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -59,8 +59,7 @@ func ExampleSource() {
 		return
 	}
 	defer client.CloseIdleConnections()
-	ctx := context.WithValue(context.Background(), xoauth2.HTTPClient, grantClient)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, server.URL, nil)
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -84,19 +83,19 @@ func ExampleSource() {
 
 | Input | Type | Default | Description |
 |---|---|---|---|
+| `grantClient` | `*http.Client` | required | Carries every token endpoint request, whichever request starts the refresh; a separate bounded `httpx` client, never one that uses this source |
 | `cfg` (`Source`) | `*oauth2.Config` | required | Issuer endpoint and client credentials; public fields are copied at construction |
 | `tok` (`Source`) | `*oauth2.Token` | required | Initial bearer grant with a refresh token; the source owns a copy |
 | `onRotate` (`Source`) | `func(context.Context, *oauth2.Token) error` | nil | Persist each newly acquired grant before it is exposed to waiting requests |
 | `newSource` (`Reacquire`) | `func(context.Context) oauth2.TokenSource` | required | Construct a fresh grant using the current refresh context |
 | `opts` | `...httpx.TokenOption` | core defaults | [Refresh margin, timeout, clock and observer](../docs/reference.md#automatic-bearer-refresh) |
-| Context `oauth2.HTTPClient` | `*http.Client` | x/oauth2 default client | Supply a separate bounded `httpx` client for token endpoint calls; never one that uses this source |
 
-The shared refresh context is always bounded by `WithRefreshTimeout`, including when x/oauth2's default client is selected. Application client settings still own TLS, network policy and transport pools. Context values from the first waiter reach the grant client and persistence callback.
+The shared refresh context is bounded by `WithRefreshTimeout`. The grant client's settings own TLS, network policy and transport pools for token requests. Context values from the first waiter reach the grant and the persistence callback; the source replaces any `oauth2.HTTPClient` value with `grantClient`.
 
 ## API and operations
 
-- `Source(cfg, tok, onRotate, opts...) (*httpx.RefreshingTokenSource, error)` forces the refresh grant using the newest refresh token. Empty token types mean bearer; other explicit types are rejected.
-- `Reacquire(newSource, opts...) (*httpx.RefreshingTokenSource, error)` acquires on first use and reconstructs the grant on expiry or rejection. For client credentials, use `func(ctx context.Context) oauth2.TokenSource { return cfg.TokenSource(ctx) }`; do not return a cached source that retains an earlier context.
+- `Source(grantClient, cfg, tok, onRotate, opts...) (*httpx.RefreshingTokenSource, error)` forces the refresh grant using the newest refresh token. Empty token types mean bearer; other explicit types are rejected.
+- `Reacquire(grantClient, newSource, opts...) (*httpx.RefreshingTokenSource, error)` acquires on first use and reconstructs the grant on expiry or rejection. For client credentials, use `func(ctx context.Context) oauth2.TokenSource { return cfg.TokenSource(ctx) }`; do not return a cached source that retains an earlier context.
 - `Close()` cancels refresh and waits for cooperative completion. Sources are borrowed by transports; their owner closes them once.
 
 `onRotate` receives a snapshot and runs before replay. If persistence fails, current waiters receive `ErrAuthRefresh` while the new access/refresh credentials remain in memory. Subsequent calls can use the installed access token; the application must repair persistence before restart or another process uses the old grant. Never silently restore the invalidated refresh token. Observe `httpx.WithOnRefresh` for failure counts and use bounded classifications; do not log underlying issuer/persistence errors or token objects.

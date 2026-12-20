@@ -13,6 +13,7 @@ import (
 
 	"github.com/ashtonian/pkg/httpx"
 	xoauth2 "golang.org/x/oauth2"
+	"golang.org/x/oauth2/clientcredentials"
 )
 
 func TestTokenEndpointAndAPIWorkflow(t *testing.T) {
@@ -52,8 +53,7 @@ func TestTokenEndpointAndAPIWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer grantClient.CloseIdleConnections()
-	ctx := context.WithValue(t.Context(), xoauth2.HTTPClient, grantClient)
-	source, err := Source(&xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: issuer.URL, AuthStyle: xoauth2.AuthStyleInParams}}, &xoauth2.Token{AccessToken: "old", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour)}, func(context.Context, *xoauth2.Token) error { persisted.Store(true); return nil })
+	source, err := Source(grantClient, &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: issuer.URL, AuthStyle: xoauth2.AuthStyleInParams}}, &xoauth2.Token{AccessToken: "old", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour)}, func(context.Context, *xoauth2.Token) error { persisted.Store(true); return nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestTokenEndpointAndAPIWorkflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api.URL, nil)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, api.URL, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,5 +78,122 @@ func TestTokenEndpointAndAPIWorkflow(t *testing.T) {
 	unexpected := resp.StatusCode != 204 || grants.Load() != 1
 	if unexpected {
 		t.Fatal(resp.StatusCode, grants.Load())
+	}
+}
+
+// markGrantClient marks each request it carries, so the issuer can tell the
+// source's grant client from any other client.
+type markGrantClient struct{ base *http.Transport }
+
+func (m markGrantClient) RoundTrip(r *http.Request) (*http.Response, error) {
+	marked := r.Clone(r.Context())
+	marked.Header.Set("X-Grant-Client", "source")
+	resp, err := m.base.RoundTrip(marked)
+	return resp, err
+}
+
+// Every token request goes through the grant client the source was built
+// with, whichever request starts the refresh and whatever client its context
+// names.
+func TestTokenRequestsUseTheGrantClient(t *testing.T) {
+	var marked, unmarked atomic.Int32
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mark := r.Header.Get("X-Grant-Client")
+		if mark == "source" {
+			marked.Add(1)
+		} else {
+			unmarked.Add(1)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, err := io.WriteString(w, `{"access_token":"new","token_type":"Bearer","expires_in":3600}`)
+		if err != nil {
+			t.Error(err)
+		}
+	}))
+	defer issuer.Close()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		authorization := r.Header.Get("Authorization")
+		if authorization != "Bearer new" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer api.Close()
+
+	base := http.DefaultTransport.(*http.Transport).Clone()
+	defer base.CloseIdleConnections()
+	grantClient, err := httpx.NewClient(httpx.WithTransport(markGrantClient{base: base}), httpx.WithTimeout(5*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherClient, err := httpx.NewClient(httpx.WithTimeout(5 * time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer otherClient.CloseIdleConnections()
+
+	sources := []struct {
+		name string
+		new  func() (*httpx.RefreshingTokenSource, error)
+	}{
+		{"Source", func() (*httpx.RefreshingTokenSource, error) {
+			cfg := &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: issuer.URL, AuthStyle: xoauth2.AuthStyleInParams}}
+			tok := &xoauth2.Token{AccessToken: "old", RefreshToken: "refresh", Expiry: time.Now().Add(time.Hour)}
+			source, err := Source(grantClient, cfg, tok, nil)
+			return source, err
+		}},
+		{"Reacquire", func() (*httpx.RefreshingTokenSource, error) {
+			ccfg := &clientcredentials.Config{ClientID: "service", ClientSecret: "secret", TokenURL: issuer.URL, AuthStyle: xoauth2.AuthStyleInParams}
+			newGrant := func(ctx context.Context) xoauth2.TokenSource {
+				grant := ccfg.TokenSource(ctx)
+				return grant
+			}
+			source, err := Reacquire(grantClient, newGrant)
+			return source, err
+		}},
+	}
+	contexts := []struct {
+		name string
+		ctx  context.Context
+	}{
+		{"request context names no client", t.Context()},
+		{"request context names another client", context.WithValue(t.Context(), xoauth2.HTTPClient, otherClient)},
+	}
+	for _, s := range sources {
+		for _, c := range contexts {
+			t.Run(s.name+"/"+c.name, func(t *testing.T) {
+				marked.Store(0)
+				unmarked.Store(0)
+				source, err := s.new()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer source.Close()
+				client, err := httpx.NewClient(httpx.WithTokenAuth(api.URL, source), httpx.WithTimeout(5*time.Second))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer client.CloseIdleConnections()
+				req, err := http.NewRequestWithContext(c.ctx, http.MethodGet, api.URL, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resp, err := client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = resp.Body.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if resp.StatusCode != http.StatusNoContent {
+					t.Fatalf("status %d", resp.StatusCode)
+				}
+				if marked.Load() != 1 || unmarked.Load() != 0 {
+					t.Fatalf("token requests: %d through the grant client, %d through another client", marked.Load(), unmarked.Load())
+				}
+			})
+		}
 	}
 }
