@@ -133,6 +133,7 @@ jobs:
             unit,integration
           go-ignore: |
             CONTRIBUTING.md
+            MAINTAINING.md
             README.md
             **/CHANGELOG.md
             config/docs/**/*.md

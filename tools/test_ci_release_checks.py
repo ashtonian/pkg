@@ -104,7 +104,7 @@ class ReleaseChecks(unittest.TestCase):
             ("httpx/examples/gin/main.go",): ["httpx-release-check", "docs-check"],
             ("release-please-config.json",): ["release-config-check"],
             (".release-please-manifest.json",): ["release-config-check"],
-            ("CONTRIBUTING.md", "README.md"): [],
+            ("CONTRIBUTING.md", "MAINTAINING.md", "README.md"): [],
             (): [],
         }
         for paths, want in cases.items():

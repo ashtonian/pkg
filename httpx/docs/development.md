@@ -43,7 +43,7 @@ parent version and contain no local `replace` directives.
 Modules version independently. Release the parent first when an optional
 module needs a new parent API, then raise that module's requirement. The
 repository's release workflow owns tags and changelogs; see
-[contributing](../../CONTRIBUTING.md#releases).
+[maintaining](../../MAINTAINING.md#releases).
 
 ## Benchmarks
 
