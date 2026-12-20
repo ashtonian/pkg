@@ -6,10 +6,15 @@
 //
 // Once imported, httpx's typed request helpers can decode protobuf
 // responses by Content-Type. Ordinary http.Client.Do still returns bytes.
-// To encode request bodies as protobuf, use [httpx.EncodeRequest]:
+// To encode request bodies as protobuf, use [httpx.EncodeRequest]. Decode
+// into a message pointer, and select [Codec] so that a response in another
+// media type fails with [httpx.ErrNoCodec] instead of decoding as JSON:
 //
-//	httpx.EncodeRequest(req, proto.Codec, myProtoMessage)
-//	result, resp, err := httpx.Do[*pb.MyMessage](client, req)
+//	err := httpx.EncodeRequest(req, proto.Codec, request)
+//	if err != nil {
+//		return err
+//	}
+//	reply, resp, err := httpx.Do[*pb.Reply](client, req, httpx.WithResponseCodecs(proto.Codec))
 package proto
 
 import (

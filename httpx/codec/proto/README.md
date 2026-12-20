@@ -102,7 +102,9 @@ The codec has no settings of its own. These choose where and how it is used:
 ## Caveats
 
 - Only 2xx responses are decoded. Check `resp.StatusCode`, and close every non-nil `resp.Body`, including when `err` reports a decoding failure.
-- Decode with a pointer message type (`httpx.Do[*pb.Message]`). The helpers decode a `T` through a `*T`, so the codec receives a `**pb.Message` and allocates the message; `httpx.DecodeResponse(resp, proto.Codec, &msg)` with `var msg *pb.Message` decodes the same way. Protobuf has no null: an empty body is a zero-valued message, never a nil pointer.
+- Decode with a pointer message type (`httpx.Do[*pb.Message]`). The helpers decode a `T` through a `*T`, so the codec receives a `**pb.Message` and allocates the message; `httpx.DecodeResponse(resp, proto.Codec, &msg)` with `var msg *pb.Message` decodes the same way. A message value (`httpx.Do[pb.Message]`) also decodes, but returns a copy of the message struct, which protobuf-go forbids.
+- A decoded body is never a nil message: protobuf has no null, so an empty body is a zero-valued message. A response the helpers do not decode (non-2xx, HEAD, 204, 205 or no `Content-Type`) returns the zero `T`, a nil pointer.
+- Select the codec on protobuf endpoints with `httpx.WithResponseCodecs(proto.Codec)`. Without it, the helpers decode any registered media type: a 200 `application/json` answer, such as a JSON error page, decodes through `encoding/json` into the generated struct without an error.
 - Importing the module advertises `application/protobuf` on every typed request in the process. Give endpoints that decode plain Go types their own selection with `httpx.WithResponseCodecs(httpx.JSON)`, so an origin preferring protobuf doesn't answer them in it.
 
 ## Build / Run / Test
@@ -124,13 +126,17 @@ requires, outside the workspace.
 The codec holds no connections, goroutines, health endpoints or metrics.
 Every failure returns to the caller:
 
-- `httpx.ErrNoCodec` from a typed helper: the response's `Content-Type` is
-  not `application/protobuf` (or is malformed), or the call's
-  `WithResponseCodecs` selection leaves protobuf out. Check the header the
-  origin sent and the `Accept` on `resp.Request`.
-- `httpx/proto: T is neither a proto.Message nor a pointer to one`: the
-  destination is a message value (`Do[pb.Message]`) or not a message. Use
-  `Do[*pb.Message]`.
+- `httpx.ErrNoCodec` from a typed helper: the response's media type has no
+  codec in this call's selection, or its `Content-Type` is malformed. With
+  `WithResponseCodecs(proto.Codec)`, any answer that is not
+  `application/protobuf` fails this way. Check the header the origin sent and
+  the `Accept` on `resp.Request`.
+- `httpx/proto: T is neither a proto.Message nor a pointer to one`: a
+  protobuf response reached a destination that is not a message, typically a
+  plain Go type on an endpoint whose `Accept` listed protobuf. Give that
+  endpoint `httpx.WithResponseCodecs(httpx.JSON)`.
+- `httpx/proto: value does not implement proto.Message` from `EncodeRequest`:
+  the request body is not a generated message. Pass a message pointer.
 - A `proto.Unmarshal` error such as `cannot parse invalid wire-format data`:
   the body is not this message's wire format. Typical causes are a truncated
   body, a different message type, or an HTML or JSON error page labelled
