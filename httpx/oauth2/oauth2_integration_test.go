@@ -4,6 +4,7 @@ package oauth2
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -195,5 +196,96 @@ func TestTokenRequestsUseTheGrantClient(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// The failures the README's troubleshooting list names reach the caller of
+// client.Do with ErrAuthRefresh and their cause.
+func TestRefreshFailuresReachTheCaller(t *testing.T) {
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		err := r.ParseForm()
+		if err != nil {
+			t.Error(err)
+		}
+		refreshToken := r.Form.Get("refresh_token")
+		w.Header().Set("Content-Type", "application/json")
+		if refreshToken == "mac" {
+			_, err = io.WriteString(w, `{"access_token":"new","token_type":"mac","expires_in":3600}`)
+		} else {
+			w.WriteHeader(http.StatusBadRequest)
+			_, err = io.WriteString(w, `{"error":"invalid_grant","error_description":"refresh token revoked"}`)
+		}
+		if err != nil {
+			t.Error(err)
+		}
+	}))
+	defer issuer.Close()
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer api.Close()
+	grantClient, err := httpx.NewClient(httpx.WithTimeout(5 * time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer grantClient.CloseIdleConnections()
+
+	revoked := func(t *testing.T, err error) {
+		var retrieveErr *xoauth2.RetrieveError
+		ok := errors.As(err, &retrieveErr)
+		if !ok || retrieveErr.ErrorCode != "invalid_grant" {
+			t.Fatalf("no invalid_grant RetrieveError in %v", err)
+		}
+	}
+	closed := func(t *testing.T, err error) {
+		if !errors.Is(err, httpx.ErrTokenSourceClosed) {
+			t.Fatalf("not ErrTokenSourceClosed: %v", err)
+		}
+	}
+	notBearer := func(t *testing.T, err error) {
+		var retrieveErr *xoauth2.RetrieveError
+		if errors.As(err, &retrieveErr) {
+			t.Fatalf("unexpected issuer error: %v", err)
+		}
+	}
+	for _, tc := range []struct {
+		name         string
+		refreshToken string
+		closeFirst   bool
+		check        func(*testing.T, error)
+	}{
+		{"revoked grant", "revoked", false, revoked},
+		{"closed source", "revoked", true, closed},
+		{"token type is not bearer", "mac", false, notBearer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &xoauth2.Config{Endpoint: xoauth2.Endpoint{TokenURL: issuer.URL, AuthStyle: xoauth2.AuthStyleInParams}}
+			tok := &xoauth2.Token{AccessToken: "old", RefreshToken: tc.refreshToken, Expiry: time.Now().Add(time.Hour)}
+			source, err := Source(grantClient, cfg, tok, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer source.Close()
+			if tc.closeFirst {
+				err = source.Close()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			client, err := httpx.NewClient(httpx.WithTokenAuth(api.URL, source), httpx.WithTimeout(5*time.Second))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.CloseIdleConnections()
+			resp, err := client.Get(api.URL)
+			if resp != nil {
+				closeErr := resp.Body.Close()
+				t.Fatalf("got a response, status %d, close %v", resp.StatusCode, closeErr)
+			}
+			if !errors.Is(err, httpx.ErrAuthRefresh) {
+				t.Fatalf("not ErrAuthRefresh: %v", err)
+			}
+			tc.check(t, err)
+		})
 	}
 }
