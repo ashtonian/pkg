@@ -51,14 +51,9 @@ import (
 // config. A CLI none of whose flags writes into cfg fails when Kong builds
 // the parser.
 func Load[T any](ctx context.Context, cfg *T, envPrefixes []string, opts func(*kong.Context) ([]config.Option, error)) kong.Option {
-	option := wire(cfg, envPrefixes, opts, func(kctx *kong.Context, loadOpts []config.Option) (*T, error) {
-		loaded, err := config.Load[T](ctx, loadOpts...)
-		if err != nil {
-			return nil, err
-		}
-		kctx.Bind(cfg)
-		return loaded, nil
-	})
+	b := newBinding(cfg, envPrefixes, loadConfig(cfg))
+	b.opts = opts
+	option := wire(ctx, b)
 	return option
 }
 
@@ -89,8 +84,34 @@ func Load[T any](ctx context.Context, cfg *T, envPrefixes []string, opts func(*k
 // reload keeps the startup command line: a flag pins its key for the life of
 // the process.
 func LoadReloader[T any](ctx context.Context, cfg *T, envPrefixes []string, opts func(*kong.Context) ([]config.Option, error), reloadOpts ...config.ReloadOption) kong.Option {
+	b := newBinding(cfg, envPrefixes, loadReloader[T](reloadOpts))
+	b.opts = opts
+	option := wire(ctx, b)
+	return option
+}
+
+// loadFunc loads T from the options a binding assembled, binds what Run
+// methods take, and returns the config to write into the CLI's struct.
+type loadFunc[T any] func(ctx context.Context, kctx *kong.Context, loadOpts []config.Option) (*T, error)
+
+// loadConfig loads T and binds cfg, the CLI's copy, for Run.
+func loadConfig[T any](cfg *T) loadFunc[T] {
+	load := func(ctx context.Context, kctx *kong.Context, loadOpts []config.Option) (*T, error) {
+		loaded, err := config.Load[T](ctx, loadOpts...)
+		if err != nil {
+			return nil, err
+		}
+		kctx.Bind(cfg)
+		return loaded, nil
+	}
+	return load
+}
+
+// loadReloader builds a config.Reloader[T], binds it for Run, and returns a
+// copy of its first snapshot.
+func loadReloader[T any](reloadOpts []config.ReloadOption) loadFunc[T] {
 	reloadOpts = slices.Clone(reloadOpts)
-	reloader := wire(cfg, envPrefixes, opts, func(kctx *kong.Context, loadOpts []config.Option) (*T, error) {
+	load := func(ctx context.Context, kctx *kong.Context, loadOpts []config.Option) (*T, error) {
 		r, err := config.NewReloader[T](ctx, loadOpts, reloadOpts...)
 		if err != nil {
 			return nil, err
@@ -100,39 +121,35 @@ func LoadReloader[T any](ctx context.Context, cfg *T, envPrefixes []string, opts
 		startup := deepcopy.Value(reflect.ValueOf(r.Config()).Elem()).Interface().(T)
 		p := &startup
 		return p, nil
-	})
-	return reloader
+	}
+	return load
 }
 
-// wire is Load and LoadReloader without the load itself: the help, the
-// check that the CLI writes into cfg, and the hook that loads during Parse.
-func wire[T any](cfg *T, envPrefixes []string, opts func(*kong.Context) ([]config.Option, error), load func(*kong.Context, []config.Option) (*T, error)) kong.Option {
-	envPrefixes = slices.Clone(envPrefixes)
+// wire is Load and LoadReloader for the binding they build: its help, the
+// check that the CLI writes into its config, and the hook that loads it
+// during Parse.
+func wire[T any](ctx context.Context, b *binding[T]) kong.Option {
 	optionFunc := kong.OptionFunc(func(k *kong.Kong) error {
-		if cfg == nil {
-			err := errors.New("kongprovider: nil config")
+		err := b.check()
+		if err != nil {
 			return err
 		}
 		build := kong.PostBuild(func(k *kong.Kong) error {
-			fields, err := describeFlags(k, cfg, envPrefixes)
+			described, err := b.describe(k)
 			if err != nil {
 				return err
 			}
-			if len(fields) == 0 {
+			if described == 0 {
 				err = errNoFlag(k.Model.Name)
 				return err
 			}
 			return nil
 		})
-		// Kong calls an option's hook once for every element of the parsed
-		// path. The last element's call comes after every BeforeApply method
-		// the CLI's own types declare, so those still see Kong's semantics:
-		// values not yet applied.
 		hook := kong.WithBeforeApply(func(kctx *kong.Context, at *kong.Path) error {
-			if at != kctx.Path[len(kctx.Path)-1] {
+			if !lastElement(kctx, at) {
 				return nil
 			}
-			err := loadInto(kctx, cfg, envPrefixes, opts, load)
+			err := b.loadInto(ctx, kctx, nil, nil)
 			return err
 		})
 		for _, o := range []kong.Option{build, hook} {
@@ -146,46 +163,141 @@ func wire[T any](cfg *T, envPrefixes []string, opts func(*kong.Context) ([]confi
 	return optionFunc
 }
 
+// lastElement reports the call of a BeforeApply hook for the last element of
+// the parsed path. Kong calls an option's hook once for every element, and
+// the last element's call comes after every BeforeApply method the CLI's own
+// types declare, so those still see Kong's semantics: values not yet
+// applied.
+func lastElement(kctx *kong.Context, at *kong.Path) bool {
+	last := at == kctx.Path[len(kctx.Path)-1]
+	return last
+}
+
+// binding is one config struct's wiring: the help of the flags that write
+// into it, its environment, and its load during Parse. Load and
+// LoadReloader wire one; Commands wires every one a CLI declares.
+type binding[T any] struct {
+	bindOptions
+	cfg         *T
+	envPrefixes []string
+	load        loadFunc[T]
+}
+
+func newBinding[T any](cfg *T, envPrefixes []string, load loadFunc[T]) *binding[T] {
+	b := &binding[T]{cfg: cfg, envPrefixes: slices.Clone(envPrefixes), load: load}
+	return b
+}
+
+// binder is a binding with its config type erased, so that bindings of
+// different config types are wired as one set.
+type binder interface {
+	// check reports a binding that cannot be wired, before Kong builds.
+	check() error
+	// describe describes the config's flags in the help of the CLI k built,
+	// and returns how many it described.
+	describe(k *kong.Kong) (int, error)
+	// loadInto loads the config when the parse selects it. shared supplies
+	// the options every binding of the set takes, and set is the set, whose
+	// other members' variables the load claims.
+	loadInto(ctx context.Context, kctx *kong.Context, shared func(*kong.Context) ([]config.Option, error), set []binder) error
+	// claim claims, for another binding's load, every variable this
+	// binding's config reads under its prefixes and every declared
+	// instance's.
+	claim(kctx *kong.Context) (config.Option, error)
+	// prefixes are the environment prefixes the help names.
+	prefixes() []string
+	// printUsage prints the config's reference, as config.PrintUsage does,
+	// with each key's flag in the CLI k built.
+	printUsage(k *kong.Kong, opts []config.PrintOption) error
+}
+
+func (b *binding[T]) check() error {
+	if b.cfg == nil {
+		err := errors.New("kongprovider: nil config")
+		return err
+	}
+	base := basePrefix(b.envPrefixes)
+	if b.instance != nil && base == "" {
+		err := errors.New("kongprovider: an instance needs an environment prefix to name its variables under")
+		return err
+	}
+	return nil
+}
+
+func (b *binding[T]) describe(k *kong.Kong) (int, error) {
+	fields, err := describeFlags(k, b.cfg, b.envPrefixes)
+	if err != nil {
+		return 0, err
+	}
+	described := len(fields)
+	return described, nil
+}
+
+func (b *binding[T]) prefixes() []string {
+	prefixes := slices.Clone(b.envPrefixes)
+	return prefixes
+}
+
 // loadInto loads T for the parse kctx records, when its command path holds
-// one of cfg's flags, and leaves Kong to apply the loaded values.
+// one of the config's flags, and leaves Kong to apply the loaded values.
 //
 // Kong's Parse runs Reset, Resolve, the BeforeApply hooks, Apply, Validate,
 // then AfterApply, and offers no hook between Apply and Validate; loading
 // any later would let Kong validate its own defaults and typed flags. So the
-// load runs here, and the parsed values of cfg's flags are replaced with the
-// loaded ones: Kong's Apply then writes the loaded config, and its
+// load runs here, and the parsed values of the config's flags are replaced
+// with the loaded ones: Kong's Apply then writes the loaded config, and its
 // validators see it.
-func loadInto[T any](kctx *kong.Context, cfg *T, envPrefixes []string, opts func(*kong.Context) ([]config.Option, error), load func(*kong.Context, []config.Option) (*T, error)) error {
-	fields, err := fieldsOfFlags(cfg, allFlags(kctx.Model.Node))
+func (b *binding[T]) loadInto(ctx context.Context, kctx *kong.Context, shared func(*kong.Context) ([]config.Option, error), set []binder) error {
+	fields, err := fieldsOfFlags(b.cfg, allFlags(kctx.Model.Node))
 	if err != nil {
 		return err
 	}
 	if !selected(kctx.Path, fields) {
 		return nil
 	}
-	// Applying what Kong parsed now, which its Apply repeats, gives opts the
-	// CLI's own values and WithOverridesFromStruct the typed flags'.
+	// Applying what Kong parsed now, which its Apply repeats, gives the
+	// options functions the CLI's own values and WithOverridesFromStruct the
+	// typed flags'.
 	_, applyErr := kctx.Apply()
 	if applyErr != nil {
 		return applyErr
 	}
 	var loadOpts []config.Option
-	if opts != nil {
-		loadOpts, err = opts(kctx)
-		if err != nil {
-			return err
+	for _, optsOf := range []func(*kong.Context) ([]config.Option, error){shared, b.opts} {
+		if optsOf == nil {
+			continue
 		}
+		more, optsErr := optsOf(kctx)
+		if optsErr != nil {
+			return optsErr
+		}
+		loadOpts = append(loadOpts, more...)
 	}
-	loadOpts = append(slices.Clip(loadOpts),
-		config.WithEnvPrefixes(envPrefixes...),
-		WithOverridesFromStruct(kctx, cfg),
+	env, err := b.environment(kctx)
+	if err != nil {
+		return err
+	}
+	loadOpts = append(loadOpts, env.claims...)
+	for _, other := range set {
+		if other == binder(b) {
+			continue
+		}
+		claim, claimErr := other.claim(kctx)
+		if claimErr != nil {
+			return claimErr
+		}
+		loadOpts = append(loadOpts, claim)
+	}
+	loadOpts = append(loadOpts,
+		config.WithEnvPrefixes(env.prefixes...),
+		WithOverridesFromStruct(kctx, b.cfg),
 	)
-	loaded, err := load(kctx, loadOpts)
+	loaded, err := b.load(ctx, kctx, loadOpts)
 	if err != nil {
 		return err
 	}
 	a := assigner{targets: flagTargets(fields), seen: map[uintptr]bool{}}
-	a.assign(reflect.ValueOf(cfg).Elem(), reflect.ValueOf(loaded).Elem())
+	a.assign(reflect.ValueOf(b.cfg).Elem(), reflect.ValueOf(loaded).Elem())
 	for _, el := range kctx.Path {
 		if el.Flag == nil {
 			continue

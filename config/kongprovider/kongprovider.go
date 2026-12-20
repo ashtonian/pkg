@@ -41,13 +41,39 @@
 // A service that reloads uses [LoadReloader], which binds a
 // config.Reloader[T] for Run instead.
 //
+// A binary that runs several services as subcommands declares each
+// command's config on its type, by implementing [Configured], and wires them
+// all with [Commands]. Each command reads its own prefixes above a shared
+// one, a deployment's instance above those ([WithInstance]), and its
+// unknown-variable report leaves out what the other commands and instances
+// read:
+//
+//	type WorkerCmd struct {
+//	    Instance string       `help:"Deployment."`
+//	    Config   WorkerConfig `embed:""`
+//	}
+//	func (c *WorkerCmd) ConfigBinding() kongprovider.Binding {
+//	    return kongprovider.Bind(&c.Config, []string{"APP_WORKER", "APP"},
+//	        kongprovider.WithInstance(
+//	            func(*kong.Context) (string, error) { return c.Instance, nil },
+//	            func(*kong.Context) ([]string, error) { return []string{"blue", "green"}, nil }))
+//	}
+//
+//	kctx := kong.Parse(&cli, kongprovider.Commands(ctx, nil))
+//
+// `app worker --instance blue` then reads APP_WORKER_BLUE_* above
+// APP_WORKER_* and APP_*. [CommandConfigs] lists the same declarations for a
+// reference of every command's settings.
+//
 // [HelpFromConfig] and [WithOverridesFromStruct] are the two halves of that
 // wiring, for a program that loads the config itself after Parse. Kong then
 // validates and exposes its own copy of the struct — defaults and typed
 // flags only — so a Validate method on the config is called on that copy
 // before any file or variable is read. For a CLI struct that does not hold
 // the config struct, [WithOverrides] takes an explicit flag name → key
-// mapping. [UsageFlags] adds each key's flag to config.PrintUsage's tables.
+// mapping. [UsageFlags] adds each key's flag to config.PrintUsage's tables,
+// and [DescribeFlags] describes one config's flags on a built parser, for
+// wiring that walks Kong's model itself.
 package kongprovider
 
 import (
@@ -232,15 +258,34 @@ func WithOverridesFromStruct[T any](ctx *kong.Context, cfg *T) config.Option {
 // which run after every source, are the ones that apply.
 // An invalid config field catalog returns config.ErrSchema during parser
 // construction, even when the conflicting fields have no CLI flags.
-// Ambiguous field addresses return config.ErrKey. [Load] and [LoadReloader]
-// describe the flags themselves.
+// Ambiguous field addresses return config.ErrKey. [Load], [LoadReloader]
+// and [Commands] describe the flags themselves.
 func HelpFromConfig[T any](cfg *T, envPrefixes ...string) kong.Option {
 	envPrefixes = slices.Clone(envPrefixes)
 	helpFromConfig := kong.PostBuild(func(k *kong.Kong) error {
-		_, err := describeFlags(k, cfg, envPrefixes)
+		err := DescribeFlags(k, cfg, envPrefixes...)
 		return err
 	})
 	return helpFromConfig
+}
+
+// DescribeFlags is [HelpFromConfig]'s work done at once on the parser k
+// built: it describes every flag of k's CLI that writes a field of cfg. It
+// is for wiring that walks Kong's model itself, in a kong.PostBuild hook,
+// where Kong no longer applies the post-build options a hook's own options
+// add, so HelpFromConfig applied there describes nothing. It fails as
+// HelpFromConfig does, and on a nil parser or config.
+func DescribeFlags[T any](k *kong.Kong, cfg *T, envPrefixes ...string) error {
+	if k == nil {
+		err := errors.New("kongprovider: nil Kong parser")
+		return err
+	}
+	if cfg == nil {
+		err := errors.New("kongprovider: nil config")
+		return err
+	}
+	_, err := describeFlags(k, cfg, envPrefixes)
+	return err
 }
 
 // describeFlags describes every flag of the CLI k built that writes a field

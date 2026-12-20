@@ -134,3 +134,96 @@ func ExampleUsageFlags() {
 	// | port | APP_PORT | -p, --port | int | 8080 | value &gt;= 1, value &lt;= 65535 | HTTP listen port |
 	// | metrics | APP_METRICS | --[no-]metrics | bool | true |  | Serve /metrics |
 }
+
+type WorkerConfig struct {
+	DBHost string `koanf:"db_host" default:"localhost" desc:"Database host."`
+}
+
+type WorkerCmd struct {
+	Instance string       `help:"Deployment: blue or green."`
+	Config   WorkerConfig `embed:""`
+}
+
+// ConfigBinding declares the worker's config, its prefixes, and the
+// instance --instance names, read above them.
+func (c *WorkerCmd) ConfigBinding() kongprovider.Binding {
+	instance := func(*kong.Context) (string, error) { return c.Instance, nil }
+	instances := func(*kong.Context) ([]string, error) {
+		declared := []string{"blue", "green"}
+		return declared, nil
+	}
+	binding := kongprovider.Bind(&c.Config, []string{"APP_WORKER", "APP"}, kongprovider.WithInstance(instance, instances))
+	return binding
+}
+
+func (c *WorkerCmd) Run(cfg *WorkerConfig) error {
+	fmt.Printf("worker %q: db %s\n", c.Instance, cfg.DBHost)
+	return nil
+}
+
+type PublisherConfig struct {
+	QueueURL string `koanf:"queue_url" default:"nats://localhost:4222" desc:"Queue URL."`
+}
+
+type PublisherCmd struct {
+	Config PublisherConfig `embed:""`
+}
+
+func (c *PublisherCmd) ConfigBinding() kongprovider.Binding {
+	binding := kongprovider.Bind(&c.Config, []string{"APP_PUBLISHER", "APP"})
+	return binding
+}
+
+func (c *PublisherCmd) Run(cfg *PublisherConfig) error {
+	fmt.Printf("publisher: queue %s\n", cfg.QueueURL)
+	return nil
+}
+
+// ExampleCommands wires two commands that each declare their own config.
+// The blue worker reads APP_WORKER_BLUE_* above APP_WORKER_* and APP_*, and
+// every load fails on a variable no command reads, yet none fails on the
+// publisher's variables or the green worker's.
+func ExampleCommands() {
+	environ := []string{
+		"APP_DB_HOST=db-shared",
+		"APP_WORKER_BLUE_DB_HOST=db-blue",
+		"APP_WORKER_GREEN_DB_HOST=db-green",
+		"APP_PUBLISHER_QUEUE_URL=nats://queue:4222",
+	}
+	opts := func(*kong.Context) ([]config.Option, error) {
+		strict := config.WithUnknownKeys(func(_ context.Context, unknown *config.UnknownKeysError) error {
+			return unknown
+		})
+		opts := []config.Option{config.WithEnviron(func() []string { return environ }), strict}
+		return opts, nil
+	}
+	for _, args := range [][]string{
+		{"worker", "--instance", "blue"},
+		{"worker"},
+		{"publisher"},
+	} {
+		var cli struct {
+			Worker    WorkerCmd    `cmd:""`
+			Publisher PublisherCmd `cmd:""`
+		}
+		parser, err := kong.New(&cli, kongprovider.Commands(context.Background(), opts))
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		kctx, err := parser.Parse(args)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		err = kctx.Run()
+		if err != nil {
+			fmt.Println(err)
+		}
+	}
+
+	// Output:
+	// worker "blue": db db-blue
+	// worker "": db db-shared
+	// publisher: queue nats://queue:4222
+}
