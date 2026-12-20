@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math"
 	"strconv"
 	"strings"
@@ -16,8 +15,8 @@ import (
 	"github.com/vmihailenco/msgpack/v5/msgpcode"
 )
 
-// Match encoding/json's nesting bound without letting the native decoder
-// recurse or allocate containers from untrusted length headers.
+// Encoding matches encoding/json's nesting bound; decoding gets the same bound
+// from limit.Reader.
 const maxJSONDepth = limit.MaxDepth
 
 type jsonCodec struct{}
@@ -235,8 +234,8 @@ func integerLiteral(literal string) (string, bool) {
 }
 
 func (jsonCodec) Decode(data []byte, v any) error {
-	r := bytes.NewReader(data)
-	value, err := decodeJSONValue(wire.NewDecoder(r), r, 0)
+	r := limit.NewReader(data)
+	value, err := decodeJSONValue(wire.NewDecoder(r))
 	if err != nil {
 		err = fmt.Errorf("msgpack JSON document: %w", err)
 		return err
@@ -312,45 +311,32 @@ func writeJSONValue(out *bytes.Buffer, value any) error {
 	return nil
 }
 
-func decodeJSONValue(dec *wire.Decoder, r *bytes.Reader, depth int) (any, error) {
+// decodeJSONValue reads dec, which must read a limit.Reader: the reader checks
+// each value's header as PeekCode takes its first byte, so the nesting this
+// recurses on and the lengths it allocates for are already within bounds.
+func decodeJSONValue(dec *wire.Decoder) (any, error) {
 	c, err := dec.PeekCode()
 	if err != nil {
 		return nil, err
 	}
 	switch {
 	case msgpcode.IsFixedArray(c) || c == msgpcode.Array16 || c == msgpcode.Array32:
-		if depth >= maxJSONDepth {
-			err = fmt.Errorf("nesting exceeds %d", maxJSONDepth)
-			return nil, err
-		}
 		n, err := dec.DecodeArrayLen()
 		if err != nil {
 			return nil, err
 		}
-		matched := n < 0 || n > r.Len()
-		if matched {
-			return nil, io.ErrUnexpectedEOF
-		}
 		values := make([]any, n)
 		for i := range values {
-			values[i], err = decodeJSONValue(dec, r, depth+1)
+			values[i], err = decodeJSONValue(dec)
 			if err != nil {
 				return nil, err
 			}
 		}
 		return values, nil
 	case msgpcode.IsFixedMap(c) || c == msgpcode.Map16 || c == msgpcode.Map32:
-		if depth >= maxJSONDepth {
-			nestingExceedsErr := fmt.Errorf("nesting exceeds %d", maxJSONDepth)
-			return nil, nestingExceedsErr
-		}
 		n, err := dec.DecodeMapLen()
 		if err != nil {
 			return nil, err
-		}
-		matched := n < 0 || n > r.Len()/2
-		if matched {
-			return nil, io.ErrUnexpectedEOF
 		}
 		values := make(jsonObject, n)
 		for i := range values {
@@ -367,7 +353,7 @@ func decodeJSONValue(dec *wire.Decoder, r *bytes.Reader, depth int) (any, error)
 				return nil, err
 			}
 			values[i].name = key
-			values[i].value, err = decodeJSONValue(dec, r, depth+1)
+			values[i].value, err = decodeJSONValue(dec)
 			if err != nil {
 				return nil, err
 			}

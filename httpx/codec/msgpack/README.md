@@ -155,19 +155,24 @@ Encoding and decoding materialize a JSON document and intermediate values.
 They buffer complete representations and are not streaming operations.
 `NativeCodec` calls `native.Marshal` and `native.Unmarshal`, which use the native
 library and support its tags, binary/time values and custom extensions without
-JSON transcoding. `native.Unmarshal` hands the library one value header at a time
-and refuses two kinds of document before the library acts on them:
+JSON transcoding.
 
-- Arrays and maps nested deeper than 10,000 levels, the default codec's bound.
-  The library recurses on nesting, and a Go stack overflow ends the process.
+Both decoders read the document one value header at a time and refuse two
+kinds of document before acting on them:
+
+- Arrays and maps nested deeper than 10,000 levels. The decoders recurse on
+  nesting, and a Go stack overflow ends the process.
 - An array, map, string, binary value or extension longer than the rest of the
   document. The lengths of nested arrays and maps count together, each value
-  as at least one byte. The library allocates what a length claims, and for a
-  map it also writes to that memory: five bytes claiming 5 million entries
-  took 350 MB of real memory. A body size limit does not help against that.
+  as at least one byte. A decoder that believed the lengths would allocate
+  what they claim: five bytes claiming 5 million map entries take the native
+  library 350 MB, and a 15 KB chain of nested arrays, each claiming the rest
+  of the document, adds up to 371 MB. A body size limit does not help against
+  that.
 
-Every other document decodes as `msgpack.Unmarshal` decodes it, to the same
-values and errors, so `native.Unmarshal` can replace it. Bytes after the first
+Apart from these refusals, `native.Unmarshal` decodes every document as
+`msgpack.Unmarshal` decodes it, to the same values and errors, so it can
+replace it. Bytes after the first
 value are ignored, as they are there. Where `msgpack.Unmarshal` panics,
 `native.Unmarshal` returns an error. A refusal can leave the target partly filled,
 as any decoding error of the library does.
@@ -204,7 +209,8 @@ unsupported values, inspect the representation under the application's
 privacy policy. For `ErrResponseTooLarge`, deliberately change the typed
 helper's bound or use a streaming protocol.
 
-`NativeCodec` and `native.Unmarshal` name the value they refused and its byte offset:
+Both codecs name the value they refused and its byte offset; `Codec` puts
+`msgpack JSON document: ` in front:
 
 - `msgpack: map of length 5000000 at byte 0: at least 10000000 more bytes are
   due and 0 remain: unexpected EOF`: the body was cut short, isn't
@@ -216,8 +222,9 @@ helper's bound or use a streaming protocol.
   without end, or the body is hostile. Check the sender for a structure that
   contains itself.
 - `msgpack: the decoder panicked decoding into *api.Event: reflect: call of
-  reflect.Value.IsNil on struct Value`: the body holds a nil for a `time.Time`
-  field, on which the library panics. Have the sender leave the field out, or
+  reflect.Value.IsNil on struct Value` (`NativeCodec` and `native.Unmarshal`
+  only): the body holds a nil for a `time.Time` field, on which the library
+  panics. Have the sender leave the field out, or
   receive a `*time.Time`. Any other value after the type comes from a bug in the
   library or in a type's own decode method: the error names the target, so
   decode the same body into it in a test to get the stack trace.
@@ -231,9 +238,16 @@ decode error; see [body ownership](../../docs/requests.md#optional-typed-calls).
 The default follows JSON's field visibility and custom marshaler contract.
 `NativeCodec` does **not** enforce `json:"-"`: a native peer must use appropriate
 `msgpack` tags and its own exposure policy. Choose the model explicitly before
-sharing API structs with a native protocol. Apply response-size limits before
-decoding untrusted bodies; direct codec calls and `native.Unmarshal` impose no
-separate byte limit.
+sharing API structs with a native protocol.
+
+Both codecs refuse lengths beyond the document and nesting beyond 10,000
+levels, so the memory a body takes grows linearly with its size and a size
+limit bounds it. Apply one before decoding untrusted bodies: typed helpers
+use `httpx.WithMaxResponseBytes`, while direct codec calls and
+`native.Unmarshal` decode whatever slice they are given. How much memory per
+byte depends on the target. Into `any` or maps, valid bodies measured up to
+about 250 bytes of heap per body byte with `Codec`, which builds a JSON
+document and lets `encoding/json` decode it, and about 170 with `NativeCodec`.
 
 The bounds of `NativeCodec` and `native.Unmarshal` cover what the library decodes.
 They do not cover:
@@ -258,8 +272,9 @@ They do not cover:
 |---|---|
 | `msgpack.go` | `Codec`, `NativeCodec` and default registration |
 | `jsonmodel.go` | JSON-model transcoding and wire validation |
-| `native/native.go` | `Marshal` and `Unmarshal`, with the nesting and length bounds |
-| `internal/limit/limit.go` | The nesting bound `jsonmodel.go` and `native` share |
+| `native/native.go` | `Marshal`, and `Unmarshal` through the bounded reader with panics recovered |
+| `internal/limit/limit.go` | The nesting bound both codecs share |
+| `internal/limit/reader.go` | The reader both decoders read through: nesting and length bounds |
 
 ## References
 
