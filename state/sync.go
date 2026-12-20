@@ -7,7 +7,8 @@ import (
 	"os"
 )
 
-// SyncRoot durably records directory-entry changes; the caller retains the directory handle.
+// SyncRoot syncs root's directory, making its entry changes durable. It does
+// not close root.
 func SyncRoot(ctx context.Context, root *os.Root) (err error) {
 	if root == nil {
 		err = errors.New("directory sync requires a root handle")

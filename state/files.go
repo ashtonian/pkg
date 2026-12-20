@@ -1,4 +1,12 @@
-// Package state owns bounded, durable local operator state.
+// Package state keeps small local state files safe to read and write from
+// cooperating processes: bounded reads, atomic private writes, creation that
+// refuses an existing entry, access through an [os.Root] that a renamed
+// directory cannot redirect, a lock file, and a SHA-256 digest of a JSON
+// document's content.
+//
+// Writes stage a mode-0600 temporary file, sync it, publish it by rename or
+// by an exclusive link, then sync the directory. An error after publication
+// leaves the new document in place, so read it before acting on the error.
 package state
 
 import (
@@ -13,13 +21,15 @@ import (
 	"path/filepath"
 )
 
-// ReadJSON reads one bounded state document. Missing files retain os.ErrNotExist.
+// ReadJSON decodes the JSON document in file, at most maxBytes long, into
+// target, following symlinks. A missing file's error matches os.ErrNotExist.
 func ReadJSON(ctx context.Context, file string, maxBytes int64, target any) error {
 	err := readJSON(ctx, file, maxBytes, target, false)
 	return err
 }
 
-// ReadJSONStrict also rejects fields outside the owning versioned schema.
+// ReadJSONStrict is ReadJSON that also refuses fields target does not have
+// and anything after the document.
 func ReadJSONStrict(ctx context.Context, file string, maxBytes int64, target any) error {
 	err := readJSON(ctx, file, maxBytes, target, true)
 	return err
@@ -62,14 +72,17 @@ func decodeDocument(ctx context.Context, data []byte, target any, strict bool) e
 	return nil
 }
 
-// WriteJSON replaces a state document atomically with owner-only permissions and fsync.
-// A directory-sync failure after rename means the new value exists but durability is uncertain.
+// WriteJSON replaces file atomically with value as indented JSON, mode 0600,
+// creating missing parent directories with mode 0700. A symlink at file is
+// replaced by the document, not written through. It has no size bound: use
+// WriteJSONBounded for values sized from outside input.
 func WriteJSON(ctx context.Context, file string, value any) error {
 	err := writeJSON(ctx, file, value, 0)
 	return err
 }
 
-// WriteJSONBounded rejects an unreadable-size replacement before creating files or directories.
+// WriteJSONBounded is WriteJSON that refuses, before creating anything, a
+// document larger than maxBytes, which must be 1 byte to 128 MiB.
 func WriteJSONBounded(ctx context.Context, file string, maxBytes int64, value any) error {
 	if maxBytes <= 0 || maxBytes > 128<<20 {
 		err := errors.New("state write bound must be between 1 byte and 128 MiB")
@@ -83,7 +96,8 @@ func writeJSON(ctx context.Context, file string, value any, maxBytes int64) (err
 	return err
 }
 
-// CreateJSONBounded atomically creates private state without replacing an existing run or symlink.
+// CreateJSONBounded is WriteJSONBounded that creates file only if no entry,
+// symlinks included, has its name; otherwise its error matches fs.ErrExist.
 func CreateJSONBounded(ctx context.Context, file string, maxBytes int64, value any) error {
 	if maxBytes <= 0 || maxBytes > 128<<20 {
 		err := errors.New("state write bound must be between 1 byte and 128 MiB")
@@ -143,7 +157,8 @@ func stateName(name string) bool {
 	return ok
 }
 
-// ReadJSONStrictAt reads one regular, non-symlink state file beneath a caller-owned directory handle.
+// ReadJSONStrictAt is ReadJSONStrict for the leaf name in root. It refuses
+// a symlink.
 func ReadJSONStrictAt(ctx context.Context, root *os.Root, name string, maxBytes int64, target any) error {
 	data, err := ReadFileAt(ctx, root, name, maxBytes)
 	if err != nil {
@@ -153,13 +168,15 @@ func ReadJSONStrictAt(ctx context.Context, root *os.Root, name string, maxBytes 
 	return err
 }
 
-// WriteJSONAt atomically replaces private bounded state within a caller-owned directory handle.
+// WriteJSONAt replaces the leaf name in root atomically with value as
+// indented JSON, mode 0600, at most maxBytes long.
 func WriteJSONAt(ctx context.Context, root *os.Root, name string, maxBytes int64, value any) error {
 	err := writeAt(ctx, root, name, maxBytes, value, true)
 	return err
 }
 
-// WriteBytesAt atomically replaces one bounded private file without reformatting its content.
+// WriteBytesAt replaces the leaf name in root atomically with a copy of data,
+// mode 0600, at most maxBytes long.
 func WriteBytesAt(ctx context.Context, root *os.Root, name string, maxBytes int64, data []byte) error {
 	if root == nil || !stateName(name) || maxBytes <= 0 || maxBytes > 128<<20 || int64(len(data)) > maxBytes {
 		err := errors.New("rooted byte write requires a directory, leaf name and bounded content")
@@ -173,7 +190,8 @@ func WriteBytesAt(ctx context.Context, root *os.Root, name string, maxBytes int6
 	return err
 }
 
-// CreateJSONAt atomically creates private bounded state without replacing any existing directory entry.
+// CreateJSONAt is WriteJSONAt that creates name only if no entry has it;
+// otherwise its error matches fs.ErrExist.
 func CreateJSONAt(ctx context.Context, root *os.Root, name string, maxBytes int64, value any) error {
 	err := writeAt(ctx, root, name, maxBytes, value, false)
 	return err
@@ -261,7 +279,8 @@ func commitAt(ctx context.Context, root *os.Root, name string, data []byte, repl
 	return err
 }
 
-// CreateBytesAt commits bounded byte-exact output without replacing any existing entry.
+// CreateBytesAt is WriteBytesAt that creates name only if no entry has it;
+// otherwise its error matches fs.ErrExist.
 func CreateBytesAt(ctx context.Context, root *os.Root, name string, maxBytes int64, data []byte) error {
 	if root == nil || !stateName(name) || maxBytes < 1 || maxBytes > 128<<20 || int64(len(data)) > maxBytes {
 		err := errors.New("byte creation requires a rooted bounded payload")

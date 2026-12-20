@@ -8,7 +8,9 @@ import (
 	"os"
 )
 
-// ReadFile follows managed symlinks to a bounded regular file and returns its exact bytes.
+// ReadFile returns the exact bytes of the regular file at path, at most
+// maximum long, following symlinks. It refuses a FIFO, device or directory
+// without blocking. A missing file's error matches os.ErrNotExist.
 func ReadFile(ctx context.Context, path string, maximum int64) (data []byte, err error) {
 	ctxErr := ctx.Err()
 	if ctxErr != nil {
@@ -35,7 +37,7 @@ func ReadFile(ctx context.Context, path string, maximum int64) (data []byte, err
 	return data, err
 }
 
-// ReadFileAt reads bounded bytes from one regular, non-symlink leaf beneath a caller-owned directory handle.
+// ReadFileAt is ReadFile for the leaf name in root. It refuses a symlink.
 func ReadFileAt(ctx context.Context, root *os.Root, name string, maximum int64) ([]byte, error) {
 	err := ctx.Err()
 	if err != nil {

@@ -1,10 +1,32 @@
 # github.com/ashtonian/pkg/state
 
-`state` stores durable local controller documents and coordinates cooperating processes through a trusted shared directory. It distinguishes exclusive creation from replacement and provides rooted leaf operations, private files, directory sync and canonical JSON identities. Business admission, native outcomes and distributed ownership remain with callers.
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/state.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/state)
+
+`state` keeps small local state files safe to read and write from cooperating
+processes. It is for tools and controllers that record receipts, progress or
+settings on disk and must not leave a torn file, read an unbounded one, or let
+two runs both think they went first.
+
+- **Atomic, private writes:** a mode-0600 temporary file, synced, then renamed
+  into place and the directory synced.
+- **Create once:** creation refuses an existing entry, and says so with
+  `fs.ErrExist`.
+- **Bounded reads:** every read has a byte limit and refuses FIFOs and devices
+  without blocking.
+- **Directory handles:** the `...At` functions work through an `os.Root`, so
+  renaming or replacing the directory's path cannot redirect them.
+- **Lock file:** one holder at a time across processes on a host.
+- **Content digest:** a SHA-256 of a JSON document that ignores key order and
+  whitespace.
+
+Requires Go 1.27 or later. The lock needs Linux or macOS; everything else is
+portable. The module is pre-1.0: a minor version may change its API.
+
+```bash
+go get github.com/ashtonian/pkg/state
+```
 
 ## Quick start
-
-Requires Go 1.27 or later.
 
 ```go
 package main
@@ -21,12 +43,14 @@ import (
 func main() {
     directory, err := os.MkdirTemp("", "state-example-")
     if err != nil { panic(err) }
-    defer func() { if err := os.RemoveAll(directory); err != nil { panic(err) } }()
+    defer os.RemoveAll(directory)
     file := filepath.Join(directory, "receipt.json")
     ctx := context.Background()
-    if err := state.CreateJSONBounded(ctx, file, 1024, map[string]string{"phase":"prepared"}); err != nil { panic(err) }
+    err = state.CreateJSONBounded(ctx, file, 1024, map[string]string{"phase": "prepared"})
+    if err != nil { panic(err) }
     var receipt map[string]string
-    if err := state.ReadJSONStrict(ctx, file, 1024, &receipt); err != nil { panic(err) }
+    err = state.ReadJSONStrict(ctx, file, 1024, &receipt)
+    if err != nil { panic(err) }
     fmt.Println(receipt["phase"])
 }
 ```
@@ -35,56 +59,192 @@ func main() {
 prepared
 ```
 
-## Configuration
+## Features
 
-| Input | Type | Default | Contract |
-|---|---|---|---|
-| `ctx` | context.Context | required | Cancellation/deadline for each operation |
-| `file` | string | required | Path-based document; trusted parent directories |
-| `root` | *os.Root | required for rooted APIs | Caller-owned directory handle |
-| `name` | string | required for rooted APIs | One leaf filename, never traversal |
-| `maxBytes` | int64 | required for bounded APIs | 1 byte through 128 MiB |
-| `value` / `data` | any / []byte | required for writes | Complete caller-owned JSON value or byte-exact artifact |
+### Write through a directory handle
 
-`WriteJSON` is the unbounded convenience writer for trusted caller-owned values; use `WriteJSONBounded` for externally sized data. There are no environment variables, global settings or runtime dependencies.
+Open the directory once as an `os.Root` and pass leaf names. A write replaces
+the document atomically; a strict read refuses unknown fields and symlinks.
 
-## API and external dependencies
+```go
+ctx := context.Background()
+err = state.WriteJSONAt(ctx, root, "receipt.json", 1<<20, receipt{Phase: "prepared"})
+if err != nil {
+	panic(err)
+}
+err = state.WriteJSONAt(ctx, root, "receipt.json", 1<<20, receipt{Phase: "applied"})
+if err != nil {
+	panic(err)
+}
+var got receipt
+err = state.ReadJSONStrictAt(ctx, root, "receipt.json", 1<<20, &got)
+if err != nil {
+	panic(err)
+}
+```
 
-`ReadFile(ctx, path, maxBytes)` reads exact bounded regular-file bytes and follows managed symlinks. It rejects special files before opening, checks the opened identity, and reads with cancellation checks between chunks. Linux/macOS nonblocking open also prevents a swapped FIFO from blocking the caller. `ReadJSON` shares that input boundary and reads one bounded JSON value; `ReadJSONStrict` also rejects unknown schema fields. Reads return decoding errors and callers must reject the result on failure. `WriteJSON` and `WriteJSONBounded` atomically replace a path. `CreateJSONBounded` refuses existing files and symlinks. The path-based writers create missing parents with mode 0700 and retain existing parent permissions.
+The path-based functions (`ReadJSON`, `WriteJSON`, `CreateJSONBounded`)
+do the same from a path, follow symlinks when reading, and create missing
+parent directories with mode 0700 when writing. A write replaces a symlink at
+the path with the document; it does not write through it. Open nested
+directories with `root.OpenRoot`.
 
-`ReadFileAt(ctx, root, name, maxBytes)` reads byte-exact bounded raw input through a caller-owned directory handle and one leaf. It rejects nonregular/symlink entries before opening, uses a nonblocking open on Linux/macOS, checks the opened file identity and shares the same byte/cancellation loop as managed path reads. A renamed/replaced directory path cannot redirect the handle. Open nested directories with `root.OpenRoot` and close those handles after use. `ReadJSONStrictAt` shares this raw boundary before strict schema decoding. `WriteJSONAt` and `CreateJSONAt` keep the same rooted leaf contract. `WriteBytesAt` and `CreateBytesAt` preserve exact bytes, clone their input and share replacement/exclusive-create semantics. `SyncRoot` commits directory-entry durability without closing the caller's root.
+### Create once
 
-`LockFile(ctx, root, name)` returns a nonblocking process-lifetime lock released by closing its file. Linux/macOS support is explicit; other platforms reject locking. All cooperating controllers must use the same trusted directory and lock identity.
+`Create...` publishes the document only if no entry has its name, symlinks
+included, so exactly one of several racing processes succeeds:
 
-`JSONDigest(data)` hashes one UTF-8 JSON document after object-order/spacing normalization, retaining exact numeric tokens. It distinguishes integers beyond float64 precision. It is not an RFC 8785 canonicalizer or semantic numeric equality. `ValidSHA256` validates canonical lowercase hexadecimal identities.
+```go
+for _, phase := range []string{"first", "second"} {
+	err = state.CreateJSONAt(ctx, root, "run.json", 1<<20, receipt{Phase: phase})
+	switch {
+	case errors.Is(err, fs.ErrExist):
+		fmt.Println(phase, "found an existing run")
+	case err != nil:
+		panic(err)
+	default:
+		fmt.Println(phase, "created the run")
+	}
+}
+```
 
-Runtime uses only the standard library. Testify is a test dependency. The filesystem must support same-directory hard links, rename and directory fsync.
+### Hold a lock
 
-## Build and test
+`LockFile` takes a non-blocking exclusive lock on a file under the root.
+Another holder makes it fail with `ErrLocked`:
 
-Rooted raw-input regressions cover directory replacement, exact/overflow bytes, empty/missing files, cancellation, malformed JSON, invalid leaf names, link/FIFO rejection and an opened-identity mismatch. They retain caller-owned roots and preserve managed path symlink semantics.
+```go
+ctx := context.Background()
+lock, err := state.LockFile(ctx, root, "controller.lock")
+if err != nil {
+	panic(err)
+}
+defer lock.Close()
 
-`GOWORK=off go test -tags=unit,integration -race -count=1 ./...` covers real files, private modes, cancellation, oversized/invalid state, exclusive creation, rooted traversal, byte identity, lock contention and numeric digest identity. `make native-release-check` checks fresh module archives and executes the quick start.
+_, err = state.LockFile(ctx, root, "controller.lock")
+fmt.Println(errors.Is(err, state.ErrLocked))
+```
+
+The lock lasts until the returned file is closed or the process exits. Keep
+the file referenced for as long as you need the lock: if it becomes
+unreachable, the garbage collector closes it and releases the lock. The lock
+file is created with mode 0600, and a symlink in its place is refused.
+
+### Digest a document
+
+`JSONDigest` hashes a JSON document's content: key order and whitespace do not
+change it, and a document with a duplicate member name has none.
+
+```go
+compact, err := state.JSONDigest([]byte(`{"phase":"applied","size":9007199254740993}`))
+if err != nil {
+	panic(err)
+}
+indented, err := state.JSONDigest([]byte("{\n  \"size\": 9007199254740993,\n  \"phase\": \"applied\"\n}\n"))
+if err != nil {
+	panic(err)
+}
+fmt.Println(compact == indented, state.ValidSHA256(compact))
+_, err = state.JSONDigest([]byte(`{"phase":"applied","phase":"prepared"}`))
+fmt.Println(err != nil)
+```
+
+The digest is the lowercase hex SHA-256 of a normal form: members sorted by
+name, no insignificant whitespace, strings re-escaped as `encoding/json`
+writes them (`"\u00e9"` and `"é"` are one string; `<`, `>` and `&` are
+escaped), and numbers kept exactly as written, so `1` and `1.0` differ and
+integers beyond float64 precision stay distinct. The document must be I-JSON
+(RFC 7493): duplicate names, invalid UTF-8 and unpaired surrogate escapes are
+refused. It is not an RFC 8785 canonical form, so another implementation's
+digest of the same document can differ. `ValidSHA256` checks a digest's
+format.
+
+### Errors
+
+| The error matches | When |
+|---|---|
+| `fs.ErrExist` | `CreateJSONBounded`, `CreateJSONAt` or `CreateBytesAt` found an entry with the name |
+| `os.ErrNotExist` | A read found no file |
+| `ErrLocked` | `LockFile` found the lock held |
+| `context.Canceled`, `context.DeadlineExceeded` | The context ended before or during the operation |
+
+Size, name and format failures have their own messages. A read that fails
+returns nothing to use: discard `target`.
+
+## Documentation
+
+| Task | Where |
+|---|---|
+| Every exported identifier, with examples | [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/state) |
+
+## Limits
+
+The module has no configuration, environment variables or global state. Each
+call takes its own bounds:
+
+| Parameter | Accepted |
+|---|---|
+| `maxBytes` | 1 byte to 128 MiB, the most a read accepts or a bounded write produces |
+| `name` (`...At` functions) | One leaf name: no separator, `.` or `..` |
+| `file` (path functions) | A path ending in a file name |
+
+`WriteJSON` alone has no bound; use `WriteJSONBounded` for values sized from
+outside input.
 
 ## Operations
 
-Writes stage mode-0600 files, sync their content, publish by exclusive link or replacement rename, then sync the directory. A sync error after publication means the entry may exist with uncertain durability; inspect the document before deciding what to do next. Never retry a native side effect merely because its receipt write failed. A killed process can leave a private `.ops-state-*` temporary file; confirm no controller owns the directory before removing abandoned files.
+The package has no goroutines, logs or metrics. Each call checks its context
+between steps.
 
-The package creates no scheduler, service, telemetry endpoint or background goroutine. Callers close root and lock handles after their owned operation and retain application-specific active markers until reconciliation completes.
+- **An error after publication:** syncing the directory, or removing the
+  temporary file after an exclusive link, can fail after the document is in
+  place. Read the document before deciding what to do; a retried `Create...`
+  fails with `fs.ErrExist`. Never repeat an external side effect only because
+  its receipt write failed.
+- **Leftover `.ops-state-*` files:** a process killed mid-write leaves its
+  mode-0600 temporary file. Remove them once no process is writing to the
+  directory.
+- **`ErrLocked`:** another process holds the lock; find it with
+  `lsof <dir>/<name>`.
+
+The filesystem must support rename, hard links and directory sync in one
+directory.
 
 ## Security
 
-Use private, trusted directories; this is not a sandbox against a peer who can rewrite those directories. File locks coordinate shared local storage, not independent hosts or copies of a receipt. Credentials and payload authorization belong to consumers. The package does not log contents. Rooted document reads deliberately differ from managed Secret symlink readers.
+- Use private, trusted directories: the package is not a sandbox against a
+  user who can rewrite them.
+- The `...At` functions refuse symlinked leaves and cannot be redirected by a
+  swapped directory path; the path functions follow symlinks when reading.
+- A lock coordinates processes on one host's filesystem, not across hosts.
+- Contents are never logged.
+
+## Dependencies
+
+The Go standard library only. Tests use Testify.
+
+## Build and test
+
+```bash
+make test-native-unit test-native-integration
+```
+
+[CONTRIBUTING.md](../CONTRIBUTING.md) covers the release check and the rest
+of the development loop.
 
 ## Code map
 
 | File | Responsibility |
 |---|---|
-| `input.go`, `open_*.go` | Bounded regular-file input and platform open flags |
-| `files.go` | Bounded JSON/byte reads, exclusive creation and replacement |
-| `sync.go` | Directory durability |
-| `digest.go` | Exact numeric-token JSON identities |
-| `lock*.go` | Local lifetime ownership and platform support |
-| Tagged tests | Filesystem, ownership and digest workflows |
+| `files.go` | JSON and byte reads and writes, exclusive creation, atomic publication |
+| `input.go`, `open_*.go` | Bounded regular-file reads and the non-blocking open flag |
+| `sync.go` | `SyncRoot`, directory durability |
+| `lock.go`, `lock_*.go` | `LockFile`, `ErrLocked` and platform support |
+| `digest.go` | `JSONDigest` and `ValidSHA256` |
+| `example_test.go`, `example_unix_test.go` | The examples on pkg.go.dev and in this README |
+| `readme_test.go` | Checks each README Go block after the quick start is an excerpt of an example |
+| `*_integration_test.go`, `digest_test.go` | Real files, modes, races, cancellation, locks and digests |
 
-[MIT license](LICENSE).
+## License
+
+[MIT](LICENSE).
