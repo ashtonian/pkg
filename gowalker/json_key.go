@@ -106,12 +106,14 @@ func implementsText(t, iface reflect.Type) bool {
 }
 
 // JSONKey reads name, a member name as a decoder reads it, into a key of a
-// map whose key type is s's type, as encoding/json reads one (Go 1.27's, on
-// encoding/json/v2: see the JSON map keys section of docs/api.md), and
-// returns the key and its canonical text: the member name encoding/json
-// writes for that key. ok is false when encoding/json reads no key from
-// name or writes no name for the key it reads: for a type it refuses
-// ([Shape.CheckJSONKey]), or a name such as "x" or "300" for an int8 key.
+// map whose key type is s's type, as encoding/json reads one, and returns the
+// key and its canonical text: the member name encoding/json writes for that
+// key. The reference is Go 1.27's encoding/json, built on encoding/json/v2;
+// the rules per key type are tabled at
+// https://github.com/ashtonian/pkg/blob/main/gowalker/docs/api.md#json-map-keys.
+// ok is false when encoding/json reads no key from name or writes no name
+// for the key it reads: for a type it refuses ([Shape.CheckJSONKey]), or a
+// name such as "x" or "300" for an int8 key.
 //
 // A string kind is its own text; a name that still holds invalid UTF-8 is
 // read as decoding replaces it, each invalid byte with U+FFFD. An integer
