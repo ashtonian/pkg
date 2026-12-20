@@ -1,4 +1,7 @@
-// Package process supervises bounded one-shot operator subprocesses.
+// Package process runs one command at a time with a deadline, a size cap on
+// each captured stream, and cleanup of every process the command starts, on
+// Linux and macOS. A [Supervisor] is immutable after [New] and safe for
+// concurrent use; each [Supervisor.Run] owns its command's process group.
 package process
 
 import (
@@ -18,18 +21,30 @@ var ErrOutputLimit = errors.New("subprocess output exceeds capture limit")
 // ErrUnsupportedPlatform indicates process-group supervision is unavailable.
 var ErrUnsupportedPlatform = errors.New("subprocess supervision requires Linux or macOS")
 
-// Command declares a one-shot process. Caller-owned ExtraFiles are not closed by Run.
+// Command declares one process to run. It runs no shell: Name and Args are
+// the executable and its arguments as given.
 type Command struct {
-	Name       string
-	Args       []string
-	Input      []byte
-	Dir        string
-	Env        []string
+	// Name is the executable, looked up in PATH when it has no separator.
+	Name string
+	// Args are the arguments after Name.
+	Args []string
+	// Input is the command's whole standard input.
+	Input []byte
+	// Dir is the working directory; empty inherits the caller's.
+	Dir string
+	// Env is the whole environment; nil inherits the caller's, and an empty
+	// slice passes none.
+	Env []string
+	// ExtraFiles are inherited as descriptors 3 and up. The caller owns and
+	// closes them; Run does not.
 	ExtraFiles []*os.File
 }
 
-// Result includes bounded output and the process identity; outputs are never logged automatically.
+// Result holds the command's captured output, each stream cut at the
+// supervisor's limit. Run fills it on failure too. Output is never logged.
 type Result struct {
+	// PID is the process ID the command ran as. It has been reaped when Run
+	// returns, so the system may already have reused it.
 	PID            int
 	Stdout, Stderr []byte
 }
@@ -43,19 +58,24 @@ type Supervisor struct {
 // Option changes a supervisor's validated execution policy.
 type Option func(*Supervisor)
 
-// WithTimeout sets the total command deadline.
+// WithTimeout sets the deadline for the command. When it passes, Run sends
+// SIGTERM to the process group and waits up to the grace period before
+// killing it, so Run can return as late as timeout plus grace.
 func WithTimeout(timeout time.Duration) Option {
 	option := func(s *Supervisor) { s.timeout = timeout }
 	return option
 }
 
-// WithGrace bounds TERM cleanup before killing the owned process group.
+// WithGrace bounds how long Run waits after SIGTERM before SIGKILL, and how
+// long it waits for the command's pipes to close after the command exits.
 func WithGrace(grace time.Duration) Option {
 	option := func(s *Supervisor) { s.grace = grace }
 	return option
 }
 
-// WithMaxOutputBytes bounds each captured output stream.
+// WithMaxOutputBytes caps stdout and stderr, each on its own, at most 64 MiB.
+// A stream that exceeds it stops the command, as a cancellation would, and
+// Run's error matches [ErrOutputLimit].
 func WithMaxOutputBytes(limit int) Option {
 	option := func(s *Supervisor) { s.maxBytes = limit }
 	return option
@@ -74,8 +94,19 @@ func New(options ...Option) (*Supervisor, error) {
 	return s, nil
 }
 
-// Run returns after waiting for the parent, closing its pipes and killing remaining group members.
-// Commands must not detach from their process group; remote actions require separate reconciliation.
+// Run starts command in a new process group, waits for it, then kills any
+// process left in the group. Its error matches:
+//   - *exec.ExitError when the command exits nonzero or by a signal;
+//   - ctx's error when ctx is done, and context.DeadlineExceeded when the
+//     supervisor's timeout passes;
+//   - [ErrOutputLimit] when a stream exceeds the cap;
+//   - exec.ErrWaitDelay when the command exits but a process it started
+//     still holds its output after the grace period;
+//   - exec.ErrNotFound, among start errors, when Name is not found;
+//   - [ErrUnsupportedPlatform] outside Linux and macOS.
+//
+// A command that leaves its process group, as a daemon does, escapes the
+// cleanup.
 func (s *Supervisor) Run(ctx context.Context, command Command) (Result, error) {
 	var result Result
 	if command.Name == "" {

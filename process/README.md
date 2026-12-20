@@ -1,10 +1,29 @@
-# process
+# github.com/ashtonian/pkg/process
 
-`process` supervises bounded one-shot native commands on Linux and macOS. It owns command deadlines, separate output limits and cleanup of the process group; callers own native effects, admission and remote reconciliation.
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/process.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/process)
+
+`process` runs a command with a deadline, a size cap on each output stream,
+and cleanup of every process the command starts. It is for Go programs that
+call CLIs, such as `op`, `git` or `kubectl`, and must not hang, buffer
+without bound or leave children behind.
+
+- **Deadline:** SIGTERM to the whole process group, then SIGKILL after a
+  grace period.
+- **Bounded output:** stdout and stderr captured separately, each cut at a
+  cap that stops the command.
+- **No leftovers:** every process left in the command's group is killed when
+  `Run` returns.
+- **No shell:** the executable and arguments run as given.
+
+Requires Go 1.27 or later, on Linux or macOS; elsewhere `Run` fails with
+`ErrUnsupportedPlatform`. The module is pre-1.0: a minor version may change
+its API.
+
+```bash
+go get github.com/ashtonian/pkg/process
+```
 
 ## Quick start
-
-Requires Go 1.27 or later.
 
 ```go
 package main
@@ -31,48 +50,147 @@ func main() {
 ready
 ```
 
+## Features
+
+### Bound a command
+
+Options set the deadline, the cleanup grace period and the cap on each
+stream. `Command` carries the executable, arguments, stdin, working directory,
+environment and inherited files.
+
+```go
+supervisor, err := process.New(
+	process.WithTimeout(10*time.Second),
+	process.WithGrace(time.Second),
+	process.WithMaxOutputBytes(64<<10),
+)
+if err != nil {
+	panic(err)
+}
+result, err := supervisor.Run(context.Background(), process.Command{
+	Name:  "sh",
+	Args:  []string{"-c", `read name; printf 'hello %s' "$name"`},
+	Input: []byte("world\n"),
+})
+if err != nil {
+	panic(err)
+}
+fmt.Println(string(result.Stdout))
+```
+
+When the deadline passes or the caller's context is done, `Run` sends SIGTERM
+to the process group, waits up to the grace period, then kills it: `Run` can
+return as late as the timeout plus the grace period. A `Supervisor` is safe
+for concurrent use.
+
+### Cap the output
+
+A stream that exceeds the cap stops the command. The error matches
+`ErrOutputLimit`, and the result keeps each stream up to the cap:
+
+```go
+supervisor, err := process.New(process.WithMaxOutputBytes(4))
+if err != nil {
+	panic(err)
+}
+result, err := supervisor.Run(context.Background(), process.Command{Name: "printf", Args: []string{"123456789"}})
+fmt.Println(errors.Is(err, process.ErrOutputLimit), string(result.Stdout))
+```
+
+### Read failures
+
+`Run` fills the result on failure too, so stderr explains a nonzero exit:
+
+```go
+result, err := supervisor.Run(context.Background(), process.Command{Name: "sh", Args: []string{"-c", "echo denied >&2; exit 3"}})
+var exit *exec.ExitError
+if errors.As(err, &exit) {
+	fmt.Printf("exit status %d: %s", exit.ExitCode(), result.Stderr)
+}
+```
+
+| The error matches | When |
+|---|---|
+| `*exec.ExitError` | The command exited nonzero or by a signal |
+| `context.Canceled` | The caller's context was cancelled |
+| `context.DeadlineExceeded` | The caller's deadline or the supervisor's timeout passed |
+| `ErrOutputLimit` | A stream exceeded the cap |
+| `exec.ErrWaitDelay` | The command exited, but a process it started still held its output after the grace period |
+| `exec.ErrNotFound` | `Name` was not found in `PATH` |
+| `ErrUnsupportedPlatform` | Not Linux or macOS |
+
+## Documentation
+
+| Task | Where |
+|---|---|
+| Every exported identifier, with examples | [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/process) |
+| Read 1Password through `op` with this supervisor | [onepassword](../onepassword/README.md) |
+
 ## Configuration
 
-| Option | Type | Default | Contract |
+| Option | Type | Default | Description |
 |---|---|---|---|
-| `WithTimeout` | duration | `30s` | Positive whole-command deadline |
-| `WithGrace` | duration | `2s` | Positive TERM/pipe cleanup interval before group kill |
-| `WithMaxOutputBytes` | int | `1048576` | Positive independent stdout/stderr cap through 64 MiB |
+| `WithTimeout` | `time.Duration` | `30s` | Deadline for each `Run`; positive |
+| `WithGrace` | `time.Duration` | `2s` | Wait after SIGTERM before SIGKILL, and for the pipes to close after exit; positive |
+| `WithMaxOutputBytes` | int | `1048576` | Cap on stdout and on stderr, each on its own; 1 byte to 64 MiB |
 
-| Command field | Type | Default | Contract |
+`New` refuses values outside those ranges.
+
+| `Command` field | Type | Default | Description |
 |---|---|---|---|
-| `Name` | string | required | Native executable; no implicit shell |
-| `Args` | []string | nil | Exact native arguments |
-| `Input` | []byte | nil | Owned stdin content |
-| `Dir` | string | inherited | Native working directory |
-| `Env` | []string | inherited when nil | Complete native environment when supplied |
-| `ExtraFiles` | []*os.File | nil | Caller-owned inherited file descriptors; caller closes them |
-
-## API and external dependencies
-
-`New(options...)` validates execution policy. `Supervisor.Run(ctx, Command)` waits for the direct process, bounds pipe cleanup, kills remaining members of its process group and returns `Result{PID, Stdout, Stderr}`. Errors retain native `*exec.ExitError`, context cancellation/deadlines and `ErrOutputLimit`. `ErrUnsupportedPlatform` rejects execution where group supervision is unavailable. Runtime uses only the standard library plus the selected executable. Tests require standard Linux/macOS process tools; Testify is a test dependency.
-
-## Build and test
-
-`GOWORK=off go test -tags=unit,integration -race -count=1 ./...` exercises real child processes, descendant cleanup, inherited descriptors, output overflow and nonzero exits. Repository targets `make test-native-unit`, `make test-native-integration` and `make native-release-check` cover both native modules and fresh archive consumers.
+| `Name` | string | required | The executable, looked up in `PATH` when it has no separator |
+| `Args` | `[]string` | nil | Arguments after `Name` |
+| `Input` | `[]byte` | nil | The whole standard input |
+| `Dir` | string | inherited | Working directory |
+| `Env` | `[]string` | inherited when nil | The whole environment; an empty slice passes none |
+| `ExtraFiles` | `[]*os.File` | nil | Inherited as descriptors 3 and up; the caller closes them |
 
 ## Operations
 
-Pass the application lifecycle context into each call; the supervisor creates no background service. A timeout or output overflow can occur after a native side effect. Retain its admission evidence and reconcile that effect instead of automatically retrying it. Inspect error identities and bounded output; the package has no automatic logs, metrics or retry loop.
+The package starts no goroutine that outlives `Run`, and has no logs, metrics
+or retries. Pass the caller's context to each `Run`.
 
-Commands must remain in their owned process group. Detached processes and remote work are outside this ownership boundary and need an appropriate native lifecycle protocol.
+- **A timeout or output overflow can come after the command acted.** Check
+  what it did before running it again; never retry a side effect blindly.
+- **`exec.ErrWaitDelay`:** the command started a background process that kept
+  its stdout or stderr open. `Run` killed it; make the command wait for its
+  children, or close their output.
+- **A process outlives `Run`:** it left the process group, as a daemon does
+  with `setsid`. Cleanup covers only the group.
 
 ## Security
 
-Arguments and output may contain credentials. The package never logs streams automatically, but callers must sanitize errors and output before publishing them. Use executable/argument vectors and avoid shells for untrusted data. Local process cleanup is not authorization or a distributed execution fence.
+- Arguments, input and output can hold credentials. The package never logs
+  them; sanitise errors and output before you publish them.
+- Pass untrusted values as arguments, never through `sh -c`.
+- Killing a process group is local cleanup, not authorization or a fence
+  across hosts.
+
+## Dependencies
+
+The Go standard library at runtime, and the executable you run. Tests use
+Testify and standard Linux and macOS tools (`sh`, `printf`, `sleep`, `ps`).
+
+## Build and test
+
+```bash
+make test-native-unit test-native-integration
+```
+
+[CONTRIBUTING.md](../CONTRIBUTING.md) covers the release check and the rest
+of the development loop.
 
 ## Code map
 
 | File | Responsibility |
 |---|---|
-| `run.go` | Validated policy, native execution and bounded stream capture |
-| `group_unix.go` | Linux/macOS group creation, TERM and KILL cleanup |
-| `group_other.go` | Fail-closed unsupported-platform boundary |
-| `run_integration_test.go` | Native process lifecycle regressions |
+| `run.go` | `Supervisor`, options, `Run` and bounded capture |
+| `group_unix.go` | Linux and macOS process groups: SIGTERM on cancel, SIGKILL after `Run` |
+| `group_other.go` | `ErrUnsupportedPlatform` elsewhere |
+| `example_test.go` | The examples on pkg.go.dev and in this README |
+| `readme_test.go` | Checks each README Go block after the quick start is an excerpt of an example |
+| `run_integration_test.go` | Real processes: cancellation, descendants, overflow, exit status and error identities |
 
-[MIT license](LICENSE).
+## License
+
+[MIT](LICENSE).

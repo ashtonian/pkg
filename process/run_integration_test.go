@@ -112,3 +112,16 @@ func TestOutputLimitStopsACommandWaitingForDescendants(t *testing.T) {
 	require.NotErrorIs(t, err, context.Canceled, "the supervisor's own stop is not the caller's cancellation")
 	require.NotErrorIs(t, err, context.DeadlineExceeded, "capture failure must stop owned work before the outer execution deadline")
 }
+
+// The identities Run's godoc lists for a command that cannot start and for
+// one that exits while a process it started holds its output.
+func TestStartAndLingeringOutputIdentities(t *testing.T) {
+	supervisor, err := New(WithTimeout(10*time.Second), WithGrace(50*time.Millisecond))
+	require.NoError(t, err)
+	_, err = supervisor.Run(t.Context(), Command{Name: "process-test-no-such-command"})
+	require.ErrorIs(t, err, exec.ErrNotFound)
+	result, err := supervisor.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", "sleep 30 & printf started"}})
+	require.ErrorIs(t, err, exec.ErrWaitDelay)
+	require.NotErrorIs(t, err, context.Canceled)
+	require.Equal(t, "started", string(result.Stdout))
+}
