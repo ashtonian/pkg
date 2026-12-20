@@ -185,3 +185,10 @@ func TestOutputLimitFailuresKeepTheirClass(t *testing.T) {
 		})
 	}
 }
+
+func TestNewRunnerRefusesAnInvalidPolicy(t *testing.T) {
+	policy := DefaultPolicy()
+	policy.MaxNativeBytes = 0
+	_, err := NewRunner(policy)
+	require.Error(t, err)
+}
