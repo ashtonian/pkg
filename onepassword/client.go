@@ -186,7 +186,7 @@ func (c *Client) List(ctx context.Context, vault string) ([]ItemMetadata, error)
 		}
 		var item ItemMetadata
 		err = decoder.Decode(&item)
-		if err != nil || !validID(item.ID) || item.Title == "" || !validID(item.Vault.ID) || seen[item.ID] || vaultID != "" && item.Vault.ID != vaultID || item.Version != nil && *item.Version < 1 {
+		if err != nil || !validID(item.ID) || !validTitle(item.Title) || !validID(item.Vault.ID) || seen[item.ID] || vaultID != "" && item.Vault.ID != vaultID || item.Version != nil && *item.Version < 1 {
 			err = errors.New("native vault metadata has malformed, duplicate or conflicting identities")
 			return nil, err
 		}
@@ -279,7 +279,7 @@ func (c *Client) Get(ctx context.Context, vault string, selected []ItemMetadata)
 	seen := map[string]bool{}
 	vaultID := ""
 	for _, item := range selected {
-		if !validID(item.ID) || !validID(item.Vault.ID) || !validLabel(item.Title) || seen[item.ID] || vaultID != "" && vaultID != item.Vault.ID || item.Version != nil && *item.Version < 1 {
+		if !validID(item.ID) || !validID(item.Vault.ID) || !validTitle(item.Title) || seen[item.ID] || vaultID != "" && vaultID != item.Vault.ID || item.Version != nil && *item.Version < 1 {
 			err := errors.New("native item selection has invalid or repeated identities")
 			return nil, err
 		}
@@ -367,6 +367,13 @@ func (c *Client) Get(ctx context.Context, vault string, selected []ItemMetadata)
 type Section struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+}
+
+// validTitle accepts any title op reports. A title never reaches op's
+// arguments; Get only compares it with the item op returns.
+func validTitle(value string) bool {
+	ok := value != ""
+	return ok
 }
 
 func validLabel(value string) bool {
