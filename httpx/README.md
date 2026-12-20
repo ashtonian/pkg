@@ -30,7 +30,7 @@ Choose the behaviors your client needs and enable their layers individually.
 | [Conditional and fresh reads](docs/caching.md) | ETag / Last-Modified revalidation, 304 reuse, `Cache-Control`, `Vary`, corrected age and bounded storage. |
 | [Cache partitioning](docs/caching.md#identity-and-authority) | Keys include the effective URL, `Authorization` and `Cookie`; configure additional headers explicitly, including API-key headers. |
 | [Stale fallback and background refresh](docs/caching.md#when-to-enable-it) | `stale-if-error` and `stale-while-revalidate` when permitted; keep useful cached reads available during upstream failures or refreshes. |
-| [Compression negotiation](docs/codecs-compression.md) | Lazy gzip/deflate decoding, optional Brotli and configurable accepted encodings; preserve encoded partial responses. Go already handles basic gzip. |
+| [Compression negotiation](docs/codecs-compression.md) | Lazy gzip/deflate decoding, optional Brotli and configurable accepted encodings; preserve encoded partial responses. Without it, clients negotiate gzip as net/http does. |
 | [Origin-bound credentials](docs/security-observability.md#origin-bound-credentials) | Add bearer, basic or API-key credentials only when the request URL and effective host match the provider's bound origin. |
 | [Automatic bearer refresh](docs/authentication.md) | Shared context-aware refresh on expiry or 401, one replay with a fresh body, and origin/Host binding. |
 | [Outbound destination policy](docs/egress.md) | Check resolved IPs at dial time, allow operator-owned trusted prefixes, and disable proxy bypass. |

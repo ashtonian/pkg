@@ -29,7 +29,10 @@ type baseConfig struct {
 //   - ResponseHeaderTimeout: 30s (no per-request bound otherwise — a server
 //     that accepts the connection but never sends headers would hang the call)
 //   - ForceAttemptHTTP2: true
-//   - DisableCompression: true (compression is handled by CompressionTransport)
+//   - DisableCompression: false: like net/http's default transport, it asks
+//     for gzip and decodes it when a request names no Accept-Encoding. A
+//     [CompressionTransport] above it chooses Accept-Encoding for every
+//     request, so this negotiation applies only to clients without one.
 //
 // Negative counts, durations or buffer sizes and a nil dialer are rejected
 // with an error wrapping [ErrInvalidConfig].
@@ -78,7 +81,6 @@ func defaultBaseConfig() *baseConfig {
 		ResponseHeaderTimeout: 30 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 		ForceAttemptHTTP2:     true,
-		DisableCompression:    true, // We handle compression ourselves
 	}}
 	return config
 }

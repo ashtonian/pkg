@@ -86,7 +86,10 @@ should remove the first call or explicitly reset its settings. An empty
 | `WithWriteBufferSize(n)` / `WithReadBufferSize(n)` | `int` | 0 (4 KiB) | Connection buffer sizes |
 
 The base transport honors `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` unless
-`WithEgressPolicy` disables proxies. It leaves decoding to `CompressionTransport`.
+`WithEgressPolicy` disables proxies. Like `http.DefaultTransport`, it asks for
+and decodes gzip when a request names no `Accept-Encoding`; with
+`WithCompression`, `CompressionTransport` names one on every request and owns
+negotiation.
 `BaseOption` is opaque: use named options or `WithTransportSettings`, including
 for arbitrary standard-library fields. `WithDialer` copies the dialer at
 construction and composes its resolver/control hook with the egress policy
@@ -96,7 +99,7 @@ regardless of option order. See [egress policy](egress.md).
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `WithEncodings(names...)` | `...string` | `WithCompressor` encodings in option order, then registered members of `br`, `gzip`, `deflate`, in that order | Advertised encoding list in this order, without quality weights; the last one wins. Selects advertisement only, never an implementation. Each name needs a registered compressor or one this transport was given; an unavailable, empty or repeated name is rejected |
+| `WithEncodings(names...)` | `...string` | `WithCompressor` encodings in option order, then registered members of `br`, `gzip`, `deflate`, in that order | Advertised encoding list in this order, without quality weights; the last one wins; an empty list sends `identity`. Selects advertisement only, never an implementation. Each name needs a registered compressor or one this transport was given; an unavailable, empty or repeated name is rejected |
 | `WithGzipLevel(level)` | `int` | `gzip.DefaultCompression` | Level for `Compress`, within [-2, 9]; this transport's gzip implementation |
 | `WithDeflateLevel(level)` | `int` | `flate.DefaultCompression` | Level for `deflate` (zlib), within [-2, 9]; this transport's deflate implementation |
 | `WithBrotliLevel(level)` | `int` | brotli default | Within [0, 11]; requires the `compress/brotli` module; this transport's brotli implementation |
