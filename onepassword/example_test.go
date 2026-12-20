@@ -2,6 +2,7 @@ package onepassword_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/ashtonian/pkg/onepassword"
@@ -27,6 +28,33 @@ func ExampleClient_List() {
 	}
 	fmt.Println(items[0].Title)
 	// Output: example
+}
+
+type overflowingRunner struct{}
+
+func (overflowingRunner) Run(context.Context, process.Command) (process.Result, error) {
+	return process.Result{}, process.ErrOutputLimit
+}
+
+// Branch on the failure classes. Any other native failure reads as an access
+// error, without op's diagnostics, which can hold secrets.
+func ExampleClient_List_errors() {
+	client, err := onepassword.New(onepassword.WithRunner(overflowingRunner{}))
+	if err != nil {
+		panic(err)
+	}
+	_, err = client.List(context.Background(), "example-vault")
+	switch {
+	case errors.Is(err, process.ErrOutputLimit):
+		fmt.Println("raise Policy.MaxNativeBytes")
+	case errors.Is(err, context.DeadlineExceeded):
+		fmt.Println("raise Policy.ListTimeout, or unlock op sooner")
+	case errors.Is(err, process.ErrUnsupportedPlatform):
+		fmt.Println("run on Linux or macOS")
+	case err != nil:
+		fmt.Println("check op sign-in and vault access")
+	}
+	// Output: raise Policy.MaxNativeBytes
 }
 
 // Native use: size the process supervisor from the same policy the client

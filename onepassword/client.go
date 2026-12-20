@@ -1,4 +1,8 @@
-// Package onepassword owns bounded read-only native CLI observations.
+// Package onepassword reads 1Password vaults through the op CLI, read-only
+// and within time and size bounds: List a vault's item metadata, Get selected
+// items in batches, and Read secret references. A [Runner], normally the
+// process supervisor [NewRunner] returns, runs each op command. Client is
+// immutable after New and safe for concurrent use.
 package onepassword
 
 import (
@@ -16,7 +20,15 @@ import (
 	"github.com/ashtonian/pkg/process"
 )
 
-// Runner must supervise command descendants and bound each captured output stream.
+// Runner runs one op command for a Client. An implementation must:
+//   - return soon after ctx is done, with an error matching ctx's error;
+//   - stop and reap every process the command started before it returns;
+//   - cap each captured stream at no less than Policy.MaxNativeBytes, and
+//     report an overflow with an error matching process.ErrOutputLimit;
+//   - return an error, never output, for a command that failed.
+//
+// The *process.Supervisor [NewRunner] returns meets this contract on Linux
+// and macOS.
 type Runner interface {
 	Run(context.Context, process.Command) (process.Result, error)
 }

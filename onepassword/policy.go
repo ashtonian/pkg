@@ -5,14 +5,24 @@ import (
 	"time"
 )
 
-// Policy bounds complete read-only native observations and exact selected-ID batches.
+// Policy bounds each call. Its struct tags give pkg/config and Kong the same
+// keys, defaults and limits as DefaultPolicy and Validate.
 type Policy struct {
-	ListTimeout    time.Duration `koanf:"list_timeout" default:"3m" validate:"gt=0" desc:"Complete metadata observation and native unlock allowance"`
-	ItemTimeout    time.Duration `koanf:"item_timeout" default:"30s" validate:"gt=0" desc:"Selected item batch or native reference observation deadline"`
-	MaxItems       int           `koanf:"max_items" default:"10000" validate:"gt=0,lte=100000" desc:"Complete vault metadata and selected item bound"`
-	MaxFields      int           `koanf:"max_fields" default:"1000" validate:"gt=0,lte=10000" desc:"Complete native fields per item bound"`
-	BatchSize      int           `koanf:"batch_size" default:"32" validate:"gt=0,lte=128" desc:"Selected item IDs per native batch"`
-	MaxNativeBytes int           `koanf:"max_native_bytes" default:"16777216" validate:"gt=0,lte=67108864" desc:"Native input/reference, each captured stream and aggregate selected-item response byte bound"`
+	// ListTimeout bounds one List call, including the time op waits for the
+	// user to unlock it.
+	ListTimeout time.Duration `koanf:"list_timeout" default:"3m" validate:"gt=0" desc:"Complete metadata observation and native unlock allowance"`
+	// ItemTimeout bounds each Get batch and each Read.
+	ItemTimeout time.Duration `koanf:"item_timeout" default:"30s" validate:"gt=0" desc:"Selected item batch or native reference observation deadline"`
+	// MaxItems bounds the items List accepts and Get selects.
+	MaxItems int `koanf:"max_items" default:"10000" validate:"gt=0,lte=100000" desc:"Complete vault metadata and selected item bound"`
+	// MaxFields bounds each item's fields, files and sections, each array
+	// on its own.
+	MaxFields int `koanf:"max_fields" default:"1000" validate:"gt=0,lte=10000" desc:"Complete native fields per item bound"`
+	// BatchSize is the number of item IDs Get sends op per call.
+	BatchSize int `koanf:"batch_size" default:"32" validate:"gt=0,lte=128" desc:"Selected item IDs per native batch"`
+	// MaxNativeBytes bounds each stream op writes, Get's batch input, a
+	// Read reference, and the total of all Get batches' responses.
+	MaxNativeBytes int `koanf:"max_native_bytes" default:"16777216" validate:"gt=0,lte=67108864" desc:"Native input/reference, each captured stream and aggregate selected-item response byte bound"`
 }
 
 // DefaultPolicy supplies the shared configuration schema defaults.
