@@ -38,6 +38,7 @@ type Validator interface {
 type options struct {
 	knownVariables map[string]bool
 	variableFilter func(string) bool
+	variableClaims []variableClaim
 	envPrefixes    []string // an envPrefixList; empty: the environment is not read
 	environ        func() []string
 	files          []fileSource
@@ -275,7 +276,7 @@ func WithEnvPrefix(prefix string) Option {
 // format:"json" section and a key beneath it, under one prefix or two. A
 // variable under a prefix that no key reads under any prefix is unknown (see
 // [WithUnknownKeys]); claim the shared prefix's variables only other services
-// read with [WithVariableFilter] or [WithKnownVariables].
+// read with [WithVariablesOf], [WithVariableFilter] or [WithKnownVariables].
 func WithEnvPrefixes(prefixes ...string) Option {
 	list := envPrefixList(prefixes)
 	option := func(o *options) {

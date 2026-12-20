@@ -497,12 +497,10 @@ The prefixes are one layer, between the files and the override providers, with e
 
 - **Ambiguity spans prefixes.** A name that reads one key under one prefix and another key under a second fails the load naming both: with a `worker` section in the struct, `APP_WORKER_DB_HOST` is `db.host` under `APP_WORKER` and `worker.db.host` under `APP`. Rename the field or choose another prefix.
 - **A value and keys beneath it.** Map entries and section keys merge across prefixes key by key, the narrower prefix winning on a shared key, and a whole map or `format:"json"` section under the narrower prefix replaces the one under the broader. Setting a whole map or section under one prefix and a key beneath it under another fails with `ErrValidation` naming both variables, as it does under one prefix: no merge of the two is the one an operator obviously meant.
-- **Unknown variables.** A variable under a broad prefix that a narrower prefix's key reads (`APP_WORKER_DB_HOST`, seen from `APP`) is not unknown. One under the shared prefix that only another service reads is: claim those with `WithVariableFilter`, so a strict `WithUnknownKeys` handler still reports a misspelling with the variable it most likely meant:
+- **Unknown variables.** A variable under a broad prefix that a narrower prefix's key reads (`APP_WORKER_DB_HOST`, seen from `APP`) is not unknown. One under the shared prefix that only another service reads is: claim those with `WithVariablesOf`, naming that service's config type and prefixes, so a strict `WithUnknownKeys` handler still reports a misspelling with the variable it most likely meant. It claims exactly what a load of that type reads, `APP_API_PORT` and `APP_PORT` alike, and not `APP_API_PROT`:
 
 ```go
-config.WithVariableFilter(func(name string) bool {
-	return strings.HasPrefix(name, "APP_API_") // the api service's
-})
+config.WithVariablesOf[APIConfig]("APP_API", "APP") // the api service's
 ```
 
 - **Provenance** names the variable and, in `Source.Prefix`, the prefix it was read under; an `env` tag's name has none.
@@ -528,7 +526,11 @@ The `env` tag retains its separate meaning of alternate input variable names.
 `WithKnownVariables("APP_RUNTIME_MODE")` claims exact, case-sensitive names
 read elsewhere; repeated calls accumulate. `WithVariableFilter(fn)` claims
 names for which `fn(name)` returns true; the predicate receives no values,
-the last option wins, and nil clears it. Claims affect otherwise unmatched
+the last option wins, and nil clears it. `WithVariablesOf[T](prefixes...)`
+claims every name a load of `T` under those prefixes reads: each key's
+variable under each prefix, the names its `env` tags list and its map
+entries' variables; repeated calls accumulate, and a `T` a load would refuse
+fails the load with `ErrSchema`. Claims affect otherwise unmatched
 variables only. Ordinary field decoding, ambiguity detection and unknown
 config-key checks remain in force. Unclaimed names still reach the
 `WithUnknownKeys` handler, or debug logging when no handler is installed.

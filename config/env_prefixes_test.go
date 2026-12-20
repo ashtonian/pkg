@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -117,6 +118,107 @@ func TestEnvPrefixes_UnknownVariables(t *testing.T) {
 	require.ErrorIs(t, err, ErrValidation)
 	require.NotNil(t, reported)
 	assert.Equal(t, []UnknownKey{{Key: "APP_WORKER_DB_HOTS", Suggestion: "APP_WORKER_DB_HOST"}}, reported.Variables)
+}
+
+type publisherCfg struct {
+	QueueURL string            `koanf:"queue_url"`
+	Region   string            `koanf:"region" env:"APP_REGION_NAME"`
+	Topics   map[string]string `koanf:"topics"`
+}
+
+type auditCfg struct {
+	Sink string `koanf:"sink"`
+}
+
+// A load claims what a sibling service's config reads under that service's
+// prefixes: each key's variable under each prefix, its env tags' names and
+// its map entries. A strict handler then reports only what no service reads,
+// a sibling's misspelling included.
+func TestWithVariablesOf_ClaimsASiblingsVariables(t *testing.T) {
+	var reported []string
+	strict := WithUnknownKeys(func(_ context.Context, unknown *UnknownKeysError) error {
+		reported = nil
+		for _, v := range unknown.Variables {
+			reported = append(reported, v.Key)
+		}
+		return nil
+	})
+	worker := []Option{WithEnvPrefixes("APP_WORKER", "APP"), strict, environ(
+		"APP_WORKER_DB_HOST=w",
+		"APP_PUBLISHER_QUEUE_URL=nats://pub",
+		"APP_QUEUE_URL=nats://shared",
+		"APP_REGION_NAME=eu",
+		"APP_PUBLISHER_TOPICS_ORDERS=orders.v1",
+		"APP_AUDIT_SINK=stdout",
+		"APP_PUBLISHER_QUEUE_ULR=typo",
+		"APP_DB_HSOT=typo",
+	)}
+	for _, tt := range []struct {
+		name   string
+		claims []Option
+		want   []string
+	}{
+		{
+			name: "no claim reports every variable the worker does not read",
+			want: []string{"APP_AUDIT_SINK", "APP_DB_HSOT", "APP_PUBLISHER_QUEUE_ULR", "APP_PUBLISHER_QUEUE_URL", "APP_PUBLISHER_TOPICS_ORDERS", "APP_QUEUE_URL", "APP_REGION_NAME"},
+		},
+		{
+			name:   "the publisher's keys, env tag and map entries are claimed",
+			claims: []Option{WithVariablesOf[publisherCfg]("APP_PUBLISHER", "APP")},
+			want:   []string{"APP_AUDIT_SINK", "APP_DB_HSOT", "APP_PUBLISHER_QUEUE_ULR"},
+		},
+		{
+			name:   "calls accumulate",
+			claims: []Option{WithVariablesOf[publisherCfg]("APP_PUBLISHER", "APP"), WithVariablesOf[auditCfg]("APP_AUDIT", "APP")},
+			want:   []string{"APP_DB_HSOT", "APP_PUBLISHER_QUEUE_ULR"},
+		},
+		{
+			name: "a filter and a claim each claim their own",
+			claims: []Option{
+				WithVariablesOf[publisherCfg]("APP_PUBLISHER", "APP"),
+				WithVariableFilter(func(name string) bool {
+					claimed := strings.HasPrefix(name, "APP_AUDIT_")
+					return claimed
+				}),
+			},
+			want: []string{"APP_DB_HSOT", "APP_PUBLISHER_QUEUE_ULR"},
+		},
+		{
+			name:   "only the prefixes given are claimed, with the env tags' names",
+			claims: []Option{WithVariablesOf[publisherCfg]("APP_PUBLISHER")},
+			want:   []string{"APP_AUDIT_SINK", "APP_DB_HSOT", "APP_PUBLISHER_QUEUE_ULR", "APP_QUEUE_URL"},
+		},
+		{
+			name:   "with no prefix nothing is claimed, env tags included",
+			claims: []Option{WithVariablesOf[publisherCfg]()},
+			want:   []string{"APP_AUDIT_SINK", "APP_DB_HSOT", "APP_PUBLISHER_QUEUE_ULR", "APP_PUBLISHER_QUEUE_URL", "APP_PUBLISHER_TOPICS_ORDERS", "APP_QUEUE_URL", "APP_REGION_NAME"},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := append(slices.Clone(worker), tt.claims...)
+			got, err := Load[layeredCfg](t.Context(), opts...)
+			require.NoError(t, err)
+			assert.Equal(t, "w", got.DB.Host)
+			slices.Sort(reported)
+			assert.Equal(t, tt.want, reported)
+		})
+	}
+}
+
+// A claimed type a load would refuse fails every load that claims it, before
+// any source is read.
+func TestWithVariablesOf_RefusedType(t *testing.T) {
+	_, err := Load[layeredCfg](t.Context(), WithEnvPrefix("APP"), WithVariablesOf[int]("APP"))
+	require.ErrorIs(t, err, ErrSchema)
+	assert.Contains(t, err.Error(), "claiming the variables of int")
+
+	type conflicting struct {
+		A string `koanf:"port"`
+		B string `koanf:"PORT"`
+	}
+	_, err = Load[layeredCfg](t.Context(), WithVariablesOf[conflicting]("APP"))
+	require.ErrorIs(t, err, ErrSchema)
+	assert.Contains(t, err.Error(), "claiming the variables of config.conflicting")
 }
 
 // A name that reads one key under one prefix and another key under a second

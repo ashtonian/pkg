@@ -101,8 +101,9 @@
 // then APP_DB_HOST, then its env tag's names, so services sharing a binary
 // share APP_* and override it under their own prefix. A variable that fits
 // two keys across prefixes fails the load as within one.
-// [WithKnownVariables], [WithVariableFilter] and decoded envref fields claim
-// otherwise unmatched names for unknown-input reports and debug diagnostics.
+// [WithKnownVariables], [WithVariableFilter], [WithVariablesOf] and decoded
+// envref fields claim otherwise unmatched names for unknown-input reports and
+// debug diagnostics.
 //
 // Keys match fields regardless of letter case, as decoding does; each
 // source's keys are rewritten into the fields' spelling before the sources
