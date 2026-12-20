@@ -82,8 +82,13 @@ func (s *Supervisor) Run(ctx context.Context, command Command) (Result, error) {
 		err := errors.New("subprocess executable is required")
 		return result, err
 	}
-	work, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
+	deadline, cancelDeadline := context.WithTimeout(ctx, s.timeout)
+	defer cancelDeadline()
+	// work is also cancelled when a stream overflows, so that cmd.Cancel and
+	// WaitDelay stop the group; only deadline's error is the caller's
+	// cancellation or the timeout.
+	work, stop := context.WithCancelCause(deadline)
+	defer stop(nil)
 	cmd := exec.CommandContext(work, command.Name, command.Args...)
 	cmd.Dir, cmd.Env, cmd.ExtraFiles = command.Dir, command.Env, command.ExtraFiles
 	cmd.Stdin = bytes.NewReader(command.Input)
@@ -92,7 +97,8 @@ func (s *Supervisor) Run(ctx context.Context, command Command) (Result, error) {
 	if err != nil {
 		return result, err
 	}
-	stdout, stderr := &capture{max: s.maxBytes, stop: cancel}, &capture{max: s.maxBytes, stop: cancel}
+	stopForOutput := func() { stop(ErrOutputLimit) }
+	stdout, stderr := &capture{max: s.maxBytes, stop: stopForOutput}, &capture{max: s.maxBytes, stop: stopForOutput}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	err = cmd.Start()
 	if err != nil {
@@ -107,7 +113,13 @@ func (s *Supervisor) Run(ctx context.Context, command Command) (Result, error) {
 	if stdout.exceeded || stderr.exceeded {
 		outputErr = ErrOutputLimit
 	}
-	err = errors.Join(waitErr, work.Err(), cleanupErr, outputErr)
+	// Wait reports work's cancellation when the command exits cleanly after
+	// an overflow stopped it; that stop is ErrOutputLimit, not the caller's.
+	stoppedForOutput := deadline.Err() == nil && errors.Is(context.Cause(work), ErrOutputLimit)
+	if stoppedForOutput && errors.Is(waitErr, context.Canceled) {
+		waitErr = nil
+	}
+	err = errors.Join(waitErr, deadline.Err(), cleanupErr, outputErr)
 	if err != nil {
 		err = fmt.Errorf("execute %s: %w", command.Name, err)
 		return result, err
@@ -116,7 +128,7 @@ func (s *Supervisor) Run(ctx context.Context, command Command) (Result, error) {
 }
 
 type capture struct {
-	stop     context.CancelFunc
+	stop     func()
 	data     bytes.Buffer
 	max      int
 	exceeded bool

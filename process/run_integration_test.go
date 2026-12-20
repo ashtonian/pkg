@@ -70,6 +70,7 @@ func TestOutputLimitAndFailure(t *testing.T) {
 	require.NoError(t, err)
 	result, err := supervisor.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", "printf 123456789"}})
 	require.ErrorIs(t, err, ErrOutputLimit)
+	require.NotErrorIs(t, err, context.Canceled, "the supervisor's own stop is not the caller's cancellation")
 	require.Equal(t, "1234", string(result.Stdout))
 	_, err = supervisor.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", "exit 7"}})
 	var exit *exec.ExitError
@@ -108,5 +109,6 @@ func TestOutputLimitStopsACommandWaitingForDescendants(t *testing.T) {
 	err = <-done
 	finished = true
 	require.ErrorIs(t, err, ErrOutputLimit)
+	require.NotErrorIs(t, err, context.Canceled, "the supervisor's own stop is not the caller's cancellation")
 	require.NotErrorIs(t, err, context.DeadlineExceeded, "capture failure must stop owned work before the outer execution deadline")
 }
