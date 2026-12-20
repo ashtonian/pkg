@@ -70,7 +70,7 @@ The package logs through `WithLogger` (`slog.Default()` otherwise) and imports n
 | Warn | `config keys set under a former name; rename them` | A source used a field alias. |
 | Warn | `config input changed beneath a higher-precedence source; the change does not take effect` | A reload read an edit — a key set, changed or removed — that a higher source keeps from taking effect: `key`, the edited `source`, and `by`, the source kept. Remove `by`'s variable or flag, or change the value there. See [shadowed inputs](sources.md#shadowed-inputs). |
 | Debug | `config inputs a higher-precedence source outranks` | Every shadowed input of a load that looks for them (`LoadSnapshot`, a reloader, a `WithShadowedInputs` handler). |
-| Debug | `environment variables under the prefix name no config key` | Probably a typo in a variable name. Under a shared `WithEnvPrefixes` prefix it may be another service's variable: claim those with `WithVariableFilter`. |
+| Debug | `environment variables under the prefix name no config key` | Probably a typo in a variable name. Under a shared `WithEnvPrefixes` prefix it may be another service's variable: claim those with `WithVariablesOf`, naming its config type and prefixes. |
 
 `Snapshot()` is cheap and consistent, so export it with function metrics:
 
@@ -116,6 +116,7 @@ Load options:
 | `WithEnviron(fn)` | `os.Environ` | Where variables come from. |
 | `WithKnownVariables(names...)` | none | Claim exact names read by the application; repeated calls accumulate. |
 | `WithVariableFilter(fn)` | none | Claim otherwise unmatched names when fn returns true; last call wins, nil clears. |
+| `WithVariablesOf[T](prefixes...)` | none | Claim every name a load of `T` under `prefixes` reads: another service's variables in a shared environment. Repeated calls accumulate; a `T` a load would refuse fails the load with `ErrSchema`. |
 | `WithDefaults(map)` | none | Defaults by dotted path, above the code defaults (`SetDefaults`) and tags; repeated calls merge. |
 | `WithBaseProvider(p, parser, opts...)` | none | A provider below the files. |
 | `WithOverrideProvider(p, parser, opts...)` | none | A provider above the environment. |

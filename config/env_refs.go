@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 
 	"github.com/ashtonian/pkg/gowalker"
 )
@@ -30,6 +31,76 @@ func WithKnownVariables(names ...string) Option {
 func WithVariableFilter(claimed func(name string) bool) Option {
 	option := func(o *options) { o.variableFilter = claimed }
 	return option
+}
+
+// WithVariablesOf claims the variables config type T reads under
+// envPrefixes, as [WithEnvPrefixes] takes them: those of another service
+// that shares the environment. They are omitted from unknown-variable
+// reports. A worker reading APP_WORKER_* above APP_* claims the variables of
+// the publisher beside it:
+//
+//	config.Load[WorkerConfig](ctx,
+//	    config.WithEnvPrefixes("APP_WORKER", "APP"),
+//	    config.WithVariablesOf[PublisherConfig]("APP_PUBLISHER", "APP"),
+//	    config.WithUnknownKeys(report),
+//	)
+//
+// APP_PUBLISHER_QUEUE_URL and APP_QUEUE_URL then stay out of the worker's
+// report, and a misspelling neither reads, such as APP_DB_HSOT, stays in it.
+// A name is claimed when a load of T would read it: a key's variable under
+// one of the prefixes, a name an env tag lists, or a map entry's variable.
+// With no prefix a load of T reads no variable, so nothing is claimed. Calls
+// accumulate. A T that a load would refuse fails the load with [ErrSchema].
+func WithVariablesOf[T any](envPrefixes ...string) Option {
+	claim := newVariableClaim(reflect.TypeFor[T](), envPrefixes)
+	option := func(o *options) {
+		o.variableClaims = append(o.variableClaims, claim)
+	}
+	return option
+}
+
+// variableClaim is the environment layer of a type WithVariablesOf names,
+// or the reason that type has none.
+type variableClaim struct {
+	env envSchema
+	err error
+}
+
+func newVariableClaim(t reflect.Type, envPrefixes []string) variableClaim {
+	_, err := rootSchema(t)
+	if err != nil {
+		err = fmt.Errorf("claiming the variables of %s: %w", gowalker.TypeText(t), err)
+		refused := variableClaim{err: err}
+		return refused
+	}
+	prefixes := envPrefixList(envPrefixes)
+	if len(prefixes) == 0 {
+		return variableClaim{}
+	}
+	env := newEnvSchema(variableFields(t), prefixes)
+	claim := variableClaim{env: env}
+	return claim
+}
+
+// claimsVariable reports a variable a WithVariablesOf type reads.
+func (o *options) claimsVariable(name string) bool {
+	claims := slices.ContainsFunc(o.variableClaims, func(c variableClaim) bool {
+		readings := c.env.readings(name)
+		read := len(readings) > 0
+		return read
+	})
+	return claims
+}
+
+// checkVariableClaims returns the first WithVariablesOf type a load would
+// refuse.
+func (o *options) checkVariableClaims() error {
+	for _, c := range o.variableClaims {
+		if c.err != nil {
+			return c.err
+		}
+	}
+	return nil
 }
 
 func checkEnvRef(f reflect.StructField) error {

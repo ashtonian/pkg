@@ -116,7 +116,8 @@ struct lists another library's keys that sit that close from a
 `WithEnvPrefixes` for a shared layer beneath a service's own prefix
 (`APP_WORKER_DB_HOST`, then `APP_DB_HOST`).
 `envref:"true"` declares variable names read by the application;
-`WithKnownVariables` and `WithVariableFilter` claim names read elsewhere.
+`WithKnownVariables` and `WithVariableFilter` claim names read elsewhere, and
+`WithVariablesOf` every name another service's config type reads.
 `WithReloadTags` opts into inherited `reload` classes, while
 `WithReloadTagChecks` also checks applier coverage before loading.
 `Defaulter.SetDefaults` sets code defaults for loading, usage, schema,

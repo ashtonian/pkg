@@ -342,6 +342,11 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 	if err != nil {
 		return none, err
 	}
+	err = o.checkVariableClaims()
+	if err != nil {
+		err = fmt.Errorf("loading config: %w", err)
+		return none, err
+	}
 	schema, err := loadSchema(root, o)
 	if err != nil {
 		err = fmt.Errorf("loading config: %w", err)
@@ -446,7 +451,7 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 			return none, err
 		}
 		unmatchedEnv = slices.DeleteFunc(unmatchedEnv, func(name string) bool {
-			del := references[name] || o.knownVariables[name] || o.variableFilter != nil && o.variableFilter(name)
+			del := references[name] || o.knownVariables[name] || o.variableFilter != nil && o.variableFilter(name) || o.claimsVariable(name)
 			return del
 		})
 		if len(unmatchedEnv) > 0 {
