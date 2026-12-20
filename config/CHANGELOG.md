@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/ashtonian/pkg/compare/config/v0.14.1...config/v0.15.0) (2026-12-20)
+
+
+### Features
+
+* **config:** claim another config type's variables with WithVariablesOf ([#647](https://github.com/ashtonian/pkg/issues/647)) ([fb889a4](https://github.com/ashtonian/pkg/commit/fb889a413385e97da50797678b846e98d0810492))
+
 ## [0.14.1](https://github.com/ashtonian/pkg/compare/config/v0.14.0...config/v0.14.1) (2026-12-02)
 
 
