@@ -19,6 +19,7 @@ func TestREADMEProgramsAreTheCompiledExamples(t *testing.T) {
 	}{
 		{"## Quick start", "examples/cli/main.go"},
 		{"## Reloading", "examples/reload/main.go"},
+		{"## Commands with their own config", "examples/commands/main.go"},
 	} {
 		t.Run(tt.program, func(t *testing.T) {
 			program, err := os.ReadFile(tt.program)

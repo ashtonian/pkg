@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/config/kongprovider.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/config/kongprovider)
 
-Wires a [Kong](https://github.com/alecthomas/kong) CLI to [`config`](../README.md). Embed the config struct in the command that uses it and Kong makes a flag of every field, while the config struct's `koanf`, `default`, `desc` and `validate` tags stay the one schema. `Load` loads the config while Kong parses — before Kong validates — and writes it into that struct, so the command's fields, a `Run` method's parameter and every `Validate` method Kong calls see the file, the environment, secrets and the typed flags, never Kong's defaults alone. Typed flags are the highest-precedence source; only the flags a user typed are forwarded, in any spelling Kong accepts, so a flag left out never masks a config file or an environment variable. `LoadReloader` does the same for a service that reloads. It is a module of its own, so `config` does not depend on Kong.
+Wires a [Kong](https://github.com/alecthomas/kong) CLI to [`config`](../README.md). Embed the config struct in the command that uses it and Kong makes a flag of every field, while the config struct's `koanf`, `default`, `desc` and `validate` tags stay the one schema. `Load` loads the config while Kong parses — before Kong validates — and writes it into that struct, so the command's fields, a `Run` method's parameter and every `Validate` method Kong calls see the file, the environment, secrets and the typed flags, never Kong's defaults alone. Typed flags are the highest-precedence source; only the flags a user typed are forwarded, in any spelling Kong accepts, so a flag left out never masks a config file or an environment variable. `LoadReloader` does the same for a service that reloads, and `Commands` wires a binary whose commands each declare a config of their own, with its own prefixes and instances, and keeps each command's unknown-variable report to what no command reads. It is a module of its own, so `config` does not depend on Kong.
 
 Requires Go 1.27+.
 
@@ -252,13 +252,174 @@ func main() {
 
 The program is `examples/reload/main.go`. No `*AppConfig` is bound for `Run`: a reloading command asks for the reloader, so it cannot mistake the startup copy for the live config. The typed flags are copied when the reloader is built, so every reload keeps the startup command line, and a typed flag pins its key for the life of the process: `--addr` above wins over every later edit of `addr` in the file. The reloader reports such an edit, and every shadowed input at startup: `ReloadResult.Shadowed`, `Snapshot.Shadowed` and a warning name the key, the file and the flag (see [shadowed inputs](../docs/sources.md#shadowed-inputs)). A key meant to change live must be set only by sources the reloader reads again — the file, the environment variables it reads at each reload, providers — not on the command line. `ctx` bounds the initial load only, and `ApplyInitial` appliers run during Parse; reloads use the context given to `Run` or `Reload`.
 
+## Commands with their own config
+
+A binary that runs several services as subcommands gives each its own config type and its own prefixes above a shared one. Each command declares its config on its type, by implementing `Configured`, and `Commands` wires every one it finds in the CLI, so adding a command adds its `ConfigBinding` method and no entry at the root:
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/alecthomas/kong"
+
+	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/kongprovider"
+)
+
+// WorkerConfig is the worker's schema. Kong makes a flag of each field.
+type WorkerConfig struct {
+	DBHost  string `koanf:"db_host" default:"localhost" desc:"Database host."`
+	Workers int    `koanf:"workers" default:"4" validate:"min=1" desc:"Concurrent jobs."`
+}
+
+type WorkerCmd struct {
+	Instance string       `help:"Deployment: blue or green. Reads APP_WORKER_<INSTANCE>_* first."`
+	Config   WorkerConfig `embed:""`
+}
+
+// ConfigBinding declares the worker's config: the struct its flags write,
+// the prefixes it reads, and the instance read above them. The instances are
+// the deployments of the worker that share one environment, each with
+// variables of its own: APP_WORKER_BLUE_*, APP_WORKER_GREEN_*.
+func (c *WorkerCmd) ConfigBinding() kongprovider.Binding {
+	instance := func(*kong.Context) (string, error) { return c.Instance, nil }
+	instances := func(*kong.Context) ([]string, error) {
+		declared := []string{"blue", "green"}
+		return declared, nil
+	}
+	binding := kongprovider.Bind(&c.Config, []string{"APP_WORKER", "APP"}, kongprovider.WithInstance(instance, instances))
+	return binding
+}
+
+func (c *WorkerCmd) Run(cfg *WorkerConfig) error {
+	fmt.Printf("worker %q: db %s, %d workers\n", c.Instance, cfg.DBHost, cfg.Workers)
+	return nil
+}
+
+// PublisherConfig is the publisher's schema, a type of its own.
+type PublisherConfig struct {
+	QueueURL string `koanf:"queue_url" default:"nats://localhost:4222" desc:"Queue URL."`
+}
+
+type PublisherCmd struct {
+	Config PublisherConfig `embed:""`
+}
+
+func (c *PublisherCmd) ConfigBinding() kongprovider.Binding {
+	binding := kongprovider.Bind(&c.Config, []string{"APP_PUBLISHER", "APP"})
+	return binding
+}
+
+func (c *PublisherCmd) Run(cfg *PublisherConfig) error {
+	fmt.Printf("publishing to %s\n", cfg.QueueURL)
+	return nil
+}
+
+// SettingsCmd holds no config: it lists every command's settings from the
+// same declarations Commands wires.
+type SettingsCmd struct{}
+
+func (SettingsCmd) Run(k *kong.Kong) error {
+	commands, err := kongprovider.CommandConfigs(k)
+	if err != nil {
+		return err
+	}
+	for _, c := range commands {
+		fmt.Printf("%s\n", c.Command)
+		err = c.PrintUsage()
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type CLI struct {
+	Worker    WorkerCmd    `cmd:"" help:"Run jobs."`
+	Publisher PublisherCmd `cmd:"" help:"Publish events."`
+	Settings  SettingsCmd  `cmd:"" help:"List every command's settings."`
+}
+
+func main() {
+	ctx := context.Background()
+	var cli CLI
+	// Every load fails on input no command reads: a misspelled key in a
+	// file, or a variable such as APP_DB_HSOT. A variable another command
+	// or another instance reads is not reported.
+	strict := func(*kong.Context) ([]config.Option, error) {
+		opts := []config.Option{config.WithUnknownKeys(func(_ context.Context, unknown *config.UnknownKeysError) error {
+			return unknown
+		})}
+		return opts, nil
+	}
+	kctx := kong.Parse(&cli, kongprovider.Commands(ctx, strict))
+	kctx.FatalIfErrorf(kctx.Run())
+}
+```
+
+```txt
+$ export APP_DB_HOST=db-shared APP_WORKER_BLUE_DB_HOST=db-blue APP_WORKER_GREEN_WORKERS=8 APP_PUBLISHER_QUEUE_URL=nats://queue:4222
+
+$ app worker --instance blue
+worker "blue": db db-blue, 4 workers
+
+$ app worker --instance green
+worker "green": db db-shared, 8 workers
+
+$ app publisher
+publishing to nats://queue:4222
+
+$ APP_DB_HSOT=db app worker --instance blue
+app: error: unmarshaling config: configuration validation failed: environment variables no field of main.WorkerConfig reads: APP_DB_HSOT (did you mean APP_DB_HOST?)
+
+$ app worker --instance bleu
+app: error: kongprovider: instance "bleu" is not declared; the instances are blue, green
+
+$ app worker --help
+Usage: app worker [flags]
+
+Run jobs.
+
+Flags:
+  -h, --help                   Show context-sensitive help.
+
+      --instance=STRING        Deployment: blue or green. Reads
+                               APP_WORKER_<INSTANCE>_* first.
+      --db-host="localhost"    Database host. (config: db_host; env:
+                               APP_WORKER_DB_HOST, APP_DB_HOST)
+      --workers=4              Concurrent jobs. (config: workers; env:
+                               APP_WORKER_WORKERS, APP_WORKERS)
+
+$ app settings
+worker
+KEY      ENV                              FLAG       TYPE    DEFAULT    DESCRIPTION
+db_host  APP_WORKER_DB_HOST, APP_DB_HOST  --db-host  string  localhost  Database host.
+workers  APP_WORKER_WORKERS, APP_WORKERS  --workers  int     4          Concurrent jobs.
+publisher
+KEY        ENV                                     FLAG         TYPE    DEFAULT                DESCRIPTION
+queue_url  APP_PUBLISHER_QUEUE_URL, APP_QUEUE_URL  --queue-url  string  nats://localhost:4222  Queue URL.
+```
+
+The program is `examples/commands/main.go`; `ExampleCommands` in `example_test.go` runs the same wiring with its output checked.
+
+- **Each command loads its own config.** `Bind` declares the struct the command's flags write and the prefixes it reads; `BindReloader` does the same for a command that reloads, whose `Run` takes the `*config.Reloader[T]`. `Commands` loads the selected command's config as `Load` or `LoadReloader` would: during Parse, before Kong validates, into the struct the binding names, which `Run` then receives. Its options function runs for every command that loads, and `WithConfigOptions` adds a command's own options after it. A command with no `ConfigBinding`, such as `settings`, loads nothing.
+- **Instances.** `WithInstance` makes a command one of several deployments that share an environment. The instance a parse names is read above the binding's prefixes, under the first prefix and its name upper-cased with `-` written `_`: `--instance blue` reads `APP_WORKER_BLUE_*` above `APP_WORKER_*` and `APP_*`, and the command's struct and its `Validate` methods hold what that reads. Instances are declared: a name that is not one of them fails the load. The declared list is read for every command's load, so it comes from code or a flag of the application, never one of the command's own flags.
+- **A sibling's variables are not unknown.** Every load claims, with `config.WithVariablesOf`, what each other declared config reads under its prefixes and its declared instances' prefixes. A strict `config.WithUnknownKeys` handler then fails only on a variable no command reads: the blue worker's load accepts `APP_PUBLISHER_QUEUE_URL` and `APP_WORKER_GREEN_WORKERS` and refuses `APP_DB_HSOT`, and it would refuse `APP_WORKER_BLEU_DB_HOST`, a misspelled instance, too. The report names the variable as it was set.
+- **Help and reference from the same declarations.** Each command's flags are described under its own prefixes. `CommandConfigs` lists the declared configs in help order, and `CommandConfig.PrintUsage` renders each one as `config.PrintUsage` does, with the Flag column `UsageFlags` makes.
+- **Wiring of your own.** `DescribeFlags` describes one config's flags on a built parser. It is for a `kong.PostBuild` hook that walks Kong's model: Kong does not apply post-build options that such a hook adds, so `HelpFromConfig` applied there describes nothing.
+
 ## How it works
 
 Kong parses in this order: `BeforeReset` hooks, `Reset` (defaults), `BeforeResolve`, `Resolve` (Kong's resolvers), `BeforeApply`, `Apply` (parsed values into the struct), `Validate` (the `Validate() error` method of every command on the path, and of every exported embedded field of each, recursively), then `AfterApply`. Kong has no hook between `Apply` and `Validate`, so `Load` loads in a `BeforeApply` hook — the last one Kong calls, after every `BeforeApply` method the CLI's own types declare:
 
+`Commands` runs the same steps for every config the CLI declares, from one hook. Its walk of Kong's model after build finds each type that implements `Configured`, describes its flags and checks that some flag writes into its config; a type that binds a field of a value receiver, and so of a copy, fails there.
+
 1. It checks that a node on the parsed path — the application, a command, an argument — holds a flag that writes into the config. If none does, it does nothing: a sibling command's config is neither loaded nor validated. `--help` and `--version` exit in `BeforeReset`, before any load.
 2. It applies what Kong parsed, as Kong's `Apply` will again, so the options function reads the CLI's own flags and arguments (`cli.Config`) and the typed flags are where `WithOverridesFromStruct` reads them.
-3. It calls the options function, adds `config.WithEnvPrefixes(envPrefixes...)` and `WithOverridesFromStruct`, and runs `config.Load` (or `config.NewReloader`). A failure fails Parse with that error.
+3. It calls the options function (with `Commands`, its own and then the binding's), adds `config.WithEnvPrefixes` with the prefixes (an instance's first) and `WithOverridesFromStruct`, and runs `config.Load` (or `config.NewReloader`). Under `Commands` it also adds a `config.WithVariablesOf` claim for every other declared config and for the binding's other declared instances. A failure fails Parse with that error.
 4. It writes the loaded config into the struct, keeping the sections Kong allocated for embedded pointers (`DB *DBConfig \`embed:""\``) so the flags still write into it; a section the load left nil is set nil.
 5. It replaces the parsed values of the config's flags on the path — typed and resolved — with the loaded values, so Kong's `Apply` writes the loaded config and its validators see it. A `WithPostLoad` hook that normalizes a typed value is therefore what Kong validates too.
 6. It binds the config (`Load`) or the reloader (`LoadReloader`) for `Run`.
@@ -350,7 +511,10 @@ The module reads no environment variables or files of its own; the config packag
 | `cfg` | `*T` | required | The config struct inside the parsed CLI struct: embedded, named, or the CLI struct itself. `nil`, or a struct no flag writes into, fails `kong.New`. |
 | `envPrefixes` | `[]string` | none: the environment is not read | The prefixes `config.WithEnvPrefixes` takes, most specific first. They are the load's whole environment layer — a `config.WithEnvPrefix(es)` among `opts` is overridden — and the variables the help names. |
 | `opts` | `func(*kong.Context) ([]config.Option, error)` | `nil`: no further options | Called once per Parse that loads, after the command line is applied: files, providers, secrets, validators, hooks, logger. Its error fails Parse. Do not include `WithOverridesFromStruct` or a second environment option. |
-| `reloadOpts` | `...config.ReloadOption` | none | `LoadReloader` only: the file watch, poll interval, signals, appliers and callbacks. |
+| `reloadOpts` | `...config.ReloadOption` | none | `LoadReloader` and `BindReloader`: the file watch, poll interval, signals, appliers and callbacks. |
+| `opts` of `Commands` | `func(*kong.Context) ([]config.Option, error)` | `nil`: no further options | As `Load`'s, for every command `Commands` loads, before the command's own. |
+| `WithConfigOptions(opts)` | `BindOption` | none | One command's own options, after those of `Commands`. An environment option among them is overridden by the binding's prefixes. |
+| `WithInstance(name, instances)` | `BindOption` | none: no instance | `name` returns the parse's instance, `""` for none; `instances` the declared names, each letters, digits, `-` and `_`. Needs a prefix; the instance's is the first prefix and its name upper-cased, `-` as `_`. |
 
 ## API
 
@@ -360,6 +524,11 @@ The module reads no environment variables or files of its own; the config packag
 - `WithOverridesFromStruct(kctx, cfg *T) config.Option` — every typed flag that writes a field of `cfg`, a config struct inside the parsed CLI struct, as an override at that field's key.
 - `WithOverrides(kctx, mapping) config.Option` — the same with an explicit flag name → key mapping.
 - `New(kctx, mapping) koanf.Provider` — the provider itself, for `config.WithOverrideProvider(p, nil)`; it also implements `config.OriginProvider`, naming each value's flag.
+- `Commands(ctx, opts) kong.Option` — wires the config of every type of the CLI that implements `Configured`, loads the selected command's as `Load` or `LoadReloader` would, and claims every other declared config's variables in its load (see [Commands with their own config](#commands-with-their-own-config)).
+- `Configured` — `ConfigBinding() Binding`, the method a command, branching argument or CLI struct declares its config with, on a pointer receiver.
+- `Bind(cfg *T, envPrefixes, opts...) Binding`, `BindReloader(cfg *T, envPrefixes, reloadOpts, opts...) Binding` — a command's config, loaded as by `Load` or `LoadReloader`; `WithConfigOptions` and `WithInstance` are their options.
+- `CommandConfigs(k *kong.Kong) ([]CommandConfig, error)` — the declared configs in help order, each with its command's path, its prefixes and `PrintUsage(opts...)`.
+- `DescribeFlags(k *kong.Kong, cfg *T, envPrefixes...) error` — `HelpFromConfig`'s work on a built parser, for a `kong.PostBuild` walk of Kong's model.
 - `UsageFlags(k *kong.Kong, cfg *T) (config.PrintOption, error)` — a Flag column for `config.PrintUsage`'s table and Markdown: each key's flag as Kong's help names it, empty for a key no visible flag sets (see [Documenting the settings](#documenting-the-settings)).
 
 A `Run` method or `kctx.Call` function takes the bound value as a parameter: `Run(cfg *AppConfig) error` after `Load`, `Run(r *config.Reloader[AppConfig]) error` after `LoadReloader`. Each command's config is bound only when that command loads it, so commands that embed the same config type each receive their own.
@@ -368,7 +537,7 @@ Every operation validates the complete config field catalog, including fields wi
 
 ## Build and test
 
-From the repository root, `make test-config` runs this module's race tests with the config module's, `make lint` runs vet and staticcheck, and `make release-check` builds and tests it outside the workspace at the versions its `go.mod` requires. In this directory, `go test -race ./...` runs the tests, `README.md`'s two programs are compiled as `examples/cli` and `examples/reload` and a test fails when either block drifts from its file. Run the quick start with `cd examples/cli && APP_DB_PASSWORD=test go run . --no-metrics`.
+From the repository root, `make test-config` runs this module's race tests with the config module's, `make lint` runs vet and staticcheck, and `make release-check` builds and tests it outside the workspace at the versions its `go.mod` requires. In this directory, `go test -race ./...` runs the tests, `README.md`'s three programs are compiled as `examples/cli`, `examples/reload` and `examples/commands` and a test fails when any block drifts from its file. Run the quick start with `cd examples/cli && APP_DB_PASSWORD=test go run . --no-metrics`.
 
 ## Operations and security
 
@@ -380,6 +549,10 @@ From the repository root, `make test-config` runs this module's race tests with 
 | A file edit does not take effect after a reload | The reload's warning `config input changed beneath a higher-precedence source; the change does not take effect`, or `ReloadResult.Shadowed`: `by` names the flag or variable that kept the key. | Both outrank the file; a typed flag pins the key for the life of the process. Remove it from the command line or the environment. |
 | `kongprovider: Kong's parsed value of --x cannot be replaced` | The Kong version in the build. | This module is tested with the Kong version its `go.mod` requires; a Kong release that stores parsed values differently is not supported until this module supports it. |
 | `no flag of the CLI … writes a field of the supplied config` | `cfg` points into the struct passed to `kong.New`, not a copy. | Pass `&cli.Serve.AppConfig`, the address inside the parsed CLI. |
+| `no flag of command … writes a field of the config its ConfigBinding binds` | The command's `ConfigBinding` receiver, and what it binds. | Declare it on a pointer receiver and bind a field of that receiver: `Bind(&c.Config, …)`. |
+| `no type of the CLI … implements Configured` | `Commands` was passed, but no command declares `ConfigBinding`. | Add the method to each command that loads a config, or drop `Commands`. |
+| `instance "…" is not declared; the instances are …` | The instance the command line names, and the list `WithInstance`'s `instances` returns. | Correct the name, or add the instance to the declared list. |
+| A sibling's variable is reported as unknown | Is the sibling wired by `Commands`, and do its prefixes match what the deployment sets? | A config wired by `Load` instead is not claimed; move it to `Commands`, or claim it with `config.WithVariablesOf` in the options. |
 
 The module logs nothing and exports no metrics; the config package's logger (`config.WithLogger` among `opts`) records loads and reloads. Typed values never appear in errors from this package, and sensitive defaults stay out of the help and Kong's placeholders. Secrets belong in files, the environment or a secret store (`secret` tags), never on the command line, where they reach shell history and the process list: mark them `kong:"-"`. After Parse, `*cfg` holds resolved secrets like any loaded config; print it with `config.PrintRedacted`.
 
@@ -391,10 +564,11 @@ The module logs nothing and exports no metrics; the config package's logger (`co
 
 | File | Responsibility |
 |---|---|
-| `load.go` | `Load`, `LoadReloader`: the Parse hook, command selection, the write into the CLI's struct |
+| `load.go` | `Load`, `LoadReloader` and the binding both they and `Commands` wire: the Parse hook, command selection, the load's options, the write into the CLI's struct |
+| `commands.go` | `Commands`, `Configured`, `Bind`, `BindReloader` and their options: the walk of Kong's model, instances, the claims on other configs' variables, `CommandConfigs` |
 | `kongprovider.go` | The typed-flag provider (`New`, `WithOverrides`, `WithOverridesFromStruct`), `HelpFromConfig`, flag → field matching and list-flag elements. Flag values and the startup config are copied with the config module's own deep copy, so both modules follow one copy contract |
 | `usage.go` | `UsageFlags`: the Flag column of `config.PrintUsage` |
-| `examples/cli`, `examples/reload` | The README's two programs |
+| `examples/cli`, `examples/reload`, `examples/commands` | The README's three programs |
 
 ## License
 
