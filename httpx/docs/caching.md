@@ -254,7 +254,8 @@ invalidation, durability and namespace isolation.
 |---|---|
 | Lookup error | Report `CacheRead` and fetch from the origin; `only-if-cached` returns 504 with `detail=store-error` |
 | Canceled lookup or stripe wait | Return the caller's context error before origin delivery |
-| Failed `Set`, including rejected capacity | Return the received response without `stored`; report `CacheWrite` and disable the affected stripe |
+| Failed `Set` | Return the received response without `stored`; report `CacheWrite` and disable the affected stripe |
+| `Set` refused with `ErrCacheCapacity` | Return the received response without `stored` and report `CacheWrite`; the stripe goes on caching, since the store holds nothing under the key |
 | Failed or canceled invalidation | Preserve the acknowledged unsafe-method response; report `CacheDelete`, mark `detail=invalidation-error`, and disable the affected stripe |
 | Failed 304 metadata replacement | Serve the validated response for this request, mark `detail=store-error`, and prevent reuse of older metadata |
 
@@ -276,7 +277,12 @@ new namespace before constructing a replacement cache transport. Reconstructing
 a transport over untouched old entries would discard its safety state.
 
 `MemoryCache` uses the same interface. It returns `ErrCacheCapacity` when a
-single entry exceeds `WithMaxBytes`; that entry is not stored. Size limits,
+single entry exceeds `WithMaxBytes`; that entry is not stored, nor is an
+older entry under its key kept, so the transport reports the write and keeps
+the stripe. Set `WithMaxBytes` well above `WithMaxCacheBodyBytes` so that
+every body the transport would cache fits. A persistent adapter returns
+`ErrCacheCapacity` only under the same condition: nothing remains under the
+key. Size limits,
 serialization format, corruption detection, tenant separation and durable
 recovery belong to a persistent adapter.
 

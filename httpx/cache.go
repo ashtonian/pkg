@@ -487,7 +487,9 @@ func (t *CacheTransport) applyNotModified(req *http.Request, read cacheRead, ent
 	if err != nil {
 		// A stricter 304 policy must retire the older metadata even when
 		// cancellation prevents entering the store.
-		read.stripe.disabled.Store(true)
+		if !storedNothing(err) {
+			read.stripe.disabled.Store(true)
+		}
 		t.observeError(ctx, CacheWrite, err)
 	}
 	return updated, err
@@ -659,11 +661,21 @@ func (t *CacheTransport) put(ctx context.Context, read cacheRead, entry *CachedR
 		err = t.queryStore.SetQuery(ctx, read.target, read.entry, entry, ttl)
 	}
 	if err != nil {
-		s.disabled.Store(true)
+		if !storedNothing(err) {
+			s.disabled.Store(true)
+		}
 		return false, err
 	}
 	ok := !s.disabled.Load()
 	return ok, nil
+}
+
+// storedNothing reports a Set failure whose outcome is certain: the store
+// refused the entry for its size and holds nothing under the key, so the
+// stripe need not fail closed.
+func storedNothing(err error) bool {
+	ok := errors.Is(err, ErrCacheCapacity)
+	return ok
 }
 
 // serve builds the response for a stored entry.

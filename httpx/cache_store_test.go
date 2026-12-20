@@ -338,3 +338,38 @@ func (b *cancelOnCloseBody) Close() error {
 	err := b.ReadCloser.Close()
 	return err
 }
+
+// A response too large for the store is reported and not stored, and the
+// stripe goes on caching: the store holds nothing under the key, so nothing
+// older can reappear. A smaller response for the same URL is then stored and
+// reused.
+func TestCacheCapacityRefusalKeepsTheStripe(t *testing.T) {
+	store := must(NewMemoryCache(WithMaxBytes(4 << 10)))
+	var events []*CacheError
+	body := strings.Repeat("x", 8<<10)
+	calls := 0
+	base := stubRoundTripper(func(*http.Request) (*http.Response, error) {
+		calls++
+		response := reply(200, body, "Cache-Control", "max-age=60")
+		return response, nil
+	})
+	cache := must(NewCacheTransport(base, store, WithOnCacheError(func(_ context.Context, e *CacheError) { events = append(events, e) })))
+	defer cache.Close()
+
+	_, _, headers := get(t, cache, itemsURL)
+	refused := len(events) == 1 && errors.Is(events[0], ErrCacheCapacity) && !strings.Contains(headers.Get("Cache-Status"), "; stored")
+	if !refused {
+		t.Fatalf("oversized response: events=%v Cache-Status=%q", events, headers.Get("Cache-Status"))
+	}
+
+	body = "small"
+	_, _, headers = get(t, cache, itemsURL)
+	if !strings.Contains(headers.Get("Cache-Status"), "; stored") {
+		t.Fatalf("after a capacity refusal the stripe stopped storing: Cache-Status=%q", headers.Get("Cache-Status"))
+	}
+	_, received, headers := get(t, cache, itemsURL)
+	reused := calls == 2 && received == "small" && strings.Contains(headers.Get("Cache-Status"), "httpx; hit")
+	if !reused {
+		t.Fatalf("calls=%d body=%q Cache-Status=%q", calls, received, headers.Get("Cache-Status"))
+	}
+}
