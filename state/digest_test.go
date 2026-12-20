@@ -22,3 +22,25 @@ func TestStateDigestRetainsNumericIdentityAcrossDocumentFormatting(t *testing.T)
 		require.Error(t, err)
 	}
 }
+
+// Documents the normal form would conflate with another are refused: a
+// duplicate name, which parsers resolve differently, and an unpaired
+// surrogate escape, which decoding replaces with U+FFFD.
+func TestStateDigestRefusesAmbiguousDocuments(t *testing.T) {
+	for _, ambiguous := range []string{`{"amount":1,"amount":1000}`, `{"a":{"b":1,"b":2}}`, `"\ud800"`} {
+		_, err := JSONDigest([]byte(ambiguous))
+		require.Error(t, err, ambiguous)
+	}
+	// Escape spellings of one string, and number spellings, keep their
+	// documented results.
+	escaped, err := JSONDigest([]byte(`"\u00e9"`))
+	require.NoError(t, err)
+	literal, err := JSONDigest([]byte(`"é"`))
+	require.NoError(t, err)
+	require.Equal(t, escaped, literal)
+	one, err := JSONDigest([]byte(`1`))
+	require.NoError(t, err)
+	onePointZero, err := JSONDigest([]byte(`1.0`))
+	require.NoError(t, err)
+	require.NotEqual(t, one, onePointZero)
+}
