@@ -208,10 +208,10 @@ func KeepHidden() TagOption {
 }
 
 // ValidName checks each name a tag gives a selected field; an error fails
-// compilation with ErrSchema and wraps the error. Use it to refuse names
-// another reader of the tag would refuse, or that the library cannot use,
-// such as a name holding a path separator. Names from [UntaggedName] are not
-// checked.
+// compilation with ErrSchema, wrapped after the Go field's name, as in
+// "field ID: <the error>". Use it to refuse names another reader of the tag
+// would refuse, or that the library cannot use, such as a name holding a
+// path separator. Names from [UntaggedName] are not checked.
 func ValidName(valid func(name string) error) TagOption {
 	validName := func(n *tagNaming) error {
 		if valid == nil {
@@ -358,6 +358,8 @@ func (n *tagNaming) rule(sf reflect.StructField, atomic func(reflect.Type) bool)
 	if explicit && n.valid != nil && (sf.IsExported() || privateEmbed) {
 		err := n.valid(name)
 		if err != nil {
+			// The callback sees only the name; say which field carried it.
+			err = fmt.Errorf("field %s: %w", sf.Name, err)
 			return FieldRule{}, err
 		}
 	}

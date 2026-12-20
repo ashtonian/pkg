@@ -509,7 +509,9 @@ an unnamed struct type, alone or in a generic type's arguments, prints without
 its tags (`struct { Password string }`). `TypeText(t)` prints a type that way
 for a library's own error text. Read `Error.Path` and `Error.Step` to show a
 location, and `Error.Type` or `TagError.Tag` to show the full type or tag,
-under your own policy. A resolver's error is its own text. A
+under your own policy. A resolver's error is its own text, so a resolver names
+the field it refuses; a `ValidName` error follows the Go field's name:
+`field ID: ` and its own text. A
 `*NameConflict` also exposes `Owner`, `Name`, `First` and `Second` for a custom
 message. `GetAs` returns `ErrMissing` rather than
 replacing missing with zero. `State` values print as `Present`, `Nil` and `Missing`.

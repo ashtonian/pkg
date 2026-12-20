@@ -508,7 +508,8 @@ When a preset is not enough, `WithFieldResolver` receives each
 field whole, or `Unnamed` to keep it, nameless, for `Declarations` and
 `AccessField` only. Set `Explicit` when the name is the field's own, such as a
 tag name, so `ResolveByDepth` prefers it over a derived name at equal depth.
-Return an error to reject a tag; it appears in the compile error.
+Return an error to reject a tag; the compile error carries it as its own
+text, so name the field you refuse (`field ID: …`): the resolver has it in hand.
 The [config-style example](../example_test.go) handles `koanf` names, `,squash`,
 `alias` tags and self-decoding types this way.
 
