@@ -115,6 +115,12 @@ func (c *Client) call(ctx context.Context, stage string, timeout time.Duration, 
 	}
 	result, err := c.runner.Run(work, process.Command{Name: c.executable, Args: args, Input: input, Env: c.environment})
 	if err != nil {
+		// A runner that stops a command for its output may also report that
+		// stop as cancellation, as process v0.1.0 does: the cap decides.
+		if errors.Is(err, process.ErrOutputLimit) {
+			err = outputLimit(stage)
+			return nil, err
+		}
 		// Native diagnostics can contain secret values; expose only bounded failure classes.
 		failure := fmt.Errorf("native vault %s failed; verify op authentication and vault access", stage)
 		if errors.Is(err, context.Canceled) {
@@ -129,21 +135,25 @@ func (c *Client) call(ctx context.Context, stage string, timeout time.Duration, 
 			err = errors.Join(failure, process.ErrUnsupportedPlatform)
 			return nil, err
 		}
-		if errors.Is(err, process.ErrOutputLimit) {
-			err = errors.Join(failure, process.ErrOutputLimit)
-			return nil, err
-		}
 		err = errors.Join(failure, work.Err())
 		return nil, err
 	}
 	if len(result.Stdout) > c.policy.MaxNativeBytes || len(result.Stderr) > c.policy.MaxNativeBytes {
-		return nil, process.ErrOutputLimit
+		err = outputLimit(stage)
+		return nil, err
 	}
 	err = work.Err()
 	if err != nil {
 		return nil, err
 	}
 	return result.Stdout, nil
+}
+
+// outputLimit reports a native stream larger than the runner's capture limit
+// or Policy.MaxNativeBytes; the stream itself can hold secrets.
+func outputLimit(stage string) error {
+	err := fmt.Errorf("native vault %s output exceeds its byte bound; raise Policy.MaxNativeBytes and the runner's capture limit: %w", stage, process.ErrOutputLimit)
+	return err
 }
 
 // List observes complete metadata for one explicit vault.

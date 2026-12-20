@@ -156,3 +156,32 @@ func TestSelectedBatchesShareTheCompleteObservationByteBudget(t *testing.T) {
 	require.Nil(t, items)
 	require.Equal(t, 2, calls)
 }
+
+// An output-limit failure keeps its class whether the runner reports it or
+// the policy's bound catches it, even when the runner also reports its own
+// stop as cancellation, as process v0.1.0 does.
+func TestOutputLimitFailuresKeepTheirClass(t *testing.T) {
+	policy := DefaultPolicy()
+	policy.MaxNativeBytes = 8
+	tests := []struct {
+		name   string
+		result process.Result
+		err    error
+	}{
+		{"runner cap reported with its stop", process.Result{}, errors.Join(process.ErrOutputLimit, context.Canceled)},
+		{"policy bound", process.Result{Stdout: []byte(`[{"id":"item"}]`)}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := runnerFunc(func(context.Context, process.Command) (process.Result, error) {
+				return tt.result, tt.err
+			})
+			client, err := New(WithRunner(runner), WithPolicy(policy))
+			require.NoError(t, err)
+			_, err = client.List(t.Context(), "example-vault")
+			require.ErrorIs(t, err, process.ErrOutputLimit)
+			require.NotErrorIs(t, err, context.Canceled)
+			require.Contains(t, err.Error(), "native vault metadata observation output exceeds its byte bound")
+		})
+	}
+}
