@@ -5,13 +5,9 @@
 package process
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"time"
 )
 
@@ -66,8 +62,9 @@ func WithTimeout(timeout time.Duration) Option {
 	return option
 }
 
-// WithGrace bounds how long Run waits after SIGTERM before SIGKILL, and how
-// long it waits for the command's pipes to close after the command exits.
+// WithGrace bounds how long Run waits for the process group to stop and close
+// its output: after SIGTERM, before SIGKILL, and after the command exits,
+// before it kills the processes the command left.
 func WithGrace(grace time.Duration) Option {
 	option := func(s *Supervisor) { s.grace = grace }
 	return option
@@ -95,7 +92,9 @@ func New(options ...Option) (*Supervisor, error) {
 }
 
 // Run starts command in a new process group, waits for it, then kills any
-// process left in the group. Its error matches:
+// process left in the group. It reaps the command only after its last signal
+// to the group, so a signal never reaches another group that reused the ID.
+// Its error matches:
 //   - *exec.ExitError when the command exits nonzero or by a signal;
 //   - ctx's error when ctx is done, and context.DeadlineExceeded when the
 //     supervisor's timeout passes;
@@ -108,74 +107,10 @@ func New(options ...Option) (*Supervisor, error) {
 // A command that leaves its process group, as a daemon does, escapes the
 // cleanup.
 func (s *Supervisor) Run(ctx context.Context, command Command) (Result, error) {
-	var result Result
 	if command.Name == "" {
 		err := errors.New("subprocess executable is required")
-		return result, err
+		return Result{}, err
 	}
-	deadline, cancelDeadline := context.WithTimeout(ctx, s.timeout)
-	defer cancelDeadline()
-	// work is also cancelled when a stream overflows, so that cmd.Cancel and
-	// WaitDelay stop the group; only deadline's error is the caller's
-	// cancellation or the timeout.
-	work, stop := context.WithCancelCause(deadline)
-	defer stop(nil)
-	cmd := exec.CommandContext(work, command.Name, command.Args...)
-	cmd.Dir, cmd.Env, cmd.ExtraFiles = command.Dir, command.Env, command.ExtraFiles
-	cmd.Stdin = bytes.NewReader(command.Input)
-	cmd.WaitDelay = s.grace
-	err := superviseGroup(cmd)
-	if err != nil {
-		return result, err
-	}
-	stopForOutput := func() { stop(ErrOutputLimit) }
-	stdout, stderr := &capture{max: s.maxBytes, stop: stopForOutput}, &capture{max: s.maxBytes, stop: stopForOutput}
-	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err = cmd.Start()
-	if err != nil {
-		err = fmt.Errorf("start %s: %w", command.Name, err)
-		return result, err
-	}
-	result.PID = cmd.Process.Pid
-	waitErr := cmd.Wait()
-	cleanupErr := killGroup(result.PID)
-	result.Stdout, result.Stderr = stdout.data.Bytes(), stderr.data.Bytes()
-	var outputErr error
-	if stdout.exceeded || stderr.exceeded {
-		outputErr = ErrOutputLimit
-	}
-	// Wait reports work's cancellation when the command exits cleanly after
-	// an overflow stopped it; that stop is ErrOutputLimit, not the caller's.
-	stoppedForOutput := deadline.Err() == nil && errors.Is(context.Cause(work), ErrOutputLimit)
-	if stoppedForOutput && errors.Is(waitErr, context.Canceled) {
-		waitErr = nil
-	}
-	err = errors.Join(waitErr, deadline.Err(), cleanupErr, outputErr)
-	if err != nil {
-		err = fmt.Errorf("execute %s: %w", command.Name, err)
-		return result, err
-	}
-	return result, nil
+	result, err := s.run(ctx, command)
+	return result, err
 }
-
-type capture struct {
-	stop     func()
-	data     bytes.Buffer
-	max      int
-	exceeded bool
-}
-
-func (c *capture) Write(value []byte) (int, error) {
-	remaining := c.max - c.data.Len()
-	if len(value) > remaining {
-		c.exceeded = true
-		c.stop()
-		written, err := c.data.Write(value[:remaining])
-		err = errors.Join(ErrOutputLimit, err)
-		return written, err
-	}
-	data, err := c.data.Write(value)
-	return data, err
-}
-
-var _ io.Writer = (*capture)(nil)

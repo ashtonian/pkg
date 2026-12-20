@@ -11,8 +11,9 @@ without bound or leave children behind.
   grace period.
 - **Bounded output:** stdout and stderr captured separately, each cut at a
   cap that stops the command.
-- **No leftovers:** every process left in the command's group is killed when
-  `Run` returns.
+- **No leftovers:** every process left in the command's group is killed before
+  `Run` returns, and the command is reaped only after that, so the signal
+  cannot reach a group that reused its ID.
 - **No shell:** the executable and arguments run as given.
 
 Requires Go 1.27 or later, on Linux or macOS; elsewhere `Run` fails with
@@ -156,7 +157,10 @@ or retries. Pass the caller's context to each `Run`.
   its stdout or stderr open. `Run` killed it; make the command wait for its
   children, or close their output.
 - **A process outlives `Run`:** it left the process group, as a daemon does
-  with `setsid`. Cleanup covers only the group.
+  with `setsid`, or `Run` may not signal it, as with a setuid program.
+  Cleanup covers only the group. Linux reports a kill the group refused with
+  `EPERM`; macOS gives the same error for a group with no live process left,
+  so there `Run` reports neither.
 
 ## Security
 
@@ -184,9 +188,10 @@ of the development loop.
 
 | File | Responsibility |
 |---|---|
-| `run.go` | `Supervisor`, options, `Run` and bounded capture |
-| `group_unix.go` | Linux and macOS process groups: SIGTERM on cancel, SIGKILL after `Run` |
-| `group_other.go` | `ErrUnsupportedPlatform` elsewhere |
+| `run.go` | `Supervisor`, `Command`, `Result`, options and `Run` |
+| `supervise_unix.go` | Linux and macOS: the process group, pipes, bounded capture, SIGTERM then SIGKILL, and reaping last |
+| `group_linux.go`, `group_darwin.go` | Waiting for the command to exit without reaping it (`waitid` with `WNOWAIT`, kqueue `NOTE_EXIT`), and what a group kill's error means |
+| `supervise_other.go` | `ErrUnsupportedPlatform` elsewhere |
 | `example_test.go` | The examples on pkg.go.dev and in this README |
 | `readme_test.go` | Checks each README Go block after the quick start is an excerpt of an example |
 | `run_integration_test.go` | Real processes: cancellation, descendants, overflow, exit status and error identities |

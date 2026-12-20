@@ -125,3 +125,61 @@ func TestStartAndLingeringOutputIdentities(t *testing.T) {
 	require.NotErrorIs(t, err, context.Canceled)
 	require.Equal(t, "started", string(result.Stdout))
 }
+
+// Run reaps the leader only after its last signal to the group: until then
+// the leader's zombie holds its PID, and so the group ID, so the signal
+// cannot reach an unrelated group that reused the ID.
+func TestLeaderStaysUnreapedUntilGroupCleanup(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()); require.NoError(t, writer.Close()) })
+	require.NoError(t, reader.SetReadDeadline(time.Now().Add(10*time.Second)))
+	supervisor, err := New(WithTimeout(20*time.Second), WithGrace(3*time.Second))
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() {
+		_, err := supervisor.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", `sleep 30 & child=$!; printf '%s %s\n' "$$" "$child" >&3`}, ExtraFiles: []*os.File{writer}})
+		done <- err
+	}()
+	line, err := bufio.NewReader(reader).ReadString('\n')
+	require.NoError(t, err)
+	fields := strings.Fields(line)
+	require.Len(t, fields, 2)
+	leader, child := fields[0], fields[1]
+
+	// The background sleep holds the output open, so Run waits out the grace
+	// period after the leader exits; the leader must stay a zombie meanwhile.
+	require.Eventually(t, func() bool {
+		state := processState(t, leader)
+		exited := state == "" || strings.HasPrefix(state, "Z")
+		return exited
+	}, 2*time.Second, 10*time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
+	require.True(t, strings.HasPrefix(processState(t, leader), "Z"), "the leader was reaped before the group cleanup")
+	require.NotEmpty(t, processState(t, child), "the group was killed before the grace period ended")
+
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, exec.ErrWaitDelay)
+	case <-t.Context().Done():
+		t.Fatal("subprocess supervision did not return")
+	}
+	require.Empty(t, processState(t, leader), "Run returned without reaping the leader")
+	childState := processState(t, child)
+	require.True(t, childState == "" || strings.HasPrefix(childState, "Z"), fmt.Sprintf("the leader's child survived: %s", childState))
+}
+
+// processState returns ps's state for pid, or "" when no such process exists.
+func processState(t *testing.T, pid string) string {
+	t.Helper()
+	inspect, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(inspect, "ps", "-p", pid, "-o", "stat=").Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return ""
+	}
+	require.NoError(t, err)
+	state := strings.TrimSpace(string(output))
+	return state
+}
