@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/ashtonian/pkg/compare/config/kongprovider/v0.6.1...config/kongprovider/v0.7.0) (2026-12-20)
+
+
+### Features
+
+* **kongprovider:** wire each command's own config with Commands ([#649](https://github.com/ashtonian/pkg/issues/649)) ([cfc6232](https://github.com/ashtonian/pkg/commit/cfc6232a09a85828e039cac6f3551b7171572f64)), refs [#626](https://github.com/ashtonian/pkg/issues/626)
+
 ## [0.6.1](https://github.com/ashtonian/pkg/compare/config/kongprovider/v0.6.0...config/kongprovider/v0.6.1) (2026-11-23)
 
 
