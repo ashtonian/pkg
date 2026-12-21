@@ -41,7 +41,7 @@ VULNCHECK_PROGRAMS := $(COOKBOOK) httpx/examples/gin
 # as module@version. docs-check runs doccheck; the release scripts archive
 # with modarchive, which make exports to them.
 DOCCHECK := github.com/ashtonian/ci/doccheck@v0.2.0
-export MODARCHIVE := github.com/ashtonian/ci/modarchive@v0.2.0
+export MODARCHIVE := github.com/ashtonian/ci/modarchive@v0.2.1
 # Empty: golangci-lint reports only the issues on lines changed since the merge
 # base with origin/main (.lint-overlay.json). 1: every issue.
 LINT_ALL ?=
