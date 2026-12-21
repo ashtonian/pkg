@@ -9,14 +9,13 @@ go 1.27.0
 require (
 	github.com/alecthomas/kong v1.17.0
 	github.com/ashtonian/pkg/config v0.15.0
-	github.com/ashtonian/pkg/config/kongprovider v0.6.0
+	github.com/ashtonian/pkg/config/kongprovider v0.7.0
 	github.com/aws/aws-sdk-go-v2 v1.49.1
 	github.com/aws/aws-sdk-go-v2/config v1.33.30
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.52.1
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/knadh/koanf/providers/k8smount v0.1.2
 	github.com/knadh/koanf/providers/vault/v2 v2.2.2
-	github.com/knadh/koanf/v2 v2.4.1
 	github.com/prometheus/client_golang v1.25.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/stretchr/testify v1.12.1
@@ -65,6 +64,7 @@ require (
 	github.com/knadh/koanf/maps v0.1.3 // indirect
 	github.com/knadh/koanf/parsers/yaml v1.1.1 // indirect
 	github.com/knadh/koanf/providers/confmap v1.0.1 // indirect
+	github.com/knadh/koanf/v2 v2.4.1 // indirect
 	github.com/leodido/go-urn v1.5.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/mitchellh/copystructure v1.2.0 // indirect
