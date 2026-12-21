@@ -11,26 +11,27 @@ invoked `BearerTokenProvider.Refresh` remain independent APIs.
 ## Construct and own a source
 
 ```go
-source, err := httpx.NewTokenSource(initialToken, expiresAt,
-    func(ctx context.Context) (string, time.Time, error) {
-        return credentials.Refresh(ctx)
-    },
-    httpx.WithRefreshMargin(30*time.Second),
-    httpx.WithRefreshTimeout(10*time.Second),
+source, err := httpx.NewTokenSource(initialToken, expiresAt, refresh,
+	httpx.WithRefreshMargin(30*time.Second),
+	httpx.WithRefreshTimeout(10*time.Second),
 )
 if err != nil {
-    return err
+	return err
 }
-defer source.Close()
 client, err := httpx.NewClient(httpx.WithTokenAuth(originURL, source))
 if err != nil {
-    return err
+	err = errors.Join(err, source.Close())
+	return err
 }
+// Defers run in reverse: the source closes before the connections.
 defer client.CloseIdleConnections()
+defer func() { err = errors.Join(err, source.Close()) }()
 ```
 
-Here `credentials.Refresh` is application-owned acquisition/persistence and
-returns the access token, expiry and error. It must propagate `ctx` into I/O.
+Here `refresh` is an `httpx.RefreshFunc`, the application's own acquisition
+and persistence: it returns the access token, its expiry and an error. It must
+propagate `ctx` into I/O. The function returns its error through a named `err`
+result, so closing the source can join it.
 Use a separate bounded `httpx` client for its HTTP calls; a grant client that
 uses the same source would recurse. There is no mandatory storage format,
 identity service or OAuth dependency in the core module.

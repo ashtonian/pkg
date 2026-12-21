@@ -14,10 +14,10 @@ responses still use `net/http`:
 
 ```go
 transport, err := httpx.NewCompressionTransport(http.DefaultTransport,
-    httpx.WithEncodings("gzip", "deflate"),
+	httpx.WithEncodings("gzip", "deflate"),
 )
 if err != nil {
-    return err
+	return err
 }
 client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
 defer client.CloseIdleConnections()

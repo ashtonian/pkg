@@ -8,17 +8,18 @@ Transport composition does not change the request API. Create requests with
 `http.NewRequestWithContext`, set normal headers, and call `client.Do`:
 
 ```go
-req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 if err != nil {
-    return err
+	return err
 }
 resp, err := client.Do(req)
 if err != nil {
-    return err
+	return err
 }
 defer resp.Body.Close()
 if resp.StatusCode != http.StatusOK {
-    return fmt.Errorf("GET: HTTP %d", resp.StatusCode)
+	err = fmt.Errorf("GET %s: HTTP %d", endpoint, resp.StatusCode)
+	return err
 }
 body, err := httpx.ReadAtMost(resp.Body, 1<<20)
 ```
@@ -104,13 +105,14 @@ and proxies support [QUERY](https://www.rfc-editor.org/rfc/rfc10008.html).
 ```go
 items, resp, err := httpx.Query[[]Item](ctx, client, endpoint, map[string]string{"status": "active"})
 if resp != nil {
-    defer resp.Body.Close()
+	defer resp.Body.Close()
 }
 if err != nil {
-    return err
+	return err
 }
 if resp.StatusCode != http.StatusOK {
-    return fmt.Errorf("query returned HTTP %d", resp.StatusCode)
+	err = fmt.Errorf("querying active items: HTTP %d", resp.StatusCode)
+	return err
 }
 ```
 
@@ -209,7 +211,7 @@ decode protobuf. Select the codecs one call or endpoint uses instead:
 
 ```go
 jsonOnly := httpx.WithResponseCodecs(httpx.JSON)
-item, resp, err := httpx.Get[Item](ctx, client, url, jsonOnly)
+item, resp, err := httpx.Get[Item](ctx, client, endpoint, jsonOnly)
 ```
 
 The selection replaces the registry for that call: `Accept` lists its media
@@ -230,18 +232,23 @@ Pass `WithProblemErrors()` to a typed helper to decode non-2xx
 `application/problem+json` responses into `*httpx.Problem` errors:
 
 ```go
-value, resp, err := httpx.Get[Item](ctx, client, endpoint,
-    httpx.WithProblemErrors(), httpx.WithMaxResponseBytes(1<<20))
+item, resp, err := httpx.Get[Item](ctx, client, endpoint,
+	httpx.WithProblemErrors(), httpx.WithMaxResponseBytes(1<<20))
 if resp != nil {
-    defer resp.Body.Close()
+	defer resp.Body.Close()
 }
 var problem *httpx.Problem
 if errors.As(err, &problem) {
-    var code string
-    if decodeErr := problem.Extension("code", &code); decodeErr != nil {
-        return decodeErr
-    }
-    // Classify using the application's code and resp.StatusCode.
+	var code string
+	decodeErr := problem.Extension("code", &code)
+	if decodeErr != nil {
+		return decodeErr
+	}
+	err = fmt.Errorf("getting item (code %s, HTTP %d): %w", code, resp.StatusCode, err)
+	return err
+}
+if err != nil {
+	return err
 }
 ```
 

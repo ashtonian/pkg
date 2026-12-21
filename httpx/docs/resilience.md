@@ -8,11 +8,11 @@ Wrap your transport to add retries to an ordinary `http.Client`:
 
 ```go
 transport, err := httpx.NewRetryTransport(http.DefaultTransport,
-    httpx.WithMaxAttempts(3),
-    httpx.WithBackoff(100*time.Millisecond, 2*time.Second, 2),
+	httpx.WithMaxAttempts(3),
+	httpx.WithBackoff(100*time.Millisecond, 2*time.Second, 2),
 )
 if err != nil {
-    return err
+	return err
 }
 client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
 defer client.CloseIdleConnections()

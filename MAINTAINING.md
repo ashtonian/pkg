@@ -192,6 +192,12 @@ onepassword), `gowalker-release-check`, `httpx-release-check`, and the standalon
 `config-release-check` and `kongprovider-release-check`. Verify public-proxy installation after
 a release.
 
+`httpx-release-check` builds separate archives for httpx and its four add-on modules (OAuth2,
+MessagePack, protobuf and Brotli), resolves them in fresh consumers through a local module
+proxy with their own module cache, and builds the Gin example and httpx's comparison
+benchmarks against them. An add-on requires a released httpx version: when it needs a new
+httpx API, release httpx first, then raise the add-on's requirement.
+
 Candidate archives include tracked files and nonignored new files, respecting Git ignore rules. Deleted files and symlinked subtrees stay out. Source exports outside Git retain directory-based archive support; unexpected Git failures fail the check. The archive builder includes each module's MIT license and excludes nested modules from its parent ZIP. It rejects internal planning documents and references in published archives; retain only public API documentation, examples, tests and normal module files. References to HTTP standards remain valid. Candidate checks use isolated checksums and never write synthetic archive checksums into tracked `go.sum` files.
 
 ### CI on main

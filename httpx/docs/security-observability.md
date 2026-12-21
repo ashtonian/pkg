@@ -55,10 +55,10 @@ blob IDs, notification topics or webhook tokens:
 
 ```go
 transport, err := httpx.NewLoggingTransport(base, hook,
-    httpx.WithURLRedactor(func(u url.URL) (url.URL, error) {
-        u.Path = "/private-endpoint"
-        return u, nil
-    }),
+	httpx.WithURLRedactor(func(u url.URL) (url.URL, error) {
+		u.Path = "/private-endpoint"
+		return u, nil
+	}),
 )
 ```
 

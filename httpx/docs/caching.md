@@ -11,11 +11,11 @@ or response type:
 ```go
 cache, err := httpx.NewCacheTransport(http.DefaultTransport, nil)
 if err != nil {
-    return err
+	return err
 }
 client := &http.Client{Transport: cache, Timeout: 10 * time.Second}
 defer client.CloseIdleConnections()
-defer cache.Close()
+defer func() { err = errors.Join(err, cache.Close()) }()
 ```
 
 For a server returning `ETag: "v1"` with `Cache-Control: no-cache`:
@@ -65,8 +65,8 @@ For a 64 KiB request limit with tenant and policy headers, use
 
 ```go
 cache, err := httpx.NewCacheTransport(base, nil,
-    httpx.WithQueryCache(64 << 10),
-    httpx.WithCacheIdentityHeaders("X-Tenant", "X-Policy"),
+	httpx.WithQueryCache(64<<10),
+	httpx.WithCacheIdentityHeaders("X-Tenant", "X-Policy"),
 )
 ```
 
@@ -197,11 +197,11 @@ at shutdown, once the client's callers have stopped:
 ```go
 var background httpx.Lifecycle
 client, err := httpx.NewStandard(
-    httpx.WithCache(nil, httpx.WithStaleWhileRevalidate(time.Minute)),
-    httpx.WithLifecycle(&background),
+	httpx.WithCache(nil, httpx.WithStaleWhileRevalidate(time.Minute)),
+	httpx.WithLifecycle(&background),
 )
 if err != nil {
-    return err
+	return err
 }
 defer func() { err = errors.Join(err, background.Close()) }()
 ```
@@ -218,9 +218,9 @@ A custom `CacheStore` implements one context-aware, error-bearing contract:
 
 ```go
 type CacheStore interface {
-    Get(ctx context.Context, key string) (*CachedResponse, bool, error)
-    Set(ctx context.Context, key string, value *CachedResponse, ttl time.Duration) error
-    Delete(ctx context.Context, key string) error
+	Get(ctx context.Context, key string) (*CachedResponse, bool, error)
+	Set(ctx context.Context, key string, value *CachedResponse, ttl time.Duration) error
+	Delete(ctx context.Context, key string) error
 }
 ```
 

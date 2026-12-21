@@ -44,8 +44,8 @@ the GitHub CLI signed in (`gh auth login`) or a `GITHUB_TOKEN`.
 
 Most tests carry a build tag: those of the httpx family and of process, state and onepassword
 need `-tags=unit` or `-tags=integration`, so a plain `go test ./...` runs none of them; use the
-make targets. Examples (`example_test.go`) carry no tag, so they run in every lane and
-pkg.go.dev shows them. The Gin example, httpx's comparison benchmarks and the config cookbook
+make targets. Examples (`example_test.go`, `example_*_test.go`) carry no tag, so they run in
+every lane and pkg.go.dev shows them. The Gin example, httpx's comparison benchmarks and the config cookbook
 are development modules outside the workspace; their own checks test them against candidate
 releases without local replacements.
 
@@ -230,15 +230,17 @@ the code:
   anchor, and every code-map entry.
 - Each README Go block that is not a whole program is a run of lines from a function in the
   module's `example_test.go`, which its `readme_test.go` checks; the examples compile, run
-  their `// Output:` and appear on pkg.go.dev.
+  their `// Output:` and appear on pkg.go.dev. httpx holds its guides to the same rule: each
+  Go block in `httpx/docs` quotes an example in `example_test.go` or `example_guides_test.go`
+  at any one indentation, or a type declaration of the package verbatim.
 - The release checks run each quick start from the candidate archive: the first Go block of
   the process, state and onepassword READMEs against its text block, gowalker's quick start
   and usage programs, the httpx quick starts with real HTTP, and the Gin client against its
   server. The config and Kong provider quick starts match their compiled examples verbatim,
   and cookbook excerpts match their source files.
 
-Example files are the one exception to the build-tag rule: `example_test.go` carries no tag,
-so pkg.go.dev renders it and every lane runs it. An example that needs a platform takes a
+Example files are the one exception to the build-tag rule: `example_test.go` and
+`example_*_test.go` carry no tag, so pkg.go.dev renders them and every lane runs them. An example that needs a platform takes a
 platform constraint (`//go:build linux || darwin`) in its own file. Keep the user guides
 about present behaviour; contributor and release material belongs here or in
 [MAINTAINING.md](MAINTAINING.md). Run `make ci` from the repository root before opening a
