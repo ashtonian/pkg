@@ -28,8 +28,8 @@ func TestCancellationStopsOwnedDescendants(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := supervisor.Run(ctx, Command{Name: "/bin/sh", Args: []string{"-c", `trap '' TERM; sleep 300 & child=$!; printf '%s %s\n' "$$" "$child" >&3; wait`}, ExtraFiles: []*os.File{writer}})
-		done <- err
+		_, runErr := supervisor.Run(ctx, Command{Name: "/bin/sh", Args: []string{"-c", `trap '' TERM; sleep 300 & child=$!; printf '%s %s\n' "$$" "$child" >&3; wait`}, ExtraFiles: []*os.File{writer}})
+		done <- runErr
 	}()
 	line, err := bufio.NewReader(reader).ReadString('\n')
 	require.NoError(t, err)
@@ -40,9 +40,9 @@ func TestCancellationStopsOwnedDescendants(t *testing.T) {
 	child, err := strconv.Atoi(fields[1])
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		err := syscall.Kill(-parent, syscall.SIGKILL)
-		if err != nil && !errors.Is(err, syscall.ESRCH) {
-			t.Error(err)
+		killErr := syscall.Kill(-parent, syscall.SIGKILL)
+		if killErr != nil && !errors.Is(killErr, syscall.ESRCH) {
+			t.Error(killErr)
 		}
 	})
 	cancel()
@@ -80,8 +80,8 @@ func TestOutputLimitStopsACommandWaitingForDescendants(t *testing.T) {
 	require.NoError(t, err)
 	done := make(chan error, 1)
 	go func() {
-		_, err := supervisor.Run(ctx, Command{Name: "/bin/sh", Args: []string{"-c", `trap '' TERM PIPE; sleep 300 & child=$!; printf '%s\n' "$$" >&3; printf 123456789; wait`}, ExtraFiles: []*os.File{writer}})
-		done <- err
+		_, runErr := supervisor.Run(ctx, Command{Name: "/bin/sh", Args: []string{"-c", `trap '' TERM PIPE; sleep 300 & child=$!; printf '%s\n' "$$" >&3; printf 123456789; wait`}, ExtraFiles: []*os.File{writer}})
+		done <- runErr
 	}()
 	line, err := bufio.NewReader(reader).ReadString('\n')
 	require.NoError(t, err)
@@ -92,9 +92,9 @@ func TestOutputLimitStopsACommandWaitingForDescendants(t *testing.T) {
 		if finished {
 			return
 		}
-		err := syscall.Kill(-parent, syscall.SIGKILL)
-		if err != nil && !errors.Is(err, syscall.ESRCH) {
-			t.Error(err)
+		killErr := syscall.Kill(-parent, syscall.SIGKILL)
+		if killErr != nil && !errors.Is(killErr, syscall.ESRCH) {
+			t.Error(killErr)
 		}
 	})
 	err = <-done
@@ -129,8 +129,8 @@ func TestLeaderStaysUnreapedUntilGroupCleanup(t *testing.T) {
 	require.NoError(t, err)
 	done := make(chan error, 1)
 	go func() {
-		_, err := supervisor.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", `sleep 30 & child=$!; printf '%s %s\n' "$$" "$child" >&3`}, ExtraFiles: []*os.File{writer}})
-		done <- err
+		_, runErr := supervisor.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", `sleep 30 & child=$!; printf '%s %s\n' "$$" "$child" >&3`}, ExtraFiles: []*os.File{writer}})
+		done <- runErr
 	}()
 	line, err := bufio.NewReader(reader).ReadString('\n')
 	require.NoError(t, err)
