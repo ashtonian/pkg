@@ -167,8 +167,19 @@ Check `resp != nil` and arrange its close before returning a decoding error.
 helper reads (10 MiB by default). It does not bound raw `client.Do` reads.
 Typed helpers buffer a complete value; they are not streaming decoders.
 
-`Post`, `Put` and `Patch` encode ordinary values as JSON. An `io.Reader` is
-used directly, without changing its encoding. `EncodeRequest(req, codec,
+`Post`, `Put` and `Patch` encode ordinary values as JSON. For any other
+representation, pass `NewBody(contentType, reader)`: the helper sends the
+reader's bytes as is with that `Content-Type`, and a `*bytes.Reader`,
+`*bytes.Buffer` or `*strings.Reader` replays on a retry or redirect. A bare
+`io.Reader` is also sent as is, but without a `Content-Type`, which many APIs
+answer with 415.
+
+```go
+upload := httpx.NewBody("text/csv", strings.NewReader("id,name\n1,Alice\n"))
+result, resp, err := httpx.Put[ImportResult](ctx, client, importURL, upload)
+```
+
+`EncodeRequest(req, codec,
 value)` replaces and closes the old request body, sets its content type and
 length, and installs `GetBody` from the same bytes so retries and 307/308
 redirects replay the new payload. Encoding is in-memory; use a reader for

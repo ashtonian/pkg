@@ -371,3 +371,64 @@ func TestGet_ShortBodyKeepsTheResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPut_TypedBodySetsContentTypeAndReplays(t *testing.T) {
+	var requestCount atomic.Int32
+	var contentType, received atomic.Value
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Errorf("reading the request body: %v", err)
+		}
+		contentType.Store(r.Header.Get("Content-Type"))
+		received.Store(string(body))
+		n := requestCount.Add(1)
+		if n == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(reqTestUser{ID: 1, Name: string(body)})
+	}))
+	defer srv.Close()
+	client := must(httpx.NewClient(httpx.WithRetry(
+		httpx.WithMaxAttempts(2),
+		httpx.WithBackoff(time.Millisecond, time.Millisecond, 1.0),
+	)))
+
+	body := httpx.NewBody("text/csv", strings.NewReader("id,name\n1,Alice\n"))
+	user, resp, err := httpx.Put[reqTestUser](ctx, client, srv.URL, body)
+	if err != nil {
+		t.Fatalf("Put with a typed body: %v", err)
+	}
+	resp.Body.Close()
+	if requestCount.Load() != 2 {
+		t.Fatalf("expected the 503 and a replayed retry, got %d requests", requestCount.Load())
+	}
+	if contentType.Load() != "text/csv" {
+		t.Errorf("Content-Type = %q, want text/csv", contentType.Load())
+	}
+	if received.Load() != "id,name\n1,Alice\n" || user.Name != "id,name\n1,Alice\n" {
+		t.Errorf("the retry sent %q, want the whole CSV", received.Load())
+	}
+
+	pointer := httpx.NewBody("application/x-www-form-urlencoded", strings.NewReader("a=1"))
+	_, resp, err = httpx.Post[reqTestUser](ctx, srv.Client(), srv.URL, &pointer)
+	if err != nil {
+		t.Fatalf("Post with a *Body: %v", err)
+	}
+	resp.Body.Close()
+	if contentType.Load() != "application/x-www-form-urlencoded" || received.Load() != "a=1" {
+		t.Errorf("a *Body was sent as %q with Content-Type %q", received.Load(), contentType.Load())
+	}
+
+	var absent *httpx.Body
+	_, resp, err = httpx.Post[reqTestUser](ctx, srv.Client(), srv.URL, absent)
+	if err != nil {
+		t.Fatalf("Post with a nil *Body: %v", err)
+	}
+	resp.Body.Close()
+	if contentType.Load() != "" || received.Load() != "" {
+		t.Errorf("a nil *Body was sent as %q with Content-Type %q", received.Load(), contentType.Load())
+	}
+}
