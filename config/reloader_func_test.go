@@ -138,7 +138,11 @@ func TestNewReloader_RefusesMisconfiguration(t *testing.T) {
 	require.ErrorIs(t, err, ErrOption)
 	assert.Contains(t, err.Error(), "no files to watch")
 
-	_, err = NewReloaderFunc(t.Context(), func(context.Context) (*portCfg, error) { return &portCfg{}, nil }, WithProvenance())
+	emptyConfig := func(context.Context) (*portCfg, error) {
+		cfg := &portCfg{}
+		return cfg, nil
+	}
+	_, err = NewReloaderFunc(t.Context(), emptyConfig, WithProvenance())
 	require.ErrorIs(t, err, ErrOption)
 
 	_, err = NewReloaderFunc(t.Context(), func(context.Context) (*portCfg, error) { return nil, nil })
