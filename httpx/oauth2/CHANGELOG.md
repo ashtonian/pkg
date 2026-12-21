@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0](https://github.com/ashtonian/pkg/compare/httpx/oauth2/v0.2.0...httpx/oauth2/v0.3.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* Source and Reacquire take the token endpoint's *http.Client as their first parameter, and a nil client is ErrInvalidConfig. An oauth2.HTTPClient value on request contexts is no longer read: pass that client to the constructor instead.
+
+### Bug Fixes
+
+* audit every module's READMEs, guides and examples against the code, and fix what it found ([#651](https://github.com/ashtonian/pkg/issues/651)) ([9fd2f17](https://github.com/ashtonian/pkg/commit/9fd2f171fc4eebfa0e588dae62c2de0a365ea741))
+
 ## [0.2.0](https://github.com/ashtonian/pkg/compare/httpx/oauth2/v0.1.0...httpx/oauth2/v0.2.0) (2026-11-28)
 
 

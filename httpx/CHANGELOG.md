@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.0](https://github.com/ashtonian/pkg/compare/httpx/v0.8.0...httpx/v0.9.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* CompressionTransport.Pool and CompressionTransport.Encodings are no longer exported. Pass WithCompressionPool and WithEncodings to NewCompressionTransport instead of assigning the fields.
+
+### Features
+
+* audit every module's READMEs, guides and examples against the code, and fix what it found ([#651](https://github.com/ashtonian/pkg/issues/651)) ([9fd2f17](https://github.com/ashtonian/pkg/commit/9fd2f171fc4eebfa0e588dae62c2de0a365ea741))
+
 ## [0.8.0](https://github.com/ashtonian/pkg/compare/httpx/v0.7.1...httpx/v0.8.0) (2026-12-16)
 
 

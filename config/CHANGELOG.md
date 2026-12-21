@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/ashtonian/pkg/compare/config/v0.15.0...config/v0.16.0) (2026-12-21)
+
+
+### Features
+
+* audit every module's READMEs, guides and examples against the code, and fix what it found ([#651](https://github.com/ashtonian/pkg/issues/651)) ([9fd2f17](https://github.com/ashtonian/pkg/commit/9fd2f171fc4eebfa0e588dae62c2de0a365ea741))
+
 ## [0.15.0](https://github.com/ashtonian/pkg/compare/config/v0.14.1...config/v0.15.0) (2026-12-20)
 
 
