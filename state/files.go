@@ -132,6 +132,10 @@ func commitJSON(ctx context.Context, file string, value any, maxBytes int64, rep
 		err = errors.New("state destination requires a file name")
 		return err
 	}
+	err = writePlatform()
+	if err != nil {
+		return err
+	}
 	data, err := encodeJSON(ctx, value, maxBytes)
 	if err != nil {
 		return err
@@ -214,6 +218,10 @@ func commitAt(ctx context.Context, root *os.Root, name string, data []byte, repl
 	ctxErr := ctx.Err()
 	if ctxErr != nil {
 		return ctxErr
+	}
+	err = writePlatform()
+	if err != nil {
+		return err
 	}
 	temporary := ".ops-state-" + rand.Text()
 	file, err := root.OpenFile(temporary, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)

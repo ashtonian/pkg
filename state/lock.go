@@ -17,7 +17,8 @@ var ErrLocked = errors.New("state lock is already held")
 // so keep the file referenced for as long as the lock must hold, as with
 // defer lock.Close() in main. Cooperating processes must lock the same file
 // in the same trusted directory; a name that is a symlink or not a regular
-// file is refused.
+// file is refused. Outside Linux and macOS it creates nothing and its error
+// matches [errors.ErrUnsupported].
 func LockFile(ctx context.Context, root *os.Root, name string) (file *os.File, err error) {
 	ctxErr := ctx.Err()
 	if ctxErr != nil {
@@ -25,6 +26,10 @@ func LockFile(ctx context.Context, root *os.Root, name string) (file *os.File, e
 	}
 	if root == nil || !stateName(name) {
 		err = errors.New("controller lock requires a rooted leaf name")
+		return nil, err
+	}
+	err = lockPlatform()
+	if err != nil {
 		return nil, err
 	}
 	info, lstatErr := root.Lstat(name)

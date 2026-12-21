@@ -19,12 +19,12 @@ two runs both think they went first.
 - **Content digest:** a SHA-256 of a JSON document that ignores key order and
   whitespace.
 
-Requires Go 1.27 or later, on Linux or macOS. The lock needs one of them, and
-the write path is tested only on them. Windows lets a program sync only a
-directory opened for writing, and a write syncs its directory, opened for
-reading, last (`SyncRoot`), so there it returns an error after the document is
-published. Reads, digests and validation make no platform-specific call. The
-module is pre-1.0: a minor version may change its API.
+Requires Go 1.27 or later, on Linux or macOS, the platforms its writes and
+lock are tested on. On Windows, which syncs only a directory opened for
+writing, every write and `SyncRoot` return an error matching
+`errors.ErrUnsupported` before they create anything; outside Linux and macOS,
+so does `LockFile`. Reads, digests and validation make no platform-specific
+call. The module is pre-1.0: a minor version may change its API.
 
 ```bash
 go get github.com/ashtonian/pkg/state
@@ -170,6 +170,7 @@ format.
 | `fs.ErrExist` | `CreateJSONBounded`, `CreateJSONAt` or `CreateBytesAt` found an entry with the name |
 | `os.ErrNotExist` | A read found no file |
 | `ErrLocked` | `LockFile` found the lock held |
+| `errors.ErrUnsupported` | A write or `SyncRoot` on Windows, or `LockFile` outside Linux and macOS; nothing was created |
 | `context.Canceled`, `context.DeadlineExceeded` | The context ended before or during the operation |
 
 Size, name and format failures have their own messages. A read that fails
@@ -242,12 +243,12 @@ of the development loop.
 |---|---|
 | `files.go` | JSON and byte reads and writes, exclusive creation, atomic publication |
 | `input.go`, `open_*.go` | Bounded regular-file reads and the non-blocking open flag |
-| `sync.go` | `SyncRoot`, directory durability |
+| `sync.go`, `sync_*.go` | `SyncRoot`, directory durability, and the platforms writes refuse |
 | `lock.go`, `lock_*.go` | `LockFile`, `ErrLocked` and platform support |
 | `digest.go` | `JSONDigest` and `ValidSHA256` |
 | `example_test.go`, `example_unix_test.go` | The examples on pkg.go.dev and in this README |
 | `readme_test.go` | Checks each README Go block after the quick start is an excerpt of an example |
-| `*_integration_test.go`, `digest_test.go` | Real files, modes, races, cancellation, locks and digests |
+| `*_integration_test.go`, `digest_test.go`, `platform_windows_test.go` | Real files, modes, races, cancellation, locks and digests; on Windows, the refusals |
 
 ## License
 

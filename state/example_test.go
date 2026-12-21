@@ -1,3 +1,5 @@
+//go:build !windows
+
 package state_test
 
 import (
