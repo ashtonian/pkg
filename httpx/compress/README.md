@@ -1,15 +1,14 @@
 # httpx/compress
 
-Optional compression middleware for `httpx`. Each compressor lives in its own Go module so consumers pull only the algorithms they need; the core `httpx` package depends on none of them.
+Optional compressors for the [httpx](../README.md) compression layer,
+`CompressionTransport`. Each lives in its own Go module, so a program pulls
+only the algorithms it uses; the core module depends on none of them. gzip
+and deflate are built into the core.
 
-## Subpackages
-
-| Package | Algorithm | Module |
+| Module | Content coding | Upstream library |
 |---|---|---|
-| `httpx/compress/brotli` | Brotli | `github.com/andybalholm/brotli` |
+| [`github.com/ashtonian/pkg/httpx/compress/brotli`](brotli/README.md) | `br` | `github.com/andybalholm/brotli` |
 
-Each subpackage has its own `go.mod` and README.
-
-## References
-
-- Parent: `httpx/README.md`
+Importing a compressor module registers it for the whole program: every
+compression layer then offers it in `Accept-Encoding`. See [compression and
+codecs](../docs/codecs-compression.md).
