@@ -213,7 +213,7 @@ func TestCompressionRejectsUnavailableEncodings(t *testing.T) {
 		})
 	}
 	transport, err := NewCompressionTransport(http.DefaultTransport, WithEncodings())
-	if err != nil || len(transport.Encodings) != 0 {
+	if err != nil || len(transport.encodings) != 0 {
 		t.Fatalf("an empty list advertises nothing: %v, %v", transport, err)
 	}
 	_, err = transport.Compress([]byte("x"), "GZIP")
@@ -228,7 +228,7 @@ func TestCompressionRejectsUnavailableEncodings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Compress compares encodings case-insensitively: %v", err)
 	}
-	got := strings.Join(transport.Encodings, ",")
+	got := strings.Join(transport.encodings, ",")
 	if got != "gzip" {
 		t.Fatalf("Encodings %q", got)
 	}

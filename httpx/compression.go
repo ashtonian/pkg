@@ -44,8 +44,8 @@ type Compressor interface {
 // request bodies; callers can use Compress explicitly for that purpose.
 type CompressionTransport struct {
 	base        http.RoundTripper
-	Pool        *BufferPool
-	Encodings   []string              // Priority order for Accept-Encoding
+	pool        *BufferPool
+	encodings   []string              // Priority order for Accept-Encoding
 	compressors map[string]Compressor // By lowercase content coding
 	options     compressionOptions
 }
@@ -105,12 +105,12 @@ func NewCompressionTransport(base http.RoundTripper, opts ...CompressionOption) 
 		return nil, err
 	}
 
-	t := &CompressionTransport{base: base, Pool: defaultPool}
+	t := &CompressionTransport{base: base, pool: defaultPool}
 	for _, opt := range opts {
 		opt(t)
 	}
 	o := &t.options
-	if t.Pool == nil {
+	if t.pool == nil {
 		o.errs = append(o.errs, invalidConfig("compression: WithCompressionPool requires a non-nil pool"))
 	}
 
@@ -139,7 +139,7 @@ func NewCompressionTransport(base http.RoundTripper, opts ...CompressionOption) 
 		}
 		t.compressors[enc] = c
 	}
-	t.Encodings = encodings
+	t.encodings = encodings
 	err := errors.Join(o.errs...)
 	if err != nil {
 		return nil, err
@@ -268,7 +268,7 @@ func validDeflateLevel(level int) bool {
 // WithCompressionPool sets the buffer pool.
 func WithCompressionPool(pool *BufferPool) CompressionOption {
 	compressionOption := func(t *CompressionTransport) {
-		t.Pool = pool
+		t.pool = pool
 	}
 	return compressionOption
 }
@@ -288,8 +288,8 @@ func (t *CompressionTransport) RoundTrip(req *http.Request) (*http.Response, err
 	matched := negotiate && clone.Header.Get("Accept-Encoding") == ""
 	if matched {
 		accept := "identity"
-		if len(t.Encodings) > 0 {
-			accept = strings.Join(t.Encodings, ", ")
+		if len(t.encodings) > 0 {
+			accept = strings.Join(t.encodings, ", ")
 		}
 		clone.Header.Set("Accept-Encoding", accept)
 	}
@@ -361,8 +361,8 @@ func (t *CompressionTransport) Compress(data []byte, encoding string) ([]byte, e
 		return nil, err
 	}
 
-	buf := t.Pool.Get()
-	defer t.Pool.Put(buf)
+	buf := t.pool.Get()
+	defer t.pool.Put(buf)
 
 	compressed, err := c.Compress(data, buf)
 	if err != nil {

@@ -201,7 +201,7 @@ func TestWithGzipLevel(t *testing.T) {
 func TestWithCompressionPool(t *testing.T) {
 	pool := must(NewBufferPool(1024))
 	transport := must(NewCompressionTransport(http.DefaultTransport, WithCompressionPool(pool)))
-	if transport.Pool != pool {
+	if transport.pool != pool {
 		t.Error("expected custom pool to be set")
 	}
 }
