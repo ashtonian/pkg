@@ -34,7 +34,8 @@ implemented. `WithCompressor` and the level options give one transport its
 own implementation of an encoding, which is used whether they come before or
 after `WithEncodings`; for one encoding the last of them wins. Every listed
 encoding needs that implementation or a registered compressor. Encoding names
-compare case-insensitively. `NewChain` uses the same options through
+compare case-insensitively, in these options and in the compressor registry.
+`NewChain` uses the same options through
 `WithCompressionT`; the client builders use `WithCompression`.
 
 The layer supplies `Accept-Encoding` when it is absent and decodes supported

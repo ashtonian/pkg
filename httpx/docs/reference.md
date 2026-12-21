@@ -338,7 +338,7 @@ that is separate from retrying the current call.
 - `WithReplaySafe(ctx) context.Context` — declares the requests made with the context safe for `RetryTransport` to replay whatever their method (see [retry](#retry))
 - `ParseOrigin(url) (Origin, error)`, `OriginOf(*url.URL) Origin`
 - `TransportStack(client) []http.RoundTripper` — the layers, outer to inner
-- `RegisterCodec`, `GetCodec`, `HasCodec`, `RegisteredCodecs` — keyed by media type, case-insensitive, parameters ignored; `RegisterCompressor`, `GetCompressor`, `HasCompressor`, `RegisteredEncodings`
+- `RegisterCodec`, `GetCodec`, `HasCodec`, `RegisteredCodecs` — keyed by media type, case-insensitive, parameters ignored; `RegisterCompressor`, `GetCompressor`, `HasCompressor`, `RegisteredEncodings` — keyed by content coding, case-insensitive, listed lowercase; an empty encoding or nil factory panics
 - `NewBufferPool(size) (*BufferPool, error)`, `DefaultBufferPool() *BufferPool`
 
 ### Interfaces

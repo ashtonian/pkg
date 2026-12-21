@@ -45,18 +45,26 @@ func (r *registry[V]) names() []string {
 var compressorFactories registry[func() Compressor]
 
 // RegisterCompressor registers a compressor factory for an encoding,
-// replacing any earlier registration. Call it from init() in optional
-// modules (e.g. compress/brotli). It panics on a nil factory.
+// replacing any earlier registration. Encoding names are content codings,
+// which compare case-insensitively: the registry keeps the lowercase name.
+// Call it from init() in optional modules (e.g. compress/brotli). It panics
+// on a nil factory or an empty encoding.
 func RegisterCompressor(encoding string, factory func() Compressor) {
-	if factory == nil {
-		panic("httpx: RegisterCompressor with a nil factory for " + encoding)
+	coding := contentCoding(encoding)
+	if coding == "" {
+		panic("httpx: RegisterCompressor with an empty encoding")
 	}
-	compressorFactories.store(encoding, factory)
+	if factory == nil {
+		panic("httpx: RegisterCompressor with a nil factory for " + coding)
+	}
+	compressorFactories.store(coding, factory)
 }
 
-// GetCompressor returns a new compressor instance for the encoding, if registered.
+// GetCompressor returns a new compressor instance for the encoding, in any
+// case, if registered.
 func GetCompressor(encoding string) (Compressor, bool) {
-	factory, ok := compressorFactories.load(encoding)
+	coding := contentCoding(encoding)
+	factory, ok := compressorFactories.load(coding)
 	if !ok {
 		return nil, false
 	}
@@ -64,15 +72,18 @@ func GetCompressor(encoding string) (Compressor, bool) {
 	return compressor, true
 }
 
-// RegisteredEncodings returns the registered encoding names, sorted.
+// RegisteredEncodings returns the registered encoding names, lowercase and
+// sorted.
 func RegisteredEncodings() []string {
 	registeredEncodings := compressorFactories.names()
 	return registeredEncodings
 }
 
-// HasCompressor reports whether a compressor is registered for the encoding.
+// HasCompressor reports whether a compressor is registered for the
+// encoding, in any case.
 func HasCompressor(encoding string) bool {
-	_, ok := compressorFactories.load(encoding)
+	coding := contentCoding(encoding)
+	_, ok := compressorFactories.load(coding)
 	return ok
 }
 

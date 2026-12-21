@@ -3,7 +3,9 @@
 package httpx
 
 import (
+	"compress/gzip"
 	"maps"
+	"net/http"
 	"slices"
 	"testing"
 )
@@ -70,4 +72,41 @@ func TestRegisterRejectsNil(t *testing.T) {
 			register()
 		})
 	}
+}
+
+// Content codings are case-insensitive (RFC 9110 §8.4.1): the registry
+// matches a name in any case, as the compression transport does.
+func TestCompressorRegistryIgnoresCase(t *testing.T) {
+	isolateCompressors(t)
+	RegisterCompressor(" X-Mixed ", func() Compressor {
+		compressor := newGzipCompressor(gzip.DefaultCompression)
+		return compressor
+	})
+	for _, name := range []string{"x-mixed", "X-MIXED", "X-Mixed"} {
+		if !HasCompressor(name) {
+			t.Errorf("HasCompressor(%q) = false after registering X-Mixed", name)
+		}
+		_, ok := GetCompressor(name)
+		if !ok {
+			t.Errorf("GetCompressor(%q) found nothing after registering X-Mixed", name)
+		}
+	}
+	registered := RegisteredEncodings()
+	if !slices.Contains(registered, "x-mixed") {
+		t.Errorf("RegisteredEncodings() = %v, want x-mixed", registered)
+	}
+	_, err := NewCompressionTransport(http.DefaultTransport, WithEncodings("x-mixed"))
+	if err != nil {
+		t.Fatalf("advertising an encoding registered in another case: %v", err)
+	}
+}
+
+func TestRegisterCompressorRejectsAnEmptyEncoding(t *testing.T) {
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatal("an empty encoding must panic at init time")
+		}
+	}()
+	RegisterCompressor(" ", func() Compressor { return nil })
 }
