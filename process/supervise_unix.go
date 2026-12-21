@@ -32,7 +32,7 @@ func (s *Supervisor) run(ctx context.Context, command Command) (Result, error) {
 	if err != nil {
 		return result, err
 	}
-	cmd := exec.Command(command.Name, command.Args...)
+	cmd := exec.Command(command.Name, command.Args...) //nolint:noctx // run signals the group itself; exec's context kill could race the reap
 	cmd.Dir, cmd.Env, cmd.ExtraFiles = command.Dir, command.Env, command.ExtraFiles
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = pipes.childStdin, pipes.childStdout, pipes.childStderr
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
