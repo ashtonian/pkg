@@ -54,7 +54,7 @@ func Example() {
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			err = fmt.Errorf("GET %s: HTTP %d", endpoint, resp.StatusCode)
 			return err
@@ -77,7 +77,8 @@ func Example() {
 // bodies; decoding responses does not depend on it.
 func Example_compressRequestBody() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Content-Encoding") != httpx.EncodingBrotli {
+		encoding := r.Header.Get("Content-Encoding")
+		if encoding != httpx.EncodingBrotli {
 			http.Error(w, "want a brotli body", http.StatusUnsupportedMediaType)
 			return
 		}
@@ -91,7 +92,7 @@ func Example_compressRequestBody() {
 			http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
 			return
 		}
-		fmt.Fprintf(w, "received %d bytes", len(body))
+		_, _ = fmt.Fprintf(w, "received %d bytes", len(body))
 	}))
 	defer server.Close()
 	endpoint := server.URL

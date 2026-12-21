@@ -67,7 +67,7 @@ func Example() {
 		}
 		user, resp, err := httpx.Do[User](client, req, httpx.WithResponseCodecs(msgpack.Codec))
 		if resp != nil {
-			defer resp.Body.Close() // Also on a decoding error.
+			defer func() { _ = resp.Body.Close() }() // Also on a decoding error.
 		}
 		if err != nil {
 			return err
@@ -111,7 +111,7 @@ func Example_nativeCodec() {
 		attachment, resp, err := httpx.Get[Attachment](ctx, client, endpoint,
 			httpx.WithResponseCodecs(msgpack.NativeCodec))
 		if resp != nil {
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 		}
 		if err != nil {
 			return err

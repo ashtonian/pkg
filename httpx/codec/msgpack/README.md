@@ -59,7 +59,7 @@ if err != nil {
 }
 user, resp, err := httpx.Do[User](client, req, httpx.WithResponseCodecs(msgpack.Codec))
 if resp != nil {
-	defer resp.Body.Close() // Also on a decoding error.
+	defer func() { _ = resp.Body.Close() }() // Also on a decoding error.
 }
 if err != nil {
 	return err

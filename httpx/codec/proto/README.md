@@ -43,7 +43,7 @@ if err != nil {
 }
 reply, resp, err := httpx.Do[*wrapperspb.StringValue](client, req, httpx.WithResponseCodecs(proto.Codec))
 if resp != nil {
-	defer resp.Body.Close() // Also on a decoding error.
+	defer func() { _ = resp.Body.Close() }() // Also on a decoding error.
 }
 if err != nil {
 	return err
@@ -67,7 +67,7 @@ answer, such as a JSON error page, decodes into the generated struct through
 reply, resp, err := httpx.Get[*wrapperspb.StringValue](ctx, client, endpoint,
 	httpx.WithResponseCodecs(proto.Codec))
 if resp != nil {
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 }
 if errors.Is(err, httpx.ErrNoCodec) {
 	err = fmt.Errorf("getting greeting: %s is not protobuf: %w", resp.Header.Get("Content-Type"), err)

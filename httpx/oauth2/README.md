@@ -68,7 +68,7 @@ if err != nil {
 	fmt.Println(err)
 	return
 }
-defer source.Close()
+defer func() { _ = source.Close() }()
 client, err := httpx.NewClient(httpx.WithTokenAuth(apiURL, source), httpx.WithTimeout(10*time.Second))
 if err != nil {
 	fmt.Println(err)
@@ -78,7 +78,12 @@ defer client.CloseIdleConnections()
 
 // The API answers 401. The source refreshes the grant, persists the
 // rotated refresh token and replays the request once.
-resp, err := client.Get(apiURL)
+req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, apiURL, nil)
+if err != nil {
+	fmt.Println(err)
+	return
+}
+resp, err := client.Do(req)
 if err != nil {
 	fmt.Println(err)
 	return
@@ -119,7 +124,7 @@ if err != nil {
 	fmt.Println(err)
 	return
 }
-defer source.Close()
+defer func() { _ = source.Close() }()
 ```
 
 `Reacquire` acquires a token for the first request. With

@@ -60,7 +60,7 @@ func Example() {
 		}
 		reply, resp, err := httpx.Do[*wrapperspb.StringValue](client, req, httpx.WithResponseCodecs(proto.Codec))
 		if resp != nil {
-			defer resp.Body.Close() // Also on a decoding error.
+			defer func() { _ = resp.Body.Close() }() // Also on a decoding error.
 		}
 		if err != nil {
 			return err
@@ -86,7 +86,7 @@ func Example() {
 func Example_rejectOtherMediaTypes() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"value":"from a JSON page"}`)
+		_, _ = fmt.Fprint(w, `{"value":"from a JSON page"}`)
 	}))
 	defer server.Close()
 	client := server.Client()
@@ -96,7 +96,7 @@ func Example_rejectOtherMediaTypes() {
 		reply, resp, err := httpx.Get[*wrapperspb.StringValue](ctx, client, endpoint,
 			httpx.WithResponseCodecs(proto.Codec))
 		if resp != nil {
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 		}
 		if errors.Is(err, httpx.ErrNoCodec) {
 			err = fmt.Errorf("getting greeting: %s is not protobuf: %w", resp.Header.Get("Content-Type"), err)
@@ -136,7 +136,7 @@ func Example_decodeResponse() {
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			err = fmt.Errorf("greeting: HTTP %d", resp.StatusCode)
 			return err

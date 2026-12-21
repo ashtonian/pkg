@@ -76,7 +76,7 @@ func ExampleSource() {
 		fmt.Println(err)
 		return
 	}
-	defer source.Close()
+	defer func() { _ = source.Close() }()
 	client, err := httpx.NewClient(httpx.WithTokenAuth(apiURL, source), httpx.WithTimeout(10*time.Second))
 	if err != nil {
 		fmt.Println(err)
@@ -86,7 +86,12 @@ func ExampleSource() {
 
 	// The API answers 401. The source refreshes the grant, persists the
 	// rotated refresh token and replays the request once.
-	resp, err := client.Get(apiURL)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, apiURL, nil)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -147,7 +152,7 @@ func ExampleReacquire() {
 		fmt.Println(err)
 		return
 	}
-	defer source.Close()
+	defer func() { _ = source.Close() }()
 
 	client, err := httpx.NewClient(httpx.WithTokenAuth(apiURL, source), httpx.WithTimeout(10*time.Second))
 	if err != nil {
@@ -155,7 +160,12 @@ func ExampleReacquire() {
 		return
 	}
 	defer client.CloseIdleConnections()
-	resp, err := client.Get(apiURL)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, apiURL, nil)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -196,14 +206,19 @@ func ExampleSource_revokedGrant() {
 		fmt.Println(err)
 		return
 	}
-	defer source.Close()
+	defer func() { _ = source.Close() }()
 	client, err := httpx.NewClient(httpx.WithTokenAuth(api.URL, source), httpx.WithTimeout(10*time.Second))
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
 	defer client.CloseIdleConnections()
-	resp, err := client.Get(api.URL)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, api.URL, nil)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	resp, err := client.Do(req)
 	if err == nil {
 		closeErr := resp.Body.Close()
 		fmt.Println("unexpected status:", resp.StatusCode, closeErr)
