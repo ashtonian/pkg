@@ -54,15 +54,15 @@ path has no text form (`MarshalText` returns `ErrUnrepresentable`).
 
 `At(shape)` returns the schema of a node of this schema's compiled graph: its
 root, the `Shape` of a field from any view or declaration, or an `Elem()` of
-one that is not a leaf. The node's schema works as a schema compiled for that type does, with
-`AccessName`, `AccessField`, `ResolveText`, `WalkType` and the rest taking
-values of the node's type, but it uses this compilation's field handles and
-field-specific leaves (a `FieldRule.Atomic` field's node is a leaf here too),
-and nothing is compiled or added to the engine's cache. Use it when a value is
-already in hand, such as a map or slice element, whose location relative to the
-root would need a particular key or index. Every schema of one compilation
-returns the same schema for a node, `At(root)` the root's own, so cached
-accessors are shared; there is at most one per node.
+one that is not a leaf. The node's schema works as a schema compiled for that
+type does, with `AccessName`, `AccessField`, `ResolveText`, `WalkType` and the
+rest taking values of the node's type, but it uses this compilation's field
+handles and field-specific leaves (a `FieldRule.Atomic` field's node is a leaf
+here too), and nothing is compiled or added to the engine's cache. Use it when
+a value is already in hand, such as a map or slice element, whose location
+relative to the root would need a particular key or index. Every schema of one
+compilation returns the same schema for a node, `At(root)` the root's own, so
+cached accessors are shared; there is at most one per node.
 
 | `At` given | Returns |
 |---|---|
@@ -106,31 +106,37 @@ raw `reflect.StructTag` for tags with other syntax, such as `validate:"min=1"`.
 Gowalker never decodes tag values.
 
 `TagKeys(tag)` lists a tag's keys in order, so a library can compare them with
-the keys it reads and refuse a misspelt one. `MisspeltTagKey(key, known)` makes
-that comparison: it returns the key of `known` that `key` equals ignoring case,
-`-` and `_`, else the first one inserted, deleted, replaced or swapped character
-away under that folding, and false when `key` is one of `known` or near none.
-The rule, and which keys to leave alone because another library reads them, stay
-the caller's: a key such as `bson` is one character from `json`. `field.TagKeys()`
-and `declaration.TagKeys()` yield a compiled field's keys, skipped declarations
-included, which compilation has already read and checked: an `iter.Seq[string]`
-over metadata the schema keeps, which cannot change it (`slices.Collect` copies
-it); ranging over it allocates nothing, while keeping the iterator, or passing
-it to a function that is not inlined, allocates its closure. A copied `Declaration` yields the same keys; one a
-caller builds yields none. `shape.MisspeltTagKeys(known)` runs that check over
-every field `Declarations` lists, skipped and private ones included, and
-returns each misspelling as a `TagMisspelling`: the `Declaration` that carries
-it, the key `Written` and the key `Meant`, in declaration and then tag order,
-copying only the declarations it returns. It words no error. Which states to
-hold to your keys, and which keys to leave alone because another library reads
-them, stay yours: filter by `State`, `DeclaringType` or `Written`. `TagKeys(tag)` returns a `*TagError` for a tag
-that `reflect.StructTag` stops reading early, such as `parse: "filter"` with a
-space after the colon (`Lookup` then reports that key and every later one
-absent), or that repeats a key (`Lookup` returns only the first). Compiling a
-type applies the same check to every field of every struct the engine reads,
-skipped and private fields included, and fails with ErrSchema wrapping the
-`*TagError` and naming the field. The fields of a leaf type are not read, so
-their tags are not checked.
+the keys it reads. It returns a `*TagError` for a tag that `reflect.StructTag`
+stops reading early, such as `parse: "filter"` with a space after the colon
+(`Lookup` then reports that key and every later one absent), or that repeats a
+key (`Lookup` returns only the first). Compiling a type applies the same check
+to every field of every struct the engine reads, skipped and private fields
+included, and fails with ErrSchema wrapping the `*TagError` and naming the
+field. The fields of a leaf type are not read, so their tags are not checked.
+
+`MisspeltTagKey(key, known)` returns the key of `known` that `key` equals
+ignoring case, `-` and `_`, else the first one inserted, deleted, replaced or
+swapped character away under that folding, and false when `key` is one of
+`known` or near none. The rule, and which keys to leave alone because another
+library reads them, stay the caller's: a key such as `bson` is one character
+from `json`.
+
+`shape.MisspeltTagKeys(known)` runs that check over every field `Declarations`
+lists, skipped and private ones included, and returns each misspelling as a
+`TagMisspelling`: the `Declaration` that carries it, the key `Written` and the
+key `Meant`, in declaration and then tag order, copying only the declarations
+it returns. It words no error, and checks one struct and the structs it
+inlines: [walk the type](usage.md#refuse-misspelt-tag-keys) to check every
+struct it reaches. Which states to hold to your keys, and which keys to leave
+alone, stay yours: filter by `State`, `DeclaringType` or `Written`.
+
+`field.TagKeys()` and `declaration.TagKeys()` yield a compiled field's keys,
+skipped declarations included, which compilation has already read and checked:
+an `iter.Seq[string]` over metadata the schema keeps, which cannot change it
+(`slices.Collect` copies it). Ranging over it allocates nothing, while keeping
+the iterator, or passing it to a function that is not inlined, allocates its
+closure. A copied `Declaration` yields the same keys; one a caller builds
+yields none.
 
 `WithTaggedFields(key, options...)` names fields by that tag. Without options:
 
@@ -151,7 +157,7 @@ Options relax those defaults:
 | Option | Changes |
 |---|---|
 | `UntaggedName(fn)` | An exported field without a tag name, including `db:",option"`, is named `fn(goName)`; an empty result excludes it. `nil` is invalid. |
-| `PromoteEmbedded()` | An embedded struct or pointer to one, without a tag name, contributes its fields as `encoding/json` does. An embedded leaf type stays one field. Two promoted fields with one name fail compilation unless `ResolveByDepth()`. |
+| `PromoteEmbedded()` | An embedded struct or pointer to one, without a tag name, contributes its fields as `encoding/json` does. An embedded leaf type is not promoted: it is one field, named by its tag or `UntaggedName`, and otherwise excluded. `time.Time` is a leaf only under `WithAtomicType` or `WithAtomicImplementers`. Two promoted fields with one name fail compilation unless `ResolveByDepth()`. |
 | `DashCommaName()` | Only a tag value of exactly `"-"` excludes a field; `"-,"` followed by options names it `-`, as `encoding/json` does. |
 | `ValidName(fn)` | Each tag name of a selected field, an unexported embedded struct's that `WithJSONFields` names included, is passed to `fn`; an error fails compilation with ErrSchema, wrapping it. Names from `UntaggedName` are not checked. `nil` is invalid. |
 | `NestedFields()` | Selected fields are not leaves: paths such as `server.port` and walks descend into them. |
@@ -165,6 +171,7 @@ Options relax those defaults:
 | `json:"'a b'"`, `json:"\"x\""` | The Go name: no leading identifier, so the tag names nothing |
 | Untagged exported field, or `json:",omitempty"` | The Go name |
 | `json:"id,case:strict"` | `id`, which `Shape.Match` matches only exactly, as `encoding/json` does |
+| A named struct, map, list or pointer field | One leaf, read or replaced whole; add `NestedFields()` for paths, `Fields`, `Match` and walks to descend into it |
 | `json:"-"` | Excluded |
 | `json:"-,"` | `-` |
 | Embedded struct or pointer to one without a tag name, exported or not | Its fields, promoted, a leaf type's included: leaf rules decide where paths and walks stop, not which members `encoding/json` writes, and paths, writes and walks cross the leaf to the fields it promotes |
@@ -220,6 +227,8 @@ type has a method `encoding/json` would call on it. Inline pointers
 are followed for reads. Writes can allocate exported inline pointers when
 requested; safe reflection cannot allocate an unexported embedded pointer.
 
+### Matching member names
+
 `Shape.Match(name)` returns the field `encoding/json` decodes a member named
 `name` into, and how the name matched it. A field with that exact name or alias
 is an `ExactMatch`. Otherwise, of the fields with a name or alias equal to it
@@ -229,13 +238,15 @@ shallowest, then the first in `Fields` order, is a `FoldedMatch`, as
 `case:strict` takes none. Otherwise it is `NoMatch`. A decoder uses it to tell
 a member spelled in another case from an unknown one without folding names
 itself: `json:"K"` and `json:"k"` compile, each exact name matches its own
-field, and the Kelvin sign `K` folds to the first declared. Under
+field, and the Kelvin sign U+212A (`"\u212a"`) folds to the first declared. Under
 `WithCaseFoldNames` the field is `Lookup`'s, exact when the name spells it.
 `MatchBytes` takes a name held as bytes, such as the member name a JSON decoder
 has just read, without copying it. Neither allocates unless one of the struct's
 names or aliases folds to more than 128 bytes, and folding stops once a name's
 fold is longer than every one of the struct's, so a long member name costs no
 more than the struct's longest.
+
+### Name collisions
 
 Canonical names and aliases share one collision domain. `WithCaseFoldNames`
 uses Unicode simple folding, including equivalences such as S and long s.
@@ -261,6 +272,8 @@ aliases must then be unique. It applies to `WithTaggedFields` and to a
 order its first claim is declared, so the tie a failure reports is the first
 declared.
 
+### Ties an embedding struct settles
+
 Under `ResolveByDepth()` a struct's own fields can tie over a name the struct
 that inlines it settles: embed `A` and `B`, each declaring `ID`, in `Inner`,
 and `Inner` in `Row`, which declares its own `ID`. `Row` compiles with its own
@@ -275,6 +288,8 @@ types `Inner`'s fields declare still get views, so their tags are checked and
 field that lost its name. A tie among `Row`'s own visible fields still fails.
 Ordinary recursive children refer to existing shapes and remain valid.
 
+### Leaves
+
 Compilation validates the entire reachable named view, even if you later read
 only one field. Use `FieldRule.Atomic: true` when a field's contents are outside
 that view: for example, each db-tagged column in a direct-column reader. This
@@ -285,17 +300,21 @@ it and walks visit it as a terminal. `Atomic` and `Inline` together are invalid;
 `Skip` takes precedence.
 
 `WithAtomicType(classify)` makes every use of a type a leaf; the callback
-receives exact declared types, including pointers. `WithAtomicImplementers(ifaces...)`
-makes a leaf of every type implementing one of the interfaces through its value
-or pointer, such as `encoding.TextUnmarshaler` or `sql.Scanner`; a non-interface
-argument returns ErrSchema. Leaf rules accumulate: a type is a leaf when any rule
-matches. A struct embedding a type with methods gains those methods, so
-embedding `time.Time` makes the outer struct a `TextUnmarshaler` and a leaf.
-Leaves retain raw type structure and its compilation-budget cost.
+receives exact declared types, including pointers.
+`WithAtomicImplementers(ifaces...)` makes a leaf of every type implementing one
+of the interfaces through its value or pointer, such as
+`encoding.TextUnmarshaler` or `sql.Scanner`; a non-interface argument returns
+ErrSchema. Leaf rules accumulate: a type is a leaf when any rule matches. A
+struct embedding a type with methods gains those methods, so embedding
+`time.Time` makes the outer struct a `TextUnmarshaler` and a leaf. Leaves
+retain raw type structure and its compilation-budget cost.
+
+### Field handles
 
 `Shape.Fields()` returns visible handles in declaration/inline order. Each field
-provides its declared `Type`, raw `Tags`, Go `StructField`, declared `Shape`, copied physical `Index`,
-original `DeclaringType`, and copied `InlineParents` for inherited consumer metadata.
+provides its declared `Type`, raw `Tags`, Go `StructField`, declared `Shape`,
+copied physical `Index`, original `DeclaringType`, and copied `InlineParents`
+for inherited consumer metadata.
 `Shape.NumFields()` counts them without copying the list, and `Field.Ordinal()`
 is a handle's place in it, so a library keeps per-field state in a slice of
 `NumFields` entries instead of a map: a decoder marks the members it has met
@@ -316,9 +335,11 @@ embedded by value is no obstacle, since its exported fields are settable.
 `Shape.DeclaredView()` returns selected declarations before inline expansion;
 `Field.Inline()` identifies inline owners, including empty ones whose tags a
 consumer still needs to validate. A leaf's is empty, unless `WithJSONFields`
-inlines it. Skipped fields and fields kept without a name
-are absent from both views.
-Use `StructTag.Lookup` for absent versus present-empty tags; tag option syntax belongs to the resolver.
+inlines it. Skipped fields and fields kept without a name are absent from both
+views. Use `StructTag.Lookup` for absent versus present-empty tags; tag option
+syntax belongs to the resolver.
+
+### Declarations
 
 `Shape.Declarations()` lists every field the struct declares and, after each
 inlined struct field, that struct's declarations, with what the view made of
@@ -345,17 +366,21 @@ with `Name`, `Aliases` or `Inline`; `Skip` takes precedence. The `KeepHidden()`
 tag option applies it to exported fields a tag hides with `"-"`, under
 `WithTaggedFields` and `WithJSONFields` alike.
 
+### Name conflicts and raw fields
+
 Schema collisions wrap `*NameConflict`, available with `errors.As`. Its owner,
 conflicting name and two field handles let adapters build their own diagnostics.
 Its text names both fields by `GoSelector`, the owner by `TypeText` and the
-name, all from the type's declaration; it holds no caller value or tag value.
+name, all from the type's declaration. The name can come from a tag: the text
+holds the name part of the naming tag, never its options, another key's value
+or a caller value.
 
 `Shape.DeclaredFields()` preserves raw fields, including private fields. Pointer,
 collection and key relationships remain inspectable through `Elem()` and `Key()`.
 Named views follow visible value relationships. Types reached only as map keys,
 through skipped fields or below leaves retain raw structure; those relationships
-do not cause their named views to be expanded. Atomic types stop named traversal; they can still be
-selected as terminals.
+do not cause their named views to be expanded. Leaves stop named traversal; they
+can still be selected as terminals.
 
 The [examples](../example_test.go) demonstrate independent db-tag and config-style
 field rules. These are naming examples, not complete SQL or configuration adapters.
@@ -398,10 +423,10 @@ map key; its text names the type and never a member name.
 
 JSON methods play no part: `encoding/json` calls neither `MarshalJSON` nor
 `UnmarshalJSON` on a key, and calls `AppendText` and `MarshalText` only on the
-key's value, so a pointer-receiver one leaves a struct key unwritable. `IsCanonicalJSONKey`
-allocates nothing for string and integer kinds without text methods; every
-other rule, and `JSONKey` always, allocate, the third column's rules through
-an `encoding/json` round trip.
+key's value, so a pointer-receiver one leaves a struct key unwritable.
+`IsCanonicalJSONKey` allocates nothing for string and integer kinds without
+text methods; every other rule, and `JSONKey` always, allocate, the third
+column's rules through an `encoding/json` round trip.
 
 ## Root binding
 
@@ -498,31 +523,31 @@ Errors support `errors.Is` with `ErrSchema`, `ErrPath`, `ErrType`, `ErrMissing`,
 
 Type-walk failures also carry `TypeRoute`, a detached schema route.
 
-Error text names the operation, the Go type and the cause, such as
-`gowalker: compile app.Row: invalid schema: fields ID and Owner of app.Row both
-use the name "id"`. Schema errors come from declarations, so they name fields,
-tag keys and resolver messages. Text never includes path steps, map keys or
-values, which can be caller data, nor struct tag values, which can hold secrets
-such as a default password: a `*TagError` names the repeated key or the byte
-where reading stopped (`struct tag repeats the key "default" at byte 24`), and
-an unnamed struct type, alone or in a generic type's arguments, prints without
-its tags (`struct { Password string }`). `TypeText(t)` prints a type that way
-for a library's own error text. Read `Error.Path` and `Error.Step` to show a
-location, and `Error.Type` or `TagError.Tag` to show the full type or tag,
-under your own policy. A resolver's error is its own text, so a resolver names
-the field it refuses; a `ValidName` error follows the Go field's name:
-`field ID: ` and its own text. A
+Error text names the operation, the Go type and the cause, such as `gowalker:
+compile app.Row: invalid schema: fields ID and Owner of app.Row both use the
+name "id"`. Schema errors come from declarations, so they name fields, tag
+keys, the names tags give fields and resolver messages. Text never includes
+path steps, map keys or values, which can be caller data, nor any other tag
+value, which can hold a secret such as a default password: a `*TagError` names
+the repeated key or the byte where reading stopped (`struct tag repeats the key
+"default" at byte 24`), and an unnamed struct type, alone or in a generic
+type's arguments, prints without its tags (`struct { Password string }`).
+`TypeText(t)` prints a type that way for a library's own error text. Read
+`Error.Path` and `Error.Step` to show a location, and `Error.Type` or
+`TagError.Tag` to show the full type or tag, under your own policy. A
+resolver's error is its own text, so a resolver names the field it refuses; a
+`ValidName` error follows the Go field's name: `field ID: ` and its own text. A
 `*NameConflict` also exposes `Owner`, `Name`, `First` and `Second` for a custom
-message. `GetAs` returns `ErrMissing` rather than
-replacing missing with zero. `State` values print as `Present`, `Nil` and `Missing`.
+message. `GetAs` returns `ErrMissing` rather than replacing missing with zero.
+`State` values print as `Present`, `Nil` and `Missing`.
 
 ## Writes
 
 `Set(&root, text, input, options...)` infers T from its *T destination.
 `accessor.Set(&root, input, options...)` always requires a non-nil pointer to
-the schema's exact root type T. A schema of *Row therefore requires **Row, even when only a
-field on Row is being changed. `SetValue(rootValue, inputValue, options...)` takes
-the exact declared, settable root value directly.
+the schema's exact root type T. A schema of *Row therefore requires **Row, even
+when only a field on Row is being changed. `SetValue(rootValue, inputValue,
+options...)` takes the exact declared, settable root value directly.
 
 Terminals keep their declared types. Setting a pointer field replaces the pointer;
 append `path.Deref()` to assign its pointee. A typed nil clears a compatible
@@ -563,9 +588,10 @@ Panics or side effects in consumer rule callbacks are caller behavior.
 Map-held structs and boxed interface values receive writeback. Writing below an
 existing pointer, map or slice updates its shared storage in place, so aliases
 observe that change. Assigning a pointer, map or slice as the terminal replaces
-that location’s reference according to ordinary Go assignment. Following an existing reference does not rewrite copied ancestors, which
-prevents stale owner copies from overwriting cyclic graphs. These are single
-location writes, with no collection deletion, slice growth or batch transaction.
+that location’s reference according to ordinary Go assignment. Following an
+existing reference does not rewrite copied ancestors, which prevents stale
+owner copies from overwriting cyclic graphs. These are single location writes,
+with no collection deletion, slice growth or batch transaction.
 
 ## Type and value walking
 

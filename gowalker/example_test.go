@@ -56,9 +56,9 @@ func ExampleAccessor_Get() {
 		panic(err)
 	}
 	for _, row := range []Row{{ID: 10}, {ID: 20}} {
-		value, err := id.Get(row)
-		if err != nil {
-			panic(err)
+		value, readErr := id.Get(row)
+		if readErr != nil {
+			panic(readErr)
 		}
 		fmt.Println(value.Interface())
 	}
@@ -227,17 +227,17 @@ func ExampleSchema_WalkValue() {
 		panic(err)
 	}
 	for _, location := range locations {
-		port, err := schema.Resolve(location)
-		if err != nil {
-			panic(err)
+		port, resolveErr := schema.Resolve(location)
+		if resolveErr != nil {
+			panic(resolveErr)
 		}
-		current, err := port.GetAs[int](&cfg)
-		if err != nil {
-			panic(err)
+		current, readErr := port.GetAs[int](&cfg)
+		if readErr != nil {
+			panic(readErr)
 		}
-		err = port.Set(&cfg, current+1)
-		if err != nil {
-			panic(err)
+		setErr := port.Set(&cfg, current+1)
+		if setErr != nil {
+			panic(setErr)
 		}
 	}
 	fmt.Println(cfg.Ports["api"], cfg.Ports["metrics"])
@@ -671,12 +671,13 @@ func ExampleShape_Match() {
 	// "unit": NoMatch
 }
 
+// A map field is a leaf without NestedFields, and its shape still has its key.
 func ExampleShape_JSONKey() {
 	type Inventory struct {
 		Counts map[uint16]int `json:"counts"`
 		Flags  map[bool]int   `json:"flags"`
 	}
-	schema, err := gowalker.MustNew(gowalker.WithJSONFields("json", gowalker.NestedFields())).Compile[Inventory]()
+	schema, err := gowalker.MustNew(gowalker.WithJSONFields("json")).Compile[Inventory]()
 	if err != nil {
 		panic(err)
 	}

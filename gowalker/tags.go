@@ -290,7 +290,7 @@ func WithTaggedFields(key string, options ...TagOption) Option {
 // A type with its own MarshalJSON or MarshalText method, including one
 // promoted from an embedded field, is written by that method; this option
 // still describes its fields. Add [WithAtomicImplementers] with json.Marshaler
-// and encoding.TextMarshaler to treat such types as single values. Leaf rules
+// and encoding.TextMarshaler to treat such types as leaves. Leaf rules
 // decide where paths and walks stop, never which members exist: an embedded
 // struct of a leaf type still contributes its fields, and one a tag names is
 // still a member, as encoding/json, which writes an embedded struct by its
