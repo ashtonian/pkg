@@ -104,8 +104,8 @@ fmt.Println(errors.Is(err, process.ErrOutputLimit), string(result.Stdout))
 
 ```go
 result, err := supervisor.Run(context.Background(), process.Command{Name: "sh", Args: []string{"-c", "echo denied >&2; exit 3"}})
-var exit *exec.ExitError
-if errors.As(err, &exit) {
+exit, isExit := errors.AsType[*exec.ExitError](err)
+if isExit {
 	fmt.Printf("exit status %d: %s", exit.ExitCode(), result.Stderr)
 }
 ```
