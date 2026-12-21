@@ -21,16 +21,17 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, url string, out io.Writer) (err error) {
-	if url == "" {
-		url = "https://httpbin.org/etag/httpx-demo"
+func run(ctx context.Context, endpoint string, out io.Writer) (err error) {
+	if endpoint == "" {
+		endpoint = "https://httpbin.org/etag/httpx-demo"
 	}
-	// Layers are listed from innermost to outermost.
+	// Layers are listed from innermost to outermost; a nil base builds
+	// NewBaseTransport's defaults.
 	transport, err := httpx.NewChain(
 		httpx.WithCompressionT(),
 		httpx.WithRetryT(httpx.WithMaxAttempts(3),
 			httpx.WithBackoff(100*time.Millisecond, time.Second, 2)),
-	).Build(http.DefaultTransport.(*http.Transport).Clone())
+	).Build(nil)
 	if err != nil {
 		return err
 	}
@@ -43,11 +44,13 @@ func run(ctx context.Context, url string, out io.Writer) (err error) {
 	defer func() { err = errors.Join(err, cache.Close()) }()
 
 	for range 2 { // The server's cache headers decide: fresh hit or revalidation.
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		var req *http.Request
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 		if err != nil {
 			return err
 		}
-		resp, err := client.Do(req)
+		var resp *http.Response
+		resp, err = client.Do(req)
 		if err != nil {
 			return err
 		}
