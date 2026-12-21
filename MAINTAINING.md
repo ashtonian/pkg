@@ -136,7 +136,7 @@ workflow back on from the Actions tab.
 
 ### CI artifacts
 
-Run `gh workflow run artifacts.yml` to verify runner storage after a configuration change. CI stores validation receipts through the shared [SeaweedFS artifact actions](https://github.com/ashtonian/go-ci-actions/blob/v1.16.0/docs/artifacts.md). Configure the `CI_ARTIFACT_ENDPOINT` repository secret; jobs authenticate with GitHub OIDC, without storage keys. Retention and source/attempt checks remain in force. Unreadable acceptance evidence runs the selected checks. Run summaries give each receipt's S3 URI and digest; fetch one with the shared download action or authenticated S3 access.
+Run `gh workflow run artifacts.yml` to verify runner storage after a configuration change. CI stores validation receipts through the shared [SeaweedFS artifact actions](https://github.com/ashtonian/go-ci-actions/blob/v1.17.0/docs/artifacts.md). Configure the `CI_ARTIFACT_ENDPOINT` repository secret; jobs authenticate with GitHub OIDC, without storage keys. Retention and source/attempt checks remain in force. Unreadable acceptance evidence runs the selected checks. Run summaries give each receipt's S3 URI and digest; fetch one with the shared download action or authenticated S3 access.
 
 ## Releases
 

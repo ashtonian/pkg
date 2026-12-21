@@ -81,9 +81,9 @@ jobs:
           persist-credentials: false
       # Every runs-on label must be one a runner of this repository carries,
       # or the job waits until it is cancelled; macos-latest is GitHub's.
-      - uses: ashtonian/go-ci-actions/runner-labels@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
+      - uses: ashtonian/go-ci-actions/runner-labels@0811736d358decb5154f7223573037b93338a520 # v1.17.0
       # Go for scope's package graph; nothing is built.
-      - uses: ashtonian/go-ci-actions@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
+      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
         with:
           go-version: '1.27.x'
           cache-mode: off
@@ -92,7 +92,7 @@ jobs:
       # The patterns name private code, so they live in a secret, not here;
       # the check prints only path:line.
       - name: Refuse private references
-        uses: ashtonian/go-ci-actions/private-references@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
+        uses: ashtonian/go-ci-actions/private-references@0811736d358decb5154f7223573037b93338a520 # v1.17.0
         with:
           patterns: ${{ secrets.PRIVATE_REFERENCE_PATTERNS }}
       # A job runs when one of its paths changed or the change reaches one of its
@@ -102,7 +102,7 @@ jobs:
       # A push is measured from the last green release-please.yml run, whose
       # ci job runs this; the jobs are this file's.
       - id: scope
-        uses: ashtonian/go-ci-actions/scope@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
+        uses: ashtonian/go-ci-actions/scope@0811736d358decb5154f7223573037b93338a520 # v1.17.0
         with:
           workflow: release-please.yml
           jobs-workflow: ci.yml
@@ -176,7 +176,7 @@ jobs:
       # is release-please.yml's, as the scope's is.
       - id: accepted
         if: github.event_name == 'push'
-        uses: ashtonian/go-ci-actions/acceptance@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
+        uses: ashtonian/go-ci-actions/acceptance@0811736d358decb5154f7223573037b93338a520 # v1.17.0
         with:
           mode: verify
           workflow: ci.yml
@@ -204,7 +204,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
+      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
         with:
           go-version: '1.27.x'
           cache-dependency-path: "**/go.sum"
@@ -241,7 +241,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
+      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
         with:
           go-version: '1.27.x'
           cache-dependency-path: "**/go.sum"
@@ -280,7 +280,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
+      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
@@ -305,7 +305,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
+      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
@@ -324,7 +324,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
+      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
         with:
           go-version: '1.26.x'
           cache-dependency-path: "**/go.sum"
@@ -352,7 +352,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
+      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
@@ -388,13 +388,13 @@ jobs:
           # golangci-lint reports the issues new since the merge base with
           # origin/main (.lint-overlay.json), which needs main's history.
           fetch-depth: 0
-      - uses: ashtonian/go-ci-actions@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
+      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
         with:
           go-version: '1.27.0'
           cache-dependency-path: "**/go.sum"
           test-input-mtimes: off
       - name: Install pinned lint toolchain
-        uses: ashtonian/golangci-lint@cf175b4e17a8ce5a7b8ddf6b94db3e75a321dec6 # toolchain-v0.1.3
+        uses: ashtonian/golangci-lint@8f1a6799fbde2aedd05723b48ea9de925e0aa5a0 # toolchain-v0.2.0
       # Vet type-checks every package and test, so on the declared floor it is
       # also the floor's build check.
       - name: actionlint, go vet on the declared Go floor, staticcheck and golangci-lint on Go 1.27.4
@@ -426,7 +426,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions/acceptance@dd7f6ee6fffad19344b281d0a606c473f190e1df # v1.16.0
+      - uses: ashtonian/go-ci-actions/acceptance@0811736d358decb5154f7223573037b93338a520 # v1.17.0
         with:
           mode: record
           results: ${{ toJSON(needs) }}
