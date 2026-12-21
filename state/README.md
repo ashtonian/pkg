@@ -19,8 +19,12 @@ two runs both think they went first.
 - **Content digest:** a SHA-256 of a JSON document that ignores key order and
   whitespace.
 
-Requires Go 1.27 or later. The lock needs Linux or macOS; everything else is
-portable. The module is pre-1.0: a minor version may change its API.
+Requires Go 1.27 or later, on Linux or macOS. The lock needs one of them, and
+the write path is tested only on them. Windows lets a program sync only a
+directory opened for writing, and a write syncs its directory, opened for
+reading, last (`SyncRoot`), so there it returns an error after the document is
+published. Reads, digests and validation make no platform-specific call. The
+module is pre-1.0: a minor version may change its API.
 
 ```bash
 go get github.com/ashtonian/pkg/state
