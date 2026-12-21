@@ -224,9 +224,9 @@ func configMetrics(reloader *config.Reloader[AppConfig]) *prometheus.Registry {
 func routes(reloader *config.Reloader[AppConfig], metrics *prometheus.Registry) http.Handler {
 	admin := func(next http.HandlerFunc) http.HandlerFunc {
 		guarded := func(w http.ResponseWriter, r *http.Request) {
-			token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			match := subtle.ConstantTimeCompare([]byte(token), []byte(reloader.Config().AdminToken))
-			if match != 1 {
+			presented, isBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			matches := subtle.ConstantTimeCompare([]byte(presented), []byte(reloader.Config().AdminToken)) == 1
+			if !isBearer || !matches {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}

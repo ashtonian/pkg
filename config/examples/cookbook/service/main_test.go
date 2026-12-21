@@ -48,10 +48,10 @@ func TestService(t *testing.T) {
 
 	srv := httptest.NewServer(routes(r, configMetrics(r)))
 	t.Cleanup(srv.Close)
-	get := func(path, token string) (int, string) {
+	getAs := func(path, authorization string) (int, string) {
 		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
 		require.NoError(t, err)
-		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Authorization", authorization)
 		resp, err := srv.Client().Do(req)
 		require.NoError(t, err)
 		defer func() { assert.NoError(t, resp.Body.Close()) }()
@@ -60,11 +60,17 @@ func TestService(t *testing.T) {
 		body := string(b)
 		return resp.StatusCode, body
 	}
+	get := func(path, token string) (int, string) {
+		code, body := getAs(path, "Bearer "+token)
+		return code, body
+	}
 	code, body := get("/", "")
 	assert.Equal(t, http.StatusOK, code)
 	assert.Equal(t, "hi\n", body)
 	code, _ = get("/admin/config", "wrong")
 	assert.Equal(t, http.StatusUnauthorized, code)
+	code, _ = getAs("/admin/config", "t0ken")
+	assert.Equal(t, http.StatusUnauthorized, code, "the token is a bearer credential")
 
 	write("greeting: hello again\nadmin_token: t0ken\nlog:\n  level: error\nhttp:\n  addr: :9090\n")
 	res, err := r.Reload(t.Context())

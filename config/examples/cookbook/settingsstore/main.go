@@ -7,6 +7,7 @@
 // reload never meets a table the writer accepted.
 //
 //	PUT /admin/settings {"limits.max": 200, "upstreams[\"api.internal\"].timeout": "2s", "routes": null}
+//	Authorization: Bearer <SETTINGS_ADMIN_TOKEN>
 //
 // A key's write replaces the rows stored beneath it; a key set to null is
 // deleted, with the rows beneath it.
@@ -17,6 +18,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -58,6 +60,7 @@ type BootConfig struct {
 	DatabaseURL       string        `koanf:"database_url" validate:"required" sensitive:"true"`
 	ConfigFile        string        `koanf:"config_file" default:"config.yaml"`
 	Addr              string        `koanf:"addr" default:":8080"`
+	AdminToken        string        `koanf:"admin_token" sensitive:"true"`
 	LogLevel          string        `koanf:"log_level" default:"warn" validate:"oneof=debug info warn error"`
 	MaxOpenConns      int           `koanf:"max_open_conns" default:"4" validate:"min=1"`
 	MaxIdleConns      int           `koanf:"max_idle_conns" default:"2" validate:"min=0,ltefield=MaxOpenConns"`
@@ -1051,7 +1054,10 @@ func settingsHandler(s *Settings, changed func(), maxBody int64, logger *slog.Lo
 			w.WriteHeader(http.StatusNoContent)
 		case isRefused:
 			attrs := append([]slog.Attr{slog.String("reason", refused.Reason)}, keysLogged(r.Context(), logger, refused.Keys)...)
-			logger.LogAttrs(r.Context(), slog.LevelInfo, "settings write refused", append(attrs, slog.Any("error", refused.Err))...)
+			if refused.Err != nil {
+				attrs = append(attrs, slog.Any("error", refused.Err))
+			}
+			logger.LogAttrs(r.Context(), slog.LevelInfo, "settings write refused", attrs...)
 			reply(w, http.StatusUnprocessableEntity, refused)
 		case r.Context().Err() != nil:
 			logger.WarnContext(r.Context(), "settings write abandoned", slog.Any("error", err))
@@ -1158,6 +1164,10 @@ func run(ctx context.Context, args []string, environ func() []string, open func(
 	if err != nil {
 		return err
 	}
+	if command == "serve" && boot.AdminToken == "" {
+		err = errors.New("serving the admin API: SETTINGS_ADMIN_TOKEN is unset, and the API serves only requests that carry it")
+		return err
+	}
 
 	db, err := open(boot.DatabaseURL)
 	if err != nil {
@@ -1238,18 +1248,16 @@ func serve(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog.Logge
 	if err != nil {
 		return err
 	}
-	go func() {
-		runErr := reloader.Run(ctx)
-		if runErr != nil && !errors.Is(runErr, context.Canceled) {
-			logger.ErrorContext(ctx, "config reloader ended", slog.Any("error", runErr))
-		}
-	}()
+	err = reloader.Arm(ctx)
+	if err != nil {
+		return err
+	}
+	reloaderDone := make(chan error, 1)
+	go func() { reloaderDone <- reloader.Run(ctx) }()
 
-	mux := http.NewServeMux()
-	mux.Handle("PUT /admin/settings", settingsHandler(settings, reloader.SourceChanged, boot.MaxBodyBytes, logger))
 	server := &http.Server{
 		Addr:              boot.Addr,
-		Handler:           mux,
+		Handler:           adminAPI(settings, reloader.SourceChanged, boot, logger),
 		ReadHeaderTimeout: boot.ReadHeaderTimeout,
 		ReadTimeout:       boot.ReadTimeout,
 		WriteTimeout:      boot.WriteTimeout,
@@ -1265,8 +1273,40 @@ func serve(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog.Logge
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), boot.ShutdownTimeout)
 	defer cancel()
-	err = errors.Join(err, server.Shutdown(shutdownCtx), reloader.Stop(shutdownCtx))
+	shutdownErr := server.Shutdown(shutdownCtx)
+	stopErr := reloader.Stop(shutdownCtx)
+	runErr := <-reloaderDone // Stop ends Run at once
+	if errors.Is(runErr, context.Canceled) {
+		runErr = nil // the shutdown ctx asked for
+	}
+	err = errors.Join(err, shutdownErr, stopErr, runErr)
 	return err
+}
+
+// adminAPI routes PUT /admin/settings, served only to a request that carries
+// the admin token. changed tells the reloader the table changed.
+func adminAPI(s *Settings, changed func(), boot *BootConfig, logger *slog.Logger) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("PUT /admin/settings", requireToken(boot.AdminToken, settingsHandler(s, changed, boot.MaxBodyBytes, logger)))
+	return mux
+}
+
+// requireToken serves next only to a request whose Authorization header is
+// "Bearer " and token, compared in constant time; any other is a 401. An
+// empty token admits no request.
+func requireToken(token string, next http.Handler) http.Handler {
+	guarded := func(w http.ResponseWriter, r *http.Request) {
+		presented, isBearer := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		matches := subtle.ConstantTimeCompare([]byte(presented), []byte(token)) == 1
+		if !isBearer || !matches || token == "" {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="settings"`)
+			reply(w, http.StatusUnauthorized, map[string]string{"reason": "unauthorized"})
+			return
+		}
+		next.ServeHTTP(w, r)
+	}
+	handler := http.HandlerFunc(guarded)
+	return handler
 }
 
 // logStarting writes the one startup entry straight to the handler, so no

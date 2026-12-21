@@ -337,6 +337,59 @@ func put(t *testing.T, h http.Handler, body string) *httptest.ResponseRecorder {
 	return rec
 }
 
+// The admin API serves only a request that carries the admin token as its
+// bearer credential: any other is a 401 that writes nothing and tells the
+// reloader nothing, and an empty token admits no request.
+func TestAdminAPI_RequiresTheToken(t *testing.T) {
+	onEveryBackend(t, func(t *testing.T, b backend) {
+		s, db := newReplica(t, b, 100)
+		changed := 0
+		boot := &BootConfig{AdminToken: "FAKE_ADMIN_TOKEN", MaxBodyBytes: 1 << 20}
+		h := adminAPI(s, func() { changed++ }, boot, slog.New(slog.DiscardHandler))
+		putAs := func(h http.Handler, authorization string) *httptest.ResponseRecorder {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/admin/settings", strings.NewReader(`{"limits.max": 200}`))
+			if authorization != "" {
+				req.Header.Set("Authorization", authorization)
+			}
+			h.ServeHTTP(rec, req)
+			return rec
+		}
+
+		for _, authorization := range []string{"", "Bearer wrong", "FAKE_ADMIN_TOKEN", "Basic FAKE_ADMIN_TOKEN", "Bearer FAKE_ADMIN_TOKEN_AND_MORE"} {
+			rec := putAs(h, authorization)
+			assert.Equal(t, http.StatusUnauthorized, rec.Code, authorization)
+			assert.Equal(t, `Bearer realm="settings"`, rec.Header().Get("WWW-Authenticate"), authorization)
+		}
+		assert.Empty(t, rowsOf(t, db))
+		assert.Zero(t, changed)
+
+		rec := putAs(h, "Bearer FAKE_ADMIN_TOKEN")
+		assert.Equal(t, http.StatusNoContent, rec.Code)
+		assert.Equal(t, map[string]string{"limits.max": "200"}, rowsOf(t, db))
+		assert.Equal(t, 1, changed)
+
+		open := adminAPI(s, func() { changed++ }, &BootConfig{MaxBodyBytes: 1 << 20}, slog.New(slog.DiscardHandler))
+		assert.Equal(t, http.StatusUnauthorized, putAs(open, "Bearer ").Code, "an empty token admits no request")
+	})
+}
+
+// Serving without an admin token fails at boot, before the database is
+// opened; migrate needs none.
+func TestRun_ServingNeedsAnAdminToken(t *testing.T) {
+	environ := func() []string {
+		environ := []string{"SETTINGS_DATABASE_URL=postgres://settings@db.example/settings"}
+		return environ
+	}
+	open := func(string) (*sql.DB, error) {
+		t.Fatal("serving without a token opened the database")
+		return nil, nil
+	}
+	err := run(t.Context(), nil, environ, open, slog.New(slog.DiscardHandler), new(slog.LevelVar))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "SETTINGS_ADMIN_TOKEN")
+}
+
 // Over HTTP a write is a 204 that tells the reloader; a refused one is a
 // 422 naming only the client's keys, never a value or a stored key; a body
 // that is not one JSON object, or exceeds the cap, is refused before the
@@ -596,7 +649,7 @@ func TestRun_SchemaIsAnExplicitStep(t *testing.T) {
 	onEveryBackend(t, func(t *testing.T, b backend) {
 		d := b.fresh(t)
 		environ := func() []string {
-			environ := []string{"SETTINGS_DATABASE_URL=" + d.dsn, "SETTINGS_CONFIG_FILE=" + filepath.Join(d.dir, "config.yaml")}
+			environ := []string{"SETTINGS_DATABASE_URL=" + d.dsn, "SETTINGS_CONFIG_FILE=" + filepath.Join(d.dir, "config.yaml"), "SETTINGS_ADMIN_TOKEN=FAKE_ADMIN_TOKEN"}
 			return environ
 		}
 		open := func(url string) (*sql.DB, error) {
