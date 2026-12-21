@@ -69,7 +69,7 @@ or the [standard-client example](httpx/README.md#quick-start).
 - [httpx OAuth2](httpx/oauth2/README.md), [MessagePack](httpx/codec/msgpack/README.md), [Protocol Buffers](httpx/codec/proto/README.md) and [Brotli](httpx/compress/brotli/README.md): the add-on modules.
 - [httpx Gin example](httpx/examples/gin/README.md): a runnable server and client with integration tests.
 - [Gowalker quick start](gowalker/README.md): when to use it, picking a tag naming convention, reading your first tags.
-- [Gowalker recipes](gowalker/docs/usage.md): per-type metadata, `json`/`koanf` naming, nested sections, inherited tags, errors.
+- [Gowalker recipes](gowalker/docs/usage.md): per-type metadata, `json`/`koanf` naming, nested sections, inherited tags, misspelt tag keys, value walks, errors.
 - [process](process/README.md), [state](state/README.md) and [onepassword](onepassword/README.md): each README tours its features with compiled examples.
 - [Contributing](CONTRIBUTING.md): the development loop, commits and documentation checks; [Maintaining](MAINTAINING.md): CI and releases.
 

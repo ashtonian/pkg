@@ -245,11 +245,12 @@ the code:
   and cookbook excerpts match their source files.
 
 Example files are the one exception to the build-tag rule: `example_test.go` and
-`example_*_test.go` carry no tag, so pkg.go.dev renders them and every lane runs them. An example that needs a platform takes a
-platform constraint (`//go:build linux || darwin`) in its own file. Keep the user guides
-about present behaviour; contributor and release material belongs here or in
-[MAINTAINING.md](MAINTAINING.md). Run `make ci` from the repository root before opening a
-pull request.
+`example_*_test.go` carry no tag, so pkg.go.dev renders them and every lane runs
+them. An example that needs a platform takes a platform constraint
+(`//go:build linux || darwin`) in its own file. Keep the user guides about
+present behaviour; contributor and release material belongs here or in
+[MAINTAINING.md](MAINTAINING.md). Run `make ci` from the repository root before
+opening a pull request.
 
 ### Private references
 
