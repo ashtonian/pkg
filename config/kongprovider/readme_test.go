@@ -17,7 +17,8 @@ func TestREADMEProgramsAreTheCompiledExamples(t *testing.T) {
 	for _, tt := range []struct {
 		heading, program string
 	}{
-		{"## Quick start", "examples/cli/main.go"},
+		{"## Quick start", "examples/minimal/main.go"},
+		{"## A complete CLI", "examples/cli/main.go"},
 		{"## Reloading", "examples/reload/main.go"},
 		{"## Commands with their own config", "examples/commands/main.go"},
 	} {

@@ -70,7 +70,8 @@ type bindOptions struct {
 // after those [Commands] is given: a file only this command reads, its
 // validator or hooks. opts runs as Load's does, once per Parse that loads
 // the command, after the command line is applied. An environment option
-// among them is overridden by the binding's prefixes.
+// among them is overridden by the binding's prefixes. A binding takes one
+// options function: the last WithConfigOptions given wins.
 func WithConfigOptions(opts func(*kong.Context) ([]config.Option, error)) BindOption {
 	option := func(o *bindOptions) {
 		o.opts = opts
@@ -267,9 +268,20 @@ func (b *binding[T]) printUsage(k *kong.Kong, opts []config.PrintOption) error {
 //
 //	kctx := kong.Parse(&cli, kongprovider.Commands(ctx,
 //	    func(*kong.Context) ([]config.Option, error) {
-//	        return []config.Option{config.WithFile(cli.Config)}, nil
+//	        return []config.Option{config.WithLogger(logger)}, nil
 //	    }))
 //	kctx.FatalIfErrorf(kctx.Run())
+//
+// with each command's own file in its binding, since a file every command
+// loads fails each load on the keys only another command reads:
+//
+//	func (c *WorkerCmd) ConfigBinding() kongprovider.Binding {
+//	    file := func(*kong.Context) ([]config.Option, error) {
+//	        return []config.Option{config.WithFile(c.ConfigFile)}, nil
+//	    }
+//	    return kongprovider.Bind(&c.Config, []string{"APP_WORKER", "APP"},
+//	        kongprovider.WithConfigOptions(file))
+//	}
 //
 // A load takes the options opts returns, then those of the binding's
 // [WithConfigOptions], then the environment under its prefixes, an
@@ -278,9 +290,14 @@ func (b *binding[T]) printUsage(k *kong.Kong, opts []config.PrintOption) error {
 // prefixes and their declared instances', with config.WithVariablesOf, so
 // its unknown-variable report (config.WithUnknownKeys) leaves out the
 // variables a sibling command reads and still names a misspelling none of
-// them reads. Adding a command adds its type's ConfigBinding method and
-// nothing else; [CommandConfigs] lists the same declarations for a config
-// reference.
+// them reads. Keys are not claimed: config fails a load on a key no field
+// of the command's config reads, so a file the commands share fails each
+// command on its siblings' keys. Give each command its own file, or claim
+// the siblings' keys in opts with config.WithKeysOf where the config
+// release in the build provides it.
+//
+// Adding a command adds its type's ConfigBinding method and nothing else;
+// [CommandConfigs] lists the same declarations for a config reference.
 //
 // opts runs once per command that loads, after the command line is applied;
 // it may be nil. ctx bounds each load: a reloader's initial load. A CLI

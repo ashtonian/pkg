@@ -87,9 +87,9 @@ type CLI struct {
 func main() {
 	ctx := context.Background()
 	var cli CLI
-	// Every load fails on input no command reads: a misspelled key in a
-	// file, or a variable such as APP_DB_HSOT. A variable another command
-	// or another instance reads is not reported.
+	// Every load fails on a variable no command reads, such as APP_DB_HSOT,
+	// and on a key the selected command's config does not read. A variable
+	// another command or another instance reads is not reported.
 	strict := func(*kong.Context) ([]config.Option, error) {
 		opts := []config.Option{config.WithUnknownKeys(func(_ context.Context, unknown *config.UnknownKeysError) error {
 			return unknown
