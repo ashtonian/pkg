@@ -1,125 +1,127 @@
 # httpx/codec/proto
 
-Protocol Buffers codec for [`httpx`](../../README.md), over `google.golang.org/protobuf`. Importing the package registers it for `application/protobuf`, so `httpx.Do[*pb.Message]` decodes protobuf responses by their `Content-Type`; `proto.Codec` encodes request bodies with `httpx.EncodeRequest`.
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/httpx/codec/proto.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/codec/proto)
 
-## Installation
+A Protocol Buffers codec for [httpx](../../README.md)'s typed helpers, over
+[`google.golang.org/protobuf`](https://pkg.go.dev/google.golang.org/protobuf).
+Use it to call APIs that send and answer `application/protobuf`.
+
+- **Encode request bodies.** `httpx.EncodeRequest(req, proto.Codec, msg)`
+  marshals a generated message and sets the body, its length and
+  `Content-Type`.
+- **Decode responses.** Importing the package registers the codec, so
+  `httpx.Do`, `Get`, `Post` and `DecodeResponse` decode a protobuf response
+  into a message pointer.
+- **Refuse other media types.** `httpx.WithResponseCodecs(proto.Codec)` makes
+  a JSON or XML answer fail with `httpx.ErrNoCodec` instead of decoding into
+  the message.
+
+Requires Go 1.26 or later. The module is pre-1.0; minor releases may change
+its API.
+
+## Install
 
 ```bash
 go get github.com/ashtonian/pkg/httpx/codec/proto
 ```
 
-## Quick Start
+## Quick start
+
+Encode the request, then decode the reply into the message pointer the type
+parameter names. This is [`Example`](example_test.go) without its local
+server.
 
 ```go
-//go:build unit
-
-package proto_test
-
-import (
-	"context"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"time"
-
-	"google.golang.org/protobuf/types/known/wrapperspb"
-
-	"github.com/ashtonian/pkg/httpx"
-	"github.com/ashtonian/pkg/httpx/codec/proto"
-)
-
-func Example() {
-	// A server that reads and answers Protocol Buffers.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		data, err := httpx.ReadAtMost(r.Body, 1<<20)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		in := new(wrapperspb.StringValue)
-		err = proto.Codec.Decode(data, in)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		out, err := proto.Codec.Encode(wrapperspb.String("hello, " + in.GetValue()))
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", proto.Codec.ContentType())
-		// The local client reads the whole response; write failures end this handler.
-		_, _ = w.Write(out)
-	}))
-	defer srv.Close()
-
-	// Encode the body as protobuf; httpx.Do decodes the response into the
-	// message type named by its type parameter.
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, srv.URL, nil)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	err = httpx.EncodeRequest(req, proto.Codec, wrapperspb.String("Ada"))
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	reply, resp, err := httpx.Do[*wrapperspb.StringValue](srv.Client(), req)
-	if resp != nil {
-		defer resp.Body.Close() // Also close bodies returned alongside decode errors.
-	}
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	if resp.StatusCode != http.StatusOK {
-		fmt.Println("unexpected status:", resp.Status)
-		return
-	}
-	fmt.Println(reply.GetValue())
-	// Output: hello, Ada
+// import "github.com/ashtonian/pkg/httpx/codec/proto"
+req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, nil)
+if err != nil {
+	return err
+}
+err = httpx.EncodeRequest(req, proto.Codec, wrapperspb.String("Ada"))
+if err != nil {
+	return err
+}
+reply, resp, err := httpx.Do[*wrapperspb.StringValue](client, req, httpx.WithResponseCodecs(proto.Codec))
+if resp != nil {
+	defer resp.Body.Close() // Also on a decoding error.
+}
+if err != nil {
+	return err
+}
+if resp.StatusCode != http.StatusOK {
+	err = fmt.Errorf("greeting: HTTP %d", resp.StatusCode)
+	return err
 }
 ```
+
+## Usage
+
+### Refuse answers that are not protobuf
+
+The typed helpers pick a decoder by the response's media type, and JSON and
+XML are always registered. Without a selection, a 200 `application/json`
+answer, such as a JSON error page, decodes into the generated struct through
+`encoding/json` without an error. Select `proto.Codec` on protobuf endpoints:
+
+```go
+reply, resp, err := httpx.Get[*wrapperspb.StringValue](ctx, client, endpoint,
+	httpx.WithResponseCodecs(proto.Codec))
+if resp != nil {
+	defer resp.Body.Close()
+}
+if errors.Is(err, httpx.ErrNoCodec) {
+	err = fmt.Errorf("getting greeting: %s is not protobuf: %w", resp.Header.Get("Content-Type"), err)
+	return err
+}
+```
+
+Importing the package also advertises `application/protobuf` on every typed
+request in the process. Give endpoints that decode plain Go types their own
+selection, `httpx.WithResponseCodecs(httpx.JSON)`, so an origin that prefers
+protobuf does not answer them in it.
+
+### Decode a response from client.Do
+
+`httpx.DecodeResponse` decodes a response you already have. Pass a pointer to
+a nil message pointer; the codec allocates the message.
+
+```go
+var reply *wrapperspb.StringValue
+err = httpx.DecodeResponse(resp, proto.Codec, &reply, httpx.WithMaxResponseBytes(1<<20))
+```
+
+### Message pointers and empty bodies
+
+- **Decode into a pointer type**, `httpx.Do[*pb.Message]`. A value type,
+  `httpx.Do[pb.Message]`, also decodes, but returns a copy of the message
+  struct, which protobuf-go forbids.
+- **An empty body** decodes to a zero-valued message, never a nil one, since
+  protobuf has no null. A response the helpers do not decode (non-2xx, HEAD,
+  204, 205 or no `Content-Type`) returns the zero `T`, a nil pointer.
+- **Only 2xx responses are decoded.** Check `resp.StatusCode`, and close
+  every non-nil `resp.Body`, a decoding failure included.
+
+## Documentation
+
+- [Requests and responses](../../docs/requests.md#choose-the-response-codecs):
+  codec selection and the typed helpers.
+- [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/httpx/codec/proto#pkg-examples):
+  the examples with their servers.
 
 ## Configuration
 
 The codec has no settings of its own. These choose where and how it is used:
 
-| Selection | Type | Default | Description |
+| Setting | Type | Default | Description |
 |---|---|---|---|
-| `Codec` | `httpx.Codec` | Registered on import for `application/protobuf` | Encodes and decodes with `proto.Marshal` and `proto.Unmarshal` defaults |
-| `httpx.WithResponseCodecs(codecs...)` | decode option | Every registered codec | Limits one call's `Accept` and response decoders; give endpoints that decode plain Go types `httpx.WithResponseCodecs(httpx.JSON)` |
-| `httpx.WithMaxResponseBytes(n)` | `int64` decode option | 10 MiB | Bounds a typed helper's response read; direct `Codec.Decode` calls receive the caller's bytes |
+| `Codec` | `httpx.Codec` | registered on import for `application/protobuf` | `proto.Marshal` and `proto.Unmarshal` with their defaults |
+| `httpx.WithResponseCodecs(codecs...)` | decode option | every registered codec | One call's `Accept` and response decoders |
+| `httpx.WithMaxResponseBytes(n)` | `int64` | 10 MiB | A typed helper's or `DecodeResponse`'s read bound; a direct `Codec.Decode` gets the caller's bytes |
 
-## API / Interfaces
-
-- `Codec httpx.Codec` — `ContentType()` is `httpx.ContentTypeProtobuf`. `Encode` takes a `proto.Message`. `Decode` takes a `proto.Message` or a pointer to a message pointer (`**pb.Message`, or a pointer to a defined pointer type), allocating the message when the pointer is nil; anything else fails.
-- Importing the package calls `httpx.RegisterCodec(Codec)`.
-
-## Caveats
-
-- Only 2xx responses are decoded. Check `resp.StatusCode`, and close every non-nil `resp.Body`, including when `err` reports a decoding failure.
-- Decode with a pointer message type (`httpx.Do[*pb.Message]`). The helpers decode a `T` through a `*T`, so the codec receives a `**pb.Message` and allocates the message; `httpx.DecodeResponse(resp, proto.Codec, &msg)` with `var msg *pb.Message` decodes the same way. A message value (`httpx.Do[pb.Message]`) also decodes, but returns a copy of the message struct, which protobuf-go forbids.
-- A decoded body is never a nil message: protobuf has no null, so an empty body is a zero-valued message. A response the helpers do not decode (non-2xx, HEAD, 204, 205 or no `Content-Type`) returns the zero `T`, a nil pointer.
-- Select the codec on protobuf endpoints with `httpx.WithResponseCodecs(proto.Codec)`. Without it, the helpers decode any registered media type: a 200 `application/json` answer, such as a JSON error page, decodes through `encoding/json` into the generated struct without an error.
-- Importing the module advertises `application/protobuf` on every typed request in the process. Give endpoints that decode plain Go types their own selection with `httpx.WithResponseCodecs(httpx.JSON)`, so an origin preferring protobuf doesn't answer them in it.
-
-## Build / Run / Test
-
-The quick start above is `example_test.go` verbatim; `readme_test.go` fails
-the unit lane when the two differ. From this module:
-
-```sh
-go test -tags=unit -race .
-go test -tags=integration -race .
-```
-
-Untagged `go test` runs nothing. The repository's `make httpx-release-check`
-tests this module's archive against the `httpx` version its `go.mod`
-requires, outside the workspace.
+`Codec.Encode` takes a `proto.Message`. `Codec.Decode` takes a
+`proto.Message` or a pointer to a message pointer (`**pb.Message`, or a
+pointer to a defined pointer type), allocating the message when the pointer
+is nil; anything else fails.
 
 ## Operations
 
@@ -155,21 +157,33 @@ checks wire format, not meaning: validate decoded messages before acting
 on them. Typed helpers stop reading at 10 MiB by default; a direct
 `Codec.Decode` call trusts the slice its caller supplies, so bound it first.
 
-## External Dependencies
+## Dependencies
 
-- `github.com/ashtonian/pkg/httpx` — codec interface, registration and typed helpers, required at a published version; the repository workspace supplies local source during development.
-- `google.golang.org/protobuf` — protobuf wire encoding. Versions are pinned in `go.mod`.
+- `github.com/ashtonian/pkg/httpx`: the codec interface, registry and typed
+  helpers, at the version `go.mod` requires.
+- `google.golang.org/protobuf` v1.36.12: the wire encoding.
 
-## Code Map
+## Build and test
+
+```sh
+go test -race .
+go test -tags=unit -race .
+go test -tags=integration -race .
+```
+
+The first runs the examples; the unit lane also checks that each README
+snippet is an excerpt of one. [Development](../../docs/development.md) covers
+the test lanes.
+
+## Code map
 
 | File | Responsibility |
 |---|---|
 | `proto.go` | `Codec`, decoding through message pointers, registration on import |
-| `example_test.go` | The README quick start, compiled and run |
-| `readme_test.go` | Fails when the README quick start and `example_test.go` differ |
-| `proto_test.go`, `proto_integration_test.go` | Unit tests and loopback-server tests of the typed helpers |
+| `example_test.go` | The examples the README quotes |
+| `readme_test.go` | Fails when a README snippet is not an excerpt of an example |
+| `proto_test.go`, `proto_integration_test.go` | Unit tests, and loopback servers through the typed helpers |
 
-## References
+## License
 
-- Parent: [`httpx`](../../README.md)
-- Upstream: [protobuf-go](https://pkg.go.dev/google.golang.org/protobuf)
+[MIT](LICENSE).
