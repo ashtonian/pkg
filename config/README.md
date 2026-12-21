@@ -253,7 +253,7 @@ Interfaces a config type or provider implements — `Validatable`, `Defaulter`, 
 | Files | `WithFile`, `WithFiles`, `WithRequiredFile`, `WithFileParser` (YAML and JSON built in) | [Sources](docs/sources.md) |
 | Environment | `WithEnvPrefix`, `WithEnvPrefixes`, `WithEnviron`; claim names read elsewhere with `WithVariablesOf`, `WithKnownVariables`, `WithVariableFilter` | [Environment variables](docs/sources.md#environment-variables) |
 | Other sources | `WithDefaults`, `WithBaseProvider`, `WithOverrideProvider`, `WithBaseEntries`, `WithOverrideEntries`; per source `WithInvalidEntries`, `WithUnknownEntries` | [Any koanf provider](docs/sources.md#any-koanf-provider) |
-| Unknown keys | Strict by default; `WithUnknownKeys`, `WithAllowUnknownKeys` | [Unknown keys](docs/schema.md#decoding-and-unknown-keys) |
+| Unknown keys | Strict by default; `WithUnknownKeys`, `WithAllowUnknownKeys`; claim a sibling's keys in a shared file with `WithKeysOf` | [Unknown keys](docs/schema.md#decoding-and-unknown-keys) |
 | Secrets and hooks | `WithSecretPopulator`, `SecretsFrom`, `WithPostLoad`, `WithDecodeHook` | [Secrets](docs/secrets.md) |
 | Validation | `validate` tags and `Validate()`; `WithValidator`, `WithSkipValidation` | [Validation](docs/schema.md#validation) |
 | Reload triggers | `WithFileWatch` (500ms debounce at 0), `WithWatchedFiles`, `WithPollInterval`, `WithSignalReload` | [Hot reload](docs/reloading.md) |

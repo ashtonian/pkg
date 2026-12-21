@@ -229,6 +229,7 @@ Load options:
 | `WithDecodeHook(h)` | none | A mapstructure decode hook, run before the built-in ones. |
 | `WithUnknownKeys(fn)` | unknown keys fail, unknown variables ignored | Decide what unknown keys and variables do: report, accept, or fail. |
 | `WithAllowUnknownKeys()` | unknown keys fail | Accept keys no field decodes, silently. |
+| `WithKeysOf[T]()` | none | Claim every key `T` reads: another program's or command's keys in a shared file, provider or entry source. They leave every unknown-key report, and an entry naming one is dropped. Repeated calls accumulate; a `T` a load would refuse fails the load with `ErrSchema` ([shared files](schema.md#a-file-shared-with-another-program)). |
 | `WithShadowedInputs(fn)` | listed in snapshots, never fail | Decide what inputs a higher-precedence source outranks do: accept, report, or fail with `ErrValidation`. |
 | `WithSecretPopulator(fn)` | none | Resolve secrets; see `SecretsFrom`. |
 | `WithPostLoad(fn)` | none | Normalize after secrets, before validation. |

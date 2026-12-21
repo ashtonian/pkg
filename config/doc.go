@@ -129,7 +129,8 @@
 // A key no field decodes fails the load — a misspelled key cannot leave a
 // service on the default it meant to override — unless a [WithUnknownKeys]
 // handler accepts it, say after logging a warning; [WithAllowUnknownKeys]
-// accepts every one.
+// accepts every one, and [WithKeysOf] claims those another program's config
+// type reads from a file the two share.
 // [Snapshot.UnknownKeys] retains the accepted report with its published
 // config. Clean publications clear it; refused or canceled attempts leave the
 // previous report intact. Handlers, snapshots and results get detached copies.

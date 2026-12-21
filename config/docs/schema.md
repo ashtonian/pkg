@@ -128,7 +128,7 @@ warnUnknown := config.WithUnknownKeys(func(ctx context.Context, unknown *config.
 keys no field of main.AppConfig decodes: server.prot (did you mean server.port?); environment variables no field of main.AppConfig reads: APP_SERVER_PROT (did you mean APP_SERVER_PORT?)
 ```
 
-Or accept some and fail on the rest, by returning a copy of `unknown` without the keys you expect — a section another program reads, a setting you removed but deployed files still carry. Keys and variables are named, never their values. Diagnostics for keys inside a sensitive map, list or interface name only the enclosing field; this also applies to alias warnings and to a `*KeyError`, whose `Key`, message and `Err` text all stop there and leave out any reason that would name what lies inside. `WithAllowUnknownKeys()` accepts everything silently, for a file shared with another program. A field typed `any` or `map[string]any` accepts everything beneath its key while the rest of the config stays strict. To accept what one source sets — a settings store that keeps rows for removed fields — and keep every other source strict, give that source `WithUnknownEntries` ([sources and precedence](sources.md#unknown-keys-of-one-source)): the keys it claims go to its own callback, and the handler sees only the rest.
+Or accept some and fail on the rest, by returning a copy of `unknown` without the keys you expect, such as a setting you removed but deployed files still carry; another program's keys are better claimed with [`WithKeysOf`](#a-file-shared-with-another-program). Keys and variables are named, never their values. Diagnostics for keys inside a sensitive map, list or interface name only the enclosing field; this also applies to alias warnings and to a `*KeyError`, whose `Key`, message and `Err` text all stop there and leave out any reason that would name what lies inside. `WithAllowUnknownKeys()` accepts everything silently. A field typed `any` or `map[string]any` accepts everything beneath its key while the rest of the config stays strict. To accept what one source sets — a settings store that keeps rows for removed fields — and keep every other source strict, give that source `WithUnknownEntries` ([sources and precedence](sources.md#unknown-keys-of-one-source)): the keys it claims go to its own callback, and the handler sees only the rest.
 
 A successful `LoadSnapshot` or reloader publication retains its accepted report
 in `Snapshot.UnknownKeys`, the keys `WithUnknownEntries` sources accepted
@@ -137,6 +137,25 @@ canceled attempts preserve the previous publication's report. Reports contain
 names and suggestions, never values, and every handler/snapshot/result receives
 a detached copy. JSON uses `unknown_keys` with `keys` and `variables` arrays of
 `key`/optional `suggestion`; the Go `reflect.Type` is omitted.
+
+### A file shared with another program
+
+When two programs, or two commands of one, read one file, each load would fail on the other's keys. `WithKeysOf[T]()` claims the keys config type `T` reads, so they are left out of every unknown-key report, and an entry source drops the rows that name them:
+
+```go
+cfg, err := config.Load[ServeConfig](context.Background(),
+	config.WithFile(path),
+	config.WithKeysOf[WorkerConfig](),
+)
+```
+
+The worker's `queue_url` and `db.pool` no longer fail the load, and a key neither type reads still does:
+
+```txt
+unmarshaling config: configuration validation failed: keys no field of main.ServeConfig decodes: listen_adr (did you mean listen_addr?)
+```
+
+A key is claimed when it names something `T` reads, as `CanonicalKey[T]` would accept it. A section the loaded type reads none of is one unknown key, so it is claimed whole: a misspelling beneath it is the other program's to report when it loads. A source writes no difference between a struct's fields and a map's entries, so a section one type declares as a struct and the other as a map is claimed either way. `WithVariablesOf[T]` claims the same type's environment variables under shared prefixes ([layered prefixes](sources.md#layered-prefixes)).
 
 ### Renaming a key
 

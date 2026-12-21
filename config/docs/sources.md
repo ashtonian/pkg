@@ -545,6 +545,8 @@ cfg, err := config.Load[WorkerConfig](ctx,
 )
 ```
 
+- **Shared files.** The same services sharing a file claim each other's keys with `WithKeysOf[APIConfig]()` ([a file shared with another program](schema.md#a-file-shared-with-another-program)).
+
 - **Provenance** names the variable and, in `Source.Prefix`, the prefix it was read under; an `env` tag's name has none.
 - **Diagnostics.** `Field.EnvVars`, `Usage` and `JSONSchema` take the prefix list; `PrintUsage`, `PrintTemplate` and `PrintEnv` take its first prefix and `WithFallbackEnvPrefixes` the rest. Each names every variable in precedence order; `PrintEnv` and the `FormatEnv` template write the first prefix's.
 - **Reloading** reads every prefix again on each reload.

@@ -1125,3 +1125,50 @@ func ExampleDecodeKey() {
 	// true
 	// config: unknown key limits.mx
 }
+
+// ServeConfig and WorkerConfig are two commands' configs, read from one
+// shared file.
+type ServeConfig struct {
+	ListenAddr string `koanf:"listen_addr" default:":8080"`
+	DB         struct {
+		Host string `koanf:"host" default:"localhost"`
+	} `koanf:"db"`
+}
+
+type WorkerConfig struct {
+	QueueURL string `koanf:"queue_url"`
+	DB       struct {
+		Host string `koanf:"host" default:"localhost"`
+		Pool int    `koanf:"pool" default:"4"`
+	} `koanf:"db"`
+}
+
+// ExampleWithKeysOf loads the serve command's config from a file it shares
+// with the worker: the worker's keys are claimed, and a key neither reads
+// still fails the load.
+func ExampleWithKeysOf() {
+	path, cleanup := tempFile("shared.yaml", "listen_addr: \":9090\"\nqueue_url: amqp://queue\ndb:\n  host: db.internal\n  pool: 8\n")
+	defer cleanup()
+
+	cfg, err := config.Load[ServeConfig](context.Background(),
+		config.WithFile(path),
+		config.WithKeysOf[WorkerConfig](),
+	)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(cfg.ListenAddr, cfg.DB.Host)
+
+	typo, cleanupTypo := tempFile("typo.yaml", "listen_adr: \":9090\"\nqueue_url: amqp://queue\n")
+	defer cleanupTypo()
+	_, err = config.Load[ServeConfig](context.Background(),
+		config.WithFile(typo),
+		config.WithKeysOf[WorkerConfig](),
+	)
+	fmt.Println(err)
+
+	// Output:
+	// :9090 db.internal
+	// unmarshaling config: configuration validation failed: keys no field of config_test.ServeConfig decodes: listen_adr (did you mean listen_addr?)
+}
