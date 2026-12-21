@@ -34,7 +34,13 @@ func ExampleNewClient() {
 
 func ExampleNewClient_full() {
 	var background httpx.Lifecycle
-	defer background.Close() // Stops the cache and closes the base's idle connections.
+	defer func() {
+		// Stops the cache and closes the base's idle connections.
+		closeErr := background.Close()
+		if closeErr != nil {
+			fmt.Println(closeErr)
+		}
+	}()
 	client, err := httpx.NewClient(
 		httpx.WithCompression(),
 		httpx.WithCache(nil,
@@ -95,7 +101,13 @@ func ExampleDefaultChain() {
 
 func ExampleResilientChain() {
 	var background httpx.Lifecycle
-	defer background.Close() // Stops the cache and closes the base's idle connections.
+	defer func() {
+		// Stops the cache and closes the base's idle connections.
+		closeErr := background.Close()
+		if closeErr != nil {
+			fmt.Println(closeErr)
+		}
+	}()
 	client, err := httpx.ResilientChain().ClientWithLifecycle(&background, nil, 30*time.Second)
 	if err != nil {
 		fmt.Println(err)
@@ -108,7 +120,13 @@ func ExampleResilientChain() {
 
 func ExampleAPIClientChain() {
 	var background httpx.Lifecycle
-	defer background.Close() // Stops the cache and closes the base's idle connections.
+	defer func() {
+		// Stops the cache and closes the base's idle connections.
+		closeErr := background.Close()
+		if closeErr != nil {
+			fmt.Println(closeErr)
+		}
+	}()
 	client, err := httpx.APIClientChain().ClientWithLifecycle(&background, nil, 30*time.Second)
 	if err != nil {
 		fmt.Println(err)
