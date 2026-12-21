@@ -506,14 +506,27 @@ The program is [`examples/commands`](examples/commands/main.go); run it with `cd
 
 ## Wiring by hand
 
-`HelpFromConfig` and `WithOverridesFromStruct` are the two halves of `Load`, for a program that loads the config itself after Parse:
+`HelpFromConfig` and `WithOverridesFromStruct` are the two halves of `Load`, for a program that loads the config itself after Parse. This is `ExampleWithOverridesFromStruct`, its arguments and environment fixed so the tests check its output; a program parses `os.Args[1:]`, leaves out `WithEnviron` to read its own environment, and adds `config.WithFile(cli.Config)`:
 
 ```go
-var cli CLI // embeds AppConfig
-kctx := kong.Parse(&cli, kongprovider.HelpFromConfig(&cli.AppConfig, "APP"))
-cfg, err := config.Load[AppConfig](ctx,
-	config.WithFile(cli.Config),
+var cli CLI
+parser, err := kong.New(&cli, kongprovider.HelpFromConfig(&cli.AppConfig, "APP"))
+if err != nil {
+	fmt.Println(err)
+	return
+}
+kctx, err := parser.Parse([]string{"--no-metrics"})
+if err != nil {
+	fmt.Println(err)
+	return
+}
+
+cfg, err := config.Load[AppConfig](context.Background(),
 	config.WithEnvPrefix("APP"),
+	config.WithEnviron(func() []string {
+		environ := []string{"APP_PORT=9000"}
+		return environ
+	}),
 	kongprovider.WithOverridesFromStruct(kctx, &cli.AppConfig),
 )
 ```
@@ -537,13 +550,18 @@ var cli struct {
 }
 parser, err := kong.New(&cli)
 if err != nil {
-	return err
+	fmt.Println(err)
+	return
 }
 flags, err := kongprovider.UsageFlags(parser, &cli.Serve.AppConfig)
 if err != nil {
-	return err
+	fmt.Println(err)
+	return
 }
-return config.PrintUsage[AppConfig]("APP", config.WithFormat(config.FormatMarkdown), flags)
+err = config.PrintUsage[AppConfig]("APP", config.WithFormat(config.FormatMarkdown), flags)
+if err != nil {
+	fmt.Println(err)
+}
 ```
 
 ```txt
@@ -574,14 +592,15 @@ That is `ExampleUsageFlags`, whose output the tests check. Flags are matched to 
 - **Composite fields have no flag of their own.** Maps, slices of structs, interfaces and secrets are `kong:"-"` and come from files, the environment or a secret store.
 - **`Commands` claims siblings' variables, not their file keys.** Give each command its own file, or claim the keys with `config.WithKeysOf` (see [Commands with their own config](#commands-with-their-own-config)).
 - **Kong's parsed-value layout.** Replacing parsed values relies on how the Kong version in `go.mod` stores them; a Kong release that stores them differently is not supported until this module supports it.
-- **One flag name, one key under `WithOverrides`.** `WithOverrides` and `New` map flags to keys by name, so a flag name that means different keys in two commands (`serve --port`, `admin --port`) needs the mapping built for the selected command, as below. `Load`, `Commands` and `WithOverridesFromStruct` match flags by the field each writes, so two commands' flags of one name never collide there.
+- **One flag name, one key under `WithOverrides`.** `WithOverrides` and `New` map flags to keys by name, so a flag name that means different keys in two commands (`serve --port`, `admin --port`) needs the mapping built for the selected command, as `ExampleWithOverrides_perCommand` builds it below. `Load`, `Commands` and `WithOverridesFromStruct` match flags by the field each writes, so two commands' flags of one name never collide there.
 
 ```go
 mapping := map[string]string{"port": "server.port"}
-if kctx.Command() == "admin" {
+command := kctx.Command()
+if command == "admin" {
 	mapping = map[string]string{"port": "admin.port"}
 }
-cfg, err := config.Load[AppConfig](ctx, kongprovider.WithOverrides(kctx, mapping))
+cfg, err := config.Load[ListenConfig](context.Background(), kongprovider.WithOverrides(kctx, mapping))
 ```
 
 ## How it works

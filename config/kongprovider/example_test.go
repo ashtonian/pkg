@@ -396,3 +396,55 @@ func ExampleWithOverrides() {
 	// args [--listen 9000]: port=9000
 	// args []: port=7000
 }
+
+// ListenConfig has two ports: the server's and its admin interface's.
+type ListenConfig struct {
+	Server PortConfig `koanf:"server"`
+	Admin  PortConfig `koanf:"admin"`
+}
+
+type PortConfig struct {
+	Port int `koanf:"port" default:"8080"`
+}
+
+// ExampleWithOverrides_perCommand builds the mapping for the selected
+// command: --port sets the server's port under serve and the admin
+// interface's under admin, which one mapping by flag name cannot say.
+func ExampleWithOverrides_perCommand() {
+	for _, args := range [][]string{{"serve", "--port", "9000"}, {"admin", "--port", "9001"}} {
+		var cli struct {
+			Serve struct {
+				Port int `help:"Server port."`
+			} `cmd:""`
+			Admin struct {
+				Port int `help:"Admin port."`
+			} `cmd:""`
+		}
+		parser, err := kong.New(&cli)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		kctx, err := parser.Parse(args)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+
+		mapping := map[string]string{"port": "server.port"}
+		command := kctx.Command()
+		if command == "admin" {
+			mapping = map[string]string{"port": "admin.port"}
+		}
+		cfg, err := config.Load[ListenConfig](context.Background(), kongprovider.WithOverrides(kctx, mapping))
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		fmt.Printf("%s: server=%d admin=%d\n", command, cfg.Server.Port, cfg.Admin.Port)
+	}
+
+	// Output:
+	// serve: server=9000 admin=8080
+	// admin: server=8080 admin=9001
+}
