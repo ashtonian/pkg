@@ -70,7 +70,8 @@ func (t *HedgingTransport) validate() error {
 	return err
 }
 
-// WithMaxHedgedRequests sets the maximum number of concurrent requests.
+// WithMaxHedgedRequests sets how many attempts one call may launch, the
+// first included; at least 2, the default.
 func WithMaxHedgedRequests(n int) HedgingOption {
 	hedgingOption := func(t *HedgingTransport) {
 		t.max = n

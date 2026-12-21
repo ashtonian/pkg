@@ -109,7 +109,7 @@ that client through the same token source.
 Preset chains have distinct defaults: `DefaultChain` includes compression,
 a breaker and retry; `APIClientChain` includes compression, retry and cache;
 `ResilientChain` adds a limiter and stale-if-error caching with more attempts.
-They are not aliases for `NewStandard`. See [defaults](reference.md).
+They are not aliases for `NewStandard`. See [preset chains](reference.md#preset-chains).
 
 ## Optional builders and lifecycle
 

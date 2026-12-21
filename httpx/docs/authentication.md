@@ -118,10 +118,17 @@ Retry and hedging retain their own replay contracts.
 
 Place token auth outside cache in a custom chain so the current bearer token
 partitions the cache before lookup. A replay after rotation gets the new token's
-partition. `NewClient` chooses that order. Background cache revalidation runs
-inside token auth with the credential on the cached request; a background 401
-does not recursively refresh the source. Subsequent foreground calls obtain the
-current token before lookup. Configure all other [identity dimensions](caching.md#identity-and-authority).
+partition. `NewClient` chooses that order. Each rotation therefore starts a
+cold partition: entries stored under the old token are never read again and
+hold store capacity until they expire, are evicted, or reach
+`WithMaxRetention`. With short-lived tokens, expect a lower hit rate and size
+the `MemoryCache` (`WithMaxEntries`, `WithMaxBytes`) for one partition per
+token lifetime. Background cache revalidation runs inside token auth with the
+credential on the cached request; a background 401 does not recursively
+refresh the source, and like any revalidation answer other than a 304 or a
+5xx it supersedes the stale entry: a 401, which is not storable, removes it.
+Subsequent foreground calls obtain the current token before lookup. Configure
+all other [identity dimensions](caching.md#identity-and-authority).
 
 ## OAuth2 grants
 

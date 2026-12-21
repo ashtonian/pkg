@@ -165,7 +165,9 @@ func WithJitter(jitter float64) RetryOption {
 	return retryOption
 }
 
-// WithRetryOn sets the status codes that trigger a retry.
+// WithRetryOn sets the status codes that trigger a retry, replacing the
+// default 429, 502, 503 and 504; transient network errors still retry. It
+// sets the same predicate as WithRetryIf, so the last of the two applies.
 func WithRetryOn(codes ...int) RetryOption {
 	retryOption := func(t *RetryTransport) {
 		codeSet := make(map[int]bool, len(codes))
@@ -188,7 +190,10 @@ func WithRetryOn(codes ...int) RetryOption {
 	return retryOption
 }
 
-// WithRetryIf sets a custom retry condition.
+// WithRetryIf sets a custom retry condition, replacing the default statuses
+// and network-error rule. It sets the same predicate as WithRetryOn, so the
+// last of the two applies. Safe replay and body availability still decide
+// whether a retry can be sent.
 func WithRetryIf(fn func(*http.Response, error) bool) RetryOption {
 	retryOption := func(t *RetryTransport) { t.retryIf = fn }
 	return retryOption

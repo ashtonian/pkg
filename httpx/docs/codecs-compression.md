@@ -52,8 +52,10 @@ returns a read error. A decoded response has `Uncompressed` set, its wire
 
 ## Body and range semantics
 
-HEAD, 1xx, 204, 205 and 304 responses are not decompressed. Range requests do
-not get an automatic `Accept-Encoding`; partial representations (206 or
+HEAD, 1xx, 204, 205 and 304 responses are not decompressed. HEAD and Range
+requests do not get an automatic `Accept-Encoding`: a HEAD response's
+`Content-Length` therefore describes the identity representation, not the
+compressed one a GET may receive. Partial representations (206 or
 `Content-Range`) preserve encoded bytes and coding headers. A fragment of a
 gzip stream is not independently decompressible. If a server ignores `Range`
 and returns a complete 200 response, supported compression is decoded normally.

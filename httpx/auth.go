@@ -94,10 +94,14 @@ func requestAuthorityOrigin(req *http.Request) Origin {
 	return authorityOrigin
 }
 
-// BearerTokenProvider adds a Bearer token to requests.
+// BearerTokenProvider adds a Bearer token to requests. SetToken and Refresh
+// may run beside requests; RefreshFunc is read without synchronization, so
+// set it before the provider is in use.
 type BearerTokenProvider struct {
-	mu          sync.RWMutex
-	token       string
+	mu    sync.RWMutex
+	token string
+	// RefreshFunc is the callback Refresh calls for a new token; nil makes
+	// Refresh do nothing.
 	RefreshFunc func() (string, error)
 }
 
@@ -151,7 +155,9 @@ func (p *BearerTokenProvider) Refresh() error {
 	return nil
 }
 
-// BasicAuthProvider adds HTTP Basic authentication.
+// BasicAuthProvider adds HTTP Basic authentication. AddAuth reads the fields
+// on every request without synchronization: set them before the provider is
+// in use.
 type BasicAuthProvider struct {
 	Username string
 	Password string
@@ -174,7 +180,8 @@ func (p *BasicAuthProvider) AddAuth(req *http.Request) error {
 	return nil
 }
 
-// APIKeyProvider adds an API key header.
+// APIKeyProvider adds an API key header. AddAuth reads the fields on every
+// request without synchronization: set them before the provider is in use.
 type APIKeyProvider struct {
 	Key    string
 	Header string // Default: "X-API-Key"
@@ -208,7 +215,9 @@ func (p *APIKeyProvider) AddAuth(req *http.Request) error {
 	return nil
 }
 
-// QueryParamAuthProvider adds authentication as a query parameter.
+// QueryParamAuthProvider adds authentication as a query parameter. AddAuth
+// reads the fields on every request without synchronization: set them before
+// the provider is in use.
 type QueryParamAuthProvider struct {
 	Key   string // Query parameter name
 	Value string // Query parameter value
@@ -231,7 +240,9 @@ func (p *QueryParamAuthProvider) AddAuth(req *http.Request) error {
 	return nil
 }
 
-// ChainAuthProvider chains multiple auth providers.
+// ChainAuthProvider applies each provider in Providers, in order, stopping
+// at the first error. AddAuth reads Providers on every request without
+// synchronization: set it before the provider is in use.
 type ChainAuthProvider struct {
 	Providers []AuthProvider
 }

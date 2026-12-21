@@ -94,7 +94,11 @@ both keys consistently and remove index entries on eviction.
 
 Keys include the effective target authority (including `Request.Host`) and
 hash `Authorization`, `Cookie` and every configured identity header. A change
-in one of those values creates a distinct partition. The target excludes the
+in one of those values creates a distinct partition, so a rotated bearer token
+or session cookie starts a cold one; entries under the old value stay in the
+store, unread, until they expire or are evicted
+([token rotation](authentication.md#origin-replay-and-cache-boundaries) has
+the sizing advice). The target excludes the
 URL fragment, which never reaches the origin: `/doc#summary` and `/doc` share
 one stored response, and a write through either invalidates it. Path escaping
 and the query string remain part of the key. Other headers are not
@@ -188,7 +192,10 @@ reading a response body.
 ## Background work and stores
 
 Background revalidations coalesce per key and are bounded by concurrency
-and timeout (defaults: 8, 30 seconds). Closing idle connections does not stop
+and timeout (defaults: 8, 30 seconds). A refresh that fails or returns a 5xx
+leaves the stale entry in place, a 304 updates it, and any other response
+replaces it, or removes it when that response cannot be stored (a 401, for
+instance). Closing idle connections does not stop
 them. `CacheTransport.Close()` cancels them and waits; the direct constructor
 returns that handle. A cache that `WithCache` or a `WithCacheT` layer
 constructs belongs to the build: give the builder a `Lifecycle` and close it
