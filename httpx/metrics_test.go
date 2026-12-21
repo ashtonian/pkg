@@ -123,6 +123,24 @@ func TestLatencyHookEmpty(t *testing.T) {
 	}
 }
 
+// A zero LatencyHook, as WithMetrics(&LatencyHook{}) builds it, records
+// into the default window instead of indexing an empty one.
+func TestLatencyHookZeroValueKeepsTheDefaultWindow(t *testing.T) {
+	var hook LatencyHook
+	samples := DefaultLatencyWindow + 1
+	for i := range samples {
+		latency := time.Duration(i+1) * time.Millisecond
+		hook.OnResponse(nil, nil, latency, nil)
+	}
+	if hook.Count() != int64(samples) {
+		t.Fatalf("Count() = %d, want %d", hook.Count(), samples)
+	}
+	recent := hook.Recent()
+	if len(recent) != DefaultLatencyWindow || recent[0] != 2*time.Millisecond {
+		t.Fatalf("Recent() kept %d samples from %v, want %d from 2ms", len(recent), recent[0], DefaultLatencyWindow)
+	}
+}
+
 func TestMultiHook(t *testing.T) {
 	hook1 := &CountingHook{}
 	hook2 := &CountingHook{}

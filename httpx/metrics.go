@@ -79,8 +79,9 @@ const DefaultLatencyWindow = 1024
 
 // LatencyHook records request latencies: running aggregates (count, sum,
 // min, max) over every response since creation or Reset, and the most
-// recent window of samples. Memory is bounded by the window. All methods
-// are safe for concurrent use.
+// recent window of samples. Memory is bounded by the window. The zero value
+// keeps DefaultLatencyWindow samples; NewLatencyHook sets another window.
+// All methods are safe for concurrent use.
 type LatencyHook struct {
 	mu       sync.Mutex
 	window   []time.Duration // ring buffer, len == cap once full
@@ -113,6 +114,9 @@ func (h *LatencyHook) OnResponse(_ *http.Request, _ *http.Response, duration tim
 	}
 	h.count++
 	h.sum += duration
+	if h.window == nil {
+		h.window = make([]time.Duration, 0, DefaultLatencyWindow)
+	}
 	if len(h.window) < cap(h.window) {
 		h.window = append(h.window, duration)
 		return
