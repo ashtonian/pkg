@@ -20,7 +20,7 @@ jobs:
   commits:
     name: commits release-please can read
     if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository))
-    runs-on: arc-pkg
+    runs-on: arc-pkg-light
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

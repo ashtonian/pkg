@@ -43,7 +43,7 @@ jobs:
       pull-requests: write
     outputs:
       release-shas: ${{ steps.release.outputs.release-shas }}
-    runs-on: arc-pkg
+    runs-on: arc-pkg-light
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -69,7 +69,7 @@ jobs:
     if: ${{ !cancelled() && github.actor_id == '4212452' }}
     permissions:
       contents: read
-    runs-on: arc-pkg
+    runs-on: arc-pkg-light
     timeout-minutes: 10
     steps:
       # The whole history: the push's commits, their first parents, and any
