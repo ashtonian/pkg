@@ -1,6 +1,7 @@
 // Command database keeps its runtime settings in a database table and
 // reloads them on a poll, validated like any other source: a row naming no
-// key, or a value out of range, keeps the last valid settings live.
+// key, or a value out of range, keeps the last valid settings live. Each
+// value is text, decoded as an environment variable's would be, not JSON.
 //
 //	CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 //	INSERT INTO settings VALUES ('rate_limit', '200'), ('features.export', 'true');
@@ -21,11 +22,16 @@ import (
 	"github.com/ashtonian/pkg/config"
 )
 
-// BootConfig is what the process needs before it can read the table.
+// BootConfig is what the process needs before it can read the table, from
+// the BOOT_* variables.
 type BootConfig struct {
-	DatabaseURL  string        `koanf:"database_url" validate:"required" sensitive:"true"`
-	QueryTimeout time.Duration `koanf:"query_timeout" default:"5s" validate:"min=1ms"`
-	PollInterval time.Duration `koanf:"poll_interval" default:"30s" validate:"min=1s"`
+	DatabaseURL     string        `koanf:"database_url" validate:"required" sensitive:"true"`
+	MaxOpenConns    int           `koanf:"max_open_conns" default:"2" validate:"min=1"`
+	MaxIdleConns    int           `koanf:"max_idle_conns" default:"1" validate:"min=0,ltefield=MaxOpenConns"`
+	ConnMaxIdleTime time.Duration `koanf:"conn_max_idle_time" default:"5m" validate:"min=1s"`
+	ConnMaxLifetime time.Duration `koanf:"conn_max_lifetime" default:"30m" validate:"min=1s"`
+	QueryTimeout    time.Duration `koanf:"query_timeout" default:"5s" validate:"min=1ms"`
+	PollInterval    time.Duration `koanf:"poll_interval" default:"30s" validate:"min=1s"`
 }
 
 type AppConfig struct {
@@ -66,8 +72,9 @@ func settings(db *sql.DB, timeout time.Duration) (config.ContextProvider, error)
 
 // newReloader layers the table over config.yaml and the environment and
 // reads it again every poll interval. Code that writes the table calls
-// SourceChanged to apply its change without waiting for the poll.
-func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig) (*config.Reloader[AppConfig], error) {
+// SourceChanged to apply its change without waiting for the poll. A refused
+// reload is logged through logger, in the program's own stream.
+func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog.Logger) (*config.Reloader[AppConfig], error) {
 	table, err := settings(db, boot.QueryTimeout)
 	if err != nil {
 		return nil, err
@@ -77,6 +84,7 @@ func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig) (*config.Rel
 			config.WithFile("config.yaml"),
 			config.WithEnvPrefix("APP"),
 			config.WithOverrideProvider(table, nil),
+			config.WithLogger(logger),
 		},
 		config.WithPollInterval(boot.PollInterval),
 	)
@@ -95,7 +103,7 @@ func main() {
 }
 
 func run(ctx context.Context, logger *slog.Logger) (err error) {
-	boot, err := config.Load[BootConfig](ctx, config.WithEnvPrefix("SETTINGS")) // SETTINGS_DATABASE_URL, ...
+	boot, err := config.Load[BootConfig](ctx, config.WithEnvPrefix("BOOT"), config.WithLogger(logger)) // BOOT_DATABASE_URL, ...
 	if err != nil {
 		return err
 	}
@@ -104,10 +112,12 @@ func run(ctx context.Context, logger *slog.Logger) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
-	db.SetMaxOpenConns(2)
-	db.SetConnMaxIdleTime(5 * time.Minute)
+	db.SetMaxOpenConns(boot.MaxOpenConns)
+	db.SetMaxIdleConns(boot.MaxIdleConns)
+	db.SetConnMaxIdleTime(boot.ConnMaxIdleTime)
+	db.SetConnMaxLifetime(boot.ConnMaxLifetime)
 
-	reloader, err := newReloader(ctx, db, boot)
+	reloader, err := newReloader(ctx, db, boot, logger)
 	if err != nil {
 		return err
 	}

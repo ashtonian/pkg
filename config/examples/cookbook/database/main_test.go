@@ -2,6 +2,8 @@ package main
 
 import (
 	"database/sql"
+	"log/slog"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -21,7 +23,7 @@ func TestSettingsTable(t *testing.T) {
 		INSERT INTO settings VALUES ('rate_limit', '200'), ('features.export', 'true');`)
 	require.NoError(t, err)
 
-	r, err := newReloader(t.Context(), db, &BootConfig{QueryTimeout: time.Second, PollInterval: time.Hour})
+	r, err := newReloader(t.Context(), db, &BootConfig{QueryTimeout: time.Second, PollInterval: time.Hour}, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(t.Context()) })
 	assert.Equal(t, 200, r.Config().RateLimit)
@@ -47,4 +49,16 @@ func TestSettingsTable(t *testing.T) {
 	_, err = r.Reload(t.Context())
 	require.ErrorIs(t, err, config.ErrValidation)
 	assert.Equal(t, 50, r.Config().RateLimit)
+}
+
+// Every variable BootConfig reads is in the README's Run table.
+func TestREADMENamesEveryBootVariable(t *testing.T) {
+	readme, err := os.ReadFile("../README.md")
+	require.NoError(t, err)
+	usage, err := config.Usage[BootConfig]("BOOT")
+	require.NoError(t, err)
+	require.NotEmpty(t, usage)
+	for _, u := range usage {
+		assert.Contains(t, string(readme), "`"+u.Env+"`", "the README's table names no %s", u.Env)
+	}
 }

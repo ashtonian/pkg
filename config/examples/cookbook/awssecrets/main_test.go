@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"log/slog"
+	"os"
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -37,7 +39,7 @@ func TestSecretsFromSecretsManager(t *testing.T) {
 		"test/app/db": `{"username":"app","password":"SECRET_ONE"}`,
 	}}
 	boot := &BootConfig{SecretPrefix: "test/app/", RotationCheck: 0}
-	r, err := newReloader(t.Context(), store, boot)
+	r, err := newReloader(t.Context(), store, boot, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(t.Context()) })
 
@@ -63,4 +65,16 @@ func TestSecretsFromSecretsManager(t *testing.T) {
 	require.ErrorIs(t, err, config.ErrSecretProvider)
 	assert.Contains(t, err.Error(), "db.user")
 	assert.Equal(t, "SECRET_TWO", r.Config().DB.Password, "a required secret gone keeps the last valid config")
+}
+
+// Every variable BootConfig reads is in the README's Run table.
+func TestREADMENamesEveryBootVariable(t *testing.T) {
+	readme, err := os.ReadFile("../README.md")
+	require.NoError(t, err)
+	usage, err := config.Usage[BootConfig]("BOOT")
+	require.NoError(t, err)
+	require.NotEmpty(t, usage)
+	for _, u := range usage {
+		assert.Contains(t, string(readme), "`"+u.Env+"`", "the README's table names no %s", u.Env)
+	}
 }

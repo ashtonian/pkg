@@ -34,7 +34,8 @@ type AppConfig struct {
 	WebhookKey string   `koanf:"webhook_key" secret:"webhook-key,optional"` // a dev file may set it instead
 }
 
-// BootConfig is what the process needs before it can reach the store.
+// BootConfig is what the process needs before it can reach the store, from
+// the BOOT_* variables.
 type BootConfig struct {
 	SecretPrefix  string        `koanf:"secret_prefix" validate:"required"` // e.g. prod/app/
 	FetchTimeout  time.Duration `koanf:"fetch_timeout" default:"10s" validate:"min=1ms"`
@@ -68,12 +69,16 @@ func fetchSecret(sm secretValues, prefix string) func(ctx context.Context, ref s
 	return secret
 }
 
-func newReloader(ctx context.Context, sm secretValues, boot *BootConfig) (*config.Reloader[AppConfig], error) {
+// newReloader resolves the secret tags over config.yaml and the environment,
+// and fetches them again every rotation check. A fetch that fails is logged
+// through logger, in the program's own stream, and keeps the previous config.
+func newReloader(ctx context.Context, sm secretValues, boot *BootConfig, logger *slog.Logger) (*config.Reloader[AppConfig], error) {
 	reloader, err := config.NewReloader[AppConfig](ctx,
 		[]config.Option{
 			config.WithFile("config.yaml"),
 			config.WithEnvPrefix("APP"),
 			config.WithSecretPopulator(config.SecretsFrom(fetchSecret(sm, boot.SecretPrefix))),
+			config.WithLogger(logger),
 		},
 		config.WithPollInterval(boot.RotationCheck),
 	)
@@ -92,7 +97,7 @@ func main() {
 }
 
 func run(ctx context.Context, logger *slog.Logger) error {
-	boot, err := config.Load[BootConfig](ctx, config.WithEnvPrefix("BOOT")) // BOOT_SECRET_PREFIX, ...
+	boot, err := config.Load[BootConfig](ctx, config.WithEnvPrefix("BOOT"), config.WithLogger(logger)) // BOOT_SECRET_PREFIX, ...
 	if err != nil {
 		return err
 	}
@@ -101,7 +106,7 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	reloader, err := newReloader(ctx, secretsmanager.NewFromConfig(awsCfg), boot)
+	reloader, err := newReloader(ctx, secretsmanager.NewFromConfig(awsCfg), boot, logger)
 	if err != nil {
 		return err
 	}
