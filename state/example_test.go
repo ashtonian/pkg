@@ -21,12 +21,12 @@ func ExampleWriteJSONAt() {
 	if err != nil {
 		panic(err)
 	}
-	defer os.RemoveAll(directory)
+	defer func() { _ = os.RemoveAll(directory) }()
 	root, err := os.OpenRoot(directory)
 	if err != nil {
 		panic(err)
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 
 	ctx := context.Background()
 	err = state.WriteJSONAt(ctx, root, "receipt.json", 1<<20, receipt{Phase: "prepared"})
@@ -53,12 +53,12 @@ func ExampleCreateJSONAt() {
 	if err != nil {
 		panic(err)
 	}
-	defer os.RemoveAll(directory)
+	defer func() { _ = os.RemoveAll(directory) }()
 	root, err := os.OpenRoot(directory)
 	if err != nil {
 		panic(err)
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 
 	ctx := context.Background()
 	for _, phase := range []string{"first", "second"} {

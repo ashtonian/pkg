@@ -19,19 +19,19 @@ func ExampleLockFile() {
 	if err != nil {
 		panic(err)
 	}
-	defer os.RemoveAll(directory)
+	defer func() { _ = os.RemoveAll(directory) }()
 	root, err := os.OpenRoot(directory)
 	if err != nil {
 		panic(err)
 	}
-	defer root.Close()
+	defer func() { _ = root.Close() }()
 
 	ctx := context.Background()
 	lock, err := state.LockFile(ctx, root, "controller.lock")
 	if err != nil {
 		panic(err)
 	}
-	defer lock.Close()
+	defer func() { _ = lock.Close() }()
 
 	_, err = state.LockFile(ctx, root, "controller.lock")
 	fmt.Println(errors.Is(err, state.ErrLocked))

@@ -123,7 +123,7 @@ lock, err := state.LockFile(ctx, root, "controller.lock")
 if err != nil {
 	panic(err)
 }
-defer lock.Close()
+defer func() { _ = lock.Close() }()
 
 _, err = state.LockFile(ctx, root, "controller.lock")
 fmt.Println(errors.Is(err, state.ErrLocked))
