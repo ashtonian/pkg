@@ -116,7 +116,7 @@ type addressRule struct {
 // the deprecated IPv4-compatible ::/96 (RFC 4291 §2.5.5.1), site local
 // fec0::/10 (RFC 3879), multicast ff00::/8 and reserved space. The most
 // specific rule containing an address decides it.
-var addressRules = mostSpecificFirst([]addressRule{
+var addressRules = mostSpecificFirst([]addressRule{ //nolint:gochecknoglobals // immutable registry table, sorted once at package initialization
 	{netip.MustParsePrefix("0.0.0.0/0"), permitAddress},
 	{netip.MustParsePrefix("0.0.0.0/8"), refuseAddress},          // "This network", RFC 791 §3.2
 	{netip.MustParsePrefix("0.0.0.0/32"), refuseAddress},         // "This host on this network", RFC 1122 §3.2.1.3
@@ -188,7 +188,8 @@ func addressRuleFor(addr netip.Addr) addressRule {
 			return rule
 		}
 	}
-	return addressRule{verdict: refuseAddress}
+	unmatched := addressRule{verdict: refuseAddress}
+	return unmatched
 }
 
 // nat64IPv4 returns the IPv4 address a 64:ff9b::/96 address carries.
