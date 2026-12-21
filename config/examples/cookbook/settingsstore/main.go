@@ -30,6 +30,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"reflect"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -1311,9 +1312,9 @@ func requireToken(token string, next http.Handler) http.Handler {
 
 // logStarting writes the one startup entry straight to the handler, so no
 // level drops it: the build, the command, the level and the boot config,
-// its database URL withheld.
+// each sensitive value shown only as set or unset.
 func logStarting(ctx context.Context, logger *slog.Logger, level *slog.LevelVar, command string, boot *BootConfig) error {
-	shown, err := config.RedactedMapChecked(boot)
+	shown, err := config.TreeFunc(boot, setOrUnset)
 	if err != nil {
 		return err
 	}
@@ -1332,4 +1333,24 @@ func logStarting(ctx context.Context, logger *slog.Logger, level *slog.LevelVar,
 	)
 	err = logger.Handler().Handle(ctx, record)
 	return err
+}
+
+// setOrUnset is the startup entry's leaf policy: a sensitive value is shown
+// only as set or unset, so an operator sees a missing token without seeing
+// a present one, and other text is scrubbed of credentials as the redacting
+// renderers scrub it.
+func setOrUnset(_ string, f config.Field, value any) any {
+	if f.Sensitive {
+		unset := value == nil || reflect.ValueOf(value).IsZero()
+		if unset {
+			return "unset"
+		}
+		return "set"
+	}
+	text, isText := value.(string)
+	if isText {
+		scrubbed := config.RedactText(text)
+		return scrubbed
+	}
+	return value
 }

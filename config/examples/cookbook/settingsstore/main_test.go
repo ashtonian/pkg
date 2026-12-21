@@ -472,7 +472,7 @@ func TestSettingsHandler_StoreFailures(t *testing.T) {
 }
 
 // The boot defaults load, and the startup entry is written whatever the
-// level, its database URL withheld.
+// level, each sensitive value shown only as set or unset.
 func TestLogStarting(t *testing.T) {
 	const url = "postgres://settings:FAKE_PASSWORD@db.example/settings"
 	boot, err := loadBoot(t.Context(), func() []string {
@@ -487,12 +487,14 @@ func TestLogStarting(t *testing.T) {
 
 	var entry struct {
 		Level, Msg, LogLevel string
-		Config               map[string]string
+		Config               map[string]any
 	}
 	require.NoError(t, json.Unmarshal(logs.Bytes(), &entry))
 	assert.Equal(t, "INFO", entry.Level)
 	assert.Equal(t, "starting", entry.Msg)
 	assert.Equal(t, ":8080", entry.Config["addr"])
+	assert.Equal(t, "set", entry.Config["database_url"])
+	assert.Equal(t, "unset", entry.Config["admin_token"])
 	assert.NotContains(t, logs.String(), "FAKE_PASSWORD")
 	assert.Equal(t, slog.LevelWarn, level.Level())
 }

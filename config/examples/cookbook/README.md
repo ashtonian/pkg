@@ -755,10 +755,10 @@ func (s *Settings) check(ctx context.Context, before, after, writes map[string]a
 
 Both commands read the variables below: the pool, the request timeouts and caps, and the log level, `warn` by default, at which the service writes its one startup entry and nothing else while healthy.
 
-| `SETTINGS_DATABASE_URL` | string | required | The Postgres connection string; sensitive, withheld from the startup entry |
+| `SETTINGS_DATABASE_URL` | string | required | The Postgres connection string; sensitive, shown in the startup entry only as `set` or `unset` |
 | `SETTINGS_CONFIG_FILE` | path | `config.yaml` | The optional file beneath the environment and the table |
 | `SETTINGS_ADDR` | address | `:8080` | The admin API's listen address |
-| `SETTINGS_ADMIN_TOKEN` | string | required to serve | The bearer token `PUT /admin/settings` requires; sensitive, withheld from the startup entry. `migrate` reads none |
+| `SETTINGS_ADMIN_TOKEN` | string | required to serve | The bearer token `PUT /admin/settings` requires; sensitive, shown in the startup entry only as `set` or `unset`. `migrate` reads none |
 | `SETTINGS_LOG_LEVEL` | `debug`, `info`, `warn`, `error` | `warn` | The JSON log's level; `info` adds one entry per write, written or refused, with its `key_count`; `debug` adds the `keys` to it, a key whose field is sensitive shown as its field's pattern (`tokens[*]`), since a sensitive map's entries may be named by secrets |
 | `SETTINGS_MAX_OPEN_CONNS` | int | `4` | The pool's open connections |
 | `SETTINGS_MAX_IDLE_CONNS` | int | `2` | The pool's idle connections, at most the open ones |
@@ -784,13 +784,13 @@ curl -X PUT -H "Authorization: Bearer $SETTINGS_ADMIN_TOKEN" -d '{"limits.max": 
 ```
 
 ```txt
-{"time":"…","level":"INFO","msg":"starting","service":"settingsstore","version":"…","command":"serve","log_level":"WARN","config":{"addr":":8080","admin_token":"[REDACTED]","database_url":"[REDACTED]",…}}
+{"time":"…","level":"INFO","msg":"starting","service":"settingsstore","version":"…","command":"serve","log_level":"WARN","config":{"addr":":8080","admin_token":"set","database_url":"set",…}}
 ```
 
 ### Security
 
 - **A bearer token guards the API.** `settingsstore` refuses to serve without `SETTINGS_ADMIN_TOKEN`, and answers 401 to a request whose `Authorization` header is not `Bearer` and that token, compared in constant time. The token travels in clear text: serve the API on a private network or behind TLS.
-- **The token and the URL stay out of the logs.** Both are sensitive fields, withheld from the startup entry.
+- **The token and the URL stay out of the logs.** Both are sensitive fields; the startup entry shows each only as `set` or `unset`.
 - **No value is echoed.** A 422's body and every log entry name keys, never values; at `debug`, a key whose field is sensitive is shown as its field's pattern.
 - **Least privilege.** Serving runs no DDL, so its database role needs no privilege to create tables.
 
