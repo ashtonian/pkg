@@ -238,8 +238,17 @@ func ExampleNewAuthTransport() {
 	client := &http.Client{Transport: transport, Timeout: 5 * time.Second}
 	defer client.CloseIdleConnections()
 
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	for _, u := range []string{api.URL, other.URL} {
-		resp, err := client.Get(u)
+		var req *http.Request
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		var resp *http.Response
+		resp, err = client.Do(req)
 		if err != nil {
 			fmt.Println(err)
 			return
@@ -324,8 +333,17 @@ func ExampleCountingHook() {
 		return
 	}
 	defer client.CloseIdleConnections()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	for range 3 {
-		resp, err := client.Get(srv.URL)
+		var req *http.Request
+		req, err = http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		var resp *http.Response
+		resp, err = client.Do(req)
 		if err != nil {
 			fmt.Println(err)
 			return
