@@ -14,7 +14,8 @@ func ExampleParse() {
 		panic(err)
 	}
 	for _, step := range p.Steps() {
-		switch step.Kind() {
+		kind := step.Kind()
+		switch kind {
 		case path.FieldKind:
 			fmt.Println("field", step.Name())
 		case path.KeyKind:
@@ -52,11 +53,13 @@ func ExamplePath_MarshalText() {
 	show := func(p path.Path) string {
 		text, err := p.MarshalText()
 		if err == nil {
-			return string(text)
+			rendered := string(text)
+			return rendered
 		}
 		var parts []string
 		for _, step := range p.Steps() {
-			switch step.Kind() {
+			kind := step.Kind()
+			switch kind {
 			case path.FieldKind:
 				parts = append(parts, step.Name())
 			case path.KeyKind:

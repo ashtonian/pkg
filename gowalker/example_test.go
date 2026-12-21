@@ -987,11 +987,12 @@ func ExampleField_Ordinal() {
 			fmt.Println(member, "unknown")
 			continue
 		}
-		if met[field.Ordinal()] {
+		ordinal := field.Ordinal()
+		if met[ordinal] {
 			fmt.Println(member, "repeats", field.Name())
 			continue
 		}
-		met[field.Ordinal()] = true
+		met[ordinal] = true
 		fmt.Println(member, "sets", field.Name())
 	}
 	// Output:
