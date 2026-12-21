@@ -169,17 +169,17 @@ The package mounts no HTTP routes; authentication is yours. Every result type en
 
 ```go
 mux.HandleFunc("POST /admin/config/reload", func(w http.ResponseWriter, r *http.Request) {
-	result, err := reloader.Reload(r.Context())
+	result, reloadErr := reloader.Reload(r.Context())
 	switch {
 	case result != nil: // published; an ApplyError's outcome is in result.Applied
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(result) // the client went away; nothing to do
-	case errors.Is(err, config.ErrReloadInProgress):
-		http.Error(w, err.Error(), http.StatusConflict)
-	case errors.Is(err, config.ErrReloaderStopped):
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+	case errors.Is(reloadErr, config.ErrReloadInProgress):
+		http.Error(w, reloadErr.Error(), http.StatusConflict)
+	case errors.Is(reloadErr, config.ErrReloaderStopped):
+		http.Error(w, reloadErr.Error(), http.StatusServiceUnavailable)
 	default:
-		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+		http.Error(w, reloadErr.Error(), http.StatusUnprocessableEntity)
 	}
 })
 mux.HandleFunc("GET /admin/config/status", func(w http.ResponseWriter, _ *http.Request) {

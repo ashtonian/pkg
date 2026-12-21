@@ -347,8 +347,8 @@ func TestMapKeys_UnknownKeysAreNamedInsideEntries(t *testing.T) {
 	var keys []string
 	for _, k := range u.Keys {
 		keys = append(keys, k.Key)
-		parsed, err := ParseKey(k.Key)
-		if assert.NoError(t, err, k.Key) {
+		parsed, parseErr := ParseKey(k.Key)
+		if assert.NoError(t, parseErr, k.Key) {
 			assert.Equal(t, k.Key, parsed.String())
 		}
 	}

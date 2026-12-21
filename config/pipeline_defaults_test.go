@@ -195,10 +195,10 @@ func TestNewMapProvider(t *testing.T) {
 		{"db..host": "x"},
 		{"db": "x", "db-x": "y", "db.host": "z"},
 	} {
-		p, err := NewMapProvider(func(context.Context) (map[string]any, error) { return bad, nil }, ".")
-		require.NoError(t, err)
-		_, err = Load[cfg](t.Context(), WithBaseProvider(p, nil), WithAllowUnknownKeys())
-		assert.ErrorIs(t, err, ErrSource, "%v", bad)
+		p, providerErr := NewMapProvider(func(context.Context) (map[string]any, error) { return bad, nil }, ".")
+		require.NoError(t, providerErr)
+		_, providerErr = Load[cfg](t.Context(), WithBaseProvider(p, nil), WithAllowUnknownKeys())
+		require.ErrorIs(t, providerErr, ErrSource, "%v", bad)
 	}
 
 	nested, err := NewMapProvider(func(context.Context) (map[string]any, error) {

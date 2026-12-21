@@ -330,25 +330,25 @@ func TestReloadTags_DeclarationsOnEveryRoute(t *testing.T) {
 
 	for name, check := range map[string]func() error{
 		"pointers": func() error {
-			_, err := FieldsChecked[struct {
+			_, fieldsErr := FieldsChecked[struct {
 				A *ReloadClassed `koanf:"a"`
 				B *ReloadClassed `koanf:"b"`
 			}]()
-			return err
+			return fieldsErr
 		},
 		"map entries and list elements": func() error {
-			_, err := FieldsChecked[struct {
+			_, fieldsErr := FieldsChecked[struct {
 				A map[string]ReloadClassed `koanf:"a"`
 				B []*ReloadClassed         `koanf:"b"`
 			}]()
-			return err
+			return fieldsErr
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			err := check()
-			require.ErrorIs(t, err, ErrSchema)
-			assert.Contains(t, err.Error(), "is shared by a")
-			assert.Contains(t, err.Error(), " and b")
+			checkErr := check()
+			require.ErrorIs(t, checkErr, ErrSchema)
+			assert.Contains(t, checkErr.Error(), "is shared by a")
+			assert.Contains(t, checkErr.Error(), " and b")
 		})
 	}
 

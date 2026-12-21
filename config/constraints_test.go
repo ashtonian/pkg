@@ -49,11 +49,11 @@ func TestDurationBoundsPreserveRuntimeConstraints(t *testing.T) {
 		{"before", "0s", false}, {"before", "1s", true}, {"before", "6s", false},
 	} {
 		t.Run(tt.key+"/"+tt.value, func(t *testing.T) {
-			err := CheckKey[config](t.Context(), tt.key, tt.value)
+			checkErr := CheckKey[config](t.Context(), tt.key, tt.value)
 			if tt.valid {
-				assert.NoError(t, err)
+				assert.NoError(t, checkErr)
 			} else {
-				assert.Error(t, err)
+				assert.Error(t, checkErr)
 			}
 		})
 	}

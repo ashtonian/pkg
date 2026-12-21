@@ -70,8 +70,8 @@ func TestTree_RoundTripAndLeafPolicies(t *testing.T) {
 	var seen []string
 	redacted, err := TreeFunc(original, func(key string, f Field, value any) any {
 		seen = append(seen, key)
-		declared, err := FieldFor[cfg](key)
-		require.NoError(t, err)
+		declared, fieldErr := FieldFor[cfg](key)
+		require.NoError(t, fieldErr)
 		assert.Equal(t, declared.Path, f.Path, key)
 		assert.Equal(t, declared.Type, f.Type, key)
 		if f.Sensitive && value != nil {

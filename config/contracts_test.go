@@ -97,8 +97,8 @@ func TestSnapshot_UnknownInputFollowsPublication(t *testing.T) {
 		require.NoError(t, r.Stop(ctx))
 	})
 	keys := func(s Snapshot[cfg]) []UnknownKey {
-		b, err := json.Marshal(s)
-		require.NoError(t, err)
+		b, marshalErr := json.Marshal(s)
+		require.NoError(t, marshalErr)
 		var v struct {
 			UnknownKeys *struct {
 				Keys []UnknownKey `json:"keys"`

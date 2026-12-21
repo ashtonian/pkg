@@ -369,11 +369,11 @@ func TestDecodeKey_EditsBeneathAnIntegerKeyedMapResolve(t *testing.T) {
 		{`ports["80"].Port`, 9},
 		{`ports["0x50"].listen`, 9},
 	} {
-		got, err := DecodeKey[integerKeyed](t.Context(), tc.key, tc.value, defaults)
-		require.NoError(t, err, tc.key)
+		got, decodeErr := DecodeKey[integerKeyed](t.Context(), tc.key, tc.value, defaults)
+		require.NoError(t, decodeErr, tc.key)
 		assert.Equal(t, fromFile.Ports, got.Ports, tc.key)
-		named, err := DecodeKey[integerKeyed](t.Context(), strings.Replace(strings.Replace(tc.key, `ports["0x50"]`, `named["x"]`, 1), `ports["80"]`, `named["x"]`, 1), tc.value, defaults)
-		require.NoError(t, err, tc.key)
+		named, decodeErr := DecodeKey[integerKeyed](t.Context(), strings.Replace(strings.Replace(tc.key, `ports["0x50"]`, `named["x"]`, 1), `ports["80"]`, `named["x"]`, 1), tc.value, defaults)
+		require.NoError(t, decodeErr, tc.key)
 		assert.Equal(t, aliasedServer{"a", 9}, named.Named["x"], tc.key)
 	}
 	for _, key := range []string{`ports["eighty"].port`, `ports["080"].port`} {

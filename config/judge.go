@@ -267,9 +267,9 @@ func (j *judge) try(set []int) (verdict, error) {
 				edits, refs = append(edits, y.entries[ref.entry]), append(refs, ref)
 			}
 		}
-		_, refused, err := s.mergeLayer(y, edits)
-		if err != nil {
-			return verdict{}, err
+		_, refused, mergeErr := s.mergeLayer(y, edits)
+		if mergeErr != nil {
+			return verdict{}, mergeErr
 		}
 		for _, r := range refused {
 			ref := entryRef{layer: i, entry: r.at}

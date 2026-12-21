@@ -767,9 +767,9 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 	)
 	if t.watch != nil {
 		events, watchErrs, settled = t.watch.watcher.Events, t.watch.watcher.Errors, t.watch.timer.C()
-		ticker := r.clock.NewTicker(t.watch.recheckEvery)
-		defer ticker.Stop()
-		recheck = ticker.C()
+		recheckTicker := r.clock.NewTicker(t.watch.recheckEvery)
+		defer recheckTicker.Stop()
+		recheck = recheckTicker.C()
 		if t.stale {
 			r.catchUp(runCtx)
 		}
@@ -777,9 +777,9 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 
 	var tickCh <-chan time.Time
 	if r.pollInterval > 0 {
-		ticker := r.clock.NewTicker(r.pollInterval)
-		tickCh = ticker.C()
-		defer ticker.Stop()
+		pollTicker := r.clock.NewTicker(r.pollInterval)
+		tickCh = pollTicker.C()
+		defer pollTicker.Stop()
 	}
 
 	r.log().InfoContext(ctx, "config reloader started",

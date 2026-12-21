@@ -453,9 +453,9 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 		return none, err
 	}
 	if len(unmatchedEnv) > 0 {
-		references, err := referencedVariables(schema, reflect.ValueOf(cfg))
-		if err != nil {
-			return none, err
+		references, referenceErr := referencedVariables(schema, reflect.ValueOf(cfg))
+		if referenceErr != nil {
+			return none, referenceErr
 		}
 		unmatchedEnv = slices.DeleteFunc(unmatchedEnv, func(name string) bool {
 			del := references[name] || o.knownVariables[name] || o.variableFilter != nil && o.variableFilter(name) || o.claimsVariable(name)
