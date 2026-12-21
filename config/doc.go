@@ -89,12 +89,13 @@
 // [ContextProvider] is read with the load's context.
 //
 // With WithEnvPrefix("APP"), APP_DB_MAX_CONNS sets db.max_conns: the name is
-// looked up in the key tree, so an underscore inside a key survives. A map of
-// structs reads APP_FEATURES_<KEY>_<FIELD>, any other map APP_LABELS_<KEY>. A
-// field's env tag adds variables read as written, without the prefix
-// (env:"PORT"); the prefixed variable wins over them. A variable that fits two
-// keys fails the load with [ErrValidation] naming both; one that fits none is
-// not loaded. [WithEnviron] replaces os.Environ.
+// looked up in the key tree, so an underscore inside a key survives. Names
+// match exactly, case included, and a map key read from one is lower-cased.
+// A map of structs reads APP_FEATURES_<KEY>_<FIELD>, any other map
+// APP_LABELS_<KEY>. A field's env tag adds variables read as written, without
+// the prefix (env:"PORT"); the prefixed variable wins over them. A variable
+// that fits two keys fails the load with [ErrValidation] naming both; one
+// that fits none is not loaded. [WithEnviron] replaces os.Environ.
 //
 // [WithEnvPrefixes] reads several prefixes as one layer, most specific first:
 // with WithEnvPrefixes("APP_WORKER", "APP"), db.host reads APP_WORKER_DB_HOST,

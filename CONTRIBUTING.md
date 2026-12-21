@@ -196,6 +196,8 @@ Read a fixer's rewrite before keeping it: `make fix` applies them as `go fix` wr
 
 Every module is tagged with its directory as the prefix, as Go expects for a module below a repository's root: `config/vX.Y.Z`, `config/kongprovider/vX.Y.Z`, `httpx/codec/msgpack/vX.Y.Z`. `release-please-config.json` lists every released module under `packages`, keyed by its directory. Versions follow [semantic versioning](https://semver.org); while a module is at `v0`, a minor version may change its API. Each module's `CHANGELOG.md` lists what changed.
 
+`config/internal/deepcopy` is internal to config by path, but kongprovider, a module of its own, imports it from the config release it requires. Its exported API is therefore a contract between two modules: a change must stay source-compatible with the kongprovider of every config release still in use, or land with a kongprovider release that adopts it.
+
 ## Commits
 
 [release-please](https://github.com/googleapis/release-please) releases each module from the

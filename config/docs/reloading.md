@@ -47,13 +47,19 @@ cfg := reloader.Config() // one atomic load; call it on every use
 
 | Call | Does |
 |---|---|
-| `NewReloader`, `NewReloaderFunc` | Runs the first load; its error fails construction. A `ctx` that has ended, or ends before generation 1 is published, also fails it, and the error wraps `ctx.Err()` and its cause, not `ErrReload`: the loader does not start, or what it returned is not published, and no further `ApplyInitial` applier runs. An `ApplyInitial` applier that ran before `ctx` ended has applied generation 1; the error is then an `*AbandonedApplyError` whose `Applied` names those appliers, in the order they ran, for the caller to roll back. An `ApplyInitial` applier that fails or returns a restart key fails construction with an `*ApplyError` (`ErrApply`, `Initial` set), and nothing is published; the remaining `ApplyInitial` appliers still run, and the error's `Applied` names those that applied generation 1, before the failure or after it, in the order they ran, for the caller to roll back as above. If `ctx` also ended before the last applier returned, the error joins it with the abandonment above, whose `Applied` is the same list. |
+| `NewReloader`, `NewReloaderFunc` | Runs the first load and returns the reloader, or fails construction and publishes nothing, as listed below. |
 | `Arm(ctx)` | Sets up the file watch and signals and returns their error, so a service can refuse to report ready. Optional: `Run` arms itself. |
 | `Run(ctx)` | Serves every trigger until `Stop` (returns nil) or `ctx` ends. One `Run` at a time: a call while another runs returns `ErrReloaderRunning` and arms nothing. |
 | `Reload(ctx)` | A manual reload, returning what it published, the keys that changed and the edits a higher-precedence source kept from taking effect; `ErrReloadInProgress` if one is running. |
 | `SourceChanged()` | Asks for a reload after a change the reloader cannot watch. Never blocks; bursts coalesce. |
 | `Config()`, `Snapshot()`, `Stats()` | The live config; the config with its generation and reload history from one moment; the history alone. Lock-free. |
 | `Stop(ctx)` | Stops the triggers, cancels an automatic reload and waits for a manual one. |
+
+Construction fails, publishing nothing, when:
+
+- **The first load fails:** the constructor returns its error.
+- **`ctx` ends first,** before the loader starts or before generation 1 is published: the error wraps `ctx.Err()` and its cause, not `ErrReload`, and no further `ApplyInitial` applier runs. If an `ApplyInitial` applier had already applied generation 1, the error is an `*AbandonedApplyError` whose `Applied` names those appliers in the order they ran, for you to roll back.
+- **An `ApplyInitial` applier fails** or returns a restart key: the error is an `*ApplyError` (`ErrApply`, `Initial` set). The remaining `ApplyInitial` appliers still run, and the error's `Applied` names those that applied generation 1, before the failure or after it, in the order they ran, for you to roll back. If `ctx` also ended before the last applier returned, the error joins it with the abandonment above, whose `Applied` is the same list.
 
 What a reloader guarantees:
 

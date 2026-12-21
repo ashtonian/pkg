@@ -1022,3 +1022,106 @@ func ExampleLoad_envref() {
 	// Output:
 	// APP_DB_SECRET, APP_DB_OLD_SECRET
 }
+
+// ExamplePrintRedacted prints the effective config as JSON with each field's
+// description, the password withheld.
+func ExamplePrintRedacted() {
+	type AppConfig struct {
+		Port     int    `koanf:"port" desc:"HTTP port"`
+		Password string `koanf:"password" desc:"Database password"`
+	}
+	cfg := &AppConfig{Port: 8080, Password: "s3cr3t"}
+	err := config.PrintRedacted(cfg,
+		config.WithFormat(config.FormatJSON),
+		config.WithIncludeDescriptions(),
+		config.WithWriter(os.Stdout),
+	)
+	if err != nil {
+		fmt.Println(err)
+	}
+
+	// Output:
+	// {
+	//   "password": {
+	//     "value": "[REDACTED]",
+	//     "type": "string",
+	//     "description": "Database password"
+	//   },
+	//   "port": {
+	//     "value": "8080",
+	//     "type": "int",
+	//     "description": "HTTP port"
+	//   }
+	// }
+}
+
+// ExampleJSONSchema writes the schema an editor validates a config file
+// against.
+func ExampleJSONSchema() {
+	type AppConfig struct {
+		Port int `koanf:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP port"`
+	}
+	schema, err := config.JSONSchema[AppConfig]()
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(string(schema))
+
+	// Output:
+	// {
+	//   "$schema": "https://json-schema.org/draft/2020-12/schema",
+	//   "additionalProperties": false,
+	//   "properties": {
+	//     "port": {
+	//       "default": 8080,
+	//       "description": "HTTP port",
+	//       "maximum": 65535,
+	//       "minimum": 1,
+	//       "type": "integer",
+	//       "x-config-validation": [
+	//         "min",
+	//         "max"
+	//       ],
+	//       "x-reload": "restart"
+	//     }
+	//   },
+	//   "title": "config_test.AppConfig",
+	//   "type": "object"
+	// }
+}
+
+// ExampleDecodeKey checks one stored setting against the schema and its
+// defaults, with no source read, and spells its key the one way for storage.
+func ExampleDecodeKey() {
+	type Limits struct {
+		Max int `koanf:"max" default:"10" validate:"min=1"`
+	}
+	type AppConfig struct {
+		Limits Limits `koanf:"limits"`
+	}
+	ctx := context.Background()
+
+	key, err := config.CanonicalKey[AppConfig]("Limits.MAX")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	cfg, err := config.DecodeKey[AppConfig](ctx, key, 300)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	fmt.Println(key, cfg.Limits.Max)
+
+	err = config.CheckKey[AppConfig](ctx, key, 0)
+	fmt.Println(errors.Is(err, config.ErrValidation))
+
+	_, err = config.CanonicalKey[AppConfig]("limits.mx")
+	fmt.Println(err)
+
+	// Output:
+	// limits.max 300
+	// true
+	// config: unknown key limits.mx
+}

@@ -22,7 +22,7 @@ Highest wins:
 
 Each file takes the parser registered for the longest suffix of its name, ignoring case: `.yaml` and `.yml` are YAML, `.json` is JSON, and any other file is YAML. `WithFileParser(".toml", toml.Parser())` adds a format, so `config.yaml`, `overrides.json` and `local.toml` load together; `WithFileParser("", p)` changes the parser for every file no other suffix matches. JSON is strict: one object per file, integers within int64/uint64 kept exact (larger integer literals fail), a key set twice in one object an error.
 
-To migrate the old single-parser API, register the parser for `""` and remove the built-in suffix registrations with `WithFileParser(".yaml", nil)`, `WithFileParser(".yml", nil)` and `WithFileParser(".json", nil)`. Setting only `""` leaves those registrations in force.
+To parse every file with one parser, register it for `""` and remove the built-in suffix registrations with `WithFileParser(".yaml", nil)`, `WithFileParser(".yml", nil)` and `WithFileParser(".json", nil)`. Setting only `""` leaves those registrations in force.
 
 An optional file may be absent, but one that exists and cannot be read or parsed fails the load. Under a reloader, a file that loaded once stays required, so deleting it fails the reload rather than silently reverting its keys.
 
@@ -470,7 +470,7 @@ own load, stores it in one serialized transaction and reloads.
 
 ## Environment variables
 
-With `WithEnvPrefix("APP")`, a key's variable is the prefix and its path, upper-cased, `.` becoming `_`. Names are matched against the key tree rather than split, so underscores inside keys survive:
+With `WithEnvPrefix("APP")`, a key's variable is the prefix as written, `_`, then the key's path upper-cased with `.` becoming `_`. Names are matched exactly, case included, against the key tree rather than split, so underscores inside keys survive:
 
 | Variable | Key |
 |---|---|
@@ -479,6 +479,8 @@ With `WithEnvPrefix("APP")`, a key's variable is the prefix and its path, upper-
 | `APP_FEATURES_AUDIT_LOGS_MAX_PAGE_SIZE` (`map[string]Limits`) | `features["audit_logs"].max_page_size` |
 | `APP_TAGS=web,api` (`[]string`) | `tags` = `[web api]` |
 | `APP_LABELS=team=core,tier=1` (`map[string]string`) | `labels`, the whole map |
+
+A map key read from a variable's name is lower-cased, since the name is upper-case: set a key with capitals in it from a file or a provider.
 
 An `env` tag adds variables a key reads as written, without the prefix, for names a platform or another tool sets: `Port int koanf:"port" env:"PORT"` reads `APP_PORT`, then `PORT`. Every prefixed variable wins, then the first set in the tag's list. Tagged variables are read only when `WithEnvPrefix` turns the environment on; a tag on a section, on a field of a list element or map entry, or naming a variable another field names fails with `ErrSchema`.
 

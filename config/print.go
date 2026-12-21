@@ -124,7 +124,8 @@ func WithUsageColumn(title string, value func(UsageEntry) string) PrintOption {
 	return printOption
 }
 
-// WithSortByName sorts output fields alphabetically by name.
+// WithSortByName sorts the rows by key: PrintRedacted's table and JSON,
+// PrintUsage and PrintExplain. Other output keeps declaration order.
 func WithSortByName() PrintOption {
 	printOption := func(o *printOptions) {
 		o.sortByName = true
@@ -132,9 +133,9 @@ func WithSortByName() PrintOption {
 	return printOption
 }
 
-// WithIncludeDescriptions includes desc:"" tag values in the printed output.
-// When set, the table, JSON, and env output includes the desc:"description"
-// tag value alongside each field.
+// WithIncludeDescriptions adds each field's desc tag to PrintRedacted's
+// table and JSON output. PrintUsage and PrintTemplate always show it; other
+// output does not.
 func WithIncludeDescriptions() PrintOption {
 	printOption := func(o *printOptions) {
 		o.includeDescriptions = true

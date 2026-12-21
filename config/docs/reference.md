@@ -5,6 +5,7 @@
 - [Errors](#errors)
 - [Checked inspection](#checked-inspection)
 - [Observability](#observability)
+- [Types you will read](#types-you-will-read)
 - [Testing](#testing)
 - [Options](#options)
 
@@ -74,24 +75,49 @@ Each function checks the declarations its result depends on — see
 forms inspect metadata without decoding default or example tags; `Usage`
 validates tags as a load does and decodes defaults when a `Defaulter` sets
 some.
-The original `Fields`, `RedactedMap` and `RedactedTree` retain their single-result
-signatures and return nil on failure. `PrintRedacted` returns structural errors
+`Fields`, `RedactedMap` and `RedactedTree` return their result alone, nil on
+failure. `PrintRedacted` returns structural errors
 before writing output. See [inspection errors](inspection.md#inspection-errors)
 for examples and tag-validation boundaries.
 
 ## Observability
 
-The package logs through `WithLogger` (`slog.Default()` otherwise) and imports no metrics library:
+The package logs through `WithLogger` (`slog.Default()` otherwise) and imports no metrics library. Messages are fixed strings; what varies is in attributes. Reload events come only from `Run`: a manual `Reload` returns its outcome and logs neither its result nor its error.
 
-| Level | Message | Meaning |
+Loading, at every load and reload:
+
+| Level | Message | Meaning and action |
 |---|---|---|
-| Info | `config reloaded` | A reload published a new config, with its generation and changed keys. |
-| Error | `config reload failed` | A reload was refused; the previous config is live. |
-| Error | `config applier failed` | An applier errored or panicked; it is retried on the next config. |
-| Warn | `config keys set under a former name; rename them` | A source used a field alias. |
+| Debug | `config sources loaded` | `sources`: every source the load read, in rank order. |
+| Warn | `config keys set under a former name; rename them` | A source used a field alias. `keys` names each former key, its current key and the source; rename them there. |
+| Debug | `environment variables under the prefix name no config key` | `names`. Probably a typo in a variable name. Under a shared `WithEnvPrefixes` prefix it may be another service's variable: claim those with `WithVariablesOf`, naming its config type and prefixes. |
+| Debug | `config inputs a higher-precedence source outranks` | `shadowed`: every shadowed input of a load that looks for them (`LoadSnapshot`, a reloader, a `WithShadowedInputs` handler). |
+
+The reloader's `Run`. Every reload entry carries `trigger` (see [types you will read](#types-you-will-read)), and a file change adds `path`:
+
+| Level | Message | Meaning and action |
+|---|---|---|
+| Info | `config reloader started` | `Run` armed its triggers: `file_watch`, `poll_interval`, `signal_count`. No such entry after startup means `Run` was never called, and nothing reloads on its own. |
+| Info | `config reload triggered by signal` | `signal`: a `WithSignalReload` signal arrived; a reload follows. |
+| Info | `config reloaded` | A reload published a new config: `generation`, `changed_keys`, and `pending_restart` when changed keys wait for a restart. A poll that changed nothing logs it at Debug. |
+| Error | `config reload failed` | A reload was refused and the previous config is live. `error` names the key and the cause; fix that source. `Stats().LastError` carries its category. |
+| Error | `config published but not fully applied` | The new config is live but an applier failed on it: the attributes of `config reloaded` and `error`. The applier is offered the keys again with the next config; `Snapshot().Appliers` shows what it still owes. |
+| Error | `config applier failed` | An applier errored or panicked: `applier`, `trigger`, `generation`, `error`. It acknowledged nothing and is retried. |
 | Warn | `config input changed beneath a higher-precedence source; the change does not take effect` | A reload read an edit — a key set, changed or removed — that a higher source keeps from taking effect: `key`, the edited `source`, and `by`, the source kept. Remove `by`'s variable or flag, or change the value there. See [shadowed inputs](sources.md#shadowed-inputs). |
-| Debug | `config inputs a higher-precedence source outranks` | Every shadowed input of a load that looks for them (`LoadSnapshot`, a reloader, a `WithShadowedInputs` handler). |
-| Debug | `environment variables under the prefix name no config key` | Probably a typo in a variable name. Under a shared `WithEnvPrefixes` prefix it may be another service's variable: claim those with `WithVariablesOf`, naming its config type and prefixes. |
+| Debug | `config reload waiting for the reload in flight` | An automatic trigger arrived during a reload; it reads the sources again once that one lands. |
+| Error | `config reload success callback panicked`, `config reload error callback panicked` | A `WithOnReloadSuccess` or `WithOnReloadError` callback panicked: `panic`. The reload's outcome stands; fix the callback. |
+| Info | `config reloader stopped` | `Run` returned after `Stop`. |
+| Info | `config reloader context cancelled` | `Run` returned because its context ended; it returns `ctx.Err()`. |
+
+The file watch. The first three mean file changes may not reload; poll and signal triggers are unaffected:
+
+| Level | Message | Meaning and action |
+|---|---|---|
+| Error | `config file watch is missing directories; changes there will not reload` | A directory on a watched path cannot be watched; `error` names it and why. Check that the process can read it and, on Linux, the inotify watch limit (`fs.inotify.max_user_watches`). The watch is retried at every recheck, so the entry repeats until it succeeds. |
+| Error | `config file watcher error` | The operating system's watcher reported an error, such as a dropped event queue: `error`. The periodic recheck still finds a change the watcher missed. |
+| Error | `config file watcher closed unexpectedly; file-change reloads are off` | The watcher's event stream ended. File changes no longer reload until the process restarts: restart it to arm the watch again. |
+| Warn | `closing config file watcher` | Releasing the watcher at `Stop` or when `Run` returned failed: `error`. Nothing reloads after it either way; a repeat across restarts points at the host's descriptor limits. |
+| Debug | `config file symlink target changed` | `old_target`, `new_target`: a symlink on a watched path was re-pointed, as a Kubernetes volume update does. |
 
 `Snapshot()` and `Stats()` are cheap and lock-free, so export them with function metrics read at each scrape, as the cookbook's [service](../examples/cookbook/README.md#a-whole-service) does on `GET /metrics`:
 
@@ -128,6 +154,38 @@ func configMetrics(reloader *config.Reloader[AppConfig]) *prometheus.Registry {
 ```
 
 Alert on a rising failure count: a service whose reloads keep failing is running on stale config. A pending-restart count above zero for longer than a rollout means a change is published but not in effect; `Snapshot().PendingRestart` names the keys.
+
+## Types you will read
+
+Values the package hands back that a caller switches on, logs or exports:
+
+| Name | Values or fields | Where it appears |
+|---|---|---|
+| `TriggerManual`, `TriggerFileChange`, `TriggerPoll`, `TriggerSignal`, `TriggerSourceChanged` | `manual`, `file_change`, `poll`, `signal`, `source_changed`: a closed set, safe as a metric label | `WithOnReloadError`'s `trigger`, `ApplyEvent.Trigger`, `Stats().LastTrigger`, the `trigger` log attribute |
+| `TriggerInitial` | `initial` | `ApplyEvent.Trigger` of an `ApplyInitial` applier's first call; never a reload |
+| `Problem`, `Kind*` | `Kind`: `apply`, `validation`, `file_read`, `file_parse`, `source`, `secret_provider`, `post_load`, `schema`, `key`, `option` or `unknown`; `Message`: the error's text | `Diagnose(err)`, `Stats().LastError`, `ApplierStatus.LastError`, `ApplyOutcome.Error` |
+| `ApplierStatus` | `Name`, `Invocations`, `Failures`, `LastApplied`, `LastFailure`, `LastError`, `Uncertain`, `Pending` | `Snapshot().Appliers`: each applier's account |
+| `ApplyOutcome` | `Applier`, the `Applied` and `Deferred` keys, `Error` | `ReloadResult.Applied`: what each applier did for one published config |
+| `ApplierFailure` | `Applier`, `Err` | `ApplyError.Failures` |
+| `AbandonedApplyError` | `Applied`: the appliers that applied generation 1, in order; `Err`: why `ctx` ended | `NewReloader`, `NewReloaderFunc` when `ctx` ends after an `ApplyInitial` applier ran: roll those back |
+| `ShadowedInputsError` | `Inputs`, each a `Shadow`: `Key`, the outranked `Source`, and `By`, the source kept | A `WithShadowedInputs` handler's argument, and the load's error when the handler returns it |
+| `Origin`, `Source`, `SourceKind` | `Input`, `Transforms`, `Exact`; a source's `Kind` (`zero`, `tag_default`, `code_defaults`, `defaults`, `base_provider`, `file`, `environment`, `override_provider`, `flag`, `secrets`, `post_load`, `mixed`, `unknown`), `Name` and `Prefix` | `Snapshot.Provenance`, from `LoadSnapshot` or a reloader built `WithProvenance`; `PrintExplain` |
+| `Key`, `Segment`, `SegmentKind` | `SegmentField`, `SegmentKey`, `SegmentIndex`, `SegmentAny` (`[*]`) | `ParseKey`; applier prefixes and `Change.Key` are spelled in this grammar |
+| `ReloadLive`, `ReloadRestart` | `live`, `restart` | `Field.Reload` and `reload` tags |
+| `DefaultFileWatchDebounce` | 500ms | `WithFileWatch` with zero or a negative window |
+| `JSONSchemaDraft` | `https://json-schema.org/draft/2020-12/schema` | The `$schema` of `JSONSchema`'s output |
+
+Interfaces you implement:
+
+| Interface | Implement it to |
+|---|---|
+| `Validatable` | Add a rule no tag can state, in `Validate() error`; see [validation](schema.md#validation). |
+| `Defaulter` | Set defaults that depend on where a type is used, in `SetDefaults()`; see [code defaults](sources.md#code-defaults). |
+| `ForeignTagDeclarer` | List the tag keys another library reads on a type, in `ForeignTagKeys() []string`, so the misspelt-tag check accepts them. |
+| `ContextProvider` | Stop a remote provider's read when the load is cancelled: `ReadContext` and `ReadBytesContext` get the load's context. |
+| `OriginProvider` | Name the source behind each key a provider returns, as kongprovider names each flag: `ReadWithOrigins` returns the data and a `Source` per key. |
+
+`KeyOfValue(cfg, field)` is `KeyOf` for a field known by reflection, such as a flag's target.
 
 ## Testing
 
@@ -206,4 +264,4 @@ Reload options:
 | `WithProvenance()` | off | Record each value's origin on every load. |
 | `WithReloadLogger(l)` | the load's logger | Logger for reload events. |
 
-Print options: `WithFormat` (table, JSON, YAML, Markdown, env — per printer; Markdown is supported by `PrintUsage`), `WithWriter` (default `os.Stdout`), `WithSortByName`, `WithIncludeDescriptions`, `WithFallbackEnvPrefixes(prefixes...)` (default none: the broader prefixes of a `WithEnvPrefixes` load, read beneath the one `PrintUsage`, `PrintTemplate` and `PrintEnv` are given), `WithUsageColumn(title, value)` (default none: a column of `PrintUsage`'s table and Markdown after the variables, each cell `value(entry)`; repeated calls add columns in order).
+Print options: `WithFormat` (table, JSON, YAML, Markdown, env — per printer; Markdown is supported by `PrintUsage`), `WithWriter` (default `os.Stdout`), `WithSortByName` (sorts the rows by key in `PrintRedacted`'s table and JSON, `PrintUsage` and `PrintExplain`), `WithIncludeDescriptions` (adds each field's `desc` to `PrintRedacted`'s table and JSON; `PrintUsage` and `PrintTemplate` always show it), `WithFallbackEnvPrefixes(prefixes...)` (default none: the broader prefixes of a `WithEnvPrefixes` load, read beneath the one `PrintUsage`, `PrintTemplate` and `PrintEnv` are given), `WithUsageColumn(title, value)` (default none: a column of `PrintUsage`'s table and Markdown after the variables, each cell `value(entry)`; repeated calls add columns in order).
