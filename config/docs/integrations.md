@@ -49,8 +49,8 @@ reloader, err := config.NewReloaderFunc(ctx, func(context.Context) (*AppConfig, 
 	if err != nil {
 		return nil, err
 	}
-	var cfg AppConfig
-	err = k.Unmarshal("", &cfg)
+	cfg := new(AppConfig)
+	err = k.Unmarshal("", cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -58,6 +58,6 @@ reloader, err := config.NewReloaderFunc(ctx, func(context.Context) (*AppConfig, 
 		err = errors.New("rate must be at least 1")
 		return nil, err // return only a complete, valid config
 	}
-	return &cfg, nil
+	return cfg, nil
 }, config.WithWatchedFiles(path), config.WithFileWatch(0))
 ```

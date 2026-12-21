@@ -198,8 +198,8 @@ func ExampleNewReloaderFunc_koanf() {
 		if err != nil {
 			return nil, err
 		}
-		var cfg AppConfig
-		err = k.Unmarshal("", &cfg)
+		cfg := new(AppConfig)
+		err = k.Unmarshal("", cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -207,7 +207,7 @@ func ExampleNewReloaderFunc_koanf() {
 			err = errors.New("rate must be at least 1")
 			return nil, err // return only a complete, valid config
 		}
-		return &cfg, nil
+		return cfg, nil
 	}, config.WithWatchedFiles(path), config.WithFileWatch(0))
 	if err != nil {
 		fmt.Println("load:", err)
@@ -534,7 +534,7 @@ func Example_reloadEndpoint() {
 
 	settings = map[string]any{"port": 9090, "api_key": "k-2"}
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/config/reload", nil))
+	mux.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodPost, "/admin/config/reload", nil))
 	var published struct {
 		Snapshot struct {
 			Generation uint64 `json:"generation"`
@@ -554,11 +554,11 @@ func Example_reloadEndpoint() {
 
 	settings = map[string]any{"port": 0}
 	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/admin/config/reload", nil))
+	mux.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodPost, "/admin/config/reload", nil))
 	fmt.Print(rec.Code, " ", rec.Body.String())
 
 	rec = httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/admin/config/status", nil))
+	mux.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/admin/config/status", nil))
 	var status struct {
 		Generation uint64 `json:"generation"`
 		Stats      struct {
@@ -584,7 +584,10 @@ type Column struct {
 	Name string `koanf:"name" defaults:"id"` // read by another library
 }
 
-func (Column) ForeignTagKeys() []string { return []string{"defaults"} }
+func (Column) ForeignTagKeys() []string {
+	keys := []string{"defaults"}
+	return keys
+}
 
 // ExampleForeignTagDeclarer loads a struct whose tags carry a key another
 // library reads, which the misspelt-tag check would otherwise refuse.

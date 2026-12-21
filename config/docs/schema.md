@@ -38,7 +38,10 @@ A config is a plain struct, and its tags are the whole schema: they say how each
   	Name string `koanf:"name" defaults:"id"` // read by another library
   }
 
-  func (Column) ForeignTagKeys() []string { return []string{"defaults"} }
+  func (Column) ForeignTagKeys() []string {
+  	keys := []string{"defaults"}
+  	return keys
+  }
   ```
 
   The list covers the fields of the struct that declares the method, wherever they are reached, embedded ones included. A struct that embeds `Column` is promoted the method but not the allowance: a key on its own fields is still refused unless it declares a `ForeignTagKeys` of its own, so a misspelt `defaults:"80"` beside the embedded struct does not load as zero. The method must be pure and return the same keys each time; it may run more than once for one type. A type another package owns is covered by a defined type over it (`type Column lib.Column`) that lists its keys.
