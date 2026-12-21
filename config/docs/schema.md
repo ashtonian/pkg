@@ -35,7 +35,7 @@ A config is a plain struct, and its tags are the whole schema: they say how each
 
   ```go
   type Column struct {
-      Name string `koanf:"name" defaults:"id"` // read by another library
+  	Name string `koanf:"name" defaults:"id"` // read by another library
   }
 
   func (Column) ForeignTagKeys() []string { return []string{"defaults"} }
@@ -113,8 +113,8 @@ The check follows decoding exactly: it looks inside list elements and map entrie
 `WithUnknownKeys(handle)` decides instead. The handler gets the unknown keys, and the variables under the `WithEnvPrefix` prefix that name no key, whenever either exists, at every load and reload; a nil return accepts the load, an error fails it with `ErrValidation`. Accept and warn:
 
 ```go
-config.WithUnknownKeys(func(ctx context.Context, unknown *config.UnknownKeysError) error {
-	logger.WarnContext(ctx, "config input no field reads", "error", unknown)
+warnUnknown := config.WithUnknownKeys(func(ctx context.Context, unknown *config.UnknownKeysError) error {
+	logger.WarnContext(ctx, "config input no field reads", slog.Any("error", unknown))
 	return nil
 })
 ```
@@ -138,7 +138,9 @@ a detached copy. JSON uses `unknown_keys` with `keys` and `variables` arrays of
 Because an unknown key fails the load, renaming a setting would break every file still using the old name. Keep the old name as an `alias`:
 
 ```go
-MaxConns int `koanf:"max_conns" alias:"maxconns,max_connections"`
+type DBConfig struct {
+	MaxConns int `koanf:"max_conns" alias:"maxconns,max_connections"`
+}
 ```
 
 Each source's keys are rewritten to the field's key before the sources merge, so precedence holds across old and new names, and a source that sets both fails as a field spelled two ways. Each load logs at warn level which keys used a former name, in which source, so operators know to rename them; the JSON Schema accepts the old names, marked `deprecated`. Aliases must differ from every key and alias in the same struct, ignoring case, including through squashed fields. Provider origin annotations accept the same aliases and spelling as their data. An alias renames keys, not variables: give a renamed key's old variable an `env` tag.
@@ -148,7 +150,7 @@ Each source's keys are rewritten to the field's key before the sources merge, so
 `WithPostLoad` runs after secrets and before validation — for normalization and derived values:
 
 ```go
-config.WithPostLoad(func(_ context.Context, c *AppConfig) error {
+normalize := config.WithPostLoad(func(_ context.Context, c *AppConfig) error {
 	if c.DB.MaxConns == 0 {
 		c.DB.MaxConns = 4 * runtime.NumCPU()
 	}
@@ -163,9 +165,14 @@ Do this work in a hook rather than after `Load` returns: inside the pipeline, a 
 `validate` tags run on every load, and failures name config keys: `db.max_conns(min=1), port(max=65535)`. A cross-field rule's param names the fields it compares by key too — `max_wait(gtefield=min_wait)`, `store.bucket(required_if=store.type s3)`, `store.owner(required_with=store.bucket store.region)` — for the `*field` and `*csfield` comparisons, `fieldcontains`, `fieldexcludes` and the `required_*`, `excluded_*` and `skip_unless` families; a rule comparing against a sensitive field's value shows no param. `errors.As` reaches the `validator.ValidationErrors`. Rules no tag can express go in a `Validate() error` method on the config, which runs after the tags, on the config the hooks produced:
 
 ```go
-func (c *AppConfig) Validate() error {
+type ServerConfig struct {
+	TLS TLSConfig `koanf:"tls"`
+}
+
+func (c *ServerConfig) Validate() error {
 	if c.TLS.Enabled && c.TLS.CertFile == "" {
-		return errors.New("tls.cert_file is required when tls.enabled is set")
+		err := errors.New("tls.cert_file is required when tls.enabled is set")
+		return err
 	}
 	return nil
 }

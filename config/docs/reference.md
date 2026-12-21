@@ -93,28 +93,54 @@ The package logs through `WithLogger` (`slog.Default()` otherwise) and imports n
 | Debug | `config inputs a higher-precedence source outranks` | Every shadowed input of a load that looks for them (`LoadSnapshot`, a reloader, a `WithShadowedInputs` handler). |
 | Debug | `environment variables under the prefix name no config key` | Probably a typo in a variable name. Under a shared `WithEnvPrefixes` prefix it may be another service's variable: claim those with `WithVariablesOf`, naming its config type and prefixes. |
 
-`Snapshot()` is cheap and consistent, so export it with function metrics:
+`Snapshot()` and `Stats()` are cheap and lock-free, so export them with function metrics read at each scrape, as the cookbook's [service](../examples/cookbook/README.md#a-whole-service) does on `GET /metrics`:
+
+<!-- recipe: service/main.go -->
 
 ```go
-reg.MustRegister(
-	prometheus.NewCounterFunc(prometheus.CounterOpts{Name: "config_reload_failures_total"},
-		func() float64 { return float64(reloader.Stats().Failures) }),
-	prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: "config_generation"},
-		func() float64 { return float64(reloader.Snapshot().Generation) }),
-)
+func configMetrics(reloader *config.Reloader[AppConfig]) *prometheus.Registry {
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(
+		prometheus.NewCounterFunc(prometheus.CounterOpts{
+			Name: "config_reload_failures_total",
+			Help: "Reloads refused; the previous config stayed live.",
+		}, func() float64 {
+			failures := float64(reloader.Stats().Failures)
+			return failures
+		}),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "config_generation",
+			Help: "Generation of the live config: 1 at start, +1 per published reload.",
+		}, func() float64 {
+			generation := float64(reloader.Snapshot().Generation)
+			return generation
+		}),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "config_pending_restart_keys",
+			Help: "Changed keys that wait for a restart.",
+		}, func() float64 {
+			pending := float64(len(reloader.Snapshot().PendingRestart))
+			return pending
+		}),
+	)
+	return registry
+}
 ```
 
-Alert on a rising failure count: a service whose reloads keep failing is running on stale config.
+Alert on a rising failure count: a service whose reloads keep failing is running on stale config. A pending-restart count above zero for longer than a rollout means a change is published but not in effect; `Snapshot().PendingRestart` names the keys.
 
 ## Testing
 
 Load without touching the process environment or working directory: write files to `t.TempDir()` and pass `WithEnviron` a fixed list. A reloader under test needs no watcher — call `Reload` and assert on `Config()`:
 
 ```go
-cfg, err := config.Load[AppConfig](t.Context(),
-	config.WithFile(file),
+cfg, err := config.Load[AppConfig](ctx,
+	config.WithFile(path),
 	config.WithEnvPrefix("APP"),
-	config.WithEnviron(func() []string { return []string{"APP_DB_PASSWORD=test"} }),
+	config.WithEnviron(func() []string {
+		environ := []string{"APP_DB_PASSWORD=test"}
+		return environ
+	}),
 )
 ```
 

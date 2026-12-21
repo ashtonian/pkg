@@ -10,32 +10,35 @@
 ```go
 reloader, err := config.NewReloader[AppConfig](ctx,
 	[]config.Option{
-		config.WithFile("/etc/app/config.yaml"),
+		config.WithFile(path),
 		config.WithEnvPrefix("APP"),
 		config.WithLogger(logger),
 	},
 	config.WithFileWatch(0), // 0: the default 500ms debounce
 	config.WithSignalReload(syscall.SIGHUP),
-	config.WithOnReloadError(func(trigger string, err error) {
-		reloadFailures.WithLabelValues(trigger).Inc()
+	config.WithOnReloadError(func(trigger string, _ error) {
+		reloadFailures.Inc(trigger)
 	}),
 )
 if err != nil {
 	return err // the initial load failed
 }
-if err := reloader.Arm(ctx); err != nil {
+err = reloader.Arm(ctx)
+if err != nil {
 	return err // a trigger cannot be set up, e.g. an unwatchable directory
 }
-go func() {
-	if err := reloader.Run(ctx); err != nil {
-		logger.Error("config reloader ended", "error", err)
-	}
-}()
+runDone := make(chan error, 1)
+go func() { runDone <- reloader.Run(ctx) }()
 defer func() {
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if err := reloader.Stop(stopCtx); err != nil {
-		logger.Warn("config reloader did not stop in time", "error", err)
+	stopErr := reloader.Stop(stopCtx)
+	if stopErr != nil {
+		logger.WarnContext(ctx, "config reloader did not stop in time", slog.Any("error", stopErr))
+	}
+	runErr := <-runDone // Stop ends Run at once; only a manual reload outlasts it
+	if runErr != nil && !errors.Is(runErr, context.Canceled) {
+		logger.ErrorContext(ctx, "config reloader ended", slog.Any("error", runErr))
 	}
 }()
 
@@ -72,15 +75,15 @@ reloader, err := config.NewReloader[AppConfig](ctx, loadOpts,
 	config.WithApplier(config.Applier[AppConfig]{
 		Name:     "logging",
 		Prefixes: []string{"log.level"},
-		Apply: func(ctx context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
-			logLevel.Set(parseLevel(ev.Desired.Log.Level))
-			return config.ApplyResult{}, nil
+		Apply: func(_ context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
+			err := logLevel.UnmarshalText([]byte(ev.Desired.Log.Level))
+			return config.ApplyResult{}, err
 		},
 	}),
 	config.WithApplier(config.Applier[AppConfig]{
 		Name:     "database",
 		Prefixes: []string{"db"},
-		Apply: func(ctx context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
+		Apply: func(_ context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
 			var restart []string
 			for _, ch := range ev.Changes {
 				if ch.Key == "db.host" {
@@ -88,7 +91,8 @@ reloader, err := config.NewReloader[AppConfig](ctx, loadOpts,
 				}
 			}
 			pool.SetMaxConns(ev.Desired.DB.MaxConns) // idempotent: a retry may repeat it
-			return config.ApplyResult{RestartKeys: restart}, nil
+			result := config.ApplyResult{RestartKeys: restart}
+			return result, nil
 		},
 	}),
 )
@@ -108,8 +112,8 @@ Keeping the account is cheap: per applier, the reloader holds only the keys wher
 
 ```go
 type Database struct {
-    Host     string `koanf:"host" reload:"restart"`
-    MaxConns int    `koanf:"max_conns" reload:"live"`
+	Host     string `koanf:"host" reload:"restart"`
+	MaxConns int    `koanf:"max_conns" reload:"live"`
 }
 ```
 
@@ -161,21 +165,21 @@ The package mounts no HTTP routes; authentication is yours. Every result type en
 mux.HandleFunc("POST /admin/config/reload", func(w http.ResponseWriter, r *http.Request) {
 	result, err := reloader.Reload(r.Context())
 	switch {
+	case result != nil: // published; an ApplyError's outcome is in result.Applied
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(result) // the client went away; nothing to do
 	case errors.Is(err, config.ErrReloadInProgress):
 		http.Error(w, err.Error(), http.StatusConflict)
-		return
 	case errors.Is(err, config.ErrReloaderStopped):
 		http.Error(w, err.Error(), http.StatusServiceUnavailable)
-		return
-	case err != nil && !errors.Is(err, config.ErrApply):
+	default:
 		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
-		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(result) // generation, stats, changes, shadowed edits, applier outcomes
 })
-mux.HandleFunc("GET /admin/config/status", func(w http.ResponseWriter, r *http.Request) {
+mux.HandleFunc("GET /admin/config/status", func(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(reloader.Snapshot())
+	_ = json.NewEncoder(w).Encode(reloader.Snapshot()) // generation, stats, appliers, pending restarts
 })
 ```
+
+A reload that published answers 200 with its result even when an applier failed: that config is live, `Reload` returned it with an `*ApplyError`, and the result's `applied` names each applier's outcome. A refused reload answers with its error and leaves the previous config live. `Example_reloadEndpoint` drives both through the mux.

@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"github.com/alecthomas/kong"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/kongprovider"
@@ -136,16 +138,12 @@ func (c *ServeCmd) Run(ctx context.Context, reloader *config.Reloader[AppConfig]
 	if err != nil {
 		return err
 	}
-	go func() {
-		runErr := reloader.Run(ctx)
-		if runErr != nil && !errors.Is(runErr, context.Canceled) {
-			logger.ErrorContext(ctx, "config reloader ended", slog.Any("error", runErr))
-		}
-	}()
+	reloaderDone := make(chan error, 1)
+	go func() { reloaderDone <- reloader.Run(ctx) }()
 
-	server := &http.Server{Addr: c.HTTP.Addr, Handler: routes(reloader), ReadHeaderTimeout: c.HTTP.ReadHeaderTimeout}
+	server := &http.Server{Addr: c.HTTP.Addr, Handler: routes(reloader, configMetrics(reloader)), ReadHeaderTimeout: c.HTTP.ReadHeaderTimeout}
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- server.ListenAndServe() }()
+	go func() { serveErr <- server.ListenAndServe() }() // returns at once on Shutdown
 	logger.InfoContext(ctx, "serving", slog.String("addr", c.HTTP.Addr))
 
 	select {
@@ -154,7 +152,13 @@ func (c *ServeCmd) Run(ctx context.Context, reloader *config.Reloader[AppConfig]
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.HTTP.ShutdownTimeout)
 	defer cancel()
-	err = errors.Join(err, server.Shutdown(shutdownCtx), reloader.Stop(shutdownCtx))
+	shutdownErr := server.Shutdown(shutdownCtx)
+	stopErr := reloader.Stop(shutdownCtx)
+	runErr := <-reloaderDone // Stop ends Run at once
+	if errors.Is(runErr, context.Canceled) {
+		runErr = nil // the shutdown ctx asked for
+	}
+	err = errors.Join(err, shutdownErr, stopErr, runErr)
 	return err
 }
 
@@ -185,9 +189,39 @@ func (SchemaCmd) Run() error {
 	return err
 }
 
-// routes serves the greeting, and the config's status and a reload behind
-// the admin token.
-func routes(reloader *config.Reloader[AppConfig]) http.Handler {
+// configMetrics exports the reloader's state as function metrics, read from
+// Stats and Snapshot at each scrape.
+func configMetrics(reloader *config.Reloader[AppConfig]) *prometheus.Registry {
+	registry := prometheus.NewRegistry()
+	registry.MustRegister(
+		prometheus.NewCounterFunc(prometheus.CounterOpts{
+			Name: "config_reload_failures_total",
+			Help: "Reloads refused; the previous config stayed live.",
+		}, func() float64 {
+			failures := float64(reloader.Stats().Failures)
+			return failures
+		}),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "config_generation",
+			Help: "Generation of the live config: 1 at start, +1 per published reload.",
+		}, func() float64 {
+			generation := float64(reloader.Snapshot().Generation)
+			return generation
+		}),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "config_pending_restart_keys",
+			Help: "Changed keys that wait for a restart.",
+		}, func() float64 {
+			pending := float64(len(reloader.Snapshot().PendingRestart))
+			return pending
+		}),
+	)
+	return registry
+}
+
+// routes serves the greeting and the metrics, and the config's status and a
+// reload behind the admin token.
+func routes(reloader *config.Reloader[AppConfig], metrics *prometheus.Registry) http.Handler {
 	admin := func(next http.HandlerFunc) http.HandlerFunc {
 		guarded := func(w http.ResponseWriter, r *http.Request) {
 			token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -204,6 +238,7 @@ func routes(reloader *config.Reloader[AppConfig]) http.Handler {
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintln(w, reloader.Config().Greeting) // the client went away; nothing to do
 	})
+	mux.Handle("GET /metrics", promhttp.HandlerFor(metrics, promhttp.HandlerOpts{}))
 	mux.HandleFunc("GET /admin/config", admin(func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, reloader.Snapshot()) // generation, stats, appliers, pending restarts
 	}))

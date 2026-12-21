@@ -20,29 +20,22 @@ Complete programs, each with a test, in the [cookbook](../examples/cookbook):
 
 ## CLI flags
 
-[kongprovider](../kongprovider) loads the [Kong](https://github.com/alecthomas/kong) flags a user typed as the highest-precedence source, mapped to keys by the config field each flag writes, and fills Kong's help from the config struct. Embed the config in the command that uses it; `kongprovider.Load` loads it while Kong parses, before Kong runs any `Validate` method, and writes it into that struct, so the command's fields and `Run` see the loaded config:
-
-```go
-type ServeCmd struct {
-	AppConfig `embed:""`
-}
-
-var cli CLI // holds Config (the file's path) and Serve ServeCmd
-kctx := kong.Parse(&cli, kongprovider.Load(ctx, &cli.Serve.AppConfig, []string{"APP"},
-	func(*kong.Context) ([]config.Option, error) {
-		return []config.Option{config.WithFile(cli.Config)}, nil
-	}))
-kctx.FatalIfErrorf(kctx.Run())
-```
+[kongprovider](../kongprovider) loads the [Kong](https://github.com/alecthomas/kong) flags a user typed as the highest-precedence source, mapped to keys by the config field each flag writes, and fills Kong's help from the config struct. Embed the config in the command that uses it; `kongprovider.Load` loads it while Kong parses, before Kong runs any `Validate` method, and writes it into that struct, so the command's fields and `Run` see the loaded config. The [kongprovider quick start](../kongprovider/README.md#quick-start) is a complete program; the cookbook's [whole service](../examples/cookbook/README.md#a-whole-service) adds subcommands, a reloader and admin endpoints.
 
 `kongprovider.LoadReloader` builds a `Reloader` the same way and binds it for `Run`. Loading after `kong.Parse` with `HelpFromConfig` and `WithOverridesFromStruct` leaves the struct inside the CLI holding Kong's defaults and typed flags — and Kong calls its `Validate` method on those during Parse — so prefer `Load`; see the [kongprovider README](../kongprovider/README.md#wiring-by-hand).
+
+A binary that runs several services as subcommands gives each command its own config type and prefixes: each command implements `kongprovider.Configured`, and `kongprovider.Commands` wires every one it finds in the CLI. See [commands with their own config](../kongprovider/README.md#commands-with-their-own-config).
 
 ## Decoding a map
 
 `Decode[T](ctx, data, opts...)` runs a map you already hold — a plugin's settings block, a parsed document, a test fixture — through the same pipeline as `Load`: tag defaults beneath it, aliases and separators, strict keys, decode hooks, secrets, post-load hooks and validation. `data` loads as a base provider, so a file, variable or flag that `opts` add loads above it.
 
 ```go
-plugin, err := config.Decode[PluginConfig](ctx, settings["audit"].(map[string]any))
+block, ok := settings["audit"].(map[string]any)
+if !ok {
+	block = map[string]any{} // no audit block: every field takes its default
+}
+plugin, err := config.Decode[PluginConfig](ctx, block)
 ```
 
 ## Keeping an existing koanf loader
@@ -50,15 +43,21 @@ plugin, err := config.Decode[PluginConfig](ctx, settings["audit"].(map[string]an
 A service that already loads with koanf can take the reload lifecycle alone: hand its loader to `NewReloaderFunc` and name the files it reads.
 
 ```go
-reloader, err := config.NewReloaderFunc(ctx, func(ctx context.Context) (*AppConfig, error) {
+reloader, err := config.NewReloaderFunc(ctx, func(context.Context) (*AppConfig, error) {
 	k := koanf.New(".")
-	if err := k.Load(file.Provider("/etc/app/config.yaml"), yaml.Parser()); err != nil {
+	err := k.Load(file.Provider(path), yaml.Parser())
+	if err != nil {
 		return nil, err
 	}
 	var cfg AppConfig
-	if err := k.Unmarshal("", &cfg); err != nil {
+	err = k.Unmarshal("", &cfg)
+	if err != nil {
 		return nil, err
 	}
-	return &cfg, cfg.Validate() // return only a complete, valid config
-}, config.WithWatchedFiles("/etc/app/config.yaml"), config.WithFileWatch(0))
+	if cfg.Rate < 1 {
+		err = errors.New("rate must be at least 1")
+		return nil, err // return only a complete, valid config
+	}
+	return &cfg, nil
+}, config.WithWatchedFiles(path), config.WithFileWatch(0))
 ```

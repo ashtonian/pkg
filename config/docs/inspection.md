@@ -18,7 +18,7 @@ settings. It returns `([]Field, error)` in declaration order. For example:
 
 ```go
 type Settings struct {
-    Port int `koanf:"port" default:"8080" desc:"HTTP port"`
+	Port int `koanf:"port" default:"8080" desc:"HTTP port"`
 }
 fields, err := config.FieldsChecked[Settings]()
 ```

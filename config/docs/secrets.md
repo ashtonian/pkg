@@ -11,22 +11,27 @@ type DBConfig struct {
 	Password string `koanf:"password" secret:"prod/db#password"`
 	APIKey   string `koanf:"api_key" secret:"prod/api-key,optional"`
 }
+type AppConfig struct {
+	DB DBConfig `koanf:"db"`
+}
 
-cfg, err := config.Load[AppConfig](ctx,
-	config.WithFile("config.yaml"),
-	config.WithSecretPopulator(config.SecretsFrom(func(ctx context.Context, ref string) (string, error) {
-		out, err := sm.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: &ref})
-		var missing *types.ResourceNotFoundException
-		if errors.As(err, &missing) {
-			return "", fmt.Errorf("%w: %s", config.ErrSecretNotFound, ref)
-		}
-		if err != nil {
-			return "", err
-		}
-		return aws.ToString(out.SecretString), nil
-	})),
-)
+// store stands in for a secret manager. It holds the database login as
+// one JSON secret, and no prod/api-key.
+store := map[string]string{"prod/db": `{"username":"app","password":"s3cr3t"}`}
+
+fetch := func(_ context.Context, ref string) (string, error) {
+	value, ok := store[ref]
+	if !ok {
+		err := fmt.Errorf("%w: %s", config.ErrSecretNotFound, ref)
+		return "", err
+	}
+	return value, nil
+}
+ctx := context.Background()
+cfg, err := config.Load[AppConfig](ctx, config.WithSecretPopulator(config.SecretsFrom(fetch)))
 ```
+
+A fetch reports a secret the store does not hold by wrapping `ErrSecretNotFound`. The cookbook's [AWS Secrets Manager recipe](../examples/cookbook/README.md#aws-secrets-manager) is this fetch over the AWS SDK, its `ResourceNotFoundException` mapped to `ErrSecretNotFound`, and [HashiCorp Vault](../examples/cookbook/README.md#hashicorp-vault) loads a KV v2 secret as config keys instead.
 
 - `ref#field` reads one member of a JSON-object secret; each ref is fetched once per load, with the load's context.
 - `,optional` keeps what the sources set when the fetch reports `ErrSecretNotFound` — a development file can supply what production keeps in the store.

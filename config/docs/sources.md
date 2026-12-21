@@ -77,6 +77,17 @@ A provider whose `Read` returns a copy made with koanf's `maps.Copy` has lost su
 A `default` tag says what a field defaults to wherever its type appears. For a default that depends on where the type is used, implement `SetDefaults()` (the `Defaulter` interface) on the type that owns the choice. Each program that embeds a shared section sets that section's defaults its own way, and a type used at several paths gets different defaults at each:
 
 ```go
+type QueueConfig struct {
+	Channel string `koanf:"channel"`
+	Topic   string `koanf:"topic"`
+	Retries int    `koanf:"retries" default:"3"`
+}
+
+func (q *QueueConfig) SetDefaults() {
+	q.Channel = "default"
+	q.Topic = "events"
+}
+
 type Broker struct {
 	Host string `koanf:"host"`
 	User string `koanf:"user" default:"guest"`
@@ -102,7 +113,7 @@ func (w *Worker) SetDefaults() {
 }
 ```
 
-A load fills a fresh value with the default tags, then calls `SetDefaults` on every `Defaulter` in it, innermost first, so `Worker`'s overrides what `QueueConfig.SetDefaults` sets. What the calls change is the code-defaults layer: above the tags, below `WithDefaults`, providers, files, the environment and flags. A field `SetDefaults` leaves alone keeps its tag — `primary.user` is still `guest`. Provenance names the layer `code_defaults`. Because the values are typed Go, a misspelled field or a value of the wrong type fails to compile rather than to load.
+A load fills a fresh value with the default tags, then calls `SetDefaults` on every `Defaulter` in it, innermost first, so `Worker`'s overrides what `QueueConfig.SetDefaults` sets, and `queue.retries` keeps its tag's `3`. What the calls change is the code-defaults layer: above the tags, below `WithDefaults`, providers, files, the environment and flags. A field `SetDefaults` leaves alone keeps its tag — `brokers.primary.user` is still `guest`. Provenance names the layer `code_defaults`. Because the values are typed Go, a misspelled field or a value of the wrong type fails to compile rather than to load.
 
 - **Pointer sections.** A nil pointer section whose type sets defaults is allocated for its `SetDefaults` and kept only if it then holds anything. Setting a section to `nil` in `SetDefaults` turns off what its tags would set, as a source's `null` does.
 - **Collections.** A map's or list's element type that is a `Defaulter` runs for every entry a source creates. The entry holds what the source wrote, then, for the fields it left out, what the element's `SetDefaults` sets, then the element's tags: a file's `routes: {a: {timeout: 1s}}` keeps its timeout and takes the rest from `Route`. A map or list `SetDefaults` itself sets merges like a source's: map entries one by one, a list whole, its elements taking their element defaults. A map keyed by a predeclared integer type, and a map keyed by `string` that drops an entry the field's `default` tag sets (`Labels` tagged `default:"a=1,b=2"` set to `{c: 3}`), replace the tag's map whole, as a typed map from `WithDefaults` does, and a higher source merges into them the same way: a file's `labels: {d: 4}` then loads `{c: 3, d: 4}`. A map keyed by a named integer type, and one keyed by a named string type that drops such an entry, replace the tag's map too, and a higher source replaces them whole, as it replaces such a map from `WithDefaults`.
@@ -198,9 +209,9 @@ every edit of a batch over one explicit baseline — a configuration, or the
 defaults when it is `nil` — and decodes and validates the result once:
 
 ```go
-candidate, err := config.DecodeEdits(ctx, &baseline, map[string]any{
-    "limits.min": 12,
-    "limits.max": 20,
+candidate, err := config.DecodeEdits(ctx, baseline, map[string]any{
+	"limits.min": 12,
+	"limits.max": 20,
 })
 ```
 
@@ -266,11 +277,13 @@ does. Persisting, authorizing and ordering commits stay the writer's.
 For a store whose older rows may be invalid, pass a per-source option:
 
 ```go
-config.WithBaseProvider(store, nil, config.WithInvalidEntries(
-    func(ctx context.Context, rejected []config.KeyError) error {
-        return reportRejected(ctx, rejected)
-    },
-))
+reportRejected := func(ctx context.Context, rejected []config.KeyError) error {
+	for _, r := range rejected {
+		logger.WarnContext(ctx, "stored setting withheld", slog.String("key", r.Key), slog.Any("error", r.Err))
+	}
+	return nil
+}
+settings := config.WithBaseProvider(store, nil, config.WithInvalidEntries(reportRejected))
 ```
 
 This withholds the source's invalid entries, leaving their lower-precedence
@@ -357,14 +370,13 @@ under the strict default. Claim the keys such a source sets that no field
 reads, without relaxing the check for every other source:
 
 ```go
-config.WithOverrideEntries(readSettings, config.WithUnknownEntries(
-    func(ctx context.Context, unknown []config.UnknownKey) error {
-        logger.WarnContext(ctx, "stored settings no field reads", "keys", unknown)
-        return nil
-    },
-))
+logUnknown := config.WithUnknownEntries(func(ctx context.Context, unknown []config.UnknownKey) error {
+	logger.WarnContext(ctx, "stored settings no field reads", slog.Any("keys", unknown))
+	return nil
+})
 ```
 
+Pass it with the source it claims for, as in `WithOverrideEntries(loadSettings, logUnknown)` below.
 The keys go to the callback instead of `WithUnknownKeys` or the strict
 default: a nil return lets the load go on, an error fails it with
 `ErrValidation`, the error kept as its cause, and a nil callback accepts
@@ -402,11 +414,17 @@ those keys — `a.b` would nest, `["first"]` is not a segment — and
 `NewMapProvider` keeps its own grammar for the stores already written in it.
 
 ```go
+loadSettings := func(context.Context) (map[string]any, error) { // a settings table
+	rows := map[string]any{ // keys as CanonicalKey spells them
+		`names["a.b"]`:   "dotted",
+		"pool[1].host":   "b.internal",
+		"retired_option": true,
+	}
+	return rows, nil
+}
 cfg, err := config.Load[AppConfig](ctx,
-    config.WithFile("config.yaml"),
-    config.WithOverrideEntries(func(ctx context.Context) (map[string]any, error) {
-        return loadSettings(ctx, db) // key → value, keys as CanonicalKey spells them
-    }),
+	config.WithFile(path),
+	config.WithOverrideEntries(loadSettings, logUnknown),
 )
 ```
 
@@ -469,7 +487,14 @@ Setting a whole map and an entry beneath it in the same environment layer fails 
 A field tagged `format:"json"` takes its whole value from one variable, as JSON — a list of structs, a map of structs, a section:
 
 ```go
-Routes []Route `koanf:"routes" format:"json"`
+type Route struct {
+	Path    string        `koanf:"path"`
+	Timeout time.Duration `koanf:"timeout" default:"30s"`
+}
+
+type AppConfig struct {
+	Routes []Route `koanf:"routes" format:"json"`
+}
 ```
 
 ```bash
@@ -485,13 +510,23 @@ A variable that two keys could read — `db.port` and `db_port`, a field and a m
 A binary that runs several services as subcommands reads one shared namespace and, above it, each service's own. `WithEnvPrefixes` takes the prefixes most specific first; for every key, the first prefix whose variable is set wins, then the names its `env` tag lists:
 
 ```go
-config.WithEnvPrefixes("APP_WORKER", "APP")
+environ := []string{
+	"APP_DB_HOST=db.internal", // every service
+	"APP_DB_MAX_CONNS=20",
+	"APP_WORKER_DB_MAX_CONNS=50", // the worker only
+	"APP_WORKER_CONCURRENCY=16",
+}
+
+cfg, err := config.Load[WorkerConfig](context.Background(),
+	config.WithEnvPrefixes("APP_WORKER", "APP"),
+	config.WithEnviron(func() []string { return environ }),
+)
 ```
 
-| Set | `db.host` | `db.port` |
+| Set | `db.host` | `db.max_conns` |
 |---|---|---|
-| `APP_DB_HOST=shared`, `APP_DB_PORT=5432` | `shared` | `5432` |
-| … and `APP_WORKER_DB_HOST=worker` | `worker` | `5432` |
+| `APP_DB_HOST=db.internal`, `APP_DB_MAX_CONNS=20` | `db.internal` | `20` |
+| … and `APP_WORKER_DB_MAX_CONNS=50` | `db.internal` | `50` |
 
 The prefixes are one layer, between the files and the override providers, with every rule above. A trailing `_` is optional; empty and repeated prefixes are left out, so `WithEnvPrefixes(servicePrefix, "APP")` with an empty `servicePrefix` reads `APP` alone. `WithEnvPrefix(p)` is `WithEnvPrefixes(p)`.
 
@@ -500,7 +535,12 @@ The prefixes are one layer, between the files and the override providers, with e
 - **Unknown variables.** A variable under a broad prefix that a narrower prefix's key reads (`APP_WORKER_DB_HOST`, seen from `APP`) is not unknown. One under the shared prefix that only another service reads is: claim those with `WithVariablesOf`, naming that service's config type and prefixes, so a strict `WithUnknownKeys` handler still reports a misspelling with the variable it most likely meant. It claims exactly what a load of that type reads, `APP_API_PORT` and `APP_PORT` alike, and not `APP_API_PROT`:
 
 ```go
-config.WithVariablesOf[APIConfig]("APP_API", "APP") // the api service's
+cfg, err := config.Load[WorkerConfig](ctx,
+	config.WithEnvPrefixes("APP_WORKER", "APP"),
+	config.WithEnviron(environ),
+	config.WithVariablesOf[APIConfig]("APP_API", "APP"), // the api service's
+	failUnknown,
+)
 ```
 
 - **Provenance** names the variable and, in `Source.Prefix`, the prefix it was read under; an `env` tag's name has none.
@@ -512,8 +552,10 @@ config.WithVariablesOf[APIConfig]("APP_API", "APP") // the api service's
 Mark a field that names other variables with `envref:"true"`:
 
 ```go
-PasswordEnv string   `koanf:"password_env" envref:"true"`
-FallbackEnv []string `koanf:"fallback_env" envref:"true"`
+type DBConfig struct {
+	PasswordEnv string   `koanf:"password_env" envref:"true"`
+	FallbackEnv []string `koanf:"fallback_env" envref:"true"`
+}
 ```
 
 After merging and decoding, the effective names are excluded from unknown

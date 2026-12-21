@@ -230,9 +230,12 @@ the code:
   anchor, and every code-map entry.
 - Each README Go block that is not a whole program is a run of lines from a function in the
   module's `example_test.go`, which its `readme_test.go` checks; the examples compile, run
-  their `// Output:` and appear on pkg.go.dev. httpx holds its guides to the same rule: each
-  Go block in `httpx/docs` quotes an example in `example_test.go` or `example_guides_test.go`
-  at any one indentation, or a type declaration of the package verbatim.
+  their `// Output:` and appear on pkg.go.dev. httpx and config hold their guides to the same
+  rule: each Go block in `httpx/docs` or `config/docs` quotes `example_test.go` or
+  `example_guides_test.go` in whole lines at any one indentation. httpx also takes a type
+  declaration of the package verbatim; a config guide block below a
+  `<!-- recipe: <file> -->` marker quotes that cookbook file instead, and the cookbook's
+  `readme_test.go` checks it.
 - The release checks run each quick start from the candidate archive: the first Go block of
   the process, state and onepassword READMEs against its text block, gowalker's quick start
   and usage programs, the httpx quick starts with real HTTP, and the Gin client against its

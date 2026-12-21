@@ -469,7 +469,7 @@ func newReloader(ctx context.Context, secrets koanf.Provider, poll time.Duration
 
 ## A whole service
 
-One struct is the schema for the file, `APP_*` variables, the flags and their help, and validation — tags plus a `Validate` method for the cross-field rule. It is embedded in the two commands that use it, and kongprovider loads it while Kong parses, before Kong validates: `Validate` and the command's fields see the file, the environment and the flags, never Kong's defaults alone, and `template` and `schema`, which hold no config, run without a valid one. `serve` gets a reloader that watches the file and `SIGHUP`; flags keep winning on every reload. Appliers push the live parts — the log level, and the keys handlers read from `Config` on each request — and the listener's settings, which the command reads from its own fields, the startup config, are reported as waiting for a restart. [`service/main.go`](service/main.go) adds the routes, an admin status and reload endpoint behind a constant-time token check, and graceful shutdown.
+One struct is the schema for the file, `APP_*` variables, the flags and their help, and validation — tags plus a `Validate` method for the cross-field rule. It is embedded in the two commands that use it, and kongprovider loads it while Kong parses, before Kong validates: `Validate` and the command's fields see the file, the environment and the flags, never Kong's defaults alone, and `template` and `schema`, which hold no config, run without a valid one. `serve` gets a reloader that watches the file and `SIGHUP`; flags keep winning on every reload. Appliers push the live parts — the log level, and the keys handlers read from `Config` on each request — and the listener's settings, which the command reads from its own fields, the startup config, are reported as waiting for a restart. [`service/main.go`](service/main.go) adds the routes, an admin status and reload endpoint behind a constant-time token check, the reloader's failures, generation and pending restarts as Prometheus function metrics on `GET /metrics`, and graceful shutdown that waits for the reloader to stop.
 
 <!-- recipe: service/main.go -->
 
@@ -587,16 +587,12 @@ func (c *ServeCmd) Run(ctx context.Context, reloader *config.Reloader[AppConfig]
 	if err != nil {
 		return err
 	}
-	go func() {
-		runErr := reloader.Run(ctx)
-		if runErr != nil && !errors.Is(runErr, context.Canceled) {
-			logger.ErrorContext(ctx, "config reloader ended", slog.Any("error", runErr))
-		}
-	}()
+	reloaderDone := make(chan error, 1)
+	go func() { reloaderDone <- reloader.Run(ctx) }()
 
-	server := &http.Server{Addr: c.HTTP.Addr, Handler: routes(reloader), ReadHeaderTimeout: c.HTTP.ReadHeaderTimeout}
+	server := &http.Server{Addr: c.HTTP.Addr, Handler: routes(reloader, configMetrics(reloader)), ReadHeaderTimeout: c.HTTP.ReadHeaderTimeout}
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- server.ListenAndServe() }()
+	go func() { serveErr <- server.ListenAndServe() }() // returns at once on Shutdown
 	logger.InfoContext(ctx, "serving", slog.String("addr", c.HTTP.Addr))
 
 	select {
@@ -605,7 +601,13 @@ func (c *ServeCmd) Run(ctx context.Context, reloader *config.Reloader[AppConfig]
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.HTTP.ShutdownTimeout)
 	defer cancel()
-	err = errors.Join(err, server.Shutdown(shutdownCtx), reloader.Stop(shutdownCtx))
+	shutdownErr := server.Shutdown(shutdownCtx)
+	stopErr := reloader.Stop(shutdownCtx)
+	runErr := <-reloaderDone // Stop ends Run at once
+	if errors.Is(runErr, context.Canceled) {
+		runErr = nil // the shutdown ctx asked for
+	}
+	err = errors.Join(err, shutdownErr, stopErr, runErr)
 	return err
 }
 ```
