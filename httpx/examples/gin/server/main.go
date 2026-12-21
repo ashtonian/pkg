@@ -70,7 +70,7 @@ type UserStore struct {
 
 func NewUserStore() *UserStore {
 	now := time.Now()
-	return &UserStore{
+	store := &UserStore{
 		users: map[int]*User{
 			1: {ID: 1, Name: "Alice", Email: "alice@example.com", CreatedAt: now, UpdatedAt: now},
 			2: {ID: 2, Name: "Bob", Email: "bob@example.com", CreatedAt: now, UpdatedAt: now},
@@ -79,6 +79,7 @@ func NewUserStore() *UserStore {
 		version: map[int]int{1: 1, 2: 1, 3: 1},
 		nextID:  4,
 	}
+	return store
 }
 
 func (s *UserStore) Get(id int) (*User, int, bool) {
@@ -103,7 +104,8 @@ func (s *UserStore) List() ([]*User, string) {
 		// A hash.Hash write cannot fail. Delimit the IDs and versions.
 		_, _ = fmt.Fprintf(h, "%d:%d;", id, s.version[id])
 	}
-	return users, hex.EncodeToString(h.Sum(nil))
+	etag := hex.EncodeToString(h.Sum(nil))
+	return users, etag
 }
 
 func (s *UserStore) Create(name, email string) *User {
@@ -136,7 +138,8 @@ func (s *UserStore) Update(id int, name, email string) (*User, int, bool) {
 func (s *UserStore) Delete(id int) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.users[id]; !ok {
+	_, ok := s.users[id]
+	if !ok {
 		return false
 	}
 	delete(s.users, id)
@@ -152,7 +155,7 @@ type DeviceStore struct {
 
 func NewDeviceStore() *DeviceStore {
 	now := time.Now()
-	return &DeviceStore{
+	store := &DeviceStore{
 		devices: map[int]*Device{
 			1: {ID: 1, Serial: "SN-001", Name: "Temp Sensor A", Status: "active", LastSeen: now},
 			2: {ID: 2, Serial: "SN-002", Name: "Humidity Probe", Status: "active", LastSeen: now},
@@ -160,6 +163,7 @@ func NewDeviceStore() *DeviceStore {
 		},
 		version: map[int]int{1: 1, 2: 1, 3: 1},
 	}
+	return store
 }
 
 func (s *DeviceStore) Get(id int) (*Device, int, bool) {
@@ -184,7 +188,8 @@ func (s *DeviceStore) List() ([]*Device, string) {
 		// A hash.Hash write cannot fail. Delimit the IDs and versions.
 		_, _ = fmt.Fprintf(h, "%d:%d;", id, s.version[id])
 	}
-	return devices, hex.EncodeToString(h.Sum(nil))
+	etag := hex.EncodeToString(h.Sum(nil))
+	return devices, etag
 }
 
 // ---------------------------------------------------------------------------
@@ -196,9 +201,11 @@ const demoToken = "local-httpx-demo"
 
 // authMiddleware checks the Authorization: Bearer header.
 func authMiddleware(token string) gin.HandlerFunc {
-	return func(c *gin.Context) {
+	middleware := func(c *gin.Context) {
 		auth := c.GetHeader("Authorization")
-		if !strings.HasPrefix(auth, "Bearer ") || subtle.ConstantTimeCompare([]byte(strings.TrimPrefix(auth, "Bearer ")), []byte(token)) != 1 {
+		presented, bearer := strings.CutPrefix(auth, "Bearer ")
+		matches := subtle.ConstantTimeCompare([]byte(presented), []byte(token)) == 1
+		if !bearer || !matches {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, APIError{
 				Code: "UNAUTHORIZED", Message: "invalid or missing bearer token",
 			})
@@ -206,12 +213,13 @@ func authMiddleware(token string) gin.HandlerFunc {
 		}
 		c.Next()
 	}
+	return middleware
 }
 
 // gzipMiddleware covers these buffered JSON routes. It starts a gzip stream
 // only when a body is written, so 204 and 304 stay bodyless.
 func gzipMiddleware() gin.HandlerFunc {
-	return func(c *gin.Context) {
+	middleware := func(c *gin.Context) {
 		c.Writer.Header().Add("Vary", "Accept-Encoding")
 		if c.Request.Method == http.MethodHead || !acceptsGzip(c.Request.Header) {
 			c.Next()
@@ -220,25 +228,30 @@ func gzipMiddleware() gin.HandlerFunc {
 		w := &gzipWriter{ResponseWriter: c.Writer}
 		c.Writer = w
 		c.Next()
-		if w.writer != nil {
-			if err := w.writer.Close(); err != nil {
-				// The response is already committed; log the write failure.
-				slog.WarnContext(c.Request.Context(), "finish gzip response", "error", err)
-			}
+		if w.writer == nil {
+			return
+		}
+		err := w.writer.Close()
+		if err != nil {
+			// The response is already committed; log the write failure.
+			slog.WarnContext(c.Request.Context(), "finish gzip response", "error", err)
 		}
 	}
+	return middleware
 }
 
 func acceptsGzip(header http.Header) bool {
 	wildcard := false
 	for _, field := range header.Values("Accept-Encoding") {
 		for coding := range strings.SplitSeq(field, ",") {
-			name, params, err := mime.ParseMediaType(strings.TrimSpace(coding))
+			trimmed := strings.TrimSpace(coding)
+			name, params, err := mime.ParseMediaType(trimmed)
 			if err != nil {
 				continue
 			}
 			q := 1.0
-			if raw, ok := params["q"]; ok {
+			raw, ok := params["q"]
+			if ok {
 				q, err = strconv.ParseFloat(raw, 64)
 				if err != nil || !(q >= 0 && q <= 1) {
 					q = 0
@@ -246,7 +259,8 @@ func acceptsGzip(header http.Header) bool {
 			}
 			switch name {
 			case "gzip":
-				return q > 0
+				accepted := q > 0
+				return accepted
 			case "*":
 				wildcard = q > 0
 			}
@@ -261,8 +275,11 @@ type gzipWriter struct {
 }
 
 func (g *gzipWriter) Write(data []byte) (int, error) {
-	if g.Status() < 200 || g.Status() == http.StatusNoContent || g.Status() == http.StatusNotModified {
-		return g.ResponseWriter.Write(data)
+	status := g.Status()
+	bodiless := status < 200 || status == http.StatusNoContent || status == http.StatusNotModified
+	if bodiless {
+		n, err := g.ResponseWriter.Write(data)
+		return n, err
 	}
 	if g.writer == nil {
 		g.Header().Set("Content-Encoding", "gzip")
@@ -270,14 +287,19 @@ func (g *gzipWriter) Write(data []byte) (int, error) {
 		g.ResponseWriter.WriteHeaderNow()
 		g.writer = gzip.NewWriter(g.ResponseWriter)
 	}
-	return g.writer.Write(data)
+	n, err := g.writer.Write(data)
+	return n, err
 }
 
-func (g *gzipWriter) WriteString(data string) (int, error) { return g.Write([]byte(data)) }
+func (g *gzipWriter) WriteString(data string) (int, error) {
+	n, err := g.Write([]byte(data))
+	return n, err
+}
 
 func generateETag(prefix string, id, version int) string {
 	// A weak validator identifies the same data across gzip and identity encodings.
-	return fmt.Sprintf(`W/"%s-%d-%d"`, prefix, id, version)
+	etag := fmt.Sprintf(`W/"%s-%d-%d"`, prefix, id, version)
+	return etag
 }
 
 // ---------------------------------------------------------------------------
@@ -342,8 +364,9 @@ func newRouter(token string) *gin.Engine {
 				Email string `json:"email" binding:"required"`
 			}
 			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
-			if err := c.ShouldBindJSON(&input); err != nil {
-				c.JSON(http.StatusBadRequest, APIError{Code: "VALIDATION", Message: err.Error()})
+			bindErr := c.ShouldBindJSON(&input)
+			if bindErr != nil {
+				c.JSON(http.StatusBadRequest, APIError{Code: "VALIDATION", Message: bindErr.Error()})
 				return
 			}
 			user := users.Create(input.Name, input.Email)
@@ -362,8 +385,9 @@ func newRouter(token string) *gin.Engine {
 				Email string `json:"email" binding:"required"`
 			}
 			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)
-			if err := c.ShouldBindJSON(&input); err != nil {
-				c.JSON(http.StatusBadRequest, APIError{Code: "VALIDATION", Message: err.Error()})
+			bindErr := c.ShouldBindJSON(&input)
+			if bindErr != nil {
+				c.JSON(http.StatusBadRequest, APIError{Code: "VALIDATION", Message: bindErr.Error()})
 				return
 			}
 			user, _, ok := users.Update(id, input.Name, input.Email)
@@ -489,11 +513,13 @@ func main() {
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), *shutdownTimeout)
 		defer cancel()
-		if err := srv.Shutdown(shutdownCtx); err != nil {
+		err := srv.Shutdown(shutdownCtx)
+		if err != nil {
 			slog.Error("shutdown", "error", err)
 			os.Exit(1)
 		}
-		if err := <-done; !errors.Is(err, http.ErrServerClosed) {
+		err = <-done
+		if !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("serve", "error", err)
 			os.Exit(1)
 		}

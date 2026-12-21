@@ -97,8 +97,9 @@ func (h *metricsHook) Summary() {
 	fmt.Printf("  Cache Hits:   %d\n", h.cacheHits.Load())
 	fmt.Printf("  Cache Misses: %d\n", h.cacheMiss.Load())
 	fmt.Printf("  Retries:      %d\n", h.retries.Load())
-	if n := h.requests.Load(); n > 0 {
-		fmt.Printf("  Avg Latency:  %dms\n", h.totalTime.Load()/n)
+	requests := h.requests.Load()
+	if requests > 0 {
+		fmt.Printf("  Avg Latency:  %dms\n", h.totalTime.Load()/requests)
 	}
 }
 
@@ -133,7 +134,9 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *deadline)
 	defer cancel()
-	if err := run(ctx, strings.TrimRight(*baseURL, "/"), token); err != nil {
+	trimmedURL := strings.TrimRight(*baseURL, "/")
+	err := run(ctx, trimmedURL, token)
+	if err != nil {
 		slog.ErrorContext(ctx, "example failed", "error", err)
 		os.Exit(1)
 	}
@@ -171,7 +174,8 @@ func run(ctx context.Context, baseURL, token string) error {
 		httpx.WithTimeout(30*time.Second),
 	)
 	if err != nil {
-		return fmt.Errorf("build client: %w", err)
+		err = fmt.Errorf("building client: %w", err)
+		return err
 	}
 
 	defer client.CloseIdleConnections()
@@ -182,37 +186,43 @@ func run(ctx context.Context, baseURL, token string) error {
 
 	// 1. Multiple types + caching + compression
 	fmt.Println("--- 1. Multiple Resource Types (User & Device) ---")
-	if err := testMultipleTypes(ctx, client, baseURL); err != nil {
+	err = testMultipleTypes(ctx, client, baseURL)
+	if err != nil {
 		return err
 	}
 
 	// 2. HTTP cache: fresh hits and conditional revalidation
 	fmt.Println("\n--- 2. HTTP Cache ---")
-	if err := testCache(ctx, client, baseURL); err != nil {
+	err = testCache(ctx, client, baseURL)
+	if err != nil {
 		return err
 	}
 
 	// 3. CRUD with typed helpers + 204 No Content
 	fmt.Println("\n--- 3. CRUD Operations ---")
-	if err := testCRUD(ctx, client, baseURL); err != nil {
+	err = testCRUD(ctx, client, baseURL)
+	if err != nil {
 		return err
 	}
 
 	// 4. Error response handling (4xx)
 	fmt.Println("\n--- 4. Error Response Handling ---")
-	if err := testErrorHandling(ctx, client, baseURL); err != nil {
+	err = testErrorHandling(ctx, client, baseURL)
+	if err != nil {
 		return err
 	}
 
 	// 5. Retry with typed helpers
 	fmt.Println("\n--- 5. Retry (Flaky Endpoint) ---")
-	if err := testRetry(ctx, client, baseURL); err != nil {
+	err = testRetry(ctx, client, baseURL)
+	if err != nil {
 		return err
 	}
 
 	// 6. Concurrent requests through the limiter
 	fmt.Println("\n--- 6. Concurrent Requests ---")
-	if err := testConcurrency(ctx, client, baseURL); err != nil {
+	err = testConcurrency(ctx, client, baseURL)
+	if err != nil {
 		return err
 	}
 
@@ -228,7 +238,8 @@ func checkResponse(resp *http.Response, requestErr error, wantStatus int) (err e
 		if requestErr != nil {
 			return requestErr
 		}
-		return errors.New("missing HTTP response")
+		err = errors.New("missing HTTP response")
+		return err
 	}
 	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	if requestErr != nil {
@@ -237,7 +248,9 @@ func checkResponse(resp *http.Response, requestErr error, wantStatus int) (err e
 	if resp.StatusCode != wantStatus {
 		// Bound an unexpected error body as well as successful typed responses.
 		body, readErr := httpx.ReadAtMost(resp.Body, 16<<10)
-		return errors.Join(fmt.Errorf("unexpected HTTP %d (want %d): %s", resp.StatusCode, wantStatus, body), readErr)
+		statusErr := fmt.Errorf("unexpected HTTP %d (want %d): %s", resp.StatusCode, wantStatus, body)
+		err = errors.Join(statusErr, readErr)
+		return err
 	}
 	return nil
 }
@@ -246,20 +259,26 @@ func checkResponse(resp *http.Response, requestErr error, wantStatus int) (err e
 // sends gzip and the compression transport decodes it before the typed helper.
 func testMultipleTypes(ctx context.Context, client *http.Client, baseURL string) error {
 	users, resp, err := httpx.Get[[]User](ctx, client, baseURL+"/api/users")
-	if err := checkResponse(resp, err, http.StatusOK); err != nil {
-		return fmt.Errorf("list users: %w", err)
+	err = checkResponse(resp, err, http.StatusOK)
+	if err != nil {
+		err = fmt.Errorf("list users: %w", err)
+		return err
 	}
 	fmt.Printf("  Users:   %d users (status %d)\n", len(users), resp.StatusCode)
 
 	devices, resp, err := httpx.Get[[]Device](ctx, client, baseURL+"/api/devices")
-	if err := checkResponse(resp, err, http.StatusOK); err != nil {
-		return fmt.Errorf("list devices: %w", err)
+	err = checkResponse(resp, err, http.StatusOK)
+	if err != nil {
+		err = fmt.Errorf("list devices: %w", err)
+		return err
 	}
 	fmt.Printf("  Devices: %d devices (status %d)\n", len(devices), resp.StatusCode)
 
 	device, resp, err := httpx.Get[Device](ctx, client, baseURL+"/api/devices/1")
-	if err := checkResponse(resp, err, http.StatusOK); err != nil {
-		return fmt.Errorf("get device: %w", err)
+	err = checkResponse(resp, err, http.StatusOK)
+	if err != nil {
+		err = fmt.Errorf("get device: %w", err)
+		return err
 	}
 	fmt.Printf("  Device 1: serial=%s name=%q status=%s\n", device.Serial, device.Name, device.Status)
 	return nil
@@ -269,17 +288,22 @@ func testMultipleTypes(ctx context.Context, client *http.Client, baseURL string)
 // no-cache means revalidate before using a stored response, not disable storage.
 func testCache(ctx context.Context, client *http.Client, baseURL string) error {
 	user, resp, err := httpx.Get[User](ctx, client, baseURL+"/api/users/1")
-	if err := checkResponse(resp, err, http.StatusOK); err != nil {
-		return fmt.Errorf("get user: %w", err)
+	err = checkResponse(resp, err, http.StatusOK)
+	if err != nil {
+		err = fmt.Errorf("get user: %w", err)
+		return err
 	}
 	fmt.Printf("  First:  %d, Name=%s\n", resp.StatusCode, user.Name)
 
 	user2, resp, err := httpx.Get[User](ctx, client, baseURL+"/api/users/1")
-	if err := checkResponse(resp, err, http.StatusOK); err != nil {
-		return fmt.Errorf("get cached user: %w", err)
+	err = checkResponse(resp, err, http.StatusOK)
+	if err != nil {
+		err = fmt.Errorf("get cached user: %w", err)
+		return err
 	}
 	if !strings.Contains(resp.Header.Get("Cache-Status"), "; hit") {
-		return errors.New("repeat request did not hit the cache")
+		err = errors.New("repeat request did not hit the cache")
+		return err
 	}
 	fmt.Printf("  Second: %d, Name=%s, Cache-Status=%s\n", resp.StatusCode, user2.Name, resp.Header.Get("Cache-Status"))
 
@@ -289,11 +313,14 @@ func testCache(ctx context.Context, client *http.Client, baseURL string) error {
 	}
 	req.Header.Set("Cache-Control", "no-cache")
 	user3, resp, err := httpx.Do[User](client, req)
-	if err := checkResponse(resp, err, http.StatusOK); err != nil {
-		return fmt.Errorf("revalidate user: %w", err)
+	err = checkResponse(resp, err, http.StatusOK)
+	if err != nil {
+		err = fmt.Errorf("revalidate user: %w", err)
+		return err
 	}
 	if !strings.Contains(resp.Header.Get("Cache-Status"), "fwd-status=304") {
-		return errors.New("conditional request did not revalidate")
+		err = errors.New("conditional request did not revalidate")
+		return err
 	}
 	fmt.Printf("  Revalidated: %d, Name=%s, Cache-Status=%s\n", resp.StatusCode, user3.Name, resp.Header.Get("Cache-Status"))
 	return nil
@@ -307,21 +334,27 @@ func testCRUD(ctx context.Context, client *http.Client, baseURL string) error {
 		Email string `json:"email"`
 	}
 	created, resp, err := httpx.Post[User](ctx, client, baseURL+"/api/users", Input{Name: "Dave", Email: "dave@example.com"})
-	if err := checkResponse(resp, err, http.StatusCreated); err != nil {
-		return fmt.Errorf("create user: %w", err)
+	err = checkResponse(resp, err, http.StatusCreated)
+	if err != nil {
+		err = fmt.Errorf("create user: %w", err)
+		return err
 	}
 	fmt.Printf("  Created: id=%d name=%s (status %d)\n", created.ID, created.Name, resp.StatusCode)
 
 	updated, resp, err := httpx.Put[User](ctx, client, fmt.Sprintf("%s/api/users/%d", baseURL, created.ID), Input{Name: "Dave Updated", Email: "dave.updated@example.com"})
-	if err := checkResponse(resp, err, http.StatusOK); err != nil {
-		return fmt.Errorf("update user: %w", err)
+	err = checkResponse(resp, err, http.StatusOK)
+	if err != nil {
+		err = fmt.Errorf("update user: %w", err)
+		return err
 	}
 	fmt.Printf("  Updated: id=%d name=%s (status %d)\n", updated.ID, updated.Name, resp.StatusCode)
 
 	// Delete leaves the response raw; 204 has no body to decode.
 	resp, err = httpx.Delete(ctx, client, fmt.Sprintf("%s/api/users/%d", baseURL, created.ID))
-	if err := checkResponse(resp, err, http.StatusNoContent); err != nil {
-		return fmt.Errorf("delete user: %w", err)
+	err = checkResponse(resp, err, http.StatusNoContent)
+	if err != nil {
+		err = fmt.Errorf("delete user: %w", err)
+		return err
 	}
 	fmt.Printf("  Deleted: status %d (204 = success, no body)\n", resp.StatusCode)
 	return nil
@@ -329,14 +362,16 @@ func testCRUD(ctx context.Context, client *http.Client, baseURL string) error {
 
 func readAPIError(resp *http.Response, requestErr error, wantStatus int) (apiErr APIError, err error) {
 	if resp == nil || requestErr != nil || resp.StatusCode != wantStatus {
-		return apiErr, checkResponse(resp, requestErr, wantStatus)
+		err = checkResponse(resp, requestErr, wantStatus)
+		return apiErr, err
 	}
 	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	body, err := httpx.ReadAtMost(resp.Body, 16<<10)
 	if err != nil {
 		return apiErr, err
 	}
-	if err := json.Unmarshal(body, &apiErr); err != nil {
+	err = json.Unmarshal(body, &apiErr)
+	if err != nil {
 		return apiErr, err
 	}
 	return apiErr, nil
@@ -347,10 +382,12 @@ func testErrorHandling(ctx context.Context, client *http.Client, baseURL string)
 	user, resp, err := httpx.Get[User](ctx, client, baseURL+"/api/users/9999")
 	apiErr, err := readAPIError(resp, err, http.StatusNotFound)
 	if err != nil {
-		return fmt.Errorf("read missing-user response: %w", err)
+		err = fmt.Errorf("reading missing-user response: %w", err)
+		return err
 	}
 	if apiErr.Code != "NOT_FOUND" || user.ID != 0 {
-		return fmt.Errorf("unexpected missing-user response: %+v", apiErr)
+		err = fmt.Errorf("unexpected missing-user response: %+v", apiErr)
+		return err
 	}
 	fmt.Printf("  Status: %d, User zero? %v\n", resp.StatusCode, user.ID == 0)
 	fmt.Printf("  Error: code=%s message=%q\n", apiErr.Code, apiErr.Message)
@@ -363,10 +400,12 @@ func testErrorHandling(ctx context.Context, client *http.Client, baseURL string)
 	_, resp, err = httpx.Get[User](ctx, noAuthClient, baseURL+"/api/users/1")
 	apiErr, err = readAPIError(resp, err, http.StatusUnauthorized)
 	if err != nil {
-		return fmt.Errorf("read no-auth response: %w", err)
+		err = fmt.Errorf("reading no-auth response: %w", err)
+		return err
 	}
 	if apiErr.Code != "UNAUTHORIZED" {
-		return fmt.Errorf("unexpected no-auth response: %+v", apiErr)
+		err = fmt.Errorf("unexpected no-auth response: %+v", apiErr)
+		return err
 	}
 	fmt.Printf("  No auth: status %d\n", resp.StatusCode)
 	return nil
@@ -379,8 +418,10 @@ func testRetry(ctx context.Context, client *http.Client, baseURL string) error {
 	}
 	for i := 1; i <= 4; i++ {
 		result, resp, err := httpx.Get[FlakyResp](ctx, client, baseURL+"/api/flaky")
-		if err := checkResponse(resp, err, http.StatusOK); err != nil {
-			return fmt.Errorf("flaky request %d: %w", i, err)
+		err = checkResponse(resp, err, http.StatusOK)
+		if err != nil {
+			err = fmt.Errorf("flaky request %d: %w", i, err)
+			return err
 		}
 		fmt.Printf("  Request %d: status=%d attempt=%d\n", i, resp.StatusCode, result.Attempt)
 	}
@@ -411,8 +452,10 @@ func testConcurrency(ctx context.Context, client *http.Client, baseURL string) e
 			requestErrors = append(requestErrors, err)
 		}
 	}
-	if err := errors.Join(requestErrors...); err != nil {
-		return fmt.Errorf("concurrent requests: %w", err)
+	err := errors.Join(requestErrors...)
+	if err != nil {
+		err = fmt.Errorf("concurrent requests: %w", err)
+		return err
 	}
 	fmt.Printf("  20 concurrent requests completed in %s\n", time.Since(start))
 	return nil

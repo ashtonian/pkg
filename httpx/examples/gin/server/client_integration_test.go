@@ -24,8 +24,9 @@ func TestExampleClientExecutable(t *testing.T) {
 	// go test puts its own GOROOT/bin first on PATH; runtime.GOROOT is empty
 	// in a binary built with -trimpath.
 	build := exec.CommandContext(ctx, "go", "build", "-race", "-o", binary, "../client")
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build example client: %v\n%s", err, output)
+	buildOutput, err := build.CombinedOutput()
+	if err != nil {
+		t.Fatalf("building example client: %v\n%s", err, buildOutput)
 	}
 	srv := httptest.NewServer(newRouter(demoToken))
 	defer srv.Close()

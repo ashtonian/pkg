@@ -48,12 +48,14 @@ func TestGinCompressionAndConditionalResponses(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := reader.Close(); err != nil {
+				err = reader.Close()
+				if err != nil {
 					t.Fatal(err)
 				}
 			}
 			var users []User
-			if err := json.Unmarshal(body, &users); err != nil {
+			err := json.Unmarshal(body, &users)
+			if err != nil {
 				t.Fatal(err)
 			}
 			if len(users) != 3 || users[0].ID != 1 {
@@ -120,9 +122,10 @@ func TestGinHTTPXCacheRetryAndConcurrentCRUD(t *testing.T) {
 		t.Fatal("conditional revalidation did not return the stored body")
 	}
 	for _, attempt := range []int{1, 2, 4, 5} {
-		resp, body := request(t, client, http.MethodGet, srv.URL+"/api/flaky", nil, nil)
-		if resp.StatusCode != http.StatusOK || string(body) != fmt.Sprintf(`{"attempt":%d}`, attempt) {
-			t.Fatalf("retry: status=%d body=%s", resp.StatusCode, body)
+		flakyResp, flakyBody := request(t, client, http.MethodGet, srv.URL+"/api/flaky", nil, nil)
+		want := fmt.Sprintf(`{"attempt":%d}`, attempt)
+		if flakyResp.StatusCode != http.StatusOK || string(flakyBody) != want {
+			t.Fatalf("retry: status=%d body=%s", flakyResp.StatusCode, flakyBody)
 		}
 	}
 	// Real requests exercise JSON rendering outside the store lock. The race
@@ -130,15 +133,15 @@ func TestGinHTTPXCacheRetryAndConcurrentCRUD(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 10 {
 		wg.Go(func() {
-			resp, _ := request(t, client, http.MethodPut, srv.URL+"/api/users/1", strings.NewReader(`{"name":"Updated","email":"updated@example.com"}`), map[string]string{"Content-Type": "application/json"})
-			if resp.StatusCode != http.StatusOK {
-				t.Errorf("PUT status %d", resp.StatusCode)
+			putResp, _ := request(t, client, http.MethodPut, srv.URL+"/api/users/1", strings.NewReader(`{"name":"Updated","email":"updated@example.com"}`), map[string]string{"Content-Type": "application/json"})
+			if putResp.StatusCode != http.StatusOK {
+				t.Errorf("PUT status %d", putResp.StatusCode)
 			}
 		})
 		wg.Go(func() {
-			resp, _ := request(t, client, http.MethodGet, srv.URL+"/api/users", nil, map[string]string{"Cache-Control": "no-store"})
-			if resp.StatusCode != http.StatusOK {
-				t.Errorf("GET status %d", resp.StatusCode)
+			listResp, _ := request(t, client, http.MethodGet, srv.URL+"/api/users", nil, map[string]string{"Cache-Control": "no-store"})
+			if listResp.StatusCode != http.StatusOK {
+				t.Errorf("GET status %d", listResp.StatusCode)
 			}
 		})
 	}
