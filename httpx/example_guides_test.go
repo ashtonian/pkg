@@ -25,11 +25,12 @@ import (
 // once with the new token.
 func ExampleNewTokenSource() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer fresh-token" {
+		authorization := r.Header.Get("Authorization")
+		if authorization != "Bearer fresh-token" {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		fmt.Fprint(w, "authorized")
+		_, _ = fmt.Fprint(w, "authorized")
 	}))
 	defer server.Close()
 	originURL := server.URL
@@ -86,7 +87,7 @@ func ExampleNewCacheTransport() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		originRequests.Add(1)
 		w.Header().Set("Cache-Control", "max-age=60")
-		fmt.Fprint(w, "cached response")
+		_, _ = fmt.Fprint(w, "cached response")
 	}))
 	defer server.Close()
 	endpoint := server.URL
@@ -137,7 +138,7 @@ func ExampleWithQueryCache() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "max-age=60")
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `[{"tenant":%q}]`, r.Header.Get("X-Tenant"))
+		_, _ = fmt.Fprintf(w, `[{"tenant":%q}]`, r.Header.Get("X-Tenant"))
 	}))
 	defer server.Close()
 	base := http.DefaultTransport
@@ -196,7 +197,7 @@ func ExampleLifecycle() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "max-age=1, stale-while-revalidate=60")
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"name":"cached for a second, then refreshed in the background"}`)
+		_, _ = fmt.Fprint(w, `{"name":"cached for a second, then refreshed in the background"}`)
 	}))
 	defer server.Close()
 	endpoint := server.URL
@@ -214,7 +215,7 @@ func ExampleLifecycle() {
 
 		item, resp, err := httpx.Get[Item](ctx, client, endpoint)
 		if resp != nil {
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 		}
 		if err != nil {
 			return err
@@ -233,7 +234,8 @@ func ExampleLifecycle() {
 // the caller reads plain bytes and Uncompressed reports the decoding.
 func ExampleNewCompressionTransport() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		accepted := r.Header.Get("Accept-Encoding")
+		if !strings.Contains(accepted, "gzip") {
 			http.Error(w, "gzip not offered", http.StatusBadRequest)
 			return
 		}
@@ -294,7 +296,7 @@ func ExampleNewRetryTransport() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		fmt.Fprint(w, "ok")
+		_, _ = fmt.Fprint(w, "ok")
 	}))
 	defer server.Close()
 	endpoint := server.URL
@@ -346,7 +348,7 @@ func ExampleNewRetryTransport_existingClient() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		fmt.Fprint(w, "ok")
+		_, _ = fmt.Fprint(w, "ok")
 	}))
 	defer server.Close()
 	existing := &http.Client{Timeout: 5 * time.Second}
@@ -398,7 +400,7 @@ func ExampleNewRetryTransport_existingClient() {
 func ExampleChain_Build() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "max-age=60")
-		fmt.Fprint(w, "through the chain")
+		_, _ = fmt.Fprint(w, "through the chain")
 	}))
 	defer server.Close()
 	endpoint := server.URL
@@ -478,7 +480,7 @@ func ExampleNewEgressPolicy() {
 // A plain client.Do checks the status, then bounds what it buffers.
 func ExampleReadAtMost() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "a bounded body")
+		_, _ = fmt.Fprint(w, "a bounded body")
 	}))
 	defer server.Close()
 	client := server.Client()
@@ -493,7 +495,7 @@ func ExampleReadAtMost() {
 		if err != nil {
 			return err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode != http.StatusOK {
 			err = fmt.Errorf("GET %s: HTTP %d", endpoint, resp.StatusCode)
 			return err
@@ -525,7 +527,7 @@ func ExampleQuery() {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `[{"id":1},{"id":2}]`)
+		_, _ = fmt.Fprint(w, `[{"id":1},{"id":2}]`)
 	}))
 	defer server.Close()
 	client := server.Client()
@@ -534,7 +536,7 @@ func ExampleQuery() {
 	run := func(ctx context.Context) error {
 		items, resp, err := httpx.Query[[]Item](ctx, client, endpoint, map[string]string{"status": "active"})
 		if resp != nil {
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 		}
 		if err != nil {
 			return err
@@ -560,7 +562,8 @@ func ExampleNewBody() {
 		Rows int `json:"rows"`
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Content-Type") != "text/csv" {
+		contentType := r.Header.Get("Content-Type")
+		if contentType != "text/csv" {
 			http.Error(w, "want text/csv", http.StatusUnsupportedMediaType)
 			return
 		}
@@ -571,7 +574,7 @@ func ExampleNewBody() {
 		}
 		rows := strings.Count(string(body), "\n") - 1 // Less the header row.
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"rows":%d}`, rows)
+		_, _ = fmt.Fprintf(w, `{"rows":%d}`, rows)
 	}))
 	defer server.Close()
 	client := server.Client()
@@ -581,7 +584,7 @@ func ExampleNewBody() {
 		upload := httpx.NewBody("text/csv", strings.NewReader("id,name\n1,Alice\n"))
 		result, resp, err := httpx.Put[ImportResult](ctx, client, importURL, upload)
 		if resp != nil {
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 		}
 		if err != nil {
 			return err
@@ -607,7 +610,7 @@ func ExampleWithResponseCodecs() {
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/xml")
-		fmt.Fprint(w, "<Item><Name>xml</Name></Item>")
+		_, _ = fmt.Fprint(w, "<Item><Name>xml</Name></Item>")
 	}))
 	defer server.Close()
 	client := server.Client()
@@ -617,7 +620,7 @@ func ExampleWithResponseCodecs() {
 		jsonOnly := httpx.WithResponseCodecs(httpx.JSON)
 		item, resp, err := httpx.Get[Item](ctx, client, endpoint, jsonOnly)
 		if resp != nil {
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 		}
 		if err != nil {
 			return err
@@ -639,7 +642,7 @@ func ExampleWithProblemErrors() {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(http.StatusConflict)
-		fmt.Fprint(w, `{"title":"Item is locked","status":409,"code":"locked"}`)
+		_, _ = fmt.Fprint(w, `{"title":"Item is locked","status":409,"code":"locked"}`)
 	}))
 	defer server.Close()
 	client := server.Client()
@@ -649,10 +652,10 @@ func ExampleWithProblemErrors() {
 		item, resp, err := httpx.Get[Item](ctx, client, endpoint,
 			httpx.WithProblemErrors(), httpx.WithMaxResponseBytes(1<<20))
 		if resp != nil {
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 		}
-		var problem *httpx.Problem
-		if errors.As(err, &problem) {
+		problem, isProblem := errors.AsType[*httpx.Problem](err)
+		if isProblem {
 			var code string
 			decodeErr := problem.Extension("code", &code)
 			if decodeErr != nil {
@@ -682,7 +685,7 @@ func ExampleWithReplaySafe() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		fmt.Fprint(w, "results")
+		_, _ = fmt.Fprint(w, "results")
 	}))
 	defer server.Close()
 	searchURL := server.URL
@@ -716,12 +719,18 @@ func ExampleWithReplaySafe() {
 		fmt.Println(err)
 	}
 
-	resp, err := client.Post(searchURL, "application/json", strings.NewReader(`{"q":"widgets"}`))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, searchURL, strings.NewReader(`{"q":"widgets"}`))
 	if err != nil {
 		fmt.Println(err)
 		return
 	}
-	defer resp.Body.Close()
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
 	fmt.Println("plain POST: HTTP", resp.StatusCode)
 	fmt.Println("attempts:", attempts.Load())
 	// Output:

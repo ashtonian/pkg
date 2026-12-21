@@ -366,7 +366,7 @@ check. `NewBody` sends a body as it is, with its media type.
 upload := httpx.NewBody("text/csv", strings.NewReader("id,name\n1,Alice\n"))
 result, resp, err := httpx.Put[ImportResult](ctx, client, importURL, upload)
 if resp != nil {
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 }
 ```
 
@@ -377,10 +377,10 @@ if resp != nil {
 item, resp, err := httpx.Get[Item](ctx, client, endpoint,
 	httpx.WithProblemErrors(), httpx.WithMaxResponseBytes(1<<20))
 if resp != nil {
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 }
-var problem *httpx.Problem
-if errors.As(err, &problem) {
+problem, isProblem := errors.AsType[*httpx.Problem](err)
+if isProblem {
 	var code string
 	decodeErr := problem.Extension("code", &code)
 	if decodeErr != nil {
@@ -413,7 +413,7 @@ body up to a limit and fails with `ErrResponseTooLarge` past it, rather than
 return a prefix.
 
 ```go
-defer resp.Body.Close()
+defer func() { _ = resp.Body.Close() }()
 if resp.StatusCode != http.StatusOK {
 	err = fmt.Errorf("GET %s: HTTP %d", endpoint, resp.StatusCode)
 	return err

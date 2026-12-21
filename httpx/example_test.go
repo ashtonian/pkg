@@ -152,7 +152,7 @@ func ExampleGet() {
 	defer cancel()
 	user, resp, err := httpx.Get[User](ctx, srv.Client(), srv.URL)
 	if resp != nil {
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 	}
 	if err != nil {
 		fmt.Println(err)
@@ -186,7 +186,7 @@ func ExamplePost() {
 	defer cancel()
 	user, resp, err := httpx.Post[User](ctx, srv.Client(), srv.URL, CreateReq{Name: "Bob"})
 	if resp != nil {
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 	}
 	if err != nil {
 		fmt.Println(err)
@@ -222,7 +222,7 @@ func ExampleDo() {
 	}
 	user, resp, err := httpx.Do[User](srv.Client(), req)
 	if resp != nil {
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 	}
 	if err != nil {
 		fmt.Println(err)
@@ -409,7 +409,7 @@ func ExampleChain_Append() {
 // of requests that are safe to replay, and a 30-second ceiling.
 func ExampleNewStandard() {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "ok")
+		_, _ = fmt.Fprint(w, "ok")
 	}))
 	defer srv.Close()
 
@@ -431,7 +431,7 @@ func ExampleNewStandard() {
 		fmt.Println(err)
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	fmt.Println("HTTP", resp.StatusCode, "within", client.Timeout)
 	// Output: HTTP 200 within 30s
 }
@@ -442,7 +442,7 @@ func ExampleDecodeProblem() {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/problem+json")
 		w.WriteHeader(http.StatusNotFound)
-		fmt.Fprint(w, `{"type":"https://example.com/problems/missing","title":"Not found","status":404,"detail":"no item 7"}`)
+		_, _ = fmt.Fprint(w, `{"type":"https://example.com/problems/missing","title":"Not found","status":404,"detail":"no item 7"}`)
 	}))
 	defer srv.Close()
 
@@ -458,7 +458,7 @@ func ExampleDecodeProblem() {
 		fmt.Println(err)
 		return
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	problem, err := httpx.DecodeProblem(resp, httpx.WithMaxResponseBytes(64<<10))
 	if errors.Is(err, httpx.ErrNotProblem) {
 		fmt.Println("HTTP", resp.StatusCode, "without problem details")
@@ -476,7 +476,7 @@ func ExampleDecodeProblem() {
 // connection can be reused, and closes the body once.
 func ExampleDrainAndClose() {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "status line, then an unread tail")
+		_, _ = fmt.Fprint(w, "status line, then an unread tail")
 	}))
 	defer srv.Close()
 
@@ -487,7 +487,7 @@ func ExampleDrainAndClose() {
 		fmt.Println(err)
 		return
 	}
-	resp, err := srv.Client().Do(req)
+	resp, err := srv.Client().Do(req) //nolint:bodyclose // DrainAndClose closes it
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -518,7 +518,7 @@ func ExampleNewHedgingTransport() {
 			<-r.Context().Done() // The first attempt stalls until it is cancelled.
 			return
 		}
-		fmt.Fprint(w, "hedge")
+		_, _ = fmt.Fprint(w, "hedge")
 	}))
 	defer srv.Close()
 
@@ -609,7 +609,7 @@ func ExampleNewCircuitTransport() {
 // closed; with every slot held, a request waits up to the acquire timeout.
 func ExampleNewLimiterTransport() {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "ok")
+		_, _ = fmt.Fprint(w, "ok")
 	}))
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -638,7 +638,12 @@ func ExampleNewLimiterTransport() {
 		return
 	}
 	fmt.Println("in flight while the body is open:", limiter.InFlight(), "of", limiter.Capacity())
-	_, err = get(client)
+	second, err := get(client)
+	if err == nil {
+		closeErr := second.Body.Close()
+		fmt.Println("second request was not limited:", second.StatusCode, closeErr)
+		return
+	}
 	fmt.Println("second request timed out:", errors.Is(err, httpx.ErrLimiterTimeout))
 	err = held.Body.Close()
 	if err != nil {
@@ -656,7 +661,7 @@ func ExampleNewLimiterTransport() {
 // WithWait makes it wait for a token instead.
 func ExampleNewRateLimitTransport() {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "ok")
+		_, _ = fmt.Fprint(w, "ok")
 	}))
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -700,7 +705,7 @@ func ExampleNewRateLimitTransport() {
 func ExampleNewMemoryCache() {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "max-age=60")
-		fmt.Fprint(w, "cached")
+		_, _ = fmt.Fprint(w, "cached")
 	}))
 	defer srv.Close()
 
@@ -742,7 +747,7 @@ func ExampleNewMemoryCache() {
 // samples; its zero value keeps DefaultLatencyWindow samples.
 func ExampleLatencyHook() {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "ok")
+		_, _ = fmt.Fprint(w, "ok")
 	}))
 	defer srv.Close()
 
@@ -782,7 +787,7 @@ func ExampleLatencyHook() {
 // within the same origin; a redirect elsewhere returns the 3xx response.
 func ExampleCheckQueryRedirect() {
 	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "another origin received the query")
+		_, _ = fmt.Fprint(w, "another origin received the query")
 	}))
 	defer other.Close()
 	mux := http.NewServeMux()
@@ -798,7 +803,7 @@ func ExampleCheckQueryRedirect() {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		fmt.Fprintf(w, "%s %s", r.Method, body)
+		_, _ = fmt.Fprintf(w, "%s %s", r.Method, body)
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()

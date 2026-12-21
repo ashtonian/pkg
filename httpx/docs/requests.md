@@ -16,7 +16,7 @@ resp, err := client.Do(req)
 if err != nil {
 	return err
 }
-defer resp.Body.Close()
+defer func() { _ = resp.Body.Close() }()
 if resp.StatusCode != http.StatusOK {
 	err = fmt.Errorf("GET %s: HTTP %d", endpoint, resp.StatusCode)
 	return err
@@ -105,7 +105,7 @@ and proxies support [QUERY](https://www.rfc-editor.org/rfc/rfc10008.html).
 ```go
 items, resp, err := httpx.Query[[]Item](ctx, client, endpoint, map[string]string{"status": "active"})
 if resp != nil {
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 }
 if err != nil {
 	return err
@@ -235,10 +235,10 @@ Pass `WithProblemErrors()` to a typed helper to decode non-2xx
 item, resp, err := httpx.Get[Item](ctx, client, endpoint,
 	httpx.WithProblemErrors(), httpx.WithMaxResponseBytes(1<<20))
 if resp != nil {
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 }
-var problem *httpx.Problem
-if errors.As(err, &problem) {
+problem, isProblem := errors.AsType[*httpx.Problem](err)
+if isProblem {
 	var code string
 	decodeErr := problem.Extension("code", &code)
 	if decodeErr != nil {
