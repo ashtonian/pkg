@@ -54,7 +54,7 @@ cfg := reloader.Config() // one atomic load; call it on every use
 
 What a reloader guarantees:
 
-- **Only a config that passed goes live.** A reload runs every source, secrets, hooks and validation before the swap. A failed reload keeps the previous config, and is reported to `WithOnReloadError`, the log and `Stats().LastError`, which carries its category.
+- **Only a config that passed goes live.** A reload runs every source, secrets, hooks and validation before the swap. A failed reload keeps the previous config, and is reported to `WithOnReloadError` and `Stats().LastError`, which carries its category. A reload `Run` starts also logs its outcome; `Reload` returns its result and error and logs neither, so its caller reports them.
 - **No change is lost.** Reloads are serialized; an automatic trigger arriving during a reload waits and reads the sources again. Signal a change with `SourceChanged`, not by calling `Reload` from an event handler.
 - **One moment, one snapshot.** The config, its generation (1 at boot, +1 per successful reload), accepted `UnknownKeys` report, `Shadowed` inputs and stats are published together. A clean publication clears the report; refused or canceled loads keep the prior one. An applier failure keeps the new publication and its report.
 - **Configs are shared.** Every reader gets the same `*T`; treat it, maps and slices included, as immutable.

@@ -131,10 +131,17 @@ func TestNewReloader_RefusesMisconfiguration(t *testing.T) {
 	type other struct{}
 	_, err := NewReloader[portCfg](t.Context(), []Option{WithSkipValidation()},
 		WithOnReloadSuccess(func(context.Context, ReloadEvent[other]) {}))
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrOption)
 	assert.Contains(t, err.Error(), "WithOnReloadSuccess")
 
 	_, err = NewReloader[portCfg](t.Context(), []Option{WithSkipValidation()}, WithFileWatch(0))
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrOption)
 	assert.Contains(t, err.Error(), "no files to watch")
+
+	_, err = NewReloaderFunc(t.Context(), func(context.Context) (*portCfg, error) { return &portCfg{}, nil }, WithProvenance())
+	require.ErrorIs(t, err, ErrOption)
+
+	_, err = NewReloaderFunc(t.Context(), func(context.Context) (*portCfg, error) { return nil, nil })
+	require.ErrorIs(t, err, ErrSource)
+	assert.Equal(t, KindSource, Diagnose(err).Kind)
 }

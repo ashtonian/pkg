@@ -197,7 +197,12 @@ const (
 	KindSecretProvider = "secret_provider" // ErrSecretProvider
 	KindPostLoad       = "post_load"       // ErrPostLoad
 	KindSchema         = "schema"          // ErrSchema
-	KindUnknown        = "unknown"         // none of them
+	KindKey            = "key"             // ErrKey
+	KindOption         = "option"          // ErrOption
+	// KindUnknown is any other error: ErrReloadInProgress,
+	// ErrReloaderStopped, ErrReloaderRunning, an ended context, and a
+	// NewReloaderFunc loader's own error. Match those with errors.Is.
+	KindUnknown = "unknown"
 )
 
 // Diagnose returns err as a [Problem]: the category of the sentinel it wraps
@@ -221,6 +226,8 @@ func Diagnose(err error) *Problem {
 		{ErrSecretProvider, KindSecretProvider},
 		{ErrPostLoad, KindPostLoad},
 		{ErrSchema, KindSchema},
+		{ErrKey, KindKey},
+		{ErrOption, KindOption},
 	} {
 		if errors.Is(err, c.sentinel) {
 			kind = c.kind

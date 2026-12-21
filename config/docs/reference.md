@@ -10,9 +10,15 @@
 
 ## Errors
 
-Every error wraps one category sentinel together with its cause, so `errors.Is` and `errors.As` reach both:
+Every error `Load` returns wraps one category sentinel together with its cause, so `errors.Is` and `errors.As` reach both. The rest of the package follows these rules:
+
+- **A reload's error** wraps `ErrReload` and, beneath it, the category of what failed. `Diagnose` reports the category beneath.
+- **A `NewReloaderFunc` loader's own error** reaches you as the loader returned it, beneath `ErrReload` on a reload. A loader that returns a nil config without an error is `ErrSource`.
+- **Construction misuse** of a reloader is `ErrOption`, before any source is read.
+- **`ErrReloadInProgress`, `ErrReloaderStopped` and `ErrReloaderRunning`** stand alone, and an ended context is reported as the context's own error.
 
 | Sentinel | Meaning |
+
 |---|---|
 | `ErrValidation` | Validation failed, a value has the wrong type, an unknown key (an `*UnknownKeysError` lists them), an ambiguous environment variable, a field or map entry spelled two ways, or a value holding a cycle the default validator would walk forever (`<key> holds a cycle back to <key>`: check the code that set the second field — a post-load hook, `SetDefaults` or a typed default — and break the cycle or keep it out of the validator's walk with `validate:"-"`; see [validation](schema.md#validation)). |
 | `ErrFileRead` | A required (or previously loaded) file is missing or unreadable. |
@@ -25,9 +31,24 @@ Every error wraps one category sentinel together with its cause, so `errors.Is` 
 | `ErrReloadInProgress` | A manual reload found another running. Not a failure. |
 | `ErrReloaderStopped` | A reload was requested after `Stop`. |
 | `ErrReloaderRunning` | `Run` was called while another `Run` of the same reloader runs. |
+| `ErrOption` | A reloader option cannot be honoured: an applier with no `Name`, `Apply` or `Prefixes`, registered twice, listing a prefix twice or as specific as another applier's; an applier or success callback for another config type; `WithFileWatch` with no file to watch; `WithProvenance` given to `NewReloaderFunc`. Construction fails before the first load; fix the options. |
 | `ErrSchema`, `ErrKey` | Invalid schema/default declarations, or a malformed/unknown key. A `validate` tag the default validator cannot parse, or whose `dive` its field's type cannot take, is a schema error naming the field: on a field the validator reads on every validation it is refused before any source is read, even while the field is empty or nil; elsewhere, and for a rule that parses but cannot apply to its field's type, when validation reaches it, at the field's key (`at items[0].list`). Fix the tag ([validation](schema.md#validation)). `KeyError` distinguishes unknown keys from invalid values in `CheckKey`, `DecodeKey` and `CanonicalKey`; `EditsError` is a batch `DecodeEdits` refuses: it wraps each refused `*KeyError`, which keeps its own category (an unknown key `ErrKey`, any other refusal `ErrValidation`, as `DecodeKey` gives it), and `Err`, the cause of a candidate that does not decode or validate (`ErrValidation`). |
 
-`Diagnose(err)` turns any of them into a `Problem{Kind, Message}` — a bounded category for a metric label or a status endpoint.
+`Diagnose(err)` turns an error into a `Problem{Kind, Message}`, a bounded category for a metric label or a status endpoint. `Kind` is one of these:
+
+| Kind | Sentinel |
+|---|---|
+| `apply` | `ErrApply`, whatever its causes wrap |
+| `validation` | `ErrValidation` |
+| `file_read` | `ErrFileRead` |
+| `file_parse` | `ErrFileParse` |
+| `source` | `ErrSource` |
+| `secret_provider` | `ErrSecretProvider` |
+| `post_load` | `ErrPostLoad` |
+| `schema` | `ErrSchema` |
+| `key` | `ErrKey` |
+| `option` | `ErrOption` |
+| `unknown` | Anything else: `ErrReloadInProgress`, `ErrReloaderStopped`, `ErrReloaderRunning`, an ended context, a `NewReloaderFunc` loader's own error. Match those with `errors.Is`. |
 
 The package's own errors never quote a value meant for a sensitive field. A decode failure on one is reported by field and type; a validation failure on one omits the rule's operand (`eq=...`); a parse failure is reported by file and line, the parser's message — which can quote the file — kept only in `ParseError.Err`; and type names leave out struct tags, which can hold a default or an example. Errors your own providers, hooks and validators return pass through unchanged, so keep values out of them.
 

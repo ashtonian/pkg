@@ -138,11 +138,15 @@
 //
 // # Errors
 //
-// Every error wraps one category sentinel — [ErrValidation], [ErrFileRead],
-// [ErrFileParse], [ErrSource], [ErrSecretProvider], [ErrPostLoad], and for a
-// reloader [ErrReload], [ErrReloadInProgress], [ErrReloaderStopped],
-// [ErrReloaderRunning] — together with its cause, so errors.Is and errors.As
-// reach either. The package defines no error codes; map the categories to
+// Every error Load returns wraps one category sentinel — [ErrValidation],
+// [ErrFileRead], [ErrFileParse], [ErrSource], [ErrSecretProvider],
+// [ErrPostLoad], [ErrSchema], [ErrKey] — together with its cause, so errors.Is
+// and errors.As reach either. A reload's error wraps [ErrReload] and the
+// category beneath it; an applier that did not apply a config is [ErrApply];
+// a reloader option that cannot be honoured is [ErrOption]. A
+// [NewReloaderFunc] loader's own error reaches you as it returned it, and
+// [ErrReloadInProgress], [ErrReloaderStopped] and [ErrReloaderRunning] stand
+// alone. The package defines no error codes; map the categories to
 // your own. The errors it writes quote no value meant for a sensitive field:
 // a decode failure on a field that is, or could hold, a sensitive value — a
 // decode hook's failure included — names the field and type only, and a
@@ -191,7 +195,9 @@
 // key that a leftover environment variable or a typed flag also sets — each
 // also logged as a warning: a key meant to change live must be set only by
 // sources that change. A failed reload keeps the previous config and is
-// reported to [WithOnReloadError], the log and [Reloader.Stats]. [Reloader.Snapshot]
+// reported to [WithOnReloadError] and [Reloader.Stats]; a reload Run starts
+// also logs its outcome, and [Reloader.Reload] returns it to its caller
+// instead. [Reloader.Snapshot]
 // returns the config, its generation and the reload stats from one moment,
 // and encodes to JSON for a status endpoint. [WithApplier] registers code
 // that pushes a published config into the running process — a log level, a

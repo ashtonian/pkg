@@ -2,7 +2,6 @@ package config
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -847,4 +846,4 @@ func positionSource(kind SourceKind, i int) Source {
 
 // errProvenanceFunc refuses WithProvenance on a reloader whose loader is the
 // caller's: only the package's own pipeline records origins.
-var errProvenanceFunc = errors.New("config: WithProvenance needs NewReloader's pipeline; NewReloaderFunc's loader is the caller's")
+var errProvenanceFunc = fmt.Errorf("%w: WithProvenance needs NewReloader's pipeline; NewReloaderFunc's loader is the caller's", ErrOption)

@@ -10,11 +10,15 @@ import (
 	"github.com/ashtonian/pkg/gowalker"
 )
 
-// Category sentinels. Every error Load or a Reloader returns wraps exactly
-// one of them together with its cause, so errors.Is tells the categories
-// apart and errors.As reaches the cause. Codes, HTTP statuses and retry
-// classes are the caller's to assign: match a sentinel and map it to your own
-// error vocabulary.
+// Category sentinels. Every error Load returns wraps one of them together with
+// its cause, so errors.Is tells the categories apart and errors.As reaches the
+// cause. A reload's error wraps ErrReload and, beneath it, the category of
+// what failed. A [NewReloaderFunc] loader's own error reaches you as the
+// loader returned it, beneath ErrReload on a reload. ErrReloadInProgress,
+// ErrReloaderStopped and ErrReloaderRunning stand alone, and an ended context
+// is reported as its own error. Codes, HTTP statuses and retry classes are the
+// caller's to assign: match a sentinel and map it to your own error
+// vocabulary.
 var (
 	// ErrValidation reports invalid configuration: a validator rejected the
 	// loaded struct, a value could not decode into its field's type, a
@@ -70,6 +74,13 @@ var (
 	// ErrKey reports a configuration key that does not parse, or that names
 	// no field of the config type.
 	ErrKey = errors.New("invalid configuration key")
+	// ErrOption reports a reloader option that cannot be honoured: an
+	// applier with no name, Apply or prefix, registered twice, listing a
+	// prefix twice or as specific as another applier's; an applier or
+	// success callback for another config type; WithFileWatch with no file
+	// to watch; or WithProvenance given to NewReloaderFunc. It fails
+	// construction, before the first load.
+	ErrOption = errors.New("invalid configuration option")
 )
 
 // Validatable is a config with rules no tag can state: which keys go
