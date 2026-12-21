@@ -265,7 +265,12 @@ func ExampleWithConfigOptions() {
 		fmt.Println(err)
 		return
 	}
-	defer os.RemoveAll(dir)
+	defer func() {
+		removeErr := os.RemoveAll(dir)
+		if removeErr != nil {
+			fmt.Println(removeErr)
+		}
+	}()
 	path := filepath.Join(dir, "mailer.yaml")
 	err = os.WriteFile(path, []byte("smtp_host: mail.internal\n"), 0o600)
 	if err != nil {
