@@ -932,8 +932,8 @@ func ExampleNameConflict() {
 		Owner int `db:"id"`
 	}
 	_, err := gowalker.MustNew(gowalker.WithTaggedFields("db")).Compile[Row]()
-	var conflict *gowalker.NameConflict
-	if errors.As(err, &conflict) {
+	conflict, isConflict := errors.AsType[*gowalker.NameConflict](err)
+	if isConflict {
 		fmt.Printf("column %q: %s and %s\n", conflict.Name, conflict.First.GoSelector(), conflict.Second.GoSelector())
 	}
 	// Output: column "id": ID and Owner
@@ -949,8 +949,8 @@ func ExampleError() {
 	_, err := gowalker.GetAs[string](cfg, `Ports["api"]`)
 	fmt.Println(errors.Is(err, gowalker.ErrType))
 	fmt.Println(err)
-	var failure *gowalker.Error
-	if errors.As(err, &failure) {
+	failure, isFailure := errors.AsType[*gowalker.Error](err)
+	if isFailure {
 		location, _ := failure.Path.MarshalText()
 		fmt.Println(failure.Op, string(location))
 	}

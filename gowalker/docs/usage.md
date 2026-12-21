@@ -886,8 +886,9 @@ true
 gowalker: compile main.Row: invalid schema: fields ID and Owner of main.Row both use the name "id"
 ```
 
-Use `errors.As` with `*gowalker.NameConflict` to build your own message from
-the two field handles, and with `*gowalker.Error` for the operation, path and type.
+Use `errors.AsType[*gowalker.NameConflict](err)` to build your own message
+from the two field handles, and `errors.AsType[*gowalker.Error](err)` for the
+operation, path and type.
 
 ## Walk a whole value
 
