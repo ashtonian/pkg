@@ -694,9 +694,9 @@ func TestJSONNaming_LeafInlineParentsAreTraversed(t *testing.T) {
 
 	var walked []string
 	err = schema.WalkValue(&v, func(visit gowalker.ValueVisit) (gowalker.Control, error) {
-		text, err := visit.Path.MarshalText()
+		text, marshalErr := visit.Path.MarshalText()
 		walked = append(walked, string(text))
-		return gowalker.Continue, err
+		return gowalker.Continue, marshalErr
 	})
 	if err != nil {
 		t.Fatal(err)

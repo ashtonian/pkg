@@ -135,15 +135,15 @@ func TestRootBinding(t *testing.T) {
 	iface := schemaFor[any](t, e)
 	boxed := any(row)
 	for _, root := range []any{row, &boxed} {
-		v, err := accessor(t, iface, "").Get(root)
-		unexpected = err != nil || v.Type != reflect.TypeFor[any]() || v.DynamicType != reflect.TypeFor[child]()
+		value, getErr := accessor(t, iface, "").Get(root)
+		unexpected = getErr != nil || value.Type != reflect.TypeFor[any]() || value.DynamicType != reflect.TypeFor[child]()
 		if unexpected {
-			t.Fatal(v, err)
+			t.Fatal(value, getErr)
 		}
-		v, err = accessor(t, iface, "N").Get(root)
-		unexpected = err != nil || v.Interface() != 5
+		value, getErr = accessor(t, iface, "N").Get(root)
+		unexpected = getErr != nil || value.Interface() != 5
 		if unexpected {
-			t.Fatal(v, err)
+			t.Fatal(value, getErr)
 		}
 	}
 	v, err = accessor(t, iface, "").Get(nil)
@@ -211,21 +211,21 @@ func TestTypedKeysAndBounds(t *testing.T) {
 		t.Fatal(resolveTextErr)
 	}
 	for _, key := range []any{math.NaN(), struct{ F float64 }{math.NaN()}, []int{1}, map[string]int{"key": 1}} {
-		_, err := schemaFor[map[any]int](t, engine(t)).Resolve(path.Of(path.Key(key)))
-		if !errors.Is(err, gowalker.ErrKey) {
-			t.Fatalf("key %T: %v", key, err)
+		_, resolveErr := schemaFor[map[any]int](t, engine(t)).Resolve(path.Of(path.Key(key)))
+		if !errors.Is(resolveErr, gowalker.ErrKey) {
+			t.Fatalf("key %T: %v", key, resolveErr)
 		}
 	}
 	keys := schemaFor[map[any]int](t, engine(t))
 	for _, key := range []any{nil, (*int)(nil), 3} {
-		a, err := keys.Resolve(path.Of(path.Key(key)))
-		if err != nil {
-			t.Fatal(err)
+		keyed, resolveErr := keys.Resolve(path.Of(path.Key(key)))
+		if resolveErr != nil {
+			t.Fatal(resolveErr)
 		}
-		v, err := a.Get(map[any]int{key: 9})
-		unexpected := err != nil || v.Interface() != 9
+		v, getErr := keyed.Get(map[any]int{key: 9})
+		unexpected := getErr != nil || v.Interface() != 9
 		if unexpected {
-			t.Fatal(v, err)
+			t.Fatal(v, getErr)
 		}
 	}
 	array := schemaFor[[2]int](t, engine(t))

@@ -158,18 +158,18 @@ func (w *typeWalk) visit(shape *Shape, route []TypeEdge, inlined bool) error {
 				if field.inline {
 					edge.Kind = InlineEdge
 				}
-				err := w.visit(field.shape, append(route, edge), field.inline)
+				err = w.visit(field.shape, append(route, edge), field.inline)
 				if err != nil {
 					return err
 				}
 			}
 		case reflect.Pointer:
-			err := w.visit(shape.elem, append(route, TypeEdge{Kind: DerefEdge}), inlined)
+			err = w.visit(shape.elem, append(route, TypeEdge{Kind: DerefEdge}), inlined)
 			if err != nil {
 				return err
 			}
 		case reflect.Map, reflect.Slice, reflect.Array:
-			err := w.visit(shape.elem, append(route, TypeEdge{Kind: ElementEdge}), false)
+			err = w.visit(shape.elem, append(route, TypeEdge{Kind: ElementEdge}), false)
 			if err != nil {
 				return err
 			}
