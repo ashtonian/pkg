@@ -3,6 +3,9 @@ package kongprovider_test
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
+	"time"
 
 	"github.com/alecthomas/kong"
 
@@ -226,4 +229,222 @@ func ExampleCommands() {
 	// worker "blue": db db-blue
 	// worker "": db db-shared
 	// publisher: queue nats://queue:4222
+}
+
+// MailerConfig is a command's schema, read from that command's own file.
+type MailerConfig struct {
+	SMTPHost string `koanf:"smtp_host" default:"localhost" desc:"SMTP relay."`
+}
+
+type MailerCmd struct {
+	ConfigFile string       `type:"path" default:"mailer.yaml" help:"The mailer's config file."`
+	Config     MailerConfig `embed:""`
+}
+
+// ConfigBinding gives the mailer a file of its own: a file every command
+// loaded would fail each load on the keys only another command reads.
+func (c *MailerCmd) ConfigBinding() kongprovider.Binding {
+	file := func(*kong.Context) ([]config.Option, error) {
+		opts := []config.Option{config.WithFile(c.ConfigFile)}
+		return opts, nil
+	}
+	binding := kongprovider.Bind(&c.Config, []string{"APP_MAILER", "APP"}, kongprovider.WithConfigOptions(file))
+	return binding
+}
+
+func (c *MailerCmd) Run(cfg *MailerConfig) error {
+	fmt.Printf("mailer: relay %s\n", cfg.SMTPHost)
+	return nil
+}
+
+// ExampleWithConfigOptions loads a command's own file, named by a flag of
+// that command, after the options every command shares.
+func ExampleWithConfigOptions() {
+	dir, err := os.MkdirTemp("", "kongprovider-example")
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	defer func() {
+		removeErr := os.RemoveAll(dir)
+		if removeErr != nil {
+			fmt.Println(removeErr)
+		}
+	}()
+	path := filepath.Join(dir, "mailer.yaml")
+	err = os.WriteFile(path, []byte("smtp_host: mail.internal\n"), 0o600)
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	var cli struct {
+		Mailer    MailerCmd    `cmd:""`
+		Publisher PublisherCmd `cmd:""`
+	}
+	parser, err := kong.New(&cli, kongprovider.Commands(context.Background(), nil))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	kctx, err := parser.Parse([]string{"mailer", "--config-file", path})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	err = kctx.Run()
+	if err != nil {
+		fmt.Println(err)
+	}
+
+	// Output:
+	// mailer: relay mail.internal
+}
+
+// GreeterConfig is a reloading command's schema.
+type GreeterConfig struct {
+	Greeting string `koanf:"greeting" default:"hello" desc:"What the greeter says."`
+}
+
+type GreeterCmd struct {
+	Config GreeterConfig `embed:""`
+}
+
+// ConfigBinding declares a config that reloads: polled every minute once
+// Run runs the reloader.
+func (c *GreeterCmd) ConfigBinding() kongprovider.Binding {
+	environ := func(*kong.Context) ([]config.Option, error) {
+		opts := []config.Option{config.WithEnviron(func() []string {
+			environ := []string{"APP_GREETING=hello from the environment"}
+			return environ
+		})}
+		return opts, nil
+	}
+	reloadOpts := []config.ReloadOption{config.WithPollInterval(time.Minute)}
+	binding := kongprovider.BindReloader(&c.Config, []string{"APP"}, reloadOpts, kongprovider.WithConfigOptions(environ))
+	return binding
+}
+
+// Run receives the reloader, not the config, so it cannot mistake the
+// startup copy in c.Config for the live config: each r.Config() is the
+// latest published one. A service arms the reloader and runs it here.
+func (c *GreeterCmd) Run(r *config.Reloader[GreeterConfig]) error {
+	snap := r.Snapshot()
+	fmt.Printf("%s (generation %d)\n", snap.Config.Greeting, snap.Generation)
+	return nil
+}
+
+// ExampleBindReloader declares a command whose config reloads: Commands
+// builds the reloader during Parse and binds it for Run.
+func ExampleBindReloader() {
+	var cli struct {
+		Greeter GreeterCmd `cmd:""`
+	}
+	parser, err := kong.New(&cli, kongprovider.Commands(context.Background(), nil))
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	kctx, err := parser.Parse([]string{"greeter"})
+	if err != nil {
+		fmt.Println(err)
+		return
+	}
+	err = kctx.Run()
+	if err != nil {
+		fmt.Println(err)
+	}
+
+	// Output:
+	// hello from the environment (generation 1)
+}
+
+// ExampleWithOverrides forwards a flag whose name is the CLI's own to the
+// key it sets. A flag left out is not forwarded, so the key keeps the value
+// beneath it.
+func ExampleWithOverrides() {
+	for _, args := range [][]string{{"--listen", "9000"}, {}} {
+		var cli struct {
+			Listen int `default:"8080" help:"Port to listen on."`
+		}
+		parser, err := kong.New(&cli)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		kctx, err := parser.Parse(args)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		cfg, err := config.Load[AppConfig](context.Background(),
+			config.WithEnvPrefix("APP"),
+			config.WithEnviron(func() []string {
+				environ := []string{"APP_PORT=7000"}
+				return environ
+			}),
+			kongprovider.WithOverrides(kctx, map[string]string{"listen": "port"}),
+		)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		fmt.Printf("args %v: port=%d\n", args, cfg.Port)
+	}
+
+	// Output:
+	// args [--listen 9000]: port=9000
+	// args []: port=7000
+}
+
+// ListenConfig has two ports: the server's and its admin interface's.
+type ListenConfig struct {
+	Server PortConfig `koanf:"server"`
+	Admin  PortConfig `koanf:"admin"`
+}
+
+type PortConfig struct {
+	Port int `koanf:"port" default:"8080"`
+}
+
+// ExampleWithOverrides_perCommand builds the mapping for the selected
+// command: --port sets the server's port under serve and the admin
+// interface's under admin, which one mapping by flag name cannot say.
+func ExampleWithOverrides_perCommand() {
+	for _, args := range [][]string{{"serve", "--port", "9000"}, {"admin", "--port", "9001"}} {
+		var cli struct {
+			Serve struct {
+				Port int `help:"Server port."`
+			} `cmd:""`
+			Admin struct {
+				Port int `help:"Admin port."`
+			} `cmd:""`
+		}
+		parser, err := kong.New(&cli)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		kctx, err := parser.Parse(args)
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+
+		mapping := map[string]string{"port": "server.port"}
+		command := kctx.Command()
+		if command == "admin" {
+			mapping = map[string]string{"port": "admin.port"}
+		}
+		cfg, err := config.Load[ListenConfig](context.Background(), kongprovider.WithOverrides(kctx, mapping))
+		if err != nil {
+			fmt.Println(err)
+			return
+		}
+		fmt.Printf("%s: server=%d admin=%d\n", command, cfg.Server.Port, cfg.Admin.Port)
+	}
+
+	// Output:
+	// serve: server=9000 admin=8080
+	// admin: server=8080 admin=9001
 }

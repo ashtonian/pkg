@@ -61,6 +61,19 @@ func resolveKey(schema *schemaNode, key string) (keyPath, *schemaNode, []string,
 // Unknown *KeyError; one a section's remain field collects resolves as
 // walkTo resolves it (see schemaNode.collects).
 func resolveSchemaPath(schema *schemaNode, p keyPath) (parent *schemaNode, aliased []string, ke *KeyError) {
+	parent, aliased, ke = resolveKeyPath(schema, p, false)
+	return parent, aliased, ke
+}
+
+// resolveWrittenPath is resolveSchemaPath for a key as a source writes it,
+// which does not say whether each name is a struct's field or a map's
+// entry: each named segment is read as the one its place in schema holds.
+func resolveWrittenPath(schema *schemaNode, p keyPath) *KeyError {
+	_, _, ke := resolveKeyPath(schema, p, true)
+	return ke
+}
+
+func resolveKeyPath(schema *schemaNode, p keyPath, asWritten bool) (parent *schemaNode, aliased []string, ke *KeyError) {
 	if len(p) == 0 {
 		ke = newKeyError(schema, p, true, notRead(p, "a key names one value, not the whole config"))
 		return nil, nil, ke
@@ -77,6 +90,13 @@ func resolveSchemaPath(schema *schemaNode, p keyPath) (parent *schemaNode, alias
 			return nil, nil, ke
 		}
 		parent = n
+		named := s.kind == segField || s.kind == segKey
+		if asWritten && named {
+			*s = memberSegment(s.name)
+			if n.kind == nodeMap {
+				s.kind = segKey
+			}
+		}
 		former, err := spellSegment(n, p, i)
 		if err != nil {
 			ke = unknown(err)

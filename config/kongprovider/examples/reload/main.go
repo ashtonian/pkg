@@ -31,20 +31,17 @@ type ServeCmd struct {
 
 // Run serves until SIGINT or SIGTERM. The receiver holds the startup config,
 // which the listener uses; each request reads r.Config(), so an edit to the
-// file, or SIGHUP, changes the greeting without a restart.
-func (c *ServeCmd) Run(r *config.Reloader[AppConfig]) error {
+// file, or SIGHUP, changes the greeting without a restart. A reload the
+// config refuses keeps the last valid greeting and is logged through logger.
+func (c *ServeCmd) Run(r *config.Reloader[AppConfig], logger *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	armErr := r.Arm(ctx)
-	if armErr != nil {
-		return armErr // a config directory that cannot be watched
+	err := r.Arm(ctx)
+	if err != nil {
+		return err // a config directory that cannot be watched
 	}
-	go func() {
-		err := r.Run(ctx)
-		if err != nil && !errors.Is(err, context.Canceled) {
-			slog.ErrorContext(ctx, "config reloader ended", "error", err)
-		}
-	}()
+	reloaderDone := make(chan error, 1)
+	go func() { reloaderDone <- r.Run(ctx) }()
 
 	server := &http.Server{
 		Addr:              c.Addr,
@@ -54,15 +51,21 @@ func (c *ServeCmd) Run(r *config.Reloader[AppConfig]) error {
 		}),
 	}
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- server.ListenAndServe() }()
-	var err error
+	go func() { serveErr <- server.ListenAndServe() }() // returns at once on Shutdown
+	logger.InfoContext(ctx, "serving", slog.String("addr", c.Addr))
 	select {
 	case err = <-serveErr:
 	case <-ctx.Done():
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), c.ShutdownTimeout)
 	defer cancel()
-	err = errors.Join(err, server.Shutdown(shutdownCtx), r.Stop(shutdownCtx))
+	shutdownErr := server.Shutdown(shutdownCtx)
+	stopErr := r.Stop(shutdownCtx)
+	runErr := <-reloaderDone // Stop ends Run at once
+	if errors.Is(runErr, context.Canceled) {
+		runErr = nil // the signal asked for it
+	}
+	err = errors.Join(err, shutdownErr, stopErr, runErr)
 	return err
 }
 
@@ -72,13 +75,15 @@ type CLI struct {
 }
 
 func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	var cli CLI
-	files := func(*kong.Context) ([]config.Option, error) {
-		files := []config.Option{config.WithFile(cli.Config)}
-		return files, nil
+	opts := func(*kong.Context) ([]config.Option, error) {
+		opts := []config.Option{config.WithFile(cli.Config), config.WithLogger(logger)}
+		return opts, nil
 	}
 	kctx := kong.Parse(&cli,
-		kongprovider.LoadReloader(context.Background(), &cli.Serve.AppConfig, []string{"APP"}, files,
+		kong.Bind(logger),
+		kongprovider.LoadReloader(context.Background(), &cli.Serve.AppConfig, []string{"APP"}, opts,
 			config.WithFileWatch(0),
 			config.WithSignalReload(syscall.SIGHUP),
 		),

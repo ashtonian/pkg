@@ -11,11 +11,11 @@ or response type:
 ```go
 cache, err := httpx.NewCacheTransport(http.DefaultTransport, nil)
 if err != nil {
-    return err
+	return err
 }
 client := &http.Client{Transport: cache, Timeout: 10 * time.Second}
 defer client.CloseIdleConnections()
-defer cache.Close()
+defer func() { err = errors.Join(err, cache.Close()) }()
 ```
 
 For a server returning `ETag: "v1"` with `Cache-Control: no-cache`:
@@ -65,8 +65,8 @@ For a 64 KiB request limit with tenant and policy headers, use
 
 ```go
 cache, err := httpx.NewCacheTransport(base, nil,
-    httpx.WithQueryCache(64 << 10),
-    httpx.WithCacheIdentityHeaders("X-Tenant", "X-Policy"),
+	httpx.WithQueryCache(64<<10),
+	httpx.WithCacheIdentityHeaders("X-Tenant", "X-Policy"),
 )
 ```
 
@@ -94,7 +94,11 @@ both keys consistently and remove index entries on eviction.
 
 Keys include the effective target authority (including `Request.Host`) and
 hash `Authorization`, `Cookie` and every configured identity header. A change
-in one of those values creates a distinct partition. The target excludes the
+in one of those values creates a distinct partition, so a rotated bearer token
+or session cookie starts a cold one; entries under the old value stay in the
+store, unread, until they expire or are evicted
+([token rotation](authentication.md#origin-replay-and-cache-boundaries) has
+the sizing advice). The target excludes the
 URL fragment, which never reaches the origin: `/doc#summary` and `/doc` share
 one stored response, and a write through either invalidates it. Path escaping
 and the query string remain part of the key. Other headers are not
@@ -188,7 +192,10 @@ reading a response body.
 ## Background work and stores
 
 Background revalidations coalesce per key and are bounded by concurrency
-and timeout (defaults: 8, 30 seconds). Closing idle connections does not stop
+and timeout (defaults: 8, 30 seconds). A refresh that fails or returns a 5xx
+leaves the stale entry in place, a 304 updates it, and any other response
+replaces it, or removes it when that response cannot be stored (a 401, for
+instance). Closing idle connections does not stop
 them. `CacheTransport.Close()` cancels them and waits; the direct constructor
 returns that handle. A cache that `WithCache` or a `WithCacheT` layer
 constructs belongs to the build: give the builder a `Lifecycle` and close it
@@ -197,11 +204,11 @@ at shutdown, once the client's callers have stopped:
 ```go
 var background httpx.Lifecycle
 client, err := httpx.NewStandard(
-    httpx.WithCache(nil, httpx.WithStaleWhileRevalidate(time.Minute)),
-    httpx.WithLifecycle(&background),
+	httpx.WithCache(nil, httpx.WithStaleWhileRevalidate(time.Minute)),
+	httpx.WithLifecycle(&background),
 )
 if err != nil {
-    return err
+	return err
 }
 defer func() { err = errors.Join(err, background.Close()) }()
 ```
@@ -218,9 +225,9 @@ A custom `CacheStore` implements one context-aware, error-bearing contract:
 
 ```go
 type CacheStore interface {
-    Get(ctx context.Context, key string) (*CachedResponse, bool, error)
-    Set(ctx context.Context, key string, value *CachedResponse, ttl time.Duration) error
-    Delete(ctx context.Context, key string) error
+	Get(ctx context.Context, key string) (*CachedResponse, bool, error)
+	Set(ctx context.Context, key string, value *CachedResponse, ttl time.Duration) error
+	Delete(ctx context.Context, key string) error
 }
 ```
 
@@ -254,7 +261,8 @@ invalidation, durability and namespace isolation.
 |---|---|
 | Lookup error | Report `CacheRead` and fetch from the origin; `only-if-cached` returns 504 with `detail=store-error` |
 | Canceled lookup or stripe wait | Return the caller's context error before origin delivery |
-| Failed `Set`, including rejected capacity | Return the received response without `stored`; report `CacheWrite` and disable the affected stripe |
+| Failed `Set` | Return the received response without `stored`; report `CacheWrite` and disable the affected stripe |
+| `Set` refused with `ErrCacheCapacity` | Return the received response without `stored` and report `CacheWrite`; the stripe goes on caching, since the store holds nothing under the key |
 | Failed or canceled invalidation | Preserve the acknowledged unsafe-method response; report `CacheDelete`, mark `detail=invalidation-error`, and disable the affected stripe |
 | Failed 304 metadata replacement | Serve the validated response for this request, mark `detail=store-error`, and prevent reuse of older metadata |
 
@@ -276,7 +284,12 @@ new namespace before constructing a replacement cache transport. Reconstructing
 a transport over untouched old entries would discard its safety state.
 
 `MemoryCache` uses the same interface. It returns `ErrCacheCapacity` when a
-single entry exceeds `WithMaxBytes`; that entry is not stored. Size limits,
+single entry exceeds `WithMaxBytes`; that entry is not stored, nor is an
+older entry under its key kept, so the transport reports the write and keeps
+the stripe. Set `WithMaxBytes` well above `WithMaxCacheBodyBytes` so that
+every body the transport would cache fits. A persistent adapter returns
+`ErrCacheCapacity` only under the same condition: nothing remains under the
+key. Size limits,
 serialization format, corruption detection, tenant separation and durable
 recovery belong to a persistent adapter.
 

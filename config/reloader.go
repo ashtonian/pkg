@@ -27,7 +27,8 @@ import (
 // A reload is triggered by [Reloader.Reload], or by what [Reloader.Run]
 // serves: the file watch, a poll tick, a signal, or [Reloader.SourceChanged].
 // On failure the previous config stays live and the error is reported through
-// [WithOnReloadError], the log, and — for Reload — the return value.
+// [WithOnReloadError] and [Reloader.Stats]. A reload Run starts logs its
+// outcome; Reload logs neither outcome and returns them to its caller.
 //
 // Reloads are serialized. A manual Reload that finds another reload in flight
 // returns [ErrReloadInProgress]; an automatic trigger instead waits for it and
@@ -157,7 +158,7 @@ func NewReloaderFunc[T any](ctx context.Context, load func(ctx context.Context) 
 	r.load = func(ctx context.Context) (loaded[T], error) {
 		cfg, err := load(ctx)
 		if err == nil && cfg == nil {
-			err = errors.New("config: the loader returned a nil config")
+			err = fmt.Errorf("%w: the loader returned a nil config", ErrSource)
 		}
 		l := loaded[T]{cfg: cfg}
 		return l, err
@@ -211,7 +212,7 @@ func newReloader[T any](ro *reloadOptions, inherited *slog.Logger, configFiles [
 		}
 	}
 	if ro.fileWatch && len(paths) == 0 {
-		err = errors.New("config: WithFileWatch has no files to watch; name them with WithFile or WithWatchedFiles")
+		err = fmt.Errorf("%w: WithFileWatch has no files to watch; name them with WithFile or WithWatchedFiles", ErrOption)
 		return nil, err
 	}
 	reloader := &Reloader[T]{
@@ -766,9 +767,9 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 	)
 	if t.watch != nil {
 		events, watchErrs, settled = t.watch.watcher.Events, t.watch.watcher.Errors, t.watch.timer.C()
-		ticker := r.clock.NewTicker(t.watch.recheckEvery)
-		defer ticker.Stop()
-		recheck = ticker.C()
+		recheckTicker := r.clock.NewTicker(t.watch.recheckEvery)
+		defer recheckTicker.Stop()
+		recheck = recheckTicker.C()
 		if t.stale {
 			r.catchUp(runCtx)
 		}
@@ -776,9 +777,9 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 
 	var tickCh <-chan time.Time
 	if r.pollInterval > 0 {
-		ticker := r.clock.NewTicker(r.pollInterval)
-		tickCh = ticker.C()
-		defer ticker.Stop()
+		pollTicker := r.clock.NewTicker(r.pollInterval)
+		tickCh = pollTicker.C()
+		defer pollTicker.Stop()
 	}
 
 	r.log().InfoContext(ctx, "config reloader started",

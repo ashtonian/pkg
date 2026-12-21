@@ -5,13 +5,18 @@ import (
 	"reflect"
 )
 
-// Control governs traversal after a callback. Stop succeeds without emitting
-// further callbacks. SkipChildren still emits a Leave when leave events are on.
+// Control governs traversal after a callback. Any other value fails the walk
+// with ErrType.
 type Control uint8
 
 const (
+	// Continue visits the node's children, then its siblings.
 	Continue Control = iota
+	// SkipChildren visits none of the node's children; the walk goes on with
+	// its siblings, and still emits the node's Leave when leave events are on.
 	SkipChildren
+	// Stop ends the walk at once. The walk returns nil and emits no further
+	// callbacks, Leave events included.
 	Stop
 )
 
@@ -21,9 +26,15 @@ const (
 type VisitKind uint8
 
 const (
+	// Enter is the first visit of a node.
 	Enter VisitKind = iota
+	// Leave follows a node's children, only with [WithLeaveEvents].
 	Leave
+	// Reference is a type walk's visit of a type already on the route from
+	// the root; the walk does not descend into it again.
 	Reference
+	// Cycle is a value walk's visit of a pointer, map or slice already on the
+	// path from the root; the walk does not descend into it again.
 	Cycle
 )
 
@@ -48,9 +59,14 @@ type walkSettings struct {
 }
 
 // WalkOption configures a single traversal, without changing the engine's view.
+// A walk given an invalid option fails before its first callback, with an
+// [*Error] matching ErrLimit for invalid [WithWalkLimits], ErrKey for a nil
+// [WithMapKeyOrder] comparator or for both map options together, and ErrType
+// for a nil option.
 type WalkOption func(*walkSettings) error
 
 // WithWalkLimits replaces the complete depth/node budget for one traversal.
+// A negative MaxDepth or a MaxNodes below one fails the walk with ErrLimit.
 func WithWalkLimits(limits WalkLimits) WalkOption {
 	walkOption := func(s *walkSettings) error {
 		if limits.MaxDepth < 0 || limits.MaxNodes < 1 {
@@ -86,6 +102,8 @@ func WithDeclaredView() WalkOption {
 
 // WithUnorderedMaps permits MapRange order for non-string-keyed maps. String-keyed
 // maps remain sorted. This option and WithMapKeyOrder are mutually exclusive.
+// Without either, a value walk that meets a non-empty map whose key kind is
+// not string fails with ErrKey.
 func WithUnorderedMaps() WalkOption {
 	walkOption := func(s *walkSettings) error { s.unordered = true; return nil }
 	return walkOption

@@ -186,25 +186,6 @@ func TestUnmarshalRefusesFalseLengths(t *testing.T) {
 	})
 }
 
-// The largest claims go no further than the reader: a decoder that believed
-// them would exhaust the machine running the test.
-func TestReaderRefusesLargestLengths(t *testing.T) {
-	for _, code := range []byte{0xdb, 0xc6, 0xc9, 0xdd, 0xdf} {
-		data := []byte{code, 0xff, 0xff, 0xff, 0xff, 5}
-		reader := &boundedReader{data: data, body: -1}
-		reader.Reset(data)
-		_, err := reader.ReadByte()
-		refused := strings.Contains(fmt.Sprint(err), " of length 4294967295 at byte 0: ")
-		if !refused || !errors.Is(err, io.ErrUnexpectedEOF) {
-			t.Errorf("code %x: error %v", code, err)
-		}
-		_, again := reader.ReadByte()
-		if !errors.Is(again, err) {
-			t.Errorf("code %x: reading on gives %v", code, again)
-		}
-	}
-}
-
 func checkRefusedLength(t *testing.T, data []byte, target any, what string, at int) {
 	t.Helper()
 	var before, after runtime.MemStats

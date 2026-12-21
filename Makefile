@@ -40,7 +40,7 @@ VULNCHECK_PROGRAMS := $(COOKBOOK) httpx/examples/gin
 # The repository tools, released from github.com/ashtonian/ci and pinned here
 # as module@version. docs-check runs doccheck; the release scripts archive
 # with modarchive, which make exports to them.
-DOCCHECK := github.com/ashtonian/ci/doccheck@v0.1.0
+DOCCHECK := github.com/ashtonian/ci/doccheck@v0.2.0
 export MODARCHIVE := github.com/ashtonian/ci/modarchive@v0.2.0
 # Empty: golangci-lint reports only the issues on lines changed since the merge
 # base with origin/main (.lint-overlay.json). 1: every issue.
@@ -130,6 +130,8 @@ test-httpx-integration:
 ## tracked Go file, then go vet, go fix -diff, staticcheck and golangci-lint
 ## over every published module's covered packages. Tagged
 ## modules take both tags in one pass: no file requires either tag's absence.
+## The native modules are vetted for Windows too, where they refuse what they
+## cannot do safely, so code no CI runner builds still compiles.
 ## golangci-lint reports only new issues unless LINT_ALL=1; gofmt and go fix
 ## report every one. make fix applies gofmt's and go fix's.
 lint: lint-workflows
@@ -140,6 +142,7 @@ lint: lint-workflows
 	$(call scoped,$(STATICCHECK),$(UNTAGGED_MODULES))
 	$(call scoped-over,$(GOLANGCI_LINT),$(UNTAGGED_MODULES),$(call lint-dirs,$(call packages,$(UNTAGGED_MODULES))))
 	$(call scoped,go vet,$(TAGGED_MODULES),$(LINT_TAGS))
+	$(call scoped,GOOS=windows go vet,$(NATIVE_MODULES),$(LINT_TAGS))
 	$(call scoped,$(GOFIX) -diff,$(TAGGED_MODULES),$(LINT_TAGS))
 	$(call scoped,$(STATICCHECK),$(TAGGED_MODULES),$(LINT_TAGS))
 	$(call scoped-over,$(GOLANGCI_LINT) --build-tags=$(LINT_TAGS),$(TAGGED_MODULES),$(call lint-dirs,$(call packages,$(TAGGED_MODULES),$(LINT_TAGS))))
@@ -226,9 +229,9 @@ vulncheck:
 	set -e; for m in $(VULNCHECK_PROGRAMS); do echo "vulncheck: $$m"; (cd $$m && GOWORK=off $(GOVULNCHECK) ./...); done
 
 ## docs-check: every module's Markdown, in the workspace or not, against its code: Go identifiers,
-## relative links and anchors, code maps (doccheck).
+## relative links and anchors, code maps, Go blocks (doccheck, with the allow list .doccheck.json).
 docs-check:
-	GOWORK=off go run $(DOCCHECK) -root .
+	GOWORK=off go run $(DOCCHECK) -root . -allow .doccheck.json
 
 ## release-tools: the release tools at the commit the release workflow pins, in
 ## RELEASE_TOOLS. The targets below run it.

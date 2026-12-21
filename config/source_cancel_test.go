@@ -36,8 +36,8 @@ func TestWithInvalidEntries_EndedContextReportsNothing(t *testing.T) {
 			load := func(ctx context.Context, data map[string]any, reading func()) (reports, error) {
 				var n reports
 				above, err := NewMapProvider(func(context.Context) (map[string]any, error) {
-					data := map[string]any{"name": "above"}
-					return data, nil
+					aboveData := map[string]any{"name": "above"}
+					return aboveData, nil
 				}, "")
 				require.NoError(t, err)
 				_, err = Load[cancelJudgedCfg](ctx,

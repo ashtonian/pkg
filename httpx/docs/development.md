@@ -1,11 +1,12 @@
-# Development and release checks
+# Development
 
 [Quick start](../README.md) · [Guides](README.md) · [Options and API](reference.md)
 
 ## Test lanes
 
-The httpx tests are tagged. Plain `go test ./...` does not run them. In the
-core module, use:
+The httpx tests are tagged, except the examples in `example_test.go` and
+`example_guides_test.go`, which carry none so that pkg.go.dev shows them:
+plain `go test ./...` runs only the examples. In the core module, use:
 
 ```sh
 GOWORK=off go build ./...
@@ -21,29 +22,22 @@ problem or refuse. Integration tests exercise real HTTP/TLS servers, redirects,
 body lifetime, cache/retry composition and compression. The quick start is
 compiled as part of the module and tested against a real local API.
 
+The quick start is `examples/quickstart/main.go` verbatim, and every other
+Go block in the README and these guides is an excerpt of the module's code:
+`make docs-check`, from the repository root, fails when a block is not a run
+of whole lines of one of its Go files, so edit the example and copy the
+lines. A block that declares a type quotes the package source verbatim.
+
 Run optional modules in the repository workspace, or against released
-parent versions with `GOWORK=off`. The four optional README examples are
-also compiled examples. See [Gin](../examples/gin/README.md) for the complete
-server/client demonstration and its integration tests.
+parent versions with `GOWORK=off`. Each optional module keeps untagged
+examples in its `example_test.go`, and `make docs-check` holds its README's
+Go blocks to the same excerpt rule. Those examples may use only
+the httpx API in the version the module's `go.mod` requires, since the
+release check builds them against it. See [Gin](../examples/gin/README.md)
+for the complete server/client demonstration and its integration tests.
 
-## Release archives
-
-From the repository root, `make httpx-release-check` creates separate Go
-module ZIPs for the core, OAuth2, MessagePack, protobuf and Brotli modules. Fresh
-consumers resolve them through a local module proxy, outside the workspace,
-with their own module cache. The check also validates the Gin example and
-comparison benchmarks against the candidate modules.
-
-This catches private imports or internal planning artifacts, missing module
-files, invalid parent-version requirements and nested-module packaging problems that a workspace build
-can hide. Every published module needs its own license and its own
-path-prefixed release tag. The optional modules require a real released
-parent version and contain no local `replace` directives.
-
-Modules version independently. Release the parent first when an optional
-module needs a new parent API, then raise that module's requirement. The
-repository's release workflow owns tags and changelogs; see
-[contributing](../../CONTRIBUTING.md#releases).
+Release archives and the release process are maintainer work; see
+[maintaining](../../MAINTAINING.md#module-archives).
 
 ## Benchmarks
 
@@ -59,6 +53,7 @@ machine, payload and configured layers with results; a local benchmark is
 not an application throughput guarantee.
 
 ## Code map
+
 | File | Responsibility |
 |------|----------------|
 | `client.go` | `NewClient`, `Option`s and the fixed layer order |
@@ -88,7 +83,7 @@ not an application throughput guarantee.
 | `query.go` | `MethodQuery`, `Query[T]` and `CheckQueryRedirect` |
 | `query_cache.go` | `WithQueryCache`, `QueryCacheStore`, bounded request snapshots and query keys |
 | `accept_query.go` | `ParseAcceptQuery` and the Structured Field grammar for `QueryMediaRange` |
-| `request.go` | `Get` / `Post` / `Put` / `Patch` / `Delete` / `Do[T]` |
+| `request.go` | `Get` / `Post` / `Put` / `Patch` / `Delete` / `Do[T]`, `Body` / `NewBody` |
 | `decode.go` | `DecodeOption`, `WithMaxResponseBytes`, bounded read, pointer-aware target |
 | `codec.go` | `Codec`, JSON and XML codecs, `EncodeRequest`, `DecodeResponse` |
 | `registry.go` | Codec and compressor registries |
@@ -97,3 +92,5 @@ not an application throughput guarantee.
 | `pool.go` | `BufferPool` |
 | `errors.go` | Sentinels and `ErrInvalidConfig` wrapping |
 | `doc.go` | Package documentation |
+| `example_test.go` | Untagged examples of the constructors and helpers, shown on pkg.go.dev |
+| `example_guides_test.go` | Untagged examples whose lines the guides' Go blocks quote |

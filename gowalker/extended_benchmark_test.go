@@ -23,22 +23,22 @@ func BenchmarkReadModes(b *testing.B) {
 		}
 	})
 	b.Run("typed_pointer", func(b *testing.B) {
-		a := accessor(b, s, "Child")
+		pointerAccess := accessor(b, s, "Child")
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			got, err := a.GetAs[*child](&row)
+			got, err := pointerAccess.GetAs[*child](&row)
 			if err != nil || got != row.Child {
 				b.Fatal(got, err)
 			}
 		}
 	})
 	b.Run("typed_nil_interface", func(b *testing.B) {
-		a := accessor(b, s, "Dynamic")
+		interfaceAccess := accessor(b, s, "Dynamic")
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			got, err := a.GetAs[any](&row)
+			got, err := interfaceAccess.GetAs[any](&row)
 			if err != nil || got != nil {
 				b.Fatal(got, err)
 			}
@@ -55,10 +55,10 @@ func BenchmarkReadModes(b *testing.B) {
 		}
 	})
 	b.Run("nil_ancestor", func(b *testing.B) {
-		row := accessRoot{}
+		emptyRow := accessRoot{}
 		b.ReportAllocs()
 		for b.Loop() {
-			v, err := a.Get(&row)
+			v, err := a.Get(&emptyRow)
 			if err != nil || v.State != gowalker.Missing {
 				b.Fatal(v, err)
 			}

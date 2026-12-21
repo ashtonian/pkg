@@ -11,14 +11,14 @@ request API. For example, add retry/backoff to a configured client:
 ```go
 base := existing.Transport
 if base == nil {
-    base = http.DefaultTransport
+	base = http.DefaultTransport
 }
 retrying, err := httpx.NewRetryTransport(base,
-    httpx.WithMaxAttempts(3),
-    httpx.WithBackoff(100*time.Millisecond, 2*time.Second, 2),
+	httpx.WithMaxAttempts(3),
+	httpx.WithBackoff(100*time.Millisecond, 2*time.Second, 2),
 )
 if err != nil {
-    return err
+	return err
 }
 client := *existing
 client.Transport = retrying
@@ -39,18 +39,20 @@ The first layer listed is innermost; the last sees the request first:
 
 ```go
 transport, err := httpx.NewChain(
-    httpx.WithCompressionT(),
-    httpx.WithRetryT(httpx.WithMaxAttempts(3)),
+	httpx.WithCompressionT(),
+	httpx.WithRetryT(httpx.WithMaxAttempts(3)),
 ).Build(http.DefaultTransport)
 if err != nil {
-    return err
+	return err
 }
 cache, err := httpx.NewCacheTransport(transport, nil)
 if err != nil {
-    return err
+	return err
 }
 client := &http.Client{Transport: cache, Timeout: 10 * time.Second}
-// Use client.Do normally. At shutdown, close cache before idle connections.
+// Defers run in reverse: the cache closes before the idle connections.
+defer client.CloseIdleConnections()
+defer func() { err = errors.Join(err, cache.Close()) }()
 ```
 
 The request travels through cache → retry → compression → your transport.
@@ -107,7 +109,7 @@ that client through the same token source.
 Preset chains have distinct defaults: `DefaultChain` includes compression,
 a breaker and retry; `APIClientChain` includes compression, retry and cache;
 `ResilientChain` adds a limiter and stale-if-error caching with more attempts.
-They are not aliases for `NewStandard`. See [defaults](reference.md).
+They are not aliases for `NewStandard`. See [preset chains](reference.md#preset-chains).
 
 ## Optional builders and lifecycle
 

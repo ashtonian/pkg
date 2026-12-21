@@ -1,27 +1,28 @@
 # github.com/ashtonian/pkg/onepassword
 
-`onepassword` provides bounded, read-only observations through the native 1Password CLI. It shares complete vault metadata reads, exact selected-item batches and byte-preserving reference reads across CLI consumers. The caller owns authentication, domain policy and any durable reports.
+[![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/onepassword.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/onepassword)
 
-## Architecture
+`onepassword` reads 1Password vaults through the `op` CLI, read-only and within
+time and size bounds. It is for Go programs and tools that need vault metadata,
+items or single secrets without shelling out to `op` themselves.
 
-```mermaid
-graph LR
-    Consumer[Caller] -->|List, Get, Read| Client[pkg/onepassword.Client]
-    Client -->|Run| Process[pkg/process.Supervisor]
-    Process -->|Execute read-only commands| Native[Native op CLI]
+- **List** a vault's item metadata, complete or not at all.
+- **Get** selected items in batches, checked against the metadata you listed.
+- **Read** one `op://` secret reference, byte for byte.
+- **Bounded:** every call has a deadline and byte limits, and fails closed.
+- **Quiet:** errors never carry `op`'s diagnostics, which can contain secrets.
+
+Requires Go 1.27 or later, and Linux or macOS for native use. The module is
+pre-1.0: a minor version may change its API.
+
+```bash
+go get github.com/ashtonian/pkg/onepassword
 ```
-
-**Entry points:** `New`, `Client.List`, `Client.Get` and `Client.Read` accept explicit dependencies and caller contexts.
-
-**Exit points:** the injected runner executes native reads. Metadata and sensitive values return only to the caller; the package writes no files or logs.
-
-**Failure modes:** incomplete, excessive or conflicting observations return an error and no partial result. Cancellation, deadline, output-limit and unsupported-platform failures preserve their error classes. Other native diagnostics are replaced with an operation-specific access/authentication error.
-
-**Dependencies:** the runtime imports the released `pkg/process` module and the Go standard library. Consumers may provide another runner implementing the same bounded process contract.
 
 ## Quick start
 
-Requires Go 1.27 or later. This complete example uses an immediate fixture runner, so it needs no account or vault access. For native observations, supply a configured `process.Supervisor` from `process.New` instead.
+This program uses a fixture runner in place of `op`, so it runs anywhere
+without an account:
 
 ```go
 package main
@@ -53,67 +54,200 @@ func main() {
 example
 ```
 
+## Features
+
+### Run the real op CLI
+
+`NewRunner` returns a process supervisor sized from the same `Policy` the
+client enforces. The runner's own deadline and capture limit bound every call,
+so a supervisor from `process.New` with its defaults (30 s, 1 MiB per stream)
+would cut `List` short of the 3 m unlock allowance and refuse metadata larger
+than 1 MiB.
+
+```go
+ctx := context.Background()
+policy := onepassword.DefaultPolicy()
+runner, err := onepassword.NewRunner(policy)
+if err != nil {
+	panic(err)
+}
+client, err := onepassword.New(onepassword.WithRunner(runner), onepassword.WithPolicy(policy))
+if err != nil {
+	panic(err)
+}
+```
+
+`op` must be installed and signed in. `WithExecutable`, `WithAccount` and
+`WithEnvironment` choose which `op`, which account and the environment it runs
+with.
+
+### List, Get and Read
+
+`List` returns a vault's item metadata. `Get` fetches the items you select, in
+batches of `BatchSize`, and fails unless every item comes back with the ID,
+title, vault and version you listed. `Read` resolves one secret reference.
+
+```go
+metadata, err := client.List(ctx, "Engineering")
+if err != nil {
+	panic(err)
+}
+items, err := client.Get(ctx, "Engineering", metadata)
+if err != nil {
+	panic(err)
+}
+for id, item := range items {
+	fmt.Println(id, item.Title, len(item.Fields))
+}
+token, err := client.Read(ctx, "op://Engineering/deploy/token")
+if err != nil {
+	panic(err)
+}
+```
+
+- `Get` passes `--reveal`: concealed fields come back in plaintext in
+  `Field.Value`. Field values and `Read`'s bytes are secrets; never log them.
+- `MaxNativeBytes` bounds the total of one `Get` call's responses, not each
+  batch. At the defaults, selecting all 10,000 items allowed leaves about
+  1.6 KiB per item; raise the bound or split a large selection.
+- `Get` with an empty selection returns an empty map without running `op`.
+- `Read` uses `op read --no-newline` and returns the exact bytes, binary
+  included. Prefer `Get` for whole items.
+
+### Handle failures
+
+A failed call returns no partial result. Branch on these classes; any other
+failure from `op` reads as an access error without `op`'s diagnostics:
+
+```go
+_, err = client.List(context.Background(), "example-vault")
+switch {
+case errors.Is(err, process.ErrOutputLimit):
+	fmt.Println("raise Policy.MaxNativeBytes")
+case errors.Is(err, context.DeadlineExceeded):
+	fmt.Println("raise Policy.ListTimeout, or unlock op sooner")
+case errors.Is(err, process.ErrUnsupportedPlatform):
+	fmt.Println("run on Linux or macOS")
+case err != nil:
+	fmt.Println("check op sign-in and vault access")
+}
+```
+
+`context.Canceled` reports the caller's cancellation. Malformed, duplicate,
+incomplete or changed observations fail with their own message.
+
+## Documentation
+
+| Task | Where |
+|---|---|
+| Every exported identifier, with examples | [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/onepassword) |
+| Run commands with deadlines and output caps | [process](../process/README.md) |
+| `op item` commands | [1Password CLI item reference](https://www.1password.dev/cli/reference/management-commands/item) |
+| `op://` references | [Secret references](https://developer.1password.com/docs/cli/secret-references/) |
+
 ## Configuration
 
 | Option or policy field | Type | Default | Description |
 |---|---|---|---|
-| `WithRunner` | `Runner` | nil, required | Supervises deadlines, descendants and captured streams; the constructor rejects a missing runner. |
-| `WithExecutable` | string | `op` | Native CLI executable; empty is invalid. |
-| `WithAccount` | string | empty | Native account name/ID; empty retains native account selection. |
-| `WithEnvironment` | `[]string` | nil | Complete child environment, cloned on configuration; nil inherits, an empty slice supplies an empty environment. |
-| `WithPolicy` | `Policy` | `DefaultPolicy()` | Complete replacement of the native observation bounds below. |
-| `Policy.ListTimeout` | `time.Duration` | `3m` | One complete vault metadata observation, including unlock allowance. |
-| `Policy.ItemTimeout` | `time.Duration` | `30s` | One selected-item batch or reference read. |
-| `Policy.MaxItems` | int | `10000` | Complete metadata and selection bound; maximum 100000. |
-| `Policy.MaxFields` | int | `1000` | Independent bound for each item's fields, files and sections arrays; maximum 10000. |
-| `Policy.BatchSize` | int | `32` | Selected IDs per native item batch; maximum 128. |
-| `Policy.MaxNativeBytes` | int | `16777216` | Each captured stdout/stderr stream, batch input, reference and aggregate selected-item response byte bound; maximum 67108864. |
+| `WithRunner` | `Runner` | required | Runs each `op` command; `New` refuses a client without one |
+| `WithExecutable` | string | `op` | The `op` executable; empty is invalid |
+| `WithAccount` | string | empty | `op --account` value; empty keeps `op`'s own account choice |
+| `WithEnvironment` | `[]string` | nil | The child's whole environment, copied; nil inherits, an empty slice passes none |
+| `WithPolicy` | `Policy` | `DefaultPolicy()` | Replaces all the bounds below |
+| `Policy.ListTimeout` | `time.Duration` | `3m` | One `List` call, including the unlock wait |
+| `Policy.ItemTimeout` | `time.Duration` | `30s` | Each `Get` batch and each `Read` |
+| `Policy.MaxItems` | int | `10000` | Items `List` accepts and `Get` selects; at most 100000 |
+| `Policy.MaxFields` | int | `1000` | Each item's fields, files and sections, each array on its own; at most 10000 |
+| `Policy.BatchSize` | int | `32` | Item IDs per `Get` batch; at most 128 |
+| `Policy.MaxNativeBytes` | int | `16777216` | Each stream `op` writes, `Get`'s batch input, a `Read` reference, and the total of one `Get` call's responses; at most 67108864 |
 
-`Policy` carries `koanf`, `default`, `validate` and `desc` tags for `pkg/config` and Kong consumers. All deadlines and bounds must be positive. The injected runner must enforce process cleanup and stream bounds as well; validation of an already returned result cannot recover memory consumed by an unbounded runner.
+The runner must allow at least the policy: a deadline of at least the longer
+of `ListTimeout` and `ItemTimeout`, and a per-stream cap of at least
+`MaxNativeBytes`. Otherwise its own values win. `NewRunner` sizes it so.
 
-## API reference
+`Policy` carries `koanf`, `default`, `validate` and `desc` tags, so
+[pkg/config](../config/README.md) and Kong can load it as a section with the
+same defaults and limits.
 
-- `New(options...) (*Client, error)` validates dependencies and policy without accessing an account.
-- `List(ctx, vault) ([]ItemMetadata, error)` reads complete metadata for one explicit vault; duplicate IDs or conflicting vault identities fail the observation.
-- `Get(ctx, vault, selected) (map[string]Item, error)` batches exact selected IDs. It requires complete coverage with unchanged titles, vault IDs and previously observed versions, when supplied. JSON arrays and consecutive JSON objects are supported. Any failed batch discards the aggregate result.
-- `Read(ctx, reference) ([]byte, error)` resolves one explicit `op://` reference using `--no-newline`. It preserves binary bytes and native reference query/format behavior. Batch ordinary item observations with `Get` when field-level reference resolution is unnecessary.
-- `DefaultPolicy()` and `Policy.Validate()` support direct library consumers using the same defaults and bounds.
+Input rules:
 
-`Item`, `Field` and `File` retain native identity and reference metadata. Field values and returned reference bytes are sensitive. The client does not interpret field labels, select an item by title, choose a fallback vault, classify placeholders or infer domain requirements.
+| Value | Accepted |
+|---|---|
+| Vault and account names | Not blank, at most 1024 bytes, no control characters |
+| Item and vault IDs | 1 to 1024 characters from `A-Z a-z 0-9 - _` |
+| Item titles | Any non-empty title `op` reports |
+| References | `op://` and more, at most `MaxNativeBytes`, no control characters |
 
-## Build, run and test
+## Runner contract
 
-From the repository root:
+Any `Runner` can stand in for the process supervisor, such as a test fixture.
+It must:
 
-```bash
-make test-native-unit test-native-integration native-release-check
-```
-
-The integration fixture executes only an owned native-command shim through the real process supervisor. The release check downloads candidate archives into fresh consumers, runs the tagged tests and this README program, rejects replacements and checks module tidiness outside the workspace. Runtime dependencies are restricted to the canonical process module and standard library.
+- return soon after its context is done, with an error matching the
+  context's error;
+- stop and reap every process the command started before it returns;
+- cap each captured stream at no less than `MaxNativeBytes`, and report an
+  overflow with an error matching `process.ErrOutputLimit`;
+- return an error, never output, for a command that failed.
 
 ## Operations
 
-This is a synchronous library with no health server, scheduler or background tasks. Callers own whole-workflow deadlines and aggregate metrics; `ListTimeout` and `ItemTimeout` bound individual native calls. Cancellation reaches the injected supervisor, which must stop and reap owned processes before returning.
+The package is a synchronous library: no server, goroutine, scheduler or
+metrics. `Client` is immutable after `New` and safe for concurrent use.
+Callers own whole-workflow deadlines and metrics; the policy bounds single
+calls.
 
-If a native observation fails, verify the selected account, vault access and `op` authentication outside the consumer. The library never signs in, evaluates shell output, retries a command or treats an access failure as an empty vault. A malformed, truncated or changed batch requires a fresh domain review; callers must not consume partial results.
+When a call fails:
+
+- **Access error:** run `op whoami` and `op vault list` as the same user and
+  environment. The library never signs in, retries or reads an access failure
+  as an empty vault.
+- **`process.ErrOutputLimit`:** the vault or item is larger than
+  `MaxNativeBytes`; raise it, or split the selection.
+- **`context.DeadlineExceeded`:** `op` waited for an unlock longer than
+  `ListTimeout` or `ItemTimeout`, or the vault is slow to list; raise the
+  bound.
+- **A changed or incomplete batch:** an item changed between `List` and
+  `Get`. List again and review the change; never use a partial result.
 
 ## Security
 
-No values, value hashes, raw native payloads or stderr are logged or persisted. Errors suppress native diagnostics because those diagnostics can contain credentials. Metadata and references can still reveal private naming, and callers must choose appropriate report destinations. Authentication environment entries and values remain in process memory; native `op` owns its authentication/cache behavior.
+- No value, value hash, raw `op` output or stderr is logged or persisted, and
+  errors withhold `op`'s diagnostics, which can contain credentials.
+- Metadata and references can reveal private names; choose where you report
+  them.
+- Authentication environment values stay in process memory; `op` owns its
+  sign-in and cache.
+- Use a trusted `op` executable and runner. `List` then `Get` is a pair of
+  observations, not an atomic snapshot or a fence against other writers.
 
-Use a trusted executable and runner. References must have the `op://` prefix, fit the configured byte limit and contain no control characters; native reference interpretation remains with `op`. A successful metadata/get sequence is an observation, not an atomic vault snapshot or a fence against other writers.
+## Dependencies
+
+- [`github.com/ashtonian/pkg/process`](../process/README.md) at runtime, and
+  the Go standard library.
+- For native use, an installed and signed-in 1Password CLI with `item list`,
+  `item get -` and `read --no-newline`.
+- Tests use Testify and never reach a real vault.
+
+## Build and test
+
+```bash
+make test-native-unit test-native-integration
+```
+
+[CONTRIBUTING.md](../CONTRIBUTING.md) covers the release check and the rest
+of the development loop.
 
 ## Code map
 
 | File | Responsibility |
 |---|---|
-| `client.go` | `Client`, runner options, exact native metadata/item/reference protocols and sanitized failures. |
-| `policy.go` | `Policy`, shared config tags, defaults and validation. |
-| `client_integration_test.go` | Owned native transport acceptance with exact batch stdin and binary reference bytes. |
-| `example_integration_test.go` | Compiled public API quick start. |
+| `client.go` | `Client`, options, `Runner`, the `op` protocols for `List`, `Get` and `Read`, and sanitised failures |
+| `runner.go` | `NewRunner`, the process supervisor sized from a `Policy` |
+| `policy.go` | `Policy`, its config tags, defaults and validation |
+| `example_test.go` | The examples on pkg.go.dev and in this README |
+| `client_test.go`, `client_integration_test.go` | Protocol, bounds and failure tests; integration through the real supervisor and an `op` shim |
 
-## External dependencies
+## License
 
-The runtime depends on `github.com/ashtonian/pkg/process v0.1.0`; its runner supports Linux and macOS. Real native use requires an installed, authenticated 1Password CLI with `item list`, JSON stdin item selection and `read --no-newline` support. Tests use Testify and do not access a live vault.
-
-[Native item command reference](https://www.1password.dev/cli/reference/management-commands/item) · [Secret references](https://developer.1password.com/docs/cli/secret-references/) · [Process module](../process/README.md) · [MIT license](LICENSE).
+[MIT](LICENSE).

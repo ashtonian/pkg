@@ -6,8 +6,19 @@ import (
 	"os"
 )
 
-// LockFile holds nonblocking process-lifetime ownership until the returned file closes.
-// Cooperating controllers must share the same trusted directory and leaf identity.
+// ErrLocked reports that another open lock file holds the lock LockFile
+// asked for, in this process or another.
+var ErrLocked = errors.New("state lock is already held")
+
+// LockFile takes an exclusive lock on the rooted file name, creating it with
+// mode 0600, without waiting: when another holder has it, the error matches
+// [ErrLocked]. The lock lasts until the returned file is closed, the process
+// exits, or the file becomes unreachable and the garbage collector closes it,
+// so keep the file referenced for as long as the lock must hold, as with
+// defer lock.Close() in main. Cooperating processes must lock the same file
+// in the same trusted directory; a name that is a symlink or not a regular
+// file is refused. Outside Linux and macOS it creates nothing and its error
+// matches [errors.ErrUnsupported].
 func LockFile(ctx context.Context, root *os.Root, name string) (file *os.File, err error) {
 	ctxErr := ctx.Err()
 	if ctxErr != nil {
@@ -15,6 +26,10 @@ func LockFile(ctx context.Context, root *os.Root, name string) (file *os.File, e
 	}
 	if root == nil || !stateName(name) {
 		err = errors.New("controller lock requires a rooted leaf name")
+		return nil, err
+	}
+	err = lockPlatform()
+	if err != nil {
 		return nil, err
 	}
 	info, lstatErr := root.Lstat(name)

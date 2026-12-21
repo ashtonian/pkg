@@ -47,10 +47,10 @@ func TestSourceForcesRefreshAndRetainsRotatedCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.CloseIdleConnections()
-	ctx := context.WithValue(t.Context(), xoauth2.HTTPClient, client)
+	ctx := t.Context()
 	tok := &xoauth2.Token{AccessToken: "access-old", RefreshToken: "refresh-old", Expiry: time.Now().Add(time.Hour)}
 	cfg := &xoauth2.Config{ClientID: "test", Endpoint: xoauth2.Endpoint{TokenURL: "https://auth.example/token", AuthStyle: xoauth2.AuthStyleInParams}}
-	source, err := Source(cfg, tok, func(_ context.Context, token *xoauth2.Token) error {
+	source, err := Source(client, cfg, tok, func(_ context.Context, token *xoauth2.Token) error {
 		rotations++
 		if token.RefreshToken != "refresh-new" {
 			t.Error("rotation snapshot")
@@ -97,8 +97,13 @@ func (f grantFunc) Token() (*xoauth2.Token, error) {
 func TestReacquireRebuildsGrantWithCurrentContext(t *testing.T) {
 	type key struct{}
 	values := []string{}
-	source, err := Reacquire(func(ctx context.Context) xoauth2.TokenSource {
+	grantClient := &http.Client{}
+	source, err := Reacquire(grantClient, func(ctx context.Context) xoauth2.TokenSource {
 		values = append(values, ctx.Value(key{}).(string))
+		named := ctx.Value(xoauth2.HTTPClient)
+		if named != grantClient {
+			t.Error("grant context does not name the grant client")
+		}
 		source := grantFunc(func() (*xoauth2.Token, error) {
 			token := &xoauth2.Token{AccessToken: ctx.Value(key{}).(string)}
 			return token, nil
@@ -125,12 +130,36 @@ func TestReacquireRebuildsGrantWithCurrentContext(t *testing.T) {
 }
 
 func TestInvalidSourceConfiguration(t *testing.T) {
-	_, err := Source(nil, nil, nil)
-	if !errors.Is(err, httpx.ErrInvalidConfig) {
-		t.Fatal(err)
-	}
-	_, err = Reacquire(nil)
-	if !errors.Is(err, httpx.ErrInvalidConfig) {
-		t.Fatal(err)
+	grantClient := &http.Client{}
+	cfg := &xoauth2.Config{}
+	tok := &xoauth2.Token{RefreshToken: "refresh"}
+	newGrant := func(context.Context) xoauth2.TokenSource { return nil }
+	for _, tc := range []struct {
+		name string
+		new  func() error
+	}{
+		{"Source without a grant client", func() error {
+			_, err := Source(nil, cfg, tok, nil)
+			return err
+		}},
+		{"Source without config or token", func() error {
+			_, err := Source(grantClient, nil, nil, nil)
+			return err
+		}},
+		{"Reacquire without a grant client", func() error {
+			_, err := Reacquire(nil, newGrant)
+			return err
+		}},
+		{"Reacquire without a factory", func() error {
+			_, err := Reacquire(grantClient, nil)
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.new()
+			if !errors.Is(err, httpx.ErrInvalidConfig) {
+				t.Fatal(err)
+			}
+		})
 	}
 }

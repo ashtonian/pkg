@@ -527,3 +527,58 @@ func TestDescribeFlags_InAPostBuildHook(t *testing.T) {
 	err = DescribeFlags(nil, &cli.Worker.Config)
 	require.Error(t, err)
 }
+
+type regionConfig struct {
+	Name string `koanf:"name" default:"none"`
+}
+
+type regionSubCmd struct {
+	Region regionConfig `embed:"" prefix:"sub-"`
+
+	ran *regionConfig
+}
+
+func (c *regionSubCmd) ConfigBinding() Binding {
+	b := Bind(&c.Region, []string{"SUB"})
+	return b
+}
+
+func (c *regionSubCmd) Run(cfg *regionConfig) error {
+	c.ran = cfg
+	return nil
+}
+
+type regionCLI struct {
+	Region regionConfig `embed:"" prefix:"root-"`
+	Sub    regionSubCmd `cmd:""`
+}
+
+func (c *regionCLI) ConfigBinding() Binding {
+	b := Bind(&c.Region, []string{"ROOT"})
+	return b
+}
+
+// When the application and a command on the parsed path bind configs of
+// one type, both load into their own structs, and a Run parameter of that
+// type receives the command's: Kong binds by type, and the deeper binding
+// is bound last.
+func TestCommands_OneTypeTwiceOnThePathBindsTheDeeper(t *testing.T) {
+	var cli regionCLI
+	environ := func(*kong.Context) ([]config.Option, error) {
+		opts := []config.Option{config.WithEnviron(func() []string {
+			environ := []string{"ROOT_NAME=root-env", "SUB_NAME=sub-env"}
+			return environ
+		})}
+		return opts, nil
+	}
+	parser, err := kong.New(&cli, Commands(t.Context(), environ))
+	require.NoError(t, err)
+	kctx, err := parser.Parse([]string{"sub"})
+	require.NoError(t, err)
+	require.NoError(t, kctx.Run())
+
+	assert.Equal(t, "root-env", cli.Region.Name)
+	assert.Equal(t, "sub-env", cli.Sub.Region.Name)
+	require.NotNil(t, cli.Sub.ran)
+	assert.Same(t, &cli.Sub.Region, cli.Sub.ran)
+}

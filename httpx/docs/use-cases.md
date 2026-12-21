@@ -37,7 +37,7 @@ cookie jar, redirect policy, timeout and custom transport.
 |---|---|---|
 | Repeated GETs with ETag or Last-Modified | `NewCacheTransport` | Revalidate stale entries; a 304 reuses the stored body with updated metadata |
 | Reads with explicit freshness | `NewCacheTransport` | Fresh hits avoid the network; choose stale permissions only when old data is acceptable |
-| Compressed responses | `NewCompressionTransport` | Add deflate, optional Brotli, configurable accepted encodings and lazy decoding; standard Go already handles basic gzip |
+| Compressed responses | `NewCompressionTransport` | Add deflate, optional Brotli, configurable accepted encodings and lazy decoding; every httpx client already negotiates gzip as net/http does |
 | Transient network errors, 429 or temporary gateway failures | `NewRetryTransport` | Bound attempts and backoff by the request deadline; respect `Retry-After` and replay safety |
 | Webhook, payment or resource creation | Retry transport only with a safe replay contract | POST/PATCH run once by default; an idempotency key is useful only when the server deduplicates it |
 | Persistently failing upstream | Retry plus `NewCircuitTransport` | The breaker stops repeated attempts during sustained failure |

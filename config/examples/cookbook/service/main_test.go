@@ -46,25 +46,31 @@ func TestService(t *testing.T) {
 	assert.Equal(t, slog.LevelDebug, level.Level(), "the flag beats the file, applied before serving")
 	assert.Equal(t, "t0ken", cli.Serve.AdminToken, "the command holds the loaded config, fields with no flag included")
 
-	srv := httptest.NewServer(routes(r))
+	srv := httptest.NewServer(routes(r, configMetrics(r)))
 	t.Cleanup(srv.Close)
-	get := func(path, token string) (int, string) {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
-		require.NoError(t, err)
-		req.Header.Set("Authorization", "Bearer "+token)
-		resp, err := srv.Client().Do(req)
-		require.NoError(t, err)
+	getAs := func(path, authorization string) (int, string) {
+		req, requestErr := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
+		require.NoError(t, requestErr)
+		req.Header.Set("Authorization", authorization)
+		resp, doErr := srv.Client().Do(req)
+		require.NoError(t, doErr)
 		defer func() { assert.NoError(t, resp.Body.Close()) }()
-		b, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
+		b, readErr := io.ReadAll(resp.Body)
+		require.NoError(t, readErr)
 		body := string(b)
 		return resp.StatusCode, body
+	}
+	get := func(path, token string) (int, string) {
+		code, body := getAs(path, "Bearer "+token)
+		return code, body
 	}
 	code, body := get("/", "")
 	assert.Equal(t, http.StatusOK, code)
 	assert.Equal(t, "hi\n", body)
 	code, _ = get("/admin/config", "wrong")
 	assert.Equal(t, http.StatusUnauthorized, code)
+	code, _ = getAs("/admin/config", "t0ken")
+	assert.Equal(t, http.StatusUnauthorized, code, "the token is a bearer credential")
 
 	write("greeting: hello again\nadmin_token: t0ken\nlog:\n  level: error\nhttp:\n  addr: :9090\n")
 	res, err := r.Reload(t.Context())
@@ -83,12 +89,20 @@ func TestService(t *testing.T) {
 	assert.Equal(t, http.StatusOK, code)
 	assert.Contains(t, body, `"pending_restart"`)
 	assert.NotContains(t, body, "t0ken")
+	code, body = get("/metrics", "")
+	assert.Equal(t, http.StatusOK, code, "metrics need no admin token")
+	assert.Contains(t, body, "\nconfig_generation 2\n")
+	assert.Contains(t, body, "\nconfig_pending_restart_keys 1\n")
+	assert.Contains(t, body, "\nconfig_reload_failures_total 0\n")
 
 	write("greeting: \"  \"\nadmin_token: t0ken\n")
 	_, err = r.Reload(t.Context())
 	require.ErrorIs(t, err, config.ErrValidation, "Validate refuses a blank greeting")
 	_, body = get("/", "")
 	assert.Equal(t, "hello again\n", body)
+	_, body = get("/metrics", "")
+	assert.Contains(t, body, "\nconfig_reload_failures_total 1\n", "a refused reload counts")
+	assert.Contains(t, body, "\nconfig_generation 2\n", "and publishes nothing")
 }
 
 // The environment alone configures a command, and Validate judges the

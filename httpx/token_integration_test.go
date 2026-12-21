@@ -58,14 +58,18 @@ func TestTokenClientCacheAndRedirects(t *testing.T) {
 		}
 	}
 	for range 2 {
-		resp, err := client.Get(server.URL + "/items")
-		if err != nil {
-			t.Fatal(err)
+		req, requestErr := http.NewRequestWithContext(t.Context(), http.MethodGet, server.URL+"/items", nil)
+		if requestErr != nil {
+			t.Fatal(requestErr)
 		}
-		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil || resp.StatusCode != 200 || string(body) != "accepted" {
-			t.Fatal(resp.StatusCode, string(body), err)
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			t.Fatal(doErr)
+		}
+		body, readErr := io.ReadAll(resp.Body)
+		closeErr := resp.Body.Close()
+		if readErr != nil || closeErr != nil || resp.StatusCode != http.StatusOK || string(body) != "accepted" {
+			t.Fatal(resp.StatusCode, string(body), readErr, closeErr)
 		}
 	}
 	unexpected := calls.Load() != 2 || refreshes.Load() != 1 || store.Len() != 1

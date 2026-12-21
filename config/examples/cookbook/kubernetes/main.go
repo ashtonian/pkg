@@ -41,6 +41,12 @@ type AppConfig struct {
 	DB       DBConfig `koanf:"db"`
 }
 
+// BootConfig names the volumes' mount paths, from the BOOT_* variables.
+type BootConfig struct {
+	ConfigDir string `koanf:"config_dir" default:"/etc/app/config"`
+	SecretDir string `koanf:"secret_dir" default:"/etc/app/secrets"`
+}
+
 // secretVolume reads every key of a mounted Secret as a key of the config:
 // the Secret key db.password sets db.password.
 func secretVolume(dir string) *k8smount.K8SMount {
@@ -54,13 +60,15 @@ func secretVolume(dir string) *k8smount.K8SMount {
 }
 
 // newReloader layers the Secret over config.yaml from the ConfigMap volume
-// and the environment, and watches config.yaml.
-func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMount) (*config.Reloader[AppConfig], error) {
+// and the environment, and watches config.yaml. A refused update is logged
+// through logger, in the program's own stream.
+func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMount, logger *slog.Logger) (*config.Reloader[AppConfig], error) {
 	reloader, err := config.NewReloader[AppConfig](ctx,
 		[]config.Option{
 			config.WithRequiredFile(filepath.Join(configDir, "config.yaml")),
 			config.WithEnvPrefix("APP"),
 			config.WithOverrideProvider(secrets, nil),
+			config.WithLogger(logger),
 		},
 		config.WithFileWatch(0),
 	)
@@ -94,8 +102,12 @@ func main() {
 }
 
 func run(ctx context.Context, logger *slog.Logger) error {
-	secrets := secretVolume("/etc/app/secrets")
-	reloader, err := newReloader(ctx, "/etc/app/config", secrets)
+	boot, err := config.Load[BootConfig](ctx, config.WithEnvPrefix("BOOT"), config.WithLogger(logger)) // BOOT_CONFIG_DIR, BOOT_SECRET_DIR
+	if err != nil {
+		return err
+	}
+	secrets := secretVolume(boot.SecretDir)
+	reloader, err := newReloader(ctx, boot.ConfigDir, secrets, logger)
 	if err != nil {
 		return err
 	}

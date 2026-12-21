@@ -167,9 +167,11 @@ func UntaggedName(name func(goName string) string) TagOption {
 
 // PromoteEmbedded exposes the fields of an embedded struct, or pointer to one,
 // that has no explicit tag name, as encoding/json does. A promoted name that
-// collides with another fails compilation.
-// An embedded field with an explicit tag name, or of a leaf type, stays one field.
-// [WithJSONFields] refuses it as already applied.
+// collides with another fails compilation unless [ResolveByDepth] settles it.
+// An embedded field with an explicit tag name, or of a leaf type, is not
+// promoted: it is one field, named by its tag or by [UntaggedName], and is
+// excluded without either. time.Time is a leaf only under a leaf rule such
+// as [WithAtomicImplementers]. [WithJSONFields] refuses it as already applied.
 func PromoteEmbedded() TagOption {
 	promoteEmbedded := func(n *tagNaming) error {
 		if n.json {
@@ -208,10 +210,10 @@ func KeepHidden() TagOption {
 }
 
 // ValidName checks each name a tag gives a selected field; an error fails
-// compilation with ErrSchema and wraps the error. Use it to refuse names
-// another reader of the tag would refuse, or that the library cannot use,
-// such as a name holding a path separator. Names from [UntaggedName] are not
-// checked.
+// compilation with ErrSchema, wrapped after the Go field's name, as in
+// "field ID: <the error>". Use it to refuse names another reader of the tag
+// would refuse, or that the library cannot use, such as a name holding a
+// path separator. Names from [UntaggedName] are not checked.
 func ValidName(valid func(name string) error) TagOption {
 	validName := func(n *tagNaming) error {
 		if valid == nil {
@@ -225,7 +227,10 @@ func ValidName(valid func(name string) error) TagOption {
 
 // NestedFields lets paths and walks descend into selected struct, map and
 // collection fields, so ResolveText("server.port") works with tag names.
-// By default each selected field is a whole value.
+// Without it, under [WithTaggedFields] and [WithJSONFields] alike, each
+// selected field is a leaf: read or replaced whole, with its own fields
+// neither listed by [Shape.Fields], matched by [Shape.Match], walked nor
+// reached by a path, which returns ErrPath.
 func NestedFields() TagOption {
 	nestedFields := func(n *tagNaming) error { n.nested = true; return nil }
 	return nestedFields
@@ -235,10 +240,10 @@ func NestedFields() TagOption {
 // json:"id". By default it selects exported fields whose tag names them
 // explicitly; missing and empty names, "-" and private fields are excluded,
 // whitespace in names is preserved, comma options are ignored, each selected
-// field is a whole value and embedded fields are not promoted. Options relax
-// those defaults. Duplicate names fail compilation. The name is the text
-// before the first comma; for the members encoding/json writes, use
-// [WithJSONFields], which reads names by encoding/json's grammar.
+// field is a leaf ([NestedFields]) and embedded fields are not promoted.
+// Options relax those defaults. Duplicate names fail compilation. The name
+// is the text before the first comma; for the members encoding/json writes,
+// use [WithJSONFields], which reads names by encoding/json's grammar.
 //
 // This replaces any field resolver; the last WithTaggedFields, WithJSONFields
 // or [WithFieldResolver] option applies. Use WithFieldResolver for aliases,
@@ -266,6 +271,11 @@ func WithTaggedFields(key string, options ...TagOption) Option {
 //     remains fails compilation, naming both fields; add [DropTies] to drop
 //     every tied field as encoding/json does.
 //
+// Each named field is a leaf, as under WithTaggedFields: a nested struct's
+// own fields are not listed by [Shape.Fields], matched by [Shape.Match] or
+// walked, and a path into it returns ErrPath. Add [NestedFields] to descend
+// into nested objects, as a decoder or a document validator does.
+//
 // An unexported embedded struct a tag names is a field, as encoding/json
 // writes it as a member, unless its type, or a pointer to it, has a method
 // encoding/json would call on it (MarshalJSON, UnmarshalJSON, AppendText,
@@ -280,7 +290,7 @@ func WithTaggedFields(key string, options ...TagOption) Option {
 // A type with its own MarshalJSON or MarshalText method, including one
 // promoted from an embedded field, is written by that method; this option
 // still describes its fields. Add [WithAtomicImplementers] with json.Marshaler
-// and encoding.TextMarshaler to treat such types as single values. Leaf rules
+// and encoding.TextMarshaler to treat such types as leaves. Leaf rules
 // decide where paths and walks stop, never which members exist: an embedded
 // struct of a leaf type still contributes its fields, and one a tag names is
 // still a member, as encoding/json, which writes an embedded struct by its
@@ -358,6 +368,8 @@ func (n *tagNaming) rule(sf reflect.StructField, atomic func(reflect.Type) bool)
 	if explicit && n.valid != nil && (sf.IsExported() || privateEmbed) {
 		err := n.valid(name)
 		if err != nil {
+			// The callback sees only the name; say which field carried it.
+			err = fmt.Errorf("field %s: %w", sf.Name, err)
 			return FieldRule{}, err
 		}
 	}

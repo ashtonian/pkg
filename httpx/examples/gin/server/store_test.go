@@ -16,7 +16,8 @@ func TestUserStoreSnapshotsAndStableETags(t *testing.T) {
 	}
 	for range 100 {
 		users, gotETag := store.List()
-		body, err := json.Marshal(users)
+		var body []byte
+		body, err = json.Marshal(users)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -49,7 +50,8 @@ func TestDeviceStoreSnapshotsAndStableETags(t *testing.T) {
 	}
 	for range 100 {
 		devices, gotETag := store.List()
-		body, err := json.Marshal(devices)
+		var body []byte
+		body, err = json.Marshal(devices)
 		if err != nil {
 			t.Fatal(err)
 		}

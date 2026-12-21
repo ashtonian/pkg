@@ -134,6 +134,9 @@ func TestDiagnose(t *testing.T) {
 		{ErrSecretProvider, KindSecretProvider},
 		{ErrPostLoad, KindPostLoad},
 		{ErrSchema, KindSchema},
+		{ErrKey, KindKey},
+		{ErrOption, KindOption},
+		{ErrReloadInProgress, KindUnknown},
 		{errors.New("other"), KindUnknown},
 	}
 	for _, tt := range tests {

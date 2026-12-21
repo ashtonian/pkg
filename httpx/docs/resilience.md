@@ -8,11 +8,11 @@ Wrap your transport to add retries to an ordinary `http.Client`:
 
 ```go
 transport, err := httpx.NewRetryTransport(http.DefaultTransport,
-    httpx.WithMaxAttempts(3),
-    httpx.WithBackoff(100*time.Millisecond, 2*time.Second, 2),
+	httpx.WithMaxAttempts(3),
+	httpx.WithBackoff(100*time.Millisecond, 2*time.Second, 2),
 )
 if err != nil {
-    return err
+	return err
 }
 client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
 defer client.CloseIdleConnections()
@@ -20,8 +20,12 @@ defer client.CloseIdleConnections()
 
 `NewRetryTransport` defaults to three total attempts. The default statuses are
 429, 502, 503 and 504; transient network errors can also retry. Cancellation
-and caller deadlines stop retries. `WithRetryIf` replaces the failure
-predicate, but safe replay and body availability still apply.
+and caller deadlines stop retries. `WithRetryOn(codes...)` and
+`WithRetryIf(fn)` are alternatives that set the same predicate, so the last
+one given applies: `WithRetryOn` replaces the default statuses and keeps
+retrying transient network errors, and `WithRetryIf` replaces the whole
+predicate. Safe replay
+and body availability still apply to either.
 `ErrDestinationRefused` is never retried, including with a custom predicate.
 
 Automatic replay is allowed for GET, HEAD, OPTIONS, TRACE, QUERY, PUT and DELETE,

@@ -18,7 +18,7 @@ settings. It returns `([]Field, error)` in declaration order. For example:
 
 ```go
 type Settings struct {
-    Port int `koanf:"port" default:"8080" desc:"HTTP port"`
+	Port int `koanf:"port" default:"8080" desc:"HTTP port"`
 }
 fields, err := config.FieldsChecked[Settings]()
 ```
@@ -71,7 +71,11 @@ Field names and map keys with a credential word among their words — `APIKey`,
 types, including strings, bytes, maps, interfaces and text decoders. Numeric counters, booleans and
 durations do not redact from their names alone. `sensitive:"false"` exempts
 a text field such as `key_prefix` from name inference; it cannot override
-an enclosing sensitive tag or a `secret` tag.
+an enclosing sensitive tag or a `secret` tag, which still redact. A load
+refuses `sensitive:"false"` beside a `secret` tag with `ErrSchema`. Checked
+redaction refuses only a declaration that would print a value, a misspelt
+tag key such as `sensitve:"true"`: a `sensitive` value a load refuses,
+`sensitive:"yes"` or `sensitive:"false"` beside `secret`, still redacts.
 
 All redacted renderers also apply `RedactText` to text and byte values. It
 removes recognizable URL credentials, PEM blocks, credential key/value pairs,

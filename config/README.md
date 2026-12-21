@@ -81,58 +81,186 @@ db.max_conns  50          int
 db.password   [REDACTED]  string
 ```
 
-The program is [`examples/quickstart`](examples/quickstart/main.go). The package's `Example` functions also run as tests with their output checked.
+The program is [`examples/quickstart`](examples/quickstart/main.go). Every Go block below is cut from an example that runs as a test, with its output checked, and appears on [pkg.go.dev](https://pkg.go.dev/github.com/ashtonian/pkg/config#pkg-examples).
 
-## Build integrations from the config fields
+## Features
 
-`FieldsChecked[T]()` returns each setting's key, declared type, struct tags,
-redaction status, resolved reload class, environment-reference flag and field index. For `Port int` tagged `koanf:"port"
-default:"8080"`, the catalog contains key `port`, type `int` and the unchanged
-default tag. Reading metadata does not apply or decode that default.
+### Layer sources with explicit precedence
 
-Use `FieldFor[T](key)` for one key, `KeyOf(&cfg, &cfg.Port)` for one actual field,
-or `MatchFields(&cfg, reflectedTargets)` for a group of CLI destinations. The
-last returns fields in target order; an empty Path means no match. The
-[inspection guide](docs/inspection.md#fields-and-struct-tags) explains returned
-values, ownership and errors.
+Tag defaults, code defaults, `WithDefaults`, base providers, files, the environment and override providers — CLI flags among them, through kongprovider — merge key by key, each layer over the ones beneath it. Lists and maps from variables use a separator or JSON.
 
-`Usage[T]("APP")` supplies a safe catalog for documentation generators, and
-`PrintUsage` renders it as a table, JSON, Markdown or environment template.
-`UsageEntry.Bounds` shares JSON Schema’s constraint translation, including
-conditional `omitempty` rules and duration-bound annotations in exact
-nanoseconds. `ParseKey` reads the same grammar used by field
-lookup, diffs and appliers.
-`Tree` exports resolved values, including secrets; `TreeFunc` lets a support
-bundle apply its own per-leaf policy. See [inspection](docs/inspection.md).
+```go
+cfg, err := config.Load[AppConfig](context.Background(),
+	config.WithDefaults(map[string]any{"log_level": "warn"}),
+	config.WithFile(file),
+	config.WithEnvPrefix("APP"),
+	config.WithEnviron(func() []string {
+		environ := []string{"APP_REPLICAS=5", "APP_TAGS=web,api,grpc"}
+		return environ
+	}),
+	config.WithOverrideProvider(overrides{"debug": true}, nil),
+)
+```
+
+```txt
+region=us-east-1 log_level=warn replicas=5 tags=[web api grpc] debug=true
+```
+
+See [sources and precedence](docs/sources.md), including [layered prefixes](docs/sources.md#layered-prefixes) for services that share one environment.
+
+### Refuse what no field reads
+
+A key no field reads fails the load, naming the key it most likely misspells. A `WithUnknownKeys` handler gets those keys and the variables under the prefix that name no key, and can warn instead, or accept what it expects:
+
+```go
+warnUnknown := config.WithUnknownKeys(func(ctx context.Context, unknown *config.UnknownKeysError) error {
+	logger.WarnContext(ctx, "config input no field reads", slog.Any("error", unknown))
+	return nil
+})
+```
+
+```txt
+keys no field of main.AppConfig decodes: server.prot (did you mean server.port?)
+```
+
+Former names stay readable through an `alias` tag, with a warning to rename them. See [decoding and unknown keys](docs/schema.md#decoding-and-unknown-keys).
+
+### Validate with tags and code
+
+`validate` tags run on every load and reload, and errors name config keys, never values. A `Validate` method states what a tag cannot:
+
+```go
+func (c *ServerConfig) Validate() error {
+	if c.TLS.Enabled && c.TLS.CertFile == "" {
+		err := errors.New("tls.cert_file is required when tls.enabled is set")
+		return err
+	}
+	return nil
+}
+```
+
+See [validation](docs/schema.md#validation) and [post-load hooks](docs/schema.md#post-load-hooks).
+
+### Resolve secrets from your store
+
+A `secret` tag says where a field's value lives; `SecretsFrom` turns one fetch function into the populator, reading `ref#field` members of a JSON secret, once per ref per load:
+
+```go
+fetch := func(_ context.Context, ref string) (string, error) {
+	value, ok := store[ref]
+	if !ok {
+		err := fmt.Errorf("%w: %s", config.ErrSecretNotFound, ref)
+		return "", err
+	}
+	return value, nil
+}
+ctx := context.Background()
+cfg, err := config.Load[AppConfig](ctx, config.WithSecretPopulator(config.SecretsFrom(fetch)))
+```
+
+Diagnostic output withholds secret fields. See [secrets](docs/secrets.md).
+
+### Reload safely, and push changes live
+
+A reloader publishes a new config only after the whole pipeline passes, on a file change (Kubernetes volume swaps included), a poll, a signal or a call. An applier pushes the keys it owns into the running process:
+
+```go
+config.WithApplier(config.Applier[AppConfig]{
+	Name:     "logging",
+	Prefixes: []string{"log.level"},
+	Apply: func(_ context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
+		err := logLevel.UnmarshalText([]byte(ev.Desired.Log.Level))
+		return config.ApplyResult{}, err
+	},
+}),
+```
+
+Keys no applier takes are reported as waiting for a restart. See [hot reload](docs/reloading.md).
+
+### See where each value came from
+
+```go
+snap, err := config.LoadSnapshot[AppConfig](context.Background(),
+	config.WithEnvPrefix("APP"),
+	config.WithEnviron(func() []string {
+		environ := []string{"APP_PORT=9000", "APP_DB_PASSWORD=s3cret"}
+		return environ
+	}),
+	config.WithPostLoad(func(_ context.Context, c *AppConfig) error {
+		c.LogLevel = strings.ToUpper(c.LogLevel)
+		return nil
+	}),
+)
+```
+
+```go
+err = config.PrintExplain(snap, config.WithWriter(os.Stdout))
+```
+
+```txt
+KEY          VALUE       SOURCE
+---------------------------------------------------
+port         9000        environment APP_PORT
+log_level    INFO        tag_default → post_load 0
+db.host      localhost   tag_default
+db.password  [REDACTED]  environment APP_DB_PASSWORD
+```
+
+`PrintRedacted`, `Diff`, `PrintUsage`, `PrintTemplate` and `JSONSchema` describe the same struct. See [inspection and output](docs/inspection.md).
+
+### Check stored settings before writing them
+
+A settings API checks a batch of edits over the live config, with the whole pipeline, before it stores them:
+
+```go
+candidate, err := config.DecodeEdits(ctx, baseline, map[string]any{
+	"limits.min": 12,
+	"limits.max": 20,
+})
+```
+
+`CanonicalKey` spells each key one way for storage, and `WithOverrideEntries` loads the stored rows. See [validating stored entries](docs/sources.md#validating-stored-entries).
+
+### Describe settings to other tools
+
+```go
+type Settings struct {
+	Port int `koanf:"port" default:"8080" desc:"HTTP port"`
+}
+fields, err := config.FieldsChecked[Settings]()
+```
+
+`FieldsChecked` gives each setting's key, type, tags, redaction and reload class without loading; `FieldFor`, `KeyOf` and `MatchFields` find one. [kongprovider](kongprovider/README.md) builds Kong flags and help from them. See [fields and struct tags](docs/inspection.md#fields-and-struct-tags).
+
+## API
+
+| Job | Entry points |
+|---|---|
+| Load | `Load`, `LoadSnapshot` (with provenance), `Decode` (a map in hand) |
+| Reload and apply | `NewReloader`, `NewReloaderFunc`, `Applier`; a `Reloader`'s `Config`, `Snapshot`, `Reload`, `Arm`, `Run`, `SourceChanged`, `Stop` |
+| Print and generate | `PrintRedacted`, `PrintUsage`, `PrintEnv`, `PrintTemplate`, `PrintExplain`, `JSONSchema`, `Diff`, `RedactText` |
+| Keys and stored settings | `CheckKey`, `DecodeKey`, `DecodeEdits`, `CanonicalKey`, `ParseKey`, `KeyOf`, `NewMapProvider` |
+| Describe fields | `FieldsChecked`, `FieldFor`, `MatchFields`, `Usage`, `Tree`, `TreeFunc`, `RedactedMapChecked` |
+| Errors | One category sentinel per error (`ErrValidation`, `ErrSource`, …); `Diagnose` turns an error into a `Problem` for a status endpoint |
+
+Interfaces a config type or provider implements — `Validatable`, `Defaulter`, `ForeignTagDeclarer`, `ContextProvider`, `OriginProvider` — and the values a caller reads back are in [types you will read](docs/reference.md#types-you-will-read).
 
 ## Configuration
 
-The [tag table](docs/schema.md) defines the schema, and the
-[options table](docs/reference.md#options) lists every load, reload and print
-option with its default. A load, every generator and checked redaction
-refuse a tag key that misspells one of config's (`defualt`, `envRef`); a
-struct lists another library's keys that sit that close from a
-`ForeignTagKeys` method. Environment loading requires `WithEnvPrefix`, or
-`WithEnvPrefixes` for a shared layer beneath a service's own prefix
-(`APP_WORKER_DB_HOST`, then `APP_DB_HOST`).
-`envref:"true"` declares variable names read by the application;
-`WithKnownVariables` and `WithVariableFilter` claim names read elsewhere, and
-`WithVariablesOf` every name another service's config type reads.
-`WithReloadTags` opts into inherited `reload` classes, while
-`WithReloadTagChecks` also checks applier coverage before loading.
-`Defaulter.SetDefaults` sets code defaults for loading, usage, schema,
-templates and key checks. `CheckKey` validates a stored entry without
-reading sources; `DecodeKey` also returns the typed config;
-`CanonicalKey` spells a key the one way the package prints it, and
-`Key.Within` finds the keys a write replaces; `DecodeEdits` validates a
-batch of edits together over an explicit baseline; and `WithBaseEntries`
-and `WithOverrideEntries` load stored entries keyed as those calls take
-them. Source-level `WithInvalidEntries` can withhold bad stored rows,
-judged against the final configuration every source makes, while
-preserving lower sources and unknown-key diagnostics, and
-`WithUnknownEntries` lets one source keep rows for removed fields, which
-go to its own report while every other source stays strict. See
-[sources](docs/sources.md).
+| Concern | Options and tags | Guide |
+|---|---|---|
+| Keys, defaults, rules, help, secrecy | Tags: `koanf`, `default`, `validate`, `desc`, `example`, `secret`, `sensitive`, `env`, `alias`, `sep`, `format`, `reload`, `envref` | [Schema](docs/schema.md) |
+| Files | `WithFile`, `WithFiles`, `WithRequiredFile`, `WithFileParser` (YAML and JSON built in) | [Sources](docs/sources.md) |
+| Environment | `WithEnvPrefix`, `WithEnvPrefixes`, `WithEnviron`; claim names read elsewhere with `WithVariablesOf`, `WithKnownVariables`, `WithVariableFilter` | [Environment variables](docs/sources.md#environment-variables) |
+| Other sources | `WithDefaults`, `WithBaseProvider`, `WithOverrideProvider`, `WithBaseEntries`, `WithOverrideEntries`; per source `WithInvalidEntries`, `WithUnknownEntries` | [Any koanf provider](docs/sources.md#any-koanf-provider) |
+| Unknown keys | Strict by default; `WithUnknownKeys`, `WithAllowUnknownKeys`; claim a sibling's keys in a shared file with `WithKeysOf` | [Unknown keys](docs/schema.md#decoding-and-unknown-keys) |
+| Secrets and hooks | `WithSecretPopulator`, `SecretsFrom`, `WithPostLoad`, `WithDecodeHook` | [Secrets](docs/secrets.md) |
+| Validation | `validate` tags and `Validate()`; `WithValidator`, `WithSkipValidation` | [Validation](docs/schema.md#validation) |
+| Reload triggers | `WithFileWatch` (500ms debounce at 0), `WithWatchedFiles`, `WithPollInterval`, `WithSignalReload` | [Hot reload](docs/reloading.md) |
+| Applying changes | `WithApplier`, `WithReloadTags`, `WithReloadTagChecks`, `WithOnReloadSuccess`, `WithOnReloadError` | [Applying changes](docs/reloading.md#applying-changes) |
+| Logging | `WithLogger` (default `slog.Default()`) | [Observability](docs/reference.md#observability) |
+
+Every option with its default is in the [options reference](docs/reference.md#options). A load, every generator and checked redaction refuse a tag key that misspells one of config's (`defualt`, `envRef`); a type lists another library's keys with a `ForeignTagKeys` method.
 
 ## Build and test
 
@@ -142,10 +270,12 @@ builds; `make ci` also checks the examples and cookbook. The quick start runs
 with `cd config/examples/quickstart && APP_DB_PASSWORD=test go run .`.
 See the [contributor workflow](../CONTRIBUTING.md).
 
-## Operations and security
+## Operations
 
-The [operations guide](docs/reference.md#observability) lists log events,
-error categories and metric examples. Failed loads keep the previous
+The [observability reference](docs/reference.md#observability) lists every log
+event with what to do about it, and a Prometheus example. Alert on
+`config reload failed` and a rising failure count, and on the file-watch
+errors, which mean a file change may not reload. Failed loads keep the previous
 snapshot; failed appliers leave the desired config published and report what
 still needs applying. `Snapshot.UnknownKeys` records only the input accepted
 by that published generation, and `Snapshot.Shadowed` every input a
@@ -159,6 +289,8 @@ once per Go type and kept for the life of the process, never with a
 configuration value in it. It grows with the config types a program loads,
 inspects or prints, which is a fixed set unless the program builds types at
 run time with `reflect.StructOf`.
+
+## Security
 
 Diagnostic printers, diffs and usage metadata withhold sensitive values.
 Field names and map keys with a credential word among their words (`APIKey`,
@@ -195,7 +327,7 @@ metrics-library dependency.
 | `render.go`, `print.go`, `usage.go`, `jsonschema.go`, `constraints.go`, `redact.go` | Trees, diagnostic output and documentation metadata |
 | `errors.go`, `provenance.go` | Error categories and value origins |
 | `shadow.go` | Shadowed inputs: what a higher-precedence source outranks, and which edits a reload could not apply |
-| `internal/deepcopy` | The deep copy config takes of defaults, provider data, stage snapshots and published configs. kongprovider adopts it once it requires the first config release that ships it; from then on its exported API is a cross-module contract that must stay source-compatible |
+| `internal/deepcopy` | The deep copy config takes of defaults, provider data, stage snapshots and published configs; kongprovider uses it too |
 
 ## Documentation
 

@@ -66,6 +66,29 @@ hedging delay. Origin-specific authentication bindings still accumulate.
 should remove the first call or explicitly reset its settings. An empty
 `WithRetry()`, for example, preserves earlier retry options.
 
+### Preset chains
+
+Each preset is a `Chain` in `NewClient`'s order, innermost layer first; an
+option not listed keeps its default. `Append` adds layers outside a preset and
+`Prepend` inside it; both return a new chain.
+
+- `DefaultChain()`: compression; a circuit breaker with its defaults (opens
+  after 5 consecutive failures, for 30 s); retry with 3 attempts. The breaker
+  sits inside retry, so it counts every attempt.
+- `ResilientChain()`: compression; a circuit breaker that opens after 3
+  consecutive failures, for 1 minute; a limiter of 50 in-flight requests;
+  retry with 5 attempts and 100 ms to 30 s backoff, doubling; a cache on a
+  default `MemoryCache` with `WithStaleIfError(10 * time.Minute)`. Every
+  attempt passes the breaker and holds a limiter slot, and the cache answers,
+  stale if need be, while the breaker is open. Build it with a `Lifecycle` to
+  stop the cache's background revalidations.
+- `APIClientChain()`: compression; retry with 3 attempts; a cache on a default
+  `MemoryCache`. Retry sits inside the cache, so a hit is never retried and a
+  miss is. Build it with a `Lifecycle` as well.
+
+None of them is `NewStandard`, which adds no breaker or cache and sets a
+30-second client timeout.
+
 ### Base transport
 
 | Option | Type | Default | Description |
@@ -86,7 +109,10 @@ should remove the first call or explicitly reset its settings. An empty
 | `WithWriteBufferSize(n)` / `WithReadBufferSize(n)` | `int` | 0 (4 KiB) | Connection buffer sizes |
 
 The base transport honors `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY` unless
-`WithEgressPolicy` disables proxies. It leaves decoding to `CompressionTransport`.
+`WithEgressPolicy` disables proxies. Like `http.DefaultTransport`, it asks for
+and decodes gzip when a request names no `Accept-Encoding`; with
+`WithCompression`, `CompressionTransport` names one on every request and owns
+negotiation.
 `BaseOption` is opaque: use named options or `WithTransportSettings`, including
 for arbitrary standard-library fields. `WithDialer` copies the dialer at
 construction and composes its resolver/control hook with the egress policy
@@ -96,7 +122,7 @@ regardless of option order. See [egress policy](egress.md).
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `WithEncodings(names...)` | `...string` | `WithCompressor` encodings in option order, then registered members of `br`, `gzip`, `deflate`, in that order | Advertised encoding list in this order, without quality weights; the last one wins. Selects advertisement only, never an implementation. Each name needs a registered compressor or one this transport was given; an unavailable, empty or repeated name is rejected |
+| `WithEncodings(names...)` | `...string` | `WithCompressor` encodings in option order, then registered members of `br`, `gzip`, `deflate`, in that order | Advertised encoding list in this order, without quality weights; the last one wins; an empty list sends `identity`. Selects advertisement only, never an implementation. Each name needs a registered compressor or one this transport was given; an unavailable, empty or repeated name is rejected |
 | `WithGzipLevel(level)` | `int` | `gzip.DefaultCompression` | Level for `Compress`, within [-2, 9]; this transport's gzip implementation |
 | `WithDeflateLevel(level)` | `int` | `flate.DefaultCompression` | Level for `deflate` (zlib), within [-2, 9]; this transport's deflate implementation |
 | `WithBrotliLevel(level)` | `int` | brotli default | Within [0, 11]; requires the `compress/brotli` module; this transport's brotli implementation |
@@ -142,8 +168,8 @@ the affected coordination stripe. See [storage failures](caching.md#storage-fail
 | `WithMaxAttempts(n)` | `int` | 3 | Attempts including the first |
 | `WithBackoff(initial, max, mult)` | `time.Duration`, `time.Duration`, `float64` | 100 ms, 10 s, 2.0 | Exponential backoff; `max` also bounds `Retry-After` |
 | `WithJitter(j)` | `float64` | 0.1 | Fractional variation above/below exponential backoff, within [0, 1], capped by max wait; not applied to `Retry-After` |
-| `WithRetryOn(codes...)` | `...int` | 429, 502, 503, 504 | Statuses that retry; replaces the default set |
-| `WithRetryIf(fn)` | `func(*http.Response, error) bool` | the status set, plus connection reset / refused / aborted, broken pipe, EOF and network timeouts | Full retry predicate |
+| `WithRetryOn(codes...)` | `...int` | 429, 502, 503, 504 | Statuses that retry, replacing the default set; transient network errors still retry. An alternative to `WithRetryIf`: the last of the two applies |
+| `WithRetryIf(fn)` | `func(*http.Response, error) bool` | the status set, plus connection reset / refused / aborted, broken pipe, EOF and network timeouts | Full retry predicate. An alternative to `WithRetryOn`: the last of the two applies |
 | `WithRetryNonIdempotent()` | — | off | Also replay POST / PATCH without `Idempotency-Key` |
 | `WithMaxReplayBytes(n)` | `int64` | `DefaultMaxReplayBytes` (1 MiB) | Most of a body without `GetBody` recorded, as the first attempt sends it, for replay; a larger body is sent once |
 | `WithRetryHook(h)` | `MetricsHook` | the `WithMetrics` hook, else none | Receives `OnRetry` (and `OnRetryCause`) |
@@ -185,7 +211,7 @@ The first response wins and keeps its context until its body is done; the other 
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `maxConcurrent` (argument) | `int` | — (required, >= 1) | In-flight requests across the client |
+| `maxConcurrent` (argument) | `int` | — (required, >= 1) | In-flight requests through this transport instance; clients sharing it share its slots |
 | `WithAcquireTimeout(d)` | `time.Duration` | 0 (wait for the request context) | Fail with `ErrLimiterTimeout` after `d` without a slot |
 | `WithOnBlocked(fn)` | `func()` | nil | Called when a request has to wait |
 
@@ -244,7 +270,7 @@ waiter leaves. See [authentication](authentication.md) for replay and ownership.
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `WithMetrics(hook)` | `MetricsHook` | off | Request and response events; also the retry and cache events unless `WithRetryHook` / `WithCacheHook` set theirs |
-| `NewLatencyHook(window)` | `int` | `DefaultLatencyWindow` (1024) suggested | Running count / sum / avg / min / max plus the last `window` samples (`Recent()`) |
+| `NewLatencyHook(window)` | `int` | a zero `LatencyHook` keeps `DefaultLatencyWindow` (1024) | Running count / sum / avg / min / max plus the last `window` samples (`Recent()`) |
 | `NewMultiHook(hooks...)` | `...MetricsHook` | — | Fans every event out, including `OnRetryCause`; nil hooks are skipped |
 | `WithLogging(hook, opts...)` | `LoggingHook` | off | Detached, allowlisted request / response snapshots — no body, redirect response or TLS state — with sensitive headers, credential query parameters, URL userinfo and fragments redacted, in the request URL and in `Referer` / `Location` / `Content-Location`; `LogResponse` receives detached error text with request URLs, `url.Error` URLs and HTTP(S) URLs redacted (the caller receives the original). Other layers' hooks (`MetricsHook`, `RetryHook`, the cache hook) get the live request: do not log from them |
 | `WithSensitiveHeaders(names...)` | `...string` | `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `X-Auth-Token`, `X-Access-Token`, `X-Refresh-Token`, `X-Csrf-Token`, `X-Amz-Security-Token` | Headers redacted to `Redacted`, in addition to the defaults |
@@ -262,7 +288,7 @@ With the `Chain` API, pass `WithRetryHook` / `WithCacheHook` explicitly: only `N
 | `WithProblemMediaTypes(types...)` | `...string` | `application/problem+json` always accepted | Additional exact JSON media types for problem decoding; no wildcards or parameters; does not itself enable typed problem errors. A `+json` type is a problem type; an `application/json` document is a problem only when its `type` is an absolute URI or its `title` is a string beside an integer HTTP `status`, else `ErrNotProblem` with the body replayable |
 | `WithResponseCodecs(codecs...)` | `...Codec` | every registered codec | The codecs a typed request helper advertises in its automatic `Accept`, in this order, and may decode a success with; other media types return `ErrNoCodec`. Repeated options add; empty, nil or duplicate media types are `ErrInvalidConfig`. `DecodeResponse` and `DecodeProblem` ignore it |
 
-By default, typed request helpers decode only 2xx representations; non-2xx responses, HEAD, 204 and 205 return zero `T`, the live response and a nil error. `DecodeResponse` instead decodes the supplied body with the supplied codec regardless of status or content type; the caller chooses when to call it. A larger body returns `ErrResponseTooLarge` and the response still reads the whole body (close it). After decoding, `resp.Body` holds the bytes read; after a body read error the helper returns the response with that error, and `resp.Body` replays the bytes received before failing the same way. `T` decodes through a `*T`, as `DecodeResponse(resp, codec, &v)` does: JSON `null` leaves a pointer `T` nil, and the protobuf codec allocates the message for `Do[*pb.Msg]`. Response media types match case-insensitively, ignoring parameters. The automatic `Accept` is set on a copy of the request, never on the caller's. `Post` / `Put` / `Patch` encode a non-`io.Reader` body as JSON.
+By default, typed request helpers decode only 2xx representations; non-2xx responses, HEAD, 204 and 205 return zero `T`, the live response and a nil error. `DecodeResponse` instead decodes the supplied body with the supplied codec regardless of status or content type; the caller chooses when to call it. A larger body returns `ErrResponseTooLarge` and the response still reads the whole body (close it). After decoding, `resp.Body` holds the bytes read; after a body read error the helper returns the response with that error, and `resp.Body` replays the bytes received before failing the same way. `T` decodes through a `*T`, as `DecodeResponse(resp, codec, &v)` does: JSON `null` leaves a pointer `T` nil, and the protobuf codec allocates the message for `Do[*pb.Msg]`. Response media types match case-insensitively, ignoring parameters. The automatic `Accept` is set on a copy of the request, never on the caller's. `Post` / `Put` / `Patch` encode an ordinary value as JSON, send a `NewBody(contentType, reader)` body as is with that `Content-Type`, and send any other `io.Reader` as is without one.
 
 `DecodeProblem` accepts selected problem media types regardless of status and
 uses the same bounded body read. `Problem` contains the five RFC 9457 members
@@ -303,6 +329,7 @@ httpx defines sentinels, not E-codes; match them with `errors.Is`.
 | `ErrCacheDisabled` | cache observer after uncertain storage mutation | Repair and purge/switch the durable namespace before replacing the transport |
 | `ErrNotProblem` | `DecodeProblem` | Inspect the body using the API's own error format: untouched for an unselected media type, replaying the bytes read for an `application/json` document that is no problem |
 | `ErrProblemExtensionNotFound` | `Problem.Extension` | Handle an absent optional member |
+| `ErrInvalidAcceptQuery` | `ParseAcceptQuery` | The server's `Accept-Query` field is malformed; fall back to the query formats its documentation names |
 
 None of these sentinels is retried by the default retry predicate. A later
 application request may succeed after a circuit or local budget recovers;
@@ -328,14 +355,39 @@ that is separate from retrying the current call.
 - `MethodQuery`, `Query[T]`, `CheckQueryRedirect` — [HTTP QUERY and redirect behavior](requests.md#http-query)
 - `ParseAcceptQuery(h) ([]QueryMediaRange, error)` — supported query formats or `ErrInvalidAcceptQuery`
 - `Get[T]`, `Post[T]`, `Put[T]`, `Patch[T]`, `Do[T]` — request and decode; `Delete` — request only
+- `NewBody(contentType, reader) Body` — a `Post` / `Put` / `Patch` body sent unencoded with its `Content-Type`
 - `DecodeResponse(resp, codec, v, opts...) error`, `EncodeRequest(req, codec, v) error` — sets `Body`, `GetBody` and `ContentLength` together and closes the body it replaces
 - `DecodeProblem(resp, opts...) (*Problem, error)` — bounded problem-details decoding with raw extensions; `(*Problem).Extension(name, v) error` — typed extension access
 - `DrainAndClose(ctx, body, maxDrainBytes) CleanupResult` — bounded remaining-body cleanup and separate drain/close observations
 - `WithReplaySafe(ctx) context.Context` — declares the requests made with the context safe for `RetryTransport` to replay whatever their method (see [retry](#retry))
 - `ParseOrigin(url) (Origin, error)`, `OriginOf(*url.URL) Origin`
 - `TransportStack(client) []http.RoundTripper` — the layers, outer to inner
-- `RegisterCodec`, `GetCodec`, `HasCodec`, `RegisteredCodecs` — keyed by media type, case-insensitive, parameters ignored; `RegisterCompressor`, `GetCompressor`, `HasCompressor`, `RegisteredEncodings`
+- `RegisterCodec`, `GetCodec`, `HasCodec`, `RegisteredCodecs` — keyed by media type, case-insensitive, parameters ignored; `RegisterCompressor`, `GetCompressor`, `HasCompressor`, `RegisteredEncodings` — keyed by content coding, case-insensitive, listed lowercase; an empty encoding or nil factory panics
 - `NewBufferPool(size) (*BufferPool, error)`, `DefaultBufferPool() *BufferPool`
+
+### Chain layers
+
+- `WithCompressionT`, `WithCircuitBreakerT`, `WithLimiterT`, `WithRateLimitT`, `WithRetryT`, `WithHedgingT`, `WithCacheT`, `WithTokenAuthT`, `WithAuthT`, `WithMetricsT`, `WithLoggingT` — one `TransportFunc` per layer, taking that layer's arguments and options
+- `Chain.Append(fns...)` adds layers outside a chain and `Chain.Prepend(fns...)` inside it; each returns a new chain
+
+### Runtime state
+
+- `CircuitTransport.State(origin) State` — `StateClosed`, `StateOpen` or `StateHalfOpen`, printed by `State.String`; `CircuitTransport.Reset(origin)` closes one origin's circuit
+- `LimiterTransport.Available()`, `InFlight()`, `Capacity()` — its slots, for a gauge
+- `MemoryCache.Len()`, `Bytes()` — entries and bytes held
+- `LatencyHook.Count()`, `Sum()`, `Avg()`, `Min()`, `Max()`, `Recent()`, `Reset()`; `CountingHook` exposes atomic counters as fields
+- `Origin.IsZero()`, `Origin.String()`
+- `BufferPool.Get()`, `Put(buf)`, `Size()`
+- `Problem` marshals and unmarshals with its extensions as top-level members
+
+### Constants
+
+- Content codings: `EncodingGzip`, `EncodingDeflate`, `EncodingBrotli`, `EncodingZstd`, `EncodingIdentity`
+- Media types: `ContentTypeJSON`, `ContentTypeXML`, `ContentTypeMsgpack`, `ContentTypeProtobuf`, `ContentTypeFormURL`, `ContentTypeOctetStream`, `ContentTypeProblemJSON`
+- `IdempotencyKeyHeader` — the header that makes a POST or PATCH replayable
+- `CacheRead`, `CacheWrite`, `CacheDelete` — the `CacheOperation` a `CacheError` reports
+- `RetryCauseStatus`, `RetryCauseNetwork`, `RetryCauseTimeout`, `RetryCauseUnknown` — the causes a `RetryCauseHook` receives
+- Defaults the tables above cite: `DefaultTimeout`, `DefaultMaxResponseBytes`, `DefaultMaxReplayBytes`, `DefaultFailureThreshold`, `DefaultSuccessThreshold`, `DefaultOpenTimeout`, `DefaultMaxOrigins`, `DefaultMaxCacheBodyBytes`, `DefaultMaxRetention`, `DefaultRevalidateTimeout`, `DefaultMaxConcurrentRevalidates`, `DefaultMemoryCacheMaxEntries`, `DefaultMemoryCacheMaxBytes`, `DefaultLatencyWindow`, `DefaultRefreshMargin`, `DefaultRefreshTimeout`
 
 ### Interfaces
 

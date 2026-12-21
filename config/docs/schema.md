@@ -35,18 +35,26 @@ A config is a plain struct, and its tags are the whole schema: they say how each
 
   ```go
   type Column struct {
-      Name string `koanf:"name" defaults:"id"` // read by another library
+  	Name string `koanf:"name" defaults:"id"` // read by another library
   }
 
-  func (Column) ForeignTagKeys() []string { return []string{"defaults"} }
+  func (Column) ForeignTagKeys() []string {
+  	keys := []string{"defaults"}
+  	return keys
+  }
   ```
 
   The list covers the fields of the struct that declares the method, wherever they are reached, embedded ones included. A struct that embeds `Column` is promoted the method but not the allowance: a key on its own fields is still refused unless it declares a `ForeignTagKeys` of its own, so a misspelt `defaults:"80"` beside the embedded struct does not load as zero. The method must be pure and return the same keys each time; it may run more than once for one type. A type another package owns is covered by a defined type over it (`type Column lib.Column`) that lists its keys.
-- A load, a reload and `CheckKey` judged by the default validator refuse a `validate` tag it cannot parse — an undefined rule (`requird`), `keys` without `dive`, an empty rule — with `ErrSchema` naming the field and the validator's complaint, before any source is read, wherever the validator reads the tag on every validation, whatever the config holds: on the root's fields and on the fields of every struct held by value beneath them — a squashed or embedded struct, a section, a `koanf:"-"` struct, a struct that decodes itself from text, and each element of an array of one or more elements a `dive` reaches included — but not inside `time.Time`, past `nostructlevel`, nor below a struct a `structonly` rule reaches, whose own tags it still reads. A struct the validator reads only when a value puts it there is not checked up front: one behind a pointer, a map, a slice or an interface, one beneath an `omitempty` or `omitzero` rule, and one whose value the validator replaces with its `ValidatorValue`. An array of no elements (`[0]T`) is never walked, so nothing beneath its `dive` is checked. Such a struct may carry rules registered on another validator while the config leaves it nil or empty: a tag the validator never reads is never refused. On every field whose value the validator walks there — all but those of a struct a `structonly` rule reaches — a `dive` the field's type cannot take, through pointers as the validator follows them, is refused the same way, naming the field and the rule: `dive` on an int, `keys` after a `dive` on a slice, a third `dive` on a `[][]int`. The validator would panic on it only once the field held something to walk, but it is wrong whatever the field holds. Where validation does reach a tag it cannot parse, or a rule that parses but cannot apply to its field's type — `min=abc`, `len` or `oneof` on a kind they do not measure, `required_if` with an odd number of params, a misapplied `dive` in a struct not checked up front — the load fails with `ErrSchema` naming, by key, the field the validator was validating (`at items[0].list`), followed by the validator's message; the field's value is never shown. The validator would otherwise panic midway through the load. A tag's params are the source's own text, never a field's value. A validator set with `WithValidator` reads its own rules, registered ones included, and its panics are its own, as are those of the caller's code the default validator calls (a `validateFn` method); `WithSkipValidation` reads none.
+- The default validator's `validate` tags are checked before any source is read. A load, a reload and `CheckKey` refuse a tag the validator cannot parse — an undefined rule (`requird`), `keys` without `dive`, an empty rule — with `ErrSchema`, naming the field and the validator's complaint.
+  - **Checked up front:** every tag the validator reads on every validation, whatever the config holds. That is the root's fields and the fields of every struct held by value beneath them: a squashed or embedded struct, a section, a `koanf:"-"` struct, a struct that decodes itself from text, and each element of an array of one or more elements that a `dive` reaches. It stops inside `time.Time`, past `nostructlevel`, and below a struct a `structonly` rule reaches, whose own tags it still reads.
+  - **Not checked up front:** a struct the validator reads only when a value puts it there — behind a pointer, a map, a slice or an interface, beneath an `omitempty` or `omitzero` rule, or replaced by its `ValidatorValue`. An array of no elements (`[0]T`) is never walked, so nothing beneath its `dive` is checked. Such a struct may carry rules registered on another validator while the config leaves it nil or empty: a tag the validator never reads is never refused.
+  - **A `dive` the type cannot take:** on every field the validator walks there, except those of a struct a `structonly` rule reaches, a `dive` the field's type cannot take, through pointers as the validator follows them, is refused the same way, naming the field and the rule: `dive` on an int, `keys` after a `dive` on a slice, a third `dive` on a `[][]int`. The validator would panic only once the field held something to walk, but the tag is wrong whatever the field holds.
+  - **Reached during validation:** a tag the validator cannot parse, or a rule that parses but cannot apply to its field's type — `min=abc`, `len` or `oneof` on a kind they do not measure, `required_if` with an odd number of params, a misapplied `dive` in a struct not checked up front — fails the load with `ErrSchema` instead of a panic midway through it. The error names, by key, the field the validator was validating (`at items[0].list`), then the validator's message. The field's value is never shown; a tag's params are the source's own text.
+  - **Other validators:** a `WithValidator` validator reads its own rules, registered ones included, and its panics are its own, as are those of your code the default validator calls (a `validateFn` method). `WithSkipValidation` reads none.
 
 Credential-name inference judges a Go field name or map key by its words. A name splits at every character that is neither a letter nor a digit, at each change from lower to upper case, between letters and digits, and before the last capital of an acronym that a lower-case letter follows: `APIKey` is *api key*, `HTTPAuthMode` *http auth mode*, `db_password` *db password*; an all-capitals run such as `APIKEY` stays one word. The name is a credential's when one of its words is a credential word — `password`, `passwd`, `pwd`, `pass`, `passphrase`, `secret`, `token`, `key`, `apikey`, `accesskey`, `secretkey`, `privatekey`, `credential`, `cred`, `auth`, `authorization`, `private` or `dsn` — or its plural, or ends with one of five letters or more, as an unsplit compound does (`dbpassword`, `accesstoken`). A word that only contains one is not: `Keyspace`, `Tokenizer`, `Monkey` and `AuthenticationMode` are not inferred sensitive.
 
-Inference applies to text-capable types: strings, bytes, maps, interfaces, text decoders and containers that can hold text. An explicit `sensitive:"false"` overrides only the field name; a sensitive parent or `secret` tag still wins.
+Inference applies to text-capable types: strings, bytes, maps, interfaces, text decoders and containers that can hold text. An explicit `sensitive:"false"` overrides only the field name. Under a sensitive parent it has no effect: the parent wins. Beside a `secret` tag it contradicts the field, and a load refuses it with `ErrSchema`.
 
 Every output names a value the same way:
 
@@ -113,8 +121,8 @@ The check follows decoding exactly: it looks inside list elements and map entrie
 `WithUnknownKeys(handle)` decides instead. The handler gets the unknown keys, and the variables under the `WithEnvPrefix` prefix that name no key, whenever either exists, at every load and reload; a nil return accepts the load, an error fails it with `ErrValidation`. Accept and warn:
 
 ```go
-config.WithUnknownKeys(func(ctx context.Context, unknown *config.UnknownKeysError) error {
-	logger.WarnContext(ctx, "config input no field reads", "error", unknown)
+warnUnknown := config.WithUnknownKeys(func(ctx context.Context, unknown *config.UnknownKeysError) error {
+	logger.WarnContext(ctx, "config input no field reads", slog.Any("error", unknown))
 	return nil
 })
 ```
@@ -123,7 +131,7 @@ config.WithUnknownKeys(func(ctx context.Context, unknown *config.UnknownKeysErro
 keys no field of main.AppConfig decodes: server.prot (did you mean server.port?); environment variables no field of main.AppConfig reads: APP_SERVER_PROT (did you mean APP_SERVER_PORT?)
 ```
 
-Or accept some and fail on the rest, by returning a copy of `unknown` without the keys you expect — a section another program reads, a setting you removed but deployed files still carry. Keys and variables are named, never their values. Diagnostics for keys inside a sensitive map, list or interface name only the enclosing field; this also applies to alias warnings and to a `*KeyError`, whose `Key`, message and `Err` text all stop there and leave out any reason that would name what lies inside. `WithAllowUnknownKeys()` accepts everything silently, for a file shared with another program. A field typed `any` or `map[string]any` accepts everything beneath its key while the rest of the config stays strict. To accept what one source sets — a settings store that keeps rows for removed fields — and keep every other source strict, give that source `WithUnknownEntries` ([sources and precedence](sources.md#unknown-keys-of-one-source)): the keys it claims go to its own callback, and the handler sees only the rest.
+Or accept some and fail on the rest, by returning a copy of `unknown` without the keys you expect, such as a setting you removed but deployed files still carry; another program's keys are better claimed with [`WithKeysOf`](#a-file-shared-with-another-program). Keys and variables are named, never their values. Diagnostics for keys inside a sensitive map, list or interface name only the enclosing field; this also applies to alias warnings and to a `*KeyError`, whose `Key`, message and `Err` text all stop there and leave out any reason that would name what lies inside. `WithAllowUnknownKeys()` accepts everything silently. A field typed `any` or `map[string]any` accepts everything beneath its key while the rest of the config stays strict. To accept what one source sets — a settings store that keeps rows for removed fields — and keep every other source strict, give that source `WithUnknownEntries` ([sources and precedence](sources.md#unknown-keys-of-one-source)): the keys it claims go to its own callback, and the handler sees only the rest.
 
 A successful `LoadSnapshot` or reloader publication retains its accepted report
 in `Snapshot.UnknownKeys`, the keys `WithUnknownEntries` sources accepted
@@ -133,12 +141,33 @@ names and suggestions, never values, and every handler/snapshot/result receives
 a detached copy. JSON uses `unknown_keys` with `keys` and `variables` arrays of
 `key`/optional `suggestion`; the Go `reflect.Type` is omitted.
 
+### A file shared with another program
+
+When two programs, or two commands of one, read one file, each load would fail on the other's keys. `WithKeysOf[T]()` claims the keys config type `T` reads, so they are left out of every unknown-key report, and an entry source drops the rows that name them:
+
+```go
+cfg, err := config.Load[ServeConfig](context.Background(),
+	config.WithFile(path),
+	config.WithKeysOf[WorkerConfig](),
+)
+```
+
+The worker's `queue_url` and `db.pool` no longer fail the load, and a key neither type reads still does:
+
+```txt
+unmarshaling config: configuration validation failed: keys no field of main.ServeConfig decodes: listen_adr (did you mean listen_addr?)
+```
+
+A key is claimed when it names something `T` reads, as `CanonicalKey[T]` would accept it. A section the loaded type reads none of is one unknown key, so it is claimed whole: a misspelling beneath it is the other program's to report when it loads. A source writes no difference between a struct's fields and a map's entries, so a section one type declares as a struct and the other as a map is claimed either way. `WithVariablesOf[T]` claims the same type's environment variables under shared prefixes ([layered prefixes](sources.md#layered-prefixes)).
+
 ### Renaming a key
 
 Because an unknown key fails the load, renaming a setting would break every file still using the old name. Keep the old name as an `alias`:
 
 ```go
-MaxConns int `koanf:"max_conns" alias:"maxconns,max_connections"`
+type DBConfig struct {
+	MaxConns int `koanf:"max_conns" alias:"maxconns,max_connections"`
+}
 ```
 
 Each source's keys are rewritten to the field's key before the sources merge, so precedence holds across old and new names, and a source that sets both fails as a field spelled two ways. Each load logs at warn level which keys used a former name, in which source, so operators know to rename them; the JSON Schema accepts the old names, marked `deprecated`. Aliases must differ from every key and alias in the same struct, ignoring case, including through squashed fields. Provider origin annotations accept the same aliases and spelling as their data. An alias renames keys, not variables: give a renamed key's old variable an `env` tag.
@@ -148,7 +177,7 @@ Each source's keys are rewritten to the field's key before the sources merge, so
 `WithPostLoad` runs after secrets and before validation — for normalization and derived values:
 
 ```go
-config.WithPostLoad(func(_ context.Context, c *AppConfig) error {
+normalize := config.WithPostLoad(func(_ context.Context, c *AppConfig) error {
 	if c.DB.MaxConns == 0 {
 		c.DB.MaxConns = 4 * runtime.NumCPU()
 	}
@@ -163,9 +192,14 @@ Do this work in a hook rather than after `Load` returns: inside the pipeline, a 
 `validate` tags run on every load, and failures name config keys: `db.max_conns(min=1), port(max=65535)`. A cross-field rule's param names the fields it compares by key too — `max_wait(gtefield=min_wait)`, `store.bucket(required_if=store.type s3)`, `store.owner(required_with=store.bucket store.region)` — for the `*field` and `*csfield` comparisons, `fieldcontains`, `fieldexcludes` and the `required_*`, `excluded_*` and `skip_unless` families; a rule comparing against a sensitive field's value shows no param. `errors.As` reaches the `validator.ValidationErrors`. Rules no tag can express go in a `Validate() error` method on the config, which runs after the tags, on the config the hooks produced:
 
 ```go
-func (c *AppConfig) Validate() error {
+type ServerConfig struct {
+	TLS TLSConfig `koanf:"tls"`
+}
+
+func (c *ServerConfig) Validate() error {
 	if c.TLS.Enabled && c.TLS.CertFile == "" {
-		return errors.New("tls.cert_file is required when tls.enabled is set")
+		err := errors.New("tls.cert_file is required when tls.enabled is set")
+		return err
 	}
 	return nil
 }
@@ -175,4 +209,10 @@ Kong also calls a `Validate() error` method on any struct its CLI embeds, during
 
 `WithValidator` replaces the tag validator with any `Struct(any) error` (one with `StructCtx` gets the load's context); register `config.FieldName` as its tag-name function to keep errors named by key. `WithSkipValidation` turns validation off; unknown keys still fail.
 
-The default validator walks the config value as go-playground does: every field whose tags it reads, through set pointers, interfaces and `ValidatorValue`s, into each struct it meets unless `nostructlevel` or `structonly` stops it, and into a slice, an array or a map only under `dive`. A value holding a cycle on that walk would keep go-playground walking forever, past the load's deadline, or until its stack overflows and the process dies: a pointer holding its own address, structs linked back to one another, a map entry under a `dive` leading back to the struct holding the map, a field pointing back to the config. The load fails with `ErrValidation` instead, naming the field where the cycle closes and the field it leads back to, by key as a field error names them (`section.back holds a cycle back to section`; `$` is the config itself), and never a value. A `ValidatorValue` returning a value of its own type counts as one. A cycle the validator never walks into — behind `validate:"-"`, `nostructlevel` or `structonly`, in a collection without a `dive`, in an unexported field — is not refused, and neither is a struct reached through several fields. Decoding never builds a cycle; code that sets values can — a post-load hook, `SetDefaults`, a typed default. Whether a config type can hold such a cycle at all is decided once per type: one whose walk reaches no type again through the pointers, slices and maps the validator follows, and meets no interface or `ValidatorValue` — which can hold anything, as can a remain field under a `dive` — is never walked, so most configs pay nothing for the check. Any other is walked, each struct and collection of the value once, so the check costs one pass over the value, run before the validator's own. A validator set with `WithValidator` walks values its own way and is not checked.
+The default validator walks the config value as go-playground does: every field whose tags it reads, through set pointers, interfaces and `ValidatorValue`s, into each struct it meets unless `nostructlevel` or `structonly` stops it, and into a slice, an array or a map only under `dive`. A cycle on that walk would keep go-playground walking forever, past the load's deadline, or until its stack overflows and the process dies, so the load refuses it first:
+
+- **Refused:** a pointer holding its own address, structs linked back to one another, a map entry under a `dive` leading back to the struct holding the map, a field pointing back to the config, and a `ValidatorValue` returning a value of its own type. The load fails with `ErrValidation`, naming the field where the cycle closes and the field it leads back to by key, as a field error names them (`section.back holds a cycle back to section`; `$` is the config itself), and never a value.
+- **Not refused:** a cycle the validator never walks into — behind `validate:"-"`, `nostructlevel` or `structonly`, in a collection without a `dive`, in an unexported field — and a struct reached through several fields.
+- **Where cycles come from:** decoding never builds one. Code that sets values can: a post-load hook, `SetDefaults`, a typed default.
+- **Cost:** whether a config type can hold such a cycle at all is decided once per type. A type whose walk reaches no type again through the pointers, slices and maps the validator follows, and meets no interface or `ValidatorValue` (either can hold anything, as can a remain field under a `dive`), is never walked, so most configs pay nothing. Any other value is walked once, each struct and collection of it once, before the validator's own pass.
+- **Other validators:** a `WithValidator` validator walks values its own way and is not checked.

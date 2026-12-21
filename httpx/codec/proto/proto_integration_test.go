@@ -152,3 +152,62 @@ func closeBody(resp *http.Response) error {
 	err := resp.Body.Close()
 	return err
 }
+
+// A protobuf endpoint that selects proto.Codec refuses an answer in another
+// media type, which it would otherwise decode as JSON without an error; a
+// plain Go type that receives protobuf gets the codec's not-a-message error.
+func TestProtobufEndpointsSelectTheCodec(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/protobuf" {
+			output, err := wire.Marshal(wrapperspb.String("item"))
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			w.Header().Set("Content-Type", httpx.ContentTypeProtobuf)
+			_, _ = w.Write(output)
+			return
+		}
+		w.Header().Set("Content-Type", httpx.ContentTypeJSON)
+		_, _ = w.Write([]byte(`{"error":"maintenance"}`))
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	msg, resp, err := httpx.Get[*wrapperspb.StringValue](ctx, srv.Client(), srv.URL+"/json")
+	closeErr := closeBody(resp)
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	value := msg.GetValue()
+	if err != nil || value != "" {
+		t.Fatalf("without a selection a JSON answer decodes silently: %v, %v", msg, err)
+	}
+
+	protobufOnly := httpx.WithResponseCodecs(proto.Codec)
+	_, resp, err = httpx.Get[*wrapperspb.StringValue](ctx, srv.Client(), srv.URL+"/json", protobufOnly)
+	closeErr = closeBody(resp)
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if !errors.Is(err, httpx.ErrNoCodec) {
+		t.Fatalf("selected protobuf, JSON answer: %v", err)
+	}
+
+	type item struct {
+		Name string `json:"name"`
+	}
+	_, resp, err = httpx.Get[item](ctx, srv.Client(), srv.URL+"/protobuf")
+	closeErr = closeBody(resp)
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	if err == nil {
+		t.Fatal("plain type, protobuf answer: no error")
+	}
+	message := err.Error()
+	if !strings.Contains(message, "is neither a proto.Message nor a pointer to one") {
+		t.Fatalf("plain type, protobuf answer: %v", err)
+	}
+}

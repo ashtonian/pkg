@@ -18,8 +18,9 @@ import (
 //     / TLSHandshakeTimeout 10s / ResponseHeaderTimeout 30s)
 //   - Compression (gzip and zlib deflate; optional registered encodings)
 //   - Retry with exponential backoff (3 attempts; transient failures) for
-//     idempotent requests and requests carrying Idempotency-Key only — a
-//     POST or PATCH is sent once unless the caller opts in
+//     idempotent requests, requests carrying Idempotency-Key and requests
+//     whose context comes from WithReplaySafe; any other POST or PATCH is
+//     sent once unless the client opts in with WithRetryNonIdempotent
 //   - 30s overall request timeout
 //
 // No HTTP cache is wired by default. Callers that want one opt in with

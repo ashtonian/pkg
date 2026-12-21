@@ -89,12 +89,13 @@
 // [ContextProvider] is read with the load's context.
 //
 // With WithEnvPrefix("APP"), APP_DB_MAX_CONNS sets db.max_conns: the name is
-// looked up in the key tree, so an underscore inside a key survives. A map of
-// structs reads APP_FEATURES_<KEY>_<FIELD>, any other map APP_LABELS_<KEY>. A
-// field's env tag adds variables read as written, without the prefix
-// (env:"PORT"); the prefixed variable wins over them. A variable that fits two
-// keys fails the load with [ErrValidation] naming both; one that fits none is
-// not loaded. [WithEnviron] replaces os.Environ.
+// looked up in the key tree, so an underscore inside a key survives. Names
+// match exactly, case included, and a map key read from one is lower-cased.
+// A map of structs reads APP_FEATURES_<KEY>_<FIELD>, any other map
+// APP_LABELS_<KEY>. A field's env tag adds variables read as written, without
+// the prefix (env:"PORT"); the prefixed variable wins over them. A variable
+// that fits two keys fails the load with [ErrValidation] naming both; one
+// that fits none is not loaded. [WithEnviron] replaces os.Environ.
 //
 // [WithEnvPrefixes] reads several prefixes as one layer, most specific first:
 // with WithEnvPrefixes("APP_WORKER", "APP"), db.host reads APP_WORKER_DB_HOST,
@@ -128,7 +129,8 @@
 // A key no field decodes fails the load — a misspelled key cannot leave a
 // service on the default it meant to override — unless a [WithUnknownKeys]
 // handler accepts it, say after logging a warning; [WithAllowUnknownKeys]
-// accepts every one.
+// accepts every one, and [WithKeysOf] claims those another program's config
+// type reads from a file the two share.
 // [Snapshot.UnknownKeys] retains the accepted report with its published
 // config. Clean publications clear it; refused or canceled attempts leave the
 // previous report intact. Handlers, snapshots and results get detached copies.
@@ -138,11 +140,15 @@
 //
 // # Errors
 //
-// Every error wraps one category sentinel — [ErrValidation], [ErrFileRead],
-// [ErrFileParse], [ErrSource], [ErrSecretProvider], [ErrPostLoad], and for a
-// reloader [ErrReload], [ErrReloadInProgress], [ErrReloaderStopped],
-// [ErrReloaderRunning] — together with its cause, so errors.Is and errors.As
-// reach either. The package defines no error codes; map the categories to
+// Every error Load returns wraps one category sentinel — [ErrValidation],
+// [ErrFileRead], [ErrFileParse], [ErrSource], [ErrSecretProvider],
+// [ErrPostLoad], [ErrSchema], [ErrKey] — together with its cause, so errors.Is
+// and errors.As reach either. A reload's error wraps [ErrReload] and the
+// category beneath it; an applier that did not apply a config is [ErrApply];
+// a reloader option that cannot be honoured is [ErrOption]. A
+// [NewReloaderFunc] loader's own error reaches you as it returned it, and
+// [ErrReloadInProgress], [ErrReloaderStopped] and [ErrReloaderRunning] stand
+// alone. The package defines no error codes; map the categories to
 // your own. The errors it writes quote no value meant for a sensitive field:
 // a decode failure on a field that is, or could hold, a sensitive value — a
 // decode hook's failure included — names the field and type only, and a
@@ -191,7 +197,9 @@
 // key that a leftover environment variable or a typed flag also sets — each
 // also logged as a warning: a key meant to change live must be set only by
 // sources that change. A failed reload keeps the previous config and is
-// reported to [WithOnReloadError], the log and [Reloader.Stats]. [Reloader.Snapshot]
+// reported to [WithOnReloadError] and [Reloader.Stats]; a reload Run starts
+// also logs its outcome, and [Reloader.Reload] returns it to its caller
+// instead. [Reloader.Snapshot]
 // returns the config, its generation and the reload stats from one moment,
 // and encodes to JSON for a status endpoint. [WithApplier] registers code
 // that pushes a published config into the running process — a log level, a

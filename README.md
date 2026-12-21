@@ -6,9 +6,9 @@ its own dependencies, version, changelog and releases.
 | Module | Import path | Purpose |
 |---|---|---|
 | [gowalker](gowalker/README.md) | `github.com/ashtonian/pkg/gowalker` | Struct-tag plumbing for libraries users configure with tags: field naming conventions, per-type metadata caching, inherited section tags, field readers/writers. |
-| [process](process/README.md) | `github.com/ashtonian/pkg/process` | Bounded native subprocesses with owned descendant cleanup and separate output caps. |
-| [onepassword](onepassword/README.md) | `github.com/ashtonian/pkg/onepassword` | Complete bounded read-only native vault observations and exact selected-ID batches. |
-| [state](state/README.md) | `github.com/ashtonian/pkg/state` | Durable bounded controller documents, canonical JSON identities and local lifetime locks. |
+| [process](process/README.md) | `github.com/ashtonian/pkg/process` | Run a command with a timeout, separate stdout and stderr caps, and cleanup of every process it starts (Linux, macOS). |
+| [onepassword](onepassword/README.md) | `github.com/ashtonian/pkg/onepassword` | Read-only 1Password access through the `op` CLI: list a vault's items, fetch selected items in batches and read secret references, within time and size bounds. |
+| [state](state/README.md) | `github.com/ashtonian/pkg/state` | Safe local state files: atomic private writes, create-once, bounded reads, a JSON content digest and a lock file. |
 | [config](config/README.md) | `github.com/ashtonian/pkg/config` | Typed, layered configuration with validation, hot reload and redaction. |
 | [httpx](httpx/README.md) | `github.com/ashtonian/pkg/httpx` | HTTP standards and resilience: retries, circuit breaking, caching, compression and request budgets for `net/http`. |
 | [Kong provider](config/kongprovider/README.md) | `github.com/ashtonian/pkg/config/kongprovider` | CLI flags as config overrides, with help derived from the config struct. |
@@ -23,18 +23,24 @@ Quarry, the struct-tag filter and SQL compiler, and its clients are at
 
 ## Install
 
+Add only the modules you need:
+
 ```bash
 go get github.com/ashtonian/pkg/config@latest
+go get github.com/ashtonian/pkg/config/kongprovider@latest   # Kong CLI flags as config overrides
 go get github.com/ashtonian/pkg/httpx@latest
+go get github.com/ashtonian/pkg/httpx/oauth2@latest          # golang.org/x/oauth2 grants
+go get github.com/ashtonian/pkg/httpx/codec/msgpack@latest   # MessagePack bodies
+go get github.com/ashtonian/pkg/httpx/codec/proto@latest     # Protocol Buffers bodies
+go get github.com/ashtonian/pkg/httpx/compress/brotli@latest # Brotli responses
 go get github.com/ashtonian/pkg/gowalker@latest
 go get github.com/ashtonian/pkg/process@latest
 go get github.com/ashtonian/pkg/state@latest
 go get github.com/ashtonian/pkg/onepassword@latest
 ```
 
-Process, state, onepassword, gowalker, config and its Kong provider require **Go 1.27 or later**; httpx
-requires **Go 1.26 or later**. Install only the modules you need. Add the Kong provider for Kong CLI integration;
-add httpx's MessagePack, protobuf or Brotli module only for that wire format.
+httpx and its four add-on modules require **Go 1.26 or later**; every other module requires
+**Go 1.27 or later**.
 
 ## httpx
 
@@ -54,16 +60,18 @@ or the [standard-client example](httpx/README.md#quick-start).
 
 ## Documentation
 
-- [Gowalker quick start](gowalker/README.md): when to use it, picking a tag naming convention, reading your first tags.
-- [Gowalker recipes](gowalker/docs/usage.md): per-type metadata, `json`/`koanf` naming, nested sections, inherited tags, errors.
-- [httpx quick start](httpx/README.md): add compression, retry/backoff and ETag caching to a standard `http.Client`.
-- [httpx guides](httpx/docs/README.md): transport composition, use cases, HTTP behavior, streaming and complete reference.
-- [httpx Gin example](httpx/examples/gin/README.md): a runnable server and client with integration tests.
 - [Config quick start](config/README.md): define a struct and load a config.
 - [Config guides](config/docs/README.md): schemas, sources, secrets, reloads and reference.
-- [Kong integration](config/kongprovider/README.md): flags and generated help.
+- [Kong provider](config/kongprovider/README.md): flags and generated help.
 - [Runnable cookbook](config/examples/cookbook/README.md): complete programs with tests.
-- [Contributing and releases](CONTRIBUTING.md): workspace checks, versioning and release workflow.
+- [httpx quick start](httpx/README.md): add compression, retry/backoff and ETag caching to a standard `http.Client`.
+- [httpx guides](httpx/docs/README.md): transport composition, use cases, HTTP behaviour, streaming and complete reference.
+- [httpx OAuth2](httpx/oauth2/README.md), [MessagePack](httpx/codec/msgpack/README.md), [Protocol Buffers](httpx/codec/proto/README.md) and [Brotli](httpx/compress/brotli/README.md): the add-on modules.
+- [httpx Gin example](httpx/examples/gin/README.md): a runnable server and client with integration tests.
+- [Gowalker quick start](gowalker/README.md): when to use it, picking a tag naming convention, reading your first tags.
+- [Gowalker recipes](gowalker/docs/usage.md): per-type metadata, `json`/`koanf` naming, nested sections, inherited tags, misspelt tag keys, value walks, errors.
+- [process](process/README.md), [state](state/README.md) and [onepassword](onepassword/README.md): each README tours its features with compiled examples.
+- [Contributing](CONTRIBUTING.md): the development loop, commits and documentation checks; [Maintaining](MAINTAINING.md): CI and releases.
 
 ## Versioning
 
@@ -75,7 +83,3 @@ module's changelog.
 ## License
 
 [MIT](LICENSE).
-
-## CI artifacts
-
-Run `gh workflow run artifacts.yml` to verify runner storage after a configuration change. CI stores validation receipts through the shared [SeaweedFS artifact actions](https://github.com/ashtonian/go-ci-actions/blob/v1.17.0/docs/artifacts.md). Configure the `CI_ARTIFACT_ENDPOINT` repository secret; jobs authenticate with GitHub OIDC, without storage keys. Retention and source/attempt checks remain in force. Unreadable acceptance evidence runs the selected checks. Historical GitHub receipts remain readable until expiry; new summaries expose S3 URIs and digests, retrieved through the shared download action or authenticated operator S3 access. `gh run download` applies only to historical GitHub artifacts.

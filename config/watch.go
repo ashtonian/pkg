@@ -95,15 +95,15 @@ func newFileWatch(paths []string, debounce time.Duration, clk clock, log func() 
 		return nil, err
 	}
 
-	timer := clk.NewTimer(debounce)
-	timer.Stop()
+	debounceTimer := clk.NewTimer(debounce)
+	debounceTimer.Stop()
 	w := &fileWatch{
 		watcher:      watcher,
 		clock:        clk,
 		log:          log,
 		paths:        make(map[string]resolution, len(paths)),
 		watching:     make(map[string]os.FileInfo),
-		timer:        timer,
+		timer:        debounceTimer,
 		debounce:     debounce,
 		recheckEvery: max(recheckWindows*debounce, minRecheck),
 	}

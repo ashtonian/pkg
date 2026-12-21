@@ -14,9 +14,19 @@ import (
 )
 
 var (
-	ErrSyntax          = errors.New("path: invalid syntax")
+	// ErrSyntax is Parse's error for text outside the path grammar: a field
+	// name that is not a Go identifier, whitespace outside a quoted key, an
+	// unterminated or badly escaped key, a negative or non-numeric index, an
+	// empty step, or invalid UTF-8.
+	ErrSyntax = errors.New("path: invalid syntax")
+	// ErrUnrepresentable is MarshalText's error for a path the text grammar
+	// cannot hold without changing its meaning: a field name that is not a Go
+	// identifier, a map key that is not a plain string, a negative index or
+	// a Deref step.
 	ErrUnrepresentable = errors.New("path: no lossless text representation")
-	ErrLimit           = errors.New("path: text exceeds 65536 bytes")
+	// ErrLimit is the error for Parse input, or MarshalText output, longer
+	// than MaxTextBytes.
+	ErrLimit = errors.New("path: text exceeds 65536 bytes")
 )
 
 // MaxTextBytes bounds Parse input. Typed paths are bounded during resolution.
@@ -26,9 +36,13 @@ const MaxTextBytes = 65536
 type Kind uint8
 
 const (
+	// FieldKind selects a struct field by its name in the engine's view.
 	FieldKind Kind = iota + 1
+	// KeyKind selects a map entry by a key of the map's key type.
 	KeyKind
+	// IndexKind selects an existing slice or array element.
 	IndexKind
+	// DerefKind selects what a pointer or interface holds.
 	DerefKind
 )
 
@@ -107,8 +121,11 @@ func (p Path) Append(steps ...Step) Path {
 }
 
 // MarshalText returns the lossless text form, or ErrUnrepresentable for steps
-// the grammar cannot retain, including named-string keys and dereferences.
-// Output longer than MaxTextBytes returns ErrLimit.
+// the grammar cannot retain: a field name that is not a Go identifier, a key
+// that is not a plain string (a named string type included), a negative index
+// and a Deref. Output longer than MaxTextBytes returns ErrLimit. A caller that
+// shows any path, such as the Path of a gowalker Error, falls back to Steps
+// for those.
 func (p Path) MarshalText() ([]byte, error) {
 	var out strings.Builder
 	for i, step := range p.steps {
@@ -151,6 +168,9 @@ func (p Path) MarshalText() ([]byte, error) {
 // Parse accepts fields, quoted string keys, and non-negative indexes, including
 // root selectors: Servers["primary.eu"].Ports[0], ["key"].Name, or [0].Name.
 // The empty string selects the root. Whitespace outside quoted keys is invalid.
+// A field name must be a Go identifier, so a tag name such as log-level or
+// id.part has no text form: select it with Of(Field(name)), or by name alone
+// with gowalker's Schema.AccessName. Invalid text returns ErrSyntax.
 func Parse(text string) (Path, error) {
 	if len(text) > MaxTextBytes {
 		return Path{}, ErrLimit

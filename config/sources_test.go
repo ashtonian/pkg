@@ -656,9 +656,9 @@ func TestSources_HigherSourceSetsOneKeyOfATypedValue(t *testing.T) {
 			return loaded, loadErr
 		},
 		"SetDefaults": func() (*editConfig, error) {
-			got, err := Load[editDefaulted](t.Context(), WithFile(file))
-			if err != nil {
-				return nil, err
+			got, loadErr := Load[editDefaulted](t.Context(), WithFile(file))
+			if loadErr != nil {
+				return nil, loadErr
 			}
 			config := &got.editConfig
 			return config, nil
@@ -669,8 +669,8 @@ func TestSources_HigherSourceSetsOneKeyOfATypedValue(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := load()
-			require.NoError(t, err)
+			got, loadErr := load()
+			require.NoError(t, loadErr)
 			assert.Equal(t, want, *got)
 		})
 	}

@@ -16,7 +16,7 @@ func TestControllerOwnershipRetainsItsFileIdentity(t *testing.T) {
 	first, err := LockFile(t.Context(), root, "controller.lock")
 	require.NoError(t, err)
 	_, err = LockFile(t.Context(), root, "controller.lock")
-	require.Error(t, err)
+	require.ErrorIs(t, err, ErrLocked)
 	require.NoError(t, first.Close())
 	second, err := LockFile(t.Context(), root, "controller.lock")
 	require.NoError(t, err)

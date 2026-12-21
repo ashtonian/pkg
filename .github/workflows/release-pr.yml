@@ -38,7 +38,7 @@ jobs:
           persist-credentials: false
       # A release PR opened with GITHUB_TOKEN does not trigger CI; the
       # RELEASE_PLEASE_TOKEN secret, a token with contents and pull-request
-      # write, does (CONTRIBUTING.md, Releases, says which kind). Its account
+      # write, does (MAINTAINING.md, Releases, says which kind). Its account
       # then authors the release PR's commits: name it in the
       # RELEASE_PLEASE_AUTHOR repository variable, which this step and
       # make release-pr-check read. Having built the release PR, the action

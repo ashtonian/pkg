@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
@@ -29,8 +28,8 @@ func TestCancellationStopsOwnedDescendants(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := supervisor.Run(ctx, Command{Name: "/bin/sh", Args: []string{"-c", `trap '' TERM; sleep 300 & child=$!; printf '%s %s\n' "$$" "$child" >&3; wait`}, ExtraFiles: []*os.File{writer}})
-		done <- err
+		_, runErr := supervisor.Run(ctx, Command{Name: "/bin/sh", Args: []string{"-c", `trap '' TERM; sleep 300 & child=$!; printf '%s %s\n' "$$" "$child" >&3; wait`}, ExtraFiles: []*os.File{writer}})
+		done <- runErr
 	}()
 	line, err := bufio.NewReader(reader).ReadString('\n')
 	require.NoError(t, err)
@@ -41,9 +40,9 @@ func TestCancellationStopsOwnedDescendants(t *testing.T) {
 	child, err := strconv.Atoi(fields[1])
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		err := syscall.Kill(-parent, syscall.SIGKILL)
-		if err != nil && !errors.Is(err, syscall.ESRCH) {
-			t.Error(err)
+		killErr := syscall.Kill(-parent, syscall.SIGKILL)
+		if killErr != nil && !errors.Is(killErr, syscall.ESRCH) {
+			t.Error(killErr)
 		}
 	})
 	cancel()
@@ -53,23 +52,16 @@ func TestCancellationStopsOwnedDescendants(t *testing.T) {
 	case <-t.Context().Done():
 		t.Fatal("subprocess supervision did not return")
 	}
-	inspect, cancelInspect := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancelInspect()
-	output, inspectErr := exec.CommandContext(inspect, "ps", "-p", strconv.Itoa(child), "-o", "stat=").Output()
-	if inspectErr != nil {
-		require.NoError(t, inspect.Err())
-		var exit *exec.ExitError
-		require.ErrorAs(t, inspectErr, &exit)
-		require.Equal(t, 1, exit.ExitCode())
-	} else {
-		require.True(t, strings.HasPrefix(strings.TrimSpace(string(output)), "Z"), fmt.Sprintf("child remains active: %s", output))
-	}
+	childState := processState(t, strconv.Itoa(child))
+	require.True(t, childState == "" || strings.HasPrefix(childState, "Z"), "child remains active: %s", childState)
 }
+
 func TestOutputLimitAndFailure(t *testing.T) {
 	supervisor, err := New(WithTimeout(time.Second), WithGrace(50*time.Millisecond), WithMaxOutputBytes(4))
 	require.NoError(t, err)
 	result, err := supervisor.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", "printf 123456789"}})
 	require.ErrorIs(t, err, ErrOutputLimit)
+	require.NotErrorIs(t, err, context.Canceled, "the supervisor's own stop is not the caller's cancellation")
 	require.Equal(t, "1234", string(result.Stdout))
 	_, err = supervisor.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", "exit 7"}})
 	var exit *exec.ExitError
@@ -88,8 +80,8 @@ func TestOutputLimitStopsACommandWaitingForDescendants(t *testing.T) {
 	require.NoError(t, err)
 	done := make(chan error, 1)
 	go func() {
-		_, err := supervisor.Run(ctx, Command{Name: "/bin/sh", Args: []string{"-c", `trap '' TERM PIPE; sleep 300 & child=$!; printf '%s\n' "$$" >&3; printf 123456789; wait`}, ExtraFiles: []*os.File{writer}})
-		done <- err
+		_, runErr := supervisor.Run(ctx, Command{Name: "/bin/sh", Args: []string{"-c", `trap '' TERM PIPE; sleep 300 & child=$!; printf '%s\n' "$$" >&3; printf 123456789; wait`}, ExtraFiles: []*os.File{writer}})
+		done <- runErr
 	}()
 	line, err := bufio.NewReader(reader).ReadString('\n')
 	require.NoError(t, err)
@@ -100,13 +92,87 @@ func TestOutputLimitStopsACommandWaitingForDescendants(t *testing.T) {
 		if finished {
 			return
 		}
-		err := syscall.Kill(-parent, syscall.SIGKILL)
-		if err != nil && !errors.Is(err, syscall.ESRCH) {
-			t.Error(err)
+		killErr := syscall.Kill(-parent, syscall.SIGKILL)
+		if killErr != nil && !errors.Is(killErr, syscall.ESRCH) {
+			t.Error(killErr)
 		}
 	})
 	err = <-done
 	finished = true
 	require.ErrorIs(t, err, ErrOutputLimit)
+	require.NotErrorIs(t, err, context.Canceled, "the supervisor's own stop is not the caller's cancellation")
 	require.NotErrorIs(t, err, context.DeadlineExceeded, "capture failure must stop owned work before the outer execution deadline")
+}
+
+// The identities Run's godoc lists for a command that cannot start and for
+// one that exits while a process it started holds its output.
+func TestStartAndLingeringOutputIdentities(t *testing.T) {
+	supervisor, err := New(WithTimeout(10*time.Second), WithGrace(50*time.Millisecond))
+	require.NoError(t, err)
+	_, err = supervisor.Run(t.Context(), Command{Name: "process-test-no-such-command"})
+	require.ErrorIs(t, err, exec.ErrNotFound)
+	result, err := supervisor.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", "sleep 30 & printf started"}})
+	require.ErrorIs(t, err, exec.ErrWaitDelay)
+	require.NotErrorIs(t, err, context.Canceled)
+	require.Equal(t, "started", string(result.Stdout))
+}
+
+// Run reaps the leader only after its last signal to the group: until then
+// the leader's zombie holds its PID, and so the group ID, so the signal
+// cannot reach an unrelated group that reused the ID.
+func TestLeaderStaysUnreapedUntilGroupCleanup(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, reader.Close()); require.NoError(t, writer.Close()) })
+	require.NoError(t, reader.SetReadDeadline(time.Now().Add(10*time.Second)))
+	supervisor, err := New(WithTimeout(20*time.Second), WithGrace(3*time.Second))
+	require.NoError(t, err)
+	done := make(chan error, 1)
+	go func() {
+		_, runErr := supervisor.Run(t.Context(), Command{Name: "/bin/sh", Args: []string{"-c", `sleep 30 & child=$!; printf '%s %s\n' "$$" "$child" >&3`}, ExtraFiles: []*os.File{writer}})
+		done <- runErr
+	}()
+	line, err := bufio.NewReader(reader).ReadString('\n')
+	require.NoError(t, err)
+	fields := strings.Fields(line)
+	require.Len(t, fields, 2)
+	leader, child := fields[0], fields[1]
+
+	// The background sleep holds the output open, so Run waits out the grace
+	// period after the leader exits; the leader must stay a zombie meanwhile.
+	require.Eventually(t, func() bool {
+		state := processState(t, leader)
+		exited := state == "" || strings.HasPrefix(state, "Z")
+		return exited
+	}, 2*time.Second, 10*time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
+	require.True(t, strings.HasPrefix(processState(t, leader), "Z"), "the leader was reaped before the group cleanup")
+	require.NotEmpty(t, processState(t, child), "the group was killed before the grace period ended")
+
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, exec.ErrWaitDelay)
+	case <-t.Context().Done():
+		t.Fatal("subprocess supervision did not return")
+	}
+	require.Empty(t, processState(t, leader), "Run returned without reaping the leader")
+	childState := processState(t, child)
+	require.True(t, childState == "" || strings.HasPrefix(childState, "Z"), "the leader's child survived: %s", childState)
+}
+
+// processState returns ps's state for pid, or "" when no such process exists.
+func processState(t *testing.T, pid string) string {
+	t.Helper()
+	inspect, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	output, err := exec.CommandContext(inspect, "ps", "-p", pid, "-o", "stat=").Output()
+	// ps exits 1 when no process has the PID.
+	exit, isExit := errors.AsType[*exec.ExitError](err)
+	if isExit {
+		require.Equal(t, 1, exit.ExitCode(), "ps -p %s: %s", pid, exit.Stderr)
+		return ""
+	}
+	require.NoError(t, err)
+	state := strings.TrimSpace(string(output))
+	return state
 }

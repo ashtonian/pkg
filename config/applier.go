@@ -229,16 +229,16 @@ func newApplication(root *schemaNode, hooks []applierHook) (*application, error)
 	for i, h := range hooks {
 		switch {
 		case h.name == "":
-			err := fmt.Errorf("config: WithApplier %d has no Name", i)
+			err := fmt.Errorf("%w: WithApplier %d has no Name", ErrOption, i)
 			return nil, err
 		case names[h.name]:
-			err := fmt.Errorf("config: WithApplier %q is registered twice", h.name)
+			err := fmt.Errorf("%w: WithApplier %q is registered twice", ErrOption, h.name)
 			return nil, err
 		case h.run == nil:
-			err := fmt.Errorf("config: WithApplier %q has no Apply", h.name)
+			err := fmt.Errorf("%w: WithApplier %q has no Apply", ErrOption, h.name)
 			return nil, err
 		case len(h.prefixes) == 0:
-			err := fmt.Errorf("config: WithApplier %q owns no key; give it Prefixes", h.name)
+			err := fmt.Errorf("%w: WithApplier %q owns no key; give it Prefixes", ErrOption, h.name)
 			return nil, err
 		}
 		names[h.name] = true
@@ -251,7 +251,7 @@ func newApplication(root *schemaNode, hooks []applierHook) (*application, error)
 			}
 			pString := p.String()
 			if seen[pString] {
-				err = fmt.Errorf("config: WithApplier %q lists %s twice", h.name, p)
+				err = fmt.Errorf("%w: WithApplier %q lists %s twice", ErrOption, h.name, p)
 				return nil, err
 			}
 			seen[p.String()] = true
@@ -399,8 +399,8 @@ func (o ownership) check(hooks []applierHook) error {
 			if a.applier == b.applier || a.outranks(b) || b.outranks(a) || !meet(a.path, b.path) {
 				continue
 			}
-			err := fmt.Errorf("config: WithApplier %q (%s) and %q (%s) are equally specific and both own keys like %s",
-				hooks[a.applier].name, a.path, hooks[b.applier].name, b.path, a.path)
+			err := fmt.Errorf("%w: WithApplier %q (%s) and %q (%s) are equally specific and both own keys like %s",
+				ErrOption, hooks[a.applier].name, a.path, hooks[b.applier].name, b.path, a.path)
 			return err
 		}
 	}

@@ -8,7 +8,8 @@ import "reflect"
 // engine's cache capacity of types, or for every type with
 // [WithUnboundedCache]; beyond the capacity they are computed on each call,
 // which [TypeCache.CacheStats] counts. A lookup of a kept type takes no
-// lock.
+// lock. A TypeCache must not be copied after first use; share the pointer
+// [NewTypeCache] returns.
 type TypeCache[M any] struct {
 	engine  *Engine
 	build   func(*Schema) (M, error)

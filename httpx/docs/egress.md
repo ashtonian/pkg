@@ -11,7 +11,7 @@ standard base transport retains ordinary Go networking behavior.
 policy := httpx.NewEgressPolicy()
 base, err := httpx.NewBaseTransport(httpx.WithEgressPolicy(policy))
 if err != nil {
-    return err
+	return err
 }
 client := &http.Client{Transport: base, Timeout: 10 * time.Second}
 defer client.CloseIdleConnections()

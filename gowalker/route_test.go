@@ -88,13 +88,13 @@ func TestStaticRoute_MatchesGeneralPath(t *testing.T) {
 	paths := []string{"X", "P", "Inner", "Inner.X", "Ptr", "Ptr.X", "PP.X", "PP.P", "H", "M", "M.X", "M.Ptr.X", "M.PP.X", "M.Inner.P", "N"}
 	writes := [][]WriteOption{nil, {WithPointerAllocation()}, {WithPointerAllocation(), WithMapAllocation()}}
 	for _, rootType := range []reflect.Type{reflect.TypeFor[routeRoot](), reflect.TypeFor[*routeRoot]()} {
-		schema, err := e.CompileType(rootType)
-		if err != nil {
-			t.Fatal(err)
+		schema, compileErr := e.CompileType(rootType)
+		if compileErr != nil {
+			t.Fatal(compileErr)
 		}
 		// Each root, as the schema's root type, built afresh.
-		build := func(make func() routeRoot) reflect.Value {
-			r := make()
+		build := func(newRoot func() routeRoot) reflect.Value {
+			r := newRoot()
 			v := reflect.New(rootType).Elem()
 			kind := rootType.Kind()
 			if kind == reflect.Pointer {
@@ -105,17 +105,17 @@ func TestStaticRoute_MatchesGeneralPath(t *testing.T) {
 			return v
 		}
 		for _, text := range paths {
-			static, err := schema.ResolveText(text)
-			if err != nil {
-				t.Fatalf("%s: %v", text, err)
+			static, resolveErr := schema.ResolveText(text)
+			if resolveErr != nil {
+				t.Fatalf("%s: %v", text, resolveErr)
 			}
 			if static.route == nil {
 				t.Fatalf("%v %s: no static route", rootType, text)
 			}
 			dynamic := general(static)
-			for r, make := range routeRoots() {
+			for r, newRoot := range routeRoots() {
 				context := fmt.Sprintf("%v %s root %d", rootType, text, r)
-				root := build(make)
+				root := build(newRoot)
 				sv, serr := static.GetValue(root)
 				dv, derr := dynamic.GetValue(root)
 				sameError(t, context+" get", serr, derr)
@@ -127,23 +127,23 @@ func TestStaticRoute_MatchesGeneralPath(t *testing.T) {
 					t.Fatalf("%s get: different locations", context)
 				}
 				for w, options := range writes {
-					context := fmt.Sprintf("%s options %d", context, w)
-					a, b := build(make), build(make)
+					writeContext := fmt.Sprintf("%s options %d", context, w)
+					a, b := build(newRoot), build(newRoot)
 					input := reflect.New(static.typ).Elem()
 					kind := input.Kind()
 					if kind == reflect.Int {
 						input.SetInt(9)
 					}
-					sameError(t, context+" set", static.SetValue(a, input, options...), dynamic.SetValue(b, input, options...))
+					sameError(t, writeContext+" set", static.SetValue(a, input, options...), dynamic.SetValue(b, input, options...))
 					aInterface := a.Interface()
 					bInterface := b.Interface()
 					if !reflect.DeepEqual(aInterface, bInterface) {
-						t.Fatalf("%s set: graphs differ", context)
+						t.Fatalf("%s set: graphs differ", writeContext)
 					}
-					a, b = build(make), build(make)
+					a, b = build(newRoot), build(newRoot)
 					sl, serr := static.Locate(a, options...)
 					dl, derr := dynamic.Locate(b, options...)
-					sameError(t, context+" locate", serr, derr)
+					sameError(t, writeContext+" locate", serr, derr)
 					if serr == nil {
 						sl.Set(input)
 						dl.Set(input)
@@ -151,7 +151,7 @@ func TestStaticRoute_MatchesGeneralPath(t *testing.T) {
 					aInterface = a.Interface()
 					bInterface = b.Interface()
 					if !reflect.DeepEqual(aInterface, bInterface) {
-						t.Fatalf("%s locate: graphs differ", context)
+						t.Fatalf("%s locate: graphs differ", writeContext)
 					}
 				}
 			}

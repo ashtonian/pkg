@@ -35,7 +35,8 @@ func Get[T any](ctx context.Context, client *http.Client, url string, opts ...De
 // Post sends a POST request with an encoded body and decodes the response into T.
 //
 // The body is encoded using the JSON codec by default. Pass nil for no body.
-// If body implements [io.Reader], it is used directly without encoding.
+// A [Body] from [NewBody] is sent as is, with its media type. Any other
+// [io.Reader] is sent as is without a Content-Type.
 //
 //	created, resp, err := httpx.Post[User](ctx, client, url, CreateUserReq{Name: "Alice"})
 func Post[T any](ctx context.Context, client *http.Client, url string, body any, opts ...DecodeOption) (T, *http.Response, error) {
@@ -44,6 +45,7 @@ func Post[T any](ctx context.Context, client *http.Client, url string, body any,
 }
 
 // Put sends a PUT request with an encoded body and decodes the response into T.
+// It treats body as [Post] does.
 //
 //	updated, resp, err := httpx.Put[User](ctx, client, url, UpdateUserReq{Name: "Bob"})
 func Put[T any](ctx context.Context, client *http.Client, url string, body any, opts ...DecodeOption) (T, *http.Response, error) {
@@ -52,6 +54,7 @@ func Put[T any](ctx context.Context, client *http.Client, url string, body any, 
 }
 
 // Patch sends a PATCH request with an encoded body and decodes the response into T.
+// It treats body as [Post] does.
 func Patch[T any](ctx context.Context, client *http.Client, url string, body any, opts ...DecodeOption) (T, *http.Response, error) {
 	withBody, response, err := doWithBody[T](ctx, client, http.MethodPatch, url, body, opts)
 	return withBody, response, err
@@ -112,12 +115,12 @@ func Do[T any](client *http.Client, req *http.Request, opts ...DecodeOption) (T,
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if cfg.problemErrors && req.Method != http.MethodHead {
-			problem, err := decodeProblem(resp, cfg)
-			if err == nil {
+			problem, problemErr := decodeProblem(resp, cfg)
+			if problemErr == nil {
 				return zero, resp, problem
 			}
-			if !errors.Is(err, ErrNotProblem) {
-				return zero, resp, err
+			if !errors.Is(problemErr, ErrNotProblem) {
+				return zero, resp, problemErr
 			}
 		}
 		return zero, resp, nil
@@ -154,6 +157,26 @@ func Do[T any](client *http.Client, req *http.Request, opts ...DecodeOption) (T,
 	return result, resp, nil
 }
 
+// Body is a request body that [Post], [Put] and [Patch] send unencoded, with
+// its media type as Content-Type. Make one with [NewBody].
+type Body struct {
+	reader      io.Reader
+	contentType string
+}
+
+// NewBody returns a body that [Post], [Put] and [Patch] send as reader's
+// bytes, with Content-Type set to contentType; an empty contentType sends
+// none. A nil *Body sends no body. As with [http.NewRequest], a
+// *bytes.Buffer, *bytes.Reader or *strings.Reader replays on a retry or a
+// 307/308 redirect; a retry replays any other reader only up to the retry
+// layer's [WithMaxReplayBytes].
+//
+//	result, resp, err := httpx.Post[Import](ctx, client, url, httpx.NewBody("text/csv", file))
+func NewBody(contentType string, reader io.Reader) Body {
+	body := Body{reader: reader, contentType: contentType}
+	return body
+}
+
 // doWithBody creates a request with an encoded body and calls Do[T].
 func doWithBody[T any](ctx context.Context, client *http.Client, method, url string, body any, opts []DecodeOption) (T, *http.Response, error) {
 	var zero T
@@ -164,6 +187,15 @@ func doWithBody[T any](ctx context.Context, client *http.Client, method, url str
 	switch v := body.(type) {
 	case nil:
 		// No body.
+	case Body:
+		reqBody = v.reader
+		contentType = v.contentType
+	case *Body:
+		if v == nil {
+			break // As a nil body.
+		}
+		reqBody = v.reader
+		contentType = v.contentType
 	case io.Reader:
 		reqBody = v
 		if method == MethodQuery {

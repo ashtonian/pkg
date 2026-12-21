@@ -149,9 +149,9 @@ func TestUnknownEntries_AKeyIsClaimedOnlyWhenEverySetterClaims(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			reported = nil
-			_, err := Load[unknownEntriesConfig](t.Context(), opts...)
+			_, loadErr := Load[unknownEntriesConfig](t.Context(), opts...)
 			var unknown *UnknownKeysError
-			require.ErrorAs(t, err, &unknown, "the load's, which fails on it")
+			require.ErrorAs(t, loadErr, &unknown, "the load's, which fails on it")
 			assert.Nil(t, reported)
 		})
 	}

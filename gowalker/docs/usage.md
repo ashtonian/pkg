@@ -9,12 +9,17 @@ Detailed rules live in the [API reference](api.md).
 | Work out its metadata once per type and reuse it | [Build per-type metadata once](#build-per-type-metadata-once) |
 | Follow `json`-style naming with embedded structs | [Follow a naming convention](#follow-a-naming-convention) |
 | Address nested sections by tag names | [Nested sections and paths](#nested-sections-and-paths) |
+| Read a map entry or slice element it already holds | [Fields of an element in hand](#fields-of-an-element-in-hand) |
 | Apply a tag on a section to every field inside it | [Tags a section passes down](#tags-a-section-passes-down) |
-| Treat `time.Time`-like types as single values | [Types that decode themselves](#types-that-decode-themselves) |
+| Treat `time.Time`-like types as leaves | [Types that decode themselves](#types-that-decode-themselves) |
+| Check a document's map keys as `encoding/json` reads them | [Check JSON map keys](#check-json-map-keys) |
+| Name fields by its own rules: aliases, `,squash`, refused names | [Write your own field rules](#write-your-own-field-rules) |
 | Tell zero, nil and unreachable apart | [Zero, nil and missing](#zero-nil-and-missing) |
 | Read what an interface holds | [The value inside an interface](#the-value-inside-an-interface) |
 | Write safely | [A failed write changes nothing](#a-failed-write-changes-nothing) |
-| Report bad tags clearly | [Schema errors name the fields](#schema-errors-name-the-fields) |
+| Refuse a misspelt tag key instead of ignoring it | [Refuse misspelt tag keys](#refuse-misspelt-tag-keys) |
+| Report a bad declaration clearly | [Schema errors name the fields](#schema-errors-name-the-fields) |
+| Visit every value, such as to redact secrets | [Walk a whole value](#walk-a-whole-value) |
 
 ## Build per-type metadata once
 
@@ -42,7 +47,8 @@ var tables = gowalker.NewTypeCache(gowalker.MustNew(gowalker.WithTaggedFields("d
 		var t table
 		for _, field := range s.Root().Fields() {
 			t.columns = append(t.columns, field.Name())
-			if tag, _ := field.Tag("db"); tag.Has("pk") {
+			tag, _ := field.Tag("db")
+			if tag.Has("pk") {
 				pk, err := s.AccessField(field)
 				if err != nil {
 					return table{}, err
@@ -69,9 +75,9 @@ func main() {
 	}
 	fmt.Println(users.columns)
 	for _, u := range []User{{ID: 10}, {ID: 20}} {
-		id, err := users.pk.GetAs[int](u)
-		if err != nil {
-			panic(err)
+		id, readErr := users.pk.GetAs[int](u)
+		if readErr != nil {
+			panic(readErr)
 		}
 		fmt.Println(id)
 	}
@@ -93,9 +99,9 @@ Output:
 
 ## Follow a naming convention
 
-`WithTaggedFields` options adjust the default `db`-style rule. Here untagged
-fields keep their Go names and an embedded struct's fields are promoted, as
-`encoding/json` does. `Index` is the route through the embedded struct.
+`WithJSONFields` names fields as `encoding/json` names the members it writes:
+untagged fields keep their Go names, an embedded struct's fields are promoted,
+and `Index` is the route through the embedded struct.
 
 ```go
 package main
@@ -139,18 +145,19 @@ kind [1] false
 Payload [2] true
 ```
 
-`WithJSONFields` gives the members `encoding/json` writes. It reads a tag's
-name by `encoding/json`'s grammar: the name ends at the first comma, and when a
-backslash, quote or backtick ends it instead, only its leading identifier
-counts, so `json:"a\"b"` names `a` and `json:"'a b'"` names nothing (the
-field keeps its Go name). Untagged fields keep their Go names, embedded structs
-are promoted, `json:"-,"` names `-`, and a name two fields claim is settled as
-`encoding/json` settles it: the shallowest wins, then a field whose tag names
-it. A tie that remains is a compilation error, where `encoding/json` drops
-every tied field; add the engine option `DropTies` for that behavior, as for
-stored documents. Only the field naming follows the convention; omission,
-encoding and custom marshalers stay with the codec, and a type with its own
-`MarshalJSON` or `MarshalText` is written by that method.
+A name two fields claim is settled as `encoding/json` settles it: the
+shallowest wins, then a field whose tag names it. A tie that remains is a
+compilation error, where `encoding/json` drops every tied field; add the engine
+option `DropTies` for that behavior, as for stored documents.
+
+Each named field is a leaf, as under `WithTaggedFields`: a nested object's
+fields are not listed, matched or walked, and a path into one returns
+`ErrPath`. Add `NestedFields()`, as in
+`WithJSONFields("json", gowalker.NestedFields())`, when your library descends
+into nested objects, as a decoder or a document validator does. Only the field
+naming follows `encoding/json`; omission, encoding and custom marshalers stay
+with the codec. The [API reference](api.md#tags-and-naming-conventions) lists
+every rule, the tag-name grammar included.
 
 `WithTaggedFields` with the options below builds other conventions. Its names
 are the text before the first comma, and without `ResolveByDepth` every
@@ -159,16 +166,17 @@ hides a mistake.
 
 | Option | Effect |
 |---|---|
-| none | Exported fields with an explicit tag name, each one whole value |
+| none | Exported fields with an explicit tag name, each a leaf |
 | `UntaggedName(fn)` | Exported fields without a tag name are named `fn(goName)` |
 | `PromoteEmbedded()` | An untagged embedded struct, or pointer to one, contributes its fields |
 | `DashCommaName()` | Only a tag of exactly `"-"` excludes; `"-,"` and `"-,omitempty"` name the field `-` |
 | `ValidName(fn)` | A tag name `fn` refuses fails compilation, for names the library cannot use |
 | `NestedFields()` | Paths and walks descend into selected structs, maps and lists |
 
-A tag name of `"-"` excludes the field, as only the exact tag `"-"` does
-with `DashCommaName`; private fields are always excluded. For aliases, `,squash`-style option-driven inlining or validating
-your tags, write a [field resolver](#write-your-own-field-rules).
+A tag named `-` excludes its field: `db:"-"` and, without `DashCommaName`,
+`db:"-,omitempty"`. Private fields are always excluded. For aliases,
+`,squash`-style inlining or names your library refuses, write a
+[field resolver](#write-your-own-field-rules).
 
 ## Nested sections and paths
 
@@ -209,7 +217,8 @@ func main() {
 		panic(err)
 	}
 	var cfg Config
-	if err := port.Set(&cfg, 8080); err != nil {
+	err = port.Set(&cfg, 8080)
+	if err != nil {
 		panic(err)
 	}
 	value, err := port.GetAs[int](cfg)
@@ -227,7 +236,10 @@ Output:
 ```
 
 Paths use `.` between fields, `["key"]` for string map keys and `[0]` for
-indexes. `Set` follows Go assignment rules and needs a pointer to the root.
+indexes. A field name in a text path must be a Go identifier: for a name such
+as `log-level` or `id.part`, build the path with
+`path.Of(path.Field("log-level"))` and `Resolve` it, or use `AccessName` for a
+root field. `Set` follows Go assignment rules and needs a pointer to the root.
 
 ## Fields of an element in hand
 
@@ -276,9 +288,9 @@ func main() {
 	}
 	cfg := Config{Upstreams: map[string]Upstream{"a": {Port: 80}, "b": {Port: 443}}}
 	for _, name := range []string{"a", "b"} {
-		value, err := port.GetAs[int](cfg.Upstreams[name])
-		if err != nil {
-			panic(err)
+		value, readErr := port.GetAs[int](cfg.Upstreams[name])
+		if readErr != nil {
+			panic(readErr)
 		}
 		fmt.Println(name, value)
 	}
@@ -334,11 +346,14 @@ func main() {
 		panic(err)
 	}
 	err = schema.WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
-		if len(v.Shape.Fields()) > 0 {
+		if v.Shape.NumFields() > 0 {
 			return gowalker.Continue, nil // report leaves only
 		}
 		var names []string
 		for _, edge := range v.Route {
+			if edge.Field == nil {
+				continue // a pointer, element or key step
+			}
 			names = append(names, edge.Field.Name())
 		}
 		class, ok := v.Inherited("reload")
@@ -363,9 +378,8 @@ Listener.TLS.Key boot
 DataDir boot
 ```
 
-The route also includes pointer and collection steps, whose `Field` is nil; this
-example has none. `Inherited` also reads tags on embedded structs a field was
-promoted through.
+The route also includes pointer and collection steps, whose `Field` is nil.
+`Inherited` also reads tags on embedded structs a field was promoted through.
 
 ## Types that decode themselves
 
@@ -404,9 +418,12 @@ func leaves(engine *gowalker.Engine) []string {
 	}
 	var out []string
 	err = schema.WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
-		if v.Depth > 0 && (v.Shape.Atomic() || len(v.Shape.Fields()) == 0) {
+		if v.Depth > 0 && (v.Shape.Atomic() || v.Shape.NumFields() == 0) {
 			var names []string
 			for _, edge := range v.Route {
+				if edge.Field == nil {
+					continue // a pointer, element or key step
+				}
 				names = append(names, edge.Field.Name())
 			}
 			out = append(out, strings.Join(names, "."))
@@ -453,7 +470,8 @@ key rule on its key shape: `Key().JSONKey(name)` reads a member name into a
 key as `encoding/json` does and returns the name `encoding/json` writes for
 it, `IsCanonicalJSONKey` tells whether a member already spells its key that
 way, and `CheckJSONKey` refuses a key type `encoding/json` cannot use, such
-as `bool`. This program reads a `map[uint16]int`'s members and checks a
+as `bool`. A map field is a leaf without `NestedFields()`, and its shape still
+has its key. This program reads a `map[uint16]int`'s members and checks a
 `map[bool]int`'s key:
 
 ```go
@@ -471,7 +489,7 @@ type Inventory struct {
 }
 
 func main() {
-	engine := gowalker.MustNew(gowalker.WithJSONFields("json", gowalker.NestedFields()))
+	engine := gowalker.MustNew(gowalker.WithJSONFields("json"))
 	schema, err := engine.Compile[Inventory]()
 	if err != nil {
 		panic(err)
@@ -504,13 +522,104 @@ gowalker: json key bool: unsupported map key: encoding/json reads no member name
 
 When a preset is not enough, `WithFieldResolver` receives each
 `reflect.StructField` and returns a `FieldRule`: a name, aliases, `Skip`,
-`Inline` to expose an embedded struct's fields, `Atomic` to keep this one
-field whole, or `Unnamed` to keep it, nameless, for `Declarations` and
-`AccessField` only. Set `Explicit` when the name is the field's own, such as a
-tag name, so `ResolveByDepth` prefers it over a derived name at equal depth.
-Return an error to reject a tag; it appears in the compile error.
-The [config-style example](../example_test.go) handles `koanf` names, `,squash`,
-`alias` tags and self-decoding types this way.
+`Inline` to expose an embedded struct's fields, `Atomic` to make this one field
+a leaf, or `Unnamed` to keep it, nameless, for `Declarations` and `AccessField`
+only. This resolver reads a `cfg` tag, aliases from an `alias` tag and
+`,squash`, and refuses a name that is not lower case:
+
+```go
+package main
+
+import (
+	"fmt"
+	"reflect"
+	"strings"
+
+	"github.com/ashtonian/pkg/gowalker"
+)
+
+type Database struct {
+	Port int `cfg:"port" alias:"listen_port"`
+}
+
+type Config struct {
+	Database `cfg:",squash"`
+	Debug    bool
+	Internal string `cfg:"-"`
+}
+
+type Broken struct {
+	Port int `cfg:"Port"`
+}
+
+// cfgField names a field by its cfg tag, else its lower-cased Go name, reads
+// aliases from an alias tag, inlines a ",squash" field and refuses a name
+// that is not lower case.
+func cfgField(field reflect.StructField) (gowalker.FieldRule, error) {
+	name, options, _ := strings.Cut(field.Tag.Get("cfg"), ",")
+	explicit := name != ""
+	if !explicit {
+		name = strings.ToLower(field.Name)
+	}
+	if name != strings.ToLower(name) {
+		err := fmt.Errorf("field %s: cfg name %q is not lower case", field.Name, name)
+		return gowalker.FieldRule{}, err
+	}
+	var aliases []string
+	alias, hasAlias := field.Tag.Lookup("alias")
+	if hasAlias {
+		aliases = strings.Split(alias, ",")
+	}
+	rule := gowalker.FieldRule{
+		Name:     name,
+		Aliases:  aliases,
+		Skip:     name == "-",
+		Inline:   options == "squash",
+		Explicit: explicit,
+	}
+	return rule, nil
+}
+
+var configs = gowalker.MustNew(gowalker.WithFieldResolver(cfgField))
+
+func main() {
+	schema, err := configs.Compile[Config]()
+	if err != nil {
+		panic(err)
+	}
+	for _, field := range schema.Root().Fields() {
+		fmt.Println(field.Name(), field.Aliases(), field.Index())
+	}
+	port, err := schema.AccessName("listen_port")
+	if err != nil {
+		panic(err)
+	}
+	var cfg Config
+	err = port.Set(&cfg, 5432)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(cfg.Database.Port)
+
+	_, err = configs.Compile[Broken]()
+	fmt.Println(err)
+}
+```
+
+Output:
+
+```text
+port [listen_port] [0 0]
+debug [] [1]
+5432
+gowalker: compile main.Broken: invalid schema: field Port: cfg name "Port" is not lower case
+```
+
+A resolver's error fails compilation with `ErrSchema`, and its text is the
+resolver's own, so name the field you refuse, as `field Port:` does here. Set
+`Explicit` when the name is the field's own, such as a tag name, so
+`ResolveByDepth` prefers it over a derived name at equal depth. Aliases share
+the names' collision checks.
 
 ## Zero, nil and missing
 
@@ -653,6 +762,95 @@ changes the shared storage; assigning a pointer, map or slice as the value
 replaces it. Map-held structs are copied, changed and stored back. See the
 [write contract](api.md#writes).
 
+## Refuse misspelt tag keys
+
+A key a user misspells, such as `defualt:"4"`, is a key no library reads, so
+the annotation is silently off. `Shape.MisspeltTagKeys(known)` compares every
+declared field's tag keys with the keys your library reads and returns each one
+that most likely misspells one of them: equal ignoring case, `-` and `_`, or
+one character away. It checks one struct and the structs it inlines; walk the
+type to check every struct the settings reach:
+
+```go
+package main
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+
+	"github.com/ashtonian/pkg/gowalker"
+)
+
+// known are the tag keys this configuration library reads.
+var known = []string{"env", "default", "sensitive"}
+
+type Database struct {
+	URL      string `env:"DATABASE_URL" sensitve:"true"`
+	PoolSize int    `env:"POOL_SIZE" defualt:"4"`
+}
+
+type Settings struct {
+	Port     int    `env:"PORT" default:"8080"`
+	Name     string `Env:"NAME" json:"name"`
+	Database Database
+}
+
+// checkTags refuses every tag key in the struct graph that misspells one of
+// known. MisspeltTagKeys checks one struct, so the walk visits each struct
+// the settings reach, once.
+func checkTags(schema *gowalker.Schema) error {
+	checked := map[*gowalker.Shape]bool{}
+	var refused []error
+	visit := func(v gowalker.TypeVisit) (gowalker.Control, error) {
+		isStruct := v.Kind == gowalker.Enter && v.Shape.Kind() == reflect.Struct
+		if !isStruct || checked[v.Shape] {
+			return gowalker.Continue, nil
+		}
+		checked[v.Shape] = true
+		for _, m := range v.Shape.MisspeltTagKeys(known) {
+			refusal := fmt.Errorf("%s.%s: tag key %q is not read; did you mean %q?",
+				m.DeclaringType.Name(), m.GoField.Name, m.Written, m.Meant)
+			refused = append(refused, refusal)
+		}
+		return gowalker.Continue, nil
+	}
+	err := schema.WalkType(visit)
+	if err != nil {
+		return err
+	}
+	joined := errors.Join(refused...)
+	return joined
+}
+
+func main() {
+	schema, err := gowalker.Compile[Settings]()
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(checkTags(schema))
+}
+```
+
+Output:
+
+```text
+Settings.Name: tag key "Env" is not read; did you mean "env"?
+Database.URL: tag key "sensitve" is not read; did you mean "sensitive"?
+Database.PoolSize: tag key "defualt" is not read; did you mean "default"?
+```
+
+`json` passes because it is near none of the keys. A key one character from
+yours that another library reads, such as `bson` beside `json`, is yours to
+leave alone: filter the result by `Written`, and by `State` to hold only some
+fields to your keys. `MisspeltTagKey(key, known)` checks one key, and
+`TagKeys(tag)` lists a tag's keys.
+
+Compilation itself refuses a struct tag `reflect.StructTag` cannot read to its
+end, such as `default: "8080"` with a space after the colon, or one that
+repeats a key: the error matches `ErrSchema`, wraps a `*TagError` and names the
+field. `go vet` reports the first kind too, in code it checks.
+
 ## Schema errors name the fields
 
 Compilation errors describe the type and fields at fault, because they come
@@ -688,16 +886,97 @@ true
 gowalker: compile main.Row: invalid schema: fields ID and Owner of main.Row both use the name "id"
 ```
 
-Use `errors.As` with `*gowalker.NameConflict` to build your own message from
-the two field handles, and with `*gowalker.Error` for the operation, path and type.
+Use `errors.AsType[*gowalker.NameConflict](err)` to build your own message
+from the two field handles, and `errors.AsType[*gowalker.Error](err)` for the
+operation, path and type.
 
 ## Walk a whole value
 
 `schema.WalkType` visits types; `schema.WalkValue` visits the actual values,
-with a path for each that can be resolved again later. Visitors return
-`Continue`, `SkipChildren` or `Stop`. Collect paths during a walk and write
-afterwards, so the walk never sees the value change under it. The
-[walk-and-update example](../example_test.go) shows the pattern, and the
+with a path for each that can be resolved again later. This program finds every
+field tagged `secret:"true"`, in a nested struct and in each entry of a map of
+structs, then redacts them:
+
+```go
+package main
+
+import (
+	"fmt"
+
+	"github.com/ashtonian/pkg/gowalker"
+	"github.com/ashtonian/pkg/gowalker/path"
+)
+
+type Credentials struct {
+	User     string
+	Password string `secret:"true"`
+}
+
+type Config struct {
+	Primary  Credentials
+	Replicas map[string]Credentials
+}
+
+func main() {
+	cfg := Config{
+		Primary: Credentials{User: "app", Password: "FAKE_PRIMARY"},
+		Replicas: map[string]Credentials{
+			"east": {User: "reader", Password: "FAKE_EAST"},
+			"west": {User: "reader", Password: "FAKE_WEST"},
+		},
+	}
+	schema, err := gowalker.Compile[Config]()
+	if err != nil {
+		panic(err)
+	}
+	var secrets []path.Path
+	collect := func(visit gowalker.ValueVisit) (gowalker.Control, error) {
+		if visit.Kind != gowalker.Enter || visit.Field == nil {
+			return gowalker.Continue, nil
+		}
+		tag, _ := visit.Field.Tag("secret")
+		if tag.Name == "true" {
+			secrets = append(secrets, visit.Path)
+		}
+		return gowalker.Continue, nil
+	}
+	err = schema.WalkValue(&cfg, collect)
+	if err != nil {
+		panic(err)
+	}
+	for _, location := range secrets {
+		secret, resolveErr := schema.Resolve(location)
+		if resolveErr != nil {
+			panic(resolveErr)
+		}
+		setErr := secret.Set(&cfg, "[REDACTED]")
+		if setErr != nil {
+			panic(setErr)
+		}
+		text, textErr := location.MarshalText()
+		if textErr != nil {
+			panic(textErr)
+		}
+		fmt.Println(string(text))
+	}
+	fmt.Println(cfg.Primary, cfg.Replicas)
+}
+```
+
+Output:
+
+```text
+Primary.Password
+Replicas["east"].Password
+Replicas["west"].Password
+{app [REDACTED]} map[east:{reader [REDACTED]} west:{reader [REDACTED]}]
+```
+
+Collect paths during the walk and write afterwards, so the walk never sees the
+value change under it. Visitors return `Continue`, `SkipChildren` or `Stop`.
+String-keyed maps are visited in sorted order. `MarshalText` fails for a path
+with a `Deref` step or a key that is not a string, such as one through a map of
+pointers; print `Steps()` then. The
 [walking contract](api.md#type-and-value-walking) covers ordering and limits.
 
 [API reference](api.md) · [How it works](architecture.md) ·

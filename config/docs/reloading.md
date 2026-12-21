@@ -10,32 +10,35 @@
 ```go
 reloader, err := config.NewReloader[AppConfig](ctx,
 	[]config.Option{
-		config.WithFile("/etc/app/config.yaml"),
+		config.WithFile(path),
 		config.WithEnvPrefix("APP"),
 		config.WithLogger(logger),
 	},
 	config.WithFileWatch(0), // 0: the default 500ms debounce
 	config.WithSignalReload(syscall.SIGHUP),
-	config.WithOnReloadError(func(trigger string, err error) {
-		reloadFailures.WithLabelValues(trigger).Inc()
+	config.WithOnReloadError(func(trigger string, _ error) {
+		reloadFailures.Inc(trigger)
 	}),
 )
 if err != nil {
 	return err // the initial load failed
 }
-if err := reloader.Arm(ctx); err != nil {
+err = reloader.Arm(ctx)
+if err != nil {
 	return err // a trigger cannot be set up, e.g. an unwatchable directory
 }
-go func() {
-	if err := reloader.Run(ctx); err != nil {
-		logger.Error("config reloader ended", "error", err)
-	}
-}()
+runDone := make(chan error, 1)
+go func() { runDone <- reloader.Run(ctx) }()
 defer func() {
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	if err := reloader.Stop(stopCtx); err != nil {
-		logger.Warn("config reloader did not stop in time", "error", err)
+	stopErr := reloader.Stop(stopCtx)
+	if stopErr != nil {
+		logger.WarnContext(ctx, "config reloader did not stop in time", slog.Any("error", stopErr))
+	}
+	runErr := <-runDone // Stop ends Run at once; only a manual reload outlasts it
+	if runErr != nil && !errors.Is(runErr, context.Canceled) {
+		logger.ErrorContext(ctx, "config reloader ended", slog.Any("error", runErr))
 	}
 }()
 
@@ -44,7 +47,7 @@ cfg := reloader.Config() // one atomic load; call it on every use
 
 | Call | Does |
 |---|---|
-| `NewReloader`, `NewReloaderFunc` | Runs the first load; its error fails construction. A `ctx` that has ended, or ends before generation 1 is published, also fails it, and the error wraps `ctx.Err()` and its cause, not `ErrReload`: the loader does not start, or what it returned is not published, and no further `ApplyInitial` applier runs. An `ApplyInitial` applier that ran before `ctx` ended has applied generation 1; the error is then an `*AbandonedApplyError` whose `Applied` names those appliers, in the order they ran, for the caller to roll back. An `ApplyInitial` applier that fails or returns a restart key fails construction with an `*ApplyError` (`ErrApply`, `Initial` set), and nothing is published; the remaining `ApplyInitial` appliers still run, and the error's `Applied` names those that applied generation 1, before the failure or after it, in the order they ran, for the caller to roll back as above. If `ctx` also ended before the last applier returned, the error joins it with the abandonment above, whose `Applied` is the same list. |
+| `NewReloader`, `NewReloaderFunc` | Runs the first load and returns the reloader, or fails construction and publishes nothing, as listed below. |
 | `Arm(ctx)` | Sets up the file watch and signals and returns their error, so a service can refuse to report ready. Optional: `Run` arms itself. |
 | `Run(ctx)` | Serves every trigger until `Stop` (returns nil) or `ctx` ends. One `Run` at a time: a call while another runs returns `ErrReloaderRunning` and arms nothing. |
 | `Reload(ctx)` | A manual reload, returning what it published, the keys that changed and the edits a higher-precedence source kept from taking effect; `ErrReloadInProgress` if one is running. |
@@ -52,9 +55,15 @@ cfg := reloader.Config() // one atomic load; call it on every use
 | `Config()`, `Snapshot()`, `Stats()` | The live config; the config with its generation and reload history from one moment; the history alone. Lock-free. |
 | `Stop(ctx)` | Stops the triggers, cancels an automatic reload and waits for a manual one. |
 
+Construction fails, publishing nothing, when:
+
+- **The first load fails:** the constructor returns its error.
+- **`ctx` ends first,** before the loader starts or before generation 1 is published: the error wraps `ctx.Err()` and its cause, not `ErrReload`, and no further `ApplyInitial` applier runs. If an `ApplyInitial` applier had already applied generation 1, the error is an `*AbandonedApplyError` whose `Applied` names those appliers in the order they ran, for you to roll back.
+- **An `ApplyInitial` applier fails** or returns a restart key: the error is an `*ApplyError` (`ErrApply`, `Initial` set). The remaining `ApplyInitial` appliers still run, and the error's `Applied` names those that applied generation 1, before the failure or after it, in the order they ran, for you to roll back. If `ctx` also ended before the last applier returned, the error joins it with the abandonment above, whose `Applied` is the same list.
+
 What a reloader guarantees:
 
-- **Only a config that passed goes live.** A reload runs every source, secrets, hooks and validation before the swap. A failed reload keeps the previous config, and is reported to `WithOnReloadError`, the log and `Stats().LastError`, which carries its category.
+- **Only a config that passed goes live.** A reload runs every source, secrets, hooks and validation before the swap. A failed reload keeps the previous config, and is reported to `WithOnReloadError` and `Stats().LastError`, which carries its category. A reload `Run` starts also logs its outcome; `Reload` returns its result and error and logs neither, so its caller reports them.
 - **No change is lost.** Reloads are serialized; an automatic trigger arriving during a reload waits and reads the sources again. Signal a change with `SourceChanged`, not by calling `Reload` from an event handler.
 - **One moment, one snapshot.** The config, its generation (1 at boot, +1 per successful reload), accepted `UnknownKeys` report, `Shadowed` inputs and stats are published together. A clean publication clears the report; refused or canceled loads keep the prior one. An applier failure keeps the new publication and its report.
 - **Configs are shared.** Every reader gets the same `*T`; treat it, maps and slices included, as immutable.
@@ -72,15 +81,15 @@ reloader, err := config.NewReloader[AppConfig](ctx, loadOpts,
 	config.WithApplier(config.Applier[AppConfig]{
 		Name:     "logging",
 		Prefixes: []string{"log.level"},
-		Apply: func(ctx context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
-			logLevel.Set(parseLevel(ev.Desired.Log.Level))
-			return config.ApplyResult{}, nil
+		Apply: func(_ context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
+			err := logLevel.UnmarshalText([]byte(ev.Desired.Log.Level))
+			return config.ApplyResult{}, err
 		},
 	}),
 	config.WithApplier(config.Applier[AppConfig]{
 		Name:     "database",
 		Prefixes: []string{"db"},
-		Apply: func(ctx context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
+		Apply: func(_ context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
 			var restart []string
 			for _, ch := range ev.Changes {
 				if ch.Key == "db.host" {
@@ -88,7 +97,8 @@ reloader, err := config.NewReloader[AppConfig](ctx, loadOpts,
 				}
 			}
 			pool.SetMaxConns(ev.Desired.DB.MaxConns) // idempotent: a retry may repeat it
-			return config.ApplyResult{RestartKeys: restart}, nil
+			result := config.ApplyResult{RestartKeys: restart}
+			return result, nil
 		},
 	}),
 )
@@ -108,8 +118,8 @@ Keeping the account is cheap: per applier, the reloader holds only the keys wher
 
 ```go
 type Database struct {
-    Host     string `koanf:"host" reload:"restart"`
-    MaxConns int    `koanf:"max_conns" reload:"live"`
+	Host     string `koanf:"host" reload:"restart"`
+	MaxConns int    `koanf:"max_conns" reload:"live"`
 }
 ```
 
@@ -159,23 +169,23 @@ The package mounts no HTTP routes; authentication is yours. Every result type en
 
 ```go
 mux.HandleFunc("POST /admin/config/reload", func(w http.ResponseWriter, r *http.Request) {
-	result, err := reloader.Reload(r.Context())
+	result, reloadErr := reloader.Reload(r.Context())
 	switch {
-	case errors.Is(err, config.ErrReloadInProgress):
-		http.Error(w, err.Error(), http.StatusConflict)
-		return
-	case errors.Is(err, config.ErrReloaderStopped):
-		http.Error(w, err.Error(), http.StatusServiceUnavailable)
-		return
-	case err != nil && !errors.Is(err, config.ErrApply):
-		http.Error(w, err.Error(), http.StatusUnprocessableEntity)
-		return
+	case result != nil: // published; an ApplyError's outcome is in result.Applied
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(result) // the client went away; nothing to do
+	case errors.Is(reloadErr, config.ErrReloadInProgress):
+		http.Error(w, reloadErr.Error(), http.StatusConflict)
+	case errors.Is(reloadErr, config.ErrReloaderStopped):
+		http.Error(w, reloadErr.Error(), http.StatusServiceUnavailable)
+	default:
+		http.Error(w, reloadErr.Error(), http.StatusUnprocessableEntity)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(result) // generation, stats, changes, shadowed edits, applier outcomes
 })
-mux.HandleFunc("GET /admin/config/status", func(w http.ResponseWriter, r *http.Request) {
+mux.HandleFunc("GET /admin/config/status", func(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(reloader.Snapshot())
+	_ = json.NewEncoder(w).Encode(reloader.Snapshot()) // generation, stats, appliers, pending restarts
 })
 ```
+
+A reload that published answers 200 with its result even when an applier failed: that config is live, `Reload` returned it with an `*ApplyError`, and the result's `applied` names each applier's outcome. A refused reload answers with its error and leaves the previous config live. `Example_reloadEndpoint` drives both through the mux.

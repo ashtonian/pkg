@@ -39,6 +39,7 @@ type options struct {
 	knownVariables map[string]bool
 	variableFilter func(string) bool
 	variableClaims []variableClaim
+	keyClaims      keyClaims
 	envPrefixes    []string // an envPrefixList; empty: the environment is not read
 	environ        func() []string
 	files          []fileSource

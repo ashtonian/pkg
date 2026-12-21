@@ -10,11 +10,11 @@
 - [Secrets](secrets.md): secret references, optional values, rotations and failures.
 - [Hot reload](reloading.md): lifecycle, triggers, appliers, Kubernetes volumes and admin endpoints.
 - [Inspection and output](inspection.md): redaction, usage, diffs, provenance, templates and JSON Schema.
-- [Reference and operations](reference.md): options, errors, observability and testing.
+- [Reference and operations](reference.md): errors, every log event and what to do about it, metrics, the types you read back, testing and options.
 
 ## Integrations and complete programs
 
-- [Integrations and recipes](integrations.md): cookbook index, CLI flags, decoding a map and an existing koanf loader.
+- [Integrations and recipes](integrations.md): cookbook index, CLI flags and per-command configs, decoding a map and an existing koanf loader.
 - [Kong provider](../kongprovider/README.md): flags as the highest-precedence source and help from the config struct.
 - [Runnable cookbook](../examples/cookbook/README.md): Kubernetes, databases, AWS Secrets Manager, Vault and a complete service, each with tests.
 - [Contributing](../../CONTRIBUTING.md): workspace checks, released modules, cookbook validation and releases.

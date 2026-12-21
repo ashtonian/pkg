@@ -3,6 +3,7 @@
 package onepassword
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -48,4 +49,48 @@ esac
 	require.Error(t, err)
 	require.Nil(t, value)
 	require.NotContains(t, err.Error(), "credential-canary")
+}
+
+// The real supervisor's capture limit reaches the caller as the output-limit
+// class, not as cancellation or an access failure.
+func TestNativeProcessOutputLimitKeepsItsClass(t *testing.T) {
+	executable := filepath.Join(t.TempDir(), "op")
+	script := "#!/bin/sh\nprintf '%s' '[{\"id\":\"a\",\"title\":\"example\",\"vault\":{\"id\":\"v\"}}]'\n"
+	require.NoError(t, os.WriteFile(executable, []byte(script), 0o700))
+	supervisor, err := process.New(process.WithTimeout(5*time.Second), process.WithGrace(time.Second), process.WithMaxOutputBytes(8))
+	require.NoError(t, err)
+	client, err := New(WithRunner(supervisor), WithExecutable(executable))
+	require.NoError(t, err)
+	_, err = client.List(t.Context(), "example-vault")
+	require.ErrorIs(t, err, process.ErrOutputLimit)
+	require.NotErrorIs(t, err, context.Canceled)
+	require.NotContains(t, err.Error(), "authentication")
+}
+
+// Metadata larger than process.New's default 1 MiB capture limit, within the
+// default policy's 16 MiB: the runner NewRunner sizes from the policy reads
+// it, whatever capture limit the caller's options set, where a default
+// supervisor refuses it.
+func TestNewRunnerAppliesThePolicyBounds(t *testing.T) {
+	executable := filepath.Join(t.TempDir(), "op")
+	script := `#!/bin/sh
+awk 'BEGIN { t = sprintf("%1000s", ""); gsub(/ /, "x", t); printf "["; for (i = 0; i < 1500; i++) { if (i) printf ","; printf "{\"id\":\"i%d\",\"title\":\"%s\",\"vault\":{\"id\":\"v\"}}", i, t }; printf "]" }'
+`
+	require.NoError(t, os.WriteFile(executable, []byte(script), 0o700))
+	policy := DefaultPolicy()
+
+	defaults, err := process.New()
+	require.NoError(t, err)
+	client, err := New(WithRunner(defaults), WithExecutable(executable), WithPolicy(policy))
+	require.NoError(t, err)
+	_, err = client.List(t.Context(), "example-vault")
+	require.ErrorIs(t, err, process.ErrOutputLimit)
+
+	sized, err := NewRunner(policy, process.WithMaxOutputBytes(8), process.WithGrace(time.Second))
+	require.NoError(t, err)
+	client, err = New(WithRunner(sized), WithExecutable(executable), WithPolicy(policy))
+	require.NoError(t, err)
+	items, err := client.List(t.Context(), "example-vault")
+	require.NoError(t, err)
+	require.Len(t, items, 1500)
 }

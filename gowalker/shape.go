@@ -63,7 +63,9 @@ type FieldRule struct {
 
 // FieldResolver runs once per field in each reachable, non-atomic struct during
 // a compilation. Concurrent cold compiles can invoke it more than once.
-// A returned error is wrapped as ErrSchema. Use StructTag.Lookup to distinguish absent and empty tags.
+// A returned error fails compilation with ErrSchema and is its own text: the
+// resolver receives the field, so name it, as in "field ID: <the problem>".
+// Use StructTag.Lookup to distinguish absent and empty tags.
 type FieldResolver func(reflect.StructField) (FieldRule, error)
 
 type declaredField struct {

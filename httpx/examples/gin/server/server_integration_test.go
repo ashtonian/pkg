@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -17,10 +18,14 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+
+	"github.com/ashtonian/pkg/httpx/examples/gin/internal/logging"
 )
 
+var discardLogger = slog.New(slog.DiscardHandler)
+
 func TestGinCompressionAndConditionalResponses(t *testing.T) {
-	srv := httptest.NewServer(newRouter(demoToken))
+	srv := httptest.NewServer(newRouter(demoToken, discardLogger))
 	defer srv.Close()
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DisableCompression = true
@@ -48,12 +53,14 @@ func TestGinCompressionAndConditionalResponses(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := reader.Close(); err != nil {
+				err = reader.Close()
+				if err != nil {
 					t.Fatal(err)
 				}
 			}
 			var users []User
-			if err := json.Unmarshal(body, &users); err != nil {
+			err := json.Unmarshal(body, &users)
+			if err != nil {
 				t.Fatal(err)
 			}
 			if len(users) != 3 || users[0].ID != 1 {
@@ -80,6 +87,15 @@ func TestGinCompressionAndConditionalResponses(t *testing.T) {
 		t.Fatal("304 omitted validator/freshness metadata")
 	}
 
+	// If-None-Match compares weakly and may list several tags.
+	strongForm := strings.TrimPrefix(collectionETag, "W/")
+	resp, body = request(t, client, http.MethodGet, srv.URL+"/api/users", nil, map[string]string{
+		"If-None-Match": `"stale-tag", ` + strongForm,
+	})
+	if resp.StatusCode != http.StatusNotModified || len(body) != 0 {
+		t.Fatalf("listed strong form of the weak ETag: status=%d length=%d", resp.StatusCode, len(body))
+	}
+
 	resp, body = request(t, client, http.MethodDelete, srv.URL+"/api/users/3", nil, map[string]string{"Accept-Encoding": "gzip"})
 	if resp.StatusCode != http.StatusNoContent || len(body) != 0 || resp.Header.Get("Content-Encoding") != "" {
 		t.Fatalf("204 must be bodyless: status=%d length=%d encoding=%q", resp.StatusCode, len(body), resp.Header.Get("Content-Encoding"))
@@ -87,7 +103,7 @@ func TestGinCompressionAndConditionalResponses(t *testing.T) {
 }
 
 func TestGinHTTPXCacheRetryAndConcurrentCRUD(t *testing.T) {
-	srv := httptest.NewServer(newRouter(demoToken))
+	srv := httptest.NewServer(newRouter(demoToken, discardLogger))
 	defer srv.Close()
 	client, err := httpx.NewClient(
 		httpx.WithAuth(srv.URL, httpx.NewBearerTokenProvider(demoToken)),
@@ -120,9 +136,10 @@ func TestGinHTTPXCacheRetryAndConcurrentCRUD(t *testing.T) {
 		t.Fatal("conditional revalidation did not return the stored body")
 	}
 	for _, attempt := range []int{1, 2, 4, 5} {
-		resp, body := request(t, client, http.MethodGet, srv.URL+"/api/flaky", nil, nil)
-		if resp.StatusCode != http.StatusOK || string(body) != fmt.Sprintf(`{"attempt":%d}`, attempt) {
-			t.Fatalf("retry: status=%d body=%s", resp.StatusCode, body)
+		flakyResp, flakyBody := request(t, client, http.MethodGet, srv.URL+"/api/flaky", nil, nil)
+		want := fmt.Sprintf(`{"attempt":%d}`, attempt)
+		if flakyResp.StatusCode != http.StatusOK || string(flakyBody) != want {
+			t.Fatalf("retry: status=%d body=%s", flakyResp.StatusCode, flakyBody)
 		}
 	}
 	// Real requests exercise JSON rendering outside the store lock. The race
@@ -130,15 +147,15 @@ func TestGinHTTPXCacheRetryAndConcurrentCRUD(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 10 {
 		wg.Go(func() {
-			resp, _ := request(t, client, http.MethodPut, srv.URL+"/api/users/1", strings.NewReader(`{"name":"Updated","email":"updated@example.com"}`), map[string]string{"Content-Type": "application/json"})
-			if resp.StatusCode != http.StatusOK {
-				t.Errorf("PUT status %d", resp.StatusCode)
+			putResp, _ := request(t, client, http.MethodPut, srv.URL+"/api/users/1", strings.NewReader(`{"name":"Updated","email":"updated@example.com"}`), map[string]string{"Content-Type": "application/json"})
+			if putResp.StatusCode != http.StatusOK {
+				t.Errorf("PUT status %d", putResp.StatusCode)
 			}
 		})
 		wg.Go(func() {
-			resp, _ := request(t, client, http.MethodGet, srv.URL+"/api/users", nil, map[string]string{"Cache-Control": "no-store"})
-			if resp.StatusCode != http.StatusOK {
-				t.Errorf("GET status %d", resp.StatusCode)
+			listResp, _ := request(t, client, http.MethodGet, srv.URL+"/api/users", nil, map[string]string{"Cache-Control": "no-store"})
+			if listResp.StatusCode != http.StatusOK {
+				t.Errorf("GET status %d", listResp.StatusCode)
 			}
 		})
 	}
@@ -167,4 +184,34 @@ func request(t *testing.T, client *http.Client, method, url string, body io.Read
 		t.Fatal(err)
 	}
 	return resp, data
+}
+
+func TestRequestLoggingWritesOneJSONEntryPerRequest(t *testing.T) {
+	var out bytes.Buffer
+	level := new(slog.LevelVar)
+	level.Set(slog.LevelInfo)
+	srv := httptest.NewServer(newRouter(demoToken, logging.New(&out, level)))
+	defer srv.Close()
+	client := &http.Client{Timeout: 5 * time.Second}
+	defer client.CloseIdleConnections()
+
+	healthResp, _ := request(t, client, http.MethodGet, srv.URL+"/health", nil, nil)
+	if healthResp.StatusCode != http.StatusOK {
+		t.Fatalf("health status %d", healthResp.StatusCode)
+	}
+	userResp, _ := request(t, client, http.MethodGet, srv.URL+"/api/users/1", nil, nil)
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("want one entry at Info (health logs at Trace), got %d:\n%s", len(lines), out.String())
+	}
+	var entry map[string]any
+	err := json.Unmarshal([]byte(lines[0]), &entry)
+	if err != nil {
+		t.Fatalf("entry is not JSON: %v\n%s", err, lines[0])
+	}
+	requestID := userResp.Header.Get("X-Request-ID")
+	if entry["msg"] != "request" || entry["route"] != "/api/users/:id" || entry["status"] != float64(http.StatusOK) || requestID == "" || entry["request_id"] != requestID {
+		t.Fatalf("unexpected entry %v for X-Request-ID %q", entry, requestID)
+	}
 }

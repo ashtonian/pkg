@@ -85,9 +85,44 @@ func unusedKey(root *schemaNode, tree any, name string) UnknownKey {
 		key := UnknownKey{Key: safe.orRoot()}
 		return key
 	}
+	named, proven := unusedMember(p, at, name, used, exact)
+	if !proven {
+		atPrefix := UnknownKey{Key: p.orRoot()}
+		return atPrefix
+	}
+	k := UnknownKey{Key: named.String()}
+	if exact && name != "" {
+		return k
+	}
+	last := named[len(named)-1]
+	if last.kind != segField {
+		return k
+	}
+	_, n, err := root.walkTo(cursor{}, p)
+	if err == nil && n.kind == nodeBranch {
+		field := closestField(n, last.name)
+		if field != "" {
+			k.Suggestion = p.field(field).String()
+		}
+	}
+	return k
+}
+
+// unusedKeyPath is the whole key a mapstructure name for an unused key
+// names, when the tree proves it (see unusedMember).
+func unusedKeyPath(root *schemaNode, tree any, name string) (keyPath, bool) {
+	p, at, used, exact := treeKey(root, tree, name)
+	named, proven := unusedMember(p, at, name, used, exact)
+	return named, proven
+}
+
+// unusedMember is the whole key name names, given what treeKey proved of
+// it: p when that is all of name, otherwise the source key no field took
+// beneath p, when the tree there holds it exactly once. mapstructure names
+// an unused key by its struct's name, ".", and the key as written.
+func unusedMember(p keyPath, at any, name string, used int, exact bool) (keyPath, bool) {
 	if exact && name != "" { // "" is the root's empty key, not the root
-		key := UnknownKey{Key: p.orRoot()}
-		return key
+		return p, true
 	}
 	raw, underStruct := strings.CutPrefix(name[used:], ".")
 	if p == nil {
@@ -95,22 +130,10 @@ func unusedKey(root *schemaNode, tree any, name string) UnknownKey {
 	}
 	key, matches := matchKey(raw, treeKeys(at))
 	if !underStruct || matches != 1 || key != raw {
-		atPrefix := UnknownKey{Key: p.orRoot()}
-		return atPrefix
+		return nil, false
 	}
 	named := p.member(raw)
-	k := UnknownKey{Key: named.String()}
-	if named[len(named)-1].kind != segField {
-		return k
-	}
-	_, n, err := root.walkTo(cursor{}, p)
-	if err == nil && n.kind == nodeBranch {
-		field := closestField(n, raw)
-		if field != "" {
-			k.Suggestion = p.field(field).String()
-		}
-	}
-	return k
+	return named, true
 }
 
 // diagnosticPath is p as a diagnostic may show it: cut where a sensitive

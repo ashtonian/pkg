@@ -594,15 +594,50 @@ func TestDefaultEngine(t *testing.T) {
 	assert.Panics(t, func() { gowalker.MustNew(gowalker.WithCacheCapacity(-1)) })
 }
 
-func TestCompileErrorTextNamesTypeAndCause(t *testing.T) {
-	type row struct{ ID int }
-	e := engine(t, gowalker.WithFieldResolver(func(sf reflect.StructField) (gowalker.FieldRule, error) {
-		err := errors.New("field ID: unsupported tag")
-		return gowalker.FieldRule{}, err
-	}))
-	_, err := e.Compile[row]()
-	assert.ErrorIs(t, err, gowalker.ErrSchema)
-	assert.EqualError(t, err, "gowalker: compile gowalker_test.row: invalid schema: field ID: unsupported tag")
+// A compile error names the field it refused. A ValidName callback sees only
+// the name, so compilation adds the field; a resolver receives the field and
+// names it itself, so its text is kept as it is.
+func TestCompileErrorTextNamesTypeFieldAndCause(t *testing.T) {
+	type row struct {
+		ID int `db:"id"`
+	}
+	errRefused := errors.New("refused")
+	tests := []struct {
+		name   string
+		option gowalker.Option
+		want   string
+	}{
+		{
+			name: "resolver",
+			option: gowalker.WithFieldResolver(func(sf reflect.StructField) (gowalker.FieldRule, error) {
+				err := fmt.Errorf("field %s: %w", sf.Name, errRefused)
+				return gowalker.FieldRule{}, err
+			}),
+			want: "gowalker: compile gowalker_test.row: invalid schema: field ID: refused",
+		},
+		{
+			name: "ValidName",
+			option: gowalker.WithTaggedFields("db", gowalker.ValidName(func(name string) error {
+				return errRefused
+			})),
+			want: "gowalker: compile gowalker_test.row: invalid schema: field ID: refused",
+		},
+		{
+			name: "ValidName under WithJSONFields",
+			option: gowalker.WithJSONFields("db", gowalker.ValidName(func(name string) error {
+				return errRefused
+			})),
+			want: "gowalker: compile gowalker_test.row: invalid schema: field ID: refused",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := engine(t, tt.option).Compile[row]()
+			assert.ErrorIs(t, err, gowalker.ErrSchema)
+			assert.ErrorIs(t, err, errRefused)
+			assert.EqualError(t, err, tt.want)
+		})
+	}
 }
 
 func TestNameConflictWording(t *testing.T) {

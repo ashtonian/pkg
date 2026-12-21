@@ -7,6 +7,10 @@ import (
 
 // Cache storage failures.
 var (
+	// ErrCacheCapacity is a store's Set error for an entry larger than the
+	// store can hold. A store returns it only when it holds nothing under
+	// the key afterwards, an older entry included, so CacheTransport reports
+	// the write and goes on caching: other failures disable the key's stripe.
 	ErrCacheCapacity = errors.New("httpx: cache entry exceeds capacity")
 	ErrCacheDisabled = errors.New("httpx: cache stripe disabled after storage mutation failure")
 )

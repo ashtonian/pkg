@@ -29,16 +29,19 @@ pointers. Private fields remain unavailable through normal accessors.
 
 ## What consumers implement
 
-Gowalker reads annotations without interpreting their values. WithTaggedFields
-covers the common naming conventions; custom resolvers cover the rest, such as
-aliases or option-driven inlining. Naming fields like a codec does not implement
-that codec: omission, decoding and tie-breaking rules stay with it.
+Gowalker reads annotations without interpreting their values.
+`WithTaggedFields` covers the common naming conventions; custom resolvers cover
+the rest, such as aliases or option-driven inlining. `WithJSONFields`
+reproduces `encoding/json`'s naming, embedded-struct promotion and tie rules,
+so the fields it lists are the members `encoding/json` writes. Naming fields
+like a codec does not implement that codec: omission, encoding, decoding and
+marshalers stay with it.
 
 | Consumer | Keeps responsibility for |
 |---|---|
 | Configuration library | Sources and precedence, defaults, decoding, validation, redaction, secrets and reload behavior |
 | Database library | Columns and keys, SQL NULL, scanning, driver values and transactions |
-| Serializer | Encoding, omission, custom marshalers and codec-specific embedding rules |
+| Serializer | Encoding, omission and custom marshalers; embedding rules other than `encoding/json`'s |
 | Comparison or patch library | Equality, operators, matching and multi-value failure behavior |
 
 Consumers can associate their own metadata with field handles. Gowalker does
@@ -67,9 +70,9 @@ ancestor is a successful `Get` with state `Missing`; `GetAs[T]` reports
 
 A failed core write leaves storage and optional allocations unchanged. Writes
 through existing references update shared storage; explicitly replacing a
-terminal pointer, map or slice can replace that reference. These guarantees apply to one
-operation and do not undo user callback side effects. Callers synchronize live
-values and avoid structural changes during a walk.
+terminal pointer, map or slice can replace that reference. These guarantees
+apply to one operation and do not undo user callback side effects. Callers
+synchronize live values and avoid structural changes during a walk.
 
 Compilation, paths and walks have separate finite budgets. Engine caches retain
 a bounded number of roots, rather than a fixed number of bytes. See the

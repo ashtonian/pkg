@@ -51,13 +51,13 @@ func buildReloadOptions(opts []ReloadOption) *reloadOptions {
 func (o *reloadOptions) checkHookTypes(cfg reflect.Type) error {
 	for i, h := range o.onSuccess {
 		if h.target != cfg {
-			err := fmt.Errorf("config: WithOnReloadSuccess callback %d is for %s, the reloader loads %s", i, gowalker.TypeText(h.target), gowalker.TypeText(cfg))
+			err := fmt.Errorf("%w: WithOnReloadSuccess callback %d is for %s, the reloader loads %s", ErrOption, i, gowalker.TypeText(h.target), gowalker.TypeText(cfg))
 			return err
 		}
 	}
 	for _, a := range o.appliers {
 		if a.target != cfg {
-			err := fmt.Errorf("config: WithApplier %q is for %s, the reloader loads %s", a.name, gowalker.TypeText(a.target), gowalker.TypeText(cfg))
+			err := fmt.Errorf("%w: WithApplier %q is for %s, the reloader loads %s", ErrOption, a.name, gowalker.TypeText(a.target), gowalker.TypeText(cfg))
 			return err
 		}
 	}

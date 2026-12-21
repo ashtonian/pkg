@@ -6,13 +6,14 @@
 //   - 204 No Content from DELETE
 //   - Metrics and logging hooks
 //
-// Usage:
+// Usage, from httpx/examples/gin (the repository workspace excludes this
+// module, so GOWORK=off builds it against the httpx version in its go.mod):
 //
 //	# Terminal 1: Start the server
-//	go run ./server
+//	GOWORK=off go run ./server
 //
-//	# Terminal 2: Run the client
-//	go run ./client
+//	# Terminal 2: Run the client; -log-level=debug shows the hooks' entries
+//	GOWORK=off go run ./client
 package main
 
 import (
@@ -30,6 +31,8 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+
+	"github.com/ashtonian/pkg/httpx/examples/gin/internal/logging"
 )
 
 const demoToken = "local-httpx-demo"
@@ -64,6 +67,7 @@ type APIError struct {
 // ---------------------------------------------------------------------------
 
 type metricsHook struct {
+	logger    *slog.Logger
 	requests  atomic.Int64
 	cacheHits atomic.Int64
 	cacheMiss atomic.Int64
@@ -77,7 +81,12 @@ func (h *metricsHook) OnResponse(_ *http.Request, _ *http.Response, d time.Durat
 }
 func (h *metricsHook) OnRetry(req *http.Request, attempt int, err error) {
 	h.retries.Add(1)
-	slog.InfoContext(req.Context(), "retry", "attempt", attempt, "method", req.Method, "path", req.URL.Path, "error", err)
+	h.logger.WarnContext(req.Context(), "retrying request",
+		slog.Int("attempt", attempt),
+		slog.String("method", req.Method),
+		slog.String("path", req.URL.Path),
+		slog.Any("error", err),
+	)
 }
 func (h *metricsHook) OnCacheHit(req *http.Request, fresh bool) {
 	h.cacheHits.Add(1)
@@ -85,11 +94,11 @@ func (h *metricsHook) OnCacheHit(req *http.Request, fresh bool) {
 	if !fresh {
 		tag = "stale"
 	}
-	slog.InfoContext(req.Context(), "cache hit", "freshness", tag, "path", req.URL.Path)
+	h.logger.DebugContext(req.Context(), "cache hit", slog.String("freshness", tag), slog.String("path", req.URL.Path))
 }
 func (h *metricsHook) OnCacheMiss(req *http.Request) {
 	h.cacheMiss.Add(1)
-	slog.InfoContext(req.Context(), "cache miss", "path", req.URL.Path)
+	h.logger.DebugContext(req.Context(), "cache miss", slog.String("path", req.URL.Path))
 }
 func (h *metricsHook) Summary() {
 	fmt.Println("\n=== Metrics Summary ===")
@@ -97,50 +106,95 @@ func (h *metricsHook) Summary() {
 	fmt.Printf("  Cache Hits:   %d\n", h.cacheHits.Load())
 	fmt.Printf("  Cache Misses: %d\n", h.cacheMiss.Load())
 	fmt.Printf("  Retries:      %d\n", h.retries.Load())
-	if n := h.requests.Load(); n > 0 {
-		fmt.Printf("  Avg Latency:  %dms\n", h.totalTime.Load()/n)
+	requests := h.requests.Load()
+	if requests > 0 {
+		fmt.Printf("  Avg Latency:  %dms\n", h.totalTime.Load()/requests)
 	}
 }
 
-type loggingHook struct{}
-
-func (*loggingHook) LogRequest(req *http.Request) {
-	slog.InfoContext(req.Context(), "request", "method", req.Method, "path", req.URL.Path)
+// loggingHook receives redacted snapshots from httpx's logging layer.
+type loggingHook struct {
+	logger *slog.Logger
 }
-func (*loggingHook) LogResponse(req *http.Request, resp *http.Response, d time.Duration, err error) {
+
+func (h *loggingHook) LogRequest(req *http.Request) {
+	h.logger.DebugContext(req.Context(), "sending request", slog.String("method", req.Method), slog.String("path", req.URL.Path))
+}
+
+func (h *loggingHook) LogResponse(req *http.Request, resp *http.Response, d time.Duration, err error) {
 	if err != nil {
-		slog.WarnContext(req.Context(), "request error", "path", req.URL.Path, "duration", d, "error", err)
+		h.logger.WarnContext(req.Context(), "request", slog.String("path", req.URL.Path), slog.Duration("duration", d), slog.Any("error", err))
 		return
 	}
-	slog.InfoContext(req.Context(), "response", "status", resp.StatusCode, "path", req.URL.Path, "duration", d)
+	h.logger.InfoContext(req.Context(), "request",
+		slog.String("method", req.Method),
+		slog.String("path", req.URL.Path),
+		slog.Int("status", resp.StatusCode),
+		slog.Duration("duration", d),
+	)
 }
 
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
 
+type clientConfig struct {
+	baseURL  string
+	deadline time.Duration
+	logLevel string
+	token    string
+}
+
 func main() {
-	baseURL := flag.String("base-url", "http://127.0.0.1:8080", "example server URL")
-	deadline := flag.Duration("deadline", 2*time.Minute, "deadline for the entire demonstration")
+	var cfg clientConfig
+	flag.StringVar(&cfg.baseURL, "base-url", "http://127.0.0.1:8080", "example server URL")
+	flag.DurationVar(&cfg.deadline, "deadline", 2*time.Minute, "deadline for the entire demonstration")
+	flag.StringVar(&cfg.logLevel, "log-level", "warn", "log level: trace, debug, info, warn or error")
 	flag.Parse()
-	if *deadline <= 0 {
-		slog.Error("deadline must be positive")
-		os.Exit(1)
+	cfg.token = os.Getenv("HTTPX_EXAMPLE_TOKEN")
+	if cfg.token == "" {
+		cfg.token = demoToken
 	}
-	token := os.Getenv("HTTPX_EXAMPLE_TOKEN")
-	if token == "" {
-		token = demoToken
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), *deadline)
-	defer cancel()
-	if err := run(ctx, strings.TrimRight(*baseURL, "/"), token); err != nil {
-		slog.ErrorContext(ctx, "example failed", "error", err)
+
+	level := new(slog.LevelVar)
+	logger := logging.New(os.Stderr, level)
+	err := run(logger, level, cfg)
+	if err != nil {
+		logger.Error("running example client", slog.Any("error", err))
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, baseURL, token string) error {
-	metrics := &metricsHook{}
+// run bounds the whole demonstration by the configured deadline.
+func run(logger *slog.Logger, level *slog.LevelVar, cfg clientConfig) error {
+	if cfg.deadline <= 0 {
+		err := errors.New("deadline must be positive")
+		return err
+	}
+	parsedLevel, err := logging.ParseLevel(cfg.logLevel)
+	if err != nil {
+		return err
+	}
+	level.Set(parsedLevel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.deadline)
+	defer cancel()
+	err = logging.Starting(ctx, logger, "httpx-example-client", parsedLevel,
+		slog.String("base_url", cfg.baseURL),
+		slog.Duration("deadline", cfg.deadline),
+		slog.Bool("token_from_environment", cfg.token != demoToken),
+	)
+	if err != nil {
+		err = fmt.Errorf("writing startup entry: %w", err)
+		return err
+	}
+	baseURL := strings.TrimRight(cfg.baseURL, "/")
+	err = demonstrate(ctx, logger, baseURL, cfg.token)
+	return err
+}
+
+func demonstrate(ctx context.Context, logger *slog.Logger, baseURL, token string) error {
+	metrics := &metricsHook{logger: logger}
 
 	// Compose the features exercised by this example. Choose limits for your API.
 	// All transports compose at the HTTP level; the typed helpers (Get[T],
@@ -167,52 +221,59 @@ func run(ctx context.Context, baseURL, token string) error {
 		),
 		httpx.WithAuth(baseURL, httpx.NewBearerTokenProvider(token)),
 		httpx.WithMetrics(metrics),
-		httpx.WithLogging(&loggingHook{}),
+		httpx.WithLogging(&loggingHook{logger: logger}),
 		httpx.WithTimeout(30*time.Second),
 	)
 	if err != nil {
-		return fmt.Errorf("build client: %w", err)
+		err = fmt.Errorf("building client: %w", err)
+		return err
 	}
 
 	defer client.CloseIdleConnections()
 
 	fmt.Println("=== httpx Example Client ===")
-	fmt.Println("Make sure the server is running: go run ./server")
+	fmt.Println("Make sure the server is running: GOWORK=off go run ./server")
 	fmt.Println()
 
 	// 1. Multiple types + caching + compression
 	fmt.Println("--- 1. Multiple Resource Types (User & Device) ---")
-	if err := testMultipleTypes(ctx, client, baseURL); err != nil {
+	err = testMultipleTypes(ctx, client, baseURL)
+	if err != nil {
 		return err
 	}
 
 	// 2. HTTP cache: fresh hits and conditional revalidation
 	fmt.Println("\n--- 2. HTTP Cache ---")
-	if err := testCache(ctx, client, baseURL); err != nil {
+	err = testCache(ctx, client, baseURL)
+	if err != nil {
 		return err
 	}
 
 	// 3. CRUD with typed helpers + 204 No Content
 	fmt.Println("\n--- 3. CRUD Operations ---")
-	if err := testCRUD(ctx, client, baseURL); err != nil {
+	err = testCRUD(ctx, client, baseURL)
+	if err != nil {
 		return err
 	}
 
 	// 4. Error response handling (4xx)
 	fmt.Println("\n--- 4. Error Response Handling ---")
-	if err := testErrorHandling(ctx, client, baseURL); err != nil {
+	err = testErrorHandling(ctx, client, baseURL)
+	if err != nil {
 		return err
 	}
 
 	// 5. Retry with typed helpers
 	fmt.Println("\n--- 5. Retry (Flaky Endpoint) ---")
-	if err := testRetry(ctx, client, baseURL); err != nil {
+	err = testRetry(ctx, client, baseURL)
+	if err != nil {
 		return err
 	}
 
 	// 6. Concurrent requests through the limiter
 	fmt.Println("\n--- 6. Concurrent Requests ---")
-	if err := testConcurrency(ctx, client, baseURL); err != nil {
+	err = testConcurrency(ctx, client, baseURL)
+	if err != nil {
 		return err
 	}
 
@@ -228,7 +289,8 @@ func checkResponse(resp *http.Response, requestErr error, wantStatus int) (err e
 		if requestErr != nil {
 			return requestErr
 		}
-		return errors.New("missing HTTP response")
+		err = errors.New("missing HTTP response")
+		return err
 	}
 	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	if requestErr != nil {
@@ -237,29 +299,38 @@ func checkResponse(resp *http.Response, requestErr error, wantStatus int) (err e
 	if resp.StatusCode != wantStatus {
 		// Bound an unexpected error body as well as successful typed responses.
 		body, readErr := httpx.ReadAtMost(resp.Body, 16<<10)
-		return errors.Join(fmt.Errorf("unexpected HTTP %d (want %d): %s", resp.StatusCode, wantStatus, body), readErr)
+		statusErr := fmt.Errorf("unexpected HTTP %d (want %d): %s", resp.StatusCode, wantStatus, body)
+		err = errors.Join(statusErr, readErr)
+		return err
 	}
 	return nil
 }
 
 // testMultipleTypes shows two representations through one client. The server
-// sends gzip and the compression transport decodes it before the typed helper.
+// sends gzip and the compression transport decodes it before the typed helper;
+// resp.Uncompressed reports that decoding, since Content-Encoding is removed.
 func testMultipleTypes(ctx context.Context, client *http.Client, baseURL string) error {
 	users, resp, err := httpx.Get[[]User](ctx, client, baseURL+"/api/users")
-	if err := checkResponse(resp, err, http.StatusOK); err != nil {
-		return fmt.Errorf("list users: %w", err)
+	err = checkResponse(resp, err, http.StatusOK)
+	if err != nil {
+		err = fmt.Errorf("list users: %w", err)
+		return err
 	}
-	fmt.Printf("  Users:   %d users (status %d)\n", len(users), resp.StatusCode)
+	fmt.Printf("  Users:   %d users (status %d, gzip decoded: %t)\n", len(users), resp.StatusCode, resp.Uncompressed)
 
 	devices, resp, err := httpx.Get[[]Device](ctx, client, baseURL+"/api/devices")
-	if err := checkResponse(resp, err, http.StatusOK); err != nil {
-		return fmt.Errorf("list devices: %w", err)
+	err = checkResponse(resp, err, http.StatusOK)
+	if err != nil {
+		err = fmt.Errorf("list devices: %w", err)
+		return err
 	}
 	fmt.Printf("  Devices: %d devices (status %d)\n", len(devices), resp.StatusCode)
 
 	device, resp, err := httpx.Get[Device](ctx, client, baseURL+"/api/devices/1")
-	if err := checkResponse(resp, err, http.StatusOK); err != nil {
-		return fmt.Errorf("get device: %w", err)
+	err = checkResponse(resp, err, http.StatusOK)
+	if err != nil {
+		err = fmt.Errorf("get device: %w", err)
+		return err
 	}
 	fmt.Printf("  Device 1: serial=%s name=%q status=%s\n", device.Serial, device.Name, device.Status)
 	return nil
@@ -269,17 +340,22 @@ func testMultipleTypes(ctx context.Context, client *http.Client, baseURL string)
 // no-cache means revalidate before using a stored response, not disable storage.
 func testCache(ctx context.Context, client *http.Client, baseURL string) error {
 	user, resp, err := httpx.Get[User](ctx, client, baseURL+"/api/users/1")
-	if err := checkResponse(resp, err, http.StatusOK); err != nil {
-		return fmt.Errorf("get user: %w", err)
+	err = checkResponse(resp, err, http.StatusOK)
+	if err != nil {
+		err = fmt.Errorf("get user: %w", err)
+		return err
 	}
 	fmt.Printf("  First:  %d, Name=%s\n", resp.StatusCode, user.Name)
 
 	user2, resp, err := httpx.Get[User](ctx, client, baseURL+"/api/users/1")
-	if err := checkResponse(resp, err, http.StatusOK); err != nil {
-		return fmt.Errorf("get cached user: %w", err)
+	err = checkResponse(resp, err, http.StatusOK)
+	if err != nil {
+		err = fmt.Errorf("get cached user: %w", err)
+		return err
 	}
 	if !strings.Contains(resp.Header.Get("Cache-Status"), "; hit") {
-		return errors.New("repeat request did not hit the cache")
+		err = errors.New("repeat request did not hit the cache")
+		return err
 	}
 	fmt.Printf("  Second: %d, Name=%s, Cache-Status=%s\n", resp.StatusCode, user2.Name, resp.Header.Get("Cache-Status"))
 
@@ -289,11 +365,14 @@ func testCache(ctx context.Context, client *http.Client, baseURL string) error {
 	}
 	req.Header.Set("Cache-Control", "no-cache")
 	user3, resp, err := httpx.Do[User](client, req)
-	if err := checkResponse(resp, err, http.StatusOK); err != nil {
-		return fmt.Errorf("revalidate user: %w", err)
+	err = checkResponse(resp, err, http.StatusOK)
+	if err != nil {
+		err = fmt.Errorf("revalidate user: %w", err)
+		return err
 	}
 	if !strings.Contains(resp.Header.Get("Cache-Status"), "fwd-status=304") {
-		return errors.New("conditional request did not revalidate")
+		err = errors.New("conditional request did not revalidate")
+		return err
 	}
 	fmt.Printf("  Revalidated: %d, Name=%s, Cache-Status=%s\n", resp.StatusCode, user3.Name, resp.Header.Get("Cache-Status"))
 	return nil
@@ -307,21 +386,27 @@ func testCRUD(ctx context.Context, client *http.Client, baseURL string) error {
 		Email string `json:"email"`
 	}
 	created, resp, err := httpx.Post[User](ctx, client, baseURL+"/api/users", Input{Name: "Dave", Email: "dave@example.com"})
-	if err := checkResponse(resp, err, http.StatusCreated); err != nil {
-		return fmt.Errorf("create user: %w", err)
+	err = checkResponse(resp, err, http.StatusCreated)
+	if err != nil {
+		err = fmt.Errorf("create user: %w", err)
+		return err
 	}
 	fmt.Printf("  Created: id=%d name=%s (status %d)\n", created.ID, created.Name, resp.StatusCode)
 
 	updated, resp, err := httpx.Put[User](ctx, client, fmt.Sprintf("%s/api/users/%d", baseURL, created.ID), Input{Name: "Dave Updated", Email: "dave.updated@example.com"})
-	if err := checkResponse(resp, err, http.StatusOK); err != nil {
-		return fmt.Errorf("update user: %w", err)
+	err = checkResponse(resp, err, http.StatusOK)
+	if err != nil {
+		err = fmt.Errorf("update user: %w", err)
+		return err
 	}
 	fmt.Printf("  Updated: id=%d name=%s (status %d)\n", updated.ID, updated.Name, resp.StatusCode)
 
 	// Delete leaves the response raw; 204 has no body to decode.
 	resp, err = httpx.Delete(ctx, client, fmt.Sprintf("%s/api/users/%d", baseURL, created.ID))
-	if err := checkResponse(resp, err, http.StatusNoContent); err != nil {
-		return fmt.Errorf("delete user: %w", err)
+	err = checkResponse(resp, err, http.StatusNoContent)
+	if err != nil {
+		err = fmt.Errorf("delete user: %w", err)
+		return err
 	}
 	fmt.Printf("  Deleted: status %d (204 = success, no body)\n", resp.StatusCode)
 	return nil
@@ -329,14 +414,16 @@ func testCRUD(ctx context.Context, client *http.Client, baseURL string) error {
 
 func readAPIError(resp *http.Response, requestErr error, wantStatus int) (apiErr APIError, err error) {
 	if resp == nil || requestErr != nil || resp.StatusCode != wantStatus {
-		return apiErr, checkResponse(resp, requestErr, wantStatus)
+		err = checkResponse(resp, requestErr, wantStatus)
+		return apiErr, err
 	}
 	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	body, err := httpx.ReadAtMost(resp.Body, 16<<10)
 	if err != nil {
 		return apiErr, err
 	}
-	if err := json.Unmarshal(body, &apiErr); err != nil {
+	err = json.Unmarshal(body, &apiErr)
+	if err != nil {
 		return apiErr, err
 	}
 	return apiErr, nil
@@ -347,10 +434,12 @@ func testErrorHandling(ctx context.Context, client *http.Client, baseURL string)
 	user, resp, err := httpx.Get[User](ctx, client, baseURL+"/api/users/9999")
 	apiErr, err := readAPIError(resp, err, http.StatusNotFound)
 	if err != nil {
-		return fmt.Errorf("read missing-user response: %w", err)
+		err = fmt.Errorf("reading missing-user response: %w", err)
+		return err
 	}
 	if apiErr.Code != "NOT_FOUND" || user.ID != 0 {
-		return fmt.Errorf("unexpected missing-user response: %+v", apiErr)
+		err = fmt.Errorf("unexpected missing-user response: %+v", apiErr)
+		return err
 	}
 	fmt.Printf("  Status: %d, User zero? %v\n", resp.StatusCode, user.ID == 0)
 	fmt.Printf("  Error: code=%s message=%q\n", apiErr.Code, apiErr.Message)
@@ -363,10 +452,12 @@ func testErrorHandling(ctx context.Context, client *http.Client, baseURL string)
 	_, resp, err = httpx.Get[User](ctx, noAuthClient, baseURL+"/api/users/1")
 	apiErr, err = readAPIError(resp, err, http.StatusUnauthorized)
 	if err != nil {
-		return fmt.Errorf("read no-auth response: %w", err)
+		err = fmt.Errorf("reading no-auth response: %w", err)
+		return err
 	}
 	if apiErr.Code != "UNAUTHORIZED" {
-		return fmt.Errorf("unexpected no-auth response: %+v", apiErr)
+		err = fmt.Errorf("unexpected no-auth response: %+v", apiErr)
+		return err
 	}
 	fmt.Printf("  No auth: status %d\n", resp.StatusCode)
 	return nil
@@ -379,8 +470,10 @@ func testRetry(ctx context.Context, client *http.Client, baseURL string) error {
 	}
 	for i := 1; i <= 4; i++ {
 		result, resp, err := httpx.Get[FlakyResp](ctx, client, baseURL+"/api/flaky")
-		if err := checkResponse(resp, err, http.StatusOK); err != nil {
-			return fmt.Errorf("flaky request %d: %w", i, err)
+		err = checkResponse(resp, err, http.StatusOK)
+		if err != nil {
+			err = fmt.Errorf("flaky request %d: %w", i, err)
+			return err
 		}
 		fmt.Printf("  Request %d: status=%d attempt=%d\n", i, resp.StatusCode, result.Attempt)
 	}
@@ -411,8 +504,10 @@ func testConcurrency(ctx context.Context, client *http.Client, baseURL string) e
 			requestErrors = append(requestErrors, err)
 		}
 	}
-	if err := errors.Join(requestErrors...); err != nil {
-		return fmt.Errorf("concurrent requests: %w", err)
+	err := errors.Join(requestErrors...)
+	if err != nil {
+		err = fmt.Errorf("concurrent requests: %w", err)
+		return err
 	}
 	fmt.Printf("  20 concurrent requests completed in %s\n", time.Since(start))
 	return nil

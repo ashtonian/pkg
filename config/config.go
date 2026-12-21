@@ -145,6 +145,8 @@ type loader struct {
 	// unkeyed is the koanf:"-" fields of the typed sections the merge
 	// keeps, set on the decoded config (see unkeyed.go).
 	unkeyed unkeyedSections
+	// keyClaims drops the entries naming keys a WithKeysOf type reads.
+	keyClaims keyClaims
 }
 
 // rewrite is data as it merges: maps keyed by anything but strings keyed
@@ -347,6 +349,11 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 		err = fmt.Errorf("loading config: %w", err)
 		return none, err
 	}
+	err = o.keyClaims.check()
+	if err != nil {
+		err = fmt.Errorf("loading config: %w", err)
+		return none, err
+	}
 	schema, err := loadSchema(root, o)
 	if err != nil {
 		err = fmt.Errorf("loading config: %w", err)
@@ -354,7 +361,7 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 	}
 	// A fresh instance per load: nothing from an earlier load (a key since
 	// deleted from a file, say) can survive into this one.
-	l := &loader{k: koanf.New("."), root: root, schema: schema}
+	l := &loader{k: koanf.New("."), root: root, schema: schema, keyClaims: o.keyClaims}
 	var rec *originRecorder
 	switch {
 	case o.provenance:
@@ -446,9 +453,9 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 		return none, err
 	}
 	if len(unmatchedEnv) > 0 {
-		references, err := referencedVariables(schema, reflect.ValueOf(cfg))
-		if err != nil {
-			return none, err
+		references, referenceErr := referencedVariables(schema, reflect.ValueOf(cfg))
+		if referenceErr != nil {
+			return none, referenceErr
 		}
 		unmatchedEnv = slices.DeleteFunc(unmatchedEnv, func(name string) bool {
 			del := references[name] || o.knownVariables[name] || o.variableFilter != nil && o.variableFilter(name) || o.claimsVariable(name)
@@ -462,7 +469,8 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 	if err != nil {
 		return none, err
 	}
-	claimed, unused, additional := l.claimUnknown(merged, defaults, md.Unused, layers)
+	unclaimed := o.keyClaims.unclaimed(schema, merged, md.Unused)
+	claimed, unused, additional := l.claimUnknown(merged, defaults, unclaimed, layers)
 	unknown, err := o.unknownInput(ctx, root, schema, merged, unused, env, unmatchedEnv, additional)
 	if err != nil {
 		err = fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)

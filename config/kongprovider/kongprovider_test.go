@@ -423,6 +423,37 @@ func TestHelpFromConfig_WithholdsACompositeDefault(t *testing.T) {
 	}
 }
 
+type dollarCfg struct {
+	Price  string `koanf:"price" desc:"Charge per ${unit}, $$ escaped"`
+	Prompt string `koanf:"prompt"`
+	Home   string `koanf:"home" default:"/home"`
+	Budget int    `koanf:"budget" default:"10" help:"Budget (${default})"`
+}
+
+func (c *dollarCfg) SetDefaults() {
+	c.Prompt = "$>"
+	c.Home = "${HOME}/app"
+}
+
+// The text the help takes from the config struct — a desc, a default and a
+// Defaulter's default — reaches it as written, $ included, as config's own
+// usage prints it; Kong interpolates help after it is written, which would
+// refuse ${unit} as an undefined variable and collapse $$. A help tag of
+// the CLI's own keeps Kong's interpolation.
+func TestHelpFromConfig_KeepsDollarSignsAsWritten(t *testing.T) {
+	var cli dollarCfg
+	parser, err := kong.New(&cli, HelpFromConfig(&cli, "APP"))
+	require.NoError(t, err)
+	flags := map[string]*kong.Flag{}
+	for _, fl := range parser.Model.Flags {
+		flags[fl.Name] = fl
+	}
+	assert.Equal(t, "Charge per ${unit}, $$ escaped (config: price; env: APP_PRICE)", flags["price"].Help)
+	assert.Equal(t, "(config: prompt; env: APP_PROMPT; default: $>)", flags["prompt"].Help)
+	assert.Equal(t, `"${HOME}/app"`, flags["home"].FormatPlaceHolder())
+	assert.Equal(t, "Budget (10) (config: budget; env: APP_BUDGET)", flags["budget"].Help)
+}
+
 func TestConfigAdaptersRejectInvalidSchemaWithoutMatchingFlags(t *testing.T) {
 	type cfg struct {
 		Port  int `koanf:"port"`

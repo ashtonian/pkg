@@ -208,6 +208,9 @@ func TestApplier_RefusesMisdeclaredAppliers(t *testing.T) {
 			_, err := NewReloaderFunc(t.Context(), newAppSource().load, tt.opts...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)
+			// A prefix naming no key is ErrKey; every other refusal is the option's.
+			categorized := errors.Is(err, ErrOption) || errors.Is(err, ErrKey)
+			assert.True(t, categorized, "uncategorized refusal: %v", err)
 		})
 	}
 }

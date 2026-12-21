@@ -156,3 +156,75 @@ func TestSelectedBatchesShareTheCompleteObservationByteBudget(t *testing.T) {
 	require.Nil(t, items)
 	require.Equal(t, 2, calls)
 }
+
+// An output-limit failure keeps its class whether the runner reports it or
+// the policy's bound catches it, even when the runner also reports its own
+// stop as cancellation, as process v0.1.0 does.
+func TestOutputLimitFailuresKeepTheirClass(t *testing.T) {
+	policy := DefaultPolicy()
+	policy.MaxNativeBytes = 8
+	tests := []struct {
+		name   string
+		result process.Result
+		err    error
+	}{
+		{"runner cap reported with its stop", process.Result{}, errors.Join(process.ErrOutputLimit, context.Canceled)},
+		{"policy bound", process.Result{Stdout: []byte(`[{"id":"item"}]`)}, nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			runner := runnerFunc(func(context.Context, process.Command) (process.Result, error) {
+				return tt.result, tt.err
+			})
+			client, err := New(WithRunner(runner), WithPolicy(policy))
+			require.NoError(t, err)
+			_, err = client.List(t.Context(), "example-vault")
+			require.ErrorIs(t, err, process.ErrOutputLimit)
+			require.NotErrorIs(t, err, context.Canceled)
+			require.Contains(t, err.Error(), "native vault metadata observation output exceeds its byte bound")
+		})
+	}
+}
+
+func TestNewRunnerRefusesAnInvalidPolicy(t *testing.T) {
+	policy := DefaultPolicy()
+	policy.MaxNativeBytes = 0
+	_, err := NewRunner(policy)
+	require.Error(t, err)
+}
+
+// Get accepts every item List returns: a title is compared, never passed to
+// op, so a title with a line break or over 1024 bytes is still an item.
+func TestGetAcceptsEveryTitleListReturns(t *testing.T) {
+	titles := []string{"two\nlines", strings.Repeat("x", 2000)}
+	runner := runnerFunc(func(_ context.Context, command process.Command) (process.Result, error) {
+		var rows []Item
+		for i, title := range titles {
+			id := string(rune('a' + i))
+			rows = append(rows, Item{ItemMetadata: ItemMetadata{ID: id, Title: title, Vault: Vault{ID: "v"}}})
+		}
+		if command.Args[1] == "get" {
+			var input []map[string]string
+			err := json.Unmarshal(command.Input, &input)
+			if err != nil {
+				return process.Result{}, err
+			}
+			rows = rows[:0]
+			for _, selected := range input {
+				i := int(selected["id"][0] - 'a')
+				rows = append(rows, Item{ItemMetadata: ItemMetadata{ID: selected["id"], Title: titles[i], Vault: Vault{ID: "v"}}})
+			}
+		}
+		output, err := json.Marshal(rows)
+		result := process.Result{Stdout: output}
+		return result, err
+	})
+	client, err := New(WithRunner(runner))
+	require.NoError(t, err)
+	metadata, err := client.List(t.Context(), "example-vault")
+	require.NoError(t, err)
+	items, err := client.Get(t.Context(), "example-vault", metadata)
+	require.NoError(t, err)
+	require.Len(t, items, len(titles))
+	require.Equal(t, titles[0], items["a"].Title)
+}

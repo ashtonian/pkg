@@ -5,22 +5,41 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/json/jsontext"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
-	"unicode/utf8"
 )
 
-// JSONDigest hashes one JSON document after normalizing object order/spacing while retaining exact numeric tokens.
+// JSONDigest returns the lowercase hexadecimal SHA-256 of one JSON document
+// in a normal form: object members sorted by name, no insignificant
+// whitespace, strings re-escaped as encoding/json writes them (so "\u00e9"
+// and "é" are one string, and <, > and & are escaped), and every number
+// token kept exactly as written, so 1 and 1.0 differ and integers beyond
+// float64 precision stay distinct. It is not an RFC 8785 canonical form.
+//
+// The document must be I-JSON (RFC 7493): duplicate member names, invalid
+// UTF-8 and unpaired surrogate escapes are refused, since the normal form
+// would conflate them with other documents and other parsers read them
+// differently. Leading and trailing whitespace is ignored; a second document
+// is refused.
 func JSONDigest(data []byte) (string, error) {
-	if !utf8.Valid(data) {
-		err := errors.New("state digest requires UTF-8 JSON")
+	validator := jsontext.NewDecoder(bytes.NewReader(data))
+	_, err := validator.ReadValue()
+	if err != nil {
+		err = fmt.Errorf("state digest requires one I-JSON document: %w", err)
+		return "", err
+	}
+	_, err = validator.ReadToken()
+	if !errors.Is(err, io.EOF) {
+		err = errors.New("state digest requires exactly one JSON document")
 		return "", err
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	var value any
-	err := decoder.Decode(&value)
+	err = decoder.Decode(&value)
 	if err != nil {
 		return "", err
 	}

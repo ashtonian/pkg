@@ -115,6 +115,8 @@ func TypeText(t reflect.Type) string {
 	return typeText
 }
 
+// Error returns "gowalker: <op> <type>: <kind>: <cause>", omitting a nil
+// type or cause. It never includes Path; see [Error].
 func (e *Error) Error() string {
 	var b strings.Builder
 	b.WriteString("gowalker: ")
@@ -133,7 +135,12 @@ func (e *Error) Error() string {
 	return msg
 }
 
+// Unwrap returns the cause, so [errors.Is] and [errors.As] reach a
+// resolver's error, a visitor's error, a [*TagError] or a [*NameConflict].
 func (e *Error) Unwrap() error { return e.Cause }
+
+// Is reports whether target is e's Kind, the sentinel such as [ErrPath] that
+// classifies the failure. It does not compare any other field.
 func (e *Error) Is(target error) bool {
 	ok := target == e.Kind
 	return ok

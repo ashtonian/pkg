@@ -21,4 +21,4 @@ Executable examples: [quick start](../examples/quickstart/main.go),
 [MessagePack](../codec/msgpack/example_test.go),
 [protobuf](../codec/proto/example_test.go),
 [Brotli](../compress/brotli/example_test.go),
-[OAuth2 refresh and replay](../oauth2/example_integration_test.go).
+[OAuth2 refresh and replay](../oauth2/example_test.go).

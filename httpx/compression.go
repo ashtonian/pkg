@@ -44,8 +44,8 @@ type Compressor interface {
 // request bodies; callers can use Compress explicitly for that purpose.
 type CompressionTransport struct {
 	base        http.RoundTripper
-	Pool        *BufferPool
-	Encodings   []string              // Priority order for Accept-Encoding
+	pool        *BufferPool
+	encodings   []string              // Priority order for Accept-Encoding
 	compressors map[string]Compressor // By lowercase content coding
 	options     compressionOptions
 }
@@ -92,6 +92,10 @@ type CompressionOption func(*CompressionTransport)
 // representations retain their encoding and byte offsets; Range and HEAD
 // requests do not receive an automatic Accept-Encoding header.
 //
+// The transport alone decides what the origin sees, over any base: a base
+// that negotiates on its own, as net/http's transparent gzip does, sees an
+// Accept-Encoding it must keep, or a Range or HEAD request it leaves alone.
+//
 // To enable brotli support, import the compress/brotli submodule:
 //
 //	import _ "github.com/ashtonian/pkg/httpx/compress/brotli"
@@ -101,12 +105,12 @@ func NewCompressionTransport(base http.RoundTripper, opts ...CompressionOption) 
 		return nil, err
 	}
 
-	t := &CompressionTransport{base: base, Pool: defaultPool}
+	t := &CompressionTransport{base: base, pool: defaultPool}
 	for _, opt := range opts {
 		opt(t)
 	}
 	o := &t.options
-	if t.Pool == nil {
+	if t.pool == nil {
 		o.errs = append(o.errs, invalidConfig("compression: WithCompressionPool requires a non-nil pool"))
 	}
 
@@ -135,7 +139,7 @@ func NewCompressionTransport(base http.RoundTripper, opts ...CompressionOption) 
 		}
 		t.compressors[enc] = c
 	}
-	t.Encodings = encodings
+	t.encodings = encodings
 	err := errors.Join(o.errs...)
 	if err != nil {
 		return nil, err
@@ -152,7 +156,8 @@ func contentCoding(encoding string) string {
 }
 
 // WithEncodings sets the advertised encoding list, in this order and
-// without quality weights; the last WithEncodings wins. It selects which
+// without quality weights; the last WithEncodings wins. An empty list
+// advertises "identity", so the origin sends no coding. It selects which
 // encodings are advertised, never their implementation: each needs a
 // registered compressor or one this transport was given with WithCompressor
 // or a level option, wherever that option appears, or construction fails.
@@ -263,7 +268,7 @@ func validDeflateLevel(level int) bool {
 // WithCompressionPool sets the buffer pool.
 func WithCompressionPool(pool *BufferPool) CompressionOption {
 	compressionOption := func(t *CompressionTransport) {
-		t.Pool = pool
+		t.pool = pool
 	}
 	return compressionOption
 }
@@ -271,13 +276,22 @@ func WithCompressionPool(pool *BufferPool) CompressionOption {
 // RoundTrip implements http.RoundTripper.
 func (t *CompressionTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := cloneRequest(req)
+	// A base that negotiates on its own looks these up under their canonical
+	// keys; under any other spelling it would add Accept-Encoding behind
+	// this transport and decode what the caller asked to keep.
+	canonicalizeKey(clone.Header, "Range")
+	canonicalizeKey(clone.Header, "Accept-Encoding")
 
 	// Negotiate complete representations only; range offsets refer to the
 	// encoded bytes, and HEAD carries no body to decode.
-	negotiate := clone.Method != http.MethodHead && len(headerValuesFold(clone.Header, "Range")) == 0
-	matched := negotiate && clone.Header.Get("Accept-Encoding") == "" && len(t.Encodings) > 0
+	negotiate := clone.Method != http.MethodHead && len(clone.Header.Values("Range")) == 0
+	matched := negotiate && clone.Header.Get("Accept-Encoding") == ""
 	if matched {
-		clone.Header.Set("Accept-Encoding", strings.Join(t.Encodings, ", "))
+		accept := "identity"
+		if len(t.encodings) > 0 {
+			accept = strings.Join(t.encodings, ", ")
+		}
+		clone.Header.Set("Accept-Encoding", accept)
 	}
 
 	resp, err := t.base.RoundTrip(clone)
@@ -310,6 +324,21 @@ func (t *CompressionTransport) RoundTrip(req *http.Request) (*http.Response, err
 	return resp, nil
 }
 
+// canonicalizeKey moves the values of every spelling of name in h under its
+// canonical key, in sorted key order, as headerValuesFold reads them.
+func canonicalizeKey(h http.Header, name string) {
+	values := headerValuesFold(h, name)
+	if len(values) == 0 {
+		return
+	}
+	for key := range h {
+		if strings.EqualFold(key, name) {
+			delete(h, key)
+		}
+	}
+	h[http.CanonicalHeaderKey(name)] = values
+}
+
 // bodiless reports whether resp carries no body to decode, whatever its
 // Content-Encoding says (RFC 9110 §6.4.1).
 func bodiless(req *http.Request, resp *http.Response) bool {
@@ -332,8 +361,8 @@ func (t *CompressionTransport) Compress(data []byte, encoding string) ([]byte, e
 		return nil, err
 	}
 
-	buf := t.Pool.Get()
-	defer t.Pool.Put(buf)
+	buf := t.pool.Get()
+	defer t.pool.Put(buf)
 
 	compressed, err := c.Compress(data, buf)
 	if err != nil {

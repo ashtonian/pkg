@@ -4,9 +4,15 @@ package msgpack
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"math"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -178,6 +184,76 @@ func TestCodecRejectsMalformedDocuments(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid depth: %v", err)
 	}
+	// The bound refuses the header before the decoder recurses into it.
+	err = Codec.Decode(append(bytes.Repeat([]byte{0x91}, maxJSONDepth+1), 0xc0), &got)
+	text := fmt.Sprint(err)
+	if text != "msgpack JSON document: msgpack: array at byte 10000: nesting exceeds 10000" {
+		t.Fatalf("too deep: error %v", err)
+	}
+}
+
+// Each container claims no more than the bytes after it; nested, the claims
+// add up to far more than the document. Without a bound on their sum the
+// decoder allocates every claim before it runs out of data: 40 MB for this
+// 5 KB document of arrays, so a failing run still survives.
+func TestCodecRefusesNestedFalseLengths(t *testing.T) {
+	const depth = 1000
+	arrays := nestedClaims(depth, 0xdd)
+	maps := nestedClaims(depth, 0xdf)
+	for _, tt := range []struct {
+		name string
+		data []byte
+		what string
+	}{
+		{"arrays", arrays, "array of length 4990 at byte 5: "},
+		{"maps", maps, "map of length 2994 at byte 6: "},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var before, after runtime.MemStats
+			runtime.ReadMemStats(&before)
+			var got any
+			err := Codec.Decode(tt.data, &got)
+			runtime.ReadMemStats(&after)
+			text := fmt.Sprint(err)
+			refused := strings.Contains(text, tt.what)
+			if !refused || !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Errorf("error %v", err)
+			}
+			// A claimed map member, the largest thing the transcoder makes
+			// for a claim, takes 32 bytes, and the claims together never
+			// exceed the document's length.
+			allocated := after.TotalAlloc - before.TotalAlloc
+			bound := uint64(32*len(tt.data) + 64<<10)
+			if allocated > bound {
+				t.Errorf("allocated %d bytes for a %d-byte document, more than %d", allocated, len(tt.data), bound)
+			}
+		})
+	}
+}
+
+// nestedClaims nests depth array32 or map32 headers, a map's followed by an
+// empty string key. Each header claims as many values as the bytes after it
+// hold, as if no other container claimed them.
+func nestedClaims(depth int, code byte) []byte {
+	isMap := code == 0xdf
+	level := 5
+	if isMap {
+		level = 6 // the header and its key
+	}
+	var data []byte
+	for i := range depth {
+		after := (depth-i)*level - 5
+		claim := after
+		if isMap {
+			claim = after / 2 // a member is two values
+		}
+		data = append(data, code)
+		data = binary.BigEndian.AppendUint32(data, uint32(claim))
+		if isMap {
+			data = append(data, 0xa0)
+		}
+	}
+	return data
 }
 
 func TestCodecJSONFieldSelection(t *testing.T) {

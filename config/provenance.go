@@ -2,7 +2,6 @@ package config
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -277,9 +276,9 @@ func (m *originMerge) node(val any) *originNode {
 	n := &originNode{src: m.source(), rank: m.rank}
 	switch v := val.(type) {
 	case wholeMap:
-		n := m.node(map[string]any(v))
-		n.whole = true
-		return n
+		whole := m.node(map[string]any(v))
+		whole.whole = true
+		return whole
 	case map[string]any:
 		n.merges = true
 		n.children = make(map[string]*originNode, len(v))
@@ -847,4 +846,4 @@ func positionSource(kind SourceKind, i int) Source {
 
 // errProvenanceFunc refuses WithProvenance on a reloader whose loader is the
 // caller's: only the package's own pipeline records origins.
-var errProvenanceFunc = errors.New("config: WithProvenance needs NewReloader's pipeline; NewReloaderFunc's loader is the caller's")
+var errProvenanceFunc = fmt.Errorf("%w: WithProvenance needs NewReloader's pipeline; NewReloaderFunc's loader is the caller's", ErrOption)

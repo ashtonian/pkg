@@ -258,6 +258,10 @@ func TestSettingsHandler_LogsKeysOnlyAtDebug(t *testing.T) {
 	assert.Equal(t, "settings write refused", entry["msg"])
 	assert.Equal(t, json.Number("1"), entry["key_count"])
 	assert.NotContains(t, entry, "keys")
+	assert.Contains(t, entry, "error", "the load's error names the failing rule")
+	entry = logged(`{"limits.mx": 1}`)
+	assert.Equal(t, "unknown", entry["reason"])
+	assert.NotContains(t, entry, "error", "a refusal with no cause logs none")
 
 	level.Set(slog.LevelDebug)
 	entry = logged(written)

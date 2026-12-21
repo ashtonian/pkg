@@ -32,8 +32,8 @@ func TestNewBaseTransport(t *testing.T) {
 	if !transport.ForceAttemptHTTP2 {
 		t.Error("expected ForceAttemptHTTP2 to be true")
 	}
-	if !transport.DisableCompression {
-		t.Error("expected DisableCompression to be true")
+	if transport.DisableCompression {
+		t.Error("expected net/http's transparent gzip to stay enabled")
 	}
 }
 

@@ -32,7 +32,8 @@ type Chain []TransportFunc
 // hits without them, inside them not at all while the breaker is open; and a
 // cache outside the auth layer would partition before the credential is set.
 // NewClient's order (compression, circuit breaker, limiter, rate limit, retry,
-// hedging, cache, auth, metrics, logging) is the one to start from.
+// hedging, cache, token auth, auth, metrics, logging) is the one to start
+// from.
 func NewChain(funcs ...TransportFunc) Chain {
 	chain := Chain(funcs)
 	return chain

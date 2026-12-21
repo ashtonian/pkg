@@ -4,18 +4,20 @@
 
 ## Negotiate and decode compressed responses
 
-Go's default transport already negotiates and decodes gzip when it adds the
-`Accept-Encoding` header itself. Use `CompressionTransport` when you want an
+Go's transport negotiates and decodes gzip when a request names no
+`Accept-Encoding`, and so does httpx's base transport: a client from
+`NewClient` or `Chain.Client` without the compression layer gets gzip as a
+plain `http.Client` does. Use `CompressionTransport` when you want an
 explicit, composable policy: gzip and deflate support, optional Brotli,
 configurable accepted encodings, or a custom compressor. Your requests and
 responses still use `net/http`:
 
 ```go
 transport, err := httpx.NewCompressionTransport(http.DefaultTransport,
-    httpx.WithEncodings("gzip", "deflate"),
+	httpx.WithEncodings("gzip", "deflate"),
 )
 if err != nil {
-    return err
+	return err
 }
 client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
 defer client.CloseIdleConnections()
@@ -32,11 +34,16 @@ implemented. `WithCompressor` and the level options give one transport its
 own implementation of an encoding, which is used whether they come before or
 after `WithEncodings`; for one encoding the last of them wins. Every listed
 encoding needs that implementation or a registered compressor. Encoding names
-compare case-insensitively. `NewChain` uses the same options through
+compare case-insensitively, in these options and in the compressor registry.
+`NewChain` uses the same options through
 `WithCompressionT`; the client builders use `WithCompression`.
 
 The layer supplies `Accept-Encoding` when it is absent and decodes supported
 response `Content-Encoding` values. An explicit request header is preserved.
+`WithEncodings()` with no names sends `Accept-Encoding: identity`, so the
+origin sends no coding. The layer alone decides what the origin sees, whatever
+base it wraps: a base with its own gzip negotiation, such as
+`http.DefaultTransport`, never adds or decodes a coding behind it.
 Unknown or stacked content codings pass through unchanged for the caller.
 HTTP deflate uses zlib framing; the decoder also accepts raw DEFLATE for
 interoperability. Decoding starts on the first body read, so malformed data
@@ -45,8 +52,10 @@ returns a read error. A decoded response has `Uncompressed` set, its wire
 
 ## Body and range semantics
 
-HEAD, 1xx, 204, 205 and 304 responses are not decompressed. Range requests do
-not get an automatic `Accept-Encoding`; partial representations (206 or
+HEAD, 1xx, 204, 205 and 304 responses are not decompressed. HEAD and Range
+requests do not get an automatic `Accept-Encoding`: a HEAD response's
+`Content-Length` therefore describes the identity representation, not the
+compressed one a GET may receive. Partial representations (206 or
 `Content-Range`) preserve encoded bytes and coding headers. A fragment of a
 gzip stream is not independently decompressible. If a server ignores `Range`
 and returns a complete 200 response, supported compression is decoded normally.

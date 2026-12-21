@@ -1,0 +1,37 @@
+{
+  "gowalker": {
+    "go_blocks": true,
+    "unchecked_go_blocks": {
+      "gowalker/README.md#quick-start-read-your-tags": "make gowalker-release-check runs the quick start from the release archive and diffs its output against the text block below it",
+      "gowalker/docs/usage.md#*": "make gowalker-release-check runs every usage program from the release archive and diffs its output against the text block below it"
+    }
+  },
+  "process": {
+    "go_blocks": true,
+    "unchecked_go_blocks": {
+      "process/README.md#quick-start": "make native-release-check runs the quick start from the release archive and diffs its output against the text block below it"
+    }
+  },
+  "state": {
+    "go_blocks": true,
+    "unchecked_go_blocks": {
+      "state/README.md#quick-start": "make native-release-check runs the quick start from the release archive and diffs its output against the text block below it"
+    }
+  },
+  "onepassword": {
+    "go_blocks": true,
+    "unchecked_go_blocks": {
+      "onepassword/README.md#quick-start": "make native-release-check runs the quick start from the release archive and diffs its output against the text block below it"
+    }
+  },
+  "config": {"go_blocks": true},
+  "config/kongprovider": {"go_blocks": true},
+  "config/examples/cookbook": {"go_blocks": true},
+  "httpx": {"go_blocks": true},
+  "httpx/oauth2": {"go_blocks": true},
+  "httpx/codec/msgpack": {"go_blocks": true},
+  "httpx/codec/proto": {"go_blocks": true},
+  "httpx/compress/brotli": {"go_blocks": true},
+  "httpx/examples/gin": {"go_blocks": true},
+  "httpx/internal/bench": {"go_blocks": true}
+}

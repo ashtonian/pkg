@@ -1,4 +1,8 @@
-// Package onepassword owns bounded read-only native CLI observations.
+// Package onepassword reads 1Password vaults through the op CLI, read-only
+// and within time and size bounds: List a vault's item metadata, Get selected
+// items in batches, and Read secret references. A [Runner], normally the
+// process supervisor [NewRunner] returns, runs each op command. Client is
+// immutable after New and safe for concurrent use.
 package onepassword
 
 import (
@@ -16,7 +20,15 @@ import (
 	"github.com/ashtonian/pkg/process"
 )
 
-// Runner must supervise command descendants and bound each captured output stream.
+// Runner runs one op command for a Client. An implementation must:
+//   - return soon after ctx is done, with an error matching ctx's error;
+//   - stop and reap every process the command started before it returns;
+//   - cap each captured stream at no less than Policy.MaxNativeBytes, and
+//     report an overflow with an error matching process.ErrOutputLimit;
+//   - return an error, never output, for a command that failed.
+//
+// The *process.Supervisor [NewRunner] returns meets this contract on Linux
+// and macOS.
 type Runner interface {
 	Run(context.Context, process.Command) (process.Result, error)
 }
@@ -115,6 +127,12 @@ func (c *Client) call(ctx context.Context, stage string, timeout time.Duration, 
 	}
 	result, err := c.runner.Run(work, process.Command{Name: c.executable, Args: args, Input: input, Env: c.environment})
 	if err != nil {
+		// A runner that stops a command for its output may also report that
+		// stop as cancellation, as process v0.1.0 does: the cap decides.
+		if errors.Is(err, process.ErrOutputLimit) {
+			err = outputLimit(stage)
+			return nil, err
+		}
 		// Native diagnostics can contain secret values; expose only bounded failure classes.
 		failure := fmt.Errorf("native vault %s failed; verify op authentication and vault access", stage)
 		if errors.Is(err, context.Canceled) {
@@ -129,21 +147,25 @@ func (c *Client) call(ctx context.Context, stage string, timeout time.Duration, 
 			err = errors.Join(failure, process.ErrUnsupportedPlatform)
 			return nil, err
 		}
-		if errors.Is(err, process.ErrOutputLimit) {
-			err = errors.Join(failure, process.ErrOutputLimit)
-			return nil, err
-		}
 		err = errors.Join(failure, work.Err())
 		return nil, err
 	}
 	if len(result.Stdout) > c.policy.MaxNativeBytes || len(result.Stderr) > c.policy.MaxNativeBytes {
-		return nil, process.ErrOutputLimit
+		err = outputLimit(stage)
+		return nil, err
 	}
 	err = work.Err()
 	if err != nil {
 		return nil, err
 	}
 	return result.Stdout, nil
+}
+
+// outputLimit reports a native stream larger than the runner's capture limit
+// or Policy.MaxNativeBytes; the stream itself can hold secrets.
+func outputLimit(stage string) error {
+	err := fmt.Errorf("native vault %s output exceeds its byte bound; raise Policy.MaxNativeBytes and the runner's capture limit: %w", stage, process.ErrOutputLimit)
+	return err
 }
 
 // List observes complete metadata for one explicit vault.
@@ -176,7 +198,7 @@ func (c *Client) List(ctx context.Context, vault string) ([]ItemMetadata, error)
 		}
 		var item ItemMetadata
 		err = decoder.Decode(&item)
-		if err != nil || !validID(item.ID) || item.Title == "" || !validID(item.Vault.ID) || seen[item.ID] || vaultID != "" && item.Vault.ID != vaultID || item.Version != nil && *item.Version < 1 {
+		if err != nil || !validID(item.ID) || !validTitle(item.Title) || !validID(item.Vault.ID) || seen[item.ID] || vaultID != "" && item.Vault.ID != vaultID || item.Version != nil && *item.Version < 1 {
 			err = errors.New("native vault metadata has malformed, duplicate or conflicting identities")
 			return nil, err
 		}
@@ -269,7 +291,7 @@ func (c *Client) Get(ctx context.Context, vault string, selected []ItemMetadata)
 	seen := map[string]bool{}
 	vaultID := ""
 	for _, item := range selected {
-		if !validID(item.ID) || !validID(item.Vault.ID) || !validLabel(item.Title) || seen[item.ID] || vaultID != "" && vaultID != item.Vault.ID || item.Version != nil && *item.Version < 1 {
+		if !validID(item.ID) || !validID(item.Vault.ID) || !validTitle(item.Title) || seen[item.ID] || vaultID != "" && vaultID != item.Vault.ID || item.Version != nil && *item.Version < 1 {
 			err := errors.New("native item selection has invalid or repeated identities")
 			return nil, err
 		}
@@ -357,6 +379,13 @@ func (c *Client) Get(ctx context.Context, vault string, selected []ItemMetadata)
 type Section struct {
 	ID    string `json:"id"`
 	Label string `json:"label"`
+}
+
+// validTitle accepts any title op reports. A title never reaches op's
+// arguments; Get only compares it with the item op returns.
+func validTitle(value string) bool {
+	ok := value != ""
+	return ok
 }
 
 func validLabel(value string) bool {

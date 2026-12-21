@@ -40,7 +40,9 @@ func (t *MetricsTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	return resp, err
 }
 
-// CountingHook is a simple MetricsHook that counts events.
+// CountingHook is a simple MetricsHook that counts events. Responses counts
+// every finished round trip, failed ones included, and Errors those that
+// returned a Go error; an HTTP error status is a response, not an error.
 // All fields are safe for concurrent use.
 type CountingHook struct {
 	Requests    atomic.Int64
@@ -51,10 +53,12 @@ type CountingHook struct {
 	CacheMisses atomic.Int64
 }
 
+// OnRequest counts a request entering the round trip.
 func (h *CountingHook) OnRequest(*http.Request) {
 	h.Requests.Add(1)
 }
 
+// OnResponse counts a finished round trip, and an error if it returned one.
 func (h *CountingHook) OnResponse(_ *http.Request, _ *http.Response, _ time.Duration, err error) {
 	h.Responses.Add(1)
 	if err != nil {
@@ -62,14 +66,17 @@ func (h *CountingHook) OnResponse(_ *http.Request, _ *http.Response, _ time.Dura
 	}
 }
 
+// OnRetry counts a retry.
 func (h *CountingHook) OnRetry(_ *http.Request, _ int, _ error) {
 	h.Retries.Add(1)
 }
 
+// OnCacheHit counts a response served from the cache, fresh or stale.
 func (h *CountingHook) OnCacheHit(_ *http.Request, _ bool) {
 	h.CacheHits.Add(1)
 }
 
+// OnCacheMiss counts a request the cache could not answer from storage.
 func (h *CountingHook) OnCacheMiss(_ *http.Request) {
 	h.CacheMisses.Add(1)
 }
@@ -78,9 +85,11 @@ func (h *CountingHook) OnCacheMiss(_ *http.Request) {
 const DefaultLatencyWindow = 1024
 
 // LatencyHook records request latencies: running aggregates (count, sum,
-// min, max) over every response since creation or Reset, and the most
-// recent window of samples. Memory is bounded by the window. All methods
-// are safe for concurrent use.
+// min, max) over every finished round trip since creation or Reset, failed
+// ones included, and the most recent window of samples. Memory is bounded by
+// the window. The zero value keeps DefaultLatencyWindow samples;
+// NewLatencyHook sets another window. All methods are safe for concurrent
+// use.
 type LatencyHook struct {
 	mu       sync.Mutex
 	window   []time.Duration // ring buffer, len == cap once full
@@ -100,8 +109,11 @@ func NewLatencyHook(window int) (*LatencyHook, error) {
 	return latencyHook, nil
 }
 
+// OnRequest does nothing: the latency is recorded when the round trip ends.
 func (h *LatencyHook) OnRequest(*http.Request) {}
 
+// OnResponse records the duration of a finished round trip, whether or not
+// it returned an error.
 func (h *LatencyHook) OnResponse(_ *http.Request, _ *http.Response, duration time.Duration, _ error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -113,6 +125,9 @@ func (h *LatencyHook) OnResponse(_ *http.Request, _ *http.Response, duration tim
 	}
 	h.count++
 	h.sum += duration
+	if h.window == nil {
+		h.window = make([]time.Duration, 0, DefaultLatencyWindow)
+	}
 	if len(h.window) < cap(h.window) {
 		h.window = append(h.window, duration)
 		return
@@ -121,9 +136,14 @@ func (h *LatencyHook) OnResponse(_ *http.Request, _ *http.Response, duration tim
 	h.next = (h.next + 1) % len(h.window)
 }
 
+// OnRetry does nothing; LatencyHook records only round-trip durations.
 func (h *LatencyHook) OnRetry(*http.Request, int, error) {}
-func (h *LatencyHook) OnCacheHit(*http.Request, bool)    {}
-func (h *LatencyHook) OnCacheMiss(*http.Request)         {}
+
+// OnCacheHit does nothing; LatencyHook records only round-trip durations.
+func (h *LatencyHook) OnCacheHit(*http.Request, bool) {}
+
+// OnCacheMiss does nothing; LatencyHook records only round-trip durations.
+func (h *LatencyHook) OnCacheMiss(*http.Request) {}
 
 // Count returns how many latencies were recorded.
 func (h *LatencyHook) Count() int64 {
@@ -199,18 +219,21 @@ func NewMultiHook(hooks ...MetricsHook) *MultiHook {
 	return m
 }
 
+// OnRequest forwards to every hook, in order.
 func (h *MultiHook) OnRequest(req *http.Request) {
 	for _, hook := range h.hooks {
 		hook.OnRequest(req)
 	}
 }
 
+// OnResponse forwards to every hook, in order.
 func (h *MultiHook) OnResponse(req *http.Request, resp *http.Response, duration time.Duration, err error) {
 	for _, hook := range h.hooks {
 		hook.OnResponse(req, resp, duration, err)
 	}
 }
 
+// OnRetry forwards to every hook, in order.
 func (h *MultiHook) OnRetry(req *http.Request, attempt int, err error) {
 	for _, hook := range h.hooks {
 		hook.OnRetry(req, attempt, err)
@@ -227,12 +250,14 @@ func (h *MultiHook) OnRetryCause(req *http.Request, attempt int, cause RetryCaus
 	}
 }
 
+// OnCacheHit forwards to every hook, in order.
 func (h *MultiHook) OnCacheHit(req *http.Request, fresh bool) {
 	for _, hook := range h.hooks {
 		hook.OnCacheHit(req, fresh)
 	}
 }
 
+// OnCacheMiss forwards to every hook, in order.
 func (h *MultiHook) OnCacheMiss(req *http.Request) {
 	for _, hook := range h.hooks {
 		hook.OnCacheMiss(req)

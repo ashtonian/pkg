@@ -53,7 +53,8 @@ The engine then applies field rules to build the visible field list. By default,
 this list contains exported Go fields with their original names and nesting.
 `WithTaggedFields` names fields by a tag; because it is part of the engine's
 settings rather than an opaque callback, its embedded-struct promotion can see
-the engine's leaf rules and leaves an embedded `time.Time` whole.
+the engine's leaf rules and does not promote an embedded leaf, such as
+`time.Time` under `WithAtomicImplementers`.
 `WithJSONFields` names the members `encoding/json` writes instead, and that
 codec promotes an embedded struct's fields whatever its methods whenever the
 outer struct does not inherit them, so its promotion ignores leaf rules: an
@@ -96,15 +97,18 @@ also each inline owner's type and each type of a field that lost its name,
 which a consumer can reach through `DeclaredView`, `Declarations` and
 `Field.Shape`. The view pass tracks how it reached each struct. A struct on a
 path from the root must have a valid view, so a conflict among its names fails
-compilation. A struct reached only aside, as an inline owner or through a field
-that lost its name, is not a location of the view that reaches it: under depth
-resolution, its own fields can tie over a name its owner settles, as when a
-struct embeds two structs that each declare `ID` and its owner declares its own
-`ID`, and `encoding/json` writes the owner without reading the tie. Such a
-struct keeps the conflict in place of a view (its `Fields` and `Declarations`
-are empty) and its owner compiles. The types its own fields declare are still
-viewed aside, so every check compilation makes, such as of tags, applies below
-it. Reaching it on a path later in the same pass, as a named section or an
+compilation.
+
+A struct reached only as an inline owner, or through a field that lost its
+name, is not a location of the view that reaches it. Under depth resolution its
+own fields can tie over a name its owner settles, as when a struct embeds two
+structs that each declare `ID` and its owner declares its own `ID`;
+`encoding/json` writes the owner without reading the tie. Such a struct keeps
+the conflict in place of a view (its `Fields` and `Declarations` are empty) and
+its owner compiles. The types its own fields declare still get views, so every
+check compilation makes, such as of tags, applies below it.
+
+Reaching that struct on a path later in the same pass, as a named section or an
 element, reports the conflict; so do compiling it alone, or any type that
 reaches it on a path, and `Schema.At` on it or on a node from which a path
 reaches it. `At` searches for such a struct in the order compiling the node's
@@ -114,7 +118,8 @@ each is checked at most once per kind of reach.
 
 A **leaf** is a value that named paths and walkers may select but do not descend
 into. `FieldRule.Atomic` makes one field a leaf; `WithAtomicType` makes every use
-of an exact type a leaf. Here, “atomic” describes traversal, not synchronization
+of an exact type a leaf, and `WithAtomicImplementers` every type implementing
+one of the given interfaces. Here, “atomic” describes traversal, not synchronization
 or a database transaction. Raw type relationships remain available, and still
 count toward compilation limits.
 
@@ -122,11 +127,11 @@ Each node also records its JSON map-key rule when it is built (`json_key.go`):
 whether `encoding/json` refuses the type as a key, reads and writes it by its
 string or integer kind, or needs its own round trip, for text methods, floats,
 pointers and `any`. The rule depends on the type alone, not the engine, and
-costs one method-set check per node.
+costs a few method-set checks per node, once, at compilation.
 
 Compilation checks all reachable visible fields, even if a caller later reads
-only one. The `WithTaggedFields` preset marks each selected column
-as a leaf because its internal fields are irrelevant to column naming. This prevents tags
+only one. The `WithTaggedFields` preset marks each selected column as a leaf
+because its internal fields are irrelevant to column naming. This prevents tags
 inside a payload from participating in the row's column names.
 
 ## Resolution and execution
@@ -148,8 +153,7 @@ route: per field, the pointers to follow and the field index. Reads, writes and
 `Locate` run that route without the general path's per-call work (shape
 tracking, pointer-cycle detection, writeback slots), since a finite chain of
 pointer types cannot revisit a pointer and a settable root keeps every location
-on it addressable. The results, states and errors are the general path's; a
-differential test holds the two to that.
+on it addressable. The results, states and errors are the general path's.
 
 Reads follow intermediate pointers and interfaces, check nils and bounds, and
 return a `Value`. A reached terminal keeps its declared type: a `*Row` field
@@ -165,11 +169,12 @@ interface needs replacement of that interface's contents. A write:
 2. Prepares any explicitly requested pointer/map allocations and necessary copies.
 3. Writes the terminal and attaches prepared owners after all checks pass.
 
-An error returned by the core leaves the value and optional allocations unchanged.
-When a path traverses an existing pointer, map or slice, writes update its shared
-storage in place. Assigning a terminal pointer, map or slice can replace that
-reference, as ordinary Go assignment does. This guarantee covers one `Set` call. User callback
-side effects and concurrent modifications are outside that guarantee.
+An error returned by the core leaves the value and optional allocations
+unchanged. When a path traverses an existing pointer, map or slice, writes
+update its shared storage in place. Assigning a terminal pointer, map or slice
+can replace that reference, as ordinary Go assignment does. This guarantee
+covers one `Set` call. User callback side effects and concurrent modifications
+are outside that guarantee.
 
 `Locate` runs the same preparation and attaches the prepared allocations
 without writing a terminal. It refuses a location inside a writeback copy, since
@@ -204,7 +209,7 @@ that wants other rules creates its own engine instead of changing a process-wide
 setting other libraries depend on.
 
 An engine caches up to 256 root schemas by default. Completed schemas are
-published under a lock; concurrent cold requests can build independently before
+published under a lock and read without one; concurrent cold requests can build independently before
 converging on the cached result. Recursive compilation never waits on an
 unfinished cache entry. At capacity, existing entries remain cached and new
 roots compile without being retained. The limit counts roots, not bytes.
@@ -212,9 +217,9 @@ roots compile without being retained. The limit counts roots, not bytes.
 
 A `TypeCache` keeps your build function's result, or error, per exact type,
 bounded by its engine's capacity, or unbounded with the engine. Both count the
-results they could not keep (`CacheStats`). Like the engine, it publishes completed results
-under a lock and never waits on an unfinished entry, so a build function may
-request other types.
+results they could not keep (`CacheStats`). Like the engine, it publishes
+completed results under a lock and never waits on an unfinished entry, so a
+build function may request other types.
 
 `Schema.AccessField` caches accessors for its root's visible and unnamed
 fields. `Schema.At` gives a node of the compiled graph a schema of its own,
@@ -238,15 +243,7 @@ value. Callers synchronize shared values; the engine does not lock or copy them.
 
 ## Where the implementation lives
 
-| Files | Responsibility |
-|---|---|
-| `engine.go`, `shape.go` | Rules, the default engine, caches, raw type graphs and visible fields |
-| `tags.go` | Tag parsing and the `WithTaggedFields` and `WithJSONFields` naming conventions |
-| `cache.go` | `TypeCache`, per-type consumer metadata |
-| `schema.go`, `access.go` | Accessors, root binding and reads |
-| `write.go`, `assign.go` | Write preparation, allocation, `Locate` and checked assignment |
-| `route.go` | Static routes for paths of struct fields and pointers |
-| `walk*.go` | Type/value traversal, ordering and visitor controls |
-| `errors.go`, `path/path.go` | Structured errors and typed paths |
+The [README's code map](../README.md#code-map) lists each file and what it
+holds.
 
 [API contracts](api.md) · [Scope](scope.md) · [Performance](performance.md)
