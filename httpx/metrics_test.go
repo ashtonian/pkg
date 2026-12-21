@@ -132,8 +132,9 @@ func TestLatencyHookZeroValueKeepsTheDefaultWindow(t *testing.T) {
 		latency := time.Duration(i+1) * time.Millisecond
 		hook.OnResponse(nil, nil, latency, nil)
 	}
-	if hook.Count() != int64(samples) {
-		t.Fatalf("Count() = %d, want %d", hook.Count(), samples)
+	count := hook.Count()
+	if count != int64(samples) {
+		t.Fatalf("Count() = %d, want %d", count, samples)
 	}
 	recent := hook.Recent()
 	if len(recent) != DefaultLatencyWindow || recent[0] != 2*time.Millisecond {

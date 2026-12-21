@@ -354,7 +354,7 @@ func TestCacheCapacityRefusalKeepsTheStripe(t *testing.T) {
 		return response, nil
 	})
 	cache := must(NewCacheTransport(base, store, WithOnCacheError(func(_ context.Context, e *CacheError) { events = append(events, e) })))
-	defer cache.Close()
+	defer func() { _ = cache.Close() }()
 
 	_, _, headers := get(t, cache, itemsURL)
 	refused := len(events) == 1 && errors.Is(events[0], ErrCacheCapacity) && !strings.Contains(headers.Get("Cache-Status"), "; stored")
@@ -364,8 +364,9 @@ func TestCacheCapacityRefusalKeepsTheStripe(t *testing.T) {
 
 	body = "small"
 	_, _, headers = get(t, cache, itemsURL)
-	if !strings.Contains(headers.Get("Cache-Status"), "; stored") {
-		t.Fatalf("after a capacity refusal the stripe stopped storing: Cache-Status=%q", headers.Get("Cache-Status"))
+	status := headers.Get("Cache-Status")
+	if !strings.Contains(status, "; stored") {
+		t.Fatalf("after a capacity refusal the stripe stopped storing: Cache-Status=%q", status)
 	}
 	_, received, headers := get(t, cache, itemsURL)
 	reused := calls == 2 && received == "small" && strings.Contains(headers.Get("Cache-Status"), "httpx; hit")

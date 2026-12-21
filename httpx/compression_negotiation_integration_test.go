@@ -5,6 +5,7 @@ package httpx
 import (
 	"compress/gzip"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -23,13 +24,13 @@ func negotiationOrigin(t *testing.T) (*httptest.Server, <-chan string) {
 		accept := r.Header.Get("Accept-Encoding")
 		seen <- accept
 		if !strings.Contains(accept, "gzip") {
-			io.WriteString(w, negotiationPayload)
+			_, _ = io.WriteString(w, negotiationPayload)
 			return
 		}
 		w.Header().Set("Content-Encoding", "gzip")
 		gz := gzip.NewWriter(w)
-		io.WriteString(gz, negotiationPayload)
-		gz.Close()
+		_, _ = io.WriteString(gz, negotiationPayload)
+		_ = gz.Close()
 	}))
 	t.Cleanup(srv.Close)
 	return srv, seen
@@ -68,7 +69,7 @@ func TestTransparentGzipWithoutCompressionLayer(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer resp.Body.Close()
+			defer func() { _ = resp.Body.Close() }()
 			body, err := io.ReadAll(resp.Body)
 			if err != nil {
 				t.Fatal(err)
@@ -119,14 +120,15 @@ func TestCompressionLayerOwnsNegotiation(t *testing.T) {
 				client := must(NewClient(opts...))
 				defer client.CloseIdleConnections()
 				req, _ := http.NewRequestWithContext(t.Context(), tc.method, srv.URL, nil)
-				for key, values := range tc.header {
-					req.Header[key] = values
-				}
+				maps.Copy(req.Header, tc.header)
 				resp, err := client.Do(req)
 				if err != nil {
 					t.Fatal(err)
 				}
-				resp.Body.Close()
+				closeErr := resp.Body.Close()
+				if closeErr != nil {
+					t.Fatal(closeErr)
+				}
 				accept := <-seen
 				if accept != tc.want {
 					t.Fatalf("origin saw Accept-Encoding %q, want %q", accept, tc.want)

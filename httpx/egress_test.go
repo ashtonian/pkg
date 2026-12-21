@@ -138,76 +138,79 @@ type egressAddressCase struct {
 	permits bool
 }
 
-// egressAddressCases cover each block the IANA IPv4 and IPv6 Special-Purpose
-// Address Registries mark as not globally reachable, with addresses inside
+// egressAddressCases returns addresses for each block the IANA IPv4 and IPv6
+// Special-Purpose Address Registries mark as not globally reachable, inside
 // it and just outside it, the reachable blocks nested inside refused ones,
 // and the IPv6 forms that carry an IPv4 address.
-var egressAddressCases = []egressAddressCase{
-	// IPv4: "this network", private use, shared address space, loopback,
-	// link local, IETF protocol assignments, documentation, benchmarking,
-	// multicast, reserved and limited broadcast.
-	{"0.0.0.0", false}, {"0.255.255.255", false}, {"1.0.0.0", true},
-	{"9.255.255.255", true}, {"10.0.0.0", false}, {"10.255.255.255", false}, {"11.0.0.0", true},
-	{"100.63.255.255", true}, {"100.64.0.0", false}, {"100.127.255.255", false}, {"100.128.0.0", true},
-	{"126.255.255.255", true}, {"127.0.0.1", false}, {"127.255.255.255", false}, {"128.0.0.0", true},
-	{"169.253.255.255", true}, {"169.254.0.0", false}, {"169.254.169.254", false}, {"169.254.255.255", false}, {"169.255.0.0", true},
-	{"172.15.255.255", true}, {"172.16.0.0", false}, {"172.31.255.255", false}, {"172.32.0.0", true},
-	{"191.255.255.255", true}, {"192.0.0.0", false}, {"192.0.0.7", false}, {"192.0.0.8", false},
-	{"192.0.0.9", true}, {"192.0.0.10", true}, {"192.0.0.11", false},
-	{"192.0.0.170", false}, {"192.0.0.171", false}, {"192.0.0.255", false}, {"192.0.1.0", true},
-	{"192.0.1.255", true}, {"192.0.2.0", false}, {"192.0.2.255", false}, {"192.0.3.0", true},
-	{"192.88.99.1", true}, {"192.88.99.2", false}, {"192.88.99.3", true},
-	{"192.167.255.255", true}, {"192.168.0.0", false}, {"192.168.255.255", false}, {"192.169.0.0", true},
-	{"198.17.255.255", true}, {"198.18.0.0", false}, {"198.19.255.255", false}, {"198.20.0.0", true},
-	{"198.51.99.255", true}, {"198.51.100.0", false}, {"198.51.100.255", false}, {"198.51.101.0", true},
-	{"203.0.112.255", true}, {"203.0.113.0", false}, {"203.0.113.255", false}, {"203.0.114.0", true},
-	{"223.255.255.255", true}, {"224.0.0.0", false}, {"239.255.255.255", false},
-	{"240.0.0.0", false}, {"255.255.255.254", false}, {"255.255.255.255", false},
-	{"8.8.8.8", true}, {"1.1.1.1", true},
+func egressAddressCases() []egressAddressCase {
+	cases := []egressAddressCase{
+		// IPv4: "this network", private use, shared address space, loopback,
+		// link local, IETF protocol assignments, documentation, benchmarking,
+		// multicast, reserved and limited broadcast.
+		{"0.0.0.0", false}, {"0.255.255.255", false}, {"1.0.0.0", true},
+		{"9.255.255.255", true}, {"10.0.0.0", false}, {"10.255.255.255", false}, {"11.0.0.0", true},
+		{"100.63.255.255", true}, {"100.64.0.0", false}, {"100.127.255.255", false}, {"100.128.0.0", true},
+		{"126.255.255.255", true}, {"127.0.0.1", false}, {"127.255.255.255", false}, {"128.0.0.0", true},
+		{"169.253.255.255", true}, {"169.254.0.0", false}, {"169.254.169.254", false}, {"169.254.255.255", false}, {"169.255.0.0", true},
+		{"172.15.255.255", true}, {"172.16.0.0", false}, {"172.31.255.255", false}, {"172.32.0.0", true},
+		{"191.255.255.255", true}, {"192.0.0.0", false}, {"192.0.0.7", false}, {"192.0.0.8", false},
+		{"192.0.0.9", true}, {"192.0.0.10", true}, {"192.0.0.11", false},
+		{"192.0.0.170", false}, {"192.0.0.171", false}, {"192.0.0.255", false}, {"192.0.1.0", true},
+		{"192.0.1.255", true}, {"192.0.2.0", false}, {"192.0.2.255", false}, {"192.0.3.0", true},
+		{"192.88.99.1", true}, {"192.88.99.2", false}, {"192.88.99.3", true},
+		{"192.167.255.255", true}, {"192.168.0.0", false}, {"192.168.255.255", false}, {"192.169.0.0", true},
+		{"198.17.255.255", true}, {"198.18.0.0", false}, {"198.19.255.255", false}, {"198.20.0.0", true},
+		{"198.51.99.255", true}, {"198.51.100.0", false}, {"198.51.100.255", false}, {"198.51.101.0", true},
+		{"203.0.112.255", true}, {"203.0.113.0", false}, {"203.0.113.255", false}, {"203.0.114.0", true},
+		{"223.255.255.255", true}, {"224.0.0.0", false}, {"239.255.255.255", false},
+		{"240.0.0.0", false}, {"255.255.255.254", false}, {"255.255.255.255", false},
+		{"8.8.8.8", true}, {"1.1.1.1", true},
 
-	// IPv6 outside 2000::/3: unspecified, loopback, IPv4-compatible,
-	// discard-only, dummy, unique local, link local, site local, multicast
-	// and reserved space.
-	{"::", false}, {"::1", false}, {"::a9fe:a9fe", false}, {"::808:808", false},
-	{"100::1", false}, {"100:0:0:1::1", false},
-	{"fc00::1", false}, {"fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
-	{"fe80::1", false}, {"fe80::1%eth0", false}, {"febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
-	{"fec0::1", false}, {"ff02::1", false}, {"4000::", false}, {"5f00::1", false},
-	{"1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false}, {"2000::", true},
+		// IPv6 outside 2000::/3: unspecified, loopback, IPv4-compatible,
+		// discard-only, dummy, unique local, link local, site local, multicast
+		// and reserved space.
+		{"::", false}, {"::1", false}, {"::a9fe:a9fe", false}, {"::808:808", false},
+		{"100::1", false}, {"100:0:0:1::1", false},
+		{"fc00::1", false}, {"fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
+		{"fe80::1", false}, {"fe80::1%eth0", false}, {"febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false},
+		{"fec0::1", false}, {"ff02::1", false}, {"4000::", false}, {"5f00::1", false},
+		{"1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff", false}, {"2000::", true},
 
-	// NAT64: the well-known prefix carries a recoverable IPv4 address; the
-	// local-use prefix may not.
-	{"64:ff9b::a9fe:a9fe", false}, {"64:ff9b::a00:5", false}, {"64:ff9b::808:808", true},
-	{"64:ff9b::1:0:0:0", false}, {"64:ff9b:1::a00:5", false}, {"64:ff9b:1::808:808", false},
+		// NAT64: the well-known prefix carries a recoverable IPv4 address; the
+		// local-use prefix may not.
+		{"64:ff9b::a9fe:a9fe", false}, {"64:ff9b::a00:5", false}, {"64:ff9b::808:808", true},
+		{"64:ff9b::1:0:0:0", false}, {"64:ff9b:1::a00:5", false}, {"64:ff9b:1::808:808", false},
 
-	// 2001::/23: Teredo, benchmarking and the deprecated ORCHID block are
-	// refused; the anycast, AMT, AS112, ORCHIDv2 and DET blocks are reachable.
-	{"2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true}, {"2001::1", false},
-	{"2001:0:4136:e378:8000:63bf:3fff:fdd2", false},
-	{"2001:1::1", true}, {"2001:1::2", true}, {"2001:1::3", true}, {"2001:1::4", false},
-	{"2001:2::1", false}, {"2001:3::1", true}, {"2001:3:ffff:ffff:ffff:ffff:ffff:ffff", true},
-	{"2001:4:112::1", true}, {"2001:4:113::1", false}, {"2001:10::1", false},
-	{"2001:20::1", true}, {"2001:2f:ffff:ffff:ffff:ffff:ffff:ffff", true},
-	{"2001:30::1", true}, {"2001:3f:ffff:ffff:ffff:ffff:ffff:ffff", true}, {"2001:40::1", false},
-	{"2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff", false}, {"2001:200::1", true},
+		// 2001::/23: Teredo, benchmarking and the deprecated ORCHID block are
+		// refused; the anycast, AMT, AS112, ORCHIDv2 and DET blocks are reachable.
+		{"2000:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true}, {"2001::1", false},
+		{"2001:0:4136:e378:8000:63bf:3fff:fdd2", false},
+		{"2001:1::1", true}, {"2001:1::2", true}, {"2001:1::3", true}, {"2001:1::4", false},
+		{"2001:2::1", false}, {"2001:3::1", true}, {"2001:3:ffff:ffff:ffff:ffff:ffff:ffff", true},
+		{"2001:4:112::1", true}, {"2001:4:113::1", false}, {"2001:10::1", false},
+		{"2001:20::1", true}, {"2001:2f:ffff:ffff:ffff:ffff:ffff:ffff", true},
+		{"2001:30::1", true}, {"2001:3f:ffff:ffff:ffff:ffff:ffff:ffff", true}, {"2001:40::1", false},
+		{"2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff", false}, {"2001:200::1", true},
 
-	// Documentation.
-	{"2001:db7:ffff:ffff:ffff:ffff:ffff:ffff", true}, {"2001:db8::1", false},
-	{"2001:db8:ffff:ffff:ffff:ffff:ffff:ffff", false}, {"2001:db9::", true},
-	{"3ffe:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true}, {"3fff::1", false},
-	{"3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff", false}, {"3fff:1000::", true},
+		// Documentation.
+		{"2001:db7:ffff:ffff:ffff:ffff:ffff:ffff", true}, {"2001:db8::1", false},
+		{"2001:db8:ffff:ffff:ffff:ffff:ffff:ffff", false}, {"2001:db9::", true},
+		{"3ffe:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true}, {"3fff::1", false},
+		{"3fff:fff:ffff:ffff:ffff:ffff:ffff:ffff", false}, {"3fff:1000::", true},
 
-	// 6to4 carries the IPv4 address of the site's border router.
-	{"2001:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true}, {"2002:a9fe:a9fe::1", false},
-	{"2002:a00:5::1", false}, {"2002:808:808::1", true}, {"2003::1", true},
+		// 6to4 carries the IPv4 address of the site's border router.
+		{"2001:ffff:ffff:ffff:ffff:ffff:ffff:ffff", true}, {"2002:a9fe:a9fe::1", false},
+		{"2002:a00:5::1", false}, {"2002:808:808::1", true}, {"2003::1", true},
 
-	// Public IPv6, including the AS112 direct delegation block.
-	{"2001:4860:4860::8888", true}, {"2606:4700:4700::1111", true}, {"2620:4f:8000::1", true},
+		// Public IPv6, including the AS112 direct delegation block.
+		{"2001:4860:4860::8888", true}, {"2606:4700:4700::1111", true}, {"2620:4f:8000::1", true},
+	}
+	return cases
 }
 
 func TestEgressSpecialPurposeAddresses(t *testing.T) {
 	policy := NewEgressPolicy()
-	for _, tt := range egressAddressCases {
+	for _, tt := range egressAddressCases() {
 		t.Run(tt.addr, func(t *testing.T) {
 			addr := netip.MustParseAddr(tt.addr)
 			got := policy.Permits(addr)
@@ -222,7 +225,7 @@ func TestEgressSpecialPurposeAddresses(t *testing.T) {
 // gets that IPv4 address's verdict.
 func TestEgressEmbeddedIPv4TakesItsVerdict(t *testing.T) {
 	policy := NewEgressPolicy()
-	for _, tt := range egressAddressCases {
+	for _, tt := range egressAddressCases() {
 		v4 := netip.MustParseAddr(tt.addr)
 		if !v4.Is4() {
 			continue

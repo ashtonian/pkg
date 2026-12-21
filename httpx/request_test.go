@@ -388,7 +388,7 @@ func TestPut_TypedBodySetsContentTypeAndReplays(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(reqTestUser{ID: 1, Name: string(body)})
+		_ = json.NewEncoder(w).Encode(reqTestUser{ID: 1, Name: string(body)})
 	}))
 	defer srv.Close()
 	client := must(httpx.NewClient(httpx.WithRetry(
@@ -401,15 +401,21 @@ func TestPut_TypedBodySetsContentTypeAndReplays(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Put with a typed body: %v", err)
 	}
-	resp.Body.Close()
-	if requestCount.Load() != 2 {
-		t.Fatalf("expected the 503 and a replayed retry, got %d requests", requestCount.Load())
+	closeErr := resp.Body.Close()
+	if closeErr != nil {
+		t.Fatal(closeErr)
 	}
-	if contentType.Load() != "text/csv" {
-		t.Errorf("Content-Type = %q, want text/csv", contentType.Load())
+	requests := requestCount.Load()
+	if requests != 2 {
+		t.Fatalf("expected the 503 and a replayed retry, got %d requests", requests)
 	}
-	if received.Load() != "id,name\n1,Alice\n" || user.Name != "id,name\n1,Alice\n" {
-		t.Errorf("the retry sent %q, want the whole CSV", received.Load())
+	sentType := contentType.Load()
+	if sentType != "text/csv" {
+		t.Errorf("Content-Type = %q, want text/csv", sentType)
+	}
+	sent := received.Load()
+	if sent != "id,name\n1,Alice\n" || user.Name != "id,name\n1,Alice\n" {
+		t.Errorf("the retry sent %q, want the whole CSV", sent)
 	}
 
 	pointer := httpx.NewBody("application/x-www-form-urlencoded", strings.NewReader("a=1"))
@@ -417,9 +423,14 @@ func TestPut_TypedBodySetsContentTypeAndReplays(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Post with a *Body: %v", err)
 	}
-	resp.Body.Close()
-	if contentType.Load() != "application/x-www-form-urlencoded" || received.Load() != "a=1" {
-		t.Errorf("a *Body was sent as %q with Content-Type %q", received.Load(), contentType.Load())
+	closeErr = resp.Body.Close()
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	sentType = contentType.Load()
+	sent = received.Load()
+	if sentType != "application/x-www-form-urlencoded" || sent != "a=1" {
+		t.Errorf("a *Body was sent as %q with Content-Type %q", sent, sentType)
 	}
 
 	var absent *httpx.Body
@@ -427,8 +438,13 @@ func TestPut_TypedBodySetsContentTypeAndReplays(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Post with a nil *Body: %v", err)
 	}
-	resp.Body.Close()
-	if contentType.Load() != "" || received.Load() != "" {
-		t.Errorf("a nil *Body was sent as %q with Content-Type %q", received.Load(), contentType.Load())
+	closeErr = resp.Body.Close()
+	if closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	sentType = contentType.Load()
+	sent = received.Load()
+	if sentType != "" || sent != "" {
+		t.Errorf("a nil *Body was sent as %q with Content-Type %q", sent, sentType)
 	}
 }

@@ -180,7 +180,8 @@ func TestProtobufEndpointsSelectTheCodec(t *testing.T) {
 	if closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	if err != nil || msg.GetValue() != "" {
+	value := msg.GetValue()
+	if err != nil || value != "" {
 		t.Fatalf("without a selection a JSON answer decodes silently: %v, %v", msg, err)
 	}
 
@@ -202,7 +203,11 @@ func TestProtobufEndpointsSelectTheCodec(t *testing.T) {
 	if closeErr != nil {
 		t.Fatal(closeErr)
 	}
-	if err == nil || !strings.Contains(err.Error(), "is neither a proto.Message nor a pointer to one") {
+	if err == nil {
+		t.Fatal("plain type, protobuf answer: no error")
+	}
+	message := err.Error()
+	if !strings.Contains(message, "is neither a proto.Message nor a pointer to one") {
 		t.Fatalf("plain type, protobuf answer: %v", err)
 	}
 }

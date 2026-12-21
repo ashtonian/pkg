@@ -170,7 +170,7 @@ func TestTokenRequestsUseTheGrantClient(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer source.Close()
+				defer func() { _ = source.Close() }()
 				client, err := httpx.NewClient(httpx.WithTokenAuth(api.URL, source), httpx.WithTimeout(5*time.Second))
 				if err != nil {
 					t.Fatal(err)
@@ -191,8 +191,10 @@ func TestTokenRequestsUseTheGrantClient(t *testing.T) {
 				if resp.StatusCode != http.StatusNoContent {
 					t.Fatalf("status %d", resp.StatusCode)
 				}
-				if marked.Load() != 1 || unmarked.Load() != 0 {
-					t.Fatalf("token requests: %d through the grant client, %d through another client", marked.Load(), unmarked.Load())
+				throughGrant := marked.Load()
+				throughOther := unmarked.Load()
+				if throughGrant != 1 || throughOther != 0 {
+					t.Fatalf("token requests: %d through the grant client, %d through another client", throughGrant, throughOther)
 				}
 			})
 		}
@@ -243,8 +245,8 @@ func TestRefreshFailuresReachTheCaller(t *testing.T) {
 		}
 	}
 	notBearer := func(t *testing.T, err error) {
-		var retrieveErr *xoauth2.RetrieveError
-		if errors.As(err, &retrieveErr) {
+		_, isRetrieveErr := errors.AsType[*xoauth2.RetrieveError](err)
+		if isRetrieveErr {
 			t.Fatalf("unexpected issuer error: %v", err)
 		}
 	}
@@ -265,7 +267,7 @@ func TestRefreshFailuresReachTheCaller(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer source.Close()
+			defer func() { _ = source.Close() }()
 			if tc.closeFirst {
 				err = source.Close()
 				if err != nil {
@@ -277,7 +279,11 @@ func TestRefreshFailuresReachTheCaller(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer client.CloseIdleConnections()
-			resp, err := client.Get(api.URL)
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, api.URL, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := client.Do(req)
 			if resp != nil {
 				closeErr := resp.Body.Close()
 				t.Fatalf("got a response, status %d, close %v", resp.StatusCode, closeErr)
