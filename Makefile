@@ -130,6 +130,8 @@ test-httpx-integration:
 ## tracked Go file, then go vet, go fix -diff, staticcheck and golangci-lint
 ## over every published module's covered packages. Tagged
 ## modules take both tags in one pass: no file requires either tag's absence.
+## The native modules are vetted for Windows too, where they refuse what they
+## cannot do safely, so code no CI runner builds still compiles.
 ## golangci-lint reports only new issues unless LINT_ALL=1; gofmt and go fix
 ## report every one. make fix applies gofmt's and go fix's.
 lint: lint-workflows
@@ -140,6 +142,7 @@ lint: lint-workflows
 	$(call scoped,$(STATICCHECK),$(UNTAGGED_MODULES))
 	$(call scoped-over,$(GOLANGCI_LINT),$(UNTAGGED_MODULES),$(call lint-dirs,$(call packages,$(UNTAGGED_MODULES))))
 	$(call scoped,go vet,$(TAGGED_MODULES),$(LINT_TAGS))
+	$(call scoped,GOOS=windows go vet,$(NATIVE_MODULES),$(LINT_TAGS))
 	$(call scoped,$(GOFIX) -diff,$(TAGGED_MODULES),$(LINT_TAGS))
 	$(call scoped,$(STATICCHECK),$(TAGGED_MODULES),$(LINT_TAGS))
 	$(call scoped-over,$(GOLANGCI_LINT) --build-tags=$(LINT_TAGS),$(TAGGED_MODULES),$(call lint-dirs,$(call packages,$(TAGGED_MODULES),$(LINT_TAGS))))

@@ -297,8 +297,9 @@ class Scope(unittest.TestCase):
         lanes = set(re.findall(r"-tags=(\w+(?:,\w+)*)", MAKEFILE + WORKFLOW)) | {"-"}
         self.assertLessEqual(lanes, set(scope_input("go-tags").split("\n")))
         builds = scope_input("go-builds").split("\n")
-        self.assertEqual(builds, ["GOOS=linux GOARCH=amd64", "GOOS=darwin GOARCH=arm64"])
+        self.assertEqual(builds, ["GOOS=linux GOARCH=amd64", "GOOS=darwin GOARCH=arm64", "GOOS=windows GOARCH=amd64"])
         self.assertIn("runs-on: macos-latest", job("test-darwin"))
+        self.assertIn("\t$(call scoped,GOOS=windows go vet,$(NATIVE_MODULES),$(LINT_TAGS))\n", MAKEFILE)
 
     def test_ignored_paths_hold_no_workspace_code(self):
         used = json.loads(subprocess.check_output(["go", "work", "edit", "-json"], cwd=ROOT))["Use"]
