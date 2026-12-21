@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
@@ -53,18 +52,10 @@ func TestCancellationStopsOwnedDescendants(t *testing.T) {
 	case <-t.Context().Done():
 		t.Fatal("subprocess supervision did not return")
 	}
-	inspect, cancelInspect := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancelInspect()
-	output, inspectErr := exec.CommandContext(inspect, "ps", "-p", strconv.Itoa(child), "-o", "stat=").Output()
-	if inspectErr != nil {
-		require.NoError(t, inspect.Err())
-		var exit *exec.ExitError
-		require.ErrorAs(t, inspectErr, &exit)
-		require.Equal(t, 1, exit.ExitCode())
-	} else {
-		require.True(t, strings.HasPrefix(strings.TrimSpace(string(output)), "Z"), fmt.Sprintf("child remains active: %s", output))
-	}
+	childState := processState(t, strconv.Itoa(child))
+	require.True(t, childState == "" || strings.HasPrefix(childState, "Z"), "child remains active: %s", childState)
 }
+
 func TestOutputLimitAndFailure(t *testing.T) {
 	supervisor, err := New(WithTimeout(time.Second), WithGrace(50*time.Millisecond), WithMaxOutputBytes(4))
 	require.NoError(t, err)
@@ -166,7 +157,7 @@ func TestLeaderStaysUnreapedUntilGroupCleanup(t *testing.T) {
 	}
 	require.Empty(t, processState(t, leader), "Run returned without reaping the leader")
 	childState := processState(t, child)
-	require.True(t, childState == "" || strings.HasPrefix(childState, "Z"), fmt.Sprintf("the leader's child survived: %s", childState))
+	require.True(t, childState == "" || strings.HasPrefix(childState, "Z"), "the leader's child survived: %s", childState)
 }
 
 // processState returns ps's state for pid, or "" when no such process exists.
@@ -175,8 +166,10 @@ func processState(t *testing.T, pid string) string {
 	inspect, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	output, err := exec.CommandContext(inspect, "ps", "-p", pid, "-o", "stat=").Output()
-	var exit *exec.ExitError
-	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+	// ps exits 1 when no process has the PID.
+	exit, isExit := errors.AsType[*exec.ExitError](err)
+	if isExit {
+		require.Equal(t, 1, exit.ExitCode(), "ps -p %s: %s", pid, exit.Stderr)
 		return ""
 	}
 	require.NoError(t, err)
