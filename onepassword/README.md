@@ -246,7 +246,6 @@ of the development loop.
 | `runner.go` | `NewRunner`, the process supervisor sized from a `Policy` |
 | `policy.go` | `Policy`, its config tags, defaults and validation |
 | `example_test.go` | The examples on pkg.go.dev and in this README |
-| `readme_test.go` | Checks each README Go block after the quick start is an excerpt of an example |
 | `client_test.go`, `client_integration_test.go` | Protocol, bounds and failure tests; integration through the real supervisor and an `op` shim |
 
 ## License

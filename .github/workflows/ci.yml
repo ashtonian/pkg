@@ -147,6 +147,7 @@ jobs:
             .lint-overlay.json
             .lint-toolchain.lock.json
             tools/lint-toolchain
+            .doccheck.json
             config/examples/cookbook/**
             httpx/examples/gin/**
             httpx/internal/bench/**

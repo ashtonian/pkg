@@ -16,7 +16,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `make release-check` | Every module as a consumer gets it, without the race detector: config and Kong provider standalone builds plus the module archive checks below. `RELEASE_CHECKS='httpx-release-check'` runs a subset |
 | `make gowalker-release-check` | Gowalker archive downloaded into a fresh consumer, its tests, the README quick start and complete usage examples |
 | `make httpx-release-check` | Five module ZIPs downloaded by fresh consumers, both tagged lanes, Gin integration and benchmark smoke tests |
-| `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries ([doccheck](https://github.com/ashtonian/ci/tree/main/doccheck), at the release `DOCCHECK` pins) |
+| `make docs-check` | Every module's Markdown, in the workspace or kept out of it, held to its code: the Go identifiers its code spans name, its relative links and their anchors, its code-map entries, and its Go blocks ([doccheck](https://github.com/ashtonian/ci/tree/main/doccheck), at the release `DOCCHECK` pins, with the allow list `.doccheck.json`) |
 | `make release-config-check` | The release-please configuration against what a release needs of it: the tags, any linked group, every version a release moves, and one release PR for all of it ([Release configuration](MAINTAINING.md#release-configuration)) |
 | `make release-tools` | Fetches the release tools, go-ci-actions at the commit `release-please.yml` pins, into `RELEASE_TOOLS`; the release targets run it |
 | `make release-pr-check` | The open release PR's merge into main, as `origin` has both now: release-please's build on main's head, its commits made by GitHub for release-please's account, releasing something, and holding the `go.work.sum` lines its release requires. It changes nothing: `make release-merge` runs the same check ([Merging a release](MAINTAINING.md#merging-a-release)); it reads GitHub's API with `GITHUB_TOKEN`, else `gh auth token`'s |
@@ -32,7 +32,7 @@ The repository's `go.work` ties the published modules together, so a change to o
 | `RELEASE_CHECKS` | every module's release check | The checks `make release-check` runs |
 | `LINT_TOOLCHAIN` | `$(CURDIR)/tools/lint-toolchain` | Path to the launcher that verifies the pinned release and composes the lint configuration |
 | `LINT_ALL` | empty | Empty: golangci-lint in `make lint` reports only the issues on lines changed since the merge base with `origin/main`. `1`: every issue. The cookbook, kept out of the workspace, is held to every issue either way |
-| `DOCCHECK` | `github.com/ashtonian/ci/doccheck@v0.1.0` | The [doccheck](https://github.com/ashtonian/ci/tree/main/doccheck) release `make docs-check` runs, as `module@version` |
+| `DOCCHECK` | `github.com/ashtonian/ci/doccheck@v0.2.0` | The [doccheck](https://github.com/ashtonian/ci/tree/main/doccheck) release `make docs-check` runs, as `module@version` |
 | `MODARCHIVE` | `github.com/ashtonian/ci/modarchive@v0.1.0` | The [modarchive](https://github.com/ashtonian/ci/tree/main/modarchive) release the module archive checks run, as `module@version`; make exports it to their scripts, which refuse to run without it |
 | `RELEASE_MERGE_DRY_RUN` | empty | Empty: `make release-merge` merges the release PR its check passes. `1`: it prints the `git commit-tree` and `git push` commands instead |
 | `RELEASE_MERGE_SKIP_CI` | empty | `1`: `make release-merge` merges whatever CI's result on the release PR |
@@ -233,19 +233,21 @@ the code:
 
 - `make docs-check` resolves every Go identifier a code span names, every relative link and
   anchor, and every code-map entry.
-- Each README Go block that is not a whole program is a run of lines from a function in the
-  module's `example_test.go`, which its `readme_test.go` checks; the examples compile, run
-  their `// Output:` and appear on pkg.go.dev. httpx and config hold their guides to the same
-  rule: each Go block in `httpx/docs` or `config/docs` quotes `example_test.go` or
-  `example_guides_test.go` in whole lines at any one indentation. httpx also takes a type
-  declaration of the package verbatim; a config guide block below a
-  `<!-- recipe: <file> -->` marker quotes that cookbook file instead, and the cookbook's
-  `readme_test.go` checks it.
-- The release checks run each quick start from the candidate archive: the first Go block of
-  the process, state and onepassword READMEs against its text block, gowalker's quick start
-  and usage programs, the httpx quick starts with real HTTP, and the Gin client against its
-  server. The config and Kong provider quick starts match their compiled examples verbatim,
-  and cookbook excerpts match their source files.
+- `make docs-check` also holds every Go block of every module's Markdown to the code, as
+  `.doccheck.json` opts each module in. A block that opens on `package` is one of the
+  module's Go files verbatim: the httpx and config quick starts are their
+  `examples/quickstart/main.go`, and the Kong provider's programs its `examples/*/main.go`.
+  Any other block is a run of whole lines of one of the module's Go files at one
+  indentation: snippets quote an example in `example_test.go` or `example_guides_test.go`,
+  whose `// Output:` the tests check and pkg.go.dev shows, and a type declaration quotes the
+  package source. A block below an `<!-- excerpt: <file> -->` comment quotes that file,
+  relative to the Markdown file, as the config guides quote the cookbook. Edit the example,
+  then copy its lines into the Markdown.
+- The release checks run programs from the candidate archive: the first Go block of the
+  process, state and onepassword READMEs against its text block, gowalker's quick start and
+  usage programs, the httpx quick starts with real HTTP, and the Gin client against its
+  server. The native and gowalker programs are no file of their module, so `.doccheck.json`
+  names them, with that reason, and `make docs-check` leaves them to the release checks.
 
 Example files are the one exception to the build-tag rule: `example_test.go` and
 `example_*_test.go` carry no tag, so pkg.go.dev renders them and every lane runs

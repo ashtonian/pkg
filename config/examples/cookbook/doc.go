@@ -4,5 +4,5 @@
 // admin API checks with its own load, stores and reloads), awssecrets (AWS Secrets Manager
 // through SecretsFrom), vault (koanf's Vault provider) and service (Kong,
 // validation, the reloader and appliers in one main). The README's recipe
-// blocks are excerpts of these files, checked by readme_test.go.
+// blocks are excerpts of these files, checked by make docs-check.
 package cookbook

@@ -193,7 +193,6 @@ of the development loop.
 | `group_linux.go`, `group_darwin.go` | Waiting for the command to exit without reaping it (`waitid` with `WNOWAIT`, kqueue `NOTE_EXIT`), and what a group kill's error means |
 | `supervise_other.go` | `ErrUnsupportedPlatform` elsewhere |
 | `example_test.go` | The examples on pkg.go.dev and in this README |
-| `readme_test.go` | Checks each README Go block after the quick start is an excerpt of an example |
 | `run_integration_test.go` | Real processes: cancellation, descendants, overflow, exit status and error identities |
 
 ## License

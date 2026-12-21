@@ -121,7 +121,7 @@ The file watch. The first three mean file changes may not reload; poll and signa
 
 `Snapshot()` and `Stats()` are cheap and lock-free, so export them with function metrics read at each scrape, as the cookbook's [service](../examples/cookbook/README.md#a-whole-service) does on `GET /metrics`:
 
-<!-- recipe: service/main.go -->
+<!-- excerpt: ../examples/cookbook/service/main.go -->
 
 ```go
 func configMetrics(reloader *config.Reloader[AppConfig]) *prometheus.Registry {

@@ -34,8 +34,8 @@ CHECKS = {
     # moves.
     "release-config-check": ("release-please-config.json", ".release-please-manifest.json"),
     # The documentation check reads every module's Markdown, API and comments,
-    # the workspace's and those kept out of it.
-    "docs-check": ("config/", "gowalker/", "httpx/", "onepassword/", "process/", "state/"),
+    # the workspace's and those kept out of it, and its allow list.
+    "docs-check": ("config/", "gowalker/", "httpx/", "onepassword/", "process/", "state/", ".doccheck.json"),
 }
 # Modules nested in another module's directory are not part of its archive,
 # nor of a replacement by its directory.

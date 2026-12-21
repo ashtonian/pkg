@@ -1,7 +1,7 @@
 package httpx_test
 
 // Each Go block in docs/ is a run of whole lines from one of these examples,
-// which readme_test.go checks. The guide's code sits in a closure so that it
+// which make docs-check checks. The guide's code sits in a closure so that it
 // reads as it does in an application, returning its error.
 
 import (

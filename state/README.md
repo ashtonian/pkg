@@ -247,7 +247,6 @@ of the development loop.
 | `lock.go`, `lock_*.go` | `LockFile`, `ErrLocked` and platform support |
 | `digest.go` | `JSONDigest` and `ValidSHA256` |
 | `example_test.go`, `example_unix_test.go` | The examples on pkg.go.dev and in this README |
-| `readme_test.go` | Checks each README Go block after the quick start is an excerpt of an example |
 | `*_integration_test.go`, `digest_test.go`, `platform_windows_test.go` | Real files, modes, races, cancellation, locks and digests; on Windows, the refusals |
 
 ## License

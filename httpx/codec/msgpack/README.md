@@ -275,9 +275,10 @@ go test -tags=unit -race ./...
 go test -tags=integration -race ./...
 ```
 
-The first runs the examples; the unit lane also checks that each README
-snippet is an excerpt of one. [Development](../../docs/development.md) covers
-the test lanes.
+The first runs the examples. `make docs-check`, from the repository root,
+holds each README snippet to them: a block that is not a run of whole lines
+of an example fails it. [Development](../../docs/development.md) covers the
+test lanes.
 
 ## Code map
 
@@ -289,7 +290,6 @@ the test lanes.
 | `internal/limit/limit.go` | The nesting bound both codecs share |
 | `internal/limit/reader.go` | The reader both decoders read through: nesting and length bounds |
 | `example_test.go`, `native/example_test.go` | The examples the README quotes |
-| `readme_test.go` | Fails when a README snippet is not an excerpt of an example |
 
 ## License
 

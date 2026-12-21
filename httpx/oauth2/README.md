@@ -259,7 +259,6 @@ run the tests; plain `go test ./...` runs the examples. See the
 |---|---|
 | `oauth2.go` | `Source`, `Reacquire`, the grant client on each grant's context, bearer validation and rotation persistence |
 | `example_test.go` | Refresh after 401 with persistence, client credentials, and a revoked grant, against local servers |
-| `readme_test.go` | Fails when a README Go block is not an excerpt of `example_test.go` |
 | `oauth2_test.go`, `oauth2_integration_test.go` | Unit tests, and loopback-server tests of the token request path and refresh failures |
 
 ## License

@@ -102,6 +102,7 @@ class ReleaseChecks(unittest.TestCase):
             ("config/examples/cookbook/main.go",): ["cookbook-check", "docs-check"],
             ("config/watch.go", "gowalker/walker.go"): ["config-release-check", "gowalker-release-check", "cookbook-check", "docs-check"],
             ("httpx/examples/gin/main.go",): ["httpx-release-check", "docs-check"],
+            (".doccheck.json",): ["docs-check"],
             ("release-please-config.json",): ["release-config-check"],
             (".release-please-manifest.json",): ["release-config-check"],
             ("CONTRIBUTING.md", "MAINTAINING.md", "README.md"): [],

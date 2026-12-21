@@ -1,6 +1,6 @@
 # config cookbook
 
-Complete programs that use [`config`](../../README.md) the way a service does, each with a test. The blocks below are excerpts of the files they name, and a test fails when one drifts from its file.
+Complete programs that use [`config`](../../README.md) the way a service does, each with a test. The blocks below are excerpts of the files they name, and `make docs-check` fails when one drifts from its file.
 
 | Recipe | Shows |
 |---|---|
@@ -25,7 +25,7 @@ GOWORK=off go build -o bin/ ./...
 
 koanf's Vault provider reads a KV v2 secret as config keys — `db.password` sets `db.password` — layered over the file and the environment. A key naming no field fails the load, so a typo in Vault does not pass silently; a poll picks up rotations. The token comes from the sink file of a Vault Agent's auto-auth, read on every load: the Agent renews the token and writes a new one after it logs in again, which a token read once at start would miss.
 
-<!-- recipe: vault/main.go -->
+<!-- excerpt: vault/main.go -->
 
 ```go
 // vaultSecret reads the KV v2 secret at boot.Vault.Path on every load: its
@@ -99,7 +99,7 @@ BOOT_VAULT_ADDRESS=https://vault.example:8200 BOOT_VAULT_TOKEN_FILE=/vault/agent
 
 Tag the fields with their secrets and resolve them with `SecretsFrom`. The refs are relative to a per-environment prefix, so one config type serves every environment; `#member` reads one key of a JSON secret, each secret is fetched once per load, and `,optional` leaves a field to the file when the store has no such secret. A poll picks up rotations; a fetch that fails keeps the previous config.
 
-<!-- recipe: awssecrets/main.go -->
+<!-- excerpt: awssecrets/main.go -->
 
 ```go
 type DBConfig struct {
@@ -114,7 +114,7 @@ type AppConfig struct {
 }
 ```
 
-<!-- recipe: awssecrets/main.go -->
+<!-- excerpt: awssecrets/main.go -->
 
 ```go
 // fetchSecret reads the secret prefix+ref. One that does not exist is
@@ -180,7 +180,7 @@ BOOT_SECRET_PREFIX=dev/app/ bin/awssecrets
 
 `NewMapProvider` turns a query into a source read on every load. Strict keys and validation apply to the table as to a file: a row naming no field, or a value out of range, fails that reload and the previous settings stay live. A poll picks up edits; code that writes the table calls `SourceChanged` to apply its change at once, and so can a `LISTEN` loop. The connection string and the pool come from a small `BootConfig` loaded first. Each value is text decoded as an environment variable's would be; the [settings store](#settings-a-service-writes)'s table holds JSON instead, so a table written for one does not load in the other.
 
-<!-- recipe: database/main.go -->
+<!-- excerpt: database/main.go -->
 
 ```go
 // settings reads the settings table on every load: one row per key in the
@@ -271,7 +271,7 @@ A row naming no field, `INSERT INTO settings VALUES ('rate_limt', '10')`, fails 
 
 Mount the ConfigMap that holds `config.yaml` and the Secret that holds the credentials as volumes — without `subPath`, which the kubelet never updates. The file watch follows the ConfigMap's `..data` swap; koanf's `k8smount` provider reads each Secret key as a config key, and its own watch bridges to `SourceChanged`, so a rotated value or a key added later reloads. An invalid update keeps the last valid config. [`kubernetes/main.go`](kubernetes/main.go) has the manifest and the `main` that arms the reloader before reporting ready.
 
-<!-- recipe: kubernetes/main.go -->
+<!-- excerpt: kubernetes/main.go -->
 
 ```go
 // secretVolume reads every key of a mounted Secret as a key of the config:
@@ -347,7 +347,7 @@ Writing `max_conns: 0` into `config.yaml` is refused, and the previous config st
 
 One struct is the schema for the file, `APP_*` variables, the flags and their help, and validation — tags plus a `Validate` method for the cross-field rule. It is embedded in the two commands that use it, and kongprovider loads it while Kong parses, before Kong validates: `Validate` and the command's fields see the file, the environment and the flags, never Kong's defaults alone, and `template` and `schema`, which hold no config, run without a valid one. `serve` gets a reloader that watches the file and `SIGHUP`; flags keep winning on every reload. Appliers push the live parts — the log level, and the keys handlers read from `Config` on each request — and the listener's settings, which the command reads from its own fields, the startup config, are reported as waiting for a restart. [`service/main.go`](service/main.go) adds the routes, an admin status and reload endpoint behind a constant-time bearer-token check, the reloader's failures, generation and pending restarts as Prometheus function metrics on `GET /metrics`, and graceful shutdown that waits for the reloader to stop.
 
-<!-- recipe: service/main.go -->
+<!-- excerpt: service/main.go -->
 
 ```go
 type HTTPConfig struct {
@@ -391,7 +391,7 @@ type CLI struct {
 }
 ```
 
-<!-- recipe: service/main.go -->
+<!-- excerpt: service/main.go -->
 
 ```go
 // loading returns the Kong options that load the config, while Kong parses,
@@ -448,7 +448,7 @@ func loading(ctx context.Context, cli *CLI, logger *slog.Logger, level *slog.Lev
 }
 ```
 
-<!-- recipe: service/main.go -->
+<!-- excerpt: service/main.go -->
 
 ```go
 // ServeCmd's fields are the startup config: the listener's settings for the
@@ -552,7 +552,7 @@ A write is checked by the load that will read it. The service's options come fro
 
 ### The code
 
-<!-- recipe: settingsstore/main.go -->
+<!-- excerpt: settingsstore/main.go -->
 
 ```go
 // Sources are how the service loads AppConfig: Options builds the options,
@@ -582,7 +582,7 @@ func appSources(file string, logger *slog.Logger) Sources {
 }
 ```
 
-<!-- recipe: settingsstore/main.go -->
+<!-- excerpt: settingsstore/main.go -->
 
 ```go
 // Write applies edits to the table, all or nothing, and returns the keys it
@@ -716,7 +716,7 @@ func (s *Settings) store(ctx context.Context, writes map[string]any, unread []st
 }
 ```
 
-<!-- recipe: settingsstore/main.go -->
+<!-- excerpt: settingsstore/main.go -->
 
 ```go
 // check loads after, the table a write of writes leaves, with the service's
@@ -832,4 +832,4 @@ A server that is set and unreachable fails the PostgreSQL legs rather than skipp
 |---|---|
 | `vault/`, `awssecrets/`, `database/`, `kubernetes/`, `service/`, `settingsstore/` | One recipe each: a `main` package and its tests |
 | `internal/pgtest` | The PostgreSQL fixture: a schema per test on the server `COOKBOOK_POSTGRES_DSN` names |
-| `readme_test.go` | Holds this README's recipe blocks, and the config guides' that quote the cookbook, to their files, and its tables to the Makefile's variables |
+| `readme_test.go` | Holds this README's tables to the Makefile's cookbook variables |

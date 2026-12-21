@@ -22,16 +22,16 @@ problem or refuse. Integration tests exercise real HTTP/TLS servers, redirects,
 body lifetime, cache/retry composition and compression. The quick start is
 compiled as part of the module and tested against a real local API.
 
-Every other Go block in the README and these guides is an excerpt of an
-example: `TestDocumentationGoBlocksAreExampleExcerpts` (unit) fails when a
-block is not a run of whole lines from an example's body, so edit the
-example and copy the lines. A block that declares a type quotes the package
-source verbatim.
+The quick start is `examples/quickstart/main.go` verbatim, and every other
+Go block in the README and these guides is an excerpt of the module's code:
+`make docs-check`, from the repository root, fails when a block is not a run
+of whole lines of one of its Go files, so edit the example and copy the
+lines. A block that declares a type quotes the package source verbatim.
 
 Run optional modules in the repository workspace, or against released
 parent versions with `GOWORK=off`. Each optional module keeps untagged
-examples in its `example_test.go`, and its own `readme_test.go` (unit) holds
-its README's Go blocks to the same excerpt rule. Those examples may use only
+examples in its `example_test.go`, and `make docs-check` holds its README's
+Go blocks to the same excerpt rule. Those examples may use only
 the httpx API in the version the module's `go.mod` requires, since the
 release check builds them against it. See [Gin](../examples/gin/README.md)
 for the complete server/client demonstration and its integration tests.
@@ -94,4 +94,3 @@ not an application throughput guarantee.
 | `doc.go` | Package documentation |
 | `example_test.go` | Untagged examples of the constructors and helpers, shown on pkg.go.dev |
 | `example_guides_test.go` | Untagged examples whose lines the guides' Go blocks quote |
-| `readme_test.go` | The quick start is the compiled program; every other documentation Go block is an example excerpt |
