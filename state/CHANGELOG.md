@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.3.0](https://github.com/ashtonian/pkg/compare/state/v0.2.1...state/v0.3.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* JSONDigest returns an error for a document with duplicate member names, invalid UTF-8 or an unpaired surrogate escape, which it hashed before.
+
+### Features
+
+* audit every module's READMEs, guides and examples against the code, and fix what it found ([#651](https://github.com/ashtonian/pkg/issues/651)) ([9fd2f17](https://github.com/ashtonian/pkg/commit/9fd2f171fc4eebfa0e588dae62c2de0a365ea741))
+
 ## [0.2.1](https://github.com/ashtonian/pkg/compare/state/v0.2.0...state/v0.2.1) (2026-12-02)
 
 

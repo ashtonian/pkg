@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.1](https://github.com/ashtonian/pkg/compare/config/kongprovider/v0.7.0...config/kongprovider/v0.7.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* audit every module's READMEs, guides and examples against the code, and fix what it found ([#651](https://github.com/ashtonian/pkg/issues/651)) ([9fd2f17](https://github.com/ashtonian/pkg/commit/9fd2f171fc4eebfa0e588dae62c2de0a365ea741))
+
 ## [0.7.0](https://github.com/ashtonian/pkg/compare/config/kongprovider/v0.6.1...config/kongprovider/v0.7.0) (2026-12-20)
 
 
