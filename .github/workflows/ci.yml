@@ -153,6 +153,7 @@ jobs:
             {
               "config/examples/quickstart/main.go": ["./config"],
               "config/kongprovider/examples/**": ["./config/kongprovider"],
+              "httpx/codec/msgpack/native/example_test.go": ["./httpx/codec/msgpack"],
               "httpx/examples/quickstart/main.go": ["./httpx"]
             }
       # Release checks follow the module trees a change touches; that map is
