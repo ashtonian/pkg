@@ -62,7 +62,7 @@ jobs:
   scope:
     name: CI change scope
     if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository))
-    runs-on: arc-pkg
+    runs-on: arc-pkg-light
     timeout-minutes: 10
     permissions:
       contents: read
@@ -262,7 +262,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    runs-on: arc-pkg
+    runs-on: arc-pkg-light
     timeout-minutes: 20
     services:
       postgres:
@@ -299,7 +299,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    runs-on: arc-pkg
+    runs-on: arc-pkg-light
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -318,7 +318,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    runs-on: arc-pkg
+    runs-on: arc-pkg-light
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -346,7 +346,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    runs-on: arc-pkg
+    runs-on: arc-pkg-light
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -417,7 +417,7 @@ jobs:
     # jobs passed from GitHub. A dispatched run on a bot's pull request branch
     # checks every job in full and records too.
     if: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && !cancelled() && needs.scope.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
-    runs-on: arc-pkg
+    runs-on: arc-pkg-light
     timeout-minutes: 5
     permissions:
       contents: read

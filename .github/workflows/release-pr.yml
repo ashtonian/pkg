@@ -25,7 +25,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    runs-on: arc-pkg
+    runs-on: arc-pkg-light
     timeout-minutes: 15
     concurrency:
       group: release-please-pr
