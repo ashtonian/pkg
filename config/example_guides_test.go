@@ -56,8 +56,7 @@ func Example_overview() {
 	}
 
 	fetch := func(context.Context, string) (string, error) {
-		secret := `{"password":"s3cr3t"}` // what the store holds under prod/db
-		return secret, nil
+		return `{"password":"s3cr3t"}`, nil // what the store holds under prod/db
 	}
 	ctx := context.Background()
 	cfg, err := config.Load[AppConfig](ctx,
