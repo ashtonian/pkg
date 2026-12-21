@@ -318,8 +318,8 @@ func TestSettings_RowCap(t *testing.T) {
 		assert.Len(t, rowsOf(t, db), 1)
 
 		for _, key := range []string{"limits.min", "limits.max", "limits.bytes", "routes[0].path", "routes[0].upstream", "routes[1].path"} {
-			_, err := db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ($1, '1')`, key)
-			require.NoError(t, err)
+			_, execErr := db.ExecContext(t.Context(), `INSERT INTO settings (key, value) VALUES ($1, '1')`, key)
+			require.NoError(t, execErr)
 		}
 		_, err = config.Load[AppConfig](t.Context(), s.Options()...)
 		require.ErrorIs(t, err, config.ErrSource)

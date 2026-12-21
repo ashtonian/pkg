@@ -49,14 +49,14 @@ func TestService(t *testing.T) {
 	srv := httptest.NewServer(routes(r, configMetrics(r)))
 	t.Cleanup(srv.Close)
 	getAs := func(path, authorization string) (int, string) {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
-		require.NoError(t, err)
+		req, requestErr := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
+		require.NoError(t, requestErr)
 		req.Header.Set("Authorization", authorization)
-		resp, err := srv.Client().Do(req)
-		require.NoError(t, err)
+		resp, doErr := srv.Client().Do(req)
+		require.NoError(t, doErr)
 		defer func() { assert.NoError(t, resp.Body.Close()) }()
-		b, err := io.ReadAll(resp.Body)
-		require.NoError(t, err)
+		b, readErr := io.ReadAll(resp.Body)
+		require.NoError(t, readErr)
 		body := string(b)
 		return resp.StatusCode, body
 	}
