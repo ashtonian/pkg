@@ -331,10 +331,13 @@ func defaultsOf[T any](envPrefixes []string) (map[string]flagDefault, error) {
 }
 
 // describe writes field f's description into flag fl's help, and its
-// default where Kong would show another or none.
+// default where Kong would show another or none. Kong interpolates help and
+// placeholders after post-build hooks run, so all it writes from the config
+// struct is escaped (kongText); a help tag of the CLI's own is left to
+// Kong's interpolation.
 func describe(fl *kong.Flag, f config.Field, def flagDefault, envPrefixes []string) {
 	if fl.Help == "" {
-		fl.Help = f.Tag.Get("desc")
+		fl.Help = kongText(f.Tag.Get("desc"))
 	}
 	fl.Tag.Envs, fl.Envs = nil, nil
 	hints := []string{"config: " + f.Path}
@@ -353,13 +356,21 @@ func describe(fl *kong.Flag, f config.Field, def flagDefault, envPrefixes []stri
 		}
 	case fl.Default != def.text:
 		// A Defaulter sets another default at this path than the tag Kong shows.
-		fl.PlaceHolder = def.text
+		placeholder := def.text
 		kind := fl.Target.Kind()
 		if kind == reflect.String {
-			fl.PlaceHolder = strconv.Quote(def.text)
+			placeholder = strconv.Quote(def.text)
 		}
+		fl.PlaceHolder = kongText(placeholder)
 	}
-	fl.Help = strings.TrimSpace(fl.Help + " (" + strings.Join(hints, "; ") + ")")
+	described := fl.Help + " (" + kongText(strings.Join(hints, "; ")) + ")"
+	fl.Help = strings.TrimSpace(described)
+}
+
+// kongText is s as Kong's interpolation writes it back: each $ doubled.
+func kongText(s string) string {
+	escaped := strings.ReplaceAll(s, "$", "$$")
+	return escaped
 }
 
 // fieldsOfFlags associates all targets in one traversal of this config instance.
