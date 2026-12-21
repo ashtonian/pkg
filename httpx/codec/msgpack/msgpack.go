@@ -6,10 +6,14 @@
 //
 // Once imported, httpx's typed request helpers can decode MessagePack
 // responses by Content-Type. Ordinary http.Client.Do still returns bytes.
-// To encode request bodies as msgpack, use [httpx.EncodeRequest]:
+// To encode request bodies as msgpack, use [httpx.EncodeRequest], and select
+// the codec for the response with [httpx.WithResponseCodecs]:
 //
-//	httpx.EncodeRequest(req, msgpack.Codec, myValue)
-//	result, resp, err := httpx.Do[MyType](client, req)
+//	err := httpx.EncodeRequest(req, msgpack.Codec, request)
+//	if err != nil {
+//		return err
+//	}
+//	reply, resp, err := httpx.Do[Reply](client, req, httpx.WithResponseCodecs(msgpack.Codec))
 package msgpack
 
 import (
