@@ -115,12 +115,12 @@ func Do[T any](client *http.Client, req *http.Request, opts ...DecodeOption) (T,
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if cfg.problemErrors && req.Method != http.MethodHead {
-			problem, err := decodeProblem(resp, cfg)
-			if err == nil {
+			problem, problemErr := decodeProblem(resp, cfg)
+			if problemErr == nil {
 				return zero, resp, problem
 			}
-			if !errors.Is(err, ErrNotProblem) {
-				return zero, resp, err
+			if !errors.Is(problemErr, ErrNotProblem) {
+				return zero, resp, problemErr
 			}
 		}
 		return zero, resp, nil

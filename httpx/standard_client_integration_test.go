@@ -117,18 +117,18 @@ func TestComposeExistingStandardClient(t *testing.T) {
 	defer cache.Close()
 
 	for i, path := range []string{"/start", "/resource", "/resource"} {
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
-		if err != nil {
-			t.Fatal(err)
+		req, requestErr := http.NewRequestWithContext(t.Context(), http.MethodGet, srv.URL+path, nil)
+		if requestErr != nil {
+			t.Fatal(requestErr)
 		}
-		resp, err := client.Do(req)
-		if err != nil {
-			t.Fatal(err)
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			t.Fatal(doErr)
 		}
 		data, readErr := io.ReadAll(resp.Body)
-		err = errors.Join(readErr, resp.Body.Close())
-		if err != nil {
-			t.Fatal(err)
+		responseErr := errors.Join(readErr, resp.Body.Close())
+		if responseErr != nil {
+			t.Fatal(responseErr)
 		}
 		unexpected := resp.StatusCode != http.StatusOK || string(data) != body || resp.Header.Get("Content-Encoding") != ""
 		if unexpected {
