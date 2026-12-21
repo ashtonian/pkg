@@ -28,7 +28,7 @@ func TestExampleClientExecutable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("building example client: %v\n%s", err, buildOutput)
 	}
-	srv := httptest.NewServer(newRouter(demoToken))
+	srv := httptest.NewServer(newRouter(demoToken, discardLogger))
 	defer srv.Close()
 	cmd := exec.CommandContext(ctx, binary, "-base-url", srv.URL, "-deadline", "15s")
 	cmd.Env = append(os.Environ(), "HTTPX_EXAMPLE_TOKEN="+demoToken)
@@ -36,7 +36,7 @@ func TestExampleClientExecutable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("client demonstration: %v\n%s", err, output)
 	}
-	for _, marker := range []string{"Multiple Resource Types", "fwd-status=304", "Created:", "Deleted: status 204", "No auth: status 401", "20 concurrent requests completed", "Metrics Summary"} {
+	for _, marker := range []string{"Multiple Resource Types", "gzip decoded: true", "fwd-status=304", "Created:", "Deleted: status 204", "No auth: status 401", "20 concurrent requests completed", "Metrics Summary"} {
 		if !strings.Contains(string(output), marker) {
 			t.Errorf("client did not demonstrate %q\n%s", marker, output)
 		}

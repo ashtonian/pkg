@@ -6,13 +6,14 @@
 //   - 204 No Content from DELETE
 //   - Metrics and logging hooks
 //
-// Usage:
+// Usage, from httpx/examples/gin (the repository workspace excludes this
+// module, so GOWORK=off builds it against the httpx version in its go.mod):
 //
 //	# Terminal 1: Start the server
-//	go run ./server
+//	GOWORK=off go run ./server
 //
-//	# Terminal 2: Run the client
-//	go run ./client
+//	# Terminal 2: Run the client; -log-level=debug shows the hooks' entries
+//	GOWORK=off go run ./client
 package main
 
 import (
@@ -30,6 +31,8 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/httpx"
+
+	"github.com/ashtonian/pkg/httpx/examples/gin/internal/logging"
 )
 
 const demoToken = "local-httpx-demo"
@@ -64,6 +67,7 @@ type APIError struct {
 // ---------------------------------------------------------------------------
 
 type metricsHook struct {
+	logger    *slog.Logger
 	requests  atomic.Int64
 	cacheHits atomic.Int64
 	cacheMiss atomic.Int64
@@ -77,7 +81,12 @@ func (h *metricsHook) OnResponse(_ *http.Request, _ *http.Response, d time.Durat
 }
 func (h *metricsHook) OnRetry(req *http.Request, attempt int, err error) {
 	h.retries.Add(1)
-	slog.InfoContext(req.Context(), "retry", "attempt", attempt, "method", req.Method, "path", req.URL.Path, "error", err)
+	h.logger.WarnContext(req.Context(), "retrying request",
+		slog.Int("attempt", attempt),
+		slog.String("method", req.Method),
+		slog.String("path", req.URL.Path),
+		slog.Any("error", err),
+	)
 }
 func (h *metricsHook) OnCacheHit(req *http.Request, fresh bool) {
 	h.cacheHits.Add(1)
@@ -85,11 +94,11 @@ func (h *metricsHook) OnCacheHit(req *http.Request, fresh bool) {
 	if !fresh {
 		tag = "stale"
 	}
-	slog.InfoContext(req.Context(), "cache hit", "freshness", tag, "path", req.URL.Path)
+	h.logger.DebugContext(req.Context(), "cache hit", slog.String("freshness", tag), slog.String("path", req.URL.Path))
 }
 func (h *metricsHook) OnCacheMiss(req *http.Request) {
 	h.cacheMiss.Add(1)
-	slog.InfoContext(req.Context(), "cache miss", "path", req.URL.Path)
+	h.logger.DebugContext(req.Context(), "cache miss", slog.String("path", req.URL.Path))
 }
 func (h *metricsHook) Summary() {
 	fmt.Println("\n=== Metrics Summary ===")
@@ -103,47 +112,89 @@ func (h *metricsHook) Summary() {
 	}
 }
 
-type loggingHook struct{}
-
-func (*loggingHook) LogRequest(req *http.Request) {
-	slog.InfoContext(req.Context(), "request", "method", req.Method, "path", req.URL.Path)
+// loggingHook receives redacted snapshots from httpx's logging layer.
+type loggingHook struct {
+	logger *slog.Logger
 }
-func (*loggingHook) LogResponse(req *http.Request, resp *http.Response, d time.Duration, err error) {
+
+func (h *loggingHook) LogRequest(req *http.Request) {
+	h.logger.DebugContext(req.Context(), "sending request", slog.String("method", req.Method), slog.String("path", req.URL.Path))
+}
+
+func (h *loggingHook) LogResponse(req *http.Request, resp *http.Response, d time.Duration, err error) {
 	if err != nil {
-		slog.WarnContext(req.Context(), "request error", "path", req.URL.Path, "duration", d, "error", err)
+		h.logger.WarnContext(req.Context(), "request", slog.String("path", req.URL.Path), slog.Duration("duration", d), slog.Any("error", err))
 		return
 	}
-	slog.InfoContext(req.Context(), "response", "status", resp.StatusCode, "path", req.URL.Path, "duration", d)
+	h.logger.InfoContext(req.Context(), "request",
+		slog.String("method", req.Method),
+		slog.String("path", req.URL.Path),
+		slog.Int("status", resp.StatusCode),
+		slog.Duration("duration", d),
+	)
 }
 
 // ---------------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------------
 
+type clientConfig struct {
+	baseURL  string
+	deadline time.Duration
+	logLevel string
+	token    string
+}
+
 func main() {
-	baseURL := flag.String("base-url", "http://127.0.0.1:8080", "example server URL")
-	deadline := flag.Duration("deadline", 2*time.Minute, "deadline for the entire demonstration")
+	var cfg clientConfig
+	flag.StringVar(&cfg.baseURL, "base-url", "http://127.0.0.1:8080", "example server URL")
+	flag.DurationVar(&cfg.deadline, "deadline", 2*time.Minute, "deadline for the entire demonstration")
+	flag.StringVar(&cfg.logLevel, "log-level", "warn", "log level: trace, debug, info, warn or error")
 	flag.Parse()
-	if *deadline <= 0 {
-		slog.Error("deadline must be positive")
-		os.Exit(1)
+	cfg.token = os.Getenv("HTTPX_EXAMPLE_TOKEN")
+	if cfg.token == "" {
+		cfg.token = demoToken
 	}
-	token := os.Getenv("HTTPX_EXAMPLE_TOKEN")
-	if token == "" {
-		token = demoToken
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), *deadline)
-	defer cancel()
-	trimmedURL := strings.TrimRight(*baseURL, "/")
-	err := run(ctx, trimmedURL, token)
+
+	level := new(slog.LevelVar)
+	logger := logging.New(os.Stderr, level)
+	err := run(logger, level, cfg)
 	if err != nil {
-		slog.ErrorContext(ctx, "example failed", "error", err)
+		logger.Error("running example client", slog.Any("error", err))
 		os.Exit(1)
 	}
 }
 
-func run(ctx context.Context, baseURL, token string) error {
-	metrics := &metricsHook{}
+// run bounds the whole demonstration by the configured deadline.
+func run(logger *slog.Logger, level *slog.LevelVar, cfg clientConfig) error {
+	if cfg.deadline <= 0 {
+		err := errors.New("deadline must be positive")
+		return err
+	}
+	parsedLevel, err := logging.ParseLevel(cfg.logLevel)
+	if err != nil {
+		return err
+	}
+	level.Set(parsedLevel)
+
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.deadline)
+	defer cancel()
+	err = logging.Starting(ctx, logger, "httpx-example-client", parsedLevel,
+		slog.String("base_url", cfg.baseURL),
+		slog.Duration("deadline", cfg.deadline),
+		slog.Bool("token_from_environment", cfg.token != demoToken),
+	)
+	if err != nil {
+		err = fmt.Errorf("writing startup entry: %w", err)
+		return err
+	}
+	baseURL := strings.TrimRight(cfg.baseURL, "/")
+	err = demonstrate(ctx, logger, baseURL, cfg.token)
+	return err
+}
+
+func demonstrate(ctx context.Context, logger *slog.Logger, baseURL, token string) error {
+	metrics := &metricsHook{logger: logger}
 
 	// Compose the features exercised by this example. Choose limits for your API.
 	// All transports compose at the HTTP level; the typed helpers (Get[T],
@@ -170,7 +221,7 @@ func run(ctx context.Context, baseURL, token string) error {
 		),
 		httpx.WithAuth(baseURL, httpx.NewBearerTokenProvider(token)),
 		httpx.WithMetrics(metrics),
-		httpx.WithLogging(&loggingHook{}),
+		httpx.WithLogging(&loggingHook{logger: logger}),
 		httpx.WithTimeout(30*time.Second),
 	)
 	if err != nil {
@@ -181,7 +232,7 @@ func run(ctx context.Context, baseURL, token string) error {
 	defer client.CloseIdleConnections()
 
 	fmt.Println("=== httpx Example Client ===")
-	fmt.Println("Make sure the server is running: go run ./server")
+	fmt.Println("Make sure the server is running: GOWORK=off go run ./server")
 	fmt.Println()
 
 	// 1. Multiple types + caching + compression
@@ -256,7 +307,8 @@ func checkResponse(resp *http.Response, requestErr error, wantStatus int) (err e
 }
 
 // testMultipleTypes shows two representations through one client. The server
-// sends gzip and the compression transport decodes it before the typed helper.
+// sends gzip and the compression transport decodes it before the typed helper;
+// resp.Uncompressed reports that decoding, since Content-Encoding is removed.
 func testMultipleTypes(ctx context.Context, client *http.Client, baseURL string) error {
 	users, resp, err := httpx.Get[[]User](ctx, client, baseURL+"/api/users")
 	err = checkResponse(resp, err, http.StatusOK)
@@ -264,7 +316,7 @@ func testMultipleTypes(ctx context.Context, client *http.Client, baseURL string)
 		err = fmt.Errorf("list users: %w", err)
 		return err
 	}
-	fmt.Printf("  Users:   %d users (status %d)\n", len(users), resp.StatusCode)
+	fmt.Printf("  Users:   %d users (status %d, gzip decoded: %t)\n", len(users), resp.StatusCode, resp.Uncompressed)
 
 	devices, resp, err := httpx.Get[[]Device](ctx, client, baseURL+"/api/devices")
 	err = checkResponse(resp, err, http.StatusOK)
