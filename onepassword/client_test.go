@@ -216,7 +216,8 @@ func TestGetAcceptsEveryTitleListReturns(t *testing.T) {
 			}
 		}
 		output, err := json.Marshal(rows)
-		return process.Result{Stdout: output}, err
+		result := process.Result{Stdout: output}
+		return result, err
 	})
 	client, err := New(WithRunner(runner))
 	require.NoError(t, err)
