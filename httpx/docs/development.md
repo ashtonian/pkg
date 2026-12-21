@@ -29,9 +29,12 @@ example and copy the lines. A block that declares a type quotes the package
 source verbatim.
 
 Run optional modules in the repository workspace, or against released
-parent versions with `GOWORK=off`. The four optional README examples are
-also compiled examples. See [Gin](../examples/gin/README.md) for the complete
-server/client demonstration and its integration tests.
+parent versions with `GOWORK=off`. Each optional module keeps untagged
+examples in its `example_test.go`, and its own `readme_test.go` (unit) holds
+its README's Go blocks to the same excerpt rule. Those examples may use only
+the httpx API in the version the module's `go.mod` requires, since the
+release check builds them against it. See [Gin](../examples/gin/README.md)
+for the complete server/client demonstration and its integration tests.
 
 Release archives and the release process are maintainer work; see
 [maintaining](../../MAINTAINING.md#module-archives).
