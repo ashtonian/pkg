@@ -150,6 +150,9 @@ for a URL. Config redaction checks a decoder’s immediate cause before includin
 message. The overlay exempts those two type assertions from the wrapping check.
 Map key validation checks reflexivity to reject NaN and composite keys containing NaN.
 The overlay exempts its self-comparison from go-critic’s duplicate-operand check.
+The overlay enables go vet's `shadow` pass in golangci-lint: a name keeps one meaning
+in its scope, so an inner `err :=` that hides an outer `err` is reported. Name the
+inner value for its operation (`readErr`, `parseErr`) or assign to the outer one.
 
 The lint target uses the same packages and build tags as vet and staticcheck. It reports
 findings introduced since the merge base with `origin/main`. Run `make lint LINT_ALL=1`

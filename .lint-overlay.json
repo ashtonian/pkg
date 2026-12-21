@@ -4,6 +4,13 @@
       "new-from-merge-base": "origin/main"
     },
     "linters": {
+      "settings": {
+        "govet": {
+          "enable": [
+            "shadow"
+          ]
+        }
+      },
       "exclusions": {
         "rules": [
           {
