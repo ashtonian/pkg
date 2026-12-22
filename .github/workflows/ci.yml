@@ -8,6 +8,13 @@ on:
   # `gh workflow run ci.yml --ref <branch>`; they report on the head
   # commit, so the pull request shows them.
   workflow_dispatch:
+  # `make release-merge` pushes the release PR's merge commit to
+  # release-merge/<number> before main. This run checks that commit in full,
+  # since its branch has no green run to measure from, and records it; the
+  # target lands the same commit on main once the run passes, and the push to
+  # main reuses its jobs.
+  push:
+    branches: ['release-merge/**']
   # nightly.yml: every suite at full scope, every unit test rerun rather than
   # replayed from the test cache, and govulncheck; nothing but the latter when
   # main has not moved since the last green nightly (scope decides).
@@ -37,10 +44,13 @@ permissions:
 # run still waiting behind another's is replaced by the next push's, which
 # covers both; its release-please.yml run then shows cancelled. A dispatched
 # run gets a group of its own and is never replaced. A called run's github
-# context is its caller's, so a push's group is ci-push-….
+# context is its caller's, so a push's group is ci-push-refs/heads/main. A staged
+# release merge's group is its release-merge branch's, and a newer merge
+# staged there cancels the older one's run: release-merge lands only the
+# newest.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/release-merge/') }}
 
 env:
   CI_ARTIFACT_ENDPOINT: ${{ secrets.CI_ARTIFACT_ENDPOINT }}
@@ -81,9 +91,9 @@ jobs:
           persist-credentials: false
       # Every runs-on label must be one a runner of this repository carries,
       # or the job waits until it is cancelled; macos-latest is GitHub's.
-      - uses: ashtonian/go-ci-actions/runner-labels@0811736d358decb5154f7223573037b93338a520 # v1.17.0
+      - uses: ashtonian/go-ci-actions/runner-labels@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
       # Go for scope's package graph; nothing is built.
-      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
+      - uses: ashtonian/go-ci-actions@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
         with:
           go-version: '1.27.x'
           cache-mode: off
@@ -92,17 +102,18 @@ jobs:
       # The patterns name private code, so they live in a secret, not here;
       # the check prints only path:line.
       - name: Refuse private references
-        uses: ashtonian/go-ci-actions/private-references@0811736d358decb5154f7223573037b93338a520 # v1.17.0
+        uses: ashtonian/go-ci-actions/private-references@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
         with:
           patterns: ${{ secrets.PRIVATE_REFERENCE_PATTERNS }}
       # A job runs when one of its paths changed or the change reaches one of its
       # packages. go-ignore lists what no workspace Go code reads; go-owners, the
       # files tests read outside their package. tools/test_ci_release_checks.py
       # keeps both, and the module lists, in step with the Makefile and tests.
-      # A push is measured from the last green release-please.yml run, whose
-      # ci job runs this; the jobs are this file's.
+      # A push is measured from the last green release-please.yml run on its
+      # branch, whose ci job runs this; the jobs are this file's. A staged
+      # release merge's branch has none, so its push checks everything.
       - id: scope
-        uses: ashtonian/go-ci-actions/scope@0811736d358decb5154f7223573037b93338a520 # v1.17.0
+        uses: ashtonian/go-ci-actions/scope@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
         with:
           workflow: release-please.yml
           jobs-workflow: ci.yml
@@ -169,14 +180,22 @@ jobs:
           SCOPE_SELECTIONS: ${{ steps.scope.outputs.selections }}
           SCOPE_PARENT_SELECTIONS: ${{ steps.scope.outputs.parent-selections }}
           SCOPE_PARENT_FILES: ${{ steps.scope.outputs.parent-files }}
+          SCOPE_TESTED_SELECTIONS: ${{ steps.scope.outputs.tested-selections }}
+          SCOPE_TESTED_FILES: ${{ steps.scope.outputs.tested-files }}
+          SCOPE_TESTED_PARENT_SELECTIONS: ${{ steps.scope.outputs.tested-parent-selections }}
+          SCOPE_TESTED_PARENT_FILES: ${{ steps.scope.outputs.tested-parent-files }}
         run: python3 -B tools/ci_release_checks.py
-      # A job is reused only when the pull request's run checked this merge,
-      # GitHub shows the job passed there, and its selection covers this one.
-      # The receipts are this file's pull request runs'; the base's green run
-      # is release-please.yml's, as the scope's is.
+      # A job is reused only when a run of this file checked this merge,
+      # GitHub shows the job passed there, and its selection covers this one:
+      # the push of this very commit to release-merge/<number>, or else the
+      # pull request's run. When another merge landed first, that run checked
+      # the head merged into an older main, and a job is reused only when what
+      # differs between the two trees leaves its selection alone. The base's
+      # green run is release-please.yml's, as the scope's is. A staged push is
+      # declined here and runs every job.
       - id: accepted
         if: github.event_name == 'push'
-        uses: ashtonian/go-ci-actions/acceptance@0811736d358decb5154f7223573037b93338a520 # v1.17.0
+        uses: ashtonian/go-ci-actions/acceptance@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
         with:
           mode: verify
           workflow: ci.yml
@@ -185,6 +204,9 @@ jobs:
           required: ${{ steps.checks.outputs.jobs }}
           selections: ${{ steps.checks.outputs.selections }}
           parent-selections: ${{ steps.checks.outputs.parent-selections }}
+          tested: ${{ steps.scope.outputs.tested }}
+          tested-selections: ${{ steps.checks.outputs.tested-selections }}
+          tested-parent-selections: ${{ steps.checks.outputs.tested-parent-selections }}
           variables: ${{ toJSON(vars) }}
 
   test:
@@ -204,7 +226,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
+      - uses: ashtonian/go-ci-actions@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
         with:
           go-version: '1.27.x'
           cache-dependency-path: "**/go.sum"
@@ -241,7 +263,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
+      - uses: ashtonian/go-ci-actions@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
         with:
           go-version: '1.27.x'
           cache-dependency-path: "**/go.sum"
@@ -280,7 +302,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
+      - uses: ashtonian/go-ci-actions@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
@@ -305,7 +327,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
+      - uses: ashtonian/go-ci-actions@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
@@ -324,7 +346,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
+      - uses: ashtonian/go-ci-actions@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
         with:
           go-version: '1.26.x'
           cache-dependency-path: "**/go.sum"
@@ -352,7 +374,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
+      - uses: ashtonian/go-ci-actions@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
@@ -388,7 +410,7 @@ jobs:
           # golangci-lint reports the issues new since the merge base with
           # origin/main (.lint-overlay.json), which needs main's history.
           fetch-depth: 0
-      - uses: ashtonian/go-ci-actions@0811736d358decb5154f7223573037b93338a520 # v1.17.0
+      - uses: ashtonian/go-ci-actions@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
         with:
           go-version: '1.27.0'
           cache-dependency-path: "**/go.sum"
@@ -415,8 +437,9 @@ jobs:
     needs: [scope, test, test-darwin, cookbook-postgres, minimum-go, modules, lint]
     # The receipt names the commit this run checked; the merge push reads which
     # jobs passed from GitHub. A dispatched run on a bot's pull request branch
-    # checks every job in full and records too.
-    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && !cancelled() && needs.scope.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
+    # checks every job in full and records too, and so does a staged release
+    # merge's run, on the merge commit the push to main then lands.
+    if: ${{ (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-merge/'))) && !cancelled() && needs.scope.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: arc-pkg-light
     timeout-minutes: 5
     permissions:
@@ -426,7 +449,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ashtonian/go-ci-actions/acceptance@0811736d358decb5154f7223573037b93338a520 # v1.17.0
+      - uses: ashtonian/go-ci-actions/acceptance@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
         with:
           mode: record
           results: ${{ toJSON(needs) }}

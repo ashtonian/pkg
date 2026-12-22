@@ -22,6 +22,12 @@ RELEASE = WORKFLOWS["release-please.yml"]
 RELEASE_PR = WORKFLOWS["release-pr.yml"]
 OWNER = "4212452"
 REPOSITORY = "ashtonian/pkg"
+MAIN = "refs/heads/main"
+# make release-merge's push of a release PR's merge commit, ahead of main's.
+STAGED = "refs/heads/release-merge/36"
+# The ci.yml runs whose accepted job records: a pull request's, a dispatch's
+# and a staged release merge's push, each with its github.ref.
+RECORDING_RUNS = (("pull_request", "refs/pull/36/merge"), ("workflow_dispatch", "refs/heads/feature"), ("push", STAGED))
 
 # The gates that run after a failed or skipped upstream job, by design.
 STATUS_GATES = {
@@ -30,10 +36,10 @@ STATUS_GATES = {
 }
 
 
-def context(event, results, outputs=None, actor=OWNER, payload=None):
+def context(event, results, outputs=None, actor=OWNER, payload=None, ref=None):
     outputs = outputs or {}
     return {
-        "github": {"actor_id": actor, "event_name": event, "event": payload or {}, "repository": REPOSITORY},
+        "github": {"actor_id": actor, "event_name": event, "event": payload or {}, "repository": REPOSITORY, "ref": ref},
         "needs": {name: {"result": result, "outputs": outputs.get(name, {})} for name, result in results.items()},
         "inputs": {},
         "vars": {},
@@ -143,12 +149,13 @@ class CancelledJob(unittest.TestCase):
         every = {"scope": {"jobs": json.dumps(jobs(CI))}}
         owners = {"pull_request": {"user": {"id": int(OWNER)}, "head": {"repo": {"full_name": REPOSITORY}}}}
         # Only the nightly workflow requests vulnerability scans.
-        for event, idle in (("pull_request", {"vulncheck"}), ("workflow_dispatch", {"vulncheck"})):
-            ran = simulate(CI, event, outputs=every, payload=owners)
+        idle = {"vulncheck"}
+        for event, ref in RECORDING_RUNS:
+            ran = simulate(CI, event, outputs=every, payload=owners, ref=ref)
             self.assertEqual({job for job, result in ran.items() if result == "skipped"}, idle, event)
             for name in set(jobs(CI)) - idle - {"accepted"}:
                 with self.subTest(event=event, cancelled=name):
-                    run = simulate(CI, event, {name: "cancelled"}, outputs=every, payload=owners)
+                    run = simulate(CI, event, {name: "cancelled"}, outputs=every, payload=owners, ref=ref)
                     skipped = {job for job, result in run.items() if result == "skipped"} - idle
                     if name == "scope":
                         self.assertEqual(skipped, set(jobs(CI)) - idle - {"scope"})
@@ -181,17 +188,27 @@ class AcceptanceGate(unittest.TestCase):
     def test_acceptance_records_a_run_whose_selected_jobs_all_passed(self):
         others = [name for name in needs(CI, "accepted") if name != "scope"]
         self.assertTrue(others)
-        for event in ("pull_request", "workflow_dispatch"):
+        for event, ref in RECORDING_RUNS:
             with self.subTest(event=event):
-                self.assertTrue(runs(CI, "accepted", event, {}))
+                self.assertTrue(runs(CI, "accepted", event, {}, ref=ref))
                 # A job the scope did not select is skipped, and that is a pass.
-                self.assertTrue(runs(CI, "accepted", event, {name: "skipped" for name in others}))
+                self.assertTrue(runs(CI, "accepted", event, {name: "skipped" for name in others}, ref=ref))
                 for name, result in itertools.product(others, ("failure", "cancelled")):
-                    self.assertFalse(runs(CI, "accepted", event, {name: result}), (name, result))
+                    self.assertFalse(runs(CI, "accepted", event, {name: result}, ref=ref), (name, result))
                 for result in ("failure", "cancelled", "skipped"):
-                    self.assertFalse(runs(CI, "accepted", event, {"scope": result}), result)
-                self.assertFalse(runs(CI, "accepted", event, {}, cancelled=True))
-        self.assertFalse(runs(CI, "accepted", "push", {}))
+                    self.assertFalse(runs(CI, "accepted", event, {"scope": result}, ref=ref), result)
+                self.assertFalse(runs(CI, "accepted", event, {}, cancelled=True, ref=ref))
+        # The push to main reuses a recorded run; it records nothing itself.
+        self.assertFalse(runs(CI, "accepted", "push", {}, ref=MAIN))
+
+    def test_the_owners_staged_release_merge_runs_every_job(self):
+        every = {"scope": {"jobs": json.dumps(jobs(CI))}}
+        run = simulate(CI, "push", outputs=every, ref=STAGED)
+        self.assertEqual({job for job, result in run.items() if result != "skipped"}, set(jobs(CI)) - {"vulncheck"})
+        # The Actions policy refuses another actor's push before any job runs;
+        # past it, every job's gate would.
+        refused = simulate(CI, "push", outputs=every, actor="1", ref=STAGED)
+        self.assertEqual({job for job, result in refused.items() if result != "skipped"}, set())
 
 
 if __name__ == "__main__":

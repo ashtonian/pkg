@@ -12,7 +12,10 @@ It also writes what each job checks for acceptance: the scope's selection,
 with the modules job's release checks and the cookbook lint in place of what
 the scope cannot see. On a merge push it computes the same from the scope's
 measurement against the merge's first parent, as the pull request's run
-measured it, and the push reuses a job only when that covers its own.
+measured it, and the push reuses a job only when that covers its own. When that
+run checked the head merged into an older trunk commit, because another merge
+landed first, it computes the same of what differs between the two trees and of
+the change since that commit.
 """
 import json
 import os
@@ -126,23 +129,33 @@ def changed_paths(env):
     return listed_paths(env.get("SCOPE_FILES"))
 
 
+COMPACT = {"separators": (",", ":")}
+
+
+def remeasure(scope_selections, listing):
+    """The selections of another of the scope's measurements, as acceptance reads them, or "" without one."""
+    if not scope_selections:
+        return ""
+    scope = json.loads(scope_selections)
+    _, _, chosen = measure(list(scope), listed_paths(listing), scope)
+    return json.dumps(chosen, **COMPACT)
+
+
 def main():
     env = os.environ
     scope_selections = json.loads(env.get("SCOPE_SELECTIONS") or "{}")
     jobs, checks, chosen = measure(json.loads(env["SCOPE_JOBS"]), changed_paths(env), scope_selections)
-    compact = {"separators": (",", ":")}
     # The scope's parent measurement selects the jobs the pull request's run did.
-    parent = ""
-    if env.get("SCOPE_PARENT_SELECTIONS"):
-        parent_scope = json.loads(env["SCOPE_PARENT_SELECTIONS"])
-        _, _, parent_chosen = measure(list(parent_scope), listed_paths(env.get("SCOPE_PARENT_FILES")), parent_scope)
-        parent = json.dumps(parent_chosen, **compact)
+    parent = remeasure(env.get("SCOPE_PARENT_SELECTIONS"), env.get("SCOPE_PARENT_FILES"))
+    tested = remeasure(env.get("SCOPE_TESTED_SELECTIONS"), env.get("SCOPE_TESTED_FILES"))
+    tested_parent = remeasure(env.get("SCOPE_TESTED_PARENT_SELECTIONS"), env.get("SCOPE_TESTED_PARENT_FILES"))
     message = "jobs: " + (" ".join(jobs) or "none") + "; release checks: " + (" ".join(checks) or "none")
     print(message)
     with open(env["GITHUB_OUTPUT"], "a") as output:
-        output.write(f"jobs={json.dumps(jobs, **compact)}\n"
+        output.write(f"jobs={json.dumps(jobs, **COMPACT)}\n"
                      f"checks={' '.join(checks)}\nlint-cookbook={str(lints_cookbook(checks, scope_selections)).lower()}\n"
-                     f"selections={json.dumps(chosen, **compact)}\nparent-selections={parent}\n")
+                     f"selections={json.dumps(chosen, **COMPACT)}\nparent-selections={parent}\n"
+                     f"tested-selections={tested}\ntested-parent-selections={tested_parent}\n")
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(summary, "a") as output:
             output.write(message + "\n")

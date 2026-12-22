@@ -44,7 +44,7 @@ jobs:
       # make release-pr-check read. Having built the release PR, the action
       # checks that it is release-please's build, as the merge check requires,
       # so a wrong one fails here rather than at the merge.
-      - uses: ashtonian/go-ci-actions/release-please@0811736d358decb5154f7223573037b93338a520 # v1.17.0
+      - uses: ashtonian/go-ci-actions/release-please@09f49d2a419896d2d8cbd3115a3d55a80808ecd7 # v1.19.0
         with:
           command: release-pr
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
