@@ -539,15 +539,6 @@ func TestCanonicalKey_IsHowEveryOutputNamesAKeyBeneathAnInterface(t *testing.T) 
 		}
 		assert.Equal(t, want, keys)
 	})
-	t.Run("a value that does not marshal to text", func(t *testing.T) {
-		_, err := DecodeEdits[beneathInterfaceConfig](t.Context(), nil, map[string]any{
-			"extra": map[string]any{"x": failingText{n: -1}, "a.b": failingText{n: -1}, "ok": failingText{n: 1}},
-		})
-		var ee *EditsError
-		require.ErrorAs(t, err, &ee)
-		require.Len(t, ee.Refused, 1)
-		assert.Contains(t, ee.Refused[0].Error(), `values that do not marshal to text: extra["a.b"], extra.x`)
-	})
 	t.Run("a validation failure", func(t *testing.T) {
 		key, err := CanonicalKey[beneathInterfaceConfig](`extra["limits"]["k"]`)
 		require.NoError(t, err)

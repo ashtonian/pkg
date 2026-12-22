@@ -10,7 +10,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/knadh/koanf/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -373,7 +372,7 @@ func TestJudge_SpineMergesAListEditByElement(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			merged := deepCopyMap(tt.base)
-			mergeTrees(deepCopyMap(tt.edit), merged)
+			mergeTrees(tt.edit, merged)
 			for key, want := range tt.want {
 				p, err := parseKeyPath(key)
 				require.NoError(t, err)
@@ -451,7 +450,7 @@ func TestJudge_SetterAgreesWithProvenance(t *testing.T) {
 			root := reflect.TypeFor[provConfig]()
 			schema, err := loadSchema(root, o)
 			require.NoError(t, err)
-			l := &loader{k: koanf.New("."), root: root, schema: schema}
+			l := newLoader(root, schema)
 			_, err = l.addSchemaDefaults(o)
 			require.NoError(t, err)
 			if len(o.defaults) > 0 {
@@ -460,17 +459,16 @@ func TestJudge_SetterAgreesWithProvenance(t *testing.T) {
 			layers, _, err := l.readLayers(t.Context(), o)
 			require.NoError(t, err)
 			j := newJudge(t.Context(), layers)
-			j.from, j.base = 0, l.k.Raw()
+			j.from, j.base = 0, settledMap(l.merged)
 			all := make([]bool, len(j.candidates))
 			for c := range all {
 				all[c] = true
 			}
 			for _, y := range layers {
-				_, refused, err := l.mergeLayer(y, y.entries)
-				require.NoError(t, err)
+				_, refused := l.mergeLayer(y, y.entries)
 				require.Empty(t, refused)
 			}
-			merged := l.k.Raw()
+			merged := l.merged
 
 			require.NotEmpty(t, snap.Provenance)
 			for key, origin := range snap.Provenance {

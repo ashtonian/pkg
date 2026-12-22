@@ -19,11 +19,7 @@ import (
 
 	"github.com/go-playground/validator/v10"
 	"github.com/go-viper/mapstructure/v2"
-	kmaps "github.com/knadh/koanf/maps"
-	"github.com/knadh/koanf/providers/confmap"
-	"github.com/knadh/koanf/v2"
 
-	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -96,37 +92,11 @@ func Decode[T any](ctx context.Context, data map[string]any, opts ...Option) (*T
 	return p, err
 }
 
-// ContextProvider is a koanf.Provider whose reads take a context. A provider
-// given to [WithBaseProvider] or [WithOverrideProvider] that implements it is
-// read through ReadContext or ReadBytesContext with the load's context, so a
-// remote read stops when the load is cancelled — by its caller, or by a
-// Reloader's Stop.
-type ContextProvider interface {
-	koanf.Provider
-	ReadContext(ctx context.Context) (map[string]any, error)
-	ReadBytesContext(ctx context.Context) ([]byte, error)
-}
-
-// boundProvider reads a ContextProvider with one load's context.
-type boundProvider struct {
-	ContextProvider
-	ctx context.Context
-}
-
-func (b boundProvider) Read() (map[string]any, error) {
-	bContext, err := b.ReadContext(b.ctx)
-	return bContext, err
-}
-func (b boundProvider) ReadBytes() ([]byte, error) {
-	bytesContext, err := b.ReadBytesContext(b.ctx)
-	return bytesContext, err
-}
-
 // fileDigests maps each config file a load read to the SHA-256 of the exact
 // bytes it parsed.
 type fileDigests map[string][sha256.Size]byte
 
-// loader merges one load's sources into k. Each source's tree is read
+// loader merges one load's sources into merged. Each source's tree is read
 // whole and its struct keys rewritten into the fields' own spelling
 // (keyWalk), so precedence holds whatever letter case a source used. Every
 // source is read and prepared before any merges (see layers.go).
@@ -134,7 +104,7 @@ type fileDigests map[string][sha256.Size]byte
 // each value as the trees merge; with shadowed-input reporting, inputs
 // records what each non-default source set.
 type loader struct {
-	k          *koanf.Koanf
+	merged     map[string]any // the merge so far, the loader's own (see merge_input.go)
 	root       reflect.Type
 	schema     *schemaNode
 	sources    []string
@@ -149,9 +119,14 @@ type loader struct {
 	keyClaims keyClaims
 }
 
+// newLoader is a loader that has merged nothing.
+func newLoader(root reflect.Type, schema *schemaNode) *loader {
+	l := &loader{merged: map[string]any{}, root: root, schema: schema}
+	return l
+}
+
 // rewrite is data as it merges: maps keyed by anything but strings keyed
-// by their text, as koanf keys them, and every key naming a field spelled
-// as the field is.
+// by their text, and every key naming a field spelled as the field is.
 func (l *loader) rewrite(name string, data map[string]any) (map[string]any, error) {
 	rewrite, err := l.walk(&keyWalk{schema: l.schema}, name, data)
 	return rewrite, err
@@ -168,40 +143,25 @@ func (l *loader) walk(w *keyWalk, name string, data map[string]any) (map[string]
 		err := fmt.Errorf("loading %s: %w: format:\"json\" values that are not JSON: %s", name, ErrValidation, strings.Join(w.notJSON, ", "))
 		return nil, err
 	}
-	if len(w.noText) > 0 {
-		err := fmt.Errorf("loading %s: %w: values that do not marshal to text: %s", name, ErrValidation, keyList(w.noText))
-		return nil, err
-	}
 	for _, a := range w.aliased {
 		l.aliased = append(l.aliased, a+" in "+name)
 	}
 	return tree, nil
 }
 
-// koanfMerge is mergeTrees as koanf calls a merge function.
-func koanfMerge(src, dest map[string]any) error {
-	mergeTrees(src, dest)
-	return nil
-}
-
 // merge merges tree into the load and, when the load attributes values, the
-// same tree into the origins: what koanf merges and what is attributed are
-// one tree. A source's rank is its position in the merge. Without
-// provenance the origins serve shadow detection alone, which defaults never
-// take part in: they merge first, so they hold nothing a source set.
-func (l *loader) merge(name string, tree map[string]any, label labeler) error {
-	err := l.mergeSource(name, tree, nil, label)
-	return err
+// same tree into the origins, so what merges and what is attributed are one
+// tree. A source's rank is its position in the merge. Without provenance the
+// origins serve shadow detection alone, which defaults never take part in:
+// they merge first, so they hold nothing a source set.
+func (l *loader) merge(name string, tree map[string]any, label labeler) {
+	l.mergeSource(name, tree, nil, label)
 }
 
 // mergeSource is merge for a source whose walk recorded unkeyed, the
 // koanf:"-" fields of the typed sections it sets.
-func (l *loader) mergeSource(name string, tree map[string]any, unkeyed []unkeyedFields, label labeler) error {
-	err := l.k.Load(confmap.Provider(tree, ""), nil, koanf.WithMergeFunc(koanfMerge))
-	if err != nil {
-		err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
-		return err
-	}
+func (l *loader) mergeSource(name string, tree map[string]any, unkeyed []unkeyedFields, label labeler) {
+	mergeTrees(tree, l.merged)
 	l.unkeyed.merge(tree, unkeyed)
 	rank := len(l.sources)
 	if l.origins != nil && (l.provenance || !label.defaults()) {
@@ -211,7 +171,6 @@ func (l *loader) mergeSource(name string, tree map[string]any, unkeyed []unkeyed
 		l.inputs.add(name, rank, tree, label)
 	}
 	l.sources = append(l.sources, name)
-	return nil
 }
 
 // readProvider reads a provider — a map, or bytes through parser — or an
@@ -272,17 +231,15 @@ func (l *loader) addFlat(name string, flat map[string]any, label labeler) error 
 	if err != nil {
 		return err
 	}
-	_, _, err = l.mergeLayer(y, nil)
-	return err
+	l.mergeLayer(y, nil)
+	return nil
 }
 
-// prepareFlat is prepare for a map keyed by dot-path. It is unflattened
-// from a deep copy rather than through a koanf provider, whose copy keeps
-// only exported fields: prepare must see the values whole to turn those
-// that marshal to text into their text.
+// prepareFlat is prepare for a map keyed by dot-path, nested from a copy:
+// nesting writes into the maps flat holds.
 func (l *loader) prepareFlat(name string, flat map[string]any, label labeler) (*layer, error) {
-	copied := deepcopy.Value(reflect.ValueOf(flat)).Interface().(map[string]any)
-	prepareFlat, err := l.prepare(name, kmaps.Unflatten(copied, "."), label)
+	nested := nestDotted(settledMap(flat))
+	prepareFlat, err := l.prepare(name, nested, label)
 	return prepareFlat, err
 }
 
@@ -361,7 +318,8 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 	}
 	// A fresh instance per load: nothing from an earlier load (a key since
 	// deleted from a file, say) can survive into this one.
-	l := &loader{k: koanf.New("."), root: root, schema: schema, keyClaims: o.keyClaims}
+	l := newLoader(root, schema)
+	l.keyClaims = o.keyClaims
 	var rec *originRecorder
 	switch {
 	case o.provenance:
@@ -399,7 +357,7 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 	// A source's claim on an unknown key looks for the defaults here.
 	var defaults map[string]any
 	if o.claimsUnknown() {
-		defaults = l.k.Raw()
+		defaults = settledMap(l.merged)
 	}
 	err = l.mergeLayers(ctx, layers, verdicts)
 	if err != nil {
@@ -425,7 +383,7 @@ func load[T any](ctx context.Context, o *options) (loaded[T], error) {
 		return none, err
 	}
 
-	merged := l.k.Raw()
+	merged := l.merged
 	elements := newElementDefaults(o, rec != nil)
 	err = elements.fill(root, merged)
 	if err != nil {
@@ -701,16 +659,6 @@ func (l *loader) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 	return layers, read, err
 }
 
-// bind gives a ContextProvider the load's context.
-func bind(ctx context.Context, p koanf.Provider) koanf.Provider {
-	cp, ok := p.(ContextProvider)
-	if ok {
-		provider := boundProvider{ContextProvider: cp, ctx: ctx}
-		return provider
-	}
-	return p
-}
-
 // ParseError reports bytes a parser rejected: a config file, or a provider
 // loaded with a parser. Its message names the line when the parser gave one,
 // and leaves out the parser's own message, which may quote the source — a
@@ -738,7 +686,7 @@ func (e *ParseError) Error() string {
 func (e *ParseError) Unwrap() error { return e.Err }
 
 // parse unmarshals the bytes of the source called name.
-func parse(name string, parser koanf.Parser, b []byte) (map[string]any, error) {
+func parse(name string, parser Parser, b []byte) (map[string]any, error) {
 	data, err := parser.Unmarshal(b)
 	if err != nil {
 		err = &ParseError{Source: name, Line: parserLine(err, b), Err: err}

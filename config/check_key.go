@@ -9,9 +9,6 @@ import (
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/knadh/koanf/v2"
-
-	"github.com/ashtonian/pkg/config/internal/deepcopy"
 )
 
 // CheckKey checks one concrete key with all other fields at their declared
@@ -143,9 +140,8 @@ func CanonicalKey[T any](key string) (string, error) {
 // edits. The candidate is decoded afresh from baseline's keys, so an
 // unexported field is zero in it; an exported koanf:"-" field, which no key
 // reaches, holds a copy of baseline's, as a typed section's does in a load,
-// unless an edit replaces what holds it. A baseline holding a value that
-// does not marshal to text is an error of its own, neither ErrKey nor
-// ErrValidation. WithDefaults applies only when baseline is nil; otherwise
+// unless an edit replaces what holds it. WithDefaults applies only when
+// baseline is nil; otherwise
 // the options apply as they do to CheckKey: no source is read and no secret
 // populator, post-load hook or unknown-input handler runs. On any error the
 // result is nil.
@@ -160,10 +156,7 @@ func DecodeEdits[T any](ctx context.Context, baseline *T, edits map[string]any, 
 	}
 	base, unkeyed := c.defaultsTree(), c.unkeyed
 	if baseline != nil {
-		base, unkeyed, err = c.baselineTree(reflect.ValueOf(baseline).Elem())
-		if err != nil {
-			return nil, err
-		}
+		base, unkeyed = c.baselineTree(reflect.ValueOf(baseline).Elem())
 	}
 	result, _, refused, err := c.apply(ctx, base, unkeyed, edits)
 	switch {
@@ -248,7 +241,7 @@ func newKeyChecker(t reflect.Type, o *options) (*keyChecker, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := &loader{k: koanf.New("."), root: t, schema: root}
+	l := newLoader(t, root)
 	_, err = l.addSchemaDefaults(o)
 	if err != nil {
 		return nil, err
@@ -257,7 +250,7 @@ func newKeyChecker(t reflect.Type, o *options) (*keyChecker, error) {
 	if err != nil {
 		return nil, err
 	}
-	checker := &keyChecker{root: t, schema: root, defaults: l.k.Raw(), unkeyed: l.unkeyed, options: o}
+	checker := &keyChecker{root: t, schema: root, defaults: l.merged, unkeyed: l.unkeyed, options: o}
 	return checker, nil
 }
 
@@ -281,7 +274,7 @@ func (c *keyChecker) apply(ctx context.Context, base map[string]any, below unkey
 		batch := &EditsError{Refused: keyErrorValues(refused)}
 		return nil, nil, batch, nil
 	}
-	unkeyed := below.over(tree, editsUnkeyed(edits)) // before mergeTrees settles tree's whole maps
+	unkeyed := below.over(tree, editsUnkeyed(edits))
 	mergeTrees(tree, base)
 	result, unknown, err := c.decode(ctx, base, unkeyed)
 	ctxErr := ended(ctx)
@@ -321,24 +314,20 @@ func keyErrorValues(errs []*KeyError) []KeyError {
 
 // defaultsTree is a copy of the defaults' tree.
 func (c *keyChecker) defaultsTree() map[string]any {
-	defaultsTree := deepcopy.Value(reflect.ValueOf(c.defaults)).Interface().(map[string]any)
+	defaultsTree := settledMap(c.defaults)
 	return defaultsTree
 }
 
 // baselineTree is cfg's tree, as a source carrying it whole would merge:
 // its keys, every map of them merging by key, and the koanf:"-" fields of
 // cfg and of each section in it.
-func (c *keyChecker) baselineTree(cfg reflect.Value) (map[string]any, unkeyedSections, error) {
+func (c *keyChecker) baselineTree(cfg reflect.Value) (map[string]any, unkeyedSections) {
 	w := keyWalk{schema: c.schema}
-	tree := w.section(c.root, deepcopy.Value(cfg), nil)
-	if len(w.noText) > 0 {
-		err := fmt.Errorf("config: the baseline holds values that do not marshal to text: %s", keyList(w.noText))
-		return nil, nil, err
-	}
+	tree := w.section(c.root, cfg, nil)
 	base := settled(tree).(map[string]any)
 	var unkeyed unkeyedSections
 	unkeyed.merge(base, w.unkeyed)
-	return base, unkeyed, nil
+	return base, unkeyed
 }
 
 // decode decodes tree, a tree as the merge holds it, as decodeTree does, and

@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/knadh/koanf/v2"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 )
@@ -91,7 +90,7 @@ type Origin struct {
 // any other load calls Read. They are used for providers loaded with a nil
 // parser.
 type OriginProvider interface {
-	koanf.Provider
+	Provider
 	ReadWithOrigins(ctx context.Context) (map[string]any, map[string]Source, error)
 }
 

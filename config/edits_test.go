@@ -159,20 +159,16 @@ func TestDecodeEdits_NilSetsTheZeroValue(t *testing.T) {
 	assert.Equal(t, got, loaded)
 }
 
-// A baseline holding a value that does not marshal to text is the caller's
-// fault, not a refused edit or an invalid candidate.
-func TestDecodeEdits_BaselineThatDoesNotMarshal(t *testing.T) {
+// A baseline's value reaches the candidate as it is, one that does not
+// marshal to text included.
+func TestDecodeEdits_BaselineValueIsKeptWhole(t *testing.T) {
 	type cfg struct {
 		Value failingText `koanf:"value"`
 		Port  int         `koanf:"port"`
 	}
-	_, err := DecodeEdits(t.Context(), &cfg{Value: failingText{n: -1}}, map[string]any{"port": 1})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "value")
-	require.NotErrorIs(t, err, ErrValidation)
-	require.NotErrorIs(t, err, ErrKey)
-	var edits *EditsError
-	assert.NotErrorAs(t, err, &edits)
+	got, err := DecodeEdits(t.Context(), &cfg{Value: failingText{n: -1}}, map[string]any{"port": 1})
+	require.NoError(t, err)
+	assert.Equal(t, cfg{Value: failingText{n: -1}, Port: 1}, *got)
 }
 
 // Edits apply in key order, an index by its number, so one batch appends

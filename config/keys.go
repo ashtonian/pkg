@@ -30,9 +30,8 @@ import (
 type keyWalk struct {
 	schema  *schemaNode
 	twice   []string
-	aliased []string  // "old.key (now new.key)"
-	notJSON []string  // "key (line n)"; never the text
-	noText  []keyPath // the keys of structs whose MarshalText failed; never the text
+	aliased []string // "old.key (now new.key)"
+	notJSON []string // "key (line n)"; never the text
 	unknown []UnknownKey
 	// unkeyed is the koanf:"-" fields of each typed section the source
 	// sets, which its tree cannot hold (see unkeyed.go).
@@ -71,8 +70,7 @@ func (w *keyWalk) value(t reflect.Type, data any, path keyPath) any {
 	}
 	t = derefType(t)
 	if opaque(t) {
-		whole := w.whole(t, data, path)
-		return whole
+		return data
 	}
 	v := reflect.ValueOf(data)
 	switch {
@@ -96,35 +94,6 @@ func (w *keyWalk) value(t reflect.Type, data any, path keyPath) any {
 		return value
 	}
 	return data
-}
-
-// whole is data for a value of type t that decodes whole, as the merge
-// carries it (see merge_input.go): where t decodes from text, a struct whose
-// state the merge's copy would lose, such as netip.Addr, is its text; where t
-// is an interface, so is each such struct data holds.
-func (w *keyWalk) whole(t reflect.Type, data any, path keyPath) any {
-	kind := t.Kind()
-	if kind == reflect.Interface {
-		whole := dynamicInput(data, path, w.failText)
-		return whole
-	}
-	matched := t.Kind() != reflect.Struct || !reflect.PointerTo(t).Implements(textUnmarshaler)
-	if matched {
-		return data
-	}
-	text, ok, err := mergeText(reflect.ValueOf(data))
-	switch {
-	case !ok:
-		return data
-	case err != nil:
-		w.failText(path)
-		return data
-	}
-	return text
-}
-
-func (w *keyWalk) failText(at keyPath) {
-	w.noText = append(w.noText, diagnosticPath(w.schema, at))
 }
 
 // section is v, a typed value of section t, as the merge carries it: its
@@ -158,7 +127,7 @@ func isList(v reflect.Value) bool {
 }
 
 // structMap rewrites the keys of map v, decoded into struct type t. A map
-// keyed by anything but strings is keyed by their text, as koanf keys it.
+// keyed by anything but strings is keyed by their text.
 func (w *keyWalk) structMap(t reflect.Type, v reflect.Value, path keyPath) any {
 	n, err := schemaOf(t)
 	if err != nil {
@@ -444,10 +413,10 @@ func aliasNames(tag reflect.StructTag) []string {
 	return names
 }
 
-// textKeyed is data with each map keyed by anything but strings, held in
-// a map or list of it, keyed by its keys' text — koanf's normalization of a
-// source before it merges, applied to a copy so both the merge and the
-// origins see one tree. What needs no change is shared.
+// textKeyed is data with each map keyed by any (map[any]any), held in a map
+// or list of it, keyed by its keys' text, so that it merges as the
+// map[string]any it stands for. data is only read; what needs no change is
+// shared with it.
 func textKeyed(data map[string]any) map[string]any {
 	out, _ := stringKeysIn(data)
 	keyed := out.(map[string]any)
@@ -479,7 +448,7 @@ func stringKeysIn(v any) (any, bool) {
 		}
 		return out, true
 	case []any:
-		// koanf looks at a list's maps only, not at lists inside it.
+		// A list's own maps only: a list inside it is its element's to decode.
 		var out []any
 		for i, e := range x {
 			switch e.(type) {

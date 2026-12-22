@@ -11,8 +11,6 @@ import (
 	"strings"
 
 	"github.com/go-playground/validator/v10"
-	"github.com/knadh/koanf/providers/confmap"
-	"github.com/knadh/koanf/v2"
 )
 
 // entryVerdict is which entries of a layer merge: kept, and why each other
@@ -40,18 +38,12 @@ func (l *loader) judgeEntries(ctx context.Context, o *options, layers []*layer) 
 	if len(j.candidates) == 0 {
 		return verdicts, nil
 	}
-	j.checker = &keyChecker{root: l.root, schema: l.schema, defaults: l.k.Raw(), unkeyed: maps.Clone(l.unkeyed), options: o}
-	beneath, err := j.loaderOver(j.checker.defaults, j.checker.unkeyed)
-	if err != nil {
-		return nil, err
-	}
+	j.checker = &keyChecker{root: l.root, schema: l.schema, defaults: l.merged, unkeyed: maps.Clone(l.unkeyed), options: o}
+	beneath := j.loaderOver(j.checker.defaults, j.checker.unkeyed)
 	for i, y := range layers[:j.from] {
-		_, _, err = beneath.mergeLayer(y, verdicts[i].kept)
-		if err != nil {
-			return nil, err
-		}
+		beneath.mergeLayer(y, verdicts[i].kept)
 	}
-	j.base, j.unkeyed = beneath.k.Raw(), beneath.unkeyed
+	j.base, j.unkeyed = beneath.merged, beneath.unkeyed
 
 	keep, withheld, err := j.run()
 	if err != nil {
@@ -251,10 +243,7 @@ func (j *judge) try(set []int) (verdict, error) {
 	if err != nil {
 		return verdict{}, err
 	}
-	s, err := j.loaderOver(j.base, j.unkeyed)
-	if err != nil {
-		return verdict{}, err
-	}
+	s := j.loaderOver(j.base, j.unkeyed)
 	v := verdict{unset: map[entryRef]error{}}
 	next := 0
 	for i := j.from; i < len(j.layers); i++ {
@@ -267,10 +256,7 @@ func (j *judge) try(set []int) (verdict, error) {
 				edits, refs = append(edits, y.entries[ref.entry]), append(refs, ref)
 			}
 		}
-		_, refused, mergeErr := s.mergeLayer(y, edits)
-		if mergeErr != nil {
-			return verdict{}, mergeErr
-		}
+		_, refused := s.mergeLayer(y, edits)
 		for _, r := range refused {
 			ref := entryRef{layer: i, entry: r.at}
 			if y.withhold {
@@ -279,7 +265,7 @@ func (j *judge) try(set []int) (verdict, error) {
 			v.unset[ref] = r.err
 		}
 	}
-	cfg, _, err := j.checker.decodeTree(s.k.Raw(), s.unkeyed)
+	cfg, _, err := j.checker.decodeTree(s.merged, s.unkeyed)
 	if err == nil {
 		err = j.checker.options.fieldRules(j.ctx, cfg.Interface())
 	}
@@ -625,16 +611,12 @@ func pathKey(p keyPath) string {
 	return key
 }
 
-// loaderOver is a loader holding tree, a merge, and unkeyed, its koanf:"-"
-// fields, for a set to merge over; it attributes nothing.
-func (j *judge) loaderOver(tree map[string]any, unkeyed unkeyedSections) (*loader, error) {
-	s := &loader{k: koanf.New("."), root: j.checker.root, schema: j.checker.schema, unkeyed: maps.Clone(unkeyed)}
-	err := s.k.Load(confmap.Provider(tree, ""), nil, koanf.WithMergeFunc(koanfMerge))
-	if err != nil {
-		err = fmt.Errorf("judging entries: %w: %w", ErrSource, err)
-		return nil, err
-	}
-	return s, nil
+// loaderOver is a loader holding a copy of tree, a merge, and unkeyed, its
+// koanf:"-" fields, for a set to merge over; it attributes nothing.
+func (j *judge) loaderOver(tree map[string]any, unkeyed unkeyedSections) *loader {
+	s := newLoader(j.checker.root, j.checker.schema)
+	s.merged, s.unkeyed = settledMap(tree), maps.Clone(unkeyed)
+	return s
 }
 
 // union is the numbers in any of sets, sorted, each once.

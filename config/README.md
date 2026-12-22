@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/ashtonian/pkg/config.svg)](https://pkg.go.dev/github.com/ashtonian/pkg/config)
 
-Typed configuration for Go services, built on [koanf](https://github.com/knadh/koanf).
+Typed configuration for Go services, taking any [koanf](https://github.com/knadh/koanf) provider or parser.
 Declare one tagged struct, then load defaults, files, environment variables
 and providers through one validated pipeline.
 
@@ -304,9 +304,10 @@ those components own their error-message redaction.
 
 ## Dependencies
 
-The module uses koanf for merging/providers, mapstructure for decoding,
-gowalker for field discovery, go-playground/validator for validation,
-fsnotify for file watching, and YAML parsers for files/output. Versions are
+The module uses mapstructure for decoding, gowalker for field discovery,
+go-playground/validator for validation, fsnotify for file watching, and
+`go.yaml.in/yaml/v3` for YAML files and output. koanf's providers and parsers
+satisfy `Provider` and `Parser`; only the tests import koanf. Versions are
 in [go.mod](go.mod). No external service is required; remote providers and
 secret stores are application-supplied. The module has no application or
 metrics-library dependency.
@@ -319,7 +320,7 @@ metrics-library dependency.
 | `validator_cycles.go` | The default validator's cycle check: whether a config type can hold a cycle on go-playground's paths, decided once per type, and for one that can, the value walked along those paths, a cycle refused with `ErrValidation` before the validator would walk it forever |
 | `defaults.go`, `element_defaults.go`, `decode_input.go`, `check_key.go`, `key_errors.go`, `source_validation.go`, `judge.go`, `unknown_entries.go` | Shared defaults/decoding, key checks (`CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits`), the one place a `*KeyError` is made, its reasons worded as diagnostics may show keys, `WithInvalidEntries`' judging of entries against the final configuration, and `WithUnknownEntries`' claim on the unknown keys one source set |
 | `merge_input.go`, `keys.go`, `edits.go`, `unkeyed.go` | The merge rule every source follows (a map merges by key, typed or not; a list edit sets elements), source trees in that shape, key edits (canonical keys, a batch resolved, rewritten and checked against itself, then set as a source), and the `koanf:"-"` fields of typed sections carried beside the merge |
-| `provider_func.go`, `entries.go` | Function-backed sources: `NewMapProvider`'s dotted or nested maps, and `WithBaseEntries`/`WithOverrideEntries` entries in the key grammar |
+| `provider.go`, `provider_func.go`, `entries.go` | The `Provider`, `Parser` and `ContextProvider` interfaces, and function-backed sources: `NewMapProvider`'s dotted or nested maps, and `WithBaseEntries`/`WithOverrideEntries` entries in the key grammar |
 | `schema.go`, `members.go`, `view.go`, `fields.go`, `key.go`, `tag_keys.go`, `keycodec.go` | Canonical metadata, discovery, key grammar and tag-key spelling, and each map key type's text: how an entry is named, read back as a load reads a file's key, and spelled one way; a struct's members — its fields, then the keys its `,remain` field collects — which every walk steps through |
 | `env_refs.go`, `env.go` | Environment references and variable matching |
 | `reloader.go`, `reload_options.go`, `reload_tags.go`, `applier.go`, `snapshot.go` | Publication, reload triggers and policy, applied-state accounting |

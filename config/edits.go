@@ -402,8 +402,6 @@ func (e *edit) rewrite(schema *schemaNode) error {
 			}
 		case nodeMap, nodeList:
 			value = w.value(e.parent.typ.Elem(), value, e.path)
-		case nodeDynamic:
-			value = dynamicInput(value, e.path, w.failText)
 		}
 	}
 	e.value, e.unknown, e.unkeyed = value, w.unknown, w.unkeyed
@@ -413,9 +411,6 @@ func (e *edit) rewrite(schema *schemaNode) error {
 		return err
 	case len(w.notJSON) > 0:
 		err := refuse("format:\"json\" values that are not JSON: %s", shownText(strings.Join(w.notJSON, ", ")))
-		return err
-	case len(w.noText) > 0:
-		err := refuse("values that do not marshal to text: %s", shownText(keyList(w.noText)))
 		return err
 	}
 	return nil

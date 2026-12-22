@@ -12,8 +12,6 @@ import (
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/knadh/koanf/parsers/yaml"
-	"github.com/knadh/koanf/v2"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/gowalker"
@@ -43,7 +41,7 @@ type options struct {
 	envPrefixes    []string // an envPrefixList; empty: the environment is not read
 	environ        func() []string
 	files          []fileSource
-	fileParsers    map[string]koanf.Parser // by lower-case name suffix; nil removes one
+	fileParsers    map[string]Parser // by lower-case name suffix; nil removes one
 	defaults       map[string]any
 	base           []providerSource
 	overrides      []providerSource
@@ -81,7 +79,7 @@ type fileSource struct {
 	required bool
 }
 
-// providerSource is one base or override source: a koanf provider read
+// providerSource is one base or override source: a provider read
 // through parser, or, when entries is set, stored entries in the key
 // grammar (WithBaseEntries).
 type providerSource struct {
@@ -91,8 +89,8 @@ type providerSource struct {
 	// keys the source sets that no field reads.
 	claimsUnknown bool
 	unknown       func(context.Context, []UnknownKey) error
-	provider      koanf.Provider
-	parser        koanf.Parser
+	provider      Provider
+	parser        Parser
 	entries       func(context.Context) (map[string]any, error)
 }
 
@@ -112,10 +110,11 @@ func buildOptions(opts []Option) *options {
 	if o.environ == nil {
 		o.environ = os.Environ
 	}
+	builtin := builtinFileParsers()
 	if o.fileParsers == nil {
-		o.fileParsers = make(map[string]koanf.Parser, len(builtinFileParsers))
+		o.fileParsers = make(map[string]Parser, len(builtin))
 	}
-	for suffix, p := range builtinFileParsers {
+	for suffix, p := range builtin {
 		_, set := o.fileParsers[suffix]
 		if !set {
 			o.fileParsers[suffix] = p
@@ -126,18 +125,21 @@ func buildOptions(opts []Option) *options {
 
 // builtinFileParsers are the parsers files take unless [WithFileParser]
 // replaces them; "" is every file no longer suffix matches.
-var builtinFileParsers = map[string]koanf.Parser{
-	"":      yaml.Parser(),
-	".yaml": yaml.Parser(),
-	".yml":  yaml.Parser(),
-	".json": jsonParser{},
+func builtinFileParsers() map[string]Parser {
+	parsers := map[string]Parser{
+		"":      yamlParser{},
+		".yaml": yamlParser{},
+		".yml":  yamlParser{},
+		".json": jsonParser{},
+	}
+	return parsers
 }
 
 // fileParser is the parser for the file at path: the one registered for
 // the longest suffix of its name, YAML when none is.
-func (o *options) fileParser(path string) koanf.Parser {
+func (o *options) fileParser(path string) Parser {
 	name := strings.ToLower(filepath.Base(path))
-	var best koanf.Parser
+	var best Parser
 	bestLen := -1
 	for suffix, p := range o.fileParsers {
 		if p != nil && len(suffix) > bestLen && strings.HasSuffix(name, suffix) {
@@ -145,8 +147,7 @@ func (o *options) fileParser(path string) koanf.Parser {
 		}
 	}
 	if best == nil {
-		fileParser := builtinFileParsers[""]
-		return fileParser
+		return yamlParser{}
 	}
 	return best
 }
@@ -236,14 +237,14 @@ func withFiles(paths []string, required bool) Option {
 //
 // The JSON parser reads one object. Integers decode as integers, a key set
 // twice in one object fails the load, and a parse error names its line.
-func WithFileParser(suffix string, p koanf.Parser) Option {
+func WithFileParser(suffix string, p Parser) Option {
 	suffix = strings.ToLower(suffix)
 	if suffix != "" && !strings.HasPrefix(suffix, ".") {
 		suffix = "." + suffix
 	}
 	option := func(o *options) {
 		if o.fileParsers == nil {
-			o.fileParsers = map[string]koanf.Parser{}
+			o.fileParsers = map[string]Parser{}
 		}
 		o.fileParsers[suffix] = p
 	}
@@ -305,8 +306,7 @@ func WithEnviron(environ func() []string) Option {
 // struct promotes included — so changing the caller's data afterwards
 // changes nothing, including what a Reloader built from the option reads
 // later. Other unexported struct fields, channels and functions are copied
-// by value. A netip.Prefix, []netip.Addr or other value whose state
-// the merge cannot copy is read through its MarshalText, as from any source.
+// by value.
 func WithDefaults(defaults map[string]any) Option {
 	snapshot := deepcopy.Value(reflect.ValueOf(defaults)).Interface().(map[string]any)
 	option := func(o *options) {
@@ -318,16 +318,16 @@ func WithDefaults(defaults map[string]any) Option {
 	return option
 }
 
-// WithBaseProvider adds a koanf provider loaded above the defaults and below
-// the config files — the place for a remote store (Consul, etcd, S3) that
-// local files and the environment refine. parser is nil for a provider that
+// WithBaseProvider adds p, any koanf provider or one of your own, loaded
+// above the defaults and below the config files — the place for a remote
+// store (Consul, etcd, S3) that local files and the environment refine. parser is nil for a provider that
 // returns a map (Read), or the parser for one that returns bytes
 // (ReadBytes): a file, an HTTP body. Base providers load in the order added.
 //
 // A provider that implements [ContextProvider] is read with the load's
 // context. A provider failing to load fails the load with [ErrSource].
 // Source options such as [WithInvalidEntries] apply only to this provider.
-func WithBaseProvider(p koanf.Provider, parser koanf.Parser, opts ...SourceOption) Option {
+func WithBaseProvider(p Provider, parser Parser, opts ...SourceOption) Option {
 	s := providerSource{provider: p, parser: parser}
 	for _, opt := range opts {
 		opt(&s)
@@ -338,12 +338,12 @@ func WithBaseProvider(p koanf.Provider, parser koanf.Parser, opts ...SourceOptio
 	return option
 }
 
-// WithOverrideProvider adds a koanf provider loaded above the environment,
-// at the highest precedence — the place for explicit CLI flags (see the
+// WithOverrideProvider adds p, any koanf provider or one of your own, loaded
+// above the environment, at the highest precedence — the place for explicit CLI flags (see the
 // kongprovider package) and other operator overrides. Override providers
 // load in the order added, a later one winning on a shared key. parser,
 // [ContextProvider] and failures follow [WithBaseProvider].
-func WithOverrideProvider(p koanf.Provider, parser koanf.Parser, opts ...SourceOption) Option {
+func WithOverrideProvider(p Provider, parser Parser, opts ...SourceOption) Option {
 	s := providerSource{provider: p, parser: parser}
 	for _, opt := range opts {
 		opt(&s)
@@ -531,9 +531,9 @@ func (o *options) log() *slog.Logger {
 }
 
 // decodeHook composes the caller's decode hooks, first, with the built-in
-// ones: string → time.Duration, comma-separated string → slice (koanf's
-// defaults do not split env values and tag defaults), TextUnmarshaler, and
-// last a value already of its target type set as it is (setTyped).
+// ones: string → time.Duration, comma-separated string → slice, a struct to
+// one of another type through text (textBetween), TextUnmarshaler, and last a
+// value already of its target type set as it is (setTyped).
 func (o *options) decodeHook(observe func(mapstructure.DecodeHookFunc) mapstructure.DecodeHookFunc) mapstructure.DecodeHookFunc {
 	var hooks []mapstructure.DecodeHookFunc
 	if len(o.decodeHooks) > 0 {
@@ -548,6 +548,7 @@ func (o *options) decodeHook(observe func(mapstructure.DecodeHookFunc) mapstruct
 		mapstructure.StringToTimeDurationHookFunc(),
 		mapstructure.DecodeHookFuncType(stringToSlice),
 		mapstructure.DecodeHookFuncType(stringToMap),
+		mapstructure.DecodeHookFuncType(textBetween),
 		mapstructure.TextUnmarshallerHookFunc(),
 		mapstructure.DecodeHookFuncValue(setTyped),
 	)

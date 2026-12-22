@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -104,8 +105,16 @@ func unflattenDotted(flat map[string]any) (map[string]any, error) {
 			}
 		}
 	}
+	nested := nestDotted(flat)
+	return nested, nil
+}
+
+// nestDotted nests a map keyed by dotted paths. Keys nest in order, so one
+// that is another's prefix comes first: the longer key sets an entry of the
+// map[string]any it holds, in place, or replaces any other value.
+func nestDotted(flat map[string]any) map[string]any {
 	out := map[string]any{}
-	for _, k := range keys {
+	for _, k := range slices.Sorted(maps.Keys(flat)) {
 		m := out
 		segs := strings.Split(k, ".")
 		for _, seg := range segs[:len(segs)-1] {
@@ -118,7 +127,7 @@ func unflattenDotted(flat map[string]any) (map[string]any, error) {
 		}
 		m[segs[len(segs)-1]] = flat[k]
 	}
-	return out, nil
+	return out
 }
 
 func hasKey(m map[string]any, k string) bool {

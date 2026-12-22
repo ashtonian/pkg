@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [Quick start](../README.md#quick-start)
 
-Typed configuration for long-running Go services, declared as one tagged Go struct and built on [koanf](https://github.com/knadh/koanf). The struct is the schema: its tags give each field its key, former names, variables, default, list separator, text format, example, rules, description and secrecy, and every feature reads them. Every config, at boot and on every reload, goes through the same pipeline: merge the sources, decode, resolve secrets, normalize, validate.
+Typed configuration for long-running Go services, declared as one tagged Go struct. It takes any [koanf](https://github.com/knadh/koanf) provider or parser. The struct is the schema: its tags give each field its key, former names, variables, default, list separator, text format, example, rules, description and secrecy, and every feature reads them. Every config, at boot and on every reload, goes through the same pipeline: merge the sources, decode, resolve secrets, normalize, validate.
 
 ```go
 type DBConfig struct {
