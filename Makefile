@@ -257,13 +257,14 @@ release-pr-check: release-tools
 	GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node $(RELEASE_PLEASE)/check-release-sums.mjs --pull-request --repo $(GITHUB_REPO)
 
 ## release-merge: merge the open release PR: release-pr-check's check, then a
-## signed merge commit of the head it passed onto the main it read, pushed under
-## a lease on both. It merges nothing the check refuses, nothing CI has not
-## passed for, and nothing once main or the release PR has moved.
-## RELEASE_MERGE_DRY_RUN=1 prints the commit and push commands instead of
-## running them. RELEASE_MERGE_SKIP_CI=1 merges whatever CI's result.
+## signed merge commit of the head it passed onto the main it read, pushed to
+## release-merge/<number>, where ci.yml runs on it, and once CI has passed
+## there, to main; each push under a lease on both branches. It merges nothing
+## the check refuses, nothing CI has not passed on, and nothing once main or
+## the release PR has moved. RELEASE_MERGE_DRY_RUN=1 prints the commit and push
+## commands instead of running them.
 release-merge: release-tools
-	GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node $(RELEASE_PLEASE)/release-merge.mjs --repo $(GITHUB_REPO) $(if $(RELEASE_MERGE_DRY_RUN),--dry-run) $(if $(RELEASE_MERGE_SKIP_CI),--skip-ci-check)
+	GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token)}" node $(RELEASE_PLEASE)/release-merge.mjs --repo $(GITHUB_REPO) $(if $(RELEASE_MERGE_DRY_RUN),--dry-run)
 
 ## ci: everything CI runs
 ci: lint lint-cookbook test release-check cookbook-check release-config-check docs-check vulncheck

@@ -39,7 +39,7 @@ whose own checks read them.
 Changes to the lint overlay, release pin or installer run lint over every package. A module manifest
 (`go.mod`, `go.sum`), `go.work`, `go.work.sum` or any other file no package owns reaches
 every package; workflows, the Makefile and the CI scripts run every job. So do explicit
-workflow dispatch, the `full-ci` label on a pull request (it applies from the next push or
+workflow dispatch, a staged release merge, whose branch has no green run to measure from, the `full-ci` label on a pull request (it applies from the next push or
 run), a delta the scope cannot compute, and a package `go list` cannot load. Renames
 include both paths. When a job you expected is skipped, or ran unexpectedly, read the scope
 step's log: each job's line names the file or package that selected it, and `reason` and
@@ -92,19 +92,24 @@ or not, so a change to any of them runs it. The suites run once each:
   which keeps the scratch module cache's random path out of build-cache keys, so the
   dependencies come from the shared build cache; the job logs a cache summary per go command.
 
-A single merge onto `main` reuses its pull request's passing jobs (go-ci-actions
-`acceptance`). The PR run records a receipt naming the run, the commit it checked out,
-the workflow and a digest of the repository variables; a run dispatched on a bot's pull
-request branch records one for the branch head. The push uses it only on its first
-attempt, when the merge sits on `before`, the push's base has a green run, and the PR
-run's latest attempt passed within seven days on GitHub's merge of the head into `before`
-(a dispatched run: on the head itself) with the push's tree. It then skips each job its
+A single merge onto `main` reuses the passing jobs of the run that checked it (go-ci-actions
+`acceptance`). That run records a receipt naming the run, the commit it checked out, the
+workflow and a digest of the repository variables: a pull request's run, a run dispatched
+on a bot's pull request branch for the branch head, or a staged release merge's run for the
+merge commit itself. The push uses one only on its first attempt, when the merge sits on
+`before`, the push's base has a green run, and the run's latest attempt passed within seven
+days: for a release, the staged run on the very commit `main` takes, whose jobs cover the
+push whole; otherwise the PR run on GitHub's merge of the head into `before` (a dispatched
+run: on the head itself) with the push's tree. It then skips each job its
 own scope selects that GitHub's jobs API shows passed in that run and whose PR selection
 covers the push's: `tools/ci_release_checks.py` writes what each job checks, the modules
 job's release checks and the cookbook lint included, for the push and again from the
-merge's first parent, as the PR measured it. The rest run. Anything else, including a
-squash or rebase merge, a direct push, a rerun, a PR run on an older `main`, or missing
-evidence, runs the push's scoped jobs.
+merge's first parent, as the PR measured it. The rest run. When another merge landed
+first, so the PR run checked the head merged into an older `main`, the scope rebuilds that
+merge, and a job is reused only when what differs between the two trees reaches none of the
+packages or release checks the push needs of it, and the PR run's selection, measured from
+that older commit, covers the push's. Anything else, including a squash or rebase merge, a
+direct push, a rerun, or missing evidence, runs the push's scoped jobs.
 
 A newer run of the same PR cancels the older one. A run on `main` is never cancelled once
 it has started: each push is measured from the last green run, so a cancelled one would hold
@@ -160,25 +165,28 @@ When editing a release PR's description, preserve the standalone `---` lines aro
 
 ### Merging a release
 
-Merge the release PR with `make release-merge`, never by hand, once CI has passed on its head. No CI runs there by itself, since release-please's token opened the pull request, so start it and wait for it:
+Merge the release PR with `make release-merge`, never by hand. No CI runs on the release PR by itself, since release-please's token opened it, so the target runs CI on the merge commit it makes before `main` takes it:
 
-```bash
-gh workflow run ci.yml -R ashtonian/pkg --ref release-please--branches--main
-gh run list -R ashtonian/pkg --workflow ci.yml --branch release-please--branches--main --event workflow_dispatch --limit 1
-gh run watch <run-id> -R ashtonian/pkg --exit-status
-```
+1. It checks the release PR, as `make release-pr-check` does alone.
+2. It makes and signs the merge of the head it checked onto the `main` it read, and pushes it to `release-merge/<number>`, the release PR's number.
+3. That push runs `ci.yml`, in full, since the branch has no green run to measure from. The target waits up to an hour for the newest run on that very commit to pass, printing what it waits for as that changes.
+4. It pushes the same commit to `main` and deletes the staging branch, in one push, and the push's CI reuses the staged run's jobs ([CI](#ci)).
 
-The run checks every job in full, and the merge's push reuses its passing jobs ([CI](#ci)). `make release-merge` refuses without it, unless CI passed on the commit the release PR is built on. `RELEASE_MERGE_SKIP_CI=1` merges anyway: the release then gets its first CI after its tags exist, and a failure there leaves it tagged. When `release-pr` rebuilds the release PR its head moves: run CI again on the new one.
+Run the target again to keep waiting, or once a failed job's rerun has passed: it lands the merge it staged while that is still the one to release, and stages a new one otherwise. When `release-pr` rebuilds the release PR, its head moves, and the next run stages the new merge. A run deletes the staging branch of a merge `main` or the release branch has moved past, and that of any release PR no longer open. go-ci-actions' `--skip-ci-check`, which pushes the merge unstaged, is not wired here: a release gets CI on its merge commit before its tags exist.
 
 `make release-merge` merges only a head its own check passed. The check, which `make release-pr-check` runs alone, fetches main and `release-please--branches--main` as `origin` has them, and fails unless the branch is release-please's own build on main's current head, its commits made and signed by GitHub for release-please's account, changing a version in the manifest, with the `go.work.sum` lines its release requires.
 
-The merge is a commit `make release-merge` makes and signs itself and pushes in one atomic push, under a lease on both branches. GitHub refuses the whole push if either has moved, so a release never merges with commits its notes do not name. It needs push access to main, a git identity with a commit-signing key, and a `GITHUB_TOKEN` (`gh auth token`'s through make) that can read Actions runs and open pull requests. `RELEASE_MERGE_DRY_RUN=1` prints the commands instead.
+Staging and landing are each one atomic push under a lease on `main`, the release branch and the staging branch: GitHub refuses the whole push if any has moved, so a release never merges with commits its notes do not name. The target needs push access, a git identity with a commit-signing key, and a `GITHUB_TOKEN` (`gh auth token`'s through make) that can read Actions runs, check runs, commit statuses and `main`'s rules, and open pull requests. `RELEASE_MERGE_DRY_RUN=1` prints the commands instead, and what CI shows on a merge already staged.
 
 - **`release PR built from <X>, main is at <Y>; wait for release-pr to rebuild it`**: the `release-pr` workflow rebuilds it once the `release-please` run of main's newest push has finished, CI included. Run the target again then.
 - **`release PR is not release-please's build: …`**: someone merged into, pushed to or edited the branch. Rerun the latest `release-pr` run, which rebuilds the branch, or push to main. Never merge such a branch.
 - **`release PR's merge does not hold in go.work.sum …`**: main changed a released module's `go.mod` after the release PR was built, or someone edited it. Wait for the next `release-pr` run, or rerun the last one, which writes the lines; never edit the release PR's `go.work.sum`.
 
-go-ci-actions' guide covers [every other refusal](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please.md#release-pr-check-and-merge) and a release PR GitHub [leaves unmerged](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please.md#release-pr-left-unmerged).
+- **`CI failed on <commit>: …`**: a job of the staged run failed; the message links the run. Rerun the failed jobs if the code was not at fault, or fix it on `main` in a pull request, which rebuilds the release PR. Run the target again then.
+- **`CI has not passed on <commit>, staged on release-merge/<number>, after 3600 s: …`**: the run is queued or still running. Run the target again to keep waiting. `no run of ci.yml on <commit> says anything yet` well after the push means the push started no run: check the Actions policy allows `push` and that `ci.yml`'s `push` trigger names `release-merge/**`.
+- **`<commit>, staged on release-merge/<number>, is not the merge to release any more: …`**: `main` or the release branch moved while CI ran, and the target deleted the staging branch. Wait for `release-pr` to rebuild the release PR on main's head, then run the target again.
+
+go-ci-actions' guide covers [the staged merge](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please.md#ci-on-the-staged-merge), [every other refusal](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please.md#release-pr-check-and-merge) and a release PR GitHub [leaves unmerged](https://github.com/ashtonian/go-ci-actions/blob/main/docs/release-please.md#release-pr-left-unmerged).
 
 release-please runs with the job's `GITHUB_TOKEN`, as `github-actions[bot]`. To run it as another account, set the `RELEASE_PLEASE_TOKEN` secret and, in the same change, name the account in the `RELEASE_PLEASE_AUTHOR` repository variable, which the checks compare the release PR's commits with. Use a GitHub App's account (`<app-slug>[bot]`), which no one signs in as, rather than a user's. An installation token lasts an hour, so the `release-please` and `release-pr` jobs would mint it from the App's key in place of the secret.
 
@@ -203,7 +211,8 @@ Candidate archives include tracked files and nonignored new files, respecting Gi
 ### CI on main
 
 Every push to `main` runs one pipeline, the `release-please` workflow; `ci.yml` runs on
-pull requests and dispatches itself. CI follows the tagging, so a commit that requires a
+pull requests, on dispatch, and on a push to a `release-merge/<number>` branch, where
+`make release-merge` stages a release's merge commit ([Merging a release](#merging-a-release)). CI follows the tagging, so a commit that requires a
 version its own push releases finds that version's tag. Even then the module proxy may not
 serve it: a version requested before its tag existed stays not found in proxy.golang.org and
 sum.golang.org until their negative cache expires, roughly half an hour later, and any
