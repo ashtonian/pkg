@@ -65,27 +65,24 @@ func (l *loader) prepare(name string, data map[string]any, label labeler) (*laye
 // what l holds, and returns the tree it merged and the entries it cannot
 // set. A layer not set entry by entry merges its tree whole. y is left as
 // it was: the judge merges a layer once for every set of entries it tries.
-func (l *loader) mergeLayer(y *layer, edits []edit) (merged map[string]any, refused []refusal, err error) {
+func (l *loader) mergeLayer(y *layer, edits []edit) (merged map[string]any, refused []refusal) {
 	if !y.byEntry {
-		err = l.mergeSource(y.name, y.tree, y.unkeyed, y.label)
-		return y.tree, nil, err
+		l.mergeSource(y.name, y.tree, y.unkeyed, y.label)
+		return y.tree, nil
 	}
-	t := newEditTree(l.k.Raw)
+	t := newEditTree(func() map[string]any { return l.merged })
 	var unkeyed []unkeyedFields
 	for i := range edits {
-		err = t.set(&edits[i])
+		err := t.set(&edits[i])
 		if err != nil {
 			refused = append(refused, refusal{at: i, err: err})
 			continue
 		}
 		unkeyed = append(unkeyed, edits[i].unkeyed...)
 	}
-	tree := t.tree
-	mergeTrees(deepCopyMap(y.tree), tree) // mergeTrees settles what it merges in place
-	// The load merges a copy of tree (see merge_input.go), so tree stays
-	// what this source merged.
-	err = l.mergeSource(y.name, tree, unkeyed, y.label)
-	return tree, refused, err
+	mergeTrees(y.tree, t.tree)
+	l.mergeSource(y.name, t.tree, unkeyed, y.label)
+	return t.tree, refused
 }
 
 // refusal is an entry a merge could not set: its index among the entries
@@ -108,22 +105,19 @@ func (l *loader) mergeLayers(ctx context.Context, layers []*layer, verdicts []en
 				l.aliased = append(l.aliased, a+" in "+y.name)
 			}
 		}
-		merged, refused, err := l.mergeLayer(y, v.kept)
-		if err != nil {
-			return err
-		}
+		merged, refused := l.mergeLayer(y, v.kept)
 		y.merged = merged
 		invalid := slices.Concat(y.refused, v.withheld)
 		for _, r := range refused {
 			invalid = append(invalid, newKeyError(l.schema, v.kept[r.at].path, false, r.err))
 		}
 		if y.withhold {
-			err = l.reportWithheld(ctx, y.name, y.report, invalid)
+			err := l.reportWithheld(ctx, y.name, y.report, invalid)
 			if err != nil {
 				return err
 			}
 		} else if len(invalid) > 0 {
-			err = fmt.Errorf("loading %s: %w", y.name, joinKeyErrors(invalid))
+			err := fmt.Errorf("loading %s: %w", y.name, joinKeyErrors(invalid))
 			return err
 		}
 	}

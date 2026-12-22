@@ -28,6 +28,34 @@ func plainInput(from, to reflect.Type, data any) (any, error) {
 	return data, nil
 }
 
+// textBetween hands a struct that reads text the text of a struct of another
+// type that marshals to it: a netip.Prefix bound for a type embedding one.
+// mapstructure turns one struct into another by its exported fields alone, so
+// what either keeps in unexported ones would be zero, with no error.
+func textBetween(from, to reflect.Type, data any) (any, error) {
+	isPointer := from.Kind() == reflect.Pointer
+	if isPointer {
+		from = from.Elem()
+	}
+	matched := from.Kind() == reflect.Struct && to.Kind() == reflect.Struct && from != to &&
+		marshalsText(from) && reflect.PointerTo(to).Implements(textUnmarshaler)
+	if !matched {
+		return data, nil
+	}
+	v := derefValue(reflect.ValueOf(data))
+	isNil := v.Kind() != reflect.Struct
+	if isNil {
+		return data, nil
+	}
+	m, _ := textMarshaler(v)
+	text, err := m.MarshalText()
+	if err != nil {
+		return nil, err
+	}
+	input := string(text)
+	return input, nil
+}
+
 func numberKind(k reflect.Kind) bool {
 	switch k {
 	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,

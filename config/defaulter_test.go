@@ -412,11 +412,10 @@ func TestSetDefaults_EnclosingSetsAnAllocatedSection(t *testing.T) {
 	assert.Equal(t, "/etc/server.pem", cfg.Listener.TLS.Cert)
 }
 
-// Structs that marshal to text keep their state through the code defaults
-// layer wherever SetDefaults puts them: a list, an array, a map — an entry
-// changed or one removed — or a section inside a map — and a nil list stays
-// nil. A time.Time, which the merge copies whole, keeps its location's name
-// too.
+// Structs with unexported state keep it through the code defaults layer
+// wherever SetDefaults puts them: a list, an array, a map — an entry changed
+// or one removed — or a section inside a map — and a nil list stays nil. A
+// time.Time keeps its location's name.
 type addrSection struct {
 	Gateway netip.Addr `koanf:"gateway"`
 }
@@ -459,7 +458,7 @@ func (d *textDefaults) SetDefaults() {
 	d.Windows = []time.Time{time.Date(2026, 2, 3, 4, 5, 6, 0, testZone)}
 }
 
-func TestSetDefaults_ValuesThatMarshalToText(t *testing.T) {
+func TestSetDefaults_ValuesWithUnexportedState(t *testing.T) {
 	want := textDefaults{
 		Changed: map[string]netip.Prefix{"a": netip.MustParsePrefix("10.0.0.0/8"), "b": netip.MustParsePrefix("10.1.0.0/16")},
 		Removed: map[string]netip.Prefix{"a": netip.MustParsePrefix("10.0.0.0/8"), "b": netip.MustParsePrefix("10.1.0.0/16")},
@@ -497,33 +496,27 @@ func (f *failingText) UnmarshalText(b []byte) error {
 	return err
 }
 
-type failingDefaults struct {
-	Values []failingText `koanf:"values"`
-}
-
-func (d *failingDefaults) SetDefaults() { d.Values = []failingText{{n: 1}, {n: -1}} }
-
-// A value SetDefaults sets that cannot marshal to text fails the load, naming
-// its key, instead of loading as a zero value.
-func TestSetDefaults_ValueThatCannotMarshalFails(t *testing.T) {
-	_, err := Load[failingDefaults](t.Context())
-	require.ErrorIs(t, err, ErrValidation)
-	assert.Contains(t, err.Error(), "values[1]")
-	assert.NotContains(t, err.Error(), "values[0]")
-}
-
 type dynamicDefaults struct {
-	Any any `koanf:"any"`
+	Any     any `koanf:"any"`
+	Options any `koanf:"options"`
 }
 
-func (d *dynamicDefaults) SetDefaults() { d.Any = netip.MustParseAddr("10.0.0.9") }
+func (d *dynamicDefaults) SetDefaults() {
+	d.Any = netip.MustParseAddr("10.0.0.9")
+	d.Options = map[any]any{"retries": 1, 2: "two"}
+}
 
-// A field of interface type that SetDefaults sets to a struct whose state
-// the merge would lose receives the struct's text.
-func TestSetDefaults_InterfaceFieldTakesText(t *testing.T) {
-	got, err := Load[dynamicDefaults](t.Context())
+// A field of interface type holds the value SetDefaults gives it, except that
+// a map keyed by any is keyed by its keys' text, as a source's is, so a
+// higher source sets one key of it.
+func TestSetDefaults_InterfaceFields(t *testing.T) {
+	got, err := Load[dynamicDefaults](t.Context(),
+		WithBaseProvider(mapSource{"options": map[string]any{"retries": 3}}, nil))
 	require.NoError(t, err)
-	assert.Equal(t, "10.0.0.9", got.Any)
+	assert.Equal(t, dynamicDefaults{
+		Any:     netip.MustParseAddr("10.0.0.9"),
+		Options: map[string]any{"retries": 3, "2": "two"},
+	}, *got)
 }
 
 // selfDecodingMap decodes itself, so config carries it whole: it has no

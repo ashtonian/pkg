@@ -155,7 +155,7 @@ func ExampleWithEnvPrefixes() {
 	// concurrency   APP_WORKER_CONCURRENCY, APP_CONCURRENCY    int     4          Jobs run at once
 }
 
-// overrides is a koanf.Provider over a fixed map — the shape kongprovider
+// overrides is a Provider over a fixed map — the shape kongprovider
 // gives CLI flags.
 type overrides map[string]any
 

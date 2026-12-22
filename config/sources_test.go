@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -496,12 +497,12 @@ func TestLoad_CommaSeparatedSlices(t *testing.T) {
 	}, *got)
 }
 
-// A source that sets a struct marshaling to text, such as netip.Addr, loads
-// it whole — alone, in a list, behind a pointer or in a map. A typed map of
-// them replaces the tag default's entries, as a map[string]string does, and
-// a nil list stays nil. A time.Time, which the merge copies whole, keeps its
-// location's name, in a field of interface type too.
-func TestSources_ValuesThatMarshalToText(t *testing.T) {
+// A source that sets a struct with unexported state, such as netip.Addr,
+// loads it whole — alone, in a list, behind a pointer or in a map. A typed
+// map of them replaces the tag default's entries, as a map[string]string
+// does, and a nil list stays nil. A time.Time keeps its location's name, in a
+// field of interface type too.
+func TestSources_ValuesWithUnexportedState(t *testing.T) {
 	type cfg struct {
 		Prefix   netip.Prefix            `koanf:"prefix"`
 		Prefixes []netip.Prefix          `koanf:"prefixes"`
@@ -547,21 +548,105 @@ func TestSources_ValuesThatMarshalToText(t *testing.T) {
 	}
 }
 
-// A source value that cannot marshal to text fails the load, naming its key.
-func TestSources_ValueThatCannotMarshalFails(t *testing.T) {
-	type cfg struct {
-		Value failingText `koanf:"value"`
-	}
+type endpoints struct {
+	Main   *url.URL            `koanf:"main"`
+	Backup url.URL             `koanf:"backup"`
+	Named  map[string]*url.URL `koanf:"named"`
+	List   []url.URL           `koanf:"list"`
+}
+
+type defaultedEndpoints endpoints
+
+func (d *defaultedEndpoints) SetDefaults() { *d = defaultedEndpoints(testEndpoints()) }
+
+func testEndpoints() endpoints {
+	u := url.URL{Scheme: "https", User: url.UserPassword("user", "example"), Host: "example.com", Path: "/a"}
+	e := endpoints{Main: &u, Backup: u, Named: map[string]*url.URL{"x": &u}, List: []url.URL{u}}
+	return e
+}
+
+// A section that merges by its keys keeps a struct inside it that has none,
+// as a url.URL holds its credentials in one, and a higher source still sets
+// one key beside it.
+func TestLoad_ASectionKeepsAStructWithoutKeys(t *testing.T) {
+	want := testEndpoints()
+	values := map[string]any{"main": want.Main, "backup": want.Backup, "named": want.Named, "list": want.List}
 	for name, opt := range map[string]Option{
-		"WithDefaults":     WithDefaults(map[string]any{"value": failingText{n: -1}}),
-		"WithBaseProvider": WithBaseProvider(mapSource{"value": failingText{n: -1}}, nil),
+		"WithDefaults":     WithDefaults(values),
+		"WithBaseProvider": WithBaseProvider(mapSource(values), nil),
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := Load[cfg](t.Context(), opt)
-			require.ErrorIs(t, err, ErrValidation)
-			assert.Contains(t, err.Error(), "values that do not marshal to text: value")
+			got, err := Load[endpoints](t.Context(), opt)
+			require.NoError(t, err)
+			assert.Equal(t, want, *got)
 		})
 	}
+	t.Run("SetDefaults", func(t *testing.T) {
+		got, err := Load[defaultedEndpoints](t.Context(),
+			WithBaseProvider(mapSource{"main": map[string]any{"path": "/b"}}, nil))
+		require.NoError(t, err)
+		moved := *want.Main
+		moved.Path = "/b"
+		expected := want
+		expected.Main = &moved
+		assert.Equal(t, defaultedEndpoints(expected), *got)
+	})
+	t.Run("DecodeEdits", func(t *testing.T) {
+		got, err := DecodeEdits(t.Context(), &want, map[string]any{"backup.path": "/b"})
+		require.NoError(t, err)
+		expected := want
+		expected.Backup.Path = "/b"
+		assert.Equal(t, expected, *got)
+	})
+}
+
+type (
+	officePrefix struct{ netip.Prefix }
+	officeHours  struct{ time.Time }
+)
+
+// A struct bound for a field of another struct type that reads text gets
+// there through text — alone, in a list, in a map or behind a pointer — since
+// neither type's exported fields hold its state.
+func TestSources_StructsCrossTypesThroughText(t *testing.T) {
+	type cfg struct {
+		Office  officePrefix            `koanf:"office"`
+		Offices []officePrefix          `koanf:"offices"`
+		Named   map[string]officePrefix `koanf:"named"`
+		Pointer *officePrefix           `koanf:"pointer"`
+		Prefix  netip.Prefix            `koanf:"prefix"`
+		Opens   officeHours             `koanf:"opens"`
+	}
+	lan := netip.MustParsePrefix("10.0.0.0/8")
+	opens := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	got, err := Load[cfg](t.Context(), WithBaseProvider(mapSource{
+		"office":  lan,
+		"offices": []netip.Prefix{lan},
+		"named":   map[string]netip.Prefix{"hq": lan},
+		"pointer": &lan,
+		"prefix":  officePrefix{lan},
+		"opens":   opens,
+	}, nil))
+	require.NoError(t, err)
+	assert.Equal(t, cfg{
+		Office:  officePrefix{lan},
+		Offices: []officePrefix{{lan}},
+		Named:   map[string]officePrefix{"hq": {lan}},
+		Pointer: &officePrefix{lan},
+		Prefix:  lan,
+		Opens:   officeHours{opens},
+	}, *got)
+}
+
+// A struct of another type whose MarshalText fails fails the load, naming the
+// key it was bound for.
+func TestSources_StructWhoseTextFailsNamesItsKey(t *testing.T) {
+	type cfg struct {
+		Prefix netip.Prefix `koanf:"prefix"`
+	}
+	_, err := Load[cfg](t.Context(), WithBaseProvider(mapSource{"prefix": failingText{n: -1}}, nil))
+	require.ErrorIs(t, err, ErrValidation)
+	assert.Contains(t, err.Error(), "'prefix'")
 }
 
 type addrServer struct {
@@ -569,10 +654,9 @@ type addrServer struct {
 	Addr netip.Addr `koanf:"addr"`
 }
 
-// A typed section from a source keeps the structs inside it that marshal to
-// text, alone, in a list or in a map, and still replaces the section beneath
-// it, as a typed value does. A field of interface type holding such a struct
-// receives its text.
+// A typed section from a source keeps the structs inside it whole, alone, in
+// a list or in a map, and replaces the section beneath it, as a typed value
+// does. A field of interface type receives such a struct as it is.
 func TestSources_TypedSectionsAndInterfaces(t *testing.T) {
 	type cfg struct {
 		Server  addrServer            `koanf:"server"`
@@ -593,8 +677,8 @@ func TestSources_TypedSectionsAndInterfaces(t *testing.T) {
 		Server:  addrServer{Addr: addr},
 		Servers: []addrServer{{Name: "a", Addr: addr}},
 		ByName:  map[string]addrServer{"b": {Name: "b", Addr: addr}},
-		Any:     "10.0.0.9",
-		Anys:    []any{"10.0.0.9", 1},
+		Any:     addr,
+		Anys:    []any{addr, 1},
 	}
 	for name, opt := range map[string]Option{
 		"WithDefaults":     WithDefaults(values),
@@ -617,11 +701,11 @@ func (d *serverDefaults) SetDefaults() {
 }
 
 // Whether a typed map replaces what lies beneath it depends on its type, not
-// on whether its values had to be rewritten to text.
+// on what its values are.
 func TestSources_TypedMapReplacesWhateverItHolds(t *testing.T) {
 	for name, value := range map[string]any{
-		"no text":   map[string]map[string]string{"b": {"name": "b"}},
-		"with text": map[string]map[string]any{"b": {"name": "b", "addr": netip.MustParseAddr("10.0.0.2")}},
+		"strings": map[string]map[string]string{"b": {"name": "b"}},
+		"any":     map[string]map[string]any{"b": {"name": "b", "addr": netip.MustParseAddr("10.0.0.2")}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := Load[serverDefaults](t.Context(), WithDefaults(map[string]any{"servers": value}))

@@ -4,16 +4,14 @@ import (
 	"maps"
 	"reflect"
 	"slices"
-
-	kmaps "github.com/knadh/koanf/maps"
 )
 
-// Every source's tree is deep-copied as it merges (koanf's maps.Copy). The
-// copy keeps a struct only through its exported fields unless it knows the
-// type, as it knows time.Time, so a netip.Addr would come out zero. A value
-// whose state the copy would lose therefore enters the merge as its
-// MarshalText output, and every container the rewrite widens to hold it
-// keeps the merge semantics of the typed value it came from.
+// The merge is a plain map the load owns. Merging copies what it takes from a
+// source's tree (see settled), so the tree stays as it was read — the origins,
+// the shadowed inputs and the entry judge read it after it merged — and no
+// map, list or exported field in the merge, or in the config decoded from it,
+// is the source's. What a value keeps behind unexported fields is shared (see
+// internal/deepcopy).
 
 // A source's tree says two things about each map: its entries, and whether
 // it is the source's whole statement of that map. A map[string]any — what a
@@ -48,7 +46,8 @@ func keepWhole(v, out reflect.Value) any {
 
 // mergeTrees merges src, a source's rewritten tree, into dest, the merge so
 // far: a map[string]any into a map key by key, a listEdit into a list
-// element by element, anything else in place of what dest holds.
+// element by element, anything else in place of what dest holds. src is only
+// read, and dest shares nothing with it.
 func mergeTrees(src, dest map[string]any) {
 	for k, v := range src {
 		dest[k] = mergeValue(dest[k], v)
@@ -93,6 +92,9 @@ func mergeValue(dest, v any) any {
 	step := mergeStepOf(overMap, v)
 	switch step {
 	case stepKeys:
+		if into == nil { // a source set the map to a typed nil
+			into = map[string]any{}
+		}
 		mergeTrees(v.(map[string]any), into)
 		return into
 	case stepElements:
@@ -122,9 +124,10 @@ func (e listEdit) applyTo(dest any) []any {
 	return list
 }
 
-// settled is v as the merge holds it: every wholeMap within it a
-// map[string]any, so a later source merges into it by key, and every
-// listEdit the list it makes.
+// settled is a copy of v as the merge holds it: every wholeMap within it a
+// map[string]any, so a later source merges into it by key, and every listEdit
+// the list it makes. A map or list v holds in two places is copied for each,
+// so a source that sets a key of one leaves the other alone.
 func settled(v any) any {
 	m, ok := mergedMap(v)
 	if ok {
@@ -132,16 +135,23 @@ func settled(v any) any {
 		return entries
 	}
 	switch x := v.(type) {
+	case nil, string, bool, int, int64, float64:
+		return v // a parser's scalars, which hold nothing to copy
 	case listEdit:
 		applyTo := x.applyTo(nil)
 		return applyTo
 	case []any:
-		for i, e := range x {
-			x[i] = settled(e)
+		if x == nil {
+			return v
 		}
-		return x
+		list := make([]any, len(x))
+		for i, e := range x {
+			list[i] = settled(e)
+		}
+		return list
 	}
-	return v
+	value := copyInput(v)
+	return value
 }
 
 // mergedMap is v when the merge holds it as a map whose keys are inputs of
@@ -156,138 +166,14 @@ func mergedMap(v any) (map[string]any, bool) {
 	return nil, false
 }
 
+// settledMap is settled for a map; a nil one stays nil.
 func settledMap(m map[string]any) map[string]any {
+	if m == nil {
+		return nil
+	}
+	out := make(map[string]any, len(m))
 	for k, e := range m {
-		m[k] = settled(e)
+		out[k] = settled(e)
 	}
-	return m
-}
-
-// mergeText is the text v enters the merge as when v, or what pointer v
-// points at, is a struct that marshals to text and that the merge's copy
-// would not keep whole; ok is false when v can enter as it is.
-func mergeText(v reflect.Value) (text string, ok bool, err error) {
-	v = derefValue(v)
-	matched := v.Kind() != reflect.Struct || !marshalsText(v.Type()) || copiedWhole(v)
-	if matched {
-		return "", false, nil
-	}
-	m, _ := textMarshaler(v)
-	b, err := m.MarshalText()
-	text = string(b)
-	return text, true, err
-}
-
-// copiedWhole reports whether the merge's copy keeps v whole.
-func copiedWhole(v reflect.Value) bool {
-	in := v.Interface()
-	deepEqual := reflect.DeepEqual(kmaps.Copy(map[string]any{"v": in})["v"], in)
-	return deepEqual
-}
-
-// dynamicInput is data, held by a field of interface type at path, as the
-// merge carries it: data itself, except that each struct whose state the
-// merge's copy would lose, there or inside a map, list or pointer, is its
-// text. failed is called with the path of each whose MarshalText fails.
-func dynamicInput(data any, path keyPath, failed func(keyPath)) any {
-	out, _ := dynamicValue(reflect.ValueOf(data), path, failed)
 	return out
-}
-
-// dynamicValue is v as dynamicInput carries it; changed reports a
-// replacement within it.
-func dynamicValue(v reflect.Value, path keyPath, failed func(keyPath)) (out any, changed bool) {
-	if !v.IsValid() {
-		return nil, false
-	}
-	vType := v.Type()
-	if !mayHoldText(vType) {
-		out = v.Interface()
-		return out, false
-	}
-	kind := v.Kind()
-	switch kind {
-	case reflect.Interface:
-		if v.IsNil() {
-			out = v.Interface()
-			return out, false
-		}
-		out, changed = dynamicValue(v.Elem(), path, failed)
-		return out, changed
-	case reflect.Pointer, reflect.Struct:
-		text, ok, err := mergeText(v)
-		switch {
-		case !ok:
-			out = v.Interface()
-			return out, false
-		case err != nil:
-			failed(path)
-			out = v.Interface()
-			return out, false
-		}
-		return text, true
-	case reflect.Slice, reflect.Array:
-		kind = v.Kind()
-		if kind == reflect.Slice && v.IsNil() {
-			out = v.Interface()
-			return out, false
-		}
-		var list []any
-		for i := range v.Len() {
-			e, ok := dynamicValue(v.Index(i), path.index(i), failed)
-			if ok && list == nil {
-				list = make([]any, v.Len())
-				for j := range i {
-					list[j] = v.Index(j).Interface()
-				}
-			}
-			if list != nil {
-				list[i] = e
-			}
-		}
-		if list == nil {
-			out = v.Interface()
-			return out, false
-		}
-		return list, true
-	case reflect.Map:
-		var m reflect.Value
-		for it := v.MapRange(); it.Next(); {
-			e, ok := dynamicValue(it.Value(), path.member(entryName(it.Key())), failed)
-			if ok && !m.IsValid() {
-				m = reflect.MakeMapWithSize(reflect.MapOf(v.Type().Key(), reflect.TypeFor[any]()), v.Len())
-				for prev := v.MapRange(); prev.Next(); {
-					m.SetMapIndex(prev.Key(), prev.Value())
-				}
-			}
-			if m.IsValid() {
-				m.SetMapIndex(it.Key(), reflect.ValueOf(&e).Elem())
-			}
-		}
-		if !m.IsValid() {
-			out = v.Interface()
-			return out, false
-		}
-		out = keepWhole(v, m)
-		return out, true
-	}
-	out = v.Interface()
-	return out, false
-}
-
-// mayHoldText reports whether a value of t can hold a struct: anything else
-// passes through the copy whole.
-func mayHoldText(t reflect.Type) bool {
-	for seen := map[reflect.Type]bool{}; !seen[t]; t = t.Elem() {
-		seen[t] = true
-		kind := t.Kind()
-		switch kind {
-		case reflect.Interface, reflect.Struct:
-			return true
-		case reflect.Pointer, reflect.Slice, reflect.Array, reflect.Map:
-		default:
-			return false
-		}
-	}
-	return false // a type built of itself, such as type T []T, holds no struct
 }

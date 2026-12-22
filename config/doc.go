@@ -1,5 +1,5 @@
 // Package config loads typed configuration for Go services from one tagged
-// struct, on top of koanf. The struct is the schema: its koanf, alias, env,
+// struct. The struct is the schema: its koanf, alias, env,
 // envref, reload, default, sep, format, example, validate, desc, sensitive and secret tags
 // give each field its key, former names, variables, default, list separator,
 // text format, example, rules, description and secrecy. Loading, validation, redaction, usage
@@ -85,8 +85,8 @@
 // [WithFileParser]), base providers ([WithBaseProvider]), programmatic
 // defaults ([WithDefaults]), code defaults (a [Defaulter]'s SetDefaults, for
 // what a tag cannot say: per program, per path), and default tags. Any
-// koanf.Provider loads at either provider layer, with any parser; a
-// [ContextProvider] is read with the load's context.
+// [Provider], koanf's included, loads at either provider layer, with any
+// [Parser]; a [ContextProvider] is read with the load's context.
 //
 // With WithEnvPrefix("APP"), APP_DB_MAX_CONNS sets db.max_conns: the name is
 // looked up in the key tree, so an underscore inside a key survives. Names

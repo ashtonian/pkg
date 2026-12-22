@@ -69,8 +69,8 @@ type SourceOption func(*providerSource)
 // most 2k+1, however many entries there are: each blamed entry is tested
 // at most once, and each round but the last withholds at least one, so
 // there are at most k tests and k+1 rounds. Each judgement starts from a
-// copy of what lies beneath those sources and copies the configuration
-// tree once for each source it merges and once more to decode.
+// copy of what lies beneath those sources and copies each source as it
+// merges it.
 //
 // Unknown entries remain available to the unknown-input handler — the
 // load's, or this source's [WithUnknownEntries] report — including
@@ -136,7 +136,7 @@ func sourceEntries(schema *schemaNode, data map[string]any) (edits []edit, rest 
 func (l *loader) prepareProvider(name string, data map[string]any, p providerSource, label func(map[string]any) (labeler, error)) (*layer, error) {
 	w := keyWalk{schema: l.schema}
 	tree := w.tree(l.root, textKeyed(data))
-	if len(w.twice) > 0 || len(w.noText) > 0 || !p.withhold && len(w.notJSON) > 0 {
+	if len(w.twice) > 0 || !p.withhold && len(w.notJSON) > 0 {
 		_, err := l.rewrite(name, data)
 		return nil, err
 	}

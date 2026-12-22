@@ -8,8 +8,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/knadh/koanf/v2"
-
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/gowalker"
 )
@@ -42,11 +40,6 @@ import (
 // whose methods collide promote neither, which fails with [ErrSchema], as
 // does SetDefaults with a value receiver, which could change nothing.
 //
-// A value whose state the merge cannot copy, such as a netip.Addr, enters
-// the layer as its MarshalText output, alone or in a section, list, array or
-// map, and a field of interface type holding one receives that text; a
-// MarshalText error fails the load with [ErrValidation], naming the key.
-//
 // SetDefaults is deterministic and does no I/O: it runs at every load and
 // reload, and for [Usage], [JSONSchema], [PrintTemplate], [CheckKey] and
 // [DecodeKey].
@@ -69,14 +62,15 @@ func (l *loader) addSchemaDefaults(o *options) (map[string]any, error) {
 	}
 	v := derefType(l.root)
 	if !setsDefaults(v) {
-		return nil, nil // Raw copies the whole tree: only for a Defaulter
+		return nil, nil
 	}
-	code, err := codeDefaults(l.root, l.schema, l.k.Raw(), o)
+	// A copy: a caller's decode hook may change what it is handed.
+	code, err := codeDefaults(l.root, l.schema, settledMap(l.merged), o)
 	if err != nil || len(code) == 0 {
 		return nil, err
 	}
-	err = l.merge("SetDefaults", code, constant(Source{Kind: SourceCodeDefaults}))
-	return code, err
+	l.merge("SetDefaults", textKeyed(code), constant(Source{Kind: SourceCodeDefaults}))
+	return code, nil
 }
 
 // codeDefaults is what t's Defaulters change in a value holding tags, t's
@@ -105,12 +99,7 @@ func codeDefaults(t reflect.Type, schema *schemaNode, tags map[string]any, o *op
 	run := &defaulterRun{path: map[reflect.Type]bool{}}
 	run.run(after.Elem())
 	run.release()
-	d := defaultsDiff{schema: schema}
-	tree, _ := d.tree(schema, nil, before.Elem(), after.Elem())
-	if len(d.noText) > 0 {
-		err = fmt.Errorf("SetDefaults of %s: %w: values that do not marshal to text: %s", gowalker.TypeText(t), ErrValidation, keyList(d.noText))
-		return nil, err
-	}
+	tree, _ := changedDefaults(schema, before.Elem(), after.Elem())
 	m, _ := tree.(map[string]any)
 	return m, nil
 }
@@ -297,19 +286,13 @@ func (r *defaulterRun) release() {
 	}
 }
 
-// defaultsDiff turns what SetDefaults changed into the code defaults layer.
-type defaultsDiff struct {
-	schema *schemaNode
-	noText []keyPath // the keys of structs whose MarshalText failed; never the text
-}
-
-// tree is what b, the value of node n at key path at after SetDefaults,
-// sets that a, the value before, did not: the tree to merge above the tags,
+// changedDefaults is what b, the value of node n after SetDefaults, sets
+// that a, the value before, did not: the tree to merge above the tags,
 // and false when they are equal. A struct is its changed fields, so the tags
 // of the rest stay beneath; a map entry or list element of a struct type is
 // the fields its SetDefaults left set, so the element's own defaults fill the
 // rest; an absent a compares b with nothing.
-func (d *defaultsDiff) tree(n *schemaNode, at keyPath, a, b reflect.Value) (any, bool) {
+func changedDefaults(n *schemaNode, a, b reflect.Value) (any, bool) {
 	a, b = derefValue(a), derefValue(b)
 	if absent(b) {
 		ok := !absent(a)
@@ -321,6 +304,10 @@ func (d *defaultsDiff) tree(n *schemaNode, at keyPath, a, b reflect.Value) (any,
 	}
 	switch n.kind {
 	case nodeBranch:
+		if n.keyless() {
+			input := b.Interface()
+			return input, true
+		}
 		if absent(a) {
 			a = reflect.New(n.typ).Elem()
 		}
@@ -328,7 +315,7 @@ func (d *defaultsDiff) tree(n *schemaNode, at keyPath, a, b reflect.Value) (any,
 		for _, f := range n.fields {
 			fa, _ := f.value(a)
 			fb, _ := f.value(b)
-			child, ok := d.tree(f.node, at.field(f.key), fa, fb)
+			child, ok := changedDefaults(f.node, fa, fb)
 			if ok {
 				out[f.key] = child
 			}
@@ -342,14 +329,14 @@ func (d *defaultsDiff) tree(n *schemaNode, at keyPath, a, b reflect.Value) (any,
 		kt := n.typ.Key()
 		kind := kt.Kind()
 		if kind != reflect.String && !keysAsText(kt) {
-			input := d.input(n, at, b) // carried with its own keys, as a source carries it
+			input := defaultInput(n, b) // carried with its own keys, as a source carries it
 			return input, true
 		}
 		if !absent(a) {
 			for it := a.MapRange(); it.Next(); {
 				mapIndex := b.MapIndex(it.Key())
 				if !mapIndex.IsValid() {
-					input := d.input(n, at, b) // an entry removed: the whole map replaces the tags'
+					input := defaultInput(n, b) // an entry removed: the whole map replaces the tags'
 					return input, true
 				}
 			}
@@ -361,7 +348,7 @@ func (d *defaultsDiff) tree(n *schemaNode, at keyPath, a, b reflect.Value) (any,
 				was = a.MapIndex(it.Key())
 			}
 			k := entryName(it.Key())
-			child, ok := d.tree(n.elem, at.key(k), was, it.Value())
+			child, ok := changedDefaults(n.elem, was, it.Value())
 			if ok || !was.IsValid() {
 				out[k] = child
 			}
@@ -374,16 +361,16 @@ func (d *defaultsDiff) tree(n *schemaNode, at keyPath, a, b reflect.Value) (any,
 			return nil, ok
 		}
 		if n.elem.kind != nodeBranch {
-			input := d.input(n, at, b)
+			input := defaultInput(n, b)
 			return input, true
 		}
 		out := make([]any, b.Len())
 		for i := range b.Len() {
-			out[i], _ = d.tree(n.elem, at.index(i), reflect.Value{}, b.Index(i))
+			out[i], _ = changedDefaults(n.elem, reflect.Value{}, b.Index(i))
 		}
 		return out, true
 	}
-	input := d.input(n, at, b)
+	input := defaultInput(n, b)
 	return input, true
 }
 
@@ -392,14 +379,13 @@ func absent(v reflect.Value) bool {
 	return ok
 }
 
-// input is v, a value of node n at key path at, as merging carries it
-// intact (see merge_input.go): a struct the merge's copy would lose the state
-// of, such as netip.Addr, is its text wherever v holds it. A list becomes a
-// []any; a map with elements of its own, the wholeMap textKeyedMap makes of
-// it, as a source's typed map is carried, or a map[K]any when its keys' text
-// would not decode back; a section, its fields by key. Anything else,
-// a map that decodes itself included, is v itself.
-func (d *defaultsDiff) input(n *schemaNode, at keyPath, v reflect.Value) any {
+// defaultInput is v, a value of node n, as the merge carries it. A list
+// becomes a []any; a map with elements of its own, the wholeMap textKeyedMap
+// makes of it, as a source's typed map is carried, or a map[K]any when its
+// keys' text would not decode back; a section, its fields by key. Anything
+// else, a map that decodes itself or a section without keys included, is v
+// itself.
+func defaultInput(n *schemaNode, v reflect.Value) any {
 	v = derefValue(v)
 	if absent(v) {
 		return nil
@@ -410,27 +396,24 @@ func (d *defaultsDiff) input(n *schemaNode, at keyPath, v reflect.Value) any {
 		return input
 	}
 	switch {
-	case n.kind == nodeDynamic:
-		input := dynamicInput(v.Interface(), at, d.failText)
-		return input
-	case n.kind == nodeBranch:
+	case n.kind == nodeBranch && !n.keyless():
 		out := make(map[string]any, len(n.fields))
 		for _, f := range n.fields {
 			fv, err := f.value(v)
 			if err == nil {
-				out[f.key] = d.input(f.node, at.field(f.key), fv)
+				out[f.key] = defaultInput(f.node, fv)
 			}
 		}
 		return out
 	case n.kind == nodeList:
 		out := make([]any, v.Len())
 		for i := range v.Len() {
-			out[i] = d.input(n.elem, at.index(i), v.Index(i))
+			out[i] = defaultInput(n.elem, v.Index(i))
 		}
 		return out
 	case v.Kind() == reflect.Map && n.elem != nil:
-		m, ok := textKeyedMap(v, func(k string, e reflect.Value) any {
-			entry := d.input(n.elem, at.key(k), e)
+		m, ok := textKeyedMap(v, func(_ string, e reflect.Value) any {
+			entry := defaultInput(n.elem, e)
 			return entry
 		})
 		if ok {
@@ -438,25 +421,14 @@ func (d *defaultsDiff) input(n *schemaNode, at keyPath, v reflect.Value) any {
 		}
 		out := reflect.MakeMapWithSize(reflect.MapOf(v.Type().Key(), reflect.TypeFor[any]()), v.Len())
 		for it := v.MapRange(); it.Next(); {
-			e := d.input(n.elem, at.key(entryName(it.Key())), it.Value())
+			e := defaultInput(n.elem, it.Value())
 			out.SetMapIndex(it.Key(), reflect.ValueOf(&e).Elem())
 		}
 		input := out.Interface()
 		return input
 	}
-	text, ok, err := mergeText(v)
-	if !ok {
-		input := v.Interface()
-		return input
-	}
-	if err != nil {
-		d.failText(at)
-	}
-	return text
-}
-
-func (d *defaultsDiff) failText(at keyPath) {
-	d.noText = append(d.noText, diagnosticPath(d.schema, at))
+	input := v.Interface()
+	return input
 }
 
 type declaredDefaults struct {
@@ -476,12 +448,12 @@ func readDefaults(t reflect.Type) (declaredDefaults, error) {
 	if err != nil {
 		return declaredDefaults{}, err
 	}
-	l := &loader{k: koanf.New("."), root: t, schema: root}
+	l := newLoader(t, root)
 	code, err := l.addSchemaDefaults(nil)
 	if err != nil {
 		return declaredDefaults{}, err
 	}
-	tree := l.k.Raw()
+	tree := l.merged
 	err = newElementDefaults(nil, false).fill(t, tree)
 	if err != nil {
 		return declaredDefaults{}, err

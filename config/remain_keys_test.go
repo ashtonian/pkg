@@ -150,12 +150,11 @@ func TestLoad_ARemainFieldsTypedEntriesAreSpelledByTheirType(t *testing.T) {
 }
 
 // A value under a key a remain field collects merges as an interface
-// field's does: a struct whose state the merge's copy would lose is carried
-// as its text.
+// field's does: a struct with unexported state arrives whole.
 func TestLoad_ARemainFieldsValuesSurviveTheMerge(t *testing.T) {
 	got, err := Decode[remainCfg](t.Context(), map[string]any{"plugins": map[string]any{"addr": netip.MustParseAddr("10.0.0.1")}})
 	require.NoError(t, err)
-	assert.Equal(t, "10.0.0.1", got.Plugins.Extra["addr"])
+	assert.Equal(t, netip.MustParseAddr("10.0.0.1"), got.Plugins.Extra["addr"])
 }
 
 // A typed section a source sets carries the keys its sensitive remain field

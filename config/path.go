@@ -170,18 +170,6 @@ func (p keyPath) isPattern() bool {
 	return isPattern
 }
 
-// keyList is keys for a message: in key order, each once, joined by ", ".
-// A walk over map entries meets them in no particular order.
-func keyList(keys []keyPath) string {
-	sorted := slices.SortedFunc(slices.Values(keys), comparePaths)
-	names := make([]string, 0, len(sorted))
-	for _, p := range sorted {
-		names = append(names, p.orRoot())
-	}
-	joined := strings.Join(slices.Compact(names), ", ")
-	return joined
-}
-
 // keySyntaxError is why text does not parse as a key. It matches ErrKey.
 type keySyntaxError struct {
 	text   string
