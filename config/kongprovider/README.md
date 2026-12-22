@@ -662,7 +662,7 @@ Wiring by hand and documentation:
 - `DescribeFlags(k *kong.Kong, cfg *T, envPrefixes...) error` — `HelpFromConfig`'s work on a built parser, for a `kong.PostBuild` walk of Kong's model.
 - `WithOverridesFromStruct(kctx, cfg *T) config.Option` — every typed flag that writes a field of `cfg`, a config struct inside the parsed CLI struct, as an override at that field's key.
 - `WithOverrides(kctx, mapping) config.Option` — the same with an explicit flag name → key mapping; the load fails when a mapping names a flag the CLI does not have.
-- `New(kctx, mapping) koanf.Provider` — the provider itself, for `config.WithOverrideProvider(p, nil)`; it also implements `config.OriginProvider`, naming each value's flag.
+- `New(kctx, mapping) config.OriginProvider` — the provider itself, for `config.WithOverrideProvider(p, nil)`; its origins name each value's flag.
 - `UsageFlags(k *kong.Kong, cfg *T) (config.PrintOption, error)` — a Flag column for `config.PrintUsage`'s table and Markdown: each key's flag as Kong's help names it, empty for a key no visible flag sets (see [Documenting the settings](#documenting-the-settings)).
 
 A `Run` method or `kctx.Call` function takes the bound value as a parameter: `Run(cfg *AppConfig) error` after `Load`, `Run(r *config.Reloader[AppConfig]) error` after `LoadReloader`. Each command's config is bound only when that command loads it, so commands that embed the same config type each receive their own.
@@ -701,7 +701,7 @@ In this directory, `go test -race ./...` runs the tests. The README's four progr
 
 ## Dependencies
 
-[Kong](https://github.com/alecthomas/kong), the [config](../README.md) module and koanf's `confmap` provider; versions are in [go.mod](go.mod). No external service is required.
+[Kong](https://github.com/alecthomas/kong) and the [config](../README.md) module; versions are in [go.mod](go.mod). No external service is required.
 
 ## Code map
 

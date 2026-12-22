@@ -86,15 +86,13 @@ import (
 	"strings"
 
 	"github.com/alecthomas/kong"
-	"github.com/knadh/koanf/providers/confmap"
-	"github.com/knadh/koanf/v2"
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 )
 
-// New returns a koanf provider over the flags the user typed. mapping maps a
-// Kong flag name to the koanf dot-path it sets ("port" → "server.port").
+// New returns a provider over the flags the user typed. mapping maps a Kong
+// flag name to the config dot-path it sets ("port" → "server.port").
 //
 // Kong records each flag it parses from argv as an element of ctx.Path, under
 // the flag's canonical name whatever spelling was typed, with the value
@@ -111,7 +109,7 @@ import (
 //
 // Pass the provider to config.WithOverrideProvider with a nil parser, or use
 // [WithOverrides].
-func New(ctx *kong.Context, mapping map[string]string) koanf.Provider {
+func New(ctx *kong.Context, mapping map[string]string) config.OriginProvider {
 	v := provider{ctx: ctx, mapping: mapping}
 	return v
 }
@@ -133,7 +131,18 @@ func (p provider) Read() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	entries, err := confmap.Provider(values, ".").Read()
+	entries, err := nested(values)
+	return entries, err
+}
+
+// nested is values, keyed by dot-path, as the key tree a load reads.
+func nested(values map[string]any) (map[string]any, error) {
+	read := func(context.Context) (map[string]any, error) { return values, nil }
+	p, err := config.NewMapProvider(read, ".")
+	if err != nil {
+		return nil, err
+	}
+	entries, err := p.Read()
 	return entries, err
 }
 
@@ -143,7 +152,7 @@ func (p provider) ReadWithOrigins(context.Context) (map[string]any, map[string]c
 	if err != nil {
 		return nil, nil, err
 	}
-	data, err := confmap.Provider(values, ".").Read()
+	data, err := nested(values)
 	if err != nil {
 		return nil, nil, err
 	}
