@@ -48,6 +48,13 @@ type schemaNode struct {
 	opaqueUnsafe bool
 }
 
+// keyless reports a section no key reaches into, such as a url.Userinfo: only
+// the value itself says what it holds.
+func (n *schemaNode) keyless() bool {
+	keyless := len(n.fields) == 0 && n.remain == nil
+	return keyless
+}
+
 type schemaField struct {
 	reload string
 	key    string

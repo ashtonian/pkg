@@ -108,6 +108,10 @@ func (w *keyWalk) section(t reflect.Type, v reflect.Value, path keyPath) any {
 		return section
 	}
 	v = derefValue(v)
+	if n.keyless() {
+		section := v.Interface()
+		return section
+	}
 	if len(n.unkeyed) > 0 {
 		w.unkeyed = append(w.unkeyed, recordUnkeyed(path, v, n.unkeyed))
 	}

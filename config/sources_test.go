@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -545,6 +546,58 @@ func TestSources_ValuesWithUnexportedState(t *testing.T) {
 			assert.Equal(t, want, *got)
 		})
 	}
+}
+
+type endpoints struct {
+	Main   *url.URL            `koanf:"main"`
+	Backup url.URL             `koanf:"backup"`
+	Named  map[string]*url.URL `koanf:"named"`
+	List   []url.URL           `koanf:"list"`
+}
+
+type defaultedEndpoints endpoints
+
+func (d *defaultedEndpoints) SetDefaults() { *d = defaultedEndpoints(testEndpoints()) }
+
+func testEndpoints() endpoints {
+	u := url.URL{Scheme: "https", User: url.UserPassword("user", "example"), Host: "example.com", Path: "/a"}
+	e := endpoints{Main: &u, Backup: u, Named: map[string]*url.URL{"x": &u}, List: []url.URL{u}}
+	return e
+}
+
+// A section that merges by its keys keeps a struct inside it that has none,
+// as a url.URL holds its credentials in one, and a higher source still sets
+// one key beside it.
+func TestLoad_ASectionKeepsAStructWithoutKeys(t *testing.T) {
+	want := testEndpoints()
+	values := map[string]any{"main": want.Main, "backup": want.Backup, "named": want.Named, "list": want.List}
+	for name, opt := range map[string]Option{
+		"WithDefaults":     WithDefaults(values),
+		"WithBaseProvider": WithBaseProvider(mapSource(values), nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, err := Load[endpoints](t.Context(), opt)
+			require.NoError(t, err)
+			assert.Equal(t, want, *got)
+		})
+	}
+	t.Run("SetDefaults", func(t *testing.T) {
+		got, err := Load[defaultedEndpoints](t.Context(),
+			WithBaseProvider(mapSource{"main": map[string]any{"path": "/b"}}, nil))
+		require.NoError(t, err)
+		moved := *want.Main
+		moved.Path = "/b"
+		expected := want
+		expected.Main = &moved
+		assert.Equal(t, defaultedEndpoints(expected), *got)
+	})
+	t.Run("DecodeEdits", func(t *testing.T) {
+		got, err := DecodeEdits(t.Context(), &want, map[string]any{"backup.path": "/b"})
+		require.NoError(t, err)
+		expected := want
+		expected.Backup.Path = "/b"
+		assert.Equal(t, expected, *got)
+	})
 }
 
 type (

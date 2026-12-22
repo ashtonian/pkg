@@ -304,6 +304,10 @@ func changedDefaults(n *schemaNode, a, b reflect.Value) (any, bool) {
 	}
 	switch n.kind {
 	case nodeBranch:
+		if n.keyless() {
+			input := b.Interface()
+			return input, true
+		}
 		if absent(a) {
 			a = reflect.New(n.typ).Elem()
 		}
@@ -379,7 +383,8 @@ func absent(v reflect.Value) bool {
 // becomes a []any; a map with elements of its own, the wholeMap textKeyedMap
 // makes of it, as a source's typed map is carried, or a map[K]any when its
 // keys' text would not decode back; a section, its fields by key. Anything
-// else, a map that decodes itself included, is v itself.
+// else, a map that decodes itself or a section without keys included, is v
+// itself.
 func defaultInput(n *schemaNode, v reflect.Value) any {
 	v = derefValue(v)
 	if absent(v) {
@@ -391,7 +396,7 @@ func defaultInput(n *schemaNode, v reflect.Value) any {
 		return input
 	}
 	switch {
-	case n.kind == nodeBranch:
+	case n.kind == nodeBranch && !n.keyless():
 		out := make(map[string]any, len(n.fields))
 		for _, f := range n.fields {
 			fv, err := f.value(v)
