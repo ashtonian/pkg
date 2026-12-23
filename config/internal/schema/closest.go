@@ -6,7 +6,7 @@ import (
 	"unicode/utf8"
 )
 
-// Closest is the candidate key most likely misspells, by closestField's
+// Closest is the candidate key most likely misspells, by input.ClosestField's
 // rules, or "".
 func Closest(key string, candidates iter.Seq[string]) string {
 	key = strings.ToLower(key)

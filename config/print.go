@@ -230,7 +230,7 @@ func RedactedMapChecked(cfg any) (map[string]string, error) {
 	return result, nil
 }
 
-// collectEntries flattens cfg into print entries using the same key rules as
+// collectEntriesChecked flattens cfg into print entries using the same key rules as
 // [Fields]. Slices and maps are expanded element by element, including
 // dynamic values held in interfaces, so a sensitive-looking map key is judged
 // like a sensitive-looking field name.
