@@ -111,6 +111,45 @@ Values decode with mapstructure's weak typing (`"8080"` fills an `int`) plus str
 
 An empty string in a file sets a `*url.URL` or `*time.Location` to nil, and one held by value to its zero value; an empty environment variable [is not set](sources.md#environment-variables). Neither type takes keys: `api: {host: example.com}` for a URL fails the load. `url.Parse` accepts most text, `localhost` included, as a relative URL, so check the scheme or host in a `Validatable` where the program needs one. The error for text that is not a URL names the key and never quotes the text, which may hold a password. Location names come from the host's time zone database: an `unknown time zone` error for a correct name means the host or image has none, so install `tzdata` or import `time/tzdata`, which embeds it in the program. A `time.FixedZone` has no name a load can read, so set one in code.
 
+A number or bool a source holds as one — in a YAML or JSON file, `format:"json"` text, a provider's map or the map given to `Decode` — loads only when its field can hold it, and otherwise fails the load with `ErrValidation`:
+
+| Value | Field | Loads |
+|---|---|---|
+| `127` | `int8` | `127` |
+| `300` | `int8` | refused: out of range |
+| `-1`, `70000` | `uint16` | refused: out of range |
+| `80.0` | `int` | `80` |
+| `80.9` | `int` | refused: not a whole number |
+| `1e30` | `int` | refused: out of range |
+| `1` | `float64` | `1` |
+| `9007199254740993` | `float64` | refused: cannot be held exactly |
+| `0.1` | `float32` | `0.1`, rounded as Go rounds it |
+| `1e60` | `float32` | refused: out of range |
+| `"30s"` | `time.Duration` | `30s` |
+| `30` | `time.Duration` | refused: no unit |
+| `true` | `int`, `float64` | refused: a bool, not a number |
+| `1` | `bool` | refused: a number, not a bool |
+| `"8080"` | `int` | `8080` |
+| `"1.10"` | `string` | `"1.10"` |
+| `123`, `1.10` | `string` | refused: a number, not a string |
+| `true` | `string` | refused: a bool, not a string |
+
+The error names the key, the field's type and the reason. For a sensitive field it leaves the value out, and gives a reason only when that says no more than that the value is a number or a bool:
+
+```txt
+'small' does not decode into int8: 300 is out of range
+'timeout' does not decode into time.Duration: 30 has no unit; write a duration with one, such as "30s"
+'version' does not decode into string: 1.1 is a number, not a string; quote it
+'pin' cannot be decoded into int8 (the value is sensitive and not shown)
+'password' does not decode into string: it is a number, not a string; quote it (the value is sensitive and not shown)
+```
+
+- **Strings.** Quote digits, `true` and `false` meant for a `string` field, a `[]string` element or a `map[string]string` value: unquoted, `1.10` is the number 1.1 before config sees it. A map's keys need no quotes: `80: web` sets the entry `"80"`. A `json.Number` is its text, so it loads into a `string` as the source wrote it, and a `json.Number` field takes a number.
+- **Text.** A quoted value or an environment variable is parsed as its field's type (see [numbers as text](#numbers-as-text)), which checks its range too: `APP_SMALL=300` fails as `small: 300` does.
+- **Go values.** A value already of its field's type is set as it is, so a `time.Duration` from `WithDefaults`, `SetDefaults` or a provider loads.
+- **Nested values.** List elements, map entries and pointers follow the same rules, and so does `CheckKey`.
+- **Your own conversions.** A `WithDecodeHook` hook sees the value first. To keep reading files that write a duration as a number of seconds, add one that returns the `time.Duration`. A type with an `UnmarshalMapstructure` method gets the value as the source holds it.
+
 ### Numbers as text
 
 An environment variable, a `default` tag, a quoted value in a file, a provider's string and a map key are all text. The field's type decides how a number is read from it, the same way from each:

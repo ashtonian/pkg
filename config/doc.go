@@ -124,8 +124,11 @@
 // field's sep tag names another separator, or none; elements are trimmed and
 // empty ones dropped, see [ListElements]), key=value entries → map,
 // encoding.TextUnmarshaler, and string → url.URL and time.Location to
-// mapstructure's weak typing; [WithDecodeHook] hooks precede the built-in
-// hooks, and a sep field is split before any hook.
+// mapstructure's weak typing, and refuses a number or bool its field cannot
+// hold: 300 for an int8, 80.9 for an int, a number without a unit for a
+// time.Duration, 1 for a bool, an unquoted 1.10 for a string.
+// [WithDecodeHook] hooks precede the built-in hooks, and a sep field is split
+// before any hook.
 // A key no field decodes fails the load — a misspelled key cannot leave a
 // service on the default it meant to override — unless a [WithUnknownKeys]
 // handler accepts it, say after logging a warning; [WithAllowUnknownKeys]
@@ -142,16 +145,17 @@
 //
 // Every error Load returns wraps one category sentinel — [ErrValidation],
 // [ErrFileRead], [ErrFileParse], [ErrSource], [ErrSecretProvider],
-// [ErrPostLoad], [ErrSchema], [ErrKey] — together with its cause, so errors.Is
-// and errors.As reach either. A reloader option that cannot be honoured is
-// [ErrOption]; the reload package adds the errors a reload has of its own. The
-// package defines no error codes; map the categories to your own. The errors it writes quote no value meant for a sensitive field:
-// a decode failure on a field that is, or could hold, a sensitive value — a
-// decode hook's failure included — names the field and type only, and a
-// [ParseError] names the source and line and never quotes it. A failure on an
-// ordinary field keeps its decoder's message, which may quote the value.
-// Errors your providers, secret populator, post-load hooks and validator
-// return pass through as written.
+// [ErrPostLoad], [ErrSchema], [ErrKey] — together with its cause, so
+// errors.Is and errors.As reach either. A reloader option that cannot be
+// honoured is [ErrOption]; the reload package adds the errors a reload has
+// of its own. The package defines no error codes; map the categories to your
+// own. The errors it writes quote no value meant for a sensitive field: a
+// decode failure on a field that is, or could hold, a sensitive value — a
+// decode hook's failure included — names the field, its type and at most the
+// kind of value given, and a [ParseError] names the source and line and never
+// quotes it. A failure on an ordinary field keeps its decoder's message,
+// which may quote the value. Errors your providers, secret populator,
+// post-load hooks and validator return pass through as written.
 //
 // # Reloading
 //

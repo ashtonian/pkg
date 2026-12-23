@@ -363,11 +363,12 @@ func WithOverrideProvider(p Provider, parser Parser, opts ...SourceOption) Optio
 }
 
 // WithDecodeHook adds a mapstructure decode hook. Hooks run in the order
-// added, before the built-in ones (string → time.Duration, comma-separated
-// string → slice, encoding.TextUnmarshaler, string → url.URL and
-// time.Location), so a hook can take over a conversion the built-ins would
-// otherwise make — splitting a slice on ";", say, or decoding a custom type
-// from a map.
+// added, before the built-in ones (the check that a number or bool fits its
+// field, string → time.Duration, comma-separated string → slice,
+// encoding.TextUnmarshaler, string → url.URL and time.Location), so a hook
+// can take over a conversion the built-ins would otherwise make or refuse —
+// splitting a slice on ";", say, reading a number as seconds, or decoding a
+// custom type from a map.
 func WithDecodeHook(hook mapstructure.DecodeHookFunc) Option {
 	option := func(o *options) {
 		o.decodeHooks = append(o.decodeHooks, hook)

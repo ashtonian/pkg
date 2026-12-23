@@ -23,9 +23,11 @@ import (
 // field is sensitive, as inspect.PrintRedacted judges it, or when the field's type
 // could hold a sensitive value anywhere beneath it: it is replaced by one
 // naming the key and its type only, its original error dropped from the
-// chain. A failure whose location cannot be read exactly from the decoder's
-// name is withheld too. Every other failure keeps its message under its
-// translated key, and errors.As still reaches its *mapstructure.DecodeError.
+// chain. When the failure is over the kind of the value given, it names that
+// kind too (see kindMismatch). A failure whose location cannot be read
+// exactly from the decoder's name is withheld as well. Every other failure
+// keeps its message under its translated key, and errors.As still reaches
+// its *mapstructure.DecodeError.
 // tree is the merged source tree that was decoded.
 func decodeErrors(root *schema.Node, tree any, err error) error {
 	out, _ := withhold(root, tree, err)
@@ -44,6 +46,18 @@ func (e *decodeFailure) Error() string {
 	return msg
 }
 func (e *decodeFailure) Unwrap() error { return e.err }
+
+// kindMismatch is what a failure over a number or bool given to a field of
+// another kind says without its value, so that whoever set a password of
+// digits is told to quote it. ok is false for any other failure.
+func kindMismatch(cause error) (text string, ok bool) {
+	scalar, isScalar := cause.(*schema.ScalarError) //nolint:errorlint // only the decoder's immediate error is about this field; a wrapped one may be a nested decode's
+	if !isScalar {
+		return "", false
+	}
+	text, ok = scalar.Withheld()
+	return text, ok
+}
 
 // withhold returns e with every failure renamed or replaced, and whether it
 // changed any. A wrapper around a changed failure is rebuilt with its own
@@ -130,8 +144,13 @@ func nameFailure(root *schema.Node, tree any, u *mapstructure.DecodeError) error
 	// scalar where an Auth block belongs may be the credential.
 	named := n.Kind == schema.NodeBranch && len(p) > 0 && p[len(p)-1].Kind == keypath.SegField && schema.IsSensitiveName(p[len(p)-1].Name) &&
 		c.Owner.Tag.Get("sensitive") != "false"
+	sensitive := c.Sensitive() || named
+	mismatch, isMismatch := kindMismatch(cause)
 	switch {
-	case c.Sensitive() || named:
+	case sensitive && isMismatch:
+		err = fmt.Errorf("'%s' %s (the value is sensitive and not shown)", key, mismatch)
+		return err
+	case sensitive:
 		err = fmt.Errorf("'%s' cannot be decoded into %s (the value is sensitive and not shown)", key, gowalker.TypeText(n.Type))
 		return err
 	case schema.MayHoldSensitive(n.Type, map[reflect.Type]bool{}):

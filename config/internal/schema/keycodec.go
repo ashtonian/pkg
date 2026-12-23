@@ -249,6 +249,7 @@ func (c *KeyCodec) newDecoder() (*keyDecoder, error) {
 }
 
 // BuiltinDecodeHooks is the decode hooks every load runs, after a caller's:
+// a number or bool to one of another type when it fits (checkedScalar),
 // string → time.Duration, comma-separated string → slice, a struct to one of
 // another type through text (textBetween), TextUnmarshaler, string → url.URL
 // and time.Location (readStdText), text bound for a number or a bool by the
@@ -257,6 +258,7 @@ func (c *KeyCodec) newDecoder() (*keyDecoder, error) {
 func BuiltinDecodeHooks() []mapstructure.DecodeHookFunc {
 	hooks := []mapstructure.DecodeHookFunc{
 		mapstructure.DecodeHookFuncType(plainInput),
+		mapstructure.DecodeHookFuncValue(checkedScalar),
 		mapstructure.StringToTimeDurationHookFunc(),
 		mapstructure.DecodeHookFuncType(stringToSlice),
 		mapstructure.DecodeHookFuncType(stringToMap),

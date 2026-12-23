@@ -50,7 +50,7 @@ Every error `Load` returns wraps one category sentinel together with its cause, 
 | `option` | `ErrOption` |
 | `unknown` | Anything else: `reload.ErrInProgress`, `reload.ErrStopped`, `reload.ErrRunning`, an ended context, a `reload.NewFunc` loader's own error. Match those with `errors.Is`. |
 
-The package's own errors never quote a value meant for a sensitive field. A decode failure on one is reported by field and type; a validation failure on one omits the rule's operand (`eq=...`); a parse failure is reported by file and line, with the cause when it is a second YAML document or a suffix with no parser, and the parser's message — which can quote the file — kept only in `ParseError.Err`; and type names leave out struct tags, which can hold a default or an example. Errors your own providers, hooks and validators return pass through unchanged, so keep values out of them.
+The package's own errors never quote a value meant for a sensitive field. A decode failure on one is reported by field, type and at most the kind of value given (a number where a string belongs); a validation failure on one omits the rule's operand (`eq=...`); a parse failure is reported by file and line, with the cause when it is a second YAML document or a suffix with no parser, and the parser's message — which can quote the file — kept only in `ParseError.Err`; and type names leave out struct tags, which can hold a default or an example. Errors your own providers, hooks and validators return pass through unchanged, so keep values out of them.
 
 ## Checked inspection
 
