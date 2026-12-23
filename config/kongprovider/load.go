@@ -10,7 +10,9 @@ import (
 	"github.com/alecthomas/kong"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 // Load returns a Kong option that makes cfg, a config struct inside the CLI
@@ -58,8 +60,8 @@ func Load[T any](ctx context.Context, cfg *T, envPrefixes []string, opts func(*k
 }
 
 // LoadReloader is [Load] for a service that reloads. From the same sources,
-// it builds a config.Reloader[T] with reloadOpts, writes a copy of the
-// reloader's first snapshot into *cfg, and binds the *config.Reloader[T]
+// it builds a reload.Reloader[T] with reloadOpts, writes a copy of the
+// reloader's first snapshot into *cfg, and binds the *reload.Reloader[T]
 // for Run methods. It binds no *T: code reads r.Config() wherever it needs
 // the live value. *cfg is the startup config — what keys that wait for a
 // restart hold for the life of the process — and never changes after Parse.
@@ -67,7 +69,7 @@ func Load[T any](ctx context.Context, cfg *T, envPrefixes []string, opts func(*k
 // LoadReloader does not arm, run or stop the reloader; that stays with the
 // command:
 //
-//	func (c *ServeCmd) Run(r *config.Reloader[AppConfig]) error {
+//	func (c *ServeCmd) Run(r *reload.Reloader[AppConfig]) error {
 //	    if err := r.Arm(ctx); err != nil {
 //	        return err
 //	    }
@@ -83,7 +85,7 @@ func Load[T any](ctx context.Context, cfg *T, envPrefixes []string, opts func(*k
 // Reload. The typed flags are copied when the reloader is built, so every
 // reload keeps the startup command line: a flag pins its key for the life of
 // the process.
-func LoadReloader[T any](ctx context.Context, cfg *T, envPrefixes []string, opts func(*kong.Context) ([]config.Option, error), reloadOpts ...config.ReloadOption) kong.Option {
+func LoadReloader[T any](ctx context.Context, cfg *T, envPrefixes []string, opts func(*kong.Context) ([]config.Option, error), reloadOpts ...reload.Option) kong.Option {
 	b := newBinding(cfg, envPrefixes, loadReloader[T](reloadOpts))
 	b.opts = opts
 	option := wire(ctx, b)
@@ -107,12 +109,13 @@ func loadConfig[T any](cfg *T) loadFunc[T] {
 	return load
 }
 
-// loadReloader builds a config.Reloader[T], binds it for Run, and returns a
+// loadReloader builds a reload.Reloader[T], binds it for Run, and returns a
 // copy of its first snapshot.
-func loadReloader[T any](reloadOpts []config.ReloadOption) loadFunc[T] {
+func loadReloader[T any](reloadOpts []reload.Option) loadFunc[T] {
 	reloadOpts = slices.Clone(reloadOpts)
 	load := func(ctx context.Context, kctx *kong.Context, loadOpts []config.Option) (*T, error) {
-		r, err := config.NewReloader[T](ctx, loadOpts, reloadOpts...)
+		loader := config.NewLoader[T](loadOpts...)
+		r, err := reload.New(ctx, loader, reloadOpts...)
 		if err != nil {
 			return nil, err
 		}
@@ -206,9 +209,9 @@ type binder interface {
 	claim(kctx *kong.Context) (config.Option, error)
 	// prefixes are the environment prefixes the help names.
 	prefixes() []string
-	// printUsage prints the config's reference, as config.PrintUsage does,
+	// printUsage prints the config's reference, as inspect.PrintUsage does,
 	// with each key's flag in the CLI k built.
-	printUsage(k *kong.Kong, opts []config.PrintOption) error
+	printUsage(k *kong.Kong, opts []inspect.PrintOption) error
 }
 
 func (b *binding[T]) check() error {

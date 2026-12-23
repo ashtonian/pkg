@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 type fieldsInner struct {
@@ -108,7 +110,7 @@ func TestFields_RecursiveTypeTerminates(t *testing.T) {
 		t.Errorf("Fields = %v, want [name]", got)
 	}
 
-	path := writeYAML(t, "name: a\nnext:\n  name: b\n")
+	path := configtest.WriteYAML(t, "name: a\nnext:\n  name: b\n")
 	cfg, err := Load[fieldsNode](t.Context(), WithRequiredFile(path), WithSkipValidation())
 	if err != nil {
 		t.Fatalf("GetConfig: %v", err)

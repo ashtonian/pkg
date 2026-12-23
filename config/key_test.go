@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 func TestKey_CanonicalGrammar(t *testing.T) {
@@ -118,7 +120,7 @@ func TestKey_WithinMatchesCanonicalKeysBeneathAWildcard(t *testing.T) {
 		{`addresses["a"].port`, "addresses[*].port"},
 		{"pool[2].host", "pool[*].host"},
 	} {
-		canonical, err := CanonicalKey[editConfig](tc.key)
+		canonical, err := CanonicalKey[configtest.EditConfig](tc.key)
 		require.NoError(t, err)
 		k, err := ParseKey(canonical)
 		require.NoError(t, err)

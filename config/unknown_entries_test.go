@@ -50,7 +50,7 @@ func unknownReport(got *[]UnknownKey, err error) SourceOption {
 func TestUnknownEntries_ReportsTheSourcesUnknownKeys(t *testing.T) {
 	var reported []UnknownKey
 	entries := map[string]any{"prot": 8, "section": map[string]any{"host": "h", "hots": "x"}}
-	snap, err := LoadSnapshot[unknownEntriesConfig](t.Context(), WithBaseEntries(readEntries(entries), unknownReport(&reported, nil)))
+	snap, err := LoadSnapshot[unknownEntriesConfig](t.Context(), WithBaseEntries(configtest.ReadEntries(entries), unknownReport(&reported, nil)))
 	require.NoError(t, err)
 	assert.Equal(t, unknownSection{Host: "h"}, snap.Config.Section)
 	want := []UnknownKey{{Key: "prot", Suggestion: "port"}, {Key: "section.hots", Suggestion: "section.host"}}
@@ -66,7 +66,7 @@ func TestUnknownEntries_ReportsTheSourcesUnknownKeys(t *testing.T) {
 	assert.Equal(t, want, unknown.Keys)
 
 	reported = nil
-	_, err = Load[unknownEntriesConfig](t.Context(), WithBaseEntries(readEntries(entries), WithUnknownEntries(nil)))
+	_, err = Load[unknownEntriesConfig](t.Context(), WithBaseEntries(configtest.ReadEntries(entries), WithUnknownEntries(nil)))
 	require.NoError(t, err, "a nil report accepts them silently")
 }
 
@@ -75,7 +75,7 @@ func TestUnknownEntries_ReportsTheSourcesUnknownKeys(t *testing.T) {
 // self-decoding value reads itself, which reach it untouched.
 func TestUnknownEntries_ReportsOnlyWhatDecodingLeavesUnused(t *testing.T) {
 	var reported []UnknownKey
-	got, err := Load[unknownEntriesConfig](t.Context(), WithBaseEntries(readEntries(map[string]any{
+	got, err := Load[unknownEntriesConfig](t.Context(), WithBaseEntries(configtest.ReadEntries(map[string]any{
 		"extra.anything": 1,
 		"open.future":    2,
 		"item":           map[string]any{"raw": 42},
@@ -91,7 +91,7 @@ func TestUnknownEntries_ReportsOnlyWhatDecodingLeavesUnused(t *testing.T) {
 func TestUnknownEntries_ReportErrorFailsTheLoad(t *testing.T) {
 	stale := errors.New("stale rows")
 	var reported []UnknownKey
-	_, err := Load[unknownEntriesConfig](t.Context(), WithBaseEntries(readEntries(map[string]any{"prot": 8}), unknownReport(&reported, stale)))
+	_, err := Load[unknownEntriesConfig](t.Context(), WithBaseEntries(configtest.ReadEntries(map[string]any{"prot": 8}), unknownReport(&reported, stale)))
 	require.ErrorIs(t, err, ErrValidation)
 	require.ErrorIs(t, err, stale)
 	assert.Equal(t, []UnknownKey{{Key: "prot", Suggestion: "port"}}, reported)
@@ -105,16 +105,16 @@ func TestUnknownEntries_ReportErrorFailsTheLoad(t *testing.T) {
 func TestUnknownEntries_AKeyIsClaimedOnlyWhenEverySetterClaims(t *testing.T) {
 	var lower, higher []UnknownKey
 	_, err := Load[unknownEntriesConfig](t.Context(),
-		WithBaseProvider(mapSource{"prot": 1, "legacy": map[string]any{"a": 1}}, nil, unknownReport(&lower, nil)),
-		WithOverrideEntries(readEntries(map[string]any{"prot": 2, "legacy": map[string]any{"b": 1}}), unknownReport(&higher, nil)))
+		WithBaseProvider(configtest.MapSource{"prot": 1, "legacy": map[string]any{"a": 1}}, nil, unknownReport(&lower, nil)),
+		WithOverrideEntries(configtest.ReadEntries(map[string]any{"prot": 2, "legacy": map[string]any{"b": 1}}), unknownReport(&higher, nil)))
 	require.NoError(t, err)
 	assert.Nil(t, lower)
 	assert.Equal(t, []UnknownKey{{Key: "legacy"}, {Key: "prot", Suggestion: "port"}}, higher)
 
 	lower, higher = nil, nil
 	_, err = Load[unknownEntriesConfig](t.Context(),
-		WithBaseProvider(mapSource{"legacy": map[string]any{"a": 1}}, nil, unknownReport(&lower, nil)),
-		WithOverrideProvider(mapSource{"legacy": map[string]any{"b": 1}}, nil, unknownReport(&higher, nil)))
+		WithBaseProvider(configtest.MapSource{"legacy": map[string]any{"a": 1}}, nil, unknownReport(&lower, nil)),
+		WithOverrideProvider(configtest.MapSource{"legacy": map[string]any{"b": 1}}, nil, unknownReport(&higher, nil)))
 	require.NoError(t, err)
 	assert.Nil(t, lower)
 	assert.Equal(t, []UnknownKey{{Key: "legacy"}}, higher)
@@ -122,31 +122,31 @@ func TestUnknownEntries_AKeyIsClaimedOnlyWhenEverySetterClaims(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "port: 5\nbogus: 1\n")
 	var reported []UnknownKey
-	claiming := func(data mapSource) Option {
+	claiming := func(data configtest.MapSource) Option {
 		claiming := WithOverrideProvider(data, nil, unknownReport(&reported, nil))
 		return claiming
 	}
 	for name, opts := range map[string][]Option{
-		"a lower file sets it": {WithFile(file), claiming(mapSource{"bogus": 2})},
+		"a lower file sets it": {WithFile(file), claiming(configtest.MapSource{"bogus": 2})},
 		"a lower source sets it": {
-			WithBaseProvider(mapSource{"prot": 1}, nil),
-			claiming(mapSource{"prot": 2}),
+			WithBaseProvider(configtest.MapSource{"prot": 1}, nil),
+			claiming(configtest.MapSource{"prot": 2}),
 		},
 		"a higher source sets it": {
-			WithBaseProvider(mapSource{"prot": 1}, nil, unknownReport(&reported, nil)),
-			WithOverrideProvider(mapSource{"prot": 2}, nil),
+			WithBaseProvider(configtest.MapSource{"prot": 1}, nil, unknownReport(&reported, nil)),
+			WithOverrideProvider(configtest.MapSource{"prot": 2}, nil),
 		},
 		"a higher source sets a key of the section": {
-			WithBaseProvider(mapSource{"legacy": map[string]any{"a": 1}}, nil, unknownReport(&reported, nil)),
-			WithOverrideProvider(mapSource{"legacy": map[string]any{"b": 1}}, nil),
+			WithBaseProvider(configtest.MapSource{"legacy": map[string]any{"a": 1}}, nil, unknownReport(&reported, nil)),
+			WithOverrideProvider(configtest.MapSource{"legacy": map[string]any{"b": 1}}, nil),
 		},
 		"a lower source sets a key of the section": {
-			WithBaseProvider(mapSource{"legacy": map[string]any{"b": 1}}, nil),
-			claiming(mapSource{"legacy": map[string]any{"a": 1}}),
+			WithBaseProvider(configtest.MapSource{"legacy": map[string]any{"b": 1}}, nil),
+			claiming(configtest.MapSource{"legacy": map[string]any{"a": 1}}),
 		},
 		"a default sets a key of the section": {
 			WithDefaults(map[string]any{"legacy.b": 1}),
-			claiming(mapSource{"legacy": map[string]any{"a": 1}}),
+			claiming(configtest.MapSource{"legacy": map[string]any{"a": 1}}),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -163,7 +163,7 @@ func TestUnknownEntries_AKeyIsClaimedOnlyWhenEverySetterClaims(t *testing.T) {
 	reported = nil
 	var loadWide []UnknownKey
 	_, err = Load[unknownEntriesConfig](t.Context(),
-		WithBaseEntries(readEntries(map[string]any{"bogus": 1})), claiming(mapSource{"bogus": 2}),
+		WithBaseEntries(configtest.ReadEntries(map[string]any{"bogus": 1})), claiming(configtest.MapSource{"bogus": 2}),
 		WithUnknownKeys(func(_ context.Context, u *UnknownKeysError) error { loadWide = u.Keys; return nil }))
 	require.NoError(t, err)
 	assert.Nil(t, reported)
@@ -178,7 +178,7 @@ func TestUnknownEntries_WithInvalidEntriesReportsWithheldKeysToTheSource(t *test
 	var rejected []KeyError
 	loadWide := false
 	_, err := Load[unknownEntriesConfig](t.Context(),
-		WithOverrideProvider(mapSource{
+		WithOverrideProvider(configtest.MapSource{
 			"items":   []any{map[string]any{"port": "bad", "future": true}},
 			"section": map[string]any{"host": "h", "hots": "x"},
 		}, nil, unknownReport(&reported, nil), WithInvalidEntries(func(_ context.Context, entries []KeyError) error {

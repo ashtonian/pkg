@@ -36,29 +36,60 @@
 //
 // A reload runs the whole pipeline and swaps only on success, returning a
 // [Result]: the [Snapshot] it published, the keys that changed, and the edits
-// a higher-precedence source kept from taking effect. A key meant to change
-// live must be set only by sources that change. A failed reload keeps the
-// previous config; [WithOnError] and the reloader's Stats report it.
-//
-// [WithApplier] registers code that pushes a published config into the running
-// process, by key prefix. Each applier is called with the changes it owns,
-// measured from what it last acknowledged, and is offered them again after a
-// failure. What no applier applies is listed as waiting for a restart.
+// a higher-precedence source kept from taking effect — a file's key that a
+// leftover environment variable or a typed flag also sets — each also logged as
+// a warning. A key meant to change live must be set only by sources that
+// change. A failed reload keeps the previous config; [WithOnError] and
+// [Reloader.Stats] report it. A reload that [Reloader.Run] starts also logs its
+// outcome, and [Reloader.Reload] returns it to its caller instead.
+// [Reloader.Snapshot] returns the config, its generation and the stats from one
+// moment, and encodes to JSON for a status endpoint.
 //
 // Reloads are serialized: an automatic trigger waits for one in flight and then
 // reads the sources again, while a manual Reload returns [ErrInProgress]. For a
-// source the reloader cannot watch, call its SourceChanged. [NewFunc] gives a
-// caller's own loader the same lifecycle.
+// source the reloader cannot watch, call [Reloader.SourceChanged]. [NewFunc]
+// gives a caller's own loader the same lifecycle.
 //
 // Published configs are shared by every reader and must be treated as
 // immutable.
+//
+// # Appliers
+//
+// [WithApplier] registers code that pushes a published config into the running
+// process — a log level, a pool's limits — by key prefix. Each applier is
+// called with the changes it owns, measured from what it last acknowledged, and
+// is offered them again after a failure. What no applier applies is listed as
+// waiting for a restart.
+//
+// [WithTags] routes changes by the reload struct tags: a restart key is
+// withheld from appliers and listed as pending, even beneath a broad prefix.
+// [WithTagChecks] also checks, before loading, that every live key has an
+// applier. A type with no reload tag keeps prefix routing.
+//
+// # Errors
+//
+// A reload's error wraps [ErrFailed] and, beneath it, the config category of
+// what failed. A config that is live but that an applier did not apply is
+// [ErrApply]. A NewFunc loader's own error is wrapped as it was returned, and
+// [ErrInProgress], [ErrStopped] and [ErrRunning] stand alone. An option that
+// cannot be honoured fails construction with [config.ErrOption].
 //
 // # File watch limits
 //
 // [WithFileWatch] detects direct writes, rename-based saves, symlink swaps of
 // the file or of any directory on its path, and directories removed, recreated
 // or replaced further up, including Kubernetes ConfigMap and Secret volume
-// updates. It cannot detect sources that are not files: use [WithPollInterval]
-// or SourceChanged. A ConfigMap mounted by subPath never updates inside the
-// container at all; mount the volume without it.
+// updates. Paths resolve as the kernel resolves them, and a periodic recheck
+// finds what sends no event: an ancestor directory renamed away and recreated,
+// or, on macOS and BSD, a relink whose only trace is a temporary name renamed
+// over the link. It cannot detect sources that are not files, such as
+// environment variables and providers: use [WithPollInterval] or SourceChanged.
+// A ConfigMap mounted by subPath never updates inside the container at all;
+// mount the volume without it.
+//
+// # Dependencies
+//
+// It loads through a [config.Loader] and reads configs with the packages under
+// config/internal that compare, address and watch them. config and
+// config/inspect do not import it.
 package reload

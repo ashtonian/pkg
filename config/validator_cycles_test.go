@@ -8,6 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// selfPointer points at itself: its chain of pointers ends nowhere.
+type selfPointer *selfPointer
+
 type cycNode struct {
 	Name     string              `koanf:"name"`
 	Next     *cycNode            `koanf:"next"`

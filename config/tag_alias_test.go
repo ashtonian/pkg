@@ -1,4 +1,4 @@
-package config
+package config_test
 
 import (
 	"bytes"
@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
@@ -28,8 +30,8 @@ func TestAlias_ReadsFormerKeysAndWarns(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "database:\n  Max_Connections: 50\nitems:\n  - listen: 80\n")
 	var logs bytes.Buffer
-	got, err := Load[aliasCfg](t.Context(), WithFile(file), WithSkipValidation(),
-		WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))))
+	got, err := config.Load[aliasCfg](t.Context(), config.WithFile(file), config.WithSkipValidation(),
+		config.WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))))
 	require.NoError(t, err)
 	assert.Equal(t, 50, got.DB.MaxConns)
 	require.Len(t, got.Items, 1)
@@ -47,14 +49,14 @@ func TestAlias_PrecedenceAndConflicts(t *testing.T) {
 	old, current := filepath.Join(dir, "old.yaml"), filepath.Join(dir, "new.yaml")
 	configtest.WriteFile(t, old, "db:\n  maxconns: 10\n")
 	configtest.WriteFile(t, current, "db:\n  max_conns: 20\n")
-	got, err := Load[aliasCfg](t.Context(), WithFiles(old, current), WithSkipValidation())
+	got, err := config.Load[aliasCfg](t.Context(), config.WithFiles(old, current), config.WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, 20, got.DB.MaxConns)
 
 	both := filepath.Join(dir, "both.yaml")
 	configtest.WriteFile(t, both, "db:\n  maxconns: 10\n  max_conns: 20\n")
-	_, err = Load[aliasCfg](t.Context(), WithFile(both), WithSkipValidation())
-	require.ErrorIs(t, err, ErrValidation)
+	_, err = config.Load[aliasCfg](t.Context(), config.WithFile(both), config.WithSkipValidation())
+	require.ErrorIs(t, err, config.ErrValidation)
 	assert.Contains(t, err.Error(), "keys spelled two ways set one key: db.max_conns")
 }
 
@@ -65,17 +67,17 @@ func TestAlias_Refused(t *testing.T) {
 		A int `koanf:"a" alias:"b"`
 		B int `koanf:"b"`
 	}
-	_, err := Load[collides](t.Context())
-	require.ErrorIs(t, err, ErrSchema)
-	assert.Contains(t, err.Error(), `field B of config.collides uses the name "b", which is an alias of field A`)
+	_, err := config.Load[collides](t.Context())
+	require.ErrorIs(t, err, config.ErrSchema)
+	assert.Contains(t, err.Error(), `field B of config_test.collides uses the name "b", which is an alias of field A`)
 
 	type shared struct {
 		A int `koanf:"a" alias:"old"`
 		B int `koanf:"b" alias:"old"`
 	}
-	_, err = Load[shared](t.Context())
-	require.ErrorIs(t, err, ErrSchema)
-	assert.Contains(t, err.Error(), `fields A and B of config.shared both have the alias "old"`)
+	_, err = config.Load[shared](t.Context())
+	require.ErrorIs(t, err, config.ErrSchema)
+	assert.Contains(t, err.Error(), `fields A and B of config_test.shared both have the alias "old"`)
 
 	type Inner struct {
 		X int `koanf:"x"`
@@ -83,22 +85,22 @@ func TestAlias_Refused(t *testing.T) {
 	type squashed struct {
 		Inner `koanf:",squash" alias:"old"`
 	}
-	_, err = Load[squashed](t.Context())
-	require.ErrorIs(t, err, ErrSchema)
+	_, err = config.Load[squashed](t.Context())
+	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), "is squashed")
 
 	type bad struct {
 		A int `koanf:"a" alias:"x.y"`
 	}
-	_, err = Load[bad](t.Context())
-	require.ErrorIs(t, err, ErrSchema)
+	_, err = config.Load[bad](t.Context())
+	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), `alias "x.y"`)
 }
 
 // The JSON Schema accepts an alias, marked deprecated, so an editor does not
 // reject a file the loader reads.
 func TestAlias_JSONSchemaListsDeprecatedNames(t *testing.T) {
-	raw, err := JSONSchema[aliasCfg]()
+	raw, err := inspect.JSONSchema[aliasCfg]()
 	require.NoError(t, err)
 	var doc struct {
 		Properties map[string]struct {

@@ -8,8 +8,8 @@ go 1.27.0
 
 require (
 	github.com/alecthomas/kong v1.17.0
-	github.com/ashtonian/pkg/config v0.15.0
-	github.com/ashtonian/pkg/config/kongprovider v0.7.0
+	github.com/ashtonian/pkg/config v0.17.0
+	github.com/ashtonian/pkg/config/kongprovider v0.8.0
 	github.com/aws/aws-sdk-go-v2 v1.51.0
 	github.com/aws/aws-sdk-go-v2/config v1.34.1
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.1

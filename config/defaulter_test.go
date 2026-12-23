@@ -1,29 +1,28 @@
-package config
+package config_test
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"net/netip"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"testing"
 	"time"
 
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
-// The issue's examples: a shared section each program sets differently,
-// and one type at several paths with different defaults.
+// A shared section each program sets differently, and one type at several
+// paths with different defaults.
 
 type queueSection struct {
 	Channel string        `koanf:"channel" default:"default"`
@@ -88,7 +87,7 @@ func (w *workerConfig) SetDefaults() {
 }
 
 func TestSetDefaults_LayerAboveTags(t *testing.T) {
-	cfg, err := Load[workerConfig](t.Context())
+	cfg, err := config.Load[workerConfig](t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, queueSection{Channel: "worker", Topic: "events", Timeout: 30 * time.Second}, cfg.Queue,
 		"the enclosing struct's SetDefaults overrides the section's; the tag stays where neither sets")
@@ -105,10 +104,10 @@ func TestSetDefaults_LayerAboveTags(t *testing.T) {
 func TestSetDefaults_Precedence(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "queue:\n  topic: from-file\nlabels:\n  owner: ops\ntls: null\n")
-	cfg, err := Load[workerConfig](t.Context(),
-		WithDefaults(map[string]any{"queue.channel": "programmatic"}),
-		WithFile(file),
-		WithEnvPrefix("APP"), WithEnviron(func() []string {
+	cfg, err := config.Load[workerConfig](t.Context(),
+		config.WithDefaults(map[string]any{"queue.channel": "programmatic"}),
+		config.WithFile(file),
+		config.WithEnvPrefix("APP"), config.WithEnviron(func() []string {
 			values := []string{"APP_BROKERS_PRIMARY_HOST=tcp://env:1883"}
 			return values
 		}),
@@ -126,7 +125,7 @@ func TestSetDefaults_Precedence(t *testing.T) {
 func TestSetDefaults_Elements(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "routes:\n  a: {timeout: 1s}\n  b: {}\n  c: {retries: 0}\nsteps:\n  - {}\n  - {retries: 7}\n")
-	snap, err := LoadSnapshot[workerConfig](t.Context(), WithFile(file))
+	snap, err := config.LoadSnapshot[workerConfig](t.Context(), config.WithFile(file))
 	require.NoError(t, err)
 	cfg := snap.Config
 	assert.Equal(t, map[string]codeRoute{
@@ -136,27 +135,27 @@ func TestSetDefaults_Elements(t *testing.T) {
 	}, cfg.Routes)
 	assert.Equal(t, []codeRoute{{Timeout: 5 * time.Second, Retries: 3, Mode: "code"}, {Timeout: 5 * time.Second, Retries: 7, Mode: "code"}}, cfg.Steps)
 
-	kind := func(key string) SourceKind {
+	kind := func(key string) config.SourceKind {
 		kind := snap.Provenance[key].Input.Kind
 		return kind
 	}
-	assert.Equal(t, SourceCodeDefaults, kind(`routes["b"].retries`))
-	assert.Equal(t, SourceTag, kind(`routes["b"].timeout`))
-	assert.Equal(t, SourceCodeDefaults, kind(`routes["b"].mode`), "an element's SetDefaults outranks its tag")
-	assert.Equal(t, SourceFile, kind(`routes["c"].retries`))
-	assert.Equal(t, SourceCodeDefaults, kind("queue.channel"))
-	assert.Equal(t, SourceCodeDefaults, kind("queue.topic"))
-	assert.Equal(t, SourceTag, kind("queue.timeout"))
-	assert.Equal(t, SourceTag, kind("brokers.secondary.user"))
+	assert.Equal(t, config.SourceCodeDefaults, kind(`routes["b"].retries`))
+	assert.Equal(t, config.SourceTag, kind(`routes["b"].timeout`))
+	assert.Equal(t, config.SourceCodeDefaults, kind(`routes["b"].mode`), "an element's SetDefaults outranks its tag")
+	assert.Equal(t, config.SourceFile, kind(`routes["c"].retries`))
+	assert.Equal(t, config.SourceCodeDefaults, kind("queue.channel"))
+	assert.Equal(t, config.SourceCodeDefaults, kind("queue.topic"))
+	assert.Equal(t, config.SourceTag, kind("queue.timeout"))
+	assert.Equal(t, config.SourceTag, kind("brokers.secondary.user"))
 }
 
 // Usage, the JSON Schema and the starter file show the effective defaults;
 // one SetDefaults sets on a sensitive field stays withheld from all of them.
 // The starter file loads as no source at all.
 func TestSetDefaults_Metadata(t *testing.T) {
-	rows, err := Usage[workerConfig]("APP")
+	rows, err := inspect.Usage[workerConfig]("APP")
 	require.NoError(t, err)
-	byKey := map[string]UsageEntry{}
+	byKey := map[string]inspect.UsageEntry{}
 	for _, r := range rows {
 		byKey[r.Key] = r
 	}
@@ -172,53 +171,36 @@ func TestSetDefaults_Metadata(t *testing.T) {
 	assert.Empty(t, byKey["password"].Default)
 
 	doc := jsonSchemaOf[workerConfig](t)
-	assert.Equal(t, "worker", prop(t, prop(t, doc, "queue"), "channel")["default"])
-	assert.NotContains(t, prop(t, doc, "password"), "default")
+	assert.Equal(t, "worker", configtest.SchemaProperty(t, configtest.SchemaProperty(t, doc, "queue"), "channel")["default"])
+	assert.NotContains(t, configtest.SchemaProperty(t, doc, "password"), "default")
 
 	var buf bytes.Buffer
-	require.NoError(t, PrintTemplate[workerConfig]("APP", WithFormat(FormatJSON), WithWriter(&buf)))
+	require.NoError(t, inspect.PrintTemplate[workerConfig]("APP", inspect.WithFormat(inspect.FormatJSON), inspect.WithWriter(&buf)))
 	assert.NotContains(t, buf.String(), "FAKE_CODE_SECRET")
 	var tree map[string]any
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &tree))
-	fromTemplate, err := Decode[workerConfig](t.Context(), tree)
+	fromTemplate, err := config.Decode[workerConfig](t.Context(), tree)
 	require.NoError(t, err)
-	want, err := Load[workerConfig](t.Context())
+	want, err := config.Load[workerConfig](t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, want, fromTemplate)
 
 	var yaml bytes.Buffer
-	require.NoError(t, PrintTemplate[workerConfig]("APP", WithWriter(&yaml)))
+	require.NoError(t, inspect.PrintTemplate[workerConfig]("APP", inspect.WithWriter(&yaml)))
 	assert.Contains(t, yaml.String(), "channel: worker")
 	assert.NotContains(t, yaml.String(), "FAKE_CODE_SECRET")
 }
 
 // CheckKey and DecodeKey judge a stored entry against the same defaults.
 func TestSetDefaults_KeyChecks(t *testing.T) {
-	cfg, err := DecodeKey[workerConfig](t.Context(), "queue.topic", "jobs")
+	cfg, err := config.DecodeKey[workerConfig](t.Context(), "queue.topic", "jobs")
 	require.NoError(t, err)
 	assert.Equal(t, "worker", cfg.Queue.Channel)
 	assert.Equal(t, "jobs", cfg.Queue.Topic)
-	assert.NoError(t, CheckKey[workerConfig](t.Context(), `routes["x"].timeout`, "2s"))
-	cfg, err = DecodeKey[workerConfig](t.Context(), `routes["x"].timeout`, "2s")
+	require.NoError(t, config.CheckKey[workerConfig](t.Context(), `routes["x"].timeout`, "2s"))
+	cfg, err = config.DecodeKey[workerConfig](t.Context(), `routes["x"].timeout`, "2s")
 	require.NoError(t, err)
 	assert.Equal(t, codeRoute{Timeout: 2 * time.Second, Retries: 3, Mode: "code"}, cfg.Routes["x"])
-}
-
-// A reload keeps the code defaults; they are beneath every source, so a
-// file that sets one shadows nothing.
-func TestSetDefaults_Reload(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "config.yaml")
-	configtest.WriteFile(t, file, "queue:\n  channel: from-file\n")
-	r, err := NewReloader[workerConfig](t.Context(), []Option{WithFile(file)})
-	require.NoError(t, err)
-	assert.Empty(t, r.Snapshot().Shadowed)
-	configtest.WriteFile(t, file, "queue:\n  topic: edited\n")
-	res, err := r.Reload(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, "worker", r.Config().Queue.Channel, "the file's key gone, the code default returns")
-	assert.Equal(t, "edited", r.Config().Queue.Topic)
-	assert.Empty(t, res.Shadowed)
-	assert.Equal(t, []string{"queue.channel", "queue.topic"}, changedKeys(res.Changes))
 }
 
 // A tag that only a load's decode hook can decode still reaches
@@ -240,7 +222,7 @@ func TestSetDefaults_DecodesTagsWithTheLoadsHooks(t *testing.T) {
 		}
 		return data, nil
 	})
-	cfg, err := Load[hookedConfig](t.Context(), WithDecodeHook(hook))
+	cfg, err := config.Load[hookedConfig](t.Context(), config.WithDecodeHook(hook))
 	require.NoError(t, err)
 	assert.Equal(t, hookedConfig{Level: 10, Name: "hooked"}, *cfg)
 }
@@ -259,12 +241,12 @@ type promotes struct {
 	Name          string `koanf:"name"`
 }
 
-type overrides struct {
+type overridesSection struct {
 	commonSection `koanf:",squash"`
 }
 
 // SetDefaults shadows the promoted one, so it calls it, as Go requires.
-func (o *overrides) SetDefaults() {
+func (o *overridesSection) SetDefaults() {
 	o.commonSection.SetDefaults()
 	o.Zone = "b"
 }
@@ -285,89 +267,36 @@ type valueReceiver struct {
 }
 
 //lint:ignore SA4005 a value receiver is the mistake under test
-func (v valueReceiver) SetDefaults() { v.Port = 80 }
+func (v valueReceiver) SetDefaults() { v.Port = 80 } //nolint:staticcheck // as the line above
 
 type holdsValueReceiver struct {
 	Inner valueReceiver `koanf:"inner"`
 }
 
 func TestSetDefaults_Embedding(t *testing.T) {
-	p, err := Load[promotes](t.Context())
+	p, err := config.Load[promotes](t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, commonSection{Region: "us-east-1", Zone: "a"}, p.commonSection, "a promoted SetDefaults runs once")
-	o, err := Load[overrides](t.Context())
+	o, err := config.Load[overridesSection](t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, commonSection{Region: "us-east-1", Zone: "b"}, o.commonSection)
 
-	_, err = Load[collides](t.Context())
-	require.ErrorIs(t, err, ErrSchema)
+	_, err = config.Load[collides](t.Context())
+	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), "collide")
 	for _, load := range []func() error{
-		func() error { _, err := Load[valueReceiver](t.Context()); return err },
-		func() error { _, err := Load[holdsValueReceiver](t.Context()); return err },
-		func() error { _, err := Usage[holdsValueReceiver](); return err },
+		func() error { _, err := config.Load[valueReceiver](t.Context()); return err },
+		func() error { _, err := config.Load[holdsValueReceiver](t.Context()); return err },
+		func() error { _, err := inspect.Usage[holdsValueReceiver](); return err },
 		func() error {
-			printTemplateErr := PrintTemplate[holdsValueReceiver]("", WithWriter(&bytes.Buffer{}))
+			printTemplateErr := inspect.PrintTemplate[holdsValueReceiver]("", inspect.WithWriter(&bytes.Buffer{}))
 			return printTemplateErr
 		},
 	} {
 		err := load()
-		require.ErrorIs(t, err, ErrSchema)
+		require.ErrorIs(t, err, config.ErrSchema)
 		assert.Contains(t, err.Error(), "value receiver")
 	}
-}
-
-// SetDefaults can turn a tagged section off and set a whole section or a
-// list; the elements of a list it sets take their element defaults.
-type defaultsBlock struct {
-	Count int    `koanf:"count" default:"2"`
-	Label string `koanf:"label"`
-}
-
-type defaultsBranches struct {
-	Off     *defaultsBlock  `koanf:"off"`
-	On      defaultsBlock   `koanf:"on"`
-	Entries []defaultsBlock `koanf:"entries"`
-}
-
-func (d *defaultsBranches) SetDefaults() {
-	d.Off = nil
-	d.On = defaultsBlock{Count: 9, Label: "declared"}
-	d.Entries = []defaultsBlock{{Label: "first"}}
-}
-
-func TestSetDefaults_NullStructsAndLists(t *testing.T) {
-	want, err := Load[defaultsBranches](t.Context())
-	require.NoError(t, err)
-	assert.Nil(t, want.Off)
-	assert.Equal(t, defaultsBlock{Count: 9, Label: "declared"}, want.On)
-	assert.Equal(t, []defaultsBlock{{Count: 2, Label: "first"}}, want.Entries)
-
-	rows, err := Usage[defaultsBranches]("")
-	require.NoError(t, err)
-	byKey := map[string]UsageEntry{}
-	for _, r := range rows {
-		byKey[r.Key] = r
-	}
-	assert.False(t, byKey["off.count"].hasDefault, "the section SetDefaults turned off has no defaults")
-	assert.Equal(t, "declared", byKey["on.label"].Default)
-	assert.JSONEq(t, `[{"count":2,"label":"first"}]`, byKey["entries"].Default)
-
-	var buf bytes.Buffer
-	require.NoError(t, PrintTemplate[defaultsBranches]("", WithWriter(&buf), WithFormat(FormatJSON)))
-	var tree map[string]any
-	require.NoError(t, json.Unmarshal(buf.Bytes(), &tree))
-	got, err := Decode[defaultsBranches](t.Context(), tree)
-	require.NoError(t, err)
-	assert.Equal(t, want, got)
-	doc := jsonSchemaOf[defaultsBranches](t)
-	assert.Contains(t, prop(t, doc, "off"), "default")
-	assert.Equal(t, "declared", prop(t, prop(t, doc, "on"), "label")["default"])
-
-	got, err = Load[defaultsBranches](t.Context(),
-		WithBaseProvider(confmap.Provider(map[string]any{"on.count": 1}, "."), nil))
-	require.NoError(t, err)
-	assert.Equal(t, defaultsBlock{Count: 1, Label: "declared"}, got.On)
 }
 
 // A named non-struct type can set its own default, at every path it
@@ -382,7 +311,7 @@ type withPorts struct {
 }
 
 func TestSetDefaults_NamedFieldTypes(t *testing.T) {
-	cfg, err := Load[withPorts](t.Context())
+	cfg, err := config.Load[withPorts](t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, portNumber(8080), cfg.HTTP)
 	require.NotNil(t, cfg.Admin)
@@ -408,7 +337,7 @@ type serverConfig struct {
 func (s *serverConfig) SetDefaults() { s.Listener.TLS.Cert = "/etc/server.pem" }
 
 func TestSetDefaults_EnclosingSetsAnAllocatedSection(t *testing.T) {
-	cfg, err := Load[serverConfig](t.Context())
+	cfg, err := config.Load[serverConfig](t.Context())
 	require.NoError(t, err)
 	require.NotNil(t, cfg.Listener.TLS)
 	assert.Equal(t, "/etc/server.pem", cfg.Listener.TLS.Cert)
@@ -440,7 +369,7 @@ type textDefaults struct {
 }
 
 // testZone is a named zone a text round trip would lose the name of.
-var testZone = time.FixedZone("TEST", 3600)
+var testZone = time.FixedZone("TEST", 3600) //nolint:gochecknoglobals // immutable
 
 func (d *textDefaults) SetDefaults() {
 	d.Prefix = netip.MustParsePrefix("10.0.0.0/8")
@@ -467,35 +396,17 @@ func TestSetDefaults_ValuesWithUnexportedState(t *testing.T) {
 	}
 	want.SetDefaults()
 
-	got, err := Load[textDefaults](t.Context())
+	got, err := config.Load[textDefaults](t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, want, *got)
 
-	rows, err := Usage[textDefaults]("")
+	rows, err := inspect.Usage[textDefaults]("")
 	require.NoError(t, err)
 	for _, r := range rows {
 		if r.Key == "prefixes" {
 			assert.Equal(t, `["10.0.0.0/8","192.168.0.0/16"]`, r.Default)
 		}
 	}
-}
-
-// failingText marshals to text only when n is not negative.
-type failingText struct{ n int }
-
-func (f failingText) MarshalText() ([]byte, error) {
-	if f.n < 0 {
-		err := errors.New("negative")
-		return nil, err
-	}
-	text := []byte(strconv.Itoa(f.n))
-	return text, nil
-}
-
-func (f *failingText) UnmarshalText(b []byte) error {
-	n, err := strconv.Atoi(string(b))
-	f.n = n
-	return err
 }
 
 type dynamicDefaults struct {
@@ -512,8 +423,8 @@ func (d *dynamicDefaults) SetDefaults() {
 // a map keyed by any is keyed by its keys' text, as a source's is, so a
 // higher source sets one key of it.
 func TestSetDefaults_InterfaceFields(t *testing.T) {
-	got, err := Load[dynamicDefaults](t.Context(),
-		WithBaseProvider(mapSource{"options": map[string]any{"retries": 3}}, nil))
+	got, err := config.Load[dynamicDefaults](t.Context(),
+		config.WithBaseProvider(configtest.MapSource{"options": map[string]any{"retries": 3}}, nil))
 	require.NoError(t, err)
 	assert.Equal(t, dynamicDefaults{
 		Any:     netip.MustParseAddr("10.0.0.9"),
@@ -554,16 +465,25 @@ func (c *selfDecodingMapCfg) SetDefaults() { c.Labels = selfDecodingMap{"a": "1"
 func TestSetDefaults_SelfDecodingMapIsOneValue(t *testing.T) {
 	var got *selfDecodingMapCfg
 	var err error
-	require.NotPanics(t, func() { got, err = Load[selfDecodingMapCfg](t.Context()) })
+	require.NotPanics(t, func() { got, err = config.Load[selfDecodingMapCfg](t.Context()) })
 	require.NoError(t, err)
 	assert.Equal(t, selfDecodingMap{"a": "1"}, got.Labels)
 
-	above, err := NewMapProvider(func(context.Context) (map[string]any, error) {
+	above, err := config.NewMapProvider(func(context.Context) (map[string]any, error) {
 		entries := map[string]any{"labels": map[string]any{"b": "2"}}
 		return entries, nil
 	}, "")
 	require.NoError(t, err)
-	got, err = Load[selfDecodingMapCfg](t.Context(), WithBaseProvider(above, nil))
+	got, err = config.Load[selfDecodingMapCfg](t.Context(), config.WithBaseProvider(above, nil))
 	require.NoError(t, err)
 	assert.Equal(t, selfDecodingMap{"b": "2"}, got.Labels)
+}
+
+func jsonSchemaOf[T any](t *testing.T) map[string]any {
+	t.Helper()
+	raw, err := inspect.JSONSchema[T]()
+	require.NoError(t, err)
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	return doc
 }

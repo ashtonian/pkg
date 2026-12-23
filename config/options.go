@@ -20,7 +20,7 @@ import (
 	"github.com/ashtonian/pkg/gowalker"
 )
 
-// Option configures [Load] and the pipeline a [Reloader] re-runs.
+// Option configures [Load] and the pipeline a [Loader] runs again.
 type Option func(*options)
 
 // SecretPopulator fills `secret`-tagged fields on the target struct, a
@@ -56,7 +56,7 @@ type options struct {
 	skipValid      bool
 	validator      Validator
 	logger         *slog.Logger
-	provenance     bool // record origins: LoadSnapshot, or a reloader WithProvenance
+	provenance     bool // record origins: LoadSnapshot, or WithProvenance
 	// inputDigests is a Loader's HMAC key: the load records every source's
 	// inputs, digested, for the next load to compare with.
 	inputDigests []byte
@@ -179,7 +179,7 @@ func (o *options) filePaths() []string {
 // file parser rejects fails it with [ErrFileParse]. Files merge in the order
 // added, a later file winning on a shared key.
 //
-// Under a [Reloader], a file that loaded once is required from then on: a
+// Under a reloader, a file that loaded once is required from then on: a
 // reload that finds it gone fails and keeps the previous config rather than
 // quietly reverting its keys to lower-precedence values.
 func WithFile(path string) Option {
@@ -192,7 +192,7 @@ func WithFile(path string) Option {
 // WithFiles adds several optional config files, merged in order. Each
 // follows the [WithFile] rules. The paths are copied when WithFiles is
 // called, so reusing the caller's slice changes neither what a load reads
-// nor what a [Reloader] built from the option reads and watches.
+// nor what a [Loader] built from the option reads and a reloader watches.
 func WithFiles(paths ...string) Option {
 	option := withFiles(paths, false)
 	return option
@@ -215,7 +215,7 @@ func WithRequiredFiles(paths ...string) Option {
 	return option
 }
 
-// withFiles owns its files from the call on: a Reloader replays the option
+// withFiles owns its files from the call on: a Loader replays the option
 // on every reload, and the watch reads its paths once.
 func withFiles(paths []string, required bool) Option {
 	files := make([]fileSource, 0, len(paths))
@@ -306,7 +306,7 @@ func WithEnviron(environ func() []string) Option {
 // WithDefaults is called — every map key and value, slice, array and pointer
 // target reachable through exported fields, those an unexported embedded
 // struct promotes included — so changing the caller's data afterwards
-// changes nothing, including what a Reloader built from the option reads
+// changes nothing, including what a [Loader] built from the option reads
 // later. Other unexported struct fields, channels and functions are copied
 // by value.
 func WithDefaults(defaults map[string]any) Option {
@@ -469,13 +469,13 @@ func WithSecretPopulator(p SecretPopulator) Option {
 // canonical form, expanding a profile into the knobs it stands for, deriving
 // a default from the host.
 //
-// Because the hook runs inside the load, a [Reloader] applies it on every
+// Because the hook runs inside the load, a reloader applies it on every
 // reload before deciding whether to swap, so normalization is covered by
 // validate-before-swap. The same work done after Load returns is not: under a
-// Reloader the new config is already live by the time it fails.
+// reloader the new config is already live by the time it fails.
 //
 // The hook mutates *cfg in place. Its error fails the load with
-// [ErrPostLoad] and, under a Reloader, keeps the previous config. Hooks run
+// [ErrPostLoad] and, under a reloader, keeps the previous config. Hooks run
 // in registration order; the first error stops the chain. A hook written for
 // a type other than the one loaded fails the load before any source is read.
 func WithPostLoad[T any](fn func(ctx context.Context, cfg *T) error) Option {
@@ -513,8 +513,8 @@ func WithSkipValidation() Option {
 }
 
 // WithLogger sets the logger for load diagnostics (the sources loaded, and
-// environment variables that fit no key, at debug level) and, for a
-// [Reloader] built by [NewReloader], its reload events. Without it, or with a
+// environment variables that fit no key, at debug level) and, for a reloader
+// built on a [Loader] with the option, its reload events. Without it, or with a
 // nil logger, every line goes to slog.Default() as it is when the line is
 // written, so a logger configured after construction — from the config just
 // loaded, say — takes effect.

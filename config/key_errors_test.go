@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
@@ -293,35 +294,35 @@ func TestKeyError_TextThatDoesNotParseIsNoKey(t *testing.T) {
 		says string
 	}{
 		{"CanonicalKey", func() error {
-			_, err := CanonicalKey[editConfig]("pool[x]")
+			_, err := CanonicalKey[configtest.EditConfig]("pool[x]")
 			return err
 		}, "pool[x]", "config: " + selector},
 		{"CheckKey", func() error {
-			err := CheckKey[editConfig](ctx, "pool[x]", 1)
+			err := CheckKey[configtest.EditConfig](ctx, "pool[x]", 1)
 			return err
 		}, "pool[x]", "config: " + selector},
 		{"DecodeKey: an empty key", func() error {
-			_, err := DecodeKey[editConfig](ctx, "", 1)
+			_, err := DecodeKey[configtest.EditConfig](ctx, "", 1)
 			return err
 		}, "", `config: key "" does not parse: it is empty`},
 		{"DecodeKey: a control character, quoted", func() error {
-			_, err := DecodeKey[editConfig](ctx, "pool\nport", 1)
+			_, err := DecodeKey[configtest.EditConfig](ctx, "pool\nport", 1)
 			return err
 		}, "pool\nport", `config: key "pool\nport" does not parse: "pool\nport" is not a field key: it holds a control character`},
 		{"DecodeEdits", func() error {
-			_, err := DecodeEdits[editConfig](ctx, nil, map[string]any{"pool[x]": 1, "primary.port": 2})
+			_, err := DecodeEdits[configtest.EditConfig](ctx, nil, map[string]any{"pool[x]": 1, "primary.port": 2})
 			return err
 		}, "pool[x]", "config: edits refused: " + selector},
 		{"Load: a stored entry", func() error {
-			_, err := Load[editConfig](ctx, WithBaseEntries(stored("pool[x]")))
+			_, err := Load[configtest.EditConfig](ctx, WithBaseEntries(stored("pool[x]")))
 			return err
 		}, "pool[x]", "loading base provider 0: config: " + selector},
 		{"Load: a stored entry, unknown keys allowed", func() error {
-			_, err := Load[editConfig](ctx, WithBaseEntries(stored("pool[x]")), WithAllowUnknownKeys())
+			_, err := Load[configtest.EditConfig](ctx, WithBaseEntries(stored("pool[x]")), WithAllowUnknownKeys())
 			return err
 		}, "pool[x]", "loading base provider 0: config: " + selector},
 		{"Load: a stored entry, its source's unknown keys claimed", func() error {
-			_, err := Load[editConfig](ctx, WithBaseEntries(stored("pool[x]"), claim))
+			_, err := Load[configtest.EditConfig](ctx, WithBaseEntries(stored("pool[x]"), claim))
 			return err
 		}, "pool[x]", "loading base provider 0: config: " + selector},
 	}
@@ -343,7 +344,7 @@ func TestKeyError_TextThatDoesNotParseIsNoKey(t *testing.T) {
 	t.Run("WithInvalidEntries withholds a stored entry, its text redacted", func(t *testing.T) {
 		const key = "postgres://u:prodpass@h["
 		var rejected []KeyError
-		got, err := Load[editConfig](ctx, WithBaseEntries(stored(key), WithInvalidEntries(func(_ context.Context, ke []KeyError) error {
+		got, err := Load[configtest.EditConfig](ctx, WithBaseEntries(stored(key), WithInvalidEntries(func(_ context.Context, ke []KeyError) error {
 			rejected = ke
 			return nil
 		})))

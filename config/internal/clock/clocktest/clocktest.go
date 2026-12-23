@@ -1,3 +1,12 @@
+// Package clocktest is the clock a reloader's tests move themselves.
+//
+// Those tests keep time one of two ways. A test without a file watch runs in a
+// testing/synctest bubble, where the time package is virtual and synctest.Wait
+// says when every goroutine has settled. fsnotify's reader blocks in a system
+// call, which keeps a bubble from ever going idle, so a test with a file watch
+// runs on real time with a [Clock] instead.
+//
+// It imports clock, and no other package of config.
 package clocktest
 
 import (
@@ -7,13 +16,6 @@ import (
 
 	"github.com/ashtonian/pkg/config/internal/clock"
 )
-
-// Reloader tests keep time one of two ways. A test without a file watch runs
-// in a testing/synctest bubble, where the time package is virtual and
-// synctest.Wait says when every goroutine has settled. fsnotify's reader
-// blocks in a system call, which keeps a bubble from ever going idle, so a
-// test with a file watch runs on real time with a Clock instead, and
-// moves it itself.
 
 // Clock is a clock that moves only when a test advances it.
 type Clock struct {

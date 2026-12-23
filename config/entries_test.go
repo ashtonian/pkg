@@ -19,11 +19,6 @@ import (
 	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
-func readEntries(entries map[string]any) func(context.Context) (map[string]any, error) {
-	fn := func(context.Context) (map[string]any, error) { return entries, nil }
-	return fn
-}
-
 // What CheckKey accepts, persisted verbatim, loads back as the config
 // DecodeEdits makes of the same entries: a field, a map key holding a dot,
 // a field of a map entry, a list index, a key beneath an interface.
@@ -39,18 +34,18 @@ func TestEntries_LoadWhatCheckKeyAccepts(t *testing.T) {
 		"route":                     "192.0.2.0/24",
 		"extra.x":                   1,
 	} {
-		require.NoError(t, CheckKey[editConfig](t.Context(), key, value, defaults), key)
+		require.NoError(t, CheckKey[configtest.EditConfig](t.Context(), key, value, defaults), key)
 		entries[key] = value
 	}
-	got, err := Load[editConfig](t.Context(), defaults, WithBaseEntries(readEntries(entries)))
+	got, err := Load[configtest.EditConfig](t.Context(), defaults, WithBaseEntries(configtest.ReadEntries(entries)))
 	require.NoError(t, err)
-	want, err := DecodeEdits[editConfig](t.Context(), nil, entries, defaults)
+	want, err := DecodeEdits[configtest.EditConfig](t.Context(), nil, entries, defaults)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
-	assert.Equal(t, &editConfig{
-		Addresses: map[string]editServer{"first": {"a", 9}, "second": {"b", 2}, "edge.example": {"e", 7}},
-		Primary:   editServer{"p", 6},
-		Pool:      []editServer{{"y", 1}, {"z", 3}},
+	assert.Equal(t, &configtest.EditConfig{
+		Addresses: map[string]configtest.EditServer{"first": {Host: "a", Port: 9}, "second": {Host: "b", Port: 2}, "edge.example": {Host: "e", Port: 7}},
+		Primary:   configtest.EditServer{Host: "p", Port: 6},
+		Pool:      []configtest.EditServer{{Host: "y", Port: 1}, {Host: "z", Port: 3}},
 		Route:     netip.MustParsePrefix("192.0.2.0/24"),
 		Extra:     map[string]any{"x": 1, "y": 2},
 	}, got)
@@ -60,9 +55,9 @@ func TestEntries_LoadWhatCheckKeyAccepts(t *testing.T) {
 		return values, nil
 	}, ".")
 	require.NoError(t, err)
-	viaDots, err := Load[editConfig](t.Context(), defaults, WithBaseProvider(dotted, nil))
+	viaDots, err := Load[configtest.EditConfig](t.Context(), defaults, WithBaseProvider(dotted, nil))
 	require.NoError(t, err)
-	viaEntries, err := Load[editConfig](t.Context(), defaults, WithBaseEntries(readEntries(map[string]any{`addresses["first"].port`: 9, "primary.port": 6})))
+	viaEntries, err := Load[configtest.EditConfig](t.Context(), defaults, WithBaseEntries(configtest.ReadEntries(map[string]any{`addresses["first"].port`: 9, "primary.port": 6})))
 	require.NoError(t, err)
 	assert.Equal(t, viaDots, viaEntries, "a dotted provider keeps its own grammar")
 }
@@ -76,10 +71,10 @@ func TestEntries_Precedence(t *testing.T) {
 	configtest.WriteFile(t, file, "primary: {host: f, port: 1}\npool: [{host: a, port: 1}, {host: b, port: 2}]\n")
 	entries := map[string]any{"primary.port": 7, "pool[1].port": 9, "pool[2].host": "c"}
 
-	snap, err := LoadSnapshot[editConfig](t.Context(), WithFile(file), WithOverrideEntries(readEntries(entries)))
+	snap, err := LoadSnapshot[configtest.EditConfig](t.Context(), WithFile(file), WithOverrideEntries(configtest.ReadEntries(entries)))
 	require.NoError(t, err)
-	assert.Equal(t, editServer{"f", 7}, snap.Config.Primary)
-	assert.Equal(t, []editServer{{"a", 1}, {"b", 9}, {"c", 0}}, snap.Config.Pool)
+	assert.Equal(t, configtest.EditServer{Host: "f", Port: 7}, snap.Config.Primary)
+	assert.Equal(t, []configtest.EditServer{{Host: "a", Port: 1}, {Host: "b", Port: 9}, {Host: "c", Port: 0}}, snap.Config.Pool)
 	override := Source{Kind: SourceOverride, Name: "0"}
 	assert.Equal(t, override, snap.Provenance["pool[1].port"].Input)
 	assert.Equal(t, override, snap.Provenance["pool[2].host"].Input)
@@ -89,39 +84,19 @@ func TestEntries_Precedence(t *testing.T) {
 		"an entry setting one element shadows none of the file's others")
 
 	entries = map[string]any{"primary.port": 7, "pool[0].port": 9}
-	below, err := Load[editConfig](t.Context(), WithBaseEntries(readEntries(entries)), WithFile(file))
+	below, err := Load[configtest.EditConfig](t.Context(), WithBaseEntries(configtest.ReadEntries(entries)), WithFile(file))
 	require.NoError(t, err)
-	assert.Equal(t, editServer{"f", 1}, below.Primary, "a file above the entries wins")
-	assert.Equal(t, []editServer{{"a", 1}, {"b", 2}}, below.Pool, "and replaces the list they edited")
+	assert.Equal(t, configtest.EditServer{Host: "f", Port: 1}, below.Primary, "a file above the entries wins")
+	assert.Equal(t, []configtest.EditServer{{Host: "a", Port: 1}, {Host: "b", Port: 2}}, below.Pool, "and replaces the list they edited")
 
 	later, err := NewMapProvider(func(context.Context) (map[string]any, error) {
 		values := map[string]any{"primary": map[string]any{"port": 8}}
 		return values, nil
 	}, "")
 	require.NoError(t, err)
-	ordered, err := Load[editConfig](t.Context(), WithOverrideEntries(readEntries(entries)), WithOverrideProvider(later, nil))
+	ordered, err := Load[configtest.EditConfig](t.Context(), WithOverrideEntries(configtest.ReadEntries(entries)), WithOverrideProvider(later, nil))
 	require.NoError(t, err)
 	assert.Equal(t, 8, ordered.Primary.Port, "an override provider added after the entries wins")
-}
-
-// A reload rebuilds an index entry over the list beneath it as it is now,
-// so the lower source's other elements take effect, and nothing is
-// reported shadowed.
-func TestEntries_ReloadSeesTheListBeneath(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "config.yaml")
-	configtest.WriteFile(t, file, "pool: [{host: a, port: 1}, {host: b, port: 2}]\n")
-	for _, tt := range withAndWithoutProvenance {
-		t.Run(tt.name, func(t *testing.T) {
-			r, err := NewReloader[editConfig](t.Context(), []Option{WithFile(file), WithOverrideEntries(readEntries(map[string]any{"pool[1].port": 9}))}, tt.opts...)
-			require.NoError(t, err)
-			configtest.WriteFile(t, file, "pool: [{host: a, port: 5}, {host: b, port: 2}]\n")
-			res, err := r.Reload(t.Context())
-			require.NoError(t, err)
-			assert.Equal(t, []editServer{{"a", 5}, {"b", 9}}, r.Config().Pool)
-			assert.Empty(t, res.Shadowed)
-			configtest.WriteFile(t, file, "pool: [{host: a, port: 1}, {host: b, port: 2}]\n")
-		})
-	}
 }
 
 // Entries that cannot all apply fail the load, each named, with no value;
@@ -129,8 +104,8 @@ func TestEntries_ReloadSeesTheListBeneath(t *testing.T) {
 // beneath them stays.
 func TestEntries_ThatCannotAllApply(t *testing.T) {
 	type secretsCfg struct {
-		Tokens     map[string]string `koanf:"tokens" sensitive:"true"`
-		editConfig `koanf:",squash"`
+		Tokens                map[string]string `koanf:"tokens" sensitive:"true"`
+		configtest.EditConfig `koanf:",squash"`
 	}
 	defaults := WithDefaults(map[string]any{"primary": map[string]any{"host": "p", "port": 5}, "pool": []any{map[string]any{"host": "x", "port": 1}}})
 	for _, tc := range []struct {
@@ -147,7 +122,7 @@ func TestEntries_ThatCannotAllApply(t *testing.T) {
 		{"beneath a sensitive container", map[string]any{`tokens["prod"]`: "FAKE_SECRET_VALUE", `TOKENS["prod"]`: "FAKE_SECRET_VALUE"}, "tokens", "set more than once", []string{"tokens"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Load[secretsCfg](t.Context(), defaults, WithBaseEntries(readEntries(tc.entries)))
+			_, err := Load[secretsCfg](t.Context(), defaults, WithBaseEntries(configtest.ReadEntries(tc.entries)))
 			require.ErrorIs(t, err, ErrValidation)
 			var ke *KeyError
 			require.ErrorAs(t, err, &ke)
@@ -157,7 +132,7 @@ func TestEntries_ThatCannotAllApply(t *testing.T) {
 			assert.NotContains(t, err.Error(), "FAKE_SECRET_VALUE")
 
 			var rejected []KeyError
-			got, err := Load[secretsCfg](t.Context(), defaults, WithBaseEntries(readEntries(tc.entries),
+			got, err := Load[secretsCfg](t.Context(), defaults, WithBaseEntries(configtest.ReadEntries(tc.entries),
 				WithInvalidEntries(func(_ context.Context, entries []KeyError) error { rejected = entries; return nil })))
 			require.NoError(t, err)
 			var keys []string
@@ -165,8 +140,8 @@ func TestEntries_ThatCannotAllApply(t *testing.T) {
 				keys = append(keys, r.Key)
 			}
 			assert.Equal(t, tc.withheld, keys)
-			assert.Equal(t, editServer{"p", 5}, got.Primary)
-			assert.Equal(t, []editServer{{"x", 1}}, got.Pool)
+			assert.Equal(t, configtest.EditServer{Host: "p", Port: 5}, got.Primary)
+			assert.Equal(t, []configtest.EditServer{{Host: "x", Port: 1}}, got.Pool)
 			assert.Empty(t, got.Tokens)
 		})
 	}
@@ -180,7 +155,7 @@ type judgedUpstream struct {
 type judgedConfig struct {
 	Port      int                       `koanf:"port" default:"8" validate:"min=1,max=100"`
 	Upstreams map[string]judgedUpstream `koanf:"upstreams" validate:"dive"`
-	Pool      []editServer              `koanf:"pool"`
+	Pool      []configtest.EditServer   `koanf:"pool"`
 	Min       int                       `koanf:"min" default:"1"`
 	Max       int                       `koanf:"max" default:"10"`
 }
@@ -204,7 +179,7 @@ func TestEntries_WithInvalidEntriesJudgesEntriesInContext(t *testing.T) {
 	configtest.WriteFile(t, file, "upstreams: {b: {url: https://b.example}}\n")
 	var rejected []KeyError
 	report := WithInvalidEntries(func(_ context.Context, entries []KeyError) error { rejected = entries; return nil })
-	got, err := Load[judgedConfig](t.Context(), WithFile(file), WithOverrideEntries(readEntries(map[string]any{
+	got, err := Load[judgedConfig](t.Context(), WithFile(file), WithOverrideEntries(configtest.ReadEntries(map[string]any{
 		`upstreams["a"].timeout`: "2s",
 		`upstreams["a"].url`:     "https://a.example",
 		`upstreams["b"].timeout`: "3s",
@@ -216,13 +191,13 @@ func TestEntries_WithInvalidEntriesJudgesEntriesInContext(t *testing.T) {
 	}), report))
 	require.NoError(t, err)
 	assert.Equal(t, map[string]judgedUpstream{"a": {"https://a.example", 2 * time.Second}, "b": {"https://b.example", 3 * time.Second}}, got.Upstreams)
-	assert.Equal(t, []editServer{{"x", 0}, {"y", 0}}, got.Pool)
+	assert.Equal(t, []configtest.EditServer{{Host: "x", Port: 0}, {Host: "y", Port: 0}}, got.Pool)
 	assert.Equal(t, 15, got.Min)
 	assert.Equal(t, 8, got.Port)
 	require.Len(t, rejected, 1)
 	assert.Equal(t, "port", rejected[0].Key)
 
-	_, err = Load[judgedConfig](t.Context(), WithOverrideEntries(readEntries(map[string]any{"min": 9, "max": 5}), report))
+	_, err = Load[judgedConfig](t.Context(), WithOverrideEntries(configtest.ReadEntries(map[string]any{"min": 9, "max": 5}), report))
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Empty(t, rejected, "each passes on its own, so neither is chosen for discarding")
 }
@@ -257,13 +232,13 @@ func TestWithInvalidEntries_ProviderFieldsJudgedInContext(t *testing.T) {
 // value; a key under a former name loads and warns.
 func TestEntries_UnknownAndAliasedKeys(t *testing.T) {
 	entries := map[string]any{"primary.prot": 1, "MAIN.port": 6, "bogus": map[string]any{"a": 1}, `addresses["a"]`: map[string]any{"hots": "h"}}
-	_, err := Load[editConfig](t.Context(), WithBaseEntries(readEntries(entries)))
+	_, err := Load[configtest.EditConfig](t.Context(), WithBaseEntries(configtest.ReadEntries(entries)))
 	var unknown *UnknownKeysError
 	require.ErrorAs(t, err, &unknown)
 	assert.Equal(t, []UnknownKey{{Key: `addresses["a"].hots`, Suggestion: `addresses["a"].host`}, {Key: "bogus"}, {Key: "primary.prot", Suggestion: "primary.port"}}, unknown.Keys)
 
 	var logs bytes.Buffer
-	snap, err := LoadSnapshot[editConfig](t.Context(), WithBaseEntries(readEntries(entries)), WithAllowUnknownKeys(),
+	snap, err := LoadSnapshot[configtest.EditConfig](t.Context(), WithBaseEntries(configtest.ReadEntries(entries)), WithAllowUnknownKeys(),
 		WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))))
 	require.NoError(t, err)
 	assert.Equal(t, 6, snap.Config.Primary.Port)
@@ -278,11 +253,11 @@ func TestEntries_Boundaries(t *testing.T) {
 	_, err = Load[keyConfig](t.Context(), WithBaseEntries(func(context.Context) (map[string]any, error) { return nil, failed }))
 	require.ErrorIs(t, err, ErrSource)
 	require.ErrorIs(t, err, failed)
-	got, err := Load[keyConfig](t.Context(), WithBaseEntries(readEntries(nil)))
+	got, err := Load[keyConfig](t.Context(), WithBaseEntries(configtest.ReadEntries(nil)))
 	require.NoError(t, err)
 	assert.Equal(t, 8, got.Port)
 	entries := map[string]any{"nested": map[string]any{"count": 4}}
-	_, err = Load[keyConfig](t.Context(), WithBaseEntries(readEntries(entries)), WithDefaults(map[string]any{"nested": map[string]any{"count": 3}}))
+	_, err = Load[keyConfig](t.Context(), WithBaseEntries(configtest.ReadEntries(entries)), WithDefaults(map[string]any{"nested": map[string]any{"count": 3}}))
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{"nested": map[string]any{"count": 4}}, entries, "what read returns is the caller's")
 }
@@ -290,11 +265,11 @@ func TestEntries_Boundaries(t *testing.T) {
 // jointConfig's a and b are valid only equal, which only its Validate
 // method, naming no field, says.
 type jointConfig struct {
-	A      int           `koanf:"a"`
-	B      int           `koanf:"b"`
-	Bad    int           `koanf:"bad" validate:"max=5"`
-	Pool   []editServer  `koanf:"pool"`
-	Limits limitsSection `koanf:"limits"`
+	A      int                     `koanf:"a"`
+	B      int                     `koanf:"b"`
+	Bad    int                     `koanf:"bad" validate:"max=5"`
+	Pool   []configtest.EditServer `koanf:"pool"`
+	Limits limitsSection           `koanf:"limits"`
 }
 
 type limitsSection struct {
@@ -322,7 +297,7 @@ func judged[T any](t *testing.T, entries map[string]any, below []Option, above .
 		}
 		return nil
 	})
-	opts := slices.Concat(below, []Option{WithOverrideEntries(readEntries(entries), report)}, above)
+	opts := slices.Concat(below, []Option{WithOverrideEntries(configtest.ReadEntries(entries), report)}, above)
 	got, err := Load[T](t.Context(), opts...)
 	return got, rejected, err
 }
@@ -335,7 +310,7 @@ func judged[T any](t *testing.T, entries map[string]any, below []Option, above .
 func TestEntries_WithInvalidEntriesWithholdsOnlyWhatFails(t *testing.T) {
 	got, rejected, err := judged[jointConfig](t, map[string]any{"pool[0].host": "x", "pool[1].host": "y", "pool[2].host": "z", "bad": 9}, nil)
 	require.NoError(t, err)
-	assert.Equal(t, []editServer{{"x", 0}, {"y", 0}, {"z", 0}}, got.Pool)
+	assert.Equal(t, []configtest.EditServer{{Host: "x", Port: 0}, {Host: "y", Port: 0}, {Host: "z", Port: 0}}, got.Pool)
 	assert.Equal(t, []string{"bad"}, rejected)
 
 	for _, bad := range []map[string]any{{"bad": 9}, {"bad": "nine"}, {"limits.min": 20}} {
@@ -383,7 +358,7 @@ func TestEntries_WithInvalidEntriesJudgesOverAFailingLayer(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "port: 0\nmax: 50\n")
 	got, rejected, err := judged[layeredConfig](t, map[string]any{"port": 8, "name": "x", "bad": 9},
-		[]Option{WithFile(file)}, WithOverrideProvider(mapSource{"max": 5}, nil))
+		[]Option{WithFile(file)}, WithOverrideProvider(configtest.MapSource{"max": 5}, nil))
 	require.NoError(t, err)
 	assert.Equal(t, layeredConfig{Port: 8, Max: 5, Name: "x"}, *got)
 	assert.Equal(t, []string{"bad"}, rejected)
@@ -418,14 +393,14 @@ func TestEntries_WithInvalidEntriesSeesPastAFailureBeneath(t *testing.T) {
 	}
 	t.Run("a value that does not decode", func(t *testing.T) {
 		got, rejected, err := judged[layeredConfig](t, map[string]any{"bad": 9, "name": "x"},
-			[]Option{file("decode.yaml", "port: eight\n")}, WithOverrideProvider(mapSource{"port": 8}, nil))
+			[]Option{file("decode.yaml", "port: eight\n")}, WithOverrideProvider(configtest.MapSource{"port": 8}, nil))
 		require.NoError(t, err)
 		assert.Equal(t, layeredConfig{Port: 8, Max: 1, Name: "x"}, *got)
 		assert.Equal(t, []string{"bad"}, rejected)
 	})
 	t.Run("a field's rule", func(t *testing.T) {
 		got, rejected, err := judged[layeredConfig](t, map[string]any{"bad": 9, "name": "x"},
-			[]Option{file("rule.yaml", "max: 50\n")}, WithOverrideProvider(mapSource{"max": 5}, nil))
+			[]Option{file("rule.yaml", "max: 50\n")}, WithOverrideProvider(configtest.MapSource{"max": 5}, nil))
 		require.NoError(t, err)
 		assert.Equal(t, layeredConfig{Port: 1, Max: 5, Name: "x"}, *got)
 		assert.Equal(t, []string{"bad"}, rejected)
@@ -495,8 +470,8 @@ func TestEntries_WithInvalidEntriesJudgesSourcesTogether(t *testing.T) {
 		return report
 	}
 	got, err := Load[spanConfig](t.Context(),
-		WithBaseProvider(mapSource{"range": map[string]any{"min": 20}, "name": "x"}, nil, report("lower")),
-		WithOverrideEntries(readEntries(map[string]any{"range.max": 50, "range.step": 80}), report("higher")))
+		WithBaseProvider(configtest.MapSource{"range": map[string]any{"min": 20}, "name": "x"}, nil, report("lower")),
+		WithOverrideEntries(configtest.ReadEntries(map[string]any{"range.max": 50, "range.step": 80}), report("higher")))
 	require.NoError(t, err)
 	assert.Equal(t, spanConfig{Range: spanSection{Min: 20, Max: 50, Step: 1}, Name: "x"}, *got)
 	assert.Equal(t, map[string][]string{"lower": {}, "higher": {"range.step"}}, reported)
@@ -509,7 +484,7 @@ func TestEntries_WithInvalidEntriesKeepsAnEntryShadowedAbove(t *testing.T) {
 	configtest.WriteFile(t, file, "bad: 1\n")
 	var rejected []KeyError
 	got, err := Load[layeredConfig](t.Context(),
-		WithBaseProvider(mapSource{"bad": 9, "name": "x"}, nil, WithInvalidEntries(func(_ context.Context, entries []KeyError) error {
+		WithBaseProvider(configtest.MapSource{"bad": 9, "name": "x"}, nil, WithInvalidEntries(func(_ context.Context, entries []KeyError) error {
 			rejected = entries
 			return nil
 		})),

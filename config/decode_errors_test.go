@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"fmt"
 	"reflect"
 	"testing"
@@ -11,6 +10,8 @@ import (
 	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // echoText fails to decode, quoting its input the way time.Parse and many
@@ -21,8 +22,6 @@ func (e *echoText) UnmarshalText(b []byte) error {
 	err := fmt.Errorf("bad value %q", b)
 	return err
 }
-
-const leaked = "FAKE_SECRET_VALUE"
 
 // A value given to a sensitive field never reaches the load error, whichever
 // rule makes the field sensitive; the error still names the field and is an
@@ -46,11 +45,11 @@ func TestLoad_DecodeErrorWithholdsSensitiveValues(t *testing.T) {
 		{"map key name", "DECODE_LABELS_TOKEN", `labels["token"]`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv(tt.env, leaked)
+			t.Setenv(tt.env, configtest.LeakedSecret)
 			_, err := Load[cfg](t.Context(), WithEnvPrefix("DECODE"), WithSkipValidation())
 			require.Error(t, err)
 			assert.ErrorIs(t, err, ErrValidation)
-			assert.NotContains(t, err.Error(), leaked)
+			assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 			assert.Contains(t, err.Error(), "'"+tt.field+"'")
 			assert.Contains(t, err.Error(), "sensitive and not shown")
 		})
@@ -72,38 +71,13 @@ func TestLoad_DecodeErrorKeepsOrdinaryDetail(t *testing.T) {
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "plain", de.Name())
 
-	t.Setenv("DECODE_SECRET", leaked)
+	t.Setenv("DECODE_SECRET", configtest.LeakedSecret)
 	_, err = Load[cfg](t.Context(), WithEnvPrefix("DECODE"), WithSkipValidation())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "visible-input")
-	assert.NotContains(t, err.Error(), leaked)
+	assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 	require.ErrorAs(t, err, &de)
 	assert.Equal(t, "plain", de.Name())
-}
-
-// A reload that fails on a sensitive field reports the same withheld error,
-// so neither the reload error callback nor the log sees the value.
-func TestReload_DecodeErrorWithholdsSensitiveValues(t *testing.T) {
-	type cfg struct {
-		Token time.Time `koanf:"token" sensitive:"true"`
-	}
-	t.Setenv("DECODE_TOKEN", "2026-10-13T00:00:00Z")
-	var reported []error
-	r, err := NewReloader[cfg](
-		t.Context(),
-		[]Option{WithEnvPrefix("DECODE"), WithSkipValidation()},
-		WithOnReloadError(func(_ string, err error) { reported = append(reported, err) }),
-	)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = r.Stop(t.Context()) })
-
-	t.Setenv("DECODE_TOKEN", leaked)
-	_, err = r.Reload(t.Context())
-	require.ErrorIs(t, err, ErrReload)
-	assert.NotContains(t, err.Error(), leaked)
-	require.Len(t, reported, 1)
-	assert.NotContains(t, reported[0].Error(), leaked)
-	assert.False(t, errors.Is(err, ErrReloadInProgress))
 }
 
 // Decode failures name keys in the package's grammar; a map key named like a
@@ -133,7 +107,7 @@ func TestLoad_DecodeErrorKeysAndWithholding(t *testing.T) {
 		return data, nil
 	}
 	load := func(yamlText string) error {
-		_, err := Load[cfg](t.Context(), WithBaseProvider(rawBytes(yamlText), yaml.Parser()), WithDecodeHook(quoting), WithSkipValidation())
+		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes(yamlText), yaml.Parser()), WithDecodeHook(quoting), WithSkipValidation())
 		return err
 	}
 	err := load("byname:\n  a.b:\n    port: abc\n")
@@ -142,14 +116,14 @@ func TestLoad_DecodeErrorKeysAndWithholding(t *testing.T) {
 	var de *mapstructure.DecodeError
 	require.ErrorAs(t, err, &de)
 
-	err = load("byname:\n  credential:\n    start: " + leaked + "\n")
+	err = load("byname:\n  credential:\n    start: " + configtest.LeakedSecret + "\n")
 	require.ErrorIs(t, err, ErrValidation)
-	assert.NotContains(t, err.Error(), leaked)
+	assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 	assert.Contains(t, err.Error(), `'byname["credential"].start' cannot be decoded into time.Time (the value is sensitive and not shown)`)
 
-	err = load("auth: " + leaked + "\n")
+	err = load("auth: " + configtest.LeakedSecret + "\n")
 	require.ErrorIs(t, err, ErrValidation)
-	assert.NotContains(t, err.Error(), leaked)
+	assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 }
 
 // A struct squashed into its parent keeps its sensitive tag over the fields
@@ -161,9 +135,9 @@ func TestLoad_DecodeErrorWithholdsThroughSquash(t *testing.T) {
 	type cfg struct {
 		Inner inner `koanf:",squash" sensitive:"true"`
 	}
-	_, err := Load[cfg](t.Context(), WithDefaults(map[string]any{"rotated": leaked}), WithSkipValidation())
+	_, err := Load[cfg](t.Context(), WithDefaults(map[string]any{"rotated": configtest.LeakedSecret}), WithSkipValidation())
 	require.ErrorIs(t, err, ErrValidation)
-	assert.NotContains(t, err.Error(), leaked)
+	assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 	assert.Contains(t, err.Error(), "'rotated'")
 }
 
@@ -194,9 +168,9 @@ func TestLoad_DecodeErrorWithholdsANestedDecode(t *testing.T) {
 		Block nestedDecode `koanf:"block"`
 	}
 	_, err := Load[cfg](t.Context(),
-		WithBaseProvider(rawBytes("block:\n  rows:\n    - token: "+leaked+"\n"), yaml.Parser()), WithSkipValidation())
+		WithBaseProvider(configtest.RawBytes("block:\n  rows:\n    - token: "+configtest.LeakedSecret+"\n"), yaml.Parser()), WithSkipValidation())
 	require.ErrorIs(t, err, ErrValidation)
-	assert.NotContains(t, err.Error(), leaked)
+	assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 	assert.Contains(t, err.Error(), "'block'")
 	assert.Contains(t, err.Error(), "may hold a sensitive value")
 }
@@ -244,18 +218,18 @@ func TestLoad_DecodeErrorWithholdsSelfDecodingStructs(t *testing.T) {
 		type cfg struct {
 			Block remainDecode `koanf:"block"`
 		}
-		_, err := Load[cfg](t.Context(), WithBaseProvider(rawBytes("block:\n  token: "+leaked+"\n"), yaml.Parser()), WithSkipValidation())
+		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("block:\n  token: "+configtest.LeakedSecret+"\n"), yaml.Parser()), WithSkipValidation())
 		require.ErrorIs(t, err, ErrValidation)
-		assert.NotContains(t, err.Error(), leaked)
+		assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 		assert.Contains(t, err.Error(), "may hold a sensitive value")
 	})
 	t.Run("text unmarshaler", func(t *testing.T) {
 		type cfg struct {
 			Block textComposite `koanf:"block"`
 		}
-		_, err := Load[cfg](t.Context(), WithDefaults(map[string]any{"block": leaked}), WithSkipValidation())
+		_, err := Load[cfg](t.Context(), WithDefaults(map[string]any{"block": configtest.LeakedSecret}), WithSkipValidation())
 		require.ErrorIs(t, err, ErrValidation)
-		assert.NotContains(t, err.Error(), leaked)
+		assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 		assert.Contains(t, err.Error(), "may hold a sensitive value")
 	})
 }
@@ -279,9 +253,9 @@ func TestLoad_DecodeHookErrorIsWithheldLikeADecodeError(t *testing.T) {
 		}
 		return data, nil
 	}
-	_, err := Load[cfg](t.Context(), WithDefaults(map[string]any{"block.token": leaked}), WithDecodeHook(hook), WithSkipValidation())
+	_, err := Load[cfg](t.Context(), WithDefaults(map[string]any{"block.token": configtest.LeakedSecret}), WithDecodeHook(hook), WithSkipValidation())
 	require.ErrorIs(t, err, ErrValidation)
-	assert.NotContains(t, err.Error(), leaked)
+	assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 	assert.Contains(t, err.Error(), "'block'")
 }
 

@@ -167,42 +167,14 @@ func TestDecodeKeyReturnsDetachedValidatedConfiguration(t *testing.T) {
 	assert.Nil(t, got)
 }
 
-type editServer struct {
-	Host string `koanf:"host"`
-	Port int    `koanf:"port"`
-}
-
-type editConfig struct {
-	Addresses map[string]editServer `koanf:"addresses"`
-	Primary   editServer            `koanf:"primary" alias:"main"`
-	Pool      []editServer          `koanf:"pool"`
-	Route     netip.Prefix          `koanf:"route"`
-	Extra     any                   `koanf:"extra"`
-}
-
-// Validate refuses two addresses on one port, so a check judges the
-// entries an edit leaves in place.
-func (c *editConfig) Validate() error {
-	seen := map[int]string{}
-	for _, name := range slices.Sorted(maps.Keys(c.Addresses)) {
-		other, ok := seen[c.Addresses[name].Port]
-		if ok {
-			err := fmt.Errorf("addresses %s and %s share a port", other, name)
-			return err
-		}
-		seen[c.Addresses[name].Port] = name
-	}
-	return nil
-}
-
 // editDefaults is one baseline in two shapes: typed Go values, or the
 // nested maps a file decodes to.
 func editDefaults(typed bool) map[string]any {
 	if typed {
 		baseline := map[string]any{
-			"addresses": map[string]editServer{"first": {"a", 1}, "second": {"b", 2}},
-			"primary":   editServer{"p", 5},
-			"pool":      []editServer{{"x", 1}},
+			"addresses": map[string]configtest.EditServer{"first": {Host: "a", Port: 1}, "second": {Host: "b", Port: 2}},
+			"primary":   configtest.EditServer{Host: "p", Port: 5},
+			"pool":      []configtest.EditServer{{Host: "x", Port: 1}},
 			"route":     netip.MustParsePrefix("10.0.0.0/8"),
 			"extra":     map[string]any{"x": 0, "y": 2},
 		}
@@ -242,7 +214,7 @@ func TestDecodeKey_EditsTypedDefaultsAsTheirMapShape(t *testing.T) {
 	}{
 		{"map entry field", `addresses["first"].port`, 9, doc("{first: {host: a, port: 9}, second: {host: b, port: 2}}", primary, pool, route, extra)},
 		{"map entry as a map", `addresses["first"]`, map[string]any{"port": 9}, doc("{first: {host: a, port: 9}, second: {host: b, port: 2}}", primary, pool, route, extra)},
-		{"map entry as a struct", `addresses["first"]`, editServer{Port: 9}, doc("{first: {host: '', port: 9}, second: {host: b, port: 2}}", primary, pool, route, extra)},
+		{"map entry as a struct", `addresses["first"]`, configtest.EditServer{Port: 9}, doc("{first: {host: '', port: 9}, second: {host: b, port: 2}}", primary, pool, route, extra)},
 		{"new map entry", `addresses["third"]`, map[string]any{"host": "c", "port": 3}, doc("{first: {host: a, port: 1}, second: {host: b, port: 2}, third: {host: c, port: 3}}", primary, pool, route, extra)},
 		{"null map entry", `addresses["second"]`, nil, doc("{first: {host: a, port: 1}, second: null}", primary, pool, route, extra)},
 		{"section field", "primary.port", 6, doc(addresses, "{host: p, port: 6}", pool, route, extra)},
@@ -259,11 +231,11 @@ func TestDecodeKey_EditsTypedDefaultsAsTheirMapShape(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "intended.yaml")
 			configtest.WriteFile(t, file, tc.want)
-			want, err := Load[editConfig](t.Context(), WithFile(file))
+			want, err := Load[configtest.EditConfig](t.Context(), WithFile(file))
 			require.NoError(t, err)
 			for _, typed := range []bool{true, false} {
 				defaults := editDefaults(typed)
-				got, err := DecodeKey[editConfig](t.Context(), tc.key, tc.value, WithDefaults(defaults))
+				got, err := DecodeKey[configtest.EditConfig](t.Context(), tc.key, tc.value, WithDefaults(defaults))
 				require.NoError(t, err, "typed defaults: %v", typed)
 				assert.Equal(t, want, got, "typed defaults: %v", typed)
 				assert.Equal(t, editDefaults(typed), defaults, "the caller's defaults keep their content")
@@ -275,7 +247,7 @@ func TestDecodeKey_EditsTypedDefaultsAsTheirMapShape(t *testing.T) {
 func TestDecodeKey_ListIndexBoundsAndDetachedDefaults(t *testing.T) {
 	for _, typed := range []bool{true, false} {
 		defaults := editDefaults(typed)
-		_, err := DecodeKey[editConfig](t.Context(), "pool[2].host", "z", WithDefaults(defaults))
+		_, err := DecodeKey[configtest.EditConfig](t.Context(), "pool[2].host", "z", WithDefaults(defaults))
 		var ke *KeyError
 		require.ErrorAs(t, err, &ke)
 		assert.False(t, ke.Unknown)
@@ -283,31 +255,31 @@ func TestDecodeKey_ListIndexBoundsAndDetachedDefaults(t *testing.T) {
 		require.ErrorIs(t, err, ErrValidation, "an index past the next element")
 		var problem *schema.KeyProblem
 		require.ErrorAs(t, ke.Err, &problem, "refused as an index, not as a candidate that fails to decode")
-		_, err = DecodeKey[editConfig](t.Context(), "pool[-1].host", "z", WithDefaults(defaults))
+		_, err = DecodeKey[configtest.EditConfig](t.Context(), "pool[-1].host", "z", WithDefaults(defaults))
 		require.ErrorIs(t, err, ErrKey)
-		_, err = DecodeKey[editConfig](t.Context(), "route.bits", 4, WithDefaults(defaults))
+		_, err = DecodeKey[configtest.EditConfig](t.Context(), "route.bits", 4, WithDefaults(defaults))
 		require.ErrorAs(t, err, &ke)
 		assert.Equal(t, KeyError{Key: "route.bits", Unknown: true}, KeyError{Key: ke.Key, Unknown: ke.Unknown}, "a value decoded from text has no key to set")
 
 		opt := WithDefaults(defaults)
-		got, err := DecodeKey[editConfig](t.Context(), "pool[0].port", 7, opt)
+		got, err := DecodeKey[configtest.EditConfig](t.Context(), "pool[0].port", 7, opt)
 		require.NoError(t, err)
-		assert.Equal(t, []editServer{{"x", 7}}, got.Pool, "typed defaults: %v: the index edits that element of the defaults' list", typed)
+		assert.Equal(t, []configtest.EditServer{{Host: "x", Port: 7}}, got.Pool, "typed defaults: %v: the index edits that element of the defaults' list", typed)
 		want := *got
 		want.Pool = slices.Clone(got.Pool)
 		want.Addresses = maps.Clone(got.Addresses)
 		want.Extra = maps.Clone(got.Extra.(map[string]any))
 		got.Pool[0].Host = "changed"
-		got.Addresses["first"] = editServer{}
+		got.Addresses["first"] = configtest.EditServer{}
 		got.Extra.(map[string]any)["x"] = 99
 		assert.Equal(t, editDefaults(typed), defaults, "the candidate shares nothing with the caller's defaults")
-		again, err := DecodeKey[editConfig](t.Context(), "pool[0].port", 7, opt)
+		again, err := DecodeKey[configtest.EditConfig](t.Context(), "pool[0].port", 7, opt)
 		require.NoError(t, err)
 		assert.Equal(t, want, *again, "typed defaults: %v: the candidate shares nothing with the option's defaults", typed)
 	}
-	got, err := DecodeKey[editConfig](t.Context(), "pool[0].port", 3)
+	got, err := DecodeKey[configtest.EditConfig](t.Context(), "pool[0].port", 3)
 	require.NoError(t, err)
-	assert.Equal(t, []editServer{{Port: 3}}, got.Pool, "index 0 appends to a list nothing set")
+	assert.Equal(t, []configtest.EditServer{{Port: 3}}, got.Pool, "index 0 appends to a list nothing set")
 }
 
 // CheckKey judges the whole candidate, so a rule relating an edited entry to
@@ -315,9 +287,9 @@ func TestDecodeKey_ListIndexBoundsAndDetachedDefaults(t *testing.T) {
 func TestCheckKey_ValidatorSeesTheSiblingsAnEditKeeps(t *testing.T) {
 	for _, typed := range []bool{true, false} {
 		defaults := WithDefaults(editDefaults(typed))
-		require.ErrorIs(t, CheckKey[editConfig](t.Context(), `addresses["first"].port`, 2, defaults), ErrValidation,
+		require.ErrorIs(t, CheckKey[configtest.EditConfig](t.Context(), `addresses["first"].port`, 2, defaults), ErrValidation,
 			"typed defaults: %v: the edit collides with the second address", typed)
-		require.NoError(t, CheckKey[editConfig](t.Context(), `addresses["first"].port`, 3, defaults))
+		require.NoError(t, CheckKey[configtest.EditConfig](t.Context(), `addresses["first"].port`, 3, defaults))
 	}
 }
 
@@ -400,7 +372,7 @@ func TestCanonicalKey(t *testing.T) {
 		{`extra["a.b"]`, `extra["a.b"]`},
 		{"pool[3].host", "pool[3].host"},
 	} {
-		got, err := CanonicalKey[editConfig](tc.key)
+		got, err := CanonicalKey[configtest.EditConfig](tc.key)
 		require.NoError(t, err, tc.key)
 		assert.Equal(t, tc.want, got, tc.key)
 	}
@@ -410,7 +382,7 @@ func TestCanonicalKey(t *testing.T) {
 	_, err = CanonicalKey[integerKeyed](`ports["080"].port`)
 	require.ErrorIs(t, err, ErrKey, "the decoder reads no integer from 080")
 	for _, key := range []string{"prot", "pool[*].host", "", "primary..port", `ports["x"]`} {
-		_, err := CanonicalKey[editConfig](key)
+		_, err := CanonicalKey[configtest.EditConfig](key)
 		var ke *KeyError
 		require.ErrorAs(t, err, &ke, key)
 		assert.True(t, ke.Unknown, key)
@@ -495,65 +467,6 @@ func TestCanonicalKey_IgnoresValidateTags(t *testing.T) {
 	assert.Equal(t, "other", got)
 }
 
-type beneathInterfaceSection struct {
-	Limits map[string]int `koanf:"limits" validate:"dive,max=5"`
-}
-
-type beneathInterfaceConfig struct {
-	Extra any            `koanf:"extra"`
-	Tags  map[string]any `koanf:"tags"`
-}
-
-// Every output names a key beneath an interface as CanonicalKey spells it: a
-// field wherever its name can be one, a quoted map key otherwise, whatever
-// shape the interface's value has. A map the schema declares keeps its
-// quoted entries above the interface.
-func TestCanonicalKey_IsHowEveryOutputNamesAKeyBeneathAnInterface(t *testing.T) {
-	var want []string
-	for _, key := range []string{`extra["a.b"]`, `extra["l"][0]["y"]`, `extra["s"]["limits"]["k"]`, `extra["x"]`, `tags["t"]["u"]`} {
-		got, err := CanonicalKey[beneathInterfaceConfig](key)
-		require.NoError(t, err)
-		want = append(want, got)
-	}
-	require.Equal(t, []string{`extra["a.b"]`, "extra.l[0].y", "extra.s.limits.k", "extra.x", `tags["t"].u`}, want)
-	config := func(n int) *beneathInterfaceConfig {
-		cfg := &beneathInterfaceConfig{
-			Extra: map[string]any{
-				"x": n, "a.b": n,
-				"l": []any{map[string]any{"y": n}},
-				"s": beneathInterfaceSection{Limits: map[string]int{"k": n}},
-			},
-			Tags: map[string]any{"t": map[string]any{"u": n}},
-		}
-		return cfg
-	}
-
-	t.Run("printed", func(t *testing.T) {
-		printed, err := RedactedMapChecked(config(1))
-		require.NoError(t, err)
-		assert.ElementsMatch(t, want, slices.Collect(maps.Keys(printed)))
-	})
-	t.Run("diffed", func(t *testing.T) {
-		changes, err := Diff(config(1), config(2))
-		require.NoError(t, err)
-		var keys []string
-		for _, c := range changes {
-			keys = append(keys, c.Key)
-		}
-		assert.Equal(t, want, keys)
-	})
-	t.Run("a validation failure", func(t *testing.T) {
-		key, err := CanonicalKey[beneathInterfaceConfig](`extra["limits"]["k"]`)
-		require.NoError(t, err)
-		require.Equal(t, "extra.limits.k", key)
-		baseline := &beneathInterfaceConfig{Extra: beneathInterfaceSection{Limits: map[string]int{"k": 9}}}
-		_, err = DecodeEdits(t.Context(), baseline, nil)
-		var ee *EditsError
-		require.ErrorAs(t, err, &ee)
-		assert.Contains(t, ee.Err.Error(), key+"(max)")
-	})
-}
-
 // undivable's validate tag parses but cannot apply to its field: the
 // validator meets it only as it validates a value.
 type undivable struct {
@@ -592,7 +505,7 @@ func TestKeyChecks_ValidatorDeclarationErrorsAreSchemaErrors(t *testing.T) {
 	assertSchema(t, err)
 	_, err = DecodeEdits(t.Context(), &undivable{Count: 2}, map[string]any{"count": 1})
 	assertSchema(t, err)
-	_, err = Load[undivable](t.Context(), WithBaseEntries(readEntries(map[string]any{"count": 1}), WithInvalidEntries(nil)))
+	_, err = Load[undivable](t.Context(), WithBaseEntries(configtest.ReadEntries(map[string]any{"count": 1}), WithInvalidEntries(nil)))
 	assertSchema(t, err)
 	_, err = Load[undivable](t.Context(), WithBaseProvider(provider, nil, WithInvalidEntries(nil)))
 	assertSchema(t, err)
@@ -606,7 +519,7 @@ func TestKeyChecks_ValidatorDeclarationErrorsAreSchemaErrors(t *testing.T) {
 		return data, nil
 	})
 	_, err = Load[interfaceHolder](t.Context(), brokenInside,
-		WithBaseEntries(readEntries(map[string]any{"extra.broken": true}), WithInvalidEntries(nil)))
+		WithBaseEntries(configtest.ReadEntries(map[string]any{"extra.broken": true}), WithInvalidEntries(nil)))
 	assertSchema(t, err)
 	_, err = DecodeKey[interfaceHolder](t.Context(), "extra.broken", true, brokenInside)
 	assertSchema(t, err)
@@ -662,7 +575,7 @@ func TestCheckKey_CandidateKeepsUnkeyedFieldsAsALoadDoes(t *testing.T) {
 
 	var rejected []KeyError
 	filtered, err := Load[limitedConfig](t.Context(), defaults,
-		WithBaseProvider(mapSource{"section": map[string]any{"port": 5}}, nil, WithInvalidEntries(func(_ context.Context, entries []KeyError) error {
+		WithBaseProvider(configtest.MapSource{"section": map[string]any{"port": 5}}, nil, WithInvalidEntries(func(_ context.Context, entries []KeyError) error {
 			rejected = entries
 			return nil
 		})))

@@ -5,7 +5,7 @@ import (
 
 	"github.com/alecthomas/kong"
 
-	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 )
 
 // kongDefaultNegation is the value Kong gives a flag's Tag.Negatable for a
@@ -13,8 +13,8 @@ import (
 // constant unexported; a test pins it to Kong's help.
 const kongDefaultNegation = "_"
 
-// UsageFlags returns a config.PrintOption that adds a Flag column to
-// config.PrintUsage's table and Markdown: for each key, the flag of the CLI k
+// UsageFlags returns a inspect.PrintOption that adds a Flag column to
+// inspect.PrintUsage's table and Markdown: for each key, the flag of the CLI k
 // built that writes that field of cfg, named as Kong's help names it —
 // --db-host, -p, --port, --[no-]metrics. A key no flag sets has an empty
 // cell: a field tagged kong:"-", one whose flag is hidden, a map entry's or
@@ -27,12 +27,12 @@ const kongDefaultNegation = "_"
 //	// ...
 //	flags, err := kongprovider.UsageFlags(parser, &cli.Serve.AppConfig)
 //	// ...
-//	err = config.PrintUsage[AppConfig]("APP", config.WithFormat(config.FormatMarkdown), flags)
+//	err = inspect.PrintUsage[AppConfig]("APP", inspect.WithFormat(inspect.FormatMarkdown), flags)
 //
 // It fails as HelpFromConfig does: with config.ErrSchema on an invalid field
 // catalog, config.ErrKey on ambiguous field addresses, and an error when no
 // flag of the CLI writes into cfg.
-func UsageFlags[T any](k *kong.Kong, cfg *T) (config.PrintOption, error) {
+func UsageFlags[T any](k *kong.Kong, cfg *T) (inspect.PrintOption, error) {
 	if k == nil {
 		err := errors.New("kongprovider: nil Kong parser")
 		return nil, err
@@ -55,7 +55,7 @@ func UsageFlags[T any](k *kong.Kong, cfg *T) (config.PrintOption, error) {
 			names[f.Path] = flagUsage(fl)
 		}
 	}
-	usageFlags := config.WithUsageColumn("Flag", func(e config.UsageEntry) string {
+	usageFlags := inspect.WithUsageColumn("Flag", func(e inspect.UsageEntry) string {
 		name := names[e.Key]
 		return name
 	})

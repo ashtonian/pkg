@@ -29,16 +29,16 @@ const (
 	KindSchema         = "schema"          // ErrSchema
 	KindKey            = "key"             // ErrKey
 	KindOption         = "option"          // ErrOption
-	// KindUnknown is any other error: ErrReloadInProgress,
-	// ErrReloaderStopped, ErrReloaderRunning, an ended context, and a
-	// NewReloaderFunc loader's own error. Match those with errors.Is.
+	// KindUnknown is any other error: an ended context, a reloader that is
+	// stopped or busy, and the own error of the load given to reload.NewFunc.
+	// Match those with errors.Is.
 	KindUnknown = "unknown"
 )
 
 // Diagnose returns err as a [Problem]: the category of the sentinel it wraps
 // and its message. A reload's error is categorized by what failed beneath
-// [ErrReload]; an [ApplyError] is KindApply whatever its causes wrap. A nil
-// error has no problem.
+// reload.ErrFailed, and a reload.ApplyError is KindApply whatever its causes
+// wrap. A nil error has no problem.
 func Diagnose(err error) *Problem {
 	if err == nil {
 		return nil

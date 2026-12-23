@@ -64,7 +64,9 @@ import (
 // hooks, validator and Validate method are passed through as they were
 // written.
 func Load[T any](ctx context.Context, opts ...Option) (*T, error) {
-	l, err := load[T](ctx, buildOptions(opts))
+	o := buildOptions(opts)
+	o.provenance = false // Load returns no snapshot to carry it
+	l, err := load[T](ctx, o)
 	return l.cfg, err
 }
 

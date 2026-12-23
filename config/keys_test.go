@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -17,17 +15,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 )
-
-// mapSource is a provider over a fixed tree, keyed however the test needs.
-type mapSource map[string]any
-
-func (m mapSource) Read() (map[string]any, error) { return m, nil }
-func (mapSource) ReadBytes() ([]byte, error) {
-	err := errors.New("mapSource: use Read")
-	return nil, err
-}
 
 // customDecoded decodes itself from {raw: n}, a key no field of it has.
 type customDecoded struct {
@@ -55,7 +45,7 @@ func TestStrictKeys_InputACustomDecoderConsumes(t *testing.T) {
 	type cfg struct {
 		Item customDecoded `koanf:"item"`
 	}
-	got, err := Load[cfg](t.Context(), WithBaseProvider(mapSource{"item": map[string]any{"raw": 42}}, nil), WithSkipValidation())
+	got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"item": map[string]any{"raw": 42}}, nil), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, 42, got.Item.Value)
 }
@@ -72,7 +62,7 @@ func TestSources_ATypedSelfDecodingValueIsSetAsItIs(t *testing.T) {
 	typed := map[string]any{"item": customDecoded{Value: 42}, "ptr": &customDecoded{Value: 7}}
 	want := cfg{Item: customDecoded{Value: 42}, Ptr: &customDecoded{Value: 7}}
 	for name, opt := range map[string]Option{
-		"WithBaseProvider": WithBaseProvider(mapSource(typed), nil),
+		"WithBaseProvider": WithBaseProvider(configtest.MapSource(typed), nil),
 		"WithDefaults":     WithDefaults(typed),
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -83,7 +73,7 @@ func TestSources_ATypedSelfDecodingValueIsSetAsItIs(t *testing.T) {
 		})
 	}
 
-	loaded, err := Load[cfg](t.Context(), WithBaseProvider(mapSource{"item": map[string]any{"raw": 42}, "ptr": map[string]any{"raw": 7}}, nil))
+	loaded, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"item": map[string]any{"raw": 42}, "ptr": map[string]any{"raw": 7}}, nil))
 	require.NoError(t, err)
 	got, err := DecodeEdits(t.Context(), loaded, map[string]any{"name": "x"})
 	require.NoError(t, err, "the baseline's value is set as it is")
@@ -103,7 +93,7 @@ func TestStrictKeys_InputAHookConsumes(t *testing.T) {
 		}
 		return v, nil
 	})
-	got, err := Load[cfg](t.Context(), WithBaseProvider(mapSource{"item": map[string]any{"external": 42}}, nil),
+	got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"item": map[string]any{"external": 42}}, nil),
 		WithDecodeHook(hook), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, 42, got.Item.Value)
@@ -128,7 +118,7 @@ func TestStrictKeys_InputAHookReshapes(t *testing.T) {
 		}
 		return v, nil
 	})
-	got, err := Load[cfg](t.Context(), WithBaseProvider(mapSource{"item": map[string]any{"external": 42}}, nil),
+	got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"item": map[string]any{"external": 42}}, nil),
 		WithDecodeHook(hook), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, 42, got.Item.Port)
@@ -142,7 +132,7 @@ func TestStrictKeys_SquashedEmbeddedStruct(t *testing.T) {
 	type cfg struct {
 		squashedPort `koanf:",squash"`
 	}
-	got, err := Load[cfg](t.Context(), WithBaseProvider(mapSource{"port": 80}, nil), WithSkipValidation())
+	got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"port": 80}, nil), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, 80, got.Port)
 }
@@ -162,7 +152,7 @@ func TestStrictKeys_TypoInsideSliceElements(t *testing.T) {
 		[]any{map[string]int{"prot": 80}},
 	} {
 		t.Run(fmt.Sprintf("%T", items), func(t *testing.T) {
-			_, err := Load[cfg](t.Context(), WithBaseProvider(mapSource{"items": items}, nil), WithSkipValidation())
+			_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"items": items}, nil), WithSkipValidation())
 			require.ErrorIs(t, err, ErrValidation)
 		})
 	}
@@ -181,7 +171,7 @@ func TestStrictKeys_AcceptsEveryDecodableShape(t *testing.T) {
 		Any   any                `koanf:"any"`
 		Embed *item              `koanf:",squash"`
 	}
-	src := mapSource{
+	src := configtest.MapSource{
 		"Named":   map[any]any{"x": []any{map[any]any{"Port": 80}}},
 		"rows":    []any{map[any]any{"a": map[any]any{"Port": 81}}},
 		"unknown": true,
@@ -196,40 +186,6 @@ func TestStrictKeys_AcceptsEveryDecodableShape(t *testing.T) {
 	assert.Equal(t, true, got.Extra["unknown"])
 }
 
-// squashedRest holds a remain map inside an unexported squashed struct,
-// which decoding fills as it fills any squashed struct.
-type squashedRest struct {
-	Rest map[string]any `koanf:",remain"`
-}
-
-type squashedRestItem struct {
-	squashedRest `koanf:",squash"`
-	Port         int `koanf:"port"`
-}
-
-type squashedRestCfg struct {
-	Items []squashedRestItem `koanf:"items"`
-}
-
-// The keys a remain map inside an unexported squashed struct collects are
-// accepted everywhere decoding accepts them: in a load, in the JSON Schema,
-// and inside an entry a source's report withholds.
-func TestStrictKeys_RemainInUnexportedSquashedStruct(t *testing.T) {
-	got, err := Load[squashedRestCfg](t.Context(), WithBaseProvider(mapSource{"items": []any{map[string]any{"port": 1, "future": true}}}, nil), WithSkipValidation())
-	require.NoError(t, err)
-	assert.Equal(t, true, got.Items[0].Rest["future"])
-
-	item := nonNull(t, prop(t, jsonSchemaOf[squashedRestCfg](t), "items"))["items"].(map[string]any)
-	assert.Equal(t, true, item["additionalProperties"])
-
-	var rejected []KeyError
-	_, err = Load[squashedRestCfg](t.Context(), WithBaseProvider(mapSource{"items": []any{map[string]any{"port": "bad", "future": true}}}, nil,
-		WithInvalidEntries(func(_ context.Context, entries []KeyError) error { rejected = entries; return nil })), WithSkipValidation())
-	require.NoError(t, err)
-	require.Len(t, rejected, 1)
-	assert.Equal(t, "items", rejected[0].Key)
-}
-
 // Sources merge after their keys take the fields' spelling, while map keys
 // stay as written: "x" and "X" are two entries.
 func TestLoad_KeyCaseMergesAcrossSources(t *testing.T) {
@@ -241,11 +197,11 @@ func TestLoad_KeyCaseMergesAcrossSources(t *testing.T) {
 		Named map[string]item `koanf:"named"`
 	}
 	got, err := Load[cfg](t.Context(),
-		WithBaseProvider(mapSource{"NAMED": map[string]any{
+		WithBaseProvider(configtest.MapSource{"NAMED": map[string]any{
 			"x": map[any]any{"Port": 80, "Name": "base"},
 			"X": map[string]any{"name": "case-key"},
 		}}, nil),
-		WithOverrideProvider(mapSource{"named": map[string]any{"x": map[string]any{"PORT": 81}}}, nil), WithSkipValidation())
+		WithOverrideProvider(configtest.MapSource{"named": map[string]any{"x": map[string]any{"PORT": 81}}}, nil), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, 81, got.Named["x"].Port)
 	assert.Equal(t, "base", got.Named["x"].Name)
@@ -271,7 +227,7 @@ func TestLoad_DecodeHooksRunOnceAfterMerging(t *testing.T) {
 			}
 			return v, nil
 		})
-		_, err := Load[cfg](t.Context(), WithBaseProvider(mapSource{"port": 80}, nil), WithDecodeHook(hook), WithSkipValidation())
+		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"port": 80}, nil), WithDecodeHook(hook), WithSkipValidation())
 		require.NoError(t, err)
 	})
 	t.Run("override wins over a hook default", func(t *testing.T) {
@@ -294,8 +250,8 @@ func TestLoad_DecodeHooksRunOnceAfterMerging(t *testing.T) {
 			return v, nil
 		})
 		got, err := Load[cfg](t.Context(),
-			WithBaseProvider(mapSource{"block": map[string]any{"port": 80}}, nil),
-			WithOverrideProvider(mapSource{"block": map[string]any{"name": "override"}}, nil),
+			WithBaseProvider(configtest.MapSource{"block": map[string]any{"port": 80}}, nil),
+			WithOverrideProvider(configtest.MapSource{"block": map[string]any{"name": "override"}}, nil),
 			WithDecodeHook(hook), WithSkipValidation())
 		require.NoError(t, err)
 		assert.Equal(t, 80, got.Block.Port)
@@ -319,7 +275,7 @@ func TestElementDefaults_ExplicitNullAndZeroStay(t *testing.T) {
 		Named map[string]*elementEntry `koanf:"named"`
 	}
 	got, err := Load[cfg](t.Context(),
-		WithBaseProvider(rawBytes("items: [null, {port: 0, enabled: false, child: null}]\nnamed: {off: null}\n"), yaml.Parser()),
+		WithBaseProvider(configtest.RawBytes("items: [null, {port: 0, enabled: false, child: null}]\nnamed: {off: null}\n"), yaml.Parser()),
 		WithSkipValidation())
 	require.NoError(t, err)
 	require.Len(t, got.Items, 2)
@@ -352,7 +308,7 @@ func TestElementDefaults_WeaklyDecodedShapes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.source, func(t *testing.T) {
-			got, err := Load[cfg](t.Context(), WithBaseProvider(rawBytes(tt.source), yaml.Parser()), WithSkipValidation())
+			got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes(tt.source), yaml.Parser()), WithSkipValidation())
 			require.NoError(t, err)
 			e := tt.entry(got)
 			assert.Equal(t, 50, e.Port)
@@ -383,7 +339,7 @@ func TestStrictKeys_NamesUnknownKeys(t *testing.T) {
 		Server entry            `koanf:"server"`
 		Named  map[string]entry `koanf:"named"`
 	}
-	src := mapSource{
+	src := configtest.MapSource{
 		"server": map[string]any{"a.b": 1, "prot": 2},
 		"named":  map[string]any{"x.y": map[string]any{"prot": 3}},
 	}
@@ -408,22 +364,22 @@ func TestUnknownKeys_NamesParseBackToTheirPlace(t *testing.T) {
 	names := []string{"a.b", "a[0]", "a]b", `a"b`, `a\b`, "a*b", "a\tb", "a b", "größe", "", "prot", "port.x", "port[0]", "port]", "$", "$x"}
 	for _, at := range []struct {
 		where, key string
-		source     func(entry map[string]any) mapSource
+		source     func(entry map[string]any) configtest.MapSource
 	}{
-		{"at the root", "", func(e map[string]any) mapSource {
-			source := mapSource(e)
+		{"at the root", "", func(e map[string]any) configtest.MapSource {
+			source := configtest.MapSource(e)
 			return source
 		}},
-		{"under a struct", "server", func(e map[string]any) mapSource {
-			source := mapSource{"server": e}
+		{"under a struct", "server", func(e map[string]any) configtest.MapSource {
+			source := configtest.MapSource{"server": e}
 			return source
 		}},
-		{"under a map entry", `named["x.y"]`, func(e map[string]any) mapSource {
-			source := mapSource{"named": map[string]any{"x.y": e}}
+		{"under a map entry", `named["x.y"]`, func(e map[string]any) configtest.MapSource {
+			source := configtest.MapSource{"named": map[string]any{"x.y": e}}
 			return source
 		}},
-		{"under a list element", "items[0]", func(e map[string]any) mapSource {
-			source := mapSource{"items": []any{e}}
+		{"under a list element", "items[0]", func(e map[string]any) configtest.MapSource {
+			source := configtest.MapSource{"items": []any{e}}
 			return source
 		}},
 	} {
@@ -478,7 +434,7 @@ func TestKey_DollarNamesTheRootAndNoField(t *testing.T) {
 	require.ErrorIs(t, err, ErrSchema)
 	assert.Contains(t, err.Error(), `field Dollar has key "$", which no key can spell: $ names the root`)
 
-	_, err = Load[cfg](t.Context(), WithBaseProvider(mapSource{"$": 1, "server": map[string]any{"$": 2}}, nil), WithSkipValidation())
+	_, err = Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"$": 1, "server": map[string]any{"$": 2}}, nil), WithSkipValidation())
 	var unknown *UnknownKeysError
 	require.ErrorAs(t, err, &unknown)
 	var keys []string
@@ -510,11 +466,11 @@ func TestUnknownKeys_AnAmbiguousNameIsNamedByItsNearestKey(t *testing.T) {
 		want string
 	}{
 		{"beneath a struct", func() error {
-			_, err := Load[nested](t.Context(), WithBaseProvider(mapSource{"server": ambiguous}, nil), WithSkipValidation())
+			_, err := Load[nested](t.Context(), WithBaseProvider(configtest.MapSource{"server": ambiguous}, nil), WithSkipValidation())
 			return err
 		}, "server"},
 		{"at the root", func() error {
-			_, err := Load[root](t.Context(), WithBaseProvider(mapSource(ambiguous), nil), WithSkipValidation())
+			_, err := Load[root](t.Context(), WithBaseProvider(configtest.MapSource(ambiguous), nil), WithSkipValidation())
 			return err
 		}, "$"},
 	} {
@@ -541,7 +497,7 @@ func TestStrictKeys_SuggestsTheClosestField(t *testing.T) {
 		Named map[string]entry `koanf:"named"`
 		Port  int              `koanf:"port"`
 	}
-	src := mapSource{
+	src := configtest.MapSource{
 		"sync":  map[string]any{"timout_per_repo": 1, "remote_name": "x", "x": 1, "dv": 1},
 		"items": []any{map[string]any{"ssh-key": "k"}},
 		"named": map[string]any{"a": map[string]any{"SSH-Key": "k"}},
@@ -572,7 +528,7 @@ func TestValidation_NamesMapEntriesByKey(t *testing.T) {
 	type cfg struct {
 		Limits map[string]entry `koanf:"limits" validate:"dive"`
 	}
-	src := mapSource{"limits": map[string]any{"a.b": map[string]any{"limit": 0}, "ok": map[string]any{"limit": 5}}}
+	src := configtest.MapSource{"limits": map[string]any{"a.b": map[string]any{"limit": 0}, "ok": map[string]any{"limit": 5}}}
 	_, err := Load[cfg](t.Context(), WithBaseProvider(src, nil))
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), `limits["a.b"].limit(min=1)`)
@@ -590,7 +546,7 @@ func TestUnknownKeys_HandlerSeesKeysAndVariables(t *testing.T) {
 	}
 	var seen []*UnknownKeysError
 	got, err := Load[cfg](t.Context(),
-		WithBaseProvider(mapSource{"server": map[string]any{"port": 8080, "prot": 1}, "sidecar": 1}, nil),
+		WithBaseProvider(configtest.MapSource{"server": map[string]any{"port": 8080, "prot": 1}, "sidecar": 1}, nil),
 		WithEnvPrefix("APP"),
 		WithEnviron(func() []string {
 			values := []string{"APP_DEBUG=true", "APP_SERVER_PROT=1", "APP_UNRELATED_SETTING=1"}
@@ -635,10 +591,10 @@ func TestUnknownKeys_HandlerDecides(t *testing.T) {
 		return err
 	})
 
-	_, err := Load[cfg](t.Context(), WithBaseProvider(mapSource{"legacy": map[string]any{"old": 1}}, nil), ignoreLegacy)
+	_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"legacy": map[string]any{"old": 1}}, nil), ignoreLegacy)
 	require.NoError(t, err)
 
-	_, err = Load[cfg](t.Context(), WithBaseProvider(mapSource{"legacy": map[string]any{"old": 1}, "prot": 1}, nil), ignoreLegacy)
+	_, err = Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"legacy": map[string]any{"old": 1}, "prot": 1}, nil), ignoreLegacy)
 	require.ErrorIs(t, err, ErrValidation)
 	var unknown *UnknownKeysError
 	require.ErrorAs(t, err, &unknown)
@@ -658,136 +614,15 @@ func TestUnknownKeys_DefaultIgnoresVariables(t *testing.T) {
 	_, err := Load[cfg](t.Context(), WithEnvPrefix("APP"), environ)
 	require.NoError(t, err)
 
-	_, err = Load[cfg](t.Context(), WithBaseProvider(mapSource{"prot": 1}, nil), WithEnvPrefix("APP"), environ)
+	_, err = Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"prot": 1}, nil), WithEnvPrefix("APP"), environ)
 	var unknown *UnknownKeysError
 	require.ErrorAs(t, err, &unknown)
 	assert.Equal(t, []UnknownKey{{Key: "prot", Suggestion: "port"}}, unknown.Keys)
 	assert.Empty(t, unknown.Variables)
 
 	called := false
-	_, err = Load[cfg](t.Context(), WithBaseProvider(mapSource{"port": 1}, nil),
+	_, err = Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"port": 1}, nil),
 		WithUnknownKeys(func(context.Context, *UnknownKeysError) error { called = true; return nil }))
 	require.NoError(t, err)
 	assert.False(t, called, "a load with nothing unknown does not call the handler")
-}
-
-// Under a Reloader the handler runs on every reload, so a key added to a
-// live source is reported and the reload still publishes.
-func TestUnknownKeys_HandlerRunsOnReload(t *testing.T) {
-	type cfg struct {
-		Port int `koanf:"port"`
-	}
-	var mu sync.Mutex
-	settings := map[string]any{"port": 1}
-	src, err := NewMapProvider(func(context.Context) (map[string]any, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		entries := maps.Clone(settings)
-		return entries, nil
-	}, "")
-	require.NoError(t, err)
-
-	var reported [][]UnknownKey
-	r, err := NewReloader[cfg](t.Context(), []Option{
-		WithBaseProvider(src, nil),
-		WithUnknownKeys(func(_ context.Context, unknown *UnknownKeysError) error {
-			reported = append(reported, unknown.Keys)
-			return nil
-		}),
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, r.Stop(context.Background())) })
-
-	mu.Lock()
-	settings = map[string]any{"port": 2, "prot": 3}
-	mu.Unlock()
-	_, err = r.Reload(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, 2, r.Config().Port)
-	assert.Equal(t, [][]UnknownKey{{{Key: "prot", Suggestion: "port"}}}, reported)
-}
-
-type privateRemainCfg struct {
-	Name string `koanf:"name"`
-	//lint:ignore U1000 an unexported remain field is what a load refuses
-	extra map[string]any `koanf:",remain"`
-}
-
-type promotedRemain struct {
-	Extra map[string]string `koanf:",remain"`
-}
-
-type promotedRemainCfg struct {
-	promotedRemain `koanf:",squash"`
-	Name           string `koanf:"name"`
-}
-
-// A remain field decoding cannot fill is refused before any source is read,
-// by a load and by the JSON Schema alike, rather than advertised as taking
-// every key and then panicking when one arrives.
-func TestRemain_DestinationDecodingCannotFillIsRefused(t *testing.T) {
-	read := 0
-	src, err := NewMapProvider(func(context.Context) (map[string]any, error) {
-		read++
-		values := map[string]any{"name": "x", "other": 1}
-		return values, nil
-	}, "")
-	require.NoError(t, err)
-	_, err = Load[privateRemainCfg](t.Context(), WithBaseProvider(src, nil))
-	require.ErrorIs(t, err, ErrSchema)
-	assert.Contains(t, err.Error(), `field extra of config.privateRemainCfg is tagged koanf:",remain", but decoding cannot set an unexported field`)
-	assert.Zero(t, read)
-	_, err = Decode[privateRemainCfg](t.Context(), map[string]any{"name": "x", "other": 1})
-	require.ErrorIs(t, err, ErrSchema)
-	_, schemaErr := JSONSchema[privateRemainCfg]()
-	require.ErrorIs(t, schemaErr, ErrSchema)
-	assert.Equal(t, err.Error(), "loading config: "+schemaErr.Error())
-
-	type twice struct {
-		promotedRemain `koanf:",squash"`
-		More           map[string]any `koanf:",remain"`
-	}
-	type notMap struct {
-		Rest string `koanf:",remain"`
-	}
-	type intKeys struct {
-		Rest map[int]any `koanf:",remain"`
-	}
-	type pointer struct {
-		Rest *map[string]any `koanf:",remain"`
-	}
-	type squashed struct {
-		promotedRemain `koanf:",squash,remain"`
-	}
-	for name, load := range map[string]func() error{
-		"two remain fields": func() error { _, err := Decode[twice](t.Context(), nil); return err },
-		"not a map":         func() error { _, err := Decode[notMap](t.Context(), nil); return err },
-		"keyed by ints":     func() error { _, err := Decode[intKeys](t.Context(), nil); return err },
-		"map pointer":       func() error { _, err := Decode[pointer](t.Context(), nil); return err },
-		"squash and remain": func() error { _, err := Decode[squashed](t.Context(), nil); return err },
-	} {
-		t.Run(name, func(t *testing.T) {
-			require.ErrorIs(t, load(), ErrSchema)
-		})
-	}
-}
-
-// An exported remain field, promoted through an unexported embedded struct
-// or not, takes and keeps every key no other field reads; without one,
-// unknown keys still fail.
-func TestRemain_ExportedDestinationKeepsUnknownKeys(t *testing.T) {
-	got, err := Decode[promotedRemainCfg](t.Context(), map[string]any{"name": "x", "other": "1", "more": "2"})
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"other": "1", "more": "2"}, got.Extra)
-	assert.Equal(t, "x", got.Name)
-	assert.Equal(t, true, jsonSchemaOf[promotedRemainCfg](t)["additionalProperties"])
-
-	type strict struct {
-		Name string `koanf:"name"`
-	}
-	_, err = Decode[strict](t.Context(), map[string]any{"name": "x", "other": 1})
-	var unknown *UnknownKeysError
-	require.ErrorAs(t, err, &unknown)
-	assert.Equal(t, []UnknownKey{{Key: "other"}}, unknown.Keys)
-	assert.Equal(t, false, jsonSchemaOf[strict](t)["additionalProperties"])
 }

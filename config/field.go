@@ -23,7 +23,7 @@ type Field struct {
 	Tag reflect.StructTag
 	// Type is the leaf's declared Go type.
 	Type reflect.Type
-	// Sensitive reports that PrintRedacted redacts the leaf's value: it, or
+	// Sensitive reports that inspect.PrintRedacted redacts the leaf's value: it, or
 	// a struct above it, is tagged sensitive:"true", or its Go field name
 	// has a credential word among its words (password, secret, token, key,
 	// ...: APIKey and DBPassword do, Keyspace does not) and its type can

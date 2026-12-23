@@ -90,8 +90,8 @@ type Origin struct {
 // hold, using a selector of the wrong kind, naming a list element, or naming
 // the key another annotation names with another source fails the load with
 // [ErrSource]. A load reads the annotations when it attributes values:
-// provenance ([LoadSnapshot], a reloader [WithProvenance]) and shadowed-input
-// reporting (every [NewReloader] load, and a load [WithShadowedInputs]);
+// provenance ([LoadSnapshot], a [Loader] with [WithProvenance]) and
+// shadowed-input reporting (every [Loader]'s load, and one [WithShadowedInputs]);
 // any other load calls Read. They are used for providers loaded with a nil
 // parser.
 type OriginProvider interface {
@@ -99,9 +99,40 @@ type OriginProvider interface {
 	ReadWithOrigins(ctx context.Context) (map[string]any, map[string]Source, error)
 }
 
+// Snapshot is what one load read: the config, and where its values came from.
+// It encodes to JSON without the config, for a status endpoint.
+type Snapshot[T any] struct {
+	// Config is the loaded config.
+	Config *T `json:"-"`
+	// UnknownKeys is the input the load accepted although no field reads it,
+	// or nil when there is none.
+	UnknownKeys *UnknownKeysError `json:"unknown_keys,omitempty"`
+	// Provenance maps each key that holds a value to where it came from: the
+	// input source the merge kept and the stages that changed it. Only
+	// [LoadSnapshot] and a [Loader] with [WithProvenance] record it.
+	Provenance map[string]Origin `json:"provenance,omitempty"`
+	// Shadowed lists every input of the load that a higher-precedence source
+	// outranks: a key a source sets whose value the merge takes from a source
+	// above it — a config file's key that an environment variable or a typed
+	// flag also sets — sorted by key, then source. Defaults and the layering
+	// inside the environment are designed overrides and never listed (see
+	// [WithShadowedInputs]).
+	Shadowed []Shadow `json:"shadowed,omitempty"`
+}
+
+// WithProvenance records where every key's value came from on each load by a
+// [Loader], a reloader's included: its [Loaded] carries an [Origin] for each
+// key in Snapshot.Provenance. It costs a copy and a comparison of the decoded
+// config around the secret populator and each post-load hook, per load.
+// [LoadSnapshot] records without it. An entry point that returns no snapshot,
+// such as [Load], ignores it.
+func WithProvenance() Option {
+	option := func(o *options) { o.provenance = true }
+	return option
+}
+
 // LoadSnapshot runs [Load] and records where every key's value came from:
-// the snapshot's Provenance holds an [Origin] for each key, and its
-// Generation is 0. Recording costs a tree of the merged sources, a copy and
+// the snapshot's Provenance holds an [Origin] for each key. Recording costs a tree of the merged sources, a copy and
 // a comparison of the decoded config around the secret populator and each
 // post-load hook, and one walk for the rows. The snapshot's Shadowed lists
 // the inputs a higher-precedence source outranks. Load records nothing,

@@ -62,8 +62,8 @@ func TestJudge_SecretFilledFieldBlamesNoEntry(t *testing.T) {
 	})
 	var rejected []string
 	got, err := Load[secretFilledConfig](t.Context(), secrets,
-		WithBaseProvider(mapSource{"upstreams": map[string]any{"a": map[string]any{"url": "https://a.example"}}}, nil, rejectedKeys(&rejected)),
-		WithOverrideEntries(readEntries(map[string]any{"db": map[string]any{"host": "prod-db"}}), rejectedKeys(&rejected)))
+		WithBaseProvider(configtest.MapSource{"upstreams": map[string]any{"a": map[string]any{"url": "https://a.example"}}}, nil, rejectedKeys(&rejected)),
+		WithOverrideEntries(configtest.ReadEntries(map[string]any{"db": map[string]any{"host": "prod-db"}}), rejectedKeys(&rejected)))
 	require.NoError(t, err)
 	assert.Equal(t, "prod-db", got.DB.Host)
 	assert.Equal(t, secretedUpstream{URL: "https://a.example", Token: "t"}, got.Upstreams["a"])
@@ -145,8 +145,8 @@ type shadowedPortConfig struct {
 func TestJudge_AFailureAHigherSourceSetsBlamesNoEntry(t *testing.T) {
 	var rejected []string
 	_, err := Load[shadowedPortConfig](t.Context(),
-		WithBaseProvider(mapSource{"port": 8080, "name": "x"}, nil, rejectedKeys(&rejected)),
-		WithOverrideProvider(mapSource{"port": 0}, nil))
+		WithBaseProvider(configtest.MapSource{"port": 8080, "name": "x"}, nil, rejectedKeys(&rejected)),
+		WithOverrideProvider(configtest.MapSource{"port": 0}, nil))
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), "port(min=1)")
 	assert.Equal(t, []string{}, rejected)
@@ -182,7 +182,7 @@ func TestJudge_ValidateMethodFailuresWithholdNothing(t *testing.T) {
 
 	var reported []string
 	stored := map[string]any{"addresses": map[string]any{"first": map[string]any{"port": 2}}, "primary": map[string]any{"port": 6}}
-	_, err = Load[editConfig](t.Context(), WithDefaults(editDefaults(false)), WithOverrideProvider(mapSource(stored), nil, rejectedKeys(&reported)))
+	_, err = Load[configtest.EditConfig](t.Context(), WithDefaults(editDefaults(false)), WithOverrideProvider(configtest.MapSource(stored), nil, rejectedKeys(&reported)))
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), "addresses first and second share a port")
 	assert.Equal(t, []string{}, reported)
@@ -193,8 +193,8 @@ func TestJudge_ValidateMethodFailuresWithholdNothing(t *testing.T) {
 func TestJudge_TwoJudgedSourcesBlameTheHigher(t *testing.T) {
 	var lower, higher []string
 	got, err := Load[keyConfig](t.Context(),
-		WithBaseProvider(mapSource{"port": 5}, nil, rejectedKeys(&lower)),
-		WithOverrideEntries(readEntries(map[string]any{"port": 500}), rejectedKeys(&higher)))
+		WithBaseProvider(configtest.MapSource{"port": 5}, nil, rejectedKeys(&lower)),
+		WithOverrideEntries(configtest.ReadEntries(map[string]any{"port": 500}), rejectedKeys(&higher)))
 	require.NoError(t, err)
 	assert.Equal(t, 5, got.Port)
 	assert.Equal(t, []string{}, lower)
@@ -262,19 +262,19 @@ func TestJudge_JudgementsAreBoundedByTheEntriesBlamed(t *testing.T) {
 // Loads sharing one provider's data judge it concurrently without a race:
 // each merge works on copies.
 func TestJudge_ConcurrentLoadsShareProviderData(t *testing.T) {
-	src := mapSource{"pair": map[string]any{"a": 3, "b": 3, "lo": 20}}
+	src := configtest.MapSource{"pair": map[string]any{"a": 3, "b": 3, "lo": 20}}
 	var wg sync.WaitGroup
 	for range 8 {
 		wg.Go(func() {
 			got, err := Load[pairConfig](context.Background(),
 				WithBaseProvider(src, nil, WithInvalidEntries(nil)),
-				WithOverrideEntries(readEntries(map[string]any{"pair.a": 4, "pair.b": 4})))
+				WithOverrideEntries(configtest.ReadEntries(map[string]any{"pair.a": 4, "pair.b": 4})))
 			require.NoError(t, err)
 			assert.Equal(t, pairSection{A: 4, B: 4, Hi: 10}, got.Pair)
 		})
 	}
 	wg.Wait()
-	assert.Equal(t, mapSource{"pair": map[string]any{"a": 3, "b": 3, "lo": 20}}, src)
+	assert.Equal(t, configtest.MapSource{"pair": map[string]any{"a": 3, "b": 3, "lo": 20}}, src)
 }
 
 // Entries that break a rule together, each valid beside the entries not
@@ -286,7 +286,7 @@ func TestJudge_EntriesThatConflictAreKeptAndTheLoadFails(t *testing.T) {
 	configtest.WriteFile(t, file, "max: 50\n")
 	var rejected []string
 	_, err := Load[orderedConfig](t.Context(), WithFile(file),
-		WithOverrideProvider(mapSource{"min": 20, "max": 15}, nil, rejectedKeys(&rejected)))
+		WithOverrideProvider(configtest.MapSource{"min": 20, "max": 15}, nil, rejectedKeys(&rejected)))
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), "min(ltefield=max)")
 	assert.Equal(t, []string{}, rejected)
@@ -331,7 +331,7 @@ func TestJudge_AFailureAtACollectionBlamesTheEntriesItHolds(t *testing.T) {
 
 	four := []any{map[string]any{"host": "1"}, map[string]any{"host": "2"}, map[string]any{"host": "3"}, map[string]any{"host": "4"}}
 	_, rejected, err = judged[grownConfig](t, map[string]any{"pool[2].host": "c"}, []Option{grownDefaults()},
-		WithOverrideProvider(mapSource{"pool": four}, nil))
+		WithOverrideProvider(configtest.MapSource{"pool": four}, nil))
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), "pool(max")
 	assert.Empty(t, rejected)
@@ -419,32 +419,32 @@ func TestJudge_SetterAgreesWithProvenance(t *testing.T) {
 	}
 	for name, opts := range map[string][]Option{
 		"maps merging key by key": {
-			WithBaseProvider(mapSource{"name": "a", "db": map[string]any{"host": "h"}, "tags": map[string]any{"x": "1"}}, nil),
-			WithOverrideProvider(mapSource{"db": map[string]any{"port": 5}, "tags": map[string]any{"y": "2"}}, nil),
+			WithBaseProvider(configtest.MapSource{"name": "a", "db": map[string]any{"host": "h"}, "tags": map[string]any{"x": "1"}}, nil),
+			WithOverrideProvider(configtest.MapSource{"db": map[string]any{"port": 5}, "tags": map[string]any{"y": "2"}}, nil),
 		},
 		"a typed section": {
-			WithBaseProvider(mapSource{"db": map[string]any{"host": "h", "port": 1}, "name": "a"}, nil),
-			WithOverrideProvider(mapSource{"db": provSection{Host: "t"}}, nil),
+			WithBaseProvider(configtest.MapSource{"db": map[string]any{"host": "h", "port": 1}, "name": "a"}, nil),
+			WithOverrideProvider(configtest.MapSource{"db": provSection{Host: "t"}}, nil),
 		},
 		"a typed map": {
 			defaults,
-			WithBaseProvider(mapSource{"servers": map[string]any{"b": map[string]any{"host": "b", "port": 2}}}, nil),
-			WithOverrideProvider(mapSource{"servers": map[string]provSection{"c": {Host: "c"}}}, nil),
+			WithBaseProvider(configtest.MapSource{"servers": map[string]any{"b": map[string]any{"host": "b", "port": 2}}}, nil),
+			WithOverrideProvider(configtest.MapSource{"servers": map[string]provSection{"c": {Host: "c"}}}, nil),
 		},
 		"entries with index and map-key entries": {
 			defaults,
-			WithBaseProvider(mapSource{"servers": map[string]any{"a": map[string]any{"host": "a"}}, "db": map[string]any{"host": "h"}}, nil),
-			WithOverrideEntries(readEntries(entries), WithInvalidEntries(nil)),
+			WithBaseProvider(configtest.MapSource{"servers": map[string]any{"a": map[string]any{"host": "a"}}, "db": map[string]any{"host": "h"}}, nil),
+			WithOverrideEntries(configtest.ReadEntries(entries), WithInvalidEntries(nil)),
 		},
 		"a provider judged entry by entry": {
 			defaults,
-			WithBaseProvider(mapSource{"db": map[string]any{"host": "h"}, "servers": map[string]any{"b": map[string]any{"host": "b"}}, "tags": map[string]any{"x": "1"}}, nil, WithInvalidEntries(nil)),
-			WithOverrideProvider(mapSource{"db": map[string]any{"port": 5}, "tags": map[string]any{"y": "2"}}, nil),
+			WithBaseProvider(configtest.MapSource{"db": map[string]any{"host": "h"}, "servers": map[string]any{"b": map[string]any{"host": "b"}}, "tags": map[string]any{"x": "1"}}, nil, WithInvalidEntries(nil)),
+			WithOverrideProvider(configtest.MapSource{"db": map[string]any{"port": 5}, "tags": map[string]any{"y": "2"}}, nil),
 		},
 		"a higher source replacing entries whole": {
 			defaults,
-			WithBaseEntries(readEntries(entries), WithInvalidEntries(nil)),
-			WithOverrideProvider(mapSource{"pool": []any{map[string]any{"host": "r"}}, "servers": map[string]provSection{"z": {Host: "z"}}}, nil),
+			WithBaseEntries(configtest.ReadEntries(entries), WithInvalidEntries(nil)),
+			WithOverrideProvider(configtest.MapSource{"pool": []any{map[string]any{"host": "r"}}, "servers": map[string]provSection{"z": {Host: "z"}}}, nil),
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -7,17 +7,9 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
-
-type misspeltRuleItem struct {
-	Port int `koanf:"port" validate:"min=1"`
-}
-
-type misspeltRuleCfg struct {
-	Name  string             `koanf:"name"`
-	Count int                `koanf:"count" validate:"requird"`
-	Items []misspeltRuleItem `koanf:"items" validate:"dive"`
-}
 
 type keysWithoutDiveCfg struct {
 	Limits map[string]int `koanf:"limits" validate:"keys,min=1,endkeys"`
@@ -32,18 +24,18 @@ func TestDefaultValidator_RefusesUnreadableRules(t *testing.T) {
 	require.NoError(t, err)
 	opts := []Option{WithBaseProvider(src, nil)}
 
-	_, err = Load[misspeltRuleCfg](t.Context(), opts...)
+	_, err = Load[configtest.MisspeltRuleConfig](t.Context(), opts...)
 	require.ErrorIs(t, err, ErrSchema)
-	assert.Contains(t, err.Error(), `field Count of config.misspeltRuleCfg has a validate tag the validator cannot read: Undefined validation function 'requird'`)
+	assert.Contains(t, err.Error(), `field Count of configtest.MisspeltRuleConfig has a validate tag the validator cannot read: Undefined validation function 'requird'`)
 	assert.Zero(t, read, "no source is read")
 
-	err = CheckKey[misspeltRuleCfg](t.Context(), "name", "x")
+	err = CheckKey[configtest.MisspeltRuleConfig](t.Context(), "name", "x")
 	require.ErrorIs(t, err, ErrSchema)
 	var ke *KeyError
 	assert.NotErrorAs(t, err, &ke, "a declaration is not one key's fault")
-	_, err = DecodeKey[misspeltRuleCfg](t.Context(), "name", "x")
+	_, err = DecodeKey[configtest.MisspeltRuleConfig](t.Context(), "name", "x")
 	require.ErrorIs(t, err, ErrSchema)
-	_, err = DecodeEdits[misspeltRuleCfg](t.Context(), nil, map[string]any{"name": "x"})
+	_, err = DecodeEdits[configtest.MisspeltRuleConfig](t.Context(), nil, map[string]any{"name": "x"})
 	require.ErrorIs(t, err, ErrSchema)
 
 	_, err = Load[keysWithoutDiveCfg](t.Context())
@@ -53,26 +45,11 @@ func TestDefaultValidator_RefusesUnreadableRules(t *testing.T) {
 
 }
 
-// A reloader whose type has an unreadable rule is never built, so nothing
-// is published.
-func TestDefaultValidator_ReloaderRefusesUnreadableRules(t *testing.T) {
-	r, err := NewReloader[misspeltRuleCfg](t.Context(), nil)
-	require.ErrorIs(t, err, ErrSchema)
-	assert.Nil(t, r)
-
-	r, err = NewReloaderFunc(t.Context(), func(ctx context.Context) (*misspeltRuleCfg, error) {
-		loaded, loadErr := Load[misspeltRuleCfg](ctx)
-		return loaded, loadErr
-	})
-	require.ErrorIs(t, err, ErrSchema)
-	assert.Nil(t, r)
-}
-
 // The check reads declarations only: a valid rule a value breaks is still a
 // validation error, a rule a caller's validator registers still runs, and
 // skipping validation reads no rule.
 func TestDefaultValidator_RuleChecksAreDeclarationsOnly(t *testing.T) {
-	_, err := Decode[misspeltRuleItem](t.Context(), map[string]any{"port": 0})
+	_, err := Decode[configtest.MisspeltRuleItem](t.Context(), map[string]any{"port": 0})
 	require.ErrorIs(t, err, ErrValidation)
 	require.NotErrorIs(t, err, ErrSchema)
 	assert.Contains(t, err.Error(), "port(min=1)")
@@ -94,7 +71,7 @@ func TestDefaultValidator_RuleChecksAreDeclarationsOnly(t *testing.T) {
 	assert.Equal(t, 4, got.Count)
 	assert.Equal(t, 2, ran)
 
-	got2, err := Load[misspeltRuleCfg](t.Context(), WithSkipValidation())
+	got2, err := Load[configtest.MisspeltRuleConfig](t.Context(), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Zero(t, got2.Count)
 }
@@ -356,82 +333,6 @@ func TestDefaultValidator_LeavesNilableEdgesToValidation(t *testing.T) {
 
 type applyDiveOnIntCfg struct {
 	Count int `koanf:"count" validate:"dive"`
-}
-
-type applyBadParamCfg struct {
-	Count int `koanf:"count" validate:"min=abc"`
-}
-
-type applyLenOnBoolCfg struct {
-	On bool `koanf:"on" validate:"len=3"`
-}
-
-type applyOneOfOnFloatCfg struct {
-	Ratio float64 `koanf:"ratio" validate:"oneof=1 2"`
-}
-
-type applyRequiredIfCfg struct {
-	Mode  string `koanf:"mode"`
-	Count int    `koanf:"count" validate:"required_if=Mode"`
-}
-
-type applyDynamicCfg struct {
-	Plugin any `koanf:"plugin"`
-}
-
-type applyDynamicPlugin struct {
-	Port int `validate:"requird"`
-}
-
-// A rule that cannot apply to its field's type panics in go-playground
-// wherever validation meets it. A load, a key check and a reloader's first
-// load return it as ErrSchema naming the field by key and carrying the
-// validator's message.
-func TestDefaultValidator_RuleThatCannotApplyIsSchemaError(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		load func(context.Context) error
-		at   string
-		msg  string
-	}{
-		{"unparsable param", func(ctx context.Context) error {
-			_, err := Decode[applyBadParamCfg](ctx, map[string]any{"count": 1})
-			return err
-		}, "count", `parsing "abc": invalid syntax`},
-		{"len on a bool", func(ctx context.Context) error {
-			_, err := Decode[applyLenOnBoolCfg](ctx, map[string]any{"on": true})
-			return err
-		}, "on", "Bad field type bool"},
-		{"oneof on a float", func(ctx context.Context) error {
-			_, err := Decode[applyOneOfOnFloatCfg](ctx, map[string]any{"ratio": 1.5})
-			return err
-		}, "ratio", "Bad field type float64"},
-		{"required_if with an odd param count", func(ctx context.Context) error {
-			_, err := Decode[applyRequiredIfCfg](ctx, map[string]any{"mode": "x"})
-			return err
-		}, "count", "Bad param number for required_if count"},
-		{"unreadable tag beneath an interface", func(ctx context.Context) error {
-			_, err := Load[applyDynamicCfg](ctx, WithPostLoad(func(_ context.Context, c *applyDynamicCfg) error {
-				c.Plugin = applyDynamicPlugin{Port: 1}
-				return nil
-			}))
-			return err
-		}, "plugin", "Undefined validation function 'requird' on field 'Port'"},
-		{"reloader's first load", func(ctx context.Context) error {
-			r, err := NewReloader[applyBadParamCfg](ctx, []Option{WithDefaults(map[string]any{"count": 1})})
-			assert.Nil(t, r)
-			return err
-		}, "count", `parsing "abc": invalid syntax`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var err error
-			require.NotPanics(t, func() { err = tc.load(t.Context()) })
-			require.ErrorIs(t, err, ErrSchema)
-			require.NotErrorIs(t, err, ErrValidation)
-			assert.Contains(t, err.Error(), "does not apply to its field at "+tc.at+": ")
-			assert.Contains(t, err.Error(), tc.msg)
-		})
-	}
 }
 
 type diveSection struct {

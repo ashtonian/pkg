@@ -24,7 +24,7 @@
       "onepassword/README.md#quick-start": "make native-release-check runs the quick start from the release archive and diffs its output against the text block below it"
     }
   },
-  "config": {"go_blocks": true},
+  "config": {"go_blocks": true, "reverse": true},
   "config/kongprovider": {"go_blocks": true},
   "config/examples/cookbook": {"go_blocks": true},
   "httpx": {"go_blocks": true},

@@ -14,13 +14,9 @@ import (
 
 // Category sentinels. Every error Load returns wraps one of them together with
 // its cause, so errors.Is tells the categories apart and errors.As reaches the
-// cause. A reload's error wraps ErrReload and, beneath it, the category of
-// what failed. A [NewReloaderFunc] loader's own error reaches you as the
-// loader returned it, beneath ErrReload on a reload. ErrReloadInProgress,
-// ErrReloaderStopped and ErrReloaderRunning stand alone, and an ended context
-// is reported as its own error. Codes, HTTP statuses and retry classes are the
-// caller's to assign: match a sentinel and map it to your own error
-// vocabulary.
+// cause. An ended context is reported as its own error. Codes, HTTP statuses
+// and retry classes are the caller's to assign: match a sentinel and map it to
+// your own error vocabulary. The reload package adds its own, beside these.
 var (
 	// ErrValidation reports invalid configuration: a validator rejected the
 	// loaded struct, a value could not decode into its field's type, an
@@ -44,26 +40,6 @@ var (
 	// error or panicking — as opposed to a file (ErrFileRead, ErrFileParse)
 	// or the secret populator (ErrSecretProvider).
 	ErrSource = errors.New("configuration source failed to load")
-	// ErrReload wraps every reload that ran the pipeline and failed; the
-	// previous config stays live. The failure's own category is wrapped too.
-	ErrReload = errors.New("configuration reload failed")
-	// ErrApply reports a config some [Applier] did not apply. After a
-	// reload the config is published and live, and the appliers that failed
-	// are called again on the next one; it does NOT wrap ErrReload, which
-	// means the reload published nothing. On a reloader's first load nothing
-	// is published and the reloader is not built ([ApplyError].Initial), and
-	// the appliers that applied it are to be rolled back. An [ApplyError]
-	// carries it, naming the appliers that failed and those that applied.
-	ErrApply = cfgerr.ErrApply
-	// ErrReloadInProgress reports a manual Reload that found another reload
-	// in flight. No pipeline ran and nothing failed, so it does NOT wrap
-	// ErrReload: a burst of operator requests must not read as failures.
-	ErrReloadInProgress = errors.New("configuration reload already in progress")
-	// ErrReloaderStopped reports a call after Stop. It does NOT wrap ErrReload.
-	ErrReloaderStopped = errors.New("configuration reloader is stopped")
-	// ErrReloaderRunning reports a Run called while another Run of the same
-	// Reloader runs. It does NOT wrap ErrReload.
-	ErrReloaderRunning = errors.New("configuration reloader is already running")
 	// ErrSchema reports a config type the package cannot address: a struct
 	// key holding a character keys use for structure (".", "[", "]", "*", a
 	// backslash, a quote or a control character), two fields with one key, a
@@ -79,9 +55,8 @@ var (
 	// ErrOption reports a reloader option that cannot be honoured: an
 	// applier with no name, Apply or prefix, registered twice, listing a
 	// prefix twice or as specific as another applier's; an applier or
-	// success callback for another config type; WithFileWatch with no file
-	// to watch; or WithProvenance given to NewReloaderFunc. It fails
-	// construction, before the first load.
+	// success callback for another config type; a file watch with no file to
+	// watch; or a nil Loader. It fails construction, before the first load.
 	ErrOption = errors.New("invalid configuration option")
 )
 

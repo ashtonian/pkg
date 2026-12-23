@@ -1,4 +1,4 @@
-package config
+package config_test
 
 import (
 	"bytes"
@@ -8,6 +8,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
@@ -25,7 +27,7 @@ func TestListElements(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.want, ListElements(tt.parts))
+			assert.Equal(t, tt.want, config.ListElements(tt.parts))
 		})
 	}
 }
@@ -105,13 +107,13 @@ func TestListElements_EverySource(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			opts := []Option{WithEnvPrefix("APP"), WithEnviron(func() []string { return tt.environ })}
+			opts := []config.Option{config.WithEnvPrefix("APP"), config.WithEnviron(func() []string { return tt.environ })}
 			if tt.file != "" {
 				file := filepath.Join(t.TempDir(), "config.yaml")
 				configtest.WriteFile(t, file, tt.file)
-				opts = append(opts, WithFile(file))
+				opts = append(opts, config.WithFile(file))
 			}
-			got, err := Load[listCfg](t.Context(), opts...)
+			got, err := config.Load[listCfg](t.Context(), opts...)
 			require.NoError(t, err)
 			tt.check(t, got)
 		})
@@ -133,7 +135,7 @@ func TestPrintEnv_ListElementsSplittingWouldChange(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var out bytes.Buffer
-			require.NoError(t, PrintEnv(&listCfg{Hosts: tt.hosts}, "APP", WithWriter(&out)))
+			require.NoError(t, inspect.PrintEnv(&listCfg{Hosts: tt.hosts}, "APP", inspect.WithWriter(&out)))
 			assert.Contains(t, out.String(), tt.want)
 		})
 	}

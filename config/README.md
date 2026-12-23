@@ -38,6 +38,7 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 )
 
 type DBConfig struct {
@@ -60,7 +61,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err) // names the failing key, never a secret's value
 	}
-	err = config.PrintRedacted(cfg, config.WithWriter(os.Stderr))
+	err = inspect.PrintRedacted(cfg, inspect.WithWriter(os.Stderr))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -194,7 +195,7 @@ snap, err := config.LoadSnapshot[AppConfig](context.Background(),
 ```
 
 ```go
-err = config.PrintExplain(snap, config.WithWriter(os.Stdout))
+err = inspect.PrintExplain(snap.Config, snap.Provenance, inspect.WithWriter(os.Stdout))
 ```
 
 ```txt
@@ -206,7 +207,7 @@ db.host      localhost   tag_default
 db.password  [REDACTED]  environment APP_DB_PASSWORD
 ```
 
-`PrintRedacted`, `Diff`, `PrintUsage`, `PrintTemplate` and `JSONSchema` describe the same struct. See [inspection and output](docs/inspection.md).
+`inspect.PrintRedacted`, `Diff`, `inspect.PrintUsage`, `inspect.PrintTemplate` and `inspect.JSONSchema` describe the same struct. See [inspection and output](docs/inspection.md).
 
 ### Check stored settings before writing them
 
@@ -238,14 +239,14 @@ fields, err := config.FieldsChecked[Settings]()
 |---|---|
 | Load | `Load`, `LoadSnapshot` (with provenance), `Decode` (a map in hand), `NewLoader` (the same options again, compared with the load before) |
 | Reload and apply | `reload.New`, `reload.NewFunc`, `reload.Applier`; a `reload.Reloader`'s `Config`, `Snapshot`, `Reload`, `Arm`, `Run`, `SourceChanged`, `Stop` |
-| Print and generate | `PrintRedacted`, `PrintUsage`, `PrintEnv`, `PrintTemplate`, `PrintExplain`, `JSONSchema`, `Diff`, `RedactText` |
+| Print and generate | `inspect.PrintRedacted`, `inspect.PrintUsage`, `inspect.PrintEnv`, `inspect.PrintTemplate`, `inspect.PrintExplain`, `inspect.JSONSchema`, `Diff`, `RedactText` |
 | Keys and stored settings | `CheckKey`, `DecodeKey`, `DecodeEdits`, `CanonicalKey`, `ParseKey`, `KeyOf`, `NewMapProvider` |
-| Describe fields | `FieldsChecked`, `FieldFor`, `MatchFields`, `Usage`, `Tree`, `TreeFunc`, `RedactedMapChecked` |
+| Describe fields | `FieldsChecked`, `FieldFor`, `MatchFields`, `inspect.Usage`, `inspect.Tree`, `inspect.TreeFunc`, `inspect.RedactedMapChecked` |
 | Errors | One category sentinel per error (`ErrValidation`, `ErrSource`, …); `Diagnose` turns an error into a `Problem` for a status endpoint |
 
-[`config/inspect`](inspect/doc.go) has everything that prints or documents a config under the same names: use it in new code, since a later release removes those names from `config`. `inspect.PrintExplain` takes a config and its provenance rather than a snapshot.
+[`config/inspect`](inspect/doc.go) is the package that prints and documents a config; it reads one and never loads it.
 
-[`config/reload`](reload/doc.go) is the reloader's package: use it in new code, since a later release removes the same API from `config`. There the names are `NewReloader`, which takes load options where `reload.New` takes a `Loader`, `NewReloaderFunc`, `ReloadOption`, `ReloadStats`, `ReloadResult`, `ReloadEvent`, `WithOnReloadSuccess`, `WithOnReloadError`, `WithSignalReload`, `WithReloadLogger`, `WithReloadTags`, `WithReloadTagChecks`, `ErrReload`, `ErrReloadInProgress`, `ErrReloaderStopped` and `ErrReloaderRunning`; the rest are spelled alike.
+[`config/reload`](reload/doc.go) is the package that keeps a config live; it runs a `Loader`, and `config` does not import it.
 
 Interfaces a config type or provider implements — `Validatable`, `Defaulter`, `ForeignTagDeclarer`, `ContextProvider`, `OriginProvider` — and the values a caller reads back are in [types you will read](docs/reference.md#types-you-will-read).
 
@@ -301,7 +302,7 @@ Field names and map keys with a credential word among their words (`APIKey`,
 `db_password`; not `Keyspace`) redact text-capable values; numeric counters,
 booleans and durations keep ordinary diagnostics. Explicit `sensitive:"true"` and
 `secret` tags remain authoritative. `RedactText` also removes recognizable
-credential shapes from text and bytes while retaining non-secret context. `Tree` and `TreeFunc` expose raw values
+credential shapes from text and bytes while retaining non-secret context. `inspect.Tree` and `inspect.TreeFunc` expose raw values
 for export and caller-defined policies; choose the redacted functions for
 logs. Errors returned by application providers and hooks pass through, so
 those components own their error-message redaction.
@@ -323,11 +324,11 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | File | Responsibility |
 |---|---|
 | `internal/deepcopy` | The deep copy config takes of defaults, provider data, stage snapshots and published configs; kongprovider uses it too |
-| `internal/cfgerr` | The errors more than one package answers for: the sentinels, each declared again where it is documented, and an ended context's |
+| `internal/cfgerr` | The errors more than one package answers for: the sentinels, each declared again where it is documented, an ended context's, and a panicking source's |
 | `internal/keypath` | The key grammar: parsed, spelled and compared |
 | `internal/jsontext` | The JSON reader: integers kept as integers, a key set twice refused |
 | `internal/redact` | What `RedactText` scrubs, and the placeholders a withheld value prints as |
-| `internal/clock`, `internal/filewatch` | The clock a reloader's debounce, recheck and poll timers run on, with a fake for tests in `clocktest`; the file watch |
+| `internal/clock`, `internal/filewatch` | The clock a reloader's debounce, recheck and poll timers run on, with a fake for tests in `clocktest`; the file watch, and the digest that says whether a path changed |
 | `internal/schema` | What a config type says: its keys, their fields, reload classes, variable names and sensitivity; each map key type's text; a value read along the type; why a key is not one of the type's |
 | `internal/input` | A source's tree: rewritten to the schema's keys, merged by the rule every source follows (a map merges by key, typed or not; a list edit sets elements), and decoded, each failure placed at a key; the `koanf:"-"` fields of typed sections carried beside the merge |
 | `internal/diff` | Two values compared key by key, each difference described with sensitive values withheld, and the key of the field a pointer addresses |
@@ -341,11 +342,10 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `source_validation.go`, `judge.go`, `unknown_entries.go`, `key_claims.go` | `WithInvalidEntries`' judging of entries against the final configuration, `WithUnknownEntries`' claim on the unknown keys one source set, and `WithKeysOf`'s on another type's |
 | `key.go`, `check_key.go`, `edits.go` | Key checks (`CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits`) and key edits: canonical keys, a batch resolved, rewritten and checked against itself, then set as a source |
 | `provenance.go`, `shadow.go` | Value origins, and shadowed inputs: what a higher-precedence source outranks, and which edits a reload could not apply |
-| `reloader.go`, `reload_options.go`, `reload_tags.go`, `applier.go`, `snapshot.go` | Publication, reload triggers and policy, applied-state accounting |
-| `render.go`, `print.go`, `usage.go`, `template.go`, `envout.go`, `explain.go`, `jsonschema.go`, `constraints.go`, `read_defaults.go` | Trees, diagnostic output and documentation metadata |
-| `inspect/` | The printing and documentation API as a package of its own, calling `config`'s |
-| `reload/` | The reloader as a package of its own, calling `config`'s |
+| `inspect/` | Everything that prints or documents a config: values as trees and tables with secrets redacted (`print.go`, `render.go`), as environment variables (`envout.go`) and with where each came from (`explain.go`); a type's usage (`usage.go`, `constraints.go`, `read_defaults.go`), starter files (`template.go`) and JSON Schema (`jsonschema.go`) |
+| `reload/` | The reloader: publication, triggers and policy (`reloader.go`, `options.go`, `tags.go`), what each applier has applied (`applier.go`), and what a reload reports (`snapshot.go`, `errors.go`) |
 | `internal/configtest` | Fixtures the packages' tests share |
+| `examples/quickstart/main.go` | The program the [quick start](#quick-start) is cut from |
 
 ## Documentation
 

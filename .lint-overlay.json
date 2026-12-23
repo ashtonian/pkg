@@ -30,7 +30,7 @@
             "source": "^\\s*if key != key \\{$"
           },
           {
-            "path": "^config/decode_errors\\.go$",
+            "path": "^config/internal/input/decode_errors\\.go$",
             "linters": [
               "errorlint"
             ],

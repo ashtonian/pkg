@@ -1,4 +1,4 @@
-package config
+package config_test
 
 import (
 	"bytes"
@@ -6,6 +6,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 )
 
 type envTagCfg struct {
@@ -17,7 +20,7 @@ type envTagCfg struct {
 
 func loadEnvTag(t *testing.T, environ ...string) (*envTagCfg, error) {
 	t.Helper()
-	envTag, err := Load[envTagCfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string { return environ }), WithSkipValidation())
+	envTag, err := config.Load[envTagCfg](t.Context(), config.WithEnvPrefix("APP"), config.WithEnviron(func() []string { return environ }), config.WithSkipValidation())
 	return envTag, err
 }
 
@@ -41,10 +44,10 @@ func TestEnvTag_ReadsNamedVariables(t *testing.T) {
 
 // The environment is read only under WithEnvPrefix, tagged names included.
 func TestEnvTag_NotReadWithoutAPrefix(t *testing.T) {
-	got, err := Load[envTagCfg](t.Context(), WithEnviron(func() []string {
+	got, err := config.Load[envTagCfg](t.Context(), config.WithEnviron(func() []string {
 		values := []string{"PORT=80"}
 		return values
-	}), WithSkipValidation())
+	}), config.WithSkipValidation())
 	require.NoError(t, err)
 	assert.Zero(t, got.Port)
 }
@@ -56,11 +59,11 @@ func TestEnvTag_AmbiguousWithAnotherKey(t *testing.T) {
 		Port  int  `koanf:"port" env:"APP_DEBUG"`
 		Debug bool `koanf:"debug"`
 	}
-	_, err := Load[cfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string {
+	_, err := config.Load[cfg](t.Context(), config.WithEnvPrefix("APP"), config.WithEnviron(func() []string {
 		values := []string{"APP_DEBUG=1"}
 		return values
-	}), WithSkipValidation())
-	require.ErrorIs(t, err, ErrValidation)
+	}), config.WithSkipValidation())
+	require.ErrorIs(t, err, config.ErrValidation)
 	assert.Contains(t, err.Error(), "APP_DEBUG (could set debug or port)")
 }
 
@@ -71,8 +74,8 @@ func TestEnvTag_Refused(t *testing.T) {
 			Host string `koanf:"host"`
 		} `koanf:"db" env:"DB"`
 	}
-	_, err := Load[section](t.Context())
-	require.ErrorIs(t, err, ErrSchema)
+	_, err := config.Load[section](t.Context())
+	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), "no variable can set a struct")
 
 	type item struct {
@@ -81,49 +84,49 @@ func TestEnvTag_Refused(t *testing.T) {
 	type inList struct {
 		Items []item `koanf:"items"`
 	}
-	_, err = Load[inList](t.Context())
-	require.ErrorIs(t, err, ErrSchema)
+	_, err = config.Load[inList](t.Context())
+	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), "items[*].port is a key of every list element or map entry")
 
 	type listOfSections struct {
 		Items []item `koanf:"items" env:"ITEMS"`
 	}
-	_, err = Load[listOfSections](t.Context())
-	require.ErrorIs(t, err, ErrSchema)
-	assert.Contains(t, err.Error(), "no variable can set a []config.item")
+	_, err = config.Load[listOfSections](t.Context())
+	require.ErrorIs(t, err, config.ErrSchema)
+	assert.Contains(t, err.Error(), "no variable can set a []config_test.item")
 
 	type twice struct {
 		A string `koanf:"a" env:"SHARED"`
 		B string `koanf:"b" env:"SHARED"`
 	}
-	_, err = Load[twice](t.Context())
-	require.ErrorIs(t, err, ErrSchema)
+	_, err = config.Load[twice](t.Context())
+	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), "a and b both name the environment variable SHARED")
 
 	type badName struct {
 		A string `koanf:"a" env:"PORT,2FAST"`
 	}
-	_, err = Load[badName](t.Context())
-	require.ErrorIs(t, err, ErrSchema)
+	_, err = config.Load[badName](t.Context())
+	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), `"2FAST" is not a variable name`)
 }
 
 // Usage tables, starter files and EnvVars list every variable a key reads.
 func TestEnvTag_Listed(t *testing.T) {
-	fields := Fields[envTagCfg]()
+	fields := config.Fields[envTagCfg]()
 	assert.Equal(t, []string{"APP_PORT", "PORT", "HTTP_PORT"}, fields[0].EnvVars("APP"))
 	assert.Nil(t, fields[0].EnvVars(""))
 
 	var usage bytes.Buffer
-	require.NoError(t, PrintUsage[envTagCfg]("APP", WithWriter(&usage)))
+	require.NoError(t, inspect.PrintUsage[envTagCfg]("APP", inspect.WithWriter(&usage)))
 	assert.Contains(t, usage.String(), "APP_PORT, PORT, HTTP_PORT")
 
 	var export bytes.Buffer
-	require.NoError(t, PrintUsage[envTagCfg]("APP", WithWriter(&export), WithFormat(FormatEnv)))
+	require.NoError(t, inspect.PrintUsage[envTagCfg]("APP", inspect.WithWriter(&export), inspect.WithFormat(inspect.FormatEnv)))
 	assert.Contains(t, export.String(), "# export APP_PORT=\n", "an export line names one variable")
 
 	var rows bytes.Buffer
-	require.NoError(t, PrintUsage[envTagCfg]("APP", WithWriter(&rows), WithFormat(FormatJSON)))
+	require.NoError(t, inspect.PrintUsage[envTagCfg]("APP", inspect.WithWriter(&rows), inspect.WithFormat(inspect.FormatJSON)))
 	assert.Contains(t, rows.String(), `"env": "APP_PORT",
     "also_env": [
       "PORT",
@@ -131,7 +134,7 @@ func TestEnvTag_Listed(t *testing.T) {
     ]`)
 
 	var tmpl bytes.Buffer
-	require.NoError(t, PrintTemplate[envTagCfg]("APP", WithWriter(&tmpl)))
+	require.NoError(t, inspect.PrintTemplate[envTagCfg]("APP", inspect.WithWriter(&tmpl)))
 	assert.Contains(t, tmpl.String(), "env APP_PORT, PORT, HTTP_PORT")
 	assert.Contains(t, tmpl.String(), "env APP_DSN, DATABASE_URL")
 }

@@ -25,14 +25,8 @@ import (
 	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
-// rawBytes is a byte-returning provider, the shape of a file or HTTP source.
-type rawBytes []byte
-
-func (b rawBytes) ReadBytes() ([]byte, error) { return b, nil }
-func (rawBytes) Read() (map[string]any, error) {
-	err := errors.New("rawBytes needs a parser")
-	return nil, err
-}
+// testZone is a named zone a text round trip would lose the name of.
+var testZone = time.FixedZone("TEST", 3600) //nolint:gochecknoglobals // immutable
 
 // kvParser parses "key=value" lines, standing in for any non-YAML format.
 type kvParser struct{}
@@ -74,7 +68,7 @@ func TestLoad_SourcePrecedence(t *testing.T) {
 	configtest.WriteFile(t, file, "c: file\nd: file\ne: file\n")
 	got, err := Load[layered](t.Context(),
 		WithDefaults(map[string]any{"a": "defaults", "b": "defaults", "c": "defaults", "d": "defaults", "e": "defaults"}),
-		WithBaseProvider(rawBytes("b: base\nc: base\nd: base\ne: base\n"), yaml.Parser()),
+		WithBaseProvider(configtest.RawBytes("b: base\nc: base\nd: base\ne: base\n"), yaml.Parser()),
 		WithFile(file),
 		WithEnvPrefix("LAYER"),
 		WithEnviron(func() []string {
@@ -339,7 +333,7 @@ func TestLoad_StrictKeysFollowDecoding(t *testing.T) {
 	strict := func(t *testing.T, source string, opts ...Option) (*cfg, error) {
 		t.Helper()
 		strict, err := Load[cfg](t.Context(), append([]Option{
-			WithBaseProvider(rawBytes(source), yaml.Parser()), WithSkipValidation(),
+			WithBaseProvider(configtest.RawBytes(source), yaml.Parser()), WithSkipValidation(),
 		}, opts...)...)
 		return strict, err
 	}
@@ -380,11 +374,11 @@ func TestLoad_KeySpellingFollowsTheField(t *testing.T) {
 	type cfg struct {
 		Port int `koanf:"port" default:"8080"`
 	}
-	got, err := Load[cfg](t.Context(), WithBaseProvider(rawBytes("Port: 9000\n"), yaml.Parser()))
+	got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("Port: 9000\n"), yaml.Parser()))
 	require.NoError(t, err)
 	assert.Equal(t, 9000, got.Port, "a higher source wins over the default whatever its letter case")
 
-	_, err = Load[cfg](t.Context(), WithBaseProvider(rawBytes("port: 1\nPort: 2\n"), yaml.Parser()))
+	_, err = Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("port: 1\nPort: 2\n"), yaml.Parser()))
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), `port (as "Port" and "port")`)
 }
@@ -396,14 +390,14 @@ func TestLoad_ParseErrorQuotesNothing(t *testing.T) {
 		Token string `koanf:"token" sensitive:"true"`
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	configtest.WriteFile(t, file, "host: a\ntoken: !!int "+leaked+"\n")
+	configtest.WriteFile(t, file, "host: a\ntoken: !!int "+configtest.LeakedSecret+"\n")
 	_, err := Load[cfg](t.Context(), WithFile(file))
 	require.ErrorIs(t, err, ErrFileParse)
-	assert.NotContains(t, err.Error(), leaked)
+	assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 	var pe *ParseError
 	require.ErrorAs(t, err, &pe)
 	assert.Equal(t, file, pe.Source)
-	assert.Contains(t, pe.Err.Error(), leaked, "the parser's error is kept for a trusted diagnostic")
+	assert.Contains(t, pe.Err.Error(), configtest.LeakedSecret, "the parser's error is kept for a trusted diagnostic")
 
 	configtest.WriteFile(t, file, "host: a\ntoken: [unclosed\n")
 	_, err = Load[cfg](t.Context(), WithFile(file))
@@ -411,14 +405,14 @@ func TestLoad_ParseErrorQuotesNothing(t *testing.T) {
 	assert.Positive(t, pe.Line, "the line the parser named")
 	assert.Contains(t, err.Error(), fmt.Sprintf("at line %d", pe.Line))
 
-	_, err = Load[cfg](t.Context(), WithOverrideProvider(rawBytes("token: !!int "+leaked+"\n"), yaml.Parser()))
+	_, err = Load[cfg](t.Context(), WithOverrideProvider(configtest.RawBytes("token: !!int "+configtest.LeakedSecret+"\n"), yaml.Parser()))
 	require.ErrorIs(t, err, ErrSource)
-	assert.NotContains(t, err.Error(), leaked)
+	assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 	require.ErrorAs(t, err, &pe)
 	assert.Equal(t, "override provider 0", pe.Source)
 
 	// A value that reads like a location is not taken for one.
-	_, err = Load[cfg](t.Context(), WithBaseProvider(rawBytes("token: !!int line 8421\n"), yaml.Parser()))
+	_, err = Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("token: !!int line 8421\n"), yaml.Parser()))
 	require.ErrorAs(t, err, &pe)
 	assert.Zero(t, pe.Line)
 	assert.NotContains(t, err.Error(), "8421")
@@ -440,7 +434,7 @@ func TestLoad_ElementDefaults(t *testing.T) {
 		Optional map[string]*limits `koanf:"optional"`
 	}
 	got, err := Load[cfg](t.Context(),
-		WithBaseProvider(rawBytes("features:\n  audit:\n    limit: 7\n  empty: {}\npools:\n  - name: a\noptional:\n  off:\n"), yaml.Parser()),
+		WithBaseProvider(configtest.RawBytes("features:\n  audit:\n    limit: 7\n  empty: {}\npools:\n  - name: a\noptional:\n  off:\n"), yaml.Parser()),
 		WithEnvPrefix("APP"),
 		WithEnviron(func() []string {
 			values := []string{"APP_FEATURES_DEVICES_NAME=d"}
@@ -539,8 +533,8 @@ func TestSources_ValuesWithUnexportedState(t *testing.T) {
 	}
 	for name, opt := range map[string]Option{
 		"WithDefaults":         WithDefaults(values),
-		"WithBaseProvider":     WithBaseProvider(mapSource(values), nil),
-		"WithOverrideProvider": WithOverrideProvider(mapSource(values), nil),
+		"WithBaseProvider":     WithBaseProvider(configtest.MapSource(values), nil),
+		"WithOverrideProvider": WithOverrideProvider(configtest.MapSource(values), nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := Load[cfg](t.Context(), opt)
@@ -575,7 +569,7 @@ func TestLoad_ASectionKeepsAStructWithoutKeys(t *testing.T) {
 	values := map[string]any{"main": want.Main, "backup": want.Backup, "named": want.Named, "list": want.List}
 	for name, opt := range map[string]Option{
 		"WithDefaults":     WithDefaults(values),
-		"WithBaseProvider": WithBaseProvider(mapSource(values), nil),
+		"WithBaseProvider": WithBaseProvider(configtest.MapSource(values), nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := Load[endpoints](t.Context(), opt)
@@ -585,7 +579,7 @@ func TestLoad_ASectionKeepsAStructWithoutKeys(t *testing.T) {
 	}
 	t.Run("SetDefaults", func(t *testing.T) {
 		got, err := Load[defaultedEndpoints](t.Context(),
-			WithBaseProvider(mapSource{"main": map[string]any{"path": "/b"}}, nil))
+			WithBaseProvider(configtest.MapSource{"main": map[string]any{"path": "/b"}}, nil))
 		require.NoError(t, err)
 		moved := *want.Main
 		moved.Path = "/b"
@@ -621,7 +615,7 @@ func TestSources_StructsCrossTypesThroughText(t *testing.T) {
 	}
 	lan := netip.MustParsePrefix("10.0.0.0/8")
 	opens := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	got, err := Load[cfg](t.Context(), WithBaseProvider(mapSource{
+	got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{
 		"office":  lan,
 		"offices": []netip.Prefix{lan},
 		"named":   map[string]netip.Prefix{"hq": lan},
@@ -646,7 +640,7 @@ func TestSources_StructWhoseTextFailsNamesItsKey(t *testing.T) {
 	type cfg struct {
 		Prefix netip.Prefix `koanf:"prefix"`
 	}
-	_, err := Load[cfg](t.Context(), WithBaseProvider(mapSource{"prefix": failingText{n: -1}}, nil))
+	_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.MapSource{"prefix": failingText{n: -1}}, nil))
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), "'prefix'")
 }
@@ -684,7 +678,7 @@ func TestSources_TypedSectionsAndInterfaces(t *testing.T) {
 	}
 	for name, opt := range map[string]Option{
 		"WithDefaults":     WithDefaults(values),
-		"WithBaseProvider": WithBaseProvider(mapSource(values), nil),
+		"WithBaseProvider": WithBaseProvider(configtest.MapSource(values), nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := Load[cfg](t.Context(), opt)
@@ -718,12 +712,12 @@ func TestSources_TypedMapReplacesWhateverItHolds(t *testing.T) {
 }
 
 type editDefaulted struct {
-	editConfig `koanf:",squash"`
+	configtest.EditConfig `koanf:",squash"`
 }
 
 func (c *editDefaulted) SetDefaults() {
-	c.Addresses = map[string]editServer{"first": {"a", 1}, "second": {"b", 2}}
-	c.Primary = editServer{"p", 5}
+	c.Addresses = map[string]configtest.EditServer{"first": {Host: "a", Port: 1}, "second": {Host: "b", Port: 2}}
+	c.Primary = configtest.EditServer{Host: "p", Port: 5}
 }
 
 // A typed map or section a source sets replaces what the layers beneath it
@@ -732,25 +726,25 @@ func (c *editDefaulted) SetDefaults() {
 func TestSources_HigherSourceSetsOneKeyOfATypedValue(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "addresses: {first: {port: 9}}\nprimary: {port: 6}\n")
-	typed := map[string]any{"addresses": map[string]editServer{"first": {"a", 1}, "second": {"b", 2}}, "primary": editServer{"p", 5}}
+	typed := map[string]any{"addresses": map[string]configtest.EditServer{"first": {Host: "a", Port: 1}, "second": {Host: "b", Port: 2}}, "primary": configtest.EditServer{Host: "p", Port: 5}}
 	provider, err := NewMapProvider(func(context.Context) (map[string]any, error) { return typed, nil }, "")
 	require.NoError(t, err)
-	want := editConfig{Addresses: map[string]editServer{"first": {"a", 9}, "second": {"b", 2}}, Primary: editServer{"p", 6}}
-	for name, load := range map[string]func() (*editConfig, error){
-		"WithDefaults": func() (*editConfig, error) {
-			loaded, loadErr := Load[editConfig](t.Context(), WithDefaults(typed), WithFile(file))
+	want := configtest.EditConfig{Addresses: map[string]configtest.EditServer{"first": {Host: "a", Port: 9}, "second": {Host: "b", Port: 2}}, Primary: configtest.EditServer{Host: "p", Port: 6}}
+	for name, load := range map[string]func() (*configtest.EditConfig, error){
+		"WithDefaults": func() (*configtest.EditConfig, error) {
+			loaded, loadErr := Load[configtest.EditConfig](t.Context(), WithDefaults(typed), WithFile(file))
 			return loaded, loadErr
 		},
-		"SetDefaults": func() (*editConfig, error) {
+		"SetDefaults": func() (*configtest.EditConfig, error) {
 			got, loadErr := Load[editDefaulted](t.Context(), WithFile(file))
 			if loadErr != nil {
 				return nil, loadErr
 			}
-			config := &got.editConfig
-			return config, nil
+			cfg := &got.EditConfig
+			return cfg, nil
 		},
-		"base provider": func() (*editConfig, error) {
-			loaded, loadErr := Load[editConfig](t.Context(), WithBaseProvider(provider, nil), WithFile(file))
+		"base provider": func() (*configtest.EditConfig, error) {
+			loaded, loadErr := Load[configtest.EditConfig](t.Context(), WithBaseProvider(provider, nil), WithFile(file))
 			return loaded, loadErr
 		},
 	} {
@@ -760,7 +754,7 @@ func TestSources_HigherSourceSetsOneKeyOfATypedValue(t *testing.T) {
 			assert.Equal(t, want, *got)
 		})
 	}
-	snap, err := LoadSnapshot[editConfig](t.Context(), WithDefaults(typed), WithFile(file))
+	snap, err := LoadSnapshot[configtest.EditConfig](t.Context(), WithDefaults(typed), WithFile(file))
 	require.NoError(t, err)
 	assert.Equal(t, SourceFile, snap.Provenance[`addresses["first"].port`].Input.Kind)
 	assert.Equal(t, SourceDefaults, snap.Provenance[`addresses["first"].host`].Input.Kind)
@@ -788,15 +782,15 @@ func TestSources_TypedSectionKeepsPrivatelySquashedFields(t *testing.T) {
 }
 
 type portServers struct {
-	Ports map[int]editServer `koanf:"ports"`
+	Ports map[int]configtest.EditServer `koanf:"ports"`
 }
 
 type portServersDefaulted struct {
-	Ports map[int]editServer `koanf:"ports"`
+	Ports map[int]configtest.EditServer `koanf:"ports"`
 }
 
 func (c *portServersDefaulted) SetDefaults() {
-	c.Ports = map[int]editServer{80: {"a", 1}, 443: {"b", 2}}
+	c.Ports = map[int]configtest.EditServer{80: {Host: "a", Port: 1}, 443: {Host: "b", Port: 2}}
 }
 
 // An integer-keyed map merges by key whichever default layer set it: a
@@ -805,31 +799,31 @@ func (c *portServersDefaulted) SetDefaults() {
 func TestSources_IntegerKeyedMapMergesFromEveryDefaultLayer(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "ports: {80: {port: 9}}\n")
-	typed := map[string]any{"ports": map[int]editServer{80: {"a", 1}, 443: {"b", 2}}}
-	want := map[int]editServer{80: {"a", 9}, 443: {"b", 2}}
-	for name, load := range map[string]func() (map[int]editServer, error){
-		"WithDefaults and a file": func() (map[int]editServer, error) {
+	typed := map[string]any{"ports": map[int]configtest.EditServer{80: {Host: "a", Port: 1}, 443: {Host: "b", Port: 2}}}
+	want := map[int]configtest.EditServer{80: {Host: "a", Port: 9}, 443: {Host: "b", Port: 2}}
+	for name, load := range map[string]func() (map[int]configtest.EditServer, error){
+		"WithDefaults and a file": func() (map[int]configtest.EditServer, error) {
 			got, err := Load[portServers](t.Context(), WithDefaults(typed), WithFile(file))
 			if err != nil {
 				return nil, err
 			}
 			return got.Ports, nil
 		},
-		"SetDefaults and a file": func() (map[int]editServer, error) {
+		"SetDefaults and a file": func() (map[int]configtest.EditServer, error) {
 			got, err := Load[portServersDefaulted](t.Context(), WithFile(file))
 			if err != nil {
 				return nil, err
 			}
 			return got.Ports, nil
 		},
-		"WithDefaults and a key edit": func() (map[int]editServer, error) {
+		"WithDefaults and a key edit": func() (map[int]configtest.EditServer, error) {
 			got, err := DecodeKey[portServers](t.Context(), `ports["80"].port`, 9, WithDefaults(typed))
 			if err != nil {
 				return nil, err
 			}
 			return got.Ports, nil
 		},
-		"SetDefaults and a key edit": func() (map[int]editServer, error) {
+		"SetDefaults and a key edit": func() (map[int]configtest.EditServer, error) {
 			got, err := DecodeKey[portServersDefaulted](t.Context(), `ports["80"].port`, 9)
 			if err != nil {
 				return nil, err
@@ -862,7 +856,7 @@ func TestSources_MapKeyedByATypeWithItsOwnTextStaysWhole(t *testing.T) {
 	want := ownTextKeys{Timeouts: map[time.Duration]string{time.Second: "s"}, Levels: map[slog.Level]string{slog.LevelWarn: "w"}}
 	for name, opt := range map[string]Option{
 		"WithDefaults":     WithDefaults(typed),
-		"WithBaseProvider": WithBaseProvider(mapSource(typed), nil),
+		"WithBaseProvider": WithBaseProvider(configtest.MapSource(typed), nil),
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := Load[ownTextKeys](t.Context(), opt)
@@ -1071,8 +1065,8 @@ type checkedUnkeyedConfig struct {
 // a higher file setting one key inside it keeps them, and a higher
 // provider's typed section replaces them with its own.
 func TestSources_ProviderTypedSectionKeepsItsUnkeyedFields(t *testing.T) {
-	provider := func(host string) mapSource {
-		source := mapSource{"section": unkeyedOf(host), "by_name": map[string]unkeyedSection{"c": unkeyedOf(host)}}
+	provider := func(host string) configtest.MapSource {
+		source := configtest.MapSource{"section": unkeyedOf(host), "by_name": map[string]unkeyedSection{"c": unkeyedOf(host)}}
 		return source
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
@@ -1097,7 +1091,7 @@ func TestSources_WithheldEntriesKeepUnkeyedFieldsOfTheSectionsKept(t *testing.T)
 		"section": checkedSection{Host: "d.example", Hook: "default"},
 		"outer":   map[string]any{"inner": checkedSection{Host: "d.example", Hook: "default inner"}},
 	})
-	load := func(t *testing.T, data mapSource, opts ...Option) (*checkedUnkeyedConfig, []KeyError) {
+	load := func(t *testing.T, data configtest.MapSource, opts ...Option) (*checkedUnkeyedConfig, []KeyError) {
 		t.Helper()
 		var rejected []KeyError
 		got, err := Load[checkedUnkeyedConfig](t.Context(), append([]Option{defaults,
@@ -1111,18 +1105,18 @@ func TestSources_WithheldEntriesKeepUnkeyedFieldsOfTheSectionsKept(t *testing.T)
 	t.Run("kept, a higher file sets a key inside it", func(t *testing.T) {
 		file := filepath.Join(t.TempDir(), "config.yaml")
 		configtest.WriteFile(t, file, "section: {host: f.example}\n")
-		got, rejected := load(t, mapSource{"section": checkedSection{Host: "p.example", Hook: "provider"}}, WithFile(file))
+		got, rejected := load(t, configtest.MapSource{"section": checkedSection{Host: "p.example", Hook: "provider"}}, WithFile(file))
 		assert.Empty(t, rejected)
 		assert.Equal(t, checkedSection{Host: "f.example", Hook: "provider"}, got.Section)
 	})
 	t.Run("kept beside a withheld entry", func(t *testing.T) {
-		got, rejected := load(t, mapSource{"outer": map[string]any{"inner": checkedSection{Host: "p.example", Hook: "provider inner"}, "port": 500}})
+		got, rejected := load(t, configtest.MapSource{"outer": map[string]any{"inner": checkedSection{Host: "p.example", Hook: "provider inner"}, "port": 500}})
 		require.Len(t, rejected, 1)
 		assert.Equal(t, "outer.port", rejected[0].Key)
 		assert.Equal(t, checkedOuter{Inner: checkedSection{Host: "p.example", Hook: "provider inner"}}, got.Outer)
 	})
 	t.Run("withheld", func(t *testing.T) {
-		got, rejected := load(t, mapSource{"section": checkedSection{Host: "not a host!", Hook: "invalid"}})
+		got, rejected := load(t, configtest.MapSource{"section": checkedSection{Host: "not a host!", Hook: "invalid"}})
 		require.Len(t, rejected, 1)
 		assert.Equal(t, "section", rejected[0].Key)
 		assert.Equal(t, checkedSection{Host: "d.example", Hook: "default"}, got.Section)
@@ -1212,7 +1206,7 @@ func TestSources_UnkeyedFieldsAreCopiedAsTheSourceIsRead(t *testing.T) {
 		}()
 		<-started
 	})
-	got, err := Load[unkeyedConfig](t.Context(), WithBaseProvider(mapSource{"ptr": shared}, nil), WithBaseProvider(mutate, nil))
+	got, err := Load[unkeyedConfig](t.Context(), WithBaseProvider(configtest.MapSource{"ptr": shared}, nil), WithBaseProvider(mutate, nil))
 	close(stop)
 	<-done
 	require.NoError(t, err)
@@ -1294,12 +1288,12 @@ func TestSources_WhatMergesIntoATypedMapOrSection(t *testing.T) {
 	}{
 		{"variables naming keys merge", env("APP_LABELS_D=4", "APP_SECTION_PORT=9"),
 			map[string]int{"a": 1, "d": 4}, mergeServer{Host: "h", Port: 9}},
-		{"an override's map merges", []Option{WithOverrideProvider(mapSource{
+		{"an override's map merges", []Option{WithOverrideProvider(configtest.MapSource{
 			"labels": map[string]any{"d": 4}, "section": map[string]any{"port": 9},
 		}, nil)}, map[string]int{"a": 1, "d": 4}, mergeServer{Host: "h", Port: 9}},
 		{"a variable setting the whole map replaces it", env("APP_LABELS=d=4"),
 			map[string]int{"d": 4}, mergeServer{Host: "h", Port: 1}},
-		{"an override's typed values replace them", []Option{WithOverrideProvider(mapSource{
+		{"an override's typed values replace them", []Option{WithOverrideProvider(configtest.MapSource{
 			"labels": map[string]int{"d": 4}, "section": mergeServer{Port: 9},
 		}, nil)}, map[string]int{"d": 4}, mergeServer{Port: 9}},
 	} {

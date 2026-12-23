@@ -20,7 +20,7 @@ import (
 // UnmarshalMapstructure or decode hook may print anything — a whole nested
 // decode's errors included — and a value meant for a sensitive field is often
 // a credential pasted into the wrong place. A failure is withheld when its
-// field is sensitive, as PrintRedacted judges it, or when the field's type
+// field is sensitive, as inspect.PrintRedacted judges it, or when the field's type
 // could hold a sensitive value anywhere beneath it: it is replaced by one
 // naming the key and its type only, its original error dropped from the
 // chain. A failure whose location cannot be read exactly from the decoder's

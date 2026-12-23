@@ -24,7 +24,7 @@ type Value struct {
 	// "[REDACTED]" when withheld whole, or text with recognized credentials
 	// replaced when Redacted reports partial shape-based redaction.
 	Text string `json:"text,omitempty"`
-	// Redacted reports a value PrintRedacted would redact.
+	// Redacted reports a value inspect.PrintRedacted would redact.
 	Redacted bool `json:"redacted,omitempty"`
 }
 
@@ -70,7 +70,7 @@ type Change struct {
 //     keys have no text — compare with reflect.DeepEqual: no Equal or String
 //     method decides, so two time.Time values for one instant in different
 //     locations differ, and NaN never equals itself.
-//   - A value PrintRedacted would redact is redacted on both sides; a
+//   - A value inspect.PrintRedacted would redact is redacted on both sides; a
 //     sensitive map, list or interface is compared whole, so the keys it
 //     holds, which may themselves be secrets, are never listed.
 //   - A pointer, map or slice that leads back to one it lies within, on

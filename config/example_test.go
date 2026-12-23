@@ -8,10 +8,10 @@ import (
 	"log"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 )
 
 // tempFile writes content to a file in a new temporary directory and
@@ -61,7 +61,7 @@ func Example() {
 		fmt.Println("load:", err)
 		return
 	}
-	err = config.PrintRedacted(cfg, config.WithWriter(os.Stdout))
+	err = inspect.PrintRedacted(cfg, inspect.WithWriter(os.Stdout))
 	if err != nil {
 		fmt.Println("print:", err)
 	}
@@ -142,7 +142,7 @@ func ExampleWithEnvPrefixes() {
 	}
 	fmt.Printf("host=%s max_conns=%d concurrency=%d\n\n", cfg.DB.Host, cfg.DB.MaxConns, cfg.Concurrency)
 
-	err = config.PrintUsage[WorkerConfig]("APP_WORKER", config.WithFallbackEnvPrefixes("APP"), config.WithWriter(os.Stdout))
+	err = inspect.PrintUsage[WorkerConfig]("APP_WORKER", inspect.WithFallbackEnvPrefixes("APP"), inspect.WithWriter(os.Stdout))
 	if err != nil {
 		fmt.Println(err)
 	}
@@ -262,28 +262,6 @@ func ExampleWithUnknownKeys() {
 	// 8080 <nil>
 }
 
-// ExamplePrintUsage prints what an operator can set, with the environment
-// variable for each key; a sensitive default stays hidden.
-func ExamplePrintUsage() {
-	type AppConfig struct {
-		Port     int           `koanf:"port" default:"8080" desc:"HTTP listen port"`
-		Timeout  time.Duration `koanf:"timeout" default:"30s" desc:"Request timeout"`
-		Name     string        `koanf:"name" validate:"required" desc:"Service name"`
-		Password string        `koanf:"password" default:"hunter2"`
-	}
-	err := config.PrintUsage[AppConfig]("APP", config.WithWriter(os.Stdout))
-	if err != nil {
-		fmt.Println(err)
-	}
-
-	// Output:
-	// KEY       ENV           TYPE           DEFAULT     DESCRIPTION
-	// port      APP_PORT      int            8080        HTTP listen port
-	// timeout   APP_TIMEOUT   time.Duration  30s         Request timeout
-	// name      APP_NAME      string         (required)  Service name
-	// password  APP_PASSWORD  string         [REDACTED]
-}
-
 // ExampleLoader loads again when a file changed, on the caller's own terms.
 // The edit to log_level changes nothing, because the environment holds it.
 func ExampleLoader() {
@@ -370,85 +348,4 @@ func ExampleDiff() {
 	// features["audit"].rate: 10 -> 20
 	// features["export"]: added (features[*])
 	// features["export"].rate: + 1
-}
-
-// ExamplePrintTemplate writes the config file a struct describes: every key
-// with its default, its description and the variable that sets it; a key with
-// no default, and a secret, are commented out with no value.
-func ExamplePrintTemplate() {
-	type DBConfig struct {
-		Host     string `koanf:"host" default:"localhost" desc:"Database host"`
-		Password string `koanf:"password" validate:"required"`
-	}
-	type AppConfig struct {
-		Port    int           `koanf:"port" default:"8080" desc:"HTTP listen port"`
-		Timeout time.Duration `koanf:"timeout" default:"30s"`
-		Tags    []string      `koanf:"tags" default:"web,api"`
-		DB      DBConfig      `koanf:"db"`
-	}
-	err := config.PrintTemplate[AppConfig]("APP", config.WithWriter(os.Stdout))
-	if err != nil {
-		fmt.Println(err)
-	}
-
-	// Output:
-	// # Configuration for config_test.AppConfig: every key with its default. A commented key has
-	// # no default, or one that is not shown; uncomment it to set it.
-	// # HTTP listen port
-	// # int; env APP_PORT
-	// port: 8080
-	// # time.Duration; env APP_TIMEOUT
-	// timeout: 30s
-	// # []string; env APP_TAGS
-	// tags:
-	//   - web
-	//   - api
-	// db:
-	//   # Database host
-	//   # string; env APP_DB_HOST
-	//   host: localhost
-	//   # string, required, sensitive; env APP_DB_PASSWORD
-	//   # password:
-}
-
-// ExamplePrintExplain shows where each value came from: a tag default, an
-// environment variable by name, and a post-load hook that changed a value
-// after decoding. The password's value stays redacted; its source does not.
-func ExamplePrintExplain() {
-	type DB struct {
-		Host     string `koanf:"host" default:"localhost"`
-		Password string `koanf:"password"`
-	}
-	type AppConfig struct {
-		Port     int    `koanf:"port" default:"8080"`
-		LogLevel string `koanf:"log_level" default:"info"`
-		DB       DB     `koanf:"db"`
-	}
-	snap, err := config.LoadSnapshot[AppConfig](context.Background(),
-		config.WithEnvPrefix("APP"),
-		config.WithEnviron(func() []string {
-			environ := []string{"APP_PORT=9000", "APP_DB_PASSWORD=s3cret"}
-			return environ
-		}),
-		config.WithPostLoad(func(_ context.Context, c *AppConfig) error {
-			c.LogLevel = strings.ToUpper(c.LogLevel)
-			return nil
-		}),
-	)
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	err = config.PrintExplain(snap, config.WithWriter(os.Stdout))
-	if err != nil {
-		fmt.Println(err)
-	}
-
-	// Output:
-	// KEY          VALUE       SOURCE
-	// ---------------------------------------------------
-	// port         9000        environment APP_PORT
-	// log_level    INFO        tag_default → post_load 0
-	// db.host      localhost   tag_default
-	// db.password  [REDACTED]  environment APP_DB_PASSWORD
 }

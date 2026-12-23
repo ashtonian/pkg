@@ -1,18 +1,16 @@
 package config
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/knadh/koanf/providers/confmap"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // mapPopulator returns a SecretPopulator that walks `secret:"key"` tags on
@@ -64,14 +62,6 @@ type BasicConfig struct {
 	Port    int           `koanf:"port" default:"8080"`
 	Debug   bool          `koanf:"debug" default:"false"`
 	Timeout time.Duration `koanf:"timeout" default:"30s"`
-}
-
-type SensitiveConfig struct {
-	Host     string `koanf:"host" default:"localhost"`
-	Password string `koanf:"password" sensitive:"true"`
-	APIKey   string `koanf:"apikey"` // auto-detected sensitive (contains "key")
-	Token    string `koanf:"token"`  // auto-detected sensitive
-	Normal   string `koanf:"normal" default:"hello"`
 }
 
 type NestedConfig struct {
@@ -267,7 +257,7 @@ func TestGetConfig_EnvVars(t *testing.T) {
 
 func TestGetConfig_EnvOverridesFile(t *testing.T) {
 	yamlContent := "host: from-file\nport: 3000\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	t.Setenv("TEST_HOST", "from-env")
 
@@ -289,7 +279,7 @@ func TestGetConfig_EnvOverridesFile(t *testing.T) {
 
 func TestGetConfig_FileOverridesDefault(t *testing.T) {
 	yamlContent := "host: from-file\nport: 3000\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	cfg, err := Load[BasicConfig](t.Context(),
 		WithFile(path),
@@ -316,7 +306,7 @@ database:
   dsn: postgres://localhost/test
   maxconns: 50
 `
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	cfg, err := Load[NestedConfig](t.Context(),
 		WithFile(path),
@@ -462,7 +452,7 @@ func TestGetConfig_Validation_Skip(t *testing.T) {
 
 func TestGetConfig_YAMLFile(t *testing.T) {
 	yamlContent := "host: yaml-host\nport: 7777\ndebug: true\ntimeout: 15s\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	cfg, err := Load[BasicConfig](t.Context(),
 		WithFile(path),
@@ -493,7 +483,7 @@ database:
   dsn: postgres://yaml/db
   maxconns: 10
 `
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	cfg, err := Load[NestedConfig](t.Context(),
 		WithFile(path),
@@ -543,8 +533,8 @@ func TestGetConfig_MissingRequiredFile(t *testing.T) {
 }
 
 func TestGetConfig_MultipleFiles_MergedLeftToRight(t *testing.T) {
-	base := writeYAML(t, "host: base-host\nport: 1111\n")
-	override := writeYAML(t, "port: 2222\n")
+	base := configtest.WriteYAML(t, "host: base-host\nport: 1111\n")
+	override := configtest.WriteYAML(t, "port: 2222\n")
 
 	cfg, err := Load[BasicConfig](t.Context(),
 		WithFiles(base, override),
@@ -562,7 +552,7 @@ func TestGetConfig_MultipleFiles_MergedLeftToRight(t *testing.T) {
 }
 
 func TestGetConfig_MustConfigFiles(t *testing.T) {
-	f := writeYAML(t, "host: ok\n")
+	f := configtest.WriteYAML(t, "host: ok\n")
 	_, err := Load[BasicConfig](t.Context(),
 		WithRequiredFiles(f, "/nonexistent/config.yaml"),
 		WithSkipValidation(),
@@ -612,7 +602,7 @@ func TestGetConfig_ProgrammaticDefaults(t *testing.T) {
 }
 
 func TestGetConfig_ProgrammaticDefaults_FileOverrides(t *testing.T) {
-	path := writeYAML(t, "host: from-file\n")
+	path := configtest.WriteYAML(t, "host: from-file\n")
 
 	cfg, err := Load[BasicConfig](t.Context(),
 		WithDefaults(map[string]any{
@@ -636,7 +626,7 @@ func TestGetConfig_ProgrammaticDefaults_FileOverrides(t *testing.T) {
 // --- Precedence Integration Tests ---
 
 func TestGetConfig_FullPrecedence(t *testing.T) {
-	path := writeYAML(t, "host: file-host\n")
+	path := configtest.WriteYAML(t, "host: file-host\n")
 	t.Setenv("TEST_HOST", "env-host")
 
 	cfg, err := Load[BasicConfig](t.Context(),
@@ -731,98 +721,6 @@ func TestGetConfig_MultipleProviders(t *testing.T) {
 	}
 }
 
-// --- PrintRedacted Tests ---
-
-func TestPrintRedacted_Table(t *testing.T) {
-	cfg := &SensitiveConfig{
-		Host:     "localhost",
-		Password: "secret123",
-		APIKey:   "key-abc",
-		Token:    "tok-xyz",
-		Normal:   "hello",
-	}
-	var buf bytes.Buffer
-	err := PrintRedacted(cfg, WithWriter(&buf))
-	if err != nil {
-		t.Fatalf("PrintRedacted: %v", err)
-	}
-	output := buf.String()
-
-	if !strings.Contains(output, "FIELD") {
-		t.Error("table should contain header")
-	}
-	if !strings.Contains(output, "[REDACTED]") {
-		t.Error("sensitive fields should be redacted")
-	}
-	if !strings.Contains(output, "localhost") {
-		t.Error("normal values should appear")
-	}
-	if strings.Contains(output, "secret123") {
-		t.Error("password should be redacted")
-	}
-}
-
-func TestPrintRedacted_JSON(t *testing.T) {
-	cfg := &SensitiveConfig{
-		Host:     "localhost",
-		Password: "secret123",
-	}
-	var buf bytes.Buffer
-	err := PrintRedacted(cfg, WithFormat("json"), WithWriter(&buf))
-	if err != nil {
-		t.Fatalf("PrintRedacted: %v", err)
-	}
-	output := buf.String()
-
-	if !strings.Contains(output, "[REDACTED]") {
-		t.Error("JSON should redact sensitive fields")
-	}
-	if strings.Contains(output, "secret123") {
-		t.Error("password should be redacted in JSON")
-	}
-}
-
-func TestPrintRedacted_SortByName(t *testing.T) {
-	cfg := &SensitiveConfig{
-		Host:   "localhost",
-		APIKey: "key",
-		Normal: "hello",
-	}
-	var buf bytes.Buffer
-	err := PrintRedacted(cfg, WithWriter(&buf), WithSortByName())
-	if err != nil {
-		t.Fatalf("PrintRedacted: %v", err)
-	}
-	output := buf.String()
-
-	apikeyIdx := strings.Index(output, "apikey")
-	hostIdx := strings.Index(output, "host")
-	if apikeyIdx < 0 || hostIdx < 0 {
-		t.Fatalf("expected both apikey and host in output:\n%s", output)
-	}
-	if apikeyIdx > hostIdx {
-		t.Error("apikey should appear before host when sorted")
-	}
-}
-
-// --- RedactedMap Tests ---
-
-func TestRedactedMap(t *testing.T) {
-	cfg := &SensitiveConfig{
-		Host:     "localhost",
-		Password: "secret123",
-		Normal:   "hello",
-	}
-
-	m := RedactedMap(cfg)
-	if m["password"] != "[REDACTED]" {
-		t.Errorf("password = %v, want [REDACTED]", m["password"])
-	}
-	if m["host"] != "localhost" {
-		t.Errorf("host = %v, want localhost", m["host"])
-	}
-}
-
 // --- Custom Validator Tests ---
 
 func TestGetConfig_CustomValidator(t *testing.T) {
@@ -837,27 +735,11 @@ func TestGetConfig_CustomValidator(t *testing.T) {
 	}
 }
 
-// --- Error Sentinel Tests ---
-
-// The categories are distinct sentinels, and the two reload refusals are not
-// reload failures.
-func TestErrors_AreDistinctSentinels(t *testing.T) {
-	all := []error{ErrValidation, ErrFileRead, ErrFileParse, ErrSecretProvider, ErrPostLoad,
-		ErrSource, ErrReload, ErrReloadInProgress, ErrReloaderStopped, ErrReloaderRunning}
-	for i, a := range all {
-		for j, b := range all {
-			if i != j && errors.Is(a, b) {
-				t.Errorf("%v matches %v", a, b)
-			}
-		}
-	}
-}
-
 // --- Complex Type Tests: Slices ---
 
 func TestGetConfig_YAMLArray(t *testing.T) {
 	yamlContent := "tags:\n  - a\n  - b\n  - c\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type cfg struct {
 		Tags []string `koanf:"tags"`
@@ -941,7 +823,7 @@ func TestGetConfig_SliceEnvOverridesDefault(t *testing.T) {
 
 func TestGetConfig_IntSlice(t *testing.T) {
 	yamlContent := "ports:\n  - 8080\n  - 9090\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type cfg struct {
 		Ports []int `koanf:"ports"`
@@ -961,7 +843,7 @@ func TestGetConfig_IntSlice(t *testing.T) {
 
 func TestGetConfig_SliceOfStructs(t *testing.T) {
 	yamlContent := "servers:\n  - host: a.com\n    port: 1\n  - host: b.com\n    port: 2\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type server struct {
 		Host string `koanf:"host"`
@@ -990,7 +872,7 @@ func TestGetConfig_SliceOfStructs(t *testing.T) {
 
 func TestGetConfig_YAMLMap(t *testing.T) {
 	yamlContent := "labels:\n  env: prod\n  region: us\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type cfg struct {
 		Labels map[string]string `koanf:"labels"`
@@ -1038,7 +920,7 @@ func TestGetConfig_MapFromEnvVar(t *testing.T) {
 
 func TestGetConfig_MapOfSlices(t *testing.T) {
 	yamlContent := "routes:\n  api:\n    - /v1\n    - /v2\n  admin:\n    - /dashboard\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type cfg struct {
 		Routes map[string][]string `koanf:"routes"`
@@ -1088,7 +970,7 @@ func TestGetConfig_MapFromProgrammaticDefaults(t *testing.T) {
 
 func TestGetConfig_PointerFields(t *testing.T) {
 	yamlContent := "name: hello\ncount: 42\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type cfg struct {
 		Name  *string `koanf:"name"`
@@ -1138,7 +1020,7 @@ func TestGetConfig_PointerFieldsFromEnv(t *testing.T) {
 
 func TestGetConfig_PointerToStruct(t *testing.T) {
 	yamlContent := "db:\n  host: dbhost\n  port: 5432\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type dbCfg struct {
 		Host string `koanf:"host"`
@@ -1205,7 +1087,7 @@ app:
     - host: backup.com
       port: 8443
 `
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type server struct {
 		Host string `koanf:"host"`
@@ -1338,173 +1220,6 @@ func TestGetConfig_MapFieldsStillWorkFromEnv(t *testing.T) {
 	}
 }
 
-// --- PrintRedacted/RedactedMap with Complex Types ---
-
-func TestRedactedMap_Slice(t *testing.T) {
-	type cfg struct {
-		Tags []string `koanf:"tags"`
-		Name string   `koanf:"name"`
-	}
-	c := &cfg{Tags: []string{"a", "b"}, Name: "test"}
-	m := RedactedMap(c)
-
-	if m["name"] != "test" {
-		t.Errorf("name = %v, want test", m["name"])
-	}
-	// Slice should be preserved as a value in the map.
-	tags, ok := m["tags"]
-	if !ok {
-		t.Fatal("tags key missing from map")
-	}
-	tagsStr := fmt.Sprintf("%v", tags)
-	if !strings.Contains(tagsStr, "a") || !strings.Contains(tagsStr, "b") {
-		t.Errorf("tags = %v, want to contain a and b", tags)
-	}
-}
-
-func TestRedactedMap_Map(t *testing.T) {
-	type cfg struct {
-		Labels map[string]string `koanf:"labels"`
-	}
-	c := &cfg{Labels: map[string]string{"env": "prod"}}
-	m := RedactedMap(c)
-
-	// Maps expand one entry per key, so a key can be judged sensitive.
-	if m[`labels["env"]`] != "prod" {
-		t.Errorf(`labels["env"] = %v, want prod (map = %v)`, m[`labels["env"]`], m)
-	}
-}
-
-func TestPrintRedacted_SliceAndMap(t *testing.T) {
-	type cfg struct {
-		Tags   []string          `koanf:"tags"`
-		Labels map[string]string `koanf:"labels"`
-		Secret []string          `koanf:"secret_tokens" sensitive:"true"`
-	}
-	c := &cfg{
-		Tags:   []string{"a", "b"},
-		Labels: map[string]string{"k": "v"},
-		Secret: []string{"tok1", "tok2"},
-	}
-	var buf bytes.Buffer
-	err := PrintRedacted(c, WithWriter(&buf))
-	if err != nil {
-		t.Fatalf("PrintRedacted: %v", err)
-	}
-	output := buf.String()
-
-	if !strings.Contains(output, "a") {
-		t.Error("table should contain slice value 'a'")
-	}
-	if !strings.Contains(output, "[REDACTED]") {
-		t.Error("sensitive slice should be redacted")
-	}
-	if strings.Contains(output, "tok1") {
-		t.Error("sensitive slice values should be redacted")
-	}
-}
-
 // --- ConfigError / i18n Integration Tests ---
 
-type DescConfig struct {
-	Host   string `koanf:"host" default:"localhost" desc:"Server hostname"`
-	Port   int    `koanf:"port" default:"8080" desc:"Server port" validate:"min=1,max=65535"`
-	Debug  bool   `koanf:"debug" default:"false" desc:"Enable debug mode"`
-	Secret string `koanf:"secret" sensitive:"true" desc:"API secret key"`
-	NoDesc string `koanf:"nodesc" default:"val"`
-}
-
-func TestWithIncludeDescriptions_Table(t *testing.T) {
-	cfg := &DescConfig{
-		Host:  "localhost",
-		Port:  8080,
-		Debug: false,
-	}
-	var buf bytes.Buffer
-	err := PrintRedacted(cfg, WithWriter(&buf), WithIncludeDescriptions())
-	if err != nil {
-		t.Fatalf("PrintRedacted: %v", err)
-	}
-	output := buf.String()
-
-	if !strings.Contains(output, "DESCRIPTION") {
-		t.Error("table with descriptions should contain DESCRIPTION header")
-	}
-	if !strings.Contains(output, "Server hostname") {
-		t.Errorf("table should contain desc value 'Server hostname', got:\n%s", output)
-	}
-	if !strings.Contains(output, "Server port") {
-		t.Errorf("table should contain desc value 'Server port', got:\n%s", output)
-	}
-	if !strings.Contains(output, "Enable debug mode") {
-		t.Errorf("table should contain desc value 'Enable debug mode', got:\n%s", output)
-	}
-}
-
-func TestWithIncludeDescriptions_JSON(t *testing.T) {
-	cfg := &DescConfig{
-		Host: "localhost",
-		Port: 8080,
-	}
-	var buf bytes.Buffer
-	err := PrintRedacted(cfg, WithFormat("json"), WithWriter(&buf), WithIncludeDescriptions())
-	if err != nil {
-		t.Fatalf("PrintRedacted: %v", err)
-	}
-	output := buf.String()
-
-	if !strings.Contains(output, "Server hostname") {
-		t.Errorf("JSON with descriptions should contain desc value, got:\n%s", output)
-	}
-	if !strings.Contains(output, "description") {
-		t.Errorf("JSON with descriptions should contain 'description' key, got:\n%s", output)
-	}
-}
-
-func TestWithIncludeDescriptions_NoDescFields(t *testing.T) {
-	// Fields without desc:"" tag should show empty description.
-	type NoDCfg struct {
-		Name string `koanf:"name" default:"test"`
-	}
-	cfg := &NoDCfg{Name: "test"}
-	var buf bytes.Buffer
-	err := PrintRedacted(cfg, WithWriter(&buf), WithIncludeDescriptions())
-	if err != nil {
-		t.Fatalf("PrintRedacted: %v", err)
-	}
-	output := buf.String()
-
-	if !strings.Contains(output, "DESCRIPTION") {
-		t.Error("table with descriptions should still contain DESCRIPTION header")
-	}
-}
-
-func TestWithoutIncludeDescriptions_Table(t *testing.T) {
-	cfg := &DescConfig{
-		Host: "localhost",
-		Port: 8080,
-	}
-	var buf bytes.Buffer
-	err := PrintRedacted(cfg, WithWriter(&buf))
-	if err != nil {
-		t.Fatalf("PrintRedacted: %v", err)
-	}
-	output := buf.String()
-
-	if strings.Contains(output, "DESCRIPTION") {
-		t.Error("table without WithIncludeDescriptions should not contain DESCRIPTION header")
-	}
-}
-
 // --- Helper ---
-
-func writeYAML(t *testing.T, content string) string {
-	t.Helper()
-	dir := t.TempDir()
-	path := filepath.Join(dir, fmt.Sprintf("config-%d.yaml", time.Now().UnixNano()))
-	err := os.WriteFile(path, []byte(content), 0o644)
-	if err != nil {
-		t.Fatalf("writing yaml: %v", err)
-	}
-	return path
-}
