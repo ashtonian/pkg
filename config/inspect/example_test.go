@@ -163,6 +163,9 @@ func ExampleJSONSchema() {
 	// {
 	//   "$schema": "https://json-schema.org/draft/2020-12/schema",
 	//   "additionalProperties": false,
+	//   "patternProperties": {
+	//     "^x-": true
+	//   },
 	//   "properties": {
 	//     "port": {
 	//       "default": 8080,

@@ -83,7 +83,8 @@ func (f Field) PrintableDefault() (string, bool) {
 //
 //   - A key segment is the koanf tag's name, or the lowercased field name when
 //     the tag has none. Options after a comma are not part of the name.
-//   - Unexported fields, koanf:"-" and koanf:",remain" are skipped.
+//   - Unexported fields, koanf:"-" and koanf:",remain" are skipped. A load
+//     refuses an unexported field with a tag config reads.
 //     koanf:",squash" merges a struct's keys into its parent, as mapstructure
 //     decodes it — an unexported embedded struct's exported fields too, as
 //     encoding/json promotes them. An embedded pointer to an unexported
@@ -99,9 +100,9 @@ func (f Field) PrintableDefault() (string, bool) {
 //     recursing forever. Values for the recursive part still decode from
 //     files; they just have no default, environment or flag key.
 //
-// A T that is not a struct (or pointer to one), or whose keys are invalid or
-// ambiguous, has no fields. Use [FieldsChecked] to distinguish an empty
-// catalog from an invalid schema.
+// A T that is not a struct, a pointer to one included, or whose keys are
+// invalid or ambiguous, has no fields. Use [FieldsChecked] to distinguish an
+// empty catalog from an invalid schema.
 func Fields[T any]() []Field {
 	fields := schema.FieldsAs[Field](reflect.TypeFor[T]())
 	return fields
@@ -171,7 +172,7 @@ func FieldName(f reflect.StructField) string {
 //	config.DefaultsFromTags[AppConfig]()
 //	// {"server.host": "localhost", "server.port": "8080", "debug": "false"}
 func DefaultsFromTags[T any]() map[string]any {
-	defaults := schema.DefaultsFrom(schema.FieldsOf(reflect.TypeFor[T]()))
+	defaults := schema.DefaultsFrom(schema.FieldsAs[schema.Field](reflect.TypeFor[T]()))
 	return defaults
 }
 

@@ -8,8 +8,10 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
 
@@ -58,11 +60,14 @@ import (
 // writes quote no value meant for a sensitive field: a decode failure on a
 // field that is, or could hold, a sensitive value — a decode hook's failure
 // included — names the field and type only, and a parse failure names the
-// source and line only (see [ParseError]). A failure on an ordinary field
-// keeps its decoder's message, which may quote the value (time.Parse does).
-// Errors returned by the caller's own providers, secret populator, post-load
-// hooks, validator and Validate method are passed through as they were
-// written.
+// source and line and never quotes it (see [ParseError]). A failure on an
+// ordinary field keeps its decoder's message, which may quote the value
+// (time.Parse does). Errors returned by the caller's own providers, secret
+// populator, post-load hooks, validator and Validate method are passed
+// through as they were written.
+//
+// T is the config struct itself: a pointer to one fails with [ErrSchema], here
+// and wherever else this package takes the config type.
 func Load[T any](ctx context.Context, opts ...Option) (*T, error) {
 	o := buildOptions(opts)
 	o.provenance = false // Load returns no snapshot to carry it
@@ -228,11 +233,12 @@ func (l *merger) readProvider(ctx context.Context, name string, p providerSource
 			err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
 			return nil, err
 		}
-		data, err = l.parse(ctx, name, p.parser, b)
-		if err != nil {
-			err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
+		parsed, parseErr := l.parse(ctx, name, p.parser, b)
+		if parseErr != nil {
+			err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, parseErr)
 			return nil, err
 		}
+		data = parsed
 	}
 	provider, err := l.prepareProvider(name, data, p, func(map[string]any) (labeler, error) {
 		label := constant(src)
@@ -332,6 +338,11 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		return none, err
 	}
 	root := reflect.TypeFor[T]()
+	node, err := loadSchema(root, o)
+	if err != nil {
+		err = fmt.Errorf("loading config: %w", err)
+		return none, err
+	}
 	err = o.checkHookTypes(reflect.TypeFor[*T]())
 	if err != nil {
 		return none, err
@@ -342,11 +353,6 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		return none, err
 	}
 	err = o.keyClaims.check()
-	if err != nil {
-		err = fmt.Errorf("loading config: %w", err)
-		return none, err
-	}
-	node, err := loadSchema(root, o)
 	if err != nil {
 		err = fmt.Errorf("loading config: %w", err)
 		return none, err
@@ -633,9 +639,11 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 			err = fmt.Errorf("loading config file %s: %w: %w", f.path, ErrFileRead, err)
 			return nil, read, err
 		}
-		data, err := l.parse(ctx, f.path, o.fileParser(f.path), raw)
-		if err != nil {
-			err = fmt.Errorf("loading config file %s: %w: %w", f.path, ErrFileParse, err)
+		parser, registered := o.fileParser(f.path)
+		data, parseErr := l.parse(ctx, f.path, parser, raw)
+		if parseErr != nil {
+			parseErr.Unregistered = !registered
+			err = fmt.Errorf("loading config file %s: %w: %w", f.path, ErrFileParse, parseErr)
 			return nil, read, err
 		}
 		y, err := l.prepare("config file "+f.path, data, constant(Source{Kind: SourceFile, Name: f.path}))
@@ -694,23 +702,47 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 // and leaves out the parser's own message, which may quote the source — a
 // credential in a file whose syntax broke around it. Err is that message's
 // error, for a diagnostic shown only where the source may be; errors.Unwrap
-// and errors.As reach it.
+// and errors.As reach it. The message does say when a YAML file holds more
+// than one document, and when a file was read as YAML only because its
+// suffix has no parser.
 type ParseError struct {
 	// Source names what was parsed: a file path, or "base provider 0".
 	Source string
 	// Line is the line the parser reported, or 0.
 	Line int
+	// Unregistered reports a config file read as YAML because no parser is
+	// registered for its suffix (see [WithFileParser]).
+	Unregistered bool
 	// Err is the parser's error.
 	Err error
 }
 
 func (e *ParseError) Error() string {
+	var b strings.Builder
+	b.WriteString(e.Source + " does not parse")
 	if e.Line > 0 {
-		msg := fmt.Sprintf("%s does not parse at line %d (the parser's message may quote the source and is not shown)", e.Source, e.Line)
-		return msg
+		fmt.Fprintf(&b, " at line %d", e.Line)
 	}
-	msg := e.Source + " does not parse (the parser's message may quote the source and is not shown)"
+	if errors.Is(e.Err, errManyDocuments) {
+		b.WriteString(": " + errManyDocuments.Error())
+	} else {
+		b.WriteString(" (the parser's message may quote the source and is not shown)")
+	}
+	if e.Unregistered {
+		b.WriteString("; " + e.whyYAML())
+	}
+	msg := b.String()
 	return msg
+}
+
+// whyYAML is why an Unregistered file was read as YAML.
+func (e *ParseError) whyYAML() string {
+	suffix := strings.ToLower(filepath.Ext(e.Source))
+	if suffix == "" {
+		return "it was read as YAML: its name has no suffix (see WithFileParser)"
+	}
+	why := fmt.Sprintf("it was read as YAML: no parser is registered for %s (see WithFileParser)", suffix)
+	return why
 }
 
 func (e *ParseError) Unwrap() error { return e.Err }
@@ -718,7 +750,7 @@ func (e *ParseError) Unwrap() error { return e.Err }
 // parse unmarshals the bytes of the source called name. A parser that
 // panics rejects them: the *ParseError keeps what it panicked with, which
 // may quote the bytes, out of its message.
-func (l *merger) parse(ctx context.Context, name string, parser Parser, b []byte) (map[string]any, error) {
+func (l *merger) parse(ctx context.Context, name string, parser Parser, b []byte) (map[string]any, *ParseError) {
 	var data map[string]any
 	err := cfgerr.Recover(ctx, l.logger, name, func() error {
 		var unmarshalErr error
@@ -726,8 +758,8 @@ func (l *merger) parse(ctx context.Context, name string, parser Parser, b []byte
 		return unmarshalErr
 	})
 	if err != nil {
-		err = &ParseError{Source: name, Line: input.ParserLine(err, b), Err: err}
-		return nil, err
+		parseErr := &ParseError{Source: name, Line: input.ParserLine(err, b), Err: err}
+		return nil, parseErr
 	}
 	return data, nil
 }

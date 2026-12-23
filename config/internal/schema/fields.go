@@ -76,18 +76,20 @@ func (f Field) PrintableDefault() (string, bool) {
 }
 
 // FieldsAs is the fields of t (see config.Fields), each as the caller declares
-// a field, or nil when t has none.
+// a field, or nil when t is no config struct (see FieldsCheckedAs).
 func FieldsAs[F FieldType](t reflect.Type) []F {
-	fields, _ := catalogOf(t, false)
-	copied := copyFields[F](fields)
-	return copied
+	fields, _ := FieldsCheckedAs[F](t)
+	return fields
 }
 
 // FieldsCheckedAs is FieldsAs, or why t is no config struct.
 func FieldsCheckedAs[F FieldType](t reflect.Type) ([]F, error) {
-	t = DerefType(t)
+	err := RefusePointer(t)
+	if err != nil {
+		return nil, err
+	}
 	if !IsBranch(t) {
-		err := fmt.Errorf("%w: %s is not a config struct", cfgerr.ErrSchema, gowalker.TypeText(t))
+		err = fmt.Errorf("%w: %s is not a config struct", cfgerr.ErrSchema, gowalker.TypeText(t))
 		return nil, err
 	}
 	fields, err := catalogOf(t, false)
