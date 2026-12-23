@@ -7,7 +7,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -27,14 +26,14 @@ func TestProvenance_AllLayersAndEqualAssignments(t *testing.T) {
 	configtest.WriteFile(t, file, "region: eu\ndb:\n  port: 5432\n  password: s3cret\n")
 	snap, err := LoadSnapshot[configtest.ProvenanceConfig](t.Context(),
 		WithDefaults(map[string]any{"zone": "a"}),
-		WithBaseProvider(confmap.Provider(map[string]any{"replicas": 2, "region": "us"}, "."), nil),
+		WithBaseProvider(configtest.MapSource{"replicas": 2, "region": "us"}, nil),
 		WithFile(file),
 		WithEnvPrefix("APP"),
 		WithEnviron(func() []string {
 			values := []string{"APP_DEBUG=true"}
 			return values
 		}),
-		WithOverrideProvider(confmap.Provider(map[string]any{"replicas": 3}, "."), nil),
+		WithOverrideProvider(configtest.MapSource{"replicas": 3}, nil),
 		WithSkipValidation(),
 	)
 	require.NoError(t, err)
@@ -62,9 +61,9 @@ func TestProvenance_MapMergeListReplaceNull(t *testing.T) {
 	}
 	empty := map[string]any{"labels": map[string]any{}}
 	snap, err := LoadSnapshot[configtest.ProvenanceConfig](t.Context(),
-		WithBaseProvider(confmap.Provider(base, ""), nil),
+		WithBaseProvider(configtest.MapSource(base), nil),
 		WithFile(file),
-		WithOverrideProvider(confmap.Provider(empty, ""), nil),
+		WithOverrideProvider(configtest.MapSource(empty), nil),
 		WithSkipValidation(),
 	)
 	require.NoError(t, err)
@@ -192,10 +191,10 @@ func TestProvenance_ListElementDefaults(t *testing.T) {
 		List []configtest.ProvenanceItem          `koanf:"list"`
 		Rows map[string]configtest.ProvenanceItem `koanf:"rows"`
 	}
-	p := confmap.Provider(map[string]any{
+	p := configtest.MapSource{
 		"list": []any{map[string]any{"port": 3}},
 		"rows": []any{map[string]any{"a": map[string]any{"port": 4}}, map[string]any{"a": map[string]any{"port": 5}}},
-	}, "")
+	}
 	snap, err := LoadSnapshot[cfg](t.Context(), WithBaseProvider(p, nil), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, 50, snap.Config.List[0].Limit)
@@ -223,7 +222,7 @@ func TestProvenance_DecodeHookRebuildingIsInexact(t *testing.T) {
 	}
 	snap, err := LoadSnapshot[cfg](t.Context(),
 		WithDefaults(map[string]any{"left": "default-left"}),
-		WithBaseProvider(confmap.Provider(map[string]any{"right": "provider-right"}, ""), nil),
+		WithBaseProvider(configtest.MapSource{"right": "provider-right"}, nil),
 		WithDecodeHook(swap), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, "provider-right", snap.Config.Left)
@@ -247,7 +246,7 @@ func TestProvenance_HookSetKeysKeepTheirInput(t *testing.T) {
 	}
 	snap, err := LoadSnapshot[cfg](t.Context(),
 		WithDefaults(map[string]any{"labels.left": "from-default"}),
-		WithBaseProvider(confmap.Provider(map[string]any{"labels": map[string]any{"right": "from-provider"}}, ""), nil),
+		WithBaseProvider(configtest.MapSource{"labels": map[string]any{"right": "from-provider"}}, nil),
 		WithPostLoad(func(_ context.Context, c *cfg) error {
 			c.Region = "hook"
 			c.Labels["left"], c.Labels["right"] = c.Labels["right"], c.Labels["left"]

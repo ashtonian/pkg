@@ -15,10 +15,6 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/knadh/koanf/parsers/yaml"
-	"github.com/knadh/koanf/providers/file"
-	"github.com/knadh/koanf/v2"
-
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/reload"
 )
@@ -106,49 +102,6 @@ func ExampleNewFunc() {
 	// Output:
 	// 1
 	// 2 1
-}
-
-// ExampleNewFunc_koanf keeps a koanf loader of its own and takes
-// the reload lifecycle alone.
-func ExampleNewFunc_koanf() {
-	type AppConfig struct {
-		Rate int `koanf:"rate"`
-	}
-	path, cleanup := tempFile("config.yaml", "rate: 10\n")
-	defer cleanup()
-	ctx := context.Background()
-
-	reloader, err := reload.NewFunc(ctx, func(context.Context) (*AppConfig, error) {
-		k := koanf.New(".")
-		err := k.Load(file.Provider(path), yaml.Parser())
-		if err != nil {
-			return nil, err
-		}
-		cfg := new(AppConfig)
-		err = k.Unmarshal("", cfg)
-		if err != nil {
-			return nil, err
-		}
-		if cfg.Rate < 1 {
-			err = errors.New("rate must be at least 1")
-			return nil, err // return only a complete, valid config
-		}
-		return cfg, nil
-	}, reload.WithWatchedFiles(path), reload.WithFileWatch(0))
-	if err != nil {
-		fmt.Println("load:", err)
-		return
-	}
-	defer func() {
-		stopErr := reloader.Stop(ctx)
-		if stopErr != nil {
-			fmt.Println(stopErr)
-		}
-	}()
-	fmt.Println("rate:", reloader.Config().Rate)
-
-	// Output:
-	// rate: 10
 }
 
 // failureCounter stands in for a metrics counter labelled by trigger.

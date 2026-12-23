@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -275,7 +274,7 @@ func TestElementDefaults_ExplicitNullAndZeroStay(t *testing.T) {
 		Named map[string]*elementEntry `koanf:"named"`
 	}
 	got, err := Load[cfg](t.Context(),
-		WithBaseProvider(configtest.RawBytes("items: [null, {port: 0, enabled: false, child: null}]\nnamed: {off: null}\n"), yaml.Parser()),
+		WithBaseProvider(configtest.RawBytes("items: [null, {port: 0, enabled: false, child: null}]\nnamed: {off: null}\n"), yamlParser{}),
 		WithSkipValidation())
 	require.NoError(t, err)
 	require.Len(t, got.Items, 2)
@@ -308,7 +307,7 @@ func TestElementDefaults_WeaklyDecodedShapes(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.source, func(t *testing.T) {
-			got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes(tt.source), yaml.Parser()), WithSkipValidation())
+			got, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes(tt.source), yamlParser{}), WithSkipValidation())
 			require.NoError(t, err)
 			e := tt.entry(got)
 			assert.Equal(t, 50, e.Port)

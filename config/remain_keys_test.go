@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -127,7 +126,7 @@ func TestRemain_DiagnosticsNameCollectedKeys(t *testing.T) {
 func TestLoad_ARemainFieldsTypedEntriesAreSpelledByTheirType(t *testing.T) {
 	got, err := Decode[remainCfg](t.Context(),
 		map[string]any{"typed": map[string]any{"x": map[string]any{"port": 1}}},
-		WithOverrideProvider(confmap.Provider(map[string]any{"typed": map[string]any{"x": map[string]any{"PORT": 2}}}, ""), nil))
+		WithOverrideProvider(configtest.MapSource{"typed": map[string]any{"x": map[string]any{"PORT": 2}}}, nil))
 	require.NoError(t, err)
 	assert.Equal(t, 2, got.Typed.Items["x"].Port)
 }
@@ -148,7 +147,7 @@ func TestLoad_ATypedSectionCarriesASensitiveRemainFieldsKeys(t *testing.T) {
 	}
 	got, err := Load[cfg](t.Context(),
 		WithDefaults(map[string]any{"vault": configtest.RemainSecrets{Addr: "a", Paths: map[string]string{"prod_db": "s1"}}}),
-		WithOverrideProvider(confmap.Provider(map[string]any{"vault.kv": "s2"}, "."), nil))
+		WithOverrideProvider(configtest.MapSource{"vault": map[string]any{"kv": "s2"}}, nil))
 	require.NoError(t, err)
 	assert.Equal(t, configtest.RemainSecrets{Addr: "a", Paths: map[string]string{"prod_db": "s1", "kv": "s2"}}, got.Vault)
 }

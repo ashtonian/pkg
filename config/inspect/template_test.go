@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/configtest"
@@ -141,10 +141,11 @@ func TestRedactedTree_LoadsBack(t *testing.T) {
 	assert.Equal(t, redact.Placeholder, tree["secret"])
 	assert.Equal(t, redact.Placeholder, tree["db"].(map[string]any)["password"])
 
-	b, err := yaml.Parser().Marshal(tree)
+	b, err := yaml.Marshal(tree)
 	require.NoError(t, err)
 	assert.NotContains(t, string(b), "SECRET_")
-	got, err := config.Load[tmplCfg](t.Context(), config.WithBaseProvider(configtest.RawBytes(b), yaml.Parser()), config.WithSkipValidation())
+	file := configtest.WriteYAML(t, string(b))
+	got, err := config.Load[tmplCfg](t.Context(), config.WithRequiredFile(file), config.WithSkipValidation())
 	require.NoError(t, err)
 	changes, err := config.Diff(cfg, got)
 	require.NoError(t, err)

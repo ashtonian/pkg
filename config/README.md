@@ -312,10 +312,11 @@ those components own their error-message redaction.
 The module uses mapstructure for decoding, gowalker for field discovery,
 go-playground/validator for validation, fsnotify for file watching, and
 `go.yaml.in/yaml/v3` for YAML files and output. koanf's providers and parsers
-satisfy `Provider` and `Parser`; only the tests import koanf. Versions are
-in [go.mod](go.mod). No external service is required; remote providers and
-secret stores are application-supplied. The module has no application or
-metrics-library dependency.
+satisfy `Provider` and `Parser`, and the module requires none of koanf: the
+[cookbook](examples/cookbook/README.md#build-and-test), a module of its own,
+tests that they do. Versions are in [go.mod](go.mod). No external service is
+required; remote providers and secret stores are application-supplied. The
+module has no application or metrics-library dependency.
 
 ## Code map
 

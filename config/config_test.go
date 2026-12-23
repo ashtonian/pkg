@@ -8,8 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/knadh/koanf/providers/confmap"
-
 	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
@@ -660,9 +658,9 @@ func TestGetConfig_Precedence_ProgrammaticOverStructDefault(t *testing.T) {
 func TestGetConfig_Precedence_ProviderOverEnv(t *testing.T) {
 	t.Setenv("TEST_HOST", "env-host")
 
-	extraProvider := confmap.Provider(map[string]any{
+	extraProvider := configtest.MapSource{
 		"host": "provider-host",
-	}, ".")
+	}
 
 	cfg, err := Load[BasicConfig](t.Context(),
 		WithEnvPrefix("TEST"),
@@ -680,9 +678,9 @@ func TestGetConfig_Precedence_ProviderOverEnv(t *testing.T) {
 // --- WithProvider Tests ---
 
 func TestGetConfig_WithProvider(t *testing.T) {
-	p := confmap.Provider(map[string]any{
+	p := configtest.MapSource{
 		"host": "from-provider",
-	}, ".")
+	}
 
 	cfg, err := Load[BasicConfig](t.Context(),
 		WithOverrideProvider(p, nil),
@@ -697,13 +695,13 @@ func TestGetConfig_WithProvider(t *testing.T) {
 }
 
 func TestGetConfig_MultipleProviders(t *testing.T) {
-	p1 := confmap.Provider(map[string]any{
+	p1 := configtest.MapSource{
 		"host": "from-p1",
 		"port": 1111,
-	}, ".")
-	p2 := confmap.Provider(map[string]any{
+	}
+	p2 := configtest.MapSource{
 		"port": 2222,
-	}, ".")
+	}
 
 	cfg, err := Load[BasicConfig](t.Context(),
 		WithOverrideProvider(p1, nil),

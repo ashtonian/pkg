@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -61,7 +60,7 @@ func TestSetDefaults_NullStructsAndLists(t *testing.T) {
 	assert.Equal(t, "declared", configtest.SchemaProperty(t, configtest.SchemaProperty(t, doc, "on"), "label")["default"])
 
 	got, err = config.Load[defaultsBranches](t.Context(),
-		config.WithBaseProvider(confmap.Provider(map[string]any{"on.count": 1}, "."), nil))
+		config.WithBaseProvider(configtest.MapSource{"on": map[string]any{"count": 1}}, nil))
 	require.NoError(t, err)
 	assert.Equal(t, defaultsBlock{Count: 1, Label: "declared"}, got.On)
 }

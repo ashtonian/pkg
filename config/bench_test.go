@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/knadh/koanf/providers/confmap"
-
 	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
@@ -27,7 +25,7 @@ func benchRoutePort(i int) string {
 
 func benchGatewayOptions(hooks ...func(context.Context, *configtest.BenchGateway) error) []Option {
 	opts := []Option{
-		WithBaseProvider(confmap.Provider(configtest.BenchRoutes(configtest.BenchRouteName), ""), nil),
+		WithBaseProvider(configtest.MapSource(configtest.BenchRoutes(configtest.BenchRouteName)), nil),
 		WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
 		WithSkipValidation(),
 		WithPostLoad(func(context.Context, *configtest.BenchGateway) error { return nil }),
@@ -40,7 +38,7 @@ func benchGatewayOptions(hooks ...func(context.Context, *configtest.BenchGateway
 
 func benchPortGatewayOptions() []Option {
 	opts := []Option{
-		WithBaseProvider(confmap.Provider(configtest.BenchRoutes(benchRoutePort), ""), nil),
+		WithBaseProvider(configtest.MapSource(configtest.BenchRoutes(benchRoutePort)), nil),
 		WithLogger(slog.New(slog.DiscardHandler)),
 		WithSkipValidation(),
 	}
