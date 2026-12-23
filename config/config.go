@@ -244,7 +244,7 @@ func (l *merger) prepareFlat(name string, flat map[string]any, label labeler) (*
 }
 
 // loadResult is one load's outcome: the config, the config files it read and
-// what they held — which a Reloader needs to keep an optional file from
+// what they held — which a Loaded needs to keep an optional file from
 // vanishing unnoticed and to tell whether a file changed since — with
 // provenance, where each key's value came from, and when the load finds
 // them, the shadowed inputs and every source's inputs.

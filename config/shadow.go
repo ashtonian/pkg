@@ -120,7 +120,7 @@ func shadowTexts(shadowed []Shadow) []string {
 // inputs is what the non-default sources of one load set — each input by
 // raw path, and the load's attribution tree, which says which source the
 // merge kept at every path. With a digest key it holds a keyed digest of
-// each input's value, never the value, so a Reloader can tell what changed
+// each input's value, never the value, so a Loaded can tell what changed
 // since the previous load without keeping a copy.
 //
 // Every reload records every input, so recording reuses one path buffer,
@@ -300,7 +300,7 @@ func (in *inputs) changedSince(prev map[string]sourceInputs) []Shadow {
 	return changedSince
 }
 
-// bySource is in without the tree: what a Reloader keeps between loads.
+// bySource is in without the tree: what a Loaded keeps between loads.
 func (in *inputs) bySource() map[string]sourceInputs {
 	out := make(map[string]sourceInputs, len(in.sources))
 	for _, s := range in.sources {
@@ -455,7 +455,7 @@ func sortShadows(s []Shadow) []Shadow {
 	return shadows
 }
 
-// encoder digests values for one load: HMAC-SHA256 under the Reloader's
+// encoder digests values for one load: HMAC-SHA256 under the Loader's
 // key over a canonical encoding — type-tagged, every string
 // length-prefixed, pointers and interfaces followed, map entries sorted —
 // so equal values digest equally however they were built (fresh pointers,
