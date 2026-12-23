@@ -87,7 +87,7 @@ func omissionSchema(t reflect.Type) (map[string]any, bool) {
 	return entries, true
 }
 
-func usageConstraints(f Field) ([]string, []UsageBounds, error) {
+func usageConstraints(f layerField) ([]string, []UsageBounds, error) {
 	n, err := metadataOf(f.Type)
 	if err != nil {
 		return nil, nil, err

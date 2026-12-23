@@ -94,14 +94,14 @@ func MatchFields[T any](cfg *T, targets []reflect.Value) ([]Field, error) {
 			err = fmt.Errorf("%w: target %d matches %d config fields sharing an address", ErrKey, i, match.count)
 			return nil, err
 		}
-		results[i] = match.field
+		results[i] = Field(match.field)
 		results[i].Index = slices.Clone(match.field.Index)
 	}
 	return results, nil
 }
 
 type fieldMatch struct {
-	field Field
+	field layerField
 	count int
 }
 

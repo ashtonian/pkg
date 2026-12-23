@@ -6,88 +6,116 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/redact"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
-// Field is one leaf key of a configuration struct: the unit a default tag, an
-// environment variable or a CLI flag sets.
-type Field struct {
-	// Path is the koanf dot-path, e.g. "db.max_conns".
-	Path string
-	// Tag is the leaf's struct tag; read default, flag, desc and the rest from it.
-	Tag reflect.StructTag
-	// Type is the leaf's declared Go type.
-	Type reflect.Type
-	// Sensitive reports that PrintRedacted redacts the leaf's value: it, or
-	// a struct above it, is tagged sensitive:"true", or its Go field name
-	// has a credential word among its words (password, secret, token, key,
-	// ...: APIKey and DBPassword do, Keyspace does not) and its type can
-	// contain text, without sensitive:"false". Plain numbers, booleans and
-	// durations are not inferred sensitive. A struct field's name does not cover the
-	// struct it holds.
+// layerField is one leaf key of a config struct. It is config.Field, which
+// documents its fields, as this layer builds it: the root converts one into
+// the other.
+type layerField fieldStruct
+
+type fieldStruct = struct {
+	Path      string
+	Tag       reflect.StructTag
+	Type      reflect.Type
 	Sensitive bool
-	// EnvRef marks a string or []string whose decoded values name environment variables.
-	EnvRef bool
-	// Reload is the inherited reload class: restart by default, live or a custom label.
-	Reload string
-	// Index is the leaf's index sequence in the config struct, for
-	// reflect.Value.FieldByIndex (or FieldByIndexErr, when a pointer on the
-	// way may be nil).
-	Index []int
+	EnvRef    bool
+	Reload    string
+	Index     []int
 }
 
-// Fields reports every leaf key of T in declaration order. It is the single
-// definition of how a config struct maps to keys, shared by struct-tag
-// defaults, environment-variable mapping, redacted printing and the
-// kongprovider flag bridge:
-//
-//   - A key segment is the koanf tag's name, or the lowercased field name when
-//     the tag has none. Options after a comma are not part of the name.
-//   - Unexported fields, koanf:"-" and koanf:",remain" are skipped.
-//     koanf:",squash" merges a struct's keys into its parent, as mapstructure
-//     decodes it — an unexported embedded struct's exported fields too, as
-//     encoding/json promotes them. An embedded pointer to an unexported
-//     struct cannot be allocated, and a schema squashing one is refused with
-//     ErrSchema.
-//   - Pointers are followed. A struct is descended into unless it decodes
-//     itself — encoding.TextUnmarshaler (time.Time, netip.Addr, ...) or
-//     mapstructure's Unmarshaler: such a struct is one leaf decoded whole,
-//     exactly as decoding treats it.
-//   - Maps, slices, arrays and interfaces are leaves.
-//   - A struct type is never re-entered while it is being walked, so a
-//     recursive type yields the keys above the recursion rather than
-//     recursing forever. Values for the recursive part still decode from
-//     files; they just have no default, environment or flag key.
-//
-// A T that is not a struct (or pointer to one), or whose keys are invalid or
-// ambiguous, has no fields. Use [FieldsChecked] to distinguish an empty
-// catalog from an invalid schema.
-func Fields[T any]() []Field {
-	fields := fieldsOf(reflect.TypeFor[T]())
-	return fields
+// fieldType is a field as this layer or the root declares it. A declaration
+// that drifts from the other's does not satisfy it.
+type fieldType interface{ ~fieldStruct }
+
+// EnvVar is config.Field.EnvVar.
+func (f layerField) EnvVar(prefix string) string {
+	list := envPrefixList([]string{prefix})
+	if len(list) > 0 {
+		envVar := envName(list[0], f.Path)
+		return envVar
+	}
+	return ""
 }
 
-// FieldsChecked returns the same catalog as [Fields], or ErrSchema for a
-// non-struct root, invalid key or ambiguous name. It reads tags as metadata;
-// it does not decode defaults or examples. Load validates those separately.
-// The returned slice and field indexes are caller-owned copies of cached metadata.
-func FieldsChecked[T any]() ([]Field, error) {
-	t := derefType(reflect.TypeFor[T]())
+// EnvVars is config.Field.EnvVars.
+func (f layerField) EnvVars(prefixes ...string) []string {
+	list := envPrefixList(prefixes)
+	if len(list) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(list))
+	for _, p := range list {
+		names = append(names, envName(p, f.Path))
+	}
+	names = append(names, envTagNames(f.Tag)...)
+	return names
+}
+
+// PrintableExample is config.Field.PrintableExample.
+func (f layerField) PrintableExample() (string, bool) {
+	ex, ok := f.Tag.Lookup("example")
+	matched := !ok || f.Sensitive || mayHoldSensitive(f.Type, map[reflect.Type]bool{}) || redact.Text(ex) != ex
+	if matched {
+		return "", false
+	}
+	return ex, true
+}
+
+// PrintableDefault is config.Field.PrintableDefault.
+func (f layerField) PrintableDefault() (string, bool) {
+	def, ok := f.Tag.Lookup("default")
+	matched := !ok || f.Sensitive || mayHoldSensitive(f.Type, map[reflect.Type]bool{}) || redact.Text(def) != def
+	if matched {
+		return "", false
+	}
+	return def, true
+}
+
+// fieldsAs is the fields of t (see config.Fields), each as the caller declares
+// a field, or nil when t has none.
+func fieldsAs[F fieldType](t reflect.Type) []F {
+	fields, _ := catalogOf(t, false)
+	copied := copyFields[F](fields)
+	return copied
+}
+
+// fieldsCheckedAs is fieldsAs, or why t is no config struct.
+func fieldsCheckedAs[F fieldType](t reflect.Type) ([]F, error) {
+	t = derefType(t)
 	if !isBranch(t) {
 		err := fmt.Errorf("%w: %s is not a config struct", ErrSchema, gowalker.TypeText(t))
 		return nil, err
 	}
-	fieldsChecked, err := catalogFieldsChecked(t, false)
-	return fieldsChecked, err
+	fields, err := catalogOf(t, false)
+	if err != nil {
+		return nil, err
+	}
+	copied := copyFields[F](fields)
+	return copied, nil
 }
 
-// FieldName returns the config key segment struct field f is known by: its
-// koanf tag name, or its lower-cased Go name when the tag names none — the
-// rule [Fields] applies. Register it on a go-playground validator
-// (RegisterTagNameFunc) so validation errors read db.max_conns, the key the
-// operator wrote, rather than DB.MaxConns. A field tagged koanf:"-" keeps its
-// Go name, because "-" tells the validator to skip the field.
-func FieldName(f reflect.StructField) string {
+// fieldFor is the field key names in t (see config.FieldFor).
+func fieldFor(t reflect.Type, key string) (layerField, error) {
+	root, err := rootMetadata(t)
+	if err != nil {
+		return layerField{}, err
+	}
+	p, err := keypath.Parse(key)
+	if err != nil {
+		return layerField{}, err
+	}
+	c, _, err := root.walkTo(cursor{}, p)
+	if err != nil {
+		return layerField{}, err
+	}
+	return c.owner, nil
+}
+
+// structFieldName is the key segment f is known by (see config.FieldName).
+func structFieldName(f reflect.StructField) string {
 	name := koanfTag(f).Name
 	switch name {
 	case "-":
@@ -177,19 +205,21 @@ const maxPointerDepth = 32
 // variableFields is fieldsOf(t) with the format:"json" sections one variable
 // can set whole — which Fields descends rather than lists — in declaration
 // order: every key the environment reads.
-func variableFields(t reflect.Type) []Field {
+func variableFields(t reflect.Type) []layerField {
 	fields := catalogFields(t, true)
 	return fields
 }
 
 // catalogFields returns a copy of the cached catalog. Collections remain leaves;
 // ordinary recursive sections contribute keys only above the recursion.
-func catalogFields(t reflect.Type, includeSections bool) []Field {
-	fields, _ := catalogFieldsChecked(t, includeSections)
-	return fields
+func catalogFields(t reflect.Type, includeSections bool) []layerField {
+	fields, _ := catalogOf(t, includeSections)
+	copied := copyFields[layerField](fields)
+	return copied
 }
 
-func catalogFieldsChecked(t reflect.Type, includeSections bool) ([]Field, error) {
+// catalogOf is the cached catalog itself, which its caller must not change.
+func catalogOf(t reflect.Type, includeSections bool) ([]layerField, error) {
 	e := schemaMetadata(t)
 	if e.err != nil {
 		return nil, e.err
@@ -219,11 +249,19 @@ func catalogFieldsChecked(t reflect.Type, includeSections bool) ([]Field, error)
 		}
 		walk(e.node, cursor{})
 	})
-	fields := e.fields
 	if includeSections {
-		fields = e.variables
+		return e.variables, nil
 	}
-	out := slices.Clone(fields)
+	return e.fields, nil
+}
+
+// copyFields is fields as the caller declares a field, each with an Index of
+// its own.
+func copyFields[F fieldType](fields []layerField) []F {
+	if fields == nil {
+		return nil
+	}
+	out := make([]F, len(fields))
 	// One detached backing array protects every returned index without one
 	// allocation per field. Clip each slice so appends cannot alter its neighbor.
 	count := 0
@@ -234,37 +272,15 @@ func catalogFieldsChecked(t reflect.Type, includeSections bool) ([]Field, error)
 	for i, f := range fields {
 		n := copy(indexes, f.Index)
 		if f.Index != nil {
-			out[i].Index = indexes[:n:n]
+			f.Index = indexes[:n:n]
 		}
+		out[i] = F(f)
 		indexes = indexes[n:]
 	}
-	return out, nil
+	return out
 }
 
-// DefaultsFromTags returns T's `default:"value"` struct tags keyed by koanf
-// dot-path, ready for [WithDefaults] or a confmap provider: each the tag's
-// text (split into a list when sep is set), but a map field's key=value
-// entries as a map, so a source that sets one entry merges with the others.
-// Load reads them as its lowest-precedence source, and applies a map's or
-// slice's element defaults to each entry the sources create; koanf and
-// mapstructure do not read the tag themselves.
-//
-//	type ServerConfig struct {
-//	    Host string `koanf:"host" default:"localhost"`
-//	    Port int    `koanf:"port" default:"8080"`
-//	}
-//	type AppConfig struct {
-//	    Server ServerConfig `koanf:"server"`
-//	    Debug  bool         `koanf:"debug" default:"false"`
-//	}
-//	config.DefaultsFromTags[AppConfig]()
-//	// {"server.host": "localhost", "server.port": "8080", "debug": "false"}
-func DefaultsFromTags[T any]() map[string]any {
-	defaultsFromTags := defaultsFrom(Fields[T]())
-	return defaultsFromTags
-}
-
-func defaultsFrom(fields []Field) map[string]any {
+func defaultsFrom(fields []layerField) map[string]any {
 	out := make(map[string]any)
 	for _, f := range fields {
 		v, ok := f.Tag.Lookup("default")
@@ -294,14 +310,14 @@ func defaultsFrom(fields []Field) map[string]any {
 }
 
 // fieldsOf is Fields for a type known only at run time.
-func fieldsOf(t reflect.Type) []Field {
+func fieldsOf(t reflect.Type) []layerField {
 	fields := catalogFields(t, false)
 	return fields
 }
 
 // cloneField copies f so a caller changing its Index cannot reach another
 // change's.
-func cloneField(f Field) Field {
+func cloneField(f layerField) layerField {
 	f.Index = slices.Clone(f.Index)
 	return f
 }

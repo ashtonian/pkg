@@ -31,7 +31,10 @@ func TestFieldCatalogCopiesProtectCachedMetadata(t *testing.T) {
 		t.Fatal(again, err)
 	}
 	variables := variableFields(reflect.TypeFor[cfg]())
-	paths := fieldPaths(variables)
+	var paths []string
+	for _, f := range variables {
+		paths = append(paths, f.Path)
+	}
 	if !slices.Equal(paths, []string{"db", "db.port", "db.host", "enabled"}) {
 		t.Fatal(variables)
 	}

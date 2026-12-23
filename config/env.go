@@ -66,7 +66,7 @@ type envLeaf struct {
 
 // newEnvSchema names the variables of fields under prefixes, an
 // envPrefixList.
-func newEnvSchema(fields []Field, prefixes []string) envSchema {
+func newEnvSchema(fields []layerField, prefixes []string) envSchema {
 	s := envSchema{named: make(map[string][]envNamed, len(fields)*(len(prefixes)+1))}
 	for _, p := range prefixes {
 		s.prefixes = append(s.prefixes, p+"_")

@@ -11,7 +11,6 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
-
 	"github.com/ashtonian/pkg/config/internal/jsontext"
 )
 
@@ -76,14 +75,9 @@ func numberKind(k reflect.Kind) bool {
 // as a list or a map when its field is one, leaving each element or value to
 // decode on its own.
 
-// ListElements returns the elements a list keeps of parts, the pieces a
-// separator split one string into: each trimmed of surrounding white space,
-// and the empty ones dropped, so "a, b," gives [a b]. Every list set from a
-// string goes through it — a variable, a tag default, a file's string, an
-// element default — so "a,b" and "a, b" set the same list. A command-line
-// integration that splits a list flag itself, as Kong does, passes the
-// elements through it for the flag to set the list the variable would.
-func ListElements(parts []string) []string {
+// listElements is the elements a list keeps of parts (see
+// config.ListElements).
+func listElements(parts []string) []string {
 	out := make([]string, 0, len(parts))
 	for _, p := range parts {
 		p = strings.TrimSpace(p)
@@ -105,7 +99,7 @@ func splitText(s, sep string) []string {
 		text := []string{s}
 		return text
 	}
-	text := ListElements(strings.Split(s, sep))
+	text := listElements(strings.Split(s, sep))
 	return text
 }
 

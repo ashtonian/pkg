@@ -162,7 +162,7 @@ func (w *valueTree) spliceCollected(n *outNode, schema *schemaNode, path keypath
 }
 
 func (w *valueTree) value(v reflect.Value, s site) *outNode {
-	c := cursor{tagged: s.sensitive, covered: s.named, owner: Field{Type: v.Type()}}
+	c := cursor{tagged: s.sensitive, covered: s.named, owner: layerField{Type: v.Type()}}
 	atValue := w.atValue(v, c)
 	return atValue
 }
@@ -285,7 +285,7 @@ func (w *valueTree) project(c cursor, n *outNode) *outNode {
 	}
 	field := cloneField(c.owner)
 	field.Sensitive = c.sensitive()
-	project := scalarNode(w.leaf(c.path.String(), field, n.plain()))
+	project := scalarNode(w.leaf(c.path.String(), Field(field), n.plain()))
 	return project
 }
 

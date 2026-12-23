@@ -15,61 +15,6 @@ import (
 	"github.com/ashtonian/pkg/gowalker"
 )
 
-// EnvVar is the environment variable the environment layer reads for f under
-// prefix — a prefix [WithEnvPrefix] or [WithEnvPrefixes] was given, with or
-// without its trailing "_". It is empty when prefix is.
-func (f Field) EnvVar(prefix string) string {
-	list := envPrefixList([]string{prefix})
-	if len(list) > 0 {
-		envVar := envName(list[0], f.Path)
-		return envVar
-	}
-	return ""
-}
-
-// EnvVars returns every variable the environment layer reads for f under
-// prefixes, as [WithEnvPrefixes] takes them, the first winning when several
-// are set: [Field.EnvVar] under each prefix, most specific first, then the
-// names its env tag lists, read as written. With no prefix the environment
-// is not read, and there are none.
-func (f Field) EnvVars(prefixes ...string) []string {
-	list := envPrefixList(prefixes)
-	if len(list) == 0 {
-		return nil
-	}
-	names := make([]string, 0, len(list))
-	for _, p := range list {
-		names = append(names, envName(p, f.Path))
-	}
-	names = append(names, envTagNames(f.Tag)...)
-	return names
-}
-
-// PrintableExample returns f's `example` tag and true when diagnostics may
-// print it: under the rule [Field.PrintableDefault] applies to a default.
-func (f Field) PrintableExample() (string, bool) {
-	ex, ok := f.Tag.Lookup("example")
-	matched := !ok || f.Sensitive || mayHoldSensitive(f.Type, map[reflect.Type]bool{}) || redact.Text(ex) != ex
-	if matched {
-		return "", false
-	}
-	return ex, true
-}
-
-// PrintableDefault returns f's `default` tag and true when diagnostics may
-// print it, and false when f has no default or it must be withheld: f is
-// Sensitive, or its type could hold a sensitive value beneath it — a map or
-// interface, whose entries only a decoded value reveals, or a struct, slice
-// or array holding a sensitive field or one of those.
-func (f Field) PrintableDefault() (string, bool) {
-	def, ok := f.Tag.Lookup("default")
-	matched := !ok || f.Sensitive || mayHoldSensitive(f.Type, map[reflect.Type]bool{}) || redact.Text(def) != def
-	if matched {
-		return "", false
-	}
-	return def, true
-}
-
 // UsageEntry is one key an operator can set, with safe printable metadata.
 // Field retains the original tags for custom generators and is omitted from JSON.
 type UsageEntry struct {
@@ -288,7 +233,7 @@ func PrintUsage[T any](envPrefix string, opts ...PrintOption) error {
 func usageRows(root *schemaNode, prefixes []string, defaults declaredDefaults) ([]UsageEntry, error) {
 	var rows []UsageEntry
 	var resultErr error
-	add := func(f Field, key string, env envNames, pattern bool) {
+	add := func(f layerField, key string, env envNames, pattern bool) {
 		if resultErr != nil {
 			return
 		}
@@ -345,14 +290,14 @@ func usageRows(root *schemaNode, prefixes []string, defaults declaredDefaults) (
 }
 
 // usageRowOf describes f, shown as key, at env.
-func usageRowOf(f Field, key string, env envNames) (usageRow, error) {
+func usageRowOf(f layerField, key string, env envNames) (usageRow, error) {
 	row := usageRow{
 		Key:         key,
 		Type:        gowalker.TypeText(f.Type),
 		Required:    requiredBeforeOmission(f.Tag.Get("validate")),
 		Sensitive:   f.Sensitive,
 		Description: f.Tag.Get("desc"),
-		Field:       cloneField(f), Reload: f.Reload, Deprecated: aliasNames(f.Tag),
+		Field:       Field(cloneField(f)), Reload: f.Reload, Deprecated: aliasNames(f.Tag),
 	}
 	var err error
 	row.Allowed, row.Bounds, err = usageConstraints(f)

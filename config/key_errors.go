@@ -18,7 +18,7 @@ import (
 // Key is the key as diagnostics may show it: cut short where the keys of a
 // sensitive map, list or interface, or those a sensitive remain field
 // collects, begin; for text that does not parse, the text redacted (see
-// redact.Text), which the message quotes, saying why only when redacting
+// RedactText), which the message quotes, saying why only when redacting
 // left it as it was.
 // Error, and Err's own text, name keys as Key does and never a value; a
 // reason that would name what Key withholds is not shown. Err keeps a

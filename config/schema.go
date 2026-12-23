@@ -7,9 +7,8 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/ashtonian/pkg/gowalker"
-
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/gowalker"
 )
 
 // The schema graph is the one reading of a config type every walk shares:
@@ -123,8 +122,8 @@ type schemaEntry struct {
 	rules      sync.Once      // the default validator's reading of the validate tags
 	rulesErr   error
 	catalog    sync.Once
-	fields     []Field
-	variables  []Field
+	fields     []layerField
+	variables  []layerField
 	cycles     sync.Once // see mayHoldCycle
 	mayCycle   bool
 }
@@ -654,11 +653,11 @@ func (b *schemaBuilder) fail(err error) {
 type cursor struct {
 	path    keypath.Path
 	pattern keypath.Path
-	index   []int // the owner's index sequence; nil once a collection or interface is crossed
-	owner   Field // the nearest declared field: the key's own, an element's synthesized one, or the field holding an interface
-	tagged  bool  // beneath a field or squashed struct tagged sensitive:"true"
-	covered bool  // beneath a map, list or interface named like a credential, or a map key that is
-	dynamic bool  // the declared interface owns metadata beneath its dynamic value
+	index   []int      // the owner's index sequence; nil once a collection or interface is crossed
+	owner   layerField // the nearest declared field: the key's own, an element's synthesized one, or the field holding an interface
+	tagged  bool       // beneath a field or squashed struct tagged sensitive:"true"
+	covered bool       // beneath a map, list or interface named like a credential, or a map key that is
+	dynamic bool       // the declared interface owns metadata beneath its dynamic value
 }
 
 // sensitive reports whether the value at c is redacted: the rule
@@ -683,7 +682,7 @@ func (c cursor) intoField(f *schemaField) cursor {
 	if named && f.node.kind != nodeBranch {
 		next.covered = true
 	}
-	next.owner = Field{
+	next.owner = layerField{
 		Path:      next.pattern.String(),
 		Tag:       f.sf.Tag,
 		EnvRef:    f.sf.Tag.Get("envref") == "true",
@@ -710,7 +709,7 @@ func (c cursor) intoEntry(s keypath.Segment, elem reflect.Type) cursor {
 	}
 	next.pattern = c.pattern.Any()
 	next.index = nil
-	next.owner = Field{
+	next.owner = layerField{
 		Path:      next.pattern.String(),
 		Type:      elem,
 		Reload:    cmp.Or(c.owner.Reload, ReloadRestart),
@@ -737,7 +736,7 @@ func (c cursor) intoRemain(r *remainField) cursor {
 	if c.index != nil || len(c.path) == 0 {
 		next.index = append(slices.Clone(c.index), r.index...)
 	}
-	next.owner = Field{
+	next.owner = layerField{
 		Path:      next.pattern.String(),
 		Tag:       r.sf.Tag,
 		Reload:    cmp.Or(r.reload, c.owner.Reload, ReloadRestart),
@@ -778,38 +777,6 @@ func (n *schemaNode) withholdsBeneath(c cursor, s keypath.Segment) bool {
 	}
 	withholdsBeneath := c.sensitive() && canHoldKeys(n.typ)
 	return withholdsBeneath
-}
-
-// FieldFor returns the declared field a key of T names. A struct field's key
-// returns its Field, Index included. A key inside a map or list —
-// items[0].port, limits["/upload"] — returns a Field synthesized for every
-// element or entry: Path is the pattern (items[*].port), Tag and Type the
-// element's, Sensitive inherited from what holds it, and Index nil. A key
-// beneath an interface returns the interface's field, which owns whatever
-// the value holds. A key a koanf:",remain" field collects — one no other
-// field of its struct reads, by any spelling — returns the remain field,
-// which owns it the same way: Path is the pattern of every key it collects
-// (plugins[*]), Tag, Type, Reload and Index the field's own, and Sensitive
-// set when the field or what holds it is sensitive, or the key is named like
-// a credential. A key beneath one walks into the remain map's element type,
-// as beneath any map entry. The map keys and indexes in key need not exist
-// in any config. Inspection does not decode default/example tags. A field T
-// does not have, a selector of the wrong kind, an index past a fixed array's
-// end, or a key that does not parse is an ErrKey error.
-func FieldFor[T any](key string) (Field, error) {
-	root, err := rootMetadata(reflect.TypeFor[T]())
-	if err != nil {
-		return Field{}, err
-	}
-	p, err := keypath.Parse(key)
-	if err != nil {
-		return Field{}, err
-	}
-	c, _, err := root.walkTo(cursor{}, p)
-	if err != nil {
-		return Field{}, err
-	}
-	return c.owner, nil
 }
 
 // walkTo follows p from n, starting at c, and returns where it ends: the

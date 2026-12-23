@@ -13,21 +13,8 @@ import (
 // tagKeys are the struct tag keys config reads.
 var tagKeys = []string{"alias", "default", "desc", "env", "envref", "example", "format", "koanf", "reload", "secret", "sensitive", "sep", "validate"}
 
-// ForeignTagDeclarer is implemented by a struct type whose fields carry a
-// tag key another library reads that sits close to one config reads: one
-// character inserted, deleted, replaced or swapped away, or equal ignoring
-// case, '-' and '_'. Config refuses such a key as a misspelling of its own,
-// which it would otherwise ignore without a word, unless the struct
-// declaring the field lists it. The list covers the fields of the struct
-// that declares the method, whatever reaches them, and no others: a struct
-// that embeds a declarer, and so is promoted its method, lists its own
-// fields' keys by declaring a ForeignTagKeys method of its own. A type
-// another package owns is covered by a defined type over it (type Section
-// lib.Section) that lists its keys.
-//
-// ForeignTagKeys is called on a zero value, and may be called more than
-// once for one type: it must be pure and return the same keys every time.
-type ForeignTagDeclarer interface {
+// foreignTagDeclarer is config.ForeignTagDeclarer.
+type foreignTagDeclarer interface {
 	ForeignTagKeys() []string
 }
 
@@ -71,9 +58,9 @@ func misspeltTagKeys(shape *gowalker.Shape, foreign map[reflect.Type][]string) [
 func foreignTagKeys(t reflect.Type, cache map[reflect.Type][]string) []string {
 	keys, ok := cache[t]
 	if !ok {
-		matched := declaresMethod(t, "ForeignTagKeys") && reflect.PointerTo(t).Implements(reflect.TypeFor[ForeignTagDeclarer]())
+		matched := declaresMethod(t, "ForeignTagKeys") && reflect.PointerTo(t).Implements(reflect.TypeFor[foreignTagDeclarer]())
 		if matched {
-			keys = reflect.New(t).Interface().(ForeignTagDeclarer).ForeignTagKeys()
+			keys = reflect.New(t).Interface().(foreignTagDeclarer).ForeignTagKeys()
 		}
 		cache[t] = keys
 	}

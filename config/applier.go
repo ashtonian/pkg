@@ -11,9 +11,8 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
-	"github.com/ashtonian/pkg/gowalker"
-
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/gowalker"
 )
 
 // TriggerInitial is the Trigger of the apply an [Applier] with ApplyInitial
@@ -1098,8 +1097,7 @@ func entryChanges(entries []*ackEntry) []Change {
 	}
 	out := make([]Change, len(entries))
 	for i, e := range entries {
-		out[i] = e.change
-		out[i].Field = cloneField(e.change.Field)
+		out[i] = cloneChange(e.change)
 	}
 	return out
 }
@@ -1107,8 +1105,7 @@ func entryChanges(entries []*ackEntry) []Change {
 func owedChanges(events []owed) []Change {
 	out := make([]Change, len(events))
 	for i, e := range events {
-		out[i] = e.change
-		out[i].Field = cloneField(e.change.Field)
+		out[i] = cloneChange(e.change)
 	}
 	return out
 }

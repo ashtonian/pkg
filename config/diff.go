@@ -273,7 +273,8 @@ func ownerOf(root *schemaNode, p keypath.Path) Field {
 	if err != nil {
 		return Field{}
 	}
-	return c.owner
+	owner := Field(c.owner)
+	return owner
 }
 
 func (w *comparer) push(s keypath.Segment, o ordSeg) {

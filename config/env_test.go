@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -74,7 +75,7 @@ func TestEnvSchema_ReadReportsUnmatched(t *testing.T) {
 	type cfg struct {
 		Host string `koanf:"host"`
 	}
-	s := newEnvSchema(Fields[cfg](), []string{"APP"})
+	s := newEnvSchema(fieldsOf(reflect.TypeFor[cfg]()), []string{"APP"})
 	values, from, unmatched, err := s.read([]string{"APP_HOST=h", "APP_HOTS=typo", "OTHER_HOST=x", "APP_NOEQUALS"})
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{"host": "h"}, values)
