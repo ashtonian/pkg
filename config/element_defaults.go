@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/go-viper/mapstructure/v2"
+
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 )
 
@@ -23,7 +25,7 @@ import (
 // collection shapes decoding accepts weakly — a map for a one-element slice,
 // a list of maps for one map — are filled the same way.
 type elementDefaults struct {
-	opts *options // the load's decode hooks, for an element's tags; nil for none
+	hook mapstructure.DecodeHookFunc // what an element's tags are decoded through
 	code map[reflect.Type]map[string]any
 	// filled records, by map and key, which kind of default filled each key
 	// in, so provenance attributes it; nil when the load records none.
@@ -32,8 +34,8 @@ type elementDefaults struct {
 
 // newElementDefaults returns a filler for one load; with record, it notes
 // what it fills for provenance.
-func newElementDefaults(o *options, record bool) *elementDefaults {
-	e := &elementDefaults{opts: o, code: map[reflect.Type]map[string]any{}}
+func newElementDefaults(hook mapstructure.DecodeHookFunc, record bool) *elementDefaults {
+	e := &elementDefaults{hook: hook, code: map[reflect.Type]map[string]any{}}
 	if record {
 		e.filled = map[uintptr]map[string]SourceKind{}
 	}
@@ -134,7 +136,7 @@ func (e *elementDefaults) codeOf(st reflect.Type) (map[string]any, error) {
 		for path, def := range defaultsFrom(fieldsOf(st)) {
 			unrecorded.setIfAbsent(tags, strings.Split(path, "."), def)
 		}
-		code, err = codeDefaults(st, schema, tags, e.opts)
+		code, err = codeDefaults(st, schema, tags, e.hook)
 		if err != nil {
 			return nil, err
 		}

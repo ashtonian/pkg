@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/go-viper/mapstructure/v2"
+
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/gowalker"
 )
@@ -50,9 +52,9 @@ type Defaulter interface {
 var defaulterType = reflect.TypeFor[Defaulter]()
 
 // addSchemaDefaults merges the defaults the schema declares, the tags and
-// then what its Defaulters change, and returns the Defaulters' layer. o
-// supplies the decode hooks the tags are decoded with; nil for none.
-func (l *merger) addSchemaDefaults(o *options) (map[string]any, error) {
+// then what its Defaulters change, and returns the Defaulters' layer. The
+// tags are decoded through hook.
+func (l *merger) addSchemaDefaults(hook mapstructure.DecodeHookFunc) (map[string]any, error) {
 	tags := defaultsFrom(fieldsOf(l.root))
 	if len(tags) > 0 {
 		err := l.addFlat("struct-tag defaults", tags, constant(Source{Kind: SourceTag}))
@@ -65,7 +67,7 @@ func (l *merger) addSchemaDefaults(o *options) (map[string]any, error) {
 		return nil, nil
 	}
 	// A copy: a caller's decode hook may change what it is handed.
-	code, err := codeDefaults(l.root, l.schema, settledMap(l.merged), o)
+	code, err := codeDefaults(l.root, l.schema, settledMap(l.merged), hook)
 	if err != nil || len(code) == 0 {
 		return nil, err
 	}
@@ -76,7 +78,7 @@ func (l *merger) addSchemaDefaults(o *options) (map[string]any, error) {
 // codeDefaults is what t's Defaulters change in a value holding tags, t's
 // tag defaults: a tree of the values they set, keyed as the fields are, nil
 // when t has no Defaulter or they change nothing.
-func codeDefaults(t reflect.Type, schema *schemaNode, tags map[string]any, o *options) (map[string]any, error) {
+func codeDefaults(t reflect.Type, schema *schemaNode, tags map[string]any, hook mapstructure.DecodeHookFunc) (map[string]any, error) {
 	t = derefType(t)
 	if !setsDefaults(t) {
 		return nil, nil
@@ -85,11 +87,8 @@ func codeDefaults(t reflect.Type, schema *schemaNode, tags map[string]any, o *op
 	if err != nil {
 		return nil, err
 	}
-	if o == nil {
-		o = &options{}
-	}
 	before := reflect.New(t)
-	_, err = o.decodeInput(schema, tags, before.Interface(), nil)
+	_, err = decodeInput(hook, schema, tags, before.Interface())
 	if err != nil {
 		err = fmt.Errorf("decoding the default tags of %s for SetDefaults: %w: %w", gowalker.TypeText(t), ErrValidation, err)
 		return nil, err
@@ -449,16 +448,17 @@ func readDefaults(t reflect.Type) (declaredDefaults, error) {
 		return declaredDefaults{}, err
 	}
 	l := newMerger(t, root)
-	code, err := l.addSchemaDefaults(nil)
+	hook := builtinDecodeHook()
+	code, err := l.addSchemaDefaults(hook)
 	if err != nil {
 		return declaredDefaults{}, err
 	}
 	tree := l.merged
-	err = newElementDefaults(nil, false).fill(t, tree)
+	err = newElementDefaults(hook, false).fill(t, tree)
 	if err != nil {
 		return declaredDefaults{}, err
 	}
-	v, err := decodeDefaultTree(t, root, tree)
+	v, err := decodeDefaultTree(hook, t, root, tree)
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrValidation, err)
 	}
@@ -466,9 +466,9 @@ func readDefaults(t reflect.Type) (declaredDefaults, error) {
 	return defaults, err
 }
 
-func decodeDefaultTree(t reflect.Type, root *schemaNode, tree map[string]any) (reflect.Value, error) {
+func decodeDefaultTree(hook mapstructure.DecodeHookFunc, t reflect.Type, root *schemaNode, tree map[string]any) (reflect.Value, error) {
 	out := reflect.New(derefType(t))
-	md, err := (&options{}).decodeInput(root, tree, out.Interface(), nil)
+	md, err := decodeInput(hook, root, tree, out.Interface())
 	if err != nil {
 		err = fmt.Errorf("decoding defaults of %s: %w", gowalker.TypeText(t), err)
 		return reflect.Value{}, err

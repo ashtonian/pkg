@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/go-playground/validator/v10"
-	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/gowalker"
 )
@@ -331,7 +330,8 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if o.findsShadowed() {
 		l.inputs = newInputs(schema, l.origins, o.inputDigests)
 	}
-	_, err = l.addSchemaDefaults(o)
+	hook := o.decodeHook(nil)
+	_, err = l.addSchemaDefaults(hook)
 	if err != nil {
 		return none, err
 	}
@@ -384,7 +384,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	}
 
 	merged := l.merged
-	elements := newElementDefaults(o, rec != nil)
+	elements := newElementDefaults(hook, rec != nil)
 	err = elements.fill(root, merged)
 	if err != nil {
 		return none, err
@@ -396,11 +396,10 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	// The decoder's own record of the keys it left unused is what strict
 	// keys checks, so strictness follows decoding exactly: squash, remain,
 	// custom decoders, decode hooks and weak typing included.
-	var observe func(mapstructure.DecodeHookFunc) mapstructure.DecodeHookFunc
 	if rec != nil {
-		observe = rec.observeHook
+		hook = o.decodeHook(rec.observeHook)
 	}
-	md, err := o.decodeInput(schema, merged, cfg, observe)
+	md, err := decodeInput(hook, schema, merged, cfg)
 	if err != nil {
 		err = fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
 		return none, err

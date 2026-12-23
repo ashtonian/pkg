@@ -4,10 +4,13 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 )
 
-func (o *options) decodeInput(root *schemaNode, tree map[string]any, out any, observe func(mapstructure.DecodeHookFunc) mapstructure.DecodeHookFunc) (mapstructure.Metadata, error) {
+// decodeInput decodes tree, keyed as root's fields are, into out through
+// hook. The metadata names the keys nothing read; a failure is a
+// *decodeFailures.
+func decodeInput(hook mapstructure.DecodeHookFunc, root *schemaNode, tree map[string]any, out any) (mapstructure.Metadata, error) {
 	var md mapstructure.Metadata
 	decoder, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		DecodeHook: o.decodeHook(observe), WeaklyTypedInput: true,
+		DecodeHook: hook, WeaklyTypedInput: true,
 		Result: out, TagName: "koanf", Metadata: &md,
 	})
 	if err != nil {

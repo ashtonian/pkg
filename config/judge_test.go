@@ -451,7 +451,7 @@ func TestJudge_SetterAgreesWithProvenance(t *testing.T) {
 			schema, err := loadSchema(root, o)
 			require.NoError(t, err)
 			l := newMerger(root, schema)
-			_, err = l.addSchemaDefaults(o)
+			_, err = l.addSchemaDefaults(o.decodeHook(nil))
 			require.NoError(t, err)
 			if len(o.defaults) > 0 {
 				require.NoError(t, l.addFlat("WithDefaults", o.defaults, constant(Source{Kind: SourceDefaults})))
