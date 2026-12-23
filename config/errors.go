@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ashtonian/pkg/config/internal/cfgerr"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -25,7 +26,7 @@ var (
 	// environment variable named more than one key, a Validate method
 	// failed, or a source set a key no field decodes (unless a
 	// WithUnknownKeys handler accepts it).
-	ErrValidation = errors.New("configuration validation failed")
+	ErrValidation = cfgerr.ErrValidation
 	// ErrFileRead reports a config file that could not be read: a required
 	// file that is missing, or any file that exists but cannot be opened.
 	ErrFileRead = errors.New("failed to read configuration file")
@@ -69,10 +70,10 @@ var (
 	// cannot mean what it says, a validate rule the default validator
 	// cannot parse or apply to its field, or a tag key that misspells one
 	// config reads (see the package documentation).
-	ErrSchema = errors.New("invalid configuration schema")
+	ErrSchema = cfgerr.ErrSchema
 	// ErrKey reports a configuration key that does not parse, or that names
 	// no field of the config type.
-	ErrKey = errors.New("invalid configuration key")
+	ErrKey = cfgerr.ErrKey
 	// ErrOption reports a reloader option that cannot be honoured: an
 	// applier with no name, Apply or prefix, registered twice, listing a
 	// prefix twice or as specific as another applier's; an applier or
