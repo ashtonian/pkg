@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // Print formats accepted by [WithFormat].
@@ -264,7 +266,7 @@ type entryWalk struct {
 // walkStruct emits entries for val's fields, val sitting at under:
 // under.sensitive is true beneath a field tagged sensitive:"true", so
 // tagging a container hides everything in it.
-func (w *entryWalk) walkStruct(val reflect.Value, prefix keyPath, under site) {
+func (w *entryWalk) walkStruct(val reflect.Value, prefix keypath.Path, under site) {
 	if w.err != nil {
 		return
 	}
@@ -275,13 +277,13 @@ func (w *entryWalk) walkStruct(val reflect.Value, prefix keyPath, under site) {
 	}
 	for m, vals := range schema.members(side{v: val, present: true}, side{}, schema.remainWhole(under.sensitive)) {
 		if vals[0].IsValid() {
-			w.walkValue(prefix.child(m.seg), vals[0], m.site(under))
+			w.walkValue(prefix.Child(m.seg), vals[0], m.site(under))
 		}
 	}
 }
 
 // walkValue emits the entries for the value at path.
-func (w *entryWalk) walkValue(path keyPath, v reflect.Value, s site) {
+func (w *entryWalk) walkValue(path keypath.Path, v reflect.Value, s site) {
 	elem := v
 	for elem.Kind() == reflect.Pointer || elem.Kind() == reflect.Interface {
 		if elem.IsNil() {
@@ -317,7 +319,7 @@ func (w *entryWalk) walkValue(path keyPath, v reflect.Value, s site) {
 		}
 		defer delete(w.visiting, visitOf(elem))
 		for _, e := range sortedEntries(elem) {
-			w.walkValue(path.entry(e.name, s.beneathInterface), e.value, site{
+			w.walkValue(path.Entry(e.name, s.beneathInterface), e.value, site{
 				named:            isSensitiveName(e.name) && textCapable(elem.Type().Elem()),
 				desc:             s.desc,
 				sensitive:        s.sensitive || named,
@@ -336,7 +338,7 @@ func (w *entryWalk) walkValue(path keyPath, v reflect.Value, s site) {
 		}
 		inner := site{named: s.named, desc: s.desc, sensitive: s.sensitive || named, keyed: s.keyed, beneathInterface: s.beneathInterface}
 		for i := range elem.Len() {
-			w.walkValue(path.index(i), elem.Index(i), inner)
+			w.walkValue(path.Index(i), elem.Index(i), inner)
 		}
 	default:
 		// Scalars, self-decoding structs, maps whose keys have no text, empty
@@ -357,7 +359,7 @@ func (w *entryWalk) enter(v reflect.Value) bool {
 	return true
 }
 
-func (w *entryWalk) cycle(path keyPath, v reflect.Value, s site) {
+func (w *entryWalk) cycle(path keypath.Path, v reflect.Value, s site) {
 	w.entries = append(w.entries, printEntry{name: path.String(), value: cycleValue, typeName: gowalker.TypeText(v.Type()), desc: s.desc})
 }
 
@@ -389,7 +391,7 @@ func holdsContainersOf(t reflect.Type, seen map[reflect.Type]bool) bool {
 
 // leaf emits one entry. declared is the value as found, for its type; value
 // is it dereferenced, or invalid when nil.
-func (w *entryWalk) leaf(path keyPath, declared, value reflect.Value, s site) {
+func (w *entryWalk) leaf(path keypath.Path, declared, value reflect.Value, s site) {
 	text := "<nil>"
 	typ := declared.Type()
 	if value.IsValid() {

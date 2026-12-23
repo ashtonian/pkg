@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // Value is one side of a [Change]: whether a value is there, and its text
@@ -172,7 +174,7 @@ type comparer struct {
 	emit func(*delta)
 	// every reports every key, equal or not.
 	every bool
-	path  keyPath
+	path  keypath.Path
 	ord   []ordSeg
 	// above holds, per side, the maps, slices and struct pointers the walk
 	// is inside, so one met again is compared whole rather than walked
@@ -221,7 +223,7 @@ const (
 // delta is one key whose value differs, as a walk found it. path and ord
 // are the walk's buffers; a receiver that keeps them copies them.
 type delta struct {
-	path       keyPath
+	path       keypath.Path
 	ord        []ordSeg
 	mode       deltaMode
 	structural bool
@@ -266,7 +268,7 @@ func (d *delta) change(root *schemaNode) Change {
 
 // ownerOf is the declared field that owns key p of a config whose schema is
 // root, as [FieldFor] reports it. p is a key a walk found, so it resolves.
-func ownerOf(root *schemaNode, p keyPath) Field {
+func ownerOf(root *schemaNode, p keypath.Path) Field {
 	c, _, err := root.walkTo(cursor{}, p)
 	if err != nil {
 		return Field{}
@@ -274,7 +276,7 @@ func ownerOf(root *schemaNode, p keyPath) Field {
 	return c.owner
 }
 
-func (w *comparer) push(s segment, o ordSeg) {
+func (w *comparer) push(s keypath.Segment, o ordSeg) {
 	w.path = append(w.path, s)
 	w.ord = append(w.ord, o)
 }
@@ -425,13 +427,13 @@ func (w *comparer) container(n *schemaNode, f frame, sa, sb side) {
 		}
 	case nodeMap:
 		for name, vals := range joinEntries(readMap(n.keys, sa), readMap(n.keys, sb)) {
-			w.push(entrySegment(name, f.beneathInterface), ordSeg{s: name})
+			w.push(keypath.EntrySegment(name, f.beneathInterface), ordSeg{s: name})
 			w.node(n.elem, f.entry(name, n.typ.Elem()), vals[0], vals[1])
 			w.pop()
 		}
 	case nodeList:
 		for i := range max(listLen(sa), listLen(sb)) {
-			w.push(segment{kind: segIndex, index: i}, ordSeg{n: i})
+			w.push(keypath.Segment{Kind: keypath.SegIndex, Index: i}, ordSeg{n: i})
 			w.node(n.elem, f, elementOf(sa, i), elementOf(sb, i))
 			w.pop()
 		}
@@ -453,7 +455,7 @@ func (w *comparer) checked(s side) bool {
 	}
 	t := uncomparableIn(s.v)
 	if t != nil {
-		w.fail(fmt.Errorf("%w: %s holds a %s, which cannot be compared", ErrSchema, w.path.orRoot(), gowalker.TypeText(t)))
+		w.fail(fmt.Errorf("%w: %s holds a %s, which cannot be compared", ErrSchema, w.path.OrRoot(), gowalker.TypeText(t)))
 		return false
 	}
 	return true
@@ -463,7 +465,7 @@ func (w *comparer) checked(s side) bool {
 // node of its declared type, and the frame that makes it sensitive. A key
 // beneath a missing or nil container is absent, its node nil when the path
 // cannot be followed.
-func locate(root *schemaNode, v reflect.Value, p keyPath) (side, *schemaNode, frame) {
+func locate(root *schemaNode, v reflect.Value, p keypath.Path) (side, *schemaNode, frame) {
 	n, f, s := root, frame{}, resolve(v)
 	for _, seg := range p {
 		if n.kind == nodeDynamic {
@@ -488,9 +490,9 @@ func locate(root *schemaNode, v reflect.Value, p keyPath) (side, *schemaNode, fr
 			}
 			s, n, f = resolve(m.in(s)), mn, m.frame(f)
 		case nodeMap:
-			s, n, f = resolve(entryOfSide(n.keys, s, seg.name)), n.elem, f.entry(seg.name, n.typ.Elem())
+			s, n, f = resolve(entryOfSide(n.keys, s, seg.Name)), n.elem, f.entry(seg.Name, n.typ.Elem())
 		case nodeList:
-			s, n = resolve(elementOf(s, seg.index)), n.elem
+			s, n = resolve(elementOf(s, seg.Index)), n.elem
 		default:
 			return side{}, nil, f
 		}

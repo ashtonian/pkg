@@ -9,30 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestKeyPath_RoundTrip(t *testing.T) {
-	for _, key := range []string{
-		"db.host",
-		"items[0].port",
-		`named["primary"].port`,
-		`limits["/upload"]`,
-		`named["a.b"]["c]d"][3]`,
-		`named["0"]`,
-		`named[""]`,
-		`named["quote\"d"].x`,
-		"items[*].port",
-	} {
-		p, err := parseKeyPath(key)
-		require.NoError(t, err, key)
-		assert.Equal(t, key, p.String())
-	}
-	for _, bad := range []string{
-		"", ".db", "db.", "db..host", "[0]", "db[01]", "db[-1]", "db[x]", `db["x"`, `db["x"]y`, "db.a*b",
-	} {
-		_, err := parseKeyPath(bad)
-		assert.ErrorIs(t, err, ErrKey, bad)
-	}
-}
-
 type fieldForInner struct {
 	Port  int    `koanf:"port" desc:"listen port"`
 	Token string `koanf:"token"`

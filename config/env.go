@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // envSchema names the environment variables a config struct reads under an
@@ -136,7 +138,7 @@ func (s envSchema) readings(name string) []envReading {
 		}
 		if m.leaves == nil {
 			key := strings.ToLower(rest)
-			out = append(out, envReading{flat: m.path + "." + key, key: dotPath(m.path).key(key).String(), rank: m.rank})
+			out = append(out, envReading{flat: m.path + "." + key, key: dotPath(m.path).Key(key).String(), rank: m.rank})
 			continue
 		}
 		for _, leaf := range m.leaves {
@@ -145,7 +147,7 @@ func (s envSchema) readings(name string) []envReading {
 				key = strings.ToLower(key)
 				out = append(out, envReading{
 					flat: m.path + "." + key + "." + leaf.path,
-					key:  dotPath(m.path).key(key).String() + "." + leaf.path,
+					key:  dotPath(m.path).Key(key).String() + "." + leaf.path,
 					rank: m.rank,
 				})
 			}
@@ -203,10 +205,10 @@ func (s envSchema) describe(r envReading) string {
 }
 
 // dotPath is a struct-key path, every segment a field.
-func dotPath(path string) keyPath {
-	var p keyPath
+func dotPath(path string) keypath.Path {
+	var p keypath.Path
 	for name := range strings.SplitSeq(path, ".") {
-		p = p.field(name)
+		p = p.Field(name)
 	}
 	return p
 }

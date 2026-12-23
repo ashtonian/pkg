@@ -27,7 +27,7 @@ type site struct {
 	// everything beneath it, structs included.
 	keyed bool
 	// beneathInterface marks a value an interface holds, or one beneath
-	// it: its map entries are members (keyPath.member), as CanonicalKey
+	// it: its map entries are members (keypath.Path.Member), as CanonicalKey
 	// spells them.
 	beneathInterface bool
 }

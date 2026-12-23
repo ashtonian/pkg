@@ -3,6 +3,8 @@ package config
 import (
 	"strconv"
 	"strings"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // mapstructure and the validator name the field a failure is about in their
@@ -17,7 +19,7 @@ import (
 // was decoded. It returns the key it proved, what the tree holds there, how
 // many bytes of name that key accounts for, and whether it accounts for all
 // of them.
-func treeKey(root *schemaNode, tree any, name string) (p keyPath, at any, used int, exact bool) {
+func treeKey(root *schemaNode, tree any, name string) (p keypath.Path, at any, used int, exact bool) {
 	n, data := root, tree
 	for used < len(name) {
 		rest := name[used:]
@@ -42,21 +44,21 @@ func treeKey(root *schemaNode, tree any, name string) (p keyPath, at any, used i
 				return p, data, used, false
 			}
 			used += len(name[used:]) - len(rest) + len(key)
-			p, n, data = p.field(key), f.node, treeChild(data, key)
+			p, n, data = p.Field(key), f.node, treeChild(data, key)
 		case nodeMap:
 			key, size, ok := matchBracket(rest, treeKeys(data))
 			if !ok {
 				return p, data, used, false
 			}
 			used += size
-			p, n, data = p.key(key), n.elem, treeEntry(data, key)
+			p, n, data = p.Key(key), n.elem, treeEntry(data, key)
 		case nodeList:
 			i, size, ok := parseBracketIndex(rest)
 			if !ok {
 				return p, data, used, false
 			}
 			used += size
-			p, n, data = p.index(i), n.elem, treeElement(data, i)
+			p, n, data = p.Index(i), n.elem, treeElement(data, i)
 		default:
 			return p, data, used, false // beneath a value decoded whole: its keys are its own
 		}
@@ -74,16 +76,16 @@ func unusedKey(root *schemaNode, tree any, name string) UnknownKey {
 	p, at, used, exact := treeKey(root, tree, name)
 	probe := p
 	if !exact {
-		probe = p.field("")
+		probe = p.Field("")
 	}
 	safe := diagnosticPath(root, probe)
 	if len(safe) < len(probe) {
-		key := UnknownKey{Key: safe.orRoot()}
+		key := UnknownKey{Key: safe.OrRoot()}
 		return key
 	}
 	named, proven := unusedMember(p, at, name, used, exact)
 	if !proven {
-		atPrefix := UnknownKey{Key: p.orRoot()}
+		atPrefix := UnknownKey{Key: p.OrRoot()}
 		return atPrefix
 	}
 	k := UnknownKey{Key: named.String()}
@@ -91,14 +93,14 @@ func unusedKey(root *schemaNode, tree any, name string) UnknownKey {
 		return k
 	}
 	last := named[len(named)-1]
-	if last.kind != segField {
+	if last.Kind != keypath.SegField {
 		return k
 	}
 	_, n, err := root.walkTo(cursor{}, p)
 	if err == nil && n.kind == nodeBranch {
-		field := closestField(n, last.name)
+		field := closestField(n, last.Name)
 		if field != "" {
-			k.Suggestion = p.field(field).String()
+			k.Suggestion = p.Field(field).String()
 		}
 	}
 	return k
@@ -106,7 +108,7 @@ func unusedKey(root *schemaNode, tree any, name string) UnknownKey {
 
 // unusedKeyPath is the whole key a mapstructure name for an unused key
 // names, when the tree proves it (see unusedMember).
-func unusedKeyPath(root *schemaNode, tree any, name string) (keyPath, bool) {
+func unusedKeyPath(root *schemaNode, tree any, name string) (keypath.Path, bool) {
 	p, at, used, exact := treeKey(root, tree, name)
 	named, proven := unusedMember(p, at, name, used, exact)
 	return named, proven
@@ -116,7 +118,7 @@ func unusedKeyPath(root *schemaNode, tree any, name string) (keyPath, bool) {
 // it: p when that is all of name, otherwise the source key no field took
 // beneath p, when the tree there holds it exactly once. mapstructure names
 // an unused key by its struct's name, ".", and the key as written.
-func unusedMember(p keyPath, at any, name string, used int, exact bool) (keyPath, bool) {
+func unusedMember(p keypath.Path, at any, name string, used int, exact bool) (keypath.Path, bool) {
 	if exact && name != "" { // "" is the root's empty key, not the root
 		return p, true
 	}
@@ -128,7 +130,7 @@ func unusedMember(p keyPath, at any, name string, used int, exact bool) (keyPath
 	if !underStruct || matches != 1 || key != raw {
 		return nil, false
 	}
-	named := p.member(raw)
+	named := p.Member(raw)
 	return named, true
 }
 

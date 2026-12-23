@@ -4,6 +4,8 @@ import (
 	"iter"
 	"reflect"
 	"slices"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // A branch's keys are its members: its declared fields, then the keys its
@@ -25,7 +27,7 @@ const (
 // member is one key directly beneath a branch.
 type member struct {
 	kind   memberKind
-	seg    segment
+	seg    keypath.Segment
 	ord    ordSeg       // its walk position; set by members alone
 	field  *schemaField // memberField
 	branch *schemaNode  // the branch whose remain field holds it: memberCollected, memberRemain
@@ -34,9 +36,9 @@ type member struct {
 // memberAt is the member of n, a branch, that s names in a key Diff
 // reports: a field by its key, a key the remain field collects, or [*],
 // which a key holds only for a remain field compared whole.
-func (n *schemaNode) memberAt(s segment) (member, bool) {
-	if s.kind == segField {
-		f := n.byKey[s.name]
+func (n *schemaNode) memberAt(s keypath.Segment) (member, bool) {
+	if s.Kind == keypath.SegField {
+		f := n.byKey[s.Name]
 		if f != nil {
 			field := member{kind: memberField, seg: s, field: f}
 			return field, true
@@ -44,10 +46,10 @@ func (n *schemaNode) memberAt(s segment) (member, bool) {
 	}
 	switch {
 	case n.collects(s):
-		collected := member{kind: memberCollected, seg: memberSegment(s.name), branch: n}
+		collected := member{kind: memberCollected, seg: keypath.MemberSegment(s.Name), branch: n}
 		return collected, true
-	case s.kind == segAny && n.remain != nil:
-		remain := member{kind: memberRemain, seg: segment{kind: segAny}, branch: n}
+	case s.Kind == keypath.SegAny && n.remain != nil:
+		remain := member{kind: memberRemain, seg: keypath.Segment{Kind: keypath.SegAny}, branch: n}
 		return remain, true
 	}
 	return member{}, false
@@ -57,7 +59,7 @@ func (n *schemaNode) memberAt(s segment) (member, bool) {
 // or not, as a pattern: the field whole when it is one value
 // (remainField.whole), otherwise any one key it collects.
 func (n *schemaNode) remainMember(sensitive bool) member {
-	m := member{kind: memberRemain, seg: segment{kind: segAny}, branch: n}
+	m := member{kind: memberRemain, seg: keypath.Segment{Kind: keypath.SegAny}, branch: n}
 	if !n.remainWhole(sensitive) {
 		m.kind = memberCollected
 	}
@@ -81,7 +83,7 @@ func (n *schemaNode) remainWhole(sensitive bool) bool {
 func (n *schemaNode) members(a, b side, whole bool) iter.Seq2[member, [2]reflect.Value] {
 	members := func(yield func(member, [2]reflect.Value) bool) {
 		for i, f := range n.fields {
-			m := member{kind: memberField, seg: segment{kind: segField, name: f.key}, ord: ordSeg{n: i}, field: f}
+			m := member{kind: memberField, seg: keypath.Segment{Kind: keypath.SegField, Name: f.key}, ord: ordSeg{n: i}, field: f}
 			left := fieldOf(a, f)
 			right := fieldOf(b, f)
 			if !yield(m, [2]reflect.Value{left, right}) {
@@ -95,12 +97,12 @@ func (n *schemaNode) members(a, b side, whole bool) iter.Seq2[member, [2]reflect
 		if whole {
 			vals := [2]reflect.Value{n.collectedMap(a), n.collectedMap(b)}
 			if vals[0].IsValid() || vals[1].IsValid() {
-				yield(member{kind: memberRemain, seg: segment{kind: segAny}, ord: ordSeg{n: ord}, branch: n}, vals)
+				yield(member{kind: memberRemain, seg: keypath.Segment{Kind: keypath.SegAny}, ord: ordSeg{n: ord}, branch: n}, vals)
 			}
 			return
 		}
 		for name, vals := range joinEntries(n.collected(a), n.collected(b)) {
-			m := member{kind: memberCollected, seg: memberSegment(name), ord: ordSeg{n: ord, s: name}, branch: n}
+			m := member{kind: memberCollected, seg: keypath.MemberSegment(name), ord: ordSeg{n: ord, s: name}, branch: n}
 			if !yield(m, vals) {
 				return
 			}
@@ -119,7 +121,7 @@ func (n *schemaNode) collected(s side) mapRead {
 	}
 	r := readMap(n.remain.keys, held)
 	r.keys = slices.DeleteFunc(r.keys, func(k mapKey) bool {
-		del := !n.collects(memberSegment(k.name))
+		del := !n.collects(keypath.MemberSegment(k.name))
 		return del
 	})
 	return r
@@ -154,7 +156,7 @@ func (n *schemaNode) collectedMap(s side) reflect.Value {
 	for it := held.v.MapRange(); it.Next(); {
 		key := it.Key()
 		name := entryText(n.remain.keys, key)
-		seg := memberSegment(name)
+		seg := keypath.MemberSegment(name)
 		if n.collects(seg) {
 			out.SetMapIndex(key, it.Value())
 		}
@@ -202,7 +204,7 @@ func (m member) in(s side) reflect.Value {
 		v := fieldOf(s, m.field)
 		return v
 	case memberCollected:
-		ofSide := entryOfSide(m.branch.remain.keys, resolve(m.branch.remainIn(s)), m.seg.name)
+		ofSide := entryOfSide(m.branch.remain.keys, resolve(m.branch.remainIn(s)), m.seg.Name)
 		return ofSide
 	}
 	collectedMap := m.branch.collectedMap(s)
@@ -213,7 +215,7 @@ func (m member) in(s side) reflect.Value {
 // branch's type: the field, or the remain field's map with the key of m's
 // entry in it, since a map entry is not addressable. ok is false when a nil
 // embedded pointer stands in the way.
-func (m member) slot(v reflect.Value) (slot reflect.Value, via keyPath, ok bool) {
+func (m member) slot(v reflect.Value) (slot reflect.Value, via keypath.Path, ok bool) {
 	if m.kind == memberField {
 		fv, err := m.field.value(v)
 		ok = err == nil
@@ -224,7 +226,7 @@ func (m member) slot(v reflect.Value) (slot reflect.Value, via keyPath, ok bool)
 		return reflect.Value{}, nil, false
 	}
 	if m.kind == memberCollected {
-		via = keyPath{{kind: segKey, name: m.seg.name}}
+		via = keypath.Path{{Kind: keypath.SegKey, Name: m.seg.Name}}
 	}
 	return rv, via, true
 }
@@ -273,10 +275,10 @@ func (m member) frame(f frame) frame {
 	r := m.branch.remain
 	f.tagged = f.tagged || r.tagged
 	f.covered = f.covered || r.named
-	if m.seg.kind == segAny {
+	if m.seg.Kind == keypath.SegAny {
 		return f
 	}
-	entry := f.entry(m.seg.name, r.sf.Type.Elem())
+	entry := f.entry(m.seg.Name, r.sf.Type.Elem())
 	return entry
 }
 
@@ -299,8 +301,8 @@ func (m member) site(s site) site {
 		sensitive:        s.sensitive || r.tagged || r.named,
 		beneathInterface: s.beneathInterface,
 	}
-	if m.seg.kind != segAny {
-		next.named = isSensitiveName(m.seg.name) && textCapable(r.sf.Type.Elem())
+	if m.seg.Kind != keypath.SegAny {
+		next.named = isSensitiveName(m.seg.Name) && textCapable(r.sf.Type.Elem())
 		next.keyed = true
 	}
 	return next
@@ -315,11 +317,11 @@ func (m member) cursor(c cursor) cursor {
 		return fieldCursor
 	}
 	r := m.branch.remain
-	if m.seg.kind == segAny {
+	if m.seg.Kind == keypath.SegAny {
 		next := c.intoRemain(r)
-		next.path = c.path.any()
+		next.path = c.path.Any()
 		return next
 	}
-	intoRemain := c.intoRemain(r).intoCollected(m.seg.name, r.sf.Type.Elem())
+	intoRemain := c.intoRemain(r).intoCollected(m.seg.Name, r.sf.Type.Elem())
 	return intoRemain
 }

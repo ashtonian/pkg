@@ -6,6 +6,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // PrintEnv writes cfg as the environment variables that would load it under
@@ -56,7 +58,7 @@ type envWriter struct {
 }
 
 // mapping writes the keys of struct or map node n, laid out from schema node s.
-func (e *envWriter) mapping(p keyPath, s *schemaNode, n *outNode) {
+func (e *envWriter) mapping(p keypath.Path, s *schemaNode, n *outNode) {
 	for _, entry := range n.entries {
 		switch s.kind {
 		case nodeBranch:
@@ -64,14 +66,14 @@ func (e *envWriter) mapping(p keyPath, s *schemaNode, n *outNode) {
 			if f == nil {
 				continue
 			}
-			e.value(p.field(entry.key), f.node, entry.node)
+			e.value(p.Field(entry.key), f.node, entry.node)
 		case nodeMap:
-			e.value(p.key(entry.key), s.elem, entry.node)
+			e.value(p.Key(entry.key), s.elem, entry.node)
 		}
 	}
 }
 
-func (e *envWriter) value(p keyPath, s *schemaNode, n *outNode) {
+func (e *envWriter) value(p keypath.Path, s *schemaNode, n *outNode) {
 	switch {
 	case n.kind == outNull:
 		e.ew.printf("# %s is null; no variable sets that\n", p)
@@ -128,9 +130,9 @@ func (e *envWriter) value(p keyPath, s *schemaNode, n *outNode) {
 }
 
 // jsonField reports a format:"json" field at p, whose variable holds JSON.
-func (e *envWriter) jsonField(p keyPath) bool {
+func (e *envWriter) jsonField(p keypath.Path) bool {
 	c, _, err := e.root.walkTo(cursor{}, p)
-	jsonField := err == nil && len(p) > 0 && p[len(p)-1].kind == segField && jsonFormat(c.owner.Tag)
+	jsonField := err == nil && len(p) > 0 && p[len(p)-1].Kind == keypath.SegField && jsonFormat(c.owner.Tag)
 	return jsonField
 }
 
@@ -156,7 +158,7 @@ func scalarItems(n *outNode) bool {
 	return true
 }
 
-func (e *envWriter) export(p keyPath, value string) {
+func (e *envWriter) export(p keypath.Path, value string) {
 	name, ok := e.name(p)
 	if !ok {
 		e.ew.printf("# %s: no variable sets it alone; set it in a config file\n", p)
@@ -167,17 +169,17 @@ func (e *envWriter) export(p keyPath, value string) {
 
 // name is the variable under e.prefix that sets key p, when the
 // environment layer reads that name as p and nothing else, under any prefix.
-func (e *envWriter) name(p keyPath) (string, bool) {
+func (e *envWriter) name(p keypath.Path) (string, bool) {
 	parts := []string{e.prefix}
 	for _, s := range p {
-		switch s.kind {
-		case segField:
-			parts = append(parts, strings.ToUpper(s.name))
-		case segKey:
-			if !envKey(s.name) {
+		switch s.Kind {
+		case keypath.SegField:
+			parts = append(parts, strings.ToUpper(s.Name))
+		case keypath.SegKey:
+			if !envKey(s.Name) {
 				return "", false
 			}
-			parts = append(parts, strings.ToUpper(s.name))
+			parts = append(parts, strings.ToUpper(s.Name))
 		default:
 			return "", false
 		}

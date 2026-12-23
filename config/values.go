@@ -21,7 +21,7 @@ type ordSeg struct {
 // sensitive, the rule cursor.sensitive applies — a field or squashed struct
 // tagged sensitive, or a credential-like field name or map key above a
 // value — and whether an interface holds it, which names its map entries as
-// members (keyPath.member).
+// members (keypath.Path.Member).
 type frame struct {
 	tagged           bool
 	covered          bool

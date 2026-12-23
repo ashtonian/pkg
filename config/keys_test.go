@@ -16,6 +16,8 @@ import (
 	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // mapSource is a provider over a fixed tree, keyed however the test needs.
@@ -444,7 +446,7 @@ func TestUnknownKeys_NamesParseBackToTheirPlace(t *testing.T) {
 				assert.Equal(t, parent.String(), key[:len(parent)].String())
 				last := key[len(parent)]
 				assert.Equal(t, name, last.Name)
-				assert.Equal(t, validFieldKey(name), last.Kind == SegmentField, "a field when the name can be one")
+				assert.Equal(t, keypath.ValidFieldKey(name), last.Kind == SegmentField, "a field when the name can be one")
 				if got.Suggestion != "" {
 					_, err := ParseKey(got.Suggestion)
 					assert.NoError(t, err, got.Suggestion)

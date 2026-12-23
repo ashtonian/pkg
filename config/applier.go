@@ -12,6 +12,8 @@ import (
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // TriggerInitial is the Trigger of the apply an [Applier] with ApplyInitial
@@ -271,8 +273,8 @@ func newApplication(root *schemaNode, hooks []applierHook) (*application, error)
 // its section (plugins.foo); one a sensitive remain field collects is not,
 // since Diff compares that field whole, at section[*], which a prefix may
 // name.
-func applierPrefix(root *schemaNode, s string) (keyPath, error) {
-	p, err := parseKeyPath(s)
+func applierPrefix(root *schemaNode, s string) (keypath.Path, error) {
+	p, err := keypath.Parse(s)
 	if err != nil {
 		return nil, err
 	}
@@ -282,16 +284,16 @@ func applierPrefix(root *schemaNode, s string) (keyPath, error) {
 		if n.kind == nodeBranch {
 			whole := n.remainWhole(at.sensitive())
 			switch {
-			case seg.kind == segAny && whole:
+			case seg.Kind == keypath.SegAny && whole:
 				// The remain field's keys, compared whole: Diff's section[*].
-			case seg.kind == segAny && n.remain != nil:
-				err = fmt.Errorf("%w %s: %s compares the keys its remain field collects one by one; own %s, or name one of them", ErrKey, p, at.path.orRoot(), at.path.orRoot())
+			case seg.Kind == keypath.SegAny && n.remain != nil:
+				err = fmt.Errorf("%w %s: %s compares the keys its remain field collects one by one; own %s, or name one of them", ErrKey, p, at.path.OrRoot(), at.path.OrRoot())
 				return nil, err
-			case seg.kind == segAny:
-				err = fmt.Errorf("%w %s: %s is a struct; own it, or name a key it holds", ErrKey, p, at.path.orRoot())
+			case seg.Kind == keypath.SegAny:
+				err = fmt.Errorf("%w %s: %s is a struct; own it, or name a key it holds", ErrKey, p, at.path.OrRoot())
 				return nil, err
 			case n.collects(*seg) && whole:
-				err = fmt.Errorf("%w %s: it reaches beneath %s, which is sensitive and compared whole", ErrKey, p, at.path.any())
+				err = fmt.Errorf("%w %s: it reaches beneath %s, which is sensitive and compared whole", ErrKey, p, at.path.Any())
 				return nil, err
 			}
 		}
@@ -304,7 +306,7 @@ func applierPrefix(root *schemaNode, s string) (keyPath, error) {
 			return nil, err
 		}
 		if len(c.path) < i {
-			err = fmt.Errorf("%w %s: it reaches beneath %s, whose keys are not compared one by one", ErrKey, p, c.path.orRoot())
+			err = fmt.Errorf("%w %s: it reaches beneath %s, whose keys are not compared one by one", ErrKey, p, c.path.OrRoot())
 			return nil, err
 		}
 		if i < len(p) && next.kind != nodeBranch && c.sensitive() {
@@ -320,15 +322,15 @@ func applierPrefix(root *schemaNode, s string) (keyPath, error) {
 type ownership []ownedPrefix
 
 type ownedPrefix struct {
-	path     keyPath
+	path     keypath.Path
 	applier  int
 	literals int // map keys and indexes named, not matched by [*]
 }
 
-func newOwnedPrefix(p keyPath, applier int) ownedPrefix {
+func newOwnedPrefix(p keypath.Path, applier int) ownedPrefix {
 	o := ownedPrefix{path: p, applier: applier}
 	for _, s := range p {
-		if s.kind == segKey || s.kind == segIndex {
+		if s.Kind == keypath.SegKey || s.Kind == keypath.SegIndex {
 			o.literals++
 		}
 	}
@@ -346,7 +348,7 @@ func (o ownedPrefix) outranks(q ownedPrefix) bool {
 	return outranks
 }
 
-func (o ownedPrefix) matches(p keyPath) bool {
+func (o ownedPrefix) matches(p keypath.Path) bool {
 	if len(p) < len(o.path) {
 		return false
 	}
@@ -361,9 +363,9 @@ func (o ownedPrefix) matches(p keyPath) bool {
 // segmentMatches reports whether s, a prefix's segment, matches k, a key's:
 // [*] matches a map key, a list index, and the [*] of section[*], the keys
 // a sensitive remain field collects, compared whole.
-func segmentMatches(s, k segment) bool {
-	if s.kind == segAny {
-		ok := k.kind == segKey || k.kind == segIndex || k.kind == segAny
+func segmentMatches(s, k keypath.Segment) bool {
+	if s.Kind == keypath.SegAny {
+		ok := k.Kind == keypath.SegKey || k.Kind == keypath.SegIndex || k.Kind == keypath.SegAny
 		return ok
 	}
 	ok := s == k
@@ -371,10 +373,10 @@ func segmentMatches(s, k segment) bool {
 }
 
 // meet reports whether a and b, two prefixes of one length, match one key.
-func meet(a, b keyPath) bool {
+func meet(a, b keypath.Path) bool {
 	for i := range a {
 		switch {
-		case a[i].kind == segAny:
+		case a[i].Kind == keypath.SegAny:
 			if !segmentMatches(a[i], b[i]) {
 				return false
 			}
@@ -402,7 +404,7 @@ func (o ownership) check(hooks []applierHook) error {
 }
 
 // of returns the applier that owns key p, or -1 when none does.
-func (o ownership) of(p keyPath) int {
+func (o ownership) of(p keypath.Path) int {
 	best := -1
 	var bestPrefix ownedPrefix
 	for _, op := range o {
@@ -511,7 +513,7 @@ func (d ackDiff) sorted() []*ackEntry {
 }
 
 // covering returns the entry compared whole that p lies strictly beneath.
-func (d ackDiff) covering(p keyPath) *ackEntry {
+func (d ackDiff) covering(p keypath.Path) *ackEntry {
 	for i := len(p) - 1; i > 0; i-- {
 		e := d[p[:i].String()]
 		if e != nil && e.whole {
@@ -522,7 +524,7 @@ func (d ackDiff) covering(p keyPath) *ackEntry {
 }
 
 // atOrBeneath returns the entries at or beneath p, in walk order.
-func (d ackDiff) atOrBeneath(p keyPath) []*ackEntry {
+func (d ackDiff) atOrBeneath(p keypath.Path) []*ackEntry {
 	var out []*ackEntry
 	for _, e := range d {
 		if len(e.path) >= len(p) && slices.Equal(e.path[:len(p)], p) {
@@ -693,7 +695,7 @@ func (r rebaser) merge(c published, within []*ackEntry) (heldValue, error) {
 // pointers, interfaces, structs, maps and lists, rebuilding a container the
 // path needs. A key beneath a nil or absent container is not written:
 // nothing can hold it.
-func writeHeld(slot reflect.Value, rel keyPath, h heldValue) error {
+func writeHeld(slot reflect.Value, rel keypath.Path, h heldValue) error {
 	if len(rel) == 0 {
 		err := setHeld(slot, h)
 		return err
@@ -728,7 +730,7 @@ func writeHeld(slot reflect.Value, rel keyPath, h heldValue) error {
 	case nodeBranch:
 		m, ok := n.memberAt(seg)
 		if !ok {
-			err = fmt.Errorf("%s has no key %s", gowalker.TypeText(v.Type()), keyPath{seg})
+			err = fmt.Errorf("%s has no key %s", gowalker.TypeText(v.Type()), keypath.Path{seg})
 			return err
 		}
 		slot, via, ok := m.slot(v)
@@ -738,9 +740,9 @@ func writeHeld(slot reflect.Value, rel keyPath, h heldValue) error {
 		err = writeHeld(slot, append(via, rest...), h)
 		return err
 	case nodeMap:
-		key, err := n.keys.parse(seg.name)
+		key, err := n.keys.parse(seg.Name)
 		if err != nil {
-			err = fmt.Errorf("%s is keyed by %s, which entry %q does not decode into: %w", gowalker.TypeText(v.Type()), gowalker.TypeText(v.Type().Key()), seg.name, err)
+			err = fmt.Errorf("%s is keyed by %s, which entry %q does not decode into: %w", gowalker.TypeText(v.Type()), gowalker.TypeText(v.Type().Key()), seg.Name, err)
 			return err
 		}
 		if len(rest) == 0 && !h.present {
@@ -770,7 +772,7 @@ func writeHeld(slot reflect.Value, rel keyPath, h heldValue) error {
 		v.SetMapIndex(key, elem)
 		return nil
 	case nodeList:
-		i := seg.index
+		i := seg.Index
 		if len(rest) == 0 && !h.present {
 			matched := v.Kind() == reflect.Slice && i < v.Len()
 			if matched {
@@ -912,7 +914,7 @@ func (a *application) plan(cfg reflect.Value, initial bool) *applyPlan {
 		unclaimed: a.boot.sorted(),
 	}
 	type transition struct {
-		path  keyPath
+		path  keypath.Path
 		owner int
 	}
 	var transitions []transition
@@ -931,7 +933,7 @@ func (a *application) plan(cfg reflect.Value, initial bool) *applyPlan {
 	}
 	// othersBeneath reports a change another applier owes strictly beneath
 	// path.
-	othersBeneath := func(i int, path keyPath) bool {
+	othersBeneath := func(i int, path keypath.Path) bool {
 		for _, e := range p.unclaimed {
 			if beneath(e.path, path) {
 				return true
@@ -949,7 +951,7 @@ func (a *application) plan(cfg reflect.Value, initial bool) *applyPlan {
 		}
 		return false
 	}
-	live := func(i int, path keyPath) bool {
+	live := func(i int, path keypath.Path) bool {
 		live := initial || !slices.ContainsFunc(transitions, func(t transition) bool {
 			if t.owner != i {
 				ok := beneath(path, t.path)
@@ -988,7 +990,7 @@ func (a *application) plan(cfg reflect.Value, initial bool) *applyPlan {
 }
 
 // beneath reports whether key p lies strictly beneath key prefix.
-func beneath(p, prefix keyPath) bool {
+func beneath(p, prefix keypath.Path) bool {
 	ok := len(p) > len(prefix) && slices.Equal(p[:len(prefix)], prefix)
 	return ok
 }
@@ -1054,7 +1056,7 @@ func (a *application) start(owned []published) {
 
 // initialOwner reports whether key p belongs to an applier with
 // ApplyInitial.
-func (a *application) initialOwner(p keyPath) bool {
+func (a *application) initialOwner(p keypath.Path) bool {
 	i := a.owner(p, ownerOf(a.root, p))
 	initialOwner := i >= 0 && a.appliers[i].hook.initial
 	return initialOwner

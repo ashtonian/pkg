@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // EnvVar is the environment variable the environment layer reads for f under
@@ -127,7 +129,7 @@ func Usage[T any](envPrefixes ...string) ([]UsageEntry, error) {
 	elements := map[reflect.Type]declaredDefaults{}
 	for i := range rows {
 		r := &rows[i]
-		path, err := parseKeyPath(r.Key)
+		path, err := keypath.Parse(r.Key)
 		if err != nil {
 			return nil, err
 		}
@@ -182,14 +184,14 @@ func schemaSetsDefaults(n *schemaNode, seen map[*schemaNode]bool) bool {
 // defaultsAt is the defaults that path, a key or a [*] pattern, takes its
 // default from, and path relative to them: root's, or below a [*] those of
 // the element type, read once into elements.
-func defaultsAt(root *schemaNode, defaults declaredDefaults, path keyPath, elements map[reflect.Type]declaredDefaults) (declaredDefaults, keyPath, error) {
+func defaultsAt(root *schemaNode, defaults declaredDefaults, path keypath.Path, elements map[reflect.Type]declaredDefaults) (declaredDefaults, keypath.Path, error) {
 	d, rel, n := defaults, path, root
 	for i, s := range path {
 		if n == nil {
 			break
 		}
 		switch {
-		case s.kind == segAny && n.elem != nil:
+		case s.Kind == keypath.SegAny && n.elem != nil:
 			n = n.elem
 			if n.kind != nodeBranch {
 				return declaredDefaults{}, nil, nil
@@ -204,7 +206,7 @@ func defaultsAt(root *schemaNode, defaults declaredDefaults, path keyPath, eleme
 			}
 			d, rel = elements[n.typ], path[i+1:]
 		case n.kind == nodeBranch:
-			f := n.byKey[s.name]
+			f := n.byKey[s.Name]
 			if f == nil {
 				return d, rel, nil
 			}
@@ -329,7 +331,7 @@ func usageRows(root *schemaNode, prefixes []string, defaults declaredDefaults) (
 			if n.kind == nodeMap {
 				elemEnv = env.entries(n.typ)
 			}
-			next := c.intoEntry(segment{kind: segAny}, n.typ.Elem())
+			next := c.intoEntry(keypath.Segment{Kind: keypath.SegAny}, n.typ.Elem())
 			if n.elem.kind != nodeBranch {
 				next.owner.Tag = reflect.StructTag(fmt.Sprintf("desc:%q", c.owner.Tag.Get("desc")))
 			}

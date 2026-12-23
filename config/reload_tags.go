@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 const (
@@ -78,7 +80,7 @@ func hasReloadTags(root *schemaNode) bool {
 // owner is the applier that owns key p, whose declared field — its
 // Change's Field — is f, or -1 for none: a key whose field waits for a
 // restart has no applier under the reload tags.
-func (a *application) owner(p keyPath, f Field) int {
+func (a *application) owner(p keypath.Path, f Field) int {
 	if a.reloadTags && f.Reload == ReloadRestart {
 		return -1
 	}
@@ -123,13 +125,13 @@ func (a *application) checkReloadOwnership() error {
 			case nodeMap, nodeList:
 				kind := n.typ.Kind()
 				if kind != reflect.Array {
-					err := walk(n.elem, c.intoEntry(segment{kind: segAny}, n.typ.Elem()))
+					err := walk(n.elem, c.intoEntry(keypath.Segment{Kind: keypath.SegAny}, n.typ.Elem()))
 					return err
 				}
 				typ := n.typ.Len()
 				if typ > 0 {
 					for i := range n.typ.Len() {
-						err := walk(n.elem, c.intoEntry(segment{kind: segIndex, index: i}, n.typ.Elem()))
+						err := walk(n.elem, c.intoEntry(keypath.Segment{Kind: keypath.SegIndex, Index: i}, n.typ.Elem()))
 						if err != nil {
 							return err
 						}
@@ -187,20 +189,20 @@ func (a *application) checkReloadOwnership() error {
 // field, or names a key beneath the [*] of section[*], the keys a sensitive
 // remain field collects, which are compared whole and are no keys of their
 // own.
-func instanceOf(prefix, pattern, representative keyPath) (keyPath, bool) {
+func instanceOf(prefix, pattern, representative keypath.Path) (keypath.Path, bool) {
 	if len(prefix) > len(pattern) {
 		return nil, false
 	}
 	candidate := slices.Clone(representative)
 	for j, s := range prefix {
 		switch {
-		case s.kind == segAny:
-			if pattern[j].kind != segAny && !segmentMatches(s, pattern[j]) {
+		case s.Kind == keypath.SegAny:
+			if pattern[j].Kind != keypath.SegAny && !segmentMatches(s, pattern[j]) {
 				return nil, false
 			}
-		case representative[j].kind == segAny:
+		case representative[j].Kind == keypath.SegAny:
 			return nil, false
-		case pattern[j].kind == segAny:
+		case pattern[j].Kind == keypath.SegAny:
 			candidate[j] = s
 		case s != pattern[j]:
 			return nil, false
@@ -213,10 +215,10 @@ func instanceOf(prefix, pattern, representative keyPath) (keyPath, bool) {
 // for a single map key, or for one key a remain field collects, cannot claim
 // coverage of an unbounded collection. A remain field compared whole keeps
 // its [*]: Diff names it so.
-func (a *application) representative(pattern keyPath) (keyPath, error) {
+func (a *application) representative(pattern keypath.Path) (keypath.Path, error) {
 	p := slices.Clone(pattern)
 	for i, seg := range p {
-		if seg.kind != segAny {
+		if seg.Kind != keypath.SegAny {
 			continue
 		}
 		c, n, err := a.root.walkTo(cursor{}, p[:i])
@@ -233,27 +235,27 @@ func (a *application) representative(pattern keyPath) (keyPath, error) {
 			for {
 				collision := false
 				for _, prefix := range a.owners {
-					if len(prefix.path) > i && prefix.path[i].kind != segAny && prefix.path[i].kind != segIndex && prefix.path[i].name == name {
+					if len(prefix.path) > i && prefix.path[i].Kind != keypath.SegAny && prefix.path[i].Kind != keypath.SegIndex && prefix.path[i].Name == name {
 						collision = true
 						break
 					}
 				}
-				matched = !collision && (n.kind == nodeMap || n.collects(memberSegment(name)))
+				matched = !collision && (n.kind == nodeMap || n.collects(keypath.MemberSegment(name)))
 				if matched {
 					break
 				}
 				name += "_"
 			}
-			p[i] = segment{kind: segKey, name: name}
+			p[i] = keypath.Segment{Kind: keypath.SegKey, Name: name}
 			if n.kind == nodeBranch {
-				p[i] = memberSegment(name)
+				p[i] = keypath.MemberSegment(name)
 			}
 		} else {
 			index := 0
 			for {
 				collision := false
 				for _, prefix := range a.owners {
-					if len(prefix.path) > i && prefix.path[i].kind == segIndex && prefix.path[i].index == index {
+					if len(prefix.path) > i && prefix.path[i].Kind == keypath.SegIndex && prefix.path[i].Index == index {
 						collision = true
 						break
 					}
@@ -263,7 +265,7 @@ func (a *application) representative(pattern keyPath) (keyPath, error) {
 				}
 				index++
 			}
-			p[i] = segment{kind: segIndex, index: index}
+			p[i] = keypath.Segment{Kind: keypath.SegIndex, Index: index}
 		}
 	}
 	return p, nil

@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // Naming and atomicity belong to config; discovery, collisions and physical
@@ -47,13 +49,13 @@ func configField(sf reflect.StructField) (gowalker.FieldRule, error) {
 		field := gowalker.FieldRule{Inline: isBranch(derefType(sf.Type)), Skip: !isBranch(derefType(sf.Type))}
 		return field, nil
 	}
-	problem := fieldKeyProblem(key)
+	problem := keypath.FieldKeyProblem(key)
 	if problem != "" {
 		err = fmt.Errorf("%w: field %s has key %q, which no key can spell: %s", ErrSchema, sf.Name, key, problem)
 		return gowalker.FieldRule{}, err
 	}
 	for i, a := range aliases {
-		if !validFieldKey(a) || strings.EqualFold(a, key) {
+		if !keypath.ValidFieldKey(a) || strings.EqualFold(a, key) {
 			err = fmt.Errorf("%w: field %s has alias %q; an alias is another key, of the key grammar", ErrSchema, sf.Name, a)
 			return gowalker.FieldRule{}, err
 		}

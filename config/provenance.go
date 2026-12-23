@@ -12,6 +12,8 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // SourceKind names the kind of source that set a value.
@@ -444,7 +446,7 @@ func (n *originNode) uniform() (Source, bool) {
 
 // originOf finds the input behind key p through the merged tree. found is
 // false when no source set the key.
-func (n *originNode) originOf(p keyPath) (o Origin, found bool) {
+func (n *originNode) originOf(p keypath.Path) (o Origin, found bool) {
 	node := n
 	for _, s := range p {
 		switch {
@@ -453,19 +455,19 @@ func (n *originNode) originOf(p keyPath) (o Origin, found bool) {
 			// key lies within: decoded whole from what that source set.
 			o = Origin{Input: node.src, Exact: true}
 			return o, true
-		case s.kind == segIndex && node.elems != nil:
-			if s.index >= len(node.elems) {
+		case s.Kind == keypath.SegIndex && node.elems != nil:
+			if s.Index >= len(node.elems) {
 				o = reshaped(node)
 				return o, true
 			}
-			node = node.elems[s.index]
-		case s.kind == segIndex && s.index == 0:
+			node = node.elems[s.Index]
+		case s.Kind == keypath.SegIndex && s.Index == 0:
 			// Weak decoding takes a map as a list's one element.
-		case s.kind == segIndex:
+		case s.Kind == keypath.SegIndex:
 			o = reshaped(node)
 			return o, true
 		case node.children != nil:
-			child := node.children[s.name]
+			child := node.children[s.Name]
 			if child == nil {
 				return Origin{}, false
 			}
@@ -475,7 +477,7 @@ func (n *originNode) originOf(p keyPath) (o Origin, found bool) {
 			// element's entry replacing an earlier one's.
 			var child *originNode
 			for _, e := range slices.Backward(node.elems) {
-				child = e.children[s.name]
+				child = e.children[s.Name]
 				if child != nil {
 					break
 				}
@@ -541,7 +543,7 @@ func annotationLabeler(root *schemaNode, tree map[string]any, annotations map[st
 	named := make(map[string]string, len(annotations)) // raw path → the annotation naming it
 	for _, key := range slices.Sorted(maps.Keys(annotations)) {
 		src := annotations[key]
-		p, err := parseKeyPath(key)
+		p, err := keypath.Parse(key)
 		if err != nil {
 			return labeler{}, err
 		}
@@ -558,11 +560,11 @@ func annotationLabeler(root *schemaNode, tree map[string]any, annotations map[st
 		}
 		raw := make([]string, len(p))
 		for i, s := range p {
-			if s.kind != segField && s.kind != segKey {
+			if s.Kind != keypath.SegField && s.Kind != keypath.SegKey {
 				err = fmt.Errorf("annotation %s: annotate a list as a whole, not an element", shown)
 				return labeler{}, err
 			}
-			raw[i] = s.name
+			raw[i] = s.Name
 		}
 		if !rawPresent(tree, raw) {
 			err = fmt.Errorf("annotation %s names a key the provider did not return", shown)
@@ -590,7 +592,7 @@ func annotationLabeler(root *schemaNode, tree map[string]any, annotations map[st
 
 // Annotations follow the same field spelling and aliases as provider data,
 // a key a remain field collects written as its element type reads it.
-func annotationPath(root *schemaNode, p keyPath) keyPath {
+func annotationPath(root *schemaNode, p keypath.Path) keypath.Path {
 	n := root
 	for i := range p {
 		switch n.kind {
@@ -604,14 +606,14 @@ func annotationPath(root *schemaNode, p keyPath) keyPath {
 				p[i], n = m.seg, elem
 				continue
 			}
-			if p[i].kind != segField {
+			if p[i].Kind != keypath.SegField {
 				return p
 			}
-			f, _ := n.lookup(p[i].name)
+			f, _ := n.lookup(p[i].Name)
 			if f == nil {
 				return p
 			}
-			p[i].name, n = f.key, f.node
+			p[i].Name, n = f.key, f.node
 		case nodeMap, nodeList:
 			n = n.elem
 		default:
@@ -658,7 +660,7 @@ type originRecorder struct {
 type stageChanges struct {
 	src   Source
 	keys  map[string]bool
-	under []keyPath
+	under []keypath.Path
 }
 
 func newOriginRecorder(schema *schemaNode) *originRecorder {
@@ -736,13 +738,13 @@ func (r *originRecorder) origins(cfg reflect.Value) (map[string]Origin, error) {
 		key := d.path.String()
 		var o Origin
 		last := len(d.path) - 1
-		if last >= 0 && d.path[last].kind == segAny {
+		if last >= 0 && d.path[last].Kind == keypath.SegAny {
 			o = r.collectedOrigin(cfg, decoded, d.path[:last])
 		} else {
 			o = r.originAt(decoded, d.path)
 		}
 		for _, st := range r.stages {
-			if st.keys[key] || slices.ContainsFunc(st.under, func(p keyPath) bool {
+			if st.keys[key] || slices.ContainsFunc(st.under, func(p keypath.Path) bool {
 				ok := len(d.path) >= len(p) && slices.Equal(d.path[:len(p)], p)
 				return ok
 			}) {
@@ -760,7 +762,7 @@ func (r *originRecorder) origins(cfg reflect.Value) (map[string]Origin, error) {
 
 // originAt is the input behind key p of the final config; decoded is the
 // config as decoding left it, which tells a key no source set apart.
-func (r *originRecorder) originAt(decoded reflect.Value, p keyPath) Origin {
+func (r *originRecorder) originAt(decoded reflect.Value, p keypath.Path) Origin {
 	o, found := r.tree.originOf(p)
 	if !found {
 		at, _, _ := locate(r.schema, decoded, p)
@@ -780,7 +782,7 @@ func (r *originRecorder) originAt(decoded reflect.Value, p keyPath) Origin {
 // the section at key p collects in cfg, the final config, which Diff
 // compares whole (section[*]): the input every key came from, or mixed, and
 // exact when each key's is.
-func (r *originRecorder) collectedOrigin(cfg, decoded reflect.Value, p keyPath) Origin {
+func (r *originRecorder) collectedOrigin(cfg, decoded reflect.Value, p keypath.Path) Origin {
 	s, n, _ := locate(r.schema, cfg, p)
 	if n == nil || n.kind != nodeBranch || n.remain == nil {
 		unknown := Origin{Input: Source{Kind: SourceUnknown}}
@@ -788,7 +790,7 @@ func (r *originRecorder) collectedOrigin(cfg, decoded reflect.Value, p keyPath) 
 	}
 	var out Origin
 	for i, k := range n.collected(s).keys {
-		o := r.originAt(decoded, p.member(k.name))
+		o := r.originAt(decoded, p.Member(k.name))
 		switch {
 		case i == 0:
 			out = Origin{Input: o.Input, Exact: o.Exact}
@@ -802,7 +804,7 @@ func (r *originRecorder) collectedOrigin(cfg, decoded reflect.Value, p keyPath) 
 
 // rebuiltAt reports whether a custom decode hook rebuilt a map or list on
 // the way to key p: for its declared type, or one it lies within.
-func (r *originRecorder) rebuiltAt(p keyPath) bool {
+func (r *originRecorder) rebuiltAt(p keypath.Path) bool {
 	n := r.schema
 	if r.rebuilt[n.typ] {
 		return true

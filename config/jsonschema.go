@@ -15,6 +15,8 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // JSONSchemaDraft is the dialect JSONSchema writes.
@@ -324,7 +326,7 @@ func (g *schemaGen) body(n *schemaNode, c cursor, val reflect.Value, env envName
 			return s // its entries are compared whole: describe nothing inside
 		}
 		entryEnv := env.entries(n.typ)
-		entry := orNull(g.node(n.elem, c.intoEntry(segment{kind: segAny}, n.typ.Elem()), elementDefaultValue(n.elem), entryEnv), n.typ.Elem())
+		entry := orNull(g.node(n.elem, c.intoEntry(keypath.Segment{Kind: keypath.SegAny}, n.typ.Elem()), elementDefaultValue(n.elem), entryEnv), n.typ.Elem())
 		names := entryEnv.set("", n.typ.Elem())
 		if len(names) > 0 && n.elem.kind != nodeBranch {
 			entry["x-config-env"] = names
@@ -340,7 +342,7 @@ func (g *schemaGen) body(n *schemaNode, c cursor, val reflect.Value, env envName
 		if c.sensitive() {
 			return s
 		}
-		s["items"] = orNull(g.node(n.elem, c.intoEntry(segment{kind: segAny}, n.typ.Elem()), elementDefaultValue(n.elem), envNames{}), n.typ.Elem())
+		s["items"] = orNull(g.node(n.elem, c.intoEntry(keypath.Segment{Kind: keypath.SegAny}, n.typ.Elem()), elementDefaultValue(n.elem), envNames{}), n.typ.Elem())
 		return s
 	case nodeDynamic:
 		body := map[string]any{"x-config-type": gowalker.TypeText(n.typ)}

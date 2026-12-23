@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // KeyError distinguishes an unknown key (Unknown, ErrKey) from a known key
@@ -89,9 +91,9 @@ func (e *KeyError) namesNothing() bool {
 // contents. Any other cause is a decoder's or validator's, which this
 // package words that way where it wraps it (see withhold and
 // ruleViolation); Err keeps it whole.
-func newKeyError(schema *schemaNode, key keyPath, unknown bool, cause error) *KeyError {
+func newKeyError(schema *schemaNode, key keypath.Path, unknown bool, cause error) *KeyError {
 	shown := shownPath(schema, key)
-	ke := &KeyError{Key: shown.orRoot(), Unknown: unknown, Err: cause}
+	ke := &KeyError{Key: shown.OrRoot(), Unknown: unknown, Err: cause}
 	var f *keyFault
 	if !errors.As(cause, &f) {
 		return ke
@@ -102,7 +104,7 @@ func newKeyError(schema *schemaNode, key keyPath, unknown bool, cause error) *Ke
 	}
 	ke.Err = problem
 	switch {
-	case f.pattern && shown.isPattern():
+	case f.pattern && shown.IsPattern():
 		ke.form, ke.reason = formPattern, "is not concrete"
 	case f.pattern:
 		ke.form, ke.reason = formPattern, "holds [*] within its sensitive contents, so it is not concrete"
@@ -121,17 +123,17 @@ func newKeyError(schema *schemaNode, key keyPath, unknown bool, cause error) *Ke
 const withheldReason = "the reason names sensitive contents, which are not shown"
 
 // unparsedKeyError is the *KeyError for key, which does not parse (err, a
-// *keySyntaxError): Key is key redacted. Its reason quotes parts of key, so
+// *keypath.SyntaxError): Key is key redacted. Its reason quotes parts of key, so
 // when redacting changed key, the message and Err drop it.
 func unparsedKeyError(key string, err error) *KeyError {
 	shown := RedactText(key)
 	ke := &KeyError{Key: shown, Unknown: true, Err: err, form: formUnparsed, reason: "does not parse"}
-	var syntax *keySyntaxError
+	var syntax *keypath.SyntaxError
 	switch {
 	case shown != key:
 		ke.Err = &keyProblem{unknown: true, key: strconv.Quote(shown), reason: "it does not parse, and the reason quotes it, so it is not shown"}
 	case errors.As(err, &syntax):
-		ke.reason += ": " + syntax.reason
+		ke.reason += ": " + syntax.Reason
 	}
 	return ke
 }
@@ -145,16 +147,16 @@ func unknownKeyError(u UnknownKey) *KeyError {
 }
 
 // shownKey is key as diagnostics may show it, the root as $.
-func shownKey(schema *schemaNode, key keyPath) string {
-	orRoot := shownPath(schema, key).orRoot()
+func shownKey(schema *schemaNode, key keypath.Path) string {
+	orRoot := shownPath(schema, key).OrRoot()
 	return orRoot
 }
 
 // shownPath is key as diagnostics may show it (see diagnosticPath), and a
 // [*] where they cut it short: [*] names no key the input holds.
-func shownPath(schema *schemaNode, key keyPath) keyPath {
+func shownPath(schema *schemaNode, key keypath.Path) keypath.Path {
 	shown := diagnosticPath(schema, key)
-	if len(shown) < len(key) && key[len(shown)].kind == segAny {
+	if len(shown) < len(key) && key[len(shown)].Kind == keypath.SegAny {
 		shown = key[:len(shown)+1]
 	}
 	return shown

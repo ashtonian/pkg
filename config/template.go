@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // PrintTemplate writes a config file for T, built from its struct: the file an
@@ -163,7 +165,7 @@ func (b *templateBuilder) leaf(f *schemaField, c cursor, fv reflect.Value, env e
 	if has && printable {
 		v, err := decodeTag(f.sf.Type, f.sf.Tag, ex)
 		if err != nil {
-			err = fmt.Errorf("decoding the example of %s: %w: %w", c.path.orRoot(), ErrSchema, err)
+			err = fmt.Errorf("decoding the example of %s: %w: %w", c.path.OrRoot(), ErrSchema, err)
 			return nil, true, err
 		}
 		w := &valueTree{visiting: map[visit]bool{}}
@@ -192,7 +194,7 @@ func (b *templateBuilder) example(node *schemaNode, c cursor, env envNames) (*ou
 			return nil, err
 		}
 		elem = &outNode{kind: outMap}
-		err = b.branch(elem, node.elem, c.intoEntry(segment{kind: segAny}, node.typ.Elem()), defaults, elemEnv)
+		err = b.branch(elem, node.elem, c.intoEntry(keypath.Segment{Kind: keypath.SegAny}, node.typ.Elem()), defaults, elemEnv)
 		if err != nil {
 			return nil, err
 		}

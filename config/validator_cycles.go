@@ -7,6 +7,8 @@ import (
 	"strconv"
 
 	"github.com/go-playground/validator/v10"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // refuseCycles refuses cfg, a pointer to a config struct, when it holds a
@@ -311,7 +313,7 @@ func (w *cycleWalk) cycle(back pathEntry) error {
 // named (see [validationKey]): the root is "$".
 func (w *cycleWalk) key(at pathEntry) string {
 	if at.structNS == w.rootLen {
-		key := keyPath(nil).orRoot()
+		key := keypath.Path(nil).OrRoot()
 		return key
 	}
 	schema, _ := rootSchema(w.root.Type())

@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // rejectedKeys is a WithInvalidEntries report recording the keys it
@@ -374,13 +376,13 @@ func TestJudge_SpineMergesAListEditByElement(t *testing.T) {
 			merged := deepCopyMap(tt.base)
 			mergeTrees(tt.edit, merged)
 			for key, want := range tt.want {
-				p, err := parseKeyPath(key)
+				p, err := keypath.Parse(key)
 				require.NoError(t, err)
 				s := newSpine(p, tt.base)
 				s.apply(0, tt.edit, layer)
 				node := s.nodes[len(p)]
 				assert.Equal(t, want, node.owner, key)
-				assert.Equal(t, holdsRaw(merged, p.raw()), node.present, "%s: present as the merge holds it", key)
+				assert.Equal(t, holdsRaw(merged, p.Raw()), node.present, "%s: present as the merge holds it", key)
 			}
 		})
 	}
@@ -472,7 +474,7 @@ func TestJudge_SetterAgreesWithProvenance(t *testing.T) {
 
 			require.NotEmpty(t, snap.Provenance)
 			for key, origin := range snap.Provenance {
-				p, err := parseKeyPath(key)
+				p, err := keypath.Parse(key)
 				require.NoError(t, err, key)
 				by := j.setter(p, all, nil)
 				unset := origin.Input.Kind == SourceZero || origin.Input.Kind == SourceTag
@@ -482,9 +484,9 @@ func TestJudge_SetterAgreesWithProvenance(t *testing.T) {
 				case unset:
 					// No source holds a value there; the setter names the
 					// source that replaced a key holding one.
-					assert.False(t, holdsRaw(merged, p.raw()), "%s: %v", key, origin.Input)
+					assert.False(t, holdsRaw(merged, p.Raw()), "%s: %v", key, origin.Input)
 				default:
-					assert.Equal(t, origin.Input, layers[by.layer].label.at(p.raw()), key)
+					assert.Equal(t, origin.Input, layers[by.layer].label.at(p.Raw()), key)
 				}
 			}
 		})

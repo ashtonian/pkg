@@ -2,6 +2,8 @@ package config
 
 import (
 	"github.com/go-viper/mapstructure/v2"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // decodeInput decodes tree, keyed as root's fields are, into out through
@@ -43,7 +45,7 @@ func (e *decodeFailures) Unwrap() error { return e.err }
 // treeKey proves from the decoder's name for it, whether that key is all of
 // the name, and the error as decodeErrors rewrites it.
 type placedFailure struct {
-	at    keyPath
+	at    keypath.Path
 	exact bool
 	err   error
 }

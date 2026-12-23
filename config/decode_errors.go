@@ -9,6 +9,8 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // decodeErrors rewrites a decode failure so it names keys in this package's
@@ -52,7 +54,7 @@ func withhold(root *schemaNode, tree any, e error) (error, bool) {
 		p, _, used, exact := treeKey(root, tree, u.Name())
 		safe := diagnosticPath(root, p)
 		if len(safe) < len(p) {
-			err := fmt.Errorf("'%s' cannot be decoded (sensitive contents are not shown)", safe.orRoot())
+			err := fmt.Errorf("'%s' cannot be decoded (sensitive contents are not shown)", safe.OrRoot())
 			return err, true
 		}
 		c, n, err := root.walkTo(cursor{}, p)
@@ -61,14 +63,14 @@ func withhold(root *schemaNode, tree any, e error) (error, bool) {
 			// A map whose keys have no text (see keyCodec) decodes whole,
 			// so the decoder's name for the entry that failed, written as
 			// the source keyed it, is no key of this package's.
-			err = fmt.Errorf("'%s' cannot be decoded into %s: an entry's key or value does not decode into the map's key or element type (entries are not shown)", p.orRoot(), gowalker.TypeText(n.typ))
+			err = fmt.Errorf("'%s' cannot be decoded into %s: an entry's key or value does not decode into the map's key or element type (entries are not shown)", p.OrRoot(), gowalker.TypeText(n.typ))
 			return err, true
 		}
 		if !exact || err != nil {
-			err = fmt.Errorf("'%s' (exact location unavailable) cannot be decoded (the value may be sensitive and is not shown)", p.orRoot())
+			err = fmt.Errorf("'%s' (exact location unavailable) cannot be decoded (the value may be sensitive and is not shown)", p.OrRoot())
 			return err, true
 		}
-		key := p.orRoot()
+		key := p.OrRoot()
 		// Only the decoder's immediate error is safe to describe. A wrapper
 		// may add the source value to its message.
 		cause := u.Unwrap()
@@ -87,7 +89,7 @@ func withhold(root *schemaNode, tree any, e error) (error, bool) {
 		}
 		// A struct field's name covers a value given to the struct itself: a
 		// scalar where an Auth block belongs may be the credential.
-		named := n.kind == nodeBranch && len(p) > 0 && p[len(p)-1].kind == segField && isSensitiveName(p[len(p)-1].name) &&
+		named := n.kind == nodeBranch && len(p) > 0 && p[len(p)-1].Kind == keypath.SegField && isSensitiveName(p[len(p)-1].Name) &&
 			c.owner.Tag.Get("sensitive") != "false"
 		switch {
 		case c.sensitive() || named:

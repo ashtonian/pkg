@@ -15,6 +15,8 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // outNode is a value laid out for output, in order: a scalar, a mapping, a
@@ -131,7 +133,7 @@ func (w *valueTree) fields(n *outNode, val reflect.Value, c cursor) {
 		}
 		node := w.atValue(vals[0], m.cursor(c))
 		if m.kind != memberRemain {
-			n.entries = append(n.entries, outEntry{key: m.seg.name, node: node})
+			n.entries = append(n.entries, outEntry{key: m.seg.Name, node: node})
 			continue
 		}
 		collected, ok := node.scalar.(map[string]any)
@@ -139,7 +141,7 @@ func (w *valueTree) fields(n *outNode, val reflect.Value, c cursor) {
 			w.spliceCollected(n, schema, c.path, collected)
 			continue
 		}
-		n.entries = append(n.entries, outEntry{key: keyPath{m.seg}.String(), node: node})
+		n.entries = append(n.entries, outEntry{key: keypath.Path{m.seg}.String(), node: node})
 	}
 }
 
@@ -148,11 +150,11 @@ func (w *valueTree) fields(n *outNode, val reflect.Value, c cursor) {
 // of their own, as the remain field holds them: a policy that returns what
 // it is given gives [Tree]'s keys, as it does for a sensitive map. A key a
 // field of the struct reads is no key the remain field could hold.
-func (w *valueTree) spliceCollected(n *outNode, schema *schemaNode, path keyPath, collected map[string]any) {
+func (w *valueTree) spliceCollected(n *outNode, schema *schemaNode, path keypath.Path, collected map[string]any) {
 	for _, name := range slices.Sorted(maps.Keys(collected)) {
-		s := memberSegment(name)
+		s := keypath.MemberSegment(name)
 		if !schema.collects(s) {
-			w.err = fmt.Errorf("config: the policy's result for %s sets %s, which a field reads, not its remain field", path.any(), path.member(name))
+			w.err = fmt.Errorf("config: the policy's result for %s sets %s, which a field reads, not its remain field", path.Any(), path.Member(name))
 			return
 		}
 		n.entries = append(n.entries, outEntry{key: name, node: scalarNode(collected[name])})
@@ -228,7 +230,7 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 		if kind == reflect.Map {
 			n := &outNode{kind: outMap}
 			for _, e := range sortedEntries(elem) {
-				n.entries = append(n.entries, outEntry{key: e.name, node: w.atValue(e.value, c.intoEntry(segment{kind: segKey, name: e.name}, elem.Type().Elem()))})
+				n.entries = append(n.entries, outEntry{key: e.name, node: w.atValue(e.value, c.intoEntry(keypath.Segment{Kind: keypath.SegKey, Name: e.name}, elem.Type().Elem()))})
 			}
 			if len(n.entries) == 0 {
 				atValue := w.project(c, n)
@@ -238,7 +240,7 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 		}
 		n := &outNode{kind: outList}
 		for i := range elem.Len() {
-			n.items = append(n.items, w.atValue(elem.Index(i), c.intoEntry(segment{kind: segIndex, index: i}, elem.Type().Elem())))
+			n.items = append(n.items, w.atValue(elem.Index(i), c.intoEntry(keypath.Segment{Kind: keypath.SegIndex, Index: i}, elem.Type().Elem())))
 		}
 		if len(n.items) == 0 {
 			atValue := w.project(c, n)
@@ -262,7 +264,7 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 	}
 	value, err := scalarOf(elem)
 	if err != nil {
-		w.err = fmt.Errorf("config: projecting %s: %w", c.path.orRoot(), err)
+		w.err = fmt.Errorf("config: projecting %s: %w", c.path.OrRoot(), err)
 		atValue := &outNode{kind: outNull}
 		return atValue
 	}

@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/go-playground/validator/v10"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // entryVerdict is which entries of a layer merge: kept, and why each other
@@ -170,7 +172,7 @@ type verdict struct {
 // rule comparing fields, each field's. err is the failure as a report
 // gives it.
 type failure struct {
-	at  []keyPath
+	at  []keypath.Path
 	err error
 }
 
@@ -296,7 +298,7 @@ func placeFailures(cfg reflect.Value, err error) []failure {
 	case errors.As(err, &decoding):
 		for _, f := range decoding.each {
 			if f.exact && len(f.at) > 0 {
-				out = append(out, failure{at: []keyPath{f.at}, err: fmt.Errorf("%w: %w", ErrValidation, f.err)})
+				out = append(out, failure{at: []keypath.Path{f.at}, err: fmt.Errorf("%w: %w", ErrValidation, f.err)})
 			}
 		}
 	case cfg.IsValid() && errors.As(err, &rules):
@@ -314,12 +316,12 @@ func placeFailures(cfg reflect.Value, err error) []failure {
 // own, and for a rule comparing fields (eqfield, ltefield, eqcsfield,
 // required_with, ...) each field its param names. It is nil when one of
 // them cannot be placed exactly.
-func ruleKeys(cfg reflect.Value, fe validator.FieldError) []keyPath {
+func ruleKeys(cfg reflect.Value, fe validator.FieldError) []keypath.Path {
 	own, exact := validatorKey(cfg, fe.StructNamespace())
 	if !exact || len(own) == 0 {
 		return nil
 	}
-	at := []keyPath{own}
+	at := []keypath.Path{own}
 	_, fields := ruleFieldParams(fe)
 	for _, f := range fields {
 		p, exact := validatorKey(cfg, f.ns)
@@ -387,7 +389,7 @@ func (j *judge) candidate(ref entryRef) (int, bool) {
 }
 
 // beneath is the candidates whose keys lie beneath k, k's own included.
-func (j *judge) beneath(k keyPath) []int {
+func (j *judge) beneath(k keypath.Path) []int {
 	prefix := pathKey(k)
 	from, _ := slices.BinarySearchFunc(j.byKey, prefix, func(e keyedCandidate, p string) int {
 		cmp := strings.Compare(e.key, p)
@@ -409,7 +411,7 @@ func (j *judge) beneath(k keyPath) []int {
 // defaults, the layers below the judged ones and nothing at all. A layer
 // or an entry sets k when what it merges holds k, or replaces a key
 // holding it whole (see spine).
-func (j *judge) setter(k keyPath, in []bool, unset map[entryRef]error) entryRef {
+func (j *judge) setter(k keypath.Path, in []bool, unset map[entryRef]error) entryRef {
 	s := newSpine(k, j.base)
 	for i := j.from; i < len(j.layers); i++ {
 		y := j.layers[i]
@@ -459,7 +461,7 @@ func (j *judge) setter(k keyPath, in []bool, unset map[entryRef]error) entryRef 
 // is as it was read, and an entry's value is its own — but one merges as
 // mergeValue merges it, element by element.
 type spine struct {
-	k     keyPath
+	k     keypath.Path
 	nodes []spineNode
 }
 
@@ -469,7 +471,7 @@ type spineNode struct {
 }
 
 // newSpine is the spine of k in base, which beneathLayers set.
-func newSpine(k keyPath, base map[string]any) *spine {
+func newSpine(k keypath.Path, base map[string]any) *spine {
 	beneath := beneathLayers()
 	s := &spine{k: k, nodes: make([]spineNode, len(k)+1)}
 	for d := range s.nodes {
@@ -483,7 +485,7 @@ func newSpine(k keyPath, base map[string]any) *spine {
 func (s *spine) apply(d int, u any, owner entryRef) {
 	for a := 1; a < d; a++ {
 		if !s.nodes[a].present { // made to hold what u sets beneath it
-			list := s.k[a].kind == segIndex
+			list := s.k[a].Kind == keypath.SegIndex
 			s.nodes[a] = spineNode{present: true, isMap: !list, isList: list, owner: beneathLayers()}
 		}
 	}
@@ -497,11 +499,11 @@ func (s *spine) apply(d int, u any, owner entryRef) {
 			return
 		case stepKeys:
 			node.owner = owner
-			if d == len(s.k) || s.k[d].kind == segIndex {
+			if d == len(s.k) || s.k[d].Kind == keypath.SegIndex {
 				return
 			}
 			var ok bool
-			next, ok = u.(map[string]any)[s.k[d].name]
+			next, ok = u.(map[string]any)[s.k[d].Name]
 			if !ok {
 				return
 			}
@@ -515,8 +517,8 @@ func (s *spine) apply(d int, u any, owner entryRef) {
 				return
 			}
 			var ok bool
-			next, ok = u.(listEdit)[s.k[d].index]
-			if !ok || s.k[d].kind != segIndex {
+			next, ok = u.(listEdit)[s.k[d].Index]
+			if !ok || s.k[d].Kind != keypath.SegIndex {
 				return
 			}
 		}
@@ -574,23 +576,23 @@ func isListValue(u any) bool {
 // childAt is what u holds at seg. walkable is false when u is a value the
 // merge holds whole, which it does not look inside. A listEdit placed where
 // no list was is a list of its elements alone.
-func childAt(u any, seg segment) (child any, ok, walkable bool) {
+func childAt(u any, seg keypath.Segment) (child any, ok, walkable bool) {
 	m, isMap := mergedMap(u)
 	if isMap {
-		child, ok = m[seg.name]
-		ok = ok && seg.kind != segIndex
+		child, ok = m[seg.Name]
+		ok = ok && seg.Kind != keypath.SegIndex
 		return child, ok, true
 	}
 	switch v := u.(type) {
 	case []any:
-		if seg.kind == segIndex && seg.index < len(v) {
-			child = v[seg.index]
+		if seg.Kind == keypath.SegIndex && seg.Index < len(v) {
+			child = v[seg.Index]
 			return child, true, true
 		}
 		return nil, false, true
 	case listEdit:
-		child, ok = v[seg.index]
-		ok = ok && seg.kind == segIndex
+		child, ok = v[seg.Index]
+		ok = ok && seg.Kind == keypath.SegIndex
 		return child, ok, true
 	}
 	return nil, false, false
@@ -598,13 +600,13 @@ func childAt(u any, seg segment) (child any, ok, walkable bool) {
 
 // pathKey is p as entryAt keys it: a field and a map key of one name are one
 // segment, as they are one key in a merged tree.
-func pathKey(p keyPath) string {
+func pathKey(p keypath.Path) string {
 	var b strings.Builder
 	for _, s := range p {
-		if s.kind == segIndex {
-			b.WriteString("[" + strconv.Itoa(s.index) + "]")
+		if s.Kind == keypath.SegIndex {
+			b.WriteString("[" + strconv.Itoa(s.Index) + "]")
 		} else {
-			b.WriteString(strconv.Quote(s.name))
+			b.WriteString(strconv.Quote(s.Name))
 		}
 	}
 	key := b.String()

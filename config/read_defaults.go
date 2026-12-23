@@ -8,6 +8,8 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 type declaredDefaults struct {
@@ -18,10 +20,10 @@ type declaredDefaults struct {
 	code map[string]any
 }
 
-func (d declaredDefaults) has(path keyPath) bool {
+func (d declaredDefaults) has(path keypath.Path) bool {
 	var value any = d.tree
 	for _, s := range path {
-		if s.kind != segField && s.kind != segKey {
+		if s.Kind != keypath.SegField && s.Kind != keypath.SegKey {
 			return false
 		}
 		m, ok := value.(map[string]any)
@@ -30,7 +32,7 @@ func (d declaredDefaults) has(path keyPath) bool {
 			matched := v.IsValid() && v.Kind() == reflect.Struct && d.field(d.root, path).IsValid()
 			return matched
 		}
-		value, ok = m[s.name]
+		value, ok = m[s.Name]
 		if !ok {
 			return false
 		}
@@ -40,7 +42,7 @@ func (d declaredDefaults) has(path keyPath) bool {
 
 // fromCode reports whether the Defaulters' layer sets path, or a key above
 // it, so that what path holds is theirs rather than its tag's.
-func (d declaredDefaults) fromCode(path keyPath) bool {
+func (d declaredDefaults) fromCode(path keypath.Path) bool {
 	var value any = d.code
 	if d.code == nil {
 		return false
@@ -50,10 +52,10 @@ func (d declaredDefaults) fromCode(path keyPath) bool {
 		if !ok {
 			return true // set whole above path
 		}
-		if s.kind != segField && s.kind != segKey {
+		if s.Kind != keypath.SegField && s.Kind != keypath.SegKey {
 			return false
 		}
-		value, ok = m[s.name]
+		value, ok = m[s.Name]
 		if !ok {
 			return false
 		}
@@ -61,14 +63,14 @@ func (d declaredDefaults) fromCode(path keyPath) bool {
 	return true
 }
 
-func (d declaredDefaults) field(root *schemaNode, path keyPath) reflect.Value {
+func (d declaredDefaults) field(root *schemaNode, path keypath.Path) reflect.Value {
 	v := d.value
 	for _, s := range path {
 		v = derefValue(v)
-		if !v.IsValid() || s.kind != segField || root.kind != nodeBranch {
+		if !v.IsValid() || s.Kind != keypath.SegField || root.kind != nodeBranch {
 			return reflect.Value{}
 		}
-		f := root.byKey[s.name]
+		f := root.byKey[s.Name]
 		if f == nil {
 			return reflect.Value{}
 		}

@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 type mkColor string
@@ -442,7 +444,7 @@ func TestMapKeys_ChangesAndPrintsNameEntriesByKeyText(t *testing.T) {
 	assert.ElementsMatch(t, []string{`by_dur["1m0s"]`, `by_int["80"].host`, `by_text["lvl-2"].port`}, keys)
 
 	cfg := reflect.ValueOf(before).Elem()
-	require.NoError(t, writeHeld(cfg, keyPath{}.field("by_text").key("lvl-02").field("port"), heldValue{present: true, v: reflect.ValueOf(7)}))
+	require.NoError(t, writeHeld(cfg, keypath.Path{}.Field("by_text").Key("lvl-02").Field("port"), heldValue{present: true, v: reflect.ValueOf(7)}))
 	assert.Equal(t, mkServer{Port: 7}, before.ByText[2])
 
 	printed, err := RedactedMapChecked(after)

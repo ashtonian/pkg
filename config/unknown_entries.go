@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // WithUnknownEntries lets the source set keys no field reads — the rows a
@@ -101,9 +103,9 @@ func newUnknownSetters(layers []*layer, defaults map[string]any) *unknownSetters
 		s.unmerged[i] = map[string]bool{}
 		for _, u := range y.unknown {
 			var raw []string
-			p, err := parseKeyPath(u.Key)
+			p, err := keypath.Parse(u.Key)
 			if err == nil {
-				raw = p.raw()
+				raw = p.Raw()
 			}
 			s.unmergedRaw[i] = append(s.unmergedRaw[i], raw)
 			for n := range raw {
@@ -195,15 +197,15 @@ func unusedPath(root *schemaNode, tree any, name string) []string {
 	var raw []string
 	data := tree
 	for _, s := range p {
-		switch s.kind {
-		case segIndex:
+		switch s.Kind {
+		case keypath.SegIndex:
 			_, ok := data.([]any)
 			if !ok {
 				continue // a map decoding reads as the list's one element
 			}
-			raw, data = append(raw, strconv.Itoa(s.index)), treeElement(data, s.index)
+			raw, data = append(raw, strconv.Itoa(s.Index)), treeElement(data, s.Index)
 		default:
-			raw, data = append(raw, s.name), treeEntry(data, s.name)
+			raw, data = append(raw, s.Name), treeEntry(data, s.Name)
 		}
 	}
 	if exact {

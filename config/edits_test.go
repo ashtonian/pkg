@@ -14,6 +14,8 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 type rangeConfig struct {
@@ -112,8 +114,8 @@ func TestDecodeEdits_RefusesKeysThatCannotAllApply(t *testing.T) {
 			}
 			assert.Equal(t, tc.refused, refused)
 			assert.True(t, slices.IsSortedFunc(order, func(a, b string) int {
-				pa, _ := parseKeyPath(a)
-				pb, _ := parseKeyPath(b)
+				pa, _ := keypath.Parse(a)
+				pb, _ := keypath.Parse(b)
 				cmp := comparePaths(pa, pb)
 				return cmp
 			}), "in key order: %v", order)

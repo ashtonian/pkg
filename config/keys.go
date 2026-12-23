@@ -93,7 +93,7 @@ func aliasNames(tag reflect.StructTag) []string {
 	return names
 }
 
-// textKeyed is data with each map keyed by any (map[any]any), held in a map
+// textKeyed is data with each map keyed by any (map[Any]any), held in a map
 // or list of it, keyed by its keys' text, so that it merges as the
 // map[string]any it stands for. data is only read; what needs no change is
 // shared with it.

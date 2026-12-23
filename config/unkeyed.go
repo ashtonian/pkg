@@ -5,6 +5,8 @@ import (
 	"reflect"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // A typed section a source sets — a Server from WithDefaults or a provider —
@@ -22,7 +24,7 @@ import (
 // it reads the source, so data the source changes afterwards, or shares
 // with another goroutine, never reaches the config.
 type unkeyedFields struct {
-	path    keyPath
+	path    keypath.Path
 	section reflect.Type // past pointers
 	fields  []unkeyedField
 	// whole is the length of path's prefix naming the outermost map the
@@ -41,7 +43,7 @@ type unkeyedField struct {
 
 // recordUnkeyed records the fields at indexes of section, a struct value
 // past its pointers, at path.
-func recordUnkeyed(path keyPath, section reflect.Value, indexes [][]int) unkeyedFields {
+func recordUnkeyed(path keypath.Path, section reflect.Value, indexes [][]int) unkeyedFields {
 	u := unkeyedFields{path: path, section: section.Type(), fields: make([]unkeyedField, 0, len(indexes))}
 	for _, index := range indexes {
 		from, err := section.FieldByIndexErr(index)
@@ -91,25 +93,25 @@ func (s unkeyedSections) over(tree map[string]any, set []unkeyedFields) unkeyedS
 // holdsMap reports whether tree, a source's tree, holds a map at p, and
 // whole, the length of p's prefix naming the outermost map on the way that
 // the tree holds with its own keys, or 0.
-func holdsMap(tree map[string]any, p keyPath) (ok bool, whole int) {
+func holdsMap(tree map[string]any, p keypath.Path) (ok bool, whole int) {
 	var at any = tree
 	for i, seg := range p {
-		switch seg.kind {
-		case segField, segKey:
+		switch seg.Kind {
+		case keypath.SegField, keypath.SegKey:
 			_, merged := mergedMap(at)
 			if !merged && whole == 0 {
 				whole = i
 			}
-			at, ok = mapEntry(at, seg.name)
-		case segIndex:
+			at, ok = mapEntry(at, seg.Name)
+		case keypath.SegIndex:
 			switch list := at.(type) {
 			case []any:
-				ok = seg.index < len(list)
+				ok = seg.Index < len(list)
 				if ok {
-					at = list[seg.index]
+					at = list[seg.Index]
 				}
 			case listEdit:
-				at, ok = list[seg.index]
+				at, ok = list[seg.Index]
 			}
 		}
 		if !ok {
@@ -134,19 +136,19 @@ func replaces(tree map[string]any, u unkeyedFields) bool {
 			next any
 			ok   bool
 		)
-		switch seg.kind {
-		case segField, segKey:
+		switch seg.Kind {
+		case keypath.SegField, keypath.SegKey:
 			m, merges := at.(map[string]any)
 			if !merges {
 				return true
 			}
-			next, ok = m[seg.name]
-		case segIndex:
+			next, ok = m[seg.Name]
+		case keypath.SegIndex:
 			e, edits := at.(listEdit)
 			if !edits {
 				return true
 			}
-			next, ok = e[seg.index]
+			next, ok = e[seg.Index]
 		default:
 			return true
 		}
@@ -178,7 +180,7 @@ func (s unkeyedSections) apply(root *schemaNode, cfg reflect.Value) {
 // map entry is not addressable, so it is copied, set and stored back. A
 // path the decoded config does not reach is left alone: nothing decoded
 // there for the section to belong to.
-func (u unkeyedFields) setAt(v reflect.Value, n *schemaNode, p keyPath) {
+func (u unkeyedFields) setAt(v reflect.Value, n *schemaNode, p keypath.Path) {
 	for v.Kind() == reflect.Pointer {
 		if v.IsNil() {
 			return
@@ -208,8 +210,8 @@ func (u unkeyedFields) setAt(v reflect.Value, n *schemaNode, p keyPath) {
 			return
 		}
 		u.setAt(slot, sn, append(via, p[1:]...))
-	case seg.kind == segKey && n.kind == nodeMap && v.Kind() == reflect.Map:
-		k, ok := entryKey(v, seg.name)
+	case seg.Kind == keypath.SegKey && n.kind == nodeMap && v.Kind() == reflect.Map:
+		k, ok := entryKey(v, seg.Name)
 		if !ok {
 			return
 		}
@@ -217,10 +219,10 @@ func (u unkeyedFields) setAt(v reflect.Value, n *schemaNode, p keyPath) {
 		e.Set(v.MapIndex(k))
 		u.setAt(e, n.elem, p[1:])
 		v.SetMapIndex(k, e)
-	case seg.kind == segIndex && (v.Kind() == reflect.Slice || v.Kind() == reflect.Array) && n.elem != nil:
+	case seg.Kind == keypath.SegIndex && (v.Kind() == reflect.Slice || v.Kind() == reflect.Array) && n.elem != nil:
 		vLen := v.Len()
-		if seg.index < vLen {
-			u.setAt(v.Index(seg.index), n.elem, p[1:])
+		if seg.Index < vLen {
+			u.setAt(v.Index(seg.Index), n.elem, p[1:])
 		}
 	}
 }

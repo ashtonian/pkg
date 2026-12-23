@@ -15,6 +15,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 type appLog struct {
@@ -158,7 +160,7 @@ func TestApplier_OwnershipIsMostSpecific(t *testing.T) {
 	app, err := newApplication(root, ro.appliers)
 	require.NoError(t, err)
 	owner := func(key string) string {
-		p, err := parseKeyPath(key)
+		p, err := keypath.Parse(key)
 		require.NoError(t, err)
 		i := app.owners.of(p)
 		if i >= 0 {

@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/go-playground/validator/v10"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // fieldErrorSummary builds a compact summary of validation field errors
@@ -152,12 +154,12 @@ func validationKey(cfg reflect.Value, root *schemaNode, structNS, ns string) str
 	p, exact := validatorKey(cfg, structNS)
 	safe := diagnosticPath(root, p)
 	if len(safe) < len(p) {
-		key := safe.orRoot()
+		key := safe.OrRoot()
 		return key
 	}
 	switch {
 	case exact:
-		key := p.orRoot()
+		key := p.OrRoot()
 		return key
 	case len(p) > 0:
 		key := p.String() + " (exact location unavailable)"
@@ -181,12 +183,12 @@ func validationKey(cfg reflect.Value, root *schemaNode, structNS, ns string) str
 // by its own (see keyCodec): levels["1"], not levels["info"]. exact is false
 // when the namespace cannot be placed exactly, two keys printing alike
 // included, and so is a remain field's entry another field reads.
-func validatorKey(v reflect.Value, structNS string) (keyPath, bool) {
+func validatorKey(v reflect.Value, structNS string) (keypath.Path, bool) {
 	rest, ok := belowValidatorRoot(v.Type(), structNS)
 	if !ok {
 		return nil, false
 	}
-	var p keyPath
+	var p keypath.Path
 	beneathInterface := false
 	var collector *schemaNode // the struct whose remain field holds the next entry
 	for rest != "" {
@@ -221,7 +223,7 @@ func validatorKey(v reflect.Value, structNS string) (keyPath, bool) {
 				case skip:
 					return p, false
 				case key != "":
-					p = p.field(key)
+					p = p.Field(key)
 				}
 				v = v.Field(i)
 			}
@@ -242,9 +244,9 @@ func validatorKey(v reflect.Value, structNS string) (keyPath, bool) {
 			name := entryName(k)
 			switch {
 			case collector == nil:
-				p = p.entry(name, beneathInterface)
-			case collector.collects(memberSegment(name)):
-				p, collector = p.member(name), nil
+				p = p.Entry(name, beneathInterface)
+			case collector.collects(keypath.MemberSegment(name)):
+				p, collector = p.Member(name), nil
 			default:
 				return p, false
 			}
@@ -255,7 +257,7 @@ func validatorKey(v reflect.Value, structNS string) (keyPath, bool) {
 			if matched {
 				return p, false
 			}
-			p, v, rest = p.index(i), v.Index(i), rest[size:]
+			p, v, rest = p.Index(i), v.Index(i), rest[size:]
 		default:
 			return p, false
 		}

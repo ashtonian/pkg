@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // keyWalk rewrites one source's tree so every key naming a struct field is
@@ -64,7 +66,7 @@ func (w *keyWalk) tree(root reflect.Type, data map[string]any) map[string]any {
 	return out
 }
 
-func (w *keyWalk) value(t reflect.Type, data any, path keyPath) any {
+func (w *keyWalk) value(t reflect.Type, data any, path keypath.Path) any {
 	if data == nil {
 		return nil
 	}
@@ -90,7 +92,7 @@ func (w *keyWalk) value(t reflect.Type, data any, path keyPath) any {
 		elements := w.elements(t.Elem(), v, path)
 		return elements
 	case (t.Kind() == reflect.Slice || t.Kind() == reflect.Array) && v.Kind() == reflect.Map:
-		value := w.value(t.Elem(), data, path.index(0)) // weakly typed: a map is a one-element slice
+		value := w.value(t.Elem(), data, path.Index(0)) // weakly typed: a map is a one-element slice
 		return value
 	}
 	return data
@@ -101,7 +103,7 @@ func (w *keyWalk) value(t reflect.Type, data any, path keyPath) any {
 // replaces the section beneath as the typed value does, and a higher source
 // sets one key of it as it sets one key of a nested map. Its koanf:"-"
 // fields are recorded in w.unkeyed.
-func (w *keyWalk) section(t reflect.Type, v reflect.Value, path keyPath) any {
+func (w *keyWalk) section(t reflect.Type, v reflect.Value, path keypath.Path) any {
 	n, err := schemaOf(t)
 	if err != nil {
 		section := v.Interface()
@@ -118,7 +120,7 @@ func (w *keyWalk) section(t reflect.Type, v reflect.Value, path keyPath) any {
 	out := make(map[string]any, len(n.fields))
 	for m, vals := range n.members(side{v: v, present: true}, side{}, false) {
 		if vals[0].IsValid() {
-			out[m.seg.name] = w.elem(anyType, m.declared(), vals[0], path.child(m.seg)).Interface()
+			out[m.seg.Name] = w.elem(anyType, m.declared(), vals[0], path.Child(m.seg)).Interface()
 		}
 	}
 	section := wholeMap(out)
@@ -127,7 +129,7 @@ func (w *keyWalk) section(t reflect.Type, v reflect.Value, path keyPath) any {
 
 // structMap rewrites the keys of map v, decoded into struct type t. A map
 // keyed by anything but strings is keyed by their text.
-func (w *keyWalk) structMap(t reflect.Type, v reflect.Value, path keyPath) any {
+func (w *keyWalk) structMap(t reflect.Type, v reflect.Value, path keypath.Path) any {
 	n, err := schemaOf(t)
 	if err != nil {
 		structMap := v.Interface()
@@ -147,15 +149,15 @@ func (w *keyWalk) structMap(t reflect.Type, v reflect.Value, path keyPath) any {
 			if r != nil {
 				// The remain field collects it: a value of its element
 				// type, rewritten as a field of that type would be.
-				value = w.elem(out.Type().Elem(), r.sf.Type.Elem(), value, path.member(k))
+				value = w.elem(out.Type().Elem(), r.sf.Type.Elem(), value, path.Member(k))
 			} else {
-				at := path.member(k)
+				at := path.Member(k)
 				u := UnknownKey{Key: diagnosticPath(w.schema, at).String()}
 				atString := at.String()
 				if u.Key == atString {
 					field := closestField(n, k)
 					if field != "" {
-						u.Suggestion = path.field(field).String()
+						u.Suggestion = path.Field(field).String()
 					}
 				}
 				w.unknown = append(w.unknown, u)
@@ -166,17 +168,17 @@ func (w *keyWalk) structMap(t reflect.Type, v reflect.Value, path keyPath) any {
 		key, ft, tag := f.key, f.sf.Type, f.sf.Tag
 		prev, dup := claimed[key]
 		if dup {
-			w.spelledTwice(path.field(key), prev, k)
+			w.spelledTwice(path.Field(key), prev, k)
 			continue
 		}
 		claimed[key] = k
 		if alias {
-			at := path.field(key)
+			at := path.Field(key)
 			safe := diagnosticPath(w.schema, at)
 			if len(safe) < len(at) {
 				w.aliased = append(w.aliased, safe.String()+" (sensitive contents)")
 			} else {
-				w.aliased = append(w.aliased, fmt.Sprintf("%s (now %s)", path.field(k), at))
+				w.aliased = append(w.aliased, fmt.Sprintf("%s (now %s)", path.Field(k), at))
 			}
 		}
 		raw := written[k]
@@ -184,13 +186,13 @@ func (w *keyWalk) structMap(t reflect.Type, v reflect.Value, path keyPath) any {
 		if ok && jsonFormat(tag) {
 			parsed, err := parseJSON([]byte(s))
 			if err != nil {
-				w.notJSON = append(w.notJSON, w.jsonProblem(path.field(key), s, err))
+				w.notJSON = append(w.notJSON, w.jsonProblem(path.Field(key), s, err))
 				out.SetMapIndex(reflect.ValueOf(key).Convert(out.Type().Key()), raw)
 				continue
 			}
 			raw = reflect.ValueOf(&parsed).Elem() // JSON null stays an explicit null
 		}
-		val := w.elem(out.Type().Elem(), ft, raw, path.field(key))
+		val := w.elem(out.Type().Elem(), ft, raw, path.Field(key))
 		sep, ok := tag.Lookup("sep")
 		matched := ok && val.Kind() == reflect.String
 		if matched {
@@ -212,7 +214,7 @@ func (w *keyWalk) structMap(t reflect.Type, v reflect.Value, path keyPath) any {
 // source names an entry one way and precedence holds across spellings;
 // one the decoding cannot read stays as written, for a decode hook to read
 // or the decoder to refuse.
-func (w *keyWalk) mapValues(declared reflect.Type, v reflect.Value, path keyPath) any {
+func (w *keyWalk) mapValues(declared reflect.Type, v reflect.Value, path keypath.Path) any {
 	if v.IsNil() {
 		mapValues := v.Interface()
 		return mapValues
@@ -222,7 +224,7 @@ func (w *keyWalk) mapValues(declared reflect.Type, v reflect.Value, path keyPath
 	source := t == mapStringAnyType || t == reflect.TypeFor[wholeMap]()
 	if !source {
 		m, ok := textKeyedMap(v, func(k string, e reflect.Value) any {
-			entry := w.elem(t.Elem(), elem, e, path.key(k)).Interface()
+			entry := w.elem(t.Elem(), elem, e, path.Key(k)).Interface()
 			return entry
 		})
 		if ok {
@@ -234,7 +236,7 @@ func (w *keyWalk) mapValues(declared reflect.Type, v reflect.Value, path keyPath
 		// Typed keys, or source text that is already the key's.
 		out := reflect.MakeMapWithSize(t, v.Len())
 		for _, k := range v.MapKeys() {
-			out = setMapValue(out, k, w.elem(t.Elem(), elem, v.MapIndex(k), path.key(entryName(k))))
+			out = setMapValue(out, k, w.elem(t.Elem(), elem, v.MapIndex(k), path.Key(entryName(k))))
 		}
 		mapValues := keepWhole(v, out)
 		return mapValues
@@ -252,18 +254,18 @@ func (w *keyWalk) mapValues(declared reflect.Type, v reflect.Value, path keyPath
 		}
 		prev, dup := written[name]
 		if dup {
-			w.spelledTwice(path.key(name), prev, k.String())
+			w.spelledTwice(path.Key(name), prev, k.String())
 			continue
 		}
 		written[name] = k.String()
-		out = setMapValue(out, reflect.ValueOf(name).Convert(t.Key()), w.elem(t.Elem(), elem, v.MapIndex(k), path.key(name)))
+		out = setMapValue(out, reflect.ValueOf(name).Convert(t.Key()), w.elem(t.Elem(), elem, v.MapIndex(k), path.Key(name)))
 	}
 	mapValues := keepWhole(v, out)
 	return mapValues
 }
 
 // spelledTwice records that a source set the key at under two spellings.
-func (w *keyWalk) spelledTwice(at keyPath, first, second string) {
+func (w *keyWalk) spelledTwice(at keypath.Path, first, second string) {
 	safe := diagnosticPath(w.schema, at)
 	if len(safe) < len(at) {
 		w.twice = append(w.twice, safe.String()+" (sensitive contents)")
@@ -274,7 +276,7 @@ func (w *keyWalk) spelledTwice(at keyPath, first, second string) {
 
 // elements follows each element of list v into type elem. A nil slice stays
 // nil.
-func (w *keyWalk) elements(elem reflect.Type, v reflect.Value, path keyPath) any {
+func (w *keyWalk) elements(elem reflect.Type, v reflect.Value, path keypath.Path) any {
 	kind := v.Kind()
 	if kind == reflect.Slice && v.IsNil() {
 		elements := v.Interface()
@@ -286,7 +288,7 @@ func (w *keyWalk) elements(elem reflect.Type, v reflect.Value, path keyPath) any
 		out = reflect.MakeSlice(v.Type(), v.Len(), v.Len())
 	}
 	for i := range v.Len() {
-		val := w.elem(v.Type().Elem(), elem, v.Index(i), path.index(i))
+		val := w.elem(v.Type().Elem(), elem, v.Index(i), path.Index(i))
 		valType := val.Type()
 		typeElem := out.Type().Elem()
 		if !valType.AssignableTo(typeElem) {
@@ -304,7 +306,7 @@ func (w *keyWalk) elements(elem reflect.Type, v reflect.Value, path keyPath) any
 
 // elem rewrites one held value, decoded into t, and returns it as a value
 // ready for its container, widened if the rewrite changed its type.
-func (w *keyWalk) elem(held, t reflect.Type, v reflect.Value, path keyPath) reflect.Value {
+func (w *keyWalk) elem(held, t reflect.Type, v reflect.Value, path keypath.Path) reflect.Value {
 	kind := v.Kind()
 	if kind == reflect.Interface {
 		v = v.Elem()
@@ -323,8 +325,8 @@ func (w *keyWalk) elem(held, t reflect.Type, v reflect.Value, path keyPath) refl
 
 // jsonProblem names a key whose string is not JSON, by the line the parser
 // stopped on; the parser's message, which can quote the text, is left out.
-func (w *keyWalk) jsonProblem(at keyPath, s string, err error) string {
-	shown := diagnosticPath(w.schema, at).orRoot()
+func (w *keyWalk) jsonProblem(at keypath.Path, s string, err error) string {
+	shown := diagnosticPath(w.schema, at).OrRoot()
 	line := parserLine(err, []byte(s))
 	if line > 0 {
 		jsonProblem := fmt.Sprintf("%s (line %d)", shown, line)

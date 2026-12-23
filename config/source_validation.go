@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // SourceOption configures one base or override provider.
@@ -92,8 +94,8 @@ func WithInvalidEntries(report func(context.Context, []KeyError) error) SourceOp
 // not rewrite is refused.
 func sourceEntries(schema *schemaNode, data map[string]any) (edits []edit, rest map[string]any, refused []*KeyError) {
 	rest = map[string]any{}
-	var walk func(n *schemaNode, input map[string]any, path keyPath, rest map[string]any)
-	walk = func(n *schemaNode, input map[string]any, path keyPath, rest map[string]any) {
+	var walk func(n *schemaNode, input map[string]any, path keypath.Path, rest map[string]any)
+	walk = func(n *schemaNode, input map[string]any, path keypath.Path, rest map[string]any) {
 		for _, key := range slices.Sorted(maps.Keys(input)) {
 			value := input[key]
 			f, _ := n.lookup(key)
@@ -105,16 +107,16 @@ func sourceEntries(schema *schemaNode, data map[string]any) (edits []edit, rest 
 				child, ok := value.(map[string]any)
 				if ok && len(child) > 0 {
 					inner := map[string]any{}
-					walk(f.node, child, path.field(f.key), inner)
+					walk(f.node, child, path.Field(f.key), inner)
 					if len(inner) > 0 {
 						rest[f.key] = inner
 					}
 					continue
 				}
 			}
-			at := path.member(key)
+			at := path.Member(key)
 			if f != nil {
-				at = path.field(f.key)
+				at = path.Field(f.key)
 			}
 			parent, _, ke := resolveSchemaPath(schema, at)
 			if ke != nil {

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // KeyOf returns the key of the field that field points at inside cfg:
@@ -143,6 +145,6 @@ func (f *fieldMatcher) branch(c cursor, n *schemaNode, v reflect.Value) {
 
 // keyRef is a key with its walk position.
 type keyRef struct {
-	path keyPath
+	path keypath.Path
 	ord  []ordSeg
 }

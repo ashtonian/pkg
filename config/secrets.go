@@ -11,6 +11,8 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // ErrSecretNotFound is what a [SecretsFrom] fetch function wraps when the
@@ -107,12 +109,12 @@ func parseSecretTag(tag string) (secretTag, bool) {
 }
 
 // branch sets the secrets of struct value v, at key p.
-func (s *secretSetter) branch(ctx context.Context, p keyPath, n *schemaNode, v reflect.Value) {
+func (s *secretSetter) branch(ctx context.Context, p keypath.Path, n *schemaNode, v reflect.Value) {
 	for _, f := range n.fields {
 		if s.err != nil {
 			return
 		}
-		key := p.field(f.key)
+		key := p.Field(f.key)
 		tag, ok := parseSecretTag(f.sf.Tag.Get("secret"))
 		if ok {
 			fv, err := f.value(v)
@@ -133,7 +135,7 @@ func (s *secretSetter) branch(ctx context.Context, p keyPath, n *schemaNode, v r
 				s.branch(ctx, key, f.node, fv)
 			}
 		case nodeMap, nodeList:
-			at, ref, secretBeneathOK := secretBeneath(key.any(), f.node.elem, map[*schemaNode]bool{})
+			at, ref, secretBeneathOK := secretBeneath(key.Any(), f.node.elem, map[*schemaNode]bool{})
 			if secretBeneathOK {
 				s.err = fmt.Errorf("config: %s has secret:%q inside a map or list, where one ref cannot name every entry", at, ref)
 			}
@@ -142,7 +144,7 @@ func (s *secretSetter) branch(ctx context.Context, p keyPath, n *schemaNode, v r
 }
 
 // secretBeneath finds a secret tag anywhere beneath n, at key p.
-func secretBeneath(p keyPath, n *schemaNode, seen map[*schemaNode]bool) (keyPath, string, bool) {
+func secretBeneath(p keypath.Path, n *schemaNode, seen map[*schemaNode]bool) (keypath.Path, string, bool) {
 	if seen[n] {
 		return nil, "", false
 	}
@@ -152,22 +154,22 @@ func secretBeneath(p keyPath, n *schemaNode, seen map[*schemaNode]bool) (keyPath
 		for _, f := range n.fields {
 			tag, ok := parseSecretTag(f.sf.Tag.Get("secret"))
 			if ok {
-				field := p.field(f.key)
+				field := p.Field(f.key)
 				return field, tag.ref, true
 			}
-			at, ref, ok := secretBeneath(p.field(f.key), f.node, seen)
+			at, ref, ok := secretBeneath(p.Field(f.key), f.node, seen)
 			if ok {
 				return at, ref, true
 			}
 		}
 	case nodeMap, nodeList:
-		path, s, ok := secretBeneath(p.any(), n.elem, seen)
+		path, s, ok := secretBeneath(p.Any(), n.elem, seen)
 		return path, s, ok
 	}
 	return nil, "", false
 }
 
-func (s *secretSetter) set(ctx context.Context, key keyPath, tag secretTag, field reflect.Value) {
+func (s *secretSetter) set(ctx context.Context, key keypath.Path, tag secretTag, field reflect.Value) {
 	fail := func(err error) { s.err = fmt.Errorf("resolving secret %q for %s: %w", tag.ref, key, err) }
 	got, ok := s.fetched[tag.ref]
 	if !ok {

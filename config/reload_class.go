@@ -7,6 +7,8 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // fieldReload is the reload class of a field declared sf, reached through
@@ -32,7 +34,7 @@ func fieldReload(sf reflect.StructField, parents []reflect.StructField) string {
 func checkReloadTags(view *gowalker.Schema) error {
 	paths := map[reflect.Type]string{}
 	var failed error
-	check := func(shape *gowalker.Shape, p keyPath) error {
+	check := func(shape *gowalker.Shape, p keypath.Path) error {
 		own := false
 		tagged := func(f reflect.StructField) error {
 			value, ok := f.Tag.Lookup("reload")
@@ -42,7 +44,7 @@ func checkReloadTags(view *gowalker.Schema) error {
 			own = true
 			matched := value == "" || len(strings.Fields(value)) != 1 || strings.TrimSpace(value) != value
 			if matched {
-				err := fmt.Errorf("%w: %s field %s has invalid reload class %q", ErrSchema, p.orRoot(), f.Name, value)
+				err := fmt.Errorf("%w: %s field %s has invalid reload class %q", ErrSchema, p.OrRoot(), f.Name, value)
 				return err
 			}
 			return nil
@@ -65,12 +67,12 @@ func checkReloadTags(view *gowalker.Schema) error {
 			}
 		}
 		other, ok := paths[shape.Type()]
-		matched := ok && own && other != p.orRoot()
+		matched := ok && own && other != p.OrRoot()
 		if matched {
-			err := fmt.Errorf("%w: %s declares reload tags and is shared by %s and %s; put the tags on the owning fields", ErrSchema, gowalker.TypeText(shape.Type()), other, p.orRoot())
+			err := fmt.Errorf("%w: %s declares reload tags and is shared by %s and %s; put the tags on the owning fields", ErrSchema, gowalker.TypeText(shape.Type()), other, p.OrRoot())
 			return err
 		}
-		paths[shape.Type()] = p.orRoot()
+		paths[shape.Type()] = p.OrRoot()
 		return nil
 	}
 	err := view.WalkType(func(v gowalker.TypeVisit) (gowalker.Control, error) {
@@ -99,14 +101,14 @@ func checkReloadTags(view *gowalker.Schema) error {
 
 // routeKey is the key pattern a type walk's route reaches: inline owners and
 // pointers add no segment, and a collection's elements are any entry.
-func routeKey(route []gowalker.TypeEdge) keyPath {
-	var p keyPath
+func routeKey(route []gowalker.TypeEdge) keypath.Path {
+	var p keypath.Path
 	for _, edge := range route {
 		switch edge.Kind {
 		case gowalker.FieldEdge:
-			p = p.field(edge.Field.Name())
+			p = p.Field(edge.Field.Name())
 		case gowalker.ElementEdge:
-			p = p.any()
+			p = p.Any()
 		}
 	}
 	return p

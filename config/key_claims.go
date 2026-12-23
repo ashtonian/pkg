@@ -6,6 +6,8 @@ import (
 	"slices"
 
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // WithKeysOf claims the keys config type T reads: those of another program
@@ -72,7 +74,7 @@ func (c keyClaims) check() error {
 // matched as a source writes it (see resolveWrittenPath), since the loaded
 // type's shape, which made it a field or an entry, is not the claiming
 // type's.
-func (c keyClaims) claims(key keyPath) bool {
+func (c keyClaims) claims(key keypath.Path) bool {
 	for _, k := range c {
 		written := slices.Clone(key)
 		ke := resolveWrittenPath(k.schema, written)
@@ -109,7 +111,7 @@ func (c keyClaims) dropClaimedEntries(root *schemaNode, entries map[string]any) 
 		if ke == nil || !ke.namesNothing() {
 			continue
 		}
-		p, err := parseKeyPath(key)
+		p, err := keypath.Parse(key)
 		if err != nil {
 			continue
 		}

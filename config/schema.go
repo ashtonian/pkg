@@ -8,6 +8,8 @@ import (
 	"sync"
 
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // The schema graph is the one reading of a config type every walk shares:
@@ -101,11 +103,11 @@ func (r *remainField) whole(sensitive bool) bool {
 // branch with one, s names a member — a field or a quoted map key — and no
 // field of n reads s's name by any spelling, as decoding gives a key to a
 // field before its remain field.
-func (n *schemaNode) collects(s segment) bool {
-	if n.remain == nil || s.kind != segField && s.kind != segKey {
+func (n *schemaNode) collects(s keypath.Segment) bool {
+	if n.remain == nil || s.Kind != keypath.SegField && s.Kind != keypath.SegKey {
 		return false
 	}
-	f, _ := n.lookup(s.name)
+	f, _ := n.lookup(s.Name)
 	collects := f == nil
 	return collects
 }
@@ -599,8 +601,8 @@ func checkEnvTags(root *schemaNode) error {
 		crossed bool
 	}
 	walking := map[visit]bool{}
-	var walk func(n *schemaNode, path keyPath, crossed bool) error
-	walk = func(n *schemaNode, path keyPath, crossed bool) error {
+	var walk func(n *schemaNode, path keypath.Path, crossed bool) error
+	walk = func(n *schemaNode, path keypath.Path, crossed bool) error {
 		at := visit{n, crossed}
 		if walking[at] {
 			return nil
@@ -609,13 +611,13 @@ func checkEnvTags(root *schemaNode) error {
 		defer delete(walking, at)
 		switch {
 		case (n.kind == nodeList || n.typ.Kind() == reflect.Map) && n.elem != nil:
-			err := walk(n.elem, path.any(), true)
+			err := walk(n.elem, path.Any(), true)
 			return err
 		case n.kind != nodeBranch:
 			return nil
 		}
 		for _, f := range n.fields {
-			at := path.field(f.key)
+			at := path.Field(f.key)
 			names := envTagNames(f.sf.Tag)
 			if len(names) > 0 && crossed {
 				err := fmt.Errorf("%w: field %s of %s has an env tag, but %s is a key of every list element or map entry, which no one variable sets", ErrSchema, f.sf.Name, gowalker.TypeText(n.typ), at)
@@ -650,8 +652,8 @@ func (b *schemaBuilder) fail(err error) {
 // declared field that owns it, and what makes it sensitive. It is a value;
 // each step returns a new one.
 type cursor struct {
-	path    keyPath
-	pattern keyPath
+	path    keypath.Path
+	pattern keypath.Path
 	index   []int // the owner's index sequence; nil once a collection or interface is crossed
 	owner   Field // the nearest declared field: the key's own, an element's synthesized one, or the field holding an interface
 	tagged  bool  // beneath a field or squashed struct tagged sensitive:"true"
@@ -669,10 +671,10 @@ func (c cursor) sensitive() bool {
 // intoField steps into field f of a branch.
 func (c cursor) intoField(f *schemaField) cursor {
 	next := c
-	next.path = c.path.field(f.key)
+	next.path = c.path.Field(f.key)
 	next.tagged = c.tagged || f.tagged
 	named := f.named
-	next.pattern = c.pattern.field(f.key)
+	next.pattern = c.pattern.Field(f.key)
 	if c.index != nil || len(c.path) == 0 {
 		next.index = append(slices.Clone(c.index), f.index...)
 	}
@@ -700,13 +702,13 @@ func (c cursor) intoField(f *schemaField) cursor {
 
 // intoEntry steps into one entry of a map or list whose elements have type
 // elem: s is its key, its index, or [*] for any.
-func (c cursor) intoEntry(s segment, elem reflect.Type) cursor {
+func (c cursor) intoEntry(s keypath.Segment, elem reflect.Type) cursor {
 	next := c
 	next.path = append(slices.Clip(c.path), s)
-	if s.kind == segKey {
-		next.covered = c.covered || isSensitiveName(s.name) && textCapable(elem)
+	if s.Kind == keypath.SegKey {
+		next.covered = c.covered || isSensitiveName(s.Name) && textCapable(elem)
 	}
-	next.pattern = c.pattern.any()
+	next.pattern = c.pattern.Any()
 	next.index = nil
 	next.owner = Field{
 		Path:      next.pattern.String(),
@@ -731,7 +733,7 @@ func (c cursor) intoRemain(r *remainField) cursor {
 	next := c
 	next.tagged = c.tagged || r.tagged
 	next.covered = c.covered || r.named
-	next.pattern = c.pattern.any()
+	next.pattern = c.pattern.Any()
 	if c.index != nil || len(c.path) == 0 {
 		next.index = append(slices.Clone(c.index), r.index...)
 	}
@@ -756,7 +758,7 @@ func (c cursor) intoRemain(r *remainField) cursor {
 // a name like a credential's covers its value, as a map key's does.
 func (c cursor) intoCollected(name string, elem reflect.Type) cursor {
 	next := c
-	next.path = c.path.member(name)
+	next.path = c.path.Member(name)
 	next.covered = c.covered || isSensitiveName(name) && textCapable(elem)
 	next.index = nil
 	next.owner.Sensitive = c.owner.Sensitive || next.covered
@@ -769,7 +771,7 @@ func (c cursor) intoCollected(name string, elem reflect.Type) cursor {
 // list or interface, or a struct decoded whole (canHoldKeys), and each key
 // a sensitive remain field collects (remainWhole). A sensitive struct's
 // fields stay named: their keys are its declaration's, not its value's.
-func (n *schemaNode) withholdsBeneath(c cursor, s segment) bool {
+func (n *schemaNode) withholdsBeneath(c cursor, s keypath.Segment) bool {
 	if n.kind == nodeBranch {
 		withholdsBeneath := n.collects(s) && n.remainWhole(c.sensitive())
 		return withholdsBeneath
@@ -799,7 +801,7 @@ func FieldFor[T any](key string) (Field, error) {
 	if err != nil {
 		return Field{}, err
 	}
-	p, err := parseKeyPath(key)
+	p, err := keypath.Parse(key)
 	if err != nil {
 		return Field{}, err
 	}
@@ -814,7 +816,7 @@ func FieldFor[T any](key string) (Field, error) {
 // cursor, and the node there — the interface's or the whole-decoded value's
 // when p continues beneath one. A key it cannot follow is a *keyFault
 // naming c's path and p.
-func (n *schemaNode) walkTo(c cursor, p keyPath) (cursor, *schemaNode, error) {
+func (n *schemaNode) walkTo(c cursor, p keypath.Path) (cursor, *schemaNode, error) {
 	start := c.path
 	fault := func(format string, args ...faultArg) error {
 		err := notRead(slices.Concat(start, p), format, args...)
@@ -825,11 +827,11 @@ func (n *schemaNode) walkTo(c cursor, p keyPath) (cursor, *schemaNode, error) {
 		case nodeBranch:
 			m, ok := n.memberAt(s)
 			switch {
-			case !ok && s.kind != segField:
+			case !ok && s.Kind != keypath.SegField:
 				err := fault("%s is a struct; select one of its fields", c.path)
 				return cursor{}, nil, err
 			case !ok:
-				err := fault("%s has no field %s", c.path, fieldName(c.path.field(s.name)))
+				err := fault("%s has no field %s", c.path, fieldName(c.path.Field(s.Name)))
 				return cursor{}, nil, err
 			case m.kind == memberRemain:
 				m = n.remainMember(c.sensitive()) // in a pattern, [*] is any key it collects
@@ -840,17 +842,17 @@ func (n *schemaNode) walkTo(c cursor, p keyPath) (cursor, *schemaNode, error) {
 			}
 			c, n = m.cursor(c), next
 		case nodeMap:
-			if s.kind != segKey && s.kind != segAny {
+			if s.Kind != keypath.SegKey && s.Kind != keypath.SegAny {
 				err := fault("%s is a map; select an entry with a quoted key", c.path)
 				return cursor{}, nil, err
 			}
 			c, n = c.intoEntry(s, n.typ.Elem()), n.elem
 		case nodeList:
-			if s.kind != segIndex && s.kind != segAny {
+			if s.Kind != keypath.SegIndex && s.Kind != keypath.SegAny {
 				err := fault("%s is a list; select an element by index", c.path)
 				return cursor{}, nil, err
 			}
-			matched := s.kind == segIndex && n.typ.Kind() == reflect.Array && s.index >= n.typ.Len()
+			matched := s.Kind == keypath.SegIndex && n.typ.Kind() == reflect.Array && s.Index >= n.typ.Len()
 			if matched {
 				err := fault("%s has %s elements", c.path, elementCount(n.typ.Len()))
 				return cursor{}, nil, err

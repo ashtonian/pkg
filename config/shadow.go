@@ -15,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // Shadow is one shadowed input: Source sets Key, and a higher-precedence
@@ -324,7 +326,7 @@ func (in *inputs) appendShadowed(out []Shadow, path string, label labeler, rank 
 	if len(key) < len(full) {
 		src, by = withheld(src), withheld(by)
 	}
-	out = append(out, Shadow{Key: key.orRoot(), Source: src, By: by})
+	out = append(out, Shadow{Key: key.OrRoot(), Source: src, By: by})
 	return out
 }
 
@@ -396,15 +398,15 @@ func (n *originNode) kept() Source {
 // sets: through a list element a key edit set by index, and cut at any other
 // list or a value decoded whole, which the input sets as part of it. It is
 // false for a path no field or remain field reads.
-func inputKey(root *schemaNode, raw string) (keyPath, bool) {
-	var p keyPath
+func inputKey(root *schemaNode, raw string) (keypath.Path, bool) {
+	var p keypath.Path
 	n := root
 	for rest := raw; rest != ""; {
 		var name string
 		name, rest = nextSegment(rest)
 		switch n.kind {
 		case nodeBranch:
-			m, ok := n.memberAt(memberSegment(name))
+			m, ok := n.memberAt(keypath.MemberSegment(name))
 			if !ok {
 				return nil, false
 			}
@@ -414,13 +416,13 @@ func inputKey(root *schemaNode, raw string) (keyPath, bool) {
 			}
 			p, n = append(p, m.seg), next
 		case nodeMap:
-			p, n = p.key(name), n.elem
+			p, n = p.Key(name), n.elem
 		case nodeList:
 			i, err := strconv.Atoi(name)
 			if err != nil || i < 0 {
 				return p, true // a map weak decoding reads as the list's one element
 			}
-			p, n = p.index(i), n.elem
+			p, n = p.Index(i), n.elem
 		default:
 			return p, true
 		}
