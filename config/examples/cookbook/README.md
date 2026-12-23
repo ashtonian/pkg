@@ -823,7 +823,7 @@ Run the tests from this directory with `GOWORK=off go test ./...`, or from the r
 
 | Command | Runs |
 |---|---|
-| `make cookbook-check` | `go mod tidy -diff`, `go vet` and every recipe's race tests. A test whose server's variable is unset skips |
+| `make cookbook-check` | `go mod tidy -diff`, `go vet`, every recipe's race tests, and the tests that load koanf's `confmap` and `file` providers and YAML parser through `config`. A test whose server's variable is unset skips |
 | `make lint-cookbook` | `go vet`, `go fix -diff`, staticcheck, and golangci-lint with the repository's configuration over every issue |
 | `make cookbook-integration` | The tests of the recipes that have a server, and their fixtures': the database recipes on SQLite and PostgreSQL, the Vault recipe on Vault, the AWS recipe on moto |
 | `eval "$(make -s cookbook-services-up)"` | Starts PostgreSQL, Vault and moto in Docker and exports the variables that name them. `cookbook-postgres-up`, `cookbook-vault-up` and `cookbook-aws-up` start one each; `make cookbook-services-down` removes them all |
@@ -850,4 +850,5 @@ A server that is named and unreachable fails its tests rather than skipping them
 | `internal/pgtest` | The PostgreSQL fixture: a schema per test on the server `COOKBOOK_POSTGRES_DSN` names |
 | `internal/runtest` | Runs a recipe's `run` until it logs a message, then stops it |
 | `internal/servicetest` | The variables that name the tests' servers |
+| `koanf_test.go` | Holds `config.Provider` and `config.Parser` to koanf's interfaces, loads koanf's `confmap` and `file` providers and YAML parser, and keeps an existing koanf loader under a reloader. Here because `config`'s own tests would put koanf in every consumer's module graph |
 | `readme_test.go` | Holds this README's tables to the Makefile's cookbook variables |

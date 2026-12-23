@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/alecthomas/kong"
-	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -171,11 +170,16 @@ func TestLoad_ConfigEqualsTheLoadedConfig(t *testing.T) {
 	cli, _, err := parseLoadCLI(t, environ, "--config", path, "serve", "--db-host", "db.internal", "--no-metrics")
 	require.NoError(t, err)
 
+	flags, err := config.NewMapProvider(func(context.Context) (map[string]any, error) {
+		values := map[string]any{"db.host": "db.internal", "metrics": false}
+		return values, nil
+	}, ".")
+	require.NoError(t, err)
 	want, err := config.Load[ServeConfig](t.Context(),
 		config.WithRequiredFile(path),
 		config.WithEnvPrefix("APP"),
 		config.WithEnviron(func() []string { return environ }),
-		config.WithOverrideProvider(confmap.Provider(map[string]any{"db.host": "db.internal", "metrics": false}, "."), nil),
+		config.WithOverrideProvider(flags, nil),
 	)
 	require.NoError(t, err)
 	assert.Equal(t, *want, cli.Serve.ServeConfig)

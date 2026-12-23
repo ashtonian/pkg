@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -95,8 +94,8 @@ func TestWithInvalidEntriesPreservesLowerSourcesAndUnknowns(t *testing.T) {
 		"items": []any{map[string]any{"port": "bad", "future": true}}, "future": true}
 	var rejected []KeyError
 	snap, err := LoadSnapshot[keyConfig](t.Context(),
-		WithBaseProvider(confmap.Provider(map[string]any{"port": 7, "items": []any{map[string]any{"port": 5}}}, ""), nil),
-		WithOverrideProvider(confmap.Provider(in, ""), nil, WithInvalidEntries(func(_ context.Context, entries []KeyError) error { rejected = entries; return nil })),
+		WithBaseProvider(configtest.MapSource{"port": 7, "items": []any{map[string]any{"port": 5}}}, nil),
+		WithOverrideProvider(configtest.MapSource(in), nil, WithInvalidEntries(func(_ context.Context, entries []KeyError) error { rejected = entries; return nil })),
 		WithAllowUnknownKeys())
 	require.NoError(t, err)
 	assert.Equal(t, 7, snap.Config.Port)
@@ -118,7 +117,7 @@ func TestWithInvalidEntriesPreservesLowerSourcesAndUnknowns(t *testing.T) {
 func TestWithInvalidEntriesJSONAndStrictUnknowns(t *testing.T) {
 	for _, value := range []any{`not json`, `[{"port":0,"future":true}]`} {
 		var rejected []KeyError
-		_, err := Load[keyConfig](t.Context(), WithBaseProvider(confmap.Provider(map[string]any{"items": value, "future": 1}, ""), nil,
+		_, err := Load[keyConfig](t.Context(), WithBaseProvider(configtest.MapSource{"items": value, "future": 1}, nil,
 			WithInvalidEntries(func(_ context.Context, entries []KeyError) error { rejected = entries; return nil })))
 		var unknown *UnknownKeysError
 		require.ErrorAs(t, err, &unknown)
@@ -148,7 +147,7 @@ func TestWithInvalidEntriesFailureBoundaries(t *testing.T) {
 	require.ErrorIs(t, err, ErrSource)
 	require.ErrorIs(t, err, failed)
 	// A Validate method's failure withholds no entry; the load fails with it.
-	_, err = Load[keyConfig](t.Context(), WithBaseProvider(confmap.Provider(map[string]any{"port": 2, "floor": 3}, ""), nil, WithInvalidEntries(nil)))
+	_, err = Load[keyConfig](t.Context(), WithBaseProvider(configtest.MapSource{"port": 2, "floor": 3}, nil, WithInvalidEntries(nil)))
 	require.ErrorIs(t, err, ErrValidation)
 }
 
