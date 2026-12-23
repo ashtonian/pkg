@@ -4,12 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -627,40 +625,4 @@ func TestUnknownKeys_DefaultIgnoresVariables(t *testing.T) {
 		WithUnknownKeys(func(context.Context, *UnknownKeysError) error { called = true; return nil }))
 	require.NoError(t, err)
 	assert.False(t, called, "a load with nothing unknown does not call the handler")
-}
-
-// Under a Reloader the handler runs on every reload, so a key added to a
-// live source is reported and the reload still publishes.
-func TestUnknownKeys_HandlerRunsOnReload(t *testing.T) {
-	type cfg struct {
-		Port int `koanf:"port"`
-	}
-	var mu sync.Mutex
-	settings := map[string]any{"port": 1}
-	src, err := NewMapProvider(func(context.Context) (map[string]any, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		entries := maps.Clone(settings)
-		return entries, nil
-	}, "")
-	require.NoError(t, err)
-
-	var reported [][]UnknownKey
-	r, err := NewReloader[cfg](t.Context(), []Option{
-		WithBaseProvider(src, nil),
-		WithUnknownKeys(func(_ context.Context, unknown *UnknownKeysError) error {
-			reported = append(reported, unknown.Keys)
-			return nil
-		}),
-	})
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, r.Stop(context.Background())) })
-
-	mu.Lock()
-	settings = map[string]any{"port": 2, "prot": 3}
-	mu.Unlock()
-	_, err = r.Reload(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, 2, r.Config().Port)
-	assert.Equal(t, [][]UnknownKey{{{Key: "prot", Suggestion: "port"}}}, reported)
 }

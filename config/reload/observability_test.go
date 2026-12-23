@@ -1,4 +1,4 @@
-package config
+package reload
 
 import (
 	"context"
@@ -10,18 +10,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/clock/clocktest"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
-// --- ReloadStats ---
-
 func TestReloadStats_ZeroBeforeAnyReload(t *testing.T) {
-	r, err := NewReloader[reloaderCfg](t.Context(), []Option{WithSkipValidation()})
+	loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+	r, err := New(t.Context(), loader)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// The initial load NewReloader performs is not a reload.
+	// The initial load New performs is not a reload.
 	s := r.Stats()
 	if s.Attempts != 0 || s.Successes != 0 || s.Failures != 0 {
 		t.Errorf("stats = %+v, want all counters zero before the first reload", s)
@@ -38,7 +39,8 @@ func TestReloadStats_ZeroBeforeAnyReload(t *testing.T) {
 }
 
 func TestReloadStats_CountsSuccess(t *testing.T) {
-	r, err := NewReloader[reloaderCfg](t.Context(), []Option{WithSkipValidation()})
+	loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+	r, err := New(t.Context(), loader)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -68,9 +70,10 @@ func TestReloadStats_CountsSuccess(t *testing.T) {
 }
 
 func TestReloadStats_CountsFailureAndKeepsLastSuccess(t *testing.T) {
-	path := writeYAML(t, "name: valid\nport: 9090\n")
+	path := configtest.WriteYAML(t, "name: valid\nport: 9090\n")
 
-	r, err := NewReloader[validatedCfg](t.Context(), []Option{WithRequiredFile(path)})
+	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
+	r, err := New(t.Context(), loader)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -94,7 +97,7 @@ func TestReloadStats_CountsFailureAndKeepsLastSuccess(t *testing.T) {
 	if s.Attempts != 2 || s.Successes != 1 || s.Failures != 1 {
 		t.Errorf("stats = %+v, want 2 attempts / 1 success / 1 failure", s)
 	}
-	if s.LastError == nil || s.LastError.Kind != KindValidation {
+	if s.LastError == nil || s.LastError.Kind != config.KindValidation {
 		t.Errorf("LastError = %v, want a validation problem", s.LastError)
 	}
 	if !s.LastSuccess.Equal(goodAt) {
@@ -106,9 +109,10 @@ func TestReloadStats_CountsFailureAndKeepsLastSuccess(t *testing.T) {
 }
 
 func TestReloadStats_SuccessClearsLastError(t *testing.T) {
-	path := writeYAML(t, "name: ok\n")
+	path := configtest.WriteYAML(t, "name: ok\n")
 
-	r, err := NewReloader[validatedCfg](t.Context(), []Option{WithRequiredFile(path)})
+	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
+	r, err := New(t.Context(), loader)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -149,10 +153,8 @@ func TestReloadStats_SuccessClearsLastError(t *testing.T) {
 	}
 }
 
-// --- WithOnReloadError ---
-
 func TestWithOnReloadError_FiresOnFailure(t *testing.T) {
-	path := writeYAML(t, "name: valid\n")
+	path := configtest.WriteYAML(t, "name: valid\n")
 
 	type call struct {
 		trigger string
@@ -161,15 +163,12 @@ func TestWithOnReloadError_FiresOnFailure(t *testing.T) {
 	var mu sync.Mutex
 	var calls []call
 
-	r, err := NewReloader[validatedCfg](
-		t.Context(),
-		[]Option{WithRequiredFile(path)},
-		WithOnReloadError(func(trigger string, err error) {
-			mu.Lock()
-			defer mu.Unlock()
-			calls = append(calls, call{trigger, err})
-		}),
-	)
+	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
+	r, err := New(t.Context(), loader, WithOnError(func(trigger string, err error) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, call{trigger, err})
+	}))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -203,21 +202,17 @@ func TestWithOnReloadError_FiresOnFailure(t *testing.T) {
 	if calls[0].trigger != TriggerManual {
 		t.Errorf("trigger = %q, want %q", calls[0].trigger, TriggerManual)
 	}
-	if !errors.Is(calls[0].err, ErrReload) {
-		t.Errorf("err = %v, want an ErrReload", calls[0].err)
+	if !errors.Is(calls[0].err, ErrFailed) {
+		t.Errorf("err = %v, want an ErrFailed", calls[0].err)
 	}
 }
 
 func TestWithOnReloadError_PanicRecovery(t *testing.T) {
-	path := writeYAML(t, "name: valid\n")
+	path := configtest.WriteYAML(t, "name: valid\n")
 
 	fired := make(chan struct{}, 2)
-	r, err := NewReloader[validatedCfg](
-		t.Context(),
-		[]Option{WithRequiredFile(path)},
-		WithOnReloadError(func(string, error) { panic("boom") }),
-		WithOnReloadError(func(string, error) { fired <- struct{}{} }),
-	)
+	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
+	r, err := New(t.Context(), loader, WithOnError(func(string, error) { panic("boom") }), WithOnError(func(string, error) { fired <- struct{}{} }))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -239,33 +234,22 @@ func TestWithOnReloadError_PanicRecovery(t *testing.T) {
 	}
 }
 
-// --- ErrReloadInProgress ---
-
-func TestReload_InProgressIsDistinctFromFailure(t *testing.T) {
-	if errors.Is(ErrReloadInProgress, ErrReload) {
-		t.Fatal("ErrReloadInProgress must NOT satisfy errors.Is(_, ErrReload) — " +
-			"conflating a benign single-flight skip with a real failure is the bug this split fixes")
-	}
-	if errors.Is(ErrReload, ErrReloadInProgress) {
-		t.Error("ErrReload must not satisfy errors.Is(_, ErrReloadInProgress)")
-	}
-}
-
 func TestReload_SingleFlightSkipReturnsInProgress(t *testing.T) {
 	release := make(chan struct{})
 	entered := make(chan struct{})
 
-	r, err := NewReloader[reloaderCfg](
-		t.Context(),
-		[]Option{WithSkipValidation(), WithPostLoad(func(_ context.Context, _ *reloaderCfg) error {
+	loader := config.NewLoader[configtest.ListenConfig](
+		config.WithSkipValidation(),
+		config.WithPostLoad(func(_ context.Context, _ *configtest.ListenConfig) error {
 			select {
 			case entered <- struct{}{}:
 				<-release // hold the single-flight slot until the test says go
 			default:
 			}
 			return nil
-		})},
+		}),
 	)
+	r, err := New(t.Context(), loader)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -279,11 +263,11 @@ func TestReload_SingleFlightSkipReturnsInProgress(t *testing.T) {
 	<-entered // the first reload now holds the slot
 
 	_, err = r.Reload(context.Background())
-	if !errors.Is(err, ErrReloadInProgress) {
-		t.Errorf("concurrent Reload err = %v, want ErrReloadInProgress", err)
+	if !errors.Is(err, ErrInProgress) {
+		t.Errorf("concurrent Reload err = %v, want ErrInProgress", err)
 	}
-	if errors.Is(err, ErrReload) {
-		t.Error("a single-flight skip must not read as ErrReload")
+	if errors.Is(err, ErrFailed) {
+		t.Error("a single-flight skip must not read as ErrFailed")
 	}
 
 	close(release)
@@ -295,8 +279,6 @@ func TestReload_SingleFlightSkipReturnsInProgress(t *testing.T) {
 		t.Errorf("stats = %+v, want 1 attempt / 0 failures — a skip runs no pipeline", s)
 	}
 }
-
-// --- Symlink-aware file watch (Kubernetes ConfigMap shape) ---
 
 // writeConfigMapMount builds the exact layout kubelet materializes for a
 // ConfigMap volume and returns the mount dir plus the user-visible key path:
@@ -349,19 +331,14 @@ func TestReloader_FileWatch_DetectsConfigMapSymlinkSwap(t *testing.T) {
 	cfgFile := filepath.Join(mount, "config.yaml")
 
 	clk := clocktest.New()
-	onReload, reloads := reloadEvents[reloaderCfg]()
-	r, err := NewReloader[reloaderCfg](
-		t.Context(),
-		[]Option{WithRequiredFile(cfgFile), WithSkipValidation()},
-		WithFileWatch(50*time.Millisecond),
-		withClock(clk),
-		onReload,
-	)
+	onReload, reloads := reloadEvents[configtest.ListenConfig]()
+	loader := config.NewLoader[configtest.ListenConfig](config.WithRequiredFile(cfgFile), config.WithSkipValidation())
+	r, err := New(t.Context(), loader, WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	config := r.Config()
-	if config.Host != "original" {
+	cfg := r.Config()
+	if cfg.Host != "original" {
 		t.Fatalf("initial Host = %q, want %q", r.Config().Host, "original")
 	}
 	armReloader(t, r)
@@ -370,12 +347,12 @@ func TestReloader_FileWatch_DetectsConfigMapSymlinkSwap(t *testing.T) {
 	// Publish a new version the way kubelet does.
 	writeConfigMapMount(t, mount, "..2026_01_01_00_00_01", "host: rotated\nport: 9090\n")
 
-	cfg := clocktest.Receive(t, clk, reloads, "a reload after the ConfigMap-style symlink swap").New
-	if cfg.Host != "rotated" {
-		t.Errorf("Host = %q, want %q", cfg.Host, "rotated")
+	rotated := clocktest.Receive(t, clk, reloads, "a reload after the ConfigMap-style symlink swap").New
+	if rotated.Host != "rotated" {
+		t.Errorf("Host = %q, want %q", rotated.Host, "rotated")
 	}
-	if cfg.Port != 9090 {
-		t.Errorf("Port = %d, want %d", cfg.Port, 9090)
+	if rotated.Port != 9090 {
+		t.Errorf("Port = %d, want %d", rotated.Port, 9090)
 	}
 }
 
@@ -424,14 +401,9 @@ func TestReloader_FileWatch_DetectsReleaseDirRelink(t *testing.T) {
 	}
 
 	clk := clocktest.New()
-	onReload, reloads := reloadEvents[reloaderCfg]()
-	r, err := NewReloader[reloaderCfg](
-		t.Context(),
-		[]Option{WithRequiredFile(link), WithSkipValidation()},
-		WithFileWatch(50*time.Millisecond),
-		withClock(clk),
-		onReload,
-	)
+	onReload, reloads := reloadEvents[configtest.ListenConfig]()
+	loader := config.NewLoader[configtest.ListenConfig](config.WithRequiredFile(link), config.WithSkipValidation())
+	r, err := New(t.Context(), loader, WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

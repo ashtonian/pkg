@@ -32,7 +32,7 @@ Every error `Load` returns wraps one category sentinel together with its cause, 
 | `reload.ErrInProgress` | A manual reload found another running. Not a failure. |
 | `reload.ErrStopped` | A reload was requested after `Stop`. |
 | `reload.ErrRunning` | `Run` was called while another `Run` of the same reloader runs. |
-| `ErrOption` | A reloader option cannot be honoured: an applier with no `Name`, `Apply` or `Prefixes`, registered twice, listing a prefix twice or as specific as another applier's; an applier or success callback for another config type; `reload.WithFileWatch` with no file to watch; `WithProvenance` given to `reload.NewFunc`. Construction fails before the first load; fix the options. Also `Reload` of a `Loaded` that no `Loader` returned. |
+| `ErrOption` | A reloader option cannot be honoured: an applier with no `Name`, `Apply` or `Prefixes`, registered twice, listing a prefix twice or as specific as another applier's; an applier or success callback for another config type; `reload.WithFileWatch` with no file to watch; `reload.New` without a `Loader`. Construction fails before the first load; fix the options. Also `Reload` of a `Loaded` that no `Loader` returned. |
 | `ErrSchema`, `ErrKey` | Invalid schema/default declarations, or a malformed/unknown key. A `validate` tag the default validator cannot parse, or whose `dive` its field's type cannot take, is a schema error naming the field: on a field the validator reads on every validation it is refused before any source is read, even while the field is empty or nil; elsewhere, and for a rule that parses but cannot apply to its field's type, when validation reaches it, at the field's key (`at items[0].list`). Fix the tag ([validation](schema.md#validation)). `KeyError` distinguishes unknown keys from invalid values in `CheckKey`, `DecodeKey` and `CanonicalKey`; `EditsError` is a batch `DecodeEdits` refuses: it wraps each refused `*KeyError`, which keeps its own category (an unknown key `ErrKey`, any other refusal `ErrValidation`, as `DecodeKey` gives it), and `Err`, the cause of a candidate that does not decode or validate (`ErrValidation`). |
 
 `Diagnose(err)` turns an error into a `Problem{Kind, Message}`, a bounded category for a metric label or a status endpoint. `Kind` is one of these:
@@ -164,13 +164,15 @@ Values the package hands back that a caller switches on, logs or exports:
 | `reload.TriggerManual`, `reload.TriggerFileChange`, `reload.TriggerPoll`, `reload.TriggerSignal`, `reload.TriggerSourceChanged` | `manual`, `file_change`, `poll`, `signal`, `source_changed`: a closed set, safe as a metric label | `reload.WithOnError`'s `trigger`, `reload.ApplyEvent.Trigger`, `Stats().LastTrigger`, the `trigger` log attribute |
 | `reload.TriggerInitial` | `initial` | `reload.ApplyEvent.Trigger` of an `ApplyInitial` applier's first call; never a reload |
 | `Problem`, `Kind*` | `Kind`: `apply`, `validation`, `file_read`, `file_parse`, `source`, `secret_provider`, `post_load`, `schema`, `key`, `option` or `unknown`; `Message`: the error's text | `Diagnose(err)`, `Stats().LastError`, `reload.ApplierStatus.LastError`, `reload.ApplyOutcome.Error` |
+| `Snapshot` | `Config`, `UnknownKeys`, `Provenance`, `Shadowed` | `LoadSnapshot`, `Loaded.Snapshot`: what one load read |
+| `reload.Snapshot` | The same four, with `Generation`, `Stats`, `Applying`, `Appliers` and `PendingRestart` | A reloader's `Snapshot()` and `reload.Result.Snapshot`: its state at one moment |
 | `reload.ApplierStatus` | `Name`, `Invocations`, `Failures`, `LastApplied`, `LastFailure`, `LastError`, `Uncertain`, `Pending` | `Snapshot().Appliers`: each applier's account |
 | `reload.ApplyOutcome` | `reload.Applier`, the `Applied` and `Deferred` keys, `Error` | `reload.Result.Applied`: what each applier did for one published config |
 | `reload.ApplierFailure` | `reload.Applier`, `Err` | `reload.ApplyError.Failures` |
 | `reload.AbandonedApplyError` | `Applied`: the appliers that applied generation 1, in order; `Err`: why `ctx` ended | `reload.New`, `reload.NewFunc` when `ctx` ends after an `ApplyInitial` applier ran: roll those back |
-| `Loaded` | `Snapshot`: what `LoadSnapshot` returns, without the provenance; `ShadowedChanges`: the inputs a reload found changed to no effect; `FileDigest(path)`: the SHA-256 of the file as the load read it | `Loader.Load` and `Loaded.Reload` |
+| `Loaded` | `Snapshot`: what `LoadSnapshot` returns, its provenance only with `WithProvenance`; `ShadowedChanges`: the inputs a reload found changed to no effect; `FileDigest(path)`: the SHA-256 of the file as the load read it | `Loader.Load` and `Loaded.Reload` |
 | `ShadowedInputsError` | `Inputs`, each a `Shadow`: `Key`, the outranked `Source`, and `By`, the source kept | A `WithShadowedInputs` handler's argument, and the load's error when the handler returns it |
-| `Origin`, `Source`, `SourceKind` | `Input`, `Transforms`, `Exact`; a source's `Kind` (`zero`, `tag_default`, `code_defaults`, `defaults`, `base_provider`, `file`, `environment`, `override_provider`, `flag`, `secrets`, `post_load`, `mixed`, `unknown`), `Name` and `Prefix` | `Snapshot.Provenance`, from `LoadSnapshot` or a reloader built `WithProvenance`; `inspect.PrintExplain` |
+| `Origin`, `Source`, `SourceKind` | `Input`, `Transforms`, `Exact`; a source's `Kind` (`zero`, `tag_default`, `code_defaults`, `defaults`, `base_provider`, `file`, `environment`, `override_provider`, `flag`, `secrets`, `post_load`, `mixed`, `unknown`), `Name` and `Prefix` | `Snapshot.Provenance`, from `LoadSnapshot` or a `Loader` with `WithProvenance`; `inspect.PrintExplain` |
 | `Key`, `Segment`, `SegmentKind` | `SegmentField`, `SegmentKey`, `SegmentIndex`, `SegmentAny` (`[*]`) | `ParseKey`; applier prefixes and `Change.Key` are spelled in this grammar |
 | `ReloadLive`, `ReloadRestart` | `live`, `restart` | `Field.Reload` and `reload` tags |
 | `reload.DefaultFileWatchDebounce` | 500ms | `reload.WithFileWatch` with zero or a negative window |
@@ -237,6 +239,7 @@ Load options:
 | `WithValidator(v)` | go-playground, keys as field names | Replace the tag validator. |
 | `WithSkipValidation()` | validation on | Skip tag validation and `Validate`. |
 | `WithLogger(l)` | `slog.Default()` | Load diagnostics and reload events. |
+| `WithProvenance()` | off | Record each value's origin on every load of a `Loader`, a reloader's included. `LoadSnapshot` records without it; `Load` and `Decode` ignore it. |
 
 Provider source options:
 
@@ -263,7 +266,6 @@ Reload options:
 | `reload.WithTagChecks()` | off | Enable class routing and require live-key coverage and a live key per applier before loading. |
 | `reload.WithOnSuccess(fn)` | none | Called after each successful reload. |
 | `reload.WithOnError(fn)` | none | Called after each failed reload. |
-| `WithProvenance()` | off | Record each value's origin on every load. This one is `config`'s. |
 | `reload.WithLogger(l)` | the load's logger | Logger for reload events. |
 
 Print options: `inspect.WithFormat` (table, JSON, YAML, Markdown, env — per printer; Markdown is supported by `inspect.PrintUsage`), `inspect.WithWriter` (default `os.Stdout`), `inspect.WithSortByName` (sorts the rows by key in `inspect.PrintRedacted`'s table and JSON, `inspect.PrintUsage` and `inspect.PrintExplain`), `inspect.WithIncludeDescriptions` (adds each field's `desc` to `inspect.PrintRedacted`'s table and JSON; `inspect.PrintUsage` and `inspect.PrintTemplate` always show it), `inspect.WithFallbackEnvPrefixes(prefixes...)` (default none: the broader prefixes of a `WithEnvPrefixes` load, read beneath the one `inspect.PrintUsage`, `inspect.PrintTemplate` and `inspect.PrintEnv` are given), `inspect.WithUsageColumn(title, value)` (default none: a column of `inspect.PrintUsage`'s table and Markdown after the variables, each cell `value(entry)`; repeated calls add columns in order).

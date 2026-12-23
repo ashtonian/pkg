@@ -1,4 +1,4 @@
-package config
+package reload
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 )
@@ -83,7 +84,7 @@ func TestApplier_PrefixesAreSpelledAsDiffSpellsKeys(t *testing.T) {
 				events = append(events, ev)
 				return ApplyResult{}, nil
 			}
-			r, err := NewReloaderFunc(t.Context(), src.load, WithReloadLogger(configtest.DiscardLogger()),
+			r, err := NewFunc(t.Context(), src.load, WithLogger(configtest.DiscardLogger()),
 				WithApplier(Applier[prefixCfg]{Name: "a", Prefixes: []string{tt.prefix}, Apply: apply}))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = r.Stop(context.Background()) })
@@ -108,12 +109,12 @@ func TestApplier_RefusesAPrefixWhoseKeyDoesNotReadBack(t *testing.T) {
 	load := (&prefixSource{}).load
 	apply := func(context.Context, ApplyEvent[prefixCfg]) (ApplyResult, error) { return ApplyResult{}, nil }
 	build := func(appliers ...Applier[prefixCfg]) error {
-		opts := []ReloadOption{WithReloadLogger(configtest.DiscardLogger())}
+		opts := []Option{WithLogger(configtest.DiscardLogger())}
 		for _, a := range appliers {
 			a.Apply = apply
 			opts = append(opts, WithApplier(a))
 		}
-		r, err := NewReloaderFunc(t.Context(), load, opts...)
+		r, err := NewFunc(t.Context(), load, opts...)
 		if err == nil {
 			require.NoError(t, r.Stop(t.Context()))
 		}
@@ -125,7 +126,7 @@ func TestApplier_RefusesAPrefixWhoseKeyDoesNotReadBack(t *testing.T) {
 		{`by_dur["soon"]`, "by_dur is keyed by time.Duration, which the entry's key does not decode into"},
 	} {
 		err := build(Applier[prefixCfg]{Name: "a", Prefixes: []string{tt.prefix}})
-		require.ErrorIs(t, err, ErrKey, tt.prefix)
+		require.ErrorIs(t, err, config.ErrKey, tt.prefix)
 		assert.Contains(t, err.Error(), tt.msg, tt.prefix)
 	}
 

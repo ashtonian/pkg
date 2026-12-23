@@ -246,7 +246,7 @@ fields, err := config.FieldsChecked[Settings]()
 
 [`config/inspect`](inspect/doc.go) is the package that prints and documents a config; it reads one and never loads it.
 
-[`config/reload`](reload/doc.go) is the reloader's package: use it in new code, since a later release removes the same API from `config`. There the names are `NewReloader`, which takes load options where `reload.New` takes a `Loader`, `NewReloaderFunc`, `ReloadOption`, `ReloadStats`, `ReloadResult`, `ReloadEvent`, `WithOnReloadSuccess`, `WithOnReloadError`, `WithSignalReload`, `WithReloadLogger`, `WithReloadTags`, `WithReloadTagChecks`, `ErrReload`, `ErrReloadInProgress`, `ErrReloaderStopped` and `ErrReloaderRunning`; the rest are spelled alike.
+[`config/reload`](reload/doc.go) is the package that keeps a config live; it runs a `Loader`, and `config` does not import it.
 
 Interfaces a config type or provider implements — `Validatable`, `Defaulter`, `ForeignTagDeclarer`, `ContextProvider`, `OriginProvider` — and the values a caller reads back are in [types you will read](docs/reference.md#types-you-will-read).
 
@@ -342,9 +342,8 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `source_validation.go`, `judge.go`, `unknown_entries.go`, `key_claims.go` | `WithInvalidEntries`' judging of entries against the final configuration, `WithUnknownEntries`' claim on the unknown keys one source set, and `WithKeysOf`'s on another type's |
 | `key.go`, `check_key.go`, `edits.go` | Key checks (`CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits`) and key edits: canonical keys, a batch resolved, rewritten and checked against itself, then set as a source |
 | `provenance.go`, `shadow.go` | Value origins, and shadowed inputs: what a higher-precedence source outranks, and which edits a reload could not apply |
-| `reloader.go`, `reload_options.go`, `reload_tags.go`, `applier.go`, `snapshot.go` | Publication, reload triggers and policy, applied-state accounting |
 | `inspect/` | Everything that prints or documents a config: values as trees, tables and environment variables with secrets redacted, where each came from, usage, starter files and the JSON Schema |
-| `reload/` | The reloader as a package of its own, calling `config`'s |
+| `reload/` | The reloader: publication, triggers and policy (`reloader.go`, `options.go`, `tags.go`), what each applier has applied (`applier.go`), and what a reload reports (`snapshot.go`, `errors.go`) |
 | `internal/configtest` | Fixtures the packages' tests share |
 
 ## Documentation

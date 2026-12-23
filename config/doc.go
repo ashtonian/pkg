@@ -6,9 +6,7 @@
 // tables, starter files and the JSON Schema all read them. [Load] merges
 // struct-tag defaults, files, environment variables and explicit overrides
 // into a *T, then resolves secrets, normalizes and validates it in one
-// pipeline; [Reloader] re-runs that pipeline on a file change, signal, poll
-// tick or application notification and publishes a new config only when it
-// passed.
+// pipeline.
 //
 // # Quick Start
 //
@@ -131,11 +129,10 @@
 // handler accepts it, say after logging a warning; [WithAllowUnknownKeys]
 // accepts every one, and [WithKeysOf] claims those another program's config
 // type reads from a file the two share.
-// [Snapshot.UnknownKeys] retains the accepted report with its published
-// config. Clean publications clear it; refused or canceled attempts leave the
-// previous report intact. Handlers, snapshots and results get detached copies.
+// [Snapshot.UnknownKeys] retains the accepted report with the config; it is
+// nil when there is nothing to report. The handler gets a copy of its own.
 // Put derivation and normalization in a post-load hook, not after Load
-// returns: the hook runs inside the load, so a Reloader applies it before
+// returns: the hook runs inside the load, so a reloader applies it before
 // deciding whether to swap.
 //
 // # Errors
@@ -143,13 +140,9 @@
 // Every error Load returns wraps one category sentinel — [ErrValidation],
 // [ErrFileRead], [ErrFileParse], [ErrSource], [ErrSecretProvider],
 // [ErrPostLoad], [ErrSchema], [ErrKey] — together with its cause, so errors.Is
-// and errors.As reach either. A reload's error wraps [ErrReload] and the
-// category beneath it; an applier that did not apply a config is [ErrApply];
-// a reloader option that cannot be honoured is [ErrOption]. A
-// [NewReloaderFunc] loader's own error reaches you as it returned it, and
-// [ErrReloadInProgress], [ErrReloaderStopped] and [ErrReloaderRunning] stand
-// alone. The package defines no error codes; map the categories to
-// your own. The errors it writes quote no value meant for a sensitive field:
+// and errors.As reach either. A reloader option that cannot be honoured is
+// [ErrOption]; the reload package adds the errors a reload has of its own. The
+// package defines no error codes; map the categories to your own. The errors it writes quote no value meant for a sensitive field:
 // a decode failure on a field that is, or could hold, a sensitive value — a
 // decode hook's failure included — names the field and type only, and a
 // [ParseError] names the source and line only. A failure on an ordinary field
@@ -157,88 +150,21 @@
 // providers, secret populator, post-load hooks and validator return pass
 // through as written.
 //
-// # Hot Reload
+// # Reloading
 //
-//	reloader, err := config.NewReloader[AppConfig](ctx,
-//	    []config.Option{config.WithFile("config.yaml"), config.WithEnvPrefix("APP")},
-//	    config.WithFileWatch(0), // 0 = DefaultFileWatchDebounce
-//	    config.WithSignalReload(syscall.SIGHUP),
-//	    config.WithApplier(config.Applier[AppConfig]{
-//	        Name:     "server",
-//	        Prefixes: []string{"timeout"},
-//	        Apply: func(ctx context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
-//	            server.SetTimeout(ev.Desired.Timeout) // ev.Changes names what it owes
-//	            return config.ApplyResult{}, nil
-//	        },
-//	    }),
-//	)
-//	if err != nil {
-//	    return err
-//	}
-//	if err := reloader.Arm(ctx); err != nil {
-//	    return err // a trigger cannot be delivered, e.g. an unwatchable directory
-//	}
-//	go func() {
-//	    if err := reloader.Run(ctx); err != nil {
-//	        logger.Error("config reloader ended", "error", err)
-//	    }
-//	}()
-//	defer func() {
-//	    if err := reloader.Stop(shutdownCtx); err != nil {
-//	        logger.Warn("config reloader did not stop in time", "error", err)
-//	    }
-//	}()
-//
-//	cfg := reloader.Config() // one atomic load
-//
-// A reload runs the whole pipeline and swaps only on success, returning a
-// [ReloadResult]: the [Snapshot] it published, the keys that changed, and
-// the edits a higher-precedence source kept from taking effect — a file's
-// key that a leftover environment variable or a typed flag also sets — each
-// also logged as a warning: a key meant to change live must be set only by
-// sources that change. A failed reload keeps the previous config and is
-// reported to [WithOnReloadError] and [Reloader.Stats]; a reload Run starts
-// also logs its outcome, and [Reloader.Reload] returns it to its caller
-// instead. [Reloader.Snapshot]
-// returns the config, its generation and the reload stats from one moment,
-// and encodes to JSON for a status endpoint. [WithApplier] registers code
-// that pushes a published config into the running process — a log level, a
-// pool's limits — by key prefix: each is called with the changes it owns,
-// measured from what it last acknowledged, offered again after a failure,
-// and what no applier applies is listed as waiting for a restart. Reloads are
-// serialized: an automatic trigger waits for
-// one in flight and then reads the sources again, while a manual
-// [Reloader.Reload] returns [ErrReloadInProgress]. For a source the reloader
-// cannot watch, call [Reloader.SourceChanged]. [NewReloaderFunc] gives a
-// caller's own loader the same lifecycle. Published configs are shared by
-// every reader and must be treated as immutable. A program that decides for
-// itself when to load again uses a [Loader], which a Reloader is built on.
-//
-// # File Watch Limits
-//
-// [WithFileWatch] detects direct writes, rename-based saves, symlink swaps of
-// the file or of any directory on its path, and directories removed,
-// recreated or replaced further up — including Kubernetes ConfigMap and
-// Secret volume updates. Paths resolve as the kernel resolves them, and a
-// periodic recheck finds what sends no event: an ancestor directory renamed
-// away and recreated, or — on macOS and BSD — a relink whose only trace is a
-// temporary name renamed over the link. It cannot detect sources that are
-// not files (environment variables, providers): use [WithPollInterval] or
-// SourceChanged. A subPath-mounted ConfigMap never updates inside the
-// container at all; mount the volume without subPath.
+// Package [github.com/ashtonian/pkg/config/reload] keeps a config live: it
+// loads it again when a file changes, on a signal, on a timer or on request,
+// and publishes the new one only when it passed the whole pipeline. It runs a
+// [Loader], which a program that decides for itself when to load again can use
+// directly.
 //
 // # Diagnostics
 //
-// [WithReloadTags] opts into declared reload classes: restart keys are withheld
-// from appliers and reported in PendingRestart, including beneath a broad
-// prefix. [WithReloadTagChecks] also verifies live-key ownership before loading.
-// Untagged schemas retain prefix routing. [RestartChanges] filters declarations
-// for an offline diff; runtime ownership can defer additional changes.
-//
 // [Diff] lists every key whose value differs between two configs, comparing
-// decoded values, with sensitive values redacted.
+// decoded values, with sensitive values redacted. [RestartChanges] keeps those
+// whose reload tag declares a restart.
 //
-// [LoadSnapshot], or a reloader [WithProvenance], records where each value
+// [LoadSnapshot], or a [Loader] with [WithProvenance], records where each value
 // came from: the default, file, environment variable, provider or flag the
 // merge kept, and the stages that changed it after decoding.
 // [Snapshot.Shadowed] lists what the merge did not keep: every input a

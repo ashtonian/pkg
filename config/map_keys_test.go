@@ -6,7 +6,6 @@ import (
 	"net/netip"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config/internal/configtest"
-	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 type mkColor string
@@ -29,24 +27,6 @@ func (l mkNamedLevel) String() string {
 	return s
 }
 
-// mkTextLevel is keyed by the text its methods write and read.
-type mkTextLevel int
-
-func (l mkTextLevel) MarshalText() ([]byte, error) {
-	text := []byte(fmt.Sprintf("lvl-%d", int(l)))
-	return text, nil
-}
-
-func (l *mkTextLevel) UnmarshalText(b []byte) error {
-	n, ok := strings.CutPrefix(string(b), "lvl-")
-	if !ok {
-		err := fmt.Errorf("level %q has no lvl- prefix", b)
-		return err
-	}
-	_, err := fmt.Sscan(n, (*int)(l))
-	return err
-}
-
 type mkServer struct {
 	Host string `koanf:"host" alias:"hostname"`
 	Port int    `koanf:"port"`
@@ -54,20 +34,20 @@ type mkServer struct {
 }
 
 type mkConfig struct {
-	ByColor map[mkColor]mkServer      `koanf:"by_color"`
-	ByLevel map[mkLevel]mkServer      `koanf:"by_level"`
-	ByName  map[string]mkServer       `koanf:"by_name"`
-	ByInt   map[int]mkServer          `koanf:"by_int"`
-	ByUint  map[uint8]string          `koanf:"by_uint"`
-	ByBool  map[bool]int              `koanf:"by_bool"`
-	ByFloat map[float64]string        `koanf:"by_float"`
-	ByDur   map[time.Duration]string  `koanf:"by_dur"`
-	BySlog  map[slog.Level]string     `koanf:"by_slog"`
-	ByText  map[mkTextLevel]mkServer  `koanf:"by_text"`
-	ByNamed map[mkNamedLevel]mkServer `koanf:"by_named"`
-	ByAddr  map[netip.Addr]string     `koanf:"by_addr"`
-	Route   netip.Prefix              `koanf:"route"`
-	Extra   any                       `koanf:"extra"`
+	ByColor map[mkColor]mkServer              `koanf:"by_color"`
+	ByLevel map[mkLevel]mkServer              `koanf:"by_level"`
+	ByName  map[string]mkServer               `koanf:"by_name"`
+	ByInt   map[int]mkServer                  `koanf:"by_int"`
+	ByUint  map[uint8]string                  `koanf:"by_uint"`
+	ByBool  map[bool]int                      `koanf:"by_bool"`
+	ByFloat map[float64]string                `koanf:"by_float"`
+	ByDur   map[time.Duration]string          `koanf:"by_dur"`
+	BySlog  map[slog.Level]string             `koanf:"by_slog"`
+	ByText  map[configtest.TextLevel]mkServer `koanf:"by_text"`
+	ByNamed map[mkNamedLevel]mkServer         `koanf:"by_named"`
+	ByAddr  map[netip.Addr]string             `koanf:"by_addr"`
+	Route   netip.Prefix                      `koanf:"route"`
+	Extra   any                               `koanf:"extra"`
 	Open    struct {
 		Rest map[string]any `koanf:",remain"`
 	} `koanf:"open"`
@@ -84,7 +64,7 @@ func TestMapKeys_SectionsKeepUnkeyedFieldsWhateverTheKey(t *testing.T) {
 		"by_color": map[mkColor]mkServer{"red": {Host: "r", Hook: "hook red"}},
 		"by_level": map[mkLevel]mkServer{3: {Host: "l", Hook: "hook level"}},
 		"by_name":  map[string]mkServer{"n": {Host: "n", Hook: "hook name"}},
-		"by_text":  map[mkTextLevel]mkServer{2: {Host: "t", Hook: "hook text"}},
+		"by_text":  map[configtest.TextLevel]mkServer{2: {Host: "t", Hook: "hook text"}},
 		"by_named": map[mkNamedLevel]mkServer{1: {Host: "i", Hook: "hook named"}},
 		"arr":      [2]mkServer{{Host: "a0", Hook: "hook a0"}},
 	})
@@ -112,7 +92,7 @@ func TestMapKeys_SectionsKeepUnkeyedFieldsWhateverTheKey(t *testing.T) {
 			ByColor: map[mkColor]mkServer{"red": {Host: "r", Hook: "hook red"}},
 			ByLevel: map[mkLevel]mkServer{3: {Host: "l", Hook: "hook level"}},
 			ByName:  map[string]mkServer{"n": {Host: "n", Hook: "hook name"}},
-			ByText:  map[mkTextLevel]mkServer{2: {Host: "t", Hook: "hook text"}},
+			ByText:  map[configtest.TextLevel]mkServer{2: {Host: "t", Hook: "hook text"}},
 			ByNamed: map[mkNamedLevel]mkServer{1: {Host: "i", Hook: "hook named"}},
 			Arr:     [2]mkServer{{Host: "a0", Hook: "hook a0"}},
 		}
@@ -227,7 +207,7 @@ func TestMapKeys_OneEntryOneKey(t *testing.T) {
 	assert.Equal(t, "o", fromFile.ByInt[8].Host, "the decoder reads 010 as octal")
 
 	written := map[string]any{`by_level["3"].hostname`: "h", `by_int["010"].host`: "o"}
-	stored, err := Load[mkConfig](t.Context(), WithOverrideEntries(readEntries(written)))
+	stored, err := Load[mkConfig](t.Context(), WithOverrideEntries(configtest.ReadEntries(written)))
 	require.NoError(t, err)
 	assert.Equal(t, fromFile.ByLevel, stored.ByLevel)
 	assert.Equal(t, fromFile.ByInt, stored.ByInt)
@@ -252,7 +232,7 @@ func TestMapKeys_SourcesNameAnEntryOneWay(t *testing.T) {
 	configtest.WriteFile(t, file, "by_int: {\"010\": {host: f, port: 1}}\n")
 	override := Source{Kind: SourceOverride, Name: "0"}
 	for range 20 {
-		snap, err := LoadSnapshot[mkConfig](t.Context(), WithFile(file), WithOverrideEntries(readEntries(map[string]any{`by_int["8"].host`: "o"})))
+		snap, err := LoadSnapshot[mkConfig](t.Context(), WithFile(file), WithOverrideEntries(configtest.ReadEntries(map[string]any{`by_int["8"].host`: "o"})))
 		require.NoError(t, err)
 		assert.Equal(t, mkServer{Host: "o", Port: 1}, snap.Config.ByInt[8])
 		assert.Equal(t, override, snap.Provenance[`by_int["8"].host`].Input)
@@ -434,8 +414,8 @@ func TestMapKeys_AnEditBeneathATypedMapItsBatchSets(t *testing.T) {
 // Diff and the Applier name and follow an entry of a map keyed by any type
 // with text by that text.
 func TestMapKeys_ChangesNameEntriesByKeyText(t *testing.T) {
-	before := &mkConfig{ByInt: map[int]mkServer{80: {Host: "a"}}, ByDur: map[time.Duration]string{time.Minute: "x"}, ByText: map[mkTextLevel]mkServer{2: {}}}
-	after := &mkConfig{ByInt: map[int]mkServer{80: {Host: "b"}}, ByDur: map[time.Duration]string{time.Minute: "y"}, ByText: map[mkTextLevel]mkServer{2: {Port: 7}}}
+	before := &mkConfig{ByInt: map[int]mkServer{80: {Host: "a"}}, ByDur: map[time.Duration]string{time.Minute: "x"}, ByText: map[configtest.TextLevel]mkServer{2: {}}}
+	after := &mkConfig{ByInt: map[int]mkServer{80: {Host: "b"}}, ByDur: map[time.Duration]string{time.Minute: "y"}, ByText: map[configtest.TextLevel]mkServer{2: {Port: 7}}}
 	changes, err := Diff(before, after)
 	require.NoError(t, err)
 	var keys []string
@@ -443,10 +423,6 @@ func TestMapKeys_ChangesNameEntriesByKeyText(t *testing.T) {
 		keys = append(keys, c.Key)
 	}
 	assert.ElementsMatch(t, []string{`by_dur["1m0s"]`, `by_int["80"].host`, `by_text["lvl-2"].port`}, keys)
-
-	cfg := reflect.ValueOf(before).Elem()
-	require.NoError(t, writeHeld(cfg, keypath.Path{}.Field("by_text").Key("lvl-02").Field("port"), heldValue{present: true, v: reflect.ValueOf(7)}))
-	assert.Equal(t, mkServer{Port: 7}, before.ByText[2])
 }
 
 type mkValidated struct {
@@ -454,10 +430,10 @@ type mkValidated struct {
 }
 
 type mkValidatedConfig struct {
-	Named map[mkNamedLevel]mkValidated `koanf:"named" validate:"dive"`
-	Text  map[mkTextLevel]mkValidated  `koanf:"text" validate:"dive"`
-	Plain map[mkLevel]mkValidated      `koanf:"plain" validate:"dive"`
-	Port  int                          `koanf:"port" default:"1" validate:"min=1"`
+	Named map[mkNamedLevel]mkValidated         `koanf:"named" validate:"dive"`
+	Text  map[configtest.TextLevel]mkValidated `koanf:"text" validate:"dive"`
+	Plain map[mkLevel]mkValidated              `koanf:"plain" validate:"dive"`
+	Port  int                                  `koanf:"port" default:"1" validate:"min=1"`
 }
 
 // A validation failure inside a map entry names the entry by its key's

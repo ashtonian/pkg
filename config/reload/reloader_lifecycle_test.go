@@ -1,4 +1,4 @@
-package config
+package reload
 
 import (
 	"context"
@@ -16,7 +16,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/clock/clocktest"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/filewatch"
 )
 
@@ -34,8 +36,10 @@ func newLogRecorder() *logRecorder {
 }
 
 func (l *logRecorder) Enabled(context.Context, slog.Level) bool { return true }
-func (l *logRecorder) WithAttrs([]slog.Attr) slog.Handler       { return l }
-func (l *logRecorder) WithGroup(string) slog.Handler            { return l }
+
+func (l *logRecorder) WithAttrs([]slog.Attr) slog.Handler { return l }
+
+func (l *logRecorder) WithGroup(string) slog.Handler { return l }
 
 func (l *logRecorder) Handle(_ context.Context, rec slog.Record) error {
 	var b strings.Builder
@@ -79,9 +83,9 @@ func (l *logRecorder) waitFor(t *testing.T, substr string) {
 
 // reloadEvents is an option that sends every successful reload's event to
 // the channel it returns.
-func reloadEvents[T any]() (ReloadOption, <-chan ReloadEvent[T]) {
-	ch := make(chan ReloadEvent[T], 64)
-	reloadOption := WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[T]) { ch <- ev })
+func reloadEvents[T any]() (Option, <-chan Event[T]) {
+	ch := make(chan Event[T], 64)
+	reloadOption := WithOnSuccess(func(_ context.Context, ev Event[T]) { ch <- ev })
 	return reloadOption, ch
 }
 
@@ -141,30 +145,30 @@ func runReloader[T any](t *testing.T, r *Reloader[T]) <-chan error {
 // changes to 9001. The watcher's reload must wait for the manual one and then
 // apply 9001, not skip and leave 9000 live.
 func TestReloader_FileChangeDuringManualReloadIsApplied(t *testing.T) {
-	path := writeYAML(t, "port: 9000\n")
+	path := configtest.WriteYAML(t, "port: 9000\n")
 
 	var holdNext atomic.Bool
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	logs := newLogRecorder()
 	clk := clocktest.New()
-	onReload, reloads := reloadEvents[portCfg]()
+	onReload, reloads := reloadEvents[configtest.PortConfig]()
 
-	r, err := NewReloader[portCfg](
-		t.Context(),
-		[]Option{WithFile(path), WithSkipValidation(), WithLogger(slog.New(logs)), WithPostLoad(func(context.Context, *portCfg) error {
+	loader := config.NewLoader[configtest.PortConfig](
+		config.WithFile(path),
+		config.WithSkipValidation(),
+		config.WithLogger(slog.New(logs)),
+		config.WithPostLoad(func(context.Context, *configtest.PortConfig) error {
 			if holdNext.CompareAndSwap(true, false) {
 				close(entered)
 				<-release
 			}
 			return nil
-		})},
-		WithFileWatch(50*time.Millisecond),
-		withClock(clk),
-		onReload,
+		}),
 	)
+	r, err := New(t.Context(), loader, WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
 	if err != nil {
-		t.Fatalf("NewReloader: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	armReloader(t, r)
 	runReloader(t, r)
@@ -199,18 +203,13 @@ func TestReloader_FileChangeDuringManualReloadIsApplied(t *testing.T) {
 // A pending debounce timer dies with Stop: Run stops it before returning, and
 // no reload runs.
 func TestReloader_StopDuringDebounceDoesNotReload(t *testing.T) {
-	path := writeYAML(t, "port: 9000\n")
+	path := configtest.WriteYAML(t, "port: 9000\n")
 	var changes atomic.Int32
 	clk := clocktest.New()
-	r, err := NewReloader[portCfg](
-		t.Context(),
-		[]Option{WithFile(path), WithSkipValidation()},
-		WithFileWatch(300*time.Millisecond),
-		withClock(clk),
-		WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[portCfg]) { changes.Add(1) }),
-	)
+	loader := config.NewLoader[configtest.PortConfig](config.WithFile(path), config.WithSkipValidation())
+	r, err := New(t.Context(), loader, WithFileWatch(300*time.Millisecond), withClock(clk), WithOnSuccess(func(_ context.Context, ev Event[configtest.PortConfig]) { changes.Add(1) }))
 	if err != nil {
-		t.Fatalf("NewReloader: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	done := make(chan error, 1)
 	armReloader(t, r)
@@ -261,19 +260,19 @@ func testStopWaitsForManualReload(t *testing.T) {
 	var hold atomic.Bool
 	var changes atomic.Int32
 
-	r, err := NewReloader[portCfg](
-		t.Context(),
-		[]Option{WithSkipValidation(), WithPostLoad(func(context.Context, *portCfg) error {
+	loader := config.NewLoader[configtest.PortConfig](
+		config.WithSkipValidation(),
+		config.WithPostLoad(func(context.Context, *configtest.PortConfig) error {
 			if hold.CompareAndSwap(true, false) {
 				close(entered)
 				<-release
 			}
 			return nil
-		})},
-		WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[portCfg]) { changes.Add(1) }),
+		}),
 	)
+	r, err := New(t.Context(), loader, WithOnSuccess(func(_ context.Context, ev Event[configtest.PortConfig]) { changes.Add(1) }))
 	if err != nil {
-		t.Fatalf("NewReloader: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 
 	hold.Store(true)
@@ -310,11 +309,11 @@ func testStopWaitsForManualReload(t *testing.T) {
 	}
 
 	_, reloadErr := r.Reload(context.Background())
-	if !errors.Is(reloadErr, ErrReloaderStopped) {
-		t.Errorf("Reload after Stop = %v, want ErrReloaderStopped", reloadErr)
+	if !errors.Is(reloadErr, ErrStopped) {
+		t.Errorf("Reload after Stop = %v, want ErrStopped", reloadErr)
 	}
-	if errors.Is(ErrReloaderStopped, ErrReload) {
-		t.Error("ErrReloaderStopped must not read as a reload failure")
+	if errors.Is(ErrStopped, ErrFailed) {
+		t.Error("ErrStopped must not read as a reload failure")
 	}
 	n = changes.Load()
 	if n != 1 {
@@ -333,9 +332,9 @@ func testStopCancelsAutomaticReload(t *testing.T) {
 	entered := make(chan struct{})
 	var failures atomic.Int32
 
-	r, err := NewReloader[portCfg](
-		t.Context(),
-		[]Option{WithSkipValidation(), WithSecretPopulator(func(ctx context.Context, _ any) error {
+	loader := config.NewLoader[configtest.PortConfig](
+		config.WithSkipValidation(),
+		config.WithSecretPopulator(func(ctx context.Context, _ any) error {
 			if arm.CompareAndSwap(true, false) {
 				close(entered)
 				<-ctx.Done() // a secret backend that only returns on cancellation
@@ -343,12 +342,11 @@ func testStopCancelsAutomaticReload(t *testing.T) {
 				return err
 			}
 			return nil
-		})},
-		WithPollInterval(20*time.Millisecond),
-		WithOnReloadError(func(string, error) { failures.Add(1) }),
+		}),
 	)
+	r, err := New(t.Context(), loader, WithPollInterval(20*time.Millisecond), WithOnError(func(string, error) { failures.Add(1) }))
 	if err != nil {
-		t.Fatalf("NewReloader: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	arm.Store(true)
 	done := make(chan error, 1)
@@ -383,20 +381,20 @@ func TestReload_AbandonedByContextIsNotAFailure(t *testing.T) {
 func testAbandonedByContextIsNotAFailure(t *testing.T) {
 	var arm atomic.Bool
 	var failures atomic.Int32
-	r, err := NewReloader[portCfg](
-		t.Context(),
-		[]Option{WithSkipValidation(), WithSecretPopulator(func(ctx context.Context, _ any) error {
+	loader := config.NewLoader[configtest.PortConfig](
+		config.WithSkipValidation(),
+		config.WithSecretPopulator(func(ctx context.Context, _ any) error {
 			if arm.Load() {
 				<-ctx.Done()
 				err := ctx.Err()
 				return err
 			}
 			return nil
-		})},
-		WithOnReloadError(func(string, error) { failures.Add(1) }),
+		}),
 	)
+	r, err := New(t.Context(), loader, WithOnError(func(string, error) { failures.Add(1) }))
 	if err != nil {
-		t.Fatalf("NewReloader: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	arm.Store(true)
 
@@ -406,8 +404,8 @@ func testAbandonedByContextIsNotAFailure(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
 	}
-	if errors.Is(err, ErrReload) {
-		t.Error("an abandoned reload must not read as ErrReload")
+	if errors.Is(err, ErrFailed) {
+		t.Error("an abandoned reload must not read as ErrFailed")
 	}
 	s := r.Stats()
 	if s.Attempts != 0 {
@@ -424,13 +422,10 @@ func TestReloader_StartAfterStopReturnsImmediately(t *testing.T) {
 }
 
 func testRunAfterStopReturnsImmediately(t *testing.T) {
-	r, err := NewReloader[portCfg](
-		t.Context(),
-		[]Option{WithSkipValidation()},
-		WithPollInterval(time.Millisecond),
-	)
+	loader := config.NewLoader[configtest.PortConfig](config.WithSkipValidation())
+	r, err := New(t.Context(), loader, WithPollInterval(time.Millisecond))
 	if err != nil {
-		t.Fatalf("NewReloader: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	err = r.Stop(context.Background())
 	if err != nil {
@@ -473,9 +468,10 @@ func TestReloader_SourceChangedWithoutWatchers(t *testing.T) {
 func testSourceChangedWithoutWatchers(t *testing.T) {
 	src := &portProvider{}
 	src.port.Store(9000)
-	r, err := NewReloader[portCfg](t.Context(), []Option{WithOverrideProvider(src, nil), WithSkipValidation()})
+	loader := config.NewLoader[configtest.PortConfig](config.WithOverrideProvider(src, nil), config.WithSkipValidation())
+	r, err := New(t.Context(), loader)
 	if err != nil {
-		t.Fatalf("NewReloader: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 
 	// A request made before Run is served once Run runs.
@@ -518,18 +514,20 @@ func testSourceChangedDuringReloadIsApplied(t *testing.T) {
 	var hold atomic.Bool
 	entered, release := make(chan struct{}), make(chan struct{})
 
-	r, err := NewReloader[portCfg](
-		t.Context(),
-		[]Option{WithOverrideProvider(src, nil), WithSkipValidation(), WithPostLoad(func(context.Context, *portCfg) error {
+	loader := config.NewLoader[configtest.PortConfig](
+		config.WithOverrideProvider(src, nil),
+		config.WithSkipValidation(),
+		config.WithPostLoad(func(context.Context, *configtest.PortConfig) error {
 			if hold.CompareAndSwap(true, false) {
 				close(entered)
 				<-release
 			}
 			return nil
-		})},
+		}),
 	)
+	r, err := New(t.Context(), loader)
 	if err != nil {
-		t.Fatalf("NewReloader: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	runReloader(t, r)
 
@@ -568,18 +566,20 @@ func testSourceChangedCoalesces(t *testing.T) {
 	src := &portProvider{}
 	var hold atomic.Bool
 	entered, release := make(chan struct{}), make(chan struct{})
-	r, err := NewReloader[portCfg](
-		t.Context(),
-		[]Option{WithOverrideProvider(src, nil), WithSkipValidation(), WithPostLoad(func(context.Context, *portCfg) error {
+	loader := config.NewLoader[configtest.PortConfig](
+		config.WithOverrideProvider(src, nil),
+		config.WithSkipValidation(),
+		config.WithPostLoad(func(context.Context, *configtest.PortConfig) error {
 			if hold.CompareAndSwap(true, false) {
 				close(entered)
 				<-release
 			}
 			return nil
-		})},
+		}),
 	)
+	r, err := New(t.Context(), loader)
 	if err != nil {
-		t.Fatalf("NewReloader: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	runReloader(t, r)
 
@@ -606,18 +606,13 @@ func testSourceChangedCoalesces(t *testing.T) {
 // the file watch itself, where no late event can end a burst early.
 func TestReloader_BusyDirectoryCannotStarveAFileChange(t *testing.T) {
 	const debounce = 50 * time.Millisecond
-	path := writeYAML(t, "port: 9000\n")
+	path := configtest.WriteYAML(t, "port: 9000\n")
 	clk := clocktest.New()
-	onReload, reloads := reloadEvents[portCfg]()
-	r, err := NewReloader[portCfg](
-		t.Context(),
-		[]Option{WithFile(path), WithSkipValidation()},
-		WithFileWatch(debounce),
-		withClock(clk),
-		onReload,
-	)
+	onReload, reloads := reloadEvents[configtest.PortConfig]()
+	loader := config.NewLoader[configtest.PortConfig](config.WithFile(path), config.WithSkipValidation())
+	r, err := New(t.Context(), loader, WithFileWatch(debounce), withClock(clk), onReload)
 	if err != nil {
-		t.Fatalf("NewReloader: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	armReloader(t, r)
 	runReloader(t, r)

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -286,36 +285,6 @@ func TestEnvPrefixes_Provenance(t *testing.T) {
 	assert.Equal(t, env("APP_DB_PORT", "APP"), snap.Provenance["db.port"])
 	assert.Equal(t, env("PORT", ""), snap.Provenance["port"])
 	assert.Equal(t, env("APP_WORKER_LABELS_TEAM", "APP_WORKER"), snap.Provenance[`labels["team"]`])
-}
-
-// A reloader reads every prefix again on each reload.
-func TestEnvPrefixes_Reload(t *testing.T) {
-	var mu sync.Mutex
-	vars := []string{"APP_DB_HOST=shared"}
-	r, err := config.NewReloader[layeredCfg](t.Context(), []config.Option{
-		config.WithEnvPrefixes("APP_WORKER", "APP"),
-		config.WithEnviron(func() []string {
-			mu.Lock()
-			defer mu.Unlock()
-			return vars
-		}),
-	})
-	require.NoError(t, err)
-	assert.Equal(t, "shared", r.Config().DB.Host)
-
-	mu.Lock()
-	vars = []string{"APP_DB_HOST=shared", "APP_WORKER_DB_HOST=worker"}
-	mu.Unlock()
-	_, err = r.Reload(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, "worker", r.Config().DB.Host)
-
-	mu.Lock()
-	vars = []string{"APP_DB_HOST=moved"}
-	mu.Unlock()
-	_, err = r.Reload(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, "moved", r.Config().DB.Host, "a narrower variable removed falls back to the shared one")
 }
 
 // Every diagnostic names a key's variables in the order a load reads them.

@@ -20,9 +20,8 @@ import (
 //	settings, err := config.NewMapProvider(func(ctx context.Context) (map[string]any, error) {
 //	    return loadSettings(ctx, db) // e.g. SELECT key, value FROM settings
 //	}, ".")
-//	reloader, err := config.NewReloader[AppConfig](ctx,
-//	    []config.Option{config.WithBaseProvider(settings, nil)},
-//	    config.WithPollInterval(30*time.Second))
+//	loader := config.NewLoader[AppConfig](config.WithBaseProvider(settings, nil))
+//	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(30*time.Second))
 //
 // read is called with the load's context, so a slow store stops when the
 // load is cancelled; a nil map is an empty source, and an error fails the
@@ -32,8 +31,8 @@ import (
 // that is a prefix of another (db and db.host), is an error, since it would
 // set a value and a section at once. With delimiter "" the map is already
 // nested. Any other delimiter is an error. It is a source, not a watch: call
-// [Reloader.SourceChanged] when the store says it changed, or use
-// [WithPollInterval].
+// the reloader's SourceChanged when the store says it changed, or use
+// reload.WithPollInterval.
 func NewMapProvider(read func(ctx context.Context) (map[string]any, error), delimiter string) (ContextProvider, error) {
 	if read == nil {
 		err := errors.New("config: NewMapProvider needs a read function")

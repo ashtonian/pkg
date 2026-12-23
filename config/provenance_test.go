@@ -3,7 +3,6 @@ package config
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -39,7 +38,6 @@ func TestProvenance_AllLayersAndEqualAssignments(t *testing.T) {
 		WithSkipValidation(),
 	)
 	require.NoError(t, err)
-	assert.Equal(t, uint64(0), snap.Generation)
 	p := snap.Provenance
 	assert.Equal(t, origin(SourceTag, ""), p["name"])
 	assert.Equal(t, origin(SourceDefaults, ""), p["zone"])
@@ -171,38 +169,6 @@ func TestProvenance_Transforms(t *testing.T) {
 	assert.Equal(t, origin(SourceZero, ""), p["region"])
 }
 
-// A reloader WithProvenance publishes the origins of each config with it,
-// and a refused reload keeps the previous ones.
-func TestProvenance_Reloader(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "config.yaml")
-	configtest.WriteFile(t, file, "region: eu\n")
-	r, err := NewReloader[configtest.ProvenanceConfig](t.Context(), []Option{WithFile(file), WithSkipValidation()}, WithProvenance())
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = r.Stop(t.Context()) })
-	assert.Equal(t, origin(SourceFile, file), r.Snapshot().Provenance["region"])
-
-	configtest.WriteFile(t, file, "replicas: 2\n")
-	_, err = r.Reload(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, origin(SourceZero, ""), r.Snapshot().Provenance["region"])
-	assert.Equal(t, origin(SourceFile, file), r.Snapshot().Provenance["replicas"])
-
-	configtest.WriteFile(t, file, "replicas: [\n")
-	_, err = r.Reload(t.Context())
-	require.ErrorIs(t, err, ErrReload)
-	assert.Equal(t, origin(SourceFile, file), r.Snapshot().Provenance["replicas"])
-
-	_, err = NewReloaderFunc(t.Context(), func(context.Context) (*configtest.ProvenanceConfig, error) {
-		cfg := &configtest.ProvenanceConfig{}
-		return cfg, nil
-	}, WithProvenance())
-	require.Error(t, err)
-
-	plain, err := NewReloader[configtest.ProvenanceConfig](t.Context(), []Option{WithFile(file + ".absent"), WithSkipValidation()})
-	require.NoError(t, err)
-	assert.Nil(t, plain.Snapshot().Provenance, "recorded only on request")
-}
-
 // A map keyed by anything but strings merges as koanf merges it — by its
 // keys' text, entry by entry — and is attributed the same way.
 func TestProvenance_NormalizedMaps(t *testing.T) {
@@ -315,12 +281,4 @@ func TestProvenance_AnnotationsAreChecked(t *testing.T) {
 	require.ErrorIs(t, err, ErrSource)
 	assert.Contains(t, err.Error(), "different sources")
 	require.NoError(t, load(extra, map[string]Source{"extra.a": {Kind: SourceFlag, Name: "--a"}, `extra["a"]`: {Kind: SourceFlag, Name: "--a"}}))
-}
-
-func writeBenchFile(b *testing.B, path, data string) {
-	b.Helper()
-	err := os.WriteFile(path, []byte(data), 0o644)
-	if err != nil {
-		b.Fatal(err)
-	}
 }

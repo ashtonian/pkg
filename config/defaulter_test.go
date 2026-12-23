@@ -203,23 +203,6 @@ func TestSetDefaults_KeyChecks(t *testing.T) {
 	assert.Equal(t, codeRoute{Timeout: 2 * time.Second, Retries: 3, Mode: "code"}, cfg.Routes["x"])
 }
 
-// A reload keeps the code defaults; they are beneath every source, so a
-// file that sets one shadows nothing.
-func TestSetDefaults_Reload(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "config.yaml")
-	configtest.WriteFile(t, file, "queue:\n  channel: from-file\n")
-	r, err := config.NewReloader[workerConfig](t.Context(), []config.Option{config.WithFile(file)})
-	require.NoError(t, err)
-	assert.Empty(t, r.Snapshot().Shadowed)
-	configtest.WriteFile(t, file, "queue:\n  topic: edited\n")
-	res, err := r.Reload(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, "worker", r.Config().Queue.Channel, "the file's key gone, the code default returns")
-	assert.Equal(t, "edited", r.Config().Queue.Topic)
-	assert.Empty(t, res.Shadowed)
-	assert.Equal(t, []string{"queue.channel", "queue.topic"}, changedKeys(res.Changes))
-}
-
 // A tag that only a load's decode hook can decode still reaches
 // SetDefaults: the code defaults decode the tags with the load's hooks.
 type hookedLevel int

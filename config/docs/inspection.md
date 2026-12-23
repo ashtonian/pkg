@@ -220,7 +220,7 @@ Lists compare by index and maps by key; a section that appears, disappears or tu
 
 ## Where a value came from
 
-`LoadSnapshot` loads like `Load` and records each key's origin; a reloader built `WithProvenance()` records it on every load. `inspect.PrintExplain` prints it:
+`LoadSnapshot` loads like `Load` and records each key's origin; a `Loader` with `WithProvenance()`, and so a reloader built on one, records it on every load. `inspect.PrintExplain` prints it:
 
 ```txt
 KEY          VALUE       SOURCE

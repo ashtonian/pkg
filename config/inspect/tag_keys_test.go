@@ -10,6 +10,7 @@ import (
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 type ambiguousSensitivity struct {
@@ -109,8 +110,9 @@ func TestDeclarationPolicy_GeneratorsAgreeWithLoad(t *testing.T) {
 			_, err := config.DecodeEdits[misspeltDefault](t.Context(), nil, map[string]any{"port": 1})
 			return err
 		},
-		"NewReloader": func() error {
-			_, err := config.NewReloader[misspeltDefault](t.Context(), []config.Option{config.WithSkipValidation()})
+		"reload.New": func() error {
+			loader := config.NewLoader[misspeltDefault](config.WithSkipValidation())
+			_, err := reload.New(t.Context(), loader)
 			return err
 		},
 	} {

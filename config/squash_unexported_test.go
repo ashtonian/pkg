@@ -7,7 +7,6 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
-	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -108,38 +107,6 @@ func TestUnexportedSquash_IsPromoted(t *testing.T) {
 	var explain bytes.Buffer
 	require.NoError(t, inspect.PrintExplain(snap.Config, snap.Provenance, inspect.WithWriter(&explain)))
 	assert.Contains(t, explain.String(), "environment APP_ORDER")
-}
-
-// A reloader publishes and applies changes to the promoted keys.
-func TestUnexportedSquash_Reloads(t *testing.T) {
-	var mu sync.Mutex
-	settings := map[string]any{"order": 1}
-	src, err := config.NewMapProvider(func(context.Context) (map[string]any, error) {
-		mu.Lock()
-		defer mu.Unlock()
-		entries := maps.Clone(settings)
-		return entries, nil
-	}, "")
-	require.NoError(t, err)
-	var applied []int
-	r, err := config.NewReloader[withShared](t.Context(), []config.Option{config.WithBaseProvider(src, nil), config.WithSkipValidation()},
-		config.WithApplier(config.Applier[withShared]{Name: "order", Prefixes: []string{"order"},
-			Apply: func(_ context.Context, ev config.ApplyEvent[withShared]) (config.ApplyResult, error) {
-				applied = append(applied, ev.Desired.Order)
-				return config.ApplyResult{}, nil
-			}}))
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, r.Stop(context.Background())) })
-
-	mu.Lock()
-	settings = map[string]any{"order": 2}
-	mu.Unlock()
-	res, err := r.Reload(t.Context())
-	require.NoError(t, err)
-	assert.Equal(t, 2, r.Config().Order)
-	require.Len(t, res.Changes, 1)
-	assert.Equal(t, "order", res.Changes[0].Key)
-	assert.Equal(t, []int{2}, applied)
 }
 
 // An embedded pointer to an unexported struct cannot be allocated, so it is

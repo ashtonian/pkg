@@ -1,4 +1,4 @@
-package config
+package reload
 
 import (
 	"context"
@@ -10,6 +10,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // A reload whose context ends — before it starts, or inside a post-load hook
@@ -26,16 +29,17 @@ func TestReload_CancelledContextPublishesNothing(t *testing.T) {
 	write("9000")
 	var cancelInHook context.CancelFunc
 	callbacks := 0
-	r, err := NewReloader[reloaderCfg](
-		t.Context(),
-		[]Option{WithFile(file), WithSkipValidation(), WithPostLoad(func(context.Context, *reloaderCfg) error {
+	loader := config.NewLoader[configtest.ListenConfig](
+		config.WithFile(file),
+		config.WithSkipValidation(),
+		config.WithPostLoad(func(context.Context, *configtest.ListenConfig) error {
 			if cancelInHook != nil {
 				cancelInHook()
 			}
 			return nil
-		})},
-		WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[reloaderCfg]) { callbacks++ }),
+		}),
 	)
+	r, err := New(t.Context(), loader, WithOnSuccess(func(_ context.Context, ev Event[configtest.ListenConfig]) { callbacks++ }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,8 +49,8 @@ func TestReload_CancelledContextPublishesNothing(t *testing.T) {
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, err = r.Reload(cancelled)
-	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrReload) {
-		t.Fatalf("Reload with a cancelled context = %v, want context.Canceled and not ErrReload", err)
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrFailed) {
+		t.Fatalf("Reload with a cancelled context = %v, want context.Canceled and not ErrFailed", err)
 	}
 
 	hookCtx, cancel := context.WithCancel(context.Background())
@@ -76,31 +80,16 @@ type cancelCfg struct {
 	Port int `koanf:"port"`
 }
 
-// cancelDefaultedCfg records in the config it loads that its Defaulter ran.
-type cancelDefaultedCfg struct {
-	Port      int  `koanf:"port"`
-	Defaulted bool `koanf:"defaulted"`
-}
-
-func (c *cancelDefaultedCfg) SetDefaults() { c.Defaulted = true }
-
-// cancelUncalledDefaulterCfg has a Defaulter a load must not call.
-type cancelUncalledDefaulterCfg struct {
-	Port int `koanf:"port"`
-}
-
-func (c *cancelUncalledDefaulterCfg) SetDefaults() { panic("SetDefaults ran on an ended context") }
-
 type countingValidator struct{ calls *int }
 
 func (v countingValidator) Struct(any) error { *v.calls++; return nil }
 
 // stagedOptions builds a load that touches every caller-supplied stage,
 // counting each call, and runs midway when the base provider reads.
-func stagedOptions[T any](t *testing.T, n *stageCounts, midway func()) []Option {
+func stagedOptions[T any](t *testing.T, n *stageCounts, midway func()) []config.Option {
 	t.Helper()
-	provider := func(count *int, data map[string]any, then func()) ContextProvider {
-		p, err := NewMapProvider(func(context.Context) (map[string]any, error) {
+	provider := func(count *int, data map[string]any, then func()) config.ContextProvider {
+		p, err := config.NewMapProvider(func(context.Context) (map[string]any, error) {
 			*count++
 			if then != nil {
 				then()
@@ -110,129 +99,24 @@ func stagedOptions[T any](t *testing.T, n *stageCounts, midway func()) []Option 
 		require.NoError(t, err)
 		return p
 	}
-	opts := []Option{
-		WithBaseProvider(provider(&n.base, map[string]any{"port": 1}, midway), nil),
-		WithEnvPrefix("APP"),
-		WithEnviron(func() []string {
+	opts := []config.Option{
+		config.WithBaseProvider(provider(&n.base, map[string]any{"port": 1}, midway), nil),
+		config.WithEnvPrefix("APP"),
+		config.WithEnviron(func() []string {
 			n.environ++
 			environ := []string{"APP_PORT=2"}
 			return environ
 		}),
-		WithOverrideProvider(provider(&n.override, map[string]any{"port": 3}, nil), nil),
-		WithDecodeHook(func(from, to reflect.Type, data any) (any, error) { n.decodeHook++; return data, nil }),
-		WithSecretPopulator(func(context.Context, any) error { n.secrets++; return nil }),
-		WithPostLoad(func(context.Context, *T) error { n.postLoad++; return nil }),
-		WithValidator(countingValidator{&n.validator}),
+		config.WithOverrideProvider(provider(&n.override, map[string]any{"port": 3}, nil), nil),
+		config.WithDecodeHook(func(from, to reflect.Type, data any) (any, error) { n.decodeHook++; return data, nil }),
+		config.WithSecretPopulator(func(context.Context, any) error { n.secrets++; return nil }),
+		config.WithPostLoad(func(context.Context, *T) error { n.postLoad++; return nil }),
+		config.WithValidator(countingValidator{&n.validator}),
 	}
 	return opts
 }
 
 var errShutdown = errors.New("shutting down")
-
-// A load whose context has ended runs nothing of the caller's and reports
-// the cancellation with its cause; one that ends while a source is read
-// runs no later stage. A live context runs every stage.
-func TestLoad_EndedContextRunsNoFurtherStage(t *testing.T) {
-	ended, cancel := context.WithCancelCause(context.Background())
-	cancel(errShutdown)
-
-	var n stageCounts
-	var err error
-	require.NotPanics(t, func() {
-		_, err = Load[cancelUncalledDefaulterCfg](ended, stagedOptions[cancelUncalledDefaulterCfg](t, &n, nil)...)
-	}, "the Defaulter is not called")
-	require.ErrorIs(t, err, context.Canceled)
-	require.ErrorIs(t, err, errShutdown)
-	assert.Equal(t, stageCounts{}, n)
-
-	_, err = Decode[cancelCfg](ended, map[string]any{"port": 1}, stagedOptions[cancelCfg](t, &n, nil)...)
-	require.ErrorIs(t, err, errShutdown)
-	assert.Equal(t, stageCounts{}, n)
-	_, err = LoadSnapshot[cancelCfg](ended, stagedOptions[cancelCfg](t, &n, nil)...)
-	require.ErrorIs(t, err, errShutdown)
-	assert.Equal(t, stageCounts{}, n)
-
-	midway, cancel := context.WithCancelCause(context.Background())
-	_, err = Load[cancelCfg](midway, stagedOptions[cancelCfg](t, &n, func() { cancel(errShutdown) })...)
-	require.ErrorIs(t, err, errShutdown)
-	assert.Equal(t, stageCounts{base: 1}, n, "the provider already running finishes; nothing after it starts")
-
-	n = stageCounts{}
-	got, err := Load[cancelDefaultedCfg](t.Context(), stagedOptions[cancelDefaultedCfg](t, &n, nil)...)
-	require.NoError(t, err)
-	assert.Equal(t, 3, got.Port)
-	assert.True(t, got.Defaulted, "the Defaulter ran")
-	assert.Equal(t, 1, n.base)
-	assert.Equal(t, 1, n.environ)
-	assert.Equal(t, 1, n.override)
-	assert.Positive(t, n.decodeHook)
-	assert.Equal(t, 1, n.secrets)
-	assert.Equal(t, 1, n.postLoad)
-	assert.Equal(t, 1, n.validator)
-}
-
-// cancellingParser parses every file to port 1, counting the files, and
-// ends the load's context on the first.
-type cancellingParser struct {
-	calls  *int
-	cancel func()
-}
-
-func (p cancellingParser) Unmarshal([]byte) (map[string]any, error) {
-	*p.calls++
-	p.cancel()
-	data := map[string]any{"port": 1}
-	return data, nil
-}
-
-func (p cancellingParser) Marshal(map[string]any) ([]byte, error) { return nil, nil }
-
-// A load whose context ends while one config file parses parses no other:
-// a parser is the caller's code.
-func TestLoad_EndedContextParsesNoFurtherFile(t *testing.T) {
-	dir := t.TempDir()
-	var files []string
-	for _, name := range []string{"a.cfg", "b.cfg"} {
-		f := filepath.Join(dir, name)
-		require.NoError(t, os.WriteFile(f, []byte("port"), 0o600))
-		files = append(files, f)
-	}
-	ctx, cancel := context.WithCancelCause(context.Background())
-	calls := 0
-	parser := cancellingParser{calls: &calls, cancel: func() { cancel(errShutdown) }}
-	_, err := Load[cancelCfg](ctx, WithFileParser(".cfg", parser), WithFiles(files...), WithSkipValidation())
-	require.ErrorIs(t, err, errShutdown)
-	assert.Equal(t, 1, calls)
-}
-
-// A load whose context ends while a decode hook runs calls no variable
-// filter, which is the caller's code too.
-func TestLoad_EndedContextCallsNoVariableFilter(t *testing.T) {
-	filtered := 0
-	opts := func(hook func()) []Option {
-		options := []Option{
-			WithEnvPrefix("APP"),
-			WithEnviron(func() []string {
-				environ := []string{"APP_PORT=2", "APP_UNCLAIMED=1"}
-				return environ
-			}),
-			WithDecodeHook(func(_, _ reflect.Type, data any) (any, error) { hook(); return data, nil }),
-			WithVariableFilter(func(string) bool { filtered++; return true }),
-			WithSkipValidation(),
-		}
-		return options
-	}
-	got, err := Load[cancelCfg](t.Context(), opts(func() {})...)
-	require.NoError(t, err)
-	assert.Equal(t, 2, got.Port)
-	require.Equal(t, 1, filtered, "a live load asks the filter about the unmatched variable")
-
-	filtered = 0
-	ctx, cancel := context.WithCancelCause(context.Background())
-	_, err = Load[cancelCfg](ctx, opts(func() { cancel(errShutdown) })...)
-	require.ErrorIs(t, err, errShutdown)
-	assert.Zero(t, filtered)
-}
 
 // A reloader whose construction context has ended, or ends while the first
 // config loads, is not built: its loader does not run, or what it returns
@@ -248,31 +132,32 @@ func TestNewReloader_EndedContextPublishesNothing(t *testing.T) {
 	cancel(errShutdown)
 
 	loads := 0
-	loader := func(context.Context) (*cancelCfg, error) {
+	load := func(context.Context) (*cancelCfg, error) {
 		loads++
 		cfg := &cancelCfg{Port: 1}
 		return cfg, nil
 	}
-	r, err := NewReloaderFunc(ended, loader, applier)
+	r, err := NewFunc(ended, load, applier)
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorIs(t, err, errShutdown)
 	assert.Nil(t, r)
 	assert.Zero(t, loads)
 
 	var n stageCounts
-	built, err := NewReloader[cancelCfg](ended, stagedOptions[cancelCfg](t, &n, nil), applier)
+	loader := config.NewLoader[cancelCfg](stagedOptions[cancelCfg](t, &n, nil)...)
+	built, err := New(ended, loader, applier)
 	require.ErrorIs(t, err, errShutdown)
 	assert.Nil(t, built)
 	assert.Equal(t, stageCounts{}, n)
 
 	midway, cancel := context.WithCancelCause(context.Background())
-	r, err = NewReloaderFunc(midway, func(context.Context) (*cancelCfg, error) {
+	r, err = NewFunc(midway, func(context.Context) (*cancelCfg, error) {
 		cancel(errShutdown)
 		cfg := &cancelCfg{Port: 1}
 		return cfg, nil
 	}, applier)
 	require.ErrorIs(t, err, errShutdown)
-	require.NotErrorIs(t, err, ErrReload)
+	require.NotErrorIs(t, err, ErrFailed)
 	assert.Nil(t, r)
 	assert.Zero(t, applied, "a candidate loaded as the context ended is not applied")
 
@@ -282,7 +167,7 @@ func TestNewReloader_EndedContextPublishesNothing(t *testing.T) {
 			cancel(errShutdown)
 			return ApplyResult{}, nil
 		}})
-	r, err = NewReloaderFunc(midway, loader, stopping)
+	r, err = NewFunc(midway, load, stopping)
 	require.ErrorIs(t, err, errShutdown)
 	assert.Nil(t, r, "applied as the context ended, still not published")
 	var abandoned *AbandonedApplyError
@@ -296,7 +181,7 @@ func TestNewReloader_EndedContextPublishesNothing(t *testing.T) {
 	}
 	midway, cancel = context.WithCancelCause(context.Background())
 	later := 0
-	r2, err := NewReloaderFunc(midway, func(context.Context) (*twoKeys, error) {
+	r2, err := NewFunc(midway, func(context.Context) (*twoKeys, error) {
 		cfg := &twoKeys{Port: 1, Host: "h"}
 		return cfg, nil
 	},
@@ -316,7 +201,7 @@ func TestNewReloader_EndedContextPublishesNothing(t *testing.T) {
 	require.ErrorAs(t, err, &abandoned)
 	assert.Equal(t, []string{"ports"}, abandoned.Applied)
 
-	r, err = NewReloaderFunc(t.Context(), loader, applier)
+	r, err = NewFunc(t.Context(), load, applier)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
 	assert.Equal(t, uint64(1), r.Snapshot().Generation)
@@ -338,7 +223,7 @@ func TestNewReloader_ApplierFailingAsTheContextEndsIsAbandoned(t *testing.T) {
 		cfg := &keys{Port: 1, Host: "h"}
 		return cfg, nil
 	}
-	applier := func(name, prefix string, apply func() error) ReloadOption {
+	applier := func(name, prefix string, apply func() error) Option {
 		applier := WithApplier(Applier[keys]{Name: name, Prefixes: []string{prefix}, ApplyInitial: true,
 			Apply: func(context.Context, ApplyEvent[keys]) (ApplyResult, error) {
 				err := apply()
@@ -350,10 +235,10 @@ func TestNewReloader_ApplierFailingAsTheContextEndsIsAbandoned(t *testing.T) {
 		name    string
 		applied string
 		failed  string
-		build   func(cancel context.CancelCauseFunc) []ReloadOption
+		build   func(cancel context.CancelCauseFunc) []Option
 	}{
-		{"the last fails as it ends the context", "ports", "hosts", func(cancel context.CancelCauseFunc) []ReloadOption {
-			opts := []ReloadOption{
+		{"the last fails as it ends the context", "ports", "hosts", func(cancel context.CancelCauseFunc) []Option {
+			opts := []Option{
 				applier("ports", "port", func() error { return nil }),
 				applier("hosts", "host", func() error {
 					cancel(errShutdown)
@@ -363,8 +248,8 @@ func TestNewReloader_ApplierFailingAsTheContextEndsIsAbandoned(t *testing.T) {
 			}
 			return opts
 		}},
-		{"an earlier one failed, the last ends the context", "hosts", "ports", func(cancel context.CancelCauseFunc) []ReloadOption {
-			opts := []ReloadOption{
+		{"an earlier one failed, the last ends the context", "hosts", "ports", func(cancel context.CancelCauseFunc) []Option {
+			opts := []Option{
 				applier("ports", "port", func() error {
 					err := errors.New("port sink closed")
 					return err
@@ -377,11 +262,11 @@ func TestNewReloader_ApplierFailingAsTheContextEndsIsAbandoned(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancelCause(context.Background())
 			defer cancel(nil)
-			r, err := NewReloaderFunc(ctx, loader, tc.build(cancel)...)
+			r, err := NewFunc(ctx, loader, tc.build(cancel)...)
 			assert.Nil(t, r)
 			require.ErrorIs(t, err, context.Canceled)
 			require.ErrorIs(t, err, errShutdown)
-			require.NotErrorIs(t, err, ErrReload)
+			require.NotErrorIs(t, err, ErrFailed)
 			var abandoned *AbandonedApplyError
 			require.ErrorAs(t, err, &abandoned)
 			assert.Equal(t, []string{tc.applied}, abandoned.Applied)

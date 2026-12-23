@@ -1,6 +1,4 @@
-//go:build unix
-
-package config
+package reload
 
 import (
 	"errors"
@@ -10,6 +8,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // A config directory the process may open files in but not list — mode 0311 —
@@ -36,14 +37,10 @@ func TestArm_UnwatchableDirectoryFails(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) }) // runs before TempDir's removal
 
-	r, err := NewReloader[reloaderCfg](
-		t.Context(),
-		[]Option{WithFile(file), WithSkipValidation()},
-		WithFileWatch(0),
-		WithSignalReload(syscall.SIGWINCH),
-	)
+	loader := config.NewLoader[configtest.ListenConfig](config.WithFile(file), config.WithSkipValidation())
+	r, err := New(t.Context(), loader, WithFileWatch(0), WithSignal(syscall.SIGWINCH))
 	if err != nil {
-		t.Fatalf("NewReloader: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	got := r.Config().Host
 	if got != "loaded" {
@@ -72,18 +69,19 @@ func TestArm_UnwatchableDirectoryFails(t *testing.T) {
 func TestArm_SignalAndPollTriggersArmWithoutAFileWatch(t *testing.T) {
 	for _, tc := range []struct {
 		name string
-		opts []ReloadOption
+		opts []Option
 	}{
-		{"signal and poll", []ReloadOption{
-			WithSignalReload(syscall.SIGWINCH),
+		{"signal and poll", []Option{
+			WithSignal(syscall.SIGWINCH),
 			WithPollInterval(time.Hour),
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			onReload, reloads := reloadEvents[reloaderCfg]()
-			r, err := NewReloader[reloaderCfg](t.Context(), []Option{WithSkipValidation()}, append(tc.opts, onReload)...)
+			onReload, reloads := reloadEvents[configtest.ListenConfig]()
+			loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+			r, err := New(t.Context(), loader, append(tc.opts, onReload)...)
 			if err != nil {
-				t.Fatalf("NewReloader: %v", err)
+				t.Fatalf("New: %v", err)
 			}
 			armReloader(t, r)
 			err = syscall.Kill(os.Getpid(), syscall.SIGWINCH)

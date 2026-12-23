@@ -1,4 +1,4 @@
-package config_test
+package reload
 
 import (
 	"bytes"
@@ -25,23 +25,24 @@ func TestTags_ReloadDiffAndApplier(t *testing.T) {
 	var value = "c;d"
 	var applied []string
 	fail := true
-	r, err := config.NewReloader[cfg](t.Context(), []config.Option{config.WithEnvPrefix("APP"), config.WithEnviron(func() []string {
+	loader := config.NewLoader[cfg](config.WithEnvPrefix("APP"), config.WithEnviron(func() []string {
 		values := []string{"HOSTS=" + value}
 		return values
-	})}, config.WithProvenance(), config.WithApplier(config.Applier[cfg]{Name: "hosts", Prefixes: []string{"hosts"}, Apply: func(_ context.Context, ev config.ApplyEvent[cfg]) (config.ApplyResult, error) {
+	}), config.WithProvenance())
+	r, err := New(t.Context(), loader, WithApplier(Applier[cfg]{Name: "hosts", Prefixes: []string{"hosts"}, Apply: func(_ context.Context, ev ApplyEvent[cfg]) (ApplyResult, error) {
 		if fail {
 			fail = false
 			err := errors.New("retry")
-			return config.ApplyResult{}, err
+			return ApplyResult{}, err
 		}
 		applied = append([]string(nil), ev.Desired.Hosts...)
-		return config.ApplyResult{}, nil
+		return ApplyResult{}, nil
 	}}))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, r.Stop(context.Background())) })
 	value = "e;f"
 	result, err := r.Reload(t.Context())
-	require.ErrorIs(t, err, config.ErrApply)
+	require.ErrorIs(t, err, ErrApply)
 	assert.Equal(t, []string{"e", "f"}, result.Snapshot.Config.Hosts)
 	_, err = r.Reload(t.Context())
 	require.NoError(t, err)

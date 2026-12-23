@@ -8,6 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/validate"
 )
 
@@ -96,7 +97,7 @@ func (v cancelingLater) Struct(cfg any) error {
 // fails as abandoned, as at every other stage, the cause still reachable.
 func TestLoad_EndedInsideAStageFailsAsAbandoned(t *testing.T) {
 	entries := func(data map[string]any, opts ...SourceOption) Option {
-		entries := WithBaseEntries(readEntries(data), opts...)
+		entries := WithBaseEntries(configtest.ReadEntries(data), opts...)
 		return entries
 	}
 	tests := []struct {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/inspect"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 // selfPointer points at itself; loopA and loopB point at each other. Neither
@@ -50,8 +51,9 @@ func TestPointerCycle_WalksEnd(t *testing.T) {
 			err := config.CheckKey[selfPointerCfg](ctx, "name", "y")
 			return err
 		}},
-		{"NewReloader", func(ctx context.Context) error {
-			r, err := config.NewReloader[selfPointerCfg](ctx, nil)
+		{"reload.New", func(ctx context.Context) error {
+			loader := config.NewLoader[selfPointerCfg]()
+			r, err := reload.New(ctx, loader)
 			if r != nil {
 				require.NoError(t, r.Stop(ctx))
 			}

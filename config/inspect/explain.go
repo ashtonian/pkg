@@ -31,14 +31,14 @@ type explainRow struct {
 // [PrintRedacted] shows it — sensitive values redacted — the input source the
 // merge kept, and the stages that changed it after decoding. provenance is the
 // Provenance of the snapshot that holds cfg, which [config.LoadSnapshot] and a
-// reloader with [config.WithProvenance] record; nil is an error.
+// [config.Loader] with [config.WithProvenance] record; nil is an error.
 //
 // [WithFormat] selects FormatTable (the default) or FormatJSON (an array of
 // rows); keys come in declaration order, or by name with [WithSortByName].
 // It returns the first write error, or an error for any other format.
 func PrintExplain[T any](cfg *T, provenance map[string]config.Origin, opts ...PrintOption) error {
 	if provenance == nil {
-		err := errors.New("config: the snapshot has no provenance; load it with LoadSnapshot or a reloader WithProvenance")
+		err := errors.New("config: the snapshot has no provenance; load it with LoadSnapshot or a Loader with WithProvenance")
 		return err
 	}
 	po := defaultPrintOptions()

@@ -21,7 +21,7 @@
 // without decoding default or example tags.
 //
 // [PrintExplain] prints where each value came from, values redacted, from the
-// provenance [config.LoadSnapshot] or a reloader [config.WithProvenance]
+// provenance [config.LoadSnapshot] or a loader with [config.WithProvenance]
 // records.
 //
 // [Tree] exports raw resolved values, including secrets, and [TreeFunc] lets

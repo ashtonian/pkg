@@ -80,7 +80,7 @@ func TestDecodeEdits_JudgesTheBatchTogetherOverItsBaseline(t *testing.T) {
 // refused key's category: ErrKey for an unknown key, ErrValidation for any
 // other refusal.
 func TestDecodeEdits_RefusesKeysThatCannotAllApply(t *testing.T) {
-	baseline := &editConfig{Primary: editServer{"p", 5}, Pool: []editServer{{"x", 1}}}
+	baseline := &configtest.EditConfig{Primary: configtest.EditServer{Host: "p", Port: 5}, Pool: []configtest.EditServer{{Host: "x", Port: 1}}}
 	for _, tc := range []struct {
 		name    string
 		edits   map[string]any
@@ -128,13 +128,13 @@ func TestDecodeEdits_RefusesKeysThatCannotAllApply(t *testing.T) {
 			}
 		})
 	}
-	assert.Equal(t, &editConfig{Primary: editServer{"p", 5}, Pool: []editServer{{"x", 1}}}, baseline)
+	assert.Equal(t, &configtest.EditConfig{Primary: configtest.EditServer{Host: "p", Port: 5}, Pool: []configtest.EditServer{{Host: "x", Port: 1}}}, baseline)
 }
 
 // Refused keys are in key order, an index by its number, and a key that
 // does not parse follows every key that does.
 func TestDecodeEdits_RefusesInKeyOrder(t *testing.T) {
-	baseline := &editConfig{Pool: []editServer{{"x", 1}}}
+	baseline := &configtest.EditConfig{Pool: []configtest.EditServer{{Host: "x", Port: 1}}}
 	_, err := DecodeEdits(t.Context(), baseline, map[string]any{
 		"pool[10].host": "b", "pool[2].host": "a", "prot": 1, "primary..port": 1, "pool[3]": nil,
 	})
@@ -150,14 +150,14 @@ func TestDecodeEdits_RefusesInKeyOrder(t *testing.T) {
 
 // nil sets the zero value, as an explicit null from any source does.
 func TestDecodeEdits_NilSetsTheZeroValue(t *testing.T) {
-	baseline := &editConfig{Primary: editServer{"p", 5}, Pool: []editServer{{"x", 1}}, Extra: 3}
+	baseline := &configtest.EditConfig{Primary: configtest.EditServer{Host: "p", Port: 5}, Pool: []configtest.EditServer{{Host: "x", Port: 1}}, Extra: 3}
 	got, err := DecodeEdits(t.Context(), baseline, map[string]any{"primary.port": nil, "pool": nil, "extra": nil})
 	require.NoError(t, err)
-	assert.Equal(t, &editConfig{Primary: editServer{"p", 0}}, got)
+	assert.Equal(t, &configtest.EditConfig{Primary: configtest.EditServer{Host: "p", Port: 0}}, got)
 
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "primary: {host: p, port: 5}\npool: [{host: x, port: 1}]\nextra: 3\n")
-	loaded, err := Load[editConfig](t.Context(), WithFile(file), WithOverrideEntries(readEntries(map[string]any{"primary.port": nil, "pool": nil, "extra": nil})))
+	loaded, err := Load[configtest.EditConfig](t.Context(), WithFile(file), WithOverrideEntries(configtest.ReadEntries(map[string]any{"primary.port": nil, "pool": nil, "extra": nil})))
 	require.NoError(t, err)
 	assert.Equal(t, got, loaded)
 }
@@ -178,9 +178,9 @@ func TestDecodeEdits_BaselineValueIsKeptWhole(t *testing.T) {
 // several elements — pool[10] after pool[9] — and edits to one element,
 // entry or section merge.
 func TestDecodeEdits_AppliesEditsInKeyOrder(t *testing.T) {
-	baseline := &editConfig{
-		Addresses: map[string]editServer{"first": {"a", 1}},
-		Pool:      []editServer{{"x", 1}},
+	baseline := &configtest.EditConfig{
+		Addresses: map[string]configtest.EditServer{"first": {Host: "a", Port: 1}},
+		Pool:      []configtest.EditServer{{Host: "x", Port: 1}},
 		Route:     netip.MustParsePrefix("10.0.0.0/8"),
 		Extra:     []any{1},
 	}
@@ -188,7 +188,7 @@ func TestDecodeEdits_AppliesEditsInKeyOrder(t *testing.T) {
 		"pool[0].port":            7,
 		"pool[1].host":            "y",
 		"pool[1].port":            2,
-		"pool[2]":                 editServer{"z", 3},
+		"pool[2]":                 configtest.EditServer{Host: "z", Port: 3},
 		`addresses["first"].host`: "b",
 		`addresses["second"]`:     map[string]any{"port": 2},
 		`addresses["third"].host`: "c",
@@ -198,16 +198,16 @@ func TestDecodeEdits_AppliesEditsInKeyOrder(t *testing.T) {
 		"route":                   "192.0.2.0/24",
 		"extra[1]":                2,
 	}
-	want := []editServer{{"x", 7}, {"y", 2}, {"z", 3}}
+	want := []configtest.EditServer{{Host: "x", Port: 7}, {Host: "y", Port: 2}, {Host: "z", Port: 3}}
 	for i := 3; i <= 10; i++ {
 		edits["pool["+strconv.Itoa(i)+"].port"] = i
-		want = append(want, editServer{Port: i})
+		want = append(want, configtest.EditServer{Port: i})
 	}
 	got, err := DecodeEdits(t.Context(), baseline, edits)
 	require.NoError(t, err)
-	assert.Equal(t, &editConfig{
-		Addresses: map[string]editServer{"first": {"b", 1}, "second": {"", 2}, "third": {"c", 3}},
-		Primary:   editServer{"p", 5},
+	assert.Equal(t, &configtest.EditConfig{
+		Addresses: map[string]configtest.EditServer{"first": {Host: "b", Port: 1}, "second": {Host: "", Port: 2}, "third": {Host: "c", Port: 3}},
+		Primary:   configtest.EditServer{Host: "p", Port: 5},
 		Pool:      want,
 		Route:     netip.MustParsePrefix("192.0.2.0/24"),
 		Extra:     []any{1, 2},
@@ -218,28 +218,28 @@ func TestDecodeEdits_AppliesEditsInKeyOrder(t *testing.T) {
 // value the other set: merged into the baseline when that value is a map,
 // in place of the baseline's when it replaces it.
 func TestDecodeEdits_KeyBeneathAnotherAppliesAfterIt(t *testing.T) {
-	baseline := &editConfig{Primary: editServer{"p", 5}, Pool: []editServer{{"x", 1}}, Extra: 3}
+	baseline := &configtest.EditConfig{Primary: configtest.EditServer{Host: "p", Port: 5}, Pool: []configtest.EditServer{{Host: "x", Port: 1}}, Extra: 3}
 	for _, tc := range []struct {
 		name  string
 		edits map[string]any
-		check func(t *testing.T, got *editConfig)
+		check func(t *testing.T, got *configtest.EditConfig)
 	}{
-		{"a map, then a key beneath it", map[string]any{"primary": map[string]any{"port": 6}, "primary.port": 7}, func(t *testing.T, got *editConfig) {
-			assert.Equal(t, editServer{"p", 7}, got.Primary)
+		{"a map, then a key beneath it", map[string]any{"primary": map[string]any{"port": 6}, "primary.port": 7}, func(t *testing.T, got *configtest.EditConfig) {
+			assert.Equal(t, configtest.EditServer{Host: "p", Port: 7}, got.Primary)
 		}},
-		{"a struct, then a key beneath it", map[string]any{"primary": editServer{Port: 6}, "primary.port": 7}, func(t *testing.T, got *editConfig) {
-			assert.Equal(t, editServer{"", 7}, got.Primary, "the struct replaced the baseline's section")
+		{"a struct, then a key beneath it", map[string]any{"primary": configtest.EditServer{Port: 6}, "primary.port": 7}, func(t *testing.T, got *configtest.EditConfig) {
+			assert.Equal(t, configtest.EditServer{Host: "", Port: 7}, got.Primary, "the struct replaced the baseline's section")
 		}},
-		{"three keys, each beneath the one before", map[string]any{"addresses": map[string]any{}, `addresses["a"]`: editServer{Host: "h"}, `addresses["a"].port`: 2}, func(t *testing.T, got *editConfig) {
-			assert.Equal(t, map[string]editServer{"a": {"h", 2}}, got.Addresses)
+		{"three keys, each beneath the one before", map[string]any{"addresses": map[string]any{}, `addresses["a"]`: configtest.EditServer{Host: "h"}, `addresses["a"].port`: 2}, func(t *testing.T, got *configtest.EditConfig) {
+			assert.Equal(t, map[string]configtest.EditServer{"a": {Host: "h", Port: 2}}, got.Addresses)
 		}},
-		{"a list, then an element appended to it", map[string]any{"pool": []any{map[string]any{"host": "a"}}, "pool[1].host": "b", "pool[0].port": 3}, func(t *testing.T, got *editConfig) {
-			assert.Equal(t, []editServer{{"a", 3}, {"b", 0}}, got.Pool, "the list replaced the baseline's")
+		{"a list, then an element appended to it", map[string]any{"pool": []any{map[string]any{"host": "a"}}, "pool[1].host": "b", "pool[0].port": 3}, func(t *testing.T, got *configtest.EditConfig) {
+			assert.Equal(t, []configtest.EditServer{{Host: "a", Port: 3}, {Host: "b", Port: 0}}, got.Pool, "the list replaced the baseline's")
 		}},
-		{"an element, then a key beneath it", map[string]any{"pool[0]": map[string]any{"host": "y"}, "pool[0].port": 4}, func(t *testing.T, got *editConfig) {
-			assert.Equal(t, []editServer{{"y", 4}}, got.Pool)
+		{"an element, then a key beneath it", map[string]any{"pool[0]": map[string]any{"host": "y"}, "pool[0].port": 4}, func(t *testing.T, got *configtest.EditConfig) {
+			assert.Equal(t, []configtest.EditServer{{Host: "y", Port: 4}}, got.Pool)
 		}},
-		{"an interface's map, then a key beneath it", map[string]any{"extra": map[string]any{"y": 1}, "extra.x": 2}, func(t *testing.T, got *editConfig) {
+		{"an interface's map, then a key beneath it", map[string]any{"extra": map[string]any{"y": 1}, "extra.x": 2}, func(t *testing.T, got *configtest.EditConfig) {
 			assert.Equal(t, map[string]any{"x": 2, "y": 1}, got.Extra)
 		}},
 	} {
@@ -256,7 +256,7 @@ func TestDecodeEdits_KeyBeneathAnotherAppliesAfterIt(t *testing.T) {
 // and errors.As reaches every *KeyError, so a batch of one is judged as
 // DecodeKey judges its key.
 func TestDecodeEdits_EachRefusedKeyKeepsItsCategory(t *testing.T) {
-	baseline := &editConfig{Pool: []editServer{{"x", 1}}}
+	baseline := &configtest.EditConfig{Pool: []configtest.EditServer{{Host: "x", Port: 1}}}
 	for _, tc := range []struct {
 		name          string
 		edits         map[string]any
@@ -278,7 +278,7 @@ func TestDecodeEdits_EachRefusedKeyKeepsItsCategory(t *testing.T) {
 			assert.Equal(t, edits.Refused[0], *ke, "errors.As reaches the first refused key")
 			if len(tc.edits) == 1 {
 				for key, value := range tc.edits {
-					_, alone := DecodeKey[editConfig](t.Context(), key, value, WithDefaults(map[string]any{"pool": []editServer{{"x", 1}}}))
+					_, alone := DecodeKey[configtest.EditConfig](t.Context(), key, value, WithDefaults(map[string]any{"pool": []configtest.EditServer{{Host: "x", Port: 1}}}))
 					assert.Equal(t, errors.Is(alone, ErrKey), errors.Is(err, ErrKey), "as DecodeKey: ErrKey")
 					assert.Equal(t, errors.Is(alone, ErrValidation), errors.Is(err, ErrValidation), "as DecodeKey: ErrValidation")
 				}
@@ -300,7 +300,7 @@ func TestDecodeEdits_MapBeneathAnEarlierEditsValueMergesIntoIt(t *testing.T) {
 	edits := map[string]any{
 		"addresses":      map[string]any{"a": map[string]any{"host": "h", "port": 1}, "b": map[string]any{"host": "i", "port": 2}},
 		`addresses["a"]`: map[string]any{"port": 3},
-		`addresses["b"]`: editServer{Port: 4},
+		`addresses["b"]`: configtest.EditServer{Port: 4},
 		"pool":           []any{map[string]any{"host": "p", "port": 1}},
 		"pool[0]":        map[string]any{"port": 2},
 		"extra":          map[string]any{"n": map[string]any{"x": 1, "y": map[string]any{"k": 1}}},
@@ -308,13 +308,13 @@ func TestDecodeEdits_MapBeneathAnEarlierEditsValueMergesIntoIt(t *testing.T) {
 		"primary":        map[string]any{"host": "q"},
 		"primary.port":   5,
 	}
-	want := editConfig{
-		Addresses: map[string]editServer{"a": {"h", 3}, "b": {"", 4}},
-		Primary:   editServer{"q", 5},
-		Pool:      []editServer{{"p", 2}},
+	want := configtest.EditConfig{
+		Addresses: map[string]configtest.EditServer{"a": {Host: "h", Port: 3}, "b": {Host: "", Port: 4}},
+		Primary:   configtest.EditServer{Host: "q", Port: 5},
+		Pool:      []configtest.EditServer{{Host: "p", Port: 2}},
 		Extra:     map[string]any{"n": map[string]any{"x": 1, "y": map[string]any{"k": 1, "j": 2}}},
 	}
-	check := func(t *testing.T, got *editConfig) {
+	check := func(t *testing.T, got *configtest.EditConfig) {
 		t.Helper()
 		assert.Equal(t, want.Addresses, got.Addresses)
 		assert.Equal(t, want.Primary, got.Primary)
@@ -326,23 +326,23 @@ func TestDecodeEdits_MapBeneathAnEarlierEditsValueMergesIntoIt(t *testing.T) {
 		return copyMap, nil
 	}
 	t.Run("DecodeEdits", func(t *testing.T) {
-		got, err := DecodeEdits[editConfig](t.Context(), nil, deepCopyMap(edits))
+		got, err := DecodeEdits[configtest.EditConfig](t.Context(), nil, deepCopyMap(edits))
 		require.NoError(t, err)
 		check(t, got)
 	})
 	t.Run("DecodeEdits over a baseline", func(t *testing.T) { // the list replaces the baseline's
-		got, err := DecodeEdits(t.Context(), &editConfig{Addresses: map[string]editServer{"a": {"z", 9}}, Pool: []editServer{{"z", 9}, {"z", 9}}}, deepCopyMap(edits))
+		got, err := DecodeEdits(t.Context(), &configtest.EditConfig{Addresses: map[string]configtest.EditServer{"a": {Host: "z", Port: 9}}, Pool: []configtest.EditServer{{Host: "z", Port: 9}, {Host: "z", Port: 9}}}, deepCopyMap(edits))
 		require.NoError(t, err)
 		check(t, got)
 	})
 	t.Run("entries", func(t *testing.T) {
-		got, err := Load[editConfig](t.Context(), WithBaseEntries(read))
+		got, err := Load[configtest.EditConfig](t.Context(), WithBaseEntries(read))
 		require.NoError(t, err)
 		check(t, got)
 	})
 	t.Run("judged entries", func(t *testing.T) {
 		var rejected []KeyError
-		got, err := Load[editConfig](t.Context(), WithBaseEntries(read, WithInvalidEntries(func(_ context.Context, r []KeyError) error {
+		got, err := Load[configtest.EditConfig](t.Context(), WithBaseEntries(read, WithInvalidEntries(func(_ context.Context, r []KeyError) error {
 			rejected = r
 			return nil
 		})))
@@ -390,10 +390,10 @@ func TestDecodeEdits_OneEditIsDecodeKey(t *testing.T) {
 // The candidate shares nothing with the baseline or the edits, and decoding
 // a baseline with no edits gives it back.
 func TestDecodeEdits_CandidateIsDetached(t *testing.T) {
-	baseline := &editConfig{
-		Addresses: map[string]editServer{"first": {"a", 1}},
-		Primary:   editServer{"p", 5},
-		Pool:      []editServer{{"x", 1}},
+	baseline := &configtest.EditConfig{
+		Addresses: map[string]configtest.EditServer{"first": {Host: "a", Port: 1}},
+		Primary:   configtest.EditServer{Host: "p", Port: 5},
+		Pool:      []configtest.EditServer{{Host: "x", Port: 1}},
 		Route:     netip.MustParsePrefix("10.0.0.0/8"),
 		Extra:     map[string]any{"x": []any{1}},
 	}
@@ -404,17 +404,17 @@ func TestDecodeEdits_CandidateIsDetached(t *testing.T) {
 	value := map[string]any{"y": []any{2}}
 	got, err = DecodeEdits(t.Context(), baseline, map[string]any{"extra": value, "pool[0].port": 2})
 	require.NoError(t, err)
-	got.Addresses["first"] = editServer{}
+	got.Addresses["first"] = configtest.EditServer{}
 	got.Pool[0].Host = "changed"
 	extra := got.Extra.(map[string]any)
 	extra["x"].([]any)[0] = 97
 	extra["y"].([]any)[0] = 99
 	value["y"].([]any)[0] = 98
 	assert.Equal(t, map[string]any{"x": []any{97}, "y": []any{99}}, extra, "the caller's edit value is copied")
-	assert.Equal(t, &editConfig{
-		Addresses: map[string]editServer{"first": {"a", 1}},
-		Primary:   editServer{"p", 5},
-		Pool:      []editServer{{"x", 1}},
+	assert.Equal(t, &configtest.EditConfig{
+		Addresses: map[string]configtest.EditServer{"first": {Host: "a", Port: 1}},
+		Primary:   configtest.EditServer{Host: "p", Port: 5},
+		Pool:      []configtest.EditServer{{Host: "x", Port: 1}},
 		Route:     netip.MustParsePrefix("10.0.0.0/8"),
 		Extra:     map[string]any{"x": []any{1}},
 	}, baseline)

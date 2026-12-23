@@ -1,4 +1,4 @@
-package config
+package reload
 
 import (
 	"context"
@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
@@ -119,12 +120,12 @@ func (r *recorder) answer(fn func(ev ApplyEvent[appCfg]) (ApplyResult, error)) {
 	r.result = fn
 }
 
-func (r *recorder) applier(name string, prefixes ...string) ReloadOption {
+func (r *recorder) applier(name string, prefixes ...string) Option {
 	applier := WithApplier(Applier[appCfg]{Name: name, Prefixes: prefixes, Apply: r.apply})
 	return applier
 }
 
-func keysOf(changes []Change) []string {
+func keysOf(changes []config.Change) []string {
 	out := make([]string, len(changes))
 	for i, c := range changes {
 		out[i] = c.Key
@@ -132,9 +133,9 @@ func keysOf(changes []Change) []string {
 	return out
 }
 
-func newAppReloader(t *testing.T, src *appSource, opts ...ReloadOption) *Reloader[appCfg] {
+func newAppReloader(t *testing.T, src *appSource, opts ...Option) *Reloader[appCfg] {
 	t.Helper()
-	r, err := NewReloaderFunc(t.Context(), src.load, append(opts, WithReloadLogger(configtest.DiscardLogger()))...)
+	r, err := NewFunc(t.Context(), src.load, append(opts, WithLogger(configtest.DiscardLogger()))...)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
 	return r
@@ -151,7 +152,7 @@ func TestApplier_OwnershipIsMostSpecific(t *testing.T) {
 		A map[string]entry `koanf:"a"`
 	}
 	noop := func(context.Context, ApplyEvent[cfg]) (ApplyResult, error) { return ApplyResult{}, nil }
-	ro := buildReloadOptions([]ReloadOption{
+	ro := buildOptions([]Option{
 		WithApplier(Applier[cfg]{Name: "top", Prefixes: []string{"a"}, Apply: noop}),
 		WithApplier(Applier[cfg]{Name: "entry", Prefixes: []string{`a["x"]`}, Apply: noop}),
 		WithApplier(Applier[cfg]{Name: "any-b", Prefixes: []string{"a[*].b"}, Apply: noop}),
@@ -185,35 +186,35 @@ func TestApplier_RefusesMisdeclaredAppliers(t *testing.T) {
 	type other struct{}
 	for _, tt := range []struct {
 		name string
-		opts []ReloadOption
+		opts []Option
 		want string
 	}{
-		{"no name", []ReloadOption{WithApplier(Applier[appCfg]{Prefixes: []string{"log"}, Apply: noop})}, "has no Name"},
-		{"twice", []ReloadOption{
+		{"no name", []Option{WithApplier(Applier[appCfg]{Prefixes: []string{"log"}, Apply: noop})}, "has no Name"},
+		{"twice", []Option{
 			WithApplier(Applier[appCfg]{Name: "a", Prefixes: []string{"log"}, Apply: noop}),
 			WithApplier(Applier[appCfg]{Name: "a", Prefixes: []string{"db"}, Apply: noop}),
 		}, "registered twice"},
-		{"no apply", []ReloadOption{WithApplier(Applier[appCfg]{Name: "a", Prefixes: []string{"log"}})}, "has no Apply"},
-		{"no prefix", []ReloadOption{WithApplier(Applier[appCfg]{Name: "a", Apply: noop})}, "owns no key"},
-		{"unknown field", []ReloadOption{WithApplier(Applier[appCfg]{Name: "a", Prefixes: []string{"db.port"}, Apply: noop})}, `has no field "port"`},
-		{"beneath a value", []ReloadOption{WithApplier(Applier[appCfg]{Name: "a", Prefixes: []string{"name.x"}, Apply: noop})}, "no keys beneath it"},
-		{"beneath an interface", []ReloadOption{WithApplier(Applier[appCfg]{Name: "a", Prefixes: []string{"extra.x"}, Apply: noop})}, "reaches beneath extra"},
-		{"beneath a sensitive map", []ReloadOption{WithApplier(Applier[appCfg]{Name: "a", Prefixes: []string{`tokens["a"]`}, Apply: noop})}, "sensitive and compared whole"},
-		{"listed twice", []ReloadOption{WithApplier(Applier[appCfg]{Name: "a", Prefixes: []string{"log", "log"}, Apply: noop})}, "lists log twice"},
-		{"equally specific", []ReloadOption{
+		{"no apply", []Option{WithApplier(Applier[appCfg]{Name: "a", Prefixes: []string{"log"}})}, "has no Apply"},
+		{"no prefix", []Option{WithApplier(Applier[appCfg]{Name: "a", Apply: noop})}, "owns no key"},
+		{"unknown field", []Option{WithApplier(Applier[appCfg]{Name: "a", Prefixes: []string{"db.port"}, Apply: noop})}, `has no field "port"`},
+		{"beneath a value", []Option{WithApplier(Applier[appCfg]{Name: "a", Prefixes: []string{"name.x"}, Apply: noop})}, "no keys beneath it"},
+		{"beneath an interface", []Option{WithApplier(Applier[appCfg]{Name: "a", Prefixes: []string{"extra.x"}, Apply: noop})}, "reaches beneath extra"},
+		{"beneath a sensitive map", []Option{WithApplier(Applier[appCfg]{Name: "a", Prefixes: []string{`tokens["a"]`}, Apply: noop})}, "sensitive and compared whole"},
+		{"listed twice", []Option{WithApplier(Applier[appCfg]{Name: "a", Prefixes: []string{"log", "log"}, Apply: noop})}, "lists log twice"},
+		{"equally specific", []Option{
 			WithApplier(Applier[appCfg]{Name: "a", Prefixes: []string{"features[*].gate"}, Apply: noop}),
 			WithApplier(Applier[appCfg]{Name: "b", Prefixes: []string{"features[*].gate"}, Apply: noop}),
 		}, "equally specific"},
-		{"another type", []ReloadOption{WithApplier(Applier[other]{Name: "a", Prefixes: []string{"x"}, Apply: func(context.Context, ApplyEvent[other]) (ApplyResult, error) {
+		{"another type", []Option{WithApplier(Applier[other]{Name: "a", Prefixes: []string{"x"}, Apply: func(context.Context, ApplyEvent[other]) (ApplyResult, error) {
 			return ApplyResult{}, nil
 		}})}, "WithApplier \"a\" is for"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := NewReloaderFunc(t.Context(), newAppSource().load, tt.opts...)
+			_, err := NewFunc(t.Context(), newAppSource().load, tt.opts...)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tt.want)
 			// A prefix naming no key is ErrKey; every other refusal is the option's.
-			categorized := errors.Is(err, ErrOption) || errors.Is(err, ErrKey)
+			categorized := errors.Is(err, config.ErrOption) || errors.Is(err, config.ErrKey)
 			assert.True(t, categorized, "uncategorized refusal: %v", err)
 		})
 	}
@@ -253,7 +254,7 @@ func TestApplier_InitialFailureFailsConstruction(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			rec := &recorder{result: answer}
-			_, err := NewReloaderFunc(t.Context(), newAppSource().load,
+			_, err := NewFunc(t.Context(), newAppSource().load,
 				WithApplier(Applier[appCfg]{Name: "log", Prefixes: []string{"log"}, ApplyInitial: true, Apply: rec.apply}))
 			require.ErrorIs(t, err, ErrApply)
 			assert.Contains(t, err.Error(), "log:")
@@ -277,12 +278,12 @@ func TestApplier_ApplyErrorNamesTheAppliersThatApplied(t *testing.T) {
 		err := errors.New("sink not ready")
 		return ApplyResult{}, err
 	}
-	initial := func(name, prefix string, answer func(ApplyEvent[appCfg]) (ApplyResult, error)) ReloadOption {
+	initial := func(name, prefix string, answer func(ApplyEvent[appCfg]) (ApplyResult, error)) Option {
 		rec := &recorder{result: answer}
 		initial := WithApplier(Applier[appCfg]{Name: name, Prefixes: []string{prefix}, ApplyInitial: true, Apply: rec.apply})
 		return initial
 	}
-	_, err := NewReloaderFunc(t.Context(), newAppSource().load,
+	_, err := NewFunc(t.Context(), newAppSource().load,
 		initial("log", "log", ok), initial("db", "db", fails), initial("features", "features", ok))
 	require.ErrorIs(t, err, ErrApply)
 	var failed *ApplyError
@@ -413,7 +414,7 @@ func TestApplier_FailureIsRetriedUntilReconciled(t *testing.T) {
 	src.edit(func(c *appCfg) { c.Log.Level = "debug" })
 	res, err := r.Reload(t.Context())
 	require.ErrorIs(t, err, ErrApply)
-	require.NotErrorIs(t, err, ErrReload)
+	require.NotErrorIs(t, err, ErrFailed)
 	var applyErr *ApplyError
 	require.ErrorAs(t, err, &applyErr)
 	assert.Equal(t, "log", applyErr.Failures[0].Applier)
@@ -423,10 +424,10 @@ func TestApplier_FailureIsRetriedUntilReconciled(t *testing.T) {
 	assert.Nil(t, res.Snapshot.Stats.LastError, "the load succeeded")
 	status := res.Snapshot.Appliers[0]
 	assert.True(t, status.Uncertain)
-	assert.Equal(t, KindApply, status.LastError.Kind)
+	assert.Equal(t, config.KindApply, status.LastError.Kind)
 	assert.Equal(t, uint64(1), status.Failures)
 	assert.Equal(t, []string{"log.level"}, keysOf(status.Pending))
-	assert.Equal(t, KindApply, Diagnose(err).Kind)
+	assert.Equal(t, config.KindApply, config.Diagnose(err).Kind)
 
 	// Reverted to what it acknowledged: nothing is owed, but the failed call
 	// may have half applied log.level, so it is offered again — Old and New
@@ -602,7 +603,7 @@ func TestApplier_SuccessCallbacksSeeTheOutcomes(t *testing.T) {
 	src := newAppSource()
 	var outcomes []ApplyOutcome
 	r := newAppReloader(t, src, (&recorder{}).applier("log", "log"),
-		WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[appCfg]) { outcomes = ev.Result.Applied }))
+		WithOnSuccess(func(_ context.Context, ev Event[appCfg]) { outcomes = ev.Result.Applied }))
 	src.edit(func(c *appCfg) { c.Log.Level = "debug" })
 	_, err := r.Reload(t.Context())
 	require.NoError(t, err)
@@ -631,8 +632,8 @@ func TestApplier_SnapshotJSON(t *testing.T) {
 			} `json:"pending"`
 		} `json:"appliers"`
 		PendingRestart []struct {
-			Key string `json:"key"`
-			New Value  `json:"new"`
+			Key string       `json:"key"`
+			New config.Value `json:"new"`
 		} `json:"pending_restart"`
 	}
 	require.NoError(t, json.Unmarshal(b, &got))
@@ -651,17 +652,17 @@ func TestApplier_IncomparableConfigIsRefused(t *testing.T) {
 	r := newAppReloader(t, src, (&recorder{}).applier("log", "log"))
 	src.edit(func(c *appCfg) { c.Extra = func() {} })
 	_, err := r.Reload(t.Context())
-	require.ErrorIs(t, err, ErrReload)
-	require.ErrorIs(t, err, ErrSchema)
+	require.ErrorIs(t, err, ErrFailed)
+	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Equal(t, uint64(1), r.Snapshot().Generation)
 
-	_, err = NewReloaderFunc(t.Context(), src.load)
-	require.ErrorIs(t, err, ErrSchema)
+	_, err = NewFunc(t.Context(), src.load)
+	require.ErrorIs(t, err, config.ErrSchema)
 
 	// Inside a value compared whole, here a credential-named entry, too.
 	src.edit(func(c *appCfg) { c.Extra = map[string]any{"password": map[string]any{"rotate": func() {}}} })
-	_, err = NewReloaderFunc(t.Context(), src.load)
-	require.ErrorIs(t, err, ErrSchema)
+	_, err = NewFunc(t.Context(), src.load)
+	require.ErrorIs(t, err, config.ErrSchema)
 }
 
 // Without appliers nothing is accounted: a key read from Config on every
@@ -741,7 +742,7 @@ func TestApplier_DeferralsKeepNoOldConfigAlive(t *testing.T) {
 		deferAll := ApplyResult{RestartKeys: keysOf(ev.Changes)}
 		return deferAll, nil
 	}
-	r, err := NewReloaderFunc(t.Context(), load, WithReloadLogger(configtest.DiscardLogger()),
+	r, err := NewFunc(t.Context(), load, WithLogger(configtest.DiscardLogger()),
 		WithApplier(Applier[keyed]{Name: "values", Prefixes: []string{"values"}, Apply: deferAll}))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
@@ -808,15 +809,15 @@ func TestApplier_CancellationBeforePublication(t *testing.T) {
 	cancelOnTextHook = cancel
 	t.Cleanup(func() { cancelOnTextHook = nil })
 	next := &cfg{Value: cancelOnText{N: 1}}
-	r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) { return next, nil },
-		WithReloadLogger(configtest.DiscardLogger()))
+	r, err := NewFunc(t.Context(), func(context.Context) (*cfg, error) { return next, nil },
+		WithLogger(configtest.DiscardLogger()))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
 
 	next = &cfg{Value: cancelOnText{N: 2}}
 	res, err := r.Reload(ctx)
 	require.ErrorIs(t, err, context.Canceled)
-	require.NotErrorIs(t, err, ErrReload)
+	require.NotErrorIs(t, err, ErrFailed)
 	assert.Nil(t, res)
 	assert.Equal(t, uint64(1), r.Snapshot().Generation)
 	assert.Equal(t, uint64(0), r.Stats().Attempts)
@@ -915,4 +916,20 @@ func TestApplier_InterfaceTypeChangesOverDeferredKeys(t *testing.T) {
 		assert.Equal(t, "2", calls[2].Changes[0].Old.Text)
 		assert.Empty(t, res.Snapshot.PendingRestart)
 	})
+}
+
+// What an applier acknowledged is written to the entry its key's text names,
+// however that text spells the key.
+func TestWriteHeld_FindsAnEntryByItsKeyText(t *testing.T) {
+	type server struct {
+		Port int `koanf:"port"`
+	}
+	type servers struct {
+		ByText map[configtest.TextLevel]server `koanf:"by_text"`
+	}
+	cfg := &servers{ByText: map[configtest.TextLevel]server{2: {}}}
+	port := keypath.Path{}.Field("by_text").Key("lvl-02").Field("port")
+	err := writeHeld(reflect.ValueOf(cfg).Elem(), port, heldValue{present: true, v: reflect.ValueOf(7)})
+	require.NoError(t, err)
+	assert.Equal(t, server{Port: 7}, cfg.ByText[2])
 }

@@ -11,14 +11,13 @@ import (
 
 // Loader runs [Load]'s pipeline with one set of options any number of times.
 // Each load returns a [Loaded], which remembers what the load read, so that
-// [Loaded.Reload] can say what changed since. A [Reloader] is built on one;
-// a caller that decides for itself when to load again can use it directly.
+// [Loaded.Reload] can say what changed since. A reloader is built on one; a
+// caller that decides for itself when to load again can use it directly.
 //
 // A Loader does not change once built: its methods may be called from several
 // goroutines, as far as the providers and hooks among its options allow.
 type Loader[T any] struct {
-	opts       []Option
-	provenance bool
+	opts []Option
 	// digestKey keys the digests of what each source set, so that a load is
 	// compared with an earlier one without keeping a value.
 	digestKey []byte
@@ -35,13 +34,6 @@ func NewLoader[T any](opts ...Option) *Loader[T] {
 	_, _ = rand.Read(digestKey) // never fails: crypto/rand crashes the program instead
 	loader := &Loader[T]{opts: owned, digestKey: digestKey, files: o.filePaths(), logger: o.logger}
 	return loader
-}
-
-// withProvenance is l recording origins, for a reloader [WithProvenance].
-func (l *Loader[T]) withProvenance() *Loader[T] {
-	recording := new(*l)
-	recording.provenance = true
-	return recording
 }
 
 // Files returns the config files the options name, in the order they merge,
@@ -67,7 +59,6 @@ func (l *Loader[T]) Load(ctx context.Context) (*Loaded[T], error) {
 // lists what changed since; prev is nil for a first load.
 func (l *Loader[T]) load(ctx context.Context, prev *Loaded[T]) (*Loaded[T], error) {
 	o := buildOptions(l.opts)
-	o.provenance = l.provenance
 	o.inputDigests = l.digestKey
 	if prev != nil {
 		o.requireFiles(prev.files)
@@ -94,8 +85,8 @@ func (l *Loader[T]) load(ctx context.Context, prev *Loaded[T]) (*Loaded[T], erro
 // Loaded is what one load by a [Loader] read. It holds no source's values
 // beyond the config itself: what it remembers of them is keyed digests.
 type Loaded[T any] struct {
-	// Snapshot is the config, and what [LoadSnapshot] reports with it except
-	// the provenance.
+	// Snapshot is what the load read, as [LoadSnapshot] returns it. Its
+	// Provenance is recorded when the options include [WithProvenance].
 	Snapshot Snapshot[T]
 	// ShadowedChanges lists the inputs that changed since the load this one
 	// reloaded, while a higher-precedence source holds their key: a key a

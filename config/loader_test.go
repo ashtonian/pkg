@@ -41,8 +41,8 @@ func TestLoader_ReadsNothingUntilLoad(t *testing.T) {
 func TestLoader_LoadMatchesLoadSnapshot(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "log_level: info\nworker: 4\n")
-	env := &environment{vars: []string{"APP_LOG_LEVEL=warn"}}
-	opts := []Option{WithFile(file), WithEnvPrefix("APP"), WithEnviron(env.environ), WithLogger(slog.New(slog.DiscardHandler)),
+	env := configtest.NewEnvironment("APP_LOG_LEVEL=warn")
+	opts := []Option{WithFile(file), WithEnvPrefix("APP"), WithEnviron(env.Environ), WithLogger(slog.New(slog.DiscardHandler)),
 		WithAllowUnknownKeys()}
 
 	want, err := LoadSnapshot[loaderCfg](t.Context(), opts...)
@@ -57,13 +57,28 @@ func TestLoader_LoadMatchesLoadSnapshot(t *testing.T) {
 	assert.Nil(t, loaded.ShadowedChanges, "a first load has nothing to compare with")
 }
 
+func TestLoader_WithProvenanceRecordsOriginsOnEveryLoad(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	configtest.WriteFile(t, file, "log_level: info\n")
+	loader := NewLoader[loaderCfg](WithFile(file), WithProvenance())
+	first, err := loader.Load(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, Source{Kind: SourceFile, Name: file}, first.Snapshot.Provenance["log_level"].Input)
+
+	configtest.WriteFile(t, file, "workers: 4\n")
+	second, err := first.Reload(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, Source{Kind: SourceFile, Name: file}, second.Snapshot.Provenance["workers"].Input)
+	assert.Equal(t, SourceZero, second.Snapshot.Provenance["log_level"].Input.Kind)
+}
+
 // A caller that rejects a reload reloads the load it kept, and sees again
 // everything that changed since.
 func TestLoaded_ReloadComparesWithTheLoadItIsCalledOn(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "log_level: info\n")
-	env := &environment{vars: []string{"APP_LOG_LEVEL=warn"}}
-	loader := NewLoader[loaderCfg](WithFile(file), WithEnvPrefix("APP"), WithEnviron(env.environ))
+	env := configtest.NewEnvironment("APP_LOG_LEVEL=warn")
+	loader := NewLoader[loaderCfg](WithFile(file), WithEnvPrefix("APP"), WithEnviron(env.Environ))
 	first, err := loader.Load(t.Context())
 	require.NoError(t, err)
 
@@ -130,4 +145,29 @@ func TestLoaded_NotFromALoader(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, &loaderCfg{Workers: 2}, again.Snapshot.Config)
 	assert.Empty(t, again.ShadowedChanges)
+}
+
+func TestFilePaths_Empty(t *testing.T) {
+	paths := buildOptions(nil).filePaths()
+	if len(paths) != 0 {
+		t.Errorf("expected empty paths, got %v", paths)
+	}
+}
+
+func TestFilePaths_ExtractsAllPaths(t *testing.T) {
+	opts := []Option{
+		WithFile("/a.yaml"),
+		WithRequiredFile("/b.yaml"),
+		WithFiles("/c.yaml", "/d.yaml"),
+	}
+	paths := buildOptions(opts).filePaths()
+	if len(paths) != 4 {
+		t.Fatalf("expected 4 paths, got %d: %v", len(paths), paths)
+	}
+	expected := []string{"/a.yaml", "/b.yaml", "/c.yaml", "/d.yaml"}
+	for i, want := range expected {
+		if paths[i] != want {
+			t.Errorf("paths[%d] = %q, want %q", i, paths[i], want)
+		}
+	}
 }

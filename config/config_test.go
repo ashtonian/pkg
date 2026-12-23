@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/knadh/koanf/providers/confmap"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // mapPopulator returns a SecretPopulator that walks `secret:"key"` tags on
@@ -257,7 +257,7 @@ func TestGetConfig_EnvVars(t *testing.T) {
 
 func TestGetConfig_EnvOverridesFile(t *testing.T) {
 	yamlContent := "host: from-file\nport: 3000\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	t.Setenv("TEST_HOST", "from-env")
 
@@ -279,7 +279,7 @@ func TestGetConfig_EnvOverridesFile(t *testing.T) {
 
 func TestGetConfig_FileOverridesDefault(t *testing.T) {
 	yamlContent := "host: from-file\nport: 3000\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	cfg, err := Load[BasicConfig](t.Context(),
 		WithFile(path),
@@ -306,7 +306,7 @@ database:
   dsn: postgres://localhost/test
   maxconns: 50
 `
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	cfg, err := Load[NestedConfig](t.Context(),
 		WithFile(path),
@@ -452,7 +452,7 @@ func TestGetConfig_Validation_Skip(t *testing.T) {
 
 func TestGetConfig_YAMLFile(t *testing.T) {
 	yamlContent := "host: yaml-host\nport: 7777\ndebug: true\ntimeout: 15s\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	cfg, err := Load[BasicConfig](t.Context(),
 		WithFile(path),
@@ -483,7 +483,7 @@ database:
   dsn: postgres://yaml/db
   maxconns: 10
 `
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	cfg, err := Load[NestedConfig](t.Context(),
 		WithFile(path),
@@ -533,8 +533,8 @@ func TestGetConfig_MissingRequiredFile(t *testing.T) {
 }
 
 func TestGetConfig_MultipleFiles_MergedLeftToRight(t *testing.T) {
-	base := writeYAML(t, "host: base-host\nport: 1111\n")
-	override := writeYAML(t, "port: 2222\n")
+	base := configtest.WriteYAML(t, "host: base-host\nport: 1111\n")
+	override := configtest.WriteYAML(t, "port: 2222\n")
 
 	cfg, err := Load[BasicConfig](t.Context(),
 		WithFiles(base, override),
@@ -552,7 +552,7 @@ func TestGetConfig_MultipleFiles_MergedLeftToRight(t *testing.T) {
 }
 
 func TestGetConfig_MustConfigFiles(t *testing.T) {
-	f := writeYAML(t, "host: ok\n")
+	f := configtest.WriteYAML(t, "host: ok\n")
 	_, err := Load[BasicConfig](t.Context(),
 		WithRequiredFiles(f, "/nonexistent/config.yaml"),
 		WithSkipValidation(),
@@ -602,7 +602,7 @@ func TestGetConfig_ProgrammaticDefaults(t *testing.T) {
 }
 
 func TestGetConfig_ProgrammaticDefaults_FileOverrides(t *testing.T) {
-	path := writeYAML(t, "host: from-file\n")
+	path := configtest.WriteYAML(t, "host: from-file\n")
 
 	cfg, err := Load[BasicConfig](t.Context(),
 		WithDefaults(map[string]any{
@@ -626,7 +626,7 @@ func TestGetConfig_ProgrammaticDefaults_FileOverrides(t *testing.T) {
 // --- Precedence Integration Tests ---
 
 func TestGetConfig_FullPrecedence(t *testing.T) {
-	path := writeYAML(t, "host: file-host\n")
+	path := configtest.WriteYAML(t, "host: file-host\n")
 	t.Setenv("TEST_HOST", "env-host")
 
 	cfg, err := Load[BasicConfig](t.Context(),
@@ -735,27 +735,11 @@ func TestGetConfig_CustomValidator(t *testing.T) {
 	}
 }
 
-// --- Error Sentinel Tests ---
-
-// The categories are distinct sentinels, and the two reload refusals are not
-// reload failures.
-func TestErrors_AreDistinctSentinels(t *testing.T) {
-	all := []error{ErrValidation, ErrFileRead, ErrFileParse, ErrSecretProvider, ErrPostLoad,
-		ErrSource, ErrReload, ErrReloadInProgress, ErrReloaderStopped, ErrReloaderRunning}
-	for i, a := range all {
-		for j, b := range all {
-			if i != j && errors.Is(a, b) {
-				t.Errorf("%v matches %v", a, b)
-			}
-		}
-	}
-}
-
 // --- Complex Type Tests: Slices ---
 
 func TestGetConfig_YAMLArray(t *testing.T) {
 	yamlContent := "tags:\n  - a\n  - b\n  - c\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type cfg struct {
 		Tags []string `koanf:"tags"`
@@ -839,7 +823,7 @@ func TestGetConfig_SliceEnvOverridesDefault(t *testing.T) {
 
 func TestGetConfig_IntSlice(t *testing.T) {
 	yamlContent := "ports:\n  - 8080\n  - 9090\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type cfg struct {
 		Ports []int `koanf:"ports"`
@@ -859,7 +843,7 @@ func TestGetConfig_IntSlice(t *testing.T) {
 
 func TestGetConfig_SliceOfStructs(t *testing.T) {
 	yamlContent := "servers:\n  - host: a.com\n    port: 1\n  - host: b.com\n    port: 2\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type server struct {
 		Host string `koanf:"host"`
@@ -888,7 +872,7 @@ func TestGetConfig_SliceOfStructs(t *testing.T) {
 
 func TestGetConfig_YAMLMap(t *testing.T) {
 	yamlContent := "labels:\n  env: prod\n  region: us\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type cfg struct {
 		Labels map[string]string `koanf:"labels"`
@@ -936,7 +920,7 @@ func TestGetConfig_MapFromEnvVar(t *testing.T) {
 
 func TestGetConfig_MapOfSlices(t *testing.T) {
 	yamlContent := "routes:\n  api:\n    - /v1\n    - /v2\n  admin:\n    - /dashboard\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type cfg struct {
 		Routes map[string][]string `koanf:"routes"`
@@ -986,7 +970,7 @@ func TestGetConfig_MapFromProgrammaticDefaults(t *testing.T) {
 
 func TestGetConfig_PointerFields(t *testing.T) {
 	yamlContent := "name: hello\ncount: 42\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type cfg struct {
 		Name  *string `koanf:"name"`
@@ -1036,7 +1020,7 @@ func TestGetConfig_PointerFieldsFromEnv(t *testing.T) {
 
 func TestGetConfig_PointerToStruct(t *testing.T) {
 	yamlContent := "db:\n  host: dbhost\n  port: 5432\n"
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type dbCfg struct {
 		Host string `koanf:"host"`
@@ -1103,7 +1087,7 @@ app:
     - host: backup.com
       port: 8443
 `
-	path := writeYAML(t, yamlContent)
+	path := configtest.WriteYAML(t, yamlContent)
 
 	type server struct {
 		Host string `koanf:"host"`
@@ -1239,14 +1223,3 @@ func TestGetConfig_MapFieldsStillWorkFromEnv(t *testing.T) {
 // --- ConfigError / i18n Integration Tests ---
 
 // --- Helper ---
-
-func writeYAML(t *testing.T, content string) string {
-	t.Helper()
-	dir := t.TempDir()
-	path := filepath.Join(dir, fmt.Sprintf("config-%d.yaml", time.Now().UnixNano()))
-	err := os.WriteFile(path, []byte(content), 0o644)
-	if err != nil {
-		t.Fatalf("writing yaml: %v", err)
-	}
-	return path
-}

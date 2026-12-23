@@ -1,4 +1,4 @@
-package config
+package reload
 
 import (
 	"context"
@@ -16,6 +16,8 @@ import (
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config"
 )
 
 // TriggerInitial is the Trigger of the apply an [Applier] with ApplyInitial
@@ -47,7 +49,7 @@ type Applier[T any] struct {
 	// spelled as CanonicalKey spells a key, so it names what Diff names:
 	// main.port is primary.port when main is primary's former name, and
 	// by_port["010"] is by_port["8"]; a map entry whose key does not read
-	// back as it decodes fails construction with ErrKey. It owns every key
+	// back as it decodes fails construction with [config.ErrKey]. It owns every key
 	// at or beneath them unless another applier's prefix is more specific:
 	// longer, or as long with more literal map keys and indexes.
 	Prefixes []string
@@ -83,9 +85,9 @@ type ApplyEvent[T any] struct {
 	// Desired is the config just published; shared and immutable.
 	Desired *T
 	// Changes are the keys the applier owns whose published value differs
-	// from what it last acknowledged, as [Diff] reports them, and on a
+	// from what it last acknowledged, as [config.Diff] reports them, and on a
 	// retry the keys a failed call left uncertain. It is never empty.
-	Changes []Change
+	Changes []config.Change
 }
 
 // ApplyResult is what an [Applier] that returns nil applied.
@@ -155,7 +157,7 @@ func (e *ApplyError) Unwrap() []error {
 // with no name or a repeated one, no Apply, or no prefix fails construction,
 // as does a prefix that names no key of the config, reaches beneath an
 // interface or a value compared whole — a key a sensitive koanf:",remain"
-// field collects included, which [Diff] compares whole at section[*] —
+// field collects included, which [config.Diff] compares whole at section[*] —
 // names a struct's keys by [*], or is as specific as another applier's and
 // could name the same key. section[*] itself, for a sensitive remain field,
 // is a prefix. See [Applier].
@@ -165,7 +167,7 @@ func (e *ApplyError) Unwrap() []error {
 // [Snapshot].PendingRestart until it is applied or reverted. Register an
 // applier for keys your code reads from [Reloader.Config] on every use, so
 // they do not read as waiting for a restart.
-func WithApplier[T any](a Applier[T]) ReloadOption {
+func WithApplier[T any](a Applier[T]) Option {
 	h := applierHook{
 		target:   reflect.TypeFor[*T](),
 		name:     a.Name,
@@ -179,11 +181,11 @@ func WithApplier[T any](a Applier[T]) ReloadOption {
 			return applyResult, err
 		}
 	}
-	reloadOption := func(o *reloadOptions) { o.appliers = append(o.appliers, h) }
-	return reloadOption
+	option := func(o *options) { o.appliers = append(o.appliers, h) }
+	return option
 }
 
-// applierHook is an [Applier] with its config type erased, so ReloadOption
+// applierHook is an [Applier] with its config type erased, so Option
 // stays non-generic; target is the *T it was written for.
 type applierHook struct {
 	target   reflect.Type
@@ -227,16 +229,16 @@ func newApplication(root *schema.Node, hooks []applierHook) (*application, error
 	for i, h := range hooks {
 		switch {
 		case h.name == "":
-			err := fmt.Errorf("%w: WithApplier %d has no Name", ErrOption, i)
+			err := fmt.Errorf("%w: WithApplier %d has no Name", config.ErrOption, i)
 			return nil, err
 		case names[h.name]:
-			err := fmt.Errorf("%w: WithApplier %q is registered twice", ErrOption, h.name)
+			err := fmt.Errorf("%w: WithApplier %q is registered twice", config.ErrOption, h.name)
 			return nil, err
 		case h.run == nil:
-			err := fmt.Errorf("%w: WithApplier %q has no Apply", ErrOption, h.name)
+			err := fmt.Errorf("%w: WithApplier %q has no Apply", config.ErrOption, h.name)
 			return nil, err
 		case len(h.prefixes) == 0:
-			err := fmt.Errorf("%w: WithApplier %q owns no key; give it Prefixes", ErrOption, h.name)
+			err := fmt.Errorf("%w: WithApplier %q owns no key; give it Prefixes", config.ErrOption, h.name)
 			return nil, err
 		}
 		names[h.name] = true
@@ -249,7 +251,7 @@ func newApplication(root *schema.Node, hooks []applierHook) (*application, error
 			}
 			pString := p.String()
 			if seen[pString] {
-				err = fmt.Errorf("%w: WithApplier %q lists %s twice", ErrOption, h.name, p)
+				err = fmt.Errorf("%w: WithApplier %q lists %s twice", config.ErrOption, h.name, p)
 				return nil, err
 			}
 			seen[p.String()] = true
@@ -289,13 +291,13 @@ func applierPrefix(root *schema.Node, s string) (keypath.Path, error) {
 			case seg.Kind == keypath.SegAny && whole:
 				// The remain field's keys, compared whole: Diff's section[*].
 			case seg.Kind == keypath.SegAny && n.Remain != nil:
-				err = fmt.Errorf("%w %s: %s compares the keys its remain field collects one by one; own %s, or name one of them", ErrKey, p, at.Path.OrRoot(), at.Path.OrRoot())
+				err = fmt.Errorf("%w %s: %s compares the keys its remain field collects one by one; own %s, or name one of them", config.ErrKey, p, at.Path.OrRoot(), at.Path.OrRoot())
 				return nil, err
 			case seg.Kind == keypath.SegAny:
-				err = fmt.Errorf("%w %s: %s is a struct; own it, or name a key it holds", ErrKey, p, at.Path.OrRoot())
+				err = fmt.Errorf("%w %s: %s is a struct; own it, or name a key it holds", config.ErrKey, p, at.Path.OrRoot())
 				return nil, err
 			case n.Collects(*seg) && whole:
-				err = fmt.Errorf("%w %s: it reaches beneath %s, which is sensitive and compared whole", ErrKey, p, at.Path.Any())
+				err = fmt.Errorf("%w %s: it reaches beneath %s, which is sensitive and compared whole", config.ErrKey, p, at.Path.Any())
 				return nil, err
 			}
 		}
@@ -308,11 +310,11 @@ func applierPrefix(root *schema.Node, s string) (keypath.Path, error) {
 			return nil, err
 		}
 		if len(c.Path) < i {
-			err = fmt.Errorf("%w %s: it reaches beneath %s, whose keys are not compared one by one", ErrKey, p, c.Path.OrRoot())
+			err = fmt.Errorf("%w %s: it reaches beneath %s, whose keys are not compared one by one", config.ErrKey, p, c.Path.OrRoot())
 			return nil, err
 		}
 		if i < len(p) && next.Kind != schema.NodeBranch && c.Sensitive() {
-			err = fmt.Errorf("%w %s: it reaches beneath %s, which is sensitive and compared whole", ErrKey, p, c.Path)
+			err = fmt.Errorf("%w %s: it reaches beneath %s, which is sensitive and compared whole", config.ErrKey, p, c.Path)
 			return nil, err
 		}
 		at, n = c, next
@@ -398,7 +400,7 @@ func (o ownership) check(hooks []applierHook) error {
 				continue
 			}
 			err := fmt.Errorf("%w: WithApplier %q (%s) and %q (%s) are equally specific and both own keys like %s",
-				ErrOption, hooks[a.applier].name, a.path, hooks[b.applier].name, b.path, a.path)
+				config.ErrOption, hooks[a.applier].name, a.path, hooks[b.applier].name, b.path, a.path)
 			return err
 		}
 	}
@@ -426,7 +428,7 @@ type published struct {
 	whole  bool
 	held   heldValue   // the previous value
 	now    schema.Side // the new value: a view into the new config
-	change Change
+	change config.Change
 }
 
 func newPublished(root *schema.Node, d *diff.Delta) published {
@@ -498,7 +500,7 @@ type ackEntry struct {
 	held  heldValue
 	// change is the difference as a Change: Old what was acknowledged, New
 	// what is published.
-	change Change
+	change config.Change
 }
 
 // ackDiff is where one acknowledgement differs from the published config,
@@ -623,7 +625,7 @@ func (r rebaser) rebase(cur ackDiff, changes []published) (ackDiff, error) {
 }
 
 // publishedAs is e with the published side of its change replaced.
-func (e *ackEntry) publishedAs(v Value) *ackEntry {
+func (e *ackEntry) publishedAs(v config.Value) *ackEntry {
 	next := *e
 	next.change.New = v
 	publishedAs := &next
@@ -866,35 +868,35 @@ func setResolved(slot, v reflect.Value) error {
 }
 
 // publishedChange is c as a reload publishes it.
-func publishedChange(c diff.Change) Change {
-	change := Change{
+func publishedChange(c diff.Change) config.Change {
+	change := config.Change{
 		Key:        c.Key,
 		Structural: c.Structural,
-		Field:      Field(c.Field),
-		Old:        Value(c.Old),
-		New:        Value(c.New),
+		Field:      config.Field(c.Field),
+		Old:        config.Value(c.Old),
+		New:        config.Value(c.New),
 	}
 	return change
 }
 
 // describeAt describes s, the value at a key of node n that f makes
 // sensitive or not, as Diff would.
-func describeAt(n *schema.Node, f schema.Frame, s schema.Side) Value {
+func describeAt(n *schema.Node, f schema.Frame, s schema.Side) config.Value {
 	switch {
 	case n == nil:
-		v := Value(diff.Describe(s, true))
+		v := config.Value(diff.Describe(s, true))
 		return v
 	case n.Kind == schema.NodeLeaf:
-		v := Value(diff.Describe(s, f.Sensitive() || diff.UncheckedValue(s)))
+		v := config.Value(diff.Describe(s, f.Sensitive() || diff.UncheckedValue(s)))
 		return v
 	case f.Sensitive() && n.Kind != schema.NodeBranch:
-		v := Value(diff.Describe(s, true))
+		v := config.Value(diff.Describe(s, true))
 		return v
 	case diff.Composite(s), n.Kind != schema.NodeDynamic:
-		v := Value(diff.Shape(s))
+		v := config.Value(diff.Shape(s))
 		return v
 	}
-	v := Value(diff.Describe(s, diff.UncheckedValue(s)))
+	v := config.Value(diff.Describe(s, diff.UncheckedValue(s)))
 	return v
 }
 
@@ -902,7 +904,7 @@ func describeAt(n *schema.Node, f schema.Frame, s schema.Side) Value {
 // acknowledgement, or a key a failed call left uncertain offered again.
 type owed struct {
 	diff.KeyRef
-	change Change
+	change config.Change
 	entry  *ackEntry // nil for a key offered again
 }
 
@@ -992,7 +994,7 @@ func (a *application) plan(cfg reflect.Value, initial bool) *applyPlan {
 			}
 			now, n, f := diff.Locate(a.root, cfg, ref.Path)
 			v := describeAt(n, f, now)
-			events = append(events, owed{KeyRef: ref, change: Change{Key: key, Field: Field(diff.OwnerOf(a.root, ref.Path)), Old: v, New: v}})
+			events = append(events, owed{KeyRef: ref, change: config.Change{Key: key, Field: config.Field(diff.OwnerOf(a.root, ref.Path)), Old: v, New: v}})
 		}
 		slices.SortFunc(events, func(a, b owed) int {
 			cmp := diff.CompareOrd(a.Ord, b.Ord)
@@ -1071,7 +1073,7 @@ func (a *application) start(owned []published) {
 // initialOwner reports whether key p belongs to an applier with
 // ApplyInitial.
 func (a *application) initialOwner(p keypath.Path) bool {
-	i := a.owner(p, Field(diff.OwnerOf(a.root, p)))
+	i := a.owner(p, config.Field(diff.OwnerOf(a.root, p)))
 	initialOwner := i >= 0 && a.appliers[i].hook.initial
 	return initialOwner
 }
@@ -1079,7 +1081,7 @@ func (a *application) initialOwner(p keypath.Path) bool {
 // account reports each applier's state and what waits for a restart:
 // changes no applier owns, transitions no one applier owns whole, and
 // restart keys.
-func (a *application) account(p *applyPlan) ([]ApplierStatus, []Change) {
+func (a *application) account(p *applyPlan) ([]ApplierStatus, []config.Change) {
 	statuses := make([]ApplierStatus, len(a.appliers))
 	waiting := slices.Clone(p.unclaimed)
 	for i, st := range a.appliers {
@@ -1106,19 +1108,19 @@ func (a *application) account(p *applyPlan) ([]ApplierStatus, []Change) {
 }
 
 // entryChanges returns the changes of entries, nil for none.
-func entryChanges(entries []*ackEntry) []Change {
+func entryChanges(entries []*ackEntry) []config.Change {
 	if len(entries) == 0 {
 		return nil
 	}
-	out := make([]Change, len(entries))
+	out := make([]config.Change, len(entries))
 	for i, e := range entries {
 		out[i] = cloneChange(e.change)
 	}
 	return out
 }
 
-func owedChanges(events []owed) []Change {
-	out := make([]Change, len(events))
+func owedChanges(events []owed) []config.Change {
+	out := make([]config.Change, len(events))
 	for i, e := range events {
 		out[i] = cloneChange(e.change)
 	}
@@ -1138,7 +1140,7 @@ func (r *Reloader[T]) applyAll(ctx context.Context, trigger string, gen uint64, 
 		}
 		out := ApplyOutcome{Applier: st.hook.name}
 		fail := func(err error) {
-			out.Error = &Problem{Kind: KindApply, Message: err.Error()}
+			out.Error = &config.Problem{Kind: config.KindApply, Message: err.Error()}
 			st.status.LastError = out.Error
 			failures = append(failures, ApplierFailure{Applier: st.hook.name, Err: err})
 			r.log().ErrorContext(ctx, "config applier failed", "applier", st.hook.name, "trigger", trigger, "generation", gen, "error", err)
@@ -1307,7 +1309,7 @@ func initialApplyError(applied []string, failures []ApplierFailure, ctxErr error
 // ApplyInitial appliers had applied it: ctx ended before the next applier
 // ran, or before generation 1 was published. Nothing is published and the
 // reloader is not built, but the appliers in Applied acted on the config:
-// roll them back. It wraps ctx.Err() and its cause, not [ErrReload].
+// roll them back. It wraps ctx.Err() and its cause, not [ErrFailed].
 type AbandonedApplyError struct {
 	// Applied names the appliers that applied the config, in the order they
 	// ran.

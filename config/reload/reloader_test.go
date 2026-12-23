@@ -1,9 +1,8 @@
-package config
+package reload
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -11,25 +10,21 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/clock/clocktest"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
-
-// --- Test config struct for reloader tests ---
-
-type reloaderCfg struct {
-	Host string `koanf:"host" default:"localhost"`
-	Port int    `koanf:"port" default:"8080"`
-}
 
 type validatedCfg struct {
 	Name string `koanf:"name" validate:"required"`
 	Port int    `koanf:"port" default:"8080"`
 }
 
-// --- NewReloader Tests ---
-
 func TestNewReloader_InitialLoad(t *testing.T) {
-	r, err := NewReloader[reloaderCfg](t.Context(), []Option{WithSkipValidation()})
+	loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+	r, err := New(t.Context(), loader)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -46,8 +41,14 @@ func TestNewReloader_InitialLoad(t *testing.T) {
 	}
 }
 
+func TestNew_RefusesANilLoader(t *testing.T) {
+	_, err := New[configtest.ListenConfig](t.Context(), nil)
+	require.ErrorIs(t, err, config.ErrOption)
+}
+
 func TestNewReloader_InitialLoadError(t *testing.T) {
-	_, err := NewReloader[validatedCfg](t.Context(), nil)
+	loader := config.NewLoader[validatedCfg]()
+	_, err := New(t.Context(), loader)
 	if err == nil {
 		t.Fatal("expected error for missing required field")
 	}
@@ -56,23 +57,20 @@ func TestNewReloader_InitialLoadError(t *testing.T) {
 func TestNewReloader_WithEnvVars(t *testing.T) {
 	t.Setenv("RELOAD_HOST", "envhost")
 
-	r, err := NewReloader[reloaderCfg](
-		t.Context(),
-		[]Option{WithEnvPrefix("RELOAD"), WithSkipValidation()},
-	)
+	loader := config.NewLoader[configtest.ListenConfig](config.WithEnvPrefix("RELOAD"), config.WithSkipValidation())
+	r, err := New(t.Context(), loader)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	config := r.Config()
-	if config.Host != "envhost" {
+	cfg := r.Config()
+	if cfg.Host != "envhost" {
 		t.Errorf("Host = %q, want %q", r.Config().Host, "envhost")
 	}
 }
 
-// --- Config() Tests ---
-
 func TestReloader_Config_ReturnsCurrentConfig(t *testing.T) {
-	r, err := NewReloader[reloaderCfg](t.Context(), []Option{WithSkipValidation()})
+	loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+	r, err := New(t.Context(), loader)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -86,10 +84,9 @@ func TestReloader_Config_ReturnsCurrentConfig(t *testing.T) {
 	}
 }
 
-// --- Reload Tests ---
-
 func TestReloader_ManualReload(t *testing.T) {
-	r, err := NewReloader[reloaderCfg](t.Context(), []Option{WithSkipValidation()})
+	loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+	r, err := New(t.Context(), loader)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -111,15 +108,13 @@ func TestReloader_ManualReload(t *testing.T) {
 }
 
 func TestReloader_ManualReload_PicksUpEnvChanges(t *testing.T) {
-	r, err := NewReloader[reloaderCfg](
-		t.Context(),
-		[]Option{WithEnvPrefix("RELENV"), WithSkipValidation()},
-	)
+	loader := config.NewLoader[configtest.ListenConfig](config.WithEnvPrefix("RELENV"), config.WithSkipValidation())
+	r, err := New(t.Context(), loader)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	config := r.Config()
-	if config.Host != "localhost" {
+	cfg := r.Config()
+	if cfg.Host != "localhost" {
 		t.Errorf("initial Host = %q, want %q", r.Config().Host, "localhost")
 	}
 
@@ -133,25 +128,23 @@ func TestReloader_ManualReload_PicksUpEnvChanges(t *testing.T) {
 	if newCfg.Host != "changed" {
 		t.Errorf("reloaded Host = %q, want %q", newCfg.Host, "changed")
 	}
-	config = r.Config()
-	if config.Host != "changed" {
+	cfg = r.Config()
+	if cfg.Host != "changed" {
 		t.Errorf("Config().Host = %q, want %q", r.Config().Host, "changed")
 	}
 }
 
 func TestReloader_ValidateBeforeSwap(t *testing.T) {
 	// Start with a valid file.
-	path := writeYAML(t, "name: valid\nport: 9090\n")
+	path := configtest.WriteYAML(t, "name: valid\nport: 9090\n")
 
-	r, err := NewReloader[validatedCfg](
-		t.Context(),
-		[]Option{WithRequiredFile(path)},
-	)
+	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
+	r, err := New(t.Context(), loader)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	config := r.Config()
-	if config.Name != "valid" {
+	cfg := r.Config()
+	if cfg.Name != "valid" {
 		t.Fatalf("initial Name = %q, want %q", r.Config().Name, "valid")
 	}
 
@@ -165,37 +158,32 @@ func TestReloader_ValidateBeforeSwap(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected reload error for invalid config")
 	}
-	if !errors.Is(err, ErrReload) {
-		t.Errorf("expected ErrReload, got: %v", err)
+	if !errors.Is(err, ErrFailed) {
+		t.Errorf("expected ErrFailed, got: %v", err)
 	}
 
 	// Old config should be preserved.
-	config = r.Config()
-	if config.Name != "valid" {
+	cfg = r.Config()
+	if cfg.Name != "valid" {
 		t.Errorf("Config().Name = %q, want %q (should preserve old config)", r.Config().Name, "valid")
 	}
-	config = r.Config()
-	if config.Port != 9090 {
+	cfg = r.Config()
+	if cfg.Port != 9090 {
 		t.Errorf("Config().Port = %d, want %d (should preserve old config)", r.Config().Port, 9090)
 	}
 }
 
-// --- OnChange Callback Tests ---
-
 func TestReloader_OnChange(t *testing.T) {
 	var called int
-	var lastOld, lastNew *reloaderCfg
+	var lastOld, lastNew *configtest.ListenConfig
 
-	r, err := NewReloader[reloaderCfg](
-		t.Context(),
-		[]Option{WithSkipValidation()},
-		WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[reloaderCfg]) {
-			old, new := ev.Old, ev.New
-			called++
-			lastOld = old
-			lastNew = new
-		}),
-	)
+	loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+	r, err := New(t.Context(), loader, WithOnSuccess(func(_ context.Context, ev Event[configtest.ListenConfig]) {
+		old, new := ev.Old, ev.New
+		called++
+		lastOld = old
+		lastNew = new
+	}))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -219,16 +207,12 @@ func TestReloader_OnChange(t *testing.T) {
 func TestReloader_MultipleOnChange(t *testing.T) {
 	var calls []string
 
-	r, err := NewReloader[reloaderCfg](
-		t.Context(),
-		[]Option{WithSkipValidation()},
-		WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[reloaderCfg]) {
-			calls = append(calls, "first")
-		}),
-		WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[reloaderCfg]) {
-			calls = append(calls, "second")
-		}),
-	)
+	loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+	r, err := New(t.Context(), loader, WithOnSuccess(func(_ context.Context, ev Event[configtest.ListenConfig]) {
+		calls = append(calls, "first")
+	}), WithOnSuccess(func(_ context.Context, ev Event[configtest.ListenConfig]) {
+		calls = append(calls, "second")
+	}))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -246,16 +230,12 @@ func TestReloader_MultipleOnChange(t *testing.T) {
 func TestReloader_OnChange_PanicRecovery(t *testing.T) {
 	var secondCalled bool
 
-	r, err := NewReloader[reloaderCfg](
-		t.Context(),
-		[]Option{WithSkipValidation()},
-		WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[reloaderCfg]) {
-			panic("intentional panic")
-		}),
-		WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[reloaderCfg]) {
-			secondCalled = true
-		}),
-	)
+	loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+	r, err := New(t.Context(), loader, WithOnSuccess(func(_ context.Context, ev Event[configtest.ListenConfig]) {
+		panic("intentional panic")
+	}), WithOnSuccess(func(_ context.Context, ev Event[configtest.ListenConfig]) {
+		secondCalled = true
+	}))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -272,16 +252,13 @@ func TestReloader_OnChange_PanicRecovery(t *testing.T) {
 }
 
 func TestReloader_OnChange_NotCalledOnFailure(t *testing.T) {
-	path := writeYAML(t, "name: valid\n")
+	path := configtest.WriteYAML(t, "name: valid\n")
 	var called int
 
-	r, err := NewReloader[validatedCfg](
-		t.Context(),
-		[]Option{WithRequiredFile(path)},
-		WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[validatedCfg]) {
-			called++
-		}),
-	)
+	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
+	r, err := New(t.Context(), loader, WithOnSuccess(func(_ context.Context, ev Event[validatedCfg]) {
+		called++
+	}))
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -298,8 +275,6 @@ func TestReloader_OnChange_NotCalledOnFailure(t *testing.T) {
 	}
 }
 
-// --- File Watch Tests ---
-
 func TestReloader_FileWatch(t *testing.T) {
 	dir := t.TempDir()
 	cfgFile := filepath.Join(dir, "config.yaml")
@@ -309,19 +284,14 @@ func TestReloader_FileWatch(t *testing.T) {
 	}
 
 	clk := clocktest.New()
-	onReload, reloads := reloadEvents[reloaderCfg]()
-	r, err := NewReloader[reloaderCfg](
-		t.Context(),
-		[]Option{WithFile(cfgFile), WithSkipValidation()},
-		WithFileWatch(50*time.Millisecond),
-		withClock(clk),
-		onReload,
-	)
+	onReload, reloads := reloadEvents[configtest.ListenConfig]()
+	loader := config.NewLoader[configtest.ListenConfig](config.WithFile(cfgFile), config.WithSkipValidation())
+	r, err := New(t.Context(), loader, WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
 	if err != nil {
-		t.Fatalf("NewReloader: %v", err)
+		t.Fatalf("New: %v", err)
 	}
-	config := r.Config()
-	if config.Host != "original" {
+	cfg := r.Config()
+	if cfg.Host != "original" {
 		t.Fatalf("initial Host = %q, want %q", r.Config().Host, "original")
 	}
 	armReloader(t, r)
@@ -337,21 +307,15 @@ func TestReloader_FileWatch(t *testing.T) {
 	}
 }
 
-// --- Poll Interval Tests ---
-
 // Each poll reloads exactly one interval after the last.
 func TestReloader_PollInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const interval = 50 * time.Millisecond
-		onReload, reloads := reloadEvents[reloaderCfg]()
-		r, err := NewReloader[reloaderCfg](
-			t.Context(),
-			[]Option{WithSkipValidation()},
-			WithPollInterval(interval),
-			onReload,
-		)
+		onReload, reloads := reloadEvents[configtest.ListenConfig]()
+		loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+		r, err := New(t.Context(), loader, WithPollInterval(interval), onReload)
 		if err != nil {
-			t.Fatalf("NewReloader: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 		start := time.Now()
 		runReloader(t, r)
@@ -368,17 +332,12 @@ func TestReloader_PollInterval(t *testing.T) {
 	})
 }
 
-// --- Run / Stop Tests ---
-
 func TestReloader_Stop(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		r, err := NewReloader[reloaderCfg](
-			t.Context(),
-			[]Option{WithSkipValidation()},
-			WithPollInterval(50*time.Millisecond),
-		)
+		loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+		r, err := New(t.Context(), loader, WithPollInterval(50*time.Millisecond))
 		if err != nil {
-			t.Fatalf("NewReloader: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
 		done := make(chan error, 1)
@@ -397,13 +356,10 @@ func TestReloader_Stop(t *testing.T) {
 
 func TestReloader_Stop_Idempotent(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		r, err := NewReloader[reloaderCfg](
-			t.Context(),
-			[]Option{WithSkipValidation()},
-			WithPollInterval(50*time.Millisecond),
-		)
+		loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+		r, err := New(t.Context(), loader, WithPollInterval(50*time.Millisecond))
 		if err != nil {
-			t.Fatalf("NewReloader: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
 		done := make(chan error, 1)
@@ -424,13 +380,10 @@ func TestReloader_Stop_Idempotent(t *testing.T) {
 
 func TestReloader_Start_ContextCancel(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		r, err := NewReloader[reloaderCfg](
-			t.Context(),
-			[]Option{WithSkipValidation()},
-			WithPollInterval(50*time.Millisecond),
-		)
+		loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+		r, err := New(t.Context(), loader, WithPollInterval(50*time.Millisecond))
 		if err != nil {
-			t.Fatalf("NewReloader: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 
 		ctx, cancel := context.WithCancel(context.Background())
@@ -450,12 +403,11 @@ func TestReloader_Start_ContextCancel(t *testing.T) {
 // After the first Run returns, another may start.
 func TestReloader_SecondRunIsRefused(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		reloads := make(chan ReloadEvent[reloaderCfg], 4)
-		r, err := NewReloader[reloaderCfg](t.Context(), []Option{WithSkipValidation()},
-			WithPollInterval(time.Minute),
-			WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[reloaderCfg]) { reloads <- ev }))
+		reloads := make(chan Event[configtest.ListenConfig], 4)
+		loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+		r, err := New(t.Context(), loader, WithPollInterval(time.Minute), WithOnSuccess(func(_ context.Context, ev Event[configtest.ListenConfig]) { reloads <- ev }))
 		if err != nil {
-			t.Fatalf("NewReloader: %v", err)
+			t.Fatalf("New: %v", err)
 		}
 		t.Cleanup(func() {
 			stopErr := r.Stop(context.Background())
@@ -473,14 +425,14 @@ func TestReloader_SecondRunIsRefused(t *testing.T) {
 		synctest.Wait()
 		select {
 		case err := <-second:
-			if !errors.Is(err, ErrReloaderRunning) {
-				t.Fatalf("second Run = %v, want ErrReloaderRunning", err)
+			if !errors.Is(err, ErrRunning) {
+				t.Fatalf("second Run = %v, want ErrRunning", err)
 			}
 		default:
 			t.Fatal("a second Run serves alongside the first")
 		}
-		if errors.Is(ErrReloaderRunning, ErrReload) {
-			t.Error("ErrReloaderRunning must not read as a reload failure")
+		if errors.Is(ErrRunning, ErrFailed) {
+			t.Error("ErrRunning must not read as a reload failure")
 		}
 		<-reloads
 		synctest.Wait()
@@ -511,10 +463,9 @@ func TestReloader_SecondRunIsRefused(t *testing.T) {
 	})
 }
 
-// --- Concurrent Reload Tests ---
-
 func TestReloader_ConcurrentReloads(t *testing.T) {
-	r, err := NewReloader[reloaderCfg](t.Context(), []Option{WithSkipValidation()})
+	loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+	r, err := New(t.Context(), loader)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -534,50 +485,5 @@ func TestReloader_ConcurrentReloads(t *testing.T) {
 	cfg := r.Config()
 	if cfg.Host != "localhost" {
 		t.Errorf("Host = %q, want %q", cfg.Host, "localhost")
-	}
-}
-
-// --- filePaths Helper Tests ---
-
-func TestFilePaths_Empty(t *testing.T) {
-	paths := buildOptions(nil).filePaths()
-	if len(paths) != 0 {
-		t.Errorf("expected empty paths, got %v", paths)
-	}
-}
-
-func TestFilePaths_ExtractsAllPaths(t *testing.T) {
-	opts := []Option{
-		WithFile("/a.yaml"),
-		WithRequiredFile("/b.yaml"),
-		WithFiles("/c.yaml", "/d.yaml"),
-	}
-	paths := buildOptions(opts).filePaths()
-	if len(paths) != 4 {
-		t.Fatalf("expected 4 paths, got %d: %v", len(paths), paths)
-	}
-	expected := []string{"/a.yaml", "/b.yaml", "/c.yaml", "/d.yaml"}
-	for i, want := range expected {
-		if paths[i] != want {
-			t.Errorf("paths[%d] = %q, want %q", i, paths[i], want)
-		}
-	}
-}
-
-// --- Error Sentinel Tests ---
-
-func TestErrReload_IsSentinel(t *testing.T) {
-	if ErrReload == nil {
-		t.Fatal("ErrReload should not be nil")
-	}
-	msg := ErrReload.Error()
-	if msg == "" {
-		t.Error("ErrReload should have a message")
-	}
-
-	// Wrap and check errors.Is.
-	wrapped := fmt.Errorf("%w: something failed", ErrReload)
-	if !errors.Is(wrapped, ErrReload) {
-		t.Error("wrapped error should match ErrReload via errors.Is")
 	}
 }

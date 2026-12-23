@@ -19,12 +19,20 @@ func RealTempDir(t *testing.T) string {
 	return dir
 }
 
-func WriteFile(t *testing.T, path, data string) {
+func WriteFile(t testing.TB, path, data string) {
 	t.Helper()
 	err := os.WriteFile(path, []byte(data), 0o600)
 	if err != nil {
 		t.Fatal(err)
 	}
+}
+
+// WriteYAML writes content to a new file and returns its path.
+func WriteYAML(t *testing.T, content string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	WriteFile(t, path, content)
+	return path
 }
 
 func DiscardLogger() *slog.Logger {

@@ -26,7 +26,7 @@ type Parser interface {
 // given to [WithBaseProvider] or [WithOverrideProvider] that implements it is
 // read through ReadContext or ReadBytesContext with the load's context, so a
 // remote read stops when the load is cancelled — by its caller, or by a
-// Reloader's Stop.
+// reloader's Stop.
 type ContextProvider interface {
 	Provider
 	ReadContext(ctx context.Context) (map[string]any, error)

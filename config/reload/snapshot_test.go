@@ -1,4 +1,4 @@
-package config
+package reload
 
 import (
 	"context"
@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
@@ -20,8 +21,9 @@ import (
 // reload records a failure against the config still live, and a success
 // moves all three at once.
 func TestSnapshot_ConfigGenerationAndStatsMoveTogether(t *testing.T) {
-	path := writeYAML(t, "name: one\n")
-	r, err := NewReloader[validatedCfg](t.Context(), []Option{WithRequiredFile(path)})
+	path := configtest.WriteYAML(t, "name: one\n")
+	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
+	r, err := New(t.Context(), loader)
 	require.NoError(t, err)
 
 	initial := r.Snapshot()
@@ -31,13 +33,13 @@ func TestSnapshot_ConfigGenerationAndStatsMoveTogether(t *testing.T) {
 
 	require.NoError(t, os.WriteFile(path, []byte("port: 1\n"), 0o644))
 	_, err = r.Reload(t.Context())
-	require.ErrorIs(t, err, ErrValidation)
+	require.ErrorIs(t, err, config.ErrValidation)
 	failed := r.Snapshot()
 	assert.Equal(t, uint64(1), failed.Generation, "a failed reload publishes no config")
 	assert.Same(t, initial.Config, failed.Config)
 	assert.Equal(t, uint64(1), failed.Stats.Failures)
 	require.NotNil(t, failed.Stats.LastError)
-	assert.Equal(t, KindValidation, failed.Stats.LastError.Kind)
+	assert.Equal(t, config.KindValidation, failed.Stats.LastError.Kind)
 
 	require.NoError(t, os.WriteFile(path, []byte("name: two\n"), 0o644))
 	res, err := r.Reload(t.Context())
@@ -56,7 +58,8 @@ func TestSnapshot_ConfigGenerationAndStatsMoveTogether(t *testing.T) {
 // A reload whose sources did not change publishes a new generation with an
 // empty, not nil, change list, so it encodes as [].
 func TestReload_UnchangedSourcesReportNoChanges(t *testing.T) {
-	r, err := NewReloader[reloaderCfg](t.Context(), []Option{WithSkipValidation()})
+	loader := config.NewLoader[configtest.ListenConfig](config.WithSkipValidation())
+	r, err := New(t.Context(), loader)
 	require.NoError(t, err)
 	res, err := r.Reload(t.Context())
 	require.NoError(t, err)
@@ -68,12 +71,13 @@ func TestReload_UnchangedSourcesReportNoChanges(t *testing.T) {
 }
 
 func TestReloadStats_JSON(t *testing.T) {
-	b, err := json.Marshal(ReloadStats{})
+	b, err := json.Marshal(Stats{})
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"attempts":0,"successes":0,"failures":0}`, string(b), "unset times and errors are omitted")
 
-	path := writeYAML(t, "name: one\n")
-	r, err := NewReloader[validatedCfg](t.Context(), []Option{WithRequiredFile(path)})
+	path := configtest.WriteYAML(t, "name: one\n")
+	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
+	r, err := New(t.Context(), loader)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, []byte("port: 1\n"), 0o644))
 	_, err = r.Reload(t.Context())
@@ -97,7 +101,7 @@ func TestReloadStats_JSON(t *testing.T) {
 	assert.Equal(t, TriggerManual, got.Stats.LastTrigger)
 	assert.NotEmpty(t, got.Stats.LastFailure)
 	assert.Nil(t, got.Stats.LastSuccess)
-	assert.Equal(t, KindValidation, got.Stats.LastError["kind"])
+	assert.Equal(t, config.KindValidation, got.Stats.LastError["kind"])
 	assert.NotEmpty(t, got.Stats.LastError["message"])
 	var top map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(b, &top))
@@ -107,8 +111,9 @@ func TestReloadStats_JSON(t *testing.T) {
 // What Stats and Snapshot return is the caller's own: changing it changes no
 // other reader's view.
 func TestReloadStats_ReturnsCopies(t *testing.T) {
-	path := writeYAML(t, "name: one\n")
-	r, err := NewReloader[validatedCfg](t.Context(), []Option{WithRequiredFile(path)})
+	path := configtest.WriteYAML(t, "name: one\n")
+	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
+	r, err := New(t.Context(), loader)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, []byte("port: 1\n"), 0o644))
 	_, err = r.Reload(t.Context())
@@ -117,20 +122,20 @@ func TestReloadStats_ReturnsCopies(t *testing.T) {
 	r.Stats().LastError.Message = "changed"
 	r.Snapshot().Stats.LastError.Kind = "changed"
 	s := r.Stats()
-	assert.Equal(t, KindValidation, s.LastError.Kind)
+	assert.Equal(t, config.KindValidation, s.LastError.Kind)
 	assert.NotEqual(t, "changed", s.LastError.Message)
 }
 
 // A success callback receives the trigger, both configs and the same result
 // Reload returns.
 func TestWithOnReloadSuccess_Event(t *testing.T) {
-	path := writeYAML(t, "name: one\n")
-	var got []ReloadEvent[validatedCfg]
-	r, err := NewReloader[validatedCfg](t.Context(), []Option{WithRequiredFile(path)},
-		WithOnReloadSuccess(func(ctx context.Context, ev ReloadEvent[validatedCfg]) {
-			assert.NoError(t, ctx.Err())
-			got = append(got, ev)
-		}))
+	path := configtest.WriteYAML(t, "name: one\n")
+	var got []Event[validatedCfg]
+	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
+	r, err := New(t.Context(), loader, WithOnSuccess(func(ctx context.Context, ev Event[validatedCfg]) {
+		assert.NoError(t, ctx.Err())
+		got = append(got, ev)
+	}))
 	require.NoError(t, err)
 	before := r.Config()
 
@@ -149,15 +154,14 @@ func TestWithOnReloadSuccess_Event(t *testing.T) {
 // Each callback gets its own copy of the changes: one that rewrites them
 // changes neither the next callback's view nor Reload's result.
 func TestWithOnReloadSuccess_CallbacksGetTheirOwnChanges(t *testing.T) {
-	path := writeYAML(t, "name: one\n")
-	var second []Change
-	r, err := NewReloader[validatedCfg](t.Context(), []Option{WithRequiredFile(path)},
-		WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[validatedCfg]) {
-			for i := range ev.Result.Changes {
-				ev.Result.Changes[i].Key = "rewritten"
-			}
-		}),
-		WithOnReloadSuccess(func(_ context.Context, ev ReloadEvent[validatedCfg]) { second = ev.Result.Changes }))
+	path := configtest.WriteYAML(t, "name: one\n")
+	var second []config.Change
+	loader := config.NewLoader[validatedCfg](config.WithRequiredFile(path))
+	r, err := New(t.Context(), loader, WithOnSuccess(func(_ context.Context, ev Event[validatedCfg]) {
+		for i := range ev.Result.Changes {
+			ev.Result.Changes[i].Key = "rewritten"
+		}
+	}), WithOnSuccess(func(_ context.Context, ev Event[validatedCfg]) { second = ev.Result.Changes }))
 	require.NoError(t, err)
 
 	require.NoError(t, os.WriteFile(path, []byte("name: two\n"), 0o644))
@@ -175,14 +179,14 @@ func TestWithOnReloadSuccess_CallbacksGetTheirOwnChanges(t *testing.T) {
 func TestReloadLog_NamesGenerationAndChangedKeys(t *testing.T) {
 	var port atomic.Int64
 	port.Store(1)
-	source, err := NewMapProvider(func(context.Context) (map[string]any, error) {
+	source, err := config.NewMapProvider(func(context.Context) (map[string]any, error) {
 		entries := map[string]any{"port": port.Load()}
 		return entries, nil
 	}, ".")
 	require.NoError(t, err)
 	var logs safeBuffer
-	r, err := NewReloader[portCfg](t.Context(), []Option{WithBaseProvider(source, nil), WithSkipValidation()},
-		WithReloadLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))))
+	loader := config.NewLoader[configtest.PortConfig](config.WithBaseProvider(source, nil), config.WithSkipValidation())
+	r, err := New(t.Context(), loader, WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))))
 	require.NoError(t, err)
 
 	poll := func() string {
@@ -207,7 +211,7 @@ func TestReloadLog_NamesGenerationAndChangedKeys(t *testing.T) {
 // added to either must be added there too.
 func TestSnapshot_CopiesCarryEveryField(t *testing.T) {
 	configtest.AssertCarried(t, publishedChange)
-	configtest.AssertCarried(t, func(e UnknownKeysError) UnknownKeysError {
+	configtest.AssertCarried(t, func(e config.UnknownKeysError) config.UnknownKeysError {
 		copied := cloneUnknown(&e)
 		return *copied
 	})

@@ -1,4 +1,4 @@
-package config
+package reload
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/clock/clocktest"
 	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/filewatch"
@@ -19,19 +20,14 @@ import (
 
 // watchedReloader starts a file-watching reloader over opts on a fake clock
 // and returns the channel its successful reloads arrive on.
-func watchedReloader(t *testing.T, opts ...Option) (*clocktest.Clock, <-chan ReloadEvent[reloaderCfg]) {
+func watchedReloader(t *testing.T, opts ...config.Option) (*clocktest.Clock, <-chan Event[configtest.ListenConfig]) {
 	t.Helper()
 	clk := clocktest.New()
-	onReload, reloads := reloadEvents[reloaderCfg]()
-	r, err := NewReloader[reloaderCfg](
-		t.Context(),
-		append(opts, WithSkipValidation()),
-		WithFileWatch(50*time.Millisecond),
-		withClock(clk),
-		onReload,
-	)
+	onReload, reloads := reloadEvents[configtest.ListenConfig]()
+	loader := config.NewLoader[configtest.ListenConfig](append(opts, config.WithSkipValidation())...)
+	r, err := New(t.Context(), loader, WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
 	if err != nil {
-		t.Fatalf("NewReloader: %v", err)
+		t.Fatalf("New: %v", err)
 	}
 	armReloader(t, r)
 	runReloader(t, r)
@@ -39,7 +35,7 @@ func watchedReloader(t *testing.T, opts ...Option) (*clocktest.Clock, <-chan Rel
 }
 
 // awaitHost settles the watch until a reload publishes host want.
-func awaitHost(t *testing.T, clk *clocktest.Clock, reloads <-chan ReloadEvent[reloaderCfg], want string) {
+func awaitHost(t *testing.T, clk *clocktest.Clock, reloads <-chan Event[configtest.ListenConfig], want string) {
 	t.Helper()
 	for {
 		ev := clocktest.Receive(t, clk, reloads, "a reload producing host "+want)
@@ -67,7 +63,7 @@ func TestFileWatch_EditOfTheSymlinkTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clk, reloads := watchedReloader(t, WithRequiredFile(link))
+	clk, reloads := watchedReloader(t, config.WithRequiredFile(link))
 	err = os.WriteFile(target, []byte("host: after\n"), 0o644)
 	if err != nil {
 		t.Fatal(err)
@@ -86,13 +82,8 @@ func TestFileWatch_RemovalIsReported(t *testing.T) {
 	}
 	clk := clocktest.New()
 	failed := make(chan error, 16)
-	r, err := NewReloader[reloaderCfg](
-		t.Context(),
-		[]Option{WithFile(file), WithSkipValidation()},
-		WithFileWatch(50*time.Millisecond),
-		withClock(clk),
-		WithOnReloadError(func(_ string, err error) { failed <- err }),
-	)
+	loader := config.NewLoader[configtest.ListenConfig](config.WithFile(file), config.WithSkipValidation())
+	r, err := New(t.Context(), loader, WithFileWatch(50*time.Millisecond), withClock(clk), WithOnError(func(_ string, err error) { failed <- err }))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,8 +98,8 @@ func TestFileWatch_RemovalIsReported(t *testing.T) {
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("reload error %v does not identify the missing file", err)
 	}
-	config := r.Config()
-	if config.Host != "from-file" {
+	cfg := r.Config()
+	if cfg.Host != "from-file" {
 		t.Fatalf("a failed reload replaced the config: host %q", r.Config().Host)
 	}
 }
@@ -118,7 +109,7 @@ func TestFileWatch_RemovalIsReported(t *testing.T) {
 func TestFileWatch_DirectoryCreatedLater(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "later", "deeper", "config.yaml")
-	clk, reloads := watchedReloader(t, WithFile(file))
+	clk, reloads := watchedReloader(t, config.WithFile(file))
 	err := os.MkdirAll(filepath.Dir(file), 0o755)
 	if err != nil {
 		t.Fatal(err)
@@ -130,16 +121,16 @@ func TestFileWatch_DirectoryCreatedLater(t *testing.T) {
 	awaitHost(t, clk, reloads, "appeared")
 }
 
-// A change made after NewReloader loaded and before the watch existed
+// A change made after New loaded and before the watch existed
 // produces no event: Arm finds it by comparing the files with what was loaded,
 // and Start reloads it. A change after Arm and before Start is reported by the
 // watch Arm set up. Unchanged files cause no reload.
 func TestFileWatch_ChangeBeforeStartIsNotMissed(t *testing.T) {
 	type harness struct {
-		r       *Reloader[reloaderCfg]
+		r       *Reloader[configtest.ListenConfig]
 		file    string
 		clk     *clocktest.Clock
-		reloads <-chan ReloadEvent[reloaderCfg]
+		reloads <-chan Event[configtest.ListenConfig]
 		logs    *logRecorder
 	}
 	newReloader := func(t *testing.T) harness {
@@ -149,15 +140,10 @@ func TestFileWatch_ChangeBeforeStartIsNotMissed(t *testing.T) {
 			t.Fatal(err)
 		}
 		clk := clocktest.New()
-		onReload, reloads := reloadEvents[reloaderCfg]()
+		onReload, reloads := reloadEvents[configtest.ListenConfig]()
 		logs := newLogRecorder()
-		r, err := NewReloader[reloaderCfg](
-			t.Context(),
-			[]Option{WithFile(file), WithSkipValidation(), WithLogger(slog.New(logs))},
-			WithFileWatch(50*time.Millisecond),
-			withClock(clk),
-			onReload,
-		)
+		loader := config.NewLoader[configtest.ListenConfig](config.WithFile(file), config.WithSkipValidation(), config.WithLogger(slog.New(logs)))
+		r, err := New(t.Context(), loader, WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -210,13 +196,9 @@ func TestReloader_AncestorReplacedIsReloaded(t *testing.T) {
 	configtest.WriteFile(t, file, "port: 1\n")
 	clk := clocktest.New()
 	logs := newLogRecorder()
-	onReload, reloads := reloadEvents[portCfg]()
-	r, err := NewReloader[portCfg](t.Context(),
-		[]Option{WithFile(file), WithSkipValidation(), WithLogger(slog.New(logs))},
-		WithFileWatch(10*time.Millisecond),
-		withClock(clk),
-		onReload,
-	)
+	onReload, reloads := reloadEvents[configtest.PortConfig]()
+	loader := config.NewLoader[configtest.PortConfig](config.WithFile(file), config.WithSkipValidation(), config.WithLogger(slog.New(logs)))
+	r, err := New(t.Context(), loader, WithFileWatch(10*time.Millisecond), withClock(clk), onReload)
 	require.NoError(t, err)
 	armReloader(t, r)
 	runReloader(t, r)
@@ -239,19 +221,15 @@ func TestReloader_LostDirectoryLinkIsReported(t *testing.T) {
 	require.NoError(t, os.Symlink(".", link))
 	clk := clocktest.New()
 	failed := make(chan error, 16)
-	r, err := NewReloader[portCfg](t.Context(),
-		[]Option{WithRequiredFile(filepath.Join(link, "config.yaml")), WithSkipValidation(), WithLogger(configtest.DiscardLogger())},
-		WithFileWatch(5*time.Millisecond),
-		withClock(clk),
-		WithOnReloadError(func(_ string, err error) { failed <- err }),
-	)
+	loader := config.NewLoader[configtest.PortConfig](config.WithRequiredFile(filepath.Join(link, "config.yaml")), config.WithSkipValidation(), config.WithLogger(configtest.DiscardLogger()))
+	r, err := New(t.Context(), loader, WithFileWatch(5*time.Millisecond), withClock(clk), WithOnError(func(_ string, err error) { failed <- err }))
 	require.NoError(t, err)
 	armReloader(t, r)
 	runReloader(t, r)
 
 	require.NoError(t, os.Remove(link))
 	err = clocktest.Receive(t, clk, failed, "the failed reload to be reported")
-	assert.ErrorIs(t, err, ErrFileRead)
+	assert.ErrorIs(t, err, config.ErrFileRead)
 	assert.Equal(t, 1, r.Config().Port, "the previous config stays live")
 }
 
@@ -260,7 +238,7 @@ func TestReloader_LostDirectoryLinkIsReported(t *testing.T) {
 // which files load, nor their order, nor which the watch covers. Precedence
 // and an optional file's absence behave as they do for each file alone.
 func TestFileOptions_OwnTheirPaths(t *testing.T) {
-	for name, files := range map[string]func(...string) Option{"WithFiles": WithFiles, "WithRequiredFiles": WithRequiredFiles} {
+	for name, files := range map[string]func(...string) config.Option{"WithFiles": config.WithFiles, "WithRequiredFiles": config.WithRequiredFiles} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			a, b, other := filepath.Join(dir, "a.yaml"), filepath.Join(dir, "b.yaml"), filepath.Join(dir, "other.yaml")
@@ -272,23 +250,28 @@ func TestFileOptions_OwnTheirPaths(t *testing.T) {
 			opt := files(paths...)
 			paths[0], paths[1] = b, other // reused before construction
 			var env []string
-			r, err := NewReloader[reloaderCfg](t.Context(), []Option{opt, WithSkipValidation(),
-				WithEnvPrefix("APP"), WithEnviron(func() []string { return env })})
+			loader := config.NewLoader[configtest.ListenConfig](
+				opt,
+				config.WithSkipValidation(),
+				config.WithEnvPrefix("APP"),
+				config.WithEnviron(func() []string { return env }),
+			)
+			r, err := New(t.Context(), loader)
 			require.NoError(t, err)
-			assert.Equal(t, reloaderCfg{Host: "from-b", Port: 1}, *r.Config(), "b wins on host, a sets port")
+			assert.Equal(t, configtest.ListenConfig{Host: "from-b", Port: 1}, *r.Config(), "b wins on host, a sets port")
 
 			paths[0], paths[1] = other, a // and between reloads
 			env = []string{"APP_PORT=7"}
 			_, err = r.Reload(t.Context())
 			require.NoError(t, err)
-			assert.Equal(t, reloaderCfg{Host: "from-b", Port: 7}, *r.Config(), "the files stay put; the environment is read afresh")
+			assert.Equal(t, configtest.ListenConfig{Host: "from-b", Port: 7}, *r.Config(), "the files stay put; the environment is read afresh")
 
 			watched := []string{a, b}
 			clk, reloads := watchedReloader(t, files(watched...))
 			watched[1] = other
 			configtest.WriteFile(t, b, "host: edited-b\n")
 			ev := clocktest.Receive(t, clk, reloads, "the reload editing b triggers")
-			assert.Equal(t, reloaderCfg{Host: "edited-b", Port: 1}, *ev.New)
+			assert.Equal(t, configtest.ListenConfig{Host: "edited-b", Port: 1}, *ev.New)
 		})
 	}
 	t.Run("WithWatchedFiles", func(t *testing.T) {
@@ -299,9 +282,9 @@ func TestFileOptions_OwnTheirPaths(t *testing.T) {
 		opt := WithWatchedFiles(watched...)
 		watched[0] = other
 		clk := clocktest.New()
-		onReload, reloads := reloadEvents[reloaderCfg]()
-		r, err := NewReloaderFunc(t.Context(), func(ctx context.Context) (*reloaderCfg, error) {
-			cfg, err := Load[reloaderCfg](ctx, WithRequiredFile(read), WithSkipValidation())
+		onReload, reloads := reloadEvents[configtest.ListenConfig]()
+		r, err := NewFunc(t.Context(), func(ctx context.Context) (*configtest.ListenConfig, error) {
+			cfg, err := config.Load[configtest.ListenConfig](ctx, config.WithRequiredFile(read), config.WithSkipValidation())
 			return cfg, err
 		}, opt, WithFileWatch(50*time.Millisecond), withClock(clk), onReload)
 		require.NoError(t, err)
@@ -311,9 +294,9 @@ func TestFileOptions_OwnTheirPaths(t *testing.T) {
 		awaitHost(t, clk, reloads, "after")
 	})
 
-	_, err := Load[reloaderCfg](t.Context(), WithRequiredFiles(filepath.Join(t.TempDir(), "missing.yaml")))
-	require.ErrorIs(t, err, ErrFileRead)
-	got, err := Load[reloaderCfg](t.Context(), WithFiles(filepath.Join(t.TempDir(), "missing.yaml")))
+	_, err := config.Load[configtest.ListenConfig](t.Context(), config.WithRequiredFiles(filepath.Join(t.TempDir(), "missing.yaml")))
+	require.ErrorIs(t, err, config.ErrFileRead)
+	got, err := config.Load[configtest.ListenConfig](t.Context(), config.WithFiles(filepath.Join(t.TempDir(), "missing.yaml")))
 	require.NoError(t, err)
 	assert.Equal(t, "localhost", got.Host)
 }

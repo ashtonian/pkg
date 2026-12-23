@@ -76,7 +76,7 @@ func (e *ShadowedInputsError) Error() string {
 //
 // Overriding a file from the environment or the command line is a legitimate
 // pattern, so without a handler shadowed inputs never fail a load:
-// [LoadSnapshot] and every [NewReloader] load list them in Snapshot.Shadowed
+// [LoadSnapshot] and every load of a [Loader] list them in Snapshot.Shadowed
 // and log them at debug level, and [Load] does not look for them. A nil
 // handle restores that default.
 //

@@ -1,4 +1,4 @@
-package config
+package reload
 
 import (
 	"cmp"
@@ -8,30 +8,32 @@ import (
 
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
+
+	"github.com/ashtonian/pkg/config"
 )
 
-// WithReloadTags enables the schema's reload classes for change routing.
+// WithTags enables the schema's reload classes for change routing.
 // Restart keys are withheld from appliers and reported in PendingRestart.
 // Other classes, including caller-defined labels, are live. A schema with no
 // reload tags retains prefix-based routing. Metadata is available without this
 // option; opting in separates declarations from existing caller-owned policy.
-func WithReloadTags() ReloadOption {
-	reloadOption := func(o *reloadOptions) { o.reloadTags = true }
-	return reloadOption
+func WithTags() Option {
+	option := func(o *options) { o.reloadTags = true }
+	return option
 }
 
-// WithReloadTagChecks enables WithReloadTags and rejects live keys with no
-// applier, and appliers that own no live keys, with ErrSchema. It checks the
-// whole schema, including collection patterns, before reading any sources.
-func WithReloadTagChecks() ReloadOption {
-	reloadOption := func(o *reloadOptions) {
+// WithTagChecks enables WithTags and rejects live keys with no applier, and
+// appliers that own no live keys, with [config.ErrSchema]. It checks the whole
+// schema, including collection patterns, before reading any sources.
+func WithTagChecks() Option {
+	option := func(o *options) {
 		o.reloadTags = true
 		o.reloadTagChecks = true
 	}
-	return reloadOption
+	return option
 }
 
-func hasReloadTags(root *schema.Node) bool {
+func hasTags(root *schema.Node) bool {
 	seen := map[*schema.Node]bool{}
 	var walk func(*schema.Node) bool
 	walk = func(n *schema.Node) bool {
@@ -64,8 +66,8 @@ func hasReloadTags(root *schema.Node) bool {
 // owner is the applier that owns key p, whose declared field — its
 // Change's Field — is f, or -1 for none: a key whose field waits for a
 // restart has no applier under the reload tags.
-func (a *application) owner(p keypath.Path, f Field) int {
-	if a.reloadTags && f.Reload == ReloadRestart {
+func (a *application) owner(p keypath.Path, f config.Field) int {
+	if a.reloadTags && f.Reload == config.ReloadRestart {
 		return -1
 	}
 	owner := a.owners.of(p)
@@ -128,8 +130,8 @@ func (a *application) checkReloadOwnership() error {
 		return err
 	}
 	claim = func(c schema.Cursor) error {
-		s := cmp.Or(c.Owner.Reload, ReloadRestart)
-		if s == ReloadRestart {
+		s := cmp.Or(c.Owner.Reload, config.ReloadRestart)
+		if s == config.ReloadRestart {
 			return nil
 		}
 		representative, err := a.representative(c.Path)
@@ -138,7 +140,7 @@ func (a *application) checkReloadOwnership() error {
 		}
 		owners := a.owners.of(representative)
 		if owners < 0 {
-			err = fmt.Errorf("%w: live key %s has no applier", ErrSchema, c.Path)
+			err = fmt.Errorf("%w: live key %s has no applier", config.ErrSchema, c.Path)
 			return err
 		}
 		claimed[owners] = true
@@ -159,7 +161,7 @@ func (a *application) checkReloadOwnership() error {
 	}
 	for i, live := range claimed {
 		if !live {
-			err = fmt.Errorf("%w: applier %q owns no live key", ErrSchema, a.appliers[i].hook.name)
+			err = fmt.Errorf("%w: applier %q owns no live key", config.ErrSchema, a.appliers[i].hook.name)
 			return err
 		}
 	}
@@ -207,7 +209,7 @@ func (a *application) representative(pattern keypath.Path) (keypath.Path, error)
 		}
 		c, n, err := a.root.WalkTo(schema.Cursor{}, p[:i])
 		if err != nil {
-			err = fmt.Errorf("%w: checking reload ownership: %w", ErrSchema, err)
+			err = fmt.Errorf("%w: checking reload ownership: %w", config.ErrSchema, err)
 			return nil, err
 		}
 		if n.Kind == schema.NodeMap || n.Kind == schema.NodeBranch {

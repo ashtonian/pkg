@@ -1,4 +1,4 @@
-package config
+package reload
 
 import (
 	"context"
@@ -7,6 +7,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // armWaitsForReload is what Arm logs once it holds the arming lock and waits
@@ -16,11 +19,8 @@ const armWaitsForReload = "config reload waiting for the reload in flight trigge
 // Stop releases triggers Arm set up for a Start that never ran; after Stop,
 // Arm refuses and Start returns at once.
 func TestArm_StopReleasesUnservedTriggers(t *testing.T) {
-	r, err := NewReloader[portCfg](
-		t.Context(),
-		[]Option{WithFile(writeYAML(t, "port: 9000\n")), WithSkipValidation()},
-		WithFileWatch(0),
-	)
+	loader := config.NewLoader[configtest.PortConfig](config.WithFile(configtest.WriteYAML(t, "port: 9000\n")), config.WithSkipValidation())
+	r, err := New(t.Context(), loader, WithFileWatch(0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,8 +42,8 @@ func TestArm_StopReleasesUnservedTriggers(t *testing.T) {
 		t.Fatal("Stop left the armed file watch open")
 	}
 	err = r.Arm(t.Context())
-	if !errors.Is(err, ErrReloaderStopped) {
-		t.Fatalf("Arm after Stop = %v, want ErrReloaderStopped", err)
+	if !errors.Is(err, ErrStopped) {
+		t.Fatalf("Arm after Stop = %v, want ErrStopped", err)
 	}
 	err = r.Run(t.Context())
 	if err != nil {
@@ -55,11 +55,8 @@ func TestArm_StopReleasesUnservedTriggers(t *testing.T) {
 // second Arm before Start, sets up nothing more.
 func TestArm_StartServesWhatArmSetUp(t *testing.T) {
 	logs := newLogRecorder()
-	r, err := NewReloader[portCfg](
-		t.Context(),
-		[]Option{WithFile(writeYAML(t, "port: 9000\n")), WithSkipValidation(), WithLogger(slog.New(logs))},
-		WithFileWatch(0),
-	)
+	loader := config.NewLoader[configtest.PortConfig](config.WithFile(configtest.WriteYAML(t, "port: 9000\n")), config.WithSkipValidation(), config.WithLogger(slog.New(logs)))
+	r, err := New(t.Context(), loader, WithFileWatch(0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,17 +95,19 @@ func TestArm_QueuedArmHonoursItsContext(t *testing.T) {
 	var hold atomic.Bool
 	entered, release := make(chan struct{}), make(chan struct{})
 	logs := newLogRecorder()
-	r, err := NewReloader[portCfg](
-		t.Context(),
-		[]Option{WithFile(writeYAML(t, "port: 9000\n")), WithSkipValidation(), WithLogger(slog.New(logs)), WithPostLoad(func(context.Context, *portCfg) error {
+	loader := config.NewLoader[configtest.PortConfig](
+		config.WithFile(configtest.WriteYAML(t, "port: 9000\n")),
+		config.WithSkipValidation(),
+		config.WithLogger(slog.New(logs)),
+		config.WithPostLoad(func(context.Context, *configtest.PortConfig) error {
 			if hold.Load() {
 				close(entered)
 				<-release
 			}
 			return nil
-		})},
-		WithFileWatch(time.Hour),
+		}),
 	)
+	r, err := New(t.Context(), loader, WithFileWatch(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,17 +148,19 @@ func TestStop_BoundedWhileArmWaits(t *testing.T) {
 	var hold atomic.Bool
 	entered, release := make(chan struct{}), make(chan struct{})
 	logs := newLogRecorder()
-	r, err := NewReloader[portCfg](
-		t.Context(),
-		[]Option{WithFile(writeYAML(t, "port: 9000\n")), WithSkipValidation(), WithLogger(slog.New(logs)), WithPostLoad(func(context.Context, *portCfg) error {
+	loader := config.NewLoader[configtest.PortConfig](
+		config.WithFile(configtest.WriteYAML(t, "port: 9000\n")),
+		config.WithSkipValidation(),
+		config.WithLogger(slog.New(logs)),
+		config.WithPostLoad(func(context.Context, *configtest.PortConfig) error {
 			if hold.Load() {
 				close(entered)
 				<-release
 			}
 			return nil
-		})},
-		WithFileWatch(time.Hour),
+		}),
 	)
+	r, err := New(t.Context(), loader, WithFileWatch(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,8 +179,8 @@ func TestStop_BoundedWhileArmWaits(t *testing.T) {
 		t.Fatalf("Stop with a reload in flight = %v, want its deadline", stopErr)
 	}
 	e := <-arm
-	if !errors.Is(e, ErrReloaderStopped) {
-		t.Fatalf("Arm waiting when Stop was called = %v, want ErrReloaderStopped", e)
+	if !errors.Is(e, ErrStopped) {
+		t.Fatalf("Arm waiting when Stop was called = %v, want ErrStopped", e)
 	}
 	close(release)
 	manualReloadErr := <-manual
@@ -191,7 +192,7 @@ func TestStop_BoundedWhileArmWaits(t *testing.T) {
 		t.Fatalf("second Stop: %v", stopErr)
 	}
 	armErr := r.Arm(context.Background())
-	if !errors.Is(armErr, ErrReloaderStopped) {
+	if !errors.Is(armErr, ErrStopped) {
 		t.Fatalf("Arm after Stop = %v", armErr)
 	}
 }
