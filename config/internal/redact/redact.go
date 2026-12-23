@@ -134,11 +134,14 @@ const CyclePlaceholder = "[CYCLE]"
 
 // sensitivePatterns are the substrings that make a key in free text a
 // credential's for [Text]: text is not split into words, so the
-// patterns match anywhere in a key. Field names and map keys are judged by
-// whole words instead (see credentialWords). This is a fixed-size array (not
-// a slice) so it cannot be appended to or reassigned — safe for concurrent
-// reads without synchronisation.
+// patterns match anywhere in a key. A short credential word (pin, otp, sas,
+// salt) is left out: it lies inside ordinary ones, as pin does in mapping.
+// Field names and map keys are judged by whole words instead (see
+// credentialWords). This is a fixed-size array (not a slice) so it cannot be
+// appended to or reassigned — safe for concurrent reads without
+// synchronisation.
 var sensitivePatterns = [...]string{ //nolint:gochecknoglobals // immutable table
 	"password", "secret", "token", "key", "credential",
 	"auth", "private", "apikey", "api_key", "dsn",
+	"webhook", "passcode", "signature",
 }

@@ -18,7 +18,8 @@ func TestRedactText(t *testing.T) {
 			assert.Equal(t, got, Text(got), "redaction is idempotent")
 		})
 	}
-	for _, ordinary := range []string{"https://api.test/path@public", "release.v1.0", "timeout=30s", "name=alice", Placeholder, "http://localhost:8080"} {
+	for _, ordinary := range []string{"https://api.test/path@public", "release.v1.0", "timeout=30s", "name=alice", Placeholder, "http://localhost:8080",
+		"spinning=true mapping: a4 salted=no", "pinned=v1.2 laptops: 4 sassy=yes", "the webhook answered 200"} {
 		assert.Equal(t, ordinary, Text(ordinary))
 	}
 	assert.JSONEq(t, `{"password":"[REDACTED]","name":"alice"}`, Text(`{"password":"secret","name":"alice"}`))
