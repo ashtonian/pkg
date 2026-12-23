@@ -164,7 +164,9 @@ func WithFileWatch(debounce time.Duration) ReloadOption {
 // WithWatchedFiles adds files the file watch covers, and that Run compares
 // with the last load once the watch is armed, beyond a NewReloader's config
 // files: a file a secret populator or base provider reads, or, for
-// [NewReloaderFunc], the files the caller's loader reads. The paths are
+// [NewReloaderFunc], the files the caller's loader reads. A directory stands
+// for the files directly in it, those added later included: the mount path of
+// a Kubernetes ConfigMap or Secret volume covers every key. The paths are
 // copied when WithWatchedFiles is called.
 func WithWatchedFiles(paths ...string) ReloadOption {
 	owned := slices.Clone(paths)

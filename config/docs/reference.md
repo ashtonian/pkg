@@ -256,7 +256,7 @@ Reload options:
 | Option | Default | Description |
 |---|---|---|
 | `reload.WithFileWatch(debounce)` | off; `0` means 500ms | Reload when a config file changes. |
-| `reload.WithWatchedFiles(paths...)` | none | More files to watch; for `reload.NewFunc`, the only ones. |
+| `reload.WithWatchedFiles(paths...)` | none | More files to watch; for `reload.NewFunc`, the only ones. A directory stands for the files directly in it. |
 | `reload.WithPollInterval(d)` | off | Reload every `d`. |
 | `reload.WithSignal(sigs...)` | off | Reload on a signal, such as `SIGHUP`. |
 | `reload.WithApplier(a)` | none | Push owned changes into the process; see [Applying changes](reloading.md#applying-changes). |

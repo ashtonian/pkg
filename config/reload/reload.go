@@ -124,7 +124,9 @@ func WithFileWatch(debounce time.Duration) Option {
 
 // WithWatchedFiles adds files to the watch beyond the loader's: one a secret
 // populator or provider reads or, for [NewFunc], those the caller's loader
-// reads.
+// reads. A directory stands for the files directly in it, those added later
+// included: the mount path of a Kubernetes ConfigMap or Secret volume covers
+// every key.
 func WithWatchedFiles(paths ...string) Option {
 	option := config.WithWatchedFiles(paths...)
 	return option

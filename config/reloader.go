@@ -358,14 +358,14 @@ func (r *Reloader[T]) runLoad(ctx context.Context) (attempt[T], error) {
 	return a, nil
 }
 
-// digestFiles hashes each of paths that can be read; one that cannot is left
+// digestFiles digests each of paths that can be read; one that cannot is left
 // out, as an absent config file is.
 func digestFiles(paths []string) map[string][sha256.Size]byte {
 	out := make(map[string][sha256.Size]byte, len(paths))
 	for _, p := range paths {
-		data, err := os.ReadFile(p)
-		if err == nil {
-			out[p] = sha256.Sum256(data)
+		sum, ok := filewatch.Digest(p)
+		if ok {
+			out[p] = sum
 		}
 	}
 	return out
@@ -921,16 +921,13 @@ func (r *Reloader[T]) catchUp(ctx context.Context) {
 	}
 }
 
-// changedSinceLoad compares every watched file with what it held at the last
+// changedSinceLoad compares every watched path with what it held at the last
 // load: changed, newly present or gone. The caller holds the slot.
 func (r *Reloader[T]) changedSinceLoad() (string, bool) {
 	for _, path := range r.paths {
 		was, loaded := r.heldAtLoad(path)
-		data, err := os.ReadFile(path)
-		switch {
-		case err != nil && loaded, err == nil && !loaded:
-			return path, true
-		case err == nil && sha256.Sum256(data) != was:
+		now, readable := filewatch.Digest(path)
+		if readable != loaded || now != was {
 			return path, true
 		}
 	}

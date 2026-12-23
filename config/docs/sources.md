@@ -54,7 +54,7 @@ A read that panics fails the load as one that returns an error does, and a reloa
 
 | Source | Module | Reload on |
 |---|---|---|
-| Kubernetes ConfigMap / Secret volume, a key per file | `github.com/knadh/koanf/providers/k8smount` | its `Watch`, or the file watch |
+| Kubernetes ConfigMap / Secret volume, a key per file | `github.com/knadh/koanf/providers/k8smount` | the file watch, with the mount path in `reload.WithWatchedFiles` |
 | AWS S3 object | `github.com/knadh/koanf/providers/s3` | a poll |
 | AWS AppConfig | `github.com/knadh/koanf/providers/appconfig/v2` | its `Watch`, or a poll |
 | AWS SSM Parameter Store | `github.com/knadh/koanf/providers/parameterstore/v2` | a poll |
