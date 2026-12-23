@@ -15,24 +15,28 @@
 // pointer's target is copied too. Unexported fields beyond that, channels
 // and functions are opaque state and keep the value the original holds; a
 // type built from such state, as time.Time is, copies as its plain value
-// does. Data the original shares internally, cycles included, is shared the
-// same way inside the copy.
+// does. A *time.Location is kept too: nothing can change one, and time.Local
+// and time.UTC are known by their pointers. Data the original shares
+// internally, cycles included, is shared the same way inside the copy.
 //
 // It imports no other package of config.
 package deepcopy
 
 import (
 	"reflect"
+	"time"
 	"unsafe"
 )
+
+var locationPointer = reflect.TypeFor[*time.Location]() //nolint:gochecknoglobals // immutable reflect type
 
 // Value returns a copy of v that shares nothing settable with it.
 func Value(v reflect.Value) reflect.Value {
 	c := copier{made: map[key]reflect.Value{}}
 	out := c.copy(v)
 	if v.CanAddr() {
-		// copy returns a scalar, a nil, a function or a channel as v itself,
-		// which reads and sets the memory v addresses.
+		// copy returns a scalar, a nil, a location, a function or a channel as
+		// v itself, which reads and sets the memory v addresses.
 		detached := reflect.New(v.Type()).Elem()
 		detached.Set(out)
 		return detached
@@ -56,7 +60,8 @@ func (c copier) copy(v reflect.Value) reflect.Value {
 	kind := v.Kind()
 	switch kind {
 	case reflect.Pointer, reflect.Map, reflect.Slice:
-		if v.IsNil() {
+		shared := v.IsNil() || v.Type() == locationPointer
+		if shared {
 			return v
 		}
 		k := key{ptr: v.Pointer(), typ: v.Type()}

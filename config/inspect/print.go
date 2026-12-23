@@ -204,10 +204,11 @@ func PrintRedacted(cfg any, opts ...PrintOption) error {
 // RedactedMap returns a config's leaf values as text keyed by path, every
 // sensitive value (as [PrintRedacted] defines it) replaced by "[REDACTED]".
 // It is for diagnostics — a status endpoint, a reload response, a log line —
-// not serialization: every value is its fmt %v text, and maps and slices are
-// expanded entry by entry. It returns nil on every error
-// [RedactedMapChecked] returns — a reached type with invalid or ambiguous
-// keys, or a misspelt tag key; use RedactedMapChecked to receive the error.
+// not serialization: every value is its fmt %v text, a URL and a time zone
+// their own, and maps and slices are expanded entry by entry. It returns nil
+// on every error [RedactedMapChecked] returns — a reached type with invalid
+// or ambiguous keys, or a misspelt tag key; use RedactedMapChecked to receive
+// the error.
 func RedactedMap(cfg any) map[string]string {
 	result, _ := RedactedMapChecked(cfg)
 	return result
@@ -393,24 +394,17 @@ func holdsContainersOf(t reflect.Type, seen map[reflect.Type]bool) bool {
 // leaf emits one entry. declared is the value as found, for its type; value
 // is it dereferenced, or invalid when nil.
 func (w *entryWalk) leaf(path keypath.Path, declared, value reflect.Value, s schema.Site) {
-	text := "<nil>"
 	typ := declared.Type()
-	if value.IsValid() {
-		text = fmt.Sprintf("%v", value.Interface())
-		kind := declared.Kind()
-		if kind == reflect.Interface {
-			typ = value.Type()
-		}
+	matched := declared.Kind() == reflect.Interface && value.IsValid()
+	if matched {
+		typ = value.Type()
 	}
-	if s.Sensitive || s.Named || value.IsValid() && schema.UncheckedHolder(value) {
+	text := "<nil>"
+	switch {
+	case s.Sensitive || s.Named || value.IsValid() && schema.UncheckedHolder(value):
 		text = redact.Placeholder
-	} else {
-		masked, changed := redact.ByteText(value)
-		if changed {
-			text = masked
-		} else {
-			text = redact.Text(text)
-		}
+	case value.IsValid():
+		text, _ = schema.RedactedText(value)
 	}
 	w.entries = append(w.entries, printEntry{name: path.String(), value: text, typeName: gowalker.TypeText(typ), desc: s.Desc})
 }

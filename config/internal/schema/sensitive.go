@@ -2,6 +2,8 @@ package schema
 
 import (
 	"reflect"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 // UncheckedHolder reports a value printed whole that could hold a sensitive
@@ -19,6 +21,20 @@ func UncheckedHolder(v reflect.Value) bool {
 	}
 	ok := MayHoldSensitive(v.Type(), map[reflect.Type]bool{})
 	return ok
+}
+
+// RedactedText is what a printer or a diff shows for v, a value nothing marks
+// sensitive: its text (see [DisplayText]) without the credentials redact.Text
+// recognises, and whether there were any.
+func RedactedText(v reflect.Value) (string, bool) {
+	masked, changed := redact.ByteText(v)
+	if changed {
+		return masked, true
+	}
+	text := DisplayText(v)
+	masked = redact.Text(text)
+	changed = masked != text
+	return masked, changed
 }
 
 // taggedSensitive reports a field its tag makes sensitive: sensitive:"true",
@@ -51,8 +67,7 @@ func textCapableType(t reflect.Type, seen map[reflect.Type]bool) bool {
 		return false
 	}
 	seen[t] = true
-	pointerTo := reflect.PointerTo(t)
-	if pointerTo.Implements(textUnmarshaler) {
+	if ReadsText(t) {
 		return true
 	}
 	kind := t.Kind()

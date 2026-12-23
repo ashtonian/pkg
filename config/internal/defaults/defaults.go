@@ -291,7 +291,7 @@ func changedDefaults(n *schema.Node, a, b reflect.Value) (any, bool) {
 		ok := !absent(a)
 		return nil, ok
 	}
-	matched := !absent(a) && reflect.DeepEqual(a.Interface(), b.Interface())
+	matched := !absent(a) && schema.SameWhole(a, b)
 	if matched {
 		return nil, false
 	}
@@ -375,7 +375,8 @@ func absent(v reflect.Value) bool {
 // defaultInput is v, a value of node n, as the merge carries it. A list
 // becomes a []any; a map with elements of its own, the input.WholeMap input.TextKeyedMap
 // makes of it, as a source's typed map is carried, or a map[K]any when its
-// keys' text would not decode back; a section, its fields by key. Anything
+// keys' text would not decode back; a section, its fields by key; a
+// location, its pointer, which time.Local and time.UTC are known by. Anything
 // else, a map that decodes itself or a section without keys included, is v
 // itself.
 func defaultInput(n *schema.Node, v reflect.Value) any {
@@ -418,6 +419,9 @@ func defaultInput(n *schema.Node, v reflect.Value) any {
 			out.SetMapIndex(it.Key(), reflect.ValueOf(&e).Elem())
 		}
 		in := out.Interface()
+		return in
+	case v.Type() == schema.LocationType && v.CanAddr():
+		in := v.Addr().Interface()
 		return in
 	}
 	in := v.Interface()

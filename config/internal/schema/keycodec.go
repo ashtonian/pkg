@@ -35,7 +35,8 @@ import (
 //
 // A map keyed by any other type — an interface, a struct without text
 // methods, a type that reads text but writes none — has no codec: it is
-// decoded whole, and its field owns what lies beneath it.
+// decoded whole, and its field owns what lies beneath it. A url.URL is one of
+// them: a key's name is shown as it is, and a URL's text may hold a password.
 
 // KeyCodec writes and reads the keys of one map key type.
 type KeyCodec struct {
@@ -141,13 +142,11 @@ func kindText(t reflect.Type) func(reflect.Value) (string, error) {
 }
 
 func writeText(k reflect.Value) (string, error) {
-	m, _ := TextMarshaler(k)
-	b, err := m.MarshalText()
+	text, _, err := TextOf(k)
 	if err != nil {
 		err = fmt.Errorf("writing a %s map key as text: %w", gowalker.TypeText(k.Type()), err)
 		return "", err
 	}
-	text := string(b)
 	return text, nil
 }
 
@@ -245,8 +244,9 @@ func (c *KeyCodec) newDecoder() (*keyDecoder, error) {
 
 // BuiltinDecodeHooks is the decode hooks every load runs, after a caller's:
 // string → time.Duration, comma-separated string → slice, a struct to one of
-// another type through text (textBetween), TextUnmarshaler, and last a value
-// already of its target type set as it is (setTyped).
+// another type through text (textBetween), TextUnmarshaler, string → url.URL
+// and time.Location (readStdText), and last a value already of its target
+// type set as it is (setTyped, setLocation).
 func BuiltinDecodeHooks() []mapstructure.DecodeHookFunc {
 	hooks := []mapstructure.DecodeHookFunc{
 		mapstructure.DecodeHookFuncType(plainInput),
@@ -255,7 +255,9 @@ func BuiltinDecodeHooks() []mapstructure.DecodeHookFunc {
 		mapstructure.DecodeHookFuncType(stringToMap),
 		mapstructure.DecodeHookFuncType(textBetween),
 		mapstructure.TextUnmarshallerHookFunc(),
+		mapstructure.DecodeHookFuncType(readStdText),
 		mapstructure.DecodeHookFuncValue(setTyped),
+		mapstructure.DecodeHookFuncValue(setLocation),
 	}
 	return hooks
 }

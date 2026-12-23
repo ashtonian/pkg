@@ -181,3 +181,19 @@ func TestValue_AddressableValuesAreDetached(t *testing.T) {
 	assert.Equal(t, 1, s.N)
 	assert.Equal(t, "x", s.Name)
 }
+
+// time.Local and time.UTC are compared by pointer, and a copy of time.Local
+// made before its first use would be UTC.
+func TestValue_KeepsLocations(t *testing.T) {
+	type cfg struct {
+		Zone  *time.Location
+		Zones []*time.Location
+	}
+	in := cfg{Zone: time.Local, Zones: []*time.Location{time.UTC, nil}}
+	out := Value(reflect.ValueOf(&in).Elem()).Interface().(cfg)
+	assert.Same(t, time.Local, out.Zone)
+	assert.Same(t, time.UTC, out.Zones[0])
+	assert.Nil(t, out.Zones[1])
+	out.Zones[0] = nil
+	assert.Same(t, time.UTC, in.Zones[0])
+}

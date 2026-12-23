@@ -476,7 +476,7 @@ func Composite(s schema.Side) bool {
 }
 
 // SameValue reports whether two sides hold equal values: by kind for a
-// scalar, by reflect.DeepEqual for anything else.
+// scalar, as schema.SameWhole does for anything else.
 func SameValue(a, b schema.Side) bool {
 	if a.Present != b.Present || a.IsNil != b.IsNil {
 		return false
@@ -511,8 +511,8 @@ func SameValue(a, b schema.Side) bool {
 		ok := a.V.String() == b.V.String()
 		return ok
 	}
-	deepEqual := reflect.DeepEqual(a.V.Interface(), b.V.Interface())
-	return deepEqual
+	same := schema.SameWhole(a.V, b.V)
+	return same
 }
 
 // uncomparableIn returns the type of a non-nil func, channel or unsafe
@@ -652,14 +652,7 @@ func Describe(s schema.Side, hide bool) Value {
 		v.Text, v.Redacted = redact.Placeholder, true
 	case s.IsNil:
 	default:
-		masked, changed := redact.ByteText(s.V)
-		if changed {
-			v.Text, v.Redacted = masked, true
-			break
-		}
-		v.Text = fmt.Sprintf("%v", s.V.Interface())
-		masked = redact.Text(v.Text)
-		v.Text, v.Redacted = masked, masked != v.Text
+		v.Text, v.Redacted = schema.RedactedText(s.V)
 	}
 	return v
 }

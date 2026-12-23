@@ -468,7 +468,7 @@ func holdSide(d *diff.Delta, i int) heldValue {
 		return h
 	}
 	if s.V.IsValid() {
-		h.v = reflect.ValueOf(s.V.Interface())
+		h.v = schema.Detach(s.V)
 	}
 	return h
 }
@@ -690,7 +690,7 @@ func (r rebaser) merge(c published, within []*ackEntry) (heldValue, error) {
 	s := schema.Resolve(slot)
 	h := heldValue{present: present, isNil: present && s.IsNil}
 	if s.V.IsValid() {
-		h.typ, h.v = s.V.Type(), reflect.ValueOf(s.V.Interface())
+		h.typ, h.v = s.V.Type(), schema.Detach(s.V)
 	}
 	return h, nil
 }

@@ -327,11 +327,9 @@ func scalarOf(v reflect.Value) (any, error) {
 		duration := time.Duration(v.Int()).String()
 		return duration, nil
 	}
-	m, ok := schema.TextMarshaler(v)
+	text, ok, err := schema.TextOf(v)
 	if ok {
-		b, err := m.MarshalText()
-		s := string(b)
-		return s, err
+		return text, err
 	}
 	kind := v.Kind()
 	switch kind {
@@ -369,7 +367,7 @@ func scalarOf(v reflect.Value) (any, error) {
 			return values, nil
 		}
 	}
-	err := fmt.Errorf("%w: %s has no scalar representation; implement encoding.TextMarshaler", config.ErrSchema, gowalker.TypeText(v.Type()))
+	err = fmt.Errorf("%w: %s has no scalar representation; implement encoding.TextMarshaler", config.ErrSchema, gowalker.TypeText(v.Type()))
 	return nil, err
 }
 

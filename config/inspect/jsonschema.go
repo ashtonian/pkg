@@ -1,7 +1,6 @@
 package inspect
 
 import (
-	"encoding"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -283,11 +282,7 @@ func nullable(t reflect.Type) bool {
 	return false
 }
 
-//nolint:gochecknoglobals // immutable
-var (
-	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
-	decoderType         = reflect.TypeFor[mapstructure.Unmarshaler]()
-)
+var decoderType = reflect.TypeFor[mapstructure.Unmarshaler]() //nolint:gochecknoglobals // immutable reflect type
 
 // node describes a value of n's type at c; val holds the defaults of a
 // struct, and env names the variables that address it. A node the type
@@ -375,12 +370,14 @@ func leafSchema(t reflect.Type) map[string]any {
 		doc := map[string]any{"type": "string", "x-config-type": "time.Duration"}
 		return doc
 	}
-	p := reflect.PointerTo(t)
 	switch {
-	case p.Implements(decoderType):
+	case t == schema.URLType:
+		doc := map[string]any{"type": "string", "format": "uri", "x-config-type": gowalker.TypeText(t)}
+		return doc
+	case reflect.PointerTo(t).Implements(decoderType):
 		doc := map[string]any{"x-config-type": gowalker.TypeText(t)}
 		return doc
-	case p.Implements(textUnmarshalerType):
+	case schema.ReadsText(t):
 		doc := map[string]any{"type": "string", "x-config-type": gowalker.TypeText(t)}
 		return doc
 	}

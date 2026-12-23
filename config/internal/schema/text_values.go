@@ -1,7 +1,6 @@
 package schema
 
 import (
-	"encoding"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
-	"github.com/ashtonian/pkg/config/internal/deepcopy"
 	"github.com/ashtonian/pkg/config/internal/jsontext"
 )
 
@@ -43,7 +41,7 @@ func textBetween(from, to reflect.Type, data any) (any, error) {
 		from = from.Elem()
 	}
 	matched := from.Kind() == reflect.Struct && to.Kind() == reflect.Struct && from != to &&
-		MarshalsText(from) && reflect.PointerTo(to).Implements(textUnmarshaler)
+		MarshalsText(from) && ReadsText(to)
 	if !matched {
 		return data, nil
 	}
@@ -52,13 +50,11 @@ func textBetween(from, to reflect.Type, data any) (any, error) {
 	if isNil {
 		return data, nil
 	}
-	m, _ := TextMarshaler(v)
-	text, err := m.MarshalText()
+	text, _, err := TextOf(v)
 	if err != nil {
 		return nil, err
 	}
-	input := string(text)
-	return input, nil
+	return text, nil
 }
 
 func numberKind(k reflect.Kind) bool {
@@ -224,8 +220,7 @@ func variableSets(t reflect.Type) bool {
 }
 
 func decodesItself(t reflect.Type) bool {
-	p := reflect.PointerTo(t)
-	ok := p.Implements(textUnmarshaler) || p.Implements(mapstructureUnmarshaler)
+	ok := ReadsText(t) || reflect.PointerTo(t).Implements(mapstructureUnmarshaler)
 	return ok
 }
 
@@ -253,33 +248,3 @@ func parseMapEntries(s string) (map[string]any, error) {
 }
 
 var DurationType = reflect.TypeFor[time.Duration]() //nolint:gochecknoglobals // immutable reflect type
-
-func TextMarshaler(v reflect.Value) (encoding.TextMarshaler, bool) {
-	m, ok := v.Interface().(encoding.TextMarshaler)
-	if ok {
-		return m, true
-	}
-	pointerTo := reflect.PointerTo(v.Type())
-	typeFor := reflect.TypeFor[encoding.TextMarshaler]()
-	if pointerTo.Implements(typeFor) {
-		// Map values are not addressable; use a copy for pointer-receiver methods.
-		p := reflect.New(v.Type())
-		p.Elem().Set(deepcopy.Value(v))
-		marshaler := p.Interface().(encoding.TextMarshaler)
-		return marshaler, true
-	}
-	return nil, false
-}
-
-var textMarshalerTyp = reflect.TypeFor[encoding.TextMarshaler]() //nolint:gochecknoglobals // immutable reflect type
-
-// MarshalsText reports a type that is, or whose pointer is, a
-// TextMarshaler: only a type with methods can be, so a parser's scalars are
-// never boxed to ask.
-func MarshalsText(t reflect.Type) bool {
-	if t.Implements(textMarshalerTyp) {
-		return true
-	}
-	ok := t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(textMarshalerTyp)
-	return ok
-}
