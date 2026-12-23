@@ -16,13 +16,15 @@ import (
 	"github.com/fsnotify/fsnotify"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/clock/clocktest"
 )
 
 // watchedReloader starts a file-watching reloader over opts on a fake clock
 // and returns the channel its successful reloads arrive on.
-func watchedReloader(t *testing.T, opts ...Option) (*fakeClock, <-chan ReloadEvent[reloaderCfg]) {
+func watchedReloader(t *testing.T, opts ...Option) (*clocktest.Clock, <-chan ReloadEvent[reloaderCfg]) {
 	t.Helper()
-	clk := newFakeClock()
+	clk := clocktest.New()
 	onReload, reloads := reloadEvents[reloaderCfg]()
 	r, err := NewReloader[reloaderCfg](
 		t.Context(),
@@ -40,10 +42,10 @@ func watchedReloader(t *testing.T, opts ...Option) (*fakeClock, <-chan ReloadEve
 }
 
 // awaitHost settles the watch until a reload publishes host want.
-func awaitHost(t *testing.T, clk *fakeClock, reloads <-chan ReloadEvent[reloaderCfg], want string) {
+func awaitHost(t *testing.T, clk *clocktest.Clock, reloads <-chan ReloadEvent[reloaderCfg], want string) {
 	t.Helper()
 	for {
-		ev := receive(t, clk, reloads, "a reload producing host "+want)
+		ev := clocktest.Receive(t, clk, reloads, "a reload producing host "+want)
 		if ev.New.Host == want {
 			return
 		}
@@ -85,7 +87,7 @@ func TestFileWatch_RemovalIsReported(t *testing.T) {
 	if writeFileErr != nil {
 		t.Fatal(writeFileErr)
 	}
-	clk := newFakeClock()
+	clk := clocktest.New()
 	failed := make(chan error, 16)
 	r, err := NewReloader[reloaderCfg](
 		t.Context(),
@@ -104,7 +106,7 @@ func TestFileWatch_RemovalIsReported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = receive(t, clk, failed, "the reload removing the file triggers")
+	err = clocktest.Receive(t, clk, failed, "the reload removing the file triggers")
 	if !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("reload error %v does not identify the missing file", err)
 	}
@@ -152,7 +154,7 @@ func TestFileWatch_RelinksDropRetiredDirectories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := newFileWatch([]string{link}, time.Millisecond, newFakeClock(), discardLogger)
+	w, err := newFileWatch([]string{link}, time.Millisecond, clocktest.New(), discardLogger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +204,7 @@ func TestFileWatch_EventsOnTargetsAndRemovals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := newFileWatch([]string{link, plain}, time.Millisecond, newFakeClock(), discardLogger)
+	w, err := newFileWatch([]string{link, plain}, time.Millisecond, clocktest.New(), discardLogger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +235,7 @@ func TestFileWatch_ChangeBeforeStartIsNotMissed(t *testing.T) {
 	type harness struct {
 		r       *Reloader[reloaderCfg]
 		file    string
-		clk     *fakeClock
+		clk     *clocktest.Clock
 		reloads <-chan ReloadEvent[reloaderCfg]
 		logs    *logRecorder
 	}
@@ -243,7 +245,7 @@ func TestFileWatch_ChangeBeforeStartIsNotMissed(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		clk := newFakeClock()
+		clk := clocktest.New()
 		onReload, reloads := reloadEvents[reloaderCfg]()
 		logs := newLogRecorder()
 		r, err := NewReloader[reloaderCfg](
@@ -349,7 +351,7 @@ func TestFileWatch_RecreatedDirectoryIsWatchedAgain(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, file, "port: 9000\n")
-	w, err := newFileWatch([]string{file}, time.Hour, newFakeClock(), discardLogger)
+	w, err := newFileWatch([]string{file}, time.Hour, clocktest.New(), discardLogger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +401,7 @@ func TestFileWatch_DirectoryComponentSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	file := filepath.Join(link, "config.yaml")
-	w, err := newFileWatch([]string{file}, time.Hour, newFakeClock(), discardLogger)
+	w, err := newFileWatch([]string{file}, time.Hour, clocktest.New(), discardLogger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,7 +516,7 @@ func TestFileWatch_DotDotAfterSymlink(t *testing.T) {
 	}
 	file := filepath.Join(root, "declared", "jump") + "/../config.yaml"
 	writeFile(t, file, "value: first\n")
-	w, err := newFileWatch([]string{file}, time.Hour, newFakeClock(), discardLogger)
+	w, err := newFileWatch([]string{file}, time.Hour, clocktest.New(), discardLogger)
 	require.NoError(t, err)
 	defer w.close()
 
@@ -549,7 +551,7 @@ func TestFileWatch_RelinkInsideALinkTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w, err := newFileWatch([]string{file}, time.Hour, newFakeClock(), discardLogger)
+	w, err := newFileWatch([]string{file}, time.Hour, clocktest.New(), discardLogger)
 	require.NoError(t, err)
 	defer w.close()
 	require.Contains(t, w.watcher.WatchList(), filepath.Join(root, "branch"))
@@ -574,7 +576,7 @@ func TestFileWatch_DirectoryMovedAwayIsAChange(t *testing.T) {
 	file := filepath.Join(dir, "config.yaml")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	writeFile(t, file, "value: first\n")
-	w, err := newFileWatch([]string{file}, time.Hour, newFakeClock(), discardLogger)
+	w, err := newFileWatch([]string{file}, time.Hour, clocktest.New(), discardLogger)
 	require.NoError(t, err)
 	defer w.close()
 
@@ -596,7 +598,7 @@ func TestReloader_AncestorReplacedIsReloaded(t *testing.T) {
 	file := filepath.Join(dir, "config.yaml")
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	writeFile(t, file, "port: 1\n")
-	clk := newFakeClock()
+	clk := clocktest.New()
 	logs := newLogRecorder()
 	onReload, reloads := reloadEvents[portCfg]()
 	r, err := NewReloader[portCfg](t.Context(),
@@ -614,14 +616,14 @@ func TestReloader_AncestorReplacedIsReloaded(t *testing.T) {
 	require.NoError(t, os.MkdirAll(dir, 0o700))
 	writeFile(t, file, "port: 2\n")
 	clk.Advance(minRecheck)
-	ev := receive(t, clk, reloads, "the recheck to reload the replaced tree")
+	ev := clocktest.Receive(t, clk, reloads, "the recheck to reload the replaced tree")
 	assert.Equal(t, 2, ev.New.Port)
 }
 
 // testWatch watches paths with a millisecond debounce, closed at cleanup.
 func testWatch(t *testing.T, paths ...string) *fileWatch {
 	t.Helper()
-	w, err := newFileWatch(paths, time.Millisecond, newFakeClock(), discardLogger)
+	w, err := newFileWatch(paths, time.Millisecond, clocktest.New(), discardLogger)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, w.close()) })
 	return w
@@ -786,7 +788,7 @@ func TestFileWatch_DebounceCoalescesABurst(t *testing.T) {
 	root := realTempDir(t)
 	file := filepath.Join(root, "config.yaml")
 	writeFile(t, file, "value: first\n")
-	clk := newFakeClock()
+	clk := clocktest.New()
 	w, err := newFileWatch([]string{file}, debounce, clk, discardLogger)
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, w.close()) })
@@ -840,7 +842,7 @@ func TestReloader_LostDirectoryLinkIsReported(t *testing.T) {
 	writeFile(t, filepath.Join(root, "config.yaml"), "port: 1\n")
 	link := filepath.Join(root, "current")
 	require.NoError(t, os.Symlink(".", link))
-	clk := newFakeClock()
+	clk := clocktest.New()
 	failed := make(chan error, 16)
 	r, err := NewReloader[portCfg](t.Context(),
 		[]Option{WithRequiredFile(filepath.Join(link, "config.yaml")), WithSkipValidation(), WithLogger(discardLogger())},
@@ -853,7 +855,7 @@ func TestReloader_LostDirectoryLinkIsReported(t *testing.T) {
 	runReloader(t, r)
 
 	require.NoError(t, os.Remove(link))
-	err = receive(t, clk, failed, "the failed reload to be reported")
+	err = clocktest.Receive(t, clk, failed, "the failed reload to be reported")
 	assert.ErrorIs(t, err, ErrFileRead)
 	assert.Equal(t, 1, r.Config().Port, "the previous config stays live")
 }
@@ -912,7 +914,7 @@ func TestFileOptions_OwnTheirPaths(t *testing.T) {
 			clk, reloads := watchedReloader(t, files(watched...))
 			watched[1] = other
 			writeFile(t, b, "host: edited-b\n")
-			ev := receive(t, clk, reloads, "the reload editing b triggers")
+			ev := clocktest.Receive(t, clk, reloads, "the reload editing b triggers")
 			assert.Equal(t, reloaderCfg{Host: "edited-b", Port: 1}, *ev.New)
 		})
 	}
@@ -923,7 +925,7 @@ func TestFileOptions_OwnTheirPaths(t *testing.T) {
 		watched := []string{read}
 		opt := WithWatchedFiles(watched...)
 		watched[0] = other
-		clk := newFakeClock()
+		clk := clocktest.New()
 		onReload, reloads := reloadEvents[reloaderCfg]()
 		r, err := NewReloaderFunc(t.Context(), func(ctx context.Context) (*reloaderCfg, error) {
 			cfg, err := Load[reloaderCfg](ctx, WithRequiredFile(read), WithSkipValidation())

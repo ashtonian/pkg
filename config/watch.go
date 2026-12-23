@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+
+	"github.com/ashtonian/pkg/config/internal/clock"
 )
 
 // fileWatch is the file-watch state behind Run. It is driven entirely by
@@ -46,7 +48,7 @@ import (
 // reconciles every recheck interval with no event to prompt it.
 type fileWatch struct {
 	watcher *fsnotify.Watcher
-	clock   clock
+	clock   clock.Clock
 	log     func() *slog.Logger
 
 	// declared is every path the operator declared, absolute but not
@@ -63,7 +65,7 @@ type fileWatch struct {
 
 	// timer is the debounce: every event resets it, so a burst collapses into
 	// one settle. Created stopped; fires only once armed by observe.
-	timer    timer
+	timer    clock.Timer
 	debounce time.Duration
 	// burstStart is when the pending burst's first event arrived, zero when
 	// idle. A burst may postpone settle by at most maxDebounceWindows
@@ -88,7 +90,7 @@ const (
 // newFileWatch subscribes to every directory paths need. A subscription that
 // cannot be made fails construction: a watch that silently covers less than
 // it was asked to would never report the changes it misses.
-func newFileWatch(paths []string, debounce time.Duration, clk clock, log func() *slog.Logger) (*fileWatch, error) {
+func newFileWatch(paths []string, debounce time.Duration, clk clock.Clock, log func() *slog.Logger) (*fileWatch, error) {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		err = fmt.Errorf("creating fsnotify watcher: %w", err)

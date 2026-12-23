@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/ashtonian/pkg/config/internal/clock/clocktest"
 )
 
 // logRecorder is a slog.Handler that keeps every message so a test can wait
@@ -96,15 +98,15 @@ func recv[V any](t *testing.T, ch <-chan V, what string) V {
 
 // awaitLog waits for a log line containing substr, firing each debounce the
 // file watch arms meanwhile, as receive does.
-func awaitLog(t *testing.T, clk *fakeClock, logs *logRecorder, substr string) {
+func awaitLog(t *testing.T, clk *clocktest.Clock, logs *logRecorder, substr string) {
 	t.Helper()
 	deadline := time.After(10 * time.Second)
 	for {
-		changed := clk.changes()
+		changed := clk.Changes()
 		if logs.has(substr) {
 			return
 		}
-		due, ok := clk.debounce()
+		due, ok := clk.Debounce()
 		if ok {
 			clk.Advance(due.Sub(clk.Now()))
 			continue
@@ -144,7 +146,7 @@ func TestReloader_FileChangeDuringManualReloadIsApplied(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	logs := newLogRecorder()
-	clk := newFakeClock()
+	clk := clocktest.New()
 	onReload, reloads := reloadEvents[portCfg]()
 
 	r, err := NewReloader[portCfg](
@@ -188,7 +190,7 @@ func TestReloader_FileChangeDuringManualReloadIsApplied(t *testing.T) {
 	first := recv(t, reloads, "the manual reload")
 	assert.Equal(t, TriggerManual, first.Trigger)
 	assert.Equal(t, 9000, first.New.Port, "the manual reload read the file before it changed")
-	next := receive(t, clk, reloads, "the file-change reload")
+	next := clocktest.Receive(t, clk, reloads, "the file-change reload")
 	assert.Equal(t, TriggerFileChange, next.Trigger)
 	assert.Equal(t, 9001, next.New.Port)
 }
@@ -198,7 +200,7 @@ func TestReloader_FileChangeDuringManualReloadIsApplied(t *testing.T) {
 func TestReloader_StopDuringDebounceDoesNotReload(t *testing.T) {
 	path := writeYAML(t, "port: 9000\n")
 	var changes atomic.Int32
-	clk := newFakeClock()
+	clk := clocktest.New()
 	r, err := NewReloader[portCfg](
 		t.Context(),
 		[]Option{WithFile(path), WithSkipValidation()},
@@ -217,7 +219,7 @@ func TestReloader_StopDuringDebounceDoesNotReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clk.awaitDebounce(t)
+	clk.AwaitDebounce(t)
 
 	err = r.Stop(context.Background())
 	if err != nil {
@@ -227,7 +229,7 @@ func TestReloader_StopDuringDebounceDoesNotReload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	_, armed := clk.debounce()
+	_, armed := clk.Debounce()
 	if armed {
 		t.Fatal("Run returned with its debounce still armed")
 	}
@@ -604,7 +606,7 @@ func testSourceChangedCoalesces(t *testing.T) {
 func TestReloader_BusyDirectoryCannotStarveAFileChange(t *testing.T) {
 	const debounce = 50 * time.Millisecond
 	path := writeYAML(t, "port: 9000\n")
-	clk := newFakeClock()
+	clk := clocktest.New()
 	onReload, reloads := reloadEvents[portCfg]()
 	r, err := NewReloader[portCfg](
 		t.Context(),
@@ -623,17 +625,17 @@ func TestReloader_BusyDirectoryCannotStarveAFileChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clk.awaitDebounce(t)
+	clk.AwaitDebounce(t)
 	began := clk.Now()
 	for i := range 2*maxDebounceWindows - 1 {
-		armed := clk.resetCount()
+		armed := clk.ResetCount()
 		sibling := filepath.Join(filepath.Dir(path), "busy-"+strconv.Itoa(i)+".log")
 		err = os.WriteFile(sibling, nil, 0o644)
 		if err != nil {
 			t.Fatal(err)
 		}
-		clk.await(t, "the sibling file to re-arm the debounce", func() bool {
-			cond := clk.resetCount() > armed
+		clk.Await(t, "the sibling file to re-arm the debounce", func() bool {
+			cond := clk.ResetCount() > armed
 			return cond
 		})
 		clk.Advance(debounce / 2)

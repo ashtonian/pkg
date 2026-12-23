@@ -1,16 +1,17 @@
-package config
+package clock
 
 import "time"
 
-// clock is where a Reloader reads the time and gets its debounce timer and
+// Clock is where a Reloader reads the time and gets its debounce timer and
 // its recheck and poll tickers.
-type clock interface {
+type Clock interface {
 	Now() time.Time
-	NewTimer(d time.Duration) timer
-	NewTicker(d time.Duration) ticker
+	NewTimer(d time.Duration) Timer
+	NewTicker(d time.Duration) Ticker
 }
 
-type timer interface {
+// Timer fires once each time it is armed.
+type Timer interface {
 	C() <-chan time.Time
 	// ResetAt arms the timer to fire at t, at once when t has passed. A
 	// deadline rather than a duration keeps it exact however long passes
@@ -19,23 +20,24 @@ type timer interface {
 	Stop()
 }
 
-type ticker interface {
+// Ticker fires at an interval.
+type Ticker interface {
 	C() <-chan time.Time
 	Stop()
 }
 
-// systemClock is the time package's clock.
-type systemClock struct{}
+// System is the time package's clock.
+type System struct{}
 
-func (systemClock) Now() time.Time {
+func (System) Now() time.Time {
 	now := time.Now()
 	return now
 }
-func (systemClock) NewTimer(d time.Duration) timer {
+func (System) NewTimer(d time.Duration) Timer {
 	v := systemTimer{time.NewTimer(d)}
 	return v
 }
-func (systemClock) NewTicker(d time.Duration) ticker {
+func (System) NewTicker(d time.Duration) Ticker {
 	v := systemTicker{time.NewTicker(d)}
 	return v
 }

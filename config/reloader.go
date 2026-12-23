@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+
+	"github.com/ashtonian/pkg/config/internal/clock"
 )
 
 // Reloader holds the current configuration and replaces it when a source
@@ -47,7 +49,7 @@ type Reloader[T any] struct {
 	// load runs the loader once.
 	load   func(ctx context.Context) (attempt[T], error)
 	logger *slog.Logger // nil: slog.Default() at each line
-	clock  clock
+	clock  clock.Clock
 
 	onSuccess    []successHook
 	onError      []func(trigger string, err error)

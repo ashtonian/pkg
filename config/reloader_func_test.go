@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/clock/clocktest"
 )
 
 // A caller's loader gets the whole lifecycle: an initial load, a swap only on
@@ -76,7 +78,7 @@ func TestNewReloaderFunc_WatchesNamedFiles(t *testing.T) {
 		port := &portCfg{Port: len(strings.TrimSpace(string(b)))}
 		return port, nil
 	}
-	clk := newFakeClock()
+	clk := clocktest.New()
 	onReload, reloads := reloadEvents[portCfg]()
 	r, err := NewReloaderFunc(t.Context(), readPort,
 		WithWatchedFiles(file), WithFileWatch(10*time.Millisecond), WithReloadLogger(discardLogger()), withClock(clk), onReload)
@@ -90,7 +92,7 @@ func TestNewReloaderFunc_WatchesNamedFiles(t *testing.T) {
 	assert.Equal(t, 2, ev.New.Port)
 
 	writeFile(t, file, "333")
-	ev = receive(t, clk, reloads, "the file-change reload")
+	ev = clocktest.Receive(t, clk, reloads, "the file-change reload")
 	assert.Equal(t, 3, ev.New.Port)
 }
 
@@ -105,7 +107,7 @@ func TestNewReloader_WatchedFilesBeyondConfigFiles(t *testing.T) {
 		Host   string `koanf:"host"`
 		Secret string `koanf:"-"`
 	}
-	clk := newFakeClock()
+	clk := clocktest.New()
 	onReload, reloads := reloadEvents[cfg]()
 	r, err := NewReloader[cfg](t.Context(),
 		[]Option{
@@ -123,7 +125,7 @@ func TestNewReloader_WatchedFilesBeyondConfigFiles(t *testing.T) {
 	runReloader(t, r)
 
 	writeFile(t, secret, "two")
-	ev := receive(t, clk, reloads, "a reload after the secret file changed")
+	ev := clocktest.Receive(t, clk, reloads, "a reload after the secret file changed")
 	assert.Equal(t, "two", ev.New.Secret)
 }
 
