@@ -1,6 +1,6 @@
 {
-  "config": "0.16.0",
-  "config/kongprovider": "0.7.1",
+  "config": "0.17.0",
+  "config/kongprovider": "0.8.0",
   "httpx": "0.9.0",
   "httpx/codec/msgpack": "0.4.1",
   "httpx/codec/proto": "0.2.2",
