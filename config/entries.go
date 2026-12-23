@@ -93,7 +93,7 @@ func entrySource(read func(ctx context.Context) (map[string]any, error), opts []
 // name merges. An entry naming nothing config reads is an unknown key; one
 // whose key does not parse, or holds [*], names no one value, and is
 // refused as an entry that cannot be set is.
-func (l *loader) readEntries(ctx context.Context, name string, p providerSource, src Source) (*layer, error) {
+func (l *merger) readEntries(ctx context.Context, name string, p providerSource, src Source) (*layer, error) {
 	read, err := p.entries(ctx)
 	if err != nil {
 		err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)

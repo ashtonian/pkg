@@ -27,7 +27,7 @@ type entryVerdict struct {
 // judges, those the judge keeps, as WithInvalidEntries describes. l holds
 // the defaults the layers merge over; o is the load's options. err fails
 // the load (see fatal).
-func (l *loader) judgeEntries(ctx context.Context, o *options, layers []*layer) ([]entryVerdict, error) {
+func (l *merger) judgeEntries(ctx context.Context, o *options, layers []*layer) ([]entryVerdict, error) {
 	verdicts := make([]entryVerdict, len(layers))
 	for i, y := range layers {
 		if !y.withhold {
@@ -39,7 +39,7 @@ func (l *loader) judgeEntries(ctx context.Context, o *options, layers []*layer) 
 		return verdicts, nil
 	}
 	j.checker = &keyChecker{root: l.root, schema: l.schema, defaults: l.merged, unkeyed: maps.Clone(l.unkeyed), options: o}
-	beneath := j.loaderOver(j.checker.defaults, j.checker.unkeyed)
+	beneath := j.mergerOver(j.checker.defaults, j.checker.unkeyed)
 	for i, y := range layers[:j.from] {
 		beneath.mergeLayer(y, verdicts[i].kept)
 	}
@@ -243,7 +243,7 @@ func (j *judge) try(set []int) (verdict, error) {
 	if err != nil {
 		return verdict{}, err
 	}
-	s := j.loaderOver(j.base, j.unkeyed)
+	s := j.mergerOver(j.base, j.unkeyed)
 	v := verdict{unset: map[entryRef]error{}}
 	next := 0
 	for i := j.from; i < len(j.layers); i++ {
@@ -611,10 +611,10 @@ func pathKey(p keyPath) string {
 	return key
 }
 
-// loaderOver is a loader holding a copy of tree, a merge, and unkeyed, its
+// mergerOver is a merger holding a copy of tree, a merge, and unkeyed, its
 // koanf:"-" fields, for a set to merge over; it attributes nothing.
-func (j *judge) loaderOver(tree map[string]any, unkeyed unkeyedSections) *loader {
-	s := newLoader(j.checker.root, j.checker.schema)
+func (j *judge) mergerOver(tree map[string]any, unkeyed unkeyedSections) *merger {
+	s := newMerger(j.checker.root, j.checker.schema)
 	s.merged, s.unkeyed = settledMap(tree), maps.Clone(unkeyed)
 	return s
 }

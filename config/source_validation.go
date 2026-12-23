@@ -133,7 +133,7 @@ func sourceEntries(schema *schemaNode, data map[string]any) (edits []edit, rest 
 // prepareProvider is data, the tree of the provider p called name, as a
 // layer whose values label attributes. Under WithInvalidEntries the
 // provider is set entry by entry (see sourceEntries).
-func (l *loader) prepareProvider(name string, data map[string]any, p providerSource, label func(map[string]any) (labeler, error)) (*layer, error) {
+func (l *merger) prepareProvider(name string, data map[string]any, p providerSource, label func(map[string]any) (labeler, error)) (*layer, error) {
 	w := keyWalk{schema: l.schema}
 	tree := w.tree(l.root, textKeyed(data))
 	if len(w.twice) > 0 || !p.withhold && len(w.notJSON) > 0 {
@@ -162,7 +162,7 @@ func (l *loader) prepareProvider(name string, data map[string]any, p providerSou
 // reportWithheld hands a WithInvalidEntries report the entries the source
 // called name withheld, sorted by key. A load whose context has ended
 // reports nothing: the report is the caller's code.
-func (l *loader) reportWithheld(ctx context.Context, name string, report func(context.Context, []KeyError) error, withheld []*KeyError) error {
+func (l *merger) reportWithheld(ctx context.Context, name string, report func(context.Context, []KeyError) error, withheld []*KeyError) error {
 	if report == nil {
 		return nil
 	}

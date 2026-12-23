@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
@@ -281,6 +282,54 @@ func ExamplePrintUsage() {
 	// timeout   APP_TIMEOUT   time.Duration  30s         Request timeout
 	// name      APP_NAME      string         (required)  Service name
 	// password  APP_PASSWORD  string         [REDACTED]
+}
+
+// ExampleLoader loads again when a file changed, on the caller's own terms.
+// The edit to log_level changes nothing, because the environment holds it.
+func ExampleLoader() {
+	type AppConfig struct {
+		LogLevel string `koanf:"log_level"`
+		Rate     int    `koanf:"rate"`
+	}
+	file, cleanup := tempFile("config.yaml", "log_level: info\nrate: 10\n")
+	defer cleanup()
+	ctx := context.Background()
+	environ := func() []string {
+		environment := []string{"APP_LOG_LEVEL=warn"}
+		return environment
+	}
+
+	loader := config.NewLoader[AppConfig](
+		config.WithFile(file), config.WithEnvPrefix("APP"), config.WithEnviron(environ),
+	)
+	loaded, err := loader.Load(ctx)
+	if err != nil {
+		fmt.Println("load:", err)
+		return
+	}
+	fmt.Println("rate", loaded.Snapshot.Config.Rate)
+
+	_ = os.WriteFile(file, []byte("log_level: debug\nrate: 20\n"), 0o600)
+	held, _ := loaded.FileDigest(file)
+	data, _ := os.ReadFile(file)
+	current := sha256.Sum256(data)
+	if current != held {
+		next, reloadErr := loaded.Reload(ctx)
+		if reloadErr != nil {
+			fmt.Println("reload:", reloadErr) // loaded is still good
+			return
+		}
+		loaded = next
+	}
+	fmt.Println("rate", loaded.Snapshot.Config.Rate)
+	for _, shadow := range loaded.ShadowedChanges {
+		fmt.Println("no effect:", shadow.Key, "is held by", shadow.By)
+	}
+
+	// Output:
+	// rate 10
+	// rate 20
+	// no effect: log_level is held by environment APP_LOG_LEVEL
 }
 
 // ExampleNewReloader reloads a file: a valid edit is swapped in, an invalid

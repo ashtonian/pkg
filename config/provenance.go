@@ -842,7 +842,3 @@ func positionSource(kind SourceKind, i int) Source {
 	source := Source{Kind: kind, Name: strconv.Itoa(i)}
 	return source
 }
-
-// errProvenanceFunc refuses WithProvenance on a reloader whose loader is the
-// caller's: only the package's own pipeline records origins.
-var errProvenanceFunc = fmt.Errorf("%w: WithProvenance needs NewReloader's pipeline; NewReloaderFunc's loader is the caller's", ErrOption)

@@ -6,6 +6,7 @@
 - [Declared reload classes](#declared-reload-classes)
 - [File watching and Kubernetes](#file-watching-and-kubernetes)
 - [A reload endpoint](#a-reload-endpoint)
+- [Reloading without a reloader](#reloading-without-a-reloader)
 
 ```go
 reloader, err := config.NewReloader[AppConfig](ctx,
@@ -189,3 +190,38 @@ mux.HandleFunc("GET /admin/config/status", func(w http.ResponseWriter, _ *http.R
 ```
 
 A reload that published answers 200 with its result even when an applier failed: that config is live, `Reload` returned it with an `*ApplyError`, and the result's `applied` names each applier's outcome. A refused reload answers with its error and leaves the previous config live. `Example_reloadEndpoint` drives both through the mux.
+
+## Reloading without a reloader
+
+A program that decides for itself when to load again, such as a command that runs once per job, needs no triggers, appliers or published state. A `Loader` keeps one set of options and runs `Load`'s pipeline with them each time:
+
+```go
+loader := config.NewLoader[AppConfig](
+	config.WithFile(file), config.WithEnvPrefix("APP"), config.WithEnviron(environ),
+)
+loaded, err := loader.Load(ctx)
+```
+
+`Load` returns a `Loaded`: the config in `Snapshot`, and what the load needs to be compared with a later one. Reload it, not the `Loader`, to get that comparison:
+
+```go
+held, _ := loaded.FileDigest(file)
+data, _ := os.ReadFile(file)
+current := sha256.Sum256(data)
+if current != held {
+	next, reloadErr := loaded.Reload(ctx)
+	if reloadErr != nil {
+		fmt.Println("reload:", reloadErr) // loaded is still good
+		return
+	}
+	loaded = next
+}
+```
+
+- **A file that was read is required.** `Reload` fails with `ErrFileRead` when a config file the earlier load read is gone, as a reloader's reload does. `Loader.Load` starts over and requires only `WithRequiredFile`.
+- **`ShadowedChanges` names the edits that did nothing:** each input that changed since the load it reloaded, while a higher-precedence source holds its key.
+- **A rejected reload costs nothing.** `Reload` leaves the `Loaded` it is called on as it was; keep it and reload it again.
+- **`Files` and `FileDigest`** say what to watch, and whether a file has changed since the load read it.
+- **No source's value is kept.** A `Loaded` remembers keyed digests of what each source set, under a key made for its `Loader`.
+
+`ExampleLoader` runs this.

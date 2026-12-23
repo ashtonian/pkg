@@ -52,7 +52,7 @@ var defaulterType = reflect.TypeFor[Defaulter]()
 // addSchemaDefaults merges the defaults the schema declares, the tags and
 // then what its Defaulters change, and returns the Defaulters' layer. o
 // supplies the decode hooks the tags are decoded with; nil for none.
-func (l *loader) addSchemaDefaults(o *options) (map[string]any, error) {
+func (l *merger) addSchemaDefaults(o *options) (map[string]any, error) {
 	tags := defaultsFrom(fieldsOf(l.root))
 	if len(tags) > 0 {
 		err := l.addFlat("struct-tag defaults", tags, constant(Source{Kind: SourceTag}))
@@ -448,7 +448,7 @@ func readDefaults(t reflect.Type) (declaredDefaults, error) {
 	if err != nil {
 		return declaredDefaults{}, err
 	}
-	l := newLoader(t, root)
+	l := newMerger(t, root)
 	code, err := l.addSchemaDefaults(nil)
 	if err != nil {
 		return declaredDefaults{}, err

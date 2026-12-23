@@ -54,13 +54,13 @@ type options struct {
 	validator      Validator
 	logger         *slog.Logger
 	provenance     bool // record origins: LoadSnapshot, or a reloader WithProvenance
-	// inputDigests is a NewReloader's HMAC key: the load records every
-	// source's inputs, digested, for the reloader to compare with the next.
+	// inputDigests is a Loader's HMAC key: the load records every source's
+	// inputs, digested, for the next load to compare with.
 	inputDigests []byte
 }
 
 // findsShadowed reports a load that finds shadowed inputs: one whose
-// snapshot lists them, a reloader's, or one a handler judges them for.
+// snapshot lists them, a Loader's, or one a handler judges them for.
 func (o *options) findsShadowed() bool {
 	findsShadowed := o.provenance || o.inputDigests != nil || o.shadowedInputs != nil
 	return findsShadowed
@@ -152,9 +152,8 @@ func (o *options) fileParser(path string) Parser {
 	return best
 }
 
-// requireFiles marks every configured file that loaded as required. A
-// Reloader uses it so a file that loaded once cannot silently drop out of a
-// reload.
+// requireFiles marks every configured file that loaded as required, so that
+// a file that loaded once cannot silently drop out of a reload.
 func (o *options) requireFiles(loaded fileDigests) {
 	for i := range o.files {
 		_, ok := loaded[o.files[i].path]

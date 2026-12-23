@@ -3,12 +3,10 @@ package config
 import (
 	"cmp"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"os"
 	"os/signal"
 	"reflect"
@@ -46,10 +44,8 @@ type Reloader[T any] struct {
 	root  *schemaNode
 	// app accounts for the appliers; nil without any. Guarded by slot.
 	app *application
-	// load runs one load and reports the digests of the config files it
-	// parsed — nil when the loader is the caller's — and, with provenance,
-	// the origins.
-	load   func(ctx context.Context) (loaded[T], error)
+	// load runs the loader once.
+	load   func(ctx context.Context) (attempt[T], error)
 	logger *slog.Logger // nil: slog.Default() at each line
 	clock  clock
 
@@ -68,14 +64,12 @@ type Reloader[T any] struct {
 	// load pipeline, publish, and fire callbacks. Stop takes it and never
 	// gives it back.
 	slot chan struct{}
-	// loaded is what each watched file held at the last successful load.
+	// last is the published load; nil when the loader is the caller's.
 	// Guarded by slot.
-	loaded fileDigests
-	// inputKey keys the digests of what each source set; nil when the
-	// loader is the caller's. inputs is what each source set at the last
-	// successful load, digested. Guarded by slot.
-	inputKey []byte
-	inputs   map[string]sourceInputs
+	last *Loaded[T]
+	// extraLoaded is what each file of extra held just before the published
+	// load. Guarded by slot.
+	extraLoaded map[string][sha256.Size]byte
 
 	// armSem guards armed. It is taken before the slot, never while holding
 	// it, and waited for under a context, so an Arm queued behind another
@@ -116,22 +110,28 @@ const (
 // an error wrapping ctx.Err() and its cause; an [AbandonedApplyError] names
 // the ApplyInitial appliers that had already applied it.
 func NewReloader[T any](ctx context.Context, loadOpts []Option, opts ...ReloadOption) (*Reloader[T], error) {
-	loadOpts = slices.Clone(loadOpts)
-	o := buildOptions(loadOpts)
+	loader := NewLoader[T](loadOpts...)
 	ro := buildReloadOptions(opts)
-	r, err := newReloader[T](ro, o.logger, o.filePaths())
+	if ro.provenance {
+		loader = loader.withProvenance()
+	}
+	r, err := newReloader[T](ro, loader.Logger(), loader.Files())
 	if err != nil {
 		return nil, err
 	}
-	r.inputKey = make([]byte, sha256.Size)
-	_, _ = rand.Read(r.inputKey) // never fails: crypto/rand crashes the program instead
-	r.load = func(ctx context.Context) (loaded[T], error) {
-		o := buildOptions(loadOpts)
-		o.requireFiles(r.loaded)
-		o.provenance = ro.provenance
-		o.inputDigests = r.inputKey
-		l, loadErr := load[T](ctx, o)
-		return l, loadErr
+	r.load = func(ctx context.Context) (attempt[T], error) {
+		var l *Loaded[T]
+		var loadErr error
+		if r.last == nil {
+			l, loadErr = loader.Load(ctx)
+		} else {
+			l, loadErr = r.last.Reload(ctx)
+		}
+		if loadErr != nil {
+			return attempt[T]{}, loadErr
+		}
+		a := attempt[T]{cfg: l.Snapshot.Config, loaded: l}
+		return a, nil
 	}
 	err = r.loadInitial(ctx)
 	if err != nil {
@@ -139,6 +139,10 @@ func NewReloader[T any](ctx context.Context, loadOpts []Option, opts ...ReloadOp
 	}
 	return r, nil
 }
+
+// errProvenanceFunc refuses WithProvenance on a reloader whose loader is the
+// caller's: only the package's own pipeline records origins.
+var errProvenanceFunc = fmt.Errorf("%w: WithProvenance needs NewReloader's pipeline; NewReloaderFunc's loader is the caller's", ErrOption)
 
 // NewReloaderFunc returns a Reloader whose loader is the caller's: load
 // builds a complete, validated config, and its error keeps the previous one
@@ -155,13 +159,13 @@ func NewReloaderFunc[T any](ctx context.Context, load func(ctx context.Context) 
 	if err != nil {
 		return nil, err
 	}
-	r.load = func(ctx context.Context) (loaded[T], error) {
+	r.load = func(ctx context.Context) (attempt[T], error) {
 		cfg, err := load(ctx)
 		if err == nil && cfg == nil {
 			err = fmt.Errorf("%w: the loader returned a nil config", ErrSource)
 		}
-		l := loaded[T]{cfg: cfg}
-		return l, err
+		a := attempt[T]{cfg: cfg}
+		return a, err
 	}
 	loadInitialErr := r.loadInitial(ctx)
 	if loadInitialErr != nil {
@@ -249,7 +253,7 @@ func (r *Reloader[T]) loadInitial(ctx context.Context) error {
 		err = fmt.Errorf("config initial load abandoned: %w", err)
 		return err
 	}
-	l, err := r.runLoad(ctx)
+	a, err := r.runLoad(ctx)
 	ctxErr := ended(ctx)
 	if ctxErr != nil {
 		matched := err != nil && !errors.Is(err, ctx.Err())
@@ -262,7 +266,7 @@ func (r *Reloader[T]) loadInitial(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	cfg, files := l.cfg, l.files
+	cfg := a.cfg
 	// Every later reload compares against this config, so one that cannot be
 	// compared fails here. The walk also lists what an ApplyInitial applier
 	// owes: every key it owns, as a change from nothing.
@@ -275,7 +279,8 @@ func (r *Reloader[T]) loadInitial(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	snap := &Snapshot[T]{Config: cfg, Generation: 1, Provenance: l.origins, UnknownKeys: l.unknown, Shadowed: l.shadowed}
+	snap := a.snapshot()
+	snap.Generation = 1
 	var applied []string
 	if r.app != nil {
 		r.app.start(owed)
@@ -291,35 +296,45 @@ func (r *Reloader[T]) loadInitial(ctx context.Context) error {
 		err = abandonedInitial(applied, err)
 		return err
 	}
-	r.loaded = files
-	if l.inputs != nil {
-		r.inputs = l.inputs.bySource()
-	}
+	r.last, r.extraLoaded = a.loaded, a.extra
 	r.state.Store(snap)
 	return nil
 }
 
-// runLoad runs the loader and returns what every watched file held for this
-// load: the loader's own record of the config files it parsed, and for the
-// rest what they held just before the load, so a change after that still
-// reads as a change.
-func (r *Reloader[T]) runLoad(ctx context.Context) (loaded[T], error) {
+// attempt is one run of the loader: the config, the Loader's account of the
+// load (nil when the loader is the caller's), and what the files the loader
+// does not report on held just before it, so a change after that still reads
+// as a change.
+type attempt[T any] struct {
+	cfg    *T
+	loaded *Loaded[T]
+	extra  map[string][sha256.Size]byte
+}
+
+// snapshot is the attempt as a snapshot to publish, its generation unset.
+func (a attempt[T]) snapshot() *Snapshot[T] {
+	if a.loaded == nil {
+		snapshot := &Snapshot[T]{Config: a.cfg}
+		return snapshot
+	}
+	snapshot := new(a.loaded.Snapshot)
+	return snapshot
+}
+
+func (r *Reloader[T]) runLoad(ctx context.Context) (attempt[T], error) {
 	before := digestFiles(r.extra)
-	l, err := r.load(ctx)
+	a, err := r.load(ctx)
 	if err != nil {
-		return loaded[T]{}, err
+		return attempt[T]{}, err
 	}
-	if l.files == nil {
-		l.files = fileDigests{}
-	}
-	maps.Copy(l.files, before)
-	return l, nil
+	a.extra = before
+	return a, nil
 }
 
 // digestFiles hashes each of paths that can be read; one that cannot is left
 // out, as an absent config file is.
-func digestFiles(paths []string) fileDigests {
-	out := make(fileDigests, len(paths))
+func digestFiles(paths []string) map[string][sha256.Size]byte {
+	out := make(map[string][sha256.Size]byte, len(paths))
 	for _, p := range paths {
 		data, err := os.ReadFile(p)
 		if err == nil {
@@ -444,8 +459,8 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*ReloadRe
 		err = fmt.Errorf("config reload abandoned: %w", err)
 		return nil, err
 	}
-	l, err := r.runLoad(ctx)
-	cfg, files := l.cfg, l.files
+	a, err := r.runLoad(ctx)
+	cfg := a.cfg
 	ctxErr := ended(ctx)
 	if ctxErr != nil {
 		// Say nothing about the sources, which may be fine.
@@ -487,13 +502,13 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*ReloadRe
 		return nil, err
 	}
 
-	r.loaded = files
+	r.last, r.extraLoaded = a.loaded, a.extra
 	var shadowed []Shadow
-	if l.inputs != nil {
-		shadowed = l.inputs.changedSince(r.inputs)
-		r.inputs = l.inputs.bySource()
+	if a.loaded != nil {
+		shadowed = a.loaded.ShadowedChanges
 	}
-	next := &Snapshot[T]{Config: cfg, Generation: prev.Generation + 1, Stats: prev.Stats, Provenance: l.origins, UnknownKeys: l.unknown, Shadowed: l.shadowed}
+	next := a.snapshot()
+	next.Generation, next.Stats = prev.Generation+1, prev.Stats
 	next.Stats.Attempts++
 	next.Stats.Successes++
 	next.Stats.LastTrigger = trigger
@@ -883,7 +898,7 @@ func (r *Reloader[T]) catchUp(ctx context.Context) {
 // load: changed, newly present or gone. The caller holds the slot.
 func (r *Reloader[T]) changedSinceLoad() (string, bool) {
 	for _, path := range r.paths {
-		was, loaded := r.loaded[path]
+		was, loaded := r.heldAtLoad(path)
 		data, err := os.ReadFile(path)
 		switch {
 		case err != nil && loaded, err == nil && !loaded:
@@ -893,6 +908,20 @@ func (r *Reloader[T]) changedSinceLoad() (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// heldAtLoad is what the watched file at path held for the published load,
+// and whether that load read it.
+func (r *Reloader[T]) heldAtLoad(path string) ([sha256.Size]byte, bool) {
+	was, ok := r.extraLoaded[path]
+	if ok {
+		return was, true
+	}
+	if r.last == nil {
+		return was, false
+	}
+	was, ok = r.last.FileDigest(path)
+	return was, ok
 }
 
 // reloadAndLog runs one automatic reload and logs its outcome. The caller
