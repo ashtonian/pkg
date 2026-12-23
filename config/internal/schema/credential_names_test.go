@@ -1,11 +1,15 @@
 package schema
 
 import (
+	"os"
 	"reflect"
+	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestIsSensitiveName(t *testing.T) {
@@ -43,6 +47,23 @@ func TestIsSensitiveName(t *testing.T) {
 		{"secretkey", true},
 		{"awsaccesskey", true},
 		{"privatekeys", true},
+		{"JWT", true},
+		{"UserJWTs", true},
+		{"UpstreamBearer", true},
+		{"webhook_url", true},
+		{"slackwebhook", true},
+		{"WebhookSignature", true},
+		{"HMAC", true},
+		{"blob_sas", true},
+		{"PasswordSalt", true},
+		{"otp", true},
+		{"TOTPSeed", true},
+		{"passcode", true},
+		{"CardPIN", true},
+		{"PINs", true},
+		{"license", true},
+		{"ProductLicenses", true},
+		{"client_assertion", true},
 
 		{"Keyspace", false},
 		{"Tokenizer", false},
@@ -53,6 +74,28 @@ func TestIsSensitiveName(t *testing.T) {
 		{"Host", false},
 		{"Port", false},
 		{"Address", false},
+		{"Jwtish", false},
+		{"Forbearance", false},
+		{"Hook", false},
+		{"Signatureless", false},
+		{"HMACSHA", false},
+		{"Sasquatch", false},
+		{"Salted", false},
+		{"Otpauth", false},
+		{"Totpath", false},
+		{"Passcodeless", false},
+		{"Spinning", false},
+		{"Mapping", false},
+		{"Licensee", false},
+		{"Assertive", false},
+		{"SessionStore", false},
+		{"SID", false},
+		{"cookie_name", false},
+		{"SeedData", false},
+		{"NonceSize", false},
+		{"TicketQueue", false},
+		{"StatusCode", false},
+		{"cert_file", false},
 		{"", false},
 	}
 	for _, tt := range tests {
@@ -75,6 +118,10 @@ func TestNameWords(t *testing.T) {
 		{"x-api-key", []string{"x", "api", "key"}},
 		{"S3Secret", []string{"S", "3", "Secret"}},
 		{"OAuth2Token", []string{"O", "Auth", "2", "Token"}},
+		{"UserJWTs", []string{"User", "JWTs"}},
+		{"PINsByUser", []string{"PINs", "By", "User"}},
+		{"DBSslMode", []string{"DB", "Ssl", "Mode"}},
+		{"IsHTTPSsl", []string{"Is", "HTTP", "Ssl"}},
 		{"Keyspace", []string{"Keyspace"}},
 		{"ÜberKey", []string{"Über", "Key"}},
 		{"__", nil},
@@ -89,7 +136,7 @@ func TestNameWords(t *testing.T) {
 // Judging a name allocates nothing: map keys are judged on every diff and
 // redacted print.
 func TestIsSensitiveName_DoesNotAllocate(t *testing.T) {
-	for _, name := range []string{"AWSAccessKeyID", "Keyspace", "db_password", "ÜberKey"} {
+	for _, name := range []string{"AWSAccessKeyID", "Keyspace", "db_password", "ÜberKey", "UserJWTs", "webhook_url", "TOTP", "Spinning"} {
 		assert.Zero(t, testing.AllocsPerRun(100, func() { IsSensitiveName(name) }), name)
 	}
 }
@@ -98,4 +145,19 @@ func TestIsSensitiveName_DoesNotAllocate(t *testing.T) {
 // resliced at run time, changing what is redacted for every caller.
 func TestCredentialSetsAreArrays(t *testing.T) {
 	assert.Equal(t, reflect.Array, reflect.TypeOf(credentialWords).Kind())
+}
+
+// docs/schema.md lists the credential words in prose, in the table's order.
+func TestCredentialWords_MatchTheDocs(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/schema.md")
+	require.NoError(t, err)
+	_, rest, found := strings.Cut(string(doc), "one of its words is a credential word — ")
+	require.True(t, found, "docs/schema.md no longer introduces the list of credential words")
+	list, _, found := strings.Cut(rest, " — ")
+	require.True(t, found, "docs/schema.md no longer ends the list of credential words with a dash")
+	var documented []string
+	for _, quoted := range regexp.MustCompile("`[a-z]+`").FindAllString(list, -1) {
+		documented = append(documented, strings.Trim(quoted, "`"))
+	}
+	assert.Equal(t, credentialWords[:], documented)
 }

@@ -62,7 +62,7 @@ def selects(globs, path):
 
 
 def ignored(path):
-    return any(glob(pattern).match(path) for pattern in scope_input("go-ignore").split("\n"))
+    return selects(scope_input("go-ignore").split("\n"), str(path))
 
 
 def tracked_dirs(name):
@@ -361,7 +361,8 @@ class Scope(unittest.TestCase):
 
     def test_tests_reading_other_directories_declare_them(self):
         # A test that reads a tracked file outside its package directory and
-        # testdata names it in go-owners, or a change to that file skips it.
+        # testdata names it in go-owners, and go-ignore, which wins, leaves it
+        # out, or a change to that file skips it.
         tracked = subprocess.check_output(["git", "-C", str(ROOT), "ls-files", "-z", "--", "*_test.go"]).decode().split("\0")
         missing = []
         for test in (PurePosixPath(p) for p in tracked if p and not ignored(p)):
@@ -376,7 +377,7 @@ class Scope(unittest.TestCase):
                 if path.is_relative_to(test.parent / "testdata"):
                     continue
                 owners = [dirs for pattern, dirs in OWNERS.items() if glob(pattern).match(str(path))]
-                if f"./{test.parent}" not in [d for dirs in owners for d in dirs]:
+                if ignored(path) or f"./{test.parent}" not in [d for dirs in owners for d in dirs]:
                     missing.append(f"{test} reads {path}")
         self.assertEqual(missing, [])
 

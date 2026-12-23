@@ -25,7 +25,8 @@ unvalidated. The scope lists the workspace's packages with
   depend on one. A file a test reads from outside its package, such as a README program
   under `examples/`, is declared in the scope's `go-owners`, so a change to it reaches the
   package that reads it; `tools/test_ci_release_checks.py` fails when a test reads a tracked
-  file outside its directory that `go-owners` does not name.
+  file outside its directory that `go-owners` does not name or `go-ignore` lists, since an
+  ignored file reaches no package, declared or not.
 - The jobs whose packages or paths the change reaches: the Ubuntu suites and lint for any
   package, macOS for the platform modules, PostgreSQL for the cookbook's settings-store
   recipe when the recipe, its database fixture or the cookbook's dependencies change or a
@@ -37,7 +38,8 @@ unvalidated. The scope lists the workspace's packages with
   below); the modules job runs only when one is selected.
 
 `go-ignore` lists what no workspace Go code reads: `CONTRIBUTING.md`, `MAINTAINING.md`, the root `README.md`,
-changelogs, the Markdown guides in `config/docs`, `gowalker/docs` and `httpx/docs`, the
+changelogs, the Markdown guides in `config/docs` (but `schema.md`, whose list of credential
+words a test compares with the code), `gowalker/docs` and `httpx/docs`, the
 release-please manifest and configuration, the release scripts, the script that starts a
 test server's container (`tools/service-up.sh`, which `tools/test_ci_service_up.py` checks), the lint toolchain's inputs, and
 the modules outside the workspace (the cookbook, the Gin example and httpx's benchmarks),

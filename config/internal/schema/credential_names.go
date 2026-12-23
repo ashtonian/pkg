@@ -12,13 +12,16 @@ import (
 // of them or its plural, or — for the words of compoundSuffixMin letters or
 // more — ends with one, as an unsplit compound such as dbpassword or
 // accesstoken does. Shorter words match only whole, so Monkey and Keyspace are
-// not keys. This is a fixed-size array, not a slice, so no caller can append
-// to or reassign the set.
+// not keys. A word that names ordinary settings as often (session, cookie,
+// cert, seed) is left to a sensitive tag. This is a fixed-size array, not a
+// slice, so no caller can append to or reassign the set.
 var credentialWords = [...]string{ //nolint:gochecknoglobals // immutable table
 	"password", "passwd", "pwd", "pass", "passphrase",
 	"secret", "token", "key", "apikey", "accesskey", "secretkey", "privatekey",
 	"credential", "cred", "auth", "authorization",
 	"private", "dsn",
+	"jwt", "bearer", "webhook", "signature", "hmac", "sas", "salt",
+	"otp", "totp", "passcode", "pin", "license", "assertion",
 }
 
 // compoundSuffixMin is the shortest credential word an unsplit compound may
@@ -67,10 +70,10 @@ func hasSuffixFold(s, suffix string) bool {
 // nameWords yields the words of name, as substrings of it: name splits at
 // every character that is neither a letter nor a digit, between a lower-case
 // letter and an upper-case one, between a letter and a digit, and before the
-// last letter of an upper-case run that a lower-case letter follows.
-// HTTPAuthMode is HTTP Auth Mode, APIKey is API Key, db_password is db
-// password and S3Secret is S 3 Secret; an all-capitals run such as APIKEY
-// stays one word.
+// last letter of an upper-case run that a lower-case letter follows, unless
+// that letter is the s of a plural acronym. HTTPAuthMode is HTTP Auth Mode,
+// APIKey is API Key, UserJWTs is User JWTs, db_password is db password and
+// S3Secret is S 3 Secret; an all-capitals run such as APIKEY stays one word.
 func nameWords(name string) iter.Seq[string] {
 	words := func(yield func(string) bool) {
 		start := -1 // the byte offset of the word being read, or -1 between words
@@ -111,9 +114,11 @@ func wordBoundary(prev, r rune, rest string) bool {
 	case unicode.IsLower(prev) && unicode.IsUpper(r):
 		return true
 	case unicode.IsUpper(prev) && unicode.IsUpper(r):
-		next, _ := utf8.DecodeRuneInString(rest)
-		isLower := unicode.IsLower(next)
-		return isLower
+		next, size := utf8.DecodeRuneInString(rest)
+		afterNext, _ := utf8.DecodeRuneInString(rest[size:])
+		pluralAcronym := next == 's' && !unicode.IsLower(afterNext)
+		ok := unicode.IsLower(next) && !pluralAcronym
+		return ok
 	}
 	return false
 }

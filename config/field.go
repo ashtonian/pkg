@@ -92,8 +92,8 @@ func (f Field) PrintableDefault() (string, bool) {
 //     ErrSchema.
 //   - Pointers are followed. A struct is descended into unless it decodes
 //     itself — encoding.TextUnmarshaler (time.Time, netip.Addr, ...) or
-//     mapstructure's Unmarshaler: such a struct is one leaf decoded whole,
-//     exactly as decoding treats it.
+//     mapstructure's Unmarshaler — or is a url.URL or a time.Location: such
+//     a struct is one leaf decoded whole, exactly as decoding treats it.
 //   - Maps, slices, arrays and interfaces are leaves.
 //   - A struct type is never re-entered while it is being walked, so a
 //     recursive type yields the keys above the recursion rather than

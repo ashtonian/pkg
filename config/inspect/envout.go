@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/redact"
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
@@ -21,8 +22,10 @@ import (
 // or list, since an empty variable is not set, a float that is not finite, a
 // name another key would also read — under envPrefix or, with
 // [WithFallbackEnvPrefixes], under any prefix the load reads. A sensitive
-// value is never exported; its line is commented out with no value.
-// [WithWriter] and WithFallbackEnvPrefixes apply; WithFormat does not.
+// value is never exported; its line is commented out with no value. Neither is
+// a value that holds a credential, such as a URL with a password: its line is
+// commented out with the credential replaced. [WithWriter] and
+// WithFallbackEnvPrefixes apply; WithFormat does not.
 func PrintEnv(cfg any, envPrefix string, opts ...PrintOption) error {
 	po := defaultPrintOptions()
 	for _, opt := range opts {
@@ -83,12 +86,7 @@ func (e *envWriter) value(p keypath.Path, s *schema.Node, n *outNode) {
 	case n.kind == outList && len(n.items) == 0 && !e.jsonField(p):
 		e.ew.printf("# %s is empty; no variable sets that\n", p)
 	case n.redacted:
-		name, ok := e.name(p)
-		if ok {
-			e.ew.printf("# %s is sensitive and not shown\n# export %s=\n", p, name)
-			return
-		}
-		e.ew.printf("# %s is sensitive and not shown\n", p)
+		e.withheld(p, n.scalarText())
 	case (n.kind == outList || n.kind == outMap && s.Kind != schema.NodeBranch) && e.jsonField(p):
 		if holdsRedacted(n) {
 			e.ew.printf("# %s holds sensitive values and is not shown\n", p)
@@ -102,6 +100,8 @@ func (e *envWriter) value(p keypath.Path, s *schema.Node, n *outNode) {
 		e.export(p, string(b))
 	case n.kind == outMap && (s.Kind == schema.NodeBranch || s.Kind == schema.NodeMap):
 		e.mapping(p, s, n)
+	case n.kind == outList && s.Kind == schema.NodeList && s.Elem.Kind != schema.NodeBranch && holdsRedacted(n):
+		e.ew.printf("# %s holds sensitive values and is not shown\n", p)
 	case n.kind == outList && s.Kind == schema.NodeList && s.Elem.Kind != schema.NodeBranch && scalarItems(n):
 		sep := ","
 		c, _, err := e.root.WalkTo(schema.Cursor{}, p)
@@ -137,6 +137,23 @@ func (e *envWriter) value(p keypath.Path, s *schema.Node, n *outNode) {
 	}
 }
 
+// withheld writes a value redacted to text as comments: a sensitive one
+// without its value, and one that only holds a credential, such as a URL with
+// a password, as what is left of it. Text of several lines is not shown: a
+// shell would run what follows the first.
+func (e *envWriter) withheld(p keypath.Path, text string) {
+	reason, shown := "is sensitive and not shown", ""
+	partly := text != redact.Placeholder && !strings.ContainsAny(text, "\n\r")
+	if partly {
+		reason, shown = "holds a credential, which is not shown", shellQuote(text)
+	}
+	e.ew.printf("# %s %s\n", p, reason)
+	name, ok := e.name(p)
+	if ok {
+		e.ew.printf("# export %s=%s\n", name, shown)
+	}
+}
+
 // jsonField reports a format:"json" field at p, whose variable holds JSON.
 func (e *envWriter) jsonField(p keypath.Path) bool {
 	c, _, err := e.root.WalkTo(schema.Cursor{}, p)
@@ -159,7 +176,7 @@ func holdsRedacted(n *outNode) bool {
 
 func scalarItems(n *outNode) bool {
 	for _, item := range n.items {
-		if item.kind != outScalar || item.redacted {
+		if item.kind != outScalar {
 			return false
 		}
 	}
