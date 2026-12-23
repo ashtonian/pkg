@@ -1,4 +1,4 @@
-package config
+package validate
 
 import (
 	"context"
@@ -11,16 +11,17 @@ import (
 
 	"github.com/go-playground/validator/v10"
 
+	"github.com/ashtonian/pkg/config/internal/cfgerr"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
-// defaultValidator is the validator Load uses when WithValidator sets none.
-// It names fields by config key (see [FieldName]). A Validate is safe for
+// DefaultValidator is the validator Load uses when WithValidator sets none.
+// It names fields by config key (see [schema.FieldName]). A Validate is safe for
 // concurrent use and caches struct metadata, so one is shared.
-var defaultValidator = sync.OnceValue(func() *validator.Validate { //nolint:gochecknoglobals // one validator per process: it caches what it reads of each type
+var DefaultValidator = sync.OnceValue(func() *validator.Validate { //nolint:gochecknoglobals // one validator per process: it caches what it reads of each type
 	v := validator.New()
-	v.RegisterTagNameFunc(FieldName)
+	v.RegisterTagNameFunc(schema.FieldName)
 	return v
 })
 
@@ -28,17 +29,17 @@ var defaultValidator = sync.OnceValue(func() *validator.Validate { //nolint:goch
 // validator defines.
 const validatorPackage = "github.com/go-playground/validator/v10."
 
-// validateDefault validates cfg with the default validator. The validator
+// Default validates cfg with the default validator. The validator
 // panics on a rule it cannot apply — min=abc, len or oneof on a kind they
 // do not measure, required_if with an odd number of params, a dive or an
 // unreadable tag in a struct behind a pointer, a collection or an
-// interface, which [defaultRules] leaves to the value — wherever validation
+// interface, which [DefaultRules] leaves to the value — wherever validation
 // meets it. Such a panic is the declaration's fault, not the value's, and
 // is returned as an ErrSchema naming the field the validator was
 // validating, by key, and carrying the validator's message. A panic raised
 // in the caller's own code, such as a method a validateFn rule calls, is
 // left to propagate.
-func validateDefault(ctx context.Context, cfg any) (err error) {
+func Default(ctx context.Context, cfg any) (err error) {
 	// The validator calls a filter with each field's namespace as it enters
 	// the field, and its own panics seldom name one: the last namespace is
 	// where it was.
@@ -59,9 +60,9 @@ func validateDefault(ctx context.Context, cfg any) (err error) {
 			node, _ := schema.Root(root.Type())
 			where = " at " + validationKey(root, node, string(at), string(at))
 		}
-		err = fmt.Errorf("validating config: %w: a validate tag of %s does not apply to its field%s: %s", ErrSchema, gowalker.TypeText(schema.DerefType(root.Type())), where, panicText(r))
+		err = fmt.Errorf("validating config: %w: a validate tag of %s does not apply to its field%s: %s", cfgerr.ErrSchema, gowalker.TypeText(schema.DerefType(root.Type())), where, panicText(r))
 	}()
-	err = defaultValidator().StructFilteredCtx(ctx, cfg, enter)
+	err = DefaultValidator().StructFilteredCtx(ctx, cfg, enter)
 	returned = true
 	return err
 }
@@ -107,36 +108,36 @@ func panicText(r any) string {
 	return text
 }
 
-// ruleViolation is err, the validator's failure for cfg, as a load reports
+// RuleViolation is err, the validator's failure for cfg, as a load reports
 // it: ErrValidation with err kept whole as the cause, so a wrapper's own
 // sentinels and types stay reachable. The go-playground field errors found
 // inside it only shape the message, each named by its key.
-func ruleViolation(cfg reflect.Value, err error) error {
+func RuleViolation(cfg reflect.Value, err error) error {
 	summary := err.Error()
 	ve, ok := errors.AsType[validator.ValidationErrors](err)
 	if ok {
 		summary = fieldErrorSummary(cfg, ve)
 	}
-	violation := &validationError{
-		msg:   fmt.Sprintf("validating config: %s: %s", ErrValidation, summary),
-		cause: err,
+	violation := &Error{
+		Msg:   fmt.Sprintf("validating config: %s: %s", cfgerr.ErrValidation, summary),
+		Cause: err,
 	}
 	return violation
 }
 
-// validationError carries ErrValidation together with the validator's own
+// Error carries ErrValidation together with the validator's own
 // error, whole: callers errors.As to validator.ValidationErrors for field
 // details, or to whatever a WithValidator validator wraps them in.
-type validationError struct {
-	msg   string
-	cause error
+type Error struct {
+	Msg   string
+	Cause error
 }
 
-func (e *validationError) Error() string {
-	return e.msg
+func (e *Error) Error() string {
+	return e.Msg
 }
 
-func (e *validationError) Unwrap() []error {
-	errs := []error{ErrValidation, e.cause}
+func (e *Error) Unwrap() []error {
+	errs := []error{cfgerr.ErrValidation, e.Cause}
 	return errs
 }

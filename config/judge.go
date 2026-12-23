@@ -14,6 +14,7 @@ import (
 
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/validate"
 )
 
 // entryVerdict is which entries of a layer merge: kept, and why each other
@@ -306,7 +307,7 @@ func placeFailures(cfg reflect.Value, err error) []failure {
 		for _, fe := range rules {
 			at := ruleKeys(cfg, fe)
 			if at != nil {
-				out = append(out, failure{at: at, err: ruleViolation(cfg, validator.ValidationErrors{fe})})
+				out = append(out, failure{at: at, err: validate.RuleViolation(cfg, validator.ValidationErrors{fe})})
 			}
 		}
 	}
@@ -318,14 +319,14 @@ func placeFailures(cfg reflect.Value, err error) []failure {
 // required_with, ...) each field its param names. It is nil when one of
 // them cannot be placed exactly.
 func ruleKeys(cfg reflect.Value, fe validator.FieldError) []keypath.Path {
-	own, exact := validatorKey(cfg, fe.StructNamespace())
+	own, exact := validate.ValidatorKey(cfg, fe.StructNamespace())
 	if !exact || len(own) == 0 {
 		return nil
 	}
 	at := []keypath.Path{own}
-	_, fields := ruleFieldParams(fe)
+	_, fields := validate.RuleFieldParams(fe)
 	for _, f := range fields {
-		p, exact := validatorKey(cfg, f.ns)
+		p, exact := validate.ValidatorKey(cfg, f.Namespace)
 		if !exact || len(p) == 0 {
 			return nil
 		}

@@ -15,6 +15,7 @@ import (
 	"github.com/ashtonian/pkg/config/internal/defaults"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/schema"
+	"github.com/ashtonian/pkg/config/internal/validate"
 )
 
 // Load builds a configuration of type T: it merges the sources in
@@ -306,7 +307,7 @@ func loadSchema(t reflect.Type, o *options) (*schema.Node, error) {
 		return nil, err
 	}
 	if o.validator == nil && !o.skipValid {
-		err = defaultRules(t)
+		err = validate.DefaultRules(t)
 		if err != nil {
 			return nil, err
 		}
@@ -546,16 +547,16 @@ func (o *options) validateConfig(ctx context.Context, cfg any) error {
 			if errors.Is(err, ErrSchema) {
 				return err
 			}
-			err = ruleViolation(reflect.ValueOf(cfg), err)
+			err = validate.RuleViolation(reflect.ValueOf(cfg), err)
 			return err
 		}
 		v, ok := any(cfg).(Validatable)
 		if ok {
 			err = v.Validate()
 			if err != nil {
-				err = &validationError{
-					msg:   fmt.Sprintf("validating config: %s: %s", ErrValidation, err),
-					cause: err,
+				err = &validate.Error{
+					Msg:   fmt.Sprintf("validating config: %s: %s", ErrValidation, err),
+					Cause: err,
 				}
 				return err
 			}
@@ -573,11 +574,11 @@ func (o *options) fieldRules(ctx context.Context, cfg any) error {
 	case o.skipValid:
 		return nil
 	case o.validator == nil:
-		err := refuseCycles(cfg)
+		err := validate.RefuseCycles(cfg)
 		if err != nil {
 			return err
 		}
-		err = validateDefault(ctx, cfg)
+		err = validate.Default(ctx, cfg)
 		return err
 	}
 	err := runValidator(ctx, o.validator, cfg)

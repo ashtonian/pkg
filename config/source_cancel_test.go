@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/validate"
 )
 
 // cancelJudgedCfg has a rule an entry can break, so WithInvalidEntries
@@ -85,7 +87,7 @@ func (v cancelingLater) Struct(cfg any) error {
 	if *v.calls == 2 {
 		v.cancel(errShutdown)
 	}
-	err := defaultValidator().Struct(cfg)
+	err := validate.DefaultValidator().Struct(cfg)
 	return err
 }
 

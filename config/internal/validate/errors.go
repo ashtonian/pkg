@@ -1,4 +1,4 @@
-package config
+package validate
 
 import (
 	"fmt"
@@ -22,7 +22,7 @@ func fieldErrorSummary(cfg reflect.Value, ve validator.ValidationErrors) string 
 	for _, fe := range ve {
 		tag := fe.Tag()
 		key := validationKey(cfg, root, fe.StructNamespace(), fe.Namespace())
-		p, exact := validatorKey(cfg, fe.StructNamespace())
+		p, exact := ValidatorKey(cfg, fe.StructNamespace())
 		showParam := false
 		if root != nil {
 			c, n, err := root.WalkTo(schema.Cursor{}, p)
@@ -69,13 +69,13 @@ var (
 // comparing against a value of a sensitive field would reveal it. A field
 // the param names that cannot be found keeps its Go name.
 func keyedParam(cfg reflect.Value, root *schema.Node, fe validator.FieldError) (string, bool) {
-	tokens, fields := ruleFieldParams(fe)
+	tokens, fields := RuleFieldParams(fe)
 	if fields == nil {
 		param := fe.Param()
 		return param, true
 	}
 	for _, f := range fields {
-		p, exact := validatorKey(cfg, f.ns)
+		p, exact := ValidatorKey(cfg, f.Namespace)
 		if !exact || len(p) == 0 {
 			continue
 		}
@@ -95,16 +95,16 @@ func keyedParam(cfg reflect.Value, root *schema.Node, fe validator.FieldError) (
 // paramField is a field a cross-field rule's param names: the position of
 // its token among the param's, and its validator namespace.
 type paramField struct {
-	token int
-	ns    string
+	token     int
+	Namespace string
 }
 
-// ruleFieldParams is fe's param split as the validator splits it, and each
+// RuleFieldParams is fe's param split as the validator splits it, and each
 // field it names when fe's rule compares fields; fields is nil for any other
 // rule. A param names fields of the struct holding fe's field, by Go name,
 // a dotted one reaching into a struct beneath it; an unnamed root's own
 // fields have no namespace above them.
-func ruleFieldParams(fe validator.FieldError) (tokens []string, fields []paramField) {
+func RuleFieldParams(fe validator.FieldError) (tokens []string, fields []paramField) {
 	rule, param := fe.Tag(), fe.Param()
 	if !fieldParamRules[rule] && !fieldValueParamRules[rule] && !fieldListParamRules[rule] {
 		tokens = []string{param}
@@ -123,7 +123,7 @@ func ruleFieldParams(fe validator.FieldError) (tokens []string, fields []paramFi
 		if fieldValueParamRules[rule] && i%2 == 1 {
 			continue // a value, not a field
 		}
-		fields = append(fields, paramField{token: i, ns: parent + token})
+		fields = append(fields, paramField{token: i, Namespace: parent + token})
 	}
 	return tokens, fields
 }
@@ -153,7 +153,7 @@ func parentNamespace(ns string) (string, bool) {
 // (see [schema.DiagnosticPath]). ns is the validator's own name for the field,
 // named by when structNS reaches no key of cfg.
 func validationKey(cfg reflect.Value, root *schema.Node, structNS, ns string) string {
-	p, exact := validatorKey(cfg, structNS)
+	p, exact := ValidatorKey(cfg, structNS)
 	safe := schema.DiagnosticPath(root, p)
 	if len(safe) < len(p) {
 		key := safe.OrRoot()
@@ -175,7 +175,7 @@ func validationKey(cfg reflect.Value, root *schema.Node, structNS, ns string) st
 	return ns
 }
 
-// validatorKey translates a validator struct namespace — the root type's
+// ValidatorKey translates a validator struct namespace — the root type's
 // name (see [belowValidatorRoot]), then Go field names, map keys and indexes
 // in brackets: Config.DB.Pools[0].Max — against the validated config v. A
 // squashed struct's field name contributes no key segment, and neither does
@@ -185,7 +185,7 @@ func validationKey(cfg reflect.Value, root *schema.Node, structNS, ns string) st
 // by its own (see schema.KeyCodec): levels["1"], not levels["info"]. exact is false
 // when the namespace cannot be placed exactly, two keys printing alike
 // included, and so is a remain field's entry another field reads.
-func validatorKey(v reflect.Value, structNS string) (keypath.Path, bool) {
+func ValidatorKey(v reflect.Value, structNS string) (keypath.Path, bool) {
 	rest, ok := belowValidatorRoot(v.Type(), structNS)
 	if !ok {
 		return nil, false

@@ -1,4 +1,4 @@
-package config
+package validate
 
 import (
 	"fmt"
@@ -12,7 +12,7 @@ import (
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
-// refuseCycles refuses cfg, a pointer to a config struct, when it holds a
+// RefuseCycles refuses cfg, a pointer to a config struct, when it holds a
 // cycle on a path the default validator walks. go-playground follows
 // pointers, interfaces, ValidatorValues and dived collections with no cycle
 // check: it spins forever on a pointer that holds its own address, past any
@@ -31,7 +31,7 @@ import (
 // refused, and the walk is linear in the value's size. A config whose type
 // cannot hold a cycle on the validator's paths, decided once per type
 // ([mayHoldCycle]), is not walked at all.
-func refuseCycles(cfg any) error {
+func RefuseCycles(cfg any) error {
 	root := reflect.ValueOf(cfg)
 	matched := root.Kind() != reflect.Pointer || root.IsNil() || !walksFields(root.Elem().Type())
 	if matched {
@@ -57,7 +57,7 @@ func refuseCycles(cfg any) error {
 	return err
 }
 
-// cycleWalk is one refuseCycles walk. structNS and ns are the validator's
+// cycleWalk is one RefuseCycles walk. structNS and ns are the validator's
 // struct namespace and namespace of the field being walked, as a field
 // error would spell them; onPath holds the states entered on the current
 // path and where, done those walked to the end.
@@ -341,7 +341,7 @@ func validatorValue(v reflect.Value) (reflect.Value, bool) {
 
 // mayHoldCycle reports whether a value of t, a pointer to a config struct,
 // can hold a cycle on the paths the default validator walks: whether the
-// walk refuseCycles takes, taken on types, reaches a type with the same
+// walk RefuseCycles takes, taken on types, reaches a type with the same
 // rules ahead of it while that type is still on its path, or reaches a value
 // whose type it cannot know — an interface, a ValidatorValue, among them a
 // dived remain field's entries — which can hold anything. Most configs can

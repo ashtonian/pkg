@@ -92,7 +92,7 @@ func (e *KeyError) namesNothing() bool {
 // the same way, its reason withheld when it names a key within sensitive
 // contents. Any other cause is a decoder's or validator's, which this
 // package words that way where it wraps it (see withhold and
-// ruleViolation); Err keeps it whole.
+// validate.RuleViolation); Err keeps it whole.
 func newKeyError(root *schema.Node, key keypath.Path, unknown bool, cause error) *KeyError {
 	shown := shownPath(root, key)
 	ke := &KeyError{Key: shown.OrRoot(), Unknown: unknown, Err: cause}

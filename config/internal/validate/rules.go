@@ -1,4 +1,4 @@
-package config
+package validate
 
 import (
 	"errors"
@@ -11,15 +11,16 @@ import (
 
 	"github.com/go-playground/validator/v10"
 
+	"github.com/ashtonian/pkg/config/internal/cfgerr"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
-// defaultRules refuses a validate tag the default validator would meet on
+// DefaultRules refuses a validate tag the default validator would meet on
 // every validation of a value of T and cannot read — an undefined rule,
 // keys without dive, an empty rule — which it would otherwise panic on in
 // the middle of a load. Each tag is parsed once per type, and no rule runs.
-func defaultRules(t reflect.Type) error {
+func DefaultRules(t reflect.Type) error {
 	e := schema.EntryOf(t)
 	if e.Err != nil {
 		return e.Err
@@ -49,7 +50,7 @@ func defaultRules(t reflect.Type) error {
 // applies it (see [misappliedDive]).
 //
 // A struct v reaches only when a value puts it there is left to validation
-// (see [validateDefault]): one behind a pointer, a map, a slice or an
+// (see [Default]): one behind a pointer, a map, a slice or an
 // interface, one beneath an omitempty or omitzero rule, and one whose value
 // v replaces with its own ValidatorValue. An array of no elements is never
 // walked.
@@ -117,7 +118,7 @@ func (w *ruleWalk) fields(t reflect.Type, descend bool) {
 	for _, f := range read.fields {
 		problem := misappliedDive(f.typ, f.rules)
 		if problem != "" {
-			w.errs = append(w.errs, fmt.Errorf("%w: field %s of %s has a validate tag the validator cannot apply: %s", ErrSchema, f.name, gowalker.TypeText(t), problem))
+			w.errs = append(w.errs, fmt.Errorf("%w: field %s of %s has a validate tag the validator cannot apply: %s", cfgerr.ErrSchema, f.name, gowalker.TypeText(t), problem))
 			continue
 		}
 		w.value(f.typ, f.rules)
@@ -175,7 +176,7 @@ type structRules struct {
 }
 
 // readRules is a field whose validate tag v reads, and its rules: name is
-// its Go name and alt the validator's (see [FieldName]), as its namespaces
+// its Go name and alt the validator's (see [schema.FieldName]), as its namespaces
 // spell them.
 type readRules struct {
 	index int
@@ -295,17 +296,17 @@ func readStruct(t reflect.Type) *structRules {
 		}
 		var rules []string
 		if tag != "" {
-			problem := unreadableRule(defaultValidator(), tag)
+			problem := unreadableRule(DefaultValidator(), tag)
 			if problem != "" {
 				// The validator's complaint names the rule by the part before
 				// '=', and the field; a tag holds the source's own text, never
 				// a field's value.
-				read.problems = append(read.problems, fmt.Errorf("%w: field %s of %s has a validate tag the validator cannot read: %s", ErrSchema, f.Name, gowalker.TypeText(t), problem))
+				read.problems = append(read.problems, fmt.Errorf("%w: field %s of %s has a validate tag the validator cannot read: %s", cfgerr.ErrSchema, f.Name, gowalker.TypeText(t), problem))
 				continue
 			}
 			rules = strings.Split(tag, ",")
 		}
-		read.fields = append(read.fields, readRules{index: i, name: f.Name, alt: FieldName(f), typ: f.Type, rules: rules})
+		read.fields = append(read.fields, readRules{index: i, name: f.Name, alt: schema.FieldName(f), typ: f.Type, rules: rules})
 	}
 	return read
 }

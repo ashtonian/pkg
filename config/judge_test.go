@@ -16,6 +16,7 @@ import (
 	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/validate"
 )
 
 // rejectedKeys is a WithInvalidEntries report recording the keys it
@@ -222,7 +223,7 @@ type countingRules struct{ n *int }
 
 func (c countingRules) Struct(v any) error {
 	*c.n++
-	err := defaultValidator().Struct(v)
+	err := validate.DefaultValidator().Struct(v)
 	return err
 }
 

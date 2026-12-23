@@ -109,7 +109,8 @@ func SetsDefaults(t reflect.Type) bool {
 	return sets
 }
 
-var setsDefaultsCache sync.Map // reflect.Type → bool
+// setsDefaultsCache maps a reflect.Type to a bool.
+var setsDefaultsCache sync.Map //nolint:gochecknoglobals // process-wide cache of immutable per-type data, bounded by the program's types
 
 func setsDefaultsOf(t reflect.Type, walking map[reflect.Type]bool) bool {
 	pointerTo := reflect.PointerTo(t)
@@ -149,7 +150,8 @@ func checkDefaulters(t reflect.Type) error {
 	return err
 }
 
-var checkDefaultersCache sync.Map // reflect.Type → error, nil included
+// checkDefaultersCache maps a reflect.Type to an error, nil included.
+var checkDefaultersCache sync.Map //nolint:gochecknoglobals // process-wide cache of immutable per-type data, bounded by the program's types
 
 func checkDefaultersOf(t reflect.Type, walking map[reflect.Type]bool) error {
 	if walking[t] {
