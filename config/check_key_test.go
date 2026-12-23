@@ -342,15 +342,16 @@ func TestDecodeKey_EditsBeneathAnIntegerKeyedMapResolve(t *testing.T) {
 		{`ports["80"]`, map[string]any{"listen": 9}},
 		{`ports["80"].Port`, 9},
 		{`ports["0x50"].listen`, 9},
+		{`ports["080"].listen`, 9},
 	} {
 		got, decodeErr := DecodeKey[integerKeyed](t.Context(), tc.key, tc.value, defaults)
 		require.NoError(t, decodeErr, tc.key)
 		assert.Equal(t, fromFile.Ports, got.Ports, tc.key)
-		named, decodeErr := DecodeKey[integerKeyed](t.Context(), strings.Replace(strings.Replace(tc.key, `ports["0x50"]`, `named["x"]`, 1), `ports["80"]`, `named["x"]`, 1), tc.value, defaults)
+		named, decodeErr := DecodeKey[integerKeyed](t.Context(), strings.NewReplacer(`ports["0x50"]`, `named["x"]`, `ports["080"]`, `named["x"]`, `ports["80"]`, `named["x"]`).Replace(tc.key), tc.value, defaults)
 		require.NoError(t, decodeErr, tc.key)
 		assert.Equal(t, aliasedServer{"a", 9}, named.Named["x"], tc.key)
 	}
-	for _, key := range []string{`ports["eighty"].port`, `ports["080"].port`} {
+	for _, key := range []string{`ports["eighty"].port`, `ports["0o80"].port`} {
 		_, err = DecodeKey[integerKeyed](t.Context(), key, 9, defaults)
 		var ke *KeyError
 		require.ErrorAs(t, err, &ke, key)
@@ -378,8 +379,8 @@ func TestCanonicalKey(t *testing.T) {
 	got, err := CanonicalKey[integerKeyed](`ports["0x50"].listen`)
 	require.NoError(t, err)
 	assert.Equal(t, `ports["80"].port`, got)
-	_, err = CanonicalKey[integerKeyed](`ports["080"].port`)
-	require.ErrorIs(t, err, ErrKey, "the decoder reads no integer from 080")
+	_, err = CanonicalKey[integerKeyed](`ports["0o80"].port`)
+	require.ErrorIs(t, err, ErrKey, "the decoder reads no integer from 0o80")
 	for _, key := range []string{"prot", "pool[*].host", "", "primary..port", `ports["x"]`} {
 		_, err := CanonicalKey[configtest.EditConfig](key)
 		var ke *KeyError

@@ -3,8 +3,13 @@ package schema
 import (
 	"encoding"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
+	"math"
 	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -69,6 +74,103 @@ func numberKind(k reflect.Kind) bool {
 		return true
 	}
 	return false
+}
+
+// scalarText respells text bound for a number as the field's type reads it.
+// mapstructure's weak typing would read any base Go spells, so a leading
+// zero would make a port octal and a mode without one decimal. An integer
+// is decimal and an fs.FileMode octal, unless a 0x, 0o or 0b prefix says
+// otherwise. Text that is no value of the type is refused: empty text, which
+// weak typing reads as zero or false, and a float's NaN and infinities.
+// mapstructure parses the rest, and refuses what the field cannot hold.
+func scalarText(_, to reflect.Type, data any) (any, error) {
+	kind := to.Kind()
+	isScalar := kind == reflect.Bool || numberKind(kind)
+	text, isText := StringValue(DerefValue(reflect.ValueOf(data)))
+	if !isScalar || !isText || decodesItself(to) {
+		return data, nil
+	}
+	if text == "" {
+		err := &mapstructure.ParseError{Expected: reflect.Zero(to), Value: data, Err: errEmptyText}
+		return nil, err
+	}
+	switch {
+	case kind == reflect.Bool:
+		return text, nil
+	case floatKind(kind):
+		f, err := strconv.ParseFloat(text, to.Bits())
+		if err == nil && !Finite(f) {
+			err = &mapstructure.ParseError{Expected: reflect.Zero(to), Value: data, Err: errNotFinite}
+			return nil, err
+		}
+		return text, nil
+	case to == FileModeType:
+		mode := octalText(text)
+		return mode, nil
+	}
+	integer := decimalText(text)
+	return integer, nil
+}
+
+var (
+	errEmptyText = errors.New("empty text")
+	errNotFinite = errors.New("not a finite number")
+)
+
+// leadingZeros matches an integer whose digits follow a 0 with no base
+// prefix, capturing its sign and the digits past the zeros.
+var leadingZeros = regexp.MustCompile(`^([+-]?)(?:0_?)+([0-9][0-9_]*)$`)
+
+// decimalText is an integer's text without the leading zeros that make Go
+// read it as octal: "0080" is "80". Any other text is itself.
+func decimalText(text string) string {
+	decimal := leadingZeros.ReplaceAllString(text, "$1$2")
+	return decimal
+}
+
+// bareDigits matches an integer with no sign and no base prefix.
+var bareDigits = regexp.MustCompile(`^[0-9][0-9_]*$`)
+
+// octalText is a file mode's text as Go reads it in octal: "644" and "0644"
+// are both 0o644. Any other text is itself.
+func octalText(text string) string {
+	if !bareDigits.MatchString(text) {
+		return text
+	}
+	octal := "0o" + text
+	return octal
+}
+
+// FileModeType is the one integer type whose text is octal.
+var FileModeType = reflect.TypeFor[fs.FileMode]() //nolint:gochecknoglobals // immutable reflect type
+
+// FileModeText is the text an fs.FileMode is read back from: "0644".
+func FileModeText(mode uint64) string {
+	text := fmt.Sprintf("%#o", mode)
+	return text
+}
+
+func floatKind(k reflect.Kind) bool {
+	matched := k == reflect.Float32 || k == reflect.Float64
+	return matched
+}
+
+// Finite reports a float that is neither NaN nor an infinity.
+func Finite(f float64) bool {
+	finite := !math.IsNaN(f) && !math.IsInf(f, 0)
+	return finite
+}
+
+// NonFinite reports v, or what it points to, as a NaN or an infinity bound
+// for a float of type t.
+func NonFinite(t reflect.Type, v reflect.Value) bool {
+	v = DerefValue(v)
+	bothFloats := floatKind(t.Kind()) && floatKind(v.Kind())
+	if !bothFloats {
+		return false
+	}
+	nonFinite := !Finite(v.Float())
+	return nonFinite
 }
 
 // A default tag or an environment variable holds one string; these read it

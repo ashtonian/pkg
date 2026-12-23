@@ -24,14 +24,15 @@ import (
 //
 // The text is the key's own: what MarshalText writes for a type that reads
 // text back with UnmarshalText, a time.Duration's String, and otherwise the
-// key's kind — a string as it is, a number in decimal, a bool as true or
-// false. Text is read back exactly as a load decodes a source's key into
-// the map: weakly typed, through the built-in decode hooks, so "010" is the
-// integer 8 and "0x10" is 16, as in a file. A WithDecodeHook that reads a
-// key type its own way is not consulted: a key's spelling does not depend
-// on a load's options. Text names an entry only when its key is one entry
-// a map can hold and name again: a key equal to itself (not NaN) whose own
-// text reads back to it, so "60s" and "1m" are one entry, written "1m0s".
+// key's kind — a string as it is, a number in decimal, an fs.FileMode in
+// octal, a bool as true or false. Text is read back exactly as a load
+// decodes a source's key into the map: weakly typed, through the built-in
+// decode hooks, so "010" is the integer 10 and "0x10" is 16 (see
+// scalarText). A WithDecodeHook that reads a key type its own way is not
+// consulted: a key's spelling does not depend on a load's options. Text
+// names an entry only when its key is one entry a map can hold and name
+// again: a key equal to itself whose own text reads back to it, so "60s"
+// and "1m" are one entry, written "1m0s".
 //
 // A map keyed by any other type — an interface, a struct without text
 // methods, a type that reads text but writes none — has no codec: it is
@@ -87,6 +88,11 @@ func newKeyCodec(t reflect.Type) *KeyCodec {
 		c.write = func(k reflect.Value) (string, error) {
 			duration := time.Duration(k.Int()).String()
 			return duration, nil
+		}
+	case t == FileModeType:
+		c.write = func(k reflect.Value) (string, error) {
+			mode := FileModeText(k.Uint())
+			return mode, nil
 		}
 	case readsText && MarshalsText(t):
 		c.write = writeText
@@ -171,15 +177,15 @@ func (c *KeyCodec) Parse(text string) (reflect.Value, error) {
 	return k, err
 }
 
-// Canonical is the one text of the key text reads as: "010" is "8".
+// Canonical is the one text of the key text reads as: "010" is "10".
 func (c *KeyCodec) Canonical(text string) (string, error) {
 	_, canonical, err := c.read(text)
 	return canonical, err
 }
 
 // Read is the key text reads as and that key's own text. It refuses a key
-// the map cannot hold as one entry named by its text: one unequal to itself
-// (NaN), which no lookup finds, or one whose text reads back to another
+// the map cannot hold as one entry named by its text: one unequal to
+// itself, which no lookup finds, or one whose text reads back to another
 // key, which that text would name instead.
 func (c *KeyCodec) read(text string) (key reflect.Value, canonical string, err error) {
 	if c.Plain {
@@ -246,8 +252,9 @@ func (c *KeyCodec) newDecoder() (*keyDecoder, error) {
 // BuiltinDecodeHooks is the decode hooks every load runs, after a caller's:
 // a number or bool to one of another type when it fits (checkedScalar),
 // string → time.Duration, comma-separated string → slice, a struct to one of
-// another type through text (textBetween), TextUnmarshaler, and last a value
-// already of its target type set as it is (setTyped).
+// another type through text (textBetween), TextUnmarshaler, text bound for a
+// number or a bool by the rules of its field's type (scalarText), and last a
+// value already of its target type set as it is (setTyped).
 func BuiltinDecodeHooks() []mapstructure.DecodeHookFunc {
 	hooks := []mapstructure.DecodeHookFunc{
 		mapstructure.DecodeHookFuncType(plainInput),
@@ -257,6 +264,7 @@ func BuiltinDecodeHooks() []mapstructure.DecodeHookFunc {
 		mapstructure.DecodeHookFuncType(stringToMap),
 		mapstructure.DecodeHookFuncType(textBetween),
 		mapstructure.TextUnmarshallerHookFunc(),
+		mapstructure.DecodeHookFuncType(scalarText),
 		mapstructure.DecodeHookFuncValue(setTyped),
 	}
 	return hooks

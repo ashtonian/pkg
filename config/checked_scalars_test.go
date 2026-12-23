@@ -196,9 +196,6 @@ func TestDecode_TypedScalars(t *testing.T) {
 	_, err = Decode[scalarFields](t.Context(), map[string]any{"port": math.Inf(1)})
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), "+Inf is out of range")
-	infinite, err := Decode[scalarFields](t.Context(), map[string]any{"ratio32": math.Inf(-1)})
-	require.NoError(t, err)
-	assert.True(t, math.IsInf(float64(infinite.Ratio32), -1), "an infinity is not a number too large for a float32")
 }
 
 // Entry keys are text whatever a source holds them as, so a number or bool
@@ -355,6 +352,16 @@ func TestLoad_CallersReadScalarsBeforeTheCheck(t *testing.T) {
 	got, err := Decode[scalarFields](t.Context(), map[string]any{"timeout": 45}, WithDecodeHook(seconds))
 	require.NoError(t, err)
 	assert.Equal(t, 45*time.Second, got.Timeout)
+
+	unlimited := func(_, _ reflect.Type, data any) (any, error) {
+		if data == "unlimited" {
+			return math.Inf(1), nil
+		}
+		return data, nil
+	}
+	got, err = Decode[scalarFields](t.Context(), map[string]any{"ratio32": "unlimited"}, WithDecodeHook(unlimited))
+	require.NoError(t, err)
+	assert.True(t, math.IsInf(float64(got.Ratio32), 1), "an infinity is not a number too large for a float32")
 
 	type cfg struct {
 		Pause millis `koanf:"pause"`

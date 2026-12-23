@@ -487,6 +487,10 @@ With `WithEnvPrefix("APP")`, a key's variable is the prefix as written, `_`, the
 
 A map key read from a variable's name is lower-cased, since the name is upper-case: set a key with capitals in it from a file or a provider.
 
+An empty variable is not set, whatever the type of the field it names. `APP_PORT=`, which is also what `APP_PORT: ${PORT}` in a compose file gives when `PORT` is unset, leaves `port` at its default or a file's value. The variable is absent from everything else too: provenance, shadowed inputs, ambiguity checks and unknown-variable reports. A load names the ones it skipped at debug level (`environment variables are empty and set nothing`). To make a string or a list with a default empty, set it in a file (`name: ""`, `tags: []`).
+
+A value is text, read by its field's type: `APP_PORT=0080` is 80, and `APP_MODE=644` is mode `0644` for an `fs.FileMode`. See [numbers as text](schema.md#numbers-as-text).
+
 An `env` tag adds variables a key reads as written, without the prefix, for names a platform or another tool sets: `Port int koanf:"port" env:"PORT"` reads `APP_PORT`, then `PORT`. Every prefixed variable wins, then the first set in the tag's list. Tagged variables are read only when `WithEnvPrefix` turns the environment on; a tag on a section, on a field of a list element or map entry, or naming a variable another field names fails with `ErrSchema`.
 
 Setting a whole map and an entry beneath it in the same environment layer fails with `ErrValidation`, naming both variables; choose one form.
@@ -516,7 +520,7 @@ A variable that two keys could read — `db.port` and `db_port`, a field and a m
 
 ### Layered prefixes
 
-A binary that runs several services as subcommands reads one shared namespace and, above it, each service's own. `WithEnvPrefixes` takes the prefixes most specific first; for every key, the first prefix whose variable is set wins, then the names its `env` tag lists:
+A binary that runs several services as subcommands reads one shared namespace and, above it, each service's own. `WithEnvPrefixes` takes the prefixes most specific first; for every key, the first prefix whose variable is set wins, then the names its `env` tag lists. An empty variable is not set, so `APP_WORKER_DB_HOST=` leaves `db.host` to `APP_DB_HOST`:
 
 ```go
 environ := []string{

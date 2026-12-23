@@ -136,7 +136,8 @@ func TestMapKeys_CanonicalKey(t *testing.T) {
 		{`by_level["03"].port`, `by_level["3"].port`},
 		{`by_color["red"].HOSTNAME`, `by_color["red"].host`},
 		{`by_int["3"].hostname`, `by_int["3"].host`},
-		{`by_int["010"]`, `by_int["8"]`},
+		{`by_int["010"]`, `by_int["10"]`},
+		{`by_int["080"]`, `by_int["80"]`},
 		{`by_int["0x10"].port`, `by_int["16"].port`},
 		{`by_int["+5"]`, `by_int["5"]`},
 		{`by_int["-0"]`, `by_int["0"]`},
@@ -161,7 +162,8 @@ func TestMapKeys_CanonicalKey(t *testing.T) {
 		"by_level.foo",
 		`by_level["3"]["x"]["y"]`,
 		`by_level["x"]`,
-		`by_int["080"]`,
+		`by_int["0o8"]`,
+		`by_int[""]`,
 		`by_int["1.5"]`,
 		`by_uint["256"]`,
 		`by_bool["yes"]`,
@@ -189,7 +191,7 @@ func TestMapKeys_OneEntryOneKey(t *testing.T) {
 	for _, edits := range []map[string]any{
 		{`by_level["3"].HOST`: "a", `by_level["3"].host`: "b"},
 		{`by_level["3"].hostname`: "a", `by_level["03"].host`: "b"},
-		{`by_int["010"]`: map[string]any{}, `by_int["8"]`: map[string]any{}},
+		{`by_int["010"]`: map[string]any{}, `by_int["10"]`: map[string]any{}},
 		{`by_bool["1"]`: 1, `by_bool["true"]`: 2},
 	} {
 		_, err := DecodeEdits[mkConfig](t.Context(), nil, edits)
@@ -204,7 +206,7 @@ func TestMapKeys_OneEntryOneKey(t *testing.T) {
 	fromFile, err := Load[mkConfig](t.Context(), WithFile(file))
 	require.NoError(t, err)
 	assert.Equal(t, "h", fromFile.ByLevel[3].Host)
-	assert.Equal(t, "o", fromFile.ByInt[8].Host, "the decoder reads 010 as octal")
+	assert.Equal(t, "o", fromFile.ByInt[10].Host, "the decoder reads 010 as decimal")
 
 	written := map[string]any{`by_level["3"].hostname`: "h", `by_int["010"].host`: "o"}
 	stored, err := Load[mkConfig](t.Context(), WithOverrideEntries(configtest.ReadEntries(written)))
@@ -219,8 +221,8 @@ func TestMapKeys_OneEntryOneKey(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, fromFile.ByInt, decoded.ByInt)
 
-	_, err = DecodeKey[mkConfig](t.Context(), `by_int["080"]`, map[string]any{})
-	assert.ErrorIs(t, err, ErrKey, "the decoder reads no integer from 080")
+	_, err = DecodeKey[mkConfig](t.Context(), `by_int["0o8"]`, map[string]any{})
+	assert.ErrorIs(t, err, ErrKey, "the decoder reads no integer from 0o8")
 }
 
 // Every source names an entry by its key's text before the sources merge,
@@ -232,22 +234,22 @@ func TestMapKeys_SourcesNameAnEntryOneWay(t *testing.T) {
 	configtest.WriteFile(t, file, "by_int: {\"010\": {host: f, port: 1}}\n")
 	override := Source{Kind: SourceOverride, Name: "0"}
 	for range 20 {
-		snap, err := LoadSnapshot[mkConfig](t.Context(), WithFile(file), WithOverrideEntries(configtest.ReadEntries(map[string]any{`by_int["8"].host`: "o"})))
+		snap, err := LoadSnapshot[mkConfig](t.Context(), WithFile(file), WithOverrideEntries(configtest.ReadEntries(map[string]any{`by_int["10"].host`: "o"})))
 		require.NoError(t, err)
-		assert.Equal(t, mkServer{Host: "o", Port: 1}, snap.Config.ByInt[8])
-		assert.Equal(t, override, snap.Provenance[`by_int["8"].host`].Input)
-		assert.Equal(t, fileInput(file), snap.Provenance[`by_int["8"].port`].Input)
-		assert.Equal(t, []Shadow{{Key: `by_int["8"].host`, Source: fileInput(file), By: override}}, snap.Shadowed)
+		assert.Equal(t, mkServer{Host: "o", Port: 1}, snap.Config.ByInt[10])
+		assert.Equal(t, override, snap.Provenance[`by_int["10"].host`].Input)
+		assert.Equal(t, fileInput(file), snap.Provenance[`by_int["10"].port`].Input)
+		assert.Equal(t, []Shadow{{Key: `by_int["10"].host`, Source: fileInput(file), By: override}}, snap.Shadowed)
 	}
 
-	configtest.WriteFile(t, file, "by_int: {\"010\": {host: a}, \"8\": {host: b}}\n")
+	configtest.WriteFile(t, file, "by_int: {\"010\": {host: a}, \"10\": {host: b}}\n")
 	_, err := Load[mkConfig](t.Context(), WithFile(file))
 	require.ErrorIs(t, err, ErrValidation)
-	assert.Contains(t, err.Error(), `keys spelled two ways set one key: by_int["8"] (as "010" and "8")`)
-	_, err = DecodeEdits[mkConfig](t.Context(), nil, map[string]any{"by_int": map[string]any{"010": map[string]any{}, "8": map[string]any{}}})
+	assert.Contains(t, err.Error(), `keys spelled two ways set one key: by_int["10"] (as "010" and "10")`)
+	_, err = DecodeEdits[mkConfig](t.Context(), nil, map[string]any{"by_int": map[string]any{"010": map[string]any{}, "10": map[string]any{}}})
 	var ee *EditsError
 	if assert.ErrorAs(t, err, &ee) && assert.Len(t, ee.Refused, 1) {
-		assert.Contains(t, ee.Refused[0].Error(), `keys spelled two ways set one key: by_int["8"] (as "010" and "8")`)
+		assert.Contains(t, ee.Refused[0].Error(), `keys spelled two ways set one key: by_int["10"] (as "010" and "10")`)
 	}
 }
 
@@ -274,17 +276,16 @@ type mkReadBackConfig struct {
 }
 
 // Text names an entry only when its key is one a map holds and finds again:
-// every spelling of a key is one row under the key's own text, and text
-// reading as NaN, which no lookup finds, or as a key whose text reads back
-// to another key, names nothing.
+// every spelling of a key is one row under the key's own text, and a float
+// that is not finite, or text reading as a key whose text reads back to
+// another key, names nothing.
 func TestMapKeys_TextNamesOnlyKeysThatReadBack(t *testing.T) {
 	for want, spellings := range map[string][]string{
-		`by_float["1.5"]`:  {`by_float["1.50"]`, `by_float["15e-1"]`, `by_float["1.5"]`},
-		`by_float["+Inf"]`: {`by_float["inf"]`, `by_float["+Inf"]`},
-		`by_dur["1m0s"]`:   {`by_dur["60s"]`, `by_dur["1m"]`, `by_dur["1m0s"]`},
-		`by_slog["INFO"]`:  {`by_slog["info"]`, `by_slog["INFO"]`},
-		`by_bool["true"]`:  {`by_bool["1"]`, `by_bool["t"]`, `by_bool["TRUE"]`, `by_bool["true"]`},
-		`by_tens["20"]`:    {`by_tens["20"]`},
+		`by_float["1.5"]`: {`by_float["1.50"]`, `by_float["15e-1"]`, `by_float["1.5"]`},
+		`by_dur["1m0s"]`:  {`by_dur["60s"]`, `by_dur["1m"]`, `by_dur["1m0s"]`},
+		`by_slog["INFO"]`: {`by_slog["info"]`, `by_slog["INFO"]`},
+		`by_bool["true"]`: {`by_bool["1"]`, `by_bool["t"]`, `by_bool["TRUE"]`, `by_bool["true"]`},
+		`by_tens["20"]`:   {`by_tens["20"]`},
 	} {
 		for _, key := range spellings {
 			got, err := CanonicalKey[mkReadBackConfig](key)
@@ -308,7 +309,7 @@ func TestMapKeys_TextNamesOnlyKeysThatReadBack(t *testing.T) {
 		assert.Nil(t, got)
 	}
 
-	for _, key := range []string{`by_float["NaN"]`, `by_float["nan"]`, `by_tens["15"]`} {
+	for _, key := range []string{`by_float["NaN"]`, `by_float["nan"]`, `by_float["+Inf"]`, `by_tens["15"]`} {
 		_, err := CanonicalKey[mkReadBackConfig](key)
 		require.ErrorIs(t, err, ErrKey, key)
 		_, err = DecodeKey[mkReadBackConfig](t.Context(), key, "v")

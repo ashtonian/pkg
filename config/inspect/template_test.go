@@ -2,6 +2,9 @@ package inspect
 
 import (
 	"bytes"
+	"io/fs"
+	"math"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -212,4 +215,64 @@ func TestPrintEnv(t *testing.T) {
 	assert.Equal(t, cfg.Started, got.Started)
 
 	require.Error(t, PrintEnv(cfg, ""))
+}
+
+type envoutConfig struct {
+	Name   string            `koanf:"name" default:"svc"`
+	Tags   []string          `koanf:"tags" default:"a,b"`
+	Labels map[string]string `koanf:"labels" default:"team=core"`
+	Routes []string          `koanf:"routes" default:"[\"/\"]" format:"json"`
+	Addr   netip.Addr        `koanf:"addr" default:"192.0.2.1"`
+	Mode   fs.FileMode       `koanf:"mode" default:"0600"`
+	Modes  []fs.FileMode     `koanf:"modes"`
+	Ratio  float64           `koanf:"ratio" default:"0.5"`
+	Ratios []float64         `koanf:"ratios"`
+}
+
+// PrintEnv exports only what a variable sets as it is: an empty variable is
+// not set and no source sets an infinity, so neither is exported, and a file
+// mode is written in octal, as its text is read.
+func TestPrintEnv_WritesTextTheLoadReadsBack(t *testing.T) {
+	var buf bytes.Buffer
+	unset := envoutConfig{Tags: []string{}, Labels: map[string]string{"team": ""}, Routes: []string{}, Ratio: math.Inf(1), Ratios: []float64{1, math.NaN()}, Modes: []fs.FileMode{}}
+	require.NoError(t, PrintEnv(unset, "APP", WithWriter(&buf)))
+	assert.Equal(t, `# name is empty; no variable sets that
+# tags is empty; no variable sets that
+# labels["team"] is empty; no variable sets that
+export APP_ROUTES='[]'
+# addr is empty; no variable sets that
+export APP_MODE='0'
+# modes is empty; no variable sets that
+# ratio is +Inf; no variable sets that
+# ratios: its list cannot be represented by a variable; set it in a config file
+`, buf.String())
+
+	buf.Reset()
+	set := envoutConfig{
+		Name: "api", Tags: []string{"c"}, Labels: map[string]string{"team": "edge"}, Routes: []string{},
+		Addr: netip.MustParseAddr("192.0.2.7"), Mode: 0o644, Modes: []fs.FileMode{0o600, 0o755}, Ratio: 0.25, Ratios: []float64{1},
+	}
+	require.NoError(t, PrintEnv(set, "APP", WithWriter(&buf)))
+	assert.Contains(t, buf.String(), "export APP_MODE='0644'\nexport APP_MODES='0600,0755'\n")
+	var environ []string
+	for line := range strings.Lines(buf.String()) {
+		environ = append(environ, strings.ReplaceAll(strings.TrimPrefix(strings.TrimSpace(line), "export "), "'", ""))
+	}
+	got, err := config.Load[envoutConfig](t.Context(), config.WithEnvPrefix("APP"), config.WithEnviron(func() []string { return environ }))
+	require.NoError(t, err)
+	assert.Equal(t, set, *got)
+}
+
+type modeDefault struct {
+	Mode fs.FileMode `koanf:"mode"`
+}
+
+func (c *modeDefault) SetDefaults() { c.Mode = 0o640 }
+
+// A file mode's default set in code is listed as its text is read, so the
+// environment template loads as the defaults.
+func TestPrintUsage_FileModeDefaultIsOctal(t *testing.T) {
+	var buf bytes.Buffer
+	require.NoError(t, PrintUsage[modeDefault]("APP", WithWriter(&buf), WithFormat(FormatEnv)))
+	assert.Contains(t, buf.String(), "export APP_MODE='0640'\n")
 }

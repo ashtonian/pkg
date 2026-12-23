@@ -8,14 +8,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestEnvSchema_ReadReportsUnmatched(t *testing.T) {
+// A variable under the prefix is a key's, unmatched or empty; one under
+// neither the prefix nor an env tag is none of them.
+func TestEnvSchema_ReadSortsVariables(t *testing.T) {
 	type cfg struct {
 		Host string `koanf:"host"`
+		Port int    `koanf:"port" env:"PORT"`
 	}
 	s := NewEnv(FieldsOf(reflect.TypeFor[cfg]()), []string{"APP"})
-	values, from, unmatched, err := s.Read([]string{"APP_HOST=h", "APP_HOTS=typo", "OTHER_HOST=x", "APP_NOEQUALS"})
+	in, err := s.Read([]string{"APP_HOST=h", "APP_HOTS=typo", "OTHER_HOST=x", "APP_NOEQUALS", "APP_PORT=", "PORT=", "APP_PROT=", "OTHER_PORT="})
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"host": "h"}, values)
-	assert.Equal(t, map[string]EnvVariable{"host": {Name: "APP_HOST", Prefix: "APP"}}, from)
-	assert.Equal(t, []string{"APP_HOTS"}, unmatched)
+	assert.Equal(t, EnvInput{
+		Values:    map[string]any{"host": "h"},
+		From:      map[string]EnvVariable{"host": {Name: "APP_HOST", Prefix: "APP"}},
+		Unmatched: []string{"APP_HOTS"},
+		Empty:     []string{"APP_PORT", "PORT", "APP_PROT"},
+	}, in)
 }
