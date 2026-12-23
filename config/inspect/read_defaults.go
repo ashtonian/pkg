@@ -142,7 +142,7 @@ func defaultText(v reflect.Value) (string, bool, error) {
 		return "", true, nil
 	}
 	if n.kind == outScalar {
-		text := scalarText(n.scalar)
+		text := n.scalarText()
 		return text, false, nil
 	}
 	b, err := json.Marshal(n.plain())

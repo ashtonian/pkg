@@ -257,8 +257,9 @@ func WithFileParser(suffix string, p Parser) Option {
 }
 
 // WithEnvPrefix enables environment variables named PREFIX_<KEY>, the key
-// path upper-cased with "." → "_" (APP_DB_MAX_CONNS sets db.max_conns). The
-// environment is not read without a prefix. WithEnvPrefix(p) is
+// path upper-cased with "." → "_" (APP_DB_MAX_CONNS sets db.max_conns). An
+// empty variable is not set: the key keeps its default or a lower source's
+// value. The environment is not read without a prefix. WithEnvPrefix(p) is
 // WithEnvPrefixes(p).
 func WithEnvPrefix(prefix string) Option {
 	option := WithEnvPrefixes(prefix)
@@ -521,11 +522,11 @@ func WithSkipValidation() Option {
 }
 
 // WithLogger sets the logger for load diagnostics (the sources loaded, and
-// environment variables that fit no key, at debug level) and, for a reloader
-// built on a [Loader] with the option, its reload events. Without it, or with a
-// nil logger, every line goes to slog.Default() as it is when the line is
-// written, so a logger configured after construction — from the config just
-// loaded, say — takes effect.
+// environment variables that fit no key or are empty, at debug level) and,
+// for a reloader built on a [Loader] with the option, its reload events.
+// Without it, or with a nil logger, every line goes to slog.Default() as it
+// is when the line is written, so a logger configured after construction —
+// from the config just loaded, say — takes effect.
 func WithLogger(logger *slog.Logger) Option {
 	option := func(o *options) {
 		o.logger = logger

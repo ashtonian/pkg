@@ -371,6 +371,9 @@ func (e *edit) rewrite(root *schema.Node) error {
 	case len(w.NotJSON) > 0:
 		err := refuse("format:\"json\" values that are not JSON: %s", schema.ShownText(strings.Join(w.NotJSON, ", ")))
 		return err
+	case len(w.NotFinite) > 0:
+		err := refuse("floats that are not finite numbers: %s", schema.ShownText(strings.Join(w.NotFinite, ", ")))
+		return err
 	}
 	return nil
 }

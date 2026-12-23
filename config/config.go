@@ -451,6 +451,9 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if err != nil {
 		return none, err
 	}
+	if len(read.emptyEnv) > 0 {
+		o.log().DebugContext(ctx, "environment variables are empty and set nothing", slog.Any("names", read.emptyEnv))
+	}
 	if len(unmatchedEnv) > 0 {
 		references, referenceErr := referencedVariables(node, reflect.ValueOf(cfg))
 		if referenceErr != nil {
@@ -599,12 +602,14 @@ func (o *options) fieldRules(ctx context.Context, cfg any) error {
 }
 
 // sourcesRead is what reading a load's sources finds beside its layers: the
-// digest of each config file read, and the environment's schema and the
-// variables under its prefixes that it did not match.
+// digest of each config file read, and the environment's schema, the
+// variables under its prefixes that it did not match and the empty ones,
+// which set nothing.
 type sourcesRead struct {
 	files        fileDigests
 	env          schema.Env
 	unmatchedEnv []string
+	emptyEnv     []string
 }
 
 // readLayers reads every source above the defaults into a layer, in rank
@@ -670,13 +675,13 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 			err = fmt.Errorf("loading env vars: %w: %w", ErrSource, err)
 			return nil, read, err
 		}
-		values, from, unmatched, err := read.env.Read(environ)
+		variables, err := read.env.Read(environ)
 		if err != nil {
 			err = fmt.Errorf("loading env vars: %w: %w", ErrValidation, err)
 			return nil, read, err
 		}
-		read.unmatchedEnv = unmatched
-		y, err := l.prepareFlat("env "+read.env.Pattern(), values, envLabeler(read.env.Pattern(), from))
+		read.unmatchedEnv, read.emptyEnv = variables.Unmatched, variables.Empty
+		y, err := l.prepareFlat("env "+read.env.Pattern(), variables.Values, envLabeler(read.env.Pattern(), variables.From))
 		if err != nil {
 			return nil, read, err
 		}
