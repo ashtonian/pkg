@@ -342,7 +342,7 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `source_validation.go`, `judge.go`, `unknown_entries.go`, `key_claims.go` | `WithInvalidEntries`' judging of entries against the final configuration, `WithUnknownEntries`' claim on the unknown keys one source set, and `WithKeysOf`'s on another type's |
 | `key.go`, `check_key.go`, `edits.go` | Key checks (`CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits`) and key edits: canonical keys, a batch resolved, rewritten and checked against itself, then set as a source |
 | `provenance.go`, `shadow.go` | Value origins, and shadowed inputs: what a higher-precedence source outranks, and which edits a reload could not apply |
-| `inspect/` | Everything that prints or documents a config: values as trees, tables and environment variables with secrets redacted, where each came from, usage, starter files and the JSON Schema |
+| `inspect/` | Everything that prints or documents a config: values as trees and tables with secrets redacted (`print.go`, `render.go`), as environment variables (`envout.go`) and with where each came from (`explain.go`); a type's usage (`usage.go`, `constraints.go`, `read_defaults.go`), starter files (`template.go`) and JSON Schema (`jsonschema.go`) |
 | `reload/` | The reloader: publication, triggers and policy (`reloader.go`, `options.go`, `tags.go`), what each applier has applied (`applier.go`), and what a reload reports (`snapshot.go`, `errors.go`) |
 | `internal/configtest` | Fixtures the packages' tests share |
 

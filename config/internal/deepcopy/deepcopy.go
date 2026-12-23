@@ -17,6 +17,8 @@
 // type built from such state, as time.Time is, copies as its plain value
 // does. Data the original shares internally, cycles included, is shared the
 // same way inside the copy.
+//
+// It imports no other package of config.
 package deepcopy
 
 import (

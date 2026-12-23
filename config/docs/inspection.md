@@ -233,6 +233,24 @@ db.password  [REDACTED]  environment APP_DB_PASSWORD
 
 The input is the source the merge kept — a default, a file by path, the exact environment variable, a provider, or a CLI flag by name — followed by the stages that changed the value afterwards. Scalar list and array elements have individual rows with their values; sensitive containers remain redacted. Sources are named, never quoted. Recording costs about a third more time than `Load`, and nothing unless asked for.
 
+A source's `Kind` is one of these, the inputs lowest precedence first:
+
+| Constant | Value | What set the value |
+|---|---|---|
+| `SourceZero` | `zero` | Nothing: the type's zero value |
+| `SourceTag` | `tag_default` | A `default` tag |
+| `SourceCodeDefaults` | `code_defaults` | A `Defaulter`'s `SetDefaults` |
+| `SourceDefaults` | `defaults` | `WithDefaults` |
+| `SourceBase` | `base_provider` | A `WithBaseProvider` source; `Name` is its position |
+| `SourceFile` | `file` | A config file; `Name` is its path |
+| `SourceEnv` | `environment` | A variable: `Name`, read under `Prefix` |
+| `SourceOverride` | `override_provider` | A `WithOverrideProvider` source; `Name` is its position |
+| `SourceFlag` | `flag` | A command-line flag, as an `OriginProvider` names it |
+| `SourceSecrets` | `secrets` | The secret populator, as a transform |
+| `SourcePostLoad` | `post_load` | A `WithPostLoad` hook, as a transform; `Name` is its position |
+| `SourceMixed` | `mixed` | More than one source, for a value compared whole |
+| `SourceUnknown` | `unknown` | Decoding: no source can be named |
+
 What the merge did not keep is in `Snapshot.Shadowed`: every input a higher-precedence source outranks, with the key, the source that set it and the source kept. A snapshot records it with or without provenance; see [shadowed inputs](sources.md#shadowed-inputs).
 
 ## Config files from code

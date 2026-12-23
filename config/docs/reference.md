@@ -19,7 +19,6 @@ Every error `Load` returns wraps one category sentinel together with its cause, 
 - **`reload.ErrInProgress`, `reload.ErrStopped` and `reload.ErrRunning`** stand alone, and an ended context is reported as the context's own error.
 
 | Sentinel | Meaning |
-
 |---|---|
 | `ErrValidation` | Validation failed, a value has the wrong type, an unknown key (an `*UnknownKeysError` lists them), an ambiguous environment variable, a field or map entry spelled two ways, or a value holding a cycle the default validator would walk forever (`<key> holds a cycle back to <key>`: check the code that set the second field — a post-load hook, `SetDefaults` or a typed default — and break the cycle or keep it out of the validator's walk with `validate:"-"`; see [validation](schema.md#validation)). |
 | `ErrFileRead` | A required (or previously loaded) file is missing or unreadable. |
@@ -167,8 +166,8 @@ Values the package hands back that a caller switches on, logs or exports:
 | `Snapshot` | `Config`, `UnknownKeys`, `Provenance`, `Shadowed` | `LoadSnapshot`, `Loaded.Snapshot`: what one load read |
 | `reload.Snapshot` | The same four, with `Generation`, `Stats`, `Applying`, `Appliers` and `PendingRestart` | A reloader's `Snapshot()` and `reload.Result.Snapshot`: its state at one moment |
 | `reload.ApplierStatus` | `Name`, `Invocations`, `Failures`, `LastApplied`, `LastFailure`, `LastError`, `Uncertain`, `Pending` | `Snapshot().Appliers`: each applier's account |
-| `reload.ApplyOutcome` | `reload.Applier`, the `Applied` and `Deferred` keys, `Error` | `reload.Result.Applied`: what each applier did for one published config |
-| `reload.ApplierFailure` | `reload.Applier`, `Err` | `reload.ApplyError.Failures` |
+| `reload.ApplyOutcome` | `Applier`, the `Applied` and `Deferred` keys, `Error` | `reload.Result.Applied`: what each applier did for one published config |
+| `reload.ApplierFailure` | `Applier`, `Err` | `reload.ApplyError.Failures` |
 | `reload.AbandonedApplyError` | `Applied`: the appliers that applied generation 1, in order; `Err`: why `ctx` ended | `reload.New`, `reload.NewFunc` when `ctx` ends after an `ApplyInitial` applier ran: roll those back |
 | `Loaded` | `Snapshot`: what `LoadSnapshot` returns, its provenance only with `WithProvenance`; `ShadowedChanges`: the inputs a reload found changed to no effect; `FileDigest(path)`: the SHA-256 of the file as the load read it | `Loader.Load` and `Loaded.Reload` |
 | `ShadowedInputsError` | `Inputs`, each a `Shadow`: `Key`, the outranked `Source`, and `By`, the source kept | A `WithShadowedInputs` handler's argument, and the load's error when the handler returns it |
@@ -212,7 +211,7 @@ names, prefixes, signals and `WithDefaults` values — so a caller reusing a
 slice or map afterwards changes nothing a load or a `reload.Reloader` reads or
 watches. Providers, `WithEnviron` and callbacks are read live on every load.
 
-Load options:
+Load options (`Option`):
 
 | Option | Default | Description |
 |---|---|---|
@@ -234,14 +233,14 @@ Load options:
 | `WithAllowUnknownKeys()` | unknown keys fail | Accept keys no field decodes, silently. |
 | `WithKeysOf[T]()` | none | Claim every key `T` reads: another program's or command's keys in a shared file, provider or entry source. They leave every unknown-key report, and an entry naming one is dropped. Repeated calls accumulate; a `T` a load would refuse fails the load with `ErrSchema` ([shared files](schema.md#a-file-shared-with-another-program)). |
 | `WithShadowedInputs(fn)` | listed in snapshots, never fail | Decide what inputs a higher-precedence source outranks do: accept, report, or fail with `ErrValidation`. |
-| `WithSecretPopulator(fn)` | none | Resolve secrets; see `SecretsFrom`. |
+| `WithSecretPopulator(fn)` | none | Resolve secrets with a `SecretPopulator`; `SecretsFrom` makes one. |
 | `WithPostLoad(fn)` | none | Normalize after secrets, before validation. |
-| `WithValidator(v)` | go-playground, keys as field names | Replace the tag validator. |
+| `WithValidator(v)` | go-playground, keys as field names | Replace the tag validator with a `Validator`: any type with `Struct(v any) error`, called through `StructCtx(ctx, v)` when it has that too. |
 | `WithSkipValidation()` | validation on | Skip tag validation and `Validate`. |
 | `WithLogger(l)` | `slog.Default()` | Load diagnostics and reload events. |
 | `WithProvenance()` | off | Record each value's origin on every load of a `Loader`, a reloader's included. `LoadSnapshot` records without it; `Load` and `Decode` ignore it. |
 
-Provider source options:
+Provider source options (`SourceOption`):
 
 | Option | Default | Description |
 |---|---|---|
@@ -253,7 +252,7 @@ entry options are described in
 [sources and precedence](sources.md#validating-stored-entries). `RedactText` uses the diagnostic
 [credential-shape policy](inspection.md#printing-and-usage).
 
-Reload options:
+Reload options (`reload.Option`):
 
 | Option | Default | Description |
 |---|---|---|
@@ -264,8 +263,17 @@ Reload options:
 | `reload.WithApplier(a)` | none | Push owned changes into the process; see [Applying changes](reloading.md#applying-changes). |
 | `reload.WithTags()` | off | Route by inherited reload classes; restart changes wait even beneath a broad applier. Untagged schemas retain prefix routing. |
 | `reload.WithTagChecks()` | off | Enable class routing and require live-key coverage and a live key per applier before loading. |
-| `reload.WithOnSuccess(fn)` | none | Called after each successful reload. |
+| `reload.WithOnSuccess(fn)` | none | Called with a `reload.Event` after each successful reload: the trigger, the config replaced, the one published and the result. |
 | `reload.WithOnError(fn)` | none | Called after each failed reload. |
 | `reload.WithLogger(l)` | the load's logger | Logger for reload events. |
 
-Print options: `inspect.WithFormat` (table, JSON, YAML, Markdown, env — per printer; Markdown is supported by `inspect.PrintUsage`), `inspect.WithWriter` (default `os.Stdout`), `inspect.WithSortByName` (sorts the rows by key in `inspect.PrintRedacted`'s table and JSON, `inspect.PrintUsage` and `inspect.PrintExplain`), `inspect.WithIncludeDescriptions` (adds each field's `desc` to `inspect.PrintRedacted`'s table and JSON; `inspect.PrintUsage` and `inspect.PrintTemplate` always show it), `inspect.WithFallbackEnvPrefixes(prefixes...)` (default none: the broader prefixes of a `WithEnvPrefixes` load, read beneath the one `inspect.PrintUsage`, `inspect.PrintTemplate` and `inspect.PrintEnv` are given), `inspect.WithUsageColumn(title, value)` (default none: a column of `inspect.PrintUsage`'s table and Markdown after the variables, each cell `value(entry)`; repeated calls add columns in order).
+Print options (`inspect.PrintOption`):
+
+| Option | Default | Description |
+|---|---|---|
+| `inspect.WithFormat(format)` | `inspect.FormatTable`; `inspect.FormatYAML` for `inspect.PrintTemplate` | The output format. `inspect.PrintRedacted` writes table, `inspect.FormatJSON` and YAML; `inspect.PrintUsage` table, JSON, `inspect.FormatMarkdown` and `inspect.FormatEnv`; `inspect.PrintExplain` table and JSON; `inspect.PrintTemplate` YAML and JSON. Each refuses any other; `inspect.PrintEnv` has one format and ignores the option. |
+| `inspect.WithWriter(w)` | `os.Stdout` | Where the output goes. |
+| `inspect.WithSortByName()` | declaration order | Sort the rows by key: `inspect.PrintRedacted`'s table and JSON, `inspect.PrintUsage` and `inspect.PrintExplain`. |
+| `inspect.WithIncludeDescriptions()` | off | Add each field's `desc` to `inspect.PrintRedacted`'s table and JSON; `inspect.PrintUsage` and `inspect.PrintTemplate` always show it. |
+| `inspect.WithFallbackEnvPrefixes(prefixes...)` | none | The broader prefixes of a `WithEnvPrefixes` load, read beneath the one `inspect.PrintUsage`, `inspect.PrintTemplate` and `inspect.PrintEnv` are given; last call wins. |
+| `inspect.WithUsageColumn(title, value)` | none | A column of `inspect.PrintUsage`'s table and Markdown after the variables, each cell `value(entry)`; repeated calls add columns in order. |
