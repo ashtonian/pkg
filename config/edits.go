@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
@@ -17,10 +18,10 @@ import (
 // DecodeEdits' edits, each stored entry a load reads, each entry
 // WithInvalidEntries judges — applied as a source above a tree: the
 // defaults, a baseline config, or the layers merged beneath. Its value
-// merges as a source's would (see mergeTrees): a map into what the tree
+// merges as a source's would (see input.Merge): a map into what the tree
 // holds there key by key, anything else in its place. An index sets that
 // element of the list beneath, or appends one immediately after its last,
-// and leaves the other elements as they are (listEdit).
+// and leaves the other elements as they are (input.ListEdit).
 //
 // A batch is prepared (prepareEdits) and then set (setEdits): resolved,
 // rewritten and checked against itself first, then set over the tree
@@ -38,8 +39,8 @@ type edit struct {
 	aliased []string     // each field the key names by a former name, as a load reports it
 	unknown []UnknownKey // keys inside value that no field reads, found as it is rewritten
 	// unkeyed is the koanf:"-" fields of the typed sections value sets,
-	// found as it is rewritten (see unkeyed.go).
-	unkeyed []unkeyedFields
+	// found as it is rewritten (see input.UnkeyedSections).
+	unkeyed []input.UnkeyedFields
 }
 
 // resolveKey parses key and spells it canonically (see resolveSchemaPath).
@@ -111,7 +112,7 @@ func resolveKeyPath(root *schema.Node, p keypath.Path, asWritten bool) (parent *
 		if err != nil {
 			var f *schema.KeyFault
 			if errors.As(err, &f) && n.Kind == schema.NodeBranch && s.Kind == keypath.SegField {
-				closest := closestField(n, s.Name)
+				closest := input.ClosestField(n, s.Name)
 				if closest != "" {
 					f.Suggestion = p[:i].Field(closest)
 				}
@@ -187,7 +188,7 @@ func prepareEdits(root *schema.Node, entries map[string]any) (edits []edit, refu
 			refused = append(refused, ke)
 			continue
 		}
-		edits = append(edits, edit{path: p, parent: parent, value: copyInput(entries[key]), safe: shownKey(root, p), aliased: aliased})
+		edits = append(edits, edit{path: p, parent: parent, value: input.Copy(entries[key]), safe: shownKey(root, p), aliased: aliased})
 	}
 	slices.SortStableFunc(edits, func(a, b edit) int {
 		paths := comparePaths(a.path, b.path)
@@ -377,41 +378,41 @@ func joinKeyErrors(errs []*KeyError) error {
 
 // rewrite gives e's value the shape a source's value has at e's key: keys
 // spelled as their fields are, sep lists split, JSON parsed, typed maps and
-// sections whole (see keyWalk). The value is rewritten where it sits, inside
+// sections whole (see input.KeyWalk). The value is rewritten where it sits, inside
 // its parent, so its field's tags apply. The keys inside it that no field
 // reads are recorded in e.unknown.
 func (e *edit) rewrite(root *schema.Node) error {
-	w := keyWalk{schema: root}
+	w := input.KeyWalk{Schema: root}
 	last := e.path[len(e.path)-1]
 	at := e.path[:len(e.path)-1]
 	value, _ := schema.StringKeysIn(e.value)
 	if e.parent != nil {
 		switch e.parent.Kind {
 		case schema.NodeBranch:
-			out := w.structMap(e.parent.Type, reflect.ValueOf(map[string]any{last.Name: value}), at)
+			out := w.StructMap(e.parent.Type, reflect.ValueOf(map[string]any{last.Name: value}), at)
 			m, ok := out.(map[string]any)
 			if ok {
 				value = m[last.Name]
 			}
 		case schema.NodeMap, schema.NodeList:
-			value = w.value(e.parent.Type.Elem(), value, e.path)
+			value = w.Value(e.parent.Type.Elem(), value, e.path)
 		}
 	}
-	e.value, e.unknown, e.unkeyed = value, w.unknown, w.unkeyed
+	e.value, e.unknown, e.unkeyed = value, unknownKeys(w.Unknown), w.Unkeyed
 	switch {
-	case len(w.twice) > 0:
-		err := refuse("keys spelled two ways set one key: %s", schema.ShownText(strings.Join(w.twice, ", ")))
+	case len(w.Twice) > 0:
+		err := refuse("keys spelled two ways set one key: %s", schema.ShownText(strings.Join(w.Twice, ", ")))
 		return err
-	case len(w.notJSON) > 0:
-		err := refuse("format:\"json\" values that are not JSON: %s", schema.ShownText(strings.Join(w.notJSON, ", ")))
+	case len(w.NotJSON) > 0:
+		err := refuse("format:\"json\" values that are not JSON: %s", schema.ShownText(strings.Join(w.NotJSON, ", ")))
 		return err
 	}
 	return nil
 }
 
 // editsUnkeyed is the koanf:"-" fields of the typed sections edits set.
-func editsUnkeyed(edits []edit) []unkeyedFields {
-	var out []unkeyedFields
+func editsUnkeyed(edits []edit) []input.UnkeyedFields {
+	var out []input.UnkeyedFields
 	for _, e := range edits {
 		out = append(out, e.unkeyed...)
 	}
@@ -419,7 +420,7 @@ func editsUnkeyed(edits []edit) []unkeyedFields {
 }
 
 // setEdits is the source tree that sets edits, prepared and in order, over
-// below, the tree beneath them: nested maps along their keys, and a listEdit
+// below, the tree beneath them: nested maps along their keys, and a input.ListEdit
 // at each index. It reads below only for the length of a list an edit
 // indexes, calls it at most once and changes neither below nor the edits. An
 // edit whose index it refuses is left out, in refused.
@@ -466,13 +467,13 @@ func (t *editTree) set(e *edit) error {
 }
 
 // set returns tree, the edit tree at e.path[:i], with e set beneath it.
-// tree is nil, what edits beneath this key built — a map, a listEdit — or
+// tree is nil, what edits beneath this key built — a map, a input.ListEdit — or
 // the value an edit of a key holding e's set here, which e then edits in
 // place (unsettable has refused one that cannot hold e). beneath reads what
 // the tree below holds at e.path[:i]. On failure tree is as it was.
 func (e *edit) set(tree any, beneath func() any, i int) (any, error) {
 	if i == len(e.path) {
-		v := within(tree, copyInput(e.value))
+		v := within(tree, input.Copy(e.value))
 		return v, nil
 	}
 	s := e.path[i]
@@ -487,7 +488,7 @@ func (e *edit) set(tree any, beneath func() any, i int) (any, error) {
 		m, whole = map[string]any{}, false
 	case map[string]any:
 		m, whole = t, false
-	case wholeMap:
+	case input.WholeMap:
 		m = t
 	default:
 		typed := reflect.ValueOf(tree)
@@ -512,7 +513,7 @@ func (e *edit) set(tree any, beneath func() any, i int) (any, error) {
 	}
 	m[s.Name] = child
 	if whole {
-		entries := wholeMap(m)
+		entries := input.WholeMap(m)
 		return entries, nil
 	}
 	return m, nil
@@ -551,9 +552,9 @@ func (e *edit) setEntry(typed reflect.Value, i int) (any, error) {
 // any other value, a typed one included, replaces it. A map an earlier edit
 // set whole stays whole.
 func within(tree, value any) any {
-	into, overMap := mergedMap(tree)
-	step := mergeStepOf(overMap, value)
-	if step != stepKeys {
+	into, overMap := input.MergedMap(tree)
+	step := input.StepOf(overMap, value)
+	if step != input.StepKeys {
 		return value
 	}
 	for k, v := range value.(map[string]any) {
@@ -562,18 +563,18 @@ func within(tree, value any) any {
 	return tree
 }
 
-// setElement is set at an index: a listEdit over the list below, or, where
+// setElement is set at an index: a input.ListEdit over the list below, or, where
 // an earlier edit set a list here, that list with one element set.
 func (e *edit) setElement(tree any, beneath func() any, i int) (any, error) {
 	s := e.path[i]
-	edits, editing := tree.(listEdit)
+	edits, editing := tree.(input.ListEdit)
 	if tree != nil && !editing {
 		rv := reflect.ValueOf(tree)
 		if !schema.IsList(rv) {
 			err := refuse("keys beneath %s select both its elements and its keys", e.path[:i])
 			return nil, err
 		}
-		list := elementsOf(tree)
+		list := input.Elements(tree)
 		if s.Index > len(list) {
 			err := refuse("the list index is beyond the next element")
 			return nil, err
@@ -588,7 +589,7 @@ func (e *edit) setElement(tree any, beneath func() any, i int) (any, error) {
 		list[s.Index] = elem
 		return list, nil
 	}
-	size := inputLen(beneath())
+	size := input.Len(beneath())
 	next := size // edits apply in index order, so those appending follow one another
 	for k := range edits {
 		if k >= size {
@@ -607,14 +608,14 @@ func (e *edit) setElement(tree any, beneath func() any, i int) (any, error) {
 		return nil, err
 	}
 	if edits == nil {
-		edits = listEdit{}
+		edits = input.ListEdit{}
 	}
 	edits[s.Index] = elem
 	return edits, nil
 }
 
 // entryOf is what v, a tree beneath an edit, holds under key where the
-// edit's map merges into it (see mergeValue): a typed map is replaced
+// edit's map merges into it (see input.mergeValue): a typed map is replaced
 // whole, and holds nothing an edit reads.
 func entryOf(v any, key string) any {
 	m, ok := v.(map[string]any)

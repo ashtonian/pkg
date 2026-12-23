@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
@@ -95,10 +96,10 @@ func WithInvalidEntries(report func(context.Context, []KeyError) error) SourceOp
 // not rewrite is refused.
 func sourceEntries(root *schema.Node, data map[string]any) (edits []edit, rest map[string]any, refused []*KeyError) {
 	rest = map[string]any{}
-	var walk func(n *schema.Node, input map[string]any, path keypath.Path, rest map[string]any)
-	walk = func(n *schema.Node, input map[string]any, path keypath.Path, rest map[string]any) {
-		for _, key := range slices.Sorted(maps.Keys(input)) {
-			value := input[key]
+	var walk func(n *schema.Node, in map[string]any, path keypath.Path, rest map[string]any)
+	walk = func(n *schema.Node, in map[string]any, path keypath.Path, rest map[string]any) {
+		for _, key := range slices.Sorted(maps.Keys(in)) {
+			value := in[key]
 			f, _ := n.Lookup(key)
 			switch {
 			case f == nil && !n.AcceptsUnknown:
@@ -124,7 +125,7 @@ func sourceEntries(root *schema.Node, data map[string]any) (edits []edit, rest m
 				refused = append(refused, ke)
 				continue
 			}
-			edits = append(edits, edit{path: at, parent: parent, value: copyInput(value), safe: shownKey(root, at)})
+			edits = append(edits, edit{path: at, parent: parent, value: input.Copy(value), safe: shownKey(root, at)})
 		}
 	}
 	walk(root, data, nil, rest)
@@ -137,13 +138,13 @@ func sourceEntries(root *schema.Node, data map[string]any) (edits []edit, rest m
 // layer whose values label attributes. Under WithInvalidEntries the
 // provider is set entry by entry (see sourceEntries).
 func (l *merger) prepareProvider(name string, data map[string]any, p providerSource, label func(map[string]any) (labeler, error)) (*layer, error) {
-	w := keyWalk{schema: l.schema}
-	tree := w.tree(l.root, schema.TextKeyed(data))
-	if len(w.twice) > 0 || !p.withhold && len(w.notJSON) > 0 {
+	w := input.KeyWalk{Schema: l.schema}
+	tree := w.Tree(l.root, schema.TextKeyed(data))
+	if len(w.Twice) > 0 || !p.withhold && len(w.NotJSON) > 0 {
 		_, err := l.rewrite(name, data)
 		return nil, err
 	}
-	l.noteAliased(name, w.aliased)
+	l.noteAliased(name, w.Aliased)
 	sources, err := label(tree)
 	if err != nil {
 		err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
@@ -151,7 +152,7 @@ func (l *merger) prepareProvider(name string, data map[string]any, p providerSou
 	}
 	y := &layer{name: name, label: sources, claimsUnknown: p.claimsUnknown, unknownReport: p.unknown}
 	if !p.withhold {
-		y.tree, y.unkeyed = tree, w.unkeyed
+		y.tree, y.unkeyed = tree, w.Unkeyed
 		return y, nil
 	}
 	edits, rest, refused := sourceEntries(l.schema, schema.TextKeyed(data))

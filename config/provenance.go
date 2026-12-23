@@ -12,6 +12,7 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
@@ -115,7 +116,7 @@ func LoadSnapshot[T any](ctx context.Context, opts ...Option) (Snapshot[T], erro
 }
 
 // originNode is what set one value of the merged tree. It mirrors the merge
-// (mergeTrees): a map merges key by key, an empty one changing nothing, and
+// (input.Merge): a map merges key by key, an empty one changing nothing, and
 // any other value — a list, a typed map or section included — replaces what
 // was there, so everything beneath it is the new source's. With provenance, a map's entries and a
 // list's elements are nodes of their own, so what the element defaults add
@@ -132,7 +133,7 @@ type originNode struct {
 	// merges reports a map a later source merges into key by key: any map
 	// of a source's tree. whole reports one its source set whole, a typed
 	// map or section, replacing every key beneath it that it lacks. list
-	// reports a list, whose elements a key edit's listEdit can set. sparse
+	// reports a list, whose elements a key edit's input.ListEdit can set. sparse
 	// reports a node that, without provenance, records only what edits set
 	// beneath it — a list's edited elements at their indexes, nil for the
 	// others, or an element an edit's map merged into — the rest being its
@@ -219,7 +220,7 @@ func (n *originNode) merge(incoming map[string]any, m *originMerge) {
 }
 
 // into is the origin of val merged over n, what was there: n, with a map
-// merged into it key by key or a listEdit's elements into its list, or else
+// merged into it key by key or a input.ListEdit's elements into its list, or else
 // val's own node.
 func (m *originMerge) into(n *originNode, val any) *originNode {
 	switch v := val.(type) {
@@ -228,7 +229,7 @@ func (m *originMerge) into(n *originNode, val any) *originNode {
 			n.merge(v, m)
 			return n
 		}
-	case listEdit:
+	case input.ListEdit:
 		if n != nil && n.list {
 			n.edit(v, m)
 			return n
@@ -242,7 +243,7 @@ func (m *originMerge) into(n *originNode, val any) *originNode {
 // list itself, stay their sources'. With provenance n holds every element;
 // without, only those edits set, so shadow detection can tell an input in
 // an element from the one a higher edit of that element set (see sparse).
-func (n *originNode) edit(e listEdit, m *originMerge) {
+func (n *originNode) edit(e input.ListEdit, m *originMerge) {
 	for _, i := range slices.Sorted(maps.Keys(e)) {
 		m.enter(strconv.Itoa(i))
 		switch {
@@ -276,7 +277,7 @@ func (n *originNode) unrecorded() *originNode {
 func (m *originMerge) node(val any) *originNode {
 	n := &originNode{src: m.source(), rank: m.rank}
 	switch v := val.(type) {
-	case wholeMap:
+	case input.WholeMap:
 		whole := m.node(map[string]any(v))
 		whole.whole = true
 		return whole
@@ -288,7 +289,7 @@ func (m *originMerge) node(val any) *originNode {
 			n.children[key] = m.node(child)
 			m.leave()
 		}
-	case listEdit:
+	case input.ListEdit:
 		n.list = true
 		n.edit(v, m) // nothing was a list there: the edit's indexes count from 0
 	case []any:

@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config/internal/configtest"
+	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
@@ -335,17 +336,17 @@ func TestJudge_AFailureAtACollectionBlamesTheEntriesItHolds(t *testing.T) {
 	assert.Empty(t, rejected)
 }
 
-// A listEdit merges into the list beneath it element by element, as
-// mergeValue merges it: the spine gives an element it sets, or appends, to
+// A input.ListEdit merges into the list beneath it element by element, as
+// input.mergeValue merges it: the spine gives an element it sets, or appends, to
 // the edit's owner and leaves the rest to what set them, and over no list it
 // makes a list of the edit's elements alone. What the spine holds is what
-// mergeValue's merge holds. Each edit's indexes run on from the list's end,
+// input.mergeValue's merge holds. Each edit's indexes run on from the list's end,
 // as the edit tree makes them.
 func TestJudge_SpineMergesAListEditByElement(t *testing.T) {
 	layer := entryRef{layer: 0, entry: -1}
 	beneath := beneathLayers()
-	onTwo := map[string]any{"pool": listEdit{1: map[string]any{"port": 2}, 2: map[string]any{"host": "c"}}}
-	fresh := map[string]any{"pool": listEdit{0: map[string]any{"port": 2}, 1: map[string]any{"host": "c"}}}
+	onTwo := map[string]any{"pool": input.ListEdit{1: map[string]any{"port": 2}, 2: map[string]any{"host": "c"}}}
+	fresh := map[string]any{"pool": input.ListEdit{0: map[string]any{"port": 2}, 1: map[string]any{"host": "c"}}}
 	for _, tt := range []struct {
 		name       string
 		base, edit map[string]any
@@ -375,7 +376,7 @@ func TestJudge_SpineMergesAListEditByElement(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			merged := deepCopyMap(tt.base)
-			mergeTrees(tt.edit, merged)
+			input.Merge(tt.edit, merged)
 			for key, want := range tt.want {
 				p, err := keypath.Parse(key)
 				require.NoError(t, err)
@@ -462,7 +463,7 @@ func TestJudge_SetterAgreesWithProvenance(t *testing.T) {
 			layers, _, err := l.readLayers(t.Context(), o)
 			require.NoError(t, err)
 			j := newJudge(t.Context(), layers)
-			j.from, j.base = 0, settledMap(l.merged)
+			j.from, j.base = 0, input.SettledMap(l.merged)
 			all := make([]bool, len(j.candidates))
 			for c := range all {
 				all[c] = true

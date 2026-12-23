@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"slices"
+
+	"github.com/ashtonian/pkg/config/internal/input"
 )
 
 // A load reads and prepares every source before it merges any: each
@@ -16,12 +18,12 @@ import (
 type layer struct {
 	name  string
 	label labeler
-	// tree is what the source sets, keyed as the fields are (see keyWalk):
+	// tree is what the source sets, keyed as the fields are (see input.KeyWalk):
 	// all of it, or for a source set entry by entry, what lies outside its
 	// entries.
 	tree map[string]any
 	// unkeyed is the koanf:"-" fields of the typed sections tree sets.
-	unkeyed []unkeyedFields
+	unkeyed []input.UnkeyedFields
 	// byEntry marks a source set entry by entry over the layers beneath it:
 	// an entry source, or a provider WithInvalidEntries judges.
 	byEntry bool
@@ -52,12 +54,12 @@ type layer struct {
 // values label attributes. A source that sets one field under two
 // spellings fails.
 func (l *merger) prepare(name string, data map[string]any, label labeler) (*layer, error) {
-	w := keyWalk{schema: l.schema}
+	w := input.KeyWalk{Schema: l.schema}
 	tree, err := l.walk(&w, name, data)
 	if err != nil {
 		return nil, err
 	}
-	y := &layer{name: name, label: label, tree: tree, unkeyed: w.unkeyed}
+	y := &layer{name: name, label: label, tree: tree, unkeyed: w.Unkeyed}
 	return y, nil
 }
 
@@ -71,7 +73,7 @@ func (l *merger) mergeLayer(y *layer, edits []edit) (merged map[string]any, refu
 		return y.tree, nil
 	}
 	t := newEditTree(func() map[string]any { return l.merged })
-	var unkeyed []unkeyedFields
+	var unkeyed []input.UnkeyedFields
 	for i := range edits {
 		err := t.set(&edits[i])
 		if err != nil {
@@ -80,7 +82,7 @@ func (l *merger) mergeLayer(y *layer, edits []edit) (merged map[string]any, refu
 		}
 		unkeyed = append(unkeyed, edits[i].unkeyed...)
 	}
-	mergeTrees(y.tree, t.tree)
+	input.Merge(y.tree, t.tree)
 	l.mergeSource(y.name, t.tree, unkeyed, y.label)
 	return t.tree, refused
 }

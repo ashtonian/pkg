@@ -19,9 +19,9 @@ var inspectionRuns atomic.Int32
 
 type inspectionText string
 
-func (v *inspectionText) UnmarshalText(input []byte) error {
+func (v *inspectionText) UnmarshalText(in []byte) error {
 	inspectionDecodeCalls.Add(1)
-	*v = inspectionText(input)
+	*v = inspectionText(in)
 	return nil
 }
 

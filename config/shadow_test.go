@@ -69,8 +69,8 @@ func (l *jsonLog) records(t *testing.T, level string) []map[string]any {
 }
 
 func fileInput(path string) Source {
-	input := Source{Kind: SourceFile, Name: path}
-	return input
+	in := Source{Kind: SourceFile, Name: path}
+	return in
 }
 
 func envSource(name, prefix string) Source {

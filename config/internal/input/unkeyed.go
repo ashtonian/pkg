@@ -1,4 +1,4 @@
-package config
+package input
 
 import (
 	"maps"
@@ -10,7 +10,7 @@ import (
 )
 
 // A typed section a source sets — a Server from WithDefaults or a provider —
-// enters the merge as the map of its keys (see keyWalk.section), so its
+// enters the merge as the map of its keys (see KeyWalk.Section), so its
 // exported fields tagged koanf:"-", which no key reaches, have no place in
 // any tree. The load carries them beside the merge instead: each source's
 // walk records the sections it sets whole, the load keeps for each section
@@ -19,11 +19,11 @@ import (
 // section, or anything holding it, drops the record beneath it, as it drops
 // the section's keys; one that sets keys inside the section keeps it.
 
-// unkeyedFields is the koanf:"-" fields of one typed section a source set,
+// UnkeyedFields is the koanf:"-" fields of one typed section a source set,
 // copied as the source is read: the load reads a source's data only while
 // it reads the source, so data the source changes afterwards, or shares
 // with another goroutine, never reaches the config.
-type unkeyedFields struct {
+type UnkeyedFields struct {
 	path    keypath.Path
 	section reflect.Type // past pointers
 	fields  []unkeyedField
@@ -43,8 +43,8 @@ type unkeyedField struct {
 
 // recordUnkeyed records the fields at indexes of section, a struct value
 // past its pointers, at path.
-func recordUnkeyed(path keypath.Path, section reflect.Value, indexes [][]int) unkeyedFields {
-	u := unkeyedFields{path: path, section: section.Type(), fields: make([]unkeyedField, 0, len(indexes))}
+func recordUnkeyed(path keypath.Path, section reflect.Value, indexes [][]int) UnkeyedFields {
+	u := UnkeyedFields{path: path, section: section.Type(), fields: make([]unkeyedField, 0, len(indexes))}
 	for _, index := range indexes {
 		from, err := section.FieldByIndexErr(index)
 		if err != nil {
@@ -55,14 +55,14 @@ func recordUnkeyed(path keypath.Path, section reflect.Value, indexes [][]int) un
 	return u
 }
 
-// unkeyedSections is, by key path, the unkeyedFields a load keeps: each
+// UnkeyedSections is, by key path, the UnkeyedFields a load keeps: each
 // section's highest source's, while no higher source replaced it.
-type unkeyedSections map[string]unkeyedFields
+type UnkeyedSections map[string]UnkeyedFields
 
-// merge updates s for one source: tree, its tree as it merges, and set, the
+// Merge updates s for one source: tree, its tree as it merges, and set, the
 // sections its walk recorded. A section a filter withheld from the tree
 // since (WithInvalidEntries) is not kept.
-func (s *unkeyedSections) merge(tree map[string]any, set []unkeyedFields) {
+func (s *UnkeyedSections) Merge(tree map[string]any, set []UnkeyedFields) {
 	for k, u := range *s {
 		if replaces(tree, u) {
 			delete(*s, k)
@@ -75,18 +75,18 @@ func (s *unkeyedSections) merge(tree map[string]any, set []unkeyedFields) {
 			continue
 		}
 		if *s == nil {
-			*s = unkeyedSections{}
+			*s = UnkeyedSections{}
 		}
 		(*s)[u.path.String()] = u
 	}
 }
 
-// over is s, what the layers beneath hold, with one source merged over it as
+// Over is s, what the layers beneath hold, with one source merged over it as
 // merge merges one, as a new set: s is unchanged, so one set of defaults
 // serves every candidate a key check decodes.
-func (s unkeyedSections) over(tree map[string]any, set []unkeyedFields) unkeyedSections {
+func (s UnkeyedSections) Over(tree map[string]any, set []UnkeyedFields) UnkeyedSections {
 	out := maps.Clone(s)
-	out.merge(tree, set)
+	out.Merge(tree, set)
 	return out
 }
 
@@ -98,11 +98,11 @@ func holdsMap(tree map[string]any, p keypath.Path) (ok bool, whole int) {
 	for i, seg := range p {
 		switch seg.Kind {
 		case keypath.SegField, keypath.SegKey:
-			_, merged := mergedMap(at)
+			_, merged := MergedMap(at)
 			if !merged && whole == 0 {
 				whole = i
 			}
-			at, ok = mapEntry(at, seg.Name)
+			at, ok = MapEntry(at, seg.Name)
 		case keypath.SegIndex:
 			switch list := at.(type) {
 			case []any:
@@ -110,7 +110,7 @@ func holdsMap(tree map[string]any, p keypath.Path) (ok bool, whole int) {
 				if ok {
 					at = list[seg.Index]
 				}
-			case listEdit:
+			case ListEdit:
 				at, ok = list[seg.Index]
 			}
 		}
@@ -118,18 +118,18 @@ func holdsMap(tree map[string]any, p keypath.Path) (ok bool, whole int) {
 			return false, 0
 		}
 	}
-	_, ok = mergedMap(at)
+	_, ok = MergedMap(at)
 	return ok, whole
 }
 
-// replaces reports whether tree, merged by mergeTrees, replaces u's section
+// replaces reports whether tree, merged by Merge, replaces u's section
 // rather than leaving it or merging into it. The merge so far holds a map
 // at each of the path's field and key segments and a list at each index
 // segment — a source that replaced one dropped the record — so tree
 // replaces it when it holds anything on the path but a map[string]any
-// there, a listEdit before an index, or anything at all where the merge
+// there, a ListEdit before an index, or anything at all where the merge
 // holds a map with its own keys (u.whole).
-func replaces(tree map[string]any, u unkeyedFields) bool {
+func replaces(tree map[string]any, u UnkeyedFields) bool {
 	var at any = tree
 	for i, seg := range u.path {
 		var (
@@ -144,7 +144,7 @@ func replaces(tree map[string]any, u unkeyedFields) bool {
 			}
 			next, ok = m[seg.Name]
 		case keypath.SegIndex:
-			e, edits := at.(listEdit)
+			e, edits := at.(ListEdit)
 			if !edits {
 				return true
 			}
@@ -165,9 +165,9 @@ func replaces(tree map[string]any, u unkeyedFields) bool {
 	return ok
 }
 
-// apply sets each kept section's unkeyed fields on cfg, the decoded config
+// Apply sets each kept section's unkeyed fields on cfg, the decoded config
 // of root's type, addressable.
-func (s unkeyedSections) apply(root *schema.Node, cfg reflect.Value) {
+func (s UnkeyedSections) Apply(root *schema.Node, cfg reflect.Value) {
 	if len(s) == 0 {
 		return
 	}
@@ -180,7 +180,7 @@ func (s unkeyedSections) apply(root *schema.Node, cfg reflect.Value) {
 // map entry is not addressable, so it is copied, set and stored back. A
 // path the decoded config does not reach is left alone: nothing decoded
 // there for the section to belong to.
-func (u unkeyedFields) setAt(v reflect.Value, n *schema.Node, p keypath.Path) {
+func (u UnkeyedFields) setAt(v reflect.Value, n *schema.Node, p keypath.Path) {
 	for v.Kind() == reflect.Pointer {
 		if v.IsNil() {
 			return
@@ -230,7 +230,7 @@ func (u unkeyedFields) setAt(v reflect.Value, n *schema.Node, p keypath.Path) {
 // setOn sets each of u's fields on section v, addressable, to a copy of the
 // recorded value: one record serves every candidate a key check decodes,
 // and none shares memory with another or with the record.
-func (u unkeyedFields) setOn(v reflect.Value) {
+func (u UnkeyedFields) setOn(v reflect.Value) {
 	for _, f := range u.fields {
 		to, ok := fieldForSet(v, f.index, !f.value.IsZero())
 		if ok {

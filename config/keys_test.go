@@ -34,10 +34,10 @@ type customDecoded struct {
 	Value int `koanf:"value"`
 }
 
-func (v *customDecoded) UnmarshalMapstructure(input any) error {
-	m, ok := input.(map[string]any)
+func (v *customDecoded) UnmarshalMapstructure(in any) error {
+	m, ok := in.(map[string]any)
 	if !ok {
-		err := fmt.Errorf("want a map, got %T", input)
+		err := fmt.Errorf("want a map, got %T", in)
 		return err
 	}
 	n, ok := m["raw"].(int)

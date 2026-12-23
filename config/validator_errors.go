@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-playground/validator/v10"
 
+	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
@@ -198,7 +199,7 @@ func validatorKey(v reflect.Value, structNS string) (keypath.Path, bool) {
 		beneathInterface = beneathInterface || throughInterface
 		switch {
 		case v.Kind() == reflect.Struct:
-			name := rest[:fieldEnd(rest)]
+			name := rest[:input.FieldEnd(rest)]
 			f, ok := v.Type().FieldByName(name)
 			if !ok {
 				return p, false
@@ -237,7 +238,7 @@ func validatorKey(v reflect.Value, structNS string) (keypath.Path, bool) {
 				keys = append(keys, text)
 				byText[text] = k
 			}
-			key, size, ok := matchBracket(rest, keys)
+			key, size, ok := input.MatchBracket(rest, keys)
 			if !ok {
 				return p, false
 			}
@@ -253,7 +254,7 @@ func validatorKey(v reflect.Value, structNS string) (keypath.Path, bool) {
 			}
 			v, rest = v.MapIndex(k), rest[size:]
 		case v.Kind() == reflect.Slice || v.Kind() == reflect.Array:
-			i, size, ok := parseBracketIndex(rest)
+			i, size, ok := input.ParseBracketIndex(rest)
 			matched := !ok || i >= v.Len()
 			if matched {
 				return p, false

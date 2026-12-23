@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
@@ -93,7 +94,7 @@ func (c keyClaims) unclaimed(root *schema.Node, tree map[string]any, unused []st
 		return unused
 	}
 	kept := slices.DeleteFunc(slices.Clone(unused), func(name string) bool {
-		key, proven := unusedKeyPath(root, tree, name)
+		key, proven := input.UnusedKeyPath(root, tree, name)
 		claimed := proven && c.claims(key)
 		return claimed
 	})

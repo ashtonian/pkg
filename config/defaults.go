@@ -10,6 +10,7 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
@@ -41,12 +42,12 @@ func defaultsOf(t reflect.Type, root *schema.Node, hook mapstructure.DecodeHookF
 	var declared typeDefaults
 	flat := schema.DefaultsFrom(schema.FieldsOf(t))
 	if len(flat) > 0 {
-		w := keyWalk{schema: root}
-		tags, err := w.source(tagDefaultsName, t, nestDotted(settledMap(flat)))
+		w := input.KeyWalk{Schema: root}
+		tags, err := w.Source(tagDefaultsName, t, input.NestDotted(input.SettledMap(flat)))
 		if err != nil {
 			return typeDefaults{}, err
 		}
-		declared.tags, declared.aliased = tags, w.aliased
+		declared.tags, declared.aliased = tags, w.Aliased
 	}
 	v := schema.DerefType(t)
 	if !setsDefaults(v) {
@@ -54,7 +55,7 @@ func defaultsOf(t reflect.Type, root *schema.Node, hook mapstructure.DecodeHookF
 	}
 	// A copy: a caller's decode hook may change what it is handed.
 	tags := map[string]any{}
-	mergeTrees(declared.tags, tags)
+	input.Merge(declared.tags, tags)
 	code, err := codeDefaults(t, root, tags, hook)
 	if err != nil {
 		return typeDefaults{}, err
@@ -78,7 +79,7 @@ func codeDefaults(t reflect.Type, root *schema.Node, tags map[string]any, hook m
 		return nil, err
 	}
 	before := reflect.New(t)
-	_, err = decodeInput(hook, root, tags, before.Interface())
+	_, err = input.Decode(hook, root, tags, before.Interface())
 	if err != nil {
 		err = fmt.Errorf("decoding the default tags of %s for SetDefaults: %w: %w", gowalker.TypeText(t), ErrValidation, err)
 		return nil, err
@@ -294,8 +295,8 @@ func changedDefaults(n *schema.Node, a, b reflect.Value) (any, bool) {
 	switch n.Kind {
 	case schema.NodeBranch:
 		if n.Keyless() {
-			input := b.Interface()
-			return input, true
+			in := b.Interface()
+			return in, true
 		}
 		if absent(a) {
 			a = reflect.New(n.Type).Elem()
@@ -318,15 +319,15 @@ func changedDefaults(n *schema.Node, a, b reflect.Value) (any, bool) {
 		kt := n.Type.Key()
 		kind := kt.Kind()
 		if kind != reflect.String && !schema.KeysAsText(kt) {
-			input := defaultInput(n, b) // carried with its own keys, as a source carries it
-			return input, true
+			in := defaultInput(n, b) // carried with its own keys, as a source carries it
+			return in, true
 		}
 		if !absent(a) {
 			for it := a.MapRange(); it.Next(); {
 				mapIndex := b.MapIndex(it.Key())
 				if !mapIndex.IsValid() {
-					input := defaultInput(n, b) // an entry removed: the whole map replaces the tags'
-					return input, true
+					in := defaultInput(n, b) // an entry removed: the whole map replaces the tags'
+					return in, true
 				}
 			}
 		}
@@ -350,8 +351,8 @@ func changedDefaults(n *schema.Node, a, b reflect.Value) (any, bool) {
 			return nil, ok
 		}
 		if n.Elem.Kind != schema.NodeBranch {
-			input := defaultInput(n, b)
-			return input, true
+			in := defaultInput(n, b)
+			return in, true
 		}
 		out := make([]any, b.Len())
 		for i := range b.Len() {
@@ -359,8 +360,8 @@ func changedDefaults(n *schema.Node, a, b reflect.Value) (any, bool) {
 		}
 		return out, true
 	}
-	input := defaultInput(n, b)
-	return input, true
+	in := defaultInput(n, b)
+	return in, true
 }
 
 func absent(v reflect.Value) bool {
@@ -369,7 +370,7 @@ func absent(v reflect.Value) bool {
 }
 
 // defaultInput is v, a value of node n, as the merge carries it. A list
-// becomes a []any; a map with elements of its own, the wholeMap textKeyedMap
+// becomes a []any; a map with elements of its own, the input.WholeMap input.TextKeyedMap
 // makes of it, as a source's typed map is carried, or a map[K]any when its
 // keys' text would not decode back; a section, its fields by key. Anything
 // else, a map that decodes itself or a section without keys included, is v
@@ -381,8 +382,8 @@ func defaultInput(n *schema.Node, v reflect.Value) any {
 	}
 	matched := (v.Kind() == reflect.Slice || v.Kind() == reflect.Map) && v.IsNil()
 	if matched {
-		input := v.Interface() // nothing inside to lose; nil stays nil
-		return input
+		in := v.Interface() // nothing inside to lose; nil stays nil
+		return in
 	}
 	switch {
 	case n.Kind == schema.NodeBranch && !n.Keyless():
@@ -401,7 +402,7 @@ func defaultInput(n *schema.Node, v reflect.Value) any {
 		}
 		return out
 	case v.Kind() == reflect.Map && n.Elem != nil:
-		m, ok := textKeyedMap(v, func(_ string, e reflect.Value) any {
+		m, ok := input.TextKeyedMap(v, func(_ string, e reflect.Value) any {
 			entry := defaultInput(n.Elem, e)
 			return entry
 		})
@@ -413,9 +414,9 @@ func defaultInput(n *schema.Node, v reflect.Value) any {
 			e := defaultInput(n.Elem, it.Value())
 			out.SetMapIndex(it.Key(), reflect.ValueOf(&e).Elem())
 		}
-		input := out.Interface()
-		return input
+		in := out.Interface()
+		return in
 	}
-	input := v.Interface()
-	return input
+	in := v.Interface()
+	return in
 }

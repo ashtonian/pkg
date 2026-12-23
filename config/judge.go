@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-playground/validator/v10"
 
+	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
@@ -132,7 +133,7 @@ type judge struct {
 	// changes.
 	from    int
 	base    map[string]any
-	unkeyed unkeyedSections
+	unkeyed input.UnkeyedSections
 }
 
 // entryRef is an entry of a layer: the layer's index, and the entry's in
@@ -290,15 +291,15 @@ func (j *judge) try(set []int) (verdict, error) {
 func placeFailures(cfg reflect.Value, err error) []failure {
 	var (
 		out      []failure
-		decoding *decodeFailures
+		decoding *input.DecodeFailures
 		rules    validator.ValidationErrors
 	)
 	switch {
 	case err == nil:
 	case errors.As(err, &decoding):
-		for _, f := range decoding.each {
-			if f.exact && len(f.at) > 0 {
-				out = append(out, failure{at: []keypath.Path{f.at}, err: fmt.Errorf("%w: %w", ErrValidation, f.err)})
+		for _, f := range decoding.Each {
+			if f.Exact && len(f.At) > 0 {
+				out = append(out, failure{at: []keypath.Path{f.At}, err: fmt.Errorf("%w: %w", ErrValidation, f.Err)})
 			}
 		}
 	case cfg.IsValid() && errors.As(err, &rules):
@@ -451,15 +452,15 @@ func (j *judge) setter(k keypath.Path, in []bool, unset map[entryRef]error) entr
 // is a map or a list, and what set it last.
 //
 // Each value is merged in turn, an entry's at its key, by the merge's own
-// rule (mergeStepOf), and settles as mergeValue settles it: a map of any
+// rule (input.StepOf), and settles as input.mergeValue settles it: a map of any
 // kind becomes a map a later map merges into. Within a source, its entries
 // merge into one another before they merge into the layers beneath (see
 // within); the two agree wherever each key holds a map in every source that
 // sets it or in none, and a key that holds a map in one source and a value
 // in another fails to decode at that key, not beneath it. The values a
-// judgement merges hold no listEdit — the base is settled, a source's tree
+// judgement merges hold no input.ListEdit — the base is settled, a source's tree
 // is as it was read, and an entry's value is its own — but one merges as
-// mergeValue merges it, element by element.
+// input.mergeValue merges it, element by element.
 type spine struct {
 	k     keypath.Path
 	nodes []spineNode
@@ -492,12 +493,12 @@ func (s *spine) apply(d int, u any, owner entryRef) {
 	for {
 		node := &s.nodes[d]
 		var next any
-		step := mergeStepOf(node.isMap, u)
+		step := input.StepOf(node.isMap, u)
 		switch step {
-		case stepReplace:
+		case input.StepReplace:
 			s.place(d, u, owner)
 			return
-		case stepKeys:
+		case input.StepKeys:
 			node.owner = owner
 			if d == len(s.k) || s.k[d].Kind == keypath.SegIndex {
 				return
@@ -507,7 +508,7 @@ func (s *spine) apply(d int, u any, owner entryRef) {
 			if !ok {
 				return
 			}
-		case stepElements:
+		case input.StepElements:
 			// The list there, or an empty one, with u's elements merged in.
 			if !node.isList {
 				s.gone(d+1, owner)
@@ -517,7 +518,7 @@ func (s *spine) apply(d int, u any, owner entryRef) {
 				return
 			}
 			var ok bool
-			next, ok = u.(listEdit)[s.k[d].Index]
+			next, ok = u.(input.ListEdit)[s.k[d].Index]
 			if !ok || s.k[d].Kind != keypath.SegIndex {
 				return
 			}
@@ -532,7 +533,7 @@ func (s *spine) apply(d int, u any, owner entryRef) {
 // there before is gone by owner's doing.
 func (s *spine) place(d int, u any, owner entryRef) {
 	for ; d < len(s.nodes); d++ {
-		_, isMap := mergedMap(u)
+		_, isMap := input.MergedMap(u)
 		s.nodes[d] = spineNode{present: true, isMap: isMap, isList: isListValue(u), owner: owner}
 		if d == len(s.k) {
 			return
@@ -567,17 +568,17 @@ func (s *spine) gone(d int, owner entryRef) {
 // isListValue reports whether u settles as a list.
 func isListValue(u any) bool {
 	switch u.(type) {
-	case []any, listEdit:
+	case []any, input.ListEdit:
 		return true
 	}
 	return false
 }
 
 // childAt is what u holds at seg. walkable is false when u is a value the
-// merge holds whole, which it does not look inside. A listEdit placed where
+// merge holds whole, which it does not look inside. A input.ListEdit placed where
 // no list was is a list of its elements alone.
 func childAt(u any, seg keypath.Segment) (child any, ok, walkable bool) {
-	m, isMap := mergedMap(u)
+	m, isMap := input.MergedMap(u)
 	if isMap {
 		child, ok = m[seg.Name]
 		ok = ok && seg.Kind != keypath.SegIndex
@@ -590,7 +591,7 @@ func childAt(u any, seg keypath.Segment) (child any, ok, walkable bool) {
 			return child, true, true
 		}
 		return nil, false, true
-	case listEdit:
+	case input.ListEdit:
 		child, ok = v[seg.Index]
 		ok = ok && seg.Kind == keypath.SegIndex
 		return child, ok, true
@@ -615,9 +616,9 @@ func pathKey(p keypath.Path) string {
 
 // mergerOver is a merger holding a copy of tree, a merge, and unkeyed, its
 // koanf:"-" fields, for a set to merge over; it attributes nothing.
-func (j *judge) mergerOver(tree map[string]any, unkeyed unkeyedSections) *merger {
+func (j *judge) mergerOver(tree map[string]any, unkeyed input.UnkeyedSections) *merger {
 	s := newMerger(j.checker.root, j.checker.schema)
-	s.merged, s.unkeyed = settledMap(tree), maps.Clone(unkeyed)
+	s.merged, s.unkeyed = input.SettledMap(tree), maps.Clone(unkeyed)
 	return s
 }
 

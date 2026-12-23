@@ -1,4 +1,4 @@
-package config
+package input
 
 import (
 	"errors"
@@ -51,7 +51,7 @@ func (e *decodeFailure) Unwrap() error { return e.err }
 func withhold(root *schema.Node, tree any, e error) (error, bool) {
 	switch u := e.(type) {
 	case *mapstructure.DecodeError:
-		p, _, used, exact := treeKey(root, tree, u.Name())
+		p, _, used, exact := TreeKey(root, tree, u.Name())
 		safe := schema.DiagnosticPath(root, p)
 		if len(safe) < len(p) {
 			err := fmt.Errorf("'%s' cannot be decoded (sensitive contents are not shown)", safe.OrRoot())

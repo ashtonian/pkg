@@ -73,9 +73,9 @@ func TestCredentialDefaultsAreWithheldInsteadOfChangingTemplates(t *testing.T) {
 	var buf bytes.Buffer
 	require.NoError(t, PrintTemplate[config]("", WithFormat(FormatJSON), WithWriter(&buf)))
 	assert.NotContains(t, buf.String(), "example-password")
-	var input map[string]any
-	require.NoError(t, json.Unmarshal(buf.Bytes(), &input))
-	got, err := Decode[config](t.Context(), input)
+	var in map[string]any
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &in))
+	got, err := Decode[config](t.Context(), in)
 	require.NoError(t, err)
 	assert.Equal(t, "https://alice:example-password@api.test/path", got.Endpoint)
 }

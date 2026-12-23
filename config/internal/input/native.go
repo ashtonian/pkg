@@ -1,4 +1,4 @@
-package config
+package input
 
 import (
 	"strconv"
@@ -16,11 +16,11 @@ import (
 // there only when exactly one present key matches it. A name they cannot
 // place exactly is reported by its longest proven prefix.
 
-// treeKey translates a mapstructure name against the merged source tree that
+// TreeKey translates a mapstructure name against the merged source tree that
 // was decoded. It returns the key it proved, what the tree holds there, how
 // many bytes of name that key accounts for, and whether it accounts for all
 // of them.
-func treeKey(root *schema.Node, tree any, name string) (p keypath.Path, at any, used int, exact bool) {
+func TreeKey(root *schema.Node, tree any, name string) (p keypath.Path, at any, used int, exact bool) {
 	n, data := root, tree
 	for used < len(name) {
 		rest := name[used:]
@@ -35,7 +35,7 @@ func treeKey(root *schema.Node, tree any, name string) (p keypath.Path, at any, 
 			key, matches := matchKey(rest, treeKeys(data))
 			switch matches {
 			case 0:
-				key = rest[:fieldEnd(rest)] // the tree holds nothing to read it against
+				key = rest[:FieldEnd(rest)] // the tree holds nothing to read it against
 			case 1:
 			default:
 				return p, data, used, false
@@ -47,19 +47,19 @@ func treeKey(root *schema.Node, tree any, name string) (p keypath.Path, at any, 
 			used += len(name[used:]) - len(rest) + len(key)
 			p, n, data = p.Field(key), f.Node, treeChild(data, key)
 		case schema.NodeMap:
-			key, size, ok := matchBracket(rest, treeKeys(data))
+			key, size, ok := MatchBracket(rest, treeKeys(data))
 			if !ok {
 				return p, data, used, false
 			}
 			used += size
-			p, n, data = p.Key(key), n.Elem, treeEntry(data, key)
+			p, n, data = p.Key(key), n.Elem, TreeEntry(data, key)
 		case schema.NodeList:
-			i, size, ok := parseBracketIndex(rest)
+			i, size, ok := ParseBracketIndex(rest)
 			if !ok {
 				return p, data, used, false
 			}
 			used += size
-			p, n, data = p.Index(i), n.Elem, treeElement(data, i)
+			p, n, data = p.Index(i), n.Elem, TreeElement(data, i)
 		default:
 			return p, data, used, false // beneath a value decoded whole: its keys are its own
 		}
@@ -67,14 +67,21 @@ func treeKey(root *schema.Node, tree any, name string) (p keypath.Path, at any, 
 	return p, data, used, true
 }
 
-// unusedKey names a key mapstructure reports as unused in the key grammar:
+// UnknownKey is config.UnknownKey, which documents its fields, as this layer
+// builds it: the root converts one into the other.
+type UnknownKey struct {
+	Key        string
+	Suggestion string
+}
+
+// UnusedKey names a key mapstructure reports as unused in the key grammar:
 // a proven prefix and the source key no field took, a field when it can be
 // read as one and a map key otherwise. A key read as a field of a struct is
 // given the struct's closest field as its suggestion. A source key the tree
 // does not hold exactly once where the prefix ends is named by the prefix,
 // and at the root by the root's name, $.
-func unusedKey(root *schema.Node, tree any, name string) UnknownKey {
-	p, at, used, exact := treeKey(root, tree, name)
+func UnusedKey(root *schema.Node, tree any, name string) UnknownKey {
+	p, at, used, exact := TreeKey(root, tree, name)
 	probe := p
 	if !exact {
 		probe = p.Field("")
@@ -99,7 +106,7 @@ func unusedKey(root *schema.Node, tree any, name string) UnknownKey {
 	}
 	_, n, err := root.WalkTo(schema.Cursor{}, p)
 	if err == nil && n.Kind == schema.NodeBranch {
-		field := closestField(n, last.Name)
+		field := ClosestField(n, last.Name)
 		if field != "" {
 			k.Suggestion = p.Field(field).String()
 		}
@@ -107,15 +114,15 @@ func unusedKey(root *schema.Node, tree any, name string) UnknownKey {
 	return k
 }
 
-// unusedKeyPath is the whole key a mapstructure name for an unused key
+// UnusedKeyPath is the whole key a mapstructure name for an unused key
 // names, when the tree proves it (see unusedMember).
-func unusedKeyPath(root *schema.Node, tree any, name string) (keypath.Path, bool) {
-	p, at, used, exact := treeKey(root, tree, name)
+func UnusedKeyPath(root *schema.Node, tree any, name string) (keypath.Path, bool) {
+	p, at, used, exact := TreeKey(root, tree, name)
 	named, proven := unusedMember(p, at, name, used, exact)
 	return named, proven
 }
 
-// unusedMember is the whole key name names, given what treeKey proved of
+// unusedMember is the whole key name names, given what TreeKey proved of
 // it: p when that is all of name, otherwise the source key no field took
 // beneath p, when the tree there holds it exactly once. mapstructure names
 // an unused key by its struct's name, ".", and the key as written.
@@ -135,13 +142,13 @@ func unusedMember(p keypath.Path, at any, name string, used int, exact bool) (ke
 	return named, true
 }
 
-// closestField is the key of branch n's field that key most likely
+// ClosestField is the key of branch n's field that key most likely
 // misspells: the fewest edits from it, ignoring case, within a third of
 // key's length (and at least 2), so prot finds port but remote_name finds
 // nothing among unrelated keys. A field as many edits away as the longer of
 // the two is long is unrelated; at least one character must also match in
 // place, so x finds nothing beside db. A tie goes to the key that sorts first.
-func closestField(n *schema.Node, key string) string {
+func ClosestField(n *schema.Node, key string) string {
 	field := schema.Closest(key, func(yield func(string) bool) {
 		for _, f := range n.Fields {
 			if !yield(f.Key) {
@@ -152,8 +159,8 @@ func closestField(n *schema.Node, key string) string {
 	return field
 }
 
-// fieldEnd is where the struct key s starts with ends.
-func fieldEnd(s string) int {
+// FieldEnd is where the struct key s starts with ends.
+func FieldEnd(s string) int {
 	i := strings.IndexAny(s, ".[")
 	if i >= 0 {
 		return i
@@ -182,10 +189,10 @@ func matchKey(s string, keys []string) (key string, matches int) {
 	return key, matches
 }
 
-// matchBracket reads the map key that the bracketed selector s starts with
+// MatchBracket reads the map key that the bracketed selector s starts with
 // writes unescaped: the one key in keys that s holds followed by "]" and the
 // end, "." or "[". It returns the key and the bytes the selector took.
-func matchBracket(s string, keys []string) (key string, size int, ok bool) {
+func MatchBracket(s string, keys []string) (key string, size int, ok bool) {
 	if s == "" || s[0] != '[' {
 		return "", 0, false
 	}
@@ -206,8 +213,8 @@ func matchBracket(s string, keys []string) (key string, size int, ok bool) {
 	return key, size, ok
 }
 
-// parseBracketIndex reads the index s starts with: [0].
-func parseBracketIndex(s string) (index, size int, ok bool) {
+// ParseBracketIndex reads the index s starts with: [0].
+func ParseBracketIndex(s string) (index, size int, ok bool) {
 	if s == "" || s[0] != '[' {
 		return 0, 0, false
 	}
@@ -230,7 +237,7 @@ func parseBracketIndex(s string) (index, size int, ok bool) {
 // by its key as written, or a typed key by its text (see schema.KeyCodec).
 
 func treeChild(data any, key string) any {
-	e, _ := mapEntry(data, key)
+	e, _ := MapEntry(data, key)
 	return e
 }
 
@@ -247,7 +254,7 @@ func treeKeys(data any) []string {
 	return keys
 }
 
-func treeEntry(data any, key string) any {
+func TreeEntry(data any, key string) any {
 	d, ok := data.([]any)
 	if !ok {
 		entry := treeChild(data, key)
@@ -255,7 +262,7 @@ func treeEntry(data any, key string) any {
 	}
 	var found any
 	for _, e := range d {
-		v := treeEntry(e, key)
+		v := TreeEntry(e, key)
 		if v != nil {
 			found = v // a later map wins, as decoding merges them
 		}
@@ -263,7 +270,7 @@ func treeEntry(data any, key string) any {
 	return found
 }
 
-func treeElement(data any, i int) any {
+func TreeElement(data any, i int) any {
 	switch d := data.(type) {
 	case []any:
 		if i < len(d) {

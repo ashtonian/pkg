@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/config/internal/cfgerr"
+	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -124,6 +125,15 @@ type UnknownKey struct {
 	// close: the field of the same struct fewest edits away (server.port), or
 	// the variable of a field (APP_SERVER_PORT).
 	Suggestion string `json:"suggestion,omitempty"`
+}
+
+// unknownKeys is found, as a source's keys are walked, in the public type.
+func unknownKeys(found []input.UnknownKey) []UnknownKey {
+	var keys []UnknownKey
+	for _, k := range found {
+		keys = append(keys, UnknownKey(k))
+	}
+	return keys
 }
 
 func (e *UnknownKeysError) clone() *UnknownKeysError {

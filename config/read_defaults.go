@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
@@ -95,8 +96,8 @@ func readDefaults(t reflect.Type) (declaredDefaults, error) {
 		return declaredDefaults{}, err
 	}
 	tree := map[string]any{}
-	mergeTrees(declared.tags, tree)
-	mergeTrees(declared.code, tree)
+	input.Merge(declared.tags, tree)
+	input.Merge(declared.code, tree)
 	err = newElementDefaults(hook, false).fill(t, tree)
 	if err != nil {
 		return declaredDefaults{}, err
@@ -111,7 +112,7 @@ func readDefaults(t reflect.Type) (declaredDefaults, error) {
 
 func decodeDefaultTree(hook mapstructure.DecodeHookFunc, t reflect.Type, root *schema.Node, tree map[string]any) (reflect.Value, error) {
 	out := reflect.New(schema.DerefType(t))
-	md, err := decodeInput(hook, root, tree, out.Interface())
+	md, err := input.Decode(hook, root, tree, out.Interface())
 	if err != nil {
 		err = fmt.Errorf("decoding defaults of %s: %w", gowalker.TypeText(t), err)
 		return reflect.Value{}, err
@@ -119,7 +120,7 @@ func decodeDefaultTree(hook mapstructure.DecodeHookFunc, t reflect.Type, root *s
 	if len(md.Unused) > 0 {
 		unknown := &UnknownKeysError{Type: t}
 		for _, name := range md.Unused {
-			unknown.Keys = append(unknown.Keys, unusedKey(root, tree, name))
+			unknown.Keys = append(unknown.Keys, UnknownKey(input.UnusedKey(root, tree, name)))
 		}
 		err = fmt.Errorf("defaults of %s: %w: %w", gowalker.TypeText(t), ErrSchema, unknown)
 		return reflect.Value{}, err

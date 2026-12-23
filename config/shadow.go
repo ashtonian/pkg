@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
@@ -182,16 +183,16 @@ func (in *inputs) walk(m map[string]any, values map[string][sha256.Size]byte) {
 }
 
 // at records val, set at key beneath in.path: each entry of a map, and each
-// element a listEdit sets, is an input of its own; anything else is one.
+// element a input.ListEdit sets, is an input of its own; anything else is one.
 func (in *inputs) at(key string, val any, values map[string][sha256.Size]byte) {
 	in.path = append(in.path, key)
 	defer func() { in.path = in.path[:len(in.path)-1] }()
-	child, isMap := mergedMap(val)
+	child, isMap := input.MergedMap(val)
 	if isMap {
 		in.walk(child, values)
 		return
 	}
-	e, isEdit := val.(listEdit)
+	e, isEdit := val.(input.ListEdit)
 	if isEdit {
 		for i, elem := range e {
 			in.at(strconv.Itoa(i), elem, values)
@@ -216,12 +217,12 @@ func leaves(tree map[string]any) int {
 }
 
 func inputsIn(val any) int {
-	child, isMap := mergedMap(val)
+	child, isMap := input.MergedMap(val)
 	if isMap {
 		leaveCount := leaves(child)
 		return leaveCount
 	}
-	e, isEdit := val.(listEdit)
+	e, isEdit := val.(input.ListEdit)
 	if isEdit {
 		n := 0
 		for _, elem := range e {

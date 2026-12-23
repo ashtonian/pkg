@@ -91,12 +91,12 @@ func TestCheckKeyMatchesSchemaAndDoesNoSourceIO(t *testing.T) {
 }
 
 func TestWithInvalidEntriesPreservesLowerSourcesAndUnknowns(t *testing.T) {
-	input := map[string]any{"port": "bad", "floor": "also-bad", "nested": map[string]any{"count": 4, "future": true},
+	in := map[string]any{"port": "bad", "floor": "also-bad", "nested": map[string]any{"count": 4, "future": true},
 		"items": []any{map[string]any{"port": "bad", "future": true}}, "future": true}
 	var rejected []KeyError
 	snap, err := LoadSnapshot[keyConfig](t.Context(),
 		WithBaseProvider(confmap.Provider(map[string]any{"port": 7, "items": []any{map[string]any{"port": 5}}}, ""), nil),
-		WithOverrideProvider(confmap.Provider(input, ""), nil, WithInvalidEntries(func(_ context.Context, entries []KeyError) error { rejected = entries; return nil })),
+		WithOverrideProvider(confmap.Provider(in, ""), nil, WithInvalidEntries(func(_ context.Context, entries []KeyError) error { rejected = entries; return nil })),
 		WithAllowUnknownKeys())
 	require.NoError(t, err)
 	assert.Equal(t, 7, snap.Config.Port)
@@ -109,7 +109,7 @@ func TestWithInvalidEntriesPreservesLowerSourcesAndUnknowns(t *testing.T) {
 	assert.Equal(t, SourceOverride, snap.Provenance["nested.count"].Input.Kind)
 	require.NotNil(t, snap.UnknownKeys)
 	assert.Equal(t, []UnknownKey{{Key: "future"}, {Key: "items[0].future"}, {Key: "nested.future"}}, snap.UnknownKeys.Keys)
-	assert.Equal(t, "bad", input["port"], "provider data remains owned by the provider")
+	assert.Equal(t, "bad", in["port"], "provider data remains owned by the provider")
 	for _, r := range rejected {
 		assert.NotContains(t, r.Error(), "bad")
 	}
@@ -153,15 +153,15 @@ func TestWithInvalidEntriesFailureBoundaries(t *testing.T) {
 }
 
 func TestDecodeKeyReturnsDetachedValidatedConfiguration(t *testing.T) {
-	input := map[string]int{"service": 4}
-	got, err := DecodeKey[keyConfig](t.Context(), "names", input)
+	in := map[string]int{"service": 4}
+	got, err := DecodeKey[keyConfig](t.Context(), "names", in)
 	require.NoError(t, err)
 	assert.Equal(t, 8, got.Port)
 	assert.Equal(t, 4, got.Names["service"])
-	input["service"] = 99
+	in["service"] = 99
 	assert.Equal(t, 4, got.Names["service"])
 	got.Names["service"] = 6
-	assert.Equal(t, 99, input["service"])
+	assert.Equal(t, 99, in["service"])
 	got, err = DecodeKey[keyConfig](t.Context(), "port", 0)
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Nil(t, got)

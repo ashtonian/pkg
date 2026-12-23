@@ -46,7 +46,7 @@ type Node struct {
 	remainErr      error
 	// Unkeyed is the index, from the branch's type through the structs it
 	// squashes, of each exported field tagged koanf:"-": state a typed
-	// section carries that no key reaches (see unkeyed.go).
+	// section carries that no key reaches (see input.UnkeyedSections).
 	Unkeyed [][]int
 	// OpaqueUnsafe reports a value decoded whole that could hold a func,
 	// channel or unsafe pointer: a comparison looks inside it.

@@ -142,7 +142,7 @@ func unparsedKeyError(key string, err error) *KeyError {
 
 // unknownKeyError is the *KeyError for u, a key inside a value that no
 // field reads, which the walk that found it named as diagnostics may show it
-// (see keyWalk and unusedKey).
+// (see input.KeyWalk and input.UnusedKey).
 func unknownKeyError(u UnknownKey) *KeyError {
 	ke := &KeyError{Key: u.Key, Unknown: true, Err: &schema.KeyProblem{Unknown: true, Key: u.Key, Reason: "no field reads it"}, suggestion: u.Suggestion}
 	return ke

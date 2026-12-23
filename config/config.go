@@ -12,6 +12,7 @@ import (
 
 	"github.com/go-viper/mapstructure/v2"
 
+	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
@@ -90,13 +91,13 @@ type fileDigests map[string][sha256.Size]byte
 
 // merger collects one load's sources into merged. Each source's tree is read
 // whole and its struct keys rewritten into the fields' own spelling
-// (keyWalk), so precedence holds whatever letter case a source used. Every
+// (input.KeyWalk), so precedence holds whatever letter case a source used. Every
 // source is read and prepared before any merges (see layers.go).
 // With provenance or shadowed-input reporting, origins records what set
 // each value as the trees merge; with shadowed-input reporting, inputs
 // records what each non-default source set.
 type merger struct {
-	merged     map[string]any // the merge so far, the merger's own (see merge_input.go)
+	merged     map[string]any // the merge so far, the merger's own (see input.Merge)
 	root       reflect.Type
 	schema     *schema.Node
 	sources    []string
@@ -105,8 +106,8 @@ type merger struct {
 	provenance bool        // origins holds all provenance reads, not only what shadow detection does
 	inputs     *inputs     // nil unless the load finds shadowed inputs
 	// unkeyed is the koanf:"-" fields of the typed sections the merge
-	// keeps, set on the decoded config (see unkeyed.go).
-	unkeyed unkeyedSections
+	// keeps, set on the decoded config (see input.UnkeyedSections).
+	unkeyed input.UnkeyedSections
 	// keyClaims drops the entries naming keys a WithKeysOf type reads.
 	keyClaims keyClaims
 }
@@ -120,17 +121,17 @@ func newMerger(root reflect.Type, node *schema.Node) *merger {
 // rewrite is data as it merges: maps keyed by anything but strings keyed
 // by their text, and every key naming a field spelled as the field is.
 func (l *merger) rewrite(name string, data map[string]any) (map[string]any, error) {
-	rewrite, err := l.walk(&keyWalk{schema: l.schema}, name, data)
+	rewrite, err := l.walk(&input.KeyWalk{Schema: l.schema}, name, data)
 	return rewrite, err
 }
 
 // walk is rewrite through w, which then holds what the walk recorded.
-func (l *merger) walk(w *keyWalk, name string, data map[string]any) (map[string]any, error) {
-	tree, err := w.source(name, l.root, data)
+func (l *merger) walk(w *input.KeyWalk, name string, data map[string]any) (map[string]any, error) {
+	tree, err := w.Source(name, l.root, data)
 	if err != nil {
 		return nil, err
 	}
-	l.noteAliased(name, w.aliased)
+	l.noteAliased(name, w.Aliased)
 	return tree, nil
 }
 
@@ -153,9 +154,9 @@ func (l *merger) merge(name string, tree map[string]any, label labeler) {
 
 // mergeSource is merge for a source whose walk recorded unkeyed, the
 // koanf:"-" fields of the typed sections it sets.
-func (l *merger) mergeSource(name string, tree map[string]any, unkeyed []unkeyedFields, label labeler) {
-	mergeTrees(tree, l.merged)
-	l.unkeyed.merge(tree, unkeyed)
+func (l *merger) mergeSource(name string, tree map[string]any, unkeyed []input.UnkeyedFields, label labeler) {
+	input.Merge(tree, l.merged)
+	l.unkeyed.Merge(tree, unkeyed)
 	rank := len(l.sources)
 	if l.origins != nil && (l.provenance || !label.defaults()) {
 		l.origins.merge(tree, &originMerge{label: label, rank: rank, provenance: l.provenance})
@@ -231,7 +232,7 @@ func (l *merger) addFlat(name string, flat map[string]any, label labeler) error 
 // prepareFlat is prepare for a map keyed by dot-path, nested from a copy:
 // nesting writes into the maps flat holds.
 func (l *merger) prepareFlat(name string, flat map[string]any, label labeler) (*layer, error) {
-	nested := nestDotted(settledMap(flat))
+	nested := input.NestDotted(input.SettledMap(flat))
 	prepareFlat, err := l.prepare(name, nested, label)
 	return prepareFlat, err
 }
@@ -386,7 +387,7 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	// A source's claim on an unknown key looks for the defaults here.
 	var defaults map[string]any
 	if o.claimsUnknown() {
-		defaults = settledMap(l.merged)
+		defaults = input.SettledMap(l.merged)
 	}
 	err = l.mergeLayers(ctx, layers, verdicts)
 	if err != nil {
@@ -428,12 +429,12 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if rec != nil {
 		hook = o.decodeHook(rec.observeHook)
 	}
-	md, err := decodeInput(hook, node, merged, cfg)
+	md, err := input.Decode(hook, node, merged, cfg)
 	if err != nil {
 		err = fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
 		return none, err
 	}
-	l.unkeyed.apply(node, reflect.ValueOf(cfg).Elem())
+	l.unkeyed.Apply(node, reflect.ValueOf(cfg).Elem())
 	err = abandoned(ctx)
 	if err != nil {
 		return none, err
@@ -700,7 +701,7 @@ func (e *ParseError) Unwrap() error { return e.Err }
 func parse(name string, parser Parser, b []byte) (map[string]any, error) {
 	data, err := parser.Unmarshal(b)
 	if err != nil {
-		err = &ParseError{Source: name, Line: parserLine(err, b), Err: err}
+		err = &ParseError{Source: name, Line: input.ParserLine(err, b), Err: err}
 		return nil, err
 	}
 	return data, nil

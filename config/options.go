@@ -14,6 +14,7 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/config/internal/jsontext"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
@@ -428,7 +429,7 @@ func (o *options) unknownInput(ctx context.Context, root reflect.Type, node *sch
 	}
 	unknown := &UnknownKeysError{Type: root, Keys: slices.Clone(additional)}
 	for _, name := range unused {
-		unknown.Keys = append(unknown.Keys, unusedKey(node, merged, name))
+		unknown.Keys = append(unknown.Keys, UnknownKey(input.UnusedKey(node, merged, name)))
 	}
 	for _, name := range variables {
 		unknown.Variables = append(unknown.Variables, UnknownKey{Key: name, Suggestion: env.Closest(name)})
