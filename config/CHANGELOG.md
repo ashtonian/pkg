@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.17.0](https://github.com/ashtonian/pkg/compare/config/v0.16.0...config/v0.17.0) (2026-12-23)
+
+
+### ⚠ BREAKING CHANGES
+
+* **config:** a field of interface type that a source or SetDefaults sets to a value such as a netip.Addr receives the value, not its text. A value whose MarshalText fails no longer fails the load or DecodeEdits, unless it is bound for a field of another struct type.
+
+### Features
+
+* **config:** add config/inspect, the printing API as its own package ([#667](https://github.com/ashtonian/pkg/issues/667)) ([2b43c93](https://github.com/ashtonian/pkg/commit/2b43c93360beb07bd4139373fb56ecfb87bd1141))
+* **config:** add config/reload, the reloader as its own package ([#668](https://github.com/ashtonian/pkg/issues/668)) ([5b14047](https://github.com/ashtonian/pkg/commit/5b14047d727cf0c0f3111256f036cb5c562c1d2a))
+* **config:** run a load again with Loader, and say what changed ([#666](https://github.com/ashtonian/pkg/issues/666)) ([1a1c7d3](https://github.com/ashtonian/pkg/commit/1a1c7d3cd65b5cadd04ebb3f190126e065c1e812))
+* **config:** take koanf's providers and parsers without its core ([#661](https://github.com/ashtonian/pkg/issues/661)) ([5c7a4b6](https://github.com/ashtonian/pkg/commit/5c7a4b61873d60d9e92a72bbca7fa4396227c62e)), refs [#657](https://github.com/ashtonian/pkg/issues/657)
+
 ## [0.16.0](https://github.com/ashtonian/pkg/compare/config/v0.15.0...config/v0.16.0) (2026-12-21)
 
 
