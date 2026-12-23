@@ -354,10 +354,11 @@ func TestLoad_CallersReadScalarsBeforeTheCheck(t *testing.T) {
 	assert.Equal(t, 45*time.Second, got.Timeout)
 
 	unlimited := func(_, _ reflect.Type, data any) (any, error) {
-		if data == "unlimited" {
-			return math.Inf(1), nil
+		if data != "unlimited" {
+			return data, nil
 		}
-		return data, nil
+		infinity := math.Inf(1)
+		return infinity, nil
 	}
 	got, err = Decode[scalarFields](t.Context(), map[string]any{"ratio32": "unlimited"}, WithDecodeHook(unlimited))
 	require.NoError(t, err)
