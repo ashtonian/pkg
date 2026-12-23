@@ -108,6 +108,45 @@ func (c *Caches) SetDefaults() {
 
 Values decode with mapstructure's weak typing (`"8080"` fills an `int`) plus string → `time.Duration`, comma-separated string → a slice of any element type (`"80, 443"` fills a `[]int`, `"1s,2m"` a `[]time.Duration`; a `[]byte` or a slice type that decodes itself takes the string whole; a field's `sep` tag splits on its own separator instead, before any hook), `key=value` entries → a map (`"team=core, tier=1"`; a map of structs takes no string), and `encoding.TextUnmarshaler`. A split string's elements and entries are trimmed of surrounding white space and empty ones are dropped, so `"a, b,"` and `"a,b"` set the same list; `ListElements` exposes that rule for integrations that split a list themselves. A list a file writes as a list keeps its elements as written. `WithDecodeHook` adds hooks of your own, which run first.
 
+A number or bool a source holds as one — in a YAML or JSON file, `format:"json"` text, a provider's map or the map given to `Decode` — loads only when its field can hold it, and otherwise fails the load with `ErrValidation`:
+
+| Value | Field | Loads |
+|---|---|---|
+| `127` | `int8` | `127` |
+| `300` | `int8` | refused: out of range |
+| `-1`, `70000` | `uint16` | refused: out of range |
+| `80.0` | `int` | `80` |
+| `80.9` | `int` | refused: not a whole number |
+| `1e30` | `int` | refused: out of range |
+| `1` | `float64` | `1` |
+| `9007199254740993` | `float64` | refused: cannot be held exactly |
+| `0.1` | `float32` | `0.1`, rounded as Go rounds it |
+| `1e60` | `float32` | refused: out of range |
+| `"30s"` | `time.Duration` | `30s` |
+| `30` | `time.Duration` | refused: no unit |
+| `true` | `int`, `float64` | refused: a bool, not a number |
+| `1` | `bool` | refused: a number, not a bool |
+| `"8080"` | `int` | `8080` |
+| `"1.10"` | `string` | `"1.10"` |
+| `123`, `1.10` | `string` | refused: a number, not a string |
+| `true` | `string` | refused: a bool, not a string |
+
+The error names the key, the field's type and the reason. For a sensitive field it leaves the value out, and gives a reason only when that says no more than that the value is a number or a bool:
+
+```txt
+'small' does not decode into int8: 300 is out of range
+'timeout' does not decode into time.Duration: 30 has no unit; write a duration with one, such as "30s"
+'version' does not decode into string: 1.1 is a number, not a string; quote it
+'pin' cannot be decoded into int8 (the value is sensitive and not shown)
+'password' does not decode into string: it is a number, not a string; quote it (the value is sensitive and not shown)
+```
+
+- **Strings.** Quote digits, `true` and `false` meant for a `string` field, a `[]string` element or a `map[string]string` value: unquoted, `1.10` is the number 1.1 before config sees it. A map's keys need no quotes: `80: web` sets the entry `"80"`. A `json.Number` is its text, so it loads into a `string` as the source wrote it, and a `json.Number` field takes a number.
+- **Text.** A quoted value or an environment variable is parsed as its field's type, which checks its range too: `APP_SMALL=300` fails as `small: 300` does.
+- **Go values.** A value already of its field's type is set as it is, so a `time.Duration` from `WithDefaults`, `SetDefaults` or a provider loads.
+- **Nested values.** List elements, map entries and pointers follow the same rules, and so does `CheckKey`.
+- **Your own conversions.** A `WithDecodeHook` hook sees the value first. To keep reading files that write a duration as a number of seconds, add one that returns the `time.Duration`. A type with an `UnmarshalMapstructure` method gets the value as the source holds it.
+
 A key that no field decodes fails the load with `ErrValidation`, naming the key and the field of the same struct it most likely misspells — a typo cannot leave a service running on the default it was meant to override:
 
 ```txt

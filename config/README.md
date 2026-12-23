@@ -330,7 +330,7 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `internal/jsontext` | The JSON reader: integers kept as integers, a key set twice refused |
 | `internal/redact` | What `RedactText` scrubs, and the placeholders a withheld value prints as |
 | `internal/clock`, `internal/filewatch` | The clock a reloader's debounce, recheck and poll timers run on, with a fake for tests in `clocktest`; the file watch, and the digest that says whether a path changed |
-| `internal/schema` | What a config type says: its keys, their fields, reload classes, variable names and sensitivity; each map key type's text; a value read along the type; why a key is not one of the type's |
+| `internal/schema` | What a config type says: its keys, their fields, reload classes, variable names and sensitivity; each map key type's text; the built-in decode hooks, which refuse a number or bool its field cannot hold; a value read along the type; why a key is not one of the type's |
 | `internal/input` | A source's tree: rewritten to the schema's keys, merged by the rule every source follows (a map merges by key, typed or not; a list edit sets elements), and decoded, each failure placed at a key; the `koanf:"-"` fields of typed sections carried beside the merge |
 | `internal/diff` | Two values compared key by key, each difference described with sensitive values withheld, and the key of the field a pointer addresses |
 | `internal/defaults` | What a type declares as defaults: its tags, its `Defaulter`s, and those of its maps' and lists' elements |

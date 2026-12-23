@@ -57,12 +57,12 @@ import (
 // cause, so errors.Is and errors.As reach either. The errors this package
 // writes quote no value meant for a sensitive field: a decode failure on a
 // field that is, or could hold, a sensitive value — a decode hook's failure
-// included — names the field and type only, and a parse failure names the
-// source and line only (see [ParseError]). A failure on an ordinary field
-// keeps its decoder's message, which may quote the value (time.Parse does).
-// Errors returned by the caller's own providers, secret populator, post-load
-// hooks, validator and Validate method are passed through as they were
-// written.
+// included — names the field, its type and at most the kind of value given,
+// and a parse failure names the source and line only (see [ParseError]). A
+// failure on an ordinary field keeps its decoder's message, which may quote
+// the value (time.Parse does). Errors returned by the caller's own
+// providers, secret populator, post-load hooks, validator and Validate
+// method are passed through as they were written.
 func Load[T any](ctx context.Context, opts ...Option) (*T, error) {
 	o := buildOptions(opts)
 	o.provenance = false // Load returns no snapshot to carry it
