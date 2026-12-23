@@ -243,6 +243,8 @@ fields, err := config.FieldsChecked[Settings]()
 | Describe fields | `FieldsChecked`, `FieldFor`, `MatchFields`, `Usage`, `Tree`, `TreeFunc`, `RedactedMapChecked` |
 | Errors | One category sentinel per error (`ErrValidation`, `ErrSource`, …); `Diagnose` turns an error into a `Problem` for a status endpoint |
 
+[`config/inspect`](inspect/doc.go) has everything that prints or documents a config under the same names: use it in new code, since a later release removes those names from `config`. `inspect.PrintExplain` takes a config and its provenance rather than a snapshot.
+
 [`config/reload`](reload/doc.go) is the reloader's package: use it in new code, since a later release removes the same API from `config`. There the names are `NewReloader`, which takes load options where `reload.New` takes a `Loader`, `NewReloaderFunc`, `ReloadOption`, `ReloadStats`, `ReloadResult`, `ReloadEvent`, `WithOnReloadSuccess`, `WithOnReloadError`, `WithSignalReload`, `WithReloadLogger`, `WithReloadTags`, `WithReloadTagChecks`, `ErrReload`, `ErrReloadInProgress`, `ErrReloaderStopped` and `ErrReloaderRunning`; the rest are spelled alike.
 
 Interfaces a config type or provider implements — `Validatable`, `Defaulter`, `ForeignTagDeclarer`, `ContextProvider`, `OriginProvider` — and the values a caller reads back are in [types you will read](docs/reference.md#types-you-will-read).
@@ -329,6 +331,7 @@ metrics-library dependency.
 | `reloader.go`, `reload_options.go`, `reload_tags.go`, `applier.go`, `snapshot.go` | Publication, reload triggers and policy, applied-state accounting |
 | `watch.go`, `clock.go` | The file watch and the clock its debounce, recheck and poll timers run on |
 | `render.go`, `print.go`, `usage.go`, `jsonschema.go`, `constraints.go`, `redact.go` | Trees, diagnostic output and documentation metadata |
+| `inspect/` | The printing and documentation API as a package of its own, calling `config`'s |
 | `errors.go`, `provenance.go` | Error categories and value origins |
 | `shadow.go` | Shadowed inputs: what a higher-precedence source outranks, and which edits a reload could not apply |
 | `internal/deepcopy` | The deep copy config takes of defaults, provider data, stage snapshots and published configs; kongprovider uses it too |
