@@ -28,8 +28,8 @@ func TestErrors_AreDistinctSentinels(t *testing.T) {
 }
 
 func TestReload_InProgressIsDistinctFromFailure(t *testing.T) {
-	assert.NotErrorIs(t, ErrInProgress, ErrFailed)
-	assert.NotErrorIs(t, ErrFailed, ErrInProgress)
+	require.NotErrorIs(t, ErrInProgress, ErrFailed)
+	require.NotErrorIs(t, ErrFailed, ErrInProgress)
 }
 
 func TestErrFailed_IsSentinel(t *testing.T) {
