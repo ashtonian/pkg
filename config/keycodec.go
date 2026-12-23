@@ -242,11 +242,28 @@ func (c *keyCodec) newDecoder() (*keyDecoder, error) {
 	return d, nil
 }
 
-// builtinDecodeHook is the decode hooks every load runs, without a
-// caller's: how a key's text is read.
+// builtinDecodeHooks is the decode hooks every load runs, after a caller's:
+// string → time.Duration, comma-separated string → slice, a struct to one of
+// another type through text (textBetween), TextUnmarshaler, and last a value
+// already of its target type set as it is (setTyped).
+func builtinDecodeHooks() []mapstructure.DecodeHookFunc {
+	hooks := []mapstructure.DecodeHookFunc{
+		mapstructure.DecodeHookFuncType(plainInput),
+		mapstructure.StringToTimeDurationHookFunc(),
+		mapstructure.DecodeHookFuncType(stringToSlice),
+		mapstructure.DecodeHookFuncType(stringToMap),
+		mapstructure.DecodeHookFuncType(textBetween),
+		mapstructure.TextUnmarshallerHookFunc(),
+		mapstructure.DecodeHookFuncValue(setTyped),
+	}
+	return hooks
+}
+
+// builtinDecodeHook is builtinDecodeHooks as one, for a decode no caller's
+// hook takes part in: a key's text, a tag's, a secret.
 func builtinDecodeHook() mapstructure.DecodeHookFunc {
-	decodeHook := (&options{}).decodeHook(nil)
-	return decodeHook
+	hook := mapstructure.ComposeDecodeHookFunc(builtinDecodeHooks()...)
+	return hook
 }
 
 // entryName is the text naming the entry of key k in a map a source, a

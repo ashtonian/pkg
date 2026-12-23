@@ -530,9 +530,7 @@ func (o *options) log() *slog.Logger {
 }
 
 // decodeHook composes the caller's decode hooks, first, with the built-in
-// ones: string → time.Duration, comma-separated string → slice, a struct to
-// one of another type through text (textBetween), TextUnmarshaler, and last a
-// value already of its target type set as it is (setTyped).
+// ones.
 func (o *options) decodeHook(observe func(mapstructure.DecodeHookFunc) mapstructure.DecodeHookFunc) mapstructure.DecodeHookFunc {
 	var hooks []mapstructure.DecodeHookFunc
 	if len(o.decodeHooks) > 0 {
@@ -542,15 +540,7 @@ func (o *options) decodeHook(observe func(mapstructure.DecodeHookFunc) mapstruct
 		}
 		hooks = append(hooks, custom)
 	}
-	hooks = append(hooks,
-		mapstructure.DecodeHookFuncType(plainInput),
-		mapstructure.StringToTimeDurationHookFunc(),
-		mapstructure.DecodeHookFuncType(stringToSlice),
-		mapstructure.DecodeHookFuncType(stringToMap),
-		mapstructure.DecodeHookFuncType(textBetween),
-		mapstructure.TextUnmarshallerHookFunc(),
-		mapstructure.DecodeHookFuncValue(setTyped),
-	)
+	hooks = append(hooks, builtinDecodeHooks()...)
 	hook := mapstructure.ComposeDecodeHookFunc(hooks...)
 	return hook
 }

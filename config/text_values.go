@@ -180,7 +180,7 @@ func decodeTag(t reflect.Type, tag reflect.StructTag, s string) (reflect.Value, 
 	}
 	out := reflect.New(t)
 	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		DecodeHook:       (&options{}).decodeHook(nil),
+		DecodeHook:       builtinDecodeHook(),
 		WeaklyTypedInput: true,
 		ErrorUnused:      true,
 		TagName:          "koanf",
