@@ -8,38 +8,21 @@ import (
 	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-)
 
-type remainPlugins struct {
-	Host  string         `koanf:"host"`
-	Extra map[string]any `koanf:",remain" reload:"live"`
-}
+	"github.com/ashtonian/pkg/config/internal/configtest"
+)
 
 type remainVault struct {
 	Addr  string            `koanf:"addr"`
 	Paths map[string]string `koanf:",remain" sensitive:"true" validate:"dive,min=3"`
 }
 
-type remainItem struct {
-	Port int `koanf:"port" alias:"listen"`
-}
-
-type remainTyped struct {
-	Name  string                `koanf:"name"`
-	Items map[string]remainItem `koanf:",remain"`
-}
-
-type remainLabels struct {
-	Team   string            `koanf:"team"`
-	Values map[string]string `koanf:",remain" validate:"dive,min=3"`
-}
-
 type remainCfg struct {
-	Plugins remainPlugins  `koanf:"plugins"`
-	Vault   remainVault    `koanf:"vault"`
-	Typed   remainTyped    `koanf:"typed"`
-	Labels  remainLabels   `koanf:"labels"`
-	Rest    map[string]any `koanf:",remain"`
+	Plugins configtest.RemainPlugins `koanf:"plugins"`
+	Vault   remainVault              `koanf:"vault"`
+	Typed   configtest.RemainTyped   `koanf:"typed"`
+	Labels  configtest.RemainLabels  `koanf:"labels"`
+	Rest    map[string]any           `koanf:",remain"`
 }
 
 // A key a remain field collects is owned by the field, as a key beneath an
@@ -58,7 +41,7 @@ func TestFieldFor_KeysARemainFieldCollects(t *testing.T) {
 		{key: `plugins["foo"].bar[0]`, path: "plugins[*]", typ: reflect.TypeFor[map[string]any](), index: []int{0, 1}, reload: ReloadLive},
 		{key: "plugins.api_token", path: "plugins[*]", typ: reflect.TypeFor[map[string]any](), index: []int{0, 1}, reload: ReloadLive, sensitive: true},
 		{key: "vault.prod", path: "vault[*]", typ: reflect.TypeFor[map[string]string](), index: []int{1, 1}, reload: ReloadRestart, sensitive: true},
-		{key: "typed.x", path: "typed[*]", typ: reflect.TypeFor[map[string]remainItem](), index: []int{2, 1}, reload: ReloadRestart},
+		{key: "typed.x", path: "typed[*]", typ: reflect.TypeFor[map[string]configtest.RemainItem](), index: []int{2, 1}, reload: ReloadRestart},
 		{key: "typed.x.port", path: "typed[*].port", typ: reflect.TypeFor[int](), reload: ReloadRestart},
 		{key: "other", path: "[*]", typ: reflect.TypeFor[map[string]any](), index: []int{4}, reload: ReloadRestart},
 	} {
@@ -161,13 +144,13 @@ func TestLoad_ARemainFieldsValuesSurviveTheMerge(t *testing.T) {
 // collects into the merge one by one, as any remain field's.
 func TestLoad_ATypedSectionCarriesASensitiveRemainFieldsKeys(t *testing.T) {
 	type cfg struct {
-		Vault remainSecrets `koanf:"vault"`
+		Vault configtest.RemainSecrets `koanf:"vault"`
 	}
 	got, err := Load[cfg](t.Context(),
-		WithDefaults(map[string]any{"vault": remainSecrets{Addr: "a", Paths: map[string]string{"prod_db": "s1"}}}),
+		WithDefaults(map[string]any{"vault": configtest.RemainSecrets{Addr: "a", Paths: map[string]string{"prod_db": "s1"}}}),
 		WithOverrideProvider(confmap.Provider(map[string]any{"vault.kv": "s2"}, "."), nil))
 	require.NoError(t, err)
-	assert.Equal(t, remainSecrets{Addr: "a", Paths: map[string]string{"prod_db": "s1", "kv": "s2"}}, got.Vault)
+	assert.Equal(t, configtest.RemainSecrets{Addr: "a", Paths: map[string]string{"prod_db": "s1", "kv": "s2"}}, got.Vault)
 }
 
 // An origin provider may annotate a key a remain field collects.

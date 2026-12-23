@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"cmp"
@@ -15,6 +15,8 @@ import (
 	"github.com/ashtonian/pkg/config/internal/redact"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config"
 )
 
 // UsageEntry is one key an operator can set, with safe printable metadata.
@@ -26,7 +28,7 @@ type UsageEntry struct {
 	Deprecated  []string      `json:"deprecated,omitempty"`
 	Withheld    bool          `json:"withheld,omitempty"`
 	Reload      string        `json:"reload"`
-	Field       Field         `json:"-"`
+	Field       config.Field  `json:"-"`
 	Key         string        `json:"key"`
 	Env         string        `json:"env,omitempty"`      // the variable under the first prefix
 	AlsoEnv     []string      `json:"also_env,omitempty"` // the rest of EnvVars: under broader prefixes, then an env tag's
@@ -46,14 +48,14 @@ type UsageEntry struct {
 type usageRow = UsageEntry
 
 // Usage returns the catalog rendered by PrintUsage, in declaration order,
-// naming each key's variables under envPrefixes as [WithEnvPrefixes] takes
+// naming each key's variables under envPrefixes as [config.WithEnvPrefixes] takes
 // them: Env is the one under the first prefix, AlsoEnv the rest in
 // precedence order, and EnvVars all of them. Defaults that are sensitive or
 // could contain secrets are empty and Withheld is true. Allowed follows
 // JSONSchema's enum and withholding rules. Collection entries use [*]
 // patterns and environment placeholders where supported. A type a load
 // refuses for its tags — a malformed default, a misspelt tag key — returns
-// the same ErrSchema.
+// the same [config.ErrSchema].
 func Usage[T any](envPrefixes ...string) ([]UsageEntry, error) {
 	root, err := schema.Root(reflect.TypeFor[T]())
 	if err != nil {
@@ -174,7 +176,7 @@ func defaultsAt(root *schema.Node, declared declaredDefaults, path keypath.Path,
 // per element field, keyed by the pattern features[*].limit with a <KEY>
 // placeholder in the variable, and a slice of structs' elements one row per
 // element field, items[*].port, with no variable. Tables mark withheld defaults
-// as [REDACTED]; JSON omits default and sets withheld (see [Field.PrintableDefault]).
+// as [REDACTED]; JSON omits default and sets withheld (see [config.Field.PrintableDefault]).
 //
 // [WithFormat] selects a table (the default), JSON (an array of objects),
 // FormatMarkdown (an escaped Markdown table, with a Bounds column of the
@@ -299,7 +301,7 @@ func usageRowOf(f schema.Field, key string, env schema.EnvNames) (usageRow, erro
 		Required:    requiredBeforeOmission(f.Tag.Get("validate")),
 		Sensitive:   f.Sensitive,
 		Description: f.Tag.Get("desc"),
-		Field:       Field(schema.CloneField(f)), Reload: f.Reload, Deprecated: schema.AliasNames(f.Tag),
+		Field:       config.Field(schema.CloneField(f)), Reload: f.Reload, Deprecated: schema.AliasNames(f.Tag),
 	}
 	var err error
 	row.Allowed, row.Bounds, err = usageConstraints(f)
@@ -364,7 +366,7 @@ func usageColumns(rows []UsageEntry, withEnv, markdown bool, extra []usageColumn
 		cols = append(cols, usageColumn{"Default", usageTableDefault})
 	}
 	if slices.ContainsFunc(rows, func(r UsageEntry) bool {
-		ok := r.Reload != ReloadRestart
+		ok := r.Reload != config.ReloadRestart
 		return ok
 	}) {
 		cols = append(cols, usageColumn{"Reload", func(r UsageEntry) string { return r.Reload }})

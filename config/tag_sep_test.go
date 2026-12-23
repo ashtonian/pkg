@@ -1,8 +1,6 @@
 package config
 
 import (
-	"bytes"
-	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -60,31 +58,6 @@ func TestSep_Sources(t *testing.T) {
 	require.Len(t, got.Routes, 2)
 	assert.Equal(t, []string{"GET", "POST"}, got.Routes[0].Methods)
 	assert.Equal(t, []string{"PUT", "DELETE"}, got.Routes[1].Methods)
-}
-
-// Starter files, the JSON Schema and examples decode a tag's text with the
-// field's separator too.
-func TestSep_Outputs(t *testing.T) {
-	type cfg struct {
-		Greetings []string `koanf:"greetings" sep:";" default:"hello, world;hi"`
-		Hosts     []string `koanf:"hosts" sep:";" example:"a.internal, b;c"`
-	}
-	var tmpl bytes.Buffer
-	require.NoError(t, PrintTemplate[cfg]("", WithWriter(&tmpl)))
-	assert.Contains(t, tmpl.String(), "greetings:\n  - hello, world\n  - hi\n")
-	assert.Contains(t, tmpl.String(), "# hosts:\n#   - a.internal, b\n#   - c\n")
-
-	raw, err := JSONSchema[cfg]()
-	require.NoError(t, err)
-	var doc struct {
-		Properties map[string]struct {
-			Default  any   `json:"default"`
-			Examples []any `json:"examples"`
-		} `json:"properties"`
-	}
-	require.NoError(t, json.Unmarshal(raw, &doc))
-	assert.Equal(t, []any{"hello, world", "hi"}, doc.Properties["greetings"].Default)
-	assert.Equal(t, []any{[]any{"a.internal, b", "c"}}, doc.Properties["hosts"].Examples)
 }
 
 // A sep tag on anything but a list of values, or an empty one, is refused.

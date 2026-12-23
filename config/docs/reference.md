@@ -62,21 +62,21 @@ schema. Schema errors support `errors.Is(err, config.ErrSchema)`; malformed keys
 |---|---|---|
 | `FieldsChecked[T]()` | `([]Field, error)` in declaration order | Rejects a non-struct root and invalid or ambiguous keys |
 | `MatchFields(&cfg, targets)` | `([]Field, error)` in target order | Matches addresses in one traversal; empty Path means no match; ambiguous addresses are ErrKey |
-| `RedactedMapChecked(cfg)` | `(map[string]string, error)` with text values keyed by path | Returns nil on structural errors and misspelt tag keys, including reached dynamic types |
-| `Usage[T](prefixes...)` | `([]UsageEntry, error)` with safe printable metadata | Reports the schema errors a load reports; keeps raw struct tags only in the non-JSON Field member |
+| `inspect.RedactedMapChecked(cfg)` | `(map[string]string, error)` with text values keyed by path | Returns nil on structural errors and misspelt tag keys, including reached dynamic types |
+| `inspect.Usage[T](prefixes...)` | `([]inspect.UsageEntry, error)` with safe printable metadata | Reports the schema errors a load reports; keeps raw struct tags only in the non-JSON Field member |
 | `ParseKey(text)` | `(Key, error)` | Reports malformed keys with ErrKey |
 | `CanonicalKey[T](key)` | `(string, error)`: the key as this package prints it, aliases, case and map-key quoting resolved | An Unknown `*KeyError` (ErrKey) for a key that does not parse or is not concrete, its message saying which (`key "pool[x]" does not parse: …`, `key extra[*] is not concrete`), or that names nothing T reads; `ErrSchema` for a declaration a load refuses, its `validate` tags aside |
 | `Key.Within(p)` | `bool`: the key is `p` or beneath it | — |
-| `Tree(cfg)`, `TreeFunc(cfg, leaf)` | `(map[string]any, error)` with raw or policy-transformed values | Returns no partial tree on schema/scalar/text-marshaling errors |
-| `RedactedTreeChecked(cfg)` | `(map[string]any, error)` with nested redacted values | Returns nil on structural errors and misspelt tag keys; no partial tree |
+| `inspect.Tree(cfg)`, `inspect.TreeFunc(cfg, leaf)` | `(map[string]any, error)` with raw or policy-transformed values | Returns no partial tree on schema/scalar/text-marshaling errors |
+| `inspect.RedactedTreeChecked(cfg)` | `(map[string]any, error)` with nested redacted values | Returns nil on structural errors and misspelt tag keys; no partial tree |
 
 Each function checks the declarations its result depends on — see
 [declaration checks](inspection.md#declaration-checks). The redacting and raw
-forms inspect metadata without decoding default or example tags; `Usage`
+forms inspect metadata without decoding default or example tags; `inspect.Usage`
 validates tags as a load does and decodes defaults when a `Defaulter` sets
 some.
-`Fields`, `RedactedMap` and `RedactedTree` return their result alone, nil on
-failure. `PrintRedacted` returns structural errors
+`Fields`, `inspect.RedactedMap` and `inspect.RedactedTree` return their result alone, nil on
+failure. `inspect.PrintRedacted` returns structural errors
 before writing output. See [inspection errors](inspection.md#inspection-errors)
 for examples and tag-validation boundaries.
 
@@ -170,11 +170,11 @@ Values the package hands back that a caller switches on, logs or exports:
 | `reload.AbandonedApplyError` | `Applied`: the appliers that applied generation 1, in order; `Err`: why `ctx` ended | `reload.New`, `reload.NewFunc` when `ctx` ends after an `ApplyInitial` applier ran: roll those back |
 | `Loaded` | `Snapshot`: what `LoadSnapshot` returns, without the provenance; `ShadowedChanges`: the inputs a reload found changed to no effect; `FileDigest(path)`: the SHA-256 of the file as the load read it | `Loader.Load` and `Loaded.Reload` |
 | `ShadowedInputsError` | `Inputs`, each a `Shadow`: `Key`, the outranked `Source`, and `By`, the source kept | A `WithShadowedInputs` handler's argument, and the load's error when the handler returns it |
-| `Origin`, `Source`, `SourceKind` | `Input`, `Transforms`, `Exact`; a source's `Kind` (`zero`, `tag_default`, `code_defaults`, `defaults`, `base_provider`, `file`, `environment`, `override_provider`, `flag`, `secrets`, `post_load`, `mixed`, `unknown`), `Name` and `Prefix` | `Snapshot.Provenance`, from `LoadSnapshot` or a reloader built `WithProvenance`; `PrintExplain` |
+| `Origin`, `Source`, `SourceKind` | `Input`, `Transforms`, `Exact`; a source's `Kind` (`zero`, `tag_default`, `code_defaults`, `defaults`, `base_provider`, `file`, `environment`, `override_provider`, `flag`, `secrets`, `post_load`, `mixed`, `unknown`), `Name` and `Prefix` | `Snapshot.Provenance`, from `LoadSnapshot` or a reloader built `WithProvenance`; `inspect.PrintExplain` |
 | `Key`, `Segment`, `SegmentKind` | `SegmentField`, `SegmentKey`, `SegmentIndex`, `SegmentAny` (`[*]`) | `ParseKey`; applier prefixes and `Change.Key` are spelled in this grammar |
 | `ReloadLive`, `ReloadRestart` | `live`, `restart` | `Field.Reload` and `reload` tags |
 | `reload.DefaultFileWatchDebounce` | 500ms | `reload.WithFileWatch` with zero or a negative window |
-| `JSONSchemaDraft` | `https://json-schema.org/draft/2020-12/schema` | The `$schema` of `JSONSchema`'s output |
+| `inspect.JSONSchemaDraft` | `https://json-schema.org/draft/2020-12/schema` | The `$schema` of `inspect.JSONSchema`'s output |
 
 Interfaces you implement:
 
@@ -266,4 +266,4 @@ Reload options:
 | `WithProvenance()` | off | Record each value's origin on every load. This one is `config`'s. |
 | `reload.WithLogger(l)` | the load's logger | Logger for reload events. |
 
-Print options: `WithFormat` (table, JSON, YAML, Markdown, env — per printer; Markdown is supported by `PrintUsage`), `WithWriter` (default `os.Stdout`), `WithSortByName` (sorts the rows by key in `PrintRedacted`'s table and JSON, `PrintUsage` and `PrintExplain`), `WithIncludeDescriptions` (adds each field's `desc` to `PrintRedacted`'s table and JSON; `PrintUsage` and `PrintTemplate` always show it), `WithFallbackEnvPrefixes(prefixes...)` (default none: the broader prefixes of a `WithEnvPrefixes` load, read beneath the one `PrintUsage`, `PrintTemplate` and `PrintEnv` are given), `WithUsageColumn(title, value)` (default none: a column of `PrintUsage`'s table and Markdown after the variables, each cell `value(entry)`; repeated calls add columns in order).
+Print options: `inspect.WithFormat` (table, JSON, YAML, Markdown, env — per printer; Markdown is supported by `inspect.PrintUsage`), `inspect.WithWriter` (default `os.Stdout`), `inspect.WithSortByName` (sorts the rows by key in `inspect.PrintRedacted`'s table and JSON, `inspect.PrintUsage` and `inspect.PrintExplain`), `inspect.WithIncludeDescriptions` (adds each field's `desc` to `inspect.PrintRedacted`'s table and JSON; `inspect.PrintUsage` and `inspect.PrintTemplate` always show it), `inspect.WithFallbackEnvPrefixes(prefixes...)` (default none: the broader prefixes of a `WithEnvPrefixes` load, read beneath the one `inspect.PrintUsage`, `inspect.PrintTemplate` and `inspect.PrintEnv` are given), `inspect.WithUsageColumn(title, value)` (default none: a column of `inspect.PrintUsage`'s table and Markdown after the variables, each cell `value(entry)`; repeated calls add columns in order).

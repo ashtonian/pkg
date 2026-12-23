@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 )
 
 // The examples in this file are the code the guides in docs/ quote: every Go
@@ -62,7 +63,7 @@ func Example_overview() {
 		fmt.Println("load:", err)
 		return
 	}
-	err = config.PrintRedacted(cfg, config.WithWriter(os.Stdout))
+	err = inspect.PrintRedacted(cfg, inspect.WithWriter(os.Stdout))
 	if err != nil {
 		fmt.Println("print:", err)
 	}
@@ -113,7 +114,7 @@ func ExampleSecretsFrom() {
 		return
 	}
 	fmt.Printf("user=%s password set=%t api key set=%t\n", cfg.DB.User, cfg.DB.Password != "", cfg.DB.APIKey != "")
-	err = config.PrintRedacted(cfg, config.WithWriter(os.Stdout))
+	err = inspect.PrintRedacted(cfg, inspect.WithWriter(os.Stdout))
 	if err != nil {
 		fmt.Println("print:", err)
 	}
@@ -651,74 +652,6 @@ func ExampleLoad_envref() {
 
 	// Output:
 	// APP_DB_SECRET, APP_DB_OLD_SECRET
-}
-
-// ExamplePrintRedacted prints the effective config as JSON with each field's
-// description, the password withheld.
-func ExamplePrintRedacted() {
-	type AppConfig struct {
-		Port     int    `koanf:"port" desc:"HTTP port"`
-		Password string `koanf:"password" desc:"Database password"`
-	}
-	cfg := &AppConfig{Port: 8080, Password: "s3cr3t"}
-	err := config.PrintRedacted(cfg,
-		config.WithFormat(config.FormatJSON),
-		config.WithIncludeDescriptions(),
-		config.WithWriter(os.Stdout),
-	)
-	if err != nil {
-		fmt.Println(err)
-	}
-
-	// Output:
-	// {
-	//   "password": {
-	//     "value": "[REDACTED]",
-	//     "type": "string",
-	//     "description": "Database password"
-	//   },
-	//   "port": {
-	//     "value": "8080",
-	//     "type": "int",
-	//     "description": "HTTP port"
-	//   }
-	// }
-}
-
-// ExampleJSONSchema writes the schema an editor validates a config file
-// against.
-func ExampleJSONSchema() {
-	type AppConfig struct {
-		Port int `koanf:"port" default:"8080" validate:"min=1,max=65535" desc:"HTTP port"`
-	}
-	schema, err := config.JSONSchema[AppConfig]()
-	if err != nil {
-		fmt.Println(err)
-		return
-	}
-	fmt.Println(string(schema))
-
-	// Output:
-	// {
-	//   "$schema": "https://json-schema.org/draft/2020-12/schema",
-	//   "additionalProperties": false,
-	//   "properties": {
-	//     "port": {
-	//       "default": 8080,
-	//       "description": "HTTP port",
-	//       "maximum": 65535,
-	//       "minimum": 1,
-	//       "type": "integer",
-	//       "x-config-validation": [
-	//         "min",
-	//         "max"
-	//       ],
-	//       "x-reload": "restart"
-	//     }
-	//   },
-	//   "title": "config_test.AppConfig",
-	//   "type": "object"
-	// }
 }
 
 // ExampleDecodeKey checks one stored setting against the schema and its

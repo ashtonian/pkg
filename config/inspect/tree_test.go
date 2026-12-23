@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"errors"
@@ -9,12 +9,14 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 type treeText struct{ value string }
 
 func (v *treeText) UnmarshalText(b []byte) error { v.value = string(b); return nil }
+
 func (v *treeText) MarshalText() ([]byte, error) {
 	text := []byte(v.value)
 	return text, nil
@@ -27,10 +29,10 @@ func TestTree_ByteArrayRoundTrip(t *testing.T) {
 	original := cfg{Bytes: [3]byte{0, 128, 255}}
 	tree, err := Tree(original)
 	require.NoError(t, err)
-	loaded, err := Decode[cfg](t.Context(), tree)
+	loaded, err := config.Decode[cfg](t.Context(), tree)
 	require.NoError(t, err)
 	assert.Equal(t, original, *loaded)
-	projected, err := TreeFunc(original, func(key string, f Field, value any) any {
+	projected, err := TreeFunc(original, func(key string, f config.Field, value any) any {
 		assert.Equal(t, "bytes", key)
 		assert.Equal(t, reflect.TypeFor[[3]byte](), f.Type)
 		return value
@@ -63,16 +65,16 @@ func TestTree_RoundTripAndLeafPolicies(t *testing.T) {
 		Dynamic: map[string]any{"hidden": "value"}}
 	tree, err := Tree(original)
 	require.NoError(t, err)
-	loaded, err := Decode[cfg](t.Context(), tree)
+	loaded, err := config.Decode[cfg](t.Context(), tree)
 	require.NoError(t, err)
 	assert.Equal(t, original, *loaded)
-	identity, err := TreeFunc(original, func(_ string, _ Field, value any) any { return value })
+	identity, err := TreeFunc(original, func(_ string, _ config.Field, value any) any { return value })
 	require.NoError(t, err)
 	assert.Equal(t, tree, identity)
 	var seen []string
-	redacted, err := TreeFunc(original, func(key string, f Field, value any) any {
+	redacted, err := TreeFunc(original, func(key string, f config.Field, value any) any {
 		seen = append(seen, key)
-		declared, fieldErr := FieldFor[cfg](key)
+		declared, fieldErr := config.FieldFor[cfg](key)
 		require.NoError(t, fieldErr)
 		assert.Equal(t, declared.Path, f.Path, key)
 		assert.Equal(t, declared.Type, f.Type, key)
@@ -90,7 +92,7 @@ func TestTree_RoundTripAndLeafPolicies(t *testing.T) {
 	assert.NotContains(t, seen, "secrets[0]")
 	assert.NotContains(t, seen, `dynamic["hidden"]`)
 	assert.Contains(t, seen, `text["a.b"]`)
-	_, err = TreeFunc(original, func(key string, _ Field, value any) any {
+	_, err = TreeFunc(original, func(key string, _ config.Field, value any) any {
 		if key == "tokens" {
 			value.(map[string]any)["private-key"] = "changed"
 		}
@@ -111,7 +113,7 @@ func TestTree_InterfaceOwnerAndPointerPolicy(t *testing.T) {
 	secret := any(row{Value: "hidden"})
 	original := cfg{Data: []row{{Value: "visible"}}, Secret: &secret}
 	var seen []string
-	_, err := TreeFunc(original, func(key string, f Field, value any) any {
+	_, err := TreeFunc(original, func(key string, f config.Field, value any) any {
 		seen = append(seen, key)
 		if key == "data[0].value" {
 			assert.Equal(t, "data", f.Path)
@@ -125,11 +127,12 @@ func TestTree_InterfaceOwnerAndPointerPolicy(t *testing.T) {
 	assert.Equal(t, redact.Placeholder, RedactedTree(original)["secret"])
 }
 
-var errTreeMarshal = errors.New("cannot encode text")
+var errTreeMarshal = errors.New("encoding text")
 
 type failingTreeText struct{}
 
-func (*failingTreeText) UnmarshalText([]byte) error   { return nil }
+func (*failingTreeText) UnmarshalText([]byte) error { return nil }
+
 func (*failingTreeText) MarshalText() ([]byte, error) { return nil, errTreeMarshal }
 
 type opaqueTreeText struct{ Value string }
@@ -145,7 +148,7 @@ func TestTree_ProjectionErrors(t *testing.T) {
 	_, err = Tree(struct {
 		Text opaqueTreeText `koanf:"text"`
 	}{})
-	require.ErrorIs(t, err, ErrSchema)
+	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), "TextMarshaler")
 	assert.Equal(t, redact.Placeholder, RedactedTree(struct {
 		Text opaqueTreeText `koanf:"text" sensitive:"true"`

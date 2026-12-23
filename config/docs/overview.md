@@ -29,7 +29,7 @@ With `WithEnvPrefix("APP")`, `APP_DB_MAX_CONNS` sets the pool size; a file setti
 go get github.com/ashtonian/pkg/config
 ```
 
-Raw resolved-config exports use `Tree`; support bundles can apply their own policy with `TreeFunc`. Both include sensitive values unless the caller replaces them. See [tree projection](inspection.md#raw-and-policy-controlled-trees).
+Raw resolved-config exports use `inspect.Tree`; support bundles can apply their own policy with `inspect.TreeFunc`. Both include sensitive values unless the caller replaces them. See [tree projection](inspection.md#raw-and-policy-controlled-trees).
 
 ## Shared reflection metadata
 

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
@@ -49,7 +50,7 @@ func TestFieldCatalogCopiesProtectCachedMetadata(t *testing.T) {
 
 func TestMatchFieldsAnnotationsTargetsAndPointerChanges(t *testing.T) {
 	type child struct {
-		Value inspectionText `koanf:"value" example:"example"`
+		Value configtest.CountedText `koanf:"value" example:"example"`
 	}
 	type cfg struct {
 		Child *child `koanf:"child" sensitive:"true"`
@@ -58,7 +59,7 @@ func TestMatchFieldsAnnotationsTargetsAndPointerChanges(t *testing.T) {
 	c := cfg{Child: &child{Value: "live"}}
 	old := c.Child
 	target := reflect.ValueOf(&c.Child.Value).Elem()
-	before := inspectionDecodeCalls.Load()
+	before := configtest.CountedTextDecodes.Load()
 	matches, err := MatchFields(&c, []reflect.Value{target, target, reflect.Value{}, reflect.ValueOf(1), reflect.ValueOf(&c.Skip).Elem()})
 	if err != nil {
 		t.Fatal(err)
@@ -84,7 +85,7 @@ func TestMatchFieldsAnnotationsTargetsAndPointerChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got := inspectionDecodeCalls.Load() - before
+	got := configtest.CountedTextDecodes.Load() - before
 	if got != 0 {
 		t.Fatalf("inspection decoded examples %d times", got)
 	}
@@ -169,4 +170,9 @@ func BenchmarkMatchFields(b *testing.B) {
 			}
 		}
 	})
+}
+
+type conflictingInspection struct {
+	Port  int `koanf:"Port"`
+	Other int `koanf:"PORT"`
 }

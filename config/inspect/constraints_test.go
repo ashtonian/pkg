@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"bytes"
@@ -9,10 +9,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 func TestDurationBoundsPreserveRuntimeConstraints(t *testing.T) {
-	type config struct {
+	type settings struct {
 		Window    time.Duration  `koanf:"window" default:"30s" validate:"min=1s,min=100ms"`
 		Quorum    time.Duration  `koanf:"quorum" default:"5s" validate:"min=100ms"`
 		Exclusive time.Duration  `koanf:"exclusive" default:"1s" validate:"gte=100ms,gt=100ms,lt=2s,lte=3s"`
@@ -23,7 +26,7 @@ func TestDurationBoundsPreserveRuntimeConstraints(t *testing.T) {
 		Literal   time.Duration  `koanf:"literal" default:"1s" validate:"min=0x3b9aca00"`
 		Secret    time.Duration  `koanf:"secret" default:"1s" sensitive:"true" validate:"min=1s"`
 	}
-	rows, err := Usage[config]("")
+	rows, err := Usage[settings]("")
 	require.NoError(t, err)
 	byKey := map[string]UsageEntry{}
 	for _, row := range rows {
@@ -49,7 +52,7 @@ func TestDurationBoundsPreserveRuntimeConstraints(t *testing.T) {
 		{"before", "0s", false}, {"before", "1s", true}, {"before", "6s", false},
 	} {
 		t.Run(tt.key+"/"+tt.value, func(t *testing.T) {
-			checkErr := CheckKey[config](t.Context(), tt.key, tt.value)
+			checkErr := config.CheckKey[settings](t.Context(), tt.key, tt.value)
 			if tt.valid {
 				assert.NoError(t, checkErr)
 			} else {
@@ -57,7 +60,7 @@ func TestDurationBoundsPreserveRuntimeConstraints(t *testing.T) {
 			}
 		})
 	}
-	raw, err := JSONSchema[config]()
+	raw, err := JSONSchema[settings]()
 	require.NoError(t, err)
 	var root map[string]any
 	require.NoError(t, json.Unmarshal(raw, &root))
@@ -69,7 +72,7 @@ func TestDurationBoundsPreserveRuntimeConstraints(t *testing.T) {
 	assert.NotContains(t, properties["secret"], "x-config-duration-bounds")
 	assert.Contains(t, string(raw), `"const": 9007199254740993`)
 	var markdown bytes.Buffer
-	require.NoError(t, PrintUsage[config]("", WithFormat(FormatMarkdown), WithWriter(&markdown)))
+	require.NoError(t, PrintUsage[settings]("", WithFormat(FormatMarkdown), WithWriter(&markdown)))
 	assert.Contains(t, markdown.String(), "duration &gt;= 1s")
 	assert.Contains(t, markdown.String(), "duration &gt; 100ms, duration &lt; 2s")
 }
@@ -87,7 +90,7 @@ type omissionConfig struct {
 }
 
 func TestUsageBoundsAxesAndIntegerPrecision(t *testing.T) {
-	type config struct {
+	type settings struct {
 		Count int            `koanf:"count" validate:"min=10,min=1,gt=2,lte=20,lt=30"`
 		Ratio float64        `koanf:"ratio" validate:"gt=0.1,lt=0.9"`
 		Text  string         `koanf:"text" validate:"len=3"`
@@ -96,7 +99,7 @@ func TestUsageBoundsAxesAndIntegerPrecision(t *testing.T) {
 		Equal int64          `koanf:"equal" validate:"eq=9007199254740993"`
 		Large uint64         `koanf:"large" validate:"omitempty,oneof=18446744073709551614 18446744073709551615,max=18446744073709551615"`
 	}
-	rows, err := Usage[config]("")
+	rows, err := Usage[settings]("")
 	require.NoError(t, err)
 	byKey := map[string]UsageEntry{}
 	for _, r := range rows {
@@ -109,7 +112,7 @@ func TestUsageBoundsAxesAndIntegerPrecision(t *testing.T) {
 	assert.Equal(t, []UsageBounds{{Target: "properties", Minimum: "2", Maximum: "4"}}, byKey["named"].Bounds)
 	assert.Equal(t, []UsageBounds{{Target: "value", Minimum: "9007199254740993", Maximum: "9007199254740993"}}, byKey["equal"].Bounds)
 	assert.Equal(t, []string{"0", "18446744073709551614", "18446744073709551615"}, byKey["large"].Allowed)
-	raw, err := JSONSchema[config]()
+	raw, err := JSONSchema[settings]()
 	require.NoError(t, err)
 	assert.Contains(t, string(raw), `"const": 9007199254740993`)
 	assert.Contains(t, string(raw), `"maximum": 18446744073709551615`)
@@ -119,17 +122,17 @@ func TestUsageBoundsAxesAndIntegerPrecision(t *testing.T) {
 }
 
 func TestCollectionBoundsRejectUnconditionallyInvalidNull(t *testing.T) {
-	type config struct {
+	type settings struct {
 		Items   []string       `koanf:"items" validate:"min=1"`
 		Named   map[string]int `koanf:"named" validate:"min=1"`
 		Pointer *int           `koanf:"pointer" validate:"min=1"`
 	}
-	doc := jsonSchemaOf[config](t)
+	doc := jsonSchemaOf[settings](t)
 	for _, key := range []string{"items", "named", "pointer"} {
-		assert.False(t, matchesConstraint(prop(t, doc, key), nil), key)
+		assert.False(t, matchesConstraint(configtest.SchemaProperty(t, doc, key), nil), key)
 	}
-	_, err := Load[config](t.Context())
-	require.ErrorIs(t, err, ErrValidation)
+	_, err := config.Load[settings](t.Context())
+	require.ErrorIs(t, err, config.ErrValidation)
 }
 
 func TestConditionalConstraintsMatchLoading(t *testing.T) {
@@ -148,12 +151,12 @@ func TestConditionalConstraintsMatchLoading(t *testing.T) {
 		{"after", "", true}, {"after", "a", false}, {"after", "ab", true},
 	} {
 		t.Run(fmt.Sprintf("%s/%v", tc.key, tc.value), func(t *testing.T) {
-			_, err := Decode[omissionConfig](t.Context(), map[string]any{tc.key: tc.value, "pin": 123})
+			_, err := config.Decode[omissionConfig](t.Context(), map[string]any{tc.key: tc.value, "pin": 123})
 			assert.Equal(t, tc.valid, err == nil, "Load: %v", err)
-			assert.Equal(t, tc.valid, matchesConstraint(prop(t, doc, tc.key), tc.value), "schema: %v", prop(t, doc, tc.key))
+			assert.Equal(t, tc.valid, matchesConstraint(configtest.SchemaProperty(t, doc, tc.key), tc.value), "schema: %v", configtest.SchemaProperty(t, doc, tc.key))
 		})
 	}
-	mode := prop(t, doc, "mode")
+	mode := configtest.SchemaProperty(t, doc, "mode")
 	require.Equal(t, []any{map[string]any{"anyOf": []any{map[string]any{"const": ""}, map[string]any{"type": "string", "enum": []any{"a", "b"}}}}}, mode["allOf"])
 }
 

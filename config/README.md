@@ -195,7 +195,7 @@ snap, err := config.LoadSnapshot[AppConfig](context.Background(),
 ```
 
 ```go
-err = config.PrintExplain(snap, config.WithWriter(os.Stdout))
+err = inspect.PrintExplain(snap.Config, snap.Provenance, inspect.WithWriter(os.Stdout))
 ```
 
 ```txt
@@ -207,7 +207,7 @@ db.host      localhost   tag_default
 db.password  [REDACTED]  environment APP_DB_PASSWORD
 ```
 
-`PrintRedacted`, `Diff`, `PrintUsage`, `PrintTemplate` and `JSONSchema` describe the same struct. See [inspection and output](docs/inspection.md).
+`inspect.PrintRedacted`, `Diff`, `inspect.PrintUsage`, `inspect.PrintTemplate` and `inspect.JSONSchema` describe the same struct. See [inspection and output](docs/inspection.md).
 
 ### Check stored settings before writing them
 
@@ -239,12 +239,12 @@ fields, err := config.FieldsChecked[Settings]()
 |---|---|
 | Load | `Load`, `LoadSnapshot` (with provenance), `Decode` (a map in hand), `NewLoader` (the same options again, compared with the load before) |
 | Reload and apply | `reload.New`, `reload.NewFunc`, `reload.Applier`; a `reload.Reloader`'s `Config`, `Snapshot`, `Reload`, `Arm`, `Run`, `SourceChanged`, `Stop` |
-| Print and generate | `PrintRedacted`, `PrintUsage`, `PrintEnv`, `PrintTemplate`, `PrintExplain`, `JSONSchema`, `Diff`, `RedactText` |
+| Print and generate | `inspect.PrintRedacted`, `inspect.PrintUsage`, `inspect.PrintEnv`, `inspect.PrintTemplate`, `inspect.PrintExplain`, `inspect.JSONSchema`, `Diff`, `RedactText` |
 | Keys and stored settings | `CheckKey`, `DecodeKey`, `DecodeEdits`, `CanonicalKey`, `ParseKey`, `KeyOf`, `NewMapProvider` |
-| Describe fields | `FieldsChecked`, `FieldFor`, `MatchFields`, `Usage`, `Tree`, `TreeFunc`, `RedactedMapChecked` |
+| Describe fields | `FieldsChecked`, `FieldFor`, `MatchFields`, `inspect.Usage`, `inspect.Tree`, `inspect.TreeFunc`, `inspect.RedactedMapChecked` |
 | Errors | One category sentinel per error (`ErrValidation`, `ErrSource`, …); `Diagnose` turns an error into a `Problem` for a status endpoint |
 
-[`config/inspect`](inspect/doc.go) has everything that prints or documents a config under the same names: use it in new code, since a later release removes those names from `config`. `inspect.PrintExplain` takes a config and its provenance rather than a snapshot.
+[`config/inspect`](inspect/doc.go) is the package that prints and documents a config; it reads one and never loads it.
 
 [`config/reload`](reload/doc.go) is the reloader's package: use it in new code, since a later release removes the same API from `config`. There the names are `NewReloader`, which takes load options where `reload.New` takes a `Loader`, `NewReloaderFunc`, `ReloadOption`, `ReloadStats`, `ReloadResult`, `ReloadEvent`, `WithOnReloadSuccess`, `WithOnReloadError`, `WithSignalReload`, `WithReloadLogger`, `WithReloadTags`, `WithReloadTagChecks`, `ErrReload`, `ErrReloadInProgress`, `ErrReloaderStopped` and `ErrReloaderRunning`; the rest are spelled alike.
 
@@ -302,7 +302,7 @@ Field names and map keys with a credential word among their words (`APIKey`,
 `db_password`; not `Keyspace`) redact text-capable values; numeric counters,
 booleans and durations keep ordinary diagnostics. Explicit `sensitive:"true"` and
 `secret` tags remain authoritative. `RedactText` also removes recognizable
-credential shapes from text and bytes while retaining non-secret context. `Tree` and `TreeFunc` expose raw values
+credential shapes from text and bytes while retaining non-secret context. `inspect.Tree` and `inspect.TreeFunc` expose raw values
 for export and caller-defined policies; choose the redacted functions for
 logs. Errors returned by application providers and hooks pass through, so
 those components own their error-message redaction.
@@ -343,8 +343,7 @@ The packages under `internal/` and the files of the root form layers. A row uses
 | `key.go`, `check_key.go`, `edits.go` | Key checks (`CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits`) and key edits: canonical keys, a batch resolved, rewritten and checked against itself, then set as a source |
 | `provenance.go`, `shadow.go` | Value origins, and shadowed inputs: what a higher-precedence source outranks, and which edits a reload could not apply |
 | `reloader.go`, `reload_options.go`, `reload_tags.go`, `applier.go`, `snapshot.go` | Publication, reload triggers and policy, applied-state accounting |
-| `render.go`, `print.go`, `usage.go`, `template.go`, `envout.go`, `explain.go`, `jsonschema.go`, `constraints.go`, `read_defaults.go` | Trees, diagnostic output and documentation metadata |
-| `inspect/` | The printing and documentation API as a package of its own, calling `config`'s |
+| `inspect/` | Everything that prints or documents a config: values as trees, tables and environment variables with secrets redacted, where each came from, usage, starter files and the JSON Schema |
 | `reload/` | The reloader as a package of its own, calling `config`'s |
 | `internal/configtest` | Fixtures the packages' tests share |
 

@@ -481,3 +481,21 @@ func TestDecodeEdits_AnEmptyBatchOverAnInvalidBaseline(t *testing.T) {
 	assert.Empty(t, ee.Keys)
 	assert.Equal(t, "config: edits refused: the configuration is invalid with no key edited", err.Error())
 }
+
+// failingText marshals to text only when n is not negative.
+type failingText struct{ n int }
+
+func (f failingText) MarshalText() ([]byte, error) {
+	if f.n < 0 {
+		err := errors.New("negative")
+		return nil, err
+	}
+	text := []byte(strconv.Itoa(f.n))
+	return text, nil
+}
+
+func (f *failingText) UnmarshalText(b []byte) error {
+	n, err := strconv.Atoi(string(b))
+	f.n = n
+	return err
+}

@@ -577,8 +577,8 @@ func TestShadow_TypedMapRemovesWhatItLacks(t *testing.T) {
 	type cfg struct {
 		Addresses map[string]editServer `koanf:"addresses"`
 	}
-	low := mapSource{"addresses": map[string]any{"third": map[string]any{"port": 5}, "fourth": map[string]any{"port": 4}}}
-	mid := mapSource{"addresses": map[string]editServer{"first": {"a", 1}}}
+	low := configtest.MapSource{"addresses": map[string]any{"third": map[string]any{"port": 5}, "fourth": map[string]any{"port": 4}}}
+	mid := configtest.MapSource{"addresses": map[string]editServer{"first": {"a", 1}}}
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "addresses: {third: {host: x}}\n")
 	opts := []Option{WithBaseProvider(low, nil), WithBaseProvider(mid, nil), WithFile(file)}

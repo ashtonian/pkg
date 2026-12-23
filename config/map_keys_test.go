@@ -431,9 +431,9 @@ func TestMapKeys_AnEditBeneathATypedMapItsBatchSets(t *testing.T) {
 	assert.Equal(t, map[slog.Level]string{slog.LevelWarn: "w"}, got.BySlog)
 }
 
-// Diff, the Applier and the printed config name and follow an entry of a
-// map keyed by any type with text by that text.
-func TestMapKeys_ChangesAndPrintsNameEntriesByKeyText(t *testing.T) {
+// Diff and the Applier name and follow an entry of a map keyed by any type
+// with text by that text.
+func TestMapKeys_ChangesNameEntriesByKeyText(t *testing.T) {
 	before := &mkConfig{ByInt: map[int]mkServer{80: {Host: "a"}}, ByDur: map[time.Duration]string{time.Minute: "x"}, ByText: map[mkTextLevel]mkServer{2: {}}}
 	after := &mkConfig{ByInt: map[int]mkServer{80: {Host: "b"}}, ByDur: map[time.Duration]string{time.Minute: "y"}, ByText: map[mkTextLevel]mkServer{2: {Port: 7}}}
 	changes, err := Diff(before, after)
@@ -447,11 +447,6 @@ func TestMapKeys_ChangesAndPrintsNameEntriesByKeyText(t *testing.T) {
 	cfg := reflect.ValueOf(before).Elem()
 	require.NoError(t, writeHeld(cfg, keypath.Path{}.Field("by_text").Key("lvl-02").Field("port"), heldValue{present: true, v: reflect.ValueOf(7)}))
 	assert.Equal(t, mkServer{Port: 7}, before.ByText[2])
-
-	printed, err := RedactedMapChecked(after)
-	require.NoError(t, err)
-	assert.Equal(t, "b", printed[`by_int["80"].host`])
-	assert.Equal(t, "y", printed[`by_dur["1m0s"]`])
 }
 
 type mkValidated struct {

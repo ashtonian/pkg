@@ -62,8 +62,8 @@ stored in the global metadata cache.
 
 ## Printing and usage
 
-`PrintRedacted(cfg)` writes a config as a table, JSON or YAML;
-`RedactedMapChecked(cfg)` returns text values keyed by path. Explicit
+`inspect.PrintRedacted(cfg)` writes a config as a table, JSON or YAML;
+`inspect.RedactedMapChecked(cfg)` returns text values keyed by path. Explicit
 `sensitive`/`secret` tags and sensitive parents protect their values.
 Field names and map keys with a credential word among their words — `APIKey`,
 `db_password`, but not `Keyspace` (see
@@ -84,11 +84,11 @@ with a password keeps its username, host and path
 (`postgres://alice:[REDACTED]@db.internal/app`); userinfo with no password
 is withheld because it may itself be a token (`https://[REDACTED]@api.internal/`). `RedactText` exposes the same
 policy for environment listings or logs. Shape matching is not a complete
-secret detector; retain explicit sensitivity declarations. Raw `Tree` and
-`TreeFunc` do not apply it.
+secret detector; retain explicit sensitivity declarations. Raw `inspect.Tree` and
+`inspect.TreeFunc` do not apply it.
 
-`Usage[T]("APP")` returns `([]UsageEntry, error)` in declaration order;
-`Usage[T]("APP_WORKER", "APP")` names the variables of a `WithEnvPrefixes`
+`inspect.Usage[T]("APP")` returns `([]inspect.UsageEntry, error)` in declaration order;
+`inspect.Usage[T]("APP_WORKER", "APP")` names the variables of a `WithEnvPrefixes`
 load.
 It describes whole collection inputs and entry patterns, with environment
 names, type, description, required state, safe defaults/examples, allowed
@@ -106,7 +106,7 @@ JSON retains `env` and `also_env` and adds `env_vars`, `allowed`, `deprecated`
 and `reload`. Callers needing an arbitrary generator can consume this
 catalog without rebuilding the schema walk.
 
-`Bounds` is a conjunction of `UsageBounds` entries. Each names its target
+`Bounds` is a conjunction of `inspect.UsageBounds` entries. Each names its target
 (`value`, `duration` in nanoseconds, Unicode `length`, `items` or `properties`), optional minimum/maximum
 as exact JSON numbers, exclusive flags and whether that clause admits the
 field's zero value. Other clauses still apply. Sensitive values withhold
@@ -124,10 +124,10 @@ elements'. `Field.Tag` remains the original
 struct metadata. Credential-bearing defaults are withheld, so a template
 leaves them to the declared default instead of loading a redaction marker.
 
-`PrintUsage[T]("APP")` renders that catalog as a table, JSON,
-`FormatMarkdown` or an environment template. For a `WithEnvPrefixes` load,
-pass its first prefix and `WithFallbackEnvPrefixes` the rest:
-`PrintUsage[T]("APP_WORKER", config.WithFallbackEnvPrefixes("APP"))` lists
+`inspect.PrintUsage[T]("APP")` renders that catalog as a table, JSON,
+`inspect.FormatMarkdown` or an environment template. For a `WithEnvPrefixes` load,
+pass its first prefix and `inspect.WithFallbackEnvPrefixes` the rest:
+`inspect.PrintUsage[T]("APP_WORKER", inspect.WithFallbackEnvPrefixes("APP"))` lists
 `APP_WORKER_DB_HOST, APP_DB_HOST`; the environment template exports the
 first. Markdown escapes cell content,
 including pipes and newlines, and adds a Bounds column: the allowed values
@@ -144,10 +144,10 @@ name      APP_NAME      string         (required)  Service name
 password  APP_PASSWORD  string         [REDACTED]
 ```
 
-`WithUsageColumn(title, value)` adds a column of the program's own to the
+`inspect.WithUsageColumn(title, value)` adds a column of the program's own to the
 table and Markdown, after the variables: the flag that sets each key, say,
 which [kongprovider](../kongprovider/README.md) computes from a Kong CLI.
-JSON and the environment template are unaffected; `Usage` gives a program
+JSON and the environment template are unaffected; `inspect.Usage` gives a program
 each entry to extend them.
 
 ## Canonical keys
@@ -170,13 +170,13 @@ validation failures and refused values all name such keys this way, as
 
 ## Raw and policy-controlled trees
 
-`Tree(cfg)` returns `(map[string]any, error)` with resolved values, including
+`inspect.Tree(cfg)` returns `(map[string]any, error)` with resolved values, including
 secrets, detached from the config. It uses canonical config keys and scalar
 representations the decoder accepts: duration text, text-marshaled values,
 byte strings, numeric byte arrays and ordinary scalar values. Supported
 finite values load back with their sensitive values intact.
 
-`TreeFunc(cfg, leaf)` passes each leaf's actual key, declared `Field` and
+`inspect.TreeFunc(cfg, leaf)` passes each leaf's actual key, declared `Field` and
 detached tree value to a policy function. Its return value replaces that
 leaf. Sensitive maps, lists and interfaces reach the callback once, whole,
 so a policy can withhold their keys too. A key a `,remain` field collects is
@@ -184,16 +184,16 @@ a key of its section in every tree and printed listing (`plugins.foo`),
 judged as a map entry is, its `Field` the remain field's; a sensitive
 remain field reaches the callback once, whole, at `section[*]`: a map it
 returns sets keys of the section, so a callback that returns what it is
-given gives `Tree`'s keys, and anything else is the section's `[*]` entry. `PrintRedacted`, `RedactedMap` and
-`RedactedTree` show it as one `[REDACTED]` value there; `Tree` withholds
+given gives `inspect.Tree`'s keys, and anything else is the section's `[*]` entry. `inspect.PrintRedacted`, `inspect.RedactedMap` and
+`inspect.RedactedTree` show it as one `[REDACTED]` value there; `inspect.Tree` withholds
 nothing and shows each key it collects. Empty and nil containers are leaves;
-a nil callback is identity, and is `Tree`. Fields inside a dynamic interface
+a nil callback is identity, and is `inspect.Tree`. Fields inside a dynamic interface
 retain the interface's declared metadata. A redaction callback can return
 `[REDACTED]` when `f.Sensitive && value != nil`. Because a callback judges
-each leaf by its `Field`, `TreeFunc` with one checks declarations as
+each leaf by its `Field`, `inspect.TreeFunc` with one checks declarations as
 checked redaction does: a reached type with a misspelt tag key
 (`sensitve:"true"`) returns `ErrSchema` and no tree, rather than hand the
-callback a `Field` that says the value is not sensitive. `Tree` exports
+callback a `Field` that says the value is not sensitive. `inspect.Tree` exports
 values whatever the tags say, so it checks only the structure.
 
 Cycles use the diagnostic `[CYCLE]` marker and cannot round-trip. Opaque
@@ -220,7 +220,7 @@ Lists compare by index and maps by key; a section that appears, disappears or tu
 
 ## Where a value came from
 
-`LoadSnapshot` loads like `Load` and records each key's origin; a reloader built `WithProvenance()` records it on every load. `PrintExplain` prints it:
+`LoadSnapshot` loads like `Load` and records each key's origin; a reloader built `WithProvenance()` records it on every load. `inspect.PrintExplain` prints it:
 
 ```txt
 KEY          VALUE       SOURCE
@@ -237,7 +237,7 @@ What the merge did not keep is in `Snapshot.Shadowed`: every input a higher-prec
 
 ## Config files from code
 
-`PrintTemplate[T]("APP")` writes the config file the struct describes — every key with its default, description, type and variables (with `WithFallbackEnvPrefixes`, every prefix's in precedence order); secrets and keys without a default commented out. Loading it gives exactly the defaults, so a shipped file cannot drift from the code:
+`inspect.PrintTemplate[T]("APP")` writes the config file the struct describes — every key with its default, description, type and variables (with `inspect.WithFallbackEnvPrefixes`, every prefix's in precedence order); secrets and keys without a default commented out. Loading it gives exactly the defaults, so a shipped file cannot drift from the code:
 
 ```yaml
 # HTTP listen port
@@ -248,11 +248,11 @@ db:
   # password:
 ```
 
-`RedactedTreeChecked(cfg)` returns `(map[string]any, error)`, giving a loaded config as nested maps for any koanf parser to marshal — YAML, JSON, TOML, dotenv — and `PrintEnv(cfg, "APP")` as the `export` lines that would load it, using each list field's `sep` (commas by default). Lists that cannot round-trip, including one empty string, an empty element or one with surrounding white space (splitting would drop or trim it), or multiple elements with `sep:"none"`, are commented out; secrets are never exported. With `WithFallbackEnvPrefixes`, variables are written under the first prefix and a name another key reads under any of the prefixes is commented out.
+`inspect.RedactedTreeChecked(cfg)` returns `(map[string]any, error)`, giving a loaded config as nested maps for any koanf parser to marshal — YAML, JSON, TOML, dotenv — and `inspect.PrintEnv(cfg, "APP")` as the `export` lines that would load it, using each list field's `sep` (commas by default). Lists that cannot round-trip, including one empty string, an empty element or one with surrounding white space (splitting would drop or trim it), or multiple elements with `sep:"none"`, are commented out; secrets are never exported. With `inspect.WithFallbackEnvPrefixes`, variables are written under the first prefix and a name another key reads under any of the prefixes is commented out.
 
 ## JSON Schema
 
-`JSONSchema[T]()` returns a Draft 2020-12 schema of the config file — keys, types, descriptions, printable defaults and the validation rules JSON Schema can express — for editors and linters. `x-reload` records the resolved reload class and `x-env-ref` marks reference fields. `JSONSchema[T]("APP_WORKER", "APP")` adds `x-config-env` to each key a variable sets — every variable in precedence order, a map's entries with a `<KEY>` placeholder; a `$defs` entry, shared by the paths that reach it, names none. A struct, map or list a type holds within itself — `Children []Node` in `Node`, `type Tree []Tree` — is written once under `$defs` for each reload class and sensitivity the keys holding it pass down, so following any key's `$ref` reaches the `x-reload` and `writeOnly` `FieldFor` gives it; keys with the same policy share one entry, and further entries for one type are numbered (`app.Node_2` for a `Node` in package `app`). A reference to a map or list also carries its `type`, so the key's own size rules sit beside it. An object allows other keys (`additionalProperties: true`) when a `,remain` field collects them, its own or one in a struct it squashes, as decoding does; every other object allows none. A `,remain` field decoding cannot fill fails with the `ErrSchema` a load returns. It is advisory: `Load` is the authority, and a `required` key is not required in any one file, since a default or the environment may supply it.
+`inspect.JSONSchema[T]()` returns a Draft 2020-12 schema of the config file — keys, types, descriptions, printable defaults and the validation rules JSON Schema can express — for editors and linters. `x-reload` records the resolved reload class and `x-env-ref` marks reference fields. `inspect.JSONSchema[T]("APP_WORKER", "APP")` adds `x-config-env` to each key a variable sets — every variable in precedence order, a map's entries with a `<KEY>` placeholder; a `$defs` entry, shared by the paths that reach it, names none. A struct, map or list a type holds within itself — `Children []Node` in `Node`, `type inspect.Tree []inspect.Tree` — is written once under `$defs` for each reload class and sensitivity the keys holding it pass down, so following any key's `$ref` reaches the `x-reload` and `writeOnly` `FieldFor` gives it; keys with the same policy share one entry, and further entries for one type are numbered (`app.Node_2` for a `Node` in package `app`). A reference to a map or list also carries its `type`, so the key's own size rules sit beside it. An object allows other keys (`additionalProperties: true`) when a `,remain` field collects them, its own or one in a struct it squashes, as decoding does; every other object allows none. A `,remain` field decoding cannot fill fails with the `ErrSchema` a load returns. It is advisory: `Load` is the authority, and a `required` key is not required in any one file, since a default or the environment may supply it.
 
 Duration values remain strings. `x-config-duration-bounds` annotates their
 runtime bounds with integer nanoseconds, using `minimum`, `maximum`,
@@ -270,12 +270,12 @@ slice-only signature and returns nil for an invalid schema; use the checked
 form when building integrations. Loading uses the checked catalog; the Kong bridge validates metadata while
 matching its flag targets in one traversal.
 
-`RedactedMapChecked(cfg)` returns `(map[string]string, error)`;
-`RedactedTreeChecked(cfg)` returns `(map[string]any, error)`. Both return nil
+`inspect.RedactedMapChecked(cfg)` returns `(map[string]string, error)`;
+`inspect.RedactedTreeChecked(cfg)` returns `(map[string]any, error)`. Both return nil
 and `ErrSchema` if a reached type has invalid keys or a misspelt tag key,
 including dynamic values inside interfaces. They never return partial
-results. The original `RedactedMap` and `RedactedTree` return nil on that
-error. `PrintRedacted` and `PrintEnv` report it before writing any output.
+results. The original `inspect.RedactedMap` and `inspect.RedactedTree` return nil on that
+error. `inspect.PrintRedacted` and `inspect.PrintEnv` report it before writing any output.
 
 ### Declaration checks
 
@@ -288,9 +288,9 @@ what `Diff` would refuse in it.
 
 | Tier | Checks | Entry points |
 |---|---|---|
-| Structural | The graph builds: keys valid and unique, tags readable, reload tags valid | `Fields`, `FieldsChecked`, `FieldFor`, `KeyOf`, `KeyOfValue`, `MatchFields`, `Tree`, `TreeFunc` without a callback, `DefaultsFromTags` |
-| Declared | Structural, and no tag key misspells one config reads | `PrintRedacted`, `RedactedMap`, `RedactedMapChecked`, `RedactedTree`, `RedactedTreeChecked`, `TreeFunc` with a callback |
-| Schema | Declared, and every config tag's value is one config can use | `Load`, `Decode`, `LoadSnapshot`, `CheckKey`, `DecodeKey`, `DecodeEdits`, `CanonicalKey`, reloaders, `Usage`, `PrintUsage`, `JSONSchema`, `PrintTemplate`, `PrintEnv`, `PrintExplain`, `Diff` |
+| Structural | The graph builds: keys valid and unique, tags readable, reload tags valid | `Fields`, `FieldsChecked`, `FieldFor`, `KeyOf`, `KeyOfValue`, `MatchFields`, `inspect.Tree`, `inspect.TreeFunc` without a callback, `DefaultsFromTags` |
+| Declared | Structural, and no tag key misspells one config reads | `inspect.PrintRedacted`, `inspect.RedactedMap`, `inspect.RedactedMapChecked`, `inspect.RedactedTree`, `inspect.RedactedTreeChecked`, `inspect.TreeFunc` with a callback |
+| Schema | Declared, and every config tag's value is one config can use | `Load`, `Decode`, `LoadSnapshot`, `CheckKey`, `DecodeKey`, `DecodeEdits`, `CanonicalKey`, reloaders, `inspect.Usage`, `inspect.PrintUsage`, `inspect.JSONSchema`, `inspect.PrintTemplate`, `inspect.PrintEnv`, `inspect.PrintExplain`, `Diff` |
 | Load | Schema, and the default validator parses every `validate` tag it reads on every validation, and can take each of its dives | `Load`, `Decode`, `LoadSnapshot`, `CheckKey`, `DecodeKey`, `DecodeEdits`, `reload.New` |
 
 The structural tier is what raw inspection needs to diagnose a type whose
@@ -301,7 +301,7 @@ are not decoded — printing never invokes a custom unmarshaler for them, and
 an invalid sensitivity value (`sensitive:"yes"`) still redacts
 conservatively. Generators that show defaults, examples or rules check the
 schema tier, as a load does, and templates and schema generation also
-decode the values they show; `Usage` decodes defaults when a `Defaulter`
+decode the values they show; `inspect.Usage` decodes defaults when a `Defaulter`
 sets some.
 
 A tag key another library reads that sits one edit from one of config's is

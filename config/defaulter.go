@@ -33,8 +33,8 @@ import (
 // does SetDefaults with a value receiver, which could change nothing.
 //
 // SetDefaults is deterministic and does no I/O: it runs at every load and
-// reload, and for [Usage], [JSONSchema], [PrintTemplate], [CheckKey] and
-// [DecodeKey].
+// reload, for [CheckKey] and [DecodeKey], and wherever package
+// [github.com/ashtonian/pkg/config/inspect] shows a type's defaults.
 type Defaulter interface {
 	SetDefaults()
 }

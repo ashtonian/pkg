@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/knadh/koanf/providers/confmap"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // The large fixture is a gateway's route table: 256 routes, each with six
@@ -89,12 +91,12 @@ func benchSmallOptions(b *testing.B) []Option {
 	writeBenchFile(b, file, "region: eu\nlabels:\n  a: '1'\n  b: '2'\ntags: [x, y, z]\nitems:\n  one: {port: 1}\n  two: {port: 2}\ndb:\n  password: p\n")
 	smallOptions := []Option{WithFile(file), WithEnvPrefix("APP"), WithEnviron(func() []string { return nil }), WithSkipValidation(),
 		WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
-		WithPostLoad(func(context.Context, *provCfg) error { return nil })}
+		WithPostLoad(func(context.Context, *configtest.ProvenanceConfig) error { return nil })}
 	return smallOptions
 }
 
 func BenchmarkLoad(b *testing.B) {
-	b.Run("small", func(b *testing.B) { benchLoad[provCfg](b, benchSmallOptions(b)) })
+	b.Run("small", func(b *testing.B) { benchLoad[configtest.ProvenanceConfig](b, benchSmallOptions(b)) })
 	b.Run("large", func(b *testing.B) { benchLoad[benchGateway](b, benchGatewayOptions()) })
 	b.Run("large-port-keyed", func(b *testing.B) { benchLoad[benchPortGateway](b, benchPortGatewayOptions()) })
 	// A hook that rewrites every route's name: 256 transformed values.
@@ -151,7 +153,7 @@ func benchCanonicalKey[T any](b *testing.B, key string) {
 // to do — with provenance, an applier owning the bulk of the config, both,
 // or neither.
 func BenchmarkReload(b *testing.B) {
-	b.Run("small", func(b *testing.B) { benchReload[provCfg](b, benchSmallOptions(b), "items") })
+	b.Run("small", func(b *testing.B) { benchReload[configtest.ProvenanceConfig](b, benchSmallOptions(b), "items") })
 	b.Run("large", func(b *testing.B) { benchReload[benchGateway](b, benchGatewayOptions(), "routes") })
 }
 

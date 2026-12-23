@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"bytes"
@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
@@ -22,7 +23,7 @@ func TestCredentialShapesAcrossDiagnostics(t *testing.T) {
 	for _, tc := range configtest.CredentialExamples() {
 		t.Run(tc.Name, func(t *testing.T) {
 			value := tc.Input
-			cfg, err := LoadSnapshot[shapeConfig](t.Context(), WithDefaults(map[string]any{
+			cfg, err := config.LoadSnapshot[shapeConfig](t.Context(), config.WithDefaults(map[string]any{
 				"endpoint": value, "values": []string{value}, "named": map[string]string{"service": value},
 			}))
 			require.NoError(t, err)
@@ -36,14 +37,14 @@ func TestCredentialShapesAcrossDiagnostics(t *testing.T) {
 				}
 			}
 			buf.Reset()
-			require.NoError(t, PrintExplain(cfg, WithWriter(&buf), WithFormat(FormatJSON)))
+			require.NoError(t, PrintExplain(cfg.Config, cfg.Provenance, WithWriter(&buf), WithFormat(FormatJSON)))
 			assert.NotContains(t, buf.String(), tc.Secret)
 			tree, err := RedactedTreeChecked(cfg.Config)
 			require.NoError(t, err)
 			b, err := json.Marshal(tree)
 			require.NoError(t, err)
 			assert.NotContains(t, string(b), tc.Secret)
-			changes, err := Diff(&shapeConfig{}, cfg.Config)
+			changes, err := config.Diff(&shapeConfig{}, cfg.Config)
 			require.NoError(t, err)
 			for _, c := range changes {
 				assert.NotContains(t, c.New.Text, tc.Secret)
@@ -60,32 +61,32 @@ func TestCredentialShapesAcrossDiagnostics(t *testing.T) {
 }
 
 func TestCredentialDefaultsAreWithheldInsteadOfChangingTemplates(t *testing.T) {
-	type config struct {
+	type settings struct {
 		Endpoint string `koanf:"endpoint" default:"https://alice:example-password@api.test/path"`
 	}
-	rows, err := Usage[config]("")
+	rows, err := Usage[settings]("")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.True(t, rows[0].Withheld)
 	assert.Empty(t, rows[0].Default)
-	doc := jsonSchemaOf[config](t)
-	assert.NotContains(t, prop(t, doc, "endpoint"), "default")
+	doc := jsonSchemaOf[settings](t)
+	assert.NotContains(t, configtest.SchemaProperty(t, doc, "endpoint"), "default")
 	var buf bytes.Buffer
-	require.NoError(t, PrintTemplate[config]("", WithFormat(FormatJSON), WithWriter(&buf)))
+	require.NoError(t, PrintTemplate[settings]("", WithFormat(FormatJSON), WithWriter(&buf)))
 	assert.NotContains(t, buf.String(), "example-password")
 	var in map[string]any
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &in))
-	got, err := Decode[config](t.Context(), in)
+	got, err := config.Decode[settings](t.Context(), in)
 	require.NoError(t, err)
 	assert.Equal(t, "https://alice:example-password@api.test/path", got.Endpoint)
 }
 
 func TestCredentialByteRepresentations(t *testing.T) {
-	type config struct {
+	type settings struct {
 		Data  []byte
 		Fixed [10]byte
 	}
-	var cfg config
+	var cfg settings
 	cfg.Data = []byte("Bearer abc")
 	copy(cfg.Fixed[:], cfg.Data)
 	tree, err := RedactedTreeChecked(&cfg)
@@ -95,7 +96,7 @@ func TestCredentialByteRepresentations(t *testing.T) {
 	var buf bytes.Buffer
 	require.NoError(t, PrintRedacted(&cfg, WithWriter(&buf)))
 	assert.Equal(t, 2, strings.Count(buf.String(), "Bearer [REDACTED]"))
-	compared, err := Diff(&config{}, &cfg)
+	compared, err := config.Diff(&settings{}, &cfg)
 	require.NoError(t, err)
 	for _, change := range compared {
 		assert.True(t, change.New.Redacted)

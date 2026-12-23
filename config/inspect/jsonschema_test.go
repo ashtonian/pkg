@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"encoding/json"
@@ -12,6 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 type schemaTree struct {
@@ -67,98 +70,79 @@ func jsonSchemaOf[T any](t *testing.T) map[string]any {
 	return doc
 }
 
-func prop(t *testing.T, s map[string]any, key string) map[string]any {
-	t.Helper()
-	props, ok := s["properties"].(map[string]any)
-	require.True(t, ok, "no properties in %v", s)
-	p, ok := props[key].(map[string]any)
-	require.True(t, ok, "no property %s", key)
-	return p
-}
-
-// nonNull is the schema of a nullable key's value.
-func nonNull(t *testing.T, s map[string]any) map[string]any {
-	t.Helper()
-	alts, ok := s["anyOf"].([]any)
-	require.True(t, ok, "not nullable: %v", s)
-	assert.Equal(t, map[string]any{"type": "null"}, alts[1])
-	null := alts[0].(map[string]any)
-	return null
-}
-
 func TestJSONSchema_Structure(t *testing.T) {
 	doc := jsonSchemaOf[schemaCfg](t)
 	assert.Equal(t, JSONSchemaDraft, doc["$schema"])
 	assert.Equal(t, "object", doc["type"])
 	assert.Equal(t, false, doc["additionalProperties"], "a key no field takes fails the load")
-	assert.Equal(t, "string", prop(t, doc, "region")["type"], "a squashed struct's keys sit in place")
+	assert.Equal(t, "string", configtest.SchemaProperty(t, doc, "region")["type"], "a squashed struct's keys sit in place")
 
-	limits := nonNull(t, prop(t, doc, "limits"))
+	limits := configtest.SchemaNonNull(t, configtest.SchemaProperty(t, doc, "limits"))
 	assert.Equal(t, "object", limits["type"])
 	elem := limits["additionalProperties"].(map[string]any)
 	assert.Equal(t, map[string]any{"type": "integer", "default": 10.0, "minimum": 1.0, "maximum": 100.0,
-		"description": "Requests per second", "x-config-validation": []any{"min", "max"}, "x-reload": ReloadRestart}, prop(t, elem, "rate"),
+		"description": "Requests per second", "x-config-validation": []any{"min", "max"}, "x-reload": config.ReloadRestart}, configtest.SchemaProperty(t, elem, "rate"),
 		"an element struct's defaults and rules")
 
-	tags := nonNull(t, prop(t, doc, "tags"))
+	tags := configtest.SchemaNonNull(t, configtest.SchemaProperty(t, doc, "tags"))
 	assert.Equal(t, map[string]any{"type": "string"}, tags["items"])
-	pair := prop(t, doc, "pair")
-	assert.Equal(t, 2.0, pair["minItems"])
-	assert.Equal(t, 2.0, pair["maxItems"])
+	pair := configtest.SchemaProperty(t, doc, "pair")
+	assert.InDelta(t, 2, pair["minItems"], 0)
+	assert.InDelta(t, 2, pair["maxItems"], 0)
 
-	opt := nonNull(t, prop(t, doc, "opt"))
+	opt := configtest.SchemaNonNull(t, configtest.SchemaProperty(t, doc, "opt"))
 	assert.Equal(t, "object", opt["type"])
 
-	tree := prop(t, doc, "tree")
-	assert.Equal(t, "#/$defs/config.schemaTree", tree["$ref"], "a recursive struct is referenced")
+	tree := configtest.SchemaProperty(t, doc, "tree")
+	assert.Equal(t, "#/$defs/inspect.schemaTree", tree["$ref"], "a recursive struct is referenced")
 	defs := doc["$defs"].(map[string]any)
-	def := defs["config.schemaTree"].(map[string]any)
-	children := nonNull(t, prop(t, def, "children"))
-	assert.Equal(t, map[string]any{"anyOf": []any{map[string]any{"$ref": "#/$defs/config.schemaTree"}, map[string]any{"type": "null"}}}, children["items"])
+	def := defs["inspect.schemaTree"].(map[string]any)
+	children := configtest.SchemaNonNull(t, configtest.SchemaProperty(t, def, "children"))
+	assert.Equal(t, map[string]any{"anyOf": []any{map[string]any{"$ref": "#/$defs/inspect.schemaTree"}, map[string]any{"type": "null"}}}, children["items"])
 
-	assert.Equal(t, true, prop(t, doc, "extra")["additionalProperties"], "a remain field takes every other key")
+	assert.Equal(t, true, configtest.SchemaProperty(t, doc, "extra")["additionalProperties"], "a remain field takes every other key")
 }
 
 func TestJSONSchema_TypedDefaultsAndOpaqueTypes(t *testing.T) {
 	doc := jsonSchemaOf[schemaCfg](t)
-	assert.Equal(t, 8080.0, prop(t, doc, "port")["default"])
-	assert.Equal(t, "HTTP port", prop(t, doc, "port")["description"])
-	timeout := prop(t, doc, "timeout")
+	assert.InDelta(t, 8080, configtest.SchemaProperty(t, doc, "port")["default"], 0)
+	assert.Equal(t, "HTTP port", configtest.SchemaProperty(t, doc, "port")["description"])
+	timeout := configtest.SchemaProperty(t, doc, "timeout")
 	assert.Equal(t, "string", timeout["type"])
 	assert.Equal(t, "30s", timeout["default"], "a duration as the text it decodes from")
 	assert.Equal(t, "time.Duration", timeout["x-config-type"])
-	assert.Equal(t, true, prop(t, doc, "debug")["default"])
-	started := prop(t, doc, "started")
+	assert.Equal(t, true, configtest.SchemaProperty(t, doc, "debug")["default"])
+	started := configtest.SchemaProperty(t, doc, "started")
 	assert.Equal(t, "string", started["type"], "a type that decodes from text")
 	assert.Equal(t, "time.Time", started["x-config-type"])
-	plugin := nonNull(t, prop(t, doc, "plugin"))
+	plugin := configtest.SchemaNonNull(t, configtest.SchemaProperty(t, doc, "plugin"))
 	assert.Equal(t, "interface {}", plugin["x-config-type"])
 	assert.NotContains(t, plugin, "type", "an interface is unconstrained")
 }
 
 func TestJSONSchema_Rules(t *testing.T) {
 	doc := jsonSchemaOf[schemaCfg](t)
-	port := prop(t, doc, "port")
-	assert.Equal(t, 1.0, port["minimum"])
-	assert.Equal(t, 65535.0, port["maximum"])
+	port := configtest.SchemaProperty(t, doc, "port")
+	assert.InDelta(t, 1, port["minimum"], 0)
+	assert.InDelta(t, 65535, port["maximum"], 0)
 	assert.Equal(t, []any{"required", "min", "max"}, port["x-config-validation"])
 	assert.NotContains(t, doc, "required", "a file need not set a required key: another source may")
 
-	ratio := prop(t, doc, "ratio")
-	assert.Equal(t, 0.0, ratio["exclusiveMinimum"])
-	assert.Equal(t, 1.0, ratio["maximum"])
-	assert.Equal(t, []any{1.0, 2.0, 3.0}, prop(t, doc, "level")["enum"])
-	assert.Equal(t, []any{"eu", "us"}, prop(t, doc, "region")["enum"])
+	ratio := configtest.SchemaProperty(t, doc, "ratio")
+	assert.InDelta(t, 0, ratio["exclusiveMinimum"], 0)
+	assert.InDelta(t, 1, ratio["maximum"], 0)
+	assert.Equal(t, []any{1.0, 2.0, 3.0}, configtest.SchemaProperty(t, doc, "level")["enum"])
+	assert.Equal(t, []any{"eu", "us"}, configtest.SchemaProperty(t, doc, "region")["enum"])
 
-	mode := prop(t, doc, "mode")
+	mode := configtest.SchemaProperty(t, doc, "mode")
 	assert.NotContains(t, mode, "minLength", "the bound applies only to nonempty strings")
 	assert.Contains(t, mode, "allOf")
 	assert.Equal(t, []any{"omitempty", "min"}, mode["x-config-validation"])
 
-	tags := nonNull(t, prop(t, doc, "tags"))
-	assert.Equal(t, 1.0, tags["minItems"])
-	assert.Equal(t, 5.0, tags["maxItems"])
-	assert.Equal(t, 10.0, nonNull(t, prop(t, doc, "limits"))["maxProperties"])
+	tags := configtest.SchemaNonNull(t, configtest.SchemaProperty(t, doc, "tags"))
+	assert.InDelta(t, 1, tags["minItems"], 0)
+	assert.InDelta(t, 5, tags["maxItems"], 0)
+	assert.InDelta(t, 10, configtest.SchemaNonNull(t, configtest.SchemaProperty(t, doc, "limits"))["maxProperties"], 0)
 }
 
 // A sensitive key is writeOnly, with no default, enum or const: an operand
@@ -171,12 +155,12 @@ func TestJSONSchema_SensitiveKeysCarryNoValues(t *testing.T) {
 	}
 	var doc map[string]any
 	require.NoError(t, json.Unmarshal(raw, &doc))
-	password := prop(t, doc, "password")
-	assert.Equal(t, map[string]any{"type": "string", "writeOnly": true, "minLength": 8.0, "x-config-validation": []any{"min", "oneof"}, "x-reload": ReloadRestart}, password)
-	token := prop(t, doc, "token")
+	password := configtest.SchemaProperty(t, doc, "password")
+	assert.Equal(t, map[string]any{"type": "string", "writeOnly": true, "minLength": 8.0, "x-config-validation": []any{"min", "oneof"}, "x-reload": config.ReloadRestart}, password)
+	token := configtest.SchemaProperty(t, doc, "token")
 	assert.Equal(t, true, token["writeOnly"])
 	assert.NotContains(t, token, "const")
-	secrets := nonNull(t, prop(t, doc, "secrets"))
+	secrets := configtest.SchemaNonNull(t, configtest.SchemaProperty(t, doc, "secrets"))
 	assert.NotContains(t, secrets, "additionalProperties", "a sensitive map's entries are not described")
 }
 
@@ -188,7 +172,7 @@ func TestJSONSchema_DeterministicAndRefusesNonStructs(t *testing.T) {
 	assert.Equal(t, string(a), string(b))
 
 	_, err = JSONSchema[int]()
-	require.ErrorIs(t, err, ErrSchema)
+	require.ErrorIs(t, err, config.ErrSchema)
 }
 
 type schemaGenericTree[T any] struct {
@@ -210,7 +194,7 @@ func TestJSONSchema_DefinitionNamesResolve(t *testing.T) {
 	for name := range defs {
 		assert.Regexp(t, `^[A-Za-z0-9._-]+$`, name)
 	}
-	ref, ok := prop(t, doc, "tree")["$ref"].(string)
+	ref, ok := configtest.SchemaProperty(t, doc, "tree")["$ref"].(string)
 	require.True(t, ok)
 	assert.Contains(t, defs, strings.TrimPrefix(ref, "#/$defs/"))
 }
@@ -234,9 +218,9 @@ type schemaQuotedOneOf struct {
 // squashed struct holds opens the object.
 func TestJSONSchema_RulesAsTheValidatorReadsThem(t *testing.T) {
 	doc := jsonSchemaOf[schemaQuotedOneOf](t)
-	assert.Equal(t, []any{"hello world", "goodbye"}, prop(t, doc, "mode")["enum"])
-	assert.Equal(t, []any{1.0, 8.0}, prop(t, doc, "count")["enum"])
-	assert.NotContains(t, prop(t, doc, "ratio"), "enum", "the validator does not compare floats")
+	assert.Equal(t, []any{"hello world", "goodbye"}, configtest.SchemaProperty(t, doc, "mode")["enum"])
+	assert.Equal(t, []any{1.0, 8.0}, configtest.SchemaProperty(t, doc, "count")["enum"])
+	assert.NotContains(t, configtest.SchemaProperty(t, doc, "ratio"), "enum", "the validator does not compare floats")
 
 	doc = jsonSchemaOf[schemaSquashedRemain](t)
 	assert.Equal(t, true, doc["additionalProperties"])
@@ -310,22 +294,22 @@ func TestJSONSchema_RecursiveDefinitionsKeepInheritedPolicy(t *testing.T) {
 			doc := doc(t)
 			assertRefsResolve(t, doc, doc)
 			assert.Len(t, doc["$defs"], 3, "live, restart and sensitive: again shares live's")
-			assert.Equal(t, prop(t, doc, "live")["$ref"], prop(t, doc, "again")["$ref"])
-			hidden := resolved(t, doc, prop(t, doc, "hidden"))
-			assert.Equal(t, map[string]any{"type": "array"}, nonNull(t, prop(t, hidden, "children")), "a sensitive list describes nothing inside")
+			assert.Equal(t, configtest.SchemaProperty(t, doc, "live")["$ref"], configtest.SchemaProperty(t, doc, "again")["$ref"])
+			hidden := resolved(t, doc, configtest.SchemaProperty(t, doc, "hidden"))
+			assert.Equal(t, map[string]any{"type": "array"}, configtest.SchemaNonNull(t, configtest.SchemaProperty(t, hidden, "children")), "a sensitive list describes nothing inside")
 			for _, owner := range []string{"live", "restart", "hidden"} {
-				node := resolved(t, doc, prop(t, doc, owner))
+				node := resolved(t, doc, configtest.SchemaProperty(t, doc, owner))
 				child, grandchild := node, node
 				if owner != "hidden" {
-					child = resolved(t, doc, nonNull(t, prop(t, node, "children"))["items"].(map[string]any))
-					grandchild = resolved(t, doc, nonNull(t, prop(t, child, "children"))["items"].(map[string]any))
+					child = resolved(t, doc, configtest.SchemaNonNull(t, configtest.SchemaProperty(t, node, "children"))["items"].(map[string]any))
+					grandchild = resolved(t, doc, configtest.SchemaNonNull(t, configtest.SchemaProperty(t, child, "children"))["items"].(map[string]any))
 				}
 				for key, s := range map[string]map[string]any{
-					owner + ".value":                         prop(t, node, "value"),
-					owner + ".children[0].label":             prop(t, child, "label"),
-					owner + ".children[0].children[1].value": prop(t, grandchild, "value"),
+					owner + ".value":                         configtest.SchemaProperty(t, node, "value"),
+					owner + ".children[0].label":             configtest.SchemaProperty(t, child, "label"),
+					owner + ".children[0].children[1].value": configtest.SchemaProperty(t, grandchild, "value"),
 				} {
-					var f Field
+					var f config.Field
 					switch name {
 					case "live first":
 						f = mustFieldFor[schemaLiveFirst](t, key)
@@ -335,7 +319,7 @@ func TestJSONSchema_RecursiveDefinitionsKeepInheritedPolicy(t *testing.T) {
 					assert.Equal(t, f.Reload, s["x-reload"], key)
 					assert.Equal(t, f.Sensitive, s["writeOnly"] == true, key)
 				}
-				label := prop(t, child, "label")
+				label := configtest.SchemaProperty(t, child, "label")
 				text, err := json.Marshal(node)
 				require.NoError(t, err)
 				if owner == "hidden" {
@@ -354,21 +338,21 @@ func TestJSONSchema_RecursiveDefinitionsKeepInheritedPolicy(t *testing.T) {
 		refs map[string]string
 	}{
 		"live first": {jsonSchemaOf[schemaLiveFirst](t), map[string]string{
-			"live": "config.schemaRecNode", "restart": "config.schemaRecNode_2", "hidden": "config.schemaRecNode_3", "again": "config.schemaRecNode",
+			"live": "inspect.schemaRecNode", "restart": "inspect.schemaRecNode_2", "hidden": "inspect.schemaRecNode_3", "again": "inspect.schemaRecNode",
 		}},
 		"restart first": {jsonSchemaOf[schemaRestartFirst](t), map[string]string{
-			"restart": "config.schemaRecNode", "hidden": "config.schemaRecNode_2", "live": "config.schemaRecNode_3", "again": "config.schemaRecNode_3",
+			"restart": "inspect.schemaRecNode", "hidden": "inspect.schemaRecNode_2", "live": "inspect.schemaRecNode_3", "again": "inspect.schemaRecNode_3",
 		}},
 	} {
 		for key, def := range tc.refs {
-			assert.Equal(t, "#/$defs/"+def, prop(t, tc.doc, key)["$ref"], name+": "+key)
+			assert.Equal(t, "#/$defs/"+def, configtest.SchemaProperty(t, tc.doc, key)["$ref"], name+": "+key)
 		}
 	}
 }
 
-func mustFieldFor[T any](t *testing.T, key string) Field {
+func mustFieldFor[T any](t *testing.T, key string) config.Field {
 	t.Helper()
-	f, err := FieldFor[T](key)
+	f, err := config.FieldFor[T](key)
 	require.NoError(t, err)
 	return f
 }
@@ -405,29 +389,29 @@ func TestJSONSchema_RecursiveCollectionsAreReferenced(t *testing.T) {
 	doc := jsonSchemaOf[schemaRecCollections](t)
 	assertRefsResolve(t, doc, doc)
 
-	list := nonNull(t, prop(t, doc, "list"))
-	assert.Equal(t, map[string]any{"$ref": "#/$defs/config.schemaRecList", "type": "array", "maxItems": 3.0}, list)
+	list := configtest.SchemaNonNull(t, configtest.SchemaProperty(t, doc, "list"))
+	assert.Equal(t, map[string]any{"$ref": "#/$defs/inspect.schemaRecList", "type": "array", "maxItems": 3.0}, list)
 	assert.Equal(t, map[string]any{"type": "array", "items": map[string]any{"anyOf": []any{
-		map[string]any{"$ref": "#/$defs/config.schemaRecList", "type": "array"}, map[string]any{"type": "null"}}}}, resolved(t, doc, list))
+		map[string]any{"$ref": "#/$defs/inspect.schemaRecList", "type": "array"}, map[string]any{"type": "null"}}}}, resolved(t, doc, list))
 
-	m := nonNull(t, prop(t, doc, "map"))
-	assert.Equal(t, map[string]any{"$ref": "#/$defs/config.schemaRecMap", "type": "object", "minProperties": 1.0}, m)
+	m := configtest.SchemaNonNull(t, configtest.SchemaProperty(t, doc, "map"))
+	assert.Equal(t, map[string]any{"$ref": "#/$defs/inspect.schemaRecMap", "type": "object", "minProperties": 1.0}, m)
 	assert.Equal(t, map[string]any{"type": "object", "additionalProperties": map[string]any{"anyOf": []any{
-		map[string]any{"$ref": "#/$defs/config.schemaRecMap", "type": "object"}, map[string]any{"type": "null"}}}}, resolved(t, doc, m))
+		map[string]any{"$ref": "#/$defs/inspect.schemaRecMap", "type": "object"}, map[string]any{"type": "null"}}}}, resolved(t, doc, m))
 
-	ring := resolved(t, doc, prop(t, doc, "ring"))
+	ring := resolved(t, doc, configtest.SchemaProperty(t, doc, "ring"))
 	assert.InDelta(t, 2.0, ring["minItems"], 0)
 	assert.InDelta(t, 2.0, ring["maxItems"], 0)
-	assert.Equal(t, "#/$defs/config.schemaRing", nonNull(t, ring["items"].(map[string]any))["$ref"])
+	assert.Equal(t, "#/$defs/inspect.schemaRing", configtest.SchemaNonNull(t, ring["items"].(map[string]any))["$ref"])
 
-	kids := resolved(t, doc, nonNull(t, prop(t, doc, "kids")))
+	kids := resolved(t, doc, configtest.SchemaNonNull(t, configtest.SchemaProperty(t, doc, "kids")))
 	kid := kids["items"].(map[string]any)
 	assert.Equal(t, "object", kid["type"], "the struct inside the cycle is written in place")
-	assert.Equal(t, "#/$defs/config.schemaKids", nonNull(t, prop(t, kid, "kids"))["$ref"])
+	assert.Equal(t, "#/$defs/inspect.schemaKids", configtest.SchemaNonNull(t, configtest.SchemaProperty(t, kid, "kids"))["$ref"])
 
-	assert.Equal(t, map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "maxItems": 2.0}, nonNull(t, prop(t, doc, "plain")))
-	assert.Equal(t, map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "integer"}}, nonNull(t, prop(t, doc, "plain_map")))
-	assert.Equal(t, map[string]any{"type": "array"}, nonNull(t, prop(t, doc, "secret")))
-	assert.Equal(t, true, prop(t, doc, "secret")["writeOnly"])
-	assert.ElementsMatch(t, []string{"config.schemaRecList", "config.schemaRecMap", "config.schemaRing", "config.schemaKids"}, slices.Collect(maps.Keys(doc["$defs"].(map[string]any))))
+	assert.Equal(t, map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "maxItems": 2.0}, configtest.SchemaNonNull(t, configtest.SchemaProperty(t, doc, "plain")))
+	assert.Equal(t, map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "integer"}}, configtest.SchemaNonNull(t, configtest.SchemaProperty(t, doc, "plain_map")))
+	assert.Equal(t, map[string]any{"type": "array"}, configtest.SchemaNonNull(t, configtest.SchemaProperty(t, doc, "secret")))
+	assert.Equal(t, true, configtest.SchemaProperty(t, doc, "secret")["writeOnly"])
+	assert.ElementsMatch(t, []string{"inspect.schemaRecList", "inspect.schemaRecMap", "inspect.schemaRing", "inspect.schemaKids"}, slices.Collect(maps.Keys(doc["$defs"].(map[string]any))))
 }

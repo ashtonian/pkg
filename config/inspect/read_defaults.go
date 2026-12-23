@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"encoding/json"
@@ -12,6 +12,8 @@ import (
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config"
 )
 
 type declaredDefaults struct {
@@ -105,7 +107,7 @@ func readDefaults(t reflect.Type) (declaredDefaults, error) {
 	}
 	v, err := decodeDefaultTree(hook, t, root, tree)
 	if err != nil {
-		err = fmt.Errorf("%w: %w", ErrValidation, err)
+		err = fmt.Errorf("%w: %w", config.ErrValidation, err)
 	}
 	out := declaredDefaults{root: root, value: v, tree: tree, code: declared.Code}
 	return out, err
@@ -119,11 +121,11 @@ func decodeDefaultTree(hook mapstructure.DecodeHookFunc, t reflect.Type, root *s
 		return reflect.Value{}, err
 	}
 	if len(md.Unused) > 0 {
-		unknown := &UnknownKeysError{Type: t}
+		unknown := &config.UnknownKeysError{Type: t}
 		for _, name := range md.Unused {
-			unknown.Keys = append(unknown.Keys, UnknownKey(input.UnusedKey(root, tree, name)))
+			unknown.Keys = append(unknown.Keys, config.UnknownKey(input.UnusedKey(root, tree, name)))
 		}
-		err = fmt.Errorf("defaults of %s: %w: %w", gowalker.TypeText(t), ErrSchema, unknown)
+		err = fmt.Errorf("defaults of %s: %w: %w", gowalker.TypeText(t), config.ErrSchema, unknown)
 		return reflect.Value{}, err
 	}
 	defaultTree := out.Elem()

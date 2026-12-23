@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"bytes"
@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/redact"
 )
@@ -61,7 +62,7 @@ type tmplCfg struct {
 // A template loads as the defaults: the file a struct generates, loaded with
 // strict keys, gives the config no source at all gives.
 func TestPrintTemplate_LoadsAsTheDefaults(t *testing.T) {
-	want, err := Load[tmplCfg](t.Context(), WithSkipValidation())
+	want, err := config.Load[tmplCfg](t.Context(), config.WithSkipValidation())
 	require.NoError(t, err)
 	for _, format := range []string{FormatYAML, FormatJSON} {
 		t.Run(format, func(t *testing.T) {
@@ -69,9 +70,9 @@ func TestPrintTemplate_LoadsAsTheDefaults(t *testing.T) {
 			require.NoError(t, PrintTemplate[tmplCfg]("APP", WithWriter(&buf), WithFormat(format)))
 			file := filepath.Join(t.TempDir(), "config."+format)
 			configtest.WriteFile(t, file, buf.String())
-			got, err := Load[tmplCfg](t.Context(), WithRequiredFile(file), WithSkipValidation())
+			got, err := config.Load[tmplCfg](t.Context(), config.WithRequiredFile(file), config.WithSkipValidation())
 			require.NoError(t, err)
-			changes, err := Diff(want, got)
+			changes, err := config.Diff(want, got)
 			require.NoError(t, err)
 			assert.Empty(t, changes)
 		})
@@ -112,14 +113,14 @@ func TestPrintTemplate_RefusesADefaultThatDoesNotDecode(t *testing.T) {
 		Port int `koanf:"port" default:"eighty"`
 	}
 	err := PrintTemplate[cfg]("", WithWriter(&bytes.Buffer{}))
-	require.ErrorIs(t, err, ErrValidation)
+	require.ErrorIs(t, err, config.ErrValidation)
 	assert.Contains(t, err.Error(), "'port'")
 	require.Error(t, PrintTemplate[tmplCfg]("", WithWriter(&bytes.Buffer{}), WithFormat(FormatTable)))
 }
 
 func loadedTmpl(t *testing.T) *tmplCfg {
 	t.Helper()
-	cfg, err := Load[tmplCfg](t.Context(), WithSkipValidation())
+	cfg, err := config.Load[tmplCfg](t.Context(), config.WithSkipValidation())
 	require.NoError(t, err)
 	cfg.Name = "api"
 	cfg.Features = map[string]tmplLimits{"audit": {Rate: 5, Burst: time.Second}}
@@ -143,9 +144,9 @@ func TestRedactedTree_LoadsBack(t *testing.T) {
 	b, err := yaml.Parser().Marshal(tree)
 	require.NoError(t, err)
 	assert.NotContains(t, string(b), "SECRET_")
-	got, err := Load[tmplCfg](t.Context(), WithBaseProvider(rawBytes(b), yaml.Parser()), WithSkipValidation())
+	got, err := config.Load[tmplCfg](t.Context(), config.WithBaseProvider(configtest.RawBytes(b), yaml.Parser()), config.WithSkipValidation())
 	require.NoError(t, err)
-	changes, err := Diff(cfg, got)
+	changes, err := config.Diff(cfg, got)
 	require.NoError(t, err)
 	for _, c := range changes {
 		assert.True(t, c.Field.Sensitive, "only redacted keys differ: %s", c.Key)
@@ -201,7 +202,7 @@ func TestPrintEnv(t *testing.T) {
 			environ = append(environ, name+"="+value)
 		}
 	}
-	got, err := Load[tmplCfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string { return environ }), WithSkipValidation())
+	got, err := config.Load[tmplCfg](t.Context(), config.WithEnvPrefix("APP"), config.WithEnviron(func() []string { return environ }), config.WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, cfg.Port, got.Port)
 	assert.Equal(t, cfg.Tags, got.Tags)

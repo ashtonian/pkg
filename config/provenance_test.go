@@ -1,9 +1,7 @@
 package config
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -17,31 +15,6 @@ import (
 	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
-type provItem struct {
-	Port  int `koanf:"port"`
-	Limit int `koanf:"limit" default:"50"`
-}
-
-type provDB struct {
-	Host     string `koanf:"host" default:"localhost"`
-	Port     int    `koanf:"port" default:"5432"`
-	Password string `koanf:"password"`
-}
-
-type provCfg struct {
-	Name     string              `koanf:"name" default:"app"`
-	Region   string              `koanf:"region"`
-	Zone     string              `koanf:"zone"`
-	Replicas int                 `koanf:"replicas"`
-	Debug    bool                `koanf:"debug"`
-	Unset    string              `koanf:"unset"`
-	DB       provDB              `koanf:"db"`
-	Labels   map[string]string   `koanf:"labels"`
-	Tags     []string            `koanf:"tags"`
-	Items    map[string]provItem `koanf:"items"`
-	Opt      *provItem           `koanf:"opt"`
-}
-
 func origin(kind SourceKind, name string) Origin {
 	o := Origin{Input: Source{Kind: kind, Name: name}, Exact: true}
 	return o
@@ -53,7 +26,7 @@ func origin(kind SourceKind, name string) Origin {
 func TestProvenance_AllLayersAndEqualAssignments(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "region: eu\ndb:\n  port: 5432\n  password: s3cret\n")
-	snap, err := LoadSnapshot[provCfg](t.Context(),
+	snap, err := LoadSnapshot[configtest.ProvenanceConfig](t.Context(),
 		WithDefaults(map[string]any{"zone": "a"}),
 		WithBaseProvider(confmap.Provider(map[string]any{"replicas": 2, "region": "us"}, "."), nil),
 		WithFile(file),
@@ -90,7 +63,7 @@ func TestProvenance_MapMergeListReplaceNull(t *testing.T) {
 		"opt":    map[string]any{"port": 1},
 	}
 	empty := map[string]any{"labels": map[string]any{}}
-	snap, err := LoadSnapshot[provCfg](t.Context(),
+	snap, err := LoadSnapshot[configtest.ProvenanceConfig](t.Context(),
 		WithBaseProvider(confmap.Provider(base, ""), nil),
 		WithFile(file),
 		WithOverrideProvider(confmap.Provider(empty, ""), nil),
@@ -112,8 +85,8 @@ func TestProvenance_MapMergeListReplaceNull(t *testing.T) {
 // as a one-element list is that element.
 func TestProvenance_ElementDefaultsAndReshaping(t *testing.T) {
 	type cfg struct {
-		Items map[string]provItem `koanf:"items"`
-		List  []provItem          `koanf:"list"`
+		Items map[string]configtest.ProvenanceItem `koanf:"items"`
+		List  []configtest.ProvenanceItem          `koanf:"list"`
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "items:\n  audit:\n    port: 1\nlist:\n  port: 2\n")
@@ -156,7 +129,7 @@ func TestProvenance_OriginProvider(t *testing.T) {
 		data:        map[string]any{"db": map[string]any{"host": "h", "port": 1}, "labels": map[string]any{"team": "t"}},
 		annotations: map[string]Source{"db.host": {Kind: SourceFlag, Name: "--db-host"}, "labels": {Kind: SourceFlag, Name: "--labels"}},
 	}
-	snap, err := LoadSnapshot[provCfg](t.Context(), WithOverrideProvider(op, nil), WithSkipValidation())
+	snap, err := LoadSnapshot[configtest.ProvenanceConfig](t.Context(), WithOverrideProvider(op, nil), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, 1, op.reads, "one read for data and origins")
 	p := snap.Provenance
@@ -164,11 +137,11 @@ func TestProvenance_OriginProvider(t *testing.T) {
 	assert.Equal(t, origin(SourceOverride, "0"), p["db.port"])
 	assert.Equal(t, origin(SourceFlag, "--labels"), p[`labels["team"]`], "a section's annotation covers its keys")
 
-	_, err = Load[provCfg](t.Context(), WithOverrideProvider(op, nil), WithSkipValidation())
+	_, err = Load[configtest.ProvenanceConfig](t.Context(), WithOverrideProvider(op, nil), WithSkipValidation())
 	require.NoError(t, err)
 
 	op.annotations = map[string]Source{"db.name": {Kind: SourceFlag, Name: "--db-name"}}
-	_, err = LoadSnapshot[provCfg](t.Context(), WithOverrideProvider(op, nil), WithSkipValidation())
+	_, err = LoadSnapshot[configtest.ProvenanceConfig](t.Context(), WithOverrideProvider(op, nil), WithSkipValidation())
 	require.ErrorIs(t, err, ErrSource)
 	assert.Contains(t, err.Error(), "db.name")
 }
@@ -178,13 +151,13 @@ func TestProvenance_OriginProvider(t *testing.T) {
 func TestProvenance_Transforms(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "db:\n  password: from-file\n")
-	snap, err := LoadSnapshot[provCfg](t.Context(),
+	snap, err := LoadSnapshot[configtest.ProvenanceConfig](t.Context(),
 		WithFile(file),
 		WithSecretPopulator(func(_ context.Context, target any) error {
-			target.(*provCfg).DB.Password = "from-store"
+			target.(*configtest.ProvenanceConfig).DB.Password = "from-store"
 			return nil
 		}),
-		WithPostLoad(func(_ context.Context, c *provCfg) error {
+		WithPostLoad(func(_ context.Context, c *configtest.ProvenanceConfig) error {
 			c.Name = "renamed"
 			c.Region = "" // already empty: no change
 			return nil
@@ -203,7 +176,7 @@ func TestProvenance_Transforms(t *testing.T) {
 func TestProvenance_Reloader(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "region: eu\n")
-	r, err := NewReloader[provCfg](t.Context(), []Option{WithFile(file), WithSkipValidation()}, WithProvenance())
+	r, err := NewReloader[configtest.ProvenanceConfig](t.Context(), []Option{WithFile(file), WithSkipValidation()}, WithProvenance())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(t.Context()) })
 	assert.Equal(t, origin(SourceFile, file), r.Snapshot().Provenance["region"])
@@ -219,13 +192,13 @@ func TestProvenance_Reloader(t *testing.T) {
 	require.ErrorIs(t, err, ErrReload)
 	assert.Equal(t, origin(SourceFile, file), r.Snapshot().Provenance["replicas"])
 
-	_, err = NewReloaderFunc(t.Context(), func(context.Context) (*provCfg, error) {
-		cfg := &provCfg{}
+	_, err = NewReloaderFunc(t.Context(), func(context.Context) (*configtest.ProvenanceConfig, error) {
+		cfg := &configtest.ProvenanceConfig{}
 		return cfg, nil
 	}, WithProvenance())
 	require.Error(t, err)
 
-	plain, err := NewReloader[provCfg](t.Context(), []Option{WithFile(file + ".absent"), WithSkipValidation()})
+	plain, err := NewReloader[configtest.ProvenanceConfig](t.Context(), []Option{WithFile(file + ".absent"), WithSkipValidation()})
 	require.NoError(t, err)
 	assert.Nil(t, plain.Snapshot().Provenance, "recorded only on request")
 }
@@ -250,8 +223,8 @@ func TestProvenance_NormalizedMaps(t *testing.T) {
 // maps decoded into a map.
 func TestProvenance_ListElementDefaults(t *testing.T) {
 	type cfg struct {
-		List []provItem          `koanf:"list"`
-		Rows map[string]provItem `koanf:"rows"`
+		List []configtest.ProvenanceItem          `koanf:"list"`
+		Rows map[string]configtest.ProvenanceItem `koanf:"rows"`
 	}
 	p := confmap.Provider(map[string]any{
 		"list": []any{map[string]any{"port": 3}},
@@ -342,43 +315,6 @@ func TestProvenance_AnnotationsAreChecked(t *testing.T) {
 	require.ErrorIs(t, err, ErrSource)
 	assert.Contains(t, err.Error(), "different sources")
 	require.NoError(t, load(extra, map[string]Source{"extra.a": {Kind: SourceFlag, Name: "--a"}, `extra["a"]`: {Kind: SourceFlag, Name: "--a"}}))
-}
-
-func TestPrintExplain(t *testing.T) {
-	file := filepath.Join(t.TempDir(), "config.yaml")
-	configtest.WriteFile(t, file, "region: eu\ndb:\n  password: SECRET_VALUE\n")
-	snap, err := LoadSnapshot[provCfg](t.Context(), WithFile(file),
-		WithEnvPrefix("APP"), WithEnviron(func() []string {
-			values := []string{"APP_REPLICAS=3"}
-			return values
-		}), WithSkipValidation())
-	require.NoError(t, err)
-
-	var out bytes.Buffer
-	require.NoError(t, PrintExplain(snap, WithWriter(&out)))
-	text := out.String()
-	assert.Contains(t, text, "region")
-	assert.Contains(t, text, "file "+file)
-	assert.Contains(t, text, "environment APP_REPLICAS")
-	assert.Contains(t, text, "db.password")
-	assert.Contains(t, text, "[REDACTED]")
-	assert.NotContains(t, text, "SECRET_VALUE")
-
-	out.Reset()
-	require.NoError(t, PrintExplain(snap, WithWriter(&out), WithFormat(FormatJSON), WithSortByName()))
-	var rows []struct {
-		Key   string `json:"key"`
-		Value string `json:"value"`
-		Input Source `json:"input"`
-	}
-	require.NoError(t, json.Unmarshal(out.Bytes(), &rows))
-	require.NotEmpty(t, rows)
-	assert.Equal(t, "db.host", rows[0].Key, "sorted by name")
-	assert.NotContains(t, out.String(), "SECRET_VALUE")
-
-	require.Error(t, PrintExplain(snap, WithFormat(FormatYAML)))
-	require.Error(t, PrintExplain(Snapshot[provCfg]{Config: snap.Config}), "no provenance")
-	require.Error(t, PrintExplain(snap, WithWriter(failingWriter{})))
 }
 
 func writeBenchFile(b *testing.B, path, data string) {

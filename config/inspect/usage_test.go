@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config"
 )
 
 type usageLimits struct {
@@ -54,8 +56,8 @@ func TestPrintUsage_JSON(t *testing.T) {
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &rows))
 	require.Len(t, rows, 7)
 	assert.Equal(t, "features[*].max_page_size", rows[0].Key)
-	assert.Equal(t, usageRow{Key: "name", Env: "APP_NAME", EnvVars: []string{"APP_NAME"}, Reload: ReloadRestart, Type: "string", Required: true}, rows[3])
-	assert.Equal(t, usageRow{Key: "password", Env: "APP_PASSWORD", EnvVars: []string{"APP_PASSWORD"}, Reload: ReloadRestart, Type: "string", Withheld: true, Sensitive: true}, rows[4])
+	assert.Equal(t, usageRow{Key: "name", Env: "APP_NAME", EnvVars: []string{"APP_NAME"}, Reload: config.ReloadRestart, Type: "string", Required: true}, rows[3])
+	assert.Equal(t, usageRow{Key: "password", Env: "APP_PASSWORD", EnvVars: []string{"APP_PASSWORD"}, Reload: config.ReloadRestart, Type: "string", Withheld: true, Sensitive: true}, rows[4])
 }
 
 // The env template exports keys with a default, and comments out the rest:
@@ -93,7 +95,7 @@ func TestField_SensitiveAndEnvVar(t *testing.T) {
 		Host   string `koanf:"host"`
 	}
 	got := map[string]bool{}
-	for _, f := range Fields[cfg]() {
+	for _, f := range config.Fields[cfg]() {
 		got[f.Path] = f.Sensitive
 	}
 	assert.Equal(t, map[string]bool{
@@ -104,7 +106,7 @@ func TestField_SensitiveAndEnvVar(t *testing.T) {
 		"host":        false,
 	}, got)
 
-	f := Field{Path: "db.max_conns"}
+	f := config.Field{Path: "db.max_conns"}
 	assert.Equal(t, "APP_DB_MAX_CONNS", f.EnvVar("APP"))
 	assert.Equal(t, "APP_DB_MAX_CONNS", f.EnvVar("APP_"))
 	assert.Empty(t, f.EnvVar(""))
@@ -133,11 +135,11 @@ func TestPrintUsage_WithholdsCompositeDefaults(t *testing.T) {
 	var rows []usageRow
 	require.NoError(t, json.Unmarshal(buf.Bytes(), &rows))
 	require.Len(t, rows, 3)
-	assert.Equal(t, usageRow{Key: "settings", Env: "APP_SETTINGS", EnvVars: []string{"APP_SETTINGS"}, Reload: ReloadRestart, Type: "map[string]string", Withheld: true}, rows[0])
-	assert.Equal(t, usageRow{Key: "settings[*]", Env: "APP_SETTINGS_<KEY>", EnvVars: []string{"APP_SETTINGS_<KEY>"}, Reload: ReloadRestart, Type: "string"}, rows[1])
+	assert.Equal(t, usageRow{Key: "settings", Env: "APP_SETTINGS", EnvVars: []string{"APP_SETTINGS"}, Reload: config.ReloadRestart, Type: "map[string]string", Withheld: true}, rows[0])
+	assert.Equal(t, usageRow{Key: "settings[*]", Env: "APP_SETTINGS_<KEY>", EnvVars: []string{"APP_SETTINGS_<KEY>"}, Reload: config.ReloadRestart, Type: "string"}, rows[1])
 	assert.Equal(t, "web,api", rows[2].Default, "a slice of scalars has no keys to hide")
 
-	f := Fields[cfg]()[0]
+	f := config.Fields[cfg]()[0]
 	_, printable := f.PrintableDefault()
 	assert.False(t, printable)
 }
@@ -186,7 +188,7 @@ func TestUsage_CatalogMatchesJSONAndSchemaEnums(t *testing.T) {
 	assert.Equal(t, []string{"hello world", "goodbye"}, rows[0].Allowed)
 	assert.Equal(t, []string{"APP_MODE", "LEGACY_MODE"}, rows[0].EnvVars)
 	assert.Equal(t, []string{"old_mode"}, rows[0].Deprecated)
-	assert.Equal(t, ReloadLive, rows[0].Reload)
+	assert.Equal(t, config.ReloadLive, rows[0].Reload)
 	assert.Equal(t, "mode", rows[0].Field.Path)
 	assert.Equal(t, []string{"1"}, rows[1].Allowed)
 	assert.Empty(t, rows[2].Default)

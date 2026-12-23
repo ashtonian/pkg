@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"testing"
@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
@@ -38,7 +39,7 @@ func TestSensitiveFalse_OptsOutOfTheNameRule(t *testing.T) {
 
 	next := *cfg
 	next.MaxTokens, next.TokenTTL = 8192, "2h"
-	changes, err := Diff(cfg, &next)
+	changes, err := config.Diff(cfg, &next)
 	require.NoError(t, err)
 	require.Len(t, changes, 2)
 	assert.Equal(t, "max_tokens", changes[0].Key)
@@ -48,7 +49,7 @@ func TestSensitiveFalse_OptsOutOfTheNameRule(t *testing.T) {
 	assert.True(t, changes[1].New.Redacted)
 
 	sensitive := map[string]bool{}
-	for _, f := range Fields[optOutCfg]() {
+	for _, f := range config.Fields[optOutCfg]() {
 		sensitive[f.Path] = f.Sensitive
 	}
 	assert.Equal(t, map[string]bool{"max_tokens": false, "auth_enabled": false, "token_ttl": true, "headers": false, "vault.key_path": true}, sensitive)
@@ -60,15 +61,15 @@ func TestSensitiveTag_Refused(t *testing.T) {
 	type yes struct {
 		Note string `koanf:"note" sensitive:"yes"`
 	}
-	_, err := Load[yes](t.Context(), WithSkipValidation())
-	require.ErrorIs(t, err, ErrSchema)
+	_, err := config.Load[yes](t.Context(), config.WithSkipValidation())
+	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), `sensitive:"yes"`)
 	assert.Equal(t, map[string]string{"note": redact.Placeholder}, RedactedMap(&yes{Note: "x"}))
 
 	type secretOptOut struct {
 		Password string `koanf:"password" secret:"db#password" sensitive:"false"`
 	}
-	_, err = Load[secretOptOut](t.Context(), WithSkipValidation())
-	require.ErrorIs(t, err, ErrSchema)
+	_, err = config.Load[secretOptOut](t.Context(), config.WithSkipValidation())
+	require.ErrorIs(t, err, config.ErrSchema)
 	assert.Contains(t, err.Error(), "names a secret")
 }

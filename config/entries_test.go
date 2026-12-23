@@ -383,7 +383,7 @@ func TestEntries_WithInvalidEntriesJudgesOverAFailingLayer(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
 	configtest.WriteFile(t, file, "port: 0\nmax: 50\n")
 	got, rejected, err := judged[layeredConfig](t, map[string]any{"port": 8, "name": "x", "bad": 9},
-		[]Option{WithFile(file)}, WithOverrideProvider(mapSource{"max": 5}, nil))
+		[]Option{WithFile(file)}, WithOverrideProvider(configtest.MapSource{"max": 5}, nil))
 	require.NoError(t, err)
 	assert.Equal(t, layeredConfig{Port: 8, Max: 5, Name: "x"}, *got)
 	assert.Equal(t, []string{"bad"}, rejected)
@@ -418,14 +418,14 @@ func TestEntries_WithInvalidEntriesSeesPastAFailureBeneath(t *testing.T) {
 	}
 	t.Run("a value that does not decode", func(t *testing.T) {
 		got, rejected, err := judged[layeredConfig](t, map[string]any{"bad": 9, "name": "x"},
-			[]Option{file("decode.yaml", "port: eight\n")}, WithOverrideProvider(mapSource{"port": 8}, nil))
+			[]Option{file("decode.yaml", "port: eight\n")}, WithOverrideProvider(configtest.MapSource{"port": 8}, nil))
 		require.NoError(t, err)
 		assert.Equal(t, layeredConfig{Port: 8, Max: 1, Name: "x"}, *got)
 		assert.Equal(t, []string{"bad"}, rejected)
 	})
 	t.Run("a field's rule", func(t *testing.T) {
 		got, rejected, err := judged[layeredConfig](t, map[string]any{"bad": 9, "name": "x"},
-			[]Option{file("rule.yaml", "max: 50\n")}, WithOverrideProvider(mapSource{"max": 5}, nil))
+			[]Option{file("rule.yaml", "max: 50\n")}, WithOverrideProvider(configtest.MapSource{"max": 5}, nil))
 		require.NoError(t, err)
 		assert.Equal(t, layeredConfig{Port: 1, Max: 5, Name: "x"}, *got)
 		assert.Equal(t, []string{"bad"}, rejected)
@@ -495,7 +495,7 @@ func TestEntries_WithInvalidEntriesJudgesSourcesTogether(t *testing.T) {
 		return report
 	}
 	got, err := Load[spanConfig](t.Context(),
-		WithBaseProvider(mapSource{"range": map[string]any{"min": 20}, "name": "x"}, nil, report("lower")),
+		WithBaseProvider(configtest.MapSource{"range": map[string]any{"min": 20}, "name": "x"}, nil, report("lower")),
 		WithOverrideEntries(readEntries(map[string]any{"range.max": 50, "range.step": 80}), report("higher")))
 	require.NoError(t, err)
 	assert.Equal(t, spanConfig{Range: spanSection{Min: 20, Max: 50, Step: 1}, Name: "x"}, *got)
@@ -509,7 +509,7 @@ func TestEntries_WithInvalidEntriesKeepsAnEntryShadowedAbove(t *testing.T) {
 	configtest.WriteFile(t, file, "bad: 1\n")
 	var rejected []KeyError
 	got, err := Load[layeredConfig](t.Context(),
-		WithBaseProvider(mapSource{"bad": 9, "name": "x"}, nil, WithInvalidEntries(func(_ context.Context, entries []KeyError) error {
+		WithBaseProvider(configtest.MapSource{"bad": 9, "name": "x"}, nil, WithInvalidEntries(func(_ context.Context, entries []KeyError) error {
 			rejected = entries
 			return nil
 		})),

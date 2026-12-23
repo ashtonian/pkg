@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"bytes"
@@ -18,6 +18,8 @@ import (
 	"github.com/ashtonian/pkg/config/internal/redact"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config"
 )
 
 // outNode is a value laid out for output, in order: a scalar, a mapping, a
@@ -84,7 +86,7 @@ func redactedNode() *outNode {
 type valueTree struct {
 	raw        bool
 	structural bool
-	leaf       func(string, Field, any) any
+	leaf       func(string, config.Field, any) any
 	err        error
 	visiting   map[schema.Visit]bool
 }
@@ -286,7 +288,7 @@ func (w *valueTree) project(c schema.Cursor, n *outNode) *outNode {
 	}
 	field := schema.CloneField(c.Owner)
 	field.Sensitive = c.Sensitive()
-	project := scalarNode(w.leaf(c.Path.String(), Field(field), n.plain()))
+	project := scalarNode(w.leaf(c.Path.String(), config.Field(field), n.plain()))
 	return project
 }
 
@@ -367,7 +369,7 @@ func scalarOf(v reflect.Value) (any, error) {
 			return values, nil
 		}
 	}
-	err := fmt.Errorf("%w: %s has no scalar representation; implement encoding.TextMarshaler", ErrSchema, gowalker.TypeText(v.Type()))
+	err := fmt.Errorf("%w: %s has no scalar representation; implement encoding.TextMarshaler", config.ErrSchema, gowalker.TypeText(v.Type()))
 	return nil, err
 }
 
@@ -422,9 +424,9 @@ func RedactedTreeChecked(cfg any) (map[string]any, error) {
 // Tree returns cfg as nested maps, lists and decoder-compatible scalars,
 // including sensitive values. The result is detached from cfg. Cycles are
 // represented as [CYCLE], as in RedactedTree, and cannot round-trip. Opaque
-// types without a scalar/text representation return ErrSchema; MarshalText
+// types without a scalar/text representation return [config.ErrSchema]; MarshalText
 // errors are returned with the key. Custom decoders must accept that text.
-// Like [Fields], it checks only that a type's structure is sound, so it can
+// Like [config.Fields], it checks only that a type's structure is sound, so it can
 // export a type whose tags are wrong. Each key a koanf:",remain" field
 // collects is a key of its section, sensitive or not.
 func Tree(cfg any) (map[string]any, error) {
@@ -433,7 +435,7 @@ func Tree(cfg any) (map[string]any, error) {
 }
 
 // TreeFunc projects cfg into a tree, replacing each leaf with leaf's result.
-// The key uses the package's grammar; Field carries the declared metadata.
+// The key uses [config.ParseKey]'s grammar; Field carries the declared metadata.
 // Sensitive maps, lists and interfaces are passed once, whole, including
 // their keys, and so is a sensitive koanf:",remain" field, keyed
 // section[*]: a map it returns sets keys of the section, as the field
@@ -445,9 +447,9 @@ func Tree(cfg any) (map[string]any, error) {
 //
 // A callback judges each leaf by its Field, so with one TreeFunc checks
 // declarations as [RedactedTreeChecked] does: a reached type with a tag key
-// that misspells one config reads (sensitve:"true") returns ErrSchema, since
+// that misspells one config reads (sensitve:"true") returns [config.ErrSchema], since
 // its Field would not say what the tag meant.
-func TreeFunc(cfg any, leaf func(key string, f Field, v any) any) (map[string]any, error) {
+func TreeFunc(cfg any, leaf func(key string, f config.Field, v any) any) (map[string]any, error) {
 	w := &valueTree{visiting: map[schema.Visit]bool{}, raw: true, structural: leaf == nil, leaf: leaf}
 	treeFunc, err := w.tree(cfg)
 	return treeFunc, err

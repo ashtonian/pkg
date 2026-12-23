@@ -1,4 +1,4 @@
-package config
+package config_test
 
 import (
 	"context"
@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
@@ -46,9 +48,9 @@ func fakeStore(values map[string]string, calls map[string]int) func(context.Cont
 func TestSecretsFrom(t *testing.T) {
 	calls := map[string]int{}
 	store := fakeStore(map[string]string{"db/password": "SECRET_DB", "app/workers": "8", "app/ttl": "90s"}, calls)
-	cfg, err := Load[secretsCfg](t.Context(),
-		WithDefaults(map[string]any{"db.password": "from-a-file"}),
-		WithSecretPopulator(SecretsFrom(store)))
+	cfg, err := config.Load[secretsCfg](t.Context(),
+		config.WithDefaults(map[string]any{"db.password": "from-a-file"}),
+		config.WithSecretPopulator(config.SecretsFrom(store)))
 	require.NoError(t, err)
 	assert.Equal(t, "SECRET_DB", cfg.DB.Password, "the secret replaces what the sources set")
 	assert.Equal(t, "SECRET_DB", cfg.DB.Replica)
@@ -58,31 +60,31 @@ func TestSecretsFrom(t *testing.T) {
 	assert.Zero(t, calls["opt/key"])
 	assert.Equal(t, 1, calls["db/password"], "a ref on two fields is fetched once")
 
-	m := RedactedMap(cfg)
+	m := inspect.RedactedMap(cfg)
 	assert.Equal(t, redact.Placeholder, m["db.password"], "a secret-tagged field is sensitive")
 	assert.Equal(t, redact.Placeholder, m["workers"])
 }
 
 func TestSecretsFrom_Failures(t *testing.T) {
 	missing := errors.New("access denied")
-	_, err := Load[secretsCfg](t.Context(), WithSecretPopulator(SecretsFrom(func(context.Context, string) (string, error) {
+	_, err := config.Load[secretsCfg](t.Context(), config.WithSecretPopulator(config.SecretsFrom(func(context.Context, string) (string, error) {
 		return "", missing
 	})))
-	require.ErrorIs(t, err, ErrSecretProvider)
+	require.ErrorIs(t, err, config.ErrSecretProvider)
 	require.ErrorIs(t, err, missing)
 	assert.Contains(t, err.Error(), `resolving secret "db/password" for db.password`)
 
-	_, err = Load[secretsCfg](t.Context(), WithSecretPopulator(SecretsFrom(fakeStore(
+	_, err = config.Load[secretsCfg](t.Context(), config.WithSecretPopulator(config.SecretsFrom(fakeStore(
 		map[string]string{"db/password": "p", "app/workers": "SECRET_NOT_A_NUMBER", "app/ttl": "1s"}, map[string]int{}))))
-	require.ErrorIs(t, err, ErrSecretProvider)
+	require.ErrorIs(t, err, config.ErrSecretProvider)
 	assert.NotContains(t, err.Error(), "SECRET_NOT_A_NUMBER")
 	assert.Contains(t, err.Error(), "the secret does not decode into int")
 
 	type listed struct {
 		Items []secretsDB `koanf:"items"`
 	}
-	_, err = Load[listed](t.Context(), WithSecretPopulator(SecretsFrom(fakeStore(nil, map[string]int{}))))
-	require.ErrorIs(t, err, ErrSecretProvider)
+	_, err = config.Load[listed](t.Context(), config.WithSecretPopulator(config.SecretsFrom(fakeStore(nil, map[string]int{}))))
+	require.ErrorIs(t, err, config.ErrSecretProvider)
 	assert.Contains(t, err.Error(), `items[*].password has secret:"db/password" inside a map or list`)
 }
 
@@ -94,7 +96,7 @@ func TestSecretsFrom_UsesTheLoadContext(t *testing.T) {
 		Token string `koanf:"token" secret:"t"`
 	}
 	ctx := context.WithValue(t.Context(), key{}, "load")
-	_, err := Load[cfg](ctx, WithSecretPopulator(SecretsFrom(func(ctx context.Context, _ string) (string, error) {
+	_, err := config.Load[cfg](ctx, config.WithSecretPopulator(config.SecretsFrom(func(ctx context.Context, _ string) (string, error) {
 		seen = ctx.Value(key{})
 		return "x", nil
 	})))
@@ -121,15 +123,15 @@ func TestSecretsFrom_MembersAndOptional(t *testing.T) {
 		case "prod/db":
 			return `{"username": "app", "password": "SECRET_PW", "port": 5432}`, nil
 		case "prod/api":
-			err := fmt.Errorf("%w: %s", ErrSecretNotFound, ref)
+			err := fmt.Errorf("%w: %s", config.ErrSecretNotFound, ref)
 			return "", err
 		}
 		err := errors.New("unexpected ref " + ref)
 		return "", err
 	}
-	got, err := Load[cfg](t.Context(),
-		WithDefaults(map[string]any{"region": "us-east-1", "api_key": "dev-key", "plain": "p"}),
-		WithSecretPopulator(SecretsFrom(fetch)))
+	got, err := config.Load[cfg](t.Context(),
+		config.WithDefaults(map[string]any{"region": "us-east-1", "api_key": "dev-key", "plain": "p"}),
+		config.WithSecretPopulator(config.SecretsFrom(fetch)))
 	require.NoError(t, err)
 	assert.Equal(t, "app", got.User)
 	assert.Equal(t, "SECRET_PW", got.Password)
@@ -138,22 +140,22 @@ func TestSecretsFrom_MembersAndOptional(t *testing.T) {
 	assert.Equal(t, "dev-key", got.APIKey, "an optional secret the store lacks keeps the source value")
 	assert.Equal(t, "p", got.Plain)
 	assert.Equal(t, 1, calls["prod/db"])
-	assert.Equal(t, "p", RedactedMap(got)["plain"], `secret:"-" is not a secret`)
+	assert.Equal(t, "p", inspect.RedactedMap(got)["plain"], `secret:"-" is not a secret`)
 
 	type required struct {
 		Key string `koanf:"key" secret:"prod/api"`
 	}
-	_, err = Load[required](t.Context(), WithSecretPopulator(SecretsFrom(fetch)))
-	require.ErrorIs(t, err, ErrSecretProvider)
-	require.ErrorIs(t, err, ErrSecretNotFound)
+	_, err = config.Load[required](t.Context(), config.WithSecretPopulator(config.SecretsFrom(fetch)))
+	require.ErrorIs(t, err, config.ErrSecretProvider)
+	require.ErrorIs(t, err, config.ErrSecretNotFound)
 
 	type notJSON struct {
 		Key string `koanf:"key" secret:"plain#field"`
 	}
-	_, err = Load[notJSON](t.Context(), WithSecretPopulator(SecretsFrom(func(context.Context, string) (string, error) {
+	_, err = config.Load[notJSON](t.Context(), config.WithSecretPopulator(config.SecretsFrom(func(context.Context, string) (string, error) {
 		return "SECRET_RAW", nil
 	})))
-	require.ErrorIs(t, err, ErrSecretProvider)
+	require.ErrorIs(t, err, config.ErrSecretProvider)
 	assert.Contains(t, err.Error(), "not a JSON object")
 	assert.NotContains(t, err.Error(), "SECRET_RAW")
 }

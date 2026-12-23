@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"cmp"
@@ -14,28 +14,30 @@ import (
 	"github.com/ashtonian/pkg/config/internal/diff"
 	"github.com/ashtonian/pkg/config/internal/redact"
 	"github.com/ashtonian/pkg/config/internal/schema"
+
+	"github.com/ashtonian/pkg/config"
 )
 
 // explainRow is one key of an explanation.
 type explainRow struct {
-	Key        string   `json:"key"`
-	Value      string   `json:"value"`
-	Input      Source   `json:"input"`
-	Transforms []Source `json:"transforms,omitempty"`
-	Exact      bool     `json:"exact"`
+	Key        string          `json:"key"`
+	Value      string          `json:"value"`
+	Input      config.Source   `json:"input"`
+	Transforms []config.Source `json:"transforms,omitempty"`
+	Exact      bool            `json:"exact"`
 }
 
-// PrintExplain writes where each value of a snapshot's config came from: the
-// key, the value as [PrintRedacted] shows it — sensitive values redacted —
-// the input source the merge kept, and the stages that changed it after
-// decoding. A snapshot recorded by [LoadSnapshot] or a reloader
-// [WithProvenance] has provenance; any other is an error.
+// PrintExplain writes where each value of cfg came from: the key, the value as
+// [PrintRedacted] shows it — sensitive values redacted — the input source the
+// merge kept, and the stages that changed it after decoding. provenance is the
+// Provenance of the snapshot that holds cfg, which [config.LoadSnapshot] and a
+// reloader with [config.WithProvenance] record; nil is an error.
 //
 // [WithFormat] selects FormatTable (the default) or FormatJSON (an array of
 // rows); keys come in declaration order, or by name with [WithSortByName].
 // It returns the first write error, or an error for any other format.
-func PrintExplain[T any](s Snapshot[T], opts ...PrintOption) error {
-	if s.Provenance == nil {
+func PrintExplain[T any](cfg *T, provenance map[string]config.Origin, opts ...PrintOption) error {
+	if provenance == nil {
 		err := errors.New("config: the snapshot has no provenance; load it with LoadSnapshot or a reloader WithProvenance")
 		return err
 	}
@@ -55,17 +57,17 @@ func PrintExplain[T any](s Snapshot[T], opts ...PrintOption) error {
 		return err
 	}
 	values := map[string]string{}
-	entries, err := collectEntriesChecked(s.Config)
+	entries, err := collectEntriesChecked(cfg)
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
 		values[e.name] = e.value
 	}
-	seen := make(map[string]bool, len(s.Provenance))
-	err = diff.CompareEvery(root, diff.RootValue(s.Config), func(d *diff.Delta) {
+	seen := make(map[string]bool, len(provenance))
+	err = diff.CompareEvery(root, diff.RootValue(cfg), func(d *diff.Delta) {
 		key := d.Path.String()
-		o, ok := s.Provenance[key]
+		o, ok := provenance[key]
 		if !ok {
 			return
 		}
@@ -81,9 +83,9 @@ func PrintExplain[T any](s Snapshot[T], opts ...PrintOption) error {
 	}
 	// A value no walk reaches — beneath a container compared whole — keeps
 	// its provenance row, with no value shown.
-	for _, key := range slices.Sorted(maps.Keys(s.Provenance)) {
+	for _, key := range slices.Sorted(maps.Keys(provenance)) {
 		if !seen[key] {
-			o := s.Provenance[key]
+			o := provenance[key]
 			rows = append(rows, explainRow{Key: key, Value: redact.Placeholder, Input: o.Input, Transforms: o.Transforms, Exact: o.Exact})
 		}
 	}

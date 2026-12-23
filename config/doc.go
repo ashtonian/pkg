@@ -41,8 +41,8 @@
 // followed, and a struct that decodes itself is one key. Every output names a
 // value in one grammar — db.host, items[0].port, named["primary"].port, and
 // items[*].port for any element — and [FieldFor] maps a key back to its
-// declared field. Defaults, environment names, redacted printing,
-// [PrintUsage] and the kongprovider flag bridge all use it. The other tags:
+// declared field. Defaults, environment names, printing, the
+// usage table and the kongprovider flag bridge all use it. The other tags:
 //
 //   - default:"..." — the lowest-precedence value; key=value entries for a map
 //   - sep:";" — the separator that splits a list's strings, or "none"
@@ -238,29 +238,14 @@
 // [Diff] lists every key whose value differs between two configs, comparing
 // decoded values, with sensitive values redacted.
 //
-// [PrintRedacted], [RedactedMapChecked], [RedactedTreeChecked] and [PrintEnv] show a config
-// with every sensitive value redacted: tagged sensitive:"true", beneath such a
-// field, text-capable and named like a credential (unless tagged
-// sensitive:"false"), or under such a map key. Numeric counters, booleans and
-// durations keep ordinary diagnostics. The checked map/tree helpers return an error on an invalid
-// structural schema or a misspelt tag key and never return partial results.
-// They inspect live values without decoding default or example tags. [PrintUsage] lists every key an operator can set with its
-// environment variable, type, default, reload class and description; a default that is, or
-// could hold, a sensitive value is withheld ([Field.PrintableDefault]), as is
-// such an example tag's ([Field.PrintableExample]). [PrintTemplate] writes the
-// config file a struct describes: every key with its default, which loads back
-// as the defaults, and a key with none commented out, showing its example.
 // [LoadSnapshot], or a reloader [WithProvenance], records where each value
-// came from — the default, file, environment variable, provider or flag the
-// merge kept, and the stages that changed it after decoding — and
-// [PrintExplain] prints it, values redacted. [Snapshot.Shadowed] lists what
-// the merge did not keep: every input a higher-precedence source outranks;
-// [WithShadowedInputs] judges them at every load. [JSONSchema] describes the config
-// file for editors and linters — advisory, Load being the authority.
-// [Usage] exposes the same safe catalog as values for custom documentation;
-// [PrintUsage] also supports [FormatMarkdown]. [Tree] exports raw resolved
-// values, including secrets, and [TreeFunc] lets callers apply a leaf policy
-// with the declared Field metadata. Both return detached trees. Text-marshal
-// errors propagate; opaque values with no scalar representation fail, and
-// cycles use [CYCLE] rather than promising a round trip.
+// came from: the default, file, environment variable, provider or flag the
+// merge kept, and the stages that changed it after decoding.
+// [Snapshot.Shadowed] lists what the merge did not keep: every input a
+// higher-precedence source outranks; [WithShadowedInputs] judges them at every
+// load.
+//
+// Package [github.com/ashtonian/pkg/config/inspect] prints and documents a
+// config: its values and where they came from with secrets redacted, a type's
+// settings as a table, an environment or file template, or a JSON Schema.
 package config

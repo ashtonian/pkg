@@ -1,4 +1,4 @@
-package config
+package config_test
 
 import (
 	"bytes"
@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
@@ -31,7 +33,7 @@ type formatDB struct {
 
 func loadFormat(t *testing.T, environ ...string) (*formatCfg, error) {
 	t.Helper()
-	cfg, err := Load[formatCfg](t.Context(), WithEnvPrefix("APP"), WithEnviron(func() []string { return environ }), WithSkipValidation())
+	cfg, err := config.Load[formatCfg](t.Context(), config.WithEnvPrefix("APP"), config.WithEnviron(func() []string { return environ }), config.WithSkipValidation())
 	return cfg, err
 }
 
@@ -56,7 +58,7 @@ func TestFormatJSON_Files(t *testing.T) {
 	configtest.WriteFile(t, structured, "routes:\n  - path: /a\n")
 	configtest.WriteFile(t, text, "routes: '[{\"path\":\"/a\"}]'\n")
 	for _, file := range []string{structured, text} {
-		got, err := Load[formatCfg](t.Context(), WithFile(file), WithSkipValidation())
+		got, err := config.Load[formatCfg](t.Context(), config.WithFile(file), config.WithSkipValidation())
 		require.NoError(t, err)
 		assert.Equal(t, []route{{Path: "/a", Timeout: "5s"}}, got.Routes, file)
 	}
@@ -66,16 +68,16 @@ func TestFormatJSON_Files(t *testing.T) {
 // the load with its key and a suggestion.
 func TestFormatJSON_StrictKeys(t *testing.T) {
 	_, err := loadFormat(t, `APP_ROUTES=[{"pth":"/a"}]`)
-	var unknown *UnknownKeysError
+	var unknown *config.UnknownKeysError
 	require.ErrorAs(t, err, &unknown)
-	assert.Equal(t, []UnknownKey{{Key: "routes[0].pth", Suggestion: "routes[0].path"}}, unknown.Keys)
+	assert.Equal(t, []config.UnknownKey{{Key: "routes[0].pth", Suggestion: "routes[0].path"}}, unknown.Keys)
 }
 
 // Text that is not JSON fails with ErrValidation naming the key and the
 // line, never quoting the text.
 func TestFormatJSON_Malformed(t *testing.T) {
 	_, err := loadFormat(t, "APP_ROUTES=[\n{\"path\": hunter2}]")
-	require.ErrorIs(t, err, ErrValidation)
+	require.ErrorIs(t, err, config.ErrValidation)
 	assert.Contains(t, err.Error(), "routes (line 2)")
 	assert.NotContains(t, err.Error(), "hunter2")
 }
@@ -84,7 +86,7 @@ func TestFormatJSON_Malformed(t *testing.T) {
 // be set; JSON null is an explicit null.
 func TestFormatJSON_SectionAndNull(t *testing.T) {
 	_, err := loadFormat(t, `APP_DB={"host":"a"}`, `APP_DB_PORT=1`)
-	require.ErrorIs(t, err, ErrValidation)
+	require.ErrorIs(t, err, config.ErrValidation)
 	assert.Contains(t, err.Error(), "APP_DB and APP_DB_PORT set both a value and keys beneath it")
 
 	got, err := loadFormat(t, `APP_ROUTES=null`)
@@ -95,18 +97,18 @@ func TestFormatJSON_SectionAndNull(t *testing.T) {
 // Provenance names the variable that set each element; Diff compares
 // element by element.
 func TestFormatJSON_ProvenanceAndDiff(t *testing.T) {
-	snap, err := LoadSnapshot[formatCfg](t.Context(), WithEnvPrefix("APP"), WithSkipValidation(),
-		WithEnviron(func() []string {
+	snap, err := config.LoadSnapshot[formatCfg](t.Context(), config.WithEnvPrefix("APP"), config.WithSkipValidation(),
+		config.WithEnviron(func() []string {
 			values := []string{`APP_ROUTES=[{"path":"/a"}]`}
 			return values
 		}))
 	require.NoError(t, err)
-	assert.Equal(t, Source{Kind: SourceEnv, Name: "APP_ROUTES", Prefix: "APP"}, snap.Provenance["routes[0].path"].Input)
-	assert.Equal(t, SourceTag, snap.Provenance["routes[0].timeout"].Input.Kind)
+	assert.Equal(t, config.Source{Kind: config.SourceEnv, Name: "APP_ROUTES", Prefix: "APP"}, snap.Provenance["routes[0].path"].Input)
+	assert.Equal(t, config.SourceTag, snap.Provenance["routes[0].timeout"].Input.Kind)
 
 	next := *snap.Config
 	next.Routes = []route{{Path: "/b", Timeout: "5s"}}
-	changes, err := Diff(snap.Config, &next)
+	changes, err := config.Diff(snap.Config, &next)
 	require.NoError(t, err)
 	require.Len(t, changes, 1)
 	assert.Equal(t, "routes[0].path", changes[0].Key)
@@ -116,16 +118,16 @@ func TestFormatJSON_ProvenanceAndDiff(t *testing.T) {
 // takes JSON, and PrintEnv writes it.
 func TestFormatJSON_Outputs(t *testing.T) {
 	var usage bytes.Buffer
-	require.NoError(t, PrintUsage[formatCfg]("APP", WithWriter(&usage)))
+	require.NoError(t, inspect.PrintUsage[formatCfg]("APP", inspect.WithWriter(&usage)))
 	assert.Contains(t, usage.String(), "APP_ROUTES (JSON)")
 	assert.Contains(t, usage.String(), "APP_DB, DATABASE (JSON)")
 
 	var tmpl bytes.Buffer
-	require.NoError(t, PrintTemplate[formatCfg]("APP", WithWriter(&tmpl)))
+	require.NoError(t, inspect.PrintTemplate[formatCfg]("APP", inspect.WithWriter(&tmpl)))
 	assert.Contains(t, tmpl.String(), "env APP_ROUTES (JSON)")
 	assert.Contains(t, tmpl.String(), "env APP_DB, DATABASE (JSON)")
 
-	raw, err := JSONSchema[formatCfg]()
+	raw, err := inspect.JSONSchema[formatCfg]()
 	require.NoError(t, err)
 	var doc struct {
 		Properties map[string]struct {
@@ -139,7 +141,7 @@ func TestFormatJSON_Outputs(t *testing.T) {
 	cfg, err := loadFormat(t, `APP_ROUTES=[{"path":"/a"}]`)
 	require.NoError(t, err)
 	var env bytes.Buffer
-	require.NoError(t, PrintEnv(cfg, "APP", WithWriter(&env)))
+	require.NoError(t, inspect.PrintEnv(cfg, "APP", inspect.WithWriter(&env)))
 	assert.Contains(t, env.String(), `export APP_ROUTES='[{"path":"/a","timeout":"5s"}]'`)
 	assert.Contains(t, env.String(), `export APP_TAGS='["a,b","c"]'`)
 
@@ -148,14 +150,14 @@ func TestFormatJSON_Outputs(t *testing.T) {
 			Token string `koanf:"token"`
 		} `koanf:"routes" format:"json"`
 	}
-	sec, err := Load[secretRoutes](t.Context(), WithEnvPrefix("APP"), WithSkipValidation(),
-		WithEnviron(func() []string {
+	sec, err := config.Load[secretRoutes](t.Context(), config.WithEnvPrefix("APP"), config.WithSkipValidation(),
+		config.WithEnviron(func() []string {
 			values := []string{`APP_ROUTES=[{"token":"hunter2"}]`}
 			return values
 		}))
 	require.NoError(t, err)
 	env.Reset()
-	require.NoError(t, PrintEnv(sec, "APP", WithWriter(&env)))
+	require.NoError(t, inspect.PrintEnv(sec, "APP", inspect.WithWriter(&env)))
 	assert.Contains(t, env.String(), "# routes holds sensitive values and is not shown")
 	assert.NotContains(t, env.String(), "hunter2")
 }
@@ -185,12 +187,12 @@ func TestFormatJSON_Refused(t *testing.T) {
 		"has a default that does not decode":     loadErr[badDefault](t),
 		"is a section; give its fields defaults": loadErr[sectionDefault](t),
 	} {
-		require.ErrorIs(t, err, ErrSchema, want)
+		require.ErrorIs(t, err, config.ErrSchema, want)
 		assert.Contains(t, err.Error(), want)
 	}
 }
 
 func loadErr[T any](t *testing.T) error {
-	_, err := Load[T](t.Context())
+	_, err := config.Load[T](t.Context())
 	return err
 }

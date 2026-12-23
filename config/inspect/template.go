@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"fmt"
@@ -9,6 +9,8 @@ import (
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config"
 )
 
 // PrintTemplate writes a config file for T, built from its struct: the file an
@@ -19,7 +21,7 @@ import (
 // variables that set it under envPrefix and the [WithFallbackEnvPrefixes]
 // prefixes, in precedence order (none when there is no prefix). A key with no
 // default is commented out with its printable example, if any; a sensitive key
-// and a default [Field.PrintableDefault] withholds have no value. A map or
+// and a default [config.Field.PrintableDefault] withholds have no value. A map or
 // list with no default is commented out with one example entry built from its
 // element's defaults. A struct with no key to set is commented out whole,
 // since an empty one would load as null over its defaults.
@@ -27,9 +29,9 @@ import (
 // Loading the file gives the same config as loading no source at all, and
 // strict keys accept it. [WithFormat] selects FormatYAML (the default) or
 // FormatJSON, which has no comments and leaves the commented keys out;
-// [WithWriter] and WithFallbackEnvPrefixes apply. Tag and [Defaulter]
-// defaults are decoded as Load decodes them without [WithDecodeHook]: a
-// default only a custom hook can decode is an ErrValidation error.
+// [WithWriter] and WithFallbackEnvPrefixes apply. Tag and [config.Defaulter]
+// defaults are decoded as a load decodes them without [config.WithDecodeHook]: a
+// default only a custom hook can decode is an [config.ErrValidation] error.
 func PrintTemplate[T any](envPrefix string, opts ...PrintOption) error {
 	po := defaultPrintOptions()
 	for _, opt := range opts {
@@ -165,7 +167,7 @@ func (b *templateBuilder) leaf(f *schema.NodeField, c schema.Cursor, fv reflect.
 	if has && printable {
 		v, err := schema.DecodeTag(f.StructField.Type, f.StructField.Tag, ex)
 		if err != nil {
-			err = fmt.Errorf("decoding the example of %s: %w: %w", c.Path.OrRoot(), ErrSchema, err)
+			err = fmt.Errorf("decoding the example of %s: %w: %w", c.Path.OrRoot(), config.ErrSchema, err)
 			return nil, true, err
 		}
 		w := &valueTree{visiting: map[schema.Visit]bool{}}

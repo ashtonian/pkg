@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"bytes"
@@ -8,26 +8,18 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/redact"
 	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
-var inspectionDecodeCalls atomic.Int32
-
 // inspectionRuns counts TestInspectionDoesNotDecodeTags's runs in the process.
-var inspectionRuns atomic.Int32
-
-type inspectionText string
-
-func (v *inspectionText) UnmarshalText(in []byte) error {
-	inspectionDecodeCalls.Add(1)
-	*v = inspectionText(in)
-	return nil
-}
+var inspectionRuns atomic.Int32 //nolint:gochecknoglobals // it counts across -count's runs
 
 func TestInspectionDoesNotDecodeTags(t *testing.T) {
 	type cfg struct {
-		Value inspectionText `koanf:"value" example:"example"`
+		Value configtest.CountedText `koanf:"value" example:"example"`
 	}
 	// The cache keeps cfg's entry for the process, and an entry validates its
 	// tags once: only the test's first run in the process sees that decode.
@@ -36,7 +28,7 @@ func TestInspectionDoesNotDecodeTags(t *testing.T) {
 	if inspectionRunCount == 1 {
 		want = 1
 	}
-	before := inspectionDecodeCalls.Load()
+	before := configtest.CountedTextDecodes.Load()
 	for _, format := range []string{FormatTable, FormatJSON, FormatYAML} {
 		var out bytes.Buffer
 		err := PrintRedacted(cfg{Value: "live"}, WithWriter(&out), WithFormat(format))
@@ -56,11 +48,11 @@ func TestInspectionDoesNotDecodeTags(t *testing.T) {
 	if redactedTreeCheckedErr != nil {
 		t.Fatal(redactedTreeCheckedErr)
 	}
-	_, fieldsCheckedErr := FieldsChecked[cfg]()
+	_, fieldsCheckedErr := config.FieldsChecked[cfg]()
 	if fieldsCheckedErr != nil {
 		t.Fatal(fieldsCheckedErr)
 	}
-	got := inspectionDecodeCalls.Load() - before
+	got := configtest.CountedTextDecodes.Load() - before
 	if got != 0 {
 		t.Fatalf("inspection decoded tags %d times", got)
 	}
@@ -74,7 +66,7 @@ func TestInspectionDoesNotDecodeTags(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	got = inspectionDecodeCalls.Load() - before
+	got = configtest.CountedTextDecodes.Load() - before
 	if got != want {
 		t.Fatalf("load-time validation decoded the example %d times; want %d", got, want)
 	}
@@ -96,17 +88,17 @@ func TestInspectionReportsStructuralErrorsWithoutPartialOutput(t *testing.T) {
 		for _, format := range []string{FormatTable, FormatJSON, FormatYAML} {
 			var out bytes.Buffer
 			err := PrintRedacted(cfg, WithWriter(&out), WithFormat(format))
-			unexpected := !errors.Is(err, ErrSchema) || out.Len() != 0
+			unexpected := !errors.Is(err, config.ErrSchema) || out.Len() != 0
 			if unexpected {
 				t.Fatalf("format=%s err=%v output=%q", format, err, out.String())
 			}
 		}
 		got, err := RedactedMapChecked(cfg)
-		if !errors.Is(err, ErrSchema) || got != nil {
+		if !errors.Is(err, config.ErrSchema) || got != nil {
 			t.Fatalf("map=%v err=%v", got, err)
 		}
 		redactedTreeChecked, err := RedactedTreeChecked(cfg)
-		if !errors.Is(err, ErrSchema) || redactedTreeChecked != nil {
+		if !errors.Is(err, config.ErrSchema) || redactedTreeChecked != nil {
 			t.Fatalf("tree=%v err=%v", redactedTreeChecked, err)
 		}
 		unexpected := RedactedMap(cfg) != nil || RedactedTree(cfg) != nil
@@ -114,20 +106,20 @@ func TestInspectionReportsStructuralErrorsWithoutPartialOutput(t *testing.T) {
 			t.Fatal("legacy diagnostics returned partial values")
 		}
 	}
-	got, err := FieldsChecked[conflictingInspection]()
-	if !errors.Is(err, ErrSchema) || got != nil {
+	got, err := config.FieldsChecked[conflictingInspection]()
+	if !errors.Is(err, config.ErrSchema) || got != nil {
 		t.Fatalf("fields=%v err=%v", got, err)
 	}
-	got = Fields[conflictingInspection]()
+	got = config.Fields[conflictingInspection]()
 	if got != nil {
 		t.Fatal(got)
 	}
-	_, err = Load[conflictingInspection](t.Context())
-	if !errors.Is(err, ErrSchema) {
+	_, err = config.Load[conflictingInspection](t.Context())
+	if !errors.Is(err, config.ErrSchema) {
 		t.Fatal(err)
 	}
-	_, err = FieldsChecked[int]()
-	if !errors.Is(err, ErrSchema) {
+	_, err = config.FieldsChecked[int]()
+	if !errors.Is(err, config.ErrSchema) {
 		t.Fatal(err)
 	}
 }
@@ -147,8 +139,8 @@ func TestInspectionKeepsConservativeRedactionWithoutTagValidation(t *testing.T) 
 			t.Fatal(out.String())
 		}
 	}
-	_, err := Load[cfg](t.Context())
-	if !errors.Is(err, ErrSchema) {
+	_, err := config.Load[cfg](t.Context())
+	if !errors.Is(err, config.ErrSchema) {
 		t.Fatal(err)
 	}
 }

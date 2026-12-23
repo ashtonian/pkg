@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"cmp"
@@ -67,12 +67,12 @@ func WithWriter(w io.Writer) PrintOption {
 	return printOption
 }
 
-// WithFallbackEnvPrefixes names the prefixes a [WithEnvPrefixes] load reads
+// WithFallbackEnvPrefixes names the prefixes a [config.WithEnvPrefixes] load reads
 // beneath the one [PrintUsage], [PrintTemplate] and [PrintEnv] are given, in
 // precedence order, so their output follows that load: a load with
 // WithEnvPrefixes("APP_WORKER", "APP") is described by
 //
-//	config.PrintUsage[Config]("APP_WORKER", config.WithFallbackEnvPrefixes("APP"))
+//	inspect.PrintUsage[Config]("APP_WORKER", inspect.WithFallbackEnvPrefixes("APP"))
 //
 // Every variable is listed in the order the load reads them. Where one
 // variable is written for a key, as PrintEnv and FormatEnv write one, it is
@@ -98,9 +98,9 @@ func (o printOptions) envPrefixes(envPrefix string) []string {
 // cell. Columns are added in the order of the calls. JSON and FormatEnv are
 // unaffected: [Usage] gives each entry to a program that extends them.
 //
-//	flags := func(e config.UsageEntry) string { return flagOf[e.Key] }
-//	config.PrintUsage[AppConfig]("APP", config.WithFormat(config.FormatMarkdown),
-//		config.WithUsageColumn("Flag", flags))
+//	flags := func(e inspect.UsageEntry) string { return flagOf[e.Key] }
+//	inspect.PrintUsage[AppConfig]("APP", inspect.WithFormat(inspect.FormatMarkdown),
+//		inspect.WithUsageColumn("Flag", flags))
 func WithUsageColumn(title string, value func(UsageEntry) string) PrintOption {
 	printOption := func(o *printOptions) {
 		o.usageColumns = append(slices.Clone(o.usageColumns), usageColumn{title, value})
@@ -157,7 +157,7 @@ type printEntry struct {
 // (an object of key → value text) or FormatYAML (the config nested as it is
 // written in a file, values typed as they decode, keys in declaration
 // order); [PrintEnv] writes it as environment variables. It returns the first
-// write error, an ErrSchema error for a structural problem or a misspelt tag
+// write error, an [config.ErrSchema] error for a structural problem or a misspelt tag
 // key, or an error for an unknown format. Schema errors produce no output. It
 // never decodes default/example tags.
 func PrintRedacted(cfg any, opts ...PrintOption) error {
@@ -213,7 +213,7 @@ func RedactedMap(cfg any) map[string]string {
 	return result
 }
 
-// RedactedMapChecked returns [RedactedMap]'s values, or nil and ErrSchema
+// RedactedMapChecked returns [RedactedMap]'s values, or nil and [config.ErrSchema]
 // when a reached type has invalid or ambiguous keys or a misspelt tag key —
 // a misspelt sensitive tag would print the value it means to hide. No partial
 // map is returned. Like PrintRedacted, it does not decode default or example
@@ -231,7 +231,7 @@ func RedactedMapChecked(cfg any) (map[string]string, error) {
 }
 
 // collectEntriesChecked flattens cfg into print entries using the same key rules as
-// [Fields]. Slices and maps are expanded element by element, including
+// [config.Fields]. Slices and maps are expanded element by element, including
 // dynamic values held in interfaces, so a sensitive-looking map key is judged
 // like a sensitive-looking field name.
 func collectEntriesChecked(cfg any) ([]printEntry, error) {

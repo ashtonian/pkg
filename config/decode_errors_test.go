@@ -11,6 +11,8 @@ import (
 	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // echoText fails to decode, quoting its input the way time.Parse and many
@@ -133,7 +135,7 @@ func TestLoad_DecodeErrorKeysAndWithholding(t *testing.T) {
 		return data, nil
 	}
 	load := func(yamlText string) error {
-		_, err := Load[cfg](t.Context(), WithBaseProvider(rawBytes(yamlText), yaml.Parser()), WithDecodeHook(quoting), WithSkipValidation())
+		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes(yamlText), yaml.Parser()), WithDecodeHook(quoting), WithSkipValidation())
 		return err
 	}
 	err := load("byname:\n  a.b:\n    port: abc\n")
@@ -194,7 +196,7 @@ func TestLoad_DecodeErrorWithholdsANestedDecode(t *testing.T) {
 		Block nestedDecode `koanf:"block"`
 	}
 	_, err := Load[cfg](t.Context(),
-		WithBaseProvider(rawBytes("block:\n  rows:\n    - token: "+leaked+"\n"), yaml.Parser()), WithSkipValidation())
+		WithBaseProvider(configtest.RawBytes("block:\n  rows:\n    - token: "+leaked+"\n"), yaml.Parser()), WithSkipValidation())
 	require.ErrorIs(t, err, ErrValidation)
 	assert.NotContains(t, err.Error(), leaked)
 	assert.Contains(t, err.Error(), "'block'")
@@ -244,7 +246,7 @@ func TestLoad_DecodeErrorWithholdsSelfDecodingStructs(t *testing.T) {
 		type cfg struct {
 			Block remainDecode `koanf:"block"`
 		}
-		_, err := Load[cfg](t.Context(), WithBaseProvider(rawBytes("block:\n  token: "+leaked+"\n"), yaml.Parser()), WithSkipValidation())
+		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("block:\n  token: "+leaked+"\n"), yaml.Parser()), WithSkipValidation())
 		require.ErrorIs(t, err, ErrValidation)
 		assert.NotContains(t, err.Error(), leaked)
 		assert.Contains(t, err.Error(), "may hold a sensitive value")

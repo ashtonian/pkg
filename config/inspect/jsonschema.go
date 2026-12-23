@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"encoding"
@@ -17,6 +17,8 @@ import (
 	"github.com/ashtonian/pkg/config/internal/keypath"
 	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
+
+	"github.com/ashtonian/pkg/config"
 )
 
 // JSONSchemaDraft is the dialect JSONSchema writes.
@@ -25,13 +27,13 @@ const JSONSchemaDraft = "https://json-schema.org/draft/2020-12/schema"
 // JSONSchema returns a JSON Schema (Draft 2020-12) for a config file of T,
 // for editors and linters: the keys and their types, descriptions from
 // `desc` tags, defaults diagnostics may print, and the `validate` rules JSON
-// Schema can state. It is advisory: Load is the one authority, and the
+// Schema can state. It is advisory: [config.Load] is the one authority, and the
 // schema neither knows what other sources supply nor every rule.
 //
 //   - It describes one file. A `validate:"required"` key is not required in
 //     it — a default, another file or the environment may supply it — and is
 //     listed in the key's x-config-validation instead.
-//   - Keys are spelled as the fields' koanf keys; Load also accepts them in
+//   - Keys are spelled as the fields' koanf keys; a load also accepts them in
 //     any letter case, and a value of another scalar type it can decode
 //     weakly ("8080" for a number), neither of which the schema allows.
 //   - Translated rules: min, max, len, gt, gte, lt, lte and eq on numbers,
@@ -59,14 +61,14 @@ const JSONSchemaDraft = "https://json-schema.org/draft/2020-12/schema"
 //     its own, numbered as another type of the same name would be. A
 //     reference to a map or list carries its type, so a key's own rules
 //     still bound it.
-//   - With envPrefixes, as [WithEnvPrefixes] takes them, a key a variable
+//   - With envPrefixes, as [config.WithEnvPrefixes] takes them, a key a variable
 //     sets lists in x-config-env every variable that sets it, in precedence
 //     order: under each prefix, then the names its env tag lists. A map's
 //     entries are named with a <KEY> placeholder. A $defs entry, shared by
 //     the paths that reach it, names none.
 //
 // The output is deterministic: properties sort by key. T that is not a
-// struct, or whose keys cannot be told apart, is an ErrSchema error.
+// struct, or whose keys cannot be told apart, is an [config.ErrSchema] error.
 func JSONSchema[T any](envPrefixes ...string) (json.RawMessage, error) {
 	t := reflect.TypeFor[T]()
 	root, err := schema.Root(t)
@@ -90,7 +92,7 @@ func JSONSchema[T any](envPrefixes ...string) (json.RawMessage, error) {
 	}
 	b, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		err = fmt.Errorf("%w: %w", ErrSchema, err)
+		err = fmt.Errorf("%w: %w", config.ErrSchema, err)
 		return nil, err
 	}
 	return b, nil
@@ -281,6 +283,7 @@ func nullable(t reflect.Type) bool {
 	return false
 }
 
+//nolint:gochecknoglobals // immutable
 var (
 	textUnmarshalerType = reflect.TypeFor[encoding.TextUnmarshaler]()
 	decoderType         = reflect.TypeFor[mapstructure.Unmarshaler]()

@@ -119,7 +119,7 @@ A load fills a fresh value with the default tags, then calls `SetDefaults` on ev
 - **Collections.** A map's or list's element type that is a `Defaulter` runs for every entry a source creates. The entry holds what the source wrote, then, for the fields it left out, what the element's `SetDefaults` sets, then the element's tags: a file's `routes: {a: {timeout: 1s}}` keeps its timeout and takes the rest from `Route`. A map or list `SetDefaults` itself sets merges like a source's: map entries one by one, a list whole, its elements taking their element defaults. A map keyed by a predeclared integer type, and a map keyed by `string` that drops an entry the field's `default` tag sets (`Labels` tagged `default:"a=1,b=2"` set to `{c: 3}`), replace the tag's map whole, as a typed map from `WithDefaults` does, and a higher source merges into them the same way: a file's `labels: {d: 4}` then loads `{c: 3, d: 4}`. A map keyed by a named integer type, and one keyed by a named string type that drops such an entry, replace the tag's map too, and a higher source replaces them whole, as it replaces such a map from `WithDefaults`.
 - **Embedding.** An embedded struct's `SetDefaults` is promoted as Go promotes methods: it runs as the enclosing struct's, unless the enclosing struct declares its own, which then calls the embedded one when it should run. Two embedded `Defaulter`s whose methods collide promote neither and fail with `ErrSchema`, as does a `SetDefaults` with a value receiver, which could change nothing.
 - **Values with unexported state.** A `netip.Prefix`, `[]netip.Addr` or `map[string]netip.Prefix` that `SetDefaults` sets loads as set, like a typed value from any source ([above](#any-koanf-provider)).
-- **Determinism.** `SetDefaults` must be deterministic and do no I/O: it runs at every load and reload, and for `Usage`, `JSONSchema`, `PrintTemplate`, `CheckKey` and `DecodeKey`, which all show and use these defaults. A sensitive field's default stays withheld from every one of them.
+- **Determinism.** `SetDefaults` must be deterministic and do no I/O: it runs at every load and reload, and for `inspect.Usage`, `inspect.JSONSchema`, `inspect.PrintTemplate`, `CheckKey` and `DecodeKey`, which all show and use these defaults. A sensitive field's default stays withheld from every one of them.
 
 Caller `WithDefaults` still supplies runtime profiles — values the program knows only when it starts — above the code defaults.
 
@@ -503,7 +503,7 @@ APP_ROUTES='[{"path":"/api","timeout":"10s"},{"path":"/health"}]'
 
 The JSON is parsed before decoding, so each element's keys are checked as strict keys, take aliases, and get the element struct's defaults; `Diff` and provenance see every element. Text that is not JSON fails with `ErrValidation`, naming the key and line but not the text. A section's variable and one for a key inside it cannot both be set. The same tag lets a file give the value as a JSON string, and a `default` hold it as JSON.
 
-A variable that two keys could read — `db.port` and `db_port`, a field and a map entry, or a tagged name that is another key's own variable — fails the load naming every reading, instead of guessing. A variable under the prefix that names no key is ignored and logged at debug level — other programs may share the prefix — unless a `WithUnknownKeys` handler is set, which sees it with the variable it most likely misspells. `WithEnviron(fn)` replaces `os.Environ`, which keeps tests independent of the machine. `PrintUsage` lists every variable a config reads.
+A variable that two keys could read — `db.port` and `db_port`, a field and a map entry, or a tagged name that is another key's own variable — fails the load naming every reading, instead of guessing. A variable under the prefix that names no key is ignored and logged at debug level — other programs may share the prefix — unless a `WithUnknownKeys` handler is set, which sees it with the variable it most likely misspells. `WithEnviron(fn)` replaces `os.Environ`, which keeps tests independent of the machine. `inspect.PrintUsage` lists every variable a config reads.
 
 ### Layered prefixes
 
@@ -546,7 +546,7 @@ cfg, err := config.Load[WorkerConfig](ctx,
 - **Shared files.** The same services sharing a file claim each other's keys with `WithKeysOf[APIConfig]()` ([a file shared with another program](schema.md#a-file-shared-with-another-program)).
 
 - **Provenance** names the variable and, in `Source.Prefix`, the prefix it was read under; an `env` tag's name has none.
-- **Diagnostics.** `Field.EnvVars`, `Usage` and `JSONSchema` take the prefix list; `PrintUsage`, `PrintTemplate` and `PrintEnv` take its first prefix and `WithFallbackEnvPrefixes` the rest. Each names every variable in precedence order; `PrintEnv` and the `FormatEnv` template write the first prefix's.
+- **Diagnostics.** `Field.EnvVars`, `inspect.Usage` and `inspect.JSONSchema` take the prefix list; `inspect.PrintUsage`, `inspect.PrintTemplate` and `inspect.PrintEnv` take its first prefix and `inspect.WithFallbackEnvPrefixes` the rest. Each names every variable in precedence order; `inspect.PrintEnv` and the `inspect.FormatEnv` template write the first prefix's.
 - **Reloading** reads every prefix again on each reload.
 
 ### Variables read by the application

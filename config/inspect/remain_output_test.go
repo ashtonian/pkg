@@ -1,4 +1,4 @@
-package config
+package inspect
 
 import (
 	"bytes"
@@ -7,15 +7,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
-func remainOutputCfg() remainDiffCfg {
-	cfg := remainDiffCfg{
-		Plugins: remainPlugins{Host: "h", Extra: map[string]any{"foo": 1, "a.b": 2, "api_token": "t0ken", "endpoint": "postgres://u:hunter2pw@db/x"}},
-		Vault:   &remainSecrets{Addr: "a", Paths: map[string]string{"prod_db": "s3cret"}},
-		Typed:   remainTyped{Items: map[string]remainItem{"x": {Port: 2}}},
-		Locked:  remainLabels{Team: "t", Values: map[string]string{"k": "v4lue"}},
+func remainOutputCfg() configtest.RemainConfig {
+	cfg := configtest.RemainConfig{
+		Plugins: configtest.RemainPlugins{Host: "h", Extra: map[string]any{"foo": 1, "a.b": 2, "api_token": "t0ken", "endpoint": "postgres://u:hunter2pw@db/x"}},
+		Vault:   &configtest.RemainSecrets{Addr: "a", Paths: map[string]string{"prod_db": "s3cret"}},
+		Typed:   configtest.RemainTyped{Items: map[string]configtest.RemainItem{"x": {Port: 2}}},
+		Locked:  configtest.RemainLabels{Team: "t", Values: map[string]string{"k": "v4lue"}},
 	}
 	return cfg
 }
@@ -31,7 +33,7 @@ func TestTree_ShowsTheKeysARemainFieldCollects(t *testing.T) {
 	assert.Equal(t, map[string]any{"name": "", "x": map[string]any{"port": int64(2)}}, tree["typed"])
 	assert.Equal(t, map[string]any{"team": "t", "k": "v4lue"}, tree["locked"])
 
-	back, err := Decode[remainDiffCfg](t.Context(), tree)
+	back, err := config.Decode[configtest.RemainConfig](t.Context(), tree)
 	require.NoError(t, err)
 	assert.Equal(t, cfg.Vault, back.Vault)
 	assert.Equal(t, cfg.Typed, back.Typed)
@@ -42,8 +44,8 @@ func TestTree_ShowsTheKeysARemainFieldCollects(t *testing.T) {
 // field as its Field, and a sensitive remain field once, whole, at
 // section[*], as a sensitive map.
 func TestTreeFunc_GivesAPolicyTheKeysARemainFieldCollects(t *testing.T) {
-	seen := map[string]Field{}
-	tree, err := TreeFunc(remainOutputCfg(), func(key string, f Field, v any) any {
+	seen := map[string]config.Field{}
+	tree, err := TreeFunc(remainOutputCfg(), func(key string, f config.Field, v any) any {
 		seen[key] = f
 		if f.Sensitive {
 			return redact.Placeholder
@@ -68,11 +70,11 @@ func TestTreeFunc_APolicysMapSetsTheKeysOfARemainFieldsSection(t *testing.T) {
 	cfg := remainOutputCfg()
 	want, err := Tree(cfg)
 	require.NoError(t, err)
-	got, err := TreeFunc(cfg, func(_ string, _ Field, v any) any { return v })
+	got, err := TreeFunc(cfg, func(_ string, _ config.Field, v any) any { return v })
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
 
-	_, err = TreeFunc(cfg, func(key string, _ Field, v any) any {
+	_, err = TreeFunc(cfg, func(key string, _ config.Field, v any) any {
 		if key == "vault[*]" {
 			replaced := map[string]any{"addr": "elsewhere"}
 			return replaced

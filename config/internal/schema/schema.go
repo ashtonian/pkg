@@ -148,7 +148,7 @@ var schemaCache = gowalker.NewTypeCache(configView, buildSchema) //nolint:gochec
 //     tags read. Raw inspection (Fields, FieldFor, KeyOf, Tree) takes only
 //     this, so it can still diagnose a type whose tags are wrong.
 //   - DeclaredOf: structural, and no tag key misspells one config reads.
-//     Checked redaction and TreeFunc with a callback take this: a misspelt
+//     Checked redaction and inspect.TreeFunc with a callback take this: a misspelt
 //     sensitivity tag would print a secret, yet a live value prints without
 //     its defaults decoding.
 //   - Of: declared, and every config tag's value decodes. Loading
@@ -668,7 +668,7 @@ type Cursor struct {
 }
 
 // Sensitive reports whether the value at c is redacted: the rule
-// PrintRedacted applies.
+// inspect.PrintRedacted applies.
 func (c Cursor) Sensitive() bool {
 	sensitive := c.Owner.Sensitive || c.Tagged || c.Covered
 	return sensitive
