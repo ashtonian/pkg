@@ -17,15 +17,14 @@ var (
 	textUnmarshaler         = reflect.TypeFor[encoding.TextUnmarshaler]()
 )
 
-// Opaque reports a type decoding hands its input whole: it decodes itself,
-// or it is an interface.
+// Opaque reports a type decoding hands its input whole: it decodes itself or
+// reads text (see [ReadsText]), or it is an interface.
 func Opaque(t reflect.Type) bool {
 	kind := t.Kind()
 	if kind == reflect.Interface {
 		return true
 	}
-	p := reflect.PointerTo(t)
-	ok := p.Implements(mapstructureUnmarshaler) || t.Kind() == reflect.Struct && p.Implements(textUnmarshaler)
+	ok := reflect.PointerTo(t).Implements(mapstructureUnmarshaler) || kind == reflect.Struct && ReadsText(t)
 	return ok
 }
 

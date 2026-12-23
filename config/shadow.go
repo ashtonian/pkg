@@ -598,14 +598,11 @@ func (e *encoder) value(v reflect.Value) {
 	e.text(v.Type().String())
 	matched := v.CanInterface() && schema.MarshalsText(v.Type())
 	if matched {
-		m, ok := schema.TextMarshaler(v)
-		if ok {
-			text, err := m.MarshalText()
-			if err == nil {
-				e.tag('t')
-				e.bytes(text)
-				return
-			}
+		text, ok, err := schema.TextOf(v)
+		if ok && err == nil {
+			e.tag('t')
+			e.text(text)
+			return
 		}
 	}
 	kind = v.Kind()

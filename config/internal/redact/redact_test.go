@@ -18,7 +18,9 @@ func TestRedactText(t *testing.T) {
 			assert.Equal(t, got, Text(got), "redaction is idempotent")
 		})
 	}
-	for _, ordinary := range []string{"https://api.test/path@public", "release.v1.0", "timeout=30s", "name=alice", Placeholder, "http://localhost:8080"} {
+	for _, ordinary := range []string{"https://api.test/path@public", "release.v1.0", "timeout=30s", "name=alice", Placeholder, "http://localhost:8080",
+		"spinning=true mapping: a4 salted=no", "pinned=v1.2 laptops: 4 sassy=yes", "the webhook answered 200",
+		"//cdn.test/app.js", "// see alice@db.test"} {
 		assert.Equal(t, ordinary, Text(ordinary))
 	}
 	assert.JSONEq(t, `{"password":"[REDACTED]","name":"alice"}`, Text(`{"password":"secret","name":"alice"}`))
@@ -37,6 +39,9 @@ func TestRedactText_URLUserinfo(t *testing.T) {
 		{"in text", "dial amqp://guest:example-password@mq.test:5672/ failed", "dial amqp://guest:[REDACTED]@mq.test:5672/ failed"},
 		{"already redacted", "https://alice:[REDACTED]@api.test/path", "https://alice:[REDACTED]@api.test/path"},
 		{"already withheld", "https://[REDACTED]@api.test/path", "https://[REDACTED]@api.test/path"},
+		{"no scheme", "//alice:example-password@api.test/path", "//alice:[REDACTED]@api.test/path"},
+		{"no scheme, token alone", "at //example-token@api.test/path", "at //[REDACTED]@api.test/path"},
+		{"no scheme, unescaped password", "//alice:example/password@db.test/app", "//[REDACTED]@db.test/app"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

@@ -28,7 +28,7 @@ func ByteText(v reflect.Value) (string, bool) {
 
 var (
 	credentialPEM  = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]+-----.*?(?:-----END [A-Z0-9 ]+-----|\z)`)
-	credentialURL  = regexp.MustCompile(`[A-Za-z][A-Za-z0-9+.\-]*://[^\s"'<>]+`)
+	credentialURL  = regexp.MustCompile(`(?:[A-Za-z][A-Za-z0-9+.\-]*:)?//[^\s"'<>]+`)
 	credentialAuth = regexp.MustCompile(`(?i)\b(bearer|basic)(\s+)[A-Za-z0-9._~+/=\-]+`)
 	credentialJWT  = regexp.MustCompile(`[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`)
 	credentialPair = regexp.MustCompile(`(?i)(["']?)([A-Za-z0-9_.\-]*(?:` +
@@ -75,6 +75,8 @@ func Text(text string) string {
 	return redactText
 }
 
+// redactURL is text, a URL with or without a scheme before its "//", without
+// its userinfo's credential.
 func redactURL(text string) string {
 	u, err := url.Parse(text)
 	if err == nil {
@@ -88,10 +90,14 @@ func redactURL(text string) string {
 		if hasPassword {
 			masked = url.User(u.User.Username()).String() + ":" + Placeholder
 		}
+		origin := "//"
+		if u.Scheme != "" {
+			origin = u.Scheme + "://"
+		}
 		rendered := u.String()
-		rest, ok := strings.CutPrefix(rendered, u.Scheme+"://"+u.User.String()+"@")
+		rest, ok := strings.CutPrefix(rendered, origin+u.User.String()+"@")
 		if ok {
-			s := u.Scheme + "://" + masked + "@" + rest
+			s := origin + masked + "@" + rest
 			return s
 		}
 		u.User = url.User(Placeholder)
@@ -101,13 +107,13 @@ func redactURL(text string) string {
 	// An unescaped password can make URL parsing fail. Withhold the entire
 	// apparent userinfo rather than echoing it in a diagnostic — unless it is
 	// already redacted, which URL parsing also refuses for its brackets.
-	scheme, rest, ok := strings.Cut(text, "://")
+	scheme, rest, _ := strings.Cut(text, "//")
 	at := strings.LastIndexByte(rest, '@')
-	if ok && at >= 0 {
+	if at >= 0 {
 		if redactedUserinfo(rest[:at]) {
 			return text
 		}
-		s := scheme + "://" + Placeholder + "@" + rest[at+1:]
+		s := scheme + "//" + Placeholder + "@" + rest[at+1:]
 		return s
 	}
 	return text
@@ -134,11 +140,14 @@ const CyclePlaceholder = "[CYCLE]"
 
 // sensitivePatterns are the substrings that make a key in free text a
 // credential's for [Text]: text is not split into words, so the
-// patterns match anywhere in a key. Field names and map keys are judged by
-// whole words instead (see credentialWords). This is a fixed-size array (not
-// a slice) so it cannot be appended to or reassigned — safe for concurrent
-// reads without synchronisation.
+// patterns match anywhere in a key. A short credential word (pin, otp, sas,
+// salt) is left out: it lies inside ordinary ones, as pin does in mapping.
+// Field names and map keys are judged by whole words instead (see
+// credentialWords). This is a fixed-size array (not a slice) so it cannot be
+// appended to or reassigned — safe for concurrent reads without
+// synchronisation.
 var sensitivePatterns = [...]string{ //nolint:gochecknoglobals // immutable table
 	"password", "secret", "token", "key", "credential",
 	"auth", "private", "apikey", "api_key", "dsn",
+	"webhook", "passcode", "signature",
 }

@@ -82,7 +82,8 @@ removes recognizable URL credentials, PEM blocks, credential key/value pairs,
 Basic/Bearer credentials and JWTs while keeping non-secret context. A URL
 with a password keeps its username, host and path
 (`postgres://alice:[REDACTED]@db.internal/app`); userinfo with no password
-is withheld because it may itself be a token (`https://[REDACTED]@api.internal/`). `RedactText` exposes the same
+is withheld because it may itself be a token (`https://[REDACTED]@api.internal/`).
+A URL without a scheme (`//alice:[REDACTED]@db.internal/app`) is treated alike. `RedactText` exposes the same
 policy for environment listings or logs. Shape matching is not a complete
 secret detector; retain explicit sensitivity declarations. Raw `inspect.Tree` and
 `inspect.TreeFunc` do not apply it.
@@ -266,7 +267,7 @@ db:
   # password:
 ```
 
-`inspect.RedactedTreeChecked(cfg)` returns `(map[string]any, error)`, giving a loaded config as nested maps for any koanf parser to marshal — YAML, JSON, TOML, dotenv — and `inspect.PrintEnv(cfg, "APP")` as the `export` lines that would load it, using each list field's `sep` (commas by default). Lists that cannot round-trip, including one empty string, an empty element or one with surrounding white space (splitting would drop or trim it), or multiple elements with `sep:"none"`, are commented out, and so are an empty string or list, since an empty variable is not set, and a float that is not finite; an `fs.FileMode` is written in octal, as a variable's text is read; secrets are never exported. With `inspect.WithFallbackEnvPrefixes`, variables are written under the first prefix and a name another key reads under any of the prefixes is commented out.
+`inspect.RedactedTreeChecked(cfg)` returns `(map[string]any, error)`, giving a loaded config as nested maps for any koanf parser to marshal — YAML, JSON, TOML, dotenv — and `inspect.PrintEnv(cfg, "APP")` as the `export` lines that would load it, using each list field's `sep` (commas by default). Lists that cannot round-trip, including one empty string, an empty element or one with surrounding white space (splitting would drop or trim it), or multiple elements with `sep:"none"`, are commented out, and so are an empty string or list, since an empty variable is not set, and a float that is not finite; an `fs.FileMode` is written in octal, as a variable's text is read; secrets are never exported. A value `RedactText` changes, such as a URL with a password, is commented out too, with the credential masked: `# export APP_API='https://svc:[REDACTED]@api.example.com/v1'`; one of several lines, or a list holding one, is not shown at all. With `inspect.WithFallbackEnvPrefixes`, variables are written under the first prefix and a name another key reads under any of the prefixes is commented out.
 
 ## JSON Schema
 

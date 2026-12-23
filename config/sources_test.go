@@ -542,11 +542,18 @@ func TestSources_ValuesWithUnexportedState(t *testing.T) {
 	}
 }
 
+// endpoint is a section holding a struct that has no keys: its User.
+type endpoint struct {
+	Host string        `koanf:"host"`
+	User *url.Userinfo `koanf:"user"`
+	Path string        `koanf:"path"`
+}
+
 type endpoints struct {
-	Main   *url.URL            `koanf:"main"`
-	Backup url.URL             `koanf:"backup"`
-	Named  map[string]*url.URL `koanf:"named"`
-	List   []url.URL           `koanf:"list"`
+	Main   *endpoint            `koanf:"main"`
+	Backup endpoint             `koanf:"backup"`
+	Named  map[string]*endpoint `koanf:"named"`
+	List   []endpoint           `koanf:"list"`
 }
 
 type defaultedEndpoints endpoints
@@ -554,14 +561,13 @@ type defaultedEndpoints endpoints
 func (d *defaultedEndpoints) SetDefaults() { *d = defaultedEndpoints(testEndpoints()) }
 
 func testEndpoints() endpoints {
-	u := url.URL{Scheme: "https", User: url.UserPassword("user", "example"), Host: "example.com", Path: "/a"}
-	e := endpoints{Main: &u, Backup: u, Named: map[string]*url.URL{"x": &u}, List: []url.URL{u}}
+	at := endpoint{Host: "example.com", User: url.UserPassword("user", "example"), Path: "/a"}
+	e := endpoints{Main: &at, Backup: at, Named: map[string]*endpoint{"x": &at}, List: []endpoint{at}}
 	return e
 }
 
 // A section that merges by its keys keeps a struct inside it that has none,
-// as a url.URL holds its credentials in one, and a higher source still sets
-// one key beside it.
+// and a higher source still sets one key beside it.
 func TestLoad_ASectionKeepsAStructWithoutKeys(t *testing.T) {
 	want := testEndpoints()
 	values := map[string]any{"main": want.Main, "backup": want.Backup, "named": want.Named, "list": want.List}
