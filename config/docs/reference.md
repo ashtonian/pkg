@@ -172,6 +172,7 @@ Values the package hands back that a caller switches on, logs or exports:
 | `Loaded` | `Snapshot`: what `LoadSnapshot` returns, its provenance only with `WithProvenance`; `ShadowedChanges`: the inputs a reload found changed to no effect; `FileDigest(path)`: the SHA-256 of the file as the load read it | `Loader.Load` and `Loaded.Reload` |
 | `ShadowedInputsError` | `Inputs`, each a `Shadow`: `Key`, the outranked `Source`, and `By`, the source kept | A `WithShadowedInputs` handler's argument, and the load's error when the handler returns it |
 | `Origin`, `Source`, `SourceKind` | `Input`, `Transforms`, `Exact`; a source's `Kind` (`zero`, `tag_default`, `code_defaults`, `defaults`, `base_provider`, `file`, `environment`, `override_provider`, `flag`, `secrets`, `post_load`, `mixed`, `unknown`), `Name` and `Prefix` | `Snapshot.Provenance`, from `LoadSnapshot` or a `Loader` with `WithProvenance`; `inspect.PrintExplain` |
+| `Change`, `Value` | A change's `Key`, `Structural`, `Field`, and `Old` and `New`, each a `Value`: `Present`, `Nil`, `Type`, `Text` and `Redacted` | `Diff`, `RestartChanges`, `reload.Result.Changes`, `reload.ApplyEvent.Changes`, `reload.Snapshot.PendingRestart` |
 | `Key`, `Segment`, `SegmentKind` | `SegmentField`, `SegmentKey`, `SegmentIndex`, `SegmentAny` (`[*]`) | `ParseKey`; applier prefixes and `Change.Key` are spelled in this grammar |
 | `ReloadLive`, `ReloadRestart` | `live`, `restart` | `Field.Reload` and `reload` tags |
 | `reload.DefaultFileWatchDebounce` | 500ms | `reload.WithFileWatch` with zero or a negative window |
