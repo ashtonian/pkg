@@ -487,11 +487,3 @@ func jsonSchemaOf[T any](t *testing.T) map[string]any {
 	require.NoError(t, json.Unmarshal(raw, &doc))
 	return doc
 }
-
-func changedKeys(changes []config.Change) []string {
-	keys := make([]string, len(changes))
-	for i, ch := range changes {
-		keys[i] = ch.Key
-	}
-	return keys
-}

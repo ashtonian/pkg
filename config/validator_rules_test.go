@@ -26,7 +26,7 @@ func TestDefaultValidator_RefusesUnreadableRules(t *testing.T) {
 
 	_, err = Load[configtest.MisspeltRuleConfig](t.Context(), opts...)
 	require.ErrorIs(t, err, ErrSchema)
-	assert.Contains(t, err.Error(), `field Count of config.misspeltRuleCfg has a validate tag the validator cannot read: Undefined validation function 'requird'`)
+	assert.Contains(t, err.Error(), `field Count of configtest.MisspeltRuleConfig has a validate tag the validator cannot read: Undefined validation function 'requird'`)
 	assert.Zero(t, read, "no source is read")
 
 	err = CheckKey[configtest.MisspeltRuleConfig](t.Context(), "name", "x")
