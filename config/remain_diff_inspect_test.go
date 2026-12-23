@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"testing"
 
-	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -20,7 +19,7 @@ func TestProvenance_AttributesTheKeysARemainFieldCollects(t *testing.T) {
 		"plugins": map[string]any{"foo": 1},
 		"vault":   map[string]any{"addr": "a", "prod_db": "s1"},
 	}
-	snap, err := config.LoadSnapshot[configtest.RemainConfig](t.Context(), config.WithBaseProvider(confmap.Provider(data, ""), nil), config.WithSkipValidation())
+	snap, err := config.LoadSnapshot[configtest.RemainConfig](t.Context(), config.WithBaseProvider(configtest.MapSource(data), nil), config.WithSkipValidation())
 	require.NoError(t, err)
 	for _, key := range []string{"plugins.foo", "vault[*]"} {
 		o, ok := snap.Provenance[key]

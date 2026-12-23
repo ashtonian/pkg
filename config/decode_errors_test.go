@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/go-viper/mapstructure/v2"
-	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -107,7 +106,7 @@ func TestLoad_DecodeErrorKeysAndWithholding(t *testing.T) {
 		return data, nil
 	}
 	load := func(yamlText string) error {
-		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes(yamlText), yaml.Parser()), WithDecodeHook(quoting), WithSkipValidation())
+		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes(yamlText), yamlParser{}), WithDecodeHook(quoting), WithSkipValidation())
 		return err
 	}
 	err := load("byname:\n  a.b:\n    port: abc\n")
@@ -168,7 +167,7 @@ func TestLoad_DecodeErrorWithholdsANestedDecode(t *testing.T) {
 		Block nestedDecode `koanf:"block"`
 	}
 	_, err := Load[cfg](t.Context(),
-		WithBaseProvider(configtest.RawBytes("block:\n  rows:\n    - token: "+configtest.LeakedSecret+"\n"), yaml.Parser()), WithSkipValidation())
+		WithBaseProvider(configtest.RawBytes("block:\n  rows:\n    - token: "+configtest.LeakedSecret+"\n"), yamlParser{}), WithSkipValidation())
 	require.ErrorIs(t, err, ErrValidation)
 	assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 	assert.Contains(t, err.Error(), "'block'")
@@ -218,7 +217,7 @@ func TestLoad_DecodeErrorWithholdsSelfDecodingStructs(t *testing.T) {
 		type cfg struct {
 			Block remainDecode `koanf:"block"`
 		}
-		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("block:\n  token: "+configtest.LeakedSecret+"\n"), yaml.Parser()), WithSkipValidation())
+		_, err := Load[cfg](t.Context(), WithBaseProvider(configtest.RawBytes("block:\n  token: "+configtest.LeakedSecret+"\n"), yamlParser{}), WithSkipValidation())
 		require.ErrorIs(t, err, ErrValidation)
 		assert.NotContains(t, err.Error(), configtest.LeakedSecret)
 		assert.Contains(t, err.Error(), "may hold a sensitive value")

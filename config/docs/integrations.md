@@ -44,6 +44,8 @@ plugin, err := config.Decode[PluginConfig](ctx, block)
 
 A service that already loads with koanf can take the reload lifecycle alone: hand its loader to `reload.NewFunc` and name the files it reads.
 
+<!-- excerpt: ../examples/cookbook/koanf_test.go -->
+
 ```go
 reloader, err := reload.NewFunc(ctx, func(context.Context) (*AppConfig, error) {
 	k := koanf.New(".")

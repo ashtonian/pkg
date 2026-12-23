@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -112,8 +111,8 @@ func TestShadow_NamesTheKeysARemainFieldCollects(t *testing.T) {
 	low := map[string]any{"plugins": map[string]any{"foo": 1}, "vault": map[string]any{"prod_db": "s1"}}
 	high := map[string]any{"plugins": map[string]any{"foo": 2}, "vault": map[string]any{"prod_db": "s2"}}
 	snap, err := LoadSnapshot[configtest.RemainConfig](t.Context(),
-		WithBaseProvider(confmap.Provider(low, ""), nil),
-		WithOverrideProvider(confmap.Provider(high, ""), nil),
+		WithBaseProvider(configtest.MapSource(low), nil),
+		WithOverrideProvider(configtest.MapSource(high), nil),
 		WithSkipValidation())
 	require.NoError(t, err)
 	var keys []string

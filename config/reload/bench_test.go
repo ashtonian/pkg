@@ -6,15 +6,13 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/knadh/koanf/providers/confmap"
-
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 func benchGatewayOptions(hooks ...func(context.Context, *configtest.BenchGateway) error) []config.Option {
 	opts := []config.Option{
-		config.WithBaseProvider(confmap.Provider(configtest.BenchRoutes(configtest.BenchRouteName), ""), nil),
+		config.WithBaseProvider(configtest.MapSource(configtest.BenchRoutes(configtest.BenchRouteName)), nil),
 		config.WithLogger(configtest.DiscardLogger()),
 		config.WithSkipValidation(),
 		config.WithPostLoad(func(context.Context, *configtest.BenchGateway) error { return nil }),

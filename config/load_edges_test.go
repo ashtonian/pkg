@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/go-playground/validator/v10"
-	"github.com/knadh/koanf/v2"
 )
 
 var errPolicy = errors.New("policy violation")
@@ -74,8 +73,6 @@ type failingProvider struct{ err error }
 
 func (p failingProvider) ReadBytes() ([]byte, error)    { return nil, p.err }
 func (p failingProvider) Read() (map[string]any, error) { return nil, p.err }
-
-var _ koanf.Provider = failingProvider{}
 
 // A failing source carries its category and its cause like every other stage.
 func TestSourceFailureIsCategorized(t *testing.T) {

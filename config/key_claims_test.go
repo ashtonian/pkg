@@ -7,9 +7,10 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 type claimServeCfg struct {
@@ -112,11 +113,11 @@ func TestWithKeysOf_KeepsAMisspellingNeitherReads(t *testing.T) {
 		reported = unknown.Keys
 		return nil
 	})
-	provider := WithBaseProvider(confmap.Provider(map[string]any{
+	provider := WithBaseProvider(configtest.MapSource{
 		"listen_adr": ":8080",
 		"queue_url":  "amqp://queue",
 		"db":         map[string]any{"hots": "typo", "pool": 4},
-	}, ""), nil)
+	}, nil)
 	_, err := Load[claimServeCfg](t.Context(), provider, report, WithKeysOf[claimWorkerCfg]())
 	require.NoError(t, err)
 	assert.Equal(t, []UnknownKey{
