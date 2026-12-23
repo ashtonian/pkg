@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+	"github.com/ashtonian/pkg/config/internal/input"
 )
 
 // NewMapProvider returns a provider over the configuration read returns,
@@ -104,7 +105,7 @@ func unflattenDotted(flat map[string]any) (map[string]any, error) {
 			}
 		}
 	}
-	nested := nestDotted(flat)
+	nested := input.NestDotted(flat)
 	return nested, nil
 }
 

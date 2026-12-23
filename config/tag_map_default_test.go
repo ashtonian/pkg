@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // A map's default tag is key=value entries, which a file's entries merge
@@ -20,7 +22,7 @@ func TestMapDefault_EntriesMergeWithSources(t *testing.T) {
 		Empty   map[string]string  `koanf:"empty" default:""`
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "labels:\n  tier: frontend\n  owner: web\n")
+	configtest.WriteFile(t, file, "labels:\n  tier: frontend\n  owner: web\n")
 
 	got, err := Load[cfg](t.Context(), WithFile(file),
 		WithEnvPrefix("APP"), WithEnviron(func() []string {

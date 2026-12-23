@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 type sepCfg struct {
@@ -25,7 +27,7 @@ type sepCfg struct {
 // applies to the default filled into every element.
 func TestSep_Defaults(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "routes:\n  - {}\n")
+	configtest.WriteFile(t, file, "routes:\n  - {}\n")
 	got, err := Load[sepCfg](t.Context(), WithFile(file), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, []string{"hello, world", "hi, there"}, got.Greetings)
@@ -47,7 +49,7 @@ func TestSep_Sources(t *testing.T) {
 		} `koanf:"routes"`
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "routes:\n  - methods: GET POST\n  - methods: [PUT, DELETE]\n")
+	configtest.WriteFile(t, file, "routes:\n  - methods: GET POST\n  - methods: [PUT, DELETE]\n")
 	got, err := Load[cfg](t.Context(), WithFile(file), WithEnvPrefix("APP"),
 		WithEnviron(func() []string {
 			values := []string{"GREETINGS=hello, world;bye"}

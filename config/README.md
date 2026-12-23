@@ -318,24 +318,24 @@ metrics-library dependency.
 
 ## Code map
 
-The files of the root package form layers. A file uses what its own row and the rows above it hold.
+The packages under `internal/` and the files of the root form layers. A row uses what it and the rows above it hold.
 
 | File | Responsibility |
 |---|---|
 | `internal/deepcopy` | The deep copy config takes of defaults, provider data, stage snapshots and published configs; kongprovider uses it too |
-| `path.go` | The key grammar: parsed, spelled and compared |
-| `json.go` | The JSON reader: integers kept as integers, a key set twice refused |
-| `redact.go` | What `RedactText` scrubs, and the placeholders a withheld value prints as |
-| `watch.go`, `clock.go` | The file watch and the clock its debounce, recheck and poll timers run on |
-| `schema.go`, `members.go`, `view.go`, `fields.go`, `tag_keys.go`, `reload_class.go`, `env.go` | A config type's schema: its nodes and fields, tag-key spelling, reload classes and variable names; a struct's members, its fields and then the keys its `,remain` field collects, which every walk steps through |
-| `keycodec.go`, `keys.go`, `text_values.go`, `closest.go` | Each map key type's text: how an entry is named, read back as a load reads a file's key, and spelled one way; the built-in decode hooks, and values as text |
-| `values.go`, `visit.go`, `sensitive.go`, `credential_names.go`, `key_faults.go` | Reading a value along its schema, what makes one sensitive, and why a key is not one of the schema's |
-| `merge_input.go`, `key_walk.go`, `unkeyed.go` | The merge rule every source follows (a map merges by key, typed or not; a list edit sets elements), source trees rewritten into that shape, and the `koanf:"-"` fields of typed sections carried beside the merge |
-| `decode_input.go`, `decode_errors.go`, `native.go` | The decode stage, and each of its failures placed at a key |
-| `diff.go`, `keyof.go` | Two values compared key by key, and the key of the field a pointer addresses |
-| `defaults.go`, `element_defaults.go` | What a type declares as defaults: its tags, its `Defaulter`s, and those of its maps' and lists' elements |
-| `validator.go`, `validator_rules.go`, `validator_errors.go`, `validator_cycles.go` | The default validator: the rules read once per type, its failures placed at keys, and its cycle check: whether a type can hold a cycle on go-playground's paths, and for one that can, the value walked along those paths, a cycle refused with `ErrValidation` before the validator would walk it forever |
-| `errors.go`, `key_errors.go`, `defaulter.go` | Error categories, the one place a `*KeyError` is made, its reasons worded as diagnostics may show keys, and what a config type may implement |
+| `internal/cfgerr` | The sentinels the layers beneath the root return, each declared again in the root |
+| `internal/keypath` | The key grammar: parsed, spelled and compared |
+| `internal/jsontext` | The JSON reader: integers kept as integers, a key set twice refused |
+| `internal/redact` | What `RedactText` scrubs, and the placeholders a withheld value prints as |
+| `internal/clock`, `internal/filewatch` | The clock a reloader's debounce, recheck and poll timers run on, with a fake for tests in `clocktest`; the file watch |
+| `internal/schema` | What a config type says: its keys, their fields, reload classes, variable names and sensitivity; each map key type's text; a value read along the type; why a key is not one of the type's |
+| `internal/input` | A source's tree: rewritten to the schema's keys, merged by the rule every source follows (a map merges by key, typed or not; a list edit sets elements), and decoded, each failure placed at a key; the `koanf:"-"` fields of typed sections carried beside the merge |
+| `internal/diff` | Two values compared key by key, each difference described with sensitive values withheld, and the key of the field a pointer addresses |
+| `internal/defaults` | What a type declares as defaults: its tags, its `Defaulter`s, and those of its maps' and lists' elements |
+| `internal/validate` | The default validator: the rules read once per type, its failures placed at keys, and its cycle check: whether a type can hold a cycle on go-playground's paths, and for one that can, the value walked along those paths, a cycle refused with `ErrValidation` before the validator would walk it forever |
+| `field.go` | `Field` and the functions that return it, `FieldName`, `DefaultsFromTags`, `ListElements` and `ForeignTagDeclarer`, over `internal/schema` |
+| `diff.go` | `Diff`, `KeyOf`, `KeyOfValue`, `MatchFields` and the types they return, over `internal/diff` |
+| `errors.go`, `key_errors.go`, `defaulter.go`, `redact.go` | Error categories, the one place a `*KeyError` is made, its reasons worded as diagnostics may show keys, what a config type may implement, and `RedactText` |
 | `provider.go`, `provider_func.go`, `yaml.go`, `entries.go`, `secrets.go`, `env_refs.go` | The `Provider`, `Parser` and `ContextProvider` interfaces and the YAML parser; function-backed sources: `NewMapProvider`'s dotted or nested maps, and `WithBaseEntries`/`WithOverrideEntries` entries in the key grammar; secrets and environment references |
 | `config.go`, `options.go`, `layers.go`, `loader.go` | The `Load` pipeline and source options, and the `Loader` that runs it again and compares; every source read and prepared as a layer, then the layers merged in rank order |
 | `source_validation.go`, `judge.go`, `unknown_entries.go`, `key_claims.go` | `WithInvalidEntries`' judging of entries against the final configuration, `WithUnknownEntries`' claim on the unknown keys one source set, and `WithKeysOf`'s on another type's |
@@ -345,6 +345,7 @@ The files of the root package form layers. A file uses what its own row and the 
 | `render.go`, `print.go`, `usage.go`, `template.go`, `envout.go`, `explain.go`, `jsonschema.go`, `constraints.go`, `read_defaults.go` | Trees, diagnostic output and documentation metadata |
 | `inspect/` | The printing and documentation API as a package of its own, calling `config`'s |
 | `reload/` | The reloader as a package of its own, calling `config`'s |
+| `internal/configtest` | Fixtures the packages' tests share |
 
 ## Documentation
 

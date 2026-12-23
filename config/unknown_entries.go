@@ -7,6 +7,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/ashtonian/pkg/config/internal/input"
+	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // WithUnknownEntries lets the source set keys no field reads — the rows a
@@ -73,7 +77,7 @@ func (l *merger) claimUnknown(merged, defaults map[string]any, unused []string, 
 	for _, name := range unused {
 		c, ok := s.claimant(unusedPath(l.schema, merged, name))
 		if ok {
-			claimed[c] = append(claimed[c], unusedKey(l.schema, merged, name))
+			claimed[c] = append(claimed[c], UnknownKey(input.UnusedKey(l.schema, merged, name)))
 			continue
 		}
 		rest = append(rest, name)
@@ -101,9 +105,9 @@ func newUnknownSetters(layers []*layer, defaults map[string]any) *unknownSetters
 		s.unmerged[i] = map[string]bool{}
 		for _, u := range y.unknown {
 			var raw []string
-			p, err := parseKeyPath(u.Key)
+			p, err := keypath.Parse(u.Key)
 			if err == nil {
-				raw = p.raw()
+				raw = p.Raw()
 			}
 			s.unmergedRaw[i] = append(s.unmergedRaw[i], raw)
 			for n := range raw {
@@ -166,14 +170,14 @@ func holdsRaw(tree any, raw []string) bool {
 		switch t := tree.(type) {
 		case map[string]any:
 			tree, ok = t[key]
-		case wholeMap:
+		case input.WholeMap:
 			tree, ok = t[key]
 		case []any:
 			i, err := strconv.Atoi(key)
 			if err == nil && i >= 0 && i < len(t) {
 				tree, ok = t[i], true
 			}
-		case listEdit:
+		case input.ListEdit:
 			i, err := strconv.Atoi(key)
 			if err == nil {
 				tree, ok = t[i]
@@ -187,23 +191,23 @@ func holdsRaw(tree any, raw []string) bool {
 }
 
 // unusedPath is the raw path, as the merge keys it, of the key the decoder
-// names name in tree: the key treeKey proves, through the one element of a
+// names name in tree: the key input.TreeKey proves, through the one element of a
 // list a map stands for as decoding reads it, and then the key no field
 // took.
-func unusedPath(root *schemaNode, tree any, name string) []string {
-	p, _, used, exact := treeKey(root, tree, name)
+func unusedPath(root *schema.Node, tree any, name string) []string {
+	p, _, used, exact := input.TreeKey(root, tree, name)
 	var raw []string
 	data := tree
 	for _, s := range p {
-		switch s.kind {
-		case segIndex:
+		switch s.Kind {
+		case keypath.SegIndex:
 			_, ok := data.([]any)
 			if !ok {
 				continue // a map decoding reads as the list's one element
 			}
-			raw, data = append(raw, strconv.Itoa(s.index)), treeElement(data, s.index)
+			raw, data = append(raw, strconv.Itoa(s.Index)), input.TreeElement(data, s.Index)
 		default:
-			raw, data = append(raw, s.name), treeEntry(data, s.name)
+			raw, data = append(raw, s.Name), input.TreeEntry(data, s.Name)
 		}
 	}
 	if exact {

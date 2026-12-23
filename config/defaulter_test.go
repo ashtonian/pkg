@@ -18,6 +18,8 @@ import (
 	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // The issue's examples: a shared section each program sets differently,
@@ -102,7 +104,7 @@ func TestSetDefaults_LayerAboveTags(t *testing.T) {
 // Every source outranks the code defaults, which outrank the tags.
 func TestSetDefaults_Precedence(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "queue:\n  topic: from-file\nlabels:\n  owner: ops\ntls: null\n")
+	configtest.WriteFile(t, file, "queue:\n  topic: from-file\nlabels:\n  owner: ops\ntls: null\n")
 	cfg, err := Load[workerConfig](t.Context(),
 		WithDefaults(map[string]any{"queue.channel": "programmatic"}),
 		WithFile(file),
@@ -123,7 +125,7 @@ func TestSetDefaults_Precedence(t *testing.T) {
 // its tags; what the source set stays.
 func TestSetDefaults_Elements(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "routes:\n  a: {timeout: 1s}\n  b: {}\n  c: {retries: 0}\nsteps:\n  - {}\n  - {retries: 7}\n")
+	configtest.WriteFile(t, file, "routes:\n  a: {timeout: 1s}\n  b: {}\n  c: {retries: 0}\nsteps:\n  - {}\n  - {retries: 7}\n")
 	snap, err := LoadSnapshot[workerConfig](t.Context(), WithFile(file))
 	require.NoError(t, err)
 	cfg := snap.Config
@@ -169,9 +171,9 @@ func TestSetDefaults_Metadata(t *testing.T) {
 	assert.True(t, byKey["password"].Withheld)
 	assert.Empty(t, byKey["password"].Default)
 
-	schema := jsonSchemaOf[workerConfig](t)
-	assert.Equal(t, "worker", prop(t, prop(t, schema, "queue"), "channel")["default"])
-	assert.NotContains(t, prop(t, schema, "password"), "default")
+	doc := jsonSchemaOf[workerConfig](t)
+	assert.Equal(t, "worker", prop(t, prop(t, doc, "queue"), "channel")["default"])
+	assert.NotContains(t, prop(t, doc, "password"), "default")
 
 	var buf bytes.Buffer
 	require.NoError(t, PrintTemplate[workerConfig]("APP", WithFormat(FormatJSON), WithWriter(&buf)))
@@ -206,11 +208,11 @@ func TestSetDefaults_KeyChecks(t *testing.T) {
 // file that sets one shadows nothing.
 func TestSetDefaults_Reload(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "queue:\n  channel: from-file\n")
+	configtest.WriteFile(t, file, "queue:\n  channel: from-file\n")
 	r, err := NewReloader[workerConfig](t.Context(), []Option{WithFile(file)})
 	require.NoError(t, err)
 	assert.Empty(t, r.Snapshot().Shadowed)
-	writeFile(t, file, "queue:\n  topic: edited\n")
+	configtest.WriteFile(t, file, "queue:\n  topic: edited\n")
 	res, err := r.Reload(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "worker", r.Config().Queue.Channel, "the file's key gone, the code default returns")
@@ -358,9 +360,9 @@ func TestSetDefaults_NullStructsAndLists(t *testing.T) {
 	got, err := Decode[defaultsBranches](t.Context(), tree)
 	require.NoError(t, err)
 	assert.Equal(t, want, got)
-	schema := jsonSchemaOf[defaultsBranches](t)
-	assert.Contains(t, prop(t, schema, "off"), "default")
-	assert.Equal(t, "declared", prop(t, prop(t, schema, "on"), "label")["default"])
+	doc := jsonSchemaOf[defaultsBranches](t)
+	assert.Contains(t, prop(t, doc, "off"), "default")
+	assert.Equal(t, "declared", prop(t, prop(t, doc, "on"), "label")["default"])
 
 	got, err = Load[defaultsBranches](t.Context(),
 		WithBaseProvider(confmap.Provider(map[string]any{"on.count": 1}, "."), nil))

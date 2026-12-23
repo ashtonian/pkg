@@ -16,6 +16,9 @@ import (
 	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 type keyConfig struct {
@@ -88,12 +91,12 @@ func TestCheckKeyMatchesSchemaAndDoesNoSourceIO(t *testing.T) {
 }
 
 func TestWithInvalidEntriesPreservesLowerSourcesAndUnknowns(t *testing.T) {
-	input := map[string]any{"port": "bad", "floor": "also-bad", "nested": map[string]any{"count": 4, "future": true},
+	in := map[string]any{"port": "bad", "floor": "also-bad", "nested": map[string]any{"count": 4, "future": true},
 		"items": []any{map[string]any{"port": "bad", "future": true}}, "future": true}
 	var rejected []KeyError
 	snap, err := LoadSnapshot[keyConfig](t.Context(),
 		WithBaseProvider(confmap.Provider(map[string]any{"port": 7, "items": []any{map[string]any{"port": 5}}}, ""), nil),
-		WithOverrideProvider(confmap.Provider(input, ""), nil, WithInvalidEntries(func(_ context.Context, entries []KeyError) error { rejected = entries; return nil })),
+		WithOverrideProvider(confmap.Provider(in, ""), nil, WithInvalidEntries(func(_ context.Context, entries []KeyError) error { rejected = entries; return nil })),
 		WithAllowUnknownKeys())
 	require.NoError(t, err)
 	assert.Equal(t, 7, snap.Config.Port)
@@ -106,7 +109,7 @@ func TestWithInvalidEntriesPreservesLowerSourcesAndUnknowns(t *testing.T) {
 	assert.Equal(t, SourceOverride, snap.Provenance["nested.count"].Input.Kind)
 	require.NotNil(t, snap.UnknownKeys)
 	assert.Equal(t, []UnknownKey{{Key: "future"}, {Key: "items[0].future"}, {Key: "nested.future"}}, snap.UnknownKeys.Keys)
-	assert.Equal(t, "bad", input["port"], "provider data remains owned by the provider")
+	assert.Equal(t, "bad", in["port"], "provider data remains owned by the provider")
 	for _, r := range rejected {
 		assert.NotContains(t, r.Error(), "bad")
 	}
@@ -150,15 +153,15 @@ func TestWithInvalidEntriesFailureBoundaries(t *testing.T) {
 }
 
 func TestDecodeKeyReturnsDetachedValidatedConfiguration(t *testing.T) {
-	input := map[string]int{"service": 4}
-	got, err := DecodeKey[keyConfig](t.Context(), "names", input)
+	in := map[string]int{"service": 4}
+	got, err := DecodeKey[keyConfig](t.Context(), "names", in)
 	require.NoError(t, err)
 	assert.Equal(t, 8, got.Port)
 	assert.Equal(t, 4, got.Names["service"])
-	input["service"] = 99
+	in["service"] = 99
 	assert.Equal(t, 4, got.Names["service"])
 	got.Names["service"] = 6
-	assert.Equal(t, 99, input["service"])
+	assert.Equal(t, 99, in["service"])
 	got, err = DecodeKey[keyConfig](t.Context(), "port", 0)
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Nil(t, got)
@@ -255,7 +258,7 @@ func TestDecodeKey_EditsTypedDefaultsAsTheirMapShape(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			file := filepath.Join(t.TempDir(), "intended.yaml")
-			writeFile(t, file, tc.want)
+			configtest.WriteFile(t, file, tc.want)
 			want, err := Load[editConfig](t.Context(), WithFile(file))
 			require.NoError(t, err)
 			for _, typed := range []bool{true, false} {
@@ -278,7 +281,7 @@ func TestDecodeKey_ListIndexBoundsAndDetachedDefaults(t *testing.T) {
 		assert.False(t, ke.Unknown)
 		assert.Equal(t, "pool[2].host", ke.Key)
 		require.ErrorIs(t, err, ErrValidation, "an index past the next element")
-		var problem *keyProblem
+		var problem *schema.KeyProblem
 		require.ErrorAs(t, ke.Err, &problem, "refused as an index, not as a candidate that fails to decode")
 		_, err = DecodeKey[editConfig](t.Context(), "pool[-1].host", "z", WithDefaults(defaults))
 		require.ErrorIs(t, err, ErrKey)
@@ -330,7 +333,7 @@ func TestDecodeKey_IntegerKeyedMapMergesByEntry(t *testing.T) {
 	assert.Equal(t, map[int]string{1: "z", 2: "b"}, got.IDs)
 
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "ids: {2: c}\n")
+	configtest.WriteFile(t, file, "ids: {2: c}\n")
 	loaded, err := Load[cfg](t.Context(), defaults, WithFile(file))
 	require.NoError(t, err)
 	assert.Equal(t, map[int]string{1: "a", 2: "c"}, loaded.IDs)
@@ -356,7 +359,7 @@ func TestDecodeKey_EditsBeneathAnIntegerKeyedMapResolve(t *testing.T) {
 		"named": map[string]aliasedServer{"x": {"a", 1}},
 	})
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "ports: {80: {Port: 9}}\n")
+	configtest.WriteFile(t, file, "ports: {80: {Port: 9}}\n")
 	fromFile, err := Load[integerKeyed](t.Context(), defaults, WithFile(file))
 	require.NoError(t, err)
 	require.Equal(t, aliasedServer{"a", 9}, fromFile.Ports[80])

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // UsageBounds describes one conjunction of translated bounds. Target is
@@ -78,8 +80,8 @@ func usageBoundText(target string, bound json.Number) string {
 }
 
 func omissionSchema(t reflect.Type) (map[string]any, bool) {
-	w := &valueTree{raw: true, structural: true, visiting: map[visit]bool{}}
-	n := w.value(reflect.Zero(t), site{})
+	w := &valueTree{raw: true, structural: true, visiting: map[schema.Visit]bool{}}
+	n := w.value(reflect.Zero(t), schema.Site{})
 	if w.err != nil {
 		return nil, false
 	}
@@ -87,22 +89,22 @@ func omissionSchema(t reflect.Type) (map[string]any, bool) {
 	return entries, true
 }
 
-func usageConstraints(f Field) ([]string, []UsageBounds, error) {
-	n, err := metadataOf(f.Type)
+func usageConstraints(f schema.Field) ([]string, []UsageBounds, error) {
+	n, err := schema.MetadataOf(f.Type)
 	if err != nil {
 		return nil, nil, err
 	}
 	var s map[string]any
-	switch n.kind {
-	case nodeMap, nodeBranch:
+	switch n.Kind {
+	case schema.NodeMap, schema.NodeBranch:
 		s = map[string]any{"type": "object"}
-	case nodeList:
+	case schema.NodeList:
 		s = map[string]any{"type": "array"}
 	default:
-		s = leafSchema(derefType(f.Type))
+		s = leafSchema(schema.DerefType(f.Type))
 	}
 	s = orNull(s, f.Type)
-	visible := !f.Sensitive && !mayHoldSensitive(f.Type, map[reflect.Type]bool{})
+	visible := !f.Sensitive && !schema.MayHoldSensitive(f.Type, map[reflect.Type]bool{})
 	rules(s, n, f.Tag.Get("validate"), visible, f.Type)
 	var allowed []string
 	if visible {

@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/ashtonian/pkg/config/internal/clock/clocktest"
 )
 
 // --- ReloadStats ---
@@ -346,7 +348,7 @@ func TestReloader_FileWatch_DetectsConfigMapSymlinkSwap(t *testing.T) {
 	writeConfigMapMount(t, mount, "..2026_01_01_00_00_00", "host: original\nport: 8080\n")
 	cfgFile := filepath.Join(mount, "config.yaml")
 
-	clk := newFakeClock()
+	clk := clocktest.New()
 	onReload, reloads := reloadEvents[reloaderCfg]()
 	r, err := NewReloader[reloaderCfg](
 		t.Context(),
@@ -368,7 +370,7 @@ func TestReloader_FileWatch_DetectsConfigMapSymlinkSwap(t *testing.T) {
 	// Publish a new version the way kubelet does.
 	writeConfigMapMount(t, mount, "..2026_01_01_00_00_01", "host: rotated\nport: 9090\n")
 
-	cfg := receive(t, clk, reloads, "a reload after the ConfigMap-style symlink swap").New
+	cfg := clocktest.Receive(t, clk, reloads, "a reload after the ConfigMap-style symlink swap").New
 	if cfg.Host != "rotated" {
 		t.Errorf("Host = %q, want %q", cfg.Host, "rotated")
 	}
@@ -421,7 +423,7 @@ func TestReloader_FileWatch_DetectsReleaseDirRelink(t *testing.T) {
 		t.Fatalf("symlink: %v", err)
 	}
 
-	clk := newFakeClock()
+	clk := clocktest.New()
 	onReload, reloads := reloadEvents[reloaderCfg]()
 	r, err := NewReloader[reloaderCfg](
 		t.Context(),
@@ -446,7 +448,7 @@ func TestReloader_FileWatch_DetectsReleaseDirRelink(t *testing.T) {
 		t.Fatalf("rename: %v", err)
 	}
 
-	cfg := receive(t, clk, reloads, "a reload after the release-dir relink").New
+	cfg := clocktest.Receive(t, clk, reloads, "a reload after the release-dir relink").New
 	if cfg.Host != "v2" {
 		t.Errorf("Host = %q, want %q", cfg.Host, "v2")
 	}

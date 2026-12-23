@@ -5,8 +5,10 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/ashtonian/pkg/gowalker"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/schema"
+	"github.com/ashtonian/pkg/gowalker"
 )
 
 type ViewInlineCycle struct {
@@ -26,7 +28,7 @@ func TestViewRejectsFoldedCanonicalCollisions(t *testing.T) {
 				{Name: "A", Type: reflect.TypeFor[int](), Tag: reflect.StructTag(`koanf:"` + names[0] + `"`)},
 				{Name: "B", Type: reflect.TypeFor[int](), Tag: reflect.StructTag(`koanf:"` + names[1] + `"`)},
 			})
-			_, err := schemaOf(typ)
+			_, err := schema.Of(typ)
 			require.ErrorIs(t, err, ErrSchema)
 			var conflict *gowalker.NameConflict
 			require.ErrorAs(t, err, &conflict)
@@ -44,29 +46,6 @@ func TestViewValidatesEmptySquashOwnerTags(t *testing.T) {
 	require.Contains(t, err.Error(), `sensitive:"yes"`)
 }
 
-func TestViewAccessPreservesCapabilitiesAndMissingState(t *testing.T) {
-	type Inner struct {
-		Port int `koanf:"port"`
-	}
-	type config struct {
-		*Inner `koanf:",squash" sensitive:"true"`
-	}
-	n, err := rootSchema(reflect.TypeFor[config]())
-	require.NoError(t, err)
-	f := n.byKey["port"]
-	require.True(t, f.tagged)
-	var missing config
-	_, err = f.value(reflect.ValueOf(&missing).Elem())
-	require.ErrorIs(t, err, gowalker.ErrMissing)
-	require.Nil(t, missing.Inner)
-	got := config{Inner: &Inner{Port: 80}}
-	v, err := f.value(reflect.ValueOf(&got).Elem())
-	require.NoError(t, err)
-	require.True(t, v.CanAddr())
-	require.True(t, v.CanSet())
-	require.Same(t, &got.Port, v.Addr().Interface())
-}
-
 func TestViewConcurrentPublicationAndCopiedCatalog(t *testing.T) {
 	type config struct {
 		Port int `koanf:"port" alias:"listen"`
@@ -74,13 +53,13 @@ func TestViewConcurrentPublicationAndCopiedCatalog(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 24 {
 		wg.Go(func() {
-			n, err := rootSchema(reflect.TypeFor[config]())
+			n, err := schema.Root(reflect.TypeFor[config]())
 			if err != nil {
 				t.Error(err)
 				return
 			}
-			f, alias := n.lookup("LISTEN")
-			if f == nil || !alias || f.key != "port" {
+			f, alias := n.Lookup("LISTEN")
+			if f == nil || !alias || f.Key != "port" {
 				t.Errorf("lookup returned %v, %v", f, alias)
 			}
 			fields := Fields[config]()

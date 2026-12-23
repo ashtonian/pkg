@@ -10,63 +10,12 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ashtonian/pkg/config/internal/defaults"
+	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
-
-// EnvVar is the environment variable the environment layer reads for f under
-// prefix — a prefix [WithEnvPrefix] or [WithEnvPrefixes] was given, with or
-// without its trailing "_". It is empty when prefix is.
-func (f Field) EnvVar(prefix string) string {
-	list := envPrefixList([]string{prefix})
-	if len(list) > 0 {
-		envVar := envName(list[0], f.Path)
-		return envVar
-	}
-	return ""
-}
-
-// EnvVars returns every variable the environment layer reads for f under
-// prefixes, as [WithEnvPrefixes] takes them, the first winning when several
-// are set: [Field.EnvVar] under each prefix, most specific first, then the
-// names its env tag lists, read as written. With no prefix the environment
-// is not read, and there are none.
-func (f Field) EnvVars(prefixes ...string) []string {
-	list := envPrefixList(prefixes)
-	if len(list) == 0 {
-		return nil
-	}
-	names := make([]string, 0, len(list))
-	for _, p := range list {
-		names = append(names, envName(p, f.Path))
-	}
-	names = append(names, envTagNames(f.Tag)...)
-	return names
-}
-
-// PrintableExample returns f's `example` tag and true when diagnostics may
-// print it: under the rule [Field.PrintableDefault] applies to a default.
-func (f Field) PrintableExample() (string, bool) {
-	ex, ok := f.Tag.Lookup("example")
-	matched := !ok || f.Sensitive || mayHoldSensitive(f.Type, map[reflect.Type]bool{}) || RedactText(ex) != ex
-	if matched {
-		return "", false
-	}
-	return ex, true
-}
-
-// PrintableDefault returns f's `default` tag and true when diagnostics may
-// print it, and false when f has no default or it must be withheld: f is
-// Sensitive, or its type could hold a sensitive value beneath it — a map or
-// interface, whose entries only a decoded value reveals, or a struct, slice
-// or array holding a sensitive field or one of those.
-func (f Field) PrintableDefault() (string, bool) {
-	def, ok := f.Tag.Lookup("default")
-	matched := !ok || f.Sensitive || mayHoldSensitive(f.Type, map[reflect.Type]bool{}) || RedactText(def) != def
-	if matched {
-		return "", false
-	}
-	return def, true
-}
 
 // UsageEntry is one key an operator can set, with safe printable metadata.
 // Field retains the original tags for custom generators and is omitted from JSON.
@@ -106,32 +55,32 @@ type usageRow = UsageEntry
 // refuses for its tags — a malformed default, a misspelt tag key — returns
 // the same ErrSchema.
 func Usage[T any](envPrefixes ...string) ([]UsageEntry, error) {
-	root, err := rootSchema(reflect.TypeFor[T]())
+	root, err := schema.Root(reflect.TypeFor[T]())
 	if err != nil {
 		return nil, err
 	}
 	// Defaults are decoded only when a Defaulter sets some: a row a tag
 	// alone defaults shows the tag as written.
-	inCode := schemaSetsDefaults(root, map[*schemaNode]bool{})
-	var defaults declaredDefaults
+	inCode := schemaSetsDefaults(root, map[*schema.Node]bool{})
+	var declared declaredDefaults
 	if inCode {
-		defaults, err = readDefaults(root.typ)
+		declared, err = readDefaults(root.Type)
 		if err != nil {
 			return nil, err
 		}
 	}
-	rows, err := usageRows(root, envPrefixList(envPrefixes), defaults)
+	rows, err := usageRows(root, schema.EnvPrefixList(envPrefixes), declared)
 	if err != nil || !inCode {
 		return rows, err
 	}
 	elements := map[reflect.Type]declaredDefaults{}
 	for i := range rows {
 		r := &rows[i]
-		path, err := parseKeyPath(r.Key)
+		path, err := keypath.Parse(r.Key)
 		if err != nil {
 			return nil, err
 		}
-		d, rel, err := defaultsAt(root, defaults, path, elements)
+		d, rel, err := defaultsAt(root, declared, path, elements)
 		if err != nil {
 			return nil, err
 		}
@@ -143,7 +92,7 @@ func Usage[T any](envPrefixes ...string) ([]UsageEntry, error) {
 			continue
 		}
 		r.hasDefault = true
-		if r.Sensitive || mayHoldSensitive(r.Field.Type, map[reflect.Type]bool{}) {
+		if r.Sensitive || schema.MayHoldSensitive(r.Field.Type, map[reflect.Type]bool{}) {
 			r.Default, r.Withheld = "", true
 			continue
 		}
@@ -157,23 +106,23 @@ func Usage[T any](envPrefixes ...string) ([]UsageEntry, error) {
 
 // schemaSetsDefaults reports whether a Defaulter sets a default anywhere
 // in n: in the root's sections or in a collection's element type.
-func schemaSetsDefaults(n *schemaNode, seen map[*schemaNode]bool) bool {
+func schemaSetsDefaults(n *schema.Node, seen map[*schema.Node]bool) bool {
 	if n == nil || seen[n] {
 		return false
 	}
 	seen[n] = true
-	switch n.kind {
-	case nodeBranch:
-		if setsDefaults(n.typ) {
+	switch n.Kind {
+	case schema.NodeBranch:
+		if defaults.SetsDefaults(n.Type) {
 			return true
 		}
-		for _, f := range n.fields {
-			if schemaSetsDefaults(f.node, seen) {
+		for _, f := range n.Fields {
+			if schemaSetsDefaults(f.Node, seen) {
 				return true
 			}
 		}
-	case nodeMap, nodeList:
-		ok := schemaSetsDefaults(n.elem, seen)
+	case schema.NodeMap, schema.NodeList:
+		ok := schemaSetsDefaults(n.Elem, seen)
 		return ok
 	}
 	return false
@@ -182,35 +131,35 @@ func schemaSetsDefaults(n *schemaNode, seen map[*schemaNode]bool) bool {
 // defaultsAt is the defaults that path, a key or a [*] pattern, takes its
 // default from, and path relative to them: root's, or below a [*] those of
 // the element type, read once into elements.
-func defaultsAt(root *schemaNode, defaults declaredDefaults, path keyPath, elements map[reflect.Type]declaredDefaults) (declaredDefaults, keyPath, error) {
-	d, rel, n := defaults, path, root
+func defaultsAt(root *schema.Node, declared declaredDefaults, path keypath.Path, elements map[reflect.Type]declaredDefaults) (declaredDefaults, keypath.Path, error) {
+	d, rel, n := declared, path, root
 	for i, s := range path {
 		if n == nil {
 			break
 		}
 		switch {
-		case s.kind == segAny && n.elem != nil:
-			n = n.elem
-			if n.kind != nodeBranch {
+		case s.Kind == keypath.SegAny && n.Elem != nil:
+			n = n.Elem
+			if n.Kind != schema.NodeBranch {
 				return declaredDefaults{}, nil, nil
 			}
-			_, ok := elements[n.typ]
+			_, ok := elements[n.Type]
 			if !ok {
-				read, err := readDefaults(n.typ)
+				read, err := readDefaults(n.Type)
 				if err != nil {
 					return declaredDefaults{}, nil, err
 				}
-				elements[n.typ] = read
+				elements[n.Type] = read
 			}
-			d, rel = elements[n.typ], path[i+1:]
-		case n.kind == nodeBranch:
-			f := n.byKey[s.name]
+			d, rel = elements[n.Type], path[i+1:]
+		case n.Kind == schema.NodeBranch:
+			f := n.ByKey[s.Name]
 			if f == nil {
 				return d, rel, nil
 			}
-			n = f.node
+			n = f.Node
 		default:
-			n = n.elem
+			n = n.Elem
 		}
 	}
 	return d, rel, nil
@@ -283,10 +232,10 @@ func PrintUsage[T any](envPrefix string, opts ...PrintOption) error {
 
 // usageRows describes every key of root, a map's entries through its
 // element: a sensitive map covers all of them.
-func usageRows(root *schemaNode, prefixes []string, defaults declaredDefaults) ([]UsageEntry, error) {
+func usageRows(root *schema.Node, prefixes []string, declared declaredDefaults) ([]UsageEntry, error) {
 	var rows []UsageEntry
 	var resultErr error
-	add := func(f Field, key string, env envNames, pattern bool) {
+	add := func(f schema.Field, key string, env schema.EnvNames, pattern bool) {
 		if resultErr != nil {
 			return
 		}
@@ -298,73 +247,73 @@ func usageRows(root *schemaNode, prefixes []string, defaults declaredDefaults) (
 		row.pattern = pattern
 		rows = append(rows, row)
 	}
-	walking := map[*schemaNode]bool{}
-	var walk func(*schemaNode, cursor, envNames, bool)
-	walk = func(n *schemaNode, c cursor, env envNames, pattern bool) {
+	walking := map[*schema.Node]bool{}
+	var walk func(*schema.Node, schema.Cursor, schema.EnvNames, bool)
+	walk = func(n *schema.Node, c schema.Cursor, env schema.EnvNames, pattern bool) {
 		if resultErr != nil || walking[n] {
 			return
 		}
 		walking[n] = true
 		defer delete(walking, n)
-		switch n.kind {
-		case nodeBranch:
-			for _, f := range n.fields {
-				next := c.intoField(f)
-				fieldEnv := env.field(f.key)
-				if f.node.kind == nodeBranch && jsonFormat(f.sf.Tag) {
-					add(next.owner, next.path.String(), fieldEnv, pattern)
+		switch n.Kind {
+		case schema.NodeBranch:
+			for _, f := range n.Fields {
+				next := c.IntoField(f)
+				fieldEnv := env.Field(f.Key)
+				if f.Node.Kind == schema.NodeBranch && schema.JsonFormat(f.StructField.Tag) {
+					add(next.Owner, next.Path.String(), fieldEnv, pattern)
 				}
-				walk(f.node, next, fieldEnv, pattern)
+				walk(f.Node, next, fieldEnv, pattern)
 			}
-		case nodeMap, nodeList:
-			_, has := c.owner.Tag.Lookup("default")
-			expand := n.kind == nodeMap || n.elem.kind == nodeBranch || n.elem.kind == nodeMap || n.elem.kind == nodeList
-			if has || defaults.has(c.path) || variableSetsField(c.owner.Tag, c.owner.Type) || !expand {
-				add(c.owner, c.path.String(), env, pattern)
+		case schema.NodeMap, schema.NodeList:
+			_, has := c.Owner.Tag.Lookup("default")
+			expand := n.Kind == schema.NodeMap || n.Elem.Kind == schema.NodeBranch || n.Elem.Kind == schema.NodeMap || n.Elem.Kind == schema.NodeList
+			if has || declared.has(c.Path) || schema.VariableSetsField(c.Owner.Tag, c.Owner.Type) || !expand {
+				add(c.Owner, c.Path.String(), env, pattern)
 			}
 			if !expand {
 				return
 			}
-			var elemEnv envNames // a list element has no variable
-			if n.kind == nodeMap {
-				elemEnv = env.entries(n.typ)
+			var elemEnv schema.EnvNames // a list element has no variable
+			if n.Kind == schema.NodeMap {
+				elemEnv = env.Entries(n.Type)
 			}
-			next := c.intoEntry(segment{kind: segAny}, n.typ.Elem())
-			if n.elem.kind != nodeBranch {
-				next.owner.Tag = reflect.StructTag(fmt.Sprintf("desc:%q", c.owner.Tag.Get("desc")))
+			next := c.IntoEntry(keypath.Segment{Kind: keypath.SegAny}, n.Type.Elem())
+			if n.Elem.Kind != schema.NodeBranch {
+				next.Owner.Tag = reflect.StructTag(fmt.Sprintf("desc:%q", c.Owner.Tag.Get("desc")))
 			}
-			walk(n.elem, next, elemEnv, true)
+			walk(n.Elem, next, elemEnv, true)
 		default:
-			add(c.owner, c.path.String(), env, pattern)
+			add(c.Owner, c.Path.String(), env, pattern)
 		}
 	}
-	walk(root, cursor{}, rootEnvNames(prefixes), false)
+	walk(root, schema.Cursor{}, schema.RootEnvNames(prefixes), false)
 	return rows, resultErr
 }
 
 // usageRowOf describes f, shown as key, at env.
-func usageRowOf(f Field, key string, env envNames) (usageRow, error) {
+func usageRowOf(f schema.Field, key string, env schema.EnvNames) (usageRow, error) {
 	row := usageRow{
 		Key:         key,
 		Type:        gowalker.TypeText(f.Type),
 		Required:    requiredBeforeOmission(f.Tag.Get("validate")),
 		Sensitive:   f.Sensitive,
 		Description: f.Tag.Get("desc"),
-		Field:       cloneField(f), Reload: f.Reload, Deprecated: aliasNames(f.Tag),
+		Field:       Field(schema.CloneField(f)), Reload: f.Reload, Deprecated: schema.AliasNames(f.Tag),
 	}
 	var err error
 	row.Allowed, row.Bounds, err = usageConstraints(f)
 	if err != nil {
 		return usageRow{}, err
 	}
-	names := env.set(f.Tag, f.Type)
+	names := env.Set(f.Tag, f.Type)
 	if len(names) > 0 {
 		row.EnvVars, row.Env = names, names[0]
 		if len(names) > 1 {
 			row.AlsoEnv = slices.Clone(names[1:])
 		}
 	}
-	row.JSON = jsonFormat(f.Tag)
+	row.JSON = schema.JsonFormat(f.Tag)
 	ex, ok := f.PrintableExample()
 	if ok {
 		row.Example = ex
@@ -435,7 +384,7 @@ func usageEnvText(r UsageEntry) string {
 func usageTableDefault(r UsageEntry) string {
 	text := r.Default
 	if r.Withheld {
-		text = redactedValue
+		text = redact.Placeholder
 	}
 	if !r.hasDefault && r.Required {
 		text = "(required)"
@@ -449,7 +398,7 @@ func usageTableDefault(r UsageEntry) string {
 func usageMarkdownDefault(r UsageEntry) string {
 	switch {
 	case r.Withheld:
-		return redactedValue
+		return redact.Placeholder
 	case !r.hasDefault && r.Required:
 		return "(required)"
 	}

@@ -10,6 +10,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -85,7 +88,7 @@ func WithFallbackEnvPrefixes(prefixes ...string) PrintOption {
 
 // envPrefixes is the prefix list a printer given envPrefix describes.
 func (o printOptions) envPrefixes(envPrefix string) []string {
-	envPrefixes := envPrefixList(append([]string{envPrefix}, o.envFallbacks...))
+	envPrefixes := schema.EnvPrefixList(append([]string{envPrefix}, o.envFallbacks...))
 	return envPrefixes
 }
 
@@ -184,7 +187,7 @@ func PrintRedacted(cfg any, opts ...PrintOption) error {
 		return err
 	case FormatYAML:
 		y := &yamlWriter{ew: &errWriter{w: po.writer}}
-		w := &valueTree{visiting: map[visit]bool{}}
+		w := &valueTree{visiting: map[schema.Visit]bool{}}
 		n := w.root(cfg)
 		if w.err != nil {
 			return w.err
@@ -227,15 +230,15 @@ func RedactedMapChecked(cfg any) (map[string]string, error) {
 	return result, nil
 }
 
-// collectEntries flattens cfg into print entries using the same key rules as
+// collectEntriesChecked flattens cfg into print entries using the same key rules as
 // [Fields]. Slices and maps are expanded element by element, including
 // dynamic values held in interfaces, so a sensitive-looking map key is judged
 // like a sensitive-looking field name.
 func collectEntriesChecked(cfg any) ([]printEntry, error) {
-	w := &entryWalk{visiting: map[visit]bool{}}
+	w := &entryWalk{visiting: map[schema.Visit]bool{}}
 	val := reflect.ValueOf(cfg)
 	// Judged by type first, as in valueTree.root.
-	matched := !val.IsValid() || !isBranch(derefType(val.Type()))
+	matched := !val.IsValid() || !schema.IsBranch(schema.DerefType(val.Type()))
 	if matched {
 		return nil, nil
 	}
@@ -243,10 +246,10 @@ func collectEntriesChecked(cfg any) ([]printEntry, error) {
 		if val.IsNil() {
 			return nil, nil
 		}
-		w.visiting[visitOf(val)] = true
+		w.visiting[schema.VisitOf(val)] = true
 		val = val.Elem()
 	}
-	w.walkStruct(val, nil, site{})
+	w.walkStruct(val, nil, schema.Site{})
 	if w.err != nil {
 		return nil, w.err
 	}
@@ -258,30 +261,30 @@ type entryWalk struct {
 	err     error
 	// visiting holds the struct pointers, maps and slices on the current
 	// path, so a cycle in the value graph ends instead of recursing forever.
-	visiting map[visit]bool
+	visiting map[schema.Visit]bool
 }
 
 // walkStruct emits entries for val's fields, val sitting at under:
 // under.sensitive is true beneath a field tagged sensitive:"true", so
 // tagging a container hides everything in it.
-func (w *entryWalk) walkStruct(val reflect.Value, prefix keyPath, under site) {
+func (w *entryWalk) walkStruct(val reflect.Value, prefix keypath.Path, under schema.Site) {
 	if w.err != nil {
 		return
 	}
-	schema, err := declaredOf(val.Type())
+	root, err := schema.DeclaredOf(val.Type())
 	if err != nil {
 		w.err = err
 		return
 	}
-	for m, vals := range schema.members(side{v: val, present: true}, side{}, schema.remainWhole(under.sensitive)) {
+	for m, vals := range root.Members(schema.Side{V: val, Present: true}, schema.Side{}, root.RemainWhole(under.Sensitive)) {
 		if vals[0].IsValid() {
-			w.walkValue(prefix.child(m.seg), vals[0], m.site(under))
+			w.walkValue(prefix.Child(m.Seg), vals[0], m.Site(under))
 		}
 	}
 }
 
 // walkValue emits the entries for the value at path.
-func (w *entryWalk) walkValue(path keyPath, v reflect.Value, s site) {
+func (w *entryWalk) walkValue(path keypath.Path, v reflect.Value, s schema.Site) {
 	elem := v
 	for elem.Kind() == reflect.Pointer || elem.Kind() == reflect.Interface {
 		if elem.IsNil() {
@@ -290,7 +293,7 @@ func (w *entryWalk) walkValue(path keyPath, v reflect.Value, s site) {
 		}
 		kind := elem.Kind()
 		if kind == reflect.Interface {
-			s.beneathInterface = true
+			s.BeneathInterface = true
 		}
 		kind = elem.Kind() // any pointer: one into an interface can lead back to itself
 		if kind == reflect.Pointer {
@@ -298,16 +301,16 @@ func (w *entryWalk) walkValue(path keyPath, v reflect.Value, s site) {
 				w.cycle(path, v, s)
 				return
 			}
-			defer delete(w.visiting, visitOf(elem))
+			defer delete(w.visiting, schema.VisitOf(elem))
 		}
 		elem = elem.Elem()
 	}
 
-	named := s.named
+	named := s.Named
 	switch {
-	case isBranch(elem.Type()):
-		w.walkStruct(elem, path, site{sensitive: s.sensitive || s.keyed && named, beneathInterface: s.beneathInterface})
-	case (s.sensitive || named) && expandable(elem.Type()):
+	case schema.IsBranch(elem.Type()):
+		w.walkStruct(elem, path, schema.Site{Sensitive: s.Sensitive || s.Keyed && named, BeneathInterface: s.BeneathInterface})
+	case (s.Sensitive || named) && expandable(elem.Type()):
 		// Its keys and elements may be secrets: one redacted value.
 		w.leaf(path, v, elem, s)
 	case elem.Kind() == reflect.Map && expandable(elem.Type()) && elem.Len() > 0:
@@ -315,28 +318,28 @@ func (w *entryWalk) walkValue(path keyPath, v reflect.Value, s site) {
 			w.cycle(path, v, s)
 			return
 		}
-		defer delete(w.visiting, visitOf(elem))
-		for _, e := range sortedEntries(elem) {
-			w.walkValue(path.entry(e.name, s.beneathInterface), e.value, site{
-				named:            isSensitiveName(e.name) && textCapable(elem.Type().Elem()),
-				desc:             s.desc,
-				sensitive:        s.sensitive || named,
-				keyed:            true,
-				beneathInterface: s.beneathInterface,
+		defer delete(w.visiting, schema.VisitOf(elem))
+		for _, e := range schema.SortedEntries(elem) {
+			w.walkValue(path.Entry(e.Name, s.BeneathInterface), e.Value, schema.Site{
+				Named:            schema.IsSensitiveName(e.Name) && schema.TextCapable(elem.Type().Elem()),
+				Desc:             s.Desc,
+				Sensitive:        s.Sensitive || named,
+				Keyed:            true,
+				BeneathInterface: s.BeneathInterface,
 			})
 		}
-	case (elem.Kind() == reflect.Slice || elem.Kind() == reflect.Array) && !opaque(elem.Type()) && elem.Len() > 0 && holdsContainers(elem.Type().Elem()):
+	case (elem.Kind() == reflect.Slice || elem.Kind() == reflect.Array) && !schema.Opaque(elem.Type()) && elem.Len() > 0 && holdsContainers(elem.Type().Elem()):
 		kind := elem.Kind()
 		if kind == reflect.Slice {
 			if !w.enter(elem) {
 				w.cycle(path, v, s)
 				return
 			}
-			defer delete(w.visiting, visitOf(elem))
+			defer delete(w.visiting, schema.VisitOf(elem))
 		}
-		inner := site{named: s.named, desc: s.desc, sensitive: s.sensitive || named, keyed: s.keyed, beneathInterface: s.beneathInterface}
+		inner := schema.Site{Named: s.Named, Desc: s.Desc, Sensitive: s.Sensitive || named, Keyed: s.Keyed, BeneathInterface: s.BeneathInterface}
 		for i := range elem.Len() {
-			w.walkValue(path.index(i), elem.Index(i), inner)
+			w.walkValue(path.Index(i), elem.Index(i), inner)
 		}
 	default:
 		// Scalars, self-decoding structs, maps whose keys have no text, empty
@@ -349,7 +352,7 @@ func (w *entryWalk) walkValue(path keyPath, v reflect.Value, s site) {
 // enter records a struct pointer, map or slice on the current path; false
 // means it is already there.
 func (w *entryWalk) enter(v reflect.Value) bool {
-	k := visitOf(v)
+	k := schema.VisitOf(v)
 	if w.visiting[k] {
 		return false
 	}
@@ -357,8 +360,8 @@ func (w *entryWalk) enter(v reflect.Value) bool {
 	return true
 }
 
-func (w *entryWalk) cycle(path keyPath, v reflect.Value, s site) {
-	w.entries = append(w.entries, printEntry{name: path.String(), value: cycleValue, typeName: gowalker.TypeText(v.Type()), desc: s.desc})
+func (w *entryWalk) cycle(path keypath.Path, v reflect.Value, s schema.Site) {
+	w.entries = append(w.entries, printEntry{name: path.String(), value: redact.CyclePlaceholder, typeName: gowalker.TypeText(v.Type()), desc: s.Desc})
 }
 
 // holdsContainers reports whether slice or array elements of type t may hold
@@ -373,11 +376,11 @@ func holdsContainers(t reflect.Type) bool {
 }
 
 func holdsContainersOf(t reflect.Type, seen map[reflect.Type]bool) bool {
-	t = derefType(t)
+	t = schema.DerefType(t)
 	switch {
 	case seen[t]:
 		return true
-	case isBranch(t), t.Kind() == reflect.Map, t.Kind() == reflect.Interface:
+	case schema.IsBranch(t), t.Kind() == reflect.Map, t.Kind() == reflect.Interface:
 		return true
 	case t.Kind() == reflect.Slice, t.Kind() == reflect.Array:
 		seen[t] = true
@@ -389,7 +392,7 @@ func holdsContainersOf(t reflect.Type, seen map[reflect.Type]bool) bool {
 
 // leaf emits one entry. declared is the value as found, for its type; value
 // is it dereferenced, or invalid when nil.
-func (w *entryWalk) leaf(path keyPath, declared, value reflect.Value, s site) {
+func (w *entryWalk) leaf(path keypath.Path, declared, value reflect.Value, s schema.Site) {
 	text := "<nil>"
 	typ := declared.Type()
 	if value.IsValid() {
@@ -399,17 +402,17 @@ func (w *entryWalk) leaf(path keyPath, declared, value reflect.Value, s site) {
 			typ = value.Type()
 		}
 	}
-	if s.sensitive || s.named || value.IsValid() && uncheckedHolder(value) {
-		text = redactedValue
+	if s.Sensitive || s.Named || value.IsValid() && schema.UncheckedHolder(value) {
+		text = redact.Placeholder
 	} else {
-		masked, changed := redactByteText(value)
+		masked, changed := redact.ByteText(value)
 		if changed {
 			text = masked
 		} else {
-			text = RedactText(text)
+			text = redact.Text(text)
 		}
 	}
-	w.entries = append(w.entries, printEntry{name: path.String(), value: text, typeName: gowalker.TypeText(typ), desc: s.desc})
+	w.entries = append(w.entries, printEntry{name: path.String(), value: text, typeName: gowalker.TypeText(typ), desc: s.Desc})
 }
 
 // errWriter keeps the first write error so a run of writes is checked once.

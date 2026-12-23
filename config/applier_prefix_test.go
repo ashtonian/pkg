@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 )
 
@@ -82,7 +83,7 @@ func TestApplier_PrefixesAreSpelledAsDiffSpellsKeys(t *testing.T) {
 				events = append(events, ev)
 				return ApplyResult{}, nil
 			}
-			r, err := NewReloaderFunc(t.Context(), src.load, WithReloadLogger(discardLogger()),
+			r, err := NewReloaderFunc(t.Context(), src.load, WithReloadLogger(configtest.DiscardLogger()),
 				WithApplier(Applier[prefixCfg]{Name: "a", Prefixes: []string{tt.prefix}, Apply: apply}))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = r.Stop(context.Background()) })
@@ -107,7 +108,7 @@ func TestApplier_RefusesAPrefixWhoseKeyDoesNotReadBack(t *testing.T) {
 	load := (&prefixSource{}).load
 	apply := func(context.Context, ApplyEvent[prefixCfg]) (ApplyResult, error) { return ApplyResult{}, nil }
 	build := func(appliers ...Applier[prefixCfg]) error {
-		opts := []ReloadOption{WithReloadLogger(discardLogger())}
+		opts := []ReloadOption{WithReloadLogger(configtest.DiscardLogger())}
 		for _, a := range appliers {
 			a.Apply = apply
 			opts = append(opts, WithApplier(a))

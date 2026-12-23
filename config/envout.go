@@ -6,6 +6,9 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // PrintEnv writes cfg as the environment variables that would load it under
@@ -33,13 +36,13 @@ func PrintEnv(cfg any, envPrefix string, opts ...PrintOption) error {
 		err := errors.New("config: PrintEnv needs a config")
 		return err
 	}
-	t = derefType(t)
-	root, err := rootSchema(t)
+	t = schema.DerefType(t)
+	root, err := schema.Root(t)
 	if err != nil {
 		return err
 	}
-	e := &envWriter{ew: &errWriter{w: po.writer}, root: root, schema: newEnvSchema(variableFields(t), prefixes), prefix: prefixes[0]}
-	w := &valueTree{visiting: map[visit]bool{}}
+	e := &envWriter{ew: &errWriter{w: po.writer}, root: root, schema: schema.NewEnv(schema.VariableFields(t), prefixes), prefix: prefixes[0]}
+	w := &valueTree{visiting: map[schema.Visit]bool{}}
 	n := w.root(cfg)
 	if w.err != nil {
 		return w.err
@@ -50,28 +53,28 @@ func PrintEnv(cfg any, envPrefix string, opts ...PrintOption) error {
 
 type envWriter struct {
 	ew     *errWriter
-	root   *schemaNode
-	schema envSchema
+	root   *schema.Node
+	schema schema.Env
 	prefix string // the prefix variables are written under
 }
 
 // mapping writes the keys of struct or map node n, laid out from schema node s.
-func (e *envWriter) mapping(p keyPath, s *schemaNode, n *outNode) {
+func (e *envWriter) mapping(p keypath.Path, s *schema.Node, n *outNode) {
 	for _, entry := range n.entries {
-		switch s.kind {
-		case nodeBranch:
-			f := s.byKey[entry.key]
+		switch s.Kind {
+		case schema.NodeBranch:
+			f := s.ByKey[entry.key]
 			if f == nil {
 				continue
 			}
-			e.value(p.field(entry.key), f.node, entry.node)
-		case nodeMap:
-			e.value(p.key(entry.key), s.elem, entry.node)
+			e.value(p.Field(entry.key), f.Node, entry.node)
+		case schema.NodeMap:
+			e.value(p.Key(entry.key), s.Elem, entry.node)
 		}
 	}
 }
 
-func (e *envWriter) value(p keyPath, s *schemaNode, n *outNode) {
+func (e *envWriter) value(p keypath.Path, s *schema.Node, n *outNode) {
 	switch {
 	case n.kind == outNull:
 		e.ew.printf("# %s is null; no variable sets that\n", p)
@@ -82,7 +85,7 @@ func (e *envWriter) value(p keyPath, s *schemaNode, n *outNode) {
 			return
 		}
 		e.ew.printf("# %s is sensitive and not shown\n", p)
-	case (n.kind == outList || n.kind == outMap && s.kind != nodeBranch) && e.jsonField(p):
+	case (n.kind == outList || n.kind == outMap && s.Kind != schema.NodeBranch) && e.jsonField(p):
 		if holdsRedacted(n) {
 			e.ew.printf("# %s holds sensitive values and is not shown\n", p)
 			return
@@ -93,13 +96,13 @@ func (e *envWriter) value(p keyPath, s *schemaNode, n *outNode) {
 			return
 		}
 		e.export(p, string(b))
-	case n.kind == outMap && (s.kind == nodeBranch || s.kind == nodeMap):
+	case n.kind == outMap && (s.Kind == schema.NodeBranch || s.Kind == schema.NodeMap):
 		e.mapping(p, s, n)
-	case n.kind == outList && s.kind == nodeList && s.elem.kind != nodeBranch && scalarItems(n):
+	case n.kind == outList && s.Kind == schema.NodeList && s.Elem.Kind != schema.NodeBranch && scalarItems(n):
 		sep := ","
-		c, _, err := e.root.walkTo(cursor{}, p)
+		c, _, err := e.root.WalkTo(schema.Cursor{}, p)
 		if err == nil {
-			tagged, ok := c.owner.Tag.Lookup("sep")
+			tagged, ok := c.Owner.Tag.Lookup("sep")
 			if ok {
 				sep = tagged
 			}
@@ -128,9 +131,9 @@ func (e *envWriter) value(p keyPath, s *schemaNode, n *outNode) {
 }
 
 // jsonField reports a format:"json" field at p, whose variable holds JSON.
-func (e *envWriter) jsonField(p keyPath) bool {
-	c, _, err := e.root.walkTo(cursor{}, p)
-	jsonField := err == nil && len(p) > 0 && p[len(p)-1].kind == segField && jsonFormat(c.owner.Tag)
+func (e *envWriter) jsonField(p keypath.Path) bool {
+	c, _, err := e.root.WalkTo(schema.Cursor{}, p)
+	jsonField := err == nil && len(p) > 0 && p[len(p)-1].Kind == keypath.SegField && schema.JsonFormat(c.Owner.Tag)
 	return jsonField
 }
 
@@ -156,7 +159,7 @@ func scalarItems(n *outNode) bool {
 	return true
 }
 
-func (e *envWriter) export(p keyPath, value string) {
+func (e *envWriter) export(p keypath.Path, value string) {
 	name, ok := e.name(p)
 	if !ok {
 		e.ew.printf("# %s: no variable sets it alone; set it in a config file\n", p)
@@ -167,24 +170,24 @@ func (e *envWriter) export(p keyPath, value string) {
 
 // name is the variable under e.prefix that sets key p, when the
 // environment layer reads that name as p and nothing else, under any prefix.
-func (e *envWriter) name(p keyPath) (string, bool) {
+func (e *envWriter) name(p keypath.Path) (string, bool) {
 	parts := []string{e.prefix}
 	for _, s := range p {
-		switch s.kind {
-		case segField:
-			parts = append(parts, strings.ToUpper(s.name))
-		case segKey:
-			if !envKey(s.name) {
+		switch s.Kind {
+		case keypath.SegField:
+			parts = append(parts, strings.ToUpper(s.Name))
+		case keypath.SegKey:
+			if !envKey(s.Name) {
 				return "", false
 			}
-			parts = append(parts, strings.ToUpper(s.name))
+			parts = append(parts, strings.ToUpper(s.Name))
 		default:
 			return "", false
 		}
 	}
 	name := strings.Join(parts, "_")
-	readings := e.schema.readings(name)
-	matched := len(readings) != 1 || readings[0].key != p.String()
+	readings := e.schema.Readings(name)
+	matched := len(readings) != 1 || readings[0].Key != p.String()
 	if matched {
 		return "", false
 	}

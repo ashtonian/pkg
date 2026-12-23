@@ -14,6 +14,9 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -69,7 +72,7 @@ func scalarNode(v any) *outNode {
 }
 
 func redactedNode() *outNode {
-	node := &outNode{kind: outScalar, scalar: redactedValue, redacted: true}
+	node := &outNode{kind: outScalar, scalar: redact.Placeholder, redacted: true}
 	return node
 }
 
@@ -83,14 +86,14 @@ type valueTree struct {
 	structural bool
 	leaf       func(string, Field, any) any
 	err        error
-	visiting   map[visit]bool
+	visiting   map[schema.Visit]bool
 }
 
 func (w *valueTree) root(cfg any) *outNode {
 	v := reflect.ValueOf(cfg)
 	// Judged by type first: a pointer chain that never reaches a struct can
 	// hold its own address, and following its values would never end.
-	matched := !v.IsValid() || !isBranch(derefType(v.Type()))
+	matched := !v.IsValid() || !schema.IsBranch(schema.DerefType(v.Type()))
 	if matched {
 		empty := &outNode{kind: outMap}
 		return empty
@@ -103,7 +106,7 @@ func (w *valueTree) root(cfg any) *outNode {
 		v = v.Elem()
 	}
 	n := &outNode{kind: outMap}
-	w.fields(n, v, cursor{})
+	w.fields(n, v, schema.Cursor{})
 	return n
 }
 
@@ -111,35 +114,35 @@ func (w *valueTree) root(cfg any) *outNode {
 // its members (see members.go), each keyed by its name. A sensitive remain
 // field is one entry, keyed [*], unless the tree withholds nothing or a
 // policy returns a map for it (see spliceCollected).
-func (w *valueTree) fields(n *outNode, val reflect.Value, c cursor) {
+func (w *valueTree) fields(n *outNode, val reflect.Value, c schema.Cursor) {
 	if w.err != nil {
 		return
 	}
-	metadata := declaredOf
+	metadata := schema.DeclaredOf
 	if w.structural {
-		metadata = metadataOf
+		metadata = schema.MetadataOf
 	}
-	schema, err := metadata(val.Type())
+	root, err := metadata(val.Type())
 	if err != nil {
 		w.err = err
 		return
 	}
-	whole := (!w.raw || w.leaf != nil) && schema.remainWhole(c.sensitive())
-	for m, vals := range schema.members(side{v: val, present: true}, side{}, whole) {
+	whole := (!w.raw || w.leaf != nil) && root.RemainWhole(c.Sensitive())
+	for m, vals := range root.Members(schema.Side{V: val, Present: true}, schema.Side{}, whole) {
 		if !vals[0].IsValid() {
 			continue // beneath a nil embedded pointer
 		}
-		node := w.atValue(vals[0], m.cursor(c))
-		if m.kind != memberRemain {
-			n.entries = append(n.entries, outEntry{key: m.seg.name, node: node})
+		node := w.atValue(vals[0], m.Cursor(c))
+		if m.Kind != schema.MemberRemain {
+			n.entries = append(n.entries, outEntry{key: m.Seg.Name, node: node})
 			continue
 		}
 		collected, ok := node.scalar.(map[string]any)
 		if ok && w.leaf != nil {
-			w.spliceCollected(n, schema, c.path, collected)
+			w.spliceCollected(n, root, c.Path, collected)
 			continue
 		}
-		n.entries = append(n.entries, outEntry{key: keyPath{m.seg}.String(), node: node})
+		n.entries = append(n.entries, outEntry{key: keypath.Path{m.Seg}.String(), node: node})
 	}
 }
 
@@ -148,24 +151,24 @@ func (w *valueTree) fields(n *outNode, val reflect.Value, c cursor) {
 // of their own, as the remain field holds them: a policy that returns what
 // it is given gives [Tree]'s keys, as it does for a sensitive map. A key a
 // field of the struct reads is no key the remain field could hold.
-func (w *valueTree) spliceCollected(n *outNode, schema *schemaNode, path keyPath, collected map[string]any) {
+func (w *valueTree) spliceCollected(n *outNode, root *schema.Node, path keypath.Path, collected map[string]any) {
 	for _, name := range slices.Sorted(maps.Keys(collected)) {
-		s := memberSegment(name)
-		if !schema.collects(s) {
-			w.err = fmt.Errorf("config: the policy's result for %s sets %s, which a field reads, not its remain field", path.any(), path.member(name))
+		s := keypath.MemberSegment(name)
+		if !root.Collects(s) {
+			w.err = fmt.Errorf("config: the policy's result for %s sets %s, which a field reads, not its remain field", path.Any(), path.Member(name))
 			return
 		}
 		n.entries = append(n.entries, outEntry{key: name, node: scalarNode(collected[name])})
 	}
 }
 
-func (w *valueTree) value(v reflect.Value, s site) *outNode {
-	c := cursor{tagged: s.sensitive, covered: s.named, owner: Field{Type: v.Type()}}
+func (w *valueTree) value(v reflect.Value, s schema.Site) *outNode {
+	c := schema.Cursor{Tagged: s.Sensitive, Covered: s.Named, Owner: schema.Field{Type: v.Type()}}
 	atValue := w.atValue(v, c)
 	return atValue
 }
 
-func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
+func (w *valueTree) atValue(v reflect.Value, c schema.Cursor) *outNode {
 	elem := v
 	interfaceValue := false
 	for elem.Kind() == reflect.Pointer || elem.Kind() == reflect.Interface {
@@ -177,15 +180,15 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 		kind := elem.Kind()
 		if kind == reflect.Pointer {
 			if !w.enter(elem) {
-				atValue := w.project(c, scalarNode(cycleValue))
+				atValue := w.project(c, scalarNode(redact.CyclePlaceholder))
 				return atValue
 			}
-			defer delete(w.visiting, visitOf(elem))
+			defer delete(w.visiting, schema.VisitOf(elem))
 		}
 		elem = elem.Elem()
 	}
-	c.dynamic = c.dynamic || interfaceValue
-	sensitive := c.sensitive()
+	c.Dynamic = c.Dynamic || interfaceValue
+	sensitive := c.Sensitive()
 	whole := expandable(elem.Type()) || interfaceValue
 	if sensitive && whole && w.leaf != nil {
 		inner := *w
@@ -198,7 +201,7 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 		return atValue
 	}
 	switch {
-	case isBranch(elem.Type()):
+	case schema.IsBranch(elem.Type()):
 		if !w.raw && sensitive && interfaceValue {
 			atValue := redactedNode()
 			return atValue
@@ -219,16 +222,16 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 		kind := elem.Kind()
 		if kind != reflect.Array {
 			if !w.enter(elem) {
-				atValue := w.project(c, scalarNode(cycleValue))
+				atValue := w.project(c, scalarNode(redact.CyclePlaceholder))
 				return atValue
 			}
-			defer delete(w.visiting, visitOf(elem))
+			defer delete(w.visiting, schema.VisitOf(elem))
 		}
 		kind = elem.Kind()
 		if kind == reflect.Map {
 			n := &outNode{kind: outMap}
-			for _, e := range sortedEntries(elem) {
-				n.entries = append(n.entries, outEntry{key: e.name, node: w.atValue(e.value, c.intoEntry(segment{kind: segKey, name: e.name}, elem.Type().Elem()))})
+			for _, e := range schema.SortedEntries(elem) {
+				n.entries = append(n.entries, outEntry{key: e.Name, node: w.atValue(e.Value, c.IntoEntry(keypath.Segment{Kind: keypath.SegKey, Name: e.Name}, elem.Type().Elem()))})
 			}
 			if len(n.entries) == 0 {
 				atValue := w.project(c, n)
@@ -238,7 +241,7 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 		}
 		n := &outNode{kind: outList}
 		for i := range elem.Len() {
-			n.items = append(n.items, w.atValue(elem.Index(i), c.intoEntry(segment{kind: segIndex, index: i}, elem.Type().Elem())))
+			n.items = append(n.items, w.atValue(elem.Index(i), c.IntoEntry(keypath.Segment{Kind: keypath.SegIndex, Index: i}, elem.Type().Elem())))
 		}
 		if len(n.items) == 0 {
 			atValue := w.project(c, n)
@@ -246,15 +249,15 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 		}
 		return n
 	}
-	if uncheckedHolder(elem) {
-		c.owner.Sensitive = true
+	if schema.UncheckedHolder(elem) {
+		c.Owner.Sensitive = true
 	}
-	if !w.raw && c.sensitive() {
+	if !w.raw && c.Sensitive() {
 		atValue := redactedNode()
 		return atValue
 	}
 	if !w.raw {
-		masked, changed := redactByteText(elem)
+		masked, changed := redact.ByteText(elem)
 		if changed {
 			atValue := w.project(c, &outNode{kind: outScalar, scalar: masked, redacted: true})
 			return atValue
@@ -262,7 +265,7 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 	}
 	value, err := scalarOf(elem)
 	if err != nil {
-		w.err = fmt.Errorf("config: projecting %s: %w", c.path.orRoot(), err)
+		w.err = fmt.Errorf("config: projecting %s: %w", c.Path.OrRoot(), err)
 		atValue := &outNode{kind: outNull}
 		return atValue
 	}
@@ -270,25 +273,25 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 	return atValue
 }
 
-func (w *valueTree) project(c cursor, n *outNode) *outNode {
+func (w *valueTree) project(c schema.Cursor, n *outNode) *outNode {
 	if !w.raw && n.kind == outScalar {
 		text, ok := n.scalar.(string)
 		if ok {
-			masked := RedactText(text)
+			masked := redact.Text(text)
 			n.scalar, n.redacted = masked, n.redacted || masked != text
 		}
 	}
 	if w.leaf == nil {
 		return n
 	}
-	field := cloneField(c.owner)
-	field.Sensitive = c.sensitive()
-	project := scalarNode(w.leaf(c.path.String(), field, n.plain()))
+	field := schema.CloneField(c.Owner)
+	field.Sensitive = c.Sensitive()
+	project := scalarNode(w.leaf(c.Path.String(), Field(field), n.plain()))
 	return project
 }
 
 func (w *valueTree) enter(v reflect.Value) bool {
-	k := visitOf(v)
+	k := schema.VisitOf(v)
 	if w.visiting[k] {
 		return false
 	}
@@ -296,16 +299,16 @@ func (w *valueTree) enter(v reflect.Value) bool {
 	return true
 }
 
-// expandable reports a map whose keys have text (see keyCodec), or a slice
+// expandable reports a map whose keys have text (see schema.KeyCodec), or a slice
 // or array, whose entries the tree shows one by one.
 func expandable(t reflect.Type) bool {
-	if opaque(t) {
+	if schema.Opaque(t) {
 		return false
 	}
 	kind := t.Kind()
 	switch kind {
 	case reflect.Map:
-		ok := keyCodecOf(t.Key()) != nil
+		ok := schema.KeyCodecOf(t.Key()) != nil
 		return ok
 	case reflect.Slice, reflect.Array:
 		ok := t.Elem().Kind() != reflect.Uint8
@@ -318,11 +321,11 @@ func expandable(t reflect.Type) bool {
 // text marshaler's representation.
 func scalarOf(v reflect.Value) (any, error) {
 	vType := v.Type()
-	if vType == durationType {
+	if vType == schema.DurationType {
 		duration := time.Duration(v.Int()).String()
 		return duration, nil
 	}
-	m, ok := textMarshaler(v)
+	m, ok := schema.TextMarshaler(v)
 	if ok {
 		b, err := m.MarshalText()
 		s := string(b)
@@ -412,7 +415,7 @@ func RedactedTree(cfg any) map[string]any {
 // representation, or its text marshaler fails. No partial tree is returned.
 // It does not decode default or example tags.
 func RedactedTreeChecked(cfg any) (map[string]any, error) {
-	redactedTreeChecked, err := (&valueTree{visiting: map[visit]bool{}}).tree(cfg)
+	redactedTreeChecked, err := (&valueTree{visiting: map[schema.Visit]bool{}}).tree(cfg)
 	return redactedTreeChecked, err
 }
 
@@ -445,7 +448,7 @@ func Tree(cfg any) (map[string]any, error) {
 // that misspells one config reads (sensitve:"true") returns ErrSchema, since
 // its Field would not say what the tag meant.
 func TreeFunc(cfg any, leaf func(key string, f Field, v any) any) (map[string]any, error) {
-	w := &valueTree{visiting: map[visit]bool{}, raw: true, structural: leaf == nil, leaf: leaf}
+	w := &valueTree{visiting: map[schema.Visit]bool{}, raw: true, structural: leaf == nil, leaf: leaf}
 	treeFunc, err := w.tree(cfg)
 	return treeFunc, err
 }

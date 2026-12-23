@@ -11,6 +11,11 @@ import (
 	"slices"
 
 	"github.com/go-viper/mapstructure/v2"
+
+	"github.com/ashtonian/pkg/config/internal/defaults"
+	"github.com/ashtonian/pkg/config/internal/input"
+	"github.com/ashtonian/pkg/config/internal/schema"
+	"github.com/ashtonian/pkg/config/internal/validate"
 )
 
 // Load builds a configuration of type T: it merges the sources in
@@ -88,47 +93,47 @@ type fileDigests map[string][sha256.Size]byte
 
 // merger collects one load's sources into merged. Each source's tree is read
 // whole and its struct keys rewritten into the fields' own spelling
-// (keyWalk), so precedence holds whatever letter case a source used. Every
+// (input.KeyWalk), so precedence holds whatever letter case a source used. Every
 // source is read and prepared before any merges (see layers.go).
 // With provenance or shadowed-input reporting, origins records what set
 // each value as the trees merge; with shadowed-input reporting, inputs
 // records what each non-default source set.
 type merger struct {
-	merged     map[string]any // the merge so far, the merger's own (see merge_input.go)
+	merged     map[string]any // the merge so far, the merger's own (see input.Merge)
 	root       reflect.Type
-	schema     *schemaNode
+	schema     *schema.Node
 	sources    []string
 	aliased    []string    // keys sources set under an alias tag's name, by source
 	origins    *originNode // nil unless the load attributes values or finds shadowed inputs
 	provenance bool        // origins holds all provenance reads, not only what shadow detection does
 	inputs     *inputs     // nil unless the load finds shadowed inputs
 	// unkeyed is the koanf:"-" fields of the typed sections the merge
-	// keeps, set on the decoded config (see unkeyed.go).
-	unkeyed unkeyedSections
+	// keeps, set on the decoded config (see input.UnkeyedSections).
+	unkeyed input.UnkeyedSections
 	// keyClaims drops the entries naming keys a WithKeysOf type reads.
 	keyClaims keyClaims
 }
 
 // newMerger returns a merger that has merged nothing.
-func newMerger(root reflect.Type, schema *schemaNode) *merger {
-	l := &merger{merged: map[string]any{}, root: root, schema: schema}
+func newMerger(root reflect.Type, node *schema.Node) *merger {
+	l := &merger{merged: map[string]any{}, root: root, schema: node}
 	return l
 }
 
 // rewrite is data as it merges: maps keyed by anything but strings keyed
 // by their text, and every key naming a field spelled as the field is.
 func (l *merger) rewrite(name string, data map[string]any) (map[string]any, error) {
-	rewrite, err := l.walk(&keyWalk{schema: l.schema}, name, data)
+	rewrite, err := l.walk(&input.KeyWalk{Schema: l.schema}, name, data)
 	return rewrite, err
 }
 
 // walk is rewrite through w, which then holds what the walk recorded.
-func (l *merger) walk(w *keyWalk, name string, data map[string]any) (map[string]any, error) {
-	tree, err := w.source(name, l.root, data)
+func (l *merger) walk(w *input.KeyWalk, name string, data map[string]any) (map[string]any, error) {
+	tree, err := w.Source(name, l.root, data)
 	if err != nil {
 		return nil, err
 	}
-	l.noteAliased(name, w.aliased)
+	l.noteAliased(name, w.Aliased)
 	return tree, nil
 }
 
@@ -151,9 +156,9 @@ func (l *merger) merge(name string, tree map[string]any, label labeler) {
 
 // mergeSource is merge for a source whose walk recorded unkeyed, the
 // koanf:"-" fields of the typed sections it sets.
-func (l *merger) mergeSource(name string, tree map[string]any, unkeyed []unkeyedFields, label labeler) {
-	mergeTrees(tree, l.merged)
-	l.unkeyed.merge(tree, unkeyed)
+func (l *merger) mergeSource(name string, tree map[string]any, unkeyed []input.UnkeyedFields, label labeler) {
+	input.Merge(tree, l.merged)
+	l.unkeyed.Merge(tree, unkeyed)
 	rank := len(l.sources)
 	if l.origins != nil && (l.provenance || !label.defaults()) {
 		l.origins.merge(tree, &originMerge{label: label, rank: rank, provenance: l.provenance})
@@ -229,7 +234,7 @@ func (l *merger) addFlat(name string, flat map[string]any, label labeler) error 
 // prepareFlat is prepare for a map keyed by dot-path, nested from a copy:
 // nesting writes into the maps flat holds.
 func (l *merger) prepareFlat(name string, flat map[string]any, label labeler) (*layer, error) {
-	nested := nestDotted(settledMap(flat))
+	nested := input.NestDotted(input.SettledMap(flat))
 	prepareFlat, err := l.prepare(name, nested, label)
 	return prepareFlat, err
 }
@@ -238,16 +243,16 @@ func (l *merger) prepareFlat(name string, flat map[string]any, label labeler) (*
 // then what its Defaulters change. The Defaulters are handed the tags decoded
 // through hook.
 func (l *merger) addSchemaDefaults(hook mapstructure.DecodeHookFunc) error {
-	declared, err := defaultsOf(l.root, l.schema, hook)
+	declared, err := defaults.Of(l.root, l.schema, hook)
 	if err != nil {
 		return err
 	}
-	if declared.tags != nil {
-		l.noteAliased(tagDefaultsName, declared.aliased)
-		l.merge(tagDefaultsName, declared.tags, constant(Source{Kind: SourceTag}))
+	if declared.Tags != nil {
+		l.noteAliased(defaults.TagsName, declared.Aliased)
+		l.merge(defaults.TagsName, declared.Tags, constant(Source{Kind: SourceTag}))
 	}
-	if declared.code != nil {
-		l.merge("SetDefaults", declared.code, constant(Source{Kind: SourceCodeDefaults}))
+	if declared.Code != nil {
+		l.merge("SetDefaults", declared.Code, constant(Source{Kind: SourceCodeDefaults}))
 	}
 	return nil
 }
@@ -293,16 +298,16 @@ func abandoned(ctx context.Context) error {
 	return nil
 }
 
-// loadSchema is rootSchema for a load or a key check: when the default
+// loadSchema is schema.Root for a load or a key check: when the default
 // validator judges the load, it also refuses the validate tags that
 // validator cannot read.
-func loadSchema(t reflect.Type, o *options) (*schemaNode, error) {
-	root, err := rootSchema(t)
+func loadSchema(t reflect.Type, o *options) (*schema.Node, error) {
+	root, err := schema.Root(t)
 	if err != nil {
 		return nil, err
 	}
 	if o.validator == nil && !o.skipValid {
-		err = defaultRules(t)
+		err = validate.DefaultRules(t)
 		if err != nil {
 			return nil, err
 		}
@@ -337,25 +342,25 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		err = fmt.Errorf("loading config: %w", err)
 		return none, err
 	}
-	schema, err := loadSchema(root, o)
+	node, err := loadSchema(root, o)
 	if err != nil {
 		err = fmt.Errorf("loading config: %w", err)
 		return none, err
 	}
 	// A fresh instance per load: nothing from an earlier load (a key since
 	// deleted from a file, say) can survive into this one.
-	l := newMerger(root, schema)
+	l := newMerger(root, node)
 	l.keyClaims = o.keyClaims
 	var rec *originRecorder
 	switch {
 	case o.provenance:
-		rec = newOriginRecorder(schema)
+		rec = newOriginRecorder(node)
 		l.origins, l.provenance = rec.tree, true
 	case o.findsShadowed():
 		l.origins = newOriginRoot()
 	}
 	if o.findsShadowed() {
-		l.inputs = newInputs(schema, l.origins, o.inputDigests)
+		l.inputs = newInputs(node, l.origins, o.inputDigests)
 	}
 	hook := o.decodeHook(nil)
 	err = l.addSchemaDefaults(hook)
@@ -382,9 +387,9 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 		return none, err
 	}
 	// A source's claim on an unknown key looks for the defaults here.
-	var defaults map[string]any
+	var below map[string]any
 	if o.claimsUnknown() {
-		defaults = settledMap(l.merged)
+		below = input.SettledMap(l.merged)
 	}
 	err = l.mergeLayers(ctx, layers, verdicts)
 	if err != nil {
@@ -411,8 +416,8 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	}
 
 	merged := l.merged
-	elements := newElementDefaults(hook, rec != nil)
-	err = elements.fill(root, merged)
+	elements := defaults.NewElements(hook, rec != nil)
+	err = elements.Fill(root, merged)
 	if err != nil {
 		return none, err
 	}
@@ -426,18 +431,18 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if rec != nil {
 		hook = o.decodeHook(rec.observeHook)
 	}
-	md, err := decodeInput(hook, schema, merged, cfg)
+	md, err := input.Decode(hook, node, merged, cfg)
 	if err != nil {
 		err = fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
 		return none, err
 	}
-	l.unkeyed.apply(schema, reflect.ValueOf(cfg).Elem())
+	l.unkeyed.Apply(node, reflect.ValueOf(cfg).Elem())
 	err = abandoned(ctx)
 	if err != nil {
 		return none, err
 	}
 	if len(unmatchedEnv) > 0 {
-		references, referenceErr := referencedVariables(schema, reflect.ValueOf(cfg))
+		references, referenceErr := referencedVariables(node, reflect.ValueOf(cfg))
 		if referenceErr != nil {
 			return none, referenceErr
 		}
@@ -453,9 +458,9 @@ func load[T any](ctx context.Context, o *options) (loadResult[T], error) {
 	if err != nil {
 		return none, err
 	}
-	unclaimed := o.keyClaims.unclaimed(schema, merged, md.Unused)
-	claimed, unused, additional := l.claimUnknown(merged, defaults, unclaimed, layers)
-	unknown, err := o.unknownInput(ctx, root, schema, merged, unused, env, unmatchedEnv, additional)
+	unclaimed := o.keyClaims.unclaimed(node, merged, md.Unused)
+	claimed, unused, additional := l.claimUnknown(merged, below, unclaimed, layers)
+	unknown, err := o.unknownInput(ctx, root, node, merged, unused, env, unmatchedEnv, additional)
 	if err != nil {
 		err = fmt.Errorf("unmarshaling config: %w: %w", ErrValidation, err)
 		return none, err
@@ -542,16 +547,16 @@ func (o *options) validateConfig(ctx context.Context, cfg any) error {
 			if errors.Is(err, ErrSchema) {
 				return err
 			}
-			err = ruleViolation(reflect.ValueOf(cfg), err)
+			err = validate.RuleViolation(reflect.ValueOf(cfg), err)
 			return err
 		}
 		v, ok := any(cfg).(Validatable)
 		if ok {
 			err = v.Validate()
 			if err != nil {
-				err = &validationError{
-					msg:   fmt.Sprintf("validating config: %s: %s", ErrValidation, err),
-					cause: err,
+				err = &validate.Error{
+					Msg:   fmt.Sprintf("validating config: %s: %s", ErrValidation, err),
+					Cause: err,
 				}
 				return err
 			}
@@ -569,14 +574,14 @@ func (o *options) fieldRules(ctx context.Context, cfg any) error {
 	case o.skipValid:
 		return nil
 	case o.validator == nil:
-		err := refuseCycles(cfg)
+		err := validate.RefuseCycles(cfg)
 		if err != nil {
 			return err
 		}
-		err = validateDefault(ctx, cfg)
+		err = validate.Default(ctx, cfg)
 		return err
 	}
-	err := validate(ctx, o.validator, cfg)
+	err := runValidator(ctx, o.validator, cfg)
 	return err
 }
 
@@ -585,7 +590,7 @@ func (o *options) fieldRules(ctx context.Context, cfg any) error {
 // variables under its prefixes that it did not match.
 type sourcesRead struct {
 	files        fileDigests
-	env          envSchema
+	env          schema.Env
 	unmatchedEnv []string
 }
 
@@ -639,15 +644,15 @@ func (l *merger) readLayers(ctx context.Context, o *options) ([]*layer, sourcesR
 	}
 	if len(o.envPrefixes) > 0 {
 		// Named from T's fields so a key with an underscore in it
-		// (koanf:"max_conns") keeps it; see envSchema.
-		read.env = newEnvSchema(variableFields(l.root), o.envPrefixes)
-		values, from, unmatched, err := read.env.read(o.environ())
+		// (koanf:"max_conns") keeps it; see schema.Env.
+		read.env = schema.NewEnv(schema.VariableFields(l.root), o.envPrefixes)
+		values, from, unmatched, err := read.env.Read(o.environ())
 		if err != nil {
 			err = fmt.Errorf("loading env vars: %w: %w", ErrValidation, err)
 			return nil, read, err
 		}
 		read.unmatchedEnv = unmatched
-		y, err := l.prepareFlat("env "+read.env.pattern(), values, envLabeler(read.env.pattern(), from))
+		y, err := l.prepareFlat("env "+read.env.Pattern(), values, envLabeler(read.env.Pattern(), from))
 		if err != nil {
 			return nil, read, err
 		}
@@ -698,7 +703,7 @@ func (e *ParseError) Unwrap() error { return e.Err }
 func parse(name string, parser Parser, b []byte) (map[string]any, error) {
 	data, err := parser.Unmarshal(b)
 	if err != nil {
-		err = &ParseError{Source: name, Line: parserLine(err, b), Err: err}
+		err = &ParseError{Source: name, Line: input.ParserLine(err, b), Err: err}
 		return nil, err
 	}
 	return data, nil
@@ -711,7 +716,8 @@ type ctxValidator interface {
 	StructCtx(ctx context.Context, v any) error
 }
 
-func validate(ctx context.Context, v Validator, cfg any) error {
+// runValidator checks cfg by v, with the load's ctx when v takes one.
+func runValidator(ctx context.Context, v Validator, cfg any) error {
 	cv, ok := v.(ctxValidator)
 	if ok {
 		err := cv.StructCtx(ctx, cfg)

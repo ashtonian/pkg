@@ -10,6 +10,10 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/ashtonian/pkg/config/internal/diff"
+	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // explainRow is one key of an explanation.
@@ -46,7 +50,7 @@ func PrintExplain[T any](s Snapshot[T], opts ...PrintOption) error {
 	}
 
 	var rows []explainRow
-	root, err := rootSchema(reflect.TypeFor[T]())
+	root, err := schema.Root(reflect.TypeFor[T]())
 	if err != nil {
 		return err
 	}
@@ -59,15 +63,15 @@ func PrintExplain[T any](s Snapshot[T], opts ...PrintOption) error {
 		values[e.name] = e.value
 	}
 	seen := make(map[string]bool, len(s.Provenance))
-	err = compareEvery(root, rootValue(s.Config), func(d *delta) {
-		key := d.path.String()
+	err = diff.CompareEvery(root, diff.RootValue(s.Config), func(d *diff.Delta) {
+		key := d.Path.String()
 		o, ok := s.Provenance[key]
 		if !ok {
 			return
 		}
 		value, ok := values[key]
 		if !ok {
-			value = d.value(0).Text // scalar lists have one printer row, but one origin per element
+			value = d.Value(0).Text // scalar lists have one printer row, but one origin per element
 		}
 		seen[key] = true
 		rows = append(rows, explainRow{Key: key, Value: value, Input: o.Input, Transforms: o.Transforms, Exact: o.Exact})
@@ -80,7 +84,7 @@ func PrintExplain[T any](s Snapshot[T], opts ...PrintOption) error {
 	for _, key := range slices.Sorted(maps.Keys(s.Provenance)) {
 		if !seen[key] {
 			o := s.Provenance[key]
-			rows = append(rows, explainRow{Key: key, Value: redactedValue, Input: o.Input, Transforms: o.Transforms, Exact: o.Exact})
+			rows = append(rows, explainRow{Key: key, Value: redact.Placeholder, Input: o.Input, Transforms: o.Transforms, Exact: o.Exact})
 		}
 	}
 	if po.sortByName {

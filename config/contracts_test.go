@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 func TestUnknownInput_AdjacentTranspositions(t *testing.T) {
@@ -59,8 +61,8 @@ func TestSensitivity_NumericCredentialNames(t *testing.T) {
 	assert.Equal(t, true, tree["allow_credentials"])
 	assert.Equal(t, int64(3), tree["token_count"])
 	assert.Equal(t, "1m0s", tree["key_rotation"])
-	assert.Equal(t, redactedValue, tree["password"])
-	assert.Equal(t, redactedValue, tree["secret_count"])
+	assert.Equal(t, redact.Placeholder, tree["password"])
+	assert.Equal(t, redact.Placeholder, tree["secret_count"])
 	_, err = Decode[cfg](t.Context(), map[string]any{"allow_credentials": "maybe"})
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), "'allow_credentials' cannot parse value as 'bool'")

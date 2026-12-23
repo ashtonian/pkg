@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 type aliasCfg struct {
@@ -24,7 +26,7 @@ type aliasCfg struct {
 // elements, and the load warns that it should be renamed.
 func TestAlias_ReadsFormerKeysAndWarns(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "database:\n  Max_Connections: 50\nitems:\n  - listen: 80\n")
+	configtest.WriteFile(t, file, "database:\n  Max_Connections: 50\nitems:\n  - listen: 80\n")
 	var logs bytes.Buffer
 	got, err := Load[aliasCfg](t.Context(), WithFile(file), WithSkipValidation(),
 		WithLogger(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))))
@@ -43,14 +45,14 @@ func TestAlias_ReadsFormerKeysAndWarns(t *testing.T) {
 func TestAlias_PrecedenceAndConflicts(t *testing.T) {
 	dir := t.TempDir()
 	old, current := filepath.Join(dir, "old.yaml"), filepath.Join(dir, "new.yaml")
-	writeFile(t, old, "db:\n  maxconns: 10\n")
-	writeFile(t, current, "db:\n  max_conns: 20\n")
+	configtest.WriteFile(t, old, "db:\n  maxconns: 10\n")
+	configtest.WriteFile(t, current, "db:\n  max_conns: 20\n")
 	got, err := Load[aliasCfg](t.Context(), WithFiles(old, current), WithSkipValidation())
 	require.NoError(t, err)
 	assert.Equal(t, 20, got.DB.MaxConns)
 
 	both := filepath.Join(dir, "both.yaml")
-	writeFile(t, both, "db:\n  maxconns: 10\n  max_conns: 20\n")
+	configtest.WriteFile(t, both, "db:\n  maxconns: 10\n  max_conns: 20\n")
 	_, err = Load[aliasCfg](t.Context(), WithFile(both), WithSkipValidation())
 	require.ErrorIs(t, err, ErrValidation)
 	assert.Contains(t, err.Error(), "keys spelled two ways set one key: db.max_conns")

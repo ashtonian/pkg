@@ -129,10 +129,16 @@ func cloneChanges(changes []Change) []Change {
 	}
 	out := make([]Change, len(changes))
 	for i, c := range changes {
-		out[i] = c
-		out[i].Field = cloneField(c.Field)
+		out[i] = cloneChange(c)
 	}
 	return out
+}
+
+// cloneChange copies c so a caller changing its field's Index cannot reach
+// another change's.
+func cloneChange(c Change) Change {
+	c.Field.Index = slices.Clone(c.Field.Index)
+	return c
 }
 
 // ReloadStats is a Reloader's reload history at one moment, as returned by

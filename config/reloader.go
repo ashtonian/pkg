@@ -16,6 +16,11 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
+
+	"github.com/ashtonian/pkg/config/internal/clock"
+	"github.com/ashtonian/pkg/config/internal/diff"
+	"github.com/ashtonian/pkg/config/internal/filewatch"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // Reloader holds the current configuration and replaces it when a source
@@ -41,13 +46,13 @@ type Reloader[T any] struct {
 	// whole while holding slot and read lock-free, so a reader never sees a
 	// config with another moment's stats.
 	state atomic.Pointer[Snapshot[T]]
-	root  *schemaNode
+	root  *schema.Node
 	// app accounts for the appliers; nil without any. Guarded by slot.
 	app *application
 	// load runs the loader once.
 	load   func(ctx context.Context) (attempt[T], error)
 	logger *slog.Logger // nil: slog.Default() at each line
-	clock  clock
+	clock  clock.Clock
 
 	onSuccess    []successHook
 	onError      []func(trigger string, err error)
@@ -189,7 +194,7 @@ func NewReloaderFunc[T any](ctx context.Context, load func(ctx context.Context) 
 // newReloader builds a Reloader whose events go to inherited — the load
 // options' logger, nil for none — unless WithReloadLogger set one.
 func newReloader[T any](ro *reloadOptions, inherited *slog.Logger, configFiles []string) (*Reloader[T], error) {
-	root, err := rootSchema(reflect.TypeFor[T]())
+	root, err := schema.Root(reflect.TypeFor[T]())
 	if err != nil {
 		err = fmt.Errorf("config: a reloader compares the configs it publishes: %w", err)
 		return nil, err
@@ -283,8 +288,8 @@ func (r *Reloader[T]) loadInitial(ctx context.Context) error {
 	// compared fails here. The walk also lists what an ApplyInitial applier
 	// owes: every key it owns, as a change from nothing.
 	var owed []published
-	err = compare(r.root, reflect.Value{}, rootValue(cfg), func(d *delta) {
-		if r.app != nil && r.app.initialOwner(d.path) {
+	err = diff.Compare(r.root, reflect.Value{}, diff.RootValue(cfg), func(d *diff.Delta) {
+		if r.app != nil && r.app.initialOwner(d.Path) {
 			owed = append(owed, newPublished(r.root, d))
 		}
 	})
@@ -296,7 +301,7 @@ func (r *Reloader[T]) loadInitial(ctx context.Context) error {
 	var applied []string
 	if r.app != nil {
 		r.app.start(owed)
-		p := r.app.plan(rootValue(cfg), true)
+		p := r.app.plan(diff.RootValue(cfg), true)
 		applied, err = r.applyInitial(ctx, cfg, p)
 		if err != nil {
 			return err
@@ -487,9 +492,9 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*ReloadRe
 	var changes []Change
 	var pubs []published
 	if err == nil {
-		err = compare(r.root, rootValue(prev.Config), rootValue(cfg), func(d *delta) {
+		err = diff.Compare(r.root, diff.RootValue(prev.Config), diff.RootValue(cfg), func(d *diff.Delta) {
 			if r.app == nil {
-				changes = append(changes, d.change(r.root))
+				changes = append(changes, asChange(d.Change(r.root)))
 				return
 			}
 			p := newPublished(r.root, d)
@@ -499,7 +504,7 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*ReloadRe
 	}
 	var acks *pending
 	if err == nil && r.app != nil {
-		acks, err = r.app.rebase(rootValue(prev.Config), rootValue(cfg), pubs)
+		acks, err = r.app.rebase(diff.RootValue(prev.Config), diff.RootValue(cfg), pubs)
 	}
 	if err != nil {
 		reloadErr := fmt.Errorf("%w: %w", ErrReload, err)
@@ -531,7 +536,7 @@ func (r *Reloader[T]) reloadHeld(ctx context.Context, trigger string) (*ReloadRe
 		// Published with what the appliers owe, so it shows while they run,
 		// then again with what they did.
 		r.app.commit(acks)
-		plan = r.app.plan(rootValue(cfg), false)
+		plan = r.app.plan(diff.RootValue(cfg), false)
 		next.Appliers, next.PendingRestart = r.app.account(plan)
 		next.Applying = slices.ContainsFunc(plan.events, func(e []owed) bool {
 			ok := len(e) > 0
@@ -653,8 +658,8 @@ func (r *Reloader[T]) unlockArm() { <-r.armSem }
 
 // triggers are what arm sets up and Run serves.
 type triggers struct {
-	watch   *fileWatch     // nil without a file watch
-	signals chan os.Signal // nil without signal reload
+	watch   *filewatch.Watch // nil without a file watch
+	signals chan os.Signal   // nil without signal reload
 	// stale reports that a config file differed from the last load once the
 	// watch was live: a change no watch event will report.
 	stale bool
@@ -665,7 +670,7 @@ func (t *triggers) close() error {
 		signal.Stop(t.signals)
 	}
 	if t.watch != nil {
-		err := t.watch.close()
+		err := t.watch.Close()
 		return err
 	}
 	return nil
@@ -677,14 +682,14 @@ func (t *triggers) close() error {
 func (r *Reloader[T]) arm(ctx context.Context) (*triggers, error) {
 	t := &triggers{}
 	if r.fileWatch {
-		watch, err := newFileWatch(r.paths, cmp.Or(max(r.debounce, 0), DefaultFileWatchDebounce), r.clock, r.log)
+		watch, err := filewatch.New(r.paths, cmp.Or(max(r.debounce, 0), DefaultFileWatchDebounce), r.clock, r.log)
 		if err != nil {
 			err = fmt.Errorf("setting up file watch: %w", err)
 			return nil, err
 		}
 		err = r.acquire(ctx, TriggerFileChange, true)
 		if err != nil {
-			err = errors.Join(err, watch.close())
+			err = errors.Join(err, watch.Close())
 			return nil, err
 		}
 		_, t.stale = r.changedSinceLoad()
@@ -793,8 +798,8 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 		recheck   <-chan time.Time
 	)
 	if t.watch != nil {
-		events, watchErrs, settled = t.watch.watcher.Events, t.watch.watcher.Errors, t.watch.timer.C()
-		recheckTicker := r.clock.NewTicker(t.watch.recheckEvery)
+		events, watchErrs, settled = t.watch.Watcher.Events, t.watch.Watcher.Errors, t.watch.Timer.C()
+		recheckTicker := r.clock.NewTicker(t.watch.RecheckEvery)
 		defer recheckTicker.Stop()
 		recheck = recheckTicker.C()
 		if t.stale {
@@ -837,7 +842,7 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 				events, watchErrs, settled, recheck = nil, nil, nil, nil
 				continue
 			}
-			t.watch.observe(ev)
+			t.watch.Observe(ev)
 
 		case err, ok := <-watchErrs:
 			if !ok {
@@ -847,10 +852,10 @@ func (r *Reloader[T]) Run(ctx context.Context) error {
 			r.log().ErrorContext(ctx, "config file watcher error", "error", err)
 
 		case <-settled:
-			r.fileChanged(ctx, runCtx)(t.watch.settle())
+			r.fileChanged(ctx, runCtx)(t.watch.Settle())
 
 		case <-recheck:
-			r.fileChanged(ctx, runCtx)(t.watch.recheck())
+			r.fileChanged(ctx, runCtx)(t.watch.Recheck())
 		}
 	}
 }

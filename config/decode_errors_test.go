@@ -106,54 +106,6 @@ func TestReload_DecodeErrorWithholdsSensitiveValues(t *testing.T) {
 	assert.False(t, errors.Is(err, ErrReloadInProgress))
 }
 
-// treeKey reads a decoder name against the keys present, so a map key
-// holding "." or "]" is placed exactly, a source key under a struct holding
-// one is not read as a field's key it begins with, and one that cannot be
-// told apart is reported by its proven prefix.
-func TestTreeKey(t *testing.T) {
-	type inner struct {
-		Port int `koanf:"port"`
-	}
-	type cfg struct {
-		Pools  []inner          `koanf:"pools"`
-		Byname map[string]inner `koanf:"byname"`
-		Value  any              `koanf:"value"`
-		Server inner            `koanf:"server"`
-		Other  inner            `koanf:"other"`
-		Both   inner            `koanf:"both"`
-	}
-	root, err := rootSchema(reflect.TypeFor[cfg]())
-	require.NoError(t, err)
-	tree := map[string]any{
-		"pools":  []any{map[string]any{"port": 1}},
-		"byname": map[string]any{"a.b": map[string]any{"port": 1}, "x]": map[string]any{}, "x": map[string]any{}, "x].y[x": map[string]any{}},
-		"value":  map[string]any{"k": 1},
-		"server": map[string]any{"port": 1},
-		"other":  map[string]any{"port.x": 1, "port[0]": 2},
-		"both":   map[string]any{"port": 1, "port.x": 2},
-	}
-	for _, tt := range []struct {
-		name  string
-		key   string
-		exact bool
-	}{
-		{"pools[0].port", "pools[0].port", true},
-		{"byname[a.b].port", `byname["a.b"].port`, true},
-		{"byname[x]]", `byname["x]"]`, true},
-		{"byname[x].y[x].port", "byname", false}, // two present keys fit: x, and x].y[x
-		{"byname[missing].port", "byname", false},
-		{"value[k]", "value", false}, // beneath an interface, the value's own keys
-		{"server.port", "server.port", true},
-		{"other.port.x", "other", false}, // the tree holds port.x, not port
-		{"other.port[0]", "other", false},
-		{"both.port.x", "both", false}, // two present keys fit: port, and port.x
-	} {
-		p, _, _, exact := treeKey(root, tree, tt.name)
-		assert.Equal(t, tt.key, p.String(), tt.name)
-		assert.Equal(t, tt.exact, exact, tt.name)
-	}
-}
-
 // Decode failures name keys in the package's grammar; a map key named like a
 // credential covers the value beneath it, and a struct field named like one
 // covers a value given to the struct itself.
@@ -223,7 +175,7 @@ type nestedDecode struct {
 	} `koanf:"rows"`
 }
 
-func (v *nestedDecode) UnmarshalMapstructure(input any) error {
+func (v *nestedDecode) UnmarshalMapstructure(in any) error {
 	type raw nestedDecode
 	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
 		TagName: "koanf", Result: (*raw)(v), DecodeHook: mapstructure.TextUnmarshallerHookFunc(),
@@ -231,7 +183,7 @@ func (v *nestedDecode) UnmarshalMapstructure(input any) error {
 	if err != nil {
 		return err
 	}
-	err = fmt.Errorf("nested conversion: %w", d.Decode(input))
+	err = fmt.Errorf("nested conversion: %w", d.Decode(in))
 	return err
 }
 
@@ -255,7 +207,7 @@ type remainDecode struct {
 	Extra map[string]time.Time `koanf:",remain"`
 }
 
-func (v *remainDecode) UnmarshalMapstructure(input any) error {
+func (v *remainDecode) UnmarshalMapstructure(in any) error {
 	type raw remainDecode
 	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
 		TagName: "koanf", Result: (*raw)(v), DecodeHook: mapstructure.TextUnmarshallerHookFunc(),
@@ -263,7 +215,7 @@ func (v *remainDecode) UnmarshalMapstructure(input any) error {
 	if err != nil {
 		return err
 	}
-	err = d.Decode(input)
+	err = d.Decode(in)
 	return err
 }
 
@@ -273,7 +225,7 @@ type textComposite struct {
 	Token time.Time `koanf:"token"`
 }
 
-func (v *textComposite) UnmarshalText(input []byte) error {
+func (v *textComposite) UnmarshalText(in []byte) error {
 	type raw textComposite
 	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
 		TagName: "koanf", Result: (*raw)(v), DecodeHook: mapstructure.TextUnmarshallerHookFunc(),
@@ -281,7 +233,7 @@ func (v *textComposite) UnmarshalText(input []byte) error {
 	if err != nil {
 		return err
 	}
-	err = d.Decode(map[string]any{"token": string(input)})
+	err = d.Decode(map[string]any{"token": string(in)})
 	return err
 }
 

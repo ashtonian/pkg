@@ -13,6 +13,8 @@ import (
 	"github.com/knadh/koanf/providers/confmap"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 type provItem struct {
@@ -50,7 +52,7 @@ func origin(kind SourceKind, name string) Origin {
 // set is the zero value's.
 func TestProvenance_AllLayersAndEqualAssignments(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "region: eu\ndb:\n  port: 5432\n  password: s3cret\n")
+	configtest.WriteFile(t, file, "region: eu\ndb:\n  port: 5432\n  password: s3cret\n")
 	snap, err := LoadSnapshot[provCfg](t.Context(),
 		WithDefaults(map[string]any{"zone": "a"}),
 		WithBaseProvider(confmap.Provider(map[string]any{"replicas": 2, "region": "us"}, "."), nil),
@@ -81,7 +83,7 @@ func TestProvenance_AllLayersAndEqualAssignments(t *testing.T) {
 // nothing, a list is replaced whole, and an explicit null is the source's.
 func TestProvenance_MapMergeListReplaceNull(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "labels:\n  team: core\ntags: [c]\nopt: null\n")
+	configtest.WriteFile(t, file, "labels:\n  team: core\ntags: [c]\nopt: null\n")
 	base := map[string]any{
 		"labels": map[string]any{"team": "x", "tier": "1"},
 		"tags":   []any{"a", "b"},
@@ -114,7 +116,7 @@ func TestProvenance_ElementDefaultsAndReshaping(t *testing.T) {
 		List  []provItem          `koanf:"list"`
 	}
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "items:\n  audit:\n    port: 1\nlist:\n  port: 2\n")
+	configtest.WriteFile(t, file, "items:\n  audit:\n    port: 1\nlist:\n  port: 2\n")
 	snap, err := LoadSnapshot[cfg](t.Context(), WithFile(file), WithSkipValidation())
 	require.NoError(t, err)
 	p := snap.Provenance
@@ -175,7 +177,7 @@ func TestProvenance_OriginProvider(t *testing.T) {
 // the value the key already held is not.
 func TestProvenance_Transforms(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "db:\n  password: from-file\n")
+	configtest.WriteFile(t, file, "db:\n  password: from-file\n")
 	snap, err := LoadSnapshot[provCfg](t.Context(),
 		WithFile(file),
 		WithSecretPopulator(func(_ context.Context, target any) error {
@@ -200,19 +202,19 @@ func TestProvenance_Transforms(t *testing.T) {
 // and a refused reload keeps the previous ones.
 func TestProvenance_Reloader(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "region: eu\n")
+	configtest.WriteFile(t, file, "region: eu\n")
 	r, err := NewReloader[provCfg](t.Context(), []Option{WithFile(file), WithSkipValidation()}, WithProvenance())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(t.Context()) })
 	assert.Equal(t, origin(SourceFile, file), r.Snapshot().Provenance["region"])
 
-	writeFile(t, file, "replicas: 2\n")
+	configtest.WriteFile(t, file, "replicas: 2\n")
 	_, err = r.Reload(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, origin(SourceZero, ""), r.Snapshot().Provenance["region"])
 	assert.Equal(t, origin(SourceFile, file), r.Snapshot().Provenance["replicas"])
 
-	writeFile(t, file, "replicas: [\n")
+	configtest.WriteFile(t, file, "replicas: [\n")
 	_, err = r.Reload(t.Context())
 	require.ErrorIs(t, err, ErrReload)
 	assert.Equal(t, origin(SourceFile, file), r.Snapshot().Provenance["replicas"])
@@ -344,7 +346,7 @@ func TestProvenance_AnnotationsAreChecked(t *testing.T) {
 
 func TestPrintExplain(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "region: eu\ndb:\n  password: SECRET_VALUE\n")
+	configtest.WriteFile(t, file, "region: eu\ndb:\n  password: SECRET_VALUE\n")
 	snap, err := LoadSnapshot[provCfg](t.Context(), WithFile(file),
 		WithEnvPrefix("APP"), WithEnviron(func() []string {
 			values := []string{"APP_REPLICAS=3"}

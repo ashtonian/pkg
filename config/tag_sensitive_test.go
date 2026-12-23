@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 type optOutCfg struct {
@@ -28,10 +30,10 @@ func TestSensitiveFalse_OptsOutOfTheNameRule(t *testing.T) {
 	assert.Equal(t, map[string]string{
 		"max_tokens":               "4096",
 		"auth_enabled":             "true",
-		"token_ttl":                redactedValue,
+		"token_ttl":                redact.Placeholder,
 		`headers["accept"]`:        "json",
-		`headers["authorization"]`: redactedValue,
-		"vault.key_path":           redactedValue,
+		`headers["authorization"]`: redact.Placeholder,
+		"vault.key_path":           redact.Placeholder,
 	}, RedactedMap(cfg))
 
 	next := *cfg
@@ -61,7 +63,7 @@ func TestSensitiveTag_Refused(t *testing.T) {
 	_, err := Load[yes](t.Context(), WithSkipValidation())
 	require.ErrorIs(t, err, ErrSchema)
 	assert.Contains(t, err.Error(), `sensitive:"yes"`)
-	assert.Equal(t, map[string]string{"note": redactedValue}, RedactedMap(&yes{Note: "x"}))
+	assert.Equal(t, map[string]string{"note": redact.Placeholder}, RedactedMap(&yes{Note: "x"}))
 
 	type secretOptOut struct {
 		Password string `koanf:"password" secret:"db#password" sensitive:"false"`

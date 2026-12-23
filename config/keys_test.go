@@ -16,6 +16,8 @@ import (
 	"github.com/knadh/koanf/parsers/yaml"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
 )
 
 // mapSource is a provider over a fixed tree, keyed however the test needs.
@@ -32,10 +34,10 @@ type customDecoded struct {
 	Value int `koanf:"value"`
 }
 
-func (v *customDecoded) UnmarshalMapstructure(input any) error {
-	m, ok := input.(map[string]any)
+func (v *customDecoded) UnmarshalMapstructure(in any) error {
+	m, ok := in.(map[string]any)
 	if !ok {
-		err := fmt.Errorf("want a map, got %T", input)
+		err := fmt.Errorf("want a map, got %T", in)
 		return err
 	}
 	n, ok := m["raw"].(int)
@@ -444,7 +446,7 @@ func TestUnknownKeys_NamesParseBackToTheirPlace(t *testing.T) {
 				assert.Equal(t, parent.String(), key[:len(parent)].String())
 				last := key[len(parent)]
 				assert.Equal(t, name, last.Name)
-				assert.Equal(t, validFieldKey(name), last.Kind == SegmentField, "a field when the name can be one")
+				assert.Equal(t, keypath.ValidFieldKey(name), last.Kind == SegmentField, "a field when the name can be one")
 				if got.Suggestion != "" {
 					_, err := ParseKey(got.Suggestion)
 					assert.NoError(t, err, got.Suggestion)
@@ -559,22 +561,6 @@ func TestStrictKeys_SuggestsTheClosestField(t *testing.T) {
 		{Key: "sync.timout_per_repo", Suggestion: "sync.timeout_per_repo"},
 		{Key: "sync.x"},
 	}, unknown.Keys)
-}
-
-func TestEditDistance(t *testing.T) {
-	for _, tt := range []struct {
-		a, b string
-		want int
-	}{
-		{"", "", 0},
-		{"port", "port", 0},
-		{"prot", "port", 1},
-		{"ssh-key", "ssh_key", 1},
-		{"timout", "timeout", 1},
-		{"größe", "grösse", 2},
-	} {
-		assert.Equal(t, tt.want, editDistance(tt.a, tt.b), "%q → %q", tt.a, tt.b)
-	}
 }
 
 // Validation errors name map entries by their quoted key, whatever the key

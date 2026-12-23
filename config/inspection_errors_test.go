@@ -7,6 +7,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 var inspectionDecodeCalls atomic.Int32
@@ -16,9 +19,9 @@ var inspectionRuns atomic.Int32
 
 type inspectionText string
 
-func (v *inspectionText) UnmarshalText(input []byte) error {
+func (v *inspectionText) UnmarshalText(in []byte) error {
 	inspectionDecodeCalls.Add(1)
-	*v = inspectionText(input)
+	*v = inspectionText(in)
 	return nil
 }
 
@@ -64,7 +67,7 @@ func TestInspectionDoesNotDecodeTags(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 12 {
 		wg.Go(func() {
-			_, err := rootSchema(reflect.TypeFor[cfg]())
+			_, err := schema.Root(reflect.TypeFor[cfg]())
 			if err != nil {
 				t.Error(err)
 			}
@@ -139,7 +142,7 @@ func TestInspectionKeepsConservativeRedactionWithoutTagValidation(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		unexpected := bytes.Contains(out.Bytes(), []byte("never-print-me")) || !bytes.Contains(out.Bytes(), []byte(redactedValue))
+		unexpected := bytes.Contains(out.Bytes(), []byte("never-print-me")) || !bytes.Contains(out.Bytes(), []byte(redact.Placeholder))
 		if unexpected {
 			t.Fatal(out.String())
 		}

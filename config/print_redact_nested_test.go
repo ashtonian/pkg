@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 // TestRedaction_NestedCompositeSecrets pins the fix for secrets nested inside a
@@ -88,7 +90,7 @@ func TestRedaction_SensitivityCrossesContainers(t *testing.T) {
 	}
 
 	m := RedactedMap(struct{ Auth Auth }{Auth{Issuer: "https://issuer", Secret: "FAKE_SECRET"}})
-	if m["auth.issuer"] != "https://issuer" || m["auth.secret"] != redactedValue {
+	if m["auth.issuer"] != "https://issuer" || m["auth.secret"] != redact.Placeholder {
 		t.Fatalf("an Auth struct's fields must be judged by their own names: %v", m)
 	}
 }
@@ -105,8 +107,8 @@ func TestRedaction_DynamicCycles(t *testing.T) {
 		Settings map[string]any
 		List     []any
 	}{m, s})
-	if out[`settings["self"]`] != cycleValue || out["list[1]"] != cycleValue {
-		t.Fatalf(`cycles = %v, want %q at settings["self"] and list[1]`, out, cycleValue)
+	if out[`settings["self"]`] != redact.CyclePlaceholder || out["list[1]"] != redact.CyclePlaceholder {
+		t.Fatalf(`cycles = %v, want %q at settings["self"] and list[1]`, out, redact.CyclePlaceholder)
 	}
 	if out[`settings["name"]`] != "n" || out["list[0].k"] != "v" {
 		t.Fatalf("the acyclic parts must still print: %v", out)
@@ -133,8 +135,8 @@ func TestRedactedMap_PointerInterfaceCycle(t *testing.T) {
 	go func() { done <- RedactedMap(struct{ Value any }{Value: value}) }()
 	select {
 	case got := <-done:
-		if got["value"] != cycleValue {
-			t.Fatalf("RedactedMap = %v, want value %s", got, cycleValue)
+		if got["value"] != redact.CyclePlaceholder {
+			t.Fatalf("RedactedMap = %v, want value %s", got, redact.CyclePlaceholder)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("RedactedMap did not return on a pointer cycle")

@@ -14,6 +14,11 @@ import (
 	"github.com/go-viper/mapstructure/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
+	"github.com/ashtonian/pkg/config/internal/jsontext"
+	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 func TestMapDefault_ElementEntriesMerge(t *testing.T) {
@@ -84,7 +89,7 @@ func TestAlias_RefusesCaseFoldCollisions(t *testing.T) {
 		}](),
 	}
 	for _, typ := range types {
-		_, err := rootSchema(typ)
+		_, err := schema.Root(typ)
 		require.ErrorIs(t, err, ErrSchema)
 	}
 }
@@ -220,7 +225,7 @@ func TestPrintExplain_ScalarElements(t *testing.T) {
 	assert.Equal(t, "a", rows[0].Value)
 	assert.Equal(t, "b", rows[1].Value)
 	assert.Equal(t, "0", rows[2].Value)
-	assert.Equal(t, redactedValue, rows[4].Value)
+	assert.Equal(t, redact.Placeholder, rows[4].Value)
 	assert.NotContains(t, out.String(), "FAKE_CREDENTIAL")
 }
 
@@ -240,12 +245,12 @@ func TestAlias_ProviderAnnotationsFollowRewrite(t *testing.T) {
 
 func TestJSONParser_RejectsInexactIntegers(t *testing.T) {
 	for _, number := range []string{"18446744073709551617", "-9223372036854775809"} {
-		_, err := jsonParser{}.Unmarshal([]byte(`{"number":` + number + `}`))
+		_, err := jsontext.Parser{}.Unmarshal([]byte(`{"number":` + number + `}`))
 		require.Error(t, err)
 		assert.NotContains(t, err.Error(), number)
 	}
 	file := filepath.Join(t.TempDir(), "config.json")
-	writeFile(t, file, `{"password":1e400}`)
+	configtest.WriteFile(t, file, `{"password":1e400}`)
 	_, err := Load[struct {
 		Password float64 `koanf:"password"`
 	}](t.Context(), WithFile(file))
@@ -253,11 +258,6 @@ func TestJSONParser_RejectsInexactIntegers(t *testing.T) {
 	var pe *ParseError
 	require.ErrorAs(t, err, &pe)
 	assert.NotContains(t, pe.Err.Error(), "1e400")
-}
-
-func TestClosestField_RequiresSharedPosition(t *testing.T) {
-	assert.Empty(t, closest("abc", func(yield func(string) bool) { yield("bca") }))
-	assert.Equal(t, "a", closest("abc", func(yield func(string) bool) { yield("abcxx"); yield("a") }))
 }
 
 func TestTags_ReloadDiffAndApplier(t *testing.T) {
@@ -296,7 +296,7 @@ func TestTags_ReloadDiffAndApplier(t *testing.T) {
 	assert.Equal(t, Source{Kind: SourceEnv, Name: "HOSTS"}, snap.Provenance["hosts[0]"].Input)
 	var out bytes.Buffer
 	require.NoError(t, PrintExplain(snap, WithWriter(&out)))
-	assert.NotContains(t, out.String(), redactedValue)
+	assert.NotContains(t, out.String(), redact.Placeholder)
 }
 
 func TestSep_CustomHookSeesSplitInput(t *testing.T) {
@@ -397,7 +397,7 @@ func TestFileParser_SingleParserMigration(t *testing.T) {
 	}
 	for _, suffix := range []string{".yaml", ".yml", ".json", ".custom"} {
 		file := filepath.Join(t.TempDir(), "config"+suffix)
-		writeFile(t, file, "host=local\n")
+		configtest.WriteFile(t, file, "host=local\n")
 		got, err := Load[cfg](t.Context(), WithRequiredFile(file), WithFileParser("", kvParser{}), WithFileParser(".yaml", nil), WithFileParser(".yml", nil), WithFileParser(".json", nil))
 		require.NoError(t, err)
 		assert.Equal(t, "local", got.Host)
@@ -449,7 +449,7 @@ func TestTags_ValidateElementsOfNonStringMaps(t *testing.T) {
 		}](),
 	}
 	for _, typ := range types {
-		_, err := rootSchema(typ)
+		_, err := schema.Root(typ)
 		require.ErrorIs(t, err, ErrSchema)
 		assert.NotContains(t, err.Error(), "FAKE_EXAMPLE")
 	}

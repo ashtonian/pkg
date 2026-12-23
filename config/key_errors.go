@@ -4,6 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+
+	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // KeyError distinguishes an unknown key (Unknown, ErrKey) from a known key
@@ -42,7 +46,7 @@ type keyForm uint8
 
 const (
 	formConcrete keyForm = iota // a key naming one value
-	formPattern                 // a key holding [*] (see notConcrete)
+	formPattern                 // a key holding [*] (see schema.NotConcrete)
 	formUnparsed                // text that does not parse as a key (see unparsedKeyError)
 )
 
@@ -84,33 +88,33 @@ func (e *KeyError) namesNothing() bool {
 // found inside a value. Each words Err as it words Key.
 
 // newKeyError is the *KeyError for key: Key is key as diagnostics may show
-// it (see shownKey), and a keyFault cause becomes the keyProblem it words
+// it (see shownKey), and a schema.KeyFault cause becomes the schema.KeyProblem it words
 // the same way, its reason withheld when it names a key within sensitive
 // contents. Any other cause is a decoder's or validator's, which this
 // package words that way where it wraps it (see withhold and
-// ruleViolation); Err keeps it whole.
-func newKeyError(schema *schemaNode, key keyPath, unknown bool, cause error) *KeyError {
-	shown := shownPath(schema, key)
-	ke := &KeyError{Key: shown.orRoot(), Unknown: unknown, Err: cause}
-	var f *keyFault
+// validate.RuleViolation); Err keeps it whole.
+func newKeyError(root *schema.Node, key keypath.Path, unknown bool, cause error) *KeyError {
+	shown := shownPath(root, key)
+	ke := &KeyError{Key: shown.OrRoot(), Unknown: unknown, Err: cause}
+	var f *schema.KeyFault
 	if !errors.As(cause, &f) {
 		return ke
 	}
-	problem := &keyProblem{unknown: f.unknown, key: ke.Key, reason: f.reason()}
-	if f.namesWithheld(schema) {
-		problem.reason = withheldReason
+	problem := &schema.KeyProblem{Unknown: f.Unknown, Key: ke.Key, Reason: f.Reason()}
+	if f.NamesWithheld(root) {
+		problem.Reason = withheldReason
 	}
 	ke.Err = problem
 	switch {
-	case f.pattern && shown.isPattern():
+	case f.Pattern && shown.IsPattern():
 		ke.form, ke.reason = formPattern, "is not concrete"
-	case f.pattern:
+	case f.Pattern:
 		ke.form, ke.reason = formPattern, "holds [*] within its sensitive contents, so it is not concrete"
-	case !f.unknown:
-		ke.reason = problem.reason
+	case !f.Unknown:
+		ke.reason = problem.Reason
 	}
-	if f.suggestion != nil && !withholds(schema, f.suggestion) {
-		ke.suggestion = f.suggestion.String()
+	if f.Suggestion != nil && !schema.Withholds(root, f.Suggestion) {
+		ke.suggestion = f.Suggestion.String()
 	}
 	return ke
 }
@@ -121,47 +125,47 @@ func newKeyError(schema *schemaNode, key keyPath, unknown bool, cause error) *Ke
 const withheldReason = "the reason names sensitive contents, which are not shown"
 
 // unparsedKeyError is the *KeyError for key, which does not parse (err, a
-// *keySyntaxError): Key is key redacted. Its reason quotes parts of key, so
+// *keypath.SyntaxError): Key is key redacted. Its reason quotes parts of key, so
 // when redacting changed key, the message and Err drop it.
 func unparsedKeyError(key string, err error) *KeyError {
-	shown := RedactText(key)
+	shown := redact.Text(key)
 	ke := &KeyError{Key: shown, Unknown: true, Err: err, form: formUnparsed, reason: "does not parse"}
-	var syntax *keySyntaxError
+	var syntax *keypath.SyntaxError
 	switch {
 	case shown != key:
-		ke.Err = &keyProblem{unknown: true, key: strconv.Quote(shown), reason: "it does not parse, and the reason quotes it, so it is not shown"}
+		ke.Err = &schema.KeyProblem{Unknown: true, Key: strconv.Quote(shown), Reason: "it does not parse, and the reason quotes it, so it is not shown"}
 	case errors.As(err, &syntax):
-		ke.reason += ": " + syntax.reason
+		ke.reason += ": " + syntax.Reason
 	}
 	return ke
 }
 
 // unknownKeyError is the *KeyError for u, a key inside a value that no
 // field reads, which the walk that found it named as diagnostics may show it
-// (see keyWalk and unusedKey).
+// (see input.KeyWalk and input.UnusedKey).
 func unknownKeyError(u UnknownKey) *KeyError {
-	ke := &KeyError{Key: u.Key, Unknown: true, Err: &keyProblem{unknown: true, key: u.Key, reason: "no field reads it"}, suggestion: u.Suggestion}
+	ke := &KeyError{Key: u.Key, Unknown: true, Err: &schema.KeyProblem{Unknown: true, Key: u.Key, Reason: "no field reads it"}, suggestion: u.Suggestion}
 	return ke
 }
 
 // shownKey is key as diagnostics may show it, the root as $.
-func shownKey(schema *schemaNode, key keyPath) string {
-	orRoot := shownPath(schema, key).orRoot()
+func shownKey(root *schema.Node, key keypath.Path) string {
+	orRoot := shownPath(root, key).OrRoot()
 	return orRoot
 }
 
-// shownPath is key as diagnostics may show it (see diagnosticPath), and a
+// shownPath is key as diagnostics may show it (see schema.DiagnosticPath), and a
 // [*] where they cut it short: [*] names no key the input holds.
-func shownPath(schema *schemaNode, key keyPath) keyPath {
-	shown := diagnosticPath(schema, key)
-	if len(shown) < len(key) && key[len(shown)].kind == segAny {
+func shownPath(root *schema.Node, key keypath.Path) keypath.Path {
+	shown := schema.DiagnosticPath(root, key)
+	if len(shown) < len(key) && key[len(shown)].Kind == keypath.SegAny {
 		shown = key[:len(shown)+1]
 	}
 	return shown
 }
 
 // refuse is the fault of a key that cannot be set as written.
-func refuse(format string, args ...faultArg) *keyFault {
-	fault := &keyFault{format: format, args: args}
+func refuse(format string, args ...schema.FaultArg) *schema.KeyFault {
+	fault := &schema.KeyFault{Format: format, Args: args}
 	return fault
 }

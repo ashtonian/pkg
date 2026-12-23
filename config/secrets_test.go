@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 type secretsDB struct {
@@ -57,8 +59,8 @@ func TestSecretsFrom(t *testing.T) {
 	assert.Equal(t, 1, calls["db/password"], "a ref on two fields is fetched once")
 
 	m := RedactedMap(cfg)
-	assert.Equal(t, redactedValue, m["db.password"], "a secret-tagged field is sensitive")
-	assert.Equal(t, redactedValue, m["workers"])
+	assert.Equal(t, redact.Placeholder, m["db.password"], "a secret-tagged field is sensitive")
+	assert.Equal(t, redact.Placeholder, m["workers"])
 }
 
 func TestSecretsFrom_Failures(t *testing.T) {

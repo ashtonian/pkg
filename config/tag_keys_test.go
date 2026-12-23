@@ -6,44 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ashtonian/pkg/gowalker"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-)
 
-// The keys config reads are far enough from other libraries' keys that
-// none is taken for a misspelling.
-func TestTagKeys_Misspellings(t *testing.T) {
-	tests := []struct {
-		written string
-		meant   string
-	}{
-		{"defualt", "default"},
-		{"vaildate", "validate"},
-		{"konaf", "koanf"},
-		{"sensitve", "sensitive"},
-		{"env_ref", "envref"},
-		{"DESC", "desc"},
-		{"secert", "secret"},
-		{"exmaple", "example"},
-		{"sep", ""},
-		{"json", ""},
-		{"yaml", ""},
-		{"mapstructure", ""},
-		{"help", ""},
-		{"short", ""},
-		{"enum", ""},
-		{"doc", ""},
-		{"form", ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.written, func(t *testing.T) {
-			meant, ok := gowalker.MisspeltTagKey(tt.written, tagKeys)
-			assert.Equal(t, tt.meant, meant)
-			assert.Equal(t, tt.meant != "", ok)
-		})
-	}
-}
+	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/config/internal/schema"
+	"github.com/ashtonian/pkg/gowalker"
+)
 
 type misspeltBase struct {
 	Region string `koanf:"region" defualt:"eu"`
@@ -199,17 +168,17 @@ type sharedDeclarationsCfg struct {
 // paths that reach it: a type held at several paths, behind a pointer or in
 // a collection is one set of declarations, and a recursive type ends.
 func TestDeclarationChecks_VisitEachStructOnce(t *testing.T) {
-	root, err := metadataOf(reflect.TypeFor[sharedDeclarationsCfg]())
+	root, err := schema.MetadataOf(reflect.TypeFor[sharedDeclarationsCfg]())
 	require.NoError(t, err)
 	var visited []string
-	root.eachBranch(func(n *schemaNode) {
-		visited = append(visited, gowalker.TypeText(n.view.Root().Type()))
+	root.EachBranch(func(n *schema.Node) {
+		visited = append(visited, gowalker.TypeText(n.View.Root().Type()))
 	})
 	assert.Equal(t, []string{
 		"config.sharedDeclarationsCfg", "config.sharedDeclarations", "config.misspeltItem", "config.recursiveDeclarations",
 	}, visited)
 
-	_, err = declaredOf(reflect.TypeFor[sharedDeclarationsCfg]())
+	_, err = schema.DeclaredOf(reflect.TypeFor[sharedDeclarationsCfg]())
 	require.ErrorIs(t, err, ErrSchema)
 	var written []string
 	for line := range strings.SplitSeq(err.Error(), "\n") {
@@ -219,7 +188,7 @@ func TestDeclarationChecks_VisitEachStructOnce(t *testing.T) {
 	}
 	assert.Equal(t, []string{"Region:defualt", "Name:defualt", "Port:vaildate"}, written, "squashed and element declarations are checked, a shared one once")
 
-	_, err = rootSchema(reflect.TypeFor[sharedDeclarationsCfg]())
+	_, err = schema.Root(reflect.TypeFor[sharedDeclarationsCfg]())
 	require.ErrorIs(t, err, ErrSchema)
 	assert.Contains(t, err.Error(), `field Name of config.sharedDeclarations has sensitive:"maybe"`)
 }
@@ -468,7 +437,7 @@ func TestTreeFunc_CallbackRefusesMisspeltTagKeys(t *testing.T) {
 	live := ambiguousSensitivity{Note: harmlessMarker}
 	redact := func(_ string, f Field, v any) any {
 		if f.Sensitive && v != nil {
-			return redactedValue
+			return redact.Placeholder
 		}
 		return v
 	}
