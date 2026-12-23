@@ -15,6 +15,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
+	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 type appLog struct {
@@ -130,7 +134,7 @@ func keysOf(changes []Change) []string {
 
 func newAppReloader(t *testing.T, src *appSource, opts ...ReloadOption) *Reloader[appCfg] {
 	t.Helper()
-	r, err := NewReloaderFunc(t.Context(), src.load, append(opts, WithReloadLogger(discardLogger()))...)
+	r, err := NewReloaderFunc(t.Context(), src.load, append(opts, WithReloadLogger(configtest.DiscardLogger()))...)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
 	return r
@@ -153,12 +157,12 @@ func TestApplier_OwnershipIsMostSpecific(t *testing.T) {
 		WithApplier(Applier[cfg]{Name: "any-b", Prefixes: []string{"a[*].b"}, Apply: noop}),
 		WithApplier(Applier[cfg]{Name: "x-c", Prefixes: []string{`a["x"].c`}, Apply: noop}),
 	})
-	root, err := rootSchema(reflect.TypeFor[cfg]())
+	root, err := schema.Root(reflect.TypeFor[cfg]())
 	require.NoError(t, err)
 	app, err := newApplication(root, ro.appliers)
 	require.NoError(t, err)
 	owner := func(key string) string {
-		p, err := parseKeyPath(key)
+		p, err := keypath.Parse(key)
 		require.NoError(t, err)
 		i := app.owners.of(p)
 		if i >= 0 {
@@ -737,7 +741,7 @@ func TestApplier_DeferralsKeepNoOldConfigAlive(t *testing.T) {
 		deferAll := ApplyResult{RestartKeys: keysOf(ev.Changes)}
 		return deferAll, nil
 	}
-	r, err := NewReloaderFunc(t.Context(), load, WithReloadLogger(discardLogger()),
+	r, err := NewReloaderFunc(t.Context(), load, WithReloadLogger(configtest.DiscardLogger()),
 		WithApplier(Applier[keyed]{Name: "values", Prefixes: []string{"values"}, Apply: deferAll}))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
@@ -805,7 +809,7 @@ func TestApplier_CancellationBeforePublication(t *testing.T) {
 	t.Cleanup(func() { cancelOnTextHook = nil })
 	next := &cfg{Value: cancelOnText{N: 1}}
 	r, err := NewReloaderFunc(t.Context(), func(context.Context) (*cfg, error) { return next, nil },
-		WithReloadLogger(discardLogger()))
+		WithReloadLogger(configtest.DiscardLogger()))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
 

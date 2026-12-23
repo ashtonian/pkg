@@ -10,6 +10,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/ashtonian/pkg/config/internal/clock/clocktest"
 )
 
 // --- Test config struct for reloader tests ---
@@ -306,7 +308,7 @@ func TestReloader_FileWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	clk := newFakeClock()
+	clk := clocktest.New()
 	onReload, reloads := reloadEvents[reloaderCfg]()
 	r, err := NewReloader[reloaderCfg](
 		t.Context(),
@@ -329,7 +331,7 @@ func TestReloader_FileWatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ev := receive(t, clk, reloads, "the file-change reload")
+	ev := clocktest.Receive(t, clk, reloads, "the file-change reload")
 	if ev.Trigger != TriggerFileChange || ev.New.Host != "updated" || ev.New.Port != 9090 {
 		t.Errorf("reload %s published %+v, want the file change's host updated and port 9090", ev.Trigger, *ev.New)
 	}

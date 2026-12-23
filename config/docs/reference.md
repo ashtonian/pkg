@@ -13,10 +13,10 @@
 
 Every error `Load` returns wraps one category sentinel together with its cause, so `errors.Is` and `errors.As` reach both. The rest of the package follows these rules:
 
-- **A reload's error** wraps `ErrReload` and, beneath it, the category of what failed. `Diagnose` reports the category beneath.
-- **A `NewReloaderFunc` loader's own error** reaches you as the loader returned it, beneath `ErrReload` on a reload. A loader that returns a nil config without an error is `ErrSource`.
+- **A reload's error** wraps `reload.ErrFailed` and, beneath it, the category of what failed. `Diagnose` reports the category beneath.
+- **A `reload.NewFunc` loader's own error** reaches you as the loader returned it, beneath `reload.ErrFailed` on a reload. A loader that returns a nil config without an error is `ErrSource`.
 - **Construction misuse** of a reloader is `ErrOption`, before any source is read.
-- **`ErrReloadInProgress`, `ErrReloaderStopped` and `ErrReloaderRunning`** stand alone, and an ended context is reported as the context's own error.
+- **`reload.ErrInProgress`, `reload.ErrStopped` and `reload.ErrRunning`** stand alone, and an ended context is reported as the context's own error.
 
 | Sentinel | Meaning |
 
@@ -27,19 +27,19 @@ Every error `Load` returns wraps one category sentinel together with its cause, 
 | `ErrSource` | Defaults or a provider failed to load. |
 | `ErrSecretProvider` | The secret populator failed. |
 | `ErrPostLoad` | A post-load hook failed. |
-| `ErrReload` | A reload failed; the previous config is still live. Wraps one of the above. |
-| `ErrApply` | An applier did not apply a config; an `*ApplyError` names which in `Failures`, and the appliers that did in `Applied`. After a reload the config was published, and the failed appliers are called again on the next one. On a reloader's first load (`Initial`) nothing was published and the reloader was not built: roll back the appliers in `Applied`. |
-| `ErrReloadInProgress` | A manual reload found another running. Not a failure. |
-| `ErrReloaderStopped` | A reload was requested after `Stop`. |
-| `ErrReloaderRunning` | `Run` was called while another `Run` of the same reloader runs. |
-| `ErrOption` | A reloader option cannot be honoured: an applier with no `Name`, `Apply` or `Prefixes`, registered twice, listing a prefix twice or as specific as another applier's; an applier or success callback for another config type; `WithFileWatch` with no file to watch; `WithProvenance` given to `NewReloaderFunc`. Construction fails before the first load; fix the options. |
+| `reload.ErrFailed` | A reload failed; the previous config is still live. Wraps one of the above. |
+| `reload.ErrApply` | An applier did not apply a config; a `*reload.ApplyError` names which in `Failures`, and the appliers that did in `Applied`. After a reload the config was published, and the failed appliers are called again on the next one. On a reloader's first load (`Initial`) nothing was published and the reloader was not built: roll back the appliers in `Applied`. |
+| `reload.ErrInProgress` | A manual reload found another running. Not a failure. |
+| `reload.ErrStopped` | A reload was requested after `Stop`. |
+| `reload.ErrRunning` | `Run` was called while another `Run` of the same reloader runs. |
+| `ErrOption` | A reloader option cannot be honoured: an applier with no `Name`, `Apply` or `Prefixes`, registered twice, listing a prefix twice or as specific as another applier's; an applier or success callback for another config type; `reload.WithFileWatch` with no file to watch; `WithProvenance` given to `reload.NewFunc`. Construction fails before the first load; fix the options. Also `Reload` of a `Loaded` that no `Loader` returned. |
 | `ErrSchema`, `ErrKey` | Invalid schema/default declarations, or a malformed/unknown key. A `validate` tag the default validator cannot parse, or whose `dive` its field's type cannot take, is a schema error naming the field: on a field the validator reads on every validation it is refused before any source is read, even while the field is empty or nil; elsewhere, and for a rule that parses but cannot apply to its field's type, when validation reaches it, at the field's key (`at items[0].list`). Fix the tag ([validation](schema.md#validation)). `KeyError` distinguishes unknown keys from invalid values in `CheckKey`, `DecodeKey` and `CanonicalKey`; `EditsError` is a batch `DecodeEdits` refuses: it wraps each refused `*KeyError`, which keeps its own category (an unknown key `ErrKey`, any other refusal `ErrValidation`, as `DecodeKey` gives it), and `Err`, the cause of a candidate that does not decode or validate (`ErrValidation`). |
 
 `Diagnose(err)` turns an error into a `Problem{Kind, Message}`, a bounded category for a metric label or a status endpoint. `Kind` is one of these:
 
 | Kind | Sentinel |
 |---|---|
-| `apply` | `ErrApply`, whatever its causes wrap |
+| `apply` | `reload.ErrApply`, whatever its causes wrap |
 | `validation` | `ErrValidation` |
 | `file_read` | `ErrFileRead` |
 | `file_parse` | `ErrFileParse` |
@@ -49,7 +49,7 @@ Every error `Load` returns wraps one category sentinel together with its cause, 
 | `schema` | `ErrSchema` |
 | `key` | `ErrKey` |
 | `option` | `ErrOption` |
-| `unknown` | Anything else: `ErrReloadInProgress`, `ErrReloaderStopped`, `ErrReloaderRunning`, an ended context, a `NewReloaderFunc` loader's own error. Match those with `errors.Is`. |
+| `unknown` | Anything else: `reload.ErrInProgress`, `reload.ErrStopped`, `reload.ErrRunning`, an ended context, a `reload.NewFunc` loader's own error. Match those with `errors.Is`. |
 
 The package's own errors never quote a value meant for a sensitive field. A decode failure on one is reported by field and type; a validation failure on one omits the rule's operand (`eq=...`); a parse failure is reported by file and line, the parser's message — which can quote the file — kept only in `ParseError.Err`; and type names leave out struct tags, which can hold a default or an example. Errors your own providers, hooks and validators return pass through unchanged, so keep values out of them.
 
@@ -98,14 +98,14 @@ The reloader's `Run`. Every reload entry carries `trigger` (see [types you will 
 | Level | Message | Meaning and action |
 |---|---|---|
 | Info | `config reloader started` | `Run` armed its triggers: `file_watch`, `poll_interval`, `signal_count`. No such entry after startup means `Run` was never called, and nothing reloads on its own. |
-| Info | `config reload triggered by signal` | `signal`: a `WithSignalReload` signal arrived; a reload follows. |
+| Info | `config reload triggered by signal` | `signal`: a `reload.WithSignal` signal arrived; a reload follows. |
 | Info | `config reloaded` | A reload published a new config: `generation`, `changed_keys`, and `pending_restart` when changed keys wait for a restart. A poll that changed nothing logs it at Debug. |
 | Error | `config reload failed` | A reload was refused and the previous config is live. `error` names the key and the cause; fix that source. `Stats().LastError` carries its category. |
 | Error | `config published but not fully applied` | The new config is live but an applier failed on it: the attributes of `config reloaded` and `error`. The applier is offered the keys again with the next config; `Snapshot().Appliers` shows what it still owes. |
 | Error | `config applier failed` | An applier errored or panicked: `applier`, `trigger`, `generation`, `error`. It acknowledged nothing and is retried. |
 | Warn | `config input changed beneath a higher-precedence source; the change does not take effect` | A reload read an edit — a key set, changed or removed — that a higher source keeps from taking effect: `key`, the edited `source`, and `by`, the source kept. Remove `by`'s variable or flag, or change the value there. See [shadowed inputs](sources.md#shadowed-inputs). |
 | Debug | `config reload waiting for the reload in flight` | An automatic trigger arrived during a reload; it reads the sources again once that one lands. |
-| Error | `config reload success callback panicked`, `config reload error callback panicked` | A `WithOnReloadSuccess` or `WithOnReloadError` callback panicked: `panic`. The reload's outcome stands; fix the callback. |
+| Error | `config reload success callback panicked`, `config reload error callback panicked` | A `reload.WithOnSuccess` or `reload.WithOnError` callback panicked: `panic`. The reload's outcome stands; fix the callback. |
 | Info | `config reloader stopped` | `Run` returned after `Stop`. |
 | Info | `config reloader context cancelled` | `Run` returned because its context ended; it returns `ctx.Err()`. |
 
@@ -161,18 +161,19 @@ Values the package hands back that a caller switches on, logs or exports:
 
 | Name | Values or fields | Where it appears |
 |---|---|---|
-| `TriggerManual`, `TriggerFileChange`, `TriggerPoll`, `TriggerSignal`, `TriggerSourceChanged` | `manual`, `file_change`, `poll`, `signal`, `source_changed`: a closed set, safe as a metric label | `WithOnReloadError`'s `trigger`, `ApplyEvent.Trigger`, `Stats().LastTrigger`, the `trigger` log attribute |
-| `TriggerInitial` | `initial` | `ApplyEvent.Trigger` of an `ApplyInitial` applier's first call; never a reload |
-| `Problem`, `Kind*` | `Kind`: `apply`, `validation`, `file_read`, `file_parse`, `source`, `secret_provider`, `post_load`, `schema`, `key`, `option` or `unknown`; `Message`: the error's text | `Diagnose(err)`, `Stats().LastError`, `ApplierStatus.LastError`, `ApplyOutcome.Error` |
-| `ApplierStatus` | `Name`, `Invocations`, `Failures`, `LastApplied`, `LastFailure`, `LastError`, `Uncertain`, `Pending` | `Snapshot().Appliers`: each applier's account |
-| `ApplyOutcome` | `Applier`, the `Applied` and `Deferred` keys, `Error` | `ReloadResult.Applied`: what each applier did for one published config |
-| `ApplierFailure` | `Applier`, `Err` | `ApplyError.Failures` |
-| `AbandonedApplyError` | `Applied`: the appliers that applied generation 1, in order; `Err`: why `ctx` ended | `NewReloader`, `NewReloaderFunc` when `ctx` ends after an `ApplyInitial` applier ran: roll those back |
+| `reload.TriggerManual`, `reload.TriggerFileChange`, `reload.TriggerPoll`, `reload.TriggerSignal`, `reload.TriggerSourceChanged` | `manual`, `file_change`, `poll`, `signal`, `source_changed`: a closed set, safe as a metric label | `reload.WithOnError`'s `trigger`, `reload.ApplyEvent.Trigger`, `Stats().LastTrigger`, the `trigger` log attribute |
+| `reload.TriggerInitial` | `initial` | `reload.ApplyEvent.Trigger` of an `ApplyInitial` applier's first call; never a reload |
+| `Problem`, `Kind*` | `Kind`: `apply`, `validation`, `file_read`, `file_parse`, `source`, `secret_provider`, `post_load`, `schema`, `key`, `option` or `unknown`; `Message`: the error's text | `Diagnose(err)`, `Stats().LastError`, `reload.ApplierStatus.LastError`, `reload.ApplyOutcome.Error` |
+| `reload.ApplierStatus` | `Name`, `Invocations`, `Failures`, `LastApplied`, `LastFailure`, `LastError`, `Uncertain`, `Pending` | `Snapshot().Appliers`: each applier's account |
+| `reload.ApplyOutcome` | `reload.Applier`, the `Applied` and `Deferred` keys, `Error` | `reload.Result.Applied`: what each applier did for one published config |
+| `reload.ApplierFailure` | `reload.Applier`, `Err` | `reload.ApplyError.Failures` |
+| `reload.AbandonedApplyError` | `Applied`: the appliers that applied generation 1, in order; `Err`: why `ctx` ended | `reload.New`, `reload.NewFunc` when `ctx` ends after an `ApplyInitial` applier ran: roll those back |
+| `Loaded` | `Snapshot`: what `LoadSnapshot` returns, without the provenance; `ShadowedChanges`: the inputs a reload found changed to no effect; `FileDigest(path)`: the SHA-256 of the file as the load read it | `Loader.Load` and `Loaded.Reload` |
 | `ShadowedInputsError` | `Inputs`, each a `Shadow`: `Key`, the outranked `Source`, and `By`, the source kept | A `WithShadowedInputs` handler's argument, and the load's error when the handler returns it |
 | `Origin`, `Source`, `SourceKind` | `Input`, `Transforms`, `Exact`; a source's `Kind` (`zero`, `tag_default`, `code_defaults`, `defaults`, `base_provider`, `file`, `environment`, `override_provider`, `flag`, `secrets`, `post_load`, `mixed`, `unknown`), `Name` and `Prefix` | `Snapshot.Provenance`, from `LoadSnapshot` or a reloader built `WithProvenance`; `PrintExplain` |
 | `Key`, `Segment`, `SegmentKind` | `SegmentField`, `SegmentKey`, `SegmentIndex`, `SegmentAny` (`[*]`) | `ParseKey`; applier prefixes and `Change.Key` are spelled in this grammar |
 | `ReloadLive`, `ReloadRestart` | `live`, `restart` | `Field.Reload` and `reload` tags |
-| `DefaultFileWatchDebounce` | 500ms | `WithFileWatch` with zero or a negative window |
+| `reload.DefaultFileWatchDebounce` | 500ms | `reload.WithFileWatch` with zero or a negative window |
 | `JSONSchemaDraft` | `https://json-schema.org/draft/2020-12/schema` | The `$schema` of `JSONSchema`'s output |
 
 Interfaces you implement:
@@ -206,7 +207,7 @@ cfg, err := config.Load[AppConfig](ctx,
 
 Load and reload options copy their arguments when they are called — paths,
 names, prefixes, signals and `WithDefaults` values — so a caller reusing a
-slice or map afterwards changes nothing a load or a `Reloader` reads or
+slice or map afterwards changes nothing a load or a `reload.Reloader` reads or
 watches. Providers, `WithEnviron` and callbacks are read live on every load.
 
 Load options:
@@ -253,16 +254,16 @@ Reload options:
 
 | Option | Default | Description |
 |---|---|---|
-| `WithFileWatch(debounce)` | off; `0` means 500ms | Reload when a config file changes. |
-| `WithWatchedFiles(paths...)` | none | More files to watch; for `NewReloaderFunc`, the only ones. |
-| `WithPollInterval(d)` | off | Reload every `d`. |
-| `WithSignalReload(sigs...)` | off | Reload on a signal, such as `SIGHUP`. |
-| `WithApplier(a)` | none | Push owned changes into the process; see [Applying changes](reloading.md#applying-changes). |
-| `WithReloadTags()` | off | Route by inherited reload classes; restart changes wait even beneath a broad applier. Untagged schemas retain prefix routing. |
-| `WithReloadTagChecks()` | off | Enable class routing and require live-key coverage and a live key per applier before loading. |
-| `WithOnReloadSuccess(fn)` | none | Called after each successful reload. |
-| `WithOnReloadError(fn)` | none | Called after each failed reload. |
-| `WithProvenance()` | off | Record each value's origin on every load. |
-| `WithReloadLogger(l)` | the load's logger | Logger for reload events. |
+| `reload.WithFileWatch(debounce)` | off; `0` means 500ms | Reload when a config file changes. |
+| `reload.WithWatchedFiles(paths...)` | none | More files to watch; for `reload.NewFunc`, the only ones. |
+| `reload.WithPollInterval(d)` | off | Reload every `d`. |
+| `reload.WithSignal(sigs...)` | off | Reload on a signal, such as `SIGHUP`. |
+| `reload.WithApplier(a)` | none | Push owned changes into the process; see [Applying changes](reloading.md#applying-changes). |
+| `reload.WithTags()` | off | Route by inherited reload classes; restart changes wait even beneath a broad applier. Untagged schemas retain prefix routing. |
+| `reload.WithTagChecks()` | off | Enable class routing and require live-key coverage and a live key per applier before loading. |
+| `reload.WithOnSuccess(fn)` | none | Called after each successful reload. |
+| `reload.WithOnError(fn)` | none | Called after each failed reload. |
+| `WithProvenance()` | off | Record each value's origin on every load. This one is `config`'s. |
+| `reload.WithLogger(l)` | the load's logger | Logger for reload events. |
 
 Print options: `WithFormat` (table, JSON, YAML, Markdown, env — per printer; Markdown is supported by `PrintUsage`), `WithWriter` (default `os.Stdout`), `WithSortByName` (sorts the rows by key in `PrintRedacted`'s table and JSON, `PrintUsage` and `PrintExplain`), `WithIncludeDescriptions` (adds each field's `desc` to `PrintRedacted`'s table and JSON; `PrintUsage` and `PrintTemplate` always show it), `WithFallbackEnvPrefixes(prefixes...)` (default none: the broader prefixes of a `WithEnvPrefixes` load, read beneath the one `PrintUsage`, `PrintTemplate` and `PrintEnv` are given), `WithUsageColumn(title, value)` (default none: a column of `PrintUsage`'s table and Markdown after the variables, each cell `value(entry)`; repeated calls add columns in order).

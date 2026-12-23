@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/ashtonian/pkg/compare/config/kongprovider/v0.7.1...config/kongprovider/v0.8.0) (2026-12-23)
+
+
+### Features
+
+* **config:** take koanf's providers and parsers without its core ([#661](https://github.com/ashtonian/pkg/issues/661)) ([5c7a4b6](https://github.com/ashtonian/pkg/commit/5c7a4b61873d60d9e92a72bbca7fa4396227c62e))
+
 ## [0.7.1](https://github.com/ashtonian/pkg/compare/config/kongprovider/v0.7.0...config/kongprovider/v0.7.1) (2026-12-21)
 
 

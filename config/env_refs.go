@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -62,22 +63,22 @@ func WithVariablesOf[T any](envPrefixes ...string) Option {
 // variableClaim is the environment layer of a type WithVariablesOf names,
 // or the reason that type has none.
 type variableClaim struct {
-	env envSchema
+	env schema.Env
 	err error
 }
 
 func newVariableClaim(t reflect.Type, envPrefixes []string) variableClaim {
-	_, err := rootSchema(t)
+	_, err := schema.Root(t)
 	if err != nil {
 		err = fmt.Errorf("claiming the variables of %s: %w", gowalker.TypeText(t), err)
 		refused := variableClaim{err: err}
 		return refused
 	}
-	prefixes := envPrefixList(envPrefixes)
+	prefixes := schema.EnvPrefixList(envPrefixes)
 	if len(prefixes) == 0 {
 		return variableClaim{}
 	}
-	env := newEnvSchema(variableFields(t), prefixes)
+	env := schema.NewEnv(schema.VariableFields(t), prefixes)
 	claim := variableClaim{env: env}
 	return claim
 }
@@ -85,7 +86,7 @@ func newVariableClaim(t reflect.Type, envPrefixes []string) variableClaim {
 // claimsVariable reports a variable a WithVariablesOf type reads.
 func (o *options) claimsVariable(name string) bool {
 	claims := slices.ContainsFunc(o.variableClaims, func(c variableClaim) bool {
-		readings := c.env.readings(name)
+		readings := c.env.Readings(name)
 		read := len(readings) > 0
 		return read
 	})
@@ -103,27 +104,13 @@ func (o *options) checkVariableClaims() error {
 	return nil
 }
 
-func checkEnvRef(f reflect.StructField) error {
-	value, tagged := f.Tag.Lookup("envref")
-	if !tagged {
-		return nil
-	}
-	t := derefType(f.Type)
-	valid := t.Kind() == reflect.String || t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.String
-	if (value != "true" && value != "false") || !valid {
-		err := fmt.Errorf("%w: field %s has envref:%q; want true or false on a string or []string", ErrSchema, f.Name, value)
-		return err
-	}
-	return nil
-}
-
 // referencedVariables reads the decoded values before secret resolution and
 // post-load hooks, at the same boundary as unknown-key acceptance.
-func referencedVariables(root *schemaNode, value reflect.Value) (map[string]bool, error) {
+func referencedVariables(root *schema.Node, value reflect.Value) (map[string]bool, error) {
 	names := map[string]bool{}
-	visiting := map[visit]bool{}
-	var walk func(*schemaNode, reflect.Value) error
-	walk = func(n *schemaNode, v reflect.Value) error {
+	visiting := map[schema.Visit]bool{}
+	var walk func(*schema.Node, reflect.Value) error
+	walk = func(n *schema.Node, v reflect.Value) error {
 		if !v.IsValid() {
 			return nil
 		}
@@ -131,7 +118,7 @@ func referencedVariables(root *schemaNode, value reflect.Value) (map[string]bool
 			if v.IsNil() {
 				return nil
 			}
-			at := visitOf(v)
+			at := schema.VisitOf(v)
 			if visiting[at] {
 				return nil
 			}
@@ -139,10 +126,10 @@ func referencedVariables(root *schemaNode, value reflect.Value) (map[string]bool
 			defer delete(visiting, at)
 			v = v.Elem()
 		}
-		switch n.kind {
-		case nodeBranch:
-			for _, f := range n.fields {
-				fv, err := f.value(v)
+		switch n.Kind {
+		case schema.NodeBranch:
+			for _, f := range n.Fields {
+				fv, err := f.Value(v)
 				if errors.Is(err, gowalker.ErrMissing) {
 					continue
 				}
@@ -150,9 +137,9 @@ func referencedVariables(root *schemaNode, value reflect.Value) (map[string]bool
 					err = fmt.Errorf("%w: reading environment references: %w", ErrSchema, err)
 					return err
 				}
-				envref := f.sf.Tag.Get("envref")
+				envref := f.StructField.Tag.Get("envref")
 				if envref == "true" {
-					ref := derefValue(fv)
+					ref := schema.DerefValue(fv)
 					kind := ref.Kind()
 					switch kind {
 					case reflect.String:
@@ -163,35 +150,35 @@ func referencedVariables(root *schemaNode, value reflect.Value) (map[string]bool
 						}
 					}
 				}
-				err = walk(f.node, fv)
+				err = walk(f.Node, fv)
 				if err != nil {
 					return err
 				}
 			}
-		case nodeMap, nodeList:
+		case schema.NodeMap, schema.NodeList:
 			kind := v.Kind()
 			if kind != reflect.Array {
 				if v.IsNil() {
 					return nil
 				}
-				at := visitOf(v)
+				at := schema.VisitOf(v)
 				if visiting[at] {
 					return nil
 				}
 				visiting[at] = true
 				defer delete(visiting, at)
 			}
-			if n.kind == nodeMap {
+			if n.Kind == schema.NodeMap {
 				it := v.MapRange()
 				for it.Next() {
-					err := walk(n.elem, it.Value())
+					err := walk(n.Elem, it.Value())
 					if err != nil {
 						return err
 					}
 				}
 			} else {
 				for i := range v.Len() {
-					err := walk(n.elem, v.Index(i))
+					err := walk(n.Elem, v.Index(i))
 					if err != nil {
 						return err
 					}

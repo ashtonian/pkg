@@ -165,12 +165,12 @@ Diagnostic output withholds secret fields. See [secrets](docs/secrets.md).
 A reloader publishes a new config only after the whole pipeline passes, on a file change (Kubernetes volume swaps included), a poll, a signal or a call. An applier pushes the keys it owns into the running process:
 
 ```go
-config.WithApplier(config.Applier[AppConfig]{
+reload.WithApplier(reload.Applier[AppConfig]{
 	Name:     "logging",
 	Prefixes: []string{"log.level"},
-	Apply: func(_ context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
+	Apply: func(_ context.Context, ev reload.ApplyEvent[AppConfig]) (reload.ApplyResult, error) {
 		err := logLevel.UnmarshalText([]byte(ev.Desired.Log.Level))
-		return config.ApplyResult{}, err
+		return reload.ApplyResult{}, err
 	},
 }),
 ```
@@ -236,12 +236,16 @@ fields, err := config.FieldsChecked[Settings]()
 
 | Job | Entry points |
 |---|---|
-| Load | `Load`, `LoadSnapshot` (with provenance), `Decode` (a map in hand) |
-| Reload and apply | `NewReloader`, `NewReloaderFunc`, `Applier`; a `Reloader`'s `Config`, `Snapshot`, `Reload`, `Arm`, `Run`, `SourceChanged`, `Stop` |
+| Load | `Load`, `LoadSnapshot` (with provenance), `Decode` (a map in hand), `NewLoader` (the same options again, compared with the load before) |
+| Reload and apply | `reload.New`, `reload.NewFunc`, `reload.Applier`; a `reload.Reloader`'s `Config`, `Snapshot`, `Reload`, `Arm`, `Run`, `SourceChanged`, `Stop` |
 | Print and generate | `PrintRedacted`, `PrintUsage`, `PrintEnv`, `PrintTemplate`, `PrintExplain`, `JSONSchema`, `Diff`, `RedactText` |
 | Keys and stored settings | `CheckKey`, `DecodeKey`, `DecodeEdits`, `CanonicalKey`, `ParseKey`, `KeyOf`, `NewMapProvider` |
 | Describe fields | `FieldsChecked`, `FieldFor`, `MatchFields`, `Usage`, `Tree`, `TreeFunc`, `RedactedMapChecked` |
 | Errors | One category sentinel per error (`ErrValidation`, `ErrSource`, …); `Diagnose` turns an error into a `Problem` for a status endpoint |
+
+[`config/inspect`](inspect/doc.go) has everything that prints or documents a config under the same names: use it in new code, since a later release removes those names from `config`. `inspect.PrintExplain` takes a config and its provenance rather than a snapshot.
+
+[`config/reload`](reload/doc.go) is the reloader's package: use it in new code, since a later release removes the same API from `config`. There the names are `NewReloader`, which takes load options where `reload.New` takes a `Loader`, `NewReloaderFunc`, `ReloadOption`, `ReloadStats`, `ReloadResult`, `ReloadEvent`, `WithOnReloadSuccess`, `WithOnReloadError`, `WithSignalReload`, `WithReloadLogger`, `WithReloadTags`, `WithReloadTagChecks`, `ErrReload`, `ErrReloadInProgress`, `ErrReloaderStopped` and `ErrReloaderRunning`; the rest are spelled alike.
 
 Interfaces a config type or provider implements — `Validatable`, `Defaulter`, `ForeignTagDeclarer`, `ContextProvider`, `OriginProvider` — and the values a caller reads back are in [types you will read](docs/reference.md#types-you-will-read).
 
@@ -256,8 +260,8 @@ Interfaces a config type or provider implements — `Validatable`, `Defaulter`, 
 | Unknown keys | Strict by default; `WithUnknownKeys`, `WithAllowUnknownKeys`; claim a sibling's keys in a shared file with `WithKeysOf` | [Unknown keys](docs/schema.md#decoding-and-unknown-keys) |
 | Secrets and hooks | `WithSecretPopulator`, `SecretsFrom`, `WithPostLoad`, `WithDecodeHook` | [Secrets](docs/secrets.md) |
 | Validation | `validate` tags and `Validate()`; `WithValidator`, `WithSkipValidation` | [Validation](docs/schema.md#validation) |
-| Reload triggers | `WithFileWatch` (500ms debounce at 0), `WithWatchedFiles`, `WithPollInterval`, `WithSignalReload` | [Hot reload](docs/reloading.md) |
-| Applying changes | `WithApplier`, `WithReloadTags`, `WithReloadTagChecks`, `WithOnReloadSuccess`, `WithOnReloadError` | [Applying changes](docs/reloading.md#applying-changes) |
+| Reload triggers | `reload.WithFileWatch` (500ms debounce at 0), `reload.WithWatchedFiles`, `reload.WithPollInterval`, `reload.WithSignal` | [Hot reload](docs/reloading.md) |
+| Applying changes | `reload.WithApplier`, `reload.WithTags`, `reload.WithTagChecks`, `reload.WithOnSuccess`, `reload.WithOnError` | [Applying changes](docs/reloading.md#applying-changes) |
 | Logging | `WithLogger` (default `slog.Default()`) | [Observability](docs/reference.md#observability) |
 
 Every option with its default is in the [options reference](docs/reference.md#options). A load, every generator and checked redaction refuse a tag key that misspells one of config's (`defualt`, `envRef`); a type lists another library's keys with a `ForeignTagKeys` method.
@@ -280,7 +284,7 @@ snapshot; failed appliers leave the desired config published and report what
 still needs applying. `Snapshot.UnknownKeys` records only the input accepted
 by that published generation, and `Snapshot.Shadowed` every input a
 higher-precedence source outranks; a reload that reads an edit such a source
-keeps from taking effect lists it in `ReloadResult.Shadowed` and logs a
+keeps from taking effect lists it in `reload.Result.Shadowed` and logs a
 warning (see [shadowed inputs](docs/sources.md#shadowed-inputs)). Use
 `Stop(ctx)` with a shutdown deadline.
 
@@ -314,21 +318,34 @@ metrics-library dependency.
 
 ## Code map
 
+The packages under `internal/` and the files of the root form layers. A row uses what it and the rows above it hold.
+
 | File | Responsibility |
 |---|---|
-| `config.go`, `options.go`, `layers.go` | `Load` pipeline and source options; every source read and prepared as a layer, then the layers merged in rank order |
-| `validator_cycles.go` | The default validator's cycle check: whether a config type can hold a cycle on go-playground's paths, decided once per type, and for one that can, the value walked along those paths, a cycle refused with `ErrValidation` before the validator would walk it forever |
-| `defaults.go`, `element_defaults.go`, `decode_input.go`, `check_key.go`, `key_errors.go`, `source_validation.go`, `judge.go`, `unknown_entries.go` | Shared defaults/decoding, key checks (`CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits`), the one place a `*KeyError` is made, its reasons worded as diagnostics may show keys, `WithInvalidEntries`' judging of entries against the final configuration, and `WithUnknownEntries`' claim on the unknown keys one source set |
-| `merge_input.go`, `keys.go`, `edits.go`, `unkeyed.go` | The merge rule every source follows (a map merges by key, typed or not; a list edit sets elements), source trees in that shape, key edits (canonical keys, a batch resolved, rewritten and checked against itself, then set as a source), and the `koanf:"-"` fields of typed sections carried beside the merge |
-| `provider.go`, `provider_func.go`, `entries.go` | The `Provider`, `Parser` and `ContextProvider` interfaces, and function-backed sources: `NewMapProvider`'s dotted or nested maps, and `WithBaseEntries`/`WithOverrideEntries` entries in the key grammar |
-| `schema.go`, `members.go`, `view.go`, `fields.go`, `key.go`, `tag_keys.go`, `keycodec.go` | Canonical metadata, discovery, key grammar and tag-key spelling, and each map key type's text: how an entry is named, read back as a load reads a file's key, and spelled one way; a struct's members — its fields, then the keys its `,remain` field collects — which every walk steps through |
-| `env_refs.go`, `env.go` | Environment references and variable matching |
-| `reloader.go`, `reload_options.go`, `reload_tags.go`, `applier.go`, `snapshot.go` | Publication, reload triggers and policy, applied-state accounting |
-| `watch.go`, `clock.go` | The file watch and the clock its debounce, recheck and poll timers run on |
-| `render.go`, `print.go`, `usage.go`, `jsonschema.go`, `constraints.go`, `redact.go` | Trees, diagnostic output and documentation metadata |
-| `errors.go`, `provenance.go` | Error categories and value origins |
-| `shadow.go` | Shadowed inputs: what a higher-precedence source outranks, and which edits a reload could not apply |
 | `internal/deepcopy` | The deep copy config takes of defaults, provider data, stage snapshots and published configs; kongprovider uses it too |
+| `internal/cfgerr` | The errors more than one package answers for: the sentinels, each declared again where it is documented, and an ended context's |
+| `internal/keypath` | The key grammar: parsed, spelled and compared |
+| `internal/jsontext` | The JSON reader: integers kept as integers, a key set twice refused |
+| `internal/redact` | What `RedactText` scrubs, and the placeholders a withheld value prints as |
+| `internal/clock`, `internal/filewatch` | The clock a reloader's debounce, recheck and poll timers run on, with a fake for tests in `clocktest`; the file watch |
+| `internal/schema` | What a config type says: its keys, their fields, reload classes, variable names and sensitivity; each map key type's text; a value read along the type; why a key is not one of the type's |
+| `internal/input` | A source's tree: rewritten to the schema's keys, merged by the rule every source follows (a map merges by key, typed or not; a list edit sets elements), and decoded, each failure placed at a key; the `koanf:"-"` fields of typed sections carried beside the merge |
+| `internal/diff` | Two values compared key by key, each difference described with sensitive values withheld, and the key of the field a pointer addresses |
+| `internal/defaults` | What a type declares as defaults: its tags, its `Defaulter`s, and those of its maps' and lists' elements |
+| `internal/validate` | The default validator: the rules read once per type, its failures placed at keys, and its cycle check: whether a type can hold a cycle on go-playground's paths, and for one that can, the value walked along those paths, a cycle refused with `ErrValidation` before the validator would walk it forever |
+| `field.go` | `Field` and the functions that return it, the reload classes, `FieldName`, `DefaultsFromTags`, `ListElements` and `ForeignTagDeclarer`, over `internal/schema` |
+| `diff.go` | `Diff`, `RestartChanges`, `KeyOf`, `KeyOfValue`, `MatchFields` and the types they return, over `internal/diff` |
+| `errors.go`, `key_errors.go`, `problem.go`, `defaulter.go`, `redact.go` | Error categories, `Diagnose` and its kinds, the one place a `*KeyError` is made, its reasons worded as diagnostics may show keys, what a config type may implement, and `RedactText` |
+| `provider.go`, `provider_func.go`, `yaml.go`, `entries.go`, `secrets.go`, `env_refs.go` | The `Provider`, `Parser` and `ContextProvider` interfaces and the YAML parser; function-backed sources: `NewMapProvider`'s dotted or nested maps, and `WithBaseEntries`/`WithOverrideEntries` entries in the key grammar; secrets and environment references |
+| `config.go`, `options.go`, `layers.go`, `loader.go` | The `Load` pipeline and source options, and the `Loader` that runs it again and compares; every source read and prepared as a layer, then the layers merged in rank order |
+| `source_validation.go`, `judge.go`, `unknown_entries.go`, `key_claims.go` | `WithInvalidEntries`' judging of entries against the final configuration, `WithUnknownEntries`' claim on the unknown keys one source set, and `WithKeysOf`'s on another type's |
+| `key.go`, `check_key.go`, `edits.go` | Key checks (`CheckKey`, `DecodeKey`, `CanonicalKey`, `DecodeEdits`) and key edits: canonical keys, a batch resolved, rewritten and checked against itself, then set as a source |
+| `provenance.go`, `shadow.go` | Value origins, and shadowed inputs: what a higher-precedence source outranks, and which edits a reload could not apply |
+| `reloader.go`, `reload_options.go`, `reload_tags.go`, `applier.go`, `snapshot.go` | Publication, reload triggers and policy, applied-state accounting |
+| `render.go`, `print.go`, `usage.go`, `template.go`, `envout.go`, `explain.go`, `jsonschema.go`, `constraints.go`, `read_defaults.go` | Trees, diagnostic output and documentation metadata |
+| `inspect/` | The printing and documentation API as a package of its own, calling `config`'s |
+| `reload/` | The reloader as a package of its own, calling `config`'s |
+| `internal/configtest` | Fixtures the packages' tests share |
 
 ## Documentation
 

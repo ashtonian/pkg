@@ -12,6 +12,11 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
+	"github.com/ashtonian/pkg/config/internal/input"
+	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/validate"
 )
 
 // rejectedKeys is a WithInvalidEntries report recording the keys it
@@ -218,7 +223,7 @@ type countingRules struct{ n *int }
 
 func (c countingRules) Struct(v any) error {
 	*c.n++
-	err := defaultValidator().Struct(v)
+	err := validate.DefaultValidator().Struct(v)
 	return err
 }
 
@@ -278,7 +283,7 @@ func TestJudge_ConcurrentLoadsShareProviderData(t *testing.T) {
 // of 15 beside the default min, so neither is withheld.
 func TestJudge_EntriesThatConflictAreKeptAndTheLoadFails(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "max: 50\n")
+	configtest.WriteFile(t, file, "max: 50\n")
 	var rejected []string
 	_, err := Load[orderedConfig](t.Context(), WithFile(file),
 		WithOverrideProvider(mapSource{"min": 20, "max": 15}, nil, rejectedKeys(&rejected)))
@@ -332,17 +337,17 @@ func TestJudge_AFailureAtACollectionBlamesTheEntriesItHolds(t *testing.T) {
 	assert.Empty(t, rejected)
 }
 
-// A listEdit merges into the list beneath it element by element, as
-// mergeValue merges it: the spine gives an element it sets, or appends, to
+// A input.ListEdit merges into the list beneath it element by element, as
+// input.mergeValue merges it: the spine gives an element it sets, or appends, to
 // the edit's owner and leaves the rest to what set them, and over no list it
 // makes a list of the edit's elements alone. What the spine holds is what
-// mergeValue's merge holds. Each edit's indexes run on from the list's end,
+// input.mergeValue's merge holds. Each edit's indexes run on from the list's end,
 // as the edit tree makes them.
 func TestJudge_SpineMergesAListEditByElement(t *testing.T) {
 	layer := entryRef{layer: 0, entry: -1}
 	beneath := beneathLayers()
-	onTwo := map[string]any{"pool": listEdit{1: map[string]any{"port": 2}, 2: map[string]any{"host": "c"}}}
-	fresh := map[string]any{"pool": listEdit{0: map[string]any{"port": 2}, 1: map[string]any{"host": "c"}}}
+	onTwo := map[string]any{"pool": input.ListEdit{1: map[string]any{"port": 2}, 2: map[string]any{"host": "c"}}}
+	fresh := map[string]any{"pool": input.ListEdit{0: map[string]any{"port": 2}, 1: map[string]any{"host": "c"}}}
 	for _, tt := range []struct {
 		name       string
 		base, edit map[string]any
@@ -372,15 +377,15 @@ func TestJudge_SpineMergesAListEditByElement(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			merged := deepCopyMap(tt.base)
-			mergeTrees(tt.edit, merged)
+			input.Merge(tt.edit, merged)
 			for key, want := range tt.want {
-				p, err := parseKeyPath(key)
+				p, err := keypath.Parse(key)
 				require.NoError(t, err)
 				s := newSpine(p, tt.base)
 				s.apply(0, tt.edit, layer)
 				node := s.nodes[len(p)]
 				assert.Equal(t, want, node.owner, key)
-				assert.Equal(t, holdsRaw(merged, p.raw()), node.present, "%s: present as the merge holds it", key)
+				assert.Equal(t, holdsRaw(merged, p.Raw()), node.present, "%s: present as the merge holds it", key)
 			}
 		})
 	}
@@ -448,10 +453,10 @@ func TestJudge_SetterAgreesWithProvenance(t *testing.T) {
 
 			o := buildOptions(opts)
 			root := reflect.TypeFor[provConfig]()
-			schema, err := loadSchema(root, o)
+			node, err := loadSchema(root, o)
 			require.NoError(t, err)
-			l := newLoader(root, schema)
-			_, err = l.addSchemaDefaults(o)
+			l := newMerger(root, node)
+			err = l.addSchemaDefaults(o.decodeHook(nil))
 			require.NoError(t, err)
 			if len(o.defaults) > 0 {
 				require.NoError(t, l.addFlat("WithDefaults", o.defaults, constant(Source{Kind: SourceDefaults})))
@@ -459,7 +464,7 @@ func TestJudge_SetterAgreesWithProvenance(t *testing.T) {
 			layers, _, err := l.readLayers(t.Context(), o)
 			require.NoError(t, err)
 			j := newJudge(t.Context(), layers)
-			j.from, j.base = 0, settledMap(l.merged)
+			j.from, j.base = 0, input.SettledMap(l.merged)
 			all := make([]bool, len(j.candidates))
 			for c := range all {
 				all[c] = true
@@ -472,7 +477,7 @@ func TestJudge_SetterAgreesWithProvenance(t *testing.T) {
 
 			require.NotEmpty(t, snap.Provenance)
 			for key, origin := range snap.Provenance {
-				p, err := parseKeyPath(key)
+				p, err := keypath.Parse(key)
 				require.NoError(t, err, key)
 				by := j.setter(p, all, nil)
 				unset := origin.Input.Kind == SourceZero || origin.Input.Kind == SourceTag
@@ -482,9 +487,9 @@ func TestJudge_SetterAgreesWithProvenance(t *testing.T) {
 				case unset:
 					// No source holds a value there; the setter names the
 					// source that replaced a key holding one.
-					assert.False(t, holdsRaw(merged, p.raw()), "%s: %v", key, origin.Input)
+					assert.False(t, holdsRaw(merged, p.Raw()), "%s: %v", key, origin.Input)
 				default:
-					assert.Equal(t, origin.Input, layers[by.layer].label.at(p.raw()), key)
+					assert.Equal(t, origin.Input, layers[by.layer].label.at(p.Raw()), key)
 				}
 			}
 		})

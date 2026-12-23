@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 type redactInner struct {
@@ -44,8 +46,8 @@ func TestRedaction_SensitiveContainerTag(t *testing.T) {
 	m := RedactedMap(cfg)
 	// A sensitive map or list is one value: its keys may be secrets.
 	for _, key := range []string{"block.value", "ptr.value", "blocks", "by_name"} {
-		if m[key] != redactedValue {
-			t.Errorf("RedactedMap[%s] = %v, want %s", key, m[key], redactedValue)
+		if m[key] != redact.Placeholder {
+			t.Errorf("RedactedMap[%s] = %v, want %s", key, m[key], redact.Placeholder)
 		}
 	}
 	if m["plain.value"] != "visible" {
@@ -74,11 +76,11 @@ func TestRedaction_PointerCycleTerminates(t *testing.T) {
 	a.Next = a
 
 	m := RedactedMap(a)
-	if m["next"] != cycleValue {
-		t.Errorf("next = %v, want %s", m["next"], cycleValue)
+	if m["next"] != redact.CyclePlaceholder {
+		t.Errorf("next = %v, want %s", m["next"], redact.CyclePlaceholder)
 	}
-	if m["password"] != redactedValue {
-		t.Errorf("password = %v, want %s", m["password"], redactedValue)
+	if m["password"] != redact.Placeholder {
+		t.Errorf("password = %v, want %s", m["password"], redact.Placeholder)
 	}
 }
 
@@ -153,11 +155,11 @@ func TestRedaction_DynamicMapKeys(t *testing.T) {
 
 	m := RedactedMap(cfg)
 	want := map[string]string{
-		`settings["password"]`:       redactedValue,
+		`settings["password"]`:       redact.Placeholder,
 		`settings["region"]`:         "us",
-		`settings["nested"].api_key`: redactedValue,
+		`settings["nested"].api_key`: redact.Placeholder,
 		`settings["nested"].zone`:    "a",
-		`settings["list"][0].token`:  redactedValue,
+		`settings["list"][0].token`:  redact.Placeholder,
 	}
 	for key, value := range want {
 		if m[key] != value {
@@ -196,11 +198,11 @@ func TestRedaction_SelfDecodedStructHoldingACredential(t *testing.T) {
 		DSN:     "postgres://u:SECRET_DSN@db/x",
 	}
 	m := RedactedMap(c)
-	assert.Equal(t, redactedValue, m["signing"])
-	assert.Equal(t, redactedValue, m["rotated"])
+	assert.Equal(t, redact.Placeholder, m["signing"])
+	assert.Equal(t, redact.Placeholder, m["rotated"])
 	assert.Equal(t, "[]", m["empty"])
-	assert.Equal(t, redactedValue, m["dsn"])
-	assert.NotEqual(t, redactedValue, m["started"], "a struct with no exported field that could hold a credential prints")
+	assert.Equal(t, redact.Placeholder, m["dsn"])
+	assert.NotEqual(t, redact.Placeholder, m["started"], "a struct with no exported field that could hold a credential prints")
 
 	var buf bytes.Buffer
 	require.NoError(t, PrintRedacted(c, WithWriter(&buf), WithFormat(FormatJSON)))

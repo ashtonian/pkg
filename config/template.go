@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -55,9 +57,9 @@ func PrintTemplate[T any](envPrefix string, opts ...PrintOption) error {
 }
 
 // templateOf builds T's template tree, naming variables under prefixes, an
-// envPrefixList.
+// schema.EnvPrefixList.
 func templateOf(t reflect.Type, prefixes []string) (*outNode, error) {
-	root, err := rootSchema(t)
+	root, err := schema.Root(t)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +69,7 @@ func templateOf(t reflect.Type, prefixes []string) (*outNode, error) {
 	}
 	b := &templateBuilder{defaults: defaults, walking: map[reflect.Type]bool{}}
 	n := &outNode{kind: outMap}
-	err = b.branch(n, root, cursor{}, defaults.value, rootEnvNames(prefixes))
+	err = b.branch(n, root, schema.Cursor{}, defaults.value, schema.RootEnvNames(prefixes))
 	if err != nil {
 		return nil, err
 	}
@@ -86,40 +88,40 @@ type templateBuilder struct {
 
 // branch adds node's keys to n from val, a node value holding defaults; env
 // names the variables that address node.
-func (b *templateBuilder) branch(n *outNode, node *schemaNode, c cursor, val reflect.Value, env envNames) error {
-	if b.walking[node.typ] {
+func (b *templateBuilder) branch(n *outNode, node *schema.Node, c schema.Cursor, val reflect.Value, env schema.EnvNames) error {
+	if b.walking[node.Type] {
 		return nil
 	}
 	matched := val.IsValid() && val.Kind() != reflect.Struct
 	if matched {
 		val = reflect.Value{} // a nil pointer: no defaults beneath it
 	}
-	b.walking[node.typ] = true
-	defer delete(b.walking, node.typ)
-	for _, f := range node.fields {
-		fc := c.intoField(f)
+	b.walking[node.Type] = true
+	defer delete(b.walking, node.Type)
+	for _, f := range node.Fields {
+		fc := c.IntoField(f)
 		fv := reflect.Value{}
 		if val.IsValid() {
-			fv, _ = f.value(val)
+			fv, _ = f.Value(val)
 		}
-		fenv := env.field(f.key)
-		e := outEntry{key: f.key}
-		desc := f.sf.Tag.Get("desc")
+		fenv := env.Field(f.Key)
+		e := outEntry{key: f.Key}
+		desc := f.StructField.Tag.Get("desc")
 		if desc != "" {
 			e.comments = strings.Split(desc, "\n")
 		}
-		matched = f.node.kind == nodeBranch && b.defaults.has(fc.path) && derefValue(fv).Kind() != reflect.Struct
+		matched = f.Node.Kind == schema.NodeBranch && b.defaults.has(fc.Path) && schema.DerefValue(fv).Kind() != reflect.Struct
 		if matched {
 			e.node = &outNode{kind: outNull}
 			n.entries = append(n.entries, e)
 			continue
 		}
-		if f.node.kind == nodeBranch {
-			if jsonFormat(f.sf.Tag) {
+		if f.Node.Kind == schema.NodeBranch {
+			if schema.JsonFormat(f.StructField.Tag) {
 				e.comments = append(e.comments, meta(f, fc, fenv))
 			}
 			child := &outNode{kind: outMap}
-			err := b.branch(child, f.node, fc, derefValue(fv), fenv)
+			err := b.branch(child, f.Node, fc, schema.DerefValue(fv), fenv)
 			if err != nil {
 				return err
 			}
@@ -148,64 +150,64 @@ func (n *outNode) live() bool {
 
 // leaf lays out a key that is not a struct: its default, or a commented-out
 // placeholder or example.
-func (b *templateBuilder) leaf(f *schemaField, c cursor, fv reflect.Value, env envNames) (*outNode, bool, error) {
-	printable := !c.sensitive() && !mayHoldSensitive(f.sf.Type, map[reflect.Type]bool{})
-	_, has := f.sf.Tag.Lookup("default")
-	if (has || b.defaults.has(c.path)) && printable {
-		w := &valueTree{visiting: map[visit]bool{}}
-		n := w.value(fv, site{})
+func (b *templateBuilder) leaf(f *schema.NodeField, c schema.Cursor, fv reflect.Value, env schema.EnvNames) (*outNode, bool, error) {
+	printable := !c.Sensitive() && !schema.MayHoldSensitive(f.StructField.Type, map[reflect.Type]bool{})
+	_, has := f.StructField.Tag.Lookup("default")
+	if (has || b.defaults.has(c.Path)) && printable {
+		w := &valueTree{visiting: map[schema.Visit]bool{}}
+		n := w.value(fv, schema.Site{})
 		if n.hasRedaction() {
 			return nil, true, w.err
 		}
 		return n, false, w.err
 	}
-	ex, has := f.sf.Tag.Lookup("example")
+	ex, has := f.StructField.Tag.Lookup("example")
 	if has && printable {
-		v, err := decodeTag(f.sf.Type, f.sf.Tag, ex)
+		v, err := schema.DecodeTag(f.StructField.Type, f.StructField.Tag, ex)
 		if err != nil {
-			err = fmt.Errorf("decoding the example of %s: %w: %w", c.path.orRoot(), ErrSchema, err)
+			err = fmt.Errorf("decoding the example of %s: %w: %w", c.Path.OrRoot(), ErrSchema, err)
 			return nil, true, err
 		}
-		w := &valueTree{visiting: map[visit]bool{}}
-		n := w.value(v, site{})
+		w := &valueTree{visiting: map[schema.Visit]bool{}}
+		n := w.value(v, schema.Site{})
 		return n, true, w.err
 	}
-	n, err := b.example(f.node, c, env)
+	n, err := b.example(f.Node, c, env)
 	return n, true, err
 }
 
 // example lays out one example entry of a map or list, built from its
 // element's defaults; any other key has none.
-func (b *templateBuilder) example(node *schemaNode, c cursor, env envNames) (*outNode, error) {
-	if node.kind != nodeMap && node.kind != nodeList {
+func (b *templateBuilder) example(node *schema.Node, c schema.Cursor, env schema.EnvNames) (*outNode, error) {
+	if node.Kind != schema.NodeMap && node.Kind != schema.NodeList {
 		return nil, nil
 	}
-	var elemEnv envNames // a list element has no variable
-	if node.kind == nodeMap {
-		elemEnv = env.entries(node.typ)
+	var elemEnv schema.EnvNames // a list element has no variable
+	if node.Kind == schema.NodeMap {
+		elemEnv = env.Entries(node.Type)
 	}
 	var elem *outNode
-	switch node.elem.kind {
-	case nodeBranch:
-		defaults, err := decodedDefaults(node.elem.typ)
+	switch node.Elem.Kind {
+	case schema.NodeBranch:
+		defaults, err := decodedDefaults(node.Elem.Type)
 		if err != nil {
 			return nil, err
 		}
 		elem = &outNode{kind: outMap}
-		err = b.branch(elem, node.elem, c.intoEntry(segment{kind: segAny}, node.typ.Elem()), defaults, elemEnv)
+		err = b.branch(elem, node.Elem, c.IntoEntry(keypath.Segment{Kind: keypath.SegAny}, node.Type.Elem()), defaults, elemEnv)
 		if err != nil {
 			return nil, err
 		}
 	default:
-		elem = scalarNode("<" + gowalker.TypeText(node.typ.Elem()) + ">")
+		elem = scalarNode("<" + gowalker.TypeText(node.Type.Elem()) + ">")
 	}
-	if node.kind == nodeList {
+	if node.Kind == schema.NodeList {
 		example := &outNode{kind: outList, items: []*outNode{elem}}
 		return example, nil
 	}
 	entry := outEntry{key: "<name>", node: elem}
-	names := elemEnv.set("", node.typ.Elem())
-	if len(names) > 0 && node.elem.kind != nodeBranch {
+	names := elemEnv.Set("", node.Type.Elem())
+	if len(names) > 0 && node.Elem.Kind != schema.NodeBranch {
 		entry.comments = []string{"env " + strings.Join(names, ", ")}
 	}
 	example := &outNode{kind: outMap, entries: []outEntry{entry}}
@@ -214,20 +216,20 @@ func (b *templateBuilder) example(node *schemaNode, c cursor, env envNames) (*ou
 
 // meta is a key's type line: its Go type, whether it is required or
 // sensitive, and the variables that set it.
-func meta(f *schemaField, c cursor, env envNames) string {
-	parts := []string{gowalker.TypeText(f.sf.Type)}
-	values := strings.Split(f.sf.Tag.Get("validate"), ",")
+func meta(f *schema.NodeField, c schema.Cursor, env schema.EnvNames) string {
+	parts := []string{gowalker.TypeText(f.StructField.Type)}
+	values := strings.Split(f.StructField.Tag.Get("validate"), ",")
 	if slices.Contains(values, "required") {
 		parts = append(parts, "required")
 	}
-	if c.sensitive() {
+	if c.Sensitive() {
 		parts = append(parts, "sensitive")
 	}
 	text := strings.Join(parts, ", ")
-	names := env.set(f.sf.Tag, f.sf.Type)
+	names := env.Set(f.StructField.Tag, f.StructField.Type)
 	if len(names) > 0 {
 		text += "; env " + strings.Join(names, ", ")
-		if jsonFormat(f.sf.Tag) {
+		if schema.JsonFormat(f.StructField.Tag) {
 			text += " (JSON)"
 		}
 	}

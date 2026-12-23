@@ -12,7 +12,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ashtonian/pkg/config/internal/configtest"
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 type remainSecrets struct {
@@ -48,8 +50,8 @@ func TestDiff_ComparesTheKeysARemainFieldCollects(t *testing.T) {
 	assert.Equal(t, Value{Present: true, Type: "bool", Text: "true"}, added.New)
 	assert.Equal(t, "plugins[*]", added.Field.Path)
 	assert.Equal(t, ReloadLive, added.Field.Reload)
-	assert.Equal(t, redactedValue, token.Old.Text, "a key named like a credential")
-	assert.Equal(t, redactedValue, token.New.Text)
+	assert.Equal(t, redact.Placeholder, token.Old.Text, "a key named like a credential")
+	assert.Equal(t, redact.Placeholder, token.New.Text)
 	assert.True(t, token.Field.Sensitive)
 	assert.Equal(t, "1", foo.Old.Text)
 	assert.Equal(t, "2", foo.New.Text)
@@ -74,8 +76,8 @@ func TestDiff_ComparesASensitiveRemainFieldWhole(t *testing.T) {
 	require.Equal(t, []string{"vault[*]"}, changeKeys(changes))
 	c := changes[0]
 	assert.False(t, c.Structural)
-	assert.Equal(t, Value{Present: true, Type: "map[string]string", Text: redactedValue, Redacted: true}, c.Old)
-	assert.Equal(t, Value{Present: true, Type: "map[string]string", Text: redactedValue, Redacted: true}, c.New)
+	assert.Equal(t, Value{Present: true, Type: "map[string]string", Text: redact.Placeholder, Redacted: true}, c.Old)
+	assert.Equal(t, Value{Present: true, Type: "map[string]string", Text: redact.Placeholder, Redacted: true}, c.New)
 	assert.Equal(t, "vault[*]", c.Field.Path)
 	assert.True(t, c.Field.Sensitive)
 	assert.Equal(t, reflect.TypeFor[map[string]string](), c.Field.Type)
@@ -89,7 +91,7 @@ func TestDiff_ComparesASensitiveRemainFieldWhole(t *testing.T) {
 	require.Equal(t, []string{"vault", "vault.addr", "vault[*]"}, changeKeys(changes))
 	assert.True(t, changes[2].Structural)
 	assert.False(t, changes[2].Old.Present)
-	assert.Equal(t, redactedValue, changes[2].New.Text)
+	assert.Equal(t, redact.Placeholder, changes[2].New.Text)
 
 	// A remain field beneath a sensitive section is sensitive too.
 	changes, err = Diff(
@@ -98,7 +100,7 @@ func TestDiff_ComparesASensitiveRemainFieldWhole(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Equal(t, []string{"locked.team", "locked[*]"}, changeKeys(changes))
-	assert.Equal(t, redactedValue, changes[1].New.Text)
+	assert.Equal(t, redact.Placeholder, changes[1].New.Text)
 	assert.Equal(t, "locked[*]", changes[1].Field.Path)
 
 	f, err := FieldFor[remainDiffCfg]("vault[*]")
@@ -159,7 +161,7 @@ func (r *remainRecorder) applier(name string, prefixes ...string) ReloadOption {
 
 func newRemainReloader(t *testing.T, src *remainSource, opts ...ReloadOption) *Reloader[remainDiffCfg] {
 	t.Helper()
-	r, err := NewReloaderFunc(t.Context(), src.load, append(opts, WithReloadLogger(discardLogger()))...)
+	r, err := NewReloaderFunc(t.Context(), src.load, append(opts, WithReloadLogger(configtest.DiscardLogger()))...)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = r.Stop(context.Background()) })
 	return r
@@ -190,12 +192,12 @@ func TestApplier_RoutesTheKeysARemainFieldCollects(t *testing.T) {
 // an applier that owns them owns live keys.
 func TestApplier_ReloadTagChecksSeeARemainField(t *testing.T) {
 	load := (&remainSource{}).load
-	_, err := NewReloaderFunc(t.Context(), load, WithReloadTagChecks(), WithReloadLogger(discardLogger()))
+	_, err := NewReloaderFunc(t.Context(), load, WithReloadTagChecks(), WithReloadLogger(configtest.DiscardLogger()))
 	require.ErrorIs(t, err, ErrSchema)
 	assert.Contains(t, err.Error(), "live key plugins[*] has no applier")
 
 	apply := func(context.Context, ApplyEvent[remainDiffCfg]) (ApplyResult, error) { return ApplyResult{}, nil }
-	r, err := NewReloaderFunc(t.Context(), load, WithReloadTagChecks(), WithReloadLogger(discardLogger()),
+	r, err := NewReloaderFunc(t.Context(), load, WithReloadTagChecks(), WithReloadLogger(configtest.DiscardLogger()),
 		WithApplier(Applier[remainDiffCfg]{Name: "one", Prefixes: []string{"plugins.foo"}, Apply: apply}),
 		WithApplier(Applier[remainDiffCfg]{Name: "rest", Prefixes: []string{"plugins"}, Apply: apply}))
 	require.NoError(t, err)
@@ -210,7 +212,7 @@ func TestApplier_PrefixesAndTheKeysARemainFieldCollects(t *testing.T) {
 	load := (&remainSource{}).load
 	apply := func(context.Context, ApplyEvent[remainDiffCfg]) (ApplyResult, error) { return ApplyResult{}, nil }
 	build := func(prefixes ...string) error {
-		r, err := NewReloaderFunc(t.Context(), load, WithReloadLogger(discardLogger()), WithApplier(Applier[remainDiffCfg]{Name: "a", Prefixes: prefixes, Apply: apply}))
+		r, err := NewReloaderFunc(t.Context(), load, WithReloadLogger(configtest.DiscardLogger()), WithApplier(Applier[remainDiffCfg]{Name: "a", Prefixes: prefixes, Apply: apply}))
 		if err == nil {
 			require.NoError(t, r.Stop(t.Context()))
 		}
@@ -256,7 +258,7 @@ func TestApplier_ASensitiveRemainFieldIsOneChange(t *testing.T) {
 	require.Len(t, rec.calls(), 1)
 	got := rec.calls()[0].Changes
 	require.Equal(t, []string{"vault[*]"}, changeKeys(got))
-	assert.Equal(t, redactedValue, got[0].Old.Text)
+	assert.Equal(t, redact.Placeholder, got[0].Old.Text)
 	assert.Equal(t, "vault[*]", got[0].Field.Path)
 	assert.Equal(t, []string{"vault[*]"}, changeKeys(res.Snapshot.PendingRestart))
 

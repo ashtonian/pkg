@@ -302,12 +302,12 @@ func assertRefsResolve(t *testing.T, doc map[string]any, v any) {
 // references reaches the annotations FieldFor gives it, in either
 // declaration order; keys with one policy share an entry.
 func TestJSONSchema_RecursiveDefinitionsKeepInheritedPolicy(t *testing.T) {
-	for name, schema := range map[string]func(*testing.T) map[string]any{
+	for name, doc := range map[string]func(*testing.T) map[string]any{
 		"live first":    jsonSchemaOf[schemaLiveFirst],
 		"restart first": jsonSchemaOf[schemaRestartFirst],
 	} {
 		t.Run(name, func(t *testing.T) {
-			doc := schema(t)
+			doc := doc(t)
 			assertRefsResolve(t, doc, doc)
 			assert.Len(t, doc["$defs"], 3, "live, restart and sensitive: again shares live's")
 			assert.Equal(t, prop(t, doc, "live")["$ref"], prop(t, doc, "again")["$ref"])

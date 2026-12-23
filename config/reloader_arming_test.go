@@ -34,7 +34,7 @@ func TestArm_StopReleasesUnservedTriggers(t *testing.T) {
 		t.Fatalf("Stop: %v", err)
 	}
 	select {
-	case _, open := <-watch.watcher.Events:
+	case _, open := <-watch.Watcher.Events:
 		if open {
 			t.Fatal("the armed file watch delivered an event after Stop")
 		}

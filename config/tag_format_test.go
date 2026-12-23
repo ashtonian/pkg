@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 type route struct {
@@ -51,8 +53,8 @@ func TestFormatJSON_Variables(t *testing.T) {
 func TestFormatJSON_Files(t *testing.T) {
 	dir := t.TempDir()
 	structured, text := filepath.Join(dir, "structured.yaml"), filepath.Join(dir, "text.yaml")
-	writeFile(t, structured, "routes:\n  - path: /a\n")
-	writeFile(t, text, "routes: '[{\"path\":\"/a\"}]'\n")
+	configtest.WriteFile(t, structured, "routes:\n  - path: /a\n")
+	configtest.WriteFile(t, text, "routes: '[{\"path\":\"/a\"}]'\n")
 	for _, file := range []string{structured, text} {
 		got, err := Load[formatCfg](t.Context(), WithFile(file), WithSkipValidation())
 		require.NoError(t, err)

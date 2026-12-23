@@ -211,7 +211,8 @@
 // [Reloader.Reload] returns [ErrReloadInProgress]. For a source the reloader
 // cannot watch, call [Reloader.SourceChanged]. [NewReloaderFunc] gives a
 // caller's own loader the same lifecycle. Published configs are shared by
-// every reader and must be treated as immutable.
+// every reader and must be treated as immutable. A program that decides for
+// itself when to load again uses a [Loader], which a Reloader is built on.
 //
 // # File Watch Limits
 //

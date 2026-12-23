@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 type unknownSection struct {
@@ -57,7 +59,7 @@ func TestUnknownEntries_ReportsTheSourcesUnknownKeys(t *testing.T) {
 	assert.Equal(t, want, snap.UnknownKeys.Keys)
 
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "prot: 8\nsection: {host: h, hots: x}\n")
+	configtest.WriteFile(t, file, "prot: 8\nsection: {host: h, hots: x}\n")
 	_, err = Load[unknownEntriesConfig](t.Context(), WithFile(file))
 	var unknown *UnknownKeysError
 	require.ErrorAs(t, err, &unknown)
@@ -118,7 +120,7 @@ func TestUnknownEntries_AKeyIsClaimedOnlyWhenEverySetterClaims(t *testing.T) {
 	assert.Equal(t, []UnknownKey{{Key: "legacy"}}, higher)
 
 	file := filepath.Join(t.TempDir(), "config.yaml")
-	writeFile(t, file, "port: 5\nbogus: 1\n")
+	configtest.WriteFile(t, file, "port: 5\nbogus: 1\n")
 	var reported []UnknownKey
 	claiming := func(data mapSource) Option {
 		claiming := WithOverrideProvider(data, nil, unknownReport(&reported, nil))

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/ashtonian/pkg/config/internal/clock"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -29,7 +30,7 @@ type reloadOptions struct {
 	logger          *slog.Logger
 	loggerSet       bool // WithReloadLogger was given, nil included
 	provenance      bool
-	clock           clock
+	clock           clock.Clock
 }
 
 // successHook is a [WithOnReloadSuccess] callback with its config type
@@ -41,7 +42,7 @@ type successHook struct {
 }
 
 func buildReloadOptions(opts []ReloadOption) *reloadOptions {
-	o := &reloadOptions{clock: systemClock{}}
+	o := &reloadOptions{clock: clock.System{}}
 	for _, opt := range opts {
 		opt(o)
 	}
@@ -205,5 +206,14 @@ func WithReloadLogger(logger *slog.Logger) ReloadOption {
 		o.logger = logger
 		o.loggerSet = true
 	}
+	return reloadOption
+}
+
+// withClock makes a Reloader keep time by c. Tests use it to drive a file
+// watch: fsnotify's reader blocks in a system call, which keeps a
+// testing/synctest bubble from ever going idle, so that time cannot be
+// virtual.
+func withClock(c clock.Clock) ReloadOption {
+	reloadOption := func(o *reloadOptions) { o.clock = c }
 	return reloadOption
 }

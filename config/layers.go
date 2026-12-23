@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"slices"
+
+	"github.com/ashtonian/pkg/config/internal/input"
 )
 
 // A load reads and prepares every source before it merges any: each
@@ -16,12 +18,12 @@ import (
 type layer struct {
 	name  string
 	label labeler
-	// tree is what the source sets, keyed as the fields are (see keyWalk):
+	// tree is what the source sets, keyed as the fields are (see input.KeyWalk):
 	// all of it, or for a source set entry by entry, what lies outside its
 	// entries.
 	tree map[string]any
 	// unkeyed is the koanf:"-" fields of the typed sections tree sets.
-	unkeyed []unkeyedFields
+	unkeyed []input.UnkeyedFields
 	// byEntry marks a source set entry by entry over the layers beneath it:
 	// an entry source, or a provider WithInvalidEntries judges.
 	byEntry bool
@@ -51,13 +53,13 @@ type layer struct {
 // prepare is data, the tree of the source called name, as a layer whose
 // values label attributes. A source that sets one field under two
 // spellings fails.
-func (l *loader) prepare(name string, data map[string]any, label labeler) (*layer, error) {
-	w := keyWalk{schema: l.schema}
+func (l *merger) prepare(name string, data map[string]any, label labeler) (*layer, error) {
+	w := input.KeyWalk{Schema: l.schema}
 	tree, err := l.walk(&w, name, data)
 	if err != nil {
 		return nil, err
 	}
-	y := &layer{name: name, label: label, tree: tree, unkeyed: w.unkeyed}
+	y := &layer{name: name, label: label, tree: tree, unkeyed: w.Unkeyed}
 	return y, nil
 }
 
@@ -65,13 +67,13 @@ func (l *loader) prepare(name string, data map[string]any, label labeler) (*laye
 // what l holds, and returns the tree it merged and the entries it cannot
 // set. A layer not set entry by entry merges its tree whole. y is left as
 // it was: the judge merges a layer once for every set of entries it tries.
-func (l *loader) mergeLayer(y *layer, edits []edit) (merged map[string]any, refused []refusal) {
+func (l *merger) mergeLayer(y *layer, edits []edit) (merged map[string]any, refused []refusal) {
 	if !y.byEntry {
 		l.mergeSource(y.name, y.tree, y.unkeyed, y.label)
 		return y.tree, nil
 	}
 	t := newEditTree(func() map[string]any { return l.merged })
-	var unkeyed []unkeyedFields
+	var unkeyed []input.UnkeyedFields
 	for i := range edits {
 		err := t.set(&edits[i])
 		if err != nil {
@@ -80,7 +82,7 @@ func (l *loader) mergeLayer(y *layer, edits []edit) (merged map[string]any, refu
 		}
 		unkeyed = append(unkeyed, edits[i].unkeyed...)
 	}
-	mergeTrees(y.tree, t.tree)
+	input.Merge(y.tree, t.tree)
 	l.mergeSource(y.name, t.tree, unkeyed, y.label)
 	return t.tree, refused
 }
@@ -95,15 +97,13 @@ type refusal struct {
 // mergeLayers merges layers into the load in rank order, each with the
 // entries its verdict keeps. A source WithInvalidEntries judges reports
 // the others; any other source's entry that cannot be set fails the load.
-func (l *loader) mergeLayers(ctx context.Context, layers []*layer, verdicts []entryVerdict) error {
+func (l *merger) mergeLayers(ctx context.Context, layers []*layer, verdicts []entryVerdict) error {
 	for i, y := range layers {
 		v := verdicts[i]
 		y.unknown = append(y.unknown, v.unknown...)
 		y.rank = len(l.sources)
 		for _, e := range v.kept {
-			for _, a := range e.aliased {
-				l.aliased = append(l.aliased, a+" in "+y.name)
-			}
+			l.noteAliased(y.name, e.aliased)
 		}
 		merged, refused := l.mergeLayer(y, v.kept)
 		y.merged = merged

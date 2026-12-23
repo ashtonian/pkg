@@ -12,6 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/clock/clocktest"
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // A caller's loader gets the whole lifecycle: an initial load, a swap only on
@@ -31,7 +34,7 @@ func TestNewReloaderFunc_SwapsOnlyOnSuccess(t *testing.T) {
 			return cfg, nil
 		},
 		WithOnReloadSuccess(func(context.Context, ReloadEvent[portCfg]) { swaps.Add(1) }),
-		WithReloadLogger(discardLogger()),
+		WithReloadLogger(configtest.DiscardLogger()),
 	)
 	require.NoError(t, err)
 	assert.Equal(t, 2, r.Config().Port)
@@ -66,8 +69,8 @@ func TestNewReloaderFunc_InitialFailure(t *testing.T) {
 // The files a caller's loader reads are watched through WithWatchedFiles,
 // and one changed after the load but before the watch armed is caught up.
 func TestNewReloaderFunc_WatchesNamedFiles(t *testing.T) {
-	file := filepath.Join(realTempDir(t), "port")
-	writeFile(t, file, "1")
+	file := filepath.Join(configtest.RealTempDir(t), "port")
+	configtest.WriteFile(t, file, "1")
 	readPort := func(context.Context) (*portCfg, error) {
 		b, err := os.ReadFile(file)
 		if err != nil {
@@ -76,40 +79,40 @@ func TestNewReloaderFunc_WatchesNamedFiles(t *testing.T) {
 		port := &portCfg{Port: len(strings.TrimSpace(string(b)))}
 		return port, nil
 	}
-	clk := newFakeClock()
+	clk := clocktest.New()
 	onReload, reloads := reloadEvents[portCfg]()
 	r, err := NewReloaderFunc(t.Context(), readPort,
-		WithWatchedFiles(file), WithFileWatch(10*time.Millisecond), WithReloadLogger(discardLogger()), withClock(clk), onReload)
+		WithWatchedFiles(file), WithFileWatch(10*time.Millisecond), WithReloadLogger(configtest.DiscardLogger()), withClock(clk), onReload)
 	require.NoError(t, err)
 
-	writeFile(t, file, "22") // before the watch exists
+	configtest.WriteFile(t, file, "22") // before the watch exists
 	armReloader(t, r)
 	runReloader(t, r)
 	ev := recv(t, reloads, "the catch-up reload")
 	assert.Equal(t, TriggerFileChange, ev.Trigger)
 	assert.Equal(t, 2, ev.New.Port)
 
-	writeFile(t, file, "333")
-	ev = receive(t, clk, reloads, "the file-change reload")
+	configtest.WriteFile(t, file, "333")
+	ev = clocktest.Receive(t, clk, reloads, "the file-change reload")
 	assert.Equal(t, 3, ev.New.Port)
 }
 
 // WithWatchedFiles adds files to a NewReloader's watch beyond its config
 // files — here one a secret populator reads.
 func TestNewReloader_WatchedFilesBeyondConfigFiles(t *testing.T) {
-	dir := realTempDir(t)
+	dir := configtest.RealTempDir(t)
 	file, secret := filepath.Join(dir, "config.yaml"), filepath.Join(dir, "secret")
-	writeFile(t, file, "host: h\n")
-	writeFile(t, secret, "one")
+	configtest.WriteFile(t, file, "host: h\n")
+	configtest.WriteFile(t, secret, "one")
 	type cfg struct {
 		Host   string `koanf:"host"`
 		Secret string `koanf:"-"`
 	}
-	clk := newFakeClock()
+	clk := clocktest.New()
 	onReload, reloads := reloadEvents[cfg]()
 	r, err := NewReloader[cfg](t.Context(),
 		[]Option{
-			WithFile(file), WithSkipValidation(), WithLogger(discardLogger()),
+			WithFile(file), WithSkipValidation(), WithLogger(configtest.DiscardLogger()),
 			WithSecretPopulator(func(_ context.Context, target any) error {
 				b, err := os.ReadFile(secret)
 				target.(*cfg).Secret = string(b)
@@ -122,8 +125,8 @@ func TestNewReloader_WatchedFilesBeyondConfigFiles(t *testing.T) {
 	armReloader(t, r)
 	runReloader(t, r)
 
-	writeFile(t, secret, "two")
-	ev := receive(t, clk, reloads, "a reload after the secret file changed")
+	configtest.WriteFile(t, secret, "two")
+	ev := clocktest.Receive(t, clk, reloads, "a reload after the secret file changed")
 	assert.Equal(t, "two", ev.New.Secret)
 }
 

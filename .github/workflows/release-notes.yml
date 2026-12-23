@@ -19,7 +19,8 @@ concurrency:
 jobs:
   commits:
     name: commits release-please can read
-    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.user.id == 4212452 && github.event.pull_request.head.repo.full_name == github.repository))
+    # ci.yml's scope job admits the same runs, and says why.
+    if: github.actor_id == '4212452' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && (github.event.pull_request.user.id == 4212452 || github.event.pull_request.user.id == 49699333)))
     runs-on: arc-pkg-light
     timeout-minutes: 10
     steps:

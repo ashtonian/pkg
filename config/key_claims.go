@@ -5,6 +5,9 @@ import (
 	"reflect"
 	"slices"
 
+	"github.com/ashtonian/pkg/config/internal/input"
+	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -40,18 +43,18 @@ func WithKeysOf[T any]() Option {
 // keyClaim is the schema of a type WithKeysOf names, or the reason that
 // type has none.
 type keyClaim struct {
-	schema *schemaNode
+	schema *schema.Node
 	err    error
 }
 
 func newKeyClaim(t reflect.Type) keyClaim {
-	schema, err := rootSchema(t)
+	root, err := schema.Root(t)
 	if err != nil {
 		err = fmt.Errorf("claiming the keys of %s: %w", gowalker.TypeText(t), err)
 		refused := keyClaim{err: err}
 		return refused
 	}
-	claim := keyClaim{schema: schema}
+	claim := keyClaim{schema: root}
 	return claim
 }
 
@@ -72,7 +75,7 @@ func (c keyClaims) check() error {
 // matched as a source writes it (see resolveWrittenPath), since the loaded
 // type's shape, which made it a field or an entry, is not the claiming
 // type's.
-func (c keyClaims) claims(key keyPath) bool {
+func (c keyClaims) claims(key keypath.Path) bool {
 	for _, k := range c {
 		written := slices.Clone(key)
 		ke := resolveWrittenPath(k.schema, written)
@@ -86,12 +89,12 @@ func (c keyClaims) claims(key keyPath) bool {
 // unclaimed is unused, the decoder's names for the keys of tree no field of
 // root reads, without those a WithKeysOf type reads. A name whose whole key
 // the tree does not prove stays.
-func (c keyClaims) unclaimed(root *schemaNode, tree map[string]any, unused []string) []string {
+func (c keyClaims) unclaimed(root *schema.Node, tree map[string]any, unused []string) []string {
 	if len(c) == 0 {
 		return unused
 	}
 	kept := slices.DeleteFunc(slices.Clone(unused), func(name string) bool {
-		key, proven := unusedKeyPath(root, tree, name)
+		key, proven := input.UnusedKeyPath(root, tree, name)
 		claimed := proven && c.claims(key)
 		return claimed
 	})
@@ -100,7 +103,7 @@ func (c keyClaims) unclaimed(root *schemaNode, tree map[string]any, unused []str
 
 // dropClaimedEntries deletes from entries each one whose key names nothing
 // root reads and that a WithKeysOf type reads.
-func (c keyClaims) dropClaimedEntries(root *schemaNode, entries map[string]any) {
+func (c keyClaims) dropClaimedEntries(root *schema.Node, entries map[string]any) {
 	if len(c) == 0 {
 		return
 	}
@@ -109,7 +112,7 @@ func (c keyClaims) dropClaimedEntries(root *schemaNode, entries map[string]any) 
 		if ke == nil || !ke.namesNothing() {
 			continue
 		}
-		p, err := parseKeyPath(key)
+		p, err := keypath.Parse(key)
 		if err != nil {
 			continue
 		}

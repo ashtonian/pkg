@@ -9,6 +9,8 @@ import (
 	"github.com/go-playground/validator/v10"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 type withheldItem struct {
@@ -117,7 +119,7 @@ func TestKeyError_ErrWithholdsWhatKeyWithholds(t *testing.T) {
 		{"DecodeKey: a key that does not parse, holding a credential", func() error {
 			_, err := DecodeKey[withheldCfg](ctx, "secret.postgres://u:prodpass@h[", 1)
 			return err
-		}, "prodpass", RedactText("secret.postgres://u:prodpass@h["), true, "does not parse"},
+		}, "prodpass", redact.Text("secret.postgres://u:prodpass@h["), true, "does not parse"},
 		{"DecodeKey: a value a sensitive interface's rule refuses", func() error {
 			_, err := DecodeKey[withheldCfg](ctx, "secret.prod_password", "ab")
 			return err
@@ -348,8 +350,8 @@ func TestKeyError_TextThatDoesNotParseIsNoKey(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, 2, got.Primary.Port, "the other entries load")
 		require.Len(t, rejected, 1)
-		assert.Equal(t, RedactText(key), rejected[0].Key)
-		require.EqualError(t, &rejected[0], fmt.Sprintf("config: key %q does not parse", RedactText(key)))
+		assert.Equal(t, redact.Text(key), rejected[0].Key)
+		require.EqualError(t, &rejected[0], fmt.Sprintf("config: key %q does not parse", redact.Text(key)))
 		assert.NotContains(t, rejected[0].Err.Error(), "prodpass")
 		assert.ErrorIs(t, &rejected[0], ErrKey)
 	})

@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 func TestListElements(t *testing.T) {
@@ -106,7 +108,7 @@ func TestListElements_EverySource(t *testing.T) {
 			opts := []Option{WithEnvPrefix("APP"), WithEnviron(func() []string { return tt.environ })}
 			if tt.file != "" {
 				file := filepath.Join(t.TempDir(), "config.yaml")
-				writeFile(t, file, tt.file)
+				configtest.WriteFile(t, file, tt.file)
 				opts = append(opts, WithFile(file))
 			}
 			got, err := Load[listCfg](t.Context(), opts...)

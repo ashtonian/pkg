@@ -9,6 +9,11 @@ import (
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
+
+	"github.com/ashtonian/pkg/config/internal/cfgerr"
+	"github.com/ashtonian/pkg/config/internal/defaults"
+	"github.com/ashtonian/pkg/config/internal/input"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // CheckKey checks one concrete key with all other fields at their declared
@@ -47,7 +52,7 @@ func CheckKey[T any](ctx context.Context, key string, value any, opts ...Option)
 // WithDefaults or of value, holds its koanf:"-" fields as in a load. On any error it returns
 // nil. The returned configuration and its collections are caller-owned.
 func DecodeKey[T any](ctx context.Context, key string, value any, opts ...Option) (*T, error) {
-	err := ended(ctx)
+	err := cfgerr.Ended(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -91,11 +96,11 @@ func DecodeKey[T any](ctx context.Context, key string, value any, opts ...Option
 // load refuses for anything but its validate tags, such as a misspelt tag
 // key, matches ErrSchema.
 func CanonicalKey[T any](key string) (string, error) {
-	schema, err := rootSchema(reflect.TypeFor[T]())
+	root, err := schema.Root(reflect.TypeFor[T]())
 	if err != nil {
 		return "", err
 	}
-	p, _, _, ke := resolveKey(schema, key)
+	p, _, _, ke := resolveKey(root, key)
 	if ke != nil {
 		return "", ke
 	}
@@ -146,7 +151,7 @@ func CanonicalKey[T any](key string) (string, error) {
 // populator, post-load hook or unknown-input handler runs. On any error the
 // result is nil.
 func DecodeEdits[T any](ctx context.Context, baseline *T, edits map[string]any, opts ...Option) (*T, error) {
-	err := ended(ctx)
+	err := cfgerr.Ended(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -228,11 +233,11 @@ func (e *EditsError) Unwrap() []error {
 
 type keyChecker struct {
 	root     reflect.Type
-	schema   *schemaNode
+	schema   *schema.Node
 	defaults map[string]any
 	// unkeyed is the koanf:"-" fields of the defaults' typed sections,
 	// which a candidate holds as a load would.
-	unkeyed unkeyedSections
+	unkeyed input.UnkeyedSections
 	options *options
 }
 
@@ -241,8 +246,9 @@ func newKeyChecker(t reflect.Type, o *options) (*keyChecker, error) {
 	if err != nil {
 		return nil, err
 	}
-	l := newLoader(t, root)
-	_, err = l.addSchemaDefaults(o)
+	l := newMerger(t, root)
+	hook := o.decodeHook(nil)
+	err = l.addSchemaDefaults(hook)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +267,7 @@ func newKeyChecker(t reflect.Type, o *options) (*keyChecker, error) {
 // applied, those the candidate was decoded from. err is why ctx ended, or a
 // validate tag the validator cannot apply (ErrSchema), which is the
 // declaration's fault and no key's.
-func (c *keyChecker) apply(ctx context.Context, base map[string]any, below unkeyedSections, entries map[string]any) (any, []edit, *EditsError, error) {
+func (c *keyChecker) apply(ctx context.Context, base map[string]any, below input.UnkeyedSections, entries map[string]any) (any, []edit, *EditsError, error) {
 	edits, refused := prepareEdits(c.schema, entries)
 	for _, e := range edits {
 		for _, u := range e.unknown {
@@ -274,10 +280,10 @@ func (c *keyChecker) apply(ctx context.Context, base map[string]any, below unkey
 		batch := &EditsError{Refused: keyErrorValues(refused)}
 		return nil, nil, batch, nil
 	}
-	unkeyed := below.over(tree, editsUnkeyed(edits))
-	mergeTrees(tree, base)
+	unkeyed := below.Over(tree, editsUnkeyed(edits))
+	input.Merge(tree, base)
 	result, unknown, err := c.decode(ctx, base, unkeyed)
-	ctxErr := ended(ctx)
+	ctxErr := cfgerr.Ended(ctx)
 	if ctxErr != nil && (err != nil || unknown != nil) {
 		return nil, nil, nil, ctxErr
 	}
@@ -314,19 +320,19 @@ func keyErrorValues(errs []*KeyError) []KeyError {
 
 // defaultsTree is a copy of the defaults' tree.
 func (c *keyChecker) defaultsTree() map[string]any {
-	defaultsTree := settledMap(c.defaults)
+	defaultsTree := input.SettledMap(c.defaults)
 	return defaultsTree
 }
 
 // baselineTree is cfg's tree, as a source carrying it whole would merge:
 // its keys, every map of them merging by key, and the koanf:"-" fields of
 // cfg and of each section in it.
-func (c *keyChecker) baselineTree(cfg reflect.Value) (map[string]any, unkeyedSections) {
-	w := keyWalk{schema: c.schema}
-	tree := w.section(c.root, cfg, nil)
-	base := settled(tree).(map[string]any)
-	var unkeyed unkeyedSections
-	unkeyed.merge(base, w.unkeyed)
+func (c *keyChecker) baselineTree(cfg reflect.Value) (map[string]any, input.UnkeyedSections) {
+	w := input.KeyWalk{Schema: c.schema}
+	tree := w.Section(c.root, cfg, nil)
+	base := input.Settled(tree).(map[string]any)
+	var unkeyed input.UnkeyedSections
+	unkeyed.Merge(base, w.Unkeyed)
 	return base, unkeyed
 }
 
@@ -334,7 +340,7 @@ func (c *keyChecker) baselineTree(cfg reflect.Value) (map[string]any, unkeyedSec
 // validates the result as a load does. The keys of tree no field reads are
 // unknown, apart from err. result is the decoded config, a *T, valid only
 // when neither err nor unknown is set.
-func (c *keyChecker) decode(ctx context.Context, tree map[string]any, unkeyed unkeyedSections) (result any, unknown *UnknownKeysError, err error) {
+func (c *keyChecker) decode(ctx context.Context, tree map[string]any, unkeyed input.UnkeyedSections) (result any, unknown *UnknownKeysError, err error) {
 	out, md, err := c.decodeTree(tree, unkeyed)
 	if err != nil {
 		return nil, nil, err
@@ -343,7 +349,7 @@ func (c *keyChecker) decode(ctx context.Context, tree map[string]any, unkeyed un
 	if len(md.Unused) > 0 {
 		unknown = &UnknownKeysError{Type: c.root}
 		for _, name := range md.Unused {
-			unknown.Keys = append(unknown.Keys, unusedKey(c.schema, tree, name))
+			unknown.Keys = append(unknown.Keys, UnknownKey(input.UnusedKey(c.schema, tree, name)))
 		}
 	}
 	result = out.Interface()
@@ -354,17 +360,18 @@ func (c *keyChecker) decode(ctx context.Context, tree map[string]any, unkeyed un
 // the options' hooks, filling the element defaults and setting the
 // koanf:"-" fields unkeyed holds, as a load decodes its merge. md records
 // the keys of tree no field read. A failure to decode is ErrValidation.
-func (c *keyChecker) decodeTree(tree map[string]any, unkeyed unkeyedSections) (out reflect.Value, md mapstructure.Metadata, err error) {
-	err = newElementDefaults(c.options, false).fill(c.root, tree)
+func (c *keyChecker) decodeTree(tree map[string]any, unkeyed input.UnkeyedSections) (out reflect.Value, md mapstructure.Metadata, err error) {
+	hook := c.options.decodeHook(nil)
+	err = defaults.NewElements(hook, false).Fill(c.root, tree)
 	if err != nil {
 		return reflect.Value{}, md, err
 	}
 	out = reflect.New(c.root)
-	md, err = c.options.decodeInput(c.schema, tree, out.Interface(), nil)
+	md, err = input.Decode(hook, c.schema, tree, out.Interface())
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrValidation, err)
 		return reflect.Value{}, md, err
 	}
-	unkeyed.apply(c.schema, out.Elem())
+	unkeyed.Apply(c.schema, out.Elem())
 	return out, md, nil
 }

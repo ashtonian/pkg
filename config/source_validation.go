@@ -5,6 +5,10 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+
+	"github.com/ashtonian/pkg/config/internal/input"
+	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 )
 
 // SourceOption configures one base or override provider.
@@ -90,42 +94,42 @@ func WithInvalidEntries(report func(context.Context, []KeyError) error) SourceOp
 // resolved and rewritten. The keys of a section no field and no remain
 // field reads are in rest, kept as written, and an entry whose value does
 // not rewrite is refused.
-func sourceEntries(schema *schemaNode, data map[string]any) (edits []edit, rest map[string]any, refused []*KeyError) {
+func sourceEntries(root *schema.Node, data map[string]any) (edits []edit, rest map[string]any, refused []*KeyError) {
 	rest = map[string]any{}
-	var walk func(n *schemaNode, input map[string]any, path keyPath, rest map[string]any)
-	walk = func(n *schemaNode, input map[string]any, path keyPath, rest map[string]any) {
-		for _, key := range slices.Sorted(maps.Keys(input)) {
-			value := input[key]
-			f, _ := n.lookup(key)
+	var walk func(n *schema.Node, in map[string]any, path keypath.Path, rest map[string]any)
+	walk = func(n *schema.Node, in map[string]any, path keypath.Path, rest map[string]any) {
+		for _, key := range slices.Sorted(maps.Keys(in)) {
+			value := in[key]
+			f, _ := n.Lookup(key)
 			switch {
-			case f == nil && !n.acceptsUnknown:
+			case f == nil && !n.AcceptsUnknown:
 				rest[key] = value
 				continue
-			case f != nil && f.node.kind == nodeBranch:
+			case f != nil && f.Node.Kind == schema.NodeBranch:
 				child, ok := value.(map[string]any)
 				if ok && len(child) > 0 {
 					inner := map[string]any{}
-					walk(f.node, child, path.field(f.key), inner)
+					walk(f.Node, child, path.Field(f.Key), inner)
 					if len(inner) > 0 {
-						rest[f.key] = inner
+						rest[f.Key] = inner
 					}
 					continue
 				}
 			}
-			at := path.member(key)
+			at := path.Member(key)
 			if f != nil {
-				at = path.field(f.key)
+				at = path.Field(f.Key)
 			}
-			parent, _, ke := resolveSchemaPath(schema, at)
+			parent, _, ke := resolveSchemaPath(root, at)
 			if ke != nil {
 				refused = append(refused, ke)
 				continue
 			}
-			edits = append(edits, edit{path: at, parent: parent, value: copyInput(value), safe: shownKey(schema, at)})
+			edits = append(edits, edit{path: at, parent: parent, value: input.Copy(value), safe: shownKey(root, at)})
 		}
 	}
-	walk(schema, data, nil, rest)
-	edits, failed := rewriteEdits(schema, edits)
+	walk(root, data, nil, rest)
+	edits, failed := rewriteEdits(root, edits)
 	refused = append(refused, failed...)
 	return edits, rest, refused
 }
@@ -133,16 +137,14 @@ func sourceEntries(schema *schemaNode, data map[string]any) (edits []edit, rest 
 // prepareProvider is data, the tree of the provider p called name, as a
 // layer whose values label attributes. Under WithInvalidEntries the
 // provider is set entry by entry (see sourceEntries).
-func (l *loader) prepareProvider(name string, data map[string]any, p providerSource, label func(map[string]any) (labeler, error)) (*layer, error) {
-	w := keyWalk{schema: l.schema}
-	tree := w.tree(l.root, textKeyed(data))
-	if len(w.twice) > 0 || !p.withhold && len(w.notJSON) > 0 {
+func (l *merger) prepareProvider(name string, data map[string]any, p providerSource, label func(map[string]any) (labeler, error)) (*layer, error) {
+	w := input.KeyWalk{Schema: l.schema}
+	tree := w.Tree(l.root, schema.TextKeyed(data))
+	if len(w.Twice) > 0 || !p.withhold && len(w.NotJSON) > 0 {
 		_, err := l.rewrite(name, data)
 		return nil, err
 	}
-	for _, a := range w.aliased {
-		l.aliased = append(l.aliased, a+" in "+name)
-	}
+	l.noteAliased(name, w.Aliased)
 	sources, err := label(tree)
 	if err != nil {
 		err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
@@ -150,10 +152,10 @@ func (l *loader) prepareProvider(name string, data map[string]any, p providerSou
 	}
 	y := &layer{name: name, label: sources, claimsUnknown: p.claimsUnknown, unknownReport: p.unknown}
 	if !p.withhold {
-		y.tree, y.unkeyed = tree, w.unkeyed
+		y.tree, y.unkeyed = tree, w.Unkeyed
 		return y, nil
 	}
-	edits, rest, refused := sourceEntries(l.schema, textKeyed(data))
+	edits, rest, refused := sourceEntries(l.schema, schema.TextKeyed(data))
 	y.tree, y.byEntry, y.entries, y.refused = rest, true, edits, refused
 	y.withhold, y.report = true, p.rejected
 	return y, nil
@@ -162,7 +164,7 @@ func (l *loader) prepareProvider(name string, data map[string]any, p providerSou
 // reportWithheld hands a WithInvalidEntries report the entries the source
 // called name withheld, sorted by key. A load whose context has ended
 // reports nothing: the report is the caller's code.
-func (l *loader) reportWithheld(ctx context.Context, name string, report func(context.Context, []KeyError) error, withheld []*KeyError) error {
+func (l *merger) reportWithheld(ctx context.Context, name string, report func(context.Context, []KeyError) error, withheld []*KeyError) error {
 	if report == nil {
 		return nil
 	}

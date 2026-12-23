@@ -6,7 +6,6 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding"
 	"fmt"
 	"hash"
 	"io"
@@ -15,6 +14,9 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/ashtonian/pkg/config/internal/input"
+	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/schema"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -120,13 +122,13 @@ func shadowTexts(shadowed []Shadow) []string {
 // inputs is what the non-default sources of one load set — each input by
 // raw path, and the load's attribution tree, which says which source the
 // merge kept at every path. With a digest key it holds a keyed digest of
-// each input's value, never the value, so a Reloader can tell what changed
+// each input's value, never the value, so a Loaded can tell what changed
 // since the previous load without keeping a copy.
 //
 // Every reload records every input, so recording reuses one path buffer,
 // one key buffer and one encoder for the whole load.
 type inputs struct {
-	schema  *schemaNode
+	schema  *schema.Node
 	tree    *originNode
 	enc     *encoder // nil: no digests
 	sources []sourceInputs
@@ -148,8 +150,8 @@ type sourceInputs struct {
 	values map[string][sha256.Size]byte
 }
 
-func newInputs(schema *schemaNode, tree *originNode, key []byte) *inputs {
-	in := &inputs{schema: schema, tree: tree, seen: map[string]int{}}
+func newInputs(root *schema.Node, tree *originNode, key []byte) *inputs {
+	in := &inputs{schema: root, tree: tree, seen: map[string]int{}}
 	if key != nil {
 		in.enc = newEncoder(key)
 	}
@@ -181,16 +183,16 @@ func (in *inputs) walk(m map[string]any, values map[string][sha256.Size]byte) {
 }
 
 // at records val, set at key beneath in.path: each entry of a map, and each
-// element a listEdit sets, is an input of its own; anything else is one.
+// element a input.ListEdit sets, is an input of its own; anything else is one.
 func (in *inputs) at(key string, val any, values map[string][sha256.Size]byte) {
 	in.path = append(in.path, key)
 	defer func() { in.path = in.path[:len(in.path)-1] }()
-	child, isMap := mergedMap(val)
+	child, isMap := input.MergedMap(val)
 	if isMap {
 		in.walk(child, values)
 		return
 	}
-	e, isEdit := val.(listEdit)
+	e, isEdit := val.(input.ListEdit)
 	if isEdit {
 		for i, elem := range e {
 			in.at(strconv.Itoa(i), elem, values)
@@ -215,12 +217,12 @@ func leaves(tree map[string]any) int {
 }
 
 func inputsIn(val any) int {
-	child, isMap := mergedMap(val)
+	child, isMap := input.MergedMap(val)
 	if isMap {
 		leaveCount := leaves(child)
 		return leaveCount
 	}
-	e, isEdit := val.(listEdit)
+	e, isEdit := val.(input.ListEdit)
 	if isEdit {
 		n := 0
 		for _, elem := range e {
@@ -300,7 +302,7 @@ func (in *inputs) changedSince(prev map[string]sourceInputs) []Shadow {
 	return changedSince
 }
 
-// bySource is in without the tree: what a Reloader keeps between loads.
+// bySource is in without the tree: what a Loaded keeps between loads.
 func (in *inputs) bySource() map[string]sourceInputs {
 	out := make(map[string]sourceInputs, len(in.sources))
 	for _, s := range in.sources {
@@ -320,12 +322,12 @@ func (in *inputs) appendShadowed(out []Shadow, path string, label labeler, rank 
 	if !ok {
 		return out
 	}
-	key := diagnosticPath(in.schema, full)
+	key := schema.DiagnosticPath(in.schema, full)
 	src, by := label.at(decodePath(path)), holder.kept()
 	if len(key) < len(full) {
 		src, by = withheld(src), withheld(by)
 	}
-	out = append(out, Shadow{Key: key.orRoot(), Source: src, By: by})
+	out = append(out, Shadow{Key: key.OrRoot(), Source: src, By: by})
 	return out
 }
 
@@ -397,31 +399,31 @@ func (n *originNode) kept() Source {
 // sets: through a list element a key edit set by index, and cut at any other
 // list or a value decoded whole, which the input sets as part of it. It is
 // false for a path no field or remain field reads.
-func inputKey(root *schemaNode, raw string) (keyPath, bool) {
-	var p keyPath
+func inputKey(root *schema.Node, raw string) (keypath.Path, bool) {
+	var p keypath.Path
 	n := root
 	for rest := raw; rest != ""; {
 		var name string
 		name, rest = nextSegment(rest)
-		switch n.kind {
-		case nodeBranch:
-			m, ok := n.memberAt(memberSegment(name))
+		switch n.Kind {
+		case schema.NodeBranch:
+			m, ok := n.MemberAt(keypath.MemberSegment(name))
 			if !ok {
 				return nil, false
 			}
-			next, err := m.node(schemaOf)
+			next, err := m.Node(schema.Of)
 			if err != nil {
 				return nil, false
 			}
-			p, n = append(p, m.seg), next
-		case nodeMap:
-			p, n = p.key(name), n.elem
-		case nodeList:
+			p, n = append(p, m.Seg), next
+		case schema.NodeMap:
+			p, n = p.Key(name), n.Elem
+		case schema.NodeList:
 			i, err := strconv.Atoi(name)
 			if err != nil || i < 0 {
 				return p, true // a map weak decoding reads as the list's one element
 			}
-			p, n = p.index(i), n.elem
+			p, n = p.Index(i), n.Elem
 		default:
 			return p, true
 		}
@@ -455,7 +457,7 @@ func sortShadows(s []Shadow) []Shadow {
 	return shadows
 }
 
-// encoder digests values for one load: HMAC-SHA256 under the Reloader's
+// encoder digests values for one load: HMAC-SHA256 under the Loader's
 // key over a canonical encoding — type-tagged, every string
 // length-prefixed, pointers and interfaces followed, map entries sorted —
 // so equal values digest equally however they were built (fresh pointers,
@@ -469,8 +471,8 @@ type encoder struct {
 	buf      []byte    // one write's bytes
 	num      []byte    // a scalar's text, which buf prefixes with its length
 	sum      []byte
-	keys     []string       // a stack of string-keyed maps' sorted keys
-	visiting map[visit]bool // the containers being encoded; made on first use
+	keys     []string              // a stack of string-keyed maps' sorted keys
+	visiting map[schema.Visit]bool // the containers being encoded; made on first use
 }
 
 func newEncoder(key []byte) *encoder {
@@ -489,15 +491,16 @@ func (e *encoder) digest(v any) [sha256.Size]byte {
 
 // The type names the parsers' own values are tagged with; reflection
 // tags every other value with the same names.
+//
+//nolint:gochecknoglobals // immutable names and reflect types
 var (
-	stringTypeName   = reflect.TypeFor[string]().String()
-	boolTypeName     = reflect.TypeFor[bool]().String()
-	intTypeName      = reflect.TypeFor[int]().String()
-	int64TypeName    = reflect.TypeFor[int64]().String()
-	float64TypeName  = reflect.TypeFor[float64]().String()
-	listType         = reflect.TypeFor[[]any]()
-	stringMapType    = reflect.TypeFor[map[string]any]()
-	textMarshalerTyp = reflect.TypeFor[encoding.TextMarshaler]()
+	stringTypeName  = reflect.TypeFor[string]().String()
+	boolTypeName    = reflect.TypeFor[bool]().String()
+	intTypeName     = reflect.TypeFor[int]().String()
+	int64TypeName   = reflect.TypeFor[int64]().String()
+	float64TypeName = reflect.TypeFor[float64]().String()
+	listType        = reflect.TypeFor[[]any]()
+	stringMapType   = reflect.TypeFor[map[string]any]()
 )
 
 // any encodes v. The values parsers and providers produce take a path
@@ -529,7 +532,7 @@ func (e *encoder) any(v any) {
 			return
 		}
 		if len(x) > 0 {
-			at := visit{ptr: reflect.ValueOf(&x[0]).Pointer(), typ: listType}
+			at := schema.Visit{Ptr: reflect.ValueOf(&x[0]).Pointer(), Type: listType}
 			if !e.enter(at) {
 				return
 			}
@@ -545,7 +548,7 @@ func (e *encoder) any(v any) {
 			e.length(0)
 			return
 		}
-		at := visit{ptr: reflect.ValueOf(x).Pointer(), typ: stringMapType}
+		at := schema.Visit{Ptr: reflect.ValueOf(x).Pointer(), Type: stringMapType}
 		if !e.enter(at) {
 			return
 		}
@@ -583,7 +586,7 @@ func (e *encoder) value(v reflect.Value) {
 		}
 		kind = v.Kind()
 		if kind == reflect.Pointer {
-			at := visitOf(v)
+			at := schema.VisitOf(v)
 			if !e.enter(at) {
 				return
 			}
@@ -593,9 +596,9 @@ func (e *encoder) value(v reflect.Value) {
 		return
 	}
 	e.text(v.Type().String())
-	matched := v.CanInterface() && marshalsText(v.Type())
+	matched := v.CanInterface() && schema.MarshalsText(v.Type())
 	if matched {
-		m, ok := textMarshaler(v)
+		m, ok := schema.TextMarshaler(v)
 		if ok {
 			text, err := m.MarshalText()
 			if err == nil {
@@ -629,7 +632,7 @@ func (e *encoder) value(v reflect.Value) {
 		}
 		matched = v.Kind() == reflect.Slice && v.Len() > 0
 		if matched {
-			at := visit{ptr: v.Pointer(), typ: v.Type()}
+			at := schema.Visit{Ptr: v.Pointer(), Type: v.Type()}
 			if !e.enter(at) {
 				return
 			}
@@ -644,7 +647,7 @@ func (e *encoder) value(v reflect.Value) {
 			e.length(0)
 			return
 		}
-		at := visitOf(v)
+		at := schema.VisitOf(v)
 		if !e.enter(at) {
 			return
 		}
@@ -657,17 +660,6 @@ func (e *encoder) value(v reflect.Value) {
 		}
 	}
 	// A channel, function or unsafe pointer is its type alone.
-}
-
-// marshalsText reports a type that is, or whose pointer is, a
-// TextMarshaler: only a type with methods can be, so a parser's scalars are
-// never boxed to ask.
-func marshalsText(t reflect.Type) bool {
-	if t.Implements(textMarshalerTyp) {
-		return true
-	}
-	ok := t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(textMarshalerTyp)
-	return ok
 }
 
 // entries writes a map's entries in order: by key for string keys, as any
@@ -714,9 +706,9 @@ func (e *encoder) entries(v reflect.Value) {
 // enter marks the container at as being encoded, or writes a cycle and
 // reports false when it already is. Every enter is paired with a leave, so
 // the set is empty between values.
-func (e *encoder) enter(at visit) bool {
+func (e *encoder) enter(at schema.Visit) bool {
 	if e.visiting == nil {
-		e.visiting = map[visit]bool{}
+		e.visiting = map[schema.Visit]bool{}
 	}
 	if e.visiting[at] {
 		e.tag('c')
@@ -726,7 +718,7 @@ func (e *encoder) enter(at visit) bool {
 	return true
 }
 
-func (e *encoder) leave(at visit) { delete(e.visiting, at) }
+func (e *encoder) leave(at schema.Visit) { delete(e.visiting, at) }
 
 // The writers are a hash and a bytes.Buffer, whose writes never fail.
 

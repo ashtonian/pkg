@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
@@ -283,73 +284,52 @@ func ExamplePrintUsage() {
 	// password  APP_PASSWORD  string         [REDACTED]
 }
 
-// ExampleNewReloader reloads a file: a valid edit is swapped in, an invalid
-// one is refused and the previous config stays live.
-func ExampleNewReloader() {
+// ExampleLoader loads again when a file changed, on the caller's own terms.
+// The edit to log_level changes nothing, because the environment holds it.
+func ExampleLoader() {
 	type AppConfig struct {
-		Rate int `koanf:"rate" validate:"min=1"`
+		LogLevel string `koanf:"log_level"`
+		Rate     int    `koanf:"rate"`
 	}
-	file, cleanup := tempFile("config.yaml", "rate: 10\n")
+	file, cleanup := tempFile("config.yaml", "log_level: info\nrate: 10\n")
 	defer cleanup()
 	ctx := context.Background()
+	environ := func() []string {
+		environment := []string{"APP_LOG_LEVEL=warn"}
+		return environment
+	}
 
-	reloader, err := config.NewReloader[AppConfig](ctx,
-		[]config.Option{config.WithFile(file)},
-		config.WithOnReloadSuccess(func(_ context.Context, ev config.ReloadEvent[AppConfig]) {
-			old, new := ev.Old, ev.New
-			fmt.Printf("rate %d -> %d\n", old.Rate, new.Rate)
-		}),
+	loader := config.NewLoader[AppConfig](
+		config.WithFile(file), config.WithEnvPrefix("APP"), config.WithEnviron(environ),
 	)
+	loaded, err := loader.Load(ctx)
 	if err != nil {
 		fmt.Println("load:", err)
 		return
 	}
-	defer func() { _ = reloader.Stop(ctx) }()
+	fmt.Println("rate", loaded.Snapshot.Config.Rate)
 
-	_ = os.WriteFile(file, []byte("rate: 20\n"), 0o600)
-	_, err = reloader.Reload(ctx)
-	if err != nil {
-		fmt.Println("reload:", err)
+	_ = os.WriteFile(file, []byte("log_level: debug\nrate: 20\n"), 0o600)
+	held, _ := loaded.FileDigest(file)
+	data, _ := os.ReadFile(file)
+	current := sha256.Sum256(data)
+	if current != held {
+		next, reloadErr := loaded.Reload(ctx)
+		if reloadErr != nil {
+			fmt.Println("reload:", reloadErr) // loaded is still good
+			return
+		}
+		loaded = next
 	}
-
-	_ = os.WriteFile(file, []byte("rate: 0\n"), 0o600)
-	_, err = reloader.Reload(ctx)
-	fmt.Println(errors.Is(err, config.ErrReload), errors.Is(err, config.ErrValidation))
-	fmt.Println("live rate:", reloader.Config().Rate)
+	fmt.Println("rate", loaded.Snapshot.Config.Rate)
+	for _, shadow := range loaded.ShadowedChanges {
+		fmt.Println("no effect:", shadow.Key, "is held by", shadow.By)
+	}
 
 	// Output:
-	// rate 10 -> 20
-	// true true
-	// live rate: 20
-}
-
-// ExampleNewReloaderFunc gives an existing loader the reload lifecycle.
-func ExampleNewReloaderFunc() {
-	type AppConfig struct{ Version int }
-	version := 0
-	load := func(context.Context) (*AppConfig, error) {
-		version++
-		appConfig := &AppConfig{Version: version}
-		return appConfig, nil
-	}
-	ctx := context.Background()
-	reloader, err := config.NewReloaderFunc(ctx, load)
-	if err != nil {
-		fmt.Println("load:", err)
-		return
-	}
-	defer func() { _ = reloader.Stop(ctx) }()
-
-	fmt.Println(reloader.Config().Version)
-	_, err = reloader.Reload(ctx)
-	if err != nil {
-		fmt.Println("reload:", err)
-	}
-	fmt.Println(reloader.Config().Version, reloader.Stats().Successes)
-
-	// Output:
-	// 1
-	// 2 1
+	// rate 10
+	// rate 20
+	// no effect: log_level is held by environment APP_LOG_LEVEL
 }
 
 // ExampleDiff lists what changed between two configs, keyed in the package's

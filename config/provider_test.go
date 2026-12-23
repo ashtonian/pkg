@@ -10,6 +10,8 @@ import (
 	"github.com/knadh/koanf/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/configtest"
 )
 
 // koanf's providers and parsers, and values held as koanf's own interfaces,
@@ -30,8 +32,8 @@ func TestLoad_TakesKoanfProvidersAndParsers(t *testing.T) {
 	}
 	dir := t.TempDir()
 	provided, parsed := filepath.Join(dir, "provided"), filepath.Join(dir, "config.conf")
-	writeFile(t, provided, "host: provider\nport: 1\n")
-	writeFile(t, parsed, "port: 2\n")
+	configtest.WriteFile(t, provided, "host: provider\nport: 1\n")
+	configtest.WriteFile(t, parsed, "port: 2\n")
 
 	var (
 		bytesProvider koanf.Provider = file.Provider(provided)

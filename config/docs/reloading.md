@@ -6,17 +6,20 @@
 - [Declared reload classes](#declared-reload-classes)
 - [File watching and Kubernetes](#file-watching-and-kubernetes)
 - [A reload endpoint](#a-reload-endpoint)
+- [Reloading without a reloader](#reloading-without-a-reloader)
+
+The reloader is the package `config/reload`. It takes a `Loader`, which holds the sources and options to load with, and options of its own.
 
 ```go
-reloader, err := config.NewReloader[AppConfig](ctx,
-	[]config.Option{
-		config.WithFile(path),
-		config.WithEnvPrefix("APP"),
-		config.WithLogger(logger),
-	},
-	config.WithFileWatch(0), // 0: the default 500ms debounce
-	config.WithSignalReload(syscall.SIGHUP),
-	config.WithOnReloadError(func(trigger string, _ error) {
+loader := config.NewLoader[AppConfig](
+	config.WithFile(path),
+	config.WithEnvPrefix("APP"),
+	config.WithLogger(logger),
+)
+reloader, err := reload.New(ctx, loader,
+	reload.WithFileWatch(0), // 0: the default 500ms debounce
+	reload.WithSignal(syscall.SIGHUP),
+	reload.WithOnError(func(trigger string, _ error) {
 		reloadFailures.Inc(trigger)
 	}),
 )
@@ -47,10 +50,10 @@ cfg := reloader.Config() // one atomic load; call it on every use
 
 | Call | Does |
 |---|---|
-| `NewReloader`, `NewReloaderFunc` | Runs the first load and returns the reloader, or fails construction and publishes nothing, as listed below. |
+| `reload.New`, `reload.NewFunc` | Runs the first load and returns the reloader, or fails construction and publishes nothing, as listed below. |
 | `Arm(ctx)` | Sets up the file watch and signals and returns their error, so a service can refuse to report ready. Optional: `Run` arms itself. |
-| `Run(ctx)` | Serves every trigger until `Stop` (returns nil) or `ctx` ends. One `Run` at a time: a call while another runs returns `ErrReloaderRunning` and arms nothing. |
-| `Reload(ctx)` | A manual reload, returning what it published, the keys that changed and the edits a higher-precedence source kept from taking effect; `ErrReloadInProgress` if one is running. |
+| `Run(ctx)` | Serves every trigger until `Stop` (returns nil) or `ctx` ends. One `Run` at a time: a call while another runs returns `reload.ErrRunning` and arms nothing. |
+| `Reload(ctx)` | A manual reload, returning what it published, the keys that changed and the edits a higher-precedence source kept from taking effect; `reload.ErrInProgress` if one is running. |
 | `SourceChanged()` | Asks for a reload after a change the reloader cannot watch. Never blocks; bursts coalesce. |
 | `Config()`, `Snapshot()`, `Stats()` | The live config; the config with its generation and reload history from one moment; the history alone. Lock-free. |
 | `Stop(ctx)` | Stops the triggers, cancels an automatic reload and waits for a manual one. |
@@ -58,17 +61,17 @@ cfg := reloader.Config() // one atomic load; call it on every use
 Construction fails, publishing nothing, when:
 
 - **The first load fails:** the constructor returns its error.
-- **`ctx` ends first,** before the loader starts or before generation 1 is published: the error wraps `ctx.Err()` and its cause, not `ErrReload`, and no further `ApplyInitial` applier runs. If an `ApplyInitial` applier had already applied generation 1, the error is an `*AbandonedApplyError` whose `Applied` names those appliers in the order they ran, for you to roll back.
-- **An `ApplyInitial` applier fails** or returns a restart key: the error is an `*ApplyError` (`ErrApply`, `Initial` set). The remaining `ApplyInitial` appliers still run, and the error's `Applied` names those that applied generation 1, before the failure or after it, in the order they ran, for you to roll back. If `ctx` also ended before the last applier returned, the error joins it with the abandonment above, whose `Applied` is the same list.
+- **`ctx` ends first,** before the loader starts or before generation 1 is published: the error wraps `ctx.Err()` and its cause, not `reload.ErrFailed`, and no further `ApplyInitial` applier runs. If an `ApplyInitial` applier had already applied generation 1, the error is a `*reload.AbandonedApplyError` whose `Applied` names those appliers in the order they ran, for you to roll back.
+- **An `ApplyInitial` applier fails** or returns a restart key: the error is a `*reload.ApplyError` (`reload.ErrApply`, `Initial` set). The remaining `ApplyInitial` appliers still run, and the error's `Applied` names those that applied generation 1, before the failure or after it, in the order they ran, for you to roll back. If `ctx` also ended before the last applier returned, the error joins it with the abandonment above, whose `Applied` is the same list.
 
 What a reloader guarantees:
 
-- **Only a config that passed goes live.** A reload runs every source, secrets, hooks and validation before the swap. A failed reload keeps the previous config, and is reported to `WithOnReloadError` and `Stats().LastError`, which carries its category. A reload `Run` starts also logs its outcome; `Reload` returns its result and error and logs neither, so its caller reports them.
+- **Only a config that passed goes live.** A reload runs every source, secrets, hooks and validation before the swap. A failed reload keeps the previous config, and is reported to `reload.WithOnError` and `Stats().LastError`, which carries its category. A reload `Run` starts also logs its outcome; `Reload` returns its result and error and logs neither, so its caller reports them.
 - **No change is lost.** Reloads are serialized; an automatic trigger arriving during a reload waits and reads the sources again. Signal a change with `SourceChanged`, not by calling `Reload` from an event handler.
 - **One moment, one snapshot.** The config, its generation (1 at boot, +1 per successful reload), accepted `UnknownKeys` report, `Shadowed` inputs and stats are published together. A clean publication clears the report; refused or canceled loads keep the prior one. An applier failure keeps the new publication and its report.
 - **Configs are shared.** Every reader gets the same `*T`; treat it, maps and slices included, as immutable.
 
-`WithOnReloadSuccess` callbacks run after each swap with the old and new configs and the changed keys. `NewReloaderFunc` gives a loader of your own the same lifecycle; name the files it reads with `WithWatchedFiles`. `ExampleNewReloader` shows a valid edit swapped in and an invalid one refused.
+`reload.WithOnSuccess` callbacks run after each swap with the old and new configs and the changed keys. `reload.NewFunc` gives a loader of your own the same lifecycle; name the files it reads with `reload.WithWatchedFiles`. `ExampleNew` shows a valid edit swapped in and an invalid one refused.
 
 ## Applying changes
 
@@ -76,20 +79,20 @@ What a reloader guarantees:
 
 ```go
 logLevel := new(slog.LevelVar)
-reloader, err := config.NewReloader[AppConfig](ctx, loadOpts,
-	config.WithFileWatch(0),
-	config.WithApplier(config.Applier[AppConfig]{
+reloader, err := reload.New(ctx, loader,
+	reload.WithFileWatch(0),
+	reload.WithApplier(reload.Applier[AppConfig]{
 		Name:     "logging",
 		Prefixes: []string{"log.level"},
-		Apply: func(_ context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
+		Apply: func(_ context.Context, ev reload.ApplyEvent[AppConfig]) (reload.ApplyResult, error) {
 			err := logLevel.UnmarshalText([]byte(ev.Desired.Log.Level))
-			return config.ApplyResult{}, err
+			return reload.ApplyResult{}, err
 		},
 	}),
-	config.WithApplier(config.Applier[AppConfig]{
+	reload.WithApplier(reload.Applier[AppConfig]{
 		Name:     "database",
 		Prefixes: []string{"db"},
-		Apply: func(_ context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
+		Apply: func(_ context.Context, ev reload.ApplyEvent[AppConfig]) (reload.ApplyResult, error) {
 			var restart []string
 			for _, ch := range ev.Changes {
 				if ch.Key == "db.host" {
@@ -97,7 +100,7 @@ reloader, err := config.NewReloader[AppConfig](ctx, loadOpts,
 				}
 			}
 			pool.SetMaxConns(ev.Desired.DB.MaxConns) // idempotent: a retry may repeat it
-			result := config.ApplyResult{RestartKeys: restart}
+			result := reload.ApplyResult{RestartKeys: restart}
 			return result, nil
 		},
 	}),
@@ -110,7 +113,7 @@ reloader, err := config.NewReloader[AppConfig](ctx, loadOpts,
 - **Structures need one owner.** A map entry or pointer section that appears or disappears applies live only through an applier that owns it and everything beneath it; otherwise it waits for a restart.
 - **Everything else waits for a restart.** With appliers registered, `Snapshot().PendingRestart` lists every change no applier took — unowned keys, restart keys, blocked structures — until it is applied or reverted. Register a no-op applier for keys your code reads from `Config()` on every use.
 - **Startup.** Set `ApplyInitial` to have an applier apply the first load before the constructor returns; otherwise build that state from `Config()` yourself. A subsystem that may not run registers its applier only when it runs.
-- **Published is not applied.** A config an applier failed on stays live: `Reload` returns its result together with an `*ApplyError` (`ErrApply`), whose `Failures` name the appliers that failed and `Applied` those that applied it. `Snapshot().Appliers` reports each applier's account, and `Snapshot().Applying` whether calls are still running.
+- **Published is not applied.** A config an applier failed on stays live: `Reload` returns its result together with a `*reload.ApplyError` (`reload.ErrApply`), whose `Failures` name the appliers that failed and `Applied` those that applied it. `Snapshot().Appliers` reports each applier's account, and `Snapshot().Applying` whether calls are still running.
 
 Keeping the account is cheap: per applier, the reloader holds only the keys where what it applied differs from the published config, as copied values, and an applier that is up to date costs nothing.
 
@@ -133,14 +136,14 @@ squashed sections included; a type whose walk takes more than 100,000 steps
 (each field, pointer and element is one) or nests more than 128 deep fails
 with `ErrSchema` rather than being checked in part.
 
-Pass `WithReloadTags()` to enable this policy. A broad `db` applier then
+Pass `reload.WithTags()` to enable this policy. A broad `db` applier then
 receives `db.max_conns` changes while `db.host` remains in `PendingRestart`.
 Restart changes are withheld during `ApplyInitial` too. Mixed structural
 changes still require one live owner for the structure and all its children;
 a restart child prevents the whole structural transition from applying live.
 Reverting to the applied value clears the pending change.
 
-`WithReloadTagChecks()` also enables the policy and checks that every live
+`reload.WithTagChecks()` also enables the policy and checks that every live
 schema key has an applier and every registered applier owns a live key.
 Checks include collection patterns and run before reading sources: claiming
 one literal map key cannot cover every possible entry. An untagged schema
@@ -153,7 +156,7 @@ blocked structural changes; runtime `PendingRestart` does.
 
 ## File watching and Kubernetes
 
-`WithFileWatch` resolves each path the way the kernel does and watches every directory the resolution passes through, so it sees direct writes, rename-based saves, symlink swaps anywhere on the path — including Kubernetes ConfigMap and Secret volume updates, which swap a `..data` symlink rather than write the file — and directories removed or recreated. A periodic recheck catches what sends no event. It cannot see sources that are not files: poll them with `WithPollInterval` or call `SourceChanged`. A volume mounted with `subPath` never updates inside the container; mount it without. Symlinks directly under the filesystem root, such as `/var` and `/tmp` on macOS, are followed but not watched for re-pointing: they belong to the OS, and watching `/` would hold a descriptor per entry and can block on automount points like `/net`.
+`reload.WithFileWatch` resolves each path the way the kernel does and watches every directory the resolution passes through, so it sees direct writes, rename-based saves, symlink swaps anywhere on the path — including Kubernetes ConfigMap and Secret volume updates, which swap a `..data` symlink rather than write the file — and directories removed or recreated. A periodic recheck catches what sends no event. It cannot see sources that are not files: poll them with `reload.WithPollInterval` or call `SourceChanged`. A volume mounted with `subPath` never updates inside the container; mount it without. Symlinks directly under the filesystem root, such as `/var` and `/tmp` on macOS, are followed but not watched for re-pointing: they belong to the OS, and watching `/` would hold a descriptor per entry and can block on automount points like `/net`.
 
 **A key meant to change live must be set only by sources that change.** Moving settings from environment variables into a mounted ConfigMap file, so they can change without a restart, works only once the variables are gone: the environment outranks files, and a running process's environment never changes. A variable left behind pins its key — the file's edit is read, merged beneath the variable and has no effect. Typed CLI flags pin their keys the same way for the life of the process, because kongprovider copies them when the reloader is built. The reload still succeeds and the generation advances, so the reloader reports it:
 
@@ -161,7 +164,7 @@ blocked structural changes; runtime `PendingRestart` does.
 level=WARN msg="config input changed beneath a higher-precedence source; the change does not take effect" trigger=file_change generation=2 key=log_level source="file /etc/app/config.yaml" by="environment APP_LOG_LEVEL"
 ```
 
-`ReloadResult.Shadowed` lists the same entries, `Snapshot().Shadowed` every input a higher source outranks at any time, and a `WithShadowedInputs` handler can refuse a load that has any. On a 2am page where an edit "did not apply": read `Snapshot().Shadowed` from the status endpoint, find the key, and remove the variable or flag its `by` names (or set the value there). See [shadowed inputs](sources.md#shadowed-inputs).
+`reload.Result.Shadowed` lists the same entries, `Snapshot().Shadowed` every input a higher source outranks at any time, and a `WithShadowedInputs` handler can refuse a load that has any. On a 2am page where an edit "did not apply": read `Snapshot().Shadowed` from the status endpoint, find the key, and remove the variable or flag its `by` names (or set the value there). See [shadowed inputs](sources.md#shadowed-inputs).
 
 ## A reload endpoint
 
@@ -174,9 +177,9 @@ mux.HandleFunc("POST /admin/config/reload", func(w http.ResponseWriter, r *http.
 	case result != nil: // published; an ApplyError's outcome is in result.Applied
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(result) // the client went away; nothing to do
-	case errors.Is(reloadErr, config.ErrReloadInProgress):
+	case errors.Is(reloadErr, reload.ErrInProgress):
 		http.Error(w, reloadErr.Error(), http.StatusConflict)
-	case errors.Is(reloadErr, config.ErrReloaderStopped):
+	case errors.Is(reloadErr, reload.ErrStopped):
 		http.Error(w, reloadErr.Error(), http.StatusServiceUnavailable)
 	default:
 		http.Error(w, reloadErr.Error(), http.StatusUnprocessableEntity)
@@ -188,4 +191,39 @@ mux.HandleFunc("GET /admin/config/status", func(w http.ResponseWriter, _ *http.R
 })
 ```
 
-A reload that published answers 200 with its result even when an applier failed: that config is live, `Reload` returned it with an `*ApplyError`, and the result's `applied` names each applier's outcome. A refused reload answers with its error and leaves the previous config live. `Example_reloadEndpoint` drives both through the mux.
+A reload that published answers 200 with its result even when an applier failed: that config is live, `Reload` returned it with a `*reload.ApplyError`, and the result's `applied` names each applier's outcome. A refused reload answers with its error and leaves the previous config live. `Example_reloadEndpoint` drives both through the mux.
+
+## Reloading without a reloader
+
+A program that decides for itself when to load again, such as a command that runs once per job, needs no triggers, appliers or published state. A `Loader` keeps one set of options and runs `Load`'s pipeline with them each time:
+
+```go
+loader := config.NewLoader[AppConfig](
+	config.WithFile(file), config.WithEnvPrefix("APP"), config.WithEnviron(environ),
+)
+loaded, err := loader.Load(ctx)
+```
+
+`Load` returns a `Loaded`: the config in `Snapshot`, and what the load needs to be compared with a later one. Reload it, not the `Loader`, to get that comparison:
+
+```go
+held, _ := loaded.FileDigest(file)
+data, _ := os.ReadFile(file)
+current := sha256.Sum256(data)
+if current != held {
+	next, reloadErr := loaded.Reload(ctx)
+	if reloadErr != nil {
+		fmt.Println("reload:", reloadErr) // loaded is still good
+		return
+	}
+	loaded = next
+}
+```
+
+- **A file that was read is required.** `Reload` fails with `ErrFileRead` when a config file the earlier load read is gone, as a reloader's reload does. `Loader.Load` starts over and requires only `WithRequiredFile`.
+- **`ShadowedChanges` names the edits that did nothing:** each input that changed since the load it reloaded, while a higher-precedence source holds its key.
+- **A rejected reload costs nothing.** `Reload` leaves the `Loaded` it is called on as it was; keep it and reload it again.
+- **`Files` and `FileDigest`** say what to watch, and whether a file has changed since the load read it.
+- **No source's value is kept.** A `Loaded` remembers keyed digests of what each source set, under a key made for its `Loader`.
+
+`ExampleLoader` runs this.

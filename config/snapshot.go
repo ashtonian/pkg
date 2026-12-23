@@ -1,7 +1,6 @@
 package config
 
 import (
-	"errors"
 	"slices"
 	"time"
 )
@@ -100,7 +99,7 @@ type ApplyOutcome struct {
 
 func (s Snapshot[T]) clone() Snapshot[T] {
 	s.Stats = s.Stats.clone()
-	s.UnknownKeys = s.UnknownKeys.clone()
+	s.UnknownKeys = cloneUnknown(s.UnknownKeys)
 	if s.Provenance != nil {
 		origins := make(map[string]Origin, len(s.Provenance))
 		for k, o := range s.Provenance {
@@ -121,6 +120,16 @@ func (s Snapshot[T]) clone() Snapshot[T] {
 	return s
 }
 
+// cloneUnknown copies e so a caller changing its keys cannot reach another
+// reader's.
+func cloneUnknown(e *UnknownKeysError) *UnknownKeysError {
+	if e == nil {
+		return nil
+	}
+	unknown := &UnknownKeysError{Type: e.Type, Keys: slices.Clone(e.Keys), Variables: slices.Clone(e.Variables)}
+	return unknown
+}
+
 // cloneChanges copies changes so a caller changing one cannot reach
 // another reader's.
 func cloneChanges(changes []Change) []Change {
@@ -129,10 +138,16 @@ func cloneChanges(changes []Change) []Change {
 	}
 	out := make([]Change, len(changes))
 	for i, c := range changes {
-		out[i] = c
-		out[i].Field = cloneField(c.Field)
+		out[i] = cloneChange(c)
 	}
 	return out
+}
+
+// cloneChange copies c so a caller changing its field's Index cannot reach
+// another change's.
+func cloneChange(c Change) Change {
+	c.Field.Index = slices.Clone(c.Field.Index)
+	return c
 }
 
 // ReloadStats is a Reloader's reload history at one moment, as returned by
@@ -174,68 +189,6 @@ func (s ReloadStats) clone() ReloadStats {
 		s.LastError = &p
 	}
 	return s
-}
-
-// Problem is an error as data, for a status endpoint or a stats snapshot: its
-// category and its message.
-type Problem struct {
-	// Kind is the error's category: one of the Kind* constants.
-	Kind string `json:"kind"`
-	// Message is the error's text. The package's own text quotes no value
-	// meant for a sensitive field; text from your providers, secret
-	// populator, hooks and validator is yours, as written.
-	Message string `json:"message"`
-}
-
-// Problem kinds: the category sentinel an error wraps.
-const (
-	KindApply          = "apply"           // ErrApply
-	KindValidation     = "validation"      // ErrValidation
-	KindFileRead       = "file_read"       // ErrFileRead
-	KindFileParse      = "file_parse"      // ErrFileParse
-	KindSource         = "source"          // ErrSource
-	KindSecretProvider = "secret_provider" // ErrSecretProvider
-	KindPostLoad       = "post_load"       // ErrPostLoad
-	KindSchema         = "schema"          // ErrSchema
-	KindKey            = "key"             // ErrKey
-	KindOption         = "option"          // ErrOption
-	// KindUnknown is any other error: ErrReloadInProgress,
-	// ErrReloaderStopped, ErrReloaderRunning, an ended context, and a
-	// NewReloaderFunc loader's own error. Match those with errors.Is.
-	KindUnknown = "unknown"
-)
-
-// Diagnose returns err as a [Problem]: the category of the sentinel it wraps
-// and its message. A reload's error is categorized by what failed beneath
-// [ErrReload]; an [ApplyError] is KindApply whatever its causes wrap. A nil
-// error has no problem.
-func Diagnose(err error) *Problem {
-	if err == nil {
-		return nil
-	}
-	kind := KindUnknown
-	for _, c := range []struct {
-		sentinel error
-		kind     string
-	}{
-		{ErrApply, KindApply},
-		{ErrValidation, KindValidation},
-		{ErrFileParse, KindFileParse},
-		{ErrFileRead, KindFileRead},
-		{ErrSource, KindSource},
-		{ErrSecretProvider, KindSecretProvider},
-		{ErrPostLoad, KindPostLoad},
-		{ErrSchema, KindSchema},
-		{ErrKey, KindKey},
-		{ErrOption, KindOption},
-	} {
-		if errors.Is(err, c.sentinel) {
-			kind = c.kind
-			break
-		}
-	}
-	diagnose := &Problem{Kind: kind, Message: err.Error()}
-	return diagnose
 }
 
 // ReloadResult is what one reload published: the snapshot it produced, the

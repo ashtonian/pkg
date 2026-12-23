@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/ashtonian/pkg/config/internal/cfgerr"
+	"github.com/ashtonian/pkg/config/internal/input"
 	"github.com/ashtonian/pkg/gowalker"
 )
 
@@ -25,7 +27,7 @@ var (
 	// environment variable named more than one key, a Validate method
 	// failed, or a source set a key no field decodes (unless a
 	// WithUnknownKeys handler accepts it).
-	ErrValidation = errors.New("configuration validation failed")
+	ErrValidation = cfgerr.ErrValidation
 	// ErrFileRead reports a config file that could not be read: a required
 	// file that is missing, or any file that exists but cannot be opened.
 	ErrFileRead = errors.New("failed to read configuration file")
@@ -51,7 +53,7 @@ var (
 	// is published and the reloader is not built ([ApplyError].Initial), and
 	// the appliers that applied it are to be rolled back. An [ApplyError]
 	// carries it, naming the appliers that failed and those that applied.
-	ErrApply = errors.New("configuration not fully applied")
+	ErrApply = cfgerr.ErrApply
 	// ErrReloadInProgress reports a manual Reload that found another reload
 	// in flight. No pipeline ran and nothing failed, so it does NOT wrap
 	// ErrReload: a burst of operator requests must not read as failures.
@@ -69,10 +71,10 @@ var (
 	// cannot mean what it says, a validate rule the default validator
 	// cannot parse or apply to its field, or a tag key that misspells one
 	// config reads (see the package documentation).
-	ErrSchema = errors.New("invalid configuration schema")
+	ErrSchema = cfgerr.ErrSchema
 	// ErrKey reports a configuration key that does not parse, or that names
 	// no field of the config type.
-	ErrKey = errors.New("invalid configuration key")
+	ErrKey = cfgerr.ErrKey
 	// ErrOption reports a reloader option that cannot be honoured: an
 	// applier with no name, Apply or prefix, registered twice, listing a
 	// prefix twice or as specific as another applier's; an applier or
@@ -92,23 +94,6 @@ var (
 // replace it.
 type Validatable interface {
 	Validate() error
-}
-
-// validationError carries ErrValidation together with the validator's own
-// error, whole: callers errors.As to validator.ValidationErrors for field
-// details, or to whatever a WithValidator validator wraps them in.
-type validationError struct {
-	msg   string
-	cause error
-}
-
-func (e *validationError) Error() string {
-	return e.msg
-}
-
-func (e *validationError) Unwrap() []error {
-	errs := []error{ErrValidation, e.cause}
-	return errs
 }
 
 // UnknownKeysError reports the input a load's sources gave that no field
@@ -140,6 +125,15 @@ type UnknownKey struct {
 	// close: the field of the same struct fewest edits away (server.port), or
 	// the variable of a field (APP_SERVER_PORT).
 	Suggestion string `json:"suggestion,omitempty"`
+}
+
+// unknownKeys is found, as a source's keys are walked, in the public type.
+func unknownKeys(found []input.UnknownKey) []UnknownKey {
+	var keys []UnknownKey
+	for _, k := range found {
+		keys = append(keys, UnknownKey(k))
+	}
+	return keys
 }
 
 func (e *UnknownKeysError) clone() *UnknownKeysError {
