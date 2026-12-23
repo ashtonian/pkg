@@ -41,13 +41,15 @@ type namedCredentials struct {
 	HMAC       string            `koanf:"hmac"`
 	SAS        string            `koanf:"sas"`
 	Signature  string            `koanf:"signature"`
+	License    string            `koanf:"license"`
+	Assertion  string            `koanf:"client_assertion"`
 	Extra      map[string]string `koanf:"extra"`
 }
 
 func newNamedCredentials(mark string) namedCredentials {
 	creds := namedCredentials{
 		JWT: mark, Bearer: mark, WebhookURL: "https://hooks.example.com/services/" + mark, Salt: mark, OTP: mark, TOTP: mark,
-		Passcode: mark, PIN: mark, HMAC: mark, SAS: mark, Signature: mark,
+		Passcode: mark, PIN: mark, HMAC: mark, SAS: mark, Signature: mark, License: mark, Assertion: mark,
 		Extra: map[string]string{"webhook": mark, "otp": mark, "user_pin": mark},
 	}
 	return creds
@@ -76,7 +78,7 @@ func TestCredentialNames_WithheldByEveryPrinter(t *testing.T) {
 		next := newNamedCredentials("MARK-two")
 		changes, err := config.Diff(&cfg, &next)
 		require.NoError(t, err)
-		assert.Len(t, changes, 14)
+		assert.Len(t, changes, 16)
 		assert.NotContains(t, fmt.Sprintf("%+v", changes), "MARK")
 	})
 }

@@ -61,6 +61,9 @@ func TestIsSensitiveName(t *testing.T) {
 		{"passcode", true},
 		{"CardPIN", true},
 		{"PINs", true},
+		{"license", true},
+		{"ProductLicenses", true},
+		{"client_assertion", true},
 
 		{"Keyspace", false},
 		{"Tokenizer", false},
@@ -83,6 +86,16 @@ func TestIsSensitiveName(t *testing.T) {
 		{"Passcodeless", false},
 		{"Spinning", false},
 		{"Mapping", false},
+		{"Licensee", false},
+		{"Assertive", false},
+		{"SessionStore", false},
+		{"SID", false},
+		{"cookie_name", false},
+		{"SeedData", false},
+		{"NonceSize", false},
+		{"TicketQueue", false},
+		{"StatusCode", false},
+		{"cert_file", false},
 		{"", false},
 	}
 	for _, tt := range tests {

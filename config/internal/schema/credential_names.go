@@ -12,15 +12,16 @@ import (
 // of them or its plural, or — for the words of compoundSuffixMin letters or
 // more — ends with one, as an unsplit compound such as dbpassword or
 // accesstoken does. Shorter words match only whole, so Monkey and Keyspace are
-// not keys. This is a fixed-size array, not a slice, so no caller can append
-// to or reassign the set.
+// not keys. A word that names ordinary settings as often (session, cookie,
+// cert, seed) is left to a sensitive tag. This is a fixed-size array, not a
+// slice, so no caller can append to or reassign the set.
 var credentialWords = [...]string{ //nolint:gochecknoglobals // immutable table
 	"password", "passwd", "pwd", "pass", "passphrase",
 	"secret", "token", "key", "apikey", "accesskey", "secretkey", "privatekey",
 	"credential", "cred", "auth", "authorization",
 	"private", "dsn",
 	"jwt", "bearer", "webhook", "signature", "hmac", "sas", "salt",
-	"otp", "totp", "passcode", "pin",
+	"otp", "totp", "passcode", "pin", "license", "assertion",
 }
 
 // compoundSuffixMin is the shortest credential word an unsplit compound may
