@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 func TestIsSensitiveName(t *testing.T) {
@@ -103,12 +105,11 @@ func TestRedactedMap_JudgesFieldNamesByWords(t *testing.T) {
 		APIKey    string `koanf:"api_key"`
 	}
 	got := RedactedMap(cfg{Keyspace: "events", Tokenizer: "unicode", APIKey: "k-123"})
-	assert.Equal(t, map[string]string{"keyspace": "events", "tokenizer": "unicode", "api_key": redactedValue}, got)
+	assert.Equal(t, map[string]string{"keyspace": "events", "tokenizer": "unicode", "api_key": redact.Placeholder}, got)
 }
 
 // Both credential sets are fixed-size arrays: a slice could be appended to or
 // resliced at run time, changing what is redacted for every caller.
 func TestCredentialSetsAreArrays(t *testing.T) {
 	assert.Equal(t, reflect.Array, reflect.TypeOf(credentialWords).Kind())
-	assert.Equal(t, reflect.Array, reflect.TypeOf(sensitivePatterns).Kind())
 }

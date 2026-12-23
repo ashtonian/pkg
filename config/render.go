@@ -14,9 +14,9 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/ashtonian/pkg/gowalker"
-
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/gowalker"
 )
 
 // outNode is a value laid out for output, in order: a scalar, a mapping, a
@@ -71,7 +71,7 @@ func scalarNode(v any) *outNode {
 }
 
 func redactedNode() *outNode {
-	node := &outNode{kind: outScalar, scalar: redactedValue, redacted: true}
+	node := &outNode{kind: outScalar, scalar: redact.Placeholder, redacted: true}
 	return node
 }
 
@@ -179,7 +179,7 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 		kind := elem.Kind()
 		if kind == reflect.Pointer {
 			if !w.enter(elem) {
-				atValue := w.project(c, scalarNode(cycleValue))
+				atValue := w.project(c, scalarNode(redact.CyclePlaceholder))
 				return atValue
 			}
 			defer delete(w.visiting, visitOf(elem))
@@ -221,7 +221,7 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 		kind := elem.Kind()
 		if kind != reflect.Array {
 			if !w.enter(elem) {
-				atValue := w.project(c, scalarNode(cycleValue))
+				atValue := w.project(c, scalarNode(redact.CyclePlaceholder))
 				return atValue
 			}
 			defer delete(w.visiting, visitOf(elem))
@@ -256,7 +256,7 @@ func (w *valueTree) atValue(v reflect.Value, c cursor) *outNode {
 		return atValue
 	}
 	if !w.raw {
-		masked, changed := redactByteText(elem)
+		masked, changed := redact.ByteText(elem)
 		if changed {
 			atValue := w.project(c, &outNode{kind: outScalar, scalar: masked, redacted: true})
 			return atValue
@@ -276,7 +276,7 @@ func (w *valueTree) project(c cursor, n *outNode) *outNode {
 	if !w.raw && n.kind == outScalar {
 		text, ok := n.scalar.(string)
 		if ok {
-			masked := RedactText(text)
+			masked := redact.Text(text)
 			n.scalar, n.redacted = masked, n.redacted || masked != text
 		}
 	}

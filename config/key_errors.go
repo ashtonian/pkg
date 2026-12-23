@@ -6,6 +6,7 @@ import (
 	"strconv"
 
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 // KeyError distinguishes an unknown key (Unknown, ErrKey) from a known key
@@ -17,7 +18,7 @@ import (
 // Key is the key as diagnostics may show it: cut short where the keys of a
 // sensitive map, list or interface, or those a sensitive remain field
 // collects, begin; for text that does not parse, the text redacted (see
-// RedactText), which the message quotes, saying why only when redacting
+// redact.Text), which the message quotes, saying why only when redacting
 // left it as it was.
 // Error, and Err's own text, name keys as Key does and never a value; a
 // reason that would name what Key withholds is not shown. Err keeps a
@@ -126,7 +127,7 @@ const withheldReason = "the reason names sensitive contents, which are not shown
 // *keypath.SyntaxError): Key is key redacted. Its reason quotes parts of key, so
 // when redacting changed key, the message and Err drop it.
 func unparsedKeyError(key string, err error) *KeyError {
-	shown := RedactText(key)
+	shown := redact.Text(key)
 	ke := &KeyError{Key: shown, Unknown: true, Err: err, form: formUnparsed, reason: "does not parse"}
 	var syntax *keypath.SyntaxError
 	switch {

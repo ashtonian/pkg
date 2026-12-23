@@ -6,6 +6,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 func remainOutputCfg() remainDiffCfg {
@@ -44,14 +46,14 @@ func TestTreeFunc_GivesAPolicyTheKeysARemainFieldCollects(t *testing.T) {
 	tree, err := TreeFunc(remainOutputCfg(), func(key string, f Field, v any) any {
 		seen[key] = f
 		if f.Sensitive {
-			return redactedValue
+			return redact.Placeholder
 		}
 		return v
 	})
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"host": "h", "foo": int64(1), "a.b": int64(2), "api_token": redactedValue, "endpoint": "postgres://u:hunter2pw@db/x"}, tree["plugins"])
-	assert.Equal(t, map[string]any{"addr": "a", "[*]": redactedValue}, tree["vault"])
-	assert.Equal(t, map[string]any{"team": redactedValue, "[*]": redactedValue}, tree["locked"])
+	assert.Equal(t, map[string]any{"host": "h", "foo": int64(1), "a.b": int64(2), "api_token": redact.Placeholder, "endpoint": "postgres://u:hunter2pw@db/x"}, tree["plugins"])
+	assert.Equal(t, map[string]any{"addr": "a", "[*]": redact.Placeholder}, tree["vault"])
+	assert.Equal(t, map[string]any{"team": redact.Placeholder, "[*]": redact.Placeholder}, tree["locked"])
 	assert.Equal(t, "plugins[*]", seen["plugins.foo"].Path)
 	assert.Equal(t, "vault[*]", seen["vault[*]"].Path)
 	assert.True(t, seen["vault[*]"].Sensitive)
@@ -89,13 +91,13 @@ func TestRedactedMap_ShowsTheKeysARemainFieldCollects(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "1", got["plugins.foo"])
 	assert.Equal(t, "2", got[`plugins["a.b"]`])
-	assert.Equal(t, redactedValue, got["plugins.api_token"], "a key named like a credential")
+	assert.Equal(t, redact.Placeholder, got["plugins.api_token"], "a key named like a credential")
 	assert.NotContains(t, got["plugins.endpoint"], "hunter2pw", "a credential in the text")
 	assert.Contains(t, got["plugins.endpoint"], "postgres://")
 	assert.Equal(t, "2", got["typed.x.port"])
-	assert.Equal(t, redactedValue, got["vault[*]"])
-	assert.Equal(t, redactedValue, got["locked[*]"])
-	assert.Equal(t, redactedValue, got["locked.team"])
+	assert.Equal(t, redact.Placeholder, got["vault[*]"])
+	assert.Equal(t, redact.Placeholder, got["locked[*]"])
+	assert.Equal(t, redact.Placeholder, got["locked.team"])
 	for key, value := range got {
 		assert.NotContains(t, key, "prod_db")
 		assert.NotContains(t, value, "s3cret")
@@ -105,7 +107,7 @@ func TestRedactedMap_ShowsTheKeysARemainFieldCollects(t *testing.T) {
 
 	tree, err := RedactedTreeChecked(remainOutputCfg())
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"addr": "a", "[*]": redactedValue}, tree["vault"])
+	assert.Equal(t, map[string]any{"addr": "a", "[*]": redact.Placeholder}, tree["vault"])
 	assert.Equal(t, int64(1), tree["plugins"].(map[string]any)["foo"])
 	assert.Equal(t, int64(2), tree["plugins"].(map[string]any)["a.b"])
 

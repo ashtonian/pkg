@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 type treeText struct{ value string }
@@ -75,7 +77,7 @@ func TestTree_RoundTripAndLeafPolicies(t *testing.T) {
 		assert.Equal(t, declared.Path, f.Path, key)
 		assert.Equal(t, declared.Type, f.Type, key)
 		if f.Sensitive && value != nil {
-			return redactedValue
+			return redact.Placeholder
 		}
 		return value
 	})
@@ -120,7 +122,7 @@ func TestTree_InterfaceOwnerAndPointerPolicy(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"data[0].value", "secret"}, seen)
-	assert.Equal(t, redactedValue, RedactedTree(original)["secret"])
+	assert.Equal(t, redact.Placeholder, RedactedTree(original)["secret"])
 }
 
 var errTreeMarshal = errors.New("cannot encode text")
@@ -145,7 +147,7 @@ func TestTree_ProjectionErrors(t *testing.T) {
 	}{})
 	require.ErrorIs(t, err, ErrSchema)
 	assert.Contains(t, err.Error(), "TextMarshaler")
-	assert.Equal(t, redactedValue, RedactedTree(struct {
+	assert.Equal(t, redact.Placeholder, RedactedTree(struct {
 		Text opaqueTreeText `koanf:"text" sensitive:"true"`
 	}{})["text"])
 }

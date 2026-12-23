@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ashtonian/pkg/gowalker"
-
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/gowalker"
 )
 
 // EnvVar is the environment variable the environment layer reads for f under
@@ -49,7 +49,7 @@ func (f Field) EnvVars(prefixes ...string) []string {
 // print it: under the rule [Field.PrintableDefault] applies to a default.
 func (f Field) PrintableExample() (string, bool) {
 	ex, ok := f.Tag.Lookup("example")
-	matched := !ok || f.Sensitive || mayHoldSensitive(f.Type, map[reflect.Type]bool{}) || RedactText(ex) != ex
+	matched := !ok || f.Sensitive || mayHoldSensitive(f.Type, map[reflect.Type]bool{}) || redact.Text(ex) != ex
 	if matched {
 		return "", false
 	}
@@ -63,7 +63,7 @@ func (f Field) PrintableExample() (string, bool) {
 // or array holding a sensitive field or one of those.
 func (f Field) PrintableDefault() (string, bool) {
 	def, ok := f.Tag.Lookup("default")
-	matched := !ok || f.Sensitive || mayHoldSensitive(f.Type, map[reflect.Type]bool{}) || RedactText(def) != def
+	matched := !ok || f.Sensitive || mayHoldSensitive(f.Type, map[reflect.Type]bool{}) || redact.Text(def) != def
 	if matched {
 		return "", false
 	}
@@ -437,7 +437,7 @@ func usageEnvText(r UsageEntry) string {
 func usageTableDefault(r UsageEntry) string {
 	text := r.Default
 	if r.Withheld {
-		text = redactedValue
+		text = redact.Placeholder
 	}
 	if !r.hasDefault && r.Required {
 		text = "(required)"
@@ -451,7 +451,7 @@ func usageTableDefault(r UsageEntry) string {
 func usageMarkdownDefault(r UsageEntry) string {
 	switch {
 	case r.Withheld:
-		return redactedValue
+		return redact.Placeholder
 	case !r.hasDefault && r.Required:
 		return "(required)"
 	}

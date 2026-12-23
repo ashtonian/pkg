@@ -7,6 +7,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 var inspectionDecodeCalls atomic.Int32
@@ -139,7 +141,7 @@ func TestInspectionKeepsConservativeRedactionWithoutTagValidation(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		unexpected := bytes.Contains(out.Bytes(), []byte("never-print-me")) || !bytes.Contains(out.Bytes(), []byte(redactedValue))
+		unexpected := bytes.Contains(out.Bytes(), []byte("never-print-me")) || !bytes.Contains(out.Bytes(), []byte(redact.Placeholder))
 		if unexpected {
 			t.Fatal(out.String())
 		}

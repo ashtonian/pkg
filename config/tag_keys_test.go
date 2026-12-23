@@ -6,9 +6,11 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/ashtonian/pkg/gowalker"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/gowalker"
 )
 
 // The keys config reads are far enough from other libraries' keys that
@@ -468,7 +470,7 @@ func TestTreeFunc_CallbackRefusesMisspeltTagKeys(t *testing.T) {
 	live := ambiguousSensitivity{Note: harmlessMarker}
 	redact := func(_ string, f Field, v any) any {
 		if f.Sensitive && v != nil {
-			return redactedValue
+			return redact.Placeholder
 		}
 		return v
 	}

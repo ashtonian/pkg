@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 type fieldForInner struct {
@@ -249,7 +251,7 @@ func TestDiff_CyclesAndUncomparableValues(t *testing.T) {
 	changes, err = Diff(nil, &cfg{Root: a})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"root", "root.name", "root.next", "hook"}, changeKeys(changes))
-	assert.Equal(t, cycleValue, changes[2].New.Text)
+	assert.Equal(t, redact.CyclePlaceholder, changes[2].New.Text)
 }
 
 // An interface whose value changes type is one change at its key, the keys
@@ -308,8 +310,8 @@ func TestDiff_CyclesThroughInterfaces(t *testing.T) {
 	changes, err = Diff(&cfg{Data: m}, &cfg{Data: other})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"data.next", "data.x"}, changeKeys(changes))
-	assert.Equal(t, cycleValue, changes[0].Old.Text)
-	assert.Equal(t, cycleValue, changes[0].New.Text)
+	assert.Equal(t, redact.CyclePlaceholder, changes[0].Old.Text)
+	assert.Equal(t, redact.CyclePlaceholder, changes[0].New.Text)
 
 	// The cycle on one side meets a finite chain on the other.
 	chain := map[string]any{"next": map[string]any{"next": map[string]any{}}}
@@ -342,7 +344,7 @@ func TestDiff_NilInterfacesAndCycleShapes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{"root.next"}, changeKeys(changes))
 	assert.True(t, changes[0].Structural, "a cycle turning nil is structural")
-	assert.Equal(t, cycleValue, changes[0].Old.Text)
+	assert.Equal(t, redact.CyclePlaceholder, changes[0].Old.Text)
 	assert.True(t, changes[0].New.Nil)
 }
 

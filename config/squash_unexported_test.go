@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 // shared is unexported, as a package's common settings often are.
@@ -84,7 +86,7 @@ func TestUnexportedSquash_IsPromoted(t *testing.T) {
 
 	loaded, err := Load[withShared](t.Context(), opts...)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"order": "7", "name": "x", "password": redactedValue, "port": "1"}, RedactedMap(loaded))
+	assert.Equal(t, map[string]string{"order": "7", "name": "x", "password": redact.Placeholder, "port": "1"}, RedactedMap(loaded))
 	var env bytes.Buffer
 	require.NoError(t, PrintEnv(loaded, "APP", WithWriter(&env)))
 	assert.Contains(t, env.String(), "export APP_ORDER='7'")

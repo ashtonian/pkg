@@ -10,6 +10,8 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 // explainRow is one key of an explanation.
@@ -80,7 +82,7 @@ func PrintExplain[T any](s Snapshot[T], opts ...PrintOption) error {
 	for _, key := range slices.Sorted(maps.Keys(s.Provenance)) {
 		if !seen[key] {
 			o := s.Provenance[key]
-			rows = append(rows, explainRow{Key: key, Value: redactedValue, Input: o.Input, Transforms: o.Transforms, Exact: o.Exact})
+			rows = append(rows, explainRow{Key: key, Value: redact.Placeholder, Input: o.Input, Transforms: o.Transforms, Exact: o.Exact})
 		}
 	}
 	if po.sortByName {

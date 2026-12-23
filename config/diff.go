@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ashtonian/pkg/gowalker"
-
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/gowalker"
 )
 
 // Value is one side of a [Change]: whether a value is there, and its text
@@ -694,26 +694,26 @@ func cycleSide(s side) Value {
 	if !s.present {
 		return Value{}
 	}
-	v := Value{Present: true, Nil: s.isNil, Type: s.typeName(), Text: cycleValue}
+	v := Value{Present: true, Nil: s.isNil, Type: s.typeName(), Text: redact.CyclePlaceholder}
 	return v
 }
 
-// describe describes a value, its text redacted when redact.
-func describe(s side, redact bool) Value {
+// describe describes a value, its text withheld when hide.
+func describe(s side, hide bool) Value {
 	v := Value{Present: s.present, Nil: s.isNil, Type: s.typeName()}
 	switch {
 	case !s.present, s.isNil && !s.v.IsValid():
-	case redact:
-		v.Text, v.Redacted = redactedValue, true
+	case hide:
+		v.Text, v.Redacted = redact.Placeholder, true
 	case s.isNil:
 	default:
-		masked, changed := redactByteText(s.v)
+		masked, changed := redact.ByteText(s.v)
 		if changed {
 			v.Text, v.Redacted = masked, true
 			break
 		}
 		v.Text = fmt.Sprintf("%v", s.v.Interface())
-		masked = RedactText(v.Text)
+		masked = redact.Text(v.Text)
 		v.Text, v.Redacted = masked, masked != v.Text
 	}
 	return v

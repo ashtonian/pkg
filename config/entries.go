@@ -41,7 +41,7 @@ import (
 // unknown key, whatever the source does with those: it cannot be set.
 // Entries that cannot all apply fail the load with *KeyErrors, every one of
 // them named: those, matching ErrKey, each message saying which and quoting
-// the text that does not parse, redacted (see RedactText); and, matching
+// the text that does not parse, redacted (see redact.Text); and, matching
 // ErrValidation, one value under two spellings, an index past the next
 // element, a key beneath one set to a value that cannot hold it, keys
 // selecting both elements and fields of one value, a value its field's

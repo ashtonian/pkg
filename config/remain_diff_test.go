@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 type remainSecrets struct {
@@ -48,8 +49,8 @@ func TestDiff_ComparesTheKeysARemainFieldCollects(t *testing.T) {
 	assert.Equal(t, Value{Present: true, Type: "bool", Text: "true"}, added.New)
 	assert.Equal(t, "plugins[*]", added.Field.Path)
 	assert.Equal(t, ReloadLive, added.Field.Reload)
-	assert.Equal(t, redactedValue, token.Old.Text, "a key named like a credential")
-	assert.Equal(t, redactedValue, token.New.Text)
+	assert.Equal(t, redact.Placeholder, token.Old.Text, "a key named like a credential")
+	assert.Equal(t, redact.Placeholder, token.New.Text)
 	assert.True(t, token.Field.Sensitive)
 	assert.Equal(t, "1", foo.Old.Text)
 	assert.Equal(t, "2", foo.New.Text)
@@ -74,8 +75,8 @@ func TestDiff_ComparesASensitiveRemainFieldWhole(t *testing.T) {
 	require.Equal(t, []string{"vault[*]"}, changeKeys(changes))
 	c := changes[0]
 	assert.False(t, c.Structural)
-	assert.Equal(t, Value{Present: true, Type: "map[string]string", Text: redactedValue, Redacted: true}, c.Old)
-	assert.Equal(t, Value{Present: true, Type: "map[string]string", Text: redactedValue, Redacted: true}, c.New)
+	assert.Equal(t, Value{Present: true, Type: "map[string]string", Text: redact.Placeholder, Redacted: true}, c.Old)
+	assert.Equal(t, Value{Present: true, Type: "map[string]string", Text: redact.Placeholder, Redacted: true}, c.New)
 	assert.Equal(t, "vault[*]", c.Field.Path)
 	assert.True(t, c.Field.Sensitive)
 	assert.Equal(t, reflect.TypeFor[map[string]string](), c.Field.Type)
@@ -89,7 +90,7 @@ func TestDiff_ComparesASensitiveRemainFieldWhole(t *testing.T) {
 	require.Equal(t, []string{"vault", "vault.addr", "vault[*]"}, changeKeys(changes))
 	assert.True(t, changes[2].Structural)
 	assert.False(t, changes[2].Old.Present)
-	assert.Equal(t, redactedValue, changes[2].New.Text)
+	assert.Equal(t, redact.Placeholder, changes[2].New.Text)
 
 	// A remain field beneath a sensitive section is sensitive too.
 	changes, err = Diff(
@@ -98,7 +99,7 @@ func TestDiff_ComparesASensitiveRemainFieldWhole(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Equal(t, []string{"locked.team", "locked[*]"}, changeKeys(changes))
-	assert.Equal(t, redactedValue, changes[1].New.Text)
+	assert.Equal(t, redact.Placeholder, changes[1].New.Text)
 	assert.Equal(t, "locked[*]", changes[1].Field.Path)
 
 	f, err := FieldFor[remainDiffCfg]("vault[*]")
@@ -256,7 +257,7 @@ func TestApplier_ASensitiveRemainFieldIsOneChange(t *testing.T) {
 	require.Len(t, rec.calls(), 1)
 	got := rec.calls()[0].Changes
 	require.Equal(t, []string{"vault[*]"}, changeKeys(got))
-	assert.Equal(t, redactedValue, got[0].Old.Text)
+	assert.Equal(t, redact.Placeholder, got[0].Old.Text)
 	assert.Equal(t, "vault[*]", got[0].Field.Path)
 	assert.Equal(t, []string{"vault[*]"}, changeKeys(res.Snapshot.PendingRestart))
 

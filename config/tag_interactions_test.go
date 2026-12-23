@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config/internal/jsontext"
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 func TestMapDefault_ElementEntriesMerge(t *testing.T) {
@@ -222,7 +223,7 @@ func TestPrintExplain_ScalarElements(t *testing.T) {
 	assert.Equal(t, "a", rows[0].Value)
 	assert.Equal(t, "b", rows[1].Value)
 	assert.Equal(t, "0", rows[2].Value)
-	assert.Equal(t, redactedValue, rows[4].Value)
+	assert.Equal(t, redact.Placeholder, rows[4].Value)
 	assert.NotContains(t, out.String(), "FAKE_CREDENTIAL")
 }
 
@@ -298,7 +299,7 @@ func TestTags_ReloadDiffAndApplier(t *testing.T) {
 	assert.Equal(t, Source{Kind: SourceEnv, Name: "HOSTS"}, snap.Provenance["hosts[0]"].Input)
 	var out bytes.Buffer
 	require.NoError(t, PrintExplain(snap, WithWriter(&out)))
-	assert.NotContains(t, out.String(), redactedValue)
+	assert.NotContains(t, out.String(), redact.Placeholder)
 }
 
 func TestSep_CustomHookSeesSplitInput(t *testing.T) {

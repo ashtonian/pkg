@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/ashtonian/pkg/gowalker"
-
 	"github.com/ashtonian/pkg/config/internal/keypath"
+	"github.com/ashtonian/pkg/config/internal/redact"
+	"github.com/ashtonian/pkg/gowalker"
 )
 
 // Print formats accepted by [WithFormat].
@@ -360,7 +360,7 @@ func (w *entryWalk) enter(v reflect.Value) bool {
 }
 
 func (w *entryWalk) cycle(path keypath.Path, v reflect.Value, s site) {
-	w.entries = append(w.entries, printEntry{name: path.String(), value: cycleValue, typeName: gowalker.TypeText(v.Type()), desc: s.desc})
+	w.entries = append(w.entries, printEntry{name: path.String(), value: redact.CyclePlaceholder, typeName: gowalker.TypeText(v.Type()), desc: s.desc})
 }
 
 // holdsContainers reports whether slice or array elements of type t may hold
@@ -402,13 +402,13 @@ func (w *entryWalk) leaf(path keypath.Path, declared, value reflect.Value, s sit
 		}
 	}
 	if s.sensitive || s.named || value.IsValid() && uncheckedHolder(value) {
-		text = redactedValue
+		text = redact.Placeholder
 	} else {
-		masked, changed := redactByteText(value)
+		masked, changed := redact.ByteText(value)
 		if changed {
 			text = masked
 		} else {
-			text = RedactText(text)
+			text = redact.Text(text)
 		}
 	}
 	w.entries = append(w.entries, printEntry{name: path.String(), value: text, typeName: gowalker.TypeText(typ), desc: s.desc})

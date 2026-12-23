@@ -8,9 +8,10 @@ import (
 	"time"
 
 	"github.com/knadh/koanf/parsers/yaml"
-
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/ashtonian/pkg/config/internal/redact"
 )
 
 type tmplDB struct {
@@ -135,8 +136,8 @@ func TestRedactedTree_LoadsBack(t *testing.T) {
 	tree := RedactedTree(cfg)
 	assert.Equal(t, "30s", tree["timeout"])
 	assert.Equal(t, int64(8080), tree["port"])
-	assert.Equal(t, redactedValue, tree["secret"])
-	assert.Equal(t, redactedValue, tree["db"].(map[string]any)["password"])
+	assert.Equal(t, redact.Placeholder, tree["secret"])
+	assert.Equal(t, redact.Placeholder, tree["db"].(map[string]any)["password"])
 
 	b, err := yaml.Parser().Marshal(tree)
 	require.NoError(t, err)
