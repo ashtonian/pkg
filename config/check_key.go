@@ -242,7 +242,8 @@ func newKeyChecker(t reflect.Type, o *options) (*keyChecker, error) {
 		return nil, err
 	}
 	l := newMerger(t, root)
-	_, err = l.addSchemaDefaults(o)
+	hook := o.decodeHook(nil)
+	err = l.addSchemaDefaults(hook)
 	if err != nil {
 		return nil, err
 	}
@@ -355,12 +356,13 @@ func (c *keyChecker) decode(ctx context.Context, tree map[string]any, unkeyed un
 // koanf:"-" fields unkeyed holds, as a load decodes its merge. md records
 // the keys of tree no field read. A failure to decode is ErrValidation.
 func (c *keyChecker) decodeTree(tree map[string]any, unkeyed unkeyedSections) (out reflect.Value, md mapstructure.Metadata, err error) {
-	err = newElementDefaults(c.options, false).fill(c.root, tree)
+	hook := c.options.decodeHook(nil)
+	err = newElementDefaults(hook, false).fill(c.root, tree)
 	if err != nil {
 		return reflect.Value{}, md, err
 	}
 	out = reflect.New(c.root)
-	md, err = c.options.decodeInput(c.schema, tree, out.Interface(), nil)
+	md, err = decodeInput(hook, c.schema, tree, out.Interface())
 	if err != nil {
 		err = fmt.Errorf("%w: %w", ErrValidation, err)
 		return reflect.Value{}, md, err

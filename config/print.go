@@ -13,14 +13,6 @@ import (
 	"github.com/ashtonian/pkg/gowalker"
 )
 
-const (
-	redactedValue = "[REDACTED]"
-	// cycleValue stands in for a struct pointer, map or slice that leads
-	// back to one already being printed. Printing it with %v instead would
-	// bypass redaction, or recurse forever.
-	cycleValue = "[CYCLE]"
-)
-
 // Print formats accepted by [WithFormat].
 const (
 	FormatTable    = "table"
@@ -29,17 +21,6 @@ const (
 	FormatEnv      = "env"
 	FormatMarkdown = "markdown"
 )
-
-// sensitivePatterns are the substrings that make a key in free text a
-// credential's for [RedactText]: text is not split into words, so the
-// patterns match anywhere in a key. Field names and map keys are judged by
-// whole words instead (see credentialWords). This is a fixed-size array (not
-// a slice) so it cannot be appended to or reassigned — safe for concurrent
-// reads without synchronisation.
-var sensitivePatterns = [...]string{
-	"password", "secret", "token", "key", "credential",
-	"auth", "private", "apikey", "api_key", "dsn",
-}
 
 // PrintOption configures output of PrintRedacted.
 type PrintOption func(*printOptions)
@@ -280,34 +261,6 @@ type entryWalk struct {
 	visiting map[visit]bool
 }
 
-// visit identifies a struct pointer, map or slice by its address and type; a
-// struct and its first field share an address, so the type is part of it.
-type visit struct {
-	ptr uintptr
-	typ reflect.Type
-}
-
-func visitOf(v reflect.Value) visit {
-	mapped := visit{ptr: v.Pointer(), typ: v.Type()}
-	return mapped
-}
-
-// site is where a value sits: the field name or map key a sensitive-name
-// check reads, the description to print, and whether an enclosing tag or
-// sensitive name already covers it.
-type site struct {
-	named     bool // its field name or map key looks like a credential's
-	desc      string
-	sensitive bool
-	// keyed marks a map key: a dynamic name whose sensitivity covers
-	// everything beneath it, structs included.
-	keyed bool
-	// beneathInterface marks a value an interface holds, or one beneath
-	// it: its map entries are members (keyPath.member), as CanonicalKey
-	// spells them.
-	beneathInterface bool
-}
-
 // walkStruct emits entries for val's fields, val sitting at under:
 // under.sensitive is true beneath a field tagged sensitive:"true", so
 // tagging a container hides everything in it.
@@ -457,74 +410,6 @@ func (w *entryWalk) leaf(path keyPath, declared, value reflect.Value, s site) {
 		}
 	}
 	w.entries = append(w.entries, printEntry{name: path.String(), value: text, typeName: gowalker.TypeText(typ), desc: s.desc})
-}
-
-// uncheckedHolder reports a value printed whole that could hold a sensitive
-// value the walk did not inspect: a struct decoded from text or by its own
-// decoder, or a slice of them, whose %v text would show every field. An
-// empty container shows nothing.
-func uncheckedHolder(v reflect.Value) bool {
-	kind := v.Kind()
-	switch kind {
-	case reflect.Map, reflect.Slice, reflect.Array:
-		vLen := v.Len()
-		if vLen == 0 {
-			return false
-		}
-	}
-	ok := mayHoldSensitive(v.Type(), map[reflect.Type]bool{})
-	return ok
-}
-
-// taggedSensitive reports a field its tag makes sensitive: sensitive:"true",
-// or a secret:"<ref>" tag naming where its value comes from. Any sensitive
-// value but "false" counts, so a misspelled one still redacts; loading
-// refuses it (see checkTags).
-func taggedSensitive(tag reflect.StructTag) bool {
-	secret := tag.Get("secret")
-	v, ok := tag.Lookup("sensitive")
-	matched := ok && v != "false" || secret != "" && secret != "-"
-	return matched
-}
-
-// nameSensitive reports a field its name makes sensitive: one named like a
-// credential that does not opt out with sensitive:"false".
-func nameSensitive(f reflect.StructField) bool {
-	ok := f.Tag.Get("sensitive") != "false" && isSensitiveName(f.Name) && textCapable(f.Type)
-	return ok
-}
-
-// textCapable limits credential-name inference to types that can contain text.
-func textCapable(t reflect.Type) bool {
-	ok := textCapableType(t, map[reflect.Type]bool{})
-	return ok
-}
-
-func textCapableType(t reflect.Type, seen map[reflect.Type]bool) bool {
-	t = derefType(t)
-	if seen[t] {
-		return false
-	}
-	seen[t] = true
-	pointerTo := reflect.PointerTo(t)
-	if pointerTo.Implements(textUnmarshaler) {
-		return true
-	}
-	kind := t.Kind()
-	switch kind {
-	case reflect.String, reflect.Map, reflect.Interface:
-		return true
-	case reflect.Slice, reflect.Array:
-		ok := t.Elem().Kind() == reflect.Uint8 || textCapableType(t.Elem(), seen)
-		return ok
-	case reflect.Struct:
-		for f := range t.Fields() {
-			if f.IsExported() && textCapableType(f.Type, seen) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // errWriter keeps the first write error so a run of writes is checked once.

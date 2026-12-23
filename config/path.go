@@ -316,3 +316,10 @@ func fieldKeyProblem(name string) string {
 	}
 	return ""
 }
+
+func (p keyPath) faultText() string {
+	faultText := p.orRoot()
+	return faultText
+}
+
+func (p keyPath) faultKey() (keyPath, bool) { return p, true }

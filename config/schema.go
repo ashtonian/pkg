@@ -890,3 +890,5 @@ func canHoldKeys(t reflect.Type) bool {
 	}
 	return false
 }
+
+var anyType = reflect.TypeFor[any]() //nolint:gochecknoglobals // immutable reflect type

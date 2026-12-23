@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"maps"
 	"reflect"
 	"slices"
 	"strconv"
@@ -10,8 +9,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ashtonian/pkg/gowalker"
 	"github.com/go-viper/mapstructure/v2"
+
+	"github.com/ashtonian/pkg/config/internal/deepcopy"
+	"github.com/ashtonian/pkg/gowalker"
 )
 
 // A map entry is named in a key by its key's text: ports["80"],
@@ -242,11 +243,28 @@ func (c *keyCodec) newDecoder() (*keyDecoder, error) {
 	return d, nil
 }
 
-// builtinDecodeHook is the decode hooks every load runs, without a
-// caller's: how a key's text is read.
+// builtinDecodeHooks is the decode hooks every load runs, after a caller's:
+// string → time.Duration, comma-separated string → slice, a struct to one of
+// another type through text (textBetween), TextUnmarshaler, and last a value
+// already of its target type set as it is (setTyped).
+func builtinDecodeHooks() []mapstructure.DecodeHookFunc {
+	hooks := []mapstructure.DecodeHookFunc{
+		mapstructure.DecodeHookFuncType(plainInput),
+		mapstructure.StringToTimeDurationHookFunc(),
+		mapstructure.DecodeHookFuncType(stringToSlice),
+		mapstructure.DecodeHookFuncType(stringToMap),
+		mapstructure.DecodeHookFuncType(textBetween),
+		mapstructure.TextUnmarshallerHookFunc(),
+		mapstructure.DecodeHookFuncValue(setTyped),
+	}
+	return hooks
+}
+
+// builtinDecodeHook is builtinDecodeHooks as one, for a decode no caller's
+// hook takes part in: a key's text, a tag's, a secret.
 func builtinDecodeHook() mapstructure.DecodeHookFunc {
-	decodeHook := (&options{}).decodeHook(nil)
-	return decodeHook
+	hook := mapstructure.ComposeDecodeHookFunc(builtinDecodeHooks()...)
+	return hook
 }
 
 // entryName is the text naming the entry of key k in a map a source, a
@@ -284,47 +302,6 @@ func entryKey(m reflect.Value, text string) (reflect.Value, bool) {
 	return k, true
 }
 
-// mapEntry is what v, a map of a tree, holds at the entry text names: an
-// entry of a map[string]any or wholeMap by its key as written, one of a
-// typed map by its key's codec.
-func mapEntry(v any, text string) (e any, ok bool) {
-	tree, isMap := mergedMap(v)
-	if isMap {
-		e, ok = tree[text]
-		return e, ok
-	}
-	m := reflect.ValueOf(v)
-	kind := m.Kind()
-	if kind != reflect.Map {
-		return nil, false
-	}
-	k, ok := entryKey(m, text)
-	if !ok {
-		return nil, false
-	}
-	e = m.MapIndex(k).Interface()
-	return e, true
-}
-
-// mapEntryNames is the text naming each of v's entries, v a map of a tree.
-func mapEntryNames(v any) []string {
-	tree, isMap := mergedMap(v)
-	if isMap {
-		entryNames := slices.Collect(maps.Keys(tree))
-		return entryNames
-	}
-	m := reflect.ValueOf(v)
-	kind := m.Kind()
-	if kind != reflect.Map {
-		return nil
-	}
-	names := make([]string, 0, m.Len())
-	for it := m.MapRange(); it.Next(); {
-		names = append(names, entryName(it.Key()))
-	}
-	return names
-}
-
 // namedEntry is one entry of a map, named by its key's text.
 type namedEntry struct {
 	name  string
@@ -342,4 +319,39 @@ func sortedEntries(m reflect.Value) []namedEntry {
 		return cmp
 	})
 	return out
+}
+
+// setTyped sets data that is already a value of its target's type, or a
+// pointer to one, as a copy of it, where the target decodes itself
+// (mapstructure.Unmarshaler), and stops the decode there. Its
+// UnmarshalMapstructure reads what a source writes, such as a map, and is
+// handed whatever data is: a typed value from a provider, WithDefaults or
+// a baseline config would reach it too. mapstructure already sets a value
+// of any other type as it is.
+func setTyped(from, to reflect.Value) (any, error) {
+	matched := !from.IsValid() || !to.CanSet() || !decodesInput(to.Type())
+	if matched {
+		typed := from.Interface()
+		return typed, nil
+	}
+	v := from
+	matched = v.Type() != to.Type() && v.Kind() == reflect.Pointer && v.Type().Elem() == to.Type() && !v.IsNil()
+	if matched {
+		v = v.Elem()
+	}
+	vType := v.Type()
+	toType := to.Type()
+	if vType != toType {
+		typed := from.Interface()
+		return typed, nil
+	}
+	to.Set(deepcopy.Value(v))
+	return nil, nil // nothing left to decode
+}
+
+// decodesInput reports a type whose value, or pointer, reads its decode
+// input itself (mapstructure.Unmarshaler).
+func decodesInput(t reflect.Type) bool {
+	ok := t.Implements(mapstructureUnmarshaler) || reflect.PointerTo(t).Implements(mapstructureUnmarshaler)
+	return ok
 }

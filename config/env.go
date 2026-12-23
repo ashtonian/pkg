@@ -360,3 +360,17 @@ func envName(prefix, path string) string {
 	name := prefix + "_" + strings.ToUpper(strings.ReplaceAll(path, ".", "_"))
 	return name
 }
+
+func checkEnvRef(f reflect.StructField) error {
+	value, tagged := f.Tag.Lookup("envref")
+	if !tagged {
+		return nil
+	}
+	t := derefType(f.Type)
+	valid := t.Kind() == reflect.String || t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.String
+	if (value != "true" && value != "false") || !valid {
+		err := fmt.Errorf("%w: field %s has envref:%q; want true or false on a string or []string", ErrSchema, f.Name, value)
+		return err
+	}
+	return nil
+}

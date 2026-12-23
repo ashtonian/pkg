@@ -530,9 +530,7 @@ func (o *options) log() *slog.Logger {
 }
 
 // decodeHook composes the caller's decode hooks, first, with the built-in
-// ones: string → time.Duration, comma-separated string → slice, a struct to
-// one of another type through text (textBetween), TextUnmarshaler, and last a
-// value already of its target type set as it is (setTyped).
+// ones.
 func (o *options) decodeHook(observe func(mapstructure.DecodeHookFunc) mapstructure.DecodeHookFunc) mapstructure.DecodeHookFunc {
 	var hooks []mapstructure.DecodeHookFunc
 	if len(o.decodeHooks) > 0 {
@@ -542,52 +540,9 @@ func (o *options) decodeHook(observe func(mapstructure.DecodeHookFunc) mapstruct
 		}
 		hooks = append(hooks, custom)
 	}
-	hooks = append(hooks,
-		mapstructure.DecodeHookFuncType(plainInput),
-		mapstructure.StringToTimeDurationHookFunc(),
-		mapstructure.DecodeHookFuncType(stringToSlice),
-		mapstructure.DecodeHookFuncType(stringToMap),
-		mapstructure.DecodeHookFuncType(textBetween),
-		mapstructure.TextUnmarshallerHookFunc(),
-		mapstructure.DecodeHookFuncValue(setTyped),
-	)
+	hooks = append(hooks, builtinDecodeHooks()...)
 	hook := mapstructure.ComposeDecodeHookFunc(hooks...)
 	return hook
-}
-
-// setTyped sets data that is already a value of its target's type, or a
-// pointer to one, as a copy of it, where the target decodes itself
-// (mapstructure.Unmarshaler), and stops the decode there. Its
-// UnmarshalMapstructure reads what a source writes, such as a map, and is
-// handed whatever data is: a typed value from a provider, WithDefaults or
-// a baseline config would reach it too. mapstructure already sets a value
-// of any other type as it is.
-func setTyped(from, to reflect.Value) (any, error) {
-	matched := !from.IsValid() || !to.CanSet() || !decodesInput(to.Type())
-	if matched {
-		typed := from.Interface()
-		return typed, nil
-	}
-	v := from
-	matched = v.Type() != to.Type() && v.Kind() == reflect.Pointer && v.Type().Elem() == to.Type() && !v.IsNil()
-	if matched {
-		v = v.Elem()
-	}
-	vType := v.Type()
-	toType := to.Type()
-	if vType != toType {
-		typed := from.Interface()
-		return typed, nil
-	}
-	to.Set(deepcopy.Value(v))
-	return nil, nil // nothing left to decode
-}
-
-// decodesInput reports a type whose value, or pointer, reads its decode
-// input itself (mapstructure.Unmarshaler).
-func decodesInput(t reflect.Type) bool {
-	ok := t.Implements(mapstructureUnmarshaler) || reflect.PointerTo(t).Implements(mapstructureUnmarshaler)
-	return ok
 }
 
 // checkHookTypes reports a post-load hook written for a type other than cfg.

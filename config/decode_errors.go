@@ -128,39 +128,3 @@ func withhold(root *schemaNode, tree any, e error) (error, bool) {
 	}
 	return e, false
 }
-
-// mayHoldSensitive reports whether a value of type t could hold a sensitive
-// value beneath it: a struct field tagged sensitive:"true" or named like a
-// credential, or a map or interface, whose keys are only known per value.
-// Every exported field counts — of a struct decoded from text as much as of
-// any other, and a koanf:",remain" field's map — because a custom decoder
-// may fill any of them. A type already being inspected adds nothing.
-func mayHoldSensitive(t reflect.Type, seen map[reflect.Type]bool) bool {
-	t = derefType(t)
-	if seen[t] {
-		return false
-	}
-	seen[t] = true
-	kind := t.Kind()
-	switch kind {
-	case reflect.Map, reflect.Interface:
-		return true
-	case reflect.Slice, reflect.Array:
-		ok := mayHoldSensitive(t.Elem(), seen)
-		return ok
-	case reflect.Struct:
-		view, err := compileView(t)
-		if err != nil {
-			return true // diagnostics withhold a value whose structure is invalid
-		}
-		for _, f := range view.Root().DeclaredFields() {
-			if !f.IsExported() && !f.Anonymous {
-				continue
-			}
-			if taggedSensitive(f.Tag) || nameSensitive(f) || mayHoldSensitive(f.Type, seen) {
-				return true
-			}
-		}
-	}
-	return false
-}

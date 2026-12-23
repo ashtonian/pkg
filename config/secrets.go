@@ -210,7 +210,7 @@ func (s *secretSetter) set(ctx context.Context, key keyPath, tag secretTag, fiel
 		value = memberText(member)
 	}
 	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		DecodeHook:       (&options{}).decodeHook(nil),
+		DecodeHook:       builtinDecodeHook(),
 		WeaklyTypedInput: true,
 		Result:           field.Addr().Interface(),
 	})

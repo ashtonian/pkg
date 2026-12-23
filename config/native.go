@@ -1,12 +1,8 @@
 package config
 
 import (
-	"fmt"
-	"iter"
-	"reflect"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 )
 
 // mapstructure and the validator name the field a failure is about in their
@@ -136,28 +132,6 @@ func unusedMember(p keyPath, at any, name string, used int, exact bool) (keyPath
 	return named, true
 }
 
-// diagnosticPath is p as a diagnostic may show it: cut where a sensitive
-// value's keys begin (schemaNode.withholdsBeneath), since they can be
-// credentials as well as its values.
-func diagnosticPath(root *schemaNode, p keyPath) keyPath {
-	if root == nil {
-		return p
-	}
-	c, n := cursor{}, root
-	for i, s := range p {
-		if n.withholdsBeneath(c, s) {
-			path := p[:i]
-			return path
-		}
-		var err error
-		c, n, err = n.walkTo(c, keyPath{s})
-		if err != nil {
-			break
-		}
-	}
-	return p
-}
-
 // closestField is the key of branch n's field that key most likely
 // misspells: the fewest edits from it, ignoring case, within a third of
 // key's length (and at least 2), so prot finds port but remote_name finds
@@ -173,67 +147,6 @@ func closestField(n *schemaNode, key string) string {
 		}
 	})
 	return field
-}
-
-// closest is the candidate key most likely misspells, by closestField's
-// rules, or "".
-func closest(key string, candidates iter.Seq[string]) string {
-	key = strings.ToLower(key)
-	keyLen := utf8.RuneCountInString(key)
-	best, bestDist := "", max(2, keyLen/3)+1
-	for c := range candidates {
-		lower := strings.ToLower(c)
-		runes := []rune(lower)
-		if keyLen-len(runes) > bestDist || len(runes)-keyLen > bestDist {
-			continue
-		}
-		shared := false
-		for i, r := range []rune(key) {
-			if i < len(runes) && r == runes[i] {
-				shared = true
-				break
-			}
-		}
-		if !shared {
-			continue
-		}
-		d := editDistance(key, lower)
-		n := max(keyLen, utf8.RuneCountInString(lower))
-		if d >= n {
-			continue
-		}
-		if d < bestDist || d == bestDist && c < best {
-			best, bestDist = c, d
-		}
-	}
-	return best
-}
-
-// editDistance is the optimal string alignment distance, in runes.
-func editDistance(a, b string) int {
-	ra, rb := []rune(a), []rune(b)
-	prev := make([]int, len(rb)+1)
-	var before []int
-	for j := range prev {
-		prev[j] = j
-	}
-	for i := 1; i <= len(ra); i++ {
-		cur := make([]int, len(rb)+1)
-		cur[0] = i
-		for j := 1; j <= len(rb); j++ {
-			cost := 1
-			if ra[i-1] == rb[j-1] {
-				cost = 0
-			}
-			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
-			if i > 1 && j > 1 && ra[i-1] == rb[j-2] && ra[i-2] == rb[j-1] {
-				cur[j] = min(cur[j], before[j-2]+1)
-			}
-		}
-		before, prev = prev, cur
-	}
-	distance := prev[len(rb)]
-	return distance
 }
 
 // fieldEnd is where the struct key s starts with ends.
@@ -360,134 +273,4 @@ func treeElement(data any, i int) any {
 		}
 	}
 	return nil
-}
-
-// validatorKey translates a validator struct namespace — the root type's
-// name (see [belowValidatorRoot]), then Go field names, map keys and indexes
-// in brackets: Config.DB.Pools[0].Max — against the validated config v. A
-// squashed struct's field name contributes no key segment, and neither does
-// a remain field's: each of its entries is a key of the struct holding it,
-// so Config.Plugins.Extra[x] is plugins.x. The validator prints a map key with
-// %v, a String method included, so the key is found by that text and named
-// by its own (see keyCodec): levels["1"], not levels["info"]. exact is false
-// when the namespace cannot be placed exactly, two keys printing alike
-// included, and so is a remain field's entry another field reads.
-func validatorKey(v reflect.Value, structNS string) (keyPath, bool) {
-	rest, ok := belowValidatorRoot(v.Type(), structNS)
-	if !ok {
-		return nil, false
-	}
-	var p keyPath
-	beneathInterface := false
-	var collector *schemaNode // the struct whose remain field holds the next entry
-	for rest != "" {
-		var throughInterface bool
-		v, throughInterface = derefNoting(v)
-		beneathInterface = beneathInterface || throughInterface
-		switch {
-		case v.Kind() == reflect.Struct:
-			name := rest[:fieldEnd(rest)]
-			f, ok := v.Type().FieldByName(name)
-			if !ok {
-				return p, false
-			}
-			// A promoted field is reached through the structs embedding it;
-			// a squashed one contributes no key.
-			holder := v.Type()
-			for _, i := range f.Index {
-				v = derefValue(v)
-				kind := v.Kind()
-				if kind != reflect.Struct {
-					return p, false
-				}
-				hop := v.Type().Field(i)
-				key, skip := fieldKey(hop)
-				switch {
-				case skip && koanfTag(hop).Has("remain"):
-					n, err := metadataOf(holder)
-					if err != nil || n.remain == nil {
-						return p, false
-					}
-					collector = n
-				case skip:
-					return p, false
-				case key != "":
-					p = p.field(key)
-				}
-				v = v.Field(i)
-			}
-			rest = rest[len(name):]
-		case v.Kind() == reflect.Map:
-			keys := make([]string, 0, v.Len())
-			byText := map[string]reflect.Value{}
-			for _, k := range v.MapKeys() {
-				text := fmt.Sprintf("%v", k.Interface())
-				keys = append(keys, text)
-				byText[text] = k
-			}
-			key, size, ok := matchBracket(rest, keys)
-			if !ok {
-				return p, false
-			}
-			k := byText[key]
-			name := entryName(k)
-			switch {
-			case collector == nil:
-				p = p.entry(name, beneathInterface)
-			case collector.collects(memberSegment(name)):
-				p, collector = p.member(name), nil
-			default:
-				return p, false
-			}
-			v, rest = v.MapIndex(k), rest[size:]
-		case v.Kind() == reflect.Slice || v.Kind() == reflect.Array:
-			i, size, ok := parseBracketIndex(rest)
-			matched := !ok || i >= v.Len()
-			if matched {
-				return p, false
-			}
-			p, v, rest = p.index(i), v.Index(i), rest[size:]
-		default:
-			return p, false
-		}
-		rest = strings.TrimPrefix(rest, ".")
-	}
-	// A remain field's map is no key of its own: its struct's key is not it.
-	matched := collector == nil
-	return p, matched
-}
-
-// belowValidatorRoot is ns, a validator namespace of a value of type t, past
-// the root's part. go-playground starts a namespace with the name of the
-// struct type it validates and a dot — a generic type's name holds its type
-// arguments, dots included — and with nothing for an unnamed struct type.
-func belowValidatorRoot(t reflect.Type, ns string) (string, bool) {
-	name := derefType(t).Name()
-	if name == "" {
-		ok := ns != ""
-		return ns, ok
-	}
-	cutPrefix, prefix := strings.CutPrefix(ns, name+".")
-	return cutPrefix, prefix
-}
-
-// derefValue follows pointers and interfaces to the value they hold, stopping
-// at a nil one.
-func derefValue(v reflect.Value) reflect.Value {
-	v, _ = derefNoting(v)
-	return v
-}
-
-// derefNoting is derefValue, also reporting whether it passed through an
-// interface.
-func derefNoting(v reflect.Value) (out reflect.Value, throughInterface bool) {
-	for range maxPointerDepth {
-		matched := (v.Kind() != reflect.Pointer && v.Kind() != reflect.Interface) || v.IsNil()
-		if matched {
-			break
-		}
-		throughInterface = throughInterface || v.Kind() == reflect.Interface
-		v = v.Elem()
-	}
-	return v, throughInterface
 }

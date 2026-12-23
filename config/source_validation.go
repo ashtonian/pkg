@@ -140,9 +140,7 @@ func (l *merger) prepareProvider(name string, data map[string]any, p providerSou
 		_, err := l.rewrite(name, data)
 		return nil, err
 	}
-	for _, a := range w.aliased {
-		l.aliased = append(l.aliased, a+" in "+name)
-	}
+	l.noteAliased(name, w.aliased)
 	sources, err := label(tree)
 	if err != nil {
 		err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)

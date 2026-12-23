@@ -140,3 +140,9 @@ func (f *fieldMatcher) branch(c cursor, n *schemaNode, v reflect.Value) {
 		}
 	}
 }
+
+// keyRef is a key with its walk position.
+type keyRef struct {
+	path keyPath
+	ord  []ordSeg
+}

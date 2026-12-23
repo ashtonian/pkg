@@ -1,12 +1,16 @@
 package config
 
 import (
+	"encoding"
 	"encoding/json"
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 
 	"github.com/go-viper/mapstructure/v2"
+
+	"github.com/ashtonian/pkg/config/internal/deepcopy"
 )
 
 // plainInput hands the built-in hooks after it the values they assert. A
@@ -180,7 +184,7 @@ func decodeTag(t reflect.Type, tag reflect.StructTag, s string) (reflect.Value, 
 	}
 	out := reflect.New(t)
 	dec, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
-		DecodeHook:       (&options{}).decodeHook(nil),
+		DecodeHook:       builtinDecodeHook(),
 		WeaklyTypedInput: true,
 		ErrorUnused:      true,
 		TagName:          "koanf",
@@ -250,4 +254,36 @@ func parseMapEntries(s string) (map[string]any, error) {
 		out[k] = v
 	}
 	return out, nil
+}
+
+var durationType = reflect.TypeFor[time.Duration]() //nolint:gochecknoglobals // immutable reflect type
+
+func textMarshaler(v reflect.Value) (encoding.TextMarshaler, bool) {
+	m, ok := v.Interface().(encoding.TextMarshaler)
+	if ok {
+		return m, true
+	}
+	pointerTo := reflect.PointerTo(v.Type())
+	typeFor := reflect.TypeFor[encoding.TextMarshaler]()
+	if pointerTo.Implements(typeFor) {
+		// Map values are not addressable; use a copy for pointer-receiver methods.
+		p := reflect.New(v.Type())
+		p.Elem().Set(deepcopy.Value(v))
+		marshaler := p.Interface().(encoding.TextMarshaler)
+		return marshaler, true
+	}
+	return nil, false
+}
+
+var textMarshalerTyp = reflect.TypeFor[encoding.TextMarshaler]() //nolint:gochecknoglobals // immutable reflect type
+
+// marshalsText reports a type that is, or whose pointer is, a
+// TextMarshaler: only a type with methods can be, so a parser's scalars are
+// never boxed to ask.
+func marshalsText(t reflect.Type) bool {
+	if t.Implements(textMarshalerTyp) {
+		return true
+	}
+	ok := t.Kind() != reflect.Interface && reflect.PointerTo(t).Implements(textMarshalerTyp)
+	return ok
 }

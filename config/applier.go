@@ -217,12 +217,6 @@ type applierState struct {
 	status ApplierStatus // counters and the last outcome
 }
 
-// keyRef is a key with its walk position.
-type keyRef struct {
-	path keyPath
-	ord  []ordSeg
-}
-
 func newApplication(root *schemaNode, hooks []applierHook) (*application, error) {
 	a := &application{root: root}
 	names := map[string]bool{}
@@ -694,8 +688,6 @@ func (r rebaser) merge(c published, within []*ackEntry) (heldValue, error) {
 	}
 	return h, nil
 }
-
-var anyType = reflect.TypeFor[any]()
 
 // writeHeld writes h at rel beneath slot, a settable value, through
 // pointers, interfaces, structs, maps and lists, rebuilding a container the

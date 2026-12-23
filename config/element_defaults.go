@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"strings"
 
+	"github.com/go-viper/mapstructure/v2"
+
 	"github.com/ashtonian/pkg/config/internal/deepcopy"
 )
 
@@ -23,19 +25,27 @@ import (
 // collection shapes decoding accepts weakly — a map for a one-element slice,
 // a list of maps for one map — are filled the same way.
 type elementDefaults struct {
-	opts *options // the load's decode hooks, for an element's tags; nil for none
+	hook mapstructure.DecodeHookFunc // what an element's tags are decoded through
 	code map[reflect.Type]map[string]any
 	// filled records, by map and key, which kind of default filled each key
 	// in, so provenance attributes it; nil when the load records none.
-	filled map[uintptr]map[string]SourceKind
+	filled map[uintptr]map[string]defaultKind
 }
+
+// defaultKind is which of an element type's defaults filled a key.
+type defaultKind int
+
+const (
+	defaultFromTag  defaultKind = iota + 1 // a default tag
+	defaultFromCode                        // a Defaulter
+)
 
 // newElementDefaults returns a filler for one load; with record, it notes
 // what it fills for provenance.
-func newElementDefaults(o *options, record bool) *elementDefaults {
-	e := &elementDefaults{opts: o, code: map[reflect.Type]map[string]any{}}
+func newElementDefaults(hook mapstructure.DecodeHookFunc, record bool) *elementDefaults {
+	e := &elementDefaults{hook: hook, code: map[reflect.Type]map[string]any{}}
 	if record {
-		e.filled = map[uintptr]map[string]SourceKind{}
+		e.filled = map[uintptr]map[string]defaultKind{}
 	}
 	return e
 }
@@ -134,7 +144,7 @@ func (e *elementDefaults) codeOf(st reflect.Type) (map[string]any, error) {
 		for path, def := range defaultsFrom(fieldsOf(st)) {
 			unrecorded.setIfAbsent(tags, strings.Split(path, "."), def)
 		}
-		code, err = codeDefaults(st, schema, tags, e.opts)
+		code, err = codeDefaults(st, schema, tags, e.hook)
 		if err != nil {
 			return nil, err
 		}
@@ -154,7 +164,7 @@ func (e *elementDefaults) fillAbsent(m, defaults map[string]any) {
 				def = deepcopy.Value(reflect.ValueOf(def)).Interface() // each entry its own
 			}
 			m[key] = def
-			e.record(m, key, SourceCodeDefaults)
+			e.record(m, key, defaultFromCode)
 			continue
 		}
 		into, isMap := existing.(map[string]any)
@@ -174,7 +184,7 @@ func (e *elementDefaults) setIfAbsent(m map[string]any, segs []string, value any
 		if !ok {
 			child := map[string]any{}
 			m[seg] = child
-			e.record(m, seg, SourceTag)
+			e.record(m, seg, defaultFromTag)
 			m = child
 			continue
 		}
@@ -188,7 +198,7 @@ func (e *elementDefaults) setIfAbsent(m map[string]any, segs []string, value any
 	existing, ok := m[last]
 	if !ok {
 		m[last] = value
-		e.record(m, last, SourceTag)
+		e.record(m, last, defaultFromTag)
 	} else {
 		defaults, ok := value.(map[string]any)
 		if ok {
@@ -202,22 +212,22 @@ func (e *elementDefaults) setIfAbsent(m map[string]any, segs []string, value any
 	}
 }
 
-func (e *elementDefaults) record(m map[string]any, key string, kind SourceKind) {
+func (e *elementDefaults) record(m map[string]any, key string, kind defaultKind) {
 	if e.filled == nil {
 		return
 	}
 	at := reflect.ValueOf(m).Pointer()
 	if e.filled[at] == nil {
-		e.filled[at] = map[string]SourceKind{}
+		e.filled[at] = map[string]defaultKind{}
 	}
 	e.filled[at][key] = kind
 }
 
 // filledKind is the kind of default that filled key into m, when one did.
-func (e *elementDefaults) filledKind(m reflect.Value, key string) (SourceKind, bool) {
+func (e *elementDefaults) filledKind(m reflect.Value, key string) (defaultKind, bool) {
 	matched := e == nil || e.filled == nil || m.Kind() != reflect.Map
 	if matched {
-		return "", false
+		return 0, false
 	}
 	kind, ok := e.filled[m.Pointer()][key]
 	return kind, ok

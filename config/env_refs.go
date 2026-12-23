@@ -103,20 +103,6 @@ func (o *options) checkVariableClaims() error {
 	return nil
 }
 
-func checkEnvRef(f reflect.StructField) error {
-	value, tagged := f.Tag.Lookup("envref")
-	if !tagged {
-		return nil
-	}
-	t := derefType(f.Type)
-	valid := t.Kind() == reflect.String || t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.String
-	if (value != "true" && value != "false") || !valid {
-		err := fmt.Errorf("%w: field %s has envref:%q; want true or false on a string or []string", ErrSchema, f.Name, value)
-		return err
-	}
-	return nil
-}
-
 // referencedVariables reads the decoded values before secret resolution and
 // post-load hooks, at the same boundary as unknown-key acceptance.
 func referencedVariables(root *schemaNode, value reflect.Value) (map[string]bool, error) {
