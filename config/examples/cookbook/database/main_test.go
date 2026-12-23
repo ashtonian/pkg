@@ -4,19 +4,25 @@ import (
 	"database/sql"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	_ "modernc.org/sqlite"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/examples/cookbook/internal/dbtest"
+	"github.com/ashtonian/pkg/config/inspect"
 )
 
+// The table loads, reloads and is refused alike on each database the recipe
+// opens.
 func TestSettingsTable(t *testing.T) {
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "settings.db"))
+	dbtest.Each(t, testSettingsTable)
+}
+
+func testSettingsTable(t *testing.T, b dbtest.Backend) {
+	db, err := sql.Open(b.Driver, b.DSN(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	_, err = db.ExecContext(t.Context(), `CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -55,7 +61,7 @@ func TestSettingsTable(t *testing.T) {
 func TestREADMENamesEveryBootVariable(t *testing.T) {
 	readme, err := os.ReadFile("../README.md")
 	require.NoError(t, err)
-	usage, err := config.Usage[BootConfig]("BOOT")
+	usage, err := inspect.Usage[BootConfig]("BOOT")
 	require.NoError(t, err)
 	require.NotEmpty(t, usage)
 	for _, u := range usage {

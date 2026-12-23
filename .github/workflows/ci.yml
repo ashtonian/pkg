@@ -127,7 +127,7 @@ jobs:
             {
               "test": {"go": ["./..."]},
               "test-darwin": {"go": ["./process/...", "./state/...", "./onepassword/...", "./config/...", "./config/kongprovider/..."]},
-              "cookbook-postgres": {"paths": ["config/examples/cookbook/go.mod", "config/examples/cookbook/go.sum", "config/examples/cookbook/internal/pgtest/**", "config/examples/cookbook/settingsstore/**"], "go": ["./config"]},
+              "cookbook-integration": {"paths": ["config/examples/cookbook/go.mod", "config/examples/cookbook/go.sum", "config/examples/cookbook/internal/**", "config/examples/cookbook/awssecrets/**", "config/examples/cookbook/database/**", "config/examples/cookbook/settingsstore/**", "config/examples/cookbook/vault/**"], "go": ["./config"]},
               "minimum-go": {"go": ["./httpx/...", "./httpx/oauth2/...", "./httpx/codec/msgpack/...", "./httpx/codec/proto/...", "./httpx/compress/brotli/..."]},
               "modules": ["**"],
               "lint": {"paths": [".lint-overlay.json", ".lint-toolchain.lock.json", "tools/lint-toolchain"], "go": ["./..."]}
@@ -160,7 +160,7 @@ jobs:
             .release-please-manifest.json
             release-please-config.json
             tools/check-*
-            tools/db-up.sh
+            tools/service-up.sh
             .lint-overlay.json
             .lint-toolchain.lock.json
             tools/lint-toolchain
@@ -279,14 +279,16 @@ jobs:
         run: make test-native-integration
       - name: Config tests
         run: make test-config
-  # The settings-store recipe documents PostgreSQL's behaviour (the lock row
-  # under READ COMMITTED, ON CONFLICT, the octet_length size query); this runs
-  # its database tests on SQLite and PostgreSQL. It runs when the recipe, its
-  # fixture or the cookbook's dependencies change, or a change reaches config.
-  cookbook-postgres:
+  # The cookbook's recipes on the servers they are written for: both database
+  # recipes on SQLite and PostgreSQL, whose behaviour the settings store
+  # documents (the lock row under READ COMMITTED, ON CONFLICT, the octet_length
+  # size query), the Vault recipe on a Vault dev server, and the AWS recipe on
+  # moto's Secrets Manager. It runs when one of those recipes, their fixtures
+  # or the cookbook's dependencies change, or a change reaches config.
+  cookbook-integration:
     needs: scope
-    name: cookbook integration (SQLite, PostgreSQL 19)
-    if: contains(needs.scope.outputs.jobs, '"cookbook-postgres"')
+    name: cookbook integration (SQLite, PostgreSQL 19, Vault, moto)
+    if: contains(needs.scope.outputs.jobs, '"cookbook-integration"')
     permissions:
       contents: read
       id-token: write
@@ -304,6 +306,25 @@ jobs:
         options: >-
           --health-cmd "pg_isready -h 127.0.0.1 -U cookbook -d cookbook"
           --health-interval 5s --health-timeout 5s --health-retries 20
+      vault:
+        image: hashicorp/vault:2.2.3
+        env:
+          VAULT_DEV_ROOT_TOKEN_ID: cookbook
+          VAULT_TOKEN: cookbook
+          VAULT_ADDR: http://127.0.0.1:8200
+        ports:
+          - 8200:8200
+        # Passes once the KV v2 engine at secret/ serves.
+        options: >-
+          --health-cmd "vault read secret/config"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      aws:
+        image: motoserver/moto:5.2.7
+        ports:
+          - 5000:5000
+        options: >-
+          --health-cmd "python -c 'import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:5000/moto-api/\", timeout=1)'"
+          --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -312,11 +333,14 @@ jobs:
         with:
           go-version: stable
           cache-dependency-path: "**/go.sum"
-      - name: Cookbook SQLite and PostgreSQL integration with race detection
+      - name: Cookbook integration with race detection
         env:
           COOKBOOK_POSTGRES_DSN: postgres://cookbook:cookbook@localhost:5432/cookbook?sslmode=disable
-          # A missing DSN fails the PostgreSQL legs here instead of skipping them.
-          COOKBOOK_REQUIRE_PG: '1'
+          COOKBOOK_VAULT_ADDR: http://localhost:8200
+          COOKBOOK_VAULT_TOKEN: cookbook
+          COOKBOOK_AWS_ENDPOINT: http://localhost:5000
+          # An unset variable fails its tests here instead of skipping them.
+          COOKBOOK_REQUIRE_SERVICES: '1'
         run: make cookbook-integration
   vulncheck:
     name: govulncheck
@@ -440,7 +464,7 @@ jobs:
 
   accepted:
     name: Preserve complete validation coverage
-    needs: [scope, test, test-darwin, cookbook-postgres, minimum-go, modules, lint]
+    needs: [scope, test, test-darwin, cookbook-integration, minimum-go, modules, lint]
     # The one check the ruleset on main requires. GitHub counts a skipped
     # check as passed, so always() runs this whatever the other jobs did, a run
     # cancelled by hand included, and its first step fails it unless the scope

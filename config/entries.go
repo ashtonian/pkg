@@ -3,6 +3,8 @@ package config
 import (
 	"context"
 	"fmt"
+
+	"github.com/ashtonian/pkg/config/internal/cfgerr"
 )
 
 // WithBaseEntries adds stored entries keyed in this package's key grammar —
@@ -51,8 +53,8 @@ import (
 // instead. Diagnostics name keys, cut short beneath a sensitive container,
 // and never a value.
 //
-// What read returns is copied; a nil map is an empty source, and an error
-// fails the load with [ErrSource].
+// What read returns is copied; a nil map is an empty source, and an error or
+// a panic fails the load with [ErrSource].
 func WithBaseEntries(read func(ctx context.Context) (map[string]any, error), opts ...SourceOption) Option {
 	s := entrySource(read, opts)
 	option := func(o *options) {
@@ -94,7 +96,12 @@ func entrySource(read func(ctx context.Context) (map[string]any, error), opts []
 // whose key does not parse, or holds [*], names no one value, and is
 // refused as an entry that cannot be set is.
 func (l *merger) readEntries(ctx context.Context, name string, p providerSource, src Source) (*layer, error) {
-	read, err := p.entries(ctx)
+	var read map[string]any
+	err := cfgerr.Recover(ctx, l.logger, name, func() error {
+		var readErr error
+		read, readErr = p.entries(ctx)
+		return readErr
+	})
 	if err != nil {
 		err = fmt.Errorf("loading %s: %w: %w", name, ErrSource, err)
 		return nil, err

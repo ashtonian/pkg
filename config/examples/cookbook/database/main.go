@@ -18,13 +18,16 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // the "pgx" database/sql driver
+	_ "modernc.org/sqlite"             // the "sqlite" one, for a service on one host
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 // BootConfig is what the process needs before it can read the table, from
 // the BOOT_* variables.
 type BootConfig struct {
+	DatabaseDriver  string        `koanf:"database_driver" default:"pgx" validate:"oneof=pgx sqlite"`
 	DatabaseURL     string        `koanf:"database_url" validate:"required" sensitive:"true"`
 	MaxOpenConns    int           `koanf:"max_open_conns" default:"2" validate:"min=1"`
 	MaxIdleConns    int           `koanf:"max_idle_conns" default:"1" validate:"min=0,ltefield=MaxOpenConns"`
@@ -74,20 +77,18 @@ func settings(db *sql.DB, timeout time.Duration) (config.ContextProvider, error)
 // reads it again every poll interval. Code that writes the table calls
 // SourceChanged to apply its change without waiting for the poll. A refused
 // reload is logged through logger, in the program's own stream.
-func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog.Logger) (*config.Reloader[AppConfig], error) {
+func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog.Logger) (*reload.Reloader[AppConfig], error) {
 	table, err := settings(db, boot.QueryTimeout)
 	if err != nil {
 		return nil, err
 	}
-	reloader, err := config.NewReloader[AppConfig](ctx,
-		[]config.Option{
-			config.WithFile("config.yaml"),
-			config.WithEnvPrefix("APP"),
-			config.WithOverrideProvider(table, nil),
-			config.WithLogger(logger),
-		},
-		config.WithPollInterval(boot.PollInterval),
+	loader := config.NewLoader[AppConfig](
+		config.WithFile("config.yaml"),
+		config.WithEnvPrefix("APP"),
+		config.WithOverrideProvider(table, nil),
+		config.WithLogger(logger),
 	)
+	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(boot.PollInterval))
 	return reloader, err
 }
 
@@ -107,7 +108,7 @@ func run(ctx context.Context, logger *slog.Logger) (err error) {
 	if err != nil {
 		return err
 	}
-	db, err := sql.Open("pgx", boot.DatabaseURL)
+	db, err := sql.Open(boot.DatabaseDriver, boot.DatabaseURL)
 	if err != nil {
 		return err
 	}

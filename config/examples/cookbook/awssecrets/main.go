@@ -21,6 +21,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager/types"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 type DBConfig struct {
@@ -72,16 +73,14 @@ func fetchSecret(sm secretValues, prefix string) func(ctx context.Context, ref s
 // newReloader resolves the secret tags over config.yaml and the environment,
 // and fetches them again every rotation check. A fetch that fails is logged
 // through logger, in the program's own stream, and keeps the previous config.
-func newReloader(ctx context.Context, sm secretValues, boot *BootConfig, logger *slog.Logger) (*config.Reloader[AppConfig], error) {
-	reloader, err := config.NewReloader[AppConfig](ctx,
-		[]config.Option{
-			config.WithFile("config.yaml"),
-			config.WithEnvPrefix("APP"),
-			config.WithSecretPopulator(config.SecretsFrom(fetchSecret(sm, boot.SecretPrefix))),
-			config.WithLogger(logger),
-		},
-		config.WithPollInterval(boot.RotationCheck),
+func newReloader(ctx context.Context, sm secretValues, boot *BootConfig, logger *slog.Logger) (*reload.Reloader[AppConfig], error) {
+	loader := config.NewLoader[AppConfig](
+		config.WithFile("config.yaml"),
+		config.WithEnvPrefix("APP"),
+		config.WithSecretPopulator(config.SecretsFrom(fetchSecret(sm, boot.SecretPrefix))),
+		config.WithLogger(logger),
 	)
+	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(boot.RotationCheck))
 	return reloader, err
 }
 

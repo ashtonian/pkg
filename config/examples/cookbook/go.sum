@@ -122,8 +122,6 @@ github.com/knadh/koanf/providers/file v1.2.1 h1:bEWbtQwYrA+W2DtdBrQWyXqJaJSG3KrP
 github.com/knadh/koanf/providers/file v1.2.1/go.mod h1:bp1PM5f83Q+TOUu10J/0ApLBd9uIzg+n9UgthfY+nRA=
 github.com/knadh/koanf/providers/k8smount v0.1.2 h1:4oGRCd/AVigo4LUpYvL4nOsPPnQR1ifinfuBmaiD1ho=
 github.com/knadh/koanf/providers/k8smount v0.1.2/go.mod h1:vObNUiHM2QyDYRkMk6jHHqursr/0WSeT3cYB3dziwCg=
-github.com/knadh/koanf/providers/vault/v2 v2.2.2 h1:zZ9rWLy+82UGhN9osw2kM5S1IsatoIzKngc7zKkI1Bs=
-github.com/knadh/koanf/providers/vault/v2 v2.2.2/go.mod h1:gQcfjU1ttX6olZjfAinx643JVQIXwD1LAIFFBwT7h7A=
 github.com/knadh/koanf/v2 v2.4.1 h1:MK2JDkLy4UGzEUkW1CCCKQftd9+M+NX8hAZ2axbf/jo=
 github.com/knadh/koanf/v2 v2.4.1/go.mod h1:gRb40VRAbd4iJMYYD5IxZ6hfuopFcXBpc9bbQpZwo28=
 github.com/kylelemons/godebug v1.1.0 h1:RPNrshWIDI6G2gRW9EHilWtl7Z6Sb1BR0xunSBf0SNc=

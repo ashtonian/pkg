@@ -455,7 +455,7 @@ func TestJudge_SetterAgreesWithProvenance(t *testing.T) {
 			root := reflect.TypeFor[provConfig]()
 			node, err := loadSchema(root, o)
 			require.NoError(t, err)
-			l := newMerger(root, node)
+			l := newMerger(root, node, o.log())
 			err = l.addSchemaDefaults(o.decodeHook(nil))
 			require.NoError(t, err)
 			if len(o.defaults) > 0 {

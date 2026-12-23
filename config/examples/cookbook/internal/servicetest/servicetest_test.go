@@ -1,4 +1,4 @@
-package pgtest
+package servicetest
 
 import (
 	"fmt"
@@ -28,9 +28,9 @@ func (r *recordingTB) Skipf(format string, args ...any) {
 	panic(stopped{})
 }
 
-// Without a DSN the fixture skips its test, unless PostgreSQL is required:
-// then it fails the test and names the variable that is missing.
-func TestMissingDSN(t *testing.T) {
+// Without its variable a test skips, unless the servers are required: then it
+// fails, naming the variable that is missing.
+func TestVariable_Unset(t *testing.T) {
 	tests := []struct {
 		name     string
 		require  string
@@ -42,7 +42,8 @@ func TestMissingDSN(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Setenv(DSNEnv, "")
+			const name = "COOKBOOK_TEST_SERVER"
+			t.Setenv(name, "")
 			t.Setenv(RequireEnv, tt.require)
 			r := &recordingTB{TB: t}
 			func() {
@@ -55,13 +56,13 @@ func TestMissingDSN(t *testing.T) {
 						}
 					}
 				}()
-				DSN(r)
+				Variable(r, name)
 			}()
 			if tt.wantFail {
-				assert.Contains(t, r.fatal, DSNEnv)
+				assert.Contains(t, r.fatal, name)
 				assert.Empty(t, r.skip)
 			} else {
-				assert.Contains(t, r.skip, DSNEnv)
+				assert.Contains(t, r.skip, name)
 				assert.Empty(t, r.fatal)
 			}
 		})

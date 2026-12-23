@@ -618,7 +618,7 @@ func pathKey(p keypath.Path) string {
 // mergerOver is a merger holding a copy of tree, a merge, and unkeyed, its
 // koanf:"-" fields, for a set to merge over; it attributes nothing.
 func (j *judge) mergerOver(tree map[string]any, unkeyed input.UnkeyedSections) *merger {
-	s := newMerger(j.checker.root, j.checker.schema)
+	s := newMerger(j.checker.root, j.checker.schema, j.checker.options.log())
 	s.merged, s.unkeyed = input.SettledMap(tree), maps.Clone(unkeyed)
 	return s
 }

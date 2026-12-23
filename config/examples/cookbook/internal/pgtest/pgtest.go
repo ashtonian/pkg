@@ -17,17 +17,13 @@ import (
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" driver
+
+	"github.com/ashtonian/pkg/config/examples/cookbook/internal/servicetest"
 )
 
-// DSNEnv names the server. A test that asks for it while it is unset skips,
-// unless RequireEnv is 1. `make cookbook-postgres-up` starts one and prints
-// the export.
+// DSNEnv names the server, as servicetest.Variable reads it.
+// `make cookbook-postgres-up` starts one and prints the export.
 const DSNEnv = "COOKBOOK_POSTGRES_DSN"
-
-// RequireEnv set to 1 makes an unset DSNEnv fail the test that asks for the
-// server instead of skipping it: a CI job whose coverage is the PostgreSQL
-// run cannot pass with no statement executed.
-const RequireEnv = "COOKBOOK_REQUIRE_PG"
 
 // Driver is the database/sql driver DSN's data sources open with.
 const Driver = "pgx"
@@ -63,14 +59,7 @@ func reach() (err error) {
 // the test ends. A server that is set and unreachable fails the test.
 func DSN(t testing.TB) string {
 	t.Helper()
-	dsn := os.Getenv(DSNEnv)
-	if dsn == "" {
-		required := os.Getenv(RequireEnv)
-		if required == "1" {
-			t.Fatalf("pgtest: %s is unset and %s=1 requires PostgreSQL", DSNEnv, RequireEnv)
-		}
-		t.Skipf("pgtest: set %s to run PostgreSQL tests", DSNEnv)
-	}
+	dsn := servicetest.Variable(t, DSNEnv)
 	u, err := url.Parse(dsn)
 	if err != nil {
 		t.Fatalf("pgtest: parse %s: %v", DSNEnv, err)

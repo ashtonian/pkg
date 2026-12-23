@@ -105,8 +105,9 @@ func New[T any](ctx context.Context, loader *config.Loader[T], opts ...Option) (
 }
 
 // NewFunc returns a Reloader whose loader is the caller's: load builds a
-// complete, validated config, and its error keeps the previous one live. The
-// file watch covers the files given to [WithWatchedFiles].
+// complete, validated config, and its error keeps the previous one live. A
+// panic in load does too: it is a [config.ErrSource], and its stack is logged.
+// The file watch covers the files given to [WithWatchedFiles].
 func NewFunc[T any](ctx context.Context, load func(ctx context.Context) (*T, error), opts ...Option) (*Reloader[T], error) {
 	reloader, err := config.NewReloaderFunc(ctx, load, opts...)
 	return reloader, err
@@ -123,7 +124,9 @@ func WithFileWatch(debounce time.Duration) Option {
 
 // WithWatchedFiles adds files to the watch beyond the loader's: one a secret
 // populator or provider reads or, for [NewFunc], those the caller's loader
-// reads.
+// reads. A directory stands for the files directly in it, those added later
+// included: the mount path of a Kubernetes ConfigMap or Secret volume covers
+// every key.
 func WithWatchedFiles(paths ...string) Option {
 	option := config.WithWatchedFiles(paths...)
 	return option

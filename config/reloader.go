@@ -164,7 +164,8 @@ var errProvenanceFunc = fmt.Errorf("%w: WithProvenance needs NewReloader's pipel
 
 // NewReloaderFunc returns a Reloader whose loader is the caller's: load
 // builds a complete, validated config, and its error keeps the previous one
-// live. Use it to give an existing loading path the reload lifecycle. The
+// live. A panic in load does too: it is an [ErrSource], and its stack is
+// logged. Use it to give an existing loading path the reload lifecycle. The
 // file watch covers the files given to [WithWatchedFiles]; each reload
 // compares them with what they held just before the previous load. A ctx
 // that ends first fails construction as it does [NewReloader]'s.
@@ -178,8 +179,16 @@ func NewReloaderFunc[T any](ctx context.Context, load func(ctx context.Context) 
 		return nil, err
 	}
 	r.load = func(ctx context.Context) (attempt[T], error) {
-		cfg, err := load(ctx)
-		if err == nil && cfg == nil {
+		var cfg *T
+		var err error
+		panicked := cfgerr.Recover(ctx, r.log(), "the reloader's load function", func() error {
+			cfg, err = load(ctx)
+			return nil
+		})
+		switch {
+		case panicked != nil:
+			err = fmt.Errorf("%w: the loader %w", ErrSource, panicked)
+		case err == nil && cfg == nil:
 			err = fmt.Errorf("%w: the loader returned a nil config", ErrSource)
 		}
 		a := attempt[T]{cfg: cfg}
@@ -349,14 +358,14 @@ func (r *Reloader[T]) runLoad(ctx context.Context) (attempt[T], error) {
 	return a, nil
 }
 
-// digestFiles hashes each of paths that can be read; one that cannot is left
+// digestFiles digests each of paths that can be read; one that cannot is left
 // out, as an absent config file is.
 func digestFiles(paths []string) map[string][sha256.Size]byte {
 	out := make(map[string][sha256.Size]byte, len(paths))
 	for _, p := range paths {
-		data, err := os.ReadFile(p)
-		if err == nil {
-			out[p] = sha256.Sum256(data)
+		sum, ok := filewatch.Digest(p)
+		if ok {
+			out[p] = sum
 		}
 	}
 	return out
@@ -912,16 +921,13 @@ func (r *Reloader[T]) catchUp(ctx context.Context) {
 	}
 }
 
-// changedSinceLoad compares every watched file with what it held at the last
+// changedSinceLoad compares every watched path with what it held at the last
 // load: changed, newly present or gone. The caller holds the slot.
 func (r *Reloader[T]) changedSinceLoad() (string, bool) {
 	for _, path := range r.paths {
 		was, loaded := r.heldAtLoad(path)
-		data, err := os.ReadFile(path)
-		switch {
-		case err != nil && loaded, err == nil && !loaded:
-			return path, true
-		case err == nil && sha256.Sum256(data) != was:
+		now, readable := filewatch.Digest(path)
+		if readable != loaded || now != was {
 			return path, true
 		}
 	}

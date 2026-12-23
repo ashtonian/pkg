@@ -91,6 +91,7 @@ Loading, at every load and reload:
 | Debug | `config sources loaded` | `sources`: every source the load read, in rank order. |
 | Warn | `config keys set under a former name; rename them` | A source used a field alias. `keys` names each former key, its current key and the source; rename them there. |
 | Debug | `environment variables under the prefix name no config key` | `names`. Probably a typo in a variable name. Under a shared `WithEnvPrefixes` prefix it may be another service's variable: claim those with `WithVariablesOf`, naming its config type and prefixes. |
+| Error | `config source panicked` | Code that reads a source panicked: `source`, `stack`. The load it was in failed with the source's error, which carries the panic's value unless a parser raised it; a reloader keeps its config. The stack's first frames beneath the panic name the client to fix or replace. |
 | Debug | `config inputs a higher-precedence source outranks` | `shadowed`: every shadowed input of a load that looks for them (`LoadSnapshot`, a reloader, a `WithShadowedInputs` handler). |
 
 The reloader's `Run`. Every reload entry carries `trigger` (see [types you will read](#types-you-will-read)), and a file change adds `path`:
@@ -124,7 +125,7 @@ The file watch. The first three mean file changes may not reload; poll and signa
 <!-- excerpt: ../examples/cookbook/service/main.go -->
 
 ```go
-func configMetrics(reloader *config.Reloader[AppConfig]) *prometheus.Registry {
+func configMetrics(reloader *reload.Reloader[AppConfig]) *prometheus.Registry {
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(
 		prometheus.NewCounterFunc(prometheus.CounterOpts{
@@ -255,7 +256,7 @@ Reload options:
 | Option | Default | Description |
 |---|---|---|
 | `reload.WithFileWatch(debounce)` | off; `0` means 500ms | Reload when a config file changes. |
-| `reload.WithWatchedFiles(paths...)` | none | More files to watch; for `reload.NewFunc`, the only ones. |
+| `reload.WithWatchedFiles(paths...)` | none | More files to watch; for `reload.NewFunc`, the only ones. A directory stands for the files directly in it. |
 | `reload.WithPollInterval(d)` | off | Reload every `d`. |
 | `reload.WithSignal(sigs...)` | off | Reload on a signal, such as `SIGHUP`. |
 | `reload.WithApplier(a)` | none | Push owned changes into the process; see [Applying changes](reloading.md#applying-changes). |

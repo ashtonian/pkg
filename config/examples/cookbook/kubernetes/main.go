@@ -1,7 +1,7 @@
 // Command kubernetes takes its settings from a ConfigMap and its credentials
 // from a Secret, both mounted as volumes, and reloads when either changes.
-// The kubelet updates a volume by swapping its ..data symlink: the file watch
-// follows it for config.yaml, and the Secret provider's own watch sees it.
+// The kubelet updates a volume by swapping its ..data symlink, which the file
+// watch follows for both.
 //
 //	volumes:
 //	  - name: config
@@ -28,6 +28,7 @@ import (
 	"github.com/knadh/koanf/providers/k8smount"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 type DBConfig struct {
@@ -60,34 +61,21 @@ func secretVolume(dir string) *k8smount.K8SMount {
 }
 
 // newReloader layers the Secret over config.yaml from the ConfigMap volume
-// and the environment, and watches config.yaml. A refused update is logged
-// through logger, in the program's own stream.
-func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMount, logger *slog.Logger) (*config.Reloader[AppConfig], error) {
-	reloader, err := config.NewReloader[AppConfig](ctx,
-		[]config.Option{
-			config.WithRequiredFile(filepath.Join(configDir, "config.yaml")),
-			config.WithEnvPrefix("APP"),
-			config.WithOverrideProvider(secrets, nil),
-			config.WithLogger(logger),
-		},
-		config.WithFileWatch(0),
+// and the environment, and watches both volumes: config.yaml as the loader's
+// file, and the Secret's directory for a rotated value or a key added later.
+// A refused update is logged through logger, in the program's own stream.
+func newReloader(ctx context.Context, boot *BootConfig, logger *slog.Logger) (*reload.Reloader[AppConfig], error) {
+	loader := config.NewLoader[AppConfig](
+		config.WithRequiredFile(filepath.Join(boot.ConfigDir, "config.yaml")),
+		config.WithEnvPrefix("APP"),
+		config.WithOverrideProvider(secretVolume(boot.SecretDir), nil),
+		config.WithLogger(logger),
+	)
+	reloader, err := reload.New(ctx, loader,
+		reload.WithFileWatch(0),
+		reload.WithWatchedFiles(boot.SecretDir),
 	)
 	return reloader, err
-}
-
-// watchSecrets reloads on any change to the Secret volume — a rotated value,
-// or a key added later — through the provider's own watch. Any koanf
-// provider with a Watch method (Consul, etcd, NATS, AppConfig) bridges the
-// same way; SourceChanged coalesces a burst into one reload.
-func watchSecrets(secrets *k8smount.K8SMount, reloader *config.Reloader[AppConfig], logger *slog.Logger) error {
-	err := secrets.Watch(func(_ any, err error) {
-		if err != nil {
-			logger.Error("secret volume watch stopped; rotations need a restart", slog.Any("error", err))
-			return
-		}
-		reloader.SourceChanged()
-	})
-	return err
 }
 
 func main() {
@@ -106,26 +94,16 @@ func run(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	secrets := secretVolume(boot.SecretDir)
-	reloader, err := newReloader(ctx, boot.ConfigDir, secrets, logger)
+	reloader, err := newReloader(ctx, boot, logger)
 	if err != nil {
 		return err
 	}
-	// Arm before reporting ready: a volume that cannot be watched fails here.
+	// Arm before reporting ready: a volume that cannot be watched fails here,
+	// and Run reloads if one changed since the first load.
 	err = reloader.Arm(ctx)
 	if err != nil {
 		return err
 	}
-	err = watchSecrets(secrets, reloader, logger)
-	if err != nil {
-		return err
-	}
-	defer func() {
-		unwatchErr := secrets.Unwatch()
-		if unwatchErr != nil {
-			logger.WarnContext(ctx, "closing the secret volume watch", slog.Any("error", unwatchErr))
-		}
-	}()
 	done := make(chan error, 1)
 	go func() { done <- reloader.Run(ctx) }()
 	logger.InfoContext(ctx, "running", slog.String("db_host", reloader.Config().DB.Host))
