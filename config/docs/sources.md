@@ -34,8 +34,8 @@ A key that two sources set takes the higher one's value, so the lower one's inpu
 
 | Where | What it lists |
 |---|---|
-| `Snapshot.Shadowed`, from `LoadSnapshot` and every `NewReloader` load | Every shadowed input of the load: the key, the `Source` that set it and the source kept instead (`By`). |
-| `ReloadResult.Shadowed`, and one warning in the log per entry | The inputs that changed since the previous generation — set, edited or removed — while a higher source holds their key: edits a reload read and could not apply. |
+| `Snapshot.Shadowed`, from `LoadSnapshot` and every `reload.New` load | Every shadowed input of the load: the key, the `Source` that set it and the source kept instead (`By`). |
+| `reload.Result.Shadowed`, and one warning in the log per entry | The inputs that changed since the previous generation — set, edited or removed — while a higher source holds their key: edits a reload read and could not apply. |
 | `WithShadowedInputs(fn)` | Called with every shadowed input at each load and reload that has any; a nil return accepts them, an error fails the load with `ErrValidation`. Return the `*ShadowedInputsError` it gets to require one source per key. |
 
 ```txt
@@ -44,7 +44,7 @@ log_level (file /etc/app/config.yaml, kept by environment APP_LOG_LEVEL)
 
 Overriding a file from the environment or a flag is a legitimate pattern, so shadowed inputs never fail a load without a handler; a load that looks for them logs them at debug level. Two layerings are designed overrides and are never listed: defaults (`default` tags, `SetDefaults`, `WithDefaults`) beneath any source, and the precedence inside the environment layer — a narrower `WithEnvPrefixes` prefix over a broader one, a prefixed name over an `env` tag's — which is one source. Entries name keys and sources, never values; inside a sensitive map, list or interface the key stops at the container and an environment variable is named by its prefix alone. Input no field reads is reported by [`WithUnknownKeys`](schema.md) instead.
 
-**A key meant to change while the process runs must be set only by sources that change.** A reloader reads every source again, but the process environment and typed CLI flags (kongprovider copies them when the reloader is built) stay what they were at startup, and both outrank files. A variable left behind after a setting moved into a file, or a flag on the command line, pins its key for the life of the process: the file's edit is read and ignored. `ReloadResult.Shadowed` and the warning name the key, the file and the variable or flag that kept it. A plain `Load` looks for shadowed inputs only for a `WithShadowedInputs` handler; `NewReloaderFunc` has no view of its loader's sources and reports none.
+**A key meant to change while the process runs must be set only by sources that change.** A reloader reads every source again, but the process environment and typed CLI flags (kongprovider copies them when the reloader is built) stay what they were at startup, and both outrank files. A variable left behind after a setting moved into a file, or a flag on the command line, pins its key for the life of the process: the file's edit is read and ignored. `reload.Result.Shadowed` and the warning name the key, the file and the variable or flag that kept it. A plain `Load` looks for shadowed inputs only for a `WithShadowedInputs` handler; `reload.NewFunc` has no view of its loader's sources and reports none.
 
 ## Any koanf provider
 

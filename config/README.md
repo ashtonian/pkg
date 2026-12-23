@@ -165,12 +165,12 @@ Diagnostic output withholds secret fields. See [secrets](docs/secrets.md).
 A reloader publishes a new config only after the whole pipeline passes, on a file change (Kubernetes volume swaps included), a poll, a signal or a call. An applier pushes the keys it owns into the running process:
 
 ```go
-config.WithApplier(config.Applier[AppConfig]{
+reload.WithApplier(reload.Applier[AppConfig]{
 	Name:     "logging",
 	Prefixes: []string{"log.level"},
-	Apply: func(_ context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
+	Apply: func(_ context.Context, ev reload.ApplyEvent[AppConfig]) (reload.ApplyResult, error) {
 		err := logLevel.UnmarshalText([]byte(ev.Desired.Log.Level))
-		return config.ApplyResult{}, err
+		return reload.ApplyResult{}, err
 	},
 }),
 ```
@@ -237,13 +237,15 @@ fields, err := config.FieldsChecked[Settings]()
 | Job | Entry points |
 |---|---|
 | Load | `Load`, `LoadSnapshot` (with provenance), `Decode` (a map in hand), `NewLoader` (the same options again, compared with the load before) |
-| Reload and apply | `NewReloader`, `NewReloaderFunc`, `Applier`; a `Reloader`'s `Config`, `Snapshot`, `Reload`, `Arm`, `Run`, `SourceChanged`, `Stop` |
+| Reload and apply | `reload.New`, `reload.NewFunc`, `reload.Applier`; a `reload.Reloader`'s `Config`, `Snapshot`, `Reload`, `Arm`, `Run`, `SourceChanged`, `Stop` |
 | Print and generate | `PrintRedacted`, `PrintUsage`, `PrintEnv`, `PrintTemplate`, `PrintExplain`, `JSONSchema`, `Diff`, `RedactText` |
 | Keys and stored settings | `CheckKey`, `DecodeKey`, `DecodeEdits`, `CanonicalKey`, `ParseKey`, `KeyOf`, `NewMapProvider` |
 | Describe fields | `FieldsChecked`, `FieldFor`, `MatchFields`, `Usage`, `Tree`, `TreeFunc`, `RedactedMapChecked` |
 | Errors | One category sentinel per error (`ErrValidation`, `ErrSource`, …); `Diagnose` turns an error into a `Problem` for a status endpoint |
 
 [`config/inspect`](inspect/doc.go) has everything that prints or documents a config under the same names: use it in new code, since a later release removes those names from `config`. `inspect.PrintExplain` takes a config and its provenance rather than a snapshot.
+
+[`config/reload`](reload/doc.go) is the reloader's package: use it in new code, since a later release removes the same API from `config`. There the names are `NewReloader`, which takes load options where `reload.New` takes a `Loader`, `NewReloaderFunc`, `ReloadOption`, `ReloadStats`, `ReloadResult`, `ReloadEvent`, `WithOnReloadSuccess`, `WithOnReloadError`, `WithSignalReload`, `WithReloadLogger`, `WithReloadTags`, `WithReloadTagChecks`, `ErrReload`, `ErrReloadInProgress`, `ErrReloaderStopped` and `ErrReloaderRunning`; the rest are spelled alike.
 
 Interfaces a config type or provider implements — `Validatable`, `Defaulter`, `ForeignTagDeclarer`, `ContextProvider`, `OriginProvider` — and the values a caller reads back are in [types you will read](docs/reference.md#types-you-will-read).
 
@@ -258,8 +260,8 @@ Interfaces a config type or provider implements — `Validatable`, `Defaulter`, 
 | Unknown keys | Strict by default; `WithUnknownKeys`, `WithAllowUnknownKeys`; claim a sibling's keys in a shared file with `WithKeysOf` | [Unknown keys](docs/schema.md#decoding-and-unknown-keys) |
 | Secrets and hooks | `WithSecretPopulator`, `SecretsFrom`, `WithPostLoad`, `WithDecodeHook` | [Secrets](docs/secrets.md) |
 | Validation | `validate` tags and `Validate()`; `WithValidator`, `WithSkipValidation` | [Validation](docs/schema.md#validation) |
-| Reload triggers | `WithFileWatch` (500ms debounce at 0), `WithWatchedFiles`, `WithPollInterval`, `WithSignalReload` | [Hot reload](docs/reloading.md) |
-| Applying changes | `WithApplier`, `WithReloadTags`, `WithReloadTagChecks`, `WithOnReloadSuccess`, `WithOnReloadError` | [Applying changes](docs/reloading.md#applying-changes) |
+| Reload triggers | `reload.WithFileWatch` (500ms debounce at 0), `reload.WithWatchedFiles`, `reload.WithPollInterval`, `reload.WithSignal` | [Hot reload](docs/reloading.md) |
+| Applying changes | `reload.WithApplier`, `reload.WithTags`, `reload.WithTagChecks`, `reload.WithOnSuccess`, `reload.WithOnError` | [Applying changes](docs/reloading.md#applying-changes) |
 | Logging | `WithLogger` (default `slog.Default()`) | [Observability](docs/reference.md#observability) |
 
 Every option with its default is in the [options reference](docs/reference.md#options). A load, every generator and checked redaction refuse a tag key that misspells one of config's (`defualt`, `envRef`); a type lists another library's keys with a `ForeignTagKeys` method.
@@ -282,7 +284,7 @@ snapshot; failed appliers leave the desired config published and report what
 still needs applying. `Snapshot.UnknownKeys` records only the input accepted
 by that published generation, and `Snapshot.Shadowed` every input a
 higher-precedence source outranks; a reload that reads an edit such a source
-keeps from taking effect lists it in `ReloadResult.Shadowed` and logs a
+keeps from taking effect lists it in `reload.Result.Shadowed` and logs a
 warning (see [shadowed inputs](docs/sources.md#shadowed-inputs)). Use
 `Stop(ctx)` with a shutdown deadline.
 
@@ -325,6 +327,7 @@ metrics-library dependency.
 | `provider.go`, `provider_func.go`, `entries.go` | The `Provider`, `Parser` and `ContextProvider` interfaces, and function-backed sources: `NewMapProvider`'s dotted or nested maps, and `WithBaseEntries`/`WithOverrideEntries` entries in the key grammar |
 | `schema.go`, `members.go`, `view.go`, `fields.go`, `key.go`, `tag_keys.go`, `keycodec.go` | Canonical metadata, discovery, key grammar and tag-key spelling, and each map key type's text: how an entry is named, read back as a load reads a file's key, and spelled one way; a struct's members — its fields, then the keys its `,remain` field collects — which every walk steps through |
 | `env_refs.go`, `env.go` | Environment references and variable matching |
+| `reload/` | The reloader as a package of its own, calling `config`'s |
 | `reloader.go`, `reload_options.go`, `reload_tags.go`, `applier.go`, `snapshot.go` | Publication, reload triggers and policy, applied-state accounting |
 | `watch.go`, `clock.go` | The file watch and the clock its debounce, recheck and poll timers run on |
 | `render.go`, `print.go`, `usage.go`, `jsonschema.go`, `constraints.go`, `redact.go` | Trees, diagnostic output and documentation metadata |

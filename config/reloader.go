@@ -111,6 +111,18 @@ const (
 // the ApplyInitial appliers that had already applied it.
 func NewReloader[T any](ctx context.Context, loadOpts []Option, opts ...ReloadOption) (*Reloader[T], error) {
 	loader := NewLoader[T](loadOpts...)
+	r, err := NewLoaderReloader(ctx, loader, opts...)
+	return r, err
+}
+
+var errNilLoader = fmt.Errorf("%w: the Loader is nil", ErrOption)
+
+// NewLoaderReloader is [NewReloader] for a [Loader] the caller has built. It is
+// what the reload package's New calls; use that.
+func NewLoaderReloader[T any](ctx context.Context, loader *Loader[T], opts ...ReloadOption) (*Reloader[T], error) {
+	if loader == nil {
+		return nil, errNilLoader
+	}
 	ro := buildReloadOptions(opts)
 	if ro.provenance {
 		loader = loader.withProvenance()
