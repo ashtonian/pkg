@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 )
 
 // fakeVault serves one KV v2 secret as Vault's read endpoint does, to the
@@ -116,7 +117,7 @@ func TestVaultSecret_ReadsTheAgentsTokenOnEveryLoad(t *testing.T) {
 func TestREADMENamesEveryBootVariable(t *testing.T) {
 	readme, err := os.ReadFile("../README.md")
 	require.NoError(t, err)
-	usage, err := config.Usage[BootConfig]("BOOT")
+	usage, err := inspect.Usage[BootConfig]("BOOT")
 	require.NoError(t, err)
 	require.NotEmpty(t, usage)
 	for _, u := range usage {

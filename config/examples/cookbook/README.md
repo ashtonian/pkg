@@ -61,16 +61,14 @@ func vaultSecret(boot *BootConfig) (config.ContextProvider, error) {
 // newReloader layers the secret over config.yaml and the environment, and
 // reads it again every poll. A refused reload is logged through logger, in
 // the program's own stream.
-func newReloader(ctx context.Context, secret config.ContextProvider, poll time.Duration, logger *slog.Logger) (*config.Reloader[AppConfig], error) {
-	reloader, err := config.NewReloader[AppConfig](ctx,
-		[]config.Option{
-			config.WithFile("config.yaml"),
-			config.WithEnvPrefix("APP"),
-			config.WithOverrideProvider(secret, nil),
-			config.WithLogger(logger),
-		},
-		config.WithPollInterval(poll),
+func newReloader(ctx context.Context, secret config.ContextProvider, poll time.Duration, logger *slog.Logger) (*reload.Reloader[AppConfig], error) {
+	loader := config.NewLoader[AppConfig](
+		config.WithFile("config.yaml"),
+		config.WithEnvPrefix("APP"),
+		config.WithOverrideProvider(secret, nil),
+		config.WithLogger(logger),
 	)
+	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(poll))
 	return reloader, err
 }
 ```
@@ -142,16 +140,14 @@ func fetchSecret(sm secretValues, prefix string) func(ctx context.Context, ref s
 // newReloader resolves the secret tags over config.yaml and the environment,
 // and fetches them again every rotation check. A fetch that fails is logged
 // through logger, in the program's own stream, and keeps the previous config.
-func newReloader(ctx context.Context, sm secretValues, boot *BootConfig, logger *slog.Logger) (*config.Reloader[AppConfig], error) {
-	reloader, err := config.NewReloader[AppConfig](ctx,
-		[]config.Option{
-			config.WithFile("config.yaml"),
-			config.WithEnvPrefix("APP"),
-			config.WithSecretPopulator(config.SecretsFrom(fetchSecret(sm, boot.SecretPrefix))),
-			config.WithLogger(logger),
-		},
-		config.WithPollInterval(boot.RotationCheck),
+func newReloader(ctx context.Context, sm secretValues, boot *BootConfig, logger *slog.Logger) (*reload.Reloader[AppConfig], error) {
+	loader := config.NewLoader[AppConfig](
+		config.WithFile("config.yaml"),
+		config.WithEnvPrefix("APP"),
+		config.WithSecretPopulator(config.SecretsFrom(fetchSecret(sm, boot.SecretPrefix))),
+		config.WithLogger(logger),
 	)
+	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(boot.RotationCheck))
 	return reloader, err
 }
 ```
@@ -217,20 +213,18 @@ func settings(db *sql.DB, timeout time.Duration) (config.ContextProvider, error)
 // reads it again every poll interval. Code that writes the table calls
 // SourceChanged to apply its change without waiting for the poll. A refused
 // reload is logged through logger, in the program's own stream.
-func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog.Logger) (*config.Reloader[AppConfig], error) {
+func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog.Logger) (*reload.Reloader[AppConfig], error) {
 	table, err := settings(db, boot.QueryTimeout)
 	if err != nil {
 		return nil, err
 	}
-	reloader, err := config.NewReloader[AppConfig](ctx,
-		[]config.Option{
-			config.WithFile("config.yaml"),
-			config.WithEnvPrefix("APP"),
-			config.WithOverrideProvider(table, nil),
-			config.WithLogger(logger),
-		},
-		config.WithPollInterval(boot.PollInterval),
+	loader := config.NewLoader[AppConfig](
+		config.WithFile("config.yaml"),
+		config.WithEnvPrefix("APP"),
+		config.WithOverrideProvider(table, nil),
+		config.WithLogger(logger),
 	)
+	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(boot.PollInterval))
 	return reloader, err
 }
 ```
@@ -289,16 +283,14 @@ func secretVolume(dir string) *k8smount.K8SMount {
 // newReloader layers the Secret over config.yaml from the ConfigMap volume
 // and the environment, and watches config.yaml. A refused update is logged
 // through logger, in the program's own stream.
-func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMount, logger *slog.Logger) (*config.Reloader[AppConfig], error) {
-	reloader, err := config.NewReloader[AppConfig](ctx,
-		[]config.Option{
-			config.WithRequiredFile(filepath.Join(configDir, "config.yaml")),
-			config.WithEnvPrefix("APP"),
-			config.WithOverrideProvider(secrets, nil),
-			config.WithLogger(logger),
-		},
-		config.WithFileWatch(0),
+func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMount, logger *slog.Logger) (*reload.Reloader[AppConfig], error) {
+	loader := config.NewLoader[AppConfig](
+		config.WithRequiredFile(filepath.Join(configDir, "config.yaml")),
+		config.WithEnvPrefix("APP"),
+		config.WithOverrideProvider(secrets, nil),
+		config.WithLogger(logger),
 	)
+	reloader, err := reload.New(ctx, loader, reload.WithFileWatch(0))
 	return reloader, err
 }
 
@@ -306,7 +298,7 @@ func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMou
 // or a key added later — through the provider's own watch. Any koanf
 // provider with a Watch method (Consul, etcd, NATS, AppConfig) bridges the
 // same way; SourceChanged coalesces a burst into one reload.
-func watchSecrets(secrets *k8smount.K8SMount, reloader *config.Reloader[AppConfig], logger *slog.Logger) error {
+func watchSecrets(secrets *k8smount.K8SMount, reloader *reload.Reloader[AppConfig], logger *slog.Logger) error {
 	err := secrets.Watch(func(_ any, err error) {
 		if err != nil {
 			logger.Error("secret volume watch stopped; rotations need a restart", slog.Any("error", err))
@@ -421,22 +413,22 @@ func loading(ctx context.Context, cli *CLI, logger *slog.Logger, level *slog.Lev
 	}
 	options := []kong.Option{
 		kongprovider.LoadReloader(ctx, &cli.Serve.AppConfig, []string{"APP"}, sources,
-			config.WithFileWatch(0),
-			config.WithSignalReload(syscall.SIGHUP),
-			config.WithApplier(config.Applier[AppConfig]{
+			reload.WithFileWatch(0),
+			reload.WithSignal(syscall.SIGHUP),
+			reload.WithApplier(reload.Applier[AppConfig]{
 				Name:         "log",
 				Prefixes:     []string{levelKey},
 				ApplyInitial: true,
-				Apply: func(_ context.Context, ev config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
+				Apply: func(_ context.Context, ev reload.ApplyEvent[AppConfig]) (reload.ApplyResult, error) {
 					err := level.UnmarshalText([]byte(ev.Desired.Log.Level))
-					return config.ApplyResult{}, err
+					return reload.ApplyResult{}, err
 				},
 			}),
-			config.WithApplier(config.Applier[AppConfig]{
+			reload.WithApplier(reload.Applier[AppConfig]{
 				Name:     "handlers",
 				Prefixes: []string{greetingKey, tokenKey},
-				Apply: func(context.Context, config.ApplyEvent[AppConfig]) (config.ApplyResult, error) {
-					return config.ApplyResult{}, nil // read from Config on every request
+				Apply: func(context.Context, reload.ApplyEvent[AppConfig]) (reload.ApplyResult, error) {
+					return reload.ApplyResult{}, nil // read from Config on every request
 				},
 			}),
 		),
@@ -458,7 +450,7 @@ type ServeCmd struct {
 }
 
 // Run serves until ctx ends, reloading the config as its sources change.
-func (c *ServeCmd) Run(ctx context.Context, reloader *config.Reloader[AppConfig], logger *slog.Logger) error {
+func (c *ServeCmd) Run(ctx context.Context, reloader *reload.Reloader[AppConfig], logger *slog.Logger) error {
 	err := reloader.Arm(ctx)
 	if err != nil {
 		return err

@@ -16,7 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 )
 
 // writeVolume updates dir as the kubelet updates a ConfigMap or Secret
@@ -112,7 +112,7 @@ func TestNewReloader_FollowsVolumeUpdates(t *testing.T) {
 func TestREADMENamesEveryBootVariable(t *testing.T) {
 	readme, err := os.ReadFile("../README.md")
 	require.NoError(t, err)
-	usage, err := config.Usage[BootConfig]("BOOT")
+	usage, err := inspect.Usage[BootConfig]("BOOT")
 	require.NoError(t, err)
 	require.NotEmpty(t, usage)
 	for _, u := range usage {

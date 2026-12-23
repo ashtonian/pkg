@@ -17,6 +17,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 // parse parses args with the service's own Kong options.
@@ -39,9 +41,9 @@ func TestService(t *testing.T) {
 
 	cli, kctx, level, err := parse(t, "--config", file, "--log-level", "debug")
 	require.NoError(t, err)
-	bound, err := kctx.Call(func(r *config.Reloader[AppConfig]) *config.Reloader[AppConfig] { return r })
+	bound, err := kctx.Call(func(r *reload.Reloader[AppConfig]) *reload.Reloader[AppConfig] { return r })
 	require.NoError(t, err)
-	r := bound[0].(*config.Reloader[AppConfig])
+	r := bound[0].(*reload.Reloader[AppConfig])
 	t.Cleanup(func() { _ = r.Stop(t.Context()) })
 	assert.Equal(t, slog.LevelDebug, level.Level(), "the flag beats the file, applied before serving")
 	assert.Equal(t, "t0ken", cli.Serve.AdminToken, "the command holds the loaded config, fields with no flag included")
@@ -131,7 +133,7 @@ func TestServiceCommandsWithoutConfig(t *testing.T) {
 // independent validator reads it, that accepts a good file and refuses an
 // unknown key and a value outside a oneof.
 func TestServiceSchema(t *testing.T) {
-	raw, err := config.JSONSchema[AppConfig]()
+	raw, err := inspect.JSONSchema[AppConfig]()
 	require.NoError(t, err)
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
 	require.NoError(t, err)

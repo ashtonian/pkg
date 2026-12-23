@@ -13,6 +13,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 )
 
 func TestSettingsTable(t *testing.T) {
@@ -55,7 +56,7 @@ func TestSettingsTable(t *testing.T) {
 func TestREADMENamesEveryBootVariable(t *testing.T) {
 	readme, err := os.ReadFile("../README.md")
 	require.NoError(t, err)
-	usage, err := config.Usage[BootConfig]("BOOT")
+	usage, err := inspect.Usage[BootConfig]("BOOT")
 	require.NoError(t, err)
 	require.NotEmpty(t, usage)
 	for _, u := range usage {

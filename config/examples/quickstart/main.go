@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 )
 
 type DBConfig struct {
@@ -29,7 +30,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err) // names the failing key, never a secret's value
 	}
-	err = config.PrintRedacted(cfg, config.WithWriter(os.Stderr))
+	err = inspect.PrintRedacted(cfg, inspect.WithWriter(os.Stderr))
 	if err != nil {
 		log.Fatal(err)
 	}

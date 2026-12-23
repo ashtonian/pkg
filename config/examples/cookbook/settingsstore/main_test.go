@@ -24,6 +24,7 @@ import (
 
 	"github.com/ashtonian/pkg/config"
 	"github.com/ashtonian/pkg/config/examples/cookbook/internal/pgtest"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 // backend is a database the recipe runs on. Each test that reaches the
@@ -164,7 +165,8 @@ func refusal(t *testing.T, err error) *RefusedError {
 func TestSettings_WriteIsCheckedByTheLoad(t *testing.T) {
 	onEveryBackend(t, func(t *testing.T, b backend) {
 		s, db := newReplica(t, b, 100)
-		r, err := config.NewReloader[AppConfig](t.Context(), s.Options(), config.WithPollInterval(time.Hour))
+		loader := config.NewLoader[AppConfig](s.Options()...)
+		r, err := reload.New(t.Context(), loader, reload.WithPollInterval(time.Hour))
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = r.Stop(t.Context()) })
 		apply := func(edits map[string]any) {

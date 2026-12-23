@@ -28,6 +28,7 @@ import (
 	"github.com/knadh/koanf/providers/k8smount"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 type DBConfig struct {
@@ -62,16 +63,14 @@ func secretVolume(dir string) *k8smount.K8SMount {
 // newReloader layers the Secret over config.yaml from the ConfigMap volume
 // and the environment, and watches config.yaml. A refused update is logged
 // through logger, in the program's own stream.
-func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMount, logger *slog.Logger) (*config.Reloader[AppConfig], error) {
-	reloader, err := config.NewReloader[AppConfig](ctx,
-		[]config.Option{
-			config.WithRequiredFile(filepath.Join(configDir, "config.yaml")),
-			config.WithEnvPrefix("APP"),
-			config.WithOverrideProvider(secrets, nil),
-			config.WithLogger(logger),
-		},
-		config.WithFileWatch(0),
+func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMount, logger *slog.Logger) (*reload.Reloader[AppConfig], error) {
+	loader := config.NewLoader[AppConfig](
+		config.WithRequiredFile(filepath.Join(configDir, "config.yaml")),
+		config.WithEnvPrefix("APP"),
+		config.WithOverrideProvider(secrets, nil),
+		config.WithLogger(logger),
 	)
+	reloader, err := reload.New(ctx, loader, reload.WithFileWatch(0))
 	return reloader, err
 }
 
@@ -79,7 +78,7 @@ func newReloader(ctx context.Context, configDir string, secrets *k8smount.K8SMou
 // or a key added later — through the provider's own watch. Any koanf
 // provider with a Watch method (Consul, etcd, NATS, AppConfig) bridges the
 // same way; SourceChanged coalesces a burst into one reload.
-func watchSecrets(secrets *k8smount.K8SMount, reloader *config.Reloader[AppConfig], logger *slog.Logger) error {
+func watchSecrets(secrets *k8smount.K8SMount, reloader *reload.Reloader[AppConfig], logger *slog.Logger) error {
 	err := secrets.Watch(func(_ any, err error) {
 		if err != nil {
 			logger.Error("secret volume watch stopped; rotations need a restart", slog.Any("error", err))

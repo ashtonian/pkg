@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 )
 
 // fakeStore answers GetSecretValue from a map, by secret name.
@@ -50,7 +51,7 @@ func TestSecretsFromSecretsManager(t *testing.T) {
 	assert.Equal(t, []string{"test/app/db", "test/app/webhook-key"}, store.calls, "one fetch per secret, both fields included")
 
 	var out bytes.Buffer
-	require.NoError(t, config.PrintRedacted(cfg, config.WithWriter(&out)))
+	require.NoError(t, inspect.PrintRedacted(cfg, inspect.WithWriter(&out)))
 	assert.NotContains(t, out.String(), "SECRET_ONE", "a secret-tagged field is redacted")
 
 	store.secrets["test/app/db"] = `{"username":"app","password":"SECRET_TWO"}`
@@ -71,7 +72,7 @@ func TestSecretsFromSecretsManager(t *testing.T) {
 func TestREADMENamesEveryBootVariable(t *testing.T) {
 	readme, err := os.ReadFile("../README.md")
 	require.NoError(t, err)
-	usage, err := config.Usage[BootConfig]("BOOT")
+	usage, err := inspect.Usage[BootConfig]("BOOT")
 	require.NoError(t, err)
 	require.NotEmpty(t, usage)
 	for _, u := range usage {

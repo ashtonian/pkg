@@ -41,6 +41,8 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // the "pgx" database/sql driver
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 // Schema creates the tables, as `settingsstore migrate` applies it:
@@ -1245,7 +1247,8 @@ func serve(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog.Logge
 	settings := NewSettings(db, appSources(boot.ConfigFile, logger), boot.QueryTimeout,
 		TableLimits{Rows: boot.MaxRows, Bytes: boot.MaxTableBytes},
 		WriteLimits{Keys: boot.MaxWriteKeys, KeyBytes: boot.MaxKeyBytes}, logger)
-	reloader, err := config.NewReloader[AppConfig](ctx, settings.Options(), config.WithPollInterval(boot.PollInterval))
+	loader := config.NewLoader[AppConfig](settings.Options()...)
+	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(boot.PollInterval))
 	if err != nil {
 		return err
 	}
@@ -1314,7 +1317,7 @@ func requireToken(token string, next http.Handler) http.Handler {
 // level drops it: the build, the command, the level and the boot config,
 // each sensitive value shown only as set or unset.
 func logStarting(ctx context.Context, logger *slog.Logger, level *slog.LevelVar, command string, boot *BootConfig) error {
-	shown, err := config.TreeFunc(boot, setOrUnset)
+	shown, err := inspect.TreeFunc(boot, setOrUnset)
 	if err != nil {
 		return err
 	}

@@ -20,6 +20,7 @@ import (
 	"github.com/knadh/koanf/providers/vault/v2"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 type DBConfig struct {
@@ -79,16 +80,14 @@ func vaultSecret(boot *BootConfig) (config.ContextProvider, error) {
 // newReloader layers the secret over config.yaml and the environment, and
 // reads it again every poll. A refused reload is logged through logger, in
 // the program's own stream.
-func newReloader(ctx context.Context, secret config.ContextProvider, poll time.Duration, logger *slog.Logger) (*config.Reloader[AppConfig], error) {
-	reloader, err := config.NewReloader[AppConfig](ctx,
-		[]config.Option{
-			config.WithFile("config.yaml"),
-			config.WithEnvPrefix("APP"),
-			config.WithOverrideProvider(secret, nil),
-			config.WithLogger(logger),
-		},
-		config.WithPollInterval(poll),
+func newReloader(ctx context.Context, secret config.ContextProvider, poll time.Duration, logger *slog.Logger) (*reload.Reloader[AppConfig], error) {
+	loader := config.NewLoader[AppConfig](
+		config.WithFile("config.yaml"),
+		config.WithEnvPrefix("APP"),
+		config.WithOverrideProvider(secret, nil),
+		config.WithLogger(logger),
 	)
+	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(poll))
 	return reloader, err
 }
 

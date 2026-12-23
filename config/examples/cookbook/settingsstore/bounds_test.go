@@ -19,6 +19,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/inspect"
 )
 
 // A write's work while it holds the lock row grows with the table and the
@@ -312,7 +313,7 @@ func TestShownKey(t *testing.T) {
 func TestREADMEConfigTableNamesEveryVariable(t *testing.T) {
 	readme, err := os.ReadFile("../README.md")
 	require.NoError(t, err)
-	usage, err := config.Usage[BootConfig]("SETTINGS")
+	usage, err := inspect.Usage[BootConfig]("SETTINGS")
 	require.NoError(t, err)
 	for _, u := range usage {
 		assert.Contains(t, string(readme), "`"+u.Env+"`", "the README's table names no %s", u.Env)

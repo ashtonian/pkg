@@ -20,6 +20,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // the "pgx" database/sql driver
 
 	"github.com/ashtonian/pkg/config"
+	"github.com/ashtonian/pkg/config/reload"
 )
 
 // BootConfig is what the process needs before it can read the table, from
@@ -74,20 +75,18 @@ func settings(db *sql.DB, timeout time.Duration) (config.ContextProvider, error)
 // reads it again every poll interval. Code that writes the table calls
 // SourceChanged to apply its change without waiting for the poll. A refused
 // reload is logged through logger, in the program's own stream.
-func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog.Logger) (*config.Reloader[AppConfig], error) {
+func newReloader(ctx context.Context, db *sql.DB, boot *BootConfig, logger *slog.Logger) (*reload.Reloader[AppConfig], error) {
 	table, err := settings(db, boot.QueryTimeout)
 	if err != nil {
 		return nil, err
 	}
-	reloader, err := config.NewReloader[AppConfig](ctx,
-		[]config.Option{
-			config.WithFile("config.yaml"),
-			config.WithEnvPrefix("APP"),
-			config.WithOverrideProvider(table, nil),
-			config.WithLogger(logger),
-		},
-		config.WithPollInterval(boot.PollInterval),
+	loader := config.NewLoader[AppConfig](
+		config.WithFile("config.yaml"),
+		config.WithEnvPrefix("APP"),
+		config.WithOverrideProvider(table, nil),
+		config.WithLogger(logger),
 	)
+	reloader, err := reload.New(ctx, loader, reload.WithPollInterval(boot.PollInterval))
 	return reloader, err
 }
 
