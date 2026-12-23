@@ -79,6 +79,19 @@ func TestRedactedMap_URLsAndLocationsAreTheirText(t *testing.T) {
 	}, RedactedMap(cfg))
 }
 
+// A zero URL has no text, and no variable sets one.
+func TestPrintEnv_AZeroURLIsNotExported(t *testing.T) {
+	var buf bytes.Buffer
+	err := PrintEnv(remotes{Mirrors: []url.URL{}, Zone: time.UTC}, "APP", WithWriter(&buf))
+	require.NoError(t, err)
+	assert.Equal(t, `# api is null; no variable sets that
+# base is empty; no variable sets that
+# mirrors is empty; no variable sets that
+# named is null; no variable sets that
+export APP_ZONE='UTC'
+`, buf.String())
+}
+
 // Text of several lines that holds a credential stays out of PrintEnv whole:
 // a shell reading the comment would run its second line.
 func TestPrintEnv_NeverSplitsACommentedValue(t *testing.T) {

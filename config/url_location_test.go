@@ -68,7 +68,8 @@ office: Europe/Oslo
 	}
 }
 
-// Text that is empty is no value: it takes back what a lower source set.
+// Text that is empty is no value: it takes back what a lower source set,
+// except from a variable.
 func TestLoad_EmptyTextIsNoURLOrLocation(t *testing.T) {
 	cfg, err := Load[remotes](t.Context(),
 		WithDefaults(map[string]any{"api": "https://api.example.com", "office": "Europe/Oslo"}),
@@ -78,6 +79,12 @@ func TestLoad_EmptyTextIsNoURLOrLocation(t *testing.T) {
 	assert.Equal(t, url.URL{}, cfg.Base)
 	assert.Nil(t, cfg.Zone)
 	assert.Equal(t, time.Location{}, cfg.Office)
+
+	environ := configtest.NewEnvironment("APP_BASE=", "APP_ZONE=")
+	cfg, err = Load[remotes](t.Context(), WithEnvPrefix("APP"), WithEnviron(environ.Environ))
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.com/base", cfg.Base.String(), "an empty variable is not set")
+	assert.Equal(t, "Europe/Paris", cfg.Zone.String())
 }
 
 type defaultedRemotes remotes

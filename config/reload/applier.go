@@ -48,7 +48,7 @@ type Applier[T any] struct {
 	// compares whole (vault[*]), or a pattern (features[*].gate). Each is
 	// spelled as CanonicalKey spells a key, so it names what Diff names:
 	// main.port is primary.port when main is primary's former name, and
-	// by_port["010"] is by_port["8"]; a map entry whose key does not read
+	// by_port["010"] is by_port["10"]; a map entry whose key does not read
 	// back as it decodes fails construction with [config.ErrKey]. It owns every key
 	// at or beneath them unless another applier's prefix is more specific:
 	// longer, or as long with more literal map keys and indexes.

@@ -227,14 +227,24 @@ type EnvVariable struct {
 	Prefix string
 }
 
+// EnvInput is what an environment sets.
+type EnvInput struct {
+	Values map[string]any         // by flat key
+	From   map[string]EnvVariable // the variable behind each of Values
+	// Unmatched names the variables under a prefix that fit no key under any.
+	Unmatched []string
+	// Empty names the variables, under a prefix or in an env tag, whose
+	// value is empty: they set nothing, and are in none of the above.
+	Empty []string
+}
+
 // Read maps the "NAME=value" entries of environ under the prefixes, and
-// those an env tag names, to their keys, and names the variable behind each
-// flat key: where several set one key, the one of the lowest rank — under
-// the most specific prefix, else the one its tag lists first. unmatched
-// names the variables under a prefix that fit no key under any.
-func (s Env) Read(environ []string) (values map[string]any, from map[string]EnvVariable, unmatched []string, err error) {
-	values = make(map[string]any)
-	from = make(map[string]EnvVariable)
+// those an env tag names, to their keys: where several set one key, the one
+// of the lowest rank — under the most specific prefix, else the one its tag
+// lists first. An empty variable is not set, whatever reads it: it neither
+// sets a key nor hides, clashes with or misspells another.
+func (s Env) Read(environ []string) (EnvInput, error) {
+	in := EnvInput{Values: make(map[string]any), From: make(map[string]EnvVariable)}
 	ranks := make(map[string]int)
 	var ambiguous []string
 	for _, kv := range environ {
@@ -242,18 +252,22 @@ func (s Env) Read(environ []string) (values map[string]any, from map[string]EnvV
 		if !ok || !s.underPrefix(name) && len(s.named[name]) == 0 {
 			continue
 		}
+		if value == "" {
+			in.Empty = append(in.Empty, name)
+			continue
+		}
 		readings := s.Readings(name)
 		switch len(readings) {
 		case 0:
-			unmatched = append(unmatched, name)
+			in.Unmatched = append(in.Unmatched, name)
 		case 1:
 			r := readings[0]
 			rank, set := ranks[r.flat]
 			if set && rank <= r.rank {
 				continue
 			}
-			values[r.flat], ranks[r.flat] = value, r.rank
-			from[r.flat] = EnvVariable{Name: name, Prefix: s.prefix(r.rank)}
+			in.Values[r.flat], ranks[r.flat] = value, r.rank
+			in.From[r.flat] = EnvVariable{Name: name, Prefix: s.prefix(r.rank)}
 		default:
 			keys := make([]string, len(readings))
 			for i, r := range readings {
@@ -263,25 +277,25 @@ func (s Env) Read(environ []string) (values map[string]any, from map[string]EnvV
 		}
 	}
 	if len(ambiguous) > 0 {
-		err = fmt.Errorf("ambiguous environment variables: %s; rename a map key or field so only one reading fits",
+		err := fmt.Errorf("ambiguous environment variables: %s; rename a map key or field so only one reading fits",
 			strings.Join(ambiguous, "; "))
-		return nil, nil, nil, err
+		return EnvInput{}, err
 	}
 	// A whole map or format:"json" section and a key beneath it cannot both
 	// be set, whichever prefixes set them: no merge of the two is the one an
 	// operator obviously meant.
-	for _, key := range slices.Sorted(maps.Keys(values)) {
+	for _, key := range slices.Sorted(maps.Keys(in.Values)) {
 		segs := strings.Split(key, ".")
 		for i := 1; i < len(segs); i++ {
 			parent := strings.Join(segs[:i], ".")
-			_, ok := values[parent]
+			_, ok := in.Values[parent]
 			if ok {
-				err = fmt.Errorf("environment variables %s and %s set both a value and keys beneath it", from[parent].Name, from[key].Name)
-				return nil, nil, nil, err
+				err := fmt.Errorf("environment variables %s and %s set both a value and keys beneath it", in.From[parent].Name, in.From[key].Name)
+				return EnvInput{}, err
 			}
 		}
 	}
-	return values, from, unmatched, nil
+	return in, nil
 }
 
 // EnvNames are the variables that address one position of a config schema

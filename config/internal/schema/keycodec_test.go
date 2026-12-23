@@ -2,7 +2,7 @@ package schema
 
 import (
 	"fmt"
-	"math"
+	"io/fs"
 	"net/netip"
 	"reflect"
 	"sync"
@@ -58,12 +58,16 @@ func TestKeyCodec_ReadsConcurrently(t *testing.T) {
 		cases map[string]want
 	}{
 		{"int", reflect.TypeFor[int](), map[string]want{
-			"8001": {8001, "8001"}, "0x1f41": {8001, "8001"}, "010": {8, "8"}, "": {0, "0"},
-			"080": {}, "x": {},
+			"8001": {8001, "8001"}, "0x1f41": {8001, "8001"}, "010": {10, "10"}, "080": {80, "80"},
+			"": {}, "0o8": {}, "x": {},
 		}},
 		{"float64", reflect.TypeFor[float64](), map[string]want{
-			"1.5": {1.5, "1.5"}, "15e-1": {1.5, "1.5"}, "inf": {math.Inf(1), "+Inf"},
-			"NaN": {}, "nan": {}, "x": {},
+			"1.5": {1.5, "1.5"}, "15e-1": {1.5, "1.5"},
+			"inf": {}, "NaN": {}, "nan": {}, "": {}, "x": {},
+		}},
+		{"fs.FileMode", reflect.TypeFor[fs.FileMode](), map[string]want{
+			"644": {fs.FileMode(0o644), "0644"}, "0644": {fs.FileMode(0o644), "0644"}, "0o644": {fs.FileMode(0o644), "0644"},
+			"0": {fs.FileMode(0), "0"}, "888": {}, "": {},
 		}},
 		{"netip.Addr", reflect.TypeFor[netip.Addr](), map[string]want{
 			"10.0.0.1": {addr, "10.0.0.1"}, "::ffff:10.0.0.1": {netip.AddrFrom16(addr.As16()), "::ffff:10.0.0.1"},
