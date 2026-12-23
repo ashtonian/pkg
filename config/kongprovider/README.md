@@ -683,6 +683,7 @@ A `Run` method or `kctx.Call` function takes the bound value as a parameter: `Ru
 | `no flag of command … writes a field of the config its ConfigBinding binds` | The command's `ConfigBinding` receiver, and what it binds. | Declare it on a pointer receiver and bind a field of that receiver: `Bind(&c.Config, …)`. |
 | `no type of the CLI … implements Configured` | `Commands` was passed, but no command declares `ConfigBinding`. | Add the method to each command that loads a config, or drop `Commands`. |
 | `instance "…" is not declared; the instances are …` | The instance the command line names, and the list `WithInstance`'s `instances` returns. | Correct the name, or add the instance to the declared list. |
+| Building this module fails with `undefined: config.PrintUsage`, or another `config` name | The versions of `config` and `config/kongprovider` in your `go.mod`. | `config` v0.18.0 and later need `config/kongprovider` v0.9.0 or later. Upgrade both together. |
 | A sibling's variable is reported as unknown | Is the sibling wired by `Commands`, and do its prefixes match what the deployment sets? | A config wired by `Load` instead is not claimed; move it to `Commands`, or claim it with `config.WithVariablesOf` in the options. |
 
 The module logs nothing and exports no metrics; the config package's logger (`config.WithLogger` among `opts`) records loads and reloads. Pass the program's own logger there, or reload failures go to `slog.Default()`.
