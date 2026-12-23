@@ -2,6 +2,7 @@ package inspect
 
 import (
 	"bytes"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -212,4 +213,26 @@ func TestPrintEnv(t *testing.T) {
 	assert.Equal(t, cfg.Started, got.Started)
 
 	require.Error(t, PrintEnv(cfg, ""))
+}
+
+type envoutConfig struct {
+	Name   string            `koanf:"name" default:"svc"`
+	Tags   []string          `koanf:"tags" default:"a,b"`
+	Labels map[string]string `koanf:"labels" default:"team=core"`
+	Routes []string          `koanf:"routes" default:"[\"/\"]" format:"json"`
+	Addr   netip.Addr        `koanf:"addr" default:"192.0.2.1"`
+}
+
+// An empty variable is not set, so PrintEnv exports none: only JSON spells
+// an empty list.
+func TestPrintEnv_ExportsNoEmptyVariable(t *testing.T) {
+	var buf bytes.Buffer
+	empty := envoutConfig{Tags: []string{}, Labels: map[string]string{"team": ""}, Routes: []string{}}
+	require.NoError(t, PrintEnv(empty, "APP", WithWriter(&buf)))
+	assert.Equal(t, `# name is empty; no variable sets that
+# tags is empty; no variable sets that
+# labels["team"] is empty; no variable sets that
+export APP_ROUTES='[]'
+# addr is empty; no variable sets that
+`, buf.String())
 }

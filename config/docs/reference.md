@@ -89,6 +89,7 @@ Loading, at every load and reload:
 |---|---|---|
 | Debug | `config sources loaded` | `sources`: every source the load read, in rank order. |
 | Warn | `config keys set under a former name; rename them` | A source used a field alias. `keys` names each former key, its current key and the source; rename them there. |
+| Debug | `environment variables are empty and set nothing` | `names`. An empty variable is not set, so each named key keeps its default or a lower source's value. Give the variable a value, or unset it. |
 | Debug | `environment variables under the prefix name no config key` | `names`. Probably a typo in a variable name. Under a shared `WithEnvPrefixes` prefix it may be another service's variable: claim those with `WithVariablesOf`, naming its config type and prefixes. |
 | Error | `config source panicked` | Code that reads a source panicked: `source`, `stack`. The load it was in failed with the source's error, which carries the panic's value unless a parser raised it; a reloader keeps its config. The stack's first frames beneath the panic name the client to fix or replace. |
 | Debug | `config inputs a higher-precedence source outranks` | `shadowed`: every shadowed input of a load that looks for them (`LoadSnapshot`, a reloader, a `WithShadowedInputs` handler). |
@@ -220,7 +221,7 @@ Load options (`Option`):
 | `WithFile(path)`, `WithFiles(paths...)` | none | Optional config files, merged in order. |
 | `WithRequiredFile(path)`, `WithRequiredFiles(paths...)` | none | Required config files. |
 | `WithFileParser(suffix, p)` | `.yaml`, `.yml`: YAML; `.json`: JSON; others: YAML | The koanf parser for files whose names end in `suffix`; the longest matching suffix wins, `""` matches every file, and a nil parser removes one. |
-| `WithEnvPrefix(prefix)` | environment not read | Read `PREFIX_*` variables; `WithEnvPrefixes(prefix)`. |
+| `WithEnvPrefix(prefix)` | environment not read | Read `PREFIX_*` variables, an empty one as not set; `WithEnvPrefixes(prefix)`. |
 | `WithEnvPrefixes(prefixes...)` | environment not read | Read each prefix's variables as one layer, most specific first; for each key the first prefix that sets it wins, then its `env` tag. Empty and repeated prefixes are left out; last call wins. |
 | `WithEnviron(fn)` | `os.Environ` | Where variables come from. |
 | `WithKnownVariables(names...)` | none | Claim exact names read by the application; repeated calls accumulate. |

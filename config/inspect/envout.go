@@ -16,11 +16,12 @@ import (
 // loader reads them: a list of scalars joined with its sep (commas by
 // default), a map entry by its key. A key no variable sets alone is written as
 // a comment saying so: a list element of a struct, a map key the variable
-// naming cannot spell, a list its separator cannot represent, a name another
-// key would also read — under envPrefix or, with [WithFallbackEnvPrefixes],
-// under any prefix the load reads. A sensitive value is never exported; its
-// line is commented out with no value. [WithWriter] and
-// WithFallbackEnvPrefixes apply; WithFormat does not.
+// naming cannot spell, a list its separator cannot represent, an empty string
+// or list, since an empty variable is not set, a name another key would also
+// read — under envPrefix or, with [WithFallbackEnvPrefixes], under any prefix
+// the load reads. A sensitive value is never exported; its line is commented
+// out with no value. [WithWriter] and WithFallbackEnvPrefixes apply;
+// WithFormat does not.
 func PrintEnv(cfg any, envPrefix string, opts ...PrintOption) error {
 	po := defaultPrintOptions()
 	for _, opt := range opts {
@@ -78,6 +79,8 @@ func (e *envWriter) value(p keypath.Path, s *schema.Node, n *outNode) {
 	switch {
 	case n.kind == outNull:
 		e.ew.printf("# %s is null; no variable sets that\n", p)
+	case n.kind == outList && len(n.items) == 0 && !e.jsonField(p):
+		e.ew.printf("# %s is empty; no variable sets that\n", p)
 	case n.redacted:
 		name, ok := e.name(p)
 		if ok {
@@ -112,8 +115,8 @@ func (e *envWriter) value(p keypath.Path, s *schema.Node, n *outNode) {
 			items[i] = scalarText(item.scalar)
 			// Splitting trims elements and drops empty ones (ListElements), so
 			// such an element would not survive the variable.
-			matched := sep != "none" && (strings.Contains(items[i], sep) || strings.TrimSpace(items[i]) != items[i] || items[i] == "") ||
-				len(n.items) == 1 && items[i] == "" || sep == "none" && len(n.items) > 1
+			matched := !item.settable() || sep != "none" && (strings.Contains(items[i], sep) || strings.TrimSpace(items[i]) != items[i]) ||
+				sep == "none" && len(n.items) > 1
 			if matched {
 				e.ew.printf("# %s: its list cannot be represented by a variable; set it in a config file\n", p)
 				return
@@ -123,6 +126,8 @@ func (e *envWriter) value(p keypath.Path, s *schema.Node, n *outNode) {
 			sep = ""
 		}
 		e.export(p, strings.Join(items, sep))
+	case n.kind == outScalar && !n.settable():
+		e.ew.printf("# %s is empty; no variable sets that\n", p)
 	case n.kind == outScalar:
 		e.export(p, scalarText(n.scalar))
 	default:

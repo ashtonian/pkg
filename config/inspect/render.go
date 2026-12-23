@@ -645,3 +645,10 @@ func scalarText(v any) string {
 	text := fmt.Sprint(v)
 	return text
 }
+
+// settable reports a scalar a variable can set: an empty variable is not
+// set.
+func (n *outNode) settable() bool {
+	hasText := scalarText(n.scalar) != ""
+	return hasText
+}
